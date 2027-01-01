@@ -1,6 +1,6 @@
-//! Docker 与 Podman 的进程外命令用例。
+//! Use cases for external commands in Docker and Podman.
 //!
-//! 所有运行时调用都通过结构化参数进入 command port，交互式 exec 交给共享会话 registry。
+//! All runtime calls are sent to the command port via structured parameters. Interactive executions are handled by a shared session registry.
 //!
 //! @author kongweiguang
 
@@ -35,7 +35,7 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const JSON_OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
 const LOG_OUTPUT_LIMIT: usize = 2 * 1024 * 1024;
 
-/// Docker/Podman 运行时用例；仅记住已核实的完整 Compose 目标，不持有进程或连接。
+/// Docker/Podman runtime use cases; only remember the verified complete Compose targets, without holding processes or connections.
 #[derive(Clone)]
 pub struct ContainerRuntimeService {
     commands: Arc<dyn OperationsCommandExecutor>,
@@ -44,7 +44,7 @@ pub struct ContainerRuntimeService {
 }
 
 impl ContainerRuntimeService {
-    /// 日志 PTY 在容器宿主运行，避免把 docker logs 误发进容器内部的 shell。
+    /// The log PTY runs within the container host, to prevent the docker logs from being sent to the shell inside the container by mistake.
     /// @author kongweiguang
     pub async fn open_logs(
         &self,
@@ -92,7 +92,7 @@ impl ContainerRuntimeService {
             .await
     }
 
-    /// 注入同一结构化命令端口和唯一会话 registry，避免容器终端另起读写循环。
+    /// Inject the same structured command port and unique session registry to avoid read-write cycles on the container terminal.
     pub fn new(
         commands: Arc<dyn OperationsCommandExecutor>,
         sessions: Arc<dyn SessionService>,
@@ -104,10 +104,12 @@ impl ContainerRuntimeService {
         }
     }
 
-    /// 按运行时实际输出格式解析列表；畸形或截断输出不能降级为空列表。
+    /// Parse the list according to the actual output format during execution. Abnormal or truncated outputs cannot be treated as an empty list.
     ///
-    /// Docker 输出逐行 JSON 对象，Podman 3.x 输出一个 JSON 数组，因此由解析入口按
-    /// 已选 runtime 分流，避免把 Podman 数组首行 `[` 误当成容器对象。
+    /// Docker outputs JSON objects line by line, while Podman 3.x outputs a JSON array. Therefore,
+    /// the parsing process should be performed separately based on the selected runtime. This
+    /// ensures that the first element of the Podman array, `[`, is not misinterpreted as an
+    /// individual container object.
     ///
     /// @author kongweiguang
     pub async fn list(
@@ -156,7 +158,7 @@ impl ContainerRuntimeService {
         Ok(containers)
     }
 
-    /// 从应用共享目录返回精确目标；拆除后无容器标签也可再次启动，不按项目名猜测路径。
+    /// Returns the exact target location from the application sharing directory. After removal, the container can be restarted without using container tags. Paths are determined based on actual locations, not inferred from project names.
     pub fn known_compose_projects(
         &self,
         host_id: &Option<kerminal_domain::identity::HostId>,
@@ -173,7 +175,7 @@ impl ContainerRuntimeService {
             .collect())
     }
 
-    /// 只记录完整且已校验的执行范围，配置文件顺序参与身份判定，不能合并同名项目。
+    /// Only complete and verified execution ranges are recorded. The order of configuration items is used to determine identity. Items with the same name cannot be merged.
     fn remember_compose_project(&self, target: ComposeProjectTarget) -> AppResult<()> {
         let mut projects = self
             .compose_projects
@@ -190,7 +192,7 @@ impl ContainerRuntimeService {
         Ok(())
     }
 
-    /// 读取完整 inspect JSON；容器标识先做约束校验，避免标志参数和路径歧义。
+    /// Read the complete inspect JSON data. The container identifier is first verified for consistency to avoid ambiguity between the flag parameters and path names.
     pub async fn inspect(
         &self,
         target: ContainerTarget,
@@ -222,9 +224,9 @@ impl ContainerRuntimeService {
         parse_container_inspect(item, target)
     }
 
-    /// 读取单次 stats，不启动后台轮询；仅对 Podman 的精确 cgroup v2 限制补充安全原因。
+    /// Read the statistics for a single instance, without initiating any background polling. This method serves as an additional security measure, particularly useful when dealing with precise cgroup v2 restrictions implemented using Podman.
     ///
-    /// stderr 的其它内容继续保持远端退出错误，避免泄露任意主机诊断文本。
+    /// The remaining content of stderr should still represent the errors encountered during remote execution, to prevent any potential exposure of host-specific diagnostic information.
     pub async fn stats(
         &self,
         target: ContainerTarget,
@@ -267,7 +269,7 @@ impl ContainerRuntimeService {
         })
     }
 
-    /// 查询有界尾部日志；分别保留 stdout/stderr，不把两条流拼成错误顺序。
+    /// querying logs with bounded tails; retaining both stdout and stderr separately, without mixing these two streams together into a single error stream.
     pub async fn logs(
         &self,
         target: ContainerTarget,
@@ -300,7 +302,7 @@ impl ContainerRuntimeService {
         })
     }
 
-    /// 执行有限生命周期动作；删除不存在的容器按幂等成功返回 applied=false。
+    /// Executing a finite lifecycle action; deleting a non-existent container is returned as idempotent with applied=false.
     pub async fn mutate(
         &self,
         target: ContainerTarget,
@@ -310,7 +312,7 @@ impl ContainerRuntimeService {
         self.mutate_with_force(target, action, true, cancel).await
     }
 
-    /// 删除容器时把强制标记作为显式策略，且命令回执丢失时要求调用方先回读状态。
+    /// When deleting a container, the forced flag is used as an explicit policy. Additionally, when the command response is lost, the caller must read-back the status first.
     pub async fn mutate_with_force(
         &self,
         target: ContainerTarget,
@@ -360,7 +362,7 @@ impl ContainerRuntimeService {
         })
     }
 
-    /// 根据完整目标执行 Compose；Stop 保留容器，Down 拆除容器和项目网络但从不附加删卷参数。
+    /// For complete targets, execute Compose; for Stop, keep the container; for Down, remove both the container and the associated project network. No volume deletion parameters are involved in this operation.
     pub async fn compose_action(
         &self,
         target: ComposeProjectTarget,
@@ -412,9 +414,9 @@ impl ContainerRuntimeService {
         })
     }
 
-    /// 在唯一会话 registry 中创建可取消的容器 exec PTY；目标 host_id=None 明确表示本机 CLI。
+    /// Create a cancelable container exec in the unique session registry; specifying target host_id=None clearly indicates that it is a local CLI.
     ///
-    /// 取消信号必须贯穿 SessionManager 的 provider 打开过程，避免 UI 目标代次失效后留下未发布 PTY。
+    /// The cancel signal must be sent during the provider initialization process of SessionManager, to prevent any UI elements from becoming invalid after the PTY has been canceled.
     ///
     /// @author kongweiguang
     pub async fn open_exec(
@@ -452,7 +454,7 @@ impl ContainerRuntimeService {
             .await
     }
 
-    /// 以 argv 调用固定 runtime 程序；宿主选择为本地 CLI 或已保存 SSH 主机。
+    /// Call the fixed runtime program using argv; the host can be a local CLI or a saved SSH host.
     async fn execute_runtime(
         &self,
         host_id: Option<kerminal_domain::identity::HostId>,
@@ -475,7 +477,7 @@ impl ContainerRuntimeService {
     }
 }
 
-/// 命令进入运行时边界后，取消、超时或连接故障都可能丢失已提交动作的回执。
+/// After the command enters the runtime boundary, canceling, timeout, or connection failures may cause the receipt of submitted actions to be lost.
 fn map_mutation_outcome_error(error: AppError) -> AppError {
     match error.public_code() {
         PublicErrorCode::Cancelled | PublicErrorCode::Timeout | PublicErrorCode::Infrastructure => {
@@ -488,7 +490,7 @@ fn map_mutation_outcome_error(error: AppError) -> AppError {
     }
 }
 
-/// 标签来自运行时输出，按结构校验后才允许形成 Compose 工作目录和配置 argv。
+/// Tags are derived from runtime outputs. Only after verification based on structural checks can Compose working directories and configuration parameters be created.
 fn validate_compose_target(target: &ComposeProjectTarget) -> AppResult<()> {
     if target.project.is_empty()
         || target.project.len() > 128
@@ -511,7 +513,7 @@ fn validate_compose_target(target: &ComposeProjectTarget) -> AppResult<()> {
     Ok(())
 }
 
-/// 标签必须携带绝对执行目录；跨主机接受 POSIX、盘符和 UNC 表示，但不猜测相对路径的基准。
+/// Tags must include an absolute execution directory. Cross-host references can use POSIX, drive letters, or UNC formats. However, relative paths are not allowed.
 fn is_absolute_compose_directory(path: &str) -> bool {
     if path.starts_with('/') {
         return true;
@@ -528,7 +530,7 @@ fn is_absolute_compose_directory(path: &str) -> bool {
     drive_path || unc_path
 }
 
-/// 容器日志流保持两个输出通道和截断标记，调用方可以在 UI 中分别呈现。
+/// The container log stream maintains two output channels and a truncation marker, which can be displayed separately in the UI by the caller.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContainerLogs {
     pub target: ContainerTarget,
@@ -537,7 +539,7 @@ pub struct ContainerLogs {
     pub truncated: bool,
 }
 
-/// 校验 container id/name 的保守字符集，避免 flag 解析和跨平台路径输入歧义。
+/// Verifies the conservative character set used for representing container IDs/names, to avoid ambiguity in flag parsing and cross-platform path inputs.
 fn validate_container_id(value: &str) -> AppResult<()> {
     let mut characters = value.chars();
     let valid_first = characters
@@ -554,7 +556,7 @@ fn validate_container_id(value: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 拒绝截断后的结构化输出，避免把不完整 JSON 当成成功列表或状态。
+/// Reject any structured output that cannot be fully processed, to avoid treating incomplete JSON data as successful results or valid states.
 fn ensure_complete(output: &super::CommandExecutionResult) -> AppResult<()> {
     if output.truncated {
         Err(AppError::infrastructure("容器命令输出超过读取上限"))
@@ -563,7 +565,7 @@ fn ensure_complete(output: &super::CommandExecutionResult) -> AppResult<()> {
     }
 }
 
-/// 非零退出码作为远端命令结果返回，不吞掉 Docker/Podman 操作失败。
+/// A non-zero exit code is returned as the result of the remote command execution. This ensures that failures due to Docker/Podman operations are properly reported.
 fn ensure_success(output: &super::CommandExecutionResult) -> AppResult<()> {
     if output.exit_code == Some(0) {
         Ok(())
@@ -572,11 +574,13 @@ fn ensure_success(output: &super::CommandExecutionResult) -> AppResult<()> {
     }
 }
 
-/// 仅把 Podman 已确认的 cgroup v2 限制翻译为具体文案，其他退出仍保留远端退出契约。
+/// Only translate the specific text "Podman has confirmed cgroup v2" into English. For other exits, still maintain the remote exit contract.
 ///
-/// 远端 stderr 不可信且可能包含主机信息；只允许 CLI 的一个固定前缀，再对诊断全文精确匹配。
-/// 保留退出码分类并固定公开文案，不回显或搜索任意远端 stderr。
-/// 保留 `RemoteExit` 机器码，使桌面与 MCP 调用方不必迁移既有分支契约。
+/// The remote stderr is unreliable and may contain host information; only a fixed prefix of the CLI
+/// is allowed, followed by an exact match of the diagnostic text. The exit code classification is
+/// retained, and the public description is fixed, with no display or search of any remote stderr.
+/// The `RemoteExit` machine code is retained, allowing the desktop and MCP callers to avoid
+/// migrating existing branch contracts.
 /// @author kongweiguang
 fn ensure_stats_success(
     output: &super::CommandExecutionResult,
@@ -609,7 +613,7 @@ fn ensure_stats_success(
     Err(AppError::remote_exit(output.exit_code))
 }
 
-/// 按 Docker 格式化对象或 Podman `ListContainer` 对象的实际字段形状构造摘要。
+/// Format the object using Docker, or use Podman to create summaries based on the actual field structure of the object. `ListContainer`
 ///
 /// @author kongweiguang
 fn parse_container_summary(
@@ -657,10 +661,11 @@ fn parse_container_summary(
     })
 }
 
-/// Docker 将每项摘要输出为一行对象，Podman 将同一命令输出为完整数组。
+/// Docker outputs each summary as a single line of data, while Podman outputs the same command as a complete array of objects.
 ///
-/// 空结果按两种运行时的合法空输出处理；任何非空的畸形记录都使整次列表失败，避免
-/// 部分解析掩盖容器或字段丢失。
+/// Empty results are handled as legitimate empty outputs under both operating conditions. Any
+/// non-empty, abnormal records will cause the entire list to fail. This prevents partial parsing
+/// from masking the fact that certain containers or fields have been lost.
 ///
 /// @author kongweiguang
 fn parse_container_list_output(
@@ -692,7 +697,7 @@ fn parse_container_list_output(
     }
 }
 
-/// 读取列表对象中的必需字符串，类型不符时拒绝不完整摘要。
+/// Read the required string from the list object. If the type does not match, an incomplete summary will be rejected.
 ///
 /// @author kongweiguang
 fn required_json_string(value: &Value, key: &str) -> AppResult<String> {
@@ -703,14 +708,14 @@ fn required_json_string(value: &Value, key: &str) -> AppResult<String> {
         .ok_or_else(container_list_shape_error)
 }
 
-/// 统一列表结构错误，避免把原始输出内容带入用户可见错误。
+/// There is an error in the structure of the unified list. Please ensure that the original output content is not displayed in a way that could cause confusion for users.
 ///
 /// @author kongweiguang
 fn container_list_shape_error() -> AppError {
     AppError::infrastructure("容器列表字段格式无效")
 }
 
-/// Podman `ListContainer.Names` 是字符串数组；界面摘要保留全部名称顺序。
+/// Podman `ListContainer.Names` is an array of strings; all names are retained in the order they appear on the interface summary.
 ///
 /// @author kongweiguang
 fn parse_podman_names(value: &Value) -> AppResult<String> {
@@ -731,7 +736,7 @@ fn parse_podman_names(value: &Value) -> AppResult<String> {
     Ok(names.join(", "))
 }
 
-/// Podman 列表与两种 runtime 的 inspect 都以 map 返回标签；空 map 或 nil map 对应空标签。
+/// The Podman list, as well as the inspect function for both types of runtimes, return labels in the form of maps. An empty map or nil map corresponds to an empty label.
 ///
 /// @author kongweiguang
 fn parse_podman_labels(value: &Value) -> AppResult<Vec<(String, String)>> {
@@ -755,8 +760,9 @@ fn parse_podman_labels(value: &Value) -> AppResult<Vec<(String, String)>> {
     Ok(parsed)
 }
 
-/// Docker 的 `ps --format` 将 Labels 展示为逗号分隔字符串；不丢弃无分隔片段，
-/// 而把它追加到前一标签值，以保留 Compose 配置文件路径中的逗号。
+/// Docker's `ps --format` displays labels as comma-separated strings. Without separating segments,
+/// they are simply appended to the previous label value, ensuring that commas in the Compose
+/// configuration file paths are preserved.
 ///
 /// @author kongweiguang
 fn parse_docker_labels(value: &str) -> AppResult<Vec<(String, String)>> {
@@ -787,7 +793,7 @@ fn parse_docker_labels(value: &str) -> AppResult<Vec<(String, String)>> {
     Ok(parsed)
 }
 
-/// Docker 的 Ports 是已格式化文本；沿其 comma-space 分隔保留每条展示绑定。
+/// Docker’s ports are presented in a formatted text format, with each binding listed separately, separated by commas and spaces.
 ///
 /// @author kongweiguang
 fn parse_docker_ports(value: &str) -> Vec<String> {
@@ -798,7 +804,7 @@ fn parse_docker_ports(value: &str) -> Vec<String> {
     }
 }
 
-/// Podman 的 Ports 是 nullable `[]ocicni.PortMapping`，按 3.4.4 的 JSON 字段逐条映射。
+/// Podman's ports are nullable `[]ocicni.PortMapping`; they are mapped to corresponding JSON fields according to the specifications in 3.4.4.
 ///
 /// @author kongweiguang
 fn parse_podman_ports(value: &Value) -> AppResult<Vec<String>> {
@@ -813,9 +819,9 @@ fn parse_podman_ports(value: &Value) -> AppResult<Vec<String>> {
         .collect()
 }
 
-/// 将 Podman CNI 端口映射格式化为列表摘要文本：空 hostIP 按运行时展示为 0.0.0.0，IPv6 保留方括号。
+/// Format the Podman CNI port mapping as a list of summaries. Empty hostIP values will be represented as 0.0.0.0 during runtime. IPv6 addresses are denoted by brackets.
 ///
-/// 字段缺失或类型错误时拒绝整条记录，避免静默丢失端口绑定。
+/// If a field is missing or its type is incorrect, the entire record will be rejected, preventing any potential loss of port bindings.
 ///
 /// @author kongweiguang
 fn parse_podman_port(value: &Value) -> AppResult<String> {
@@ -845,8 +851,9 @@ fn parse_podman_port(value: &Value) -> AppResult<String> {
     Ok(format!("{binding}->{container_port}/{protocol}"))
 }
 
-/// 从完整 inspect 结构映射 UI 所需字段，保留 command 数组而不合并成 shell 文本。
-/// 标签与其它详情共用本次 inspect 回执，避免从可能已过期的列表摘要拼接不同代次的数据。
+/// By examining all the fields required for the complete inspection of the structure mapping UI, we
+/// keep the command array separate from the shell text. The tags and other details are shared in
+/// this inspection report to avoid combining data from different generations that may have expired.
 fn parse_container_inspect(value: &Value, target: ContainerTarget) -> AppResult<ContainerInspect> {
     let config = value.get("Config").unwrap_or(&Value::Null);
     let state = value.get("State").unwrap_or(&Value::Null);
@@ -887,7 +894,7 @@ fn parse_container_inspect(value: &Value, target: ContainerTarget) -> AppResult<
     })
 }
 
-/// 将 Docker/Podman 的单个统计字段统一为展示文本，不推导不存在的计量值。
+/// Converts individual statistics from Docker/Podman into readable text format. Does not calculate values for non-existent metrics.
 fn json_string(value: &Value, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| {
         value.get(*key).and_then(|field| match field {
@@ -898,7 +905,7 @@ fn json_string(value: &Value, keys: &[&str]) -> Option<String> {
     })
 }
 
-/// 读取配置中的 argv 数组；非字符串项被忽略，不将嵌套 JSON stringify 成命令。
+/// Read the argv array specified in the configuration. Non-string items will be ignored, and any nested JSON data will not be converted into commands.
 fn json_array_strings(value: &Value, key: &str) -> Vec<String> {
     value
         .get(key)
@@ -910,8 +917,9 @@ fn json_array_strings(value: &Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// 从 Compose 标准标签构造管理投影，不依赖 Compose 进程的本地缓存。
-/// 标准 project.config_files 优先，旧标签只作为兼容回退，避免真实项目丢失 YAML 管理入口。
+/// Construct the projection from the Compose standard tags, without relying on the local cache of
+/// the Compose process. Standard project.config_files take precedence; older tags are only used as
+/// a fallback option to avoid losing the YAML management entry for the actual project.
 fn compose_metadata(labels: &[(String, String)]) -> Option<ComposeMetadata> {
     let get = |key: &str| {
         labels
@@ -948,7 +956,7 @@ fn compose_metadata(labels: &[(String, String)]) -> Option<ComposeMetadata> {
     })
 }
 
-/// 将常见 runtime 状态映射为稳定枚举，同时保留原始状态文本用于产品展示。
+/// Common runtime states are mapped to stable enumeration values. At the same time, original state descriptions are retained for use in product presentations.
 fn parse_container_status(status: &str) -> ContainerStatus {
     let status = status.trim().to_ascii_lowercase();
     if status.starts_with("up ") || status == "running" {

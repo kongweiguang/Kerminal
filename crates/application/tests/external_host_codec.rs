@@ -1,10 +1,10 @@
-//! 静态主机 codec 使用冻结 schema，不需要插件进程参与配置校验。
+//! Static host codecs use fixed schemas, and do not require any plugin processes to participate in configuration validation.
 //! @author kongweiguang
 
 use kerminal_application::connections::host_types::{ExternalHostCodec, HostConfigurationCodec};
 use kerminal_plugin_protocol::ConfigurationSchema;
 
-/// 读取和写入均遵守同一 schema 与版本，防止非法配置绕过启动扫描。
+/// Both reading and writing operations follow the same schema and version, ensuring that illegal configurations cannot be bypassed during startup scans.
 #[test]
 fn host_configuration_uses_frozen_schema() {
     let schema = ConfigurationSchema::parse(br#"{"type":"object","properties":{"url":{"type":"string","pattern":"^https://"}},"required":["url"],"additionalProperties":false}"#).unwrap();
@@ -18,7 +18,7 @@ fn host_configuration_uses_frozen_schema() {
     assert!(codec.encode(2, &good).is_err());
 }
 
-/// 即使秘密注解藏在引用目标中，也不能在 Vault 接线完成前把明文持久化。
+/// Even if the secret annotations are hidden within the referenced targets, the plaintext cannot be stored permanently until the vault connection is completed.
 #[test]
 fn secret_schema_cannot_be_persisted_without_vault() {
     let schema = ConfigurationSchema::parse(br##"{"type":"object","properties":{"token":{"$ref":"#/$defs/secret"}},"$defs":{"secret":{"type":"string","x-secret":true}}}"##).unwrap();
@@ -27,7 +27,7 @@ fn secret_schema_cannot_be_persisted_without_vault() {
     assert!(codec.encode(1, &value).is_err());
 }
 
-/// 静态扫描只接受当前插件的 Vault 引用，同时保留普通字段的 schema 校验。
+/// Static scanning only accepts the Vault references provided by the current plugin. Additionally, the schema validation for regular fields is still performed.
 #[test]
 fn secret_reference_is_validated_without_decrypting() {
     let schema = ConfigurationSchema::parse(br#"{"type":"object","properties":{"token":{"type":"string","minLength":4,"x-secret":true},"url":{"type":"string","pattern":"^https://"}},"required":["token","url"]}"#).unwrap();

@@ -1,4 +1,4 @@
-//! Agent 历史筛选、标题维护和从启动快照派生新会话的用例。
+//! Agent history filtering, title maintenance, and use cases for deriving new sessions from launch snapshots.
 //!
 //! @author kongweiguang
 
@@ -21,8 +21,8 @@ use super::{
 };
 
 impl AgentSessionService {
-    /// 历史按会话的稳定归属筛选，避免终端重连或目标变化后复用的会话从列表消失。
-    /// 候选只用于新建与显式绑定，普通历史读取不改变已保存的首选终端。
+    /// History is filtered by the session's stable ownership so reused sessions do not vanish from the list after a terminal reconnect or target change.
+    /// Candidates are only used for creation and explicit binding; ordinary history reads never change the saved preferred terminal.
     ///
     /// @author kongweiguang
     pub async fn history(
@@ -68,8 +68,8 @@ impl AgentSessionService {
         })
     }
 
-    /// 按 caller 提供的旧标题做 CAS 改名，冲突时不覆盖磁盘上的并发更新。
-    /// 恢复能力读取仅补充操作入口，不改变改名提交的成功条件。
+    /// Renames use CAS against the old title supplied by the caller; conflicts never overwrite concurrent on-disk updates.
+    /// The resume-capability read only augments operation entry points; it does not change the success criteria of a rename commit.
     ///
     /// @author kongweiguang
     pub async fn rename_title(
@@ -135,7 +135,7 @@ impl AgentSessionService {
         })
     }
 
-    /// 历史派生只复制有效启动意图；目录、会话身份、provider 会话元数据和目标均重新生成。
+    /// History derivation copies only the valid launch intent; directory, session identity, provider session metadata, and target are all regenerated.
     ///
     /// @author kongweiguang
     pub async fn create_from_history(
@@ -219,7 +219,7 @@ impl AgentSessionService {
     }
 }
 
-/// 普通历史查询只使用当前 session 的明确归属，缺失持久字段按损坏处理而不猜测。
+/// Ordinary history queries rely solely on the current session's explicit ownership; missing persisted fields are treated as corruption rather than guessed.
 ///
 /// @author kongweiguang
 fn session_history_scope(session: &AgentSession) -> AppResult<AgentSessionScope> {

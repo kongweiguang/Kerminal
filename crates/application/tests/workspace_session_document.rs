@@ -1,4 +1,4 @@
-//! 工作区 v3 codec 在应用层拒绝危险覆盖并保留未知字段。
+//! The workspace v3 codec rejects dangerous overwrites at the application layer and preserves unknown fields.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_domain::{
 };
 use serde_json::{Value, json};
 
-/// 生成满足当前版本根结构的最小文档，便于测试只关注一个边界条件。
+/// Generate the minimal document satisfying the current-version root structure so tests can focus on one boundary condition.
 fn valid_document() -> Value {
     json!({
         "version": 3,
@@ -24,7 +24,7 @@ fn valid_document() -> Value {
     })
 }
 
-/// 读取包含有效 tab/pane 引用的当前 fixture，避免严格字段测试被布局错误干扰。
+/// Read the current fixture containing valid tab/pane references, keeping strict-field tests free of layout errors.
 ///
 /// @author kongweiguang
 fn workspace_fixture() -> Value {
@@ -34,7 +34,7 @@ fn workspace_fixture() -> Value {
     .expect("workspace fixture should be valid JSON")
 }
 
-/// 按稳定 `id` 找 row，避免测试把重排后的数组下标误当成业务身份。
+/// Find rows by stable `id` so tests never mistake array indices after reordering for business identity.
 fn row_by_id<'a>(rows: &'a Value, id: &str) -> &'a Value {
     rows.as_array()
         .expect("workspace collection should be an array")
@@ -43,7 +43,7 @@ fn row_by_id<'a>(rows: &'a Value, id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("workspace row {id} should exist"))
 }
 
-/// 构造绑定到 SSH 宿主的容器 pin，避免测试用不完整目标绕过快照验证。
+/// Build container pins bound to an SSH host, preventing tests from bypassing snapshot validation with incomplete targets.
 /// @author kongweiguang
 fn pinned_container(host_id: &HostId, container_id: &str, name: &str) -> WorkspacePinnedContainer {
     WorkspacePinnedContainer {
@@ -58,7 +58,7 @@ fn pinned_container(host_id: &HostId, container_id: &str, name: &str) -> Workspa
     }
 }
 
-/// 未知扩展字段必须往返保留，避免原生 UI 保存时擦除旧版本或插件数据。
+/// Unknown extension fields must round-trip, preventing the native UI from erasing older-version or plugin data when saving.
 #[test]
 fn v3_document_preserves_unknown_fields() {
     let source = valid_document();
@@ -69,7 +69,7 @@ fn v3_document_preserves_unknown_fields() {
     assert_eq!(decoded.into_value(), source);
 }
 
-/// 空文档是合法 v3 首存基线，三个未选择身份与首次写入状态保持 Missing 语义。
+/// An empty document is the legitimate v3 first-save baseline; the three unselected identities keep Missing semantics with first-write state.
 #[test]
 fn empty_v3_document_starts_with_no_selected_resources() {
     let document = WorkspaceSessionDocument::empty_v3();
@@ -84,7 +84,7 @@ fn empty_v3_document_starts_with_no_selected_resources() {
     assert_eq!(document.as_value()["version"], 3);
 }
 
-/// 关键数组缺失或根不是对象时不能退化成空会话并覆盖原文件。
+/// Missing critical arrays or a non-object root must never degrade into an empty session that overwrites the original file.
 #[test]
 fn rejects_invalid_root_and_missing_required_arrays() {
     assert_eq!(
@@ -103,7 +103,7 @@ fn rejects_invalid_root_and_missing_required_arrays() {
     );
 }
 
-/// 版本号不匹配交由明确的 legacy/future 分类处理，不能被当成当前 v3 写回。
+/// Version mismatch is handled by explicit legacy/future classification, never written back as current v3.
 #[test]
 fn rejects_wrong_schema_version() {
     let mut wrong_version = valid_document();
@@ -115,7 +115,7 @@ fn rejects_wrong_schema_version() {
     );
 }
 
-/// 当前 reader 拒绝缺失/null 字段，但保留显式空 prompt 和已知状态的精确语义。
+/// The current reader rejects missing/null fields but preserves the precise semantics of explicit empty prompts and known states.
 #[test]
 fn current_panes_require_prompt_and_known_status() {
     for prompt in ["missing", "null"] {
@@ -165,7 +165,7 @@ fn current_panes_require_prompt_and_known_status() {
     );
 }
 
-/// localMachineScope 仍支持缺失/null 的可选语义，但未知值不能被伪装成 sidebar。
+/// localMachineScope still supports missing/null optional semantics, but unknown values must never be disguised as sidebar.
 #[test]
 fn local_machine_scope_keeps_optional_current_semantics() {
     for scope in ["missing", "null"] {
@@ -203,7 +203,7 @@ fn local_machine_scope_keeps_optional_current_semantics() {
     );
 }
 
-/// 凭据正文禁止进入 workspace，而 encrypted vault 的引用字段仍可保存。
+/// Credential bodies are forbidden in the workspace, while encrypted vault reference fields may still be saved.
 #[test]
 fn rejects_credential_material_but_allows_vault_references() {
     let mut with_secret = valid_document();
@@ -234,7 +234,7 @@ fn rejects_credential_material_but_allows_vault_references() {
     assert!(WorkspaceSessionDocument::try_from_value(with_reference).is_ok());
 }
 
-/// 证明 v3 未知字段随 tab/pane ID 跨数组重排和布局更新保留，而不随旧下标移动。
+/// Prove v3 unknown fields follow tab/pane IDs across array reordering and layout updates instead of moving with old indices.
 #[test]
 fn typed_v3_snapshot_updates_layout_without_erasing_extensions() {
     let source: Value = serde_json::from_str(include_str!(
@@ -303,7 +303,7 @@ fn typed_v3_snapshot_updates_layout_without_erasing_extensions() {
     assert_eq!(terminal_tab["layout"]["sizes"]["pane-a"], json!(0.7));
 }
 
-/// 旧版 SFTP transfer tab 缺少本地起始目录时仍解码为空，恢复逻辑继续采用工作区默认目录。
+/// Legacy SFTP transfer tabs missing a local start directory still decode as empty; recovery logic keeps using the workspace default directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -338,7 +338,7 @@ fn legacy_sftp_transfer_without_initial_left_path_uses_existing_default() {
     assert!(transfer.is_none());
 }
 
-/// 删除 tab/pane 后不能复活旧 raw 行，新 pane 也不得按数组位置继承别人的未知字段。
+/// After deleting a tab/pane, old raw rows must never resurrect, and new panes must never inherit others' unknown fields by array position.
 #[test]
 fn removed_workspace_identity_does_not_resurrect_or_transfer_extensions() {
     let mut source: Value = serde_json::from_str(include_str!(
@@ -401,7 +401,7 @@ fn removed_workspace_identity_does_not_resurrect_or_transfer_extensions() {
     assert!(tabs.iter().all(|tab| tab.get("futureTransfer").is_none()));
 }
 
-/// 未知 target 只作为不可用的原始引用交给 UI，不能回退到 pane 的 mode 或机器 ID。
+/// Unknown targets are handed to the UI only as unusable raw references, never falling back to the pane mode or machine ID.
 #[test]
 fn unknown_target_is_preserved_as_unavailable_instead_of_falling_back() {
     let mut source = valid_document();
@@ -426,7 +426,7 @@ fn unknown_target_is_preserved_as_unavailable_instead_of_falling_back() {
     );
 }
 
-/// 固定容器紧随父 SSH 主机且维持顺序；未知侧栏数据保留，移除与重加更新旧标记。
+/// Pinned containers stay immediately after their parent SSH host in order; unknown sidebar data is preserved, and remove/re-add updates legacy marks.
 /// @author kongweiguang
 #[test]
 fn pinned_container_rows_round_trip_in_parent_order_and_track_removal() {
@@ -467,7 +467,7 @@ fn pinned_container_rows_round_trip_in_parent_order_and_track_removal() {
     assert_eq!(document.as_value()["removedSidebarMachineIds"], json!([]));
 }
 
-/// 已知 dockerContainer 行若损坏必须拒绝加载，不能被当成未来字段而静默保留。
+/// A corrupted known dockerContainer row must refuse loading; it must never be silently kept as a future field.
 /// @author kongweiguang
 #[test]
 fn malformed_known_pinned_container_is_rejected() {
@@ -486,7 +486,7 @@ fn malformed_known_pinned_container_is_rejected() {
     );
 }
 
-/// 插件托管主机目标往返序列化仅写出 `kind` 与 `hostId`，禁止持久化环境变量或运行参数。
+/// Plugin-managed host target round-trip serialization writes only `kind` and `hostId`; environment variables or runtime arguments are forbidden from persistence.
 /// @author kongweiguang
 #[test]
 fn plugin_host_target_round_trips_with_host_id_only_and_never_persists_secrets() {
@@ -536,7 +536,7 @@ fn plugin_host_target_round_trips_with_host_id_only_and_never_persists_secrets()
     assert!(encoded_pane.get("remoteCommand").is_none());
 }
 
-/// 插件托管主机若携带 `env`/`shell`/`args`/`secret` 等额外字段或快照内夹带运行参数，必须被严格拒绝。
+/// Plugin-managed hosts carrying extra fields like `env`/`shell`/`args`/`secret` or snapshots smuggling runtime arguments must be strictly rejected.
 /// @author kongweiguang
 #[test]
 fn plugin_host_target_rejects_extra_secret_or_runtime_fields() {

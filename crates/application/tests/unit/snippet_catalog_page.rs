@@ -1,4 +1,4 @@
-//! Commands 片段目录的完整读取、常用筛选、分块偏好和 cursor 契约。
+//! Full read, favorites filtering, chunking preference, and cursor contract of the Commands snippet catalog.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ struct RecordingPreferences {
 }
 
 impl RecordingPreferences {
-    /// 测试仓储按来源与 ID 保存偏好，观察分块大小和实际装饰结果。
+    /// The test repository saves preferences by source and ID, observing chunk sizes and actual decoration results.
     fn with_preference(self, preference: SnippetPreference) -> Self {
         self.values
             .lock()
@@ -36,7 +36,7 @@ impl RecordingPreferences {
         self
     }
 
-    /// 返回仓储实际收到的 key 数，以验证 adapter 500 条调用契约。
+    /// Return the number of keys the repository actually received, verifying the adapter 500-entry call contract.
     fn batch_sizes(&self) -> Vec<usize> {
         self.batches
             .lock()
@@ -47,12 +47,12 @@ impl RecordingPreferences {
 
 #[async_trait]
 impl SnippetPreferenceRepository for RecordingPreferences {
-    /// 测试中的虚拟偏好仓储始终可用，路径只覆盖纯批量读取逻辑。
+    /// The virtual preference repository in tests is always available; the path only covers pure batch read logic.
     fn availability(&self) -> SnippetPreferenceAvailability {
         SnippetPreferenceAvailability::Available
     }
 
-    /// 记录每批尺寸并只返回实际存在的偏好行，缺失行沿用目录默认值。
+    /// Record each batch size and return only preference rows that actually exist; missing rows keep catalog defaults.
     async fn list(&self, keys: Vec<SnippetPreferenceKey>) -> AppResult<Vec<SnippetPreference>> {
         self.batches
             .lock()
@@ -68,7 +68,7 @@ impl SnippetPreferenceRepository for RecordingPreferences {
             .collect())
     }
 
-    /// 目录分页不写收藏，意外调用时明确失败。
+    /// Catalog pagination never writes favorites; unexpected calls fail explicitly.
     async fn set_favorite(
         &self,
         _key: SnippetPreferenceKey,
@@ -79,7 +79,7 @@ impl SnippetPreferenceRepository for RecordingPreferences {
         ))
     }
 
-    /// 目录分页不写动作回执，意外调用时明确失败。
+    /// Catalog pagination never writes action receipts; unexpected calls fail explicitly.
     async fn record_usage(
         &self,
         _request: SnippetUsageRecordRequest,
@@ -89,7 +89,7 @@ impl SnippetPreferenceRepository for RecordingPreferences {
         ))
     }
 
-    /// 目录分页不清理历史，意外调用时明确失败。
+    /// Catalog pagination never cleans history; unexpected calls fail explicitly.
     async fn clear_usage(&self) -> AppResult<SnippetUsageClearResult> {
         Err(AppError::unsupported(
             "catalog page test does not clear usage",
@@ -97,7 +97,7 @@ impl SnippetPreferenceRepository for RecordingPreferences {
     }
 }
 
-/// 目录和偏好超出旧 MCP 上限时仍完整分页，偏好查询严格按 500 个 key 分批。
+/// When catalog and preferences exceed the legacy MCP limit, pagination stays complete and preference queries batch strictly per 500 keys.
 #[tokio::test]
 async fn full_catalog_pages_and_preferences_cross_legacy_limits() {
     let catalog = (0..1_001)
@@ -143,7 +143,7 @@ async fn full_catalog_pages_and_preferences_cross_legacy_limits() {
     assert_eq!(visited.last().map(String::as_str), Some("builtin-1000"));
 }
 
-/// Common 从所有来源收集收藏和用过的条目，按收藏、最近使用、次数和目录顺序稳定排列。
+/// Common collects favorited and used entries from all sources, ordered stably by favorite, recent use, count, and catalog order.
 #[test]
 fn common_is_global_and_orders_favorites_then_usage_stably() {
     let mut catalog = vec![
@@ -178,7 +178,7 @@ fn common_is_global_and_orders_favorites_then_usage_stably() {
     );
 }
 
-/// 空 Common 无偏好时回退 core 前八条，关键词则覆盖 Mine tab 搜索整个内置目录。
+/// An empty Common without preferences falls back to the first eight core entries; keywords search the entire builtin catalog covering the Mine tab.
 #[test]
 fn common_fallback_and_cross_section_search_keep_catalog_semantics() {
     let catalog = (0..10)
@@ -217,7 +217,7 @@ fn common_fallback_and_cross_section_search_keep_catalog_semantics() {
     assert_eq!(results.items[0].origin, SnippetCatalogOrigin::Builtin);
 }
 
-/// continuation 在全目录偏好或任一过滤条件变化后返回 typed stale 结果。
+/// Continuation returns a typed stale result after full-catalog preferences or any filter condition changes.
 #[test]
 fn cursor_rejects_catalog_preference_and_filter_changes() {
     let catalog = vec![
@@ -252,7 +252,7 @@ fn cursor_rejects_catalog_preference_and_filter_changes() {
     ));
 }
 
-/// 构造所有页查询共用的 scope-neutral 请求，测试只覆盖过滤器明确指定的维度。
+/// Build the scope-neutral request shared by all page queries; tests only cover the dimensions explicitly specified by filters.
 fn page_request(section: SnippetCatalogSection, page_size: usize) -> SnippetCatalogPageRequest {
     SnippetCatalogPageRequest {
         section,
@@ -263,7 +263,7 @@ fn page_request(section: SnippetCatalogSection, page_size: usize) -> SnippetCata
     }
 }
 
-/// 断言测试构造结果为正常 page，以便 stale 分支有单独且明确的检查。
+/// Assert the test construction yields a normal page so the stale branch gets its own explicit check.
 fn expect_page(outcome: SnippetCatalogPageOutcome) -> SnippetCatalogPage {
     match outcome {
         SnippetCatalogPageOutcome::Page(page) => page,
@@ -271,7 +271,7 @@ fn expect_page(outcome: SnippetCatalogPageOutcome) -> SnippetCatalogPage {
     }
 }
 
-/// 构造最小目录投影，保持测试与 production page filter 使用相同领域类型。
+/// Build a minimal catalog projection, keeping the test on the same domain types as the production page filter.
 fn item(id: &str, origin: SnippetCatalogOrigin, pack: &str) -> SnippetCatalogItem {
     SnippetCatalogItem {
         id: id.to_owned(),
@@ -308,7 +308,7 @@ fn item(id: &str, origin: SnippetCatalogOrigin, pack: &str) -> SnippetCatalogIte
     }
 }
 
-/// 构造来源隔离的 preference key，测试重复 ID 时不把另一来源偏好混入当前行。
+/// Build source-isolated preference keys so duplicate IDs never mix preferences of another source into the current row.
 fn key(origin: SnippetCatalogOrigin, snippet_id: &str) -> SnippetPreferenceKey {
     SnippetPreferenceKey {
         origin,

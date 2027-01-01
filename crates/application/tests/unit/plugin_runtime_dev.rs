@@ -1,4 +1,4 @@
-//! 开发资源换代与实例关闭竞态回归。
+//! Regression tests for dev resource generation rollover and instance close races.
 //! @author kongweiguang
 
 use std::sync::{Weak, atomic::AtomicUsize};
@@ -24,7 +24,7 @@ struct TestProcess {
 }
 
 impl TestProcess {
-    /// 测试进程保留每个插件自己的代次，以发现意外重启所有插件的实现。
+    /// The test process keeps each plugin its own generation, exposing implementations that accidentally restart all plugins.
     fn new() -> Self {
         Self {
             states: Mutex::new(BTreeMap::new()),
@@ -43,12 +43,12 @@ impl TestProcess {
 
 #[async_trait]
 impl PluginProcessPort for TestProcess {
-    /// 路由本身不参与本组测试，不额外保留服务所有权。
+    /// Routing itself does not participate in this test group; no extra service ownership is kept.
     fn register_host_router(&self, _: Weak<dyn PluginHostRouter>) -> AppResult<()> {
         Ok(())
     }
 
-    /// 状态由进程模拟器的代次决定，不能将其他插件的 ready 状态共用。
+    /// State is decided by the process simulator generation; the ready state of other plugins must never be shared.
     fn state(&self, plugin: &PluginId) -> AppResult<PluginRuntimeState> {
         Ok(PluginRuntimeState::Ready {
             generation: *self
@@ -60,7 +60,7 @@ impl PluginProcessPort for TestProcess {
         })
     }
 
-    /// 初次打开不触发重启，仅返回该插件当前代次。
+    /// The first open triggers no restart and only returns the plugin current generation.
     async fn activate(&self, plugin: &PluginId, _: Instant) -> AppResult<u64> {
         Ok(*self
             .states
@@ -70,7 +70,7 @@ impl PluginProcessPort for TestProcess {
             .or_insert(1))
     }
 
-    /// 在可控屏障内模拟定向停止，便于在失联窗口同时关闭宿主视图。
+    /// Simulate directed stop inside a controlled barrier so the host view can close within the lost-contact window.
     async fn restart(&self, plugin: &PluginId, _: Instant) -> AppResult<u64> {
         self.restarts.fetch_add(1, Ordering::SeqCst);
         if self.pause_restart.load(Ordering::SeqCst) {
@@ -92,7 +92,7 @@ impl PluginProcessPort for TestProcess {
         Ok(generation)
     }
 
-    /// 空打开回执用于验证恢复不依赖插件恰好返回 data 字段。
+    /// An empty open acknowledgement verifies recovery never depends on the plugin happening to return a data field.
     async fn call(
         &self,
         plugin: &PluginId,
@@ -116,17 +116,17 @@ impl PluginProcessPort for TestProcess {
         Ok(json!({}))
     }
 
-    /// 显隐通知不会改变测试所需的打开调用计数。
+    /// Show/hide notifications never change the open call count required by the test.
     async fn notify(&self, _: &PluginId, _: u64, _: &str, _: Value, _: Instant) -> AppResult<()> {
         Ok(())
     }
 
-    /// 使用真实广播队列，覆盖 ready 事件与显式重开之间的协调。
+    /// Use a real broadcast queue, covering coordination between ready events and explicit reopens.
     fn subscribe(&self) -> broadcast::Receiver<PluginProcessMessage> {
         self.events.subscribe()
     }
 
-    /// 本测试不启动 OS 进程，关闭没有额外资源。
+    /// This test starts no OS process; closing has no extra resources.
     async fn shutdown_until(&self, _: Instant) -> AppResult<()> {
         Ok(())
     }
@@ -136,7 +136,7 @@ struct TestHost;
 
 #[async_trait]
 impl PluginHostApi for TestHost {
-    /// 热重载不应调用宿主副作用，意外调用直接失败。
+    /// Hot reload must never call host side effects; an unexpected call fails directly.
     async fn invoke(
         &self,
         _: &PluginId,
@@ -150,7 +150,7 @@ impl PluginHostApi for TestHost {
     }
 }
 
-/// 小型真实协议快照省去文件系统，让测试只约束生命周期与资源换代。
+/// A small real protocol snapshot avoids the filesystem, letting the test constrain only lifecycle and resource generation rollover.
 fn prepared(id: &str, declarative: bool) -> Arc<PreparedPlugin> {
     let manifest = parse_manifest(&serde_json::to_vec(&json!({
         "schema":1,"id":id,"version":"1.0.0","api":"^1.0","publisher":"acme",
@@ -177,7 +177,7 @@ fn prepared(id: &str, declarative: bool) -> Arc<PreparedPlugin> {
     })
 }
 
-/// 两个插件同时存活，验证重载不会改变另一插件的实例与 wire。
+/// With two plugins alive, verify reloading one never changes the other plugin instance and wire.
 fn fixture(
     declarative: bool,
 ) -> (
@@ -202,7 +202,7 @@ fn fixture(
     (runtime, process, one, two)
 }
 
-/// 同一公开实例始终复用业务身份，进程 wire 必须由服务在重载时重新分配。
+/// The same public instance always reuses its business identity; the process wire must be reassigned by the service on reload.
 fn identity(prepared: &PreparedPlugin) -> PluginViewIdentity {
     PluginViewIdentity {
         plugin: prepared.id.clone(),
@@ -212,12 +212,12 @@ fn identity(prepared: &PreparedPlugin) -> PluginViewIdentity {
     }
 }
 
-/// 单一绝对截止时间覆盖排队、重启和视图打开，不逐步累加预算。
+/// A single absolute deadline covers queueing, restart, and view opening without accumulating budget step by step.
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(3)
 }
 
-/// 显式开发重载等待空打开 ACK，保存状态与其他插件保持有效。
+/// Explicit dev reload waits for the empty open ACK; saved state and other plugins stay valid.
 #[tokio::test]
 async fn reload_reopens_only_target_with_saved_state_and_acknowledges_empty_reply() {
     let (runtime, process, one, two) = fixture(false);
@@ -277,7 +277,7 @@ async fn reload_reopens_only_target_with_saved_state_and_acknowledges_empty_repl
     assert!(acknowledged);
 }
 
-/// 无效声明在撤销实例或停止进程前失败，当前可用资源完整保留。
+/// Invalid declarations fail before revoking instances or stopping processes; currently usable resources stay fully intact.
 #[tokio::test]
 async fn manifest_change_is_rejected_before_restart_or_resource_replacement() {
     let (runtime, process, original, _) = fixture(false);
@@ -296,7 +296,7 @@ async fn manifest_change_is_rejected_before_restart_or_resource_replacement() {
     ));
 }
 
-/// 重启窗口中的关闭先删除失联绑定，新进程就绪后绝不重新创建已关闭视图。
+/// A close during the restart window first deletes the lost-contact binding; once the new process is ready, a closed view is never recreated.
 #[tokio::test]
 async fn close_during_restart_does_not_resurrect_the_instance() {
     let (runtime, process, original, _) = fixture(false);
@@ -334,7 +334,7 @@ async fn close_during_restart_does_not_resurrect_the_instance() {
     assert!(runtime.cached_state(&target).is_err());
 }
 
-/// 已开始关闭但尚未收到回执的实例不属于重开目标，即使进程在此时换代。
+/// An instance whose close has started but whose acknowledgement has not arrived is not a reopen target, even if the process rolls generation at that moment.
 #[tokio::test]
 async fn reload_does_not_reopen_a_view_whose_close_is_already_waiting() {
     let (runtime, process, original, _) = fixture(false);
@@ -382,7 +382,7 @@ async fn reload_does_not_reopen_a_view_whose_close_is_already_waiting() {
     assert!(runtime.cached_state(&target).is_err());
 }
 
-/// 开始前取消不得触发任何替换或进程重启。
+/// Cancellation before start must not trigger any replacement or process restart.
 #[tokio::test]
 async fn cancelled_reload_preserves_previous_resources() {
     let (runtime, process, original, _) = fixture(false);
@@ -395,7 +395,7 @@ async fn cancelled_reload_preserves_previous_resources() {
     assert_eq!(process.restarts.load(Ordering::SeqCst), 0);
 }
 
-/// 纯声明插件也会替换已打开视图的数据，不能为实现热重载而启动空进程。
+/// Pure-declaration plugins also replace already-open view data; empty processes must never be started just to implement hot reload.
 #[tokio::test]
 async fn declarative_reload_updates_data_without_starting_a_process() {
     let (runtime, process, original, _) = fixture(true);

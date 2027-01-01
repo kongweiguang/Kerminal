@@ -1,4 +1,4 @@
-//! 将一个 SSH session channel 与其独占连接租约绑定到同一关闭入口。
+//! Bind an SSH session channel to the same exit point as its exclusive connection lease.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use super::RemoteConnectionLease;
 use crate::{AppResult, sessions::SessionTransportControl};
 
-/// 让 provider 的 PTY channel 和一次性 SSH lease 共用绝对 deadline 与清理 owner。
+/// Let the PTY channel used by the provider and the one-time SSH lease share the same absolute deadline and cleanup responsibilities.
 pub struct LeasedSessionTransportControl {
     channel: Arc<dyn SessionTransportControl>,
     lease: RemoteConnectionLease,
@@ -19,7 +19,7 @@ pub struct LeasedSessionTransportControl {
 }
 
 impl LeasedSessionTransportControl {
-    /// 保留每次 PTY 创建得到的专属 lease，确保关闭一个 pane 不影响其它连接。
+    /// Keep a dedicated lease for each time a PTY is created, ensuring that closing one pane does not affect other connections.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -37,14 +37,14 @@ impl LeasedSessionTransportControl {
 
 #[async_trait]
 impl SessionTransportControl for LeasedSessionTransportControl {
-    /// resize 只转交给 PTY channel，不触碰其所属连接或其它 channel。
+    /// The `resize` operation is only sent to the PTY channel; it does not affect any other connections or channels.
     ///
     /// @author kongweiguang
     async fn resize(&self, size: TerminalSize) -> AppResult<()> {
         self.channel.resize(size).await
     }
 
-    /// 同一绝对期限依次清理 channel 和 parent lease；失败时保留双方 owner 供重试。
+    /// Cancel both the channel and the parent lease within the same deadline. If the cancellation fails, both parties’ owners can be retained for retrying the process.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: Instant) -> AppResult<()> {
@@ -57,7 +57,7 @@ impl SessionTransportControl for LeasedSessionTransportControl {
         }
     }
 
-    /// 退出状态来自当前 channel 的消息泵，连接关闭本身不伪造退出码。
+    /// The exit status comes from the message pump of the current channel. Closing the connection does not actually generate any fake exit codes.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {

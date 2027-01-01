@@ -1,4 +1,4 @@
-//! 传输提交许可与取消的异步竞态回归测试。
+//! Asynchronous race regression tests for transfer commit permission and cancellation.
 //!
 //! @author kongweiguang
 
@@ -89,7 +89,7 @@ struct RetryableCleanup {
 
 #[async_trait]
 impl TransferResourceCleanup for RetryableCleanup {
-    /// 第一次模拟超时，第二次确认同一 owner 的资源已经释放。
+    /// Simulate timeout the first time and confirm the same owner resources are released the second time.
     async fn cleanup_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
         if self.attempts.fetch_add(1, Ordering::AcqRel) == 0 {
             return Err(AppError::timeout("受控清理超时"));
@@ -100,7 +100,7 @@ impl TransferResourceCleanup for RetryableCleanup {
 }
 
 impl FakeTransferBackend {
-    /// 为每项竞态测试建立独立闸门与传输结果记录，避免测试并行时共享状态互相影响。
+    /// Build independent gates and transfer-result records for each race test, avoiding shared-state interference under parallel test execution.
     ///
     /// @author kongweiguang
     fn new(mode: BackendMode) -> (Self, oneshot::Receiver<()>) {
@@ -134,18 +134,18 @@ impl FakeTransferBackend {
 
 #[async_trait]
 impl TransferBackend for FakeTransferBackend {
-    /// 测试适配器仅模拟 Remote 到 Local 的传输请求。
+    /// The test adapter only simulates Remote-to-Local transfer requests.
     fn supports(&self, request: &TransferRequest) -> bool {
         matches!(request.source, FileEndpoint::Remote { .. })
             && matches!(request.destination, FileEndpoint::Local { .. })
     }
 
-    /// 测试后端模拟 SFTP 策略使用者，以验证新任务捕获最新阈值而旧摘要保持不变。
+    /// The test backend simulates SFTP policy consumers, verifying new tasks capture the latest threshold while old summaries stay unchanged.
     fn uses_sftp_policy(&self, _request: &TransferRequest) -> bool {
         true
     }
 
-    /// 用受控提交许可模拟原子 rename 前后边界，并可模拟成功后丢失服务端回执。
+    /// Use controlled commit permission to simulate the pre/post atomic-rename boundary, and optionally a lost server receipt after success.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -435,7 +435,7 @@ struct CountingExternalTargetOwner {
 }
 
 impl ExternalTargetLeaseOwner for CountingExternalTargetOwner {
-    /// 测试仓储只接受仍活跃的 scope，并以原子计数观察入队与清理边界。
+    /// The test repository only accepts still-active scopes and observes enqueue/cleanup boundaries with atomic counters.
     fn retain_scope(&self, _host_id: &HostId) -> AppResult<()> {
         if self.scopes.load(Ordering::Acquire) == 0 {
             return Err(AppError::not_found("测试临时目标已释放"));
@@ -444,13 +444,13 @@ impl ExternalTargetLeaseOwner for CountingExternalTargetOwner {
         Ok(())
     }
 
-    /// 记录 scope 释放次数，确保队列不会把一次性目标留到普通历史清理之后。
+    /// Record scope release counts, ensuring the queue never leaves one-shot targets behind beyond plain history cleanup.
     fn release_scope(&self, _host_id: &HostId) {
         self.scopes.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
-/// 创建一个测试持有者和初始注册 scope；后续 retain/release 可被生命周期测试精确观察。
+/// Create a test holder with an initial registered scope; subsequent retain/release can be precisely observed by lifecycle tests.
 fn external_target_lease() -> (ExternalTargetLease, Arc<CountingExternalTargetOwner>) {
     let owner = Arc::new(CountingExternalTargetOwner {
         scopes: AtomicUsize::new(1),
@@ -463,7 +463,7 @@ fn external_target_lease() -> (ExternalTargetLease, Arc<CountingExternalTargetOw
     (lease, owner)
 }
 
-/// 等待 scope 计数跨越 worker 收尾边界，避免把任务状态发布早于 cleanup 误当成释放完成。
+/// Wait for the scope count to cross the worker wind-down boundary, avoiding mistaking task-state publication preceding cleanup for release completion.
 async fn wait_for_external_scopes(owner: &CountingExternalTargetOwner, expected: usize) {
     timeout(Duration::from_secs(2), async {
         loop {
@@ -477,7 +477,7 @@ async fn wait_for_external_scopes(owner: &CountingExternalTargetOwner, expected:
     .expect("external target scopes settle before the bounded test deadline");
 }
 
-/// 创建共用一个后端的服务和合法跨端点请求，便于精确控制后台 worker 时序。
+/// Create a service sharing one backend plus legitimate cross-endpoint requests, enabling precise control of background worker timing.
 fn service_for(
     mode: BackendMode,
 ) -> (
@@ -489,7 +489,7 @@ fn service_for(
     service_for_kind(mode, TransferKind::File)
 }
 
-/// 为目录逐项提交场景使用独立源类型，验证部分确认与 staging 字节分离。
+/// Use an independent source type for per-item directory commit scenarios, verifying separation of partial confirmation and staging bytes.
 fn service_for_kind(
     mode: BackendMode,
     kind: TransferKind,
@@ -502,7 +502,7 @@ fn service_for_kind(
     service_for_kind_with_timeout(mode, kind, TransferQueueOptions::default().shutdown_timeout)
 }
 
-/// 为生命周期测试注入短关闭预算，避免真实等待长达默认队列期限。
+/// Inject short shutdown budgets for lifecycle tests, avoiding real waits as long as default queue deadlines.
 /// @author kongweiguang
 fn service_for_kind_with_timeout(
     mode: BackendMode,
@@ -521,7 +521,7 @@ fn service_for_kind_with_timeout(
     service_for_kind_with_options(mode, kind, options)
 }
 
-/// 让清理边界测试单独限制历史容量，而不改变传输服务的其它预算。
+/// Let cleanup-boundary tests independently limit history capacity without changing other transfer-service budgets.
 ///
 /// @author kongweiguang
 fn service_for_kind_with_options(
@@ -550,7 +550,7 @@ fn service_for_kind_with_options(
     (service, backend, request, request_receiver)
 }
 
-/// 构造普通传输的精简终态记录，不持有拖动暂存，直接覆盖历史保留策略而无需运行异步后端。
+/// Build a condensed terminal record of a plain transfer without drag staging, directly covering history retention policy without running the async backend.
 ///
 /// @author kongweiguang
 fn terminal_record(kind: TransferFailureKind, sequence: u64) -> (TransferId, TransferRecord) {
@@ -610,7 +610,7 @@ fn terminal_record(kind: TransferFailureKind, sequence: u64) -> (TransferId, Tra
     )
 }
 
-/// 构造已确认前缀的取消中任务，隔离失败与暂存释放回执的时序。
+/// Build a cancelling task with confirmed prefix, isolating the timing of failure and staging-release receipts.
 ///
 /// @author kongweiguang
 fn cancelling_checkpoint_record() -> (
@@ -655,7 +655,7 @@ fn cancelling_checkpoint_record() -> (
     (id, record, checkpoint, ownership)
 }
 
-/// 取消与失败竞态以失败回执决定断点可信性，临时故障携带有效断点时仍可继续。
+/// In the cancel-vs-failure race the failure receipt decides checkpoint trustworthiness; with a valid checkpoint even transient failure remains continuable.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -691,7 +691,7 @@ async fn cancelled_failure_respects_checkpoint_revocation() {
     }
 }
 
-/// 已确认清理的暂存不能再支撑断点，即使释放回执晚于取消终态也不能展示继续。
+/// Staging whose cleanup is already confirmed can no longer back a checkpoint; even a release receipt later than the cancel terminal state must not display continuation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -729,7 +729,7 @@ async fn released_staging_revokes_checkpoint_before_and_after_cancellation() {
     }
 }
 
-/// 完整遍历零变更进入独立终态，提交回执摘要必须保持为空。
+/// A full traversal with zero changes enters its own terminal state; the commit-receipt summary must stay empty.
 #[tokio::test]
 async fn complete_directory_traversal_can_finish_unchanged_without_receipts() {
     let (service, _, mut request, _) =
@@ -750,7 +750,7 @@ async fn complete_directory_traversal_can_finish_unchanged_without_receipts() {
     assert!(!summary.retryable);
 }
 
-/// MCP 查询默认空闲阈值读取当前 SFTP policy，而不是队列创建时的旧副本。
+/// MCP queries read the current SFTP policy for the default idle threshold, not the stale copy from queue creation.
 /// @author kongweiguang
 #[tokio::test]
 async fn default_idle_timeout_tracks_live_sftp_policy_updates() {
@@ -768,7 +768,7 @@ async fn default_idle_timeout_tracks_live_sftp_policy_updates() {
     assert_eq!(service.default_idle_timeout_seconds(), 240);
 }
 
-/// 队列 worker 以记录中的入队快照准入；新任务读取热更新后的并发上限。
+/// Queue workers admit with the enqueue-time snapshot in the record; new tasks read the hot-updated concurrency limit.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -836,7 +836,7 @@ async fn queued_sftp_task_keeps_enqueue_concurrency_limit_after_update() {
         .expect("all queue workers are joined after their permits are released");
 }
 
-/// 新任务快照读取更新后的策略，而既有任务的 idle 预算始终保持入队时的值。
+/// New task snapshots read the updated policy, while existing tasks keep the idle budget value from enqueue time.
 /// @author kongweiguang
 #[tokio::test]
 async fn task_summary_freezes_effective_idle_timeout_at_enqueue() {
@@ -870,7 +870,7 @@ async fn task_summary_freezes_effective_idle_timeout_at_enqueue() {
     assert_eq!(second.effective_idle_timeout_seconds, Some(240));
 }
 
-/// 仅新增确认字节更新时间与速度，最终提交屏障可补齐已合并的最新进度快照。
+/// Only newly confirmed bytes update time and speed; the final commit barrier can backfill the merged latest progress snapshot.
 #[tokio::test]
 async fn task_summary_reports_real_progress_telemetry() {
     let (service, _, request, _) = service_for(BackendMode::ProgressTelemetry);
@@ -883,7 +883,7 @@ async fn task_summary_reports_real_progress_telemetry() {
     assert!(summary.last_progress_at.is_some());
 }
 
-/// 预读校验期间保持零传输字节并展示 Verifying，复制开始后切到 Transferring，终态清空阶段。
+/// Keep zero transferred bytes and show Verifying during pre-read validation; switch to Transferring once copying starts, and clear the phase at terminal state.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -913,7 +913,7 @@ async fn task_summary_projects_verification_then_transfer_phase_only_while_runni
     assert_eq!(terminal.phase, None);
 }
 
-/// 仅在目录完整遍历并确认无变化后释放外部 scope，不让测试文件传输冒充无变更目录结果。
+/// Release the external scope only after the directory is fully traversed and confirmed unchanged; test file transfers must never impersonate no-change directory results.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -942,7 +942,7 @@ async fn external_transfer_lease_is_released_after_confirmed_worker_cleanup() {
     assert_eq!(owner.scopes.load(Ordering::Acquire), 0);
 }
 
-/// 清理失败保留真实 owner；普通传输 retry 必须等待 cleanup 专用路径确认资源释放。
+/// Cleanup failure keeps the real owner; plain transfer retry must wait for the cleanup-dedicated path to confirm resource release.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1007,7 +1007,7 @@ async fn pending_cleanup_owner_is_retained_until_explicit_retry_succeeds() {
     assert_eq!(external_owner.scopes.load(Ordering::Acquire), 0);
 }
 
-/// 退出复用同一绝对 deadline 清理 owner；首次失败不丢句柄，后续 shutdown 可继续完成。
+/// Exit reuses the same absolute deadline to clean owners; the first failure never drops the handle and later shutdown may continue to completion.
 #[tokio::test]
 async fn shutdown_retries_pending_cleanup_without_losing_owner() {
     let (service, backend, mut request, _) = service_for(BackendMode::FailWithPendingCleanup);
@@ -1039,7 +1039,7 @@ async fn shutdown_retries_pending_cleanup_without_losing_owner() {
     assert_eq!(external_owner.scopes.load(Ordering::Acquire), 0);
 }
 
-/// 外部任务失败后的重试必须由当前工作区重新提供同一目标 lease，不从历史暗中保留凭据。
+/// Retry after external task failure must re-present the same target lease from the current workspace, never secretly retaining credentials from history.
 #[tokio::test]
 async fn external_retry_requires_and_retains_current_workspace_lease() {
     let (service, _, mut request, _) = service_for(BackendMode::FailBeforeCommit);
@@ -1066,7 +1066,7 @@ async fn external_retry_requires_and_retains_current_workspace_lease() {
     assert_eq!(owner.scopes.load(Ordering::Acquire), 0);
 }
 
-/// 同一主机和路径的任务仍按 pane 或工作台分开，重试继承来源且定向清理不影响其他来源。
+/// Tasks of the same host and path are still separated by pane or workbench; retry inherits the source and directed cleanup never affects other sources.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1131,7 +1131,7 @@ async fn origin_isolates_same_host_history_retry_and_clear() {
     }
 }
 
-/// 保留真实断点与暂存归属的暂停终态，即使历史上限达到零也不能被清理。
+/// Paused terminal states keep real checkpoints and staging ownership; even a zero history limit must never clean them.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1158,7 +1158,7 @@ async fn paused_history_survives_pruning_and_scoped_clear() {
     assert!(service.get(&id).await.unwrap().resumable);
 }
 
-/// 暂停任务只有旧 worker 退出后才能归档，归档必须保留检查点及暂存所有权。
+/// Paused tasks may only be archived after the old worker exits; archiving must preserve checkpoints and staging ownership.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1288,7 +1288,7 @@ async fn paused_archive_waits_for_worker_and_preserves_recovery_evidence() {
     service.shutdown().await.expect("queue shutdown");
 }
 
-/// 普通历史清理保留 CommitUnknown 与外部目标 scope，供用户核对真实提交结果。
+/// Plain history cleanup preserves CommitUnknown and external target scopes for user verification of real commit outcomes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1330,7 +1330,7 @@ async fn external_unknown_commit_scope_survives_history_cleanup_for_manual_readb
     assert_eq!(owner.scopes.load(Ordering::Acquire), 1);
 }
 
-/// 明确 no-change 回执可释放单项许可后继续遍历，且不伪造目录提交 receipt。
+/// An explicit no-change receipt releases the single-item permission before continuing traversal, and never fabricates a directory commit receipt.
 #[tokio::test]
 async fn confirmed_no_effect_item_can_finish_directory_unchanged() {
     let (service, _, request, _) = service_for_kind(
@@ -1355,7 +1355,7 @@ async fn confirmed_no_effect_item_can_finish_directory_unchanged() {
         .expect("finished worker is joined");
 }
 
-/// 无变更屏障线性化后迟到取消只能读取 Unchanged，不得反向覆盖最终结果。
+/// After the no-change barrier linearizes, a late cancel may only read Unchanged and must never overwrite the final result backwards.
 #[tokio::test]
 async fn no_changes_barrier_wins_over_late_cancel() {
     let (service, backend, request, _) = service_for_kind(
@@ -1387,7 +1387,7 @@ async fn no_changes_barrier_wins_over_late_cancel() {
     );
 }
 
-/// 遍历尚未完成时收到取消只能结束为 Cancelled，不能把未检查完整的目录标为无变更。
+/// A cancel arriving before traversal completes can only end as Cancelled; incompletely checked directories must never be marked unchanged.
 #[tokio::test]
 async fn cancellation_during_directory_traversal_cannot_be_unchanged() {
     let (service, backend, request, _) =
@@ -1411,7 +1411,7 @@ async fn cancellation_during_directory_traversal_cannot_be_unchanged() {
     assert_ne!(summary.status, TransferStatus::Unchanged);
 }
 
-/// 在有界时间内观察权威队列快照，避免依赖可能丢失的广播事件推进断言。
+/// Observe authoritative queue snapshots within bounded time instead of relying on potentially lost broadcast events to advance assertions.
 async fn wait_for_status(
     service: &TransferService,
     id: &kerminal_domain::identity::TransferId,
@@ -1435,7 +1435,7 @@ async fn wait_for_status(
     .expect("queue reaches expected status");
 }
 
-/// 在受控后端暂停时读取指定运行阶段，避免只观察到已合并的最终快照。
+/// Read the specified run phase while the controlled backend pauses, avoiding observing only the merged final snapshot.
 ///
 /// @author kongweiguang
 async fn wait_for_phase(
@@ -1457,7 +1457,7 @@ async fn wait_for_phase(
 }
 
 #[tokio::test]
-/// 提交请求排队等待许可时取消必须赢得线性化顺序，后端不得执行 rename。
+/// Cancel while the commit request queues for permission must win the linearization order; the backend must not execute rename.
 async fn cancellation_before_commit_acknowledgment_keeps_destination_unmodified() {
     let (service, backend, request, enqueued) =
         service_for(BackendMode::CancelBeforeAcknowledgment);
@@ -1479,7 +1479,7 @@ async fn cancellation_before_commit_acknowledgment_keeps_destination_unmodified(
 }
 
 #[tokio::test]
-/// 当前目标项取消被延迟到回执，最终屏障应让成功结果赢得竞态。
+/// Cancellation of the current target item is deferred to the receipt; the final barrier should let the success result win the race.
 async fn cancellation_during_final_item_is_deferred_and_final_receipt_wins() {
     let (service, backend, request, enqueued) = service_for(BackendMode::CancelAfterAcknowledgment);
     let task = service.enqueue(request).await.expect("request is accepted");
@@ -1497,7 +1497,7 @@ async fn cancellation_during_final_item_is_deferred_and_final_receipt_wins() {
 }
 
 #[tokio::test]
-/// 目录合并已确认一项后取消，队列保留该项摘要并禁止将部分传输安全重试。
+/// Cancelling after one directory item is confirmed keeps that item summary and forbids safe retry of the partial transfer.
 async fn cancellation_between_directory_items_keeps_confirmed_partial_summary() {
     let (service, backend, request, enqueued) =
         service_for_kind(BackendMode::CancelBetweenItems, TransferKind::Directory);
@@ -1523,7 +1523,7 @@ async fn cancellation_between_directory_items_keeps_confirmed_partial_summary() 
 }
 
 #[tokio::test]
-/// 已收到目录项回执后发生明确失败，投影真实部分结果而不标成提交未知。
+/// A definite failure after directory item receipts were received projects the real partial result instead of marking commit-unknown.
 async fn known_failure_after_directory_receipt_keeps_partial_summary() {
     let (service, backend, request, enqueued) =
         service_for_kind(BackendMode::FailAfterFirstReceipt, TransferKind::Directory);
@@ -1543,7 +1543,7 @@ async fn known_failure_after_directory_receipt_keeps_partial_summary() {
 }
 
 #[tokio::test]
-/// rename 已执行但回执丢失必须收敛到不可重试的 CommitUnknown，而不能伪报成功。
+/// A lost receipt after rename execution must converge to non-retryable CommitUnknown, never faking success.
 async fn successful_rename_with_lost_receipt_is_commit_unknown_and_not_retryable() {
     let (service, backend, request, enqueued) = service_for(BackendMode::LoseCommitReceipt);
     let task = service.enqueue(request).await.expect("request is accepted");
@@ -1564,7 +1564,7 @@ async fn successful_rename_with_lost_receipt_is_commit_unknown_and_not_retryable
     assert_eq!(retry_error.public_code(), PublicErrorCode::OutcomeUnknown);
 }
 
-/// 终态清理先 join worker，再移除无需人工核对的普通历史记录。
+/// Terminal-state cleanup joins the worker first, then removes plain history records needing no manual verification.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1616,7 +1616,7 @@ async fn clear_completed_joins_worker_before_removing_ordinary_terminal_history(
         .expect("cleared worker was already joined");
 }
 
-/// 历史清理等待 worker 所有权锁受绝对 deadline 约束，超时后可重试并完成 join。
+/// History cleanup waits on the worker ownership lock bounded by an absolute deadline; after timeout it can retry and complete the join.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1648,7 +1648,7 @@ async fn clear_completed_lock_contention_keeps_worker_owner_for_retry() {
     assert!(service.get(&task.id).await.is_err());
 }
 
-/// 用户取消锁等待阶段的清理后，历史记录仍可查询并能在释放锁后再次清理。
+/// After the user cancels cleanup in the lock-waiting phase, the history record stays queryable and can be cleaned again once the lock releases.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1690,7 +1690,7 @@ async fn clear_completed_cancellation_before_deletion_preserves_history_for_retr
     assert!(service.get(&task.id).await.is_err());
 }
 
-/// 清理只选择可移除的终态，不能让活动传输消失或影响后续取消。
+/// Cleanup only selects removable terminal states; active transfers must never disappear nor subsequent cancellation be affected.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1725,8 +1725,8 @@ async fn clear_completed_leaves_active_transfer_available() {
         .expect("cancelled active worker is joined during cleanup");
 }
 
-/// 历史容量仅裁剪最旧的普通终态，CommitUnknown 必须保留到人工核对。
-/// 裁剪当下同步移除拖出标记，后台无人读取列表时也不得积累孤立缓存。
+/// History capacity only trims the oldest plain terminal states; CommitUnknown must be retained until manual verification.
+/// Trimming synchronously removes drag-out marks; orphan caches must not accumulate even when nobody reads the list in the background.
 ///
 /// @author kongweiguang
 #[test]
@@ -1760,7 +1760,7 @@ fn history_pruning_retains_unknown_commit_beyond_ordinary_limit() {
     assert_eq!(receiver.try_recv(), Ok(TransferQueueEvent::Changed));
 }
 
-/// 清理已结束任务直接释放其拖出标记，不要求打开文件面板或调用列表查询。
+/// Cleaning finished tasks directly releases their drag-out marks, requiring neither file-panel opening nor list queries.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1791,7 +1791,7 @@ async fn clear_completed_releases_drag_markers_without_a_list_observer() {
     assert!(!service.is_drag_staging(&id));
 }
 
-/// 列表以入队序号倒序返回，不能依赖随机 UUID 或任务终态推测最近顺序。
+/// Lists return in reverse enqueue-sequence order, never relying on random UUIDs or task terminal states to infer recency.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1815,7 +1815,7 @@ async fn transfer_list_returns_newest_enqueued_first() {
     assert_eq!(ids, vec![third_id, second_id, first_id]);
 }
 
-/// 在提交控制请求排队前完成 shutdown 取消，验证 worker 收到撤销后不会触发目标写入。
+/// Complete shutdown cancellation before commit-control requests queue, verifying workers never trigger target writes after revocation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1844,7 +1844,7 @@ async fn shutdown_cancels_and_joins_precommit_worker() {
     assert!(!backend.rename_applied.load(Ordering::Acquire));
 }
 
-/// 关闭 deadline 不会丢弃已提交的执行 future；未收到真实后端结果时保留 Committing 并报告清理超时。
+/// The shutdown deadline never drops committed execution futures; without a real backend result it keeps Committing and reports cleanup timeout.
 #[tokio::test]
 async fn shutdown_deadline_keeps_unacknowledged_commit_active_and_can_resume_join() {
     let (service, backend, request, enqueued) = service_for(BackendMode::CancelAfterAcknowledgment);
@@ -1874,7 +1874,7 @@ async fn shutdown_deadline_keeps_unacknowledged_commit_active_and_can_resume_joi
 }
 
 #[tokio::test]
-/// 锁竞争受同一绝对关闭期限约束；再次关闭继续持有的 worker 清理并完成取消。
+/// Lock contention is bounded by the same absolute shutdown deadline; closing again continues cleaning the held worker and completes cancellation.
 async fn shutdown_lock_contention_times_out_and_a_later_pass_joins_worker() {
     let (service, backend, request, _enqueued) =
         service_for(BackendMode::CancelBeforeAcknowledgment);
@@ -1908,7 +1908,7 @@ async fn shutdown_lock_contention_times_out_and_a_later_pass_joins_worker() {
     assert!(!backend.rename_applied.load(Ordering::Acquire));
 }
 
-/// worker 确认开始后再触发 panic，验证 JoinError 被保留且重复 shutdown 不伪报成功。
+/// Trigger panic only after the worker confirms start, verifying JoinError is preserved and repeated shutdown never fakes success.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1938,7 +1938,7 @@ async fn shutdown_retains_worker_join_failure_across_retries() {
     );
 }
 
-/// 数据提交成功后仍保留清理 owner；错配释放不得丢 owner，重试成功后才清理历史与凭据。
+/// Cleanup owners are kept after successful data commit; mismatched release must not drop the owner, and only successful retry cleans history and credentials.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2034,7 +2034,7 @@ async fn successful_transfer_projects_pending_cleanup_until_matching_owner_relea
     assert_eq!(external_owner.scopes.load(Ordering::Acquire), 0);
 }
 
-/// 队列变更事件只唤醒订阅者，状态必须从服务端权威列表重新读取。
+/// Queue change events only wake subscribers; state must be re-read from the server-authoritative list.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2064,7 +2064,7 @@ async fn transfer_change_wakeup_is_followed_by_authoritative_list_state() {
         .expect("test queue worker is joined before the test ends");
 }
 
-/// 大量源摘要进度必须经过真实队列广播；丢帧仍只要求重读任务，不能要求读取文件目录。
+/// Massive source-summary progress must pass through real queue broadcast; dropped frames still only require re-reading tasks, never reading the file directory.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2113,7 +2113,7 @@ async fn transfer_verification_lag_only_requests_queue_snapshot() {
     service.shutdown().await.expect("test worker is joined");
 }
 
-/// 完成、清理及其广播都落在丢帧窗口时，空快照不能掩盖已确认提交；订阅各自只补偿一次。
+/// When completion, cleanup, and their broadcasts all fall inside the dropped-frame window, empty snapshots must not mask confirmed commits; each subscriber compensates only once.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2158,7 +2158,7 @@ async fn transfer_completed_and_cleared_during_lag_requires_one_resync_per_subsc
     service.shutdown().await.expect("test worker is joined");
 }
 
-/// 裁剪通知若晚于已有的 Changed，删除后的第二个唤醒必须携带可观察的代次变化。
+/// If the trim notification arrives after an existing Changed, the second wake after deletion must carry an observable generation change.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2193,7 +2193,7 @@ async fn transfer_history_pruning_wakes_subscription_after_existing_change() {
     assert_eq!(rows[0].id, new_id);
 }
 
-/// 人工归档移除活终态时也可能抹去提交事实，必须与清理和容量裁剪使用相同的补偿代次。
+/// Manual archiving that removes live terminal states may also erase commit facts; it must use the same compensation generation as cleanup and capacity trimming.
 ///
 /// @author kongweiguang
 #[tokio::test]

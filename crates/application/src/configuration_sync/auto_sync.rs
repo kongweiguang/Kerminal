@@ -1,7 +1,8 @@
-//! 后台自动同步协调器：订阅配置变更防抖同步并按周期静默拉取远端更新。
+//! Backend automatic synchronization coordinator: Subscribes to changes in configuration, debounces synchronization, and periodically silently fetches updates from the remote server.
 //!
-//! 协调器在桌面组合根生命周期内托管，复用共享 `ApplicationTaskExecutor` 与
-//! 绝对关闭截止时间，绝不在 UI 层自建运行时或阻塞终端操作。
+//! The coordinator is hosted within the desktop composition lifecycle. It utilizes shared
+//! `ApplicationTaskExecutor` and absolute shutdown deadlines, and never operates at the UI level or
+//! blocks any terminal operations.
 //!
 //! @author kongweiguang
 
@@ -19,16 +20,16 @@ use crate::{
     configuration_sync::{ConfigurationSyncService, SyncOutcome},
 };
 
-/// 启动完成后的首次静默同步延迟，避免与窗口首帧和初始化竞争。
+/// The first silent synchronization after startup is delayed to avoid competing with the first frame of the window and initialization processes.
 const STARTUP_SYNC_DELAY: Duration = Duration::from_secs(3);
-/// 本地配置变更触发自动同步的防抖窗口，合并连续编辑保存。
+/// The debounce period is set to trigger automatic synchronization when local configurations change, allowing for seamless merging of continuously edited and saved changes.
 const LOCAL_CHANGE_DEBOUNCE: Duration = Duration::from_secs(5);
-/// 周期轮询唤醒检查的最小步进，用于响应用户动态调整同步频率。
+/// The minimum step for periodic polling and wake-up checks, used to respond to users' dynamic adjustments to synchronization frequencies.
 const SCHEDULER_TICK_CAP: Duration = Duration::from_secs(30);
-/// 后台同步本地落盘后抑制自身文件监控回声的窗口，避免拉取远端后 5 秒内再白跑一次轮询。
+/// A window that persists to disk in the background to suppress the monitoring echo of its own files, preventing unnecessary polling within 5 seconds after pulling data from the remote server.
 const SELF_APPLY_ECHO_SUPPRESS: Duration = Duration::from_millis(1_500);
 
-/// 管理单个后台自动同步循环的句柄；支持外部变更通知与带截止时间的优雅关闭。
+/// Manages the handle of a single backend automatic synchronization cycle; supports external change notifications and graceful shutdown with a deadline.
 pub struct AutoSyncCoordinator {
     cancellation: CancellationToken,
     local_change_notify: Arc<Notify>,
@@ -36,7 +37,7 @@ pub struct AutoSyncCoordinator {
 }
 
 impl AutoSyncCoordinator {
-    /// 启动后台自动同步循环；实际是否联网同步由最新 `SyncStatusSnapshot` 实时门禁决定。
+    /// Start the background automatic synchronization cycle; whether actual network synchronization occurs is determined by the latest `SyncStatusSnapshot` real-time gate control system.
     ///
     /// @author kongweiguang
     pub fn start(
@@ -58,12 +59,12 @@ impl AutoSyncCoordinator {
         }
     }
 
-    /// 显式提示本机有需要防抖同步的变更（例如 Vault 凭据或偏好更新）。
+    /// Explicitly indicates that there are changes in the local system that require debounce synchronization (such as Vault secrets or preference updates).
     pub fn notify_local_change(&self) {
         self.local_change_notify.notify_one();
     }
 
-    /// 在共享关闭截止时间前取消并等待后台循环退出；超时保留句柄不假装已回收。
+    /// Cancel before the shared resource closure deadline and wait for the background loop to exit; if there is a timeout, keep the handle instead of pretending it has been reclaimed.
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
@@ -89,7 +90,7 @@ impl AutoSyncCoordinator {
     }
 }
 
-/// 驱动启动首次同步、变更防抖同步与定时周期拉取的单飞事件循环。
+/// It debounces the initial synchronization of driver startup, as well as changes to the debounce synchronization and timing cycles for pulling single-flight events.
 async fn run_auto_sync_loop(
     sync_service: ConfigurationSyncService,
     changes: ConfigurationChangeService,
@@ -161,7 +162,7 @@ async fn run_auto_sync_loop(
     }
 }
 
-/// 仅对可能参与同步的配置与凭据路径触发防抖，忽略日志、内部同步状态和缓存。
+/// Debounce is only applied to configurations and credential paths that may be involved in synchronization. Logs, internal synchronization status, and caches are ignored.
 fn is_syncable_watch_path(path: &str) -> bool {
     let normalized = path.replace('\\', "/");
     let normalized = normalized.trim_start_matches("./").trim_start_matches('/');
@@ -173,7 +174,7 @@ fn is_syncable_watch_path(path: &str) -> bool {
         || normalized.starts_with("workflows/")
 }
 
-/// 读取当前同步周期配置；未启用或读取失败时回退安全长间隔。
+/// Read the current synchronization cycle configuration; if it is not enabled or reading fails, revert to a secure long interval.
 async fn resolve_poll_interval(sync_service: &ConfigurationSyncService) -> Duration {
     match sync_service.status().await {
         Ok(status) if status.enabled && status.preferences.schedule.auto_sync => {
@@ -183,9 +184,9 @@ async fn resolve_poll_interval(sync_service: &ConfigurationSyncService) -> Durat
     }
 }
 
-/// 后台静默同步只在已启用、开启自动同步、可写、无待处理冲突且无未知结果时执行。
+/// The background silent synchronization only occurs when the following conditions are met: synchronization is enabled, automatic synchronization is activated, the device is writable, there are no pending conflicts, and no unknown results have been encountered.
 ///
-/// 返回 `true` 表示本次同步向本地磁盘写入或删除了配置，调用方据此短窗抑制自身文件监控回声。
+/// Returning `true` indicates that the synchronization operation successfully wrote or deleted the configuration files on the local disk. This allows the caller to reduce the burden of monitoring their own files.
 async fn try_background_sync(
     sync_service: &ConfigurationSyncService,
     cancellation: CancellationToken,

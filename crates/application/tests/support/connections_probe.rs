@@ -1,4 +1,4 @@
-//! 未保存连接探测用例的外置单元测试。
+//! External unit tests for use cases where connection detection has not been saved.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use crate::connections::credentials::SecretValue;
 use crate::connections::management::HostRouteSettings;
 use std::path::PathBuf;
 
-/// 构造不会访问任何资源的合法 SSH 草稿，测试探测计划本身的边界。
+/// The construction process does not access any resources, thereby verifying the boundaries of the test detection plan itself.
 ///
 /// @author kongweiguang
 fn ssh_draft(mode: HostAuthenticationMode) -> HostDraft {
@@ -46,7 +46,7 @@ fn ssh_draft(mode: HostAuthenticationMode) -> HostDraft {
     }
 }
 
-/// 显式无认证探测投影为 NoAuth；普通密码留空仍拒绝，NoAuth 也不接受任何认证秘密槽位。
+/// Explicit NoAuth detection is denoted as “NoAuth”. Using an ordinary password still results in rejection; NoAuth does not accept any authentication credentials for secret slots either.
 /// @author kongweiguang
 #[test]
 fn probe_plan_supports_no_auth_and_rejects_secret_slots() {
@@ -91,7 +91,7 @@ fn probe_plan_supports_no_auth_and_rejects_secret_slots() {
     }
 }
 
-/// 以 request 构造器减少测试关注点，默认不提供凭据。
+/// The request constructor helps to reduce the number of test concerns. By default, credentials are not provided.
 fn request(draft: HostDraft, changes: Vec<HostCredentialChange>) -> ConnectionProbeRequest {
     ConnectionProbeRequest {
         draft,
@@ -100,7 +100,7 @@ fn request(draft: HostDraft, changes: Vec<HostCredentialChange>) -> ConnectionPr
     }
 }
 
-/// 用自有字符串创建一次性秘密，保持探测 fixture 与零化凭据接口一致。
+/// Create one-time secrets using custom strings. Ensure that the detection fixtures are consistent with those used for zeroing credentials.
 #[test]
 fn probe_plan_uses_ephemeral_reference_for_new_password() {
     let built = build_probe_target(request(
@@ -129,7 +129,7 @@ fn probe_plan_uses_ephemeral_reference_for_new_password() {
     assert!(!format!("{:?}", built.transient_credentials[0]).contains("test secret"));
 }
 
-/// 临时连接探测沿用主机草稿中的 SSH 安全选项，避免探测与保存后的 profile 分叉。
+/// The temporary connection detection uses the same SSH security settings as those in the host draft file. This ensures that the detection results do not conflict with the saved profile data.
 #[test]
 fn ssh_probe_plan_preserves_host_security_options() {
     let mut draft = ssh_draft(HostAuthenticationMode::Agent);
@@ -143,7 +143,7 @@ fn ssh_probe_plan_preserves_host_security_options() {
     );
 }
 
-/// 确认 RDP 可用性探测不会把输入的秘密放进客户端或网络目标。
+/// Confirm that the RDP availability check does not involve submitting any sensitive information to the client or network targets.
 #[test]
 fn probe_plan_drops_rdp_password_without_client_or_network_payload() {
     let mut draft = ssh_draft(HostAuthenticationMode::Agent);
@@ -168,7 +168,7 @@ fn probe_plan_drops_rdp_password_without_client_or_network_payload() {
     assert!(built.profile.rdp_password.is_none());
 }
 
-/// 客户端模式必须随草稿进入适配器；只有内置模式的共享目录参与测试校验。
+/// The client mode must be enabled when using the draft mode to connect to the adapter. Only the shared directories in the built-in mode are involved in the testing process.
 /// @author kongweiguang
 #[test]
 fn rdp_probe_plan_preserves_mode_and_ignores_external_folder_draft() {
@@ -194,7 +194,7 @@ fn rdp_probe_plan_preserves_mode_and_ignores_external_folder_draft() {
     assert_eq!(built.rdp_client_mode, RdpClientMode::External);
 }
 
-/// 确保 SFTP 探测只传递已校验的起始目录，未配置时与 UI 一致指向根目录。
+/// Make sure that SFTP detection only transmits the verified root directory. If this option is not configured, it will point to the root directory, which is consistent with the UI setting.
 ///
 /// @author kongweiguang
 #[test]
@@ -223,7 +223,7 @@ fn sftp_probe_plan_carries_normalized_start_directory_and_root_default() {
     );
 }
 
-/// SSH 仅在草稿启用可选 SFTP 时附带子系统探测，并复用同一已校验的起始路径。
+/// SSH only includes subsystem detection when SFTP is also enabled as an option. Additionally, the same verified initial path is reused throughout the process.
 /// @author kongweiguang
 #[test]
 fn ssh_probe_plan_records_optional_sftp_check_and_directory() {
@@ -245,7 +245,7 @@ fn ssh_probe_plan_records_optional_sftp_check_and_directory() {
     assert!(disabled.sftp_remote_start_directory.is_none());
 }
 
-/// Serial 前置错误用稳定字段 ID 定位，设备和波特率无效时均不进入传输后端。
+/// Serial initialization errors are identified using stable field IDs. When the device or baud rate is invalid, transmission will not proceed to the backend stage.
 /// @author kongweiguang
 #[test]
 fn serial_probe_input_issues_identify_the_invalid_field() {
@@ -266,7 +266,7 @@ fn serial_probe_input_issues_identify_the_invalid_field() {
     );
 }
 
-/// 拒绝 probe 路径绕过保存规则进入 SFTP adapter，避免探测语义与重开配置不一致。
+/// Rejected. The probe path attempted to bypass the existing rules and access the SFTP adapter. This could lead to inconsistencies between the detected conditions and the actual configuration requirements.
 ///
 /// @author kongweiguang
 #[test]

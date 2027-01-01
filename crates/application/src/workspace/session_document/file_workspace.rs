@@ -1,10 +1,10 @@
-//! 文件工作区将目录和文档放在同一持久 owner 内，未知字段仍由原始文档按稳定 ID 合并。
+//! The file workspace places directories and documents within the same persistent owner. Unknown fields are still merged by the original document using a stable ID.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 内部标签与旧来源别名分开，关闭文档不会丢失仍需核对的传输来源。
+/// Internal tags are separated from the old source aliases. If the document is closed, the transmission sources that still need verification will not be lost.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileWorkspaceState {
     pub items: Vec<FileWorkspaceItem>,
@@ -12,7 +12,7 @@ pub struct FileWorkspaceState {
     pub source_tab_ids: Vec<TabId>,
 }
 
-/// 文档保留自己的权限与入口语义，不能因为同机聚合而扩大写权限。
+/// The document retains its own permissions and access rights. These rights cannot be expanded due to integration with other machines.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileWorkspaceItem {
     Directory {
@@ -30,7 +30,7 @@ pub enum FileWorkspaceItem {
 }
 
 impl FileWorkspaceItem {
-    /// 让运行态按内部身份持有资源，避免标签重排后误操作另一个文档。
+    /// Let the running state maintain resources according to their internal identities, thereby avoiding misoperations due to changes in tags or other factors.
     /// @author kongweiguang
     pub fn id(&self) -> &TabId {
         match self {
@@ -38,7 +38,7 @@ impl FileWorkspaceItem {
         }
     }
 
-    /// 路径只是持久描述，实际访问必须由 owner 的精确 target 解析。
+    /// The path is merely a persistent description; actual access to the resource must be done through the exact target specified by the owner.
     /// @author kongweiguang
     pub fn path(&self) -> &str {
         match self {
@@ -48,20 +48,20 @@ impl FileWorkspaceItem {
 }
 
 impl FileWorkspaceState {
-    /// 只返回显式活动项，缺失选择时不猜测首个文档或改变恢复焦点。
+    /// Only explicitly active items are returned. If a choice is missing, no guess is made regarding the first document to be restored, and the focus remains unchanged.
     /// @author kongweiguang
     pub fn active_item(&self) -> Option<&FileWorkspaceItem> {
         let id = self.active_item_id.as_ref()?;
         self.items.iter().find(|item| item.id() == id)
     }
 
-    /// 目录面板和检索共用同一活动引用，不各自维护索引产生漂移。
+    /// The directory panel and the search function share the same active reference. As a result, there is no need for separate indexing, thereby avoiding any index drift.
     /// @author kongweiguang
     pub fn active_path(&self) -> Option<&str> {
         self.active_item().map(FileWorkspaceItem::path)
     }
 
-    /// 宿主必须保留目录入口且引用指向本 owner；损坏描述拒绝恢复，codec 不凭空创建资源。
+    /// The host must retain the directory entry and ensure that the reference points to this owner. Damage descriptions cannot be restored, and the codec does not create resources out of thin air.
     /// @author kongweiguang
     pub fn validate(&self) -> Result<(), WorkspaceSessionInvalidReason> {
         if !self
@@ -110,7 +110,7 @@ impl FileWorkspaceState {
     }
 }
 
-/// 版本必须显式声明，未知状态不降级为空工作区后覆盖原始材料。
+/// The version must be explicitly declared. Unknown states will not be downgraded to an empty workspace, and the original materials will be overwritten.
 /// @author kongweiguang
 pub(super) fn decode_state(
     object: &Map<String, Value>,
@@ -169,7 +169,7 @@ pub(super) fn decode_state(
     Ok(state)
 }
 
-/// 依稳定 ID 而非数组位置合并未知字段，重排和关闭内部标签不会串用扩展信息。
+/// Unknown fields are merged based on stable IDs, rather than array positions. Reordering and closing internal tags do not affect the extended information.
 /// @author kongweiguang
 pub(super) fn merge_state(
     existing: Option<&Value>,

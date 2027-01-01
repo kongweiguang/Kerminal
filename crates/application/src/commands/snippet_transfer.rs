@@ -1,4 +1,4 @@
-//! 旧 JSON v1 片段的预览、脱敏导出与可恢复批量导入用例。
+//! Use cases for previewing, masking and exporting old JSON v1 segments, as well as restoring them in bulk.
 //!
 //! @author kongweiguang
 
@@ -22,21 +22,21 @@ use super::{
     SnippetRepository,
 };
 
-/// 仓储一次接收完整定义列表，负责 journal、顺序追加及文件 CreateNew 的原子提交。
+/// The storage system receives a complete list of definitions at once, and is responsible for handling operations such as journaling, sequential addition, and atomic submission of files using the CreateNew function.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SnippetImportBatchRequest {
     pub batch_id: String,
     pub definitions: Vec<SnippetDefinition>,
 }
 
-/// 已确认提交的文件身份，顺序与本批所选项目一致。
+/// The identity of the submitted file has been confirmed. Its order of execution matches that of the selected projects in this batch.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SnippetImportReceipt {
     pub batch_id: String,
     pub imported_ids: Vec<String>,
 }
 
-/// 仅返回可证明的提交结果；未知结果必须先查询，不得自动重放文件写入。
+/// Only those submission results that can be verified will be returned. Unknown results must be investigated first; no automatic replay of file writes is allowed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SnippetImportBatchState {
     NotCommitted,
@@ -44,7 +44,7 @@ pub enum SnippetImportBatchState {
     OutcomeUnknown,
 }
 
-/// 预览只返回通过结构与领域校验的候选，定义 ID 已新建且不复用导出源身份。
+/// The preview only shows candidates that pass the structure and domain validation checks. The defined IDs have been created, and the source identities are no longer used for export.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SnippetImportCandidate {
     pub source_index: usize,
@@ -52,21 +52,21 @@ pub struct SnippetImportCandidate {
     pub title_conflicts: bool,
 }
 
-/// 导入预览的安全诊断不回显命令正文、变量值或解析器错误内容。
+/// The preview of the imported security diagnostics does not display the actual commands, variable values, or any errors that occur during parsing.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SnippetImportIssue {
     pub source_index: Option<usize>,
     pub message: String,
 }
 
-/// 预览同时保留有效候选和无效行说明，用户可以只选择本次确认的有效项。
+/// The preview also retains information about both valid and invalid entries. Users can choose to confirm only the valid options.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SnippetImportPreview {
     pub candidates: Vec<SnippetImportCandidate>,
     pub issues: Vec<SnippetImportIssue>,
 }
 
-/// 读取用户目录生成兼容 JSON v1 文件，不导出内置项、运行值、收藏或使用统计。
+/// Reads the user directory to generate JSON v1-compatible files. Does not export built-in items, running values, favorites, or usage statistics.
 /// @author kongweiguang
 pub async fn export_user_snippets_json(repository: &dyn SnippetRepository) -> AppResult<String> {
     let items = list_all_user_snippets(repository).await?;
@@ -89,13 +89,13 @@ pub async fn export_user_snippets_json(repository: &dyn SnippetRepository) -> Ap
 }
 
 impl CommandsService {
-    /// 只读解析旧 JSON v1，生成新 ID 并比对真实用户目录；预览本身不会写入文件。
+    /// Parse the old JSON v1 format only, generate new IDs, and compare them with the actual user directories. The preview process does not involve any writing to the file.
     pub async fn preview_snippet_import(&self, source: &str) -> AppResult<SnippetImportPreview> {
         let existing = list_all_user_snippets(self.snippets.as_ref()).await?;
         Ok(preview_document(source, &existing))
     }
 
-    /// 复核所选定义后委托同一个专用 journal；失败或未知提交不会由应用层逐文件重试。
+    /// After reviewing the selected definitions, the same dedicated journal is used for submission. Failed or unknown submissions will not be retried at the application level, one by one.
     pub async fn import_snippet_batch(
         &self,
         request: SnippetImportBatchRequest,
@@ -104,7 +104,7 @@ impl CommandsService {
         self.snippets.commit_import_batch(request).await
     }
 
-    /// 对写入结果不明的导入只回读 journal 状态，避免重复创建同一批文件。
+    /// For imports with unknown write results, only the journal status should be read-back to avoid creating the same files repeatedly.
     pub async fn snippet_import_batch_status(
         &self,
         batch_id: String,
@@ -113,13 +113,13 @@ impl CommandsService {
         self.snippets.import_batch_status(batch_id).await
     }
 
-    /// 导出只包含当前用户片段，并在 JSON v1 边界移除敏感变量默认值和建议值。
+    /// The exported file only contains the segments related to the current user. All sensitive variables are set to default values, and any recommended values are removed from the JSON structure according to JSON v1 standards.
     pub async fn export_user_snippets(&self) -> AppResult<String> {
         export_user_snippets_json(self.snippets.as_ref()).await
     }
 }
 
-/// 导出和冲突预览必须看见完整用户目录；普通页面仍可请求较小的显示分页。
+/// For exporting and previewing conflicts, it’s necessary to have access to the entire user directory. For regular pages, smaller-sized pagination options can still be requested.
 async fn list_all_user_snippets(
     repository: &dyn SnippetRepository,
 ) -> AppResult<Vec<SnippetCatalogItem>> {
@@ -132,7 +132,7 @@ async fn list_all_user_snippets(
         .await
 }
 
-/// 解析 legacy JSON v1，逐行拒绝无效条目而不让坏行伪装成可导入定义。
+/// Parses legacy JSON v1 format. Invalid entries are rejected line by line, ensuring that only valid entries can be imported as valid definitions.
 /// @author kongweiguang
 fn preview_document(source: &str, existing: &[SnippetCatalogItem]) -> SnippetImportPreview {
     if source.len() > MAX_SNIPPET_TRANSFER_BYTES {
@@ -179,7 +179,7 @@ fn preview_document(source: &str, existing: &[SnippetCatalogItem]) -> SnippetImp
     preview
 }
 
-/// 比较目录标题时统一大小写并折叠首尾及连续空白，避免仅格式差异绕过重名提示。
+/// When comparing directory titles, all letters are treated as lowercase. Leading and trailing characters, as well as consecutive spaces, are also folded into one line. This prevents issues caused by differences in formatting alone, which could lead to confusion regarding the proper handling of duplicate names.
 fn normalize_title(title: &str) -> String {
     title
         .split_whitespace()
@@ -188,7 +188,7 @@ fn normalize_title(title: &str) -> String {
         .to_lowercase()
 }
 
-/// 验证旧 transfer candidate 并生成新用户 ID；导出源 ID 不作为可写身份接收。
+/// Verified the old transfer candidate and generated a new user ID. The original ID will not be accepted as a writable identity.
 fn parse_candidate(value: &Value, source_index: usize) -> Result<SnippetDefinition, &'static str> {
     let Some(object) = value.as_object() else {
         return Err("不是对象");
@@ -241,7 +241,7 @@ fn parse_candidate(value: &Value, source_index: usize) -> Result<SnippetDefiniti
         command,
         description: Some(text(object.get("description"))),
         tags,
-        // 存储适配器在批次锁内将导入项追加到目录末尾并保留请求次序。
+        // The storage adapter will add the imported items to the end of the directory during batch locking, while maintaining the order of the requests.
         sort_order: source_index as i64,
         scope,
         category: Some(or_default_text(object.get("category"), "custom")),
@@ -257,7 +257,7 @@ fn parse_candidate(value: &Value, source_index: usize) -> Result<SnippetDefiniti
     Ok(definition)
 }
 
-/// 保留旧前端默认空变量数组的行为，同时严格校验有内容的变量类型和安全值。
+/// It maintains the behavior of retaining the default empty variable array used in the old frontend. At the same time, it strictly verifies the types and security values of variables that contain content.
 fn parse_variables(value: Option<&Value>) -> Result<Vec<SnippetVariable>, &'static str> {
     let Some(rows) = value.and_then(Value::as_array) else {
         return Ok(Vec::new());
@@ -265,7 +265,7 @@ fn parse_variables(value: Option<&Value>) -> Result<Vec<SnippetVariable>, &'stat
     rows.iter().map(parse_variable).collect()
 }
 
-/// 解析单个变量，避免不完整的 transfer 字段在执行时被当作可信输入。
+/// Parse each variable individually to prevent incomplete transfer fields from being accepted as valid input during execution.
 fn parse_variable(value: &Value) -> Result<SnippetVariable, &'static str> {
     let Some(object) = value.as_object() else {
         return Err("变量定义无效或包含敏感默认值");
@@ -331,7 +331,7 @@ fn parse_variable(value: &Value) -> Result<SnippetVariable, &'static str> {
     Ok(variable)
 }
 
-/// 绑定数组缺失时兼容旧 JSON v1 空值，存在的绑定则必须有受支持的类型。
+/// When arrays are bound, compatibility with the old JSON v1 format for null values is ensured. For bound elements, the types must be supported by the system.
 fn parse_context_bindings(
     value: Option<&Value>,
 ) -> Result<Vec<SnippetContextBinding>, &'static str> {
@@ -356,7 +356,7 @@ fn parse_context_bindings(
         .collect()
 }
 
-/// 把受选用户定义写入 JSON v1 结构，并清除敏感变量默认值及建议值。
+/// The data defined by the selected users will be written into the JSON v1 structure. All default values and recommended values for sensitive variables will also be cleared.
 /// @author kongweiguang
 fn export_candidate(item: &SnippetCatalogItem) -> SnippetTransferCandidate {
     let variables = item
@@ -370,7 +370,7 @@ fn export_candidate(item: &SnippetCatalogItem) -> SnippetTransferCandidate {
                 description: variable.description.clone(),
                 kind: variable.kind,
                 required: variable.required,
-                // 旧 JSON v1 会省略敏感 defaultValue；普通缺省值仍按旧格式输出 null。
+                // In the old JSON v1 format, sensitive fields are omitted, and all fields have a default value of “default”. For ordinary fields, the value “null” is still used as the default value.
                 default_value: (!sensitive).then(|| variable.default_value.clone()),
                 suggestions: if sensitive {
                     Vec::new()
@@ -398,7 +398,7 @@ fn export_candidate(item: &SnippetCatalogItem) -> SnippetTransferCandidate {
     }
 }
 
-/// 对导入候选重新验证批次身份、数量、重复 ID 和敏感正文，防止 UI DTO 被直接伪造。
+/// Re-verify the identities, quantities, unique IDs, and sensitive information of the imported candidates. This helps prevent the UI DTOs from being directly forged.
 /// @author kongweiguang
 fn validate_batch_request(request: &SnippetImportBatchRequest) -> AppResult<()> {
     validate_batch_id(&request.batch_id)?;
@@ -421,7 +421,7 @@ fn validate_batch_request(request: &SnippetImportBatchRequest) -> AppResult<()> 
     Ok(())
 }
 
-/// 仅接受短且无路径或控制字符语义的 batch ID，避免 journal key 进入文件名边界。
+/// Only batch IDs that are short in length and contain no path or control characters are accepted. This ensures that the journal key does not overlap with the file name boundary.
 fn validate_batch_id(batch_id: &str) -> AppResult<()> {
     if batch_id.is_empty()
         || batch_id.chars().count() > 160
@@ -434,7 +434,7 @@ fn validate_batch_id(batch_id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 写盘前再次拒绝敏感字面量与无效模板，避免预览结果成为安全校验的唯一边界。
+/// Before writing the file, we again reject any sensitive data or invalid templates. This ensures that the preview results don’t become the only criterion for security verification.
 fn validate_transfer_definition(definition: &SnippetDefinition) -> AppResult<()> {
     definition
         .validate()
@@ -454,7 +454,7 @@ fn validate_transfer_definition(definition: &SnippetDefinition) -> AppResult<()>
     Ok(())
 }
 
-/// 与旧 JSON v1 使用同一组凭据字面量规则，但错误只返回固定类别、不回显命中内容。
+/// Uses the same set of credential-based rules as the old JSON v1 format. However, errors are only reported for specific categories, without providing additional details about the exact violations that occurred.
 fn contains_sensitive_literal(command: &str) -> bool {
     let command = command.replace("{{ ", "{{").replace(" }}", "}}");
     static PRIVATE_KEY: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
@@ -486,7 +486,7 @@ fn contains_sensitive_literal(command: &str) -> bool {
         || PROVIDER_TOKEN.is_match(&scrubbed)
 }
 
-/// 把结构错误作为不含源内容的预览 issue 返回，便于 UI 保持可取消的文件选择流程。
+/// Cancel the preview issue with structural errors as having no source content, so that the UI can maintain a process for selecting files that are cancelable.
 fn invalid_document(message: &str) -> SnippetImportPreview {
     SnippetImportPreview {
         candidates: Vec::new(),
@@ -497,7 +497,7 @@ fn invalid_document(message: &str) -> SnippetImportPreview {
     }
 }
 
-/// 输出与旧前端相同的 JSON v1 候选字段，不泄漏来源 ID 或目录统计。
+/// Output JSON v1 candidate fields identical to those in the old frontend version. No source IDs or directory statistics are disclosed.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SnippetTransferDocument {
@@ -506,7 +506,7 @@ struct SnippetTransferDocument {
     snippets: Vec<SnippetTransferCandidate>,
 }
 
-/// 传输候选不携带存储 ID、收藏状态和使用数据。
+/// The transmission candidate does not carry any information about storage IDs, favorite status, or usage data.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SnippetTransferCandidate {
@@ -524,7 +524,7 @@ struct SnippetTransferCandidate {
     derived_from: Option<String>,
 }
 
-/// JSON v1 导出投影用嵌套 Option 区分敏感字段省略和普通 null 缺省值。
+/// In JSON v1, nested options are used for exporting projections. Sensitive fields are omitted, and both normal null values and default values are also ignored.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SnippetTransferVariable {
@@ -541,7 +541,7 @@ struct SnippetTransferVariable {
     sensitive: bool,
 }
 
-/// 限制 JSON 序列化实际输出字节，避免先生成超大 String 再检查上限。
+/// Limit the number of bytes that can be serialized as JSON, thereby avoiding the need to generate extremely large strings before checking for exceeding the maximum size limit.
 /// @author kongweiguang
 fn serialize_bounded_json<T: Serialize>(
     value: &T,
@@ -565,7 +565,7 @@ fn serialize_bounded_json<T: Serialize>(
     Ok(writer.bytes)
 }
 
-/// 按真实序列化字节预算收集 JSON，遇到超限立即停止写入而不返回半份文件。
+/// Collect JSON data based on the specified serialization byte budget. If the limit is exceeded, writing will be immediately stopped, without generating a partial file.
 struct BoundedJsonWriter {
     bytes: Vec<u8>,
     max_bytes: usize,
@@ -573,7 +573,7 @@ struct BoundedJsonWriter {
 }
 
 impl BoundedJsonWriter {
-    /// 小容量起步并在每次写入时执行统一预算，避免目录大小决定初始大额分配。
+    /// Start with a small capacity, and apply a uniform budget for each write operation. This ensures that the initial allocation is not determined by the size of the directory.
     /// @author kongweiguang
     fn new(max_bytes: usize) -> Self {
         Self {
@@ -585,7 +585,7 @@ impl BoundedJsonWriter {
 }
 
 impl Write for BoundedJsonWriter {
-    /// 只有整个写入块能放进预算时才追加，序列化失败后调用方丢弃临时缓冲。
+    /// Only when the entire write block fits within the budget will an additional copy be created. If serialization fails, the caller will discard the temporary buffer.
     /// @author kongweiguang
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         if buffer.len() > self.max_bytes.saturating_sub(self.bytes.len()) {
@@ -599,14 +599,14 @@ impl Write for BoundedJsonWriter {
         Ok(buffer.len())
     }
 
-    /// 内存 writer 没有待提交的外部缓冲，保留标准 Write 契约即可。
+    /// The memory writer does not have any external buffers pending submission. It is recommended to stick to the standard Write contract.
     /// @author kongweiguang
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
 
-/// 旧 UI 会忽略时间以外的顶层扩展；这里仍输出 ISO UTC `exportedAt` 以保持文件外观兼容。
+/// The old UI would ignore any top-level extensions that involve time-related information. However, this setting still outputs “ISO UTC `exportedAt`” to ensure compatibility with the file’s appearance.
 fn utc_timestamp() -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -621,7 +621,7 @@ fn utc_timestamp() -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.000Z")
 }
 
-/// 使用公历 400 年周期把 Unix 日号转换为日期，避免为可选导出时间引入运行依赖。
+/// Use the 400-year cycle of the Gregorian calendar to convert Unix day numbers into actual dates. This prevents any operational dependencies arising from optional time formats during export.
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let shifted = days + 719_468;
     let era = if shifted >= 0 {
@@ -643,7 +643,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-/// 读取字符串字段时仅对展示元数据 trim；变量默认值由独立原始值解析保留。
+/// When reading string fields, only the metadata is displayed; the default values of variables are retained as they were originally defined.
 fn text(value: Option<&Value>) -> String {
     value
         .and_then(Value::as_str)
@@ -652,7 +652,7 @@ fn text(value: Option<&Value>) -> String {
         .to_owned()
 }
 
-/// category 延续旧导入器：缺失或空字符串使用 `custom`。
+/// For categories that continue from the old importer, use `custom` for missing or empty strings.
 fn or_default_text(value: Option<&Value>, default: &str) -> String {
     let value = text(value);
     if value.is_empty() {
@@ -662,13 +662,13 @@ fn or_default_text(value: Option<&Value>, default: &str) -> String {
     }
 }
 
-/// 可选 metadata 缺失或非字符串时按旧 transfer 语义忽略。
+/// When optional metadata is missing or not in string format, it will be ignored according to the old transfer semantics.
 fn optional_text(value: Option<&Value>) -> Option<String> {
     let value = text(value);
     (!value.is_empty()).then_some(value)
 }
 
-/// 变量运行值不做 trim，但拒绝非字符串字段，避免静默改变用户预设值。
+/// Variable values are not subjected to trimming. However, non-string fields are rejected to prevent any silent changes to users’ preset values.
 fn optional_raw_text(value: Option<&Value>) -> Result<Option<String>, &'static str> {
     match value {
         None | Some(Value::Null) => Ok(None),

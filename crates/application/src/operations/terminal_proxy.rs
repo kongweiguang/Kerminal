@@ -1,4 +1,4 @@
-//! 显式代理应用用例：当前会话由真实 OSC 133 证明，后续会话只按用户策略触发。
+//! Explicit proxy application use case: The current session is proven by the real OSC 133. Subsequent sessions are triggered only according to user policies.
 //!
 //! @author kongweiguang
 
@@ -40,16 +40,16 @@ pub use reconciliation::{TerminalProxyReconcileOutcome, TerminalProxyReconcileRe
 const SHELL_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const FUTURE_PROMPT_WAIT: Duration = Duration::from_secs(45);
 
-/// 后续会话策略携带 revision，避免过期面板覆盖较新的用户选择。
+/// The subsequent session strategy carries a revision to prevent outdated panels from overwriting the latest user choices.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FutureProxyApplyRequest {
     pub host_id: HostId,
     pub expected_revision: u64,
-    /// `None` 表示用户显式关闭；转发 ID 只绑定该活动 SOCKS 监听器。
+    /// `None` indicates that the user explicitly disabled this feature. The forwarding ID is only associated with this activity-related SOCKS listener.
     pub forward_id: Option<String>,
 }
 
-/// 每台主机独立的内存策略；初始版本为零且未选择转发。
+/// Each host has its own independent memory policy. The initial value of memory is zero, and forwarding is not enabled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FutureProxyApplyState {
     pub host_id: HostId,
@@ -57,14 +57,14 @@ pub struct FutureProxyApplyState {
     pub forward_id: Option<String>,
 }
 
-/// 当前终端操作精确绑定一个转发与一个 UI 会话代次。
+/// The current terminal operation precisely binds one forwarding with one UI session generation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CurrentTerminalProxyRequest {
     pub forward_id: String,
     pub binding: UiSessionBinding,
 }
 
-/// 供用户审阅的应用与恢复脚本只在内存生成，不修改 shell 启动文件。
+/// The applications and recovery scripts provided for users are generated only in memory, and do not modify the shell startup files.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReviewableProxyScript {
     pub shell_dialect: RemoteShellDialect,
@@ -73,14 +73,14 @@ pub struct ReviewableProxyScript {
     pub restore_script: String,
 }
 
-/// 明确脚本应运行在本机 shell 还是远端 shell，避免把本机 listener 当作远端代理地址。
+/// It is important to determine whether the script should run in the local shell or a remote shell. Avoid using the local listener as a remote proxy address.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProxyScriptExecutionContext {
     LocalShell,
     RemoteShell,
 }
 
-/// 描述阻止代理脚本注入的目标或能力边界，供界面准确说明原因。
+/// Describe the targets or boundaries within which proxy script injections should be prevented, afin that the interface can accurately explain the reasons for such restrictions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalProxyUnavailableReason {
     ForwardNotFound,
@@ -105,7 +105,7 @@ pub enum TerminalProxyUnavailableReason {
     TrackingCapacityReached,
 }
 
-/// 当前终端代理结果区分 shell 已完成、失败与无法判定的执行结果。
+/// The current terminal proxy results now distinguish between successful executions, failed executions, and those for which the outcome cannot be determined.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TerminalProxyApplyOutcome {
     Applied,
@@ -122,7 +122,7 @@ pub enum TerminalProxyApplyOutcome {
     },
 }
 
-/// 结果分别保留 shell 执行结论与既有命令历史写入状态。
+/// As a result, both the conclusions derived from shell execution and the status of existing command history are retained.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalProxyApplyResult {
     pub forward_id: String,
@@ -134,7 +134,7 @@ pub struct TerminalProxyApplyResult {
     pub history_error_code: Option<PublicErrorCode>,
 }
 
-/// 保存一次明确的后续代理意图；字段私有且不实现 Clone，避免 UI 重建或复制重试授权。
+/// Save a clear representation of the subsequent proxy's intentions. The field is private and does not support cloning, thereby avoiding the need for UI reconstruction or repeated authorization attempts.
 pub struct FutureProxyRetryIntent {
     host_id: HostId,
     binding: UiSessionBinding,
@@ -142,14 +142,14 @@ pub struct FutureProxyRetryIntent {
     capability: uuid::Uuid,
 }
 
-/// 保留原始应用结论，并仅在服务确认安全重试时携带不透明的一次性意图。
+/// Retain the original application conclusions. Only carry the opaque one-time intent when the service confirms that the retry is safe.
 pub struct FutureProxyAttemptResult {
     pub result: TerminalProxyApplyResult,
     pub retry_intent: Option<FutureProxyRetryIntent>,
 }
 
 impl TerminalProxyUnavailableReason {
-    /// 只允许提示符短暂不适用的明确状态重试，禁止从展示文案推断副作用状态。
+    /// Only clear attempts to recover from the inability to use the prompt can be allowed. It is prohibited to infer potential side effects based on the displayed text.
     ///
     /// @author kongweiguang
     pub(super) const fn is_safe_future_retry(self) -> bool {
@@ -160,13 +160,13 @@ impl TerminalProxyUnavailableReason {
     }
 }
 
-/// 私有脚本对将恢复 token 与对应转发地址绑定，避免调用方混用不同转发的撤销数据。
+/// The private script binds the restored token with the corresponding forwarding address, ensuring that different callers do not accidentally use the same data for undo operations.
 struct ProxyScripts {
     apply_script: String,
     restore_script: String,
 }
 
-/// 同一次目标检查所得的快照与原始绑定一起传递；它不持有执行租约，注入前仍须由输入门复验。
+/// The snapshot obtained from the same target check is transmitted together with the original binding. It does not hold an execution lease, and must be rechecked by the input gate before injection.
 ///
 /// @author kongweiguang
 struct ProxyCommandTarget<'a> {
@@ -175,7 +175,7 @@ struct ProxyCommandTarget<'a> {
     binding: UiSessionBinding,
 }
 
-/// 当前和后续代理用例复用应用唯一的会话、历史与端口转发服务。
+/// The current and subsequent proxy use cases reuse the unique session, historical data, and port forwarding services provided by the application.
 #[derive(Clone)]
 pub struct TerminalProxyApplication {
     commands: Arc<CommandsService>,
@@ -185,7 +185,7 @@ pub struct TerminalProxyApplication {
 }
 
 impl TerminalProxyApplication {
-    /// 复用装配根已有服务，避免代理用例创建并行会话目录或历史入口。
+    /// Reuse the existing services at the assembly root to avoid creating parallel session directories or historical entries for proxy use cases.
     pub fn new(
         commands: Arc<CommandsService>,
         sessions: Arc<dyn SessionService>,
@@ -200,17 +200,17 @@ impl TerminalProxyApplication {
         }
     }
 
-    /// 将同一策略状态交给端口转发服务，以便停止或故障时同步取消后续应用。
+    /// Pass the same policy status to the port forwarding service, so that subsequent applications can be canceled in case of stoppage or failure.
     pub fn future_policy_store(&self) -> FutureProxyPolicyStore {
         self.future_policy.clone()
     }
 
-    /// 返回主机当前策略版本；初始空状态不读取或写入用户配置文件。
+    /// Returns the current policy version of the host. The initial empty state means that no data is read from or written to the user configuration file.
     pub async fn future_state(&self, host_id: HostId) -> AppResult<FutureProxyApplyState> {
         Ok(self.future_policy.state(&host_id))
     }
 
-    /// 只有同主机的活动动态转发才可进入显式后续会话策略。
+    /// Only active dynamic forwarding related to the same host can be subject to explicit subsequent session policies.
     pub async fn set_future(
         &self,
         request: FutureProxyApplyRequest,
@@ -244,7 +244,7 @@ impl TerminalProxyApplication {
         Ok(self.future_policy.state(&host_id))
     }
 
-    /// 仅按精确 UI 会话代次核对唯一原记录；结果不含令牌或环境备份值，也绝不重放脚本。
+    /// Only the exact session generation is used to verify the unique original record. The result does not include token or environment backup values, and the script will never be replayed.
     ///
     /// @author kongweiguang
     pub async fn reconcile_unique_current_application(
@@ -273,7 +273,7 @@ impl TerminalProxyApplication {
         Ok(Some(result))
     }
 
-    /// 只向精确可见 SSH 会话的已验证空提示符应用代理变量，并保留原绑定供输入门复验。
+    /// Proxy variables are applied only to the verified empty prompt sessions that are precisely visible, while the original bindings remain intact for rechecking by the input gate.
     ///
     /// @author kongweiguang
     pub async fn apply_current(
@@ -334,7 +334,7 @@ impl TerminalProxyApplication {
         .await
     }
 
-    /// 仅恢复仍等于本应用写入值的变量；原目标快照保留给完成后的回读验证，保护用户后续修改。
+    /// Only variables that still equal the values written by this application will be restored. The original snapshot is reserved for read-back verification after the process is completed, to ensure that users can make further modifications later.
     ///
     /// @author kongweiguang
     pub async fn restore_current(
@@ -488,7 +488,7 @@ impl TerminalProxyApplication {
         }
     }
 
-    /// 仅为新建的 UI SSH 会话应用用户显式设置的同主机策略，并为安全的提示符失败签发一次性 intent。
+    /// It applies the host policies explicitly set by users for newly created UI SSH session applications, and issues one-time intents for failed secure prompt operations.
     ///
     /// @author kongweiguang
     pub async fn on_ui_session_ready(
@@ -601,7 +601,7 @@ impl TerminalProxyApplication {
         }))
     }
 
-    /// 消耗服务签发的旧意图；目标和策略始终取自该意图，不回退到当前活动 pane。
+    /// Consume the old intentions issued by the service; targets and policies are always derived from this intention, without falling back to the current active pane.
     ///
     /// @author kongweiguang
     pub async fn retry_not_applied(
@@ -657,7 +657,7 @@ impl TerminalProxyApplication {
         })
     }
 
-    /// 返回可复制的脚本供用户审阅，不修改 Profile、会话或任何远端环境。
+    /// Returns a copyable script for users to review, without modifying the profile, session, or any remote environment.
     pub async fn reviewable_scripts(
         &self,
         forward_id: String,
@@ -686,7 +686,7 @@ impl TerminalProxyApplication {
         })
     }
 
-    /// 在有界期限内等待已验证空提示符，再为相同会话代次执行一次策略动作。
+    /// Wait for the verified empty prompt within a bounded period, and then execute the policy action again for the same session generation.
     ///
     /// @author kongweiguang
     async fn apply_future_once(
@@ -754,7 +754,7 @@ impl TerminalProxyApplication {
         .await
     }
 
-    /// 先订阅再检查状态，避免第一次读取过程中到达的提示符事件被遗漏。
+    /// Subscribe first, then check the status. This ensures that any prompts or events that occur during the initial read process are not overlooked.
     async fn wait_for_clean_prompt(
         &self,
         binding: &UiSessionBinding,
@@ -842,7 +842,7 @@ impl TerminalProxyApplication {
         }
     }
 
-    /// 构造 shell 命令前核对精确目标、所有者和运行代次。
+    /// Before constructing the shell command, it is necessary to verify the precise target, owner, and generation.
     async fn inspect_binding(
         &self,
         binding: &UiSessionBinding,
@@ -882,7 +882,7 @@ impl TerminalProxyApplication {
         Ok(Ok((session, context)))
     }
 
-    /// 从唯一会话目录按 ID 查询，不从当前活动面板猜测目标。
+    /// Query by ID from the unique session directory, instead of guessing the target from the current active panel.
     async fn session_info(&self, session_id: &SessionId) -> AppResult<Option<SessionInfo>> {
         Ok(self
             .sessions
@@ -892,7 +892,7 @@ impl TerminalProxyApplication {
             .find(|session| &session.session_id == session_id))
     }
 
-    /// 在 shell 副作用前预留恢复信息，并按真实 OSC 133 结果更新状态。
+    /// Reserve recovery information before executing the shell commands, and update the status based on the actual results of OSC 133.
     ///
     /// @author kongweiguang
     async fn execute_apply(
@@ -976,7 +976,7 @@ impl TerminalProxyApplication {
         }
     }
 
-    /// 目标仍由唯一输入门复验；取消后等待同一执行回执，避免把未知写入当作未应用，历史仍只记录一次。
+    /// The target still requires reverification through the single input gate. After cancellation, wait for the same execution receipt to avoid treating unknown entries as not applied. The history is only recorded once.
     ///
     /// @author kongweiguang
     async fn execute_script(
@@ -1093,7 +1093,7 @@ impl TerminalProxyApplication {
         })
     }
 
-    /// 复用终端历史的来源和脱敏规则保存脚本，不记录 shell 原环境值。
+    /// The script responsible for storing the source of the reused terminal history data and the masking rules is not modified. The original values from the shell environment are not recorded.
     async fn record_history(
         &self,
         session: &SessionInfo,
@@ -1134,7 +1134,7 @@ enum ProxyAction {
     Restore,
 }
 
-/// 校验会话快照，不在目标失效时选择其他 UI 会话作为替代。
+/// Verify the session snapshot. If it is no longer valid in the target, do not choose another UI session as a replacement.
 fn validate_session_target(
     session: &SessionInfo,
     binding: &UiSessionBinding,
@@ -1158,7 +1158,7 @@ fn validate_session_target(
     None
 }
 
-/// 注入前核对受信任的 shell 状态、空输入行与备用屏幕状态。
+/// Before injection, verify the status of the trusted shell, empty input lines, and the status of the backup screen.
 fn clean_prompt_reason(context: &TerminalCommandContext) -> Option<TerminalProxyUnavailableReason> {
     if context.alternate_screen {
         return Some(TerminalProxyUnavailableReason::AlternateScreen);
@@ -1181,7 +1181,7 @@ fn clean_prompt_reason(context: &TerminalCommandContext) -> Option<TerminalProxy
     None
 }
 
-/// 将终端状态原因映射为稳定的代理界面结果。
+/// Map the reasons for terminal states to stable proxy interface results.
 fn map_context_reason(reason: TerminalCommandUnavailableReason) -> TerminalProxyUnavailableReason {
     match reason {
         TerminalCommandUnavailableReason::NonUiOwner => {
@@ -1210,7 +1210,7 @@ fn map_context_reason(reason: TerminalCommandUnavailableReason) -> TerminalProxy
     }
 }
 
-/// 校验 SOCKS 转发基础条件；只供生成供人工审阅的本机或远端脚本使用。
+/// This is a basic condition for verifying SOCKS forwarding functionality. It should be used only in scripts generated for manual review, either on the local machine or remotely.
 fn validate_reviewable_forward(
     snapshot: &PortForwardSnapshot,
     host_id: &HostId,
@@ -1228,7 +1228,7 @@ fn validate_reviewable_forward(
     Ok(())
 }
 
-/// 仅把本机与远端 SOCKS 转发映射成明确的脚本运行位置。
+/// Only the local machine and the remote SOCKS proxy are designated as specific script execution locations.
 fn proxy_script_execution_context(
     kind: &ForwardKind,
 ) -> Result<ProxyScriptExecutionContext, TerminalProxyUnavailableReason> {
@@ -1239,7 +1239,7 @@ fn proxy_script_execution_context(
     }
 }
 
-/// 远端交互 shell 只能访问远端监听器；本机 Dynamic 的 loopback 在远端不是同一网络端点。
+/// The remote interaction shell can only access the remote listener. The local Dynamic loopback endpoint is not the same network endpoint as the remote one.
 fn validate_remote_forward(
     snapshot: &PortForwardSnapshot,
     host_id: &HostId,
@@ -1251,7 +1251,7 @@ fn validate_remote_forward(
     Ok(())
 }
 
-/// 校验快照并返回其 SSH 主机 ID，避免调用方另传可能冲突的主机值。
+/// Verify the snapshot and return its SSH host ID, to prevent the caller from entering potentially conflicting host values.
 fn validate_forward_result(
     snapshot: &PortForwardSnapshot,
 ) -> Result<HostId, TerminalProxyUnavailableReason> {
@@ -1259,7 +1259,7 @@ fn validate_forward_result(
     Ok(snapshot.forward.config.host_id.clone())
 }
 
-/// 将不合格的后续策略目标转换为安全的静态应用错误。
+/// Converts an invalid follow-up policy target into a safe static application error.
 fn forward_reason_error(reason: TerminalProxyUnavailableReason) -> AppError {
     match reason {
         TerminalProxyUnavailableReason::ForwardNotFound => {
@@ -1281,7 +1281,7 @@ fn forward_reason_error(reason: TerminalProxyUnavailableReason) -> AppError {
     }
 }
 
-/// 构造尚未注入命令的结果，不声称产生了命令历史记录。
+/// The results of the construction have not yet been injected into the command system, so no command history is generated.
 fn not_applied(
     forward_id: String,
     session_id: SessionId,
@@ -1299,7 +1299,7 @@ fn not_applied(
     }
 }
 
-/// 只从 typed 结果中选取可安全显式重试的提示符瞬态状态。
+/// Only those prompt transient states that can be safely retried based on the typed results will be selected for consideration.
 ///
 /// @author kongweiguang
 fn retryable_prompt_reason(
@@ -1313,7 +1313,7 @@ fn retryable_prompt_reason(
     }
 }
 
-/// 将过期、已消费或正在运行的重试授权统一映射成明确的冲突，避免隐式回退到别的 pane。
+/// Map expired, consumed, or running retry authorizations into explicit conflicts to avoid implicit fallback to other panes.
 ///
 /// @author kongweiguang
 fn future_retry_claim_error(claim: FutureAttemptRetryClaim) -> AppError {
@@ -1330,7 +1330,7 @@ fn future_retry_claim_error(claim: FutureAttemptRetryClaim) -> AppError {
     }
 }
 
-/// shell 回读的其它状态都不等于确认撤销，统一保留本次写入的未知结果。
+/// Other states of the read-back in shell are not equal to confirmation or cancellation. Instead, the unknown results of this write operation are retained uniformly.
 fn outcome_as_apply_unknown(outcome: TerminalProxyReconcileOutcome) -> TerminalProxyApplyOutcome {
     let reason = match outcome {
         TerminalProxyReconcileOutcome::Unknown { reason } => reason,
@@ -1339,7 +1339,7 @@ fn outcome_as_apply_unknown(outcome: TerminalProxyReconcileOutcome) -> TerminalP
     TerminalProxyApplyOutcome::Unknown { reason }
 }
 
-/// 将受支持的方言映射为历史元数据，不从命令输出或用户配置推测 shell 名称。
+/// Map supported dialects to historical metadata. Shell names are not determined from command output or user configurations.
 fn dialect_name(dialect: RemoteShellDialect) -> String {
     match dialect {
         RemoteShellDialect::Posix => "posix-shell",

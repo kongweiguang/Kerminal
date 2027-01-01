@@ -1,4 +1,4 @@
-//! 管理显式开启的后续终端策略与有界会话尝试状态。
+//! Manage explicitly enabled subsequent terminal policies and bounded session attempt states.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use super::{FutureProxyApplyRequest, FutureProxyApplyState, TerminalProxyUnavail
 const MAX_FUTURE_ATTEMPTS: usize = 512;
 const MAX_TRACKED_APPLICATIONS: usize = 256;
 
-/// 对同一会话代次和政策版本最多允许一次自动注入，避免重复 ready 通知造成重发。
+/// For the same session generation and policy version, automatic injection is allowed only once to avoid repeated ready notifications causing re-transmission.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct FutureAttemptKey {
     pub session_id: SessionId,
@@ -30,7 +30,7 @@ pub(super) struct FutureAttemptKey {
     pub forward_id: String,
 }
 
-/// 运行时恢复脚本所需信息保存在应用内，不写进配置、shell 命令参数或历史字段。
+/// The information required for the recovery script during runtime is stored within the application itself. It is not written into configuration files, shell command parameters, or any historical records.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct StoredProxyApplication {
     pub token: String,
@@ -38,7 +38,7 @@ pub(super) struct StoredProxyApplication {
     pub dialect: kerminal_domain::connections::RemoteShellDialect,
 }
 
-/// 同一终端代次下的代理应用只能有一个，防止多份备份互相覆盖恢复顺序。
+/// There can only be one proxy application per generation, to prevent multiple backups from overlapping each other in the recovery order.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(super) struct ProxyApplicationKey {
     pub session_id: SessionId,
@@ -55,7 +55,7 @@ enum ApplicationStatus {
     Restoring,
 }
 
-/// 已完成的 shell 操作只按已证明状态释放、保留或开放恢复，不能把未知回执当作完成。
+/// Completed shell operations are only considered completed when they have been confirmed to be in a valid state. Any unknown responses should not be treated as completed operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ProxyApplicationResolution {
     ReadyToRestore,
@@ -94,13 +94,13 @@ struct FutureProxyPolicyData {
     application_order: VecDeque<ProxyApplicationKey>,
 }
 
-/// UI 显式策略和运行态注入凭据共享的有界状态；clone 只共享同一份数据。
+/// The UI explicitly defines the bounded state of credentials shared during execution and injection. Cloning only shares the same data copy.
 #[derive(Clone, Default)]
 pub struct FutureProxyPolicyStore {
     inner: Arc<Mutex<FutureProxyPolicyData>>,
 }
 
-/// 自动应用尝试的领取结果，区分 stale policy、重复事件和容量保护。
+/// The result of automatic application attempts is categorized into three types: stale policies, duplicate events, and capacity protection-related issues.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum FutureAttemptClaim {
     PolicyChanged,
@@ -108,7 +108,7 @@ pub(super) enum FutureAttemptClaim {
     TrackingCapacityReached,
 }
 
-/// 显式重试只接受由当前 attempt 发出的、尚未消费的一次性能力。
+/// Explicit retries only accept one-time capabilities that were issued by the current attempt and have not yet been consumed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum FutureAttemptRetryClaim {
     PolicyChanged,
@@ -118,7 +118,7 @@ pub(super) enum FutureAttemptRetryClaim {
     CapabilityChanged,
 }
 
-/// 应用记录的互斥结果，未成功预留前不会向终端发送脚本。
+/// The application records the results of the mutual exclusion process. No scripts will be sent to the terminal until successful reservation is achieved.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ApplicationReservation {
     Reserved,
@@ -127,12 +127,12 @@ pub(super) enum ApplicationReservation {
 }
 
 impl FutureProxyPolicyStore {
-    /// 创建一份进程内策略表；不写配置，策略生命周期由明确 UI 操作和 forward 状态管理。
+    /// Create a policy table within the process. The configuration is not written down explicitly; the lifecycle of the policy is managed through clear UI operations and forward status management mechanisms.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 关闭对应转发时同步清除策略、取消运行中的尝试，并使旧重试能力因 revision 变化失效。
+    /// Cancel the corresponding synchronization policy during forwarding, terminate ongoing attempts, and render the old retry capabilities ineffective due to changes in revisions.
     pub fn cancel_by_forward(&self, forward_id: &str) -> usize {
         let mut data = lock_recover(&self.inner);
         let mut affected = 0;
@@ -156,7 +156,7 @@ impl FutureProxyPolicyStore {
         affected
     }
 
-    /// 按完整会话代次寻找唯一可核对的原转发，只返回 ID，不把内存恢复凭据越过应用层。
+    /// Find the only valid original forwarding based on the entire session generation. Only the ID will be returned, and the credentials from memory will not be passed through the application layer.
     ///
     /// @author kongweiguang
     pub(super) fn unique_application_forward_id(
@@ -179,7 +179,7 @@ impl FutureProxyPolicyStore {
         Ok(Some(key.forward_id.clone()))
     }
 
-    /// 应用退出时清空自动策略并取消运行中的尝试；旧重试能力随 revision 变化失效。
+    /// When the application exits, the automatic policies are cleared and any ongoing attempts are canceled. The old retry capabilities become ineffective with each revision.
     pub fn cancel_all(&self) -> usize {
         let mut data = lock_recover(&self.inner);
         let mut affected = 0;
@@ -200,7 +200,7 @@ impl FutureProxyPolicyStore {
         affected
     }
 
-    /// 返回主机独立策略快照；未设置时 revision 从零开始且 forward_id 为空。
+    /// Return the snapshot of the independent host policy; if not set, the revision starts from zero and forward_id is empty.
     pub(super) fn state(&self, host_id: &HostId) -> FutureProxyApplyState {
         lock_recover(&self.inner)
             .policies
@@ -213,7 +213,7 @@ impl FutureProxyPolicyStore {
             })
     }
 
-    /// 以 revision CAS 写入显式策略，并取消旧策略下运行中的尝试；完成态 intent 由 revision 拒绝。
+    /// Write the explicit policy using the revision CAS, and cancel any attempts that are currently running under the old policy; the completed state intent is rejected by the revision.
     pub(super) fn set(&self, request: FutureProxyApplyRequest) -> AppResult<FutureProxyApplyState> {
         let mut data = lock_recover(&self.inner);
         let current = data
@@ -250,7 +250,7 @@ impl FutureProxyPolicyStore {
         Ok(next)
     }
 
-    /// 在 policy revision 仍匹配时领取唯一自动尝试，并返回 forward 停止时可取消的 token。
+    /// When the policy revision still matches, a unique automatic attempt will be made. The token can be canceled when the forward process stops.
     ///
     /// @author kongweiguang
     pub(super) fn claim_attempt(
@@ -289,7 +289,7 @@ impl FutureProxyPolicyStore {
         Ok(cancellation)
     }
 
-    /// 先落定完成态，再仅为当前策略有效且未取消的提示符瞬态结果签发重试能力，避免重放未知副作用。
+    /// First, establish the final state. Then, only issue retry capabilities for the prompt transient results that are currently valid and not canceled, to avoid replaying unknown side effects.
     ///
     /// @author kongweiguang
     pub(super) fn finish_attempt(
@@ -324,7 +324,7 @@ impl FutureProxyPolicyStore {
         Some(capability)
     }
 
-    /// 原子消费尚未失效的重试能力，并使唯一 attempt 回到可等待状态。
+    /// It utilizes the retry capability that has not yet expired, ensuring that the unique attempt becomes ready for further processing.
     ///
     /// @author kongweiguang
     pub(super) fn begin_retry(
@@ -365,7 +365,7 @@ impl FutureProxyPolicyStore {
         Ok(cancellation)
     }
 
-    /// 等待提示符期间同时核验策略版本和尝试令牌，避免转发停止后继续注入。
+    /// While waiting for the prompt, we will simultaneously verify the policy version and attempt to obtain the token. This helps prevent any further injections after the forwarding process is interrupted.
     pub(super) fn policy_is_current(
         &self,
         host_id: &HostId,
@@ -386,7 +386,7 @@ impl FutureProxyPolicyStore {
         policy_matches && attempt_is_active
     }
 
-    /// 预留可恢复状态后才能注入，满载时 fail closed 而不丢弃其他活动会话的恢复凭据。
+    /// It can only be injected after the state is restored. When it is fully loaded, it will fail close without discarding the recovery credentials of other active sessions.
     pub(super) fn reserve_application(
         &self,
         key: ProxyApplicationKey,
@@ -415,7 +415,7 @@ impl FutureProxyPolicyStore {
         ApplicationReservation::Reserved
     }
 
-    /// 取出恢复凭据并设置互斥标记，重复点击不会并发执行两份撤销脚本。
+    /// Extract the recovered credentials and set the mutual exclusion flag. Repeated clicks will not cause both undo scripts to execute simultaneously.
     pub(super) fn begin_restore(
         &self,
         key: &ProxyApplicationKey,
@@ -429,7 +429,7 @@ impl FutureProxyPolicyStore {
         Some(application.value.clone())
     }
 
-    /// 按本次写入或回读能证明的结果原子更新状态，不留下可并发点击的中间状态。
+    /// Update the atomic state based on the results obtained from this write or read-back operation, without leaving any intermediate states that can be concurrently accessed.
     pub(super) fn resolve_application(
         &self,
         key: &ProxyApplicationKey,
@@ -455,7 +455,7 @@ impl FutureProxyPolicyStore {
     }
 }
 
-/// 清理旧 transport 代次的脚本凭据；重连 shell 不再共享旧进程环境。
+/// Clean up the script credentials of the old generation; reconnecting the shell will no longer share the old process environment.
 fn remove_other_generations(
     data: &mut FutureProxyPolicyData,
     session_id: &SessionId,
@@ -473,7 +473,7 @@ fn remove_other_generations(
     }
 }
 
-/// 只淘汰已完成的旧尝试；如果所有槽位都在执行，则拒绝新增以维持明确去重边界。
+/// Only those old attempts that have already been completed will be eliminated. If all slots are currently in use, then new requests will be rejected to maintain a clear boundary between different versions.
 fn reserve_attempt_slot(data: &mut FutureProxyPolicyData) -> bool {
     while data.attempts.len() >= MAX_FUTURE_ATTEMPTS {
         let completed_index = data.attempt_order.iter().position(|key| {
@@ -491,7 +491,7 @@ fn reserve_attempt_slot(data: &mut FutureProxyPolicyData) -> bool {
     true
 }
 
-/// 锁意外中毒时保留已提交的策略/恢复凭据，避免让资源清理路径崩溃。
+/// When lock poisoning occurs, it’s necessary to retain any already committed policies/retrieved credentials, afin to prevent the resource cleanup process from failing.
 fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,

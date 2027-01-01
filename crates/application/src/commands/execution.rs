@@ -1,4 +1,4 @@
-//! 单条命令发送与历史记录用例。
+//! Single command sending and historical use cases.
 //!
 //! @author kongweiguang
 
@@ -12,11 +12,11 @@ use crate::sessions::{UiCommandLineRequest, UiSessionBinding};
 
 use super::{AppError, AppResult, CommandsService};
 
-/// 已发送事实与历史落盘结果分开返回，避免数据库故障把已执行命令伪报为未发送。
+/// The sent facts are returned separately from the historical persist to disk results, to avoid misreporting executed commands as not sent due to database failures.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandExecutionReceipt {
     pub sent: bool,
-    /// 普通命令保持交互 PTY 输入语义；write ack 不代表 shell 已完成命令。
+    /// Regular commands maintain the interactive PTY input semantics; the "write ack" command does not indicate that the shell has completed the command.
     pub completion_tracked: bool,
     pub history_recorded: Option<bool>,
     pub history_skip_reason: Option<String>,
@@ -24,7 +24,7 @@ pub struct CommandExecutionReceipt {
 }
 
 impl CommandsService {
-    /// 普通命令也必须携带可见 pane 的 generation；历史只在原子 writer 确认后提交。
+    /// All regular commands must also include the “generation” of the visible pane; historical data is only submitted after being confirmed by the atomic writer.
     ///
     /// @author kongweiguang
     pub async fn send_ui_command(
@@ -51,7 +51,7 @@ impl CommandsService {
             return Err(AppError::cancelled("命令发送已取消；终端尚未接纳本次写入"));
         }
 
-        // writer 入口在同一个 session gate 中复验 owner 和 generation；调用方不能拆分正文与 Enter。
+        // The “writer” entry requires re-validation as both “owner” and “generation” within the same session gate. The caller cannot separate the text content from the “Enter” command.
         self.sessions
             .submit_ui_command_line(UiCommandLineRequest {
                 binding,
@@ -93,7 +93,7 @@ impl CommandsService {
     }
 }
 
-/// 拒绝空命令、过长正文和 NUL，避免不受控输入进入 terminal transport。
+/// Reject empty commands, overly long text bodies, and NUL characters. This helps prevent uncontrolled input from entering the terminal interface.
 fn validate_command_text(command: &str) -> AppResult<()> {
     if command.trim().is_empty() || command.chars().count() > 16_000 || command.contains('\0') {
         return Err(AppError::invalid("命令内容为空或超过长度限制"));
@@ -101,7 +101,7 @@ fn validate_command_text(command: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 只从会话真实目标映射历史类型，不使用 UI 文本或默认目标推断协议。
+/// Only uses the historical type mapped from the actual session target, without relying on UI text or default target inference protocols.
 pub(super) fn history_target(target: &SessionTarget) -> CommandHistoryTarget {
     match target {
         SessionTarget::Local(_) => CommandHistoryTarget::Local,
@@ -112,7 +112,7 @@ pub(super) fn history_target(target: &SessionTarget) -> CommandHistoryTarget {
     }
 }
 
-/// 只记录由 UI 所有的 pane，后台 Agent/MCP session 不伪造成可见分屏。
+/// Only the split pane created by the UI is recorded. The backend Agent/MCP session is not simulated as a visible split pane.
 pub(super) fn owner_pane(owner: &SessionOwner) -> Option<kerminal_domain::identity::PaneId> {
     match owner {
         SessionOwner::Ui { pane_id, .. } => Some(pane_id.clone()),
@@ -120,7 +120,7 @@ pub(super) fn owner_pane(owner: &SessionOwner) -> Option<kerminal_domain::identi
     }
 }
 
-/// 只记录由 UI 所有的 tab，后台命令仍通过 session ID 精确关联。
+/// Only the tabs displayed in the UI are recorded. Backend commands are still accurately associated through the session ID.
 pub(super) fn owner_tab(owner: &SessionOwner) -> Option<kerminal_domain::identity::TabId> {
     match owner {
         SessionOwner::Ui { tab_id, .. } => Some(tab_id.clone()),
@@ -128,7 +128,7 @@ pub(super) fn owner_tab(owner: &SessionOwner) -> Option<kerminal_domain::identit
     }
 }
 
-/// 从实际连接目标读取 host 引用，避免将容器或本地命令写入错误主机上下文。
+/// Read the host reference from the actual target connection, to avoid writing incorrect host context to containers or local commands.
 pub(super) fn target_host(target: &SessionTarget) -> Option<kerminal_domain::identity::HostId> {
     match target {
         SessionTarget::Ssh(target) => Some(target.host_id.clone()),
@@ -137,7 +137,7 @@ pub(super) fn target_host(target: &SessionTarget) -> Option<kerminal_domain::ide
     }
 }
 
-/// 从目标定义提取用户已配置的工作目录；远端未知目录保持缺省而不猜测。
+/// Extract the working directory configured by the user from the target definition. Unknown directories on the remote side will remain as default values, without any attempts at guessing them.
 pub(super) fn target_cwd(target: &SessionTarget) -> Option<String> {
     match target {
         SessionTarget::Local(target) => target.working_directory.as_ref(),
@@ -147,7 +147,7 @@ pub(super) fn target_cwd(target: &SessionTarget) -> Option<String> {
     .map(|path| path.to_string_lossy().into_owned())
 }
 
-/// 本地 shell 标记只保存可执行文件名，不把配置目录或完整启动参数混入搜索元数据。
+/// The local shell markers only store the name of the executable file, without including any configuration files or detailed startup parameters in the search metadata.
 pub(super) fn local_shell(target: &SessionTarget) -> Option<String> {
     let SessionTarget::Local(target) = target else {
         return None;

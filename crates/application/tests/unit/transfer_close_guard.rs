@@ -1,4 +1,4 @@
-//! 传输来源关闭门禁策略回归。
+//! Regression tests for the transfer-source close guard policy.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_domain::{
 };
 use std::collections::HashSet;
 
-/// 以普通终态作为基线，单测聚焦决定关闭门禁的生命周期字段。
+/// A plain terminal state is the baseline; the unit tests focus on the lifecycle fields that decide the close guard.
 ///
 /// @author kongweiguang
 fn completed_summary() -> TransferSummary {
@@ -50,7 +50,7 @@ fn completed_summary() -> TransferSummary {
     }
 }
 
-/// 恢复夹具保留来源身份，测试 orphan 与 live ID 去重而不启动仓储或 worker。
+/// The recovery fixture preserves source identity, testing orphan vs live ID dedup without starting repositories or workers.
 ///
 /// @author kongweiguang
 fn recovery_record(id: TransferId) -> TransferRecoveryRecord {
@@ -79,7 +79,7 @@ fn recovery_record(id: TransferId) -> TransferRecoveryRecord {
     }
 }
 
-/// 已确认结束的任务允许关闭；worker join、可续传暂停、未知提交和拖出交付都保留来源入口。
+/// Confirmed-finished tasks may close; worker join, resumable pauses, unknown commits, and dragged-out deliveries keep the source entry.
 ///
 /// @author kongweiguang
 #[test]
@@ -113,7 +113,7 @@ fn live_transfer_close_policy_keeps_only_actionable_or_unfinished_owners() {
     assert!(transfer_summary_blocks_close(&cleanup, true, false));
 }
 
-/// 普通成功 live row 吸收同 ID 的旧恢复事实；只有孤儿待办阻止关闭。
+/// A plain successful live row absorbs older recovery facts with the same ID; only orphan pending items block closing.
 ///
 /// @author kongweiguang
 #[test]

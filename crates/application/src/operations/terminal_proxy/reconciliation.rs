@@ -1,4 +1,4 @@
-//! 通过终端内的 token 标记读取代理应用状态，不重放任何 apply/restore 副作用。
+//! Read the proxy application's state using the token stored in the terminal. No side effects from apply/restore operations will be recreated.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ use crate::{
 const RECONCILIATION_COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const RECONCILIATION_PROMPT_WAIT: Duration = Duration::from_secs(2);
 
-/// 回读回执精确绑定原转发、session 和 transport generation。
+/// The read-back confirmation is accurately linked to the original forwarding, session, and transport generation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalProxyReconcileResult {
     pub forward_id: String,
@@ -40,7 +40,7 @@ pub struct TerminalProxyReconcileResult {
     pub outcome: TerminalProxyReconcileOutcome,
 }
 
-/// 回读只在 shell marker 与环境比较能证明状态时返回确定结果。
+/// The read-back only returns a definite result when the comparison between the shell marker and the environment indicates a valid state.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TerminalProxyReconcileOutcome {
     Applied,
@@ -62,7 +62,7 @@ pub enum TerminalProxyReconcileOutcome {
     },
 }
 
-/// shell 内部探针只返回布尔退出码，不把环境变量或备份值打印到终端。
+/// The probe inside the shell only returns a boolean exit code, and does not print any environment variables or backup values to the terminal.
 pub(super) struct ProxyProbeScripts {
     pub restore_full: String,
     pub restore_partial: String,
@@ -87,7 +87,7 @@ pub(super) enum ReconcileDecision {
 }
 
 impl TerminalProxyApplication {
-    /// 用同一受管 exec 通道回读未知操作；完成标记与下一提示符之间的短暂间隙交给探针等待，不重发写入。
+    /// Read-back the unknown operation through the same managed exec channel; handle the brief interval between completion and the next prompt by waiting for the probe, without re-writing the data.
     pub async fn reconcile_current(
         &self,
         request: CurrentTerminalProxyRequest,
@@ -215,7 +215,7 @@ impl TerminalProxyApplication {
         }
     }
 
-    /// 验证刚完成的 restore command marker，不把单独的 exit 0 当作完整/部分恢复证明。
+    /// Verifies the just-completed restore command marker; exit 0 alone is not proof of full or partial recovery.
     pub(super) async fn verify_restore(
         &self,
         session: &SessionInfo,
@@ -228,7 +228,7 @@ impl TerminalProxyApplication {
             .await
     }
 
-    /// 依序查询 restore、active、backup 与环境匹配标记，任何不确定性立即中断后续探针并保留恢复状态。
+    /// Proceed with the sequential query of restore, active, backup, and environment matching markers. Any uncertainties will immediately interrupt the subsequent probe process, while the recovery state will be retained.
     async fn reconcile_application(
         &self,
         session: &SessionInfo,
@@ -364,7 +364,7 @@ impl TerminalProxyApplication {
         }
     }
 
-    /// 探针前后均等待原 shell 的干净提示符，防止最后一次 D 早于 B 时调用方误读终端可用性。
+    /// The probe waits for the clean prompt of the original shell before and after, to prevent the caller from misinterpreting the terminal availability when the last D occurs earlier than B.
     async fn run_proxy_probe(
         &self,
         session: &SessionInfo,
@@ -435,7 +435,7 @@ impl TerminalProxyApplication {
         }
     }
 
-    /// D 表示命令结束而 B 可能稍后到达；订阅后再检查原会话，避免漏掉提示符及覆盖等待期间的用户输入。
+    /// D indicates that the command has ended, while B may arrive later. After subscribing, check the original session to avoid missing prompts and overwriting user inputs during the waiting period.
     ///
     /// @author kongweiguang
     async fn wait_for_probe_prompt(
@@ -499,7 +499,7 @@ impl TerminalProxyApplication {
     }
 }
 
-/// 将探针失败、取消和能力缺失转换为保留凭据的回读结果。
+/// Convert probe failures, cancellations, and capability deficiencies into read-back results that retain credentials.
 fn keep_probe_result(result: ProbeResult) -> ReconcileDecision {
     let outcome = match result {
         ProbeResult::Unknown(reason) => TerminalProxyReconcileOutcome::Unknown { reason },
@@ -512,7 +512,7 @@ fn keep_probe_result(result: ProbeResult) -> ReconcileDecision {
     ReconcileDecision::Keep(outcome)
 }
 
-/// 将探针值之外的执行结果转换为安全的保留状态。
+/// Convert the execution results other than the probe values into a safe, retained state.
 fn unresolved_probe(result: ProbeResult) -> Option<ReconcileDecision> {
     match result {
         ProbeResult::Value(_) => None,
@@ -520,7 +520,7 @@ fn unresolved_probe(result: ProbeResult) -> Option<ReconcileDecision> {
     }
 }
 
-/// 根据方言生成无输出检查和私有 restore 标记清理命令。
+/// Generate commands for removing output checks and private restore markers, based on dialect information.
 pub(super) fn build_probe_scripts(
     proxy_url: &str,
     dialect: RemoteShellDialect,
@@ -685,34 +685,34 @@ pub(super) fn build_probe_scripts(
     })
 }
 
-/// 用动态变量名构造 POSIX parameter expansion，备份值不会成为命令文本。
+/// Use dynamic variable names to construct POSIX parameter expansions. The backup values will not be included in the command text.
 fn posix_param(name: &str, suffix: &str) -> String {
     format!("${{{name}{suffix}}}")
 }
 
-/// 用已验证名字构造 Fish 变量引用。
+/// Construct a Fish variable reference using the verified name.
 fn fish_var(name: &str) -> String {
     format!("${name}")
 }
 
-/// 为 PowerShell 布尔探针把 false 映射成静默错误状态，供 OSC 133 D 回传退出码。
+/// Map the false value to a silent error state for the PowerShell boolean probe, so that it can be returned as an exit code by OSC 133 D.
 fn powershell_bool(expression: &str) -> String {
     format!(
         "if ({expression}) {{ $global:LASTEXITCODE = $null; $null = $true }} else {{ $global:LASTEXITCODE = 1; Write-Error -Message 'probe-failed' -ErrorAction SilentlyContinue }}"
     )
 }
 
-/// 按 POSIX 单引号规则编码代理 URL，不允许值影响探针语法。
+/// Encode the proxy URL according to POSIX single quotes rules. It is not allowed for the value to affect the probe syntax.
 fn posix_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// 按 Fish 单引号规则编码代理 URL。
+/// Encode the proxy URL using Fish single-quote formatting rules.
 fn fish_quote(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
-/// 按 PowerShell 单引号规则编码代理 URL。
+/// Encode the proxy URL using PowerShell single-quote formatting rules.
 fn powershell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }

@@ -1,7 +1,9 @@
-//! 端到端加密配置同步的类型化契约、脱敏凭据与校验规则。
+//! The type of contract for synchronizing end-to-end encryption configuration, masking credentials, and verification rules.
 //!
-//! 所有远端连接配置均通过强类型模型校验，凭据与同步口令采用零化容器并在
-//! `Debug` 输出中强制脱敏，防止日志、快照或界面诊断泄露秘密。
+//! All remote connection configurations are verified using a strongly typed model. Secrets and
+//! synchronization passwords are stored in zeroized containers, and are masked in the `Debug`
+//! output to prevent secrets from being disclosed through logs, snapshots, or interface
+//! diagnostics.
 //!
 //! @author kongweiguang
 
@@ -13,22 +15,22 @@ use zeroize::Zeroizing;
 
 use crate::{AppError, AppResult};
 
-/// 默认 WebDAV 远端目录前缀。
+/// Default prefix for WebDAV remote directories.
 pub const DEFAULT_WEBDAV_REMOTE_PATH: &str = "/kerminal-sync";
-/// 默认 S3 兼容存储对象前缀。
+/// The default storage object prefix is compatible with S3 standards.
 pub const DEFAULT_S3_PREFIX: &str = "kerminal-sync";
-/// 默认 S3 Region（兼容 Cloudflare R2 与自建 MinIO）。
+/// Default S3 Region (compatible with Cloudflare R2 and self-built MinIO storage systems).
 pub const DEFAULT_S3_REGION: &str = "auto";
-/// 默认自动同步检查间隔（分钟）。
+/// Default automatic synchronization check interval (in minutes).
 pub const DEFAULT_SYNC_INTERVAL_MINUTES: u32 = 15;
-/// 允许的最短自动同步检查间隔（分钟）。
+/// The minimum interval for automatic synchronization checks, in minutes.
 pub const MIN_SYNC_INTERVAL_MINUTES: u32 = 5;
-/// 允许的最长自动同步检查间隔（分钟）。
+/// The maximum interval for automatic synchronization checks, in minutes.
 pub const MAX_SYNC_INTERVAL_MINUTES: u32 = 1_440;
-/// 同步口令最短字符长度（不含首尾空白）。
+/// The shortest character length for the synchronization password (excluding leading and trailing spaces).
 pub const MIN_SYNC_PASSPHRASE_CHARS: usize = 8;
 
-/// 支持的零服务端同步后端类型。
+/// Supported types of zero-server synchronization backends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncBackendKind {
@@ -38,10 +40,10 @@ pub enum SyncBackendKind {
 }
 
 impl SyncBackendKind {
-    /// 按界面固定展示顺序枚举全部后端，保证引导页与设置页一致。
+    /// All backend services are listed in a fixed order on the interface, ensuring that the guidance page is consistent with the settings page.
     pub const ALL: [Self; 3] = [Self::WebDav, Self::S3, Self::Folder];
 
-    /// 返回与配置序列化一致的稳定标识。
+    /// Returns a stable identifier that is consistent with the configured serialization method.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::WebDav => "webdav",
@@ -51,7 +53,7 @@ impl SyncBackendKind {
     }
 }
 
-/// WebDAV 非敏感连接配置；密码单独存放在本机凭据存储中。
+/// Configured for WebDAV non-sensitive connections; passwords are stored locally in the credentials storage.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebDavBackendConfig {
@@ -61,7 +63,7 @@ pub struct WebDavBackendConfig {
     pub remote_path: String,
 }
 
-/// S3 兼容对象存储非敏感配置；Secret Access Key 单独存放在本机凭据存储中。
+/// S3-compatible COS has non-sensitive configurations; the Secret Access Key is stored separately in the local secrets storage.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct S3BackendConfig {
@@ -76,14 +78,14 @@ pub struct S3BackendConfig {
     pub force_path_style: bool,
 }
 
-/// 本地/网盘同步文件夹配置；仅写入加密实体包，绝不直接同步运行态根目录。
+/// Local/dropbox synchronization folder configuration: Only encrypted data is written to the folder: The root directory during operation is never synchronized.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FolderBackendConfig {
     pub directory_path: String,
 }
 
-/// 统一的非敏感同步后端配置；可直接持久化至本机 `sync/config.toml`。
+/// It represents a unified, non-sensitive synchronization configuration for the backend. This configuration can be directly persisted to the local machine `sync/config.toml`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SyncBackendConfig {
@@ -93,7 +95,7 @@ pub enum SyncBackendConfig {
 }
 
 impl SyncBackendConfig {
-    /// 返回对应的后端分类枚举。
+    /// Returns the enumeration of corresponding backend categories.
     pub const fn kind(&self) -> SyncBackendKind {
         match self {
             Self::WebDav(_) => SyncBackendKind::WebDav,
@@ -102,7 +104,7 @@ impl SyncBackendConfig {
         }
     }
 
-    /// 规范化并校验连接参数，阻止危险 URL Scheme、路径穿越和空必填项。
+    /// Standardize and validate connection parameters to prevent the use of dangerous URL schemes, path traversal attacks, and empty required fields.
     ///
     /// @author kongweiguang
     pub fn validated(self) -> AppResult<Self> {
@@ -154,7 +156,7 @@ impl SyncBackendConfig {
         }
     }
 
-    /// 生成面向界面的脱敏目标摘要，只包含主机/桶/路径，绝不包含凭据。
+    /// Generate interface-oriented masking summaries, which should only include host names/buckets/path strings, and must not contain credentials.
     ///
     /// @author kongweiguang
     pub fn display_target(&self) -> String {
@@ -178,7 +180,7 @@ impl SyncBackendConfig {
     }
 }
 
-/// 跨设备同步内容范围；本机专属布局/背景图/MCP 监听始终隔离不同步。
+/// Synchronize content across devices; the local layout/background image/MCP monitoring remains isolated from those that are not synchronized.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncScopeSettings {
@@ -188,13 +190,13 @@ pub struct SyncScopeSettings {
     pub snippets_and_workflows: bool,
     #[serde(default = "default_true")]
     pub settings: bool,
-    /// 本地终端模板与 `[local]` 本地主机含 OS 专属路径，默认关闭以避免跨平台互踩。
+    /// Local terminal templates and `[local]` local hosts contain OS-specific paths. These paths are disabled by default to prevent cross-platform conflicts.
     #[serde(default)]
     pub local_profiles_and_hosts: bool,
 }
 
 impl Default for SyncScopeSettings {
-    /// 默认同步全部跨平台安全资产，跳过易受操作系统路径影响的本地主机与模板。
+    /// By default, all cross-platform security assets are synchronized. Local hosts and templates that are vulnerable to changes in operating system paths are skipped during the synchronization process.
     fn default() -> Self {
         Self {
             hosts_and_credentials: true,
@@ -206,7 +208,7 @@ impl Default for SyncScopeSettings {
 }
 
 impl SyncScopeSettings {
-    /// 至少保留一项同步内容，避免启用空同步造成用户误判。
+    /// At least one synchronization item should be retained to avoid misunderstandings caused by enabling empty sync options.
     pub const fn has_any_enabled(&self) -> bool {
         self.hosts_and_credentials
             || self.snippets_and_workflows
@@ -215,7 +217,7 @@ impl SyncScopeSettings {
     }
 }
 
-/// 后台自动同步调度参数。
+/// Parameters are automatically synchronized in the background.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncScheduleSettings {
@@ -226,7 +228,7 @@ pub struct SyncScheduleSettings {
 }
 
 impl Default for SyncScheduleSettings {
-    /// 启用同步后默认开启自动同步与 15 分钟周期检查。
+    /// When synchronization is enabled, automatic synchronization and 15-minute periodic checks are also activated by default.
     fn default() -> Self {
         Self {
             auto_sync: true,
@@ -236,7 +238,7 @@ impl Default for SyncScheduleSettings {
 }
 
 impl SyncScheduleSettings {
-    /// 将周期夹紧到合理区间，防止配置异常导致高频轮询或永不检查。
+    /// Keep the cycle within a reasonable range to avoid abnormal configurations that could lead to excessive polling or never-ending checks.
     pub fn normalized(mut self) -> Self {
         self.interval_minutes = self
             .interval_minutes
@@ -245,7 +247,7 @@ impl SyncScheduleSettings {
     }
 }
 
-/// 同步策略偏好与本机设备展示名；只保存在本机 `sync/config.toml`。
+/// Synchronization policy preferences and the device name displayed on this machine; only stored on this machine `sync/config.toml`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncPreferences {
@@ -258,7 +260,7 @@ pub struct SyncPreferences {
 }
 
 impl SyncPreferences {
-    /// 规范化设备名与调度周期并校验至少开启一项同步范围。
+    /// Ensure that the device names are standardized, and verify that at least one of the synchronization options is enabled.
     ///
     /// @author kongweiguang
     pub fn validated(mut self) -> AppResult<Self> {
@@ -274,7 +276,7 @@ impl SyncPreferences {
     }
 }
 
-/// 一次性后端认证凭据；更新连接设置时 `None` 表示沿用已保存的本机凭据。
+/// One-time backend authentication credentials. When updating connection settings, `None` indicates that the saved local credentials will be used instead.
 #[derive(Clone)]
 pub enum SyncBackendCredentials {
     WebDav {
@@ -287,7 +289,7 @@ pub enum SyncBackendCredentials {
 }
 
 impl fmt::Debug for SyncBackendCredentials {
-    /// 防止任何诊断或断言输出泄露后端密码或 Secret Key。
+    /// Prevent any diagnostic or assertion outputs from revealing backend passwords or Secret Keys.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::WebDav { password } => formatter
@@ -303,14 +305,14 @@ impl fmt::Debug for SyncBackendCredentials {
     }
 }
 
-/// 测试远端连接连通性与是否已初始化同步空间的请求。
+/// Testing the connectivity of the remote connection and whether the synchronization mechanism has been properly initialized.
 #[derive(Clone, Debug)]
 pub struct SyncProbeRequest {
     pub backend: SyncBackendConfig,
     pub credentials: SyncBackendCredentials,
 }
 
-/// 连接探测结果；区分“全新空远端”和“已有端到端加密同步空间”以引导口令输入。
+/// Connection detection results are displayed here. It’s necessary to distinguish between “new, empty remote sides” and “existing endpoints with end-to-end encryption synchronization capabilities”, in order to correctly enter the password.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncProbeResult {
@@ -320,18 +322,18 @@ pub struct SyncProbeResult {
     pub summary: String,
 }
 
-/// 启用或更新同步连接与口令的请求。
+/// A request to enable or update the synchronization connection and password.
 #[derive(Clone)]
 pub struct SyncSetupRequest {
     pub backend: SyncBackendConfig,
     pub credentials: SyncBackendCredentials,
-    /// 首次启用必填；仅修改连接参数且沿用原口令时允许为 `None`。
+    /// It is required for the first use; it can be set to `None` only when connecting parameters are modified, and the original password remains unchanged.
     pub passphrase: Option<Zeroizing<String>>,
     pub preferences: SyncPreferences,
 }
 
 impl fmt::Debug for SyncSetupRequest {
-    /// 隐藏同步口令正文，只输出非敏感连接配置与是否提供口令。
+    /// The text of the synchronization password is hidden. Only information regarding non-sensitive connection settings and whether a password is required will be displayed.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SyncSetupRequest")
@@ -343,7 +345,7 @@ impl fmt::Debug for SyncSetupRequest {
     }
 }
 
-/// 同步实体大类，用于在冲突列表与摘要统计中呈现可读标签。
+/// Synchronous entity categories are used to present readable labels in both the conflict list and summary statistics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncEntityKind {
@@ -357,7 +359,7 @@ pub enum SyncEntityKind {
     Settings,
 }
 
-/// 已同步资产的数量摘要，供状态总览单行展示。
+/// Summary of the number of assets that have been synchronized, used for displaying the overall status in a single row.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncEntityCounts {
@@ -370,7 +372,7 @@ pub struct SyncEntityCounts {
     pub settings: bool,
 }
 
-/// 单条需用户确认的并发冲突条目；绝不携带明文凭据或整份配置正文。
+/// These are individual entries that require user confirmation regarding potential concurrency conflicts. These entries must never contain plaintext credentials or entire configuration details.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncConflictItem {
@@ -383,7 +385,7 @@ pub struct SyncConflictItem {
     pub remote_deleted: bool,
 }
 
-/// 用户针对单条实体冲突的显式裁决方式。
+/// The explicit ruling method used by users when there is a conflict between multiple entities.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncConflictResolution {
@@ -392,7 +394,7 @@ pub enum SyncConflictResolution {
     KeepBoth,
 }
 
-/// 同步页面与自动同步协调器读取的权威状态快照。
+/// Synchronize the page with the authoritative state snapshot read by the automatic synchronization coordinator.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncStatusSnapshot {
@@ -413,7 +415,7 @@ pub struct SyncStatusSnapshot {
     pub vault_key_path: String,
 }
 
-/// 一次同步操作的分类结果；未知结果、冲突、取消和阻塞与成功严格区分。
+/// The classification result of a single synchronization operation; unknown results, conflicts, cancellations, and blockings are strictly distinguished from successful operations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncOutcome {
@@ -425,7 +427,7 @@ pub enum SyncOutcome {
     OutcomeUnknown,
 }
 
-/// 一次同步或冲突处理的结构化回执。
+/// A structured confirmation message for handling synchronization issues or conflicts.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncRunReport {
@@ -441,7 +443,7 @@ pub struct SyncRunReport {
 }
 
 impl SyncRunReport {
-    /// 构造阻塞回执，用于配置只读、未启用或存在未核对状态等前置门禁失败。
+    /// Construct a blocking receipt, used to configure read-only states, unenabled states, or situations where checks have not been performed, resulting in failed gate operations.
     pub fn blocked(summary: impl Into<String>) -> Self {
         Self {
             outcome: SyncOutcome::Blocked,
@@ -455,7 +457,7 @@ impl SyncRunReport {
         }
     }
 
-    /// 构造取消回执，不宣称远端或本地已完成写入。
+    /// Construct a cancel receipt, without claiming that the write operation has been completed either remotely or locally.
     pub fn cancelled(summary: impl Into<String>) -> Self {
         Self {
             outcome: SyncOutcome::Cancelled,
@@ -470,7 +472,7 @@ impl SyncRunReport {
     }
 }
 
-/// 校验同步口令基本长度约束，避免弱空串进入 Argon2id 派生。
+/// Verifies the minimum length requirement for synchronization passwords, preventing weak passwords from being used in Argon2id derivation processes.
 ///
 /// @author kongweiguang
 pub fn validate_passphrase(passphrase: &str) -> AppResult<()> {
@@ -484,7 +486,7 @@ pub fn validate_passphrase(passphrase: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 校验 HTTP(S) 端点 URL，拒绝嵌入式凭据、非 HTTP(S) 协议和空白输入。
+/// Verify the HTTP(S) endpoint URL. Embedded credentials, non-HTTP(S) protocols, and empty inputs are not allowed.
 fn validate_http_endpoint(raw: &str, _field_name: &str) -> AppResult<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 {
@@ -504,7 +506,7 @@ fn validate_http_endpoint(raw: &str, _field_name: &str) -> AppResult<String> {
     Ok(trimmed.trim_end_matches('/').to_owned())
 }
 
-/// 规范化远端相对路径/前缀，拒绝路径穿越段并统一斜杠风格。
+/// Standardize the format of remote relative paths/prefixes. Prevent any variations in the path structure and unify the usage of slashes.
 fn normalize_remote_path(raw: &str, default_value: &str, leading_slash: bool) -> AppResult<String> {
     let trimmed = raw.trim().replace('\\', "/");
     let effective = if trimmed.is_empty() {

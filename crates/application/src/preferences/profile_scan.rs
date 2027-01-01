@@ -1,4 +1,4 @@
-//! 显式扫描系统 Shell 时仅追加新模板，可能覆盖现有配置的更新作为建议返回。
+//! When performing an explicit scan of the Shell system, only new templates will be added. It is possible that existing configurations may be overwritten as a result. Please refer to the recommendations before proceeding.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use super::{ProfileDraft, ProfileService, VersionedProfile};
 use crate::{AppError, AppResult, local_shells::LocalShellCandidate};
 
-/// 用户核对所用的原始 revision 与建议启动设置，不从扫描直接写回。
+/// Users should verify the original version used for the setup with the recommended settings, and avoid writing directly from the scanned file.
 #[derive(Clone, Debug)]
 pub struct ProfileScanConflict {
     current: VersionedProfile,
@@ -17,20 +17,20 @@ pub struct ProfileScanConflict {
 }
 
 impl ProfileScanConflict {
-    /// 保留用户看到的版本，确认时必须按同一 revision 提交。
+    /// The version seen by the user should be retained. During confirmation, it is necessary to submit the file using the same revision.
     /// @author kongweiguang
     pub fn current(&self) -> &VersionedProfile {
         &self.current
     }
 
-    /// 仅替换启动程序和参数，默认项、名称及其它用户配置由原模板提供。
+    /// Only the startup program and parameters are replaced. Default values, names, and other user-configured settings remain unchanged from the original template.
     /// @author kongweiguang
     pub fn suggested(&self) -> &ProfileDraft {
         &self.suggested
     }
 }
 
-/// 每个新增模板独立提交；后续失败时仍返回已确认的新增数量。
+/// Each new template is submitted separately. Even if there are subsequent failures, the number of newly added templates still remains visible.
 #[derive(Debug, Default)]
 pub struct ProfileScanReport {
     added: usize,
@@ -40,19 +40,19 @@ pub struct ProfileScanReport {
 }
 
 impl ProfileScanReport {
-    /// 统计实际收到成功回执的新增，不把候选或未知结果计为已保存。
+    /// Count the actual number of successful responses received. Candidate or unknown results will not be counted as saved.
     /// @author kongweiguang
     pub fn added(&self) -> usize {
         self.added
     }
 
-    /// 报告无法无歧义匹配或无损表示的候选，以便用户知道为何没有自动添加。
+    /// The report cannot find any unambiguous candidates for matching or lossless representation. This is to help users understand why no automatic additions were made.
     /// @author kongweiguang
     pub fn skipped(&self) -> usize {
         self.skipped
     }
 
-    /// 将待确认项和中断原因交还调用者，避免隐式覆盖或重试。
+    /// Returns pending confirmation items and the interruption reason to the caller to avoid implicit overwrites or retries.
     /// @author kongweiguang
     pub fn into_review(self) -> (Vec<ProfileScanConflict>, Option<AppError>) {
         (self.conflicts, self.stopped)
@@ -60,7 +60,7 @@ impl ProfileScanReport {
 }
 
 impl ProfileService {
-    /// 重新读取当前目录再追加；每项使用创建 CAS，失败或取消后不重试，也不继续写下一项。
+    /// Read the current directory again and then append it. For each item, a CAS is created. If it fails or is canceled, no retrying is performed, and no further entries are written.
     /// @author kongweiguang
     pub async fn rescan_system_profiles(
         &self,
@@ -86,7 +86,7 @@ impl ProfileService {
     }
 }
 
-/// ID 优先识别标准模板；自定义模板按启动设置或名称判断，歧义不猜测。
+/// The ID is used as the priority criterion for identification of templates. Customized templates are determined based on their startup settings or names. No assumptions are made in case of ambiguity.
 /// @author kongweiguang
 fn plan_scan(
     candidates: &[LocalShellCandidate],
@@ -187,13 +187,13 @@ fn plan_scan(
     (new_profiles, report)
 }
 
-/// 名称是提示冲突的线索，忽略空白和大小写差异，防止轻易产生同名项。
+/// The name serves as a clue to potential conflicts. Ignoring differences in case and spacing helps prevent the creation of items with the same name.
 /// @author kongweiguang
 fn names_match(left: &str, right: &str) -> bool {
     left.trim().to_lowercase() == right.trim().to_lowercase()
 }
 
-/// Windows 接受两种分隔符和路径大小写；其它平台只匹配原始路径，不猜测命令别名。
+/// Windows accepts both delimiter types and treats path casing differently. Other platforms only match the original path, without attempting to infer command aliases.
 /// @author kongweiguang
 fn programs_match(left: &str, right: &str) -> bool {
     if cfg!(windows) {

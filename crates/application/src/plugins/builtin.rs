@@ -1,4 +1,4 @@
-//! 随应用编译的内置贡献声明，与现有配置键和 UI 入口保持稳定映射。
+//! The built-in contribution statements compiled along with the application will maintain a stable mapping to existing configuration keys and UI entries.
 //!
 //! @author kongweiguang
 
@@ -7,8 +7,10 @@ use super::{
     PluginDescriptor, PluginId, PluginRegistryBuilder, PluginRegistryError, ToolDescriptor, ToolId,
 };
 
-/// 这些声明只描述已有实现；服务、codec 和 GPUI 工厂分别由组合根装配。
-/// 唯一内置提供方为 `kerminal`，与现有主机文件持久键及工具/内容身份保持一致。
+/// These statements describe only the existing implementations. Services, codecs, and GPUI
+/// factories are managed by their respective component roots. The only built-in provider is
+/// `kerminal`, which remains consistent with the existing host file mappings and tool/content
+/// identities.
 ///
 /// @author kongweiguang
 pub(super) fn register(builder: &mut PluginRegistryBuilder) -> Result<(), PluginRegistryError> {

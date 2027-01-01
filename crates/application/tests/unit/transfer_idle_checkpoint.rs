@@ -1,4 +1,4 @@
-//! idle 取消回执中的断点必须先通过归属与持久化门禁。
+//! Checkpoints in idle-cancel receipts must first pass ownership and persistence gates.
 //!
 //! @author kongweiguang
 
@@ -62,7 +62,7 @@ struct Cleanup;
 
 #[async_trait]
 impl TransferResourceCleanup for Cleanup {
-    /// 受控清理只在 shutdown 时确认释放，便于观察失败回执保留 owner。
+    /// Controlled cleanup only confirms release at shutdown, making it observable that failure receipts keep the owner.
     async fn cleanup_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
@@ -70,12 +70,12 @@ impl TransferResourceCleanup for Cleanup {
 
 #[async_trait]
 impl TransferBackend for IdleBackend {
-    /// 测试后端只由独立 fixture 使用，不接触真实文件系统。
+    /// The test backend is only used by independent fixtures and never touches the real filesystem.
     fn supports(&self, _request: &TransferRequest) -> bool {
         true
     }
 
-    /// 首轮受控返回首次或更新断点，第二轮保留闸门供测试检查恢复材料。
+    /// The first controlled round returns the first or updated checkpoint; the second round keeps the gate for the test to inspect recovery material.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -250,7 +250,7 @@ impl TransferBackend for IdleBackend {
     }
 }
 
-/// 用一秒 idle 和独立仓储触发真实队列超时，避免修改 Tokio 全局时间。
+/// Trigger the real queue timeout with one-second idle and an independent repository, avoiding modification of Tokio global time.
 fn fixture(mode: ReceiptMode) -> (TransferService, Arc<IdleBackend>, TransferRequest) {
     let backend = Arc::new(IdleBackend {
         mode,
@@ -281,7 +281,7 @@ fn fixture(mode: ReceiptMode) -> (TransferService, Arc<IdleBackend>, TransferReq
     (service, backend, request)
 }
 
-/// 查询权威任务状态并设定期限，避免以固定延迟推测 worker 是否收尾。
+/// Query authoritative task state with a deadline, instead of guessing worker wind-down by fixed delays.
 async fn wait_status(service: &TransferService, id: &TransferId, status: TransferStatus) {
     timeout(Duration::from_secs(5), async {
         while service.get(id).await.unwrap().status != status {
@@ -292,7 +292,7 @@ async fn wait_status(service: &TransferService, id: &TransferId, status: Transfe
     .expect("transfer status deadline");
 }
 
-/// 最后同步可能领先可合并进度帧，自动续传前仍须记录真实字节与完整断点。
+/// The final sync may lead mergeable progress frames; real bytes and a complete checkpoint must still be recorded before auto-resume.
 #[tokio::test]
 async fn idle_checkpoint_from_cancel_receipt_is_persisted_and_resumed() {
     let mut tasks = Vec::new();
@@ -330,7 +330,7 @@ async fn idle_checkpoint_from_cancel_receipt_is_persisted_and_resumed() {
     }
 }
 
-/// 失败回执的最终断点可能领先 watch，恢复前必须持久化并交给下一轮后端。
+/// The final checkpoint of a failure receipt may lead the watch; it must be persisted and handed to the next backend round before recovery.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -371,7 +371,7 @@ async fn idle_checkpoint_from_resumable_failure_is_persisted_and_resumed() {
     service.shutdown().await.unwrap();
 }
 
-/// 内容冲突或源失效会撤销旧断点，用户同时取消时也不能显示可续传。
+/// Content conflicts or source invalidation revoke old checkpoints; simultaneous user cancellation must never display resumability.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -427,7 +427,7 @@ async fn idle_failure_revokes_previous_checkpoint_without_automatic_recovery() {
     }
 }
 
-/// idle 取消后、回执前收到用户取消时，必须保留新断点并终止自动重连。
+/// When a user cancel arrives after idle cancel but before the receipt, the new checkpoint must be preserved and auto-reconnect terminated.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -471,7 +471,7 @@ async fn idle_checkpoint_user_cancel_keeps_late_checkpoint_and_can_resume() {
     service.shutdown().await.unwrap();
 }
 
-/// 假摘要、错误 owner 和不同目标均不得使无断点的停滞任务进入自动续传。
+/// Fake summaries, wrong owners, and different targets must never let a stalled checkpoint-less task enter auto-resume.
 #[tokio::test]
 async fn idle_checkpoint_rejects_untrusted_cancel_receipts() {
     let mut tasks = Vec::new();
@@ -495,7 +495,7 @@ async fn idle_checkpoint_rejects_untrusted_cancel_receipts() {
     }
 }
 
-/// idle 收到待清理失败必须先保留原 cleanup owner，不能转成自动恢复。
+/// A pending-cleanup failure received at idle must first preserve the original cleanup owner, never converting into auto-recovery.
 #[tokio::test]
 async fn idle_checkpoint_preserves_pending_cleanup_failure() {
     let (service, backend, request) = fixture(ReceiptMode::PendingCleanup);

@@ -1,4 +1,4 @@
-//! 端到端加密配置同步的应用用例契约与门禁回归测试。
+//! Test the contract and gate for the application use case where end-to-end encryption configuration is synchronized.
 //!
 //! @author kongweiguang
 

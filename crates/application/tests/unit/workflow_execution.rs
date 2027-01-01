@@ -1,4 +1,4 @@
-//! CommandsService 工作流执行的服务级回归，使用既有内存端口固定目标与历史边界。
+//! Service-level regression of CommandsService workflow execution, using existing in-memory ports to pin target and history boundaries.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::{ExecutionMode, definition, world};
 const WORKFLOW_ID: &str = "fixture-workflow";
 const GATE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// 构造最小的本地工作流定义，保留 service 真实消费的步骤顺序和确认标记。
+/// Build the minimal local workflow definition, preserving the step order and confirmation flags the service really consumes.
 /// @author kongweiguang
 fn workflow(steps: &[(&str, bool)]) -> CommandWorkflow {
     CommandWorkflow {
@@ -56,7 +56,7 @@ fn workflow(steps: &[(&str, bool)]) -> CommandWorkflow {
     }
 }
 
-/// Finished 步骤按定义顺序执行，全部请求固定在启动时捕获的 UI binding 上。
+/// Finished steps execute in definition order, with all requests pinned to the UI binding captured at startup.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_runs_steps_in_order_and_records_workflow_history() {
@@ -114,7 +114,7 @@ async fn execute_workflow_runs_steps_in_order_and_records_workflow_history() {
     assert_eq!(history[1].command, "echo second");
 }
 
-/// 需要确认的步骤在未确认时不得触达终端，确认后沿同一运行继续执行。
+/// Steps requiring confirmation must never reach the terminal unconfirmed; after confirmation they continue along the same run.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_confirmation_gate_prevents_terminal_call_until_confirmed() {
@@ -178,7 +178,7 @@ async fn execute_workflow_confirmation_gate_prevents_terminal_call_until_confirm
     );
 }
 
-/// 取消会等待同一 command_id 的 Unknown 回执，确认前不返回也不自动创建重试命令。
+/// Cancellation waits for the Unknown receipt of the same command_id; before confirmation it neither returns nor auto-creates retry commands.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_cancel_waits_for_the_original_command_receipt() {
@@ -279,7 +279,7 @@ async fn execute_workflow_cancel_waits_for_the_original_command_receipt() {
     );
 }
 
-/// 单槽观察者不消费也不阻塞命令，确认后继续时保留前序回执和单调 revision。
+/// The single-slot observer neither consumes nor blocks commands; continuation after confirmation keeps prior receipts and monotonic revision.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_progress_survives_confirmation_and_slow_observers() {
@@ -347,7 +347,7 @@ async fn execute_workflow_progress_survives_confirmation_and_slow_observers() {
     assert_eq!(fixture.sessions.call_count(), 2);
 }
 
-/// 非零退出与准入前拒绝有不同事实；两者都停止后续步骤，只有显式重试可再次执行。
+/// Non-zero exit and pre-admission rejection are different facts; both stop subsequent steps and only explicit retry may re-execute.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_progress_distinguishes_failed_exit_from_not_started() {
@@ -410,7 +410,7 @@ async fn execute_workflow_progress_distinguishes_failed_exit_from_not_started() 
     }
 }
 
-/// 外来命令的成功或 Unknown 回执都不能推进当前步骤，更不能作为安全重试依据。
+/// Neither success nor Unknown receipts of foreign commands may advance the current step, let alone serve as safe-retry evidence.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_rejects_mismatched_command_receipts_as_unknown() {
@@ -463,7 +463,7 @@ async fn execute_workflow_rejects_mismatched_command_receipts_as_unknown() {
     }
 }
 
-/// 取消后到达的成功 shell receipt 仍是权威结果，不得伪装为 Unknown 或重放命令。
+/// A successful shell receipt arriving after cancellation is still authoritative; it must never be disguised as Unknown or replay the command.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_cancel_preserves_late_finished_receipt() {
@@ -561,7 +561,7 @@ async fn execute_workflow_cancel_preserves_late_finished_receipt() {
     );
 }
 
-/// 取消与第一步成功竞争时保留成功事实，但不得顺势向后续步骤再注入命令。
+/// When cancellation races the first step success, keep the success fact but never inject commands into subsequent steps.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_cancellation_keeps_late_success_but_skips_remaining_steps() {
@@ -614,7 +614,7 @@ async fn execute_workflow_cancellation_keeps_late_success_but_skips_remaining_st
     assert_eq!(fixture.history.drafts().len(), 1);
 }
 
-/// 预先取消的运行只发布可解释的跳过状态，不建立 shell lease，也不伪造历史。
+/// Pre-cancelled runs only publish explainable skipped states, never establishing shell leases or fabricating history.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_cancelled_before_admission_publishes_without_injection() {
@@ -652,7 +652,7 @@ async fn execute_workflow_cancelled_before_admission_publishes_without_injection
     assert!(fixture.history.drafts().is_empty());
 }
 
-/// Unknown 结果停止后续步骤，拒绝原地重试且仍按工作流既有语义记录历史。
+/// Unknown results stop subsequent steps, refuse in-place retry, and still record history per existing workflow semantics.
 /// @author kongweiguang
 #[tokio::test]
 async fn execute_workflow_unknown_stops_without_retry_or_target_rebinding() {
@@ -733,7 +733,7 @@ async fn execute_workflow_unknown_stops_without_retry_or_target_rebinding() {
     assert_eq!(history[0].command, "echo uncertain");
 }
 
-/// 快速完成仍返回最后一步快照；进度仅是投影，完成判定始终取原始执行回执。
+/// Fast completion still returns the last-step snapshot; progress is only a projection and completion judgement always uses raw execution receipts.
 /// @author kongweiguang
 #[tokio::test]
 async fn workflow_progress_subscription_returns_final_snapshot_with_execution_receipt() {
@@ -776,7 +776,7 @@ async fn workflow_progress_subscription_returns_final_snapshot_with_execution_re
     }
 }
 
-/// 发布端关闭只结束观察，不得伪造成功、丢弃 waiter 或让闭流分支不断唤醒。
+/// Publisher closure only ends observation; it must never fake success, drop waiters, or keep the closed-stream branch waking up.
 /// @author kongweiguang
 #[tokio::test]
 async fn workflow_progress_subscription_closed_stream_waits_for_original_receipt() {
@@ -817,7 +817,7 @@ async fn workflow_progress_subscription_closed_stream_waits_for_original_receipt
     assert!(progress.is_none());
 }
 
-/// UI 观察任务被丢弃时仍释放 executor waiter 的取消护栏，后台 owner 等真实清理回执后才退出。
+/// When the UI observation task is dropped, still release the executor waiter cancel guard; the background owner exits only after real cleanup receipts.
 /// @author kongweiguang
 #[tokio::test]
 async fn dropping_workflow_progress_observer_keeps_executor_cancellation_ownership() {

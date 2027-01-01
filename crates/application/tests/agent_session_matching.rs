@@ -1,4 +1,4 @@
-//! Agent 启动入口按 scope、launcher 与实际权限模式复用历史会话。
+//! The agent startup entry reuses historical sessions based on scope, launcher, and actual permission mode.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_domain::{
     },
 };
 
-/// 构造拥有完整稳定启动身份的测试会话，不读写真实配置或终端。
+/// Create a test session with a fully stable startup identity, without reading or writing any real configuration or terminal data.
 fn view(
     key: Option<AgentLauncherKey>,
     provider: AgentProvider,
@@ -55,7 +55,7 @@ fn view(
     }
 }
 
-/// 构造区分实际运行进程与持久会话记录的终端投影。
+/// Construct a terminal projection that distinguishes between actual running processes and persistent session records.
 ///
 /// @author kongweiguang
 fn terminal_for(agent_session_id: &AgentSessionId, lifecycle: SessionLifecycle) -> SessionInfo {
@@ -76,7 +76,7 @@ fn terminal_for(agent_session_id: &AgentSessionId, lifecycle: SessionLifecycle) 
     }
 }
 
-/// 将已持久化记录转换为 CLI 退出后核对得到的 Stale 状态。
+/// Convert the previously persisted records into a format suitable for use in the CLI. After doing so, verify the resulting “Stale” status.
 ///
 /// @author kongweiguang
 fn persisted(mut view: AgentSessionView) -> AgentSessionView {
@@ -88,7 +88,7 @@ fn persisted(mut view: AgentSessionView) -> AgentSessionView {
     view
 }
 
-/// 为精确匹配的会话附加运行中 CLI，验证其优先于更新的持久历史。
+/// Attach the running CLI to the accurately matched sessions to ensure that it takes precedence over the updated persistent history.
 ///
 /// @author kongweiguang
 fn running(mut view: AgentSessionView) -> AgentSessionView {
@@ -99,7 +99,7 @@ fn running(mut view: AgentSessionView) -> AgentSessionView {
     view
 }
 
-/// 命中运行进程时优先于较新的历史，保证 Enter 回到活动对话。
+/// When the process is running, historical data will be given priority over current information. This ensures that users can easily return to the active conversation by pressing Enter.
 ///
 /// @author kongweiguang
 #[test]
@@ -142,7 +142,7 @@ fn prefers_exact_running_session_over_newer_persisted_match() {
     assert_eq!(found.session.updated_at, "2026-10-26T00:00:00Z");
 }
 
-/// 精确权限历史优先于较新的标准权限历史；仅 skipPermissions 入口可安全回退。
+/// The precise permission history takes precedence over the newer standard permission history; only the skipPermissions entry can be safely returned in a fallback scenario.
 ///
 /// @author kongweiguang
 #[test]
@@ -191,7 +191,7 @@ fn exact_permission_history_precedes_safe_legacy_permission_fallback() {
     );
 }
 
-/// 完整权限入口不能接管仍在运行的标准权限会话。
+/// The full permission entry cannot take over the currently running standard permission sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -217,7 +217,7 @@ fn permission_fallback_never_reuses_a_running_standard_session() {
     );
 }
 
-/// Pending 或 Unknown 恢复事务保持选中，Enter 应先核对而不是另启 CLI。
+/// Pending or Unknown recovery transactions remain selected. When entering the command, it should be verified first, rather than initiating another CLI session.
 ///
 /// @author kongweiguang
 #[test]
@@ -255,7 +255,7 @@ fn unresolved_exact_recovery_precedes_restorable_history() {
     assert!(selected.resume_recovery.is_some());
 }
 
-/// 旧内置会话可推导 key；旧 Custom 必须匹配当前配置命令的启动语义。
+/// The old built-in sessions can be used to derive keys; the old Custom settings must match the startup semantics of the current configuration commands.
 ///
 /// @author kongweiguang
 #[test]

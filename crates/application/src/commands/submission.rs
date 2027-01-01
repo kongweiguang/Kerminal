@@ -1,4 +1,4 @@
-//! 终端输入提交后的安全历史捕获。
+//! The security history after the terminal input is submitted is captured.
 //!
 //! History records prove that a complete line was accepted by the terminal writer;
 //! they do not claim that the shell finished executing it.
@@ -28,7 +28,7 @@ use crate::{
 
 use super::{CommandsService, execution};
 
-/// 用户以 GPUI 的可信投影提交一行；command 只由 Root 在 Enter 时提供。
+/// The user submits a line using GPUI’s trusted projection mechanism; the command is provided only by the Root when Enter is pressed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UiTerminalSubmissionRequest {
     pub input: UiTerminalInputRequest,
@@ -36,14 +36,14 @@ pub struct UiTerminalSubmissionRequest {
     pub record_history: bool,
 }
 
-/// 输入成功与历史持久化状态分开返回，防止历史故障导致已写入命令被重放。
+/// The success status of each input is reported separately from the historical persistence data, thereby preventing any historical failures from causing the reexecution of already processed commands.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalInputSubmissionReceipt {
     pub history_record: Option<CommandHistoryRecordResult>,
     pub history_error_code: Option<PublicErrorCode>,
 }
 
-/// UI 的输入 ack 与历史状态分开返回；调用方用同一 context 推进 FIFO 和投影。
+/// The UI’s input data is returned separately from historical state information. The caller uses the same context to manage both the FIFO and projection processes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UiTerminalInputSubmissionResult {
     pub context: TerminalCommandContext,
@@ -51,7 +51,7 @@ pub struct UiTerminalInputSubmissionResult {
 }
 
 impl CommandsService {
-    /// 通过唯一 SessionService 写入事件并返回真实 ack context，只有可信 Enter 才追加 User 历史。
+    /// Events are written through the unique SessionService, and a valid acknowledgment context is returned. Only trusted entries will update the user’s history.
     ///
     /// @author kongweiguang
     pub async fn submit_ui_terminal_input(
@@ -65,7 +65,7 @@ impl CommandsService {
         submit_ui_terminal_input(self, request, cancellation).await
     }
 
-    /// 以 SessionService 的单次命令提交保留 OSC 命令块关联，并要求同一 writer receipt 证明后才追加历史。
+    /// By submitting a single command via SessionService, the OSC command blocks are retained and associated with the same writer receipt. Only after such association can historical data be added.
     ///
     /// @author kongweiguang
     pub async fn submit_ui_terminal_command(
@@ -92,7 +92,7 @@ impl CommandsService {
             return Err(AppError::cancelled("终端命令提交已取消"));
         }
 
-        // 命令正文与 Enter 仍由同一个 owner/generation writer gate 原子准入和 ACK。
+        // The command text and the Enter key still involve the same admission process, as well as ACK.
         let acknowledgement = self
             .sessions
             .write_ui_command_submission_with_receipt(UiTerminalCommandSubmissionRequest {
@@ -121,7 +121,7 @@ impl CommandsService {
         })
     }
 
-    /// 保留 MCP write 的原始字节语义，只有同一次完整 writer ack 的 admission 能补录 Tool 历史。
+    /// It retains the original byte semantics of MCP write operations. Only those admissions that are confirmed by a single complete writer’s acknowledgment can be recorded as part of the Tool’s history.
     pub async fn write_mcp_terminal_input(
         &self,
         session_id: SessionId,
@@ -135,7 +135,7 @@ impl CommandsService {
     }
 }
 
-/// UI 路径在写入前固定可信 context 与会话元数据，ACK 后复用统一记录门禁；写失败不触碰历史仓储。
+/// The UI path fixes the trusted context and session metadata before writing. After ACK, it reuses a unified record for the gate. If the write fails, it does not affect the historical storage.
 ///
 /// @author kongweiguang
 async fn submit_ui_terminal_input(
@@ -221,7 +221,7 @@ async fn submit_ui_terminal_input(
     })
 }
 
-/// 调用方已确认启用历史；只有 writer gate 关联同一 binding/context 且写入 ACK 后才触碰仓储，历史故障不回滚输入。
+/// The caller has confirmed that the history is enabled. Only when the writer gate is associated with the same binding/context and a write ACK is received, will the storage be touched. Historical failures will not be rolled back.
 ///
 /// @author kongweiguang
 async fn record_ui_terminal_submission_history_after_ack(
@@ -256,7 +256,7 @@ async fn record_ui_terminal_submission_history_after_ack(
     )
 }
 
-/// 只接受有明确 tracked Enter 与安全正文的候选；shell/context/ACK 仍需后续独立证明。
+/// Only candidates with clear tracking information for “Enter” and “Security” actions will be accepted. The validity of shell/context/ACK values still requires independent verification in the future.
 ///
 /// @author kongweiguang
 fn is_ui_history_candidate(
@@ -271,7 +271,7 @@ fn is_ui_history_candidate(
         && is_history_text(command)
 }
 
-/// MCP 写入不按历史资格拒绝原文；writer ack 缺 admission 或内容不合约时只跳过历史。
+/// For MCP writes, historical qualifications are not considered during the approval process. For writer_ack cases where there is no admission or the content violates the contract requirements, only the historical records are skipped.
 async fn write_mcp_terminal_input(
     commands: &CommandsService,
     session_id: SessionId,
@@ -280,13 +280,13 @@ async fn write_mcp_terminal_input(
     let command = single_printable_mcp_command(&data).map(str::to_owned);
     let payload_bytes = data.len();
     let session = if command.is_some() {
-        // 写前读取目标元数据用于组装历史行，资格仍只由随后返回的 writer admission 证明。
+        // Reading the target metadata before writing is used to assemble historical records. The eligibility of the user is still determined by the writer admission information returned later.
         commands.session_info(session_id.clone()).await.ok()
     } else {
         None
     };
 
-    // 准入前态、输入 generation 与完整 writer ack 来自一次原子回执，避免快 prompt 竞态。
+    // The pre-admission state, input generation, and complete writer acknowledgment come from a single atomic acknowledgment, to avoid race conditions caused by fast prompts.
     let write_receipt = commands
         .sessions
         .write_with_receipt(session_id.clone(), data.into_bytes())
@@ -323,7 +323,7 @@ async fn write_mcp_terminal_input(
     ))
 }
 
-/// UI ack 的 prompt epoch 允许前进：快命令可在 write ack 取回前发起下一 prompt。
+/// The prompt epoch for UI acknowledgment allows for immediate commands to be issued before the write acknowledgment is retrieved.
 fn ui_submission_is_proven(
     input: &UiTerminalInputRequest,
     before: &TerminalCommandContext,
@@ -347,7 +347,7 @@ fn ui_submission_is_proven(
         && next_input_generation == Some(acknowledgement.input_generation)
 }
 
-/// 只对 UI 所属、可信且当前 prompt 的 typed projection 捕获 User 来源。
+/// Only those User sources that are associated with the UI, are valid, and correspond to the currently entered prompt will be captured.
 fn is_ui_history_context(context: &TerminalCommandContext, binding: &UiSessionBinding) -> bool {
     matches!(&binding.owner, SessionOwner::Ui { .. })
         && context.session_id == binding.session_id
@@ -360,7 +360,7 @@ fn is_ui_history_context(context: &TerminalCommandContext, binding: &UiSessionBi
         && !context.prompt_line_empty
 }
 
-/// MCP 历史资格只读取同一次完整 writer ACK 的前态和 generation，不用事后快照猜测归属。
+/// The historical qualifications for MCP only read the previous states and generations of the same complete writer ACK, without needing to guess the ownership through subsequent snapshots.
 fn mcp_history_admission_is_proven(
     admission: Option<&TerminalWriteAdmission>,
     expected_session_id: &SessionId,
@@ -384,7 +384,7 @@ fn mcp_history_admission_is_proven(
         && next_generation == Some(admission.accepted_input_generation)
 }
 
-/// admission 决定是否记录；该输入前快照只提供目标和 cwd，且必须属于同一运行会话。
+/// The admission decision determines whether to record the snapshot. Before this input, only the target and cwd are provided, and they must belong to the same running session.
 fn history_session_matches_admission(
     session: &SessionInfo,
     admission: &TerminalWriteAdmission,
@@ -395,7 +395,7 @@ fn history_session_matches_admission(
         && admission.lifecycle == SessionLifecycle::Running
 }
 
-/// 仅剥离唯一结尾 CR/LF，并拒绝正文中的换行、ANSI、NUL 和其它控制字符。
+/// Only the final CR/LF character is removed. All other line breaks, ANSI characters, NULs, and other control characters in the text are ignored.
 fn single_printable_mcp_command(data: &str) -> Option<&str> {
     let command = data
         .strip_suffix("\r\n")
@@ -411,7 +411,7 @@ fn single_printable_mcp_command(data: &str) -> Option<&str> {
     Some(command)
 }
 
-/// 不记录未规范化的 shell 控制序列；LF 只允许在 UI projection 的多行草稿中出现。
+/// Unnormalized shell control sequences are not recorded; they are only allowed to appear in multi-line drafts within the UI projection.
 fn is_history_text(command: &str) -> bool {
     !command.trim().is_empty()
         && !command
@@ -420,7 +420,7 @@ fn is_history_text(command: &str) -> bool {
         && NormalizedCommandHistory::new(command).is_ok()
 }
 
-/// 只把无修饰的 Enter press 当作整行提交；Kitty 模式能区分组合键，Alt 还会编码 ESC 前缀。
+/// Just treat the unmodified “Enter” key input as a single line of input. The Kitty mode can distinguish between different combination keys; additionally, the Alt key is also used to prefix with “ESC”.
 fn is_prompt_submit_event(event: &TerminalInputEvent) -> bool {
     let is_enter = |key: &kerminal_terminal::input::TerminalKeyEvent| {
         key.key == TerminalKey::Enter
@@ -439,7 +439,7 @@ fn is_prompt_submit_event(event: &TerminalInputEvent) -> bool {
     }
 }
 
-/// 从已绑定会话构造单条历史请求，来源和目标由 application 决定而非外部参数决定。
+/// Construct a single historical request from the bound sessions. The source and target are determined by the application, not external parameters.
 fn history_request(
     command: String,
     source: CommandHistorySource,
@@ -460,7 +460,7 @@ fn history_request(
     }
 }
 
-/// 历史仓储失败是已写入终端后的辅助结果，不得让调用方把整笔操作判为未发送。
+/// The failure of the historical storage operation is a secondary result of the process that has already been performed on the terminal. It is not possible for the caller to consider the entire operation as having failed to send data.
 fn receipt_after_record(
     result: AppResult<CommandHistoryRecordResult>,
 ) -> TerminalInputSubmissionReceipt {
@@ -477,7 +477,7 @@ fn receipt_after_record(
 }
 
 impl Default for TerminalInputSubmissionReceipt {
-    /// 未达到记录边界时只表示 history 未尝试；外层 Ok 已独立证明输入写入成功。
+    /// When the recorded limit is not reached, it simply means that the history data has not been attempted to be stored. The success of the input operation has been confirmed independently by the outer layers.
     fn default() -> Self {
         Self {
             history_record: None,

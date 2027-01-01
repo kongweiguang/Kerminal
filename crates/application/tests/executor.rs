@@ -1,4 +1,4 @@
-//! ApplicationTaskExecutor 的取消、关闭和 runtime 调度契约。
+//! Cancel, close, and runtime scheduling contracts of ApplicationTaskExecutor.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use kerminal_application::{AppError, executor::ApplicationTaskExecutor};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-/// 前一层耗尽绝对预算后，下一层不能先轮询 ready future 再将其成功伪报为及时完成。
+/// After the previous layer has exhausted its absolute budget, the next layer cannot immediately poll for the “ready” status, and then falsely report that the task was completed on time.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -39,7 +39,7 @@ async fn exhausted_resource_deadline_does_not_start_the_next_cleanup_stage() {
     assert!(!polled.load(Ordering::SeqCst));
 }
 
-/// 使用 Tokio timer 验证被调度 future 在注入的应用 runtime 上执行。
+/// Use Tokio timers to verify that the scheduled future executes within the application runtime where it is injected.
 #[tokio::test]
 async fn run_polls_task_on_application_runtime() {
     let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
@@ -57,7 +57,7 @@ async fn run_polls_task_on_application_runtime() {
         .expect("executor should close cleanly");
 }
 
-/// 已受监督任务在提交副作用后 panic 且丢失回执时，executor 必须返回 OutcomeUnknown，避免安全重放。
+/// When a supervised task panics and loses its receipt after submitting side effects, the executor must return an “OutcomeUnknown” result to prevent potential security breaches.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -90,7 +90,7 @@ async fn accepted_task_losing_result_after_submission_is_outcome_unknown() {
         .expect("supervisor should join the panicked task");
 }
 
-/// 丢弃 UI 等待 future 时发出 token，应用退出仍 join 对应运行态 task。
+/// When the UI is discarded and a future event is awaited, a token is generated. Even after the application exits, it can still join the corresponding task in its running state.
 #[tokio::test]
 async fn dropping_waiter_cancels_and_shutdown_joins_task() {
     let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
@@ -122,7 +122,7 @@ async fn dropping_waiter_cancels_and_shutdown_joins_task() {
     assert!(task_finished.load(Ordering::SeqCst));
 }
 
-/// 调用方重复请求取消时仍等待用例给出提交回执，不把取消意图伪装成写入结果。
+/// When the caller makes repeated requests to cancel, it still waits for the use case to issue a confirmation receipt. The intention to cancel is not disguised as a write result.
 #[tokio::test]
 async fn run_cancellable_waits_for_receipt_after_repeated_cancel_requests() {
     let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
@@ -178,7 +178,7 @@ async fn run_cancellable_waits_for_receipt_after_repeated_cancel_requests() {
         .expect("executor should close cleanly");
 }
 
-/// 提交前协作取消由业务用例回报 Cancelled，executor 不自行合成终态。
+/// The cancellation of collaboration before submission is reported as “Cancelled” by the business use case. The executor does not automatically synthesize the final state.
 #[tokio::test]
 async fn run_cancellable_returns_the_operation_cancel_receipt() {
     let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
@@ -223,7 +223,7 @@ async fn run_cancellable_returns_the_operation_cancel_receipt() {
         .expect("executor should close cleanly");
 }
 
-/// 预先发出的取消请求必须在用例构造和首次轮询前传播到业务 token。
+/// The cancel requests sent in advance must be propagated to the business token before the use case is constructed and during the first polling.
 #[tokio::test]
 async fn run_cancellable_propagates_pre_cancel_before_building_operation() {
     let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
@@ -263,7 +263,7 @@ async fn run_cancellable_propagates_pre_cancel_before_building_operation() {
         .expect("executor should close cleanly");
 }
 
-/// 应用关闭仍通过同一个业务 token 协作取消并 join cancellable operation。
+/// Even after the application is closed, the cancel operation can still be performed using the same business token, and the join cancelable operation can also be executed.
 #[tokio::test]
 async fn run_cancellable_is_joined_when_executor_shuts_down() {
     let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
@@ -304,7 +304,7 @@ async fn run_cancellable_is_joined_when_executor_shuts_down() {
     );
 }
 
-/// 关闭 intake 后拒绝后续提交为 Cancelled，因为任务从未进入受监督队列。
+/// After the intake is closed, any subsequent submissions will be marked as “Cancelled”, since the tasks never actually entered the supervised queue at all.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -333,7 +333,7 @@ async fn shutdown_rejects_new_tasks() {
     assert!(!task_started.load(Ordering::SeqCst));
 }
 
-/// 共享退出预算耗尽时及时返回，后续仍可在同一 supervisor 上完成实际 join。
+/// When the shared exit budget runs out, the system will return promptly. You can still complete the actual joining process on the same supervisor.
 #[tokio::test]
 async fn shutdown_until_obeys_deadline_without_detaching_task() {
     let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
@@ -369,7 +369,7 @@ async fn shutdown_until_obeys_deadline_without_detaching_task() {
         .expect("application task should return normally");
 }
 
-/// watch 只证明 intake 与受管任务；关闭超时仍保留原任务计数，重试不能重新打开入口。
+/// The `watch` function only proves the relationship between `intake` and the managed tasks. Even after the timeout, the original task count remains intact, and retrying cannot reopen the entry.
 ///
 /// @author kongweiguang
 #[tokio::test]

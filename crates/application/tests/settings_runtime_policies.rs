@@ -1,4 +1,4 @@
-//! 设置热更新与消费者行为的隔离验证，不访问真实 SSH 主机或系统通知。
+//! Hot update is set to isolate from consumer operations, without accessing the actual SSH host or triggering system notifications.
 //!
 //! @author kongweiguang
 
@@ -34,21 +34,21 @@ struct PolicyCaptureBackend {
 
 #[async_trait]
 impl TransferBackend for PolicyCaptureBackend {
-    /// 只接受测试显式构造的远端源，避免此替身意外承担容器或纯本机传输。
+    /// Only explicitly constructed remote sources are accepted for testing. This prevents this proxy from accidentally handling container or native transmissions.
     ///
     /// @author kongweiguang
     fn supports(&self, request: &TransferRequest) -> bool {
         matches!(request.source, FileEndpoint::Remote { .. })
     }
 
-    /// 测试真实队列对 SFTP 策略的快照和准入，而不是另一套模拟限流。
+    /// Test the snapshot and admission of the real queue for SFTP policies, rather than using another simulated throttling method.
     ///
     /// @author kongweiguang
     fn uses_sftp_policy(&self, _request: &TransferRequest) -> bool {
         true
     }
 
-    /// 记录队列下发的冻结策略并等待取消，使测试能够观察并发上限。
+    /// Record the freezing policies issued by the queue and wait for them to be canceled, so that testing can observe the concurrency limit.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -66,7 +66,7 @@ impl TransferBackend for PolicyCaptureBackend {
     }
 }
 
-/// 生成彼此独立的保存主机和目标，不触碰本机或远端文件系统。
+/// Generate independent storage hosts and targets, without affecting the local or remote file systems.
 ///
 /// @author kongweiguang
 fn request(name: &str) -> TransferRequest {
@@ -81,7 +81,7 @@ fn request(name: &str) -> TransferRequest {
     }
 }
 
-/// 新任务应携带新设置，旧任务保留入队参数；新全局并发对真实队列准入生效。
+/// New tasks should carry the new settings, while old tasks retain their queue entry parameters. The new global concurrency rules take effect for real queues.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -167,7 +167,7 @@ struct CaptureNotifications(Mutex<Vec<NotificationPayload>>);
 
 #[async_trait]
 impl NotificationPort for CaptureNotifications {
-    /// 保留投递请求用于验证过滤结果，不假装操作系统已展示通知。
+    /// The delivery request is retained for verifying the filtering results. The operating system does not simulate the display of notifications.
     ///
     /// @author kongweiguang
     async fn send(&self, payload: NotificationPayload) -> AppResult<()> {
@@ -176,7 +176,7 @@ impl NotificationPort for CaptureNotifications {
     }
 }
 
-/// 后台、重要事件、耗时和节流条件必须作用于同一个可热更新的通知服务。
+/// The backend, important events, duration, and throttle conditions must all apply to the same hot-replaceable notification service.
 ///
 /// @author kongweiguang
 #[tokio::test]

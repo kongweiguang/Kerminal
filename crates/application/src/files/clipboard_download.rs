@@ -1,4 +1,4 @@
-//! 将远端文件下载到本机并发布为系统文件剪贴板。
+//! Download remote files locally and publish them as the system file clipboard.
 //!
 //! @author kongweiguang
 
@@ -27,31 +27,31 @@ use crate::{
 
 const TRANSFER_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// 一条复制请求携带来源和对象类型；文件系统 endpoint 本身不保留目录项类型。
+/// A copy request carries source and object type; the filesystem endpoint itself does not retain directory entry types.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteClipboardSource {
     pub endpoint: FileEndpoint,
     pub kind: TransferKind,
 }
 
-/// 为应用层隔离本机下载路径分配、系统剪贴板和失败清理能力。
+/// Isolates local download path allocation, system clipboard, and failure cleanup capabilities for the application layer.
 #[async_trait]
 pub trait FileClipboardPort: Send + Sync + 'static {
-    /// 在系统下载目录中独占预留路径，避免并发复制覆盖既有用户文件。
+    /// Exclusively reserve a path in the system downloads directory, so concurrent copies never overwrite existing user files.
     async fn reserve_download_target(&self, name: String, kind: TransferKind)
     -> AppResult<PathBuf>;
 
-    /// 将已完整下载且存在的本机路径作为系统文件列表发布。
+    /// Publish fully downloaded, existing local paths as the system file list.
     async fn publish_files(&self, paths: Vec<PathBuf>) -> AppResult<()>;
 
-    /// 删除本次复制失败留下的预留目标或部分结果。
+    /// Delete reserved targets or partial results left behind by this failed copy.
     async fn remove_download_target(&self, path: PathBuf, kind: TransferKind) -> AppResult<()>;
 
-    /// 在发起任何远端读取前报告当前平台是否支持系统文件剪贴板。
+    /// Report whether the current platform supports the system file clipboard before starting any remote reads.
     fn ensure_supported(&self) -> AppResult<()>;
 }
 
-/// 复用文件目录查询与统一传输队列，只有下载完成后才更新系统剪贴板。
+/// Reuses file directory queries and the unified transfer queue; the system clipboard is updated only after downloads complete.
 #[derive(Clone)]
 pub struct FileClipboardDownloadService {
     files: FileService,
@@ -60,7 +60,7 @@ pub struct FileClipboardDownloadService {
 }
 
 impl FileClipboardDownloadService {
-    /// 注入共享文件服务、传输队列和系统剪贴板端口，避免建立第二套 SFTP 运行时。
+    /// Inject the shared file service, transfer queue, and system clipboard ports, avoiding a second SFTP runtime.
     pub fn new(
         files: FileService,
         transfers: TransferService,
@@ -73,7 +73,7 @@ impl FileClipboardDownloadService {
         }
     }
 
-    /// 校验远端目录项后逐个下载；只有全部成功时才原子替换系统文件剪贴板。
+    /// Validate remote directory entries then download them one by one; the system file clipboard is atomically replaced only when all succeed.
     pub async fn copy_remote_files_to_clipboard(
         &self,
         cancellation: CancellationToken,
@@ -182,7 +182,7 @@ impl FileClipboardDownloadService {
         self.clipboard.publish_files(paths).await
     }
 
-    /// 按父目录缓存目录快照，确认路径仍存在且类型与调用方捕获的类型一致。
+    /// Cache directory snapshots per parent directory, confirming the path still exists and its type matches what the caller captured.
     async fn resolve_source_names(
         &self,
         cancellation: CancellationToken,
@@ -233,7 +233,7 @@ impl FileClipboardDownloadService {
         Ok(names)
     }
 
-    /// 以队列快照为权威状态，通知仅作为唤醒信号且会在每次唤醒后重新读取。
+    /// The queue snapshot is authoritative; notifications are wake-up signals only and state is re-read after each wake.
     async fn wait_for_terminal(
         &self,
         id: &TransferId,
@@ -254,7 +254,7 @@ impl FileClipboardDownloadService {
         }
     }
 
-    /// 取消仍在工作的当前项并限时等待队列终态；超时保留目标以免删除仍在写入的文件。
+    /// Cancel the in-flight current item and wait bounded time for the queue terminal state; on timeout the target is preserved rather than deleting a file still being written.
     async fn cancel_and_drain(&self, id: &TransferId) -> Option<TransferSummary> {
         let mut subscription = self.transfers.subscribe();
         let drain_cancellation = CancellationToken::new();
@@ -273,14 +273,14 @@ impl FileClipboardDownloadService {
         .flatten()
     }
 
-    /// 尽力清理已终态失败的本机目标，保留主要传输错误并只记录脱敏错误类别。
+    /// Best-effort cleanup of local targets of terminally failed items, keeping the primary transfer error and logging only redacted error categories.
     async fn remove_targets_best_effort(&self, targets: &[(PathBuf, TransferKind)]) {
         for (path, kind) in targets {
             self.remove_one_best_effort(path, *kind).await;
         }
     }
 
-    /// 通过平台端口删除本次创建的单个目标，避免 application 直接访问本机文件系统。
+    /// Delete individual targets created by this operation through the platform port, keeping the application layer off the local filesystem.
     async fn remove_one_best_effort(&self, path: &Path, kind: TransferKind) {
         if let Err(error) = self
             .clipboard
@@ -295,7 +295,7 @@ impl FileClipboardDownloadService {
     }
 }
 
-/// 只允许普通文件和目录进入文件系统剪贴板，不将链接或特殊项当作可下载对象。
+/// Only regular files and directories may enter the filesystem clipboard; links or special items are never treated as downloadable.
 fn entry_matches_transfer_kind(entry: FileEntryKind, requested: TransferKind) -> bool {
     matches!(
         (entry, requested),
@@ -304,7 +304,7 @@ fn entry_matches_transfer_kind(entry: FileEntryKind, requested: TransferKind) ->
     )
 }
 
-/// 汇总状态按领域终态判定，避免把队列受理或提交中当成可剪贴的完整文件。
+/// Aggregate state is decided by domain terminal states, so queue acceptance or in-progress commits are never treated as clipboard-ready complete files.
 fn is_terminal(status: TransferStatus) -> bool {
     matches!(
         status,
@@ -316,7 +316,7 @@ fn is_terminal(status: TransferStatus) -> bool {
     )
 }
 
-/// 失败文案不拼接远端路径或 adapter detail，保持与传输队列的脱敏规则一致。
+/// Failure copy never concatenates remote paths or adapter details, staying consistent with the transfer queue's redaction rules.
 fn transfer_failure(summary: &TransferSummary) -> AppError {
     match summary.status {
         TransferStatus::Cancelled => AppError::cancelled("远端文件复制已取消"),

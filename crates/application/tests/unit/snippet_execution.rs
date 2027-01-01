@@ -1,4 +1,4 @@
-//! 片段运行的独立用例回归：确认、目录版本、终端回执与安全历史相互隔离。
+//! The independent use cases for regression include confirmation, directory versioning, terminal receipts, and security history, all of which are isolated from each other.
 //!
 //! @author kongweiguang
 
@@ -71,7 +71,7 @@ enum ExecutionMode {
     WaitForLateFinishedReceipt,
 }
 
-/// 控制 fake 的 Paste 回执，使 Unknown 分支可以验证不能在不确定写入后重放。
+/// Control the paste confirmation message for fake entries, so that unknown branches can verify that the data cannot be replayed after being written.
 #[derive(Clone, Copy)]
 enum UiInputMode {
     Accepted,
@@ -94,7 +94,7 @@ struct MemorySessions {
 }
 
 impl MemorySessions {
-    /// 用确定的 UI owner、目标和 shell tracker 固定测试对象，不创建外部进程。
+    /// Use a fixed UI owner, target, and shell tracker to define the test environment. Do not create any external processes.
     /// @author kongweiguang
     fn new(info: SessionInfo, context: TerminalCommandContext, mode: ExecutionMode) -> Self {
         Self {
@@ -113,7 +113,7 @@ impl MemorySessions {
         }
     }
 
-    /// 更新可信方言而保留会话代次与提示符状态，验证同一 binding 下的适用性变化。
+    /// Update the trusted dialect while retaining the session generation and prompt status, to verify changes in applicability under the same binding.
     fn set_shell_dialect(&self, shell_dialect: RemoteShellDialect) {
         let mut context = self
             .context
@@ -122,7 +122,7 @@ impl MemorySessions {
         context.shell_dialect = shell_dialect;
     }
 
-    /// 返回真实 use case 交给 terminal port 的命令请求，仅在测试进程内检查安全策略。
+    /// Return the command requests that specify the actual use cases to the terminal port. Security policies are only checked during testing processes.
     fn requests(&self) -> Vec<ShellCommandRequest> {
         self.requests
             .lock()
@@ -130,12 +130,12 @@ impl MemorySessions {
             .clone()
     }
 
-    /// 返回终端 use case 调用次数，以断言拒绝和 Unknown 路径不会自动重放。
+    /// Returns the number of calls to the terminal use case, where assertion failures and Unknown paths are not automatically replayed.
     fn call_count(&self) -> usize {
         self.calls.load(Ordering::SeqCst)
     }
 
-    /// 返回 owner 约束输入 writer 收到的原始事务，供测试核对 Paste 类型和版本绑定。
+    /// Returns the original transaction received by the writer, which is used for testing purposes to verify the Paste type and version binding.
     /// @author kongweiguang
     fn ui_input_requests(&self) -> Vec<UiTerminalInputRequest> {
         self.ui_input_requests
@@ -144,13 +144,13 @@ impl MemorySessions {
             .clone()
     }
 
-    /// 返回 Paste writer 调用次数，确保 stale 与取消分支在写入边界之前闭合。
+    /// Return the number of times the Paste Writer was called, ensuring that the stale and cancel branches are closed before the write boundary.
     /// @author kongweiguang
     fn ui_input_call_count(&self) -> usize {
         self.ui_input_calls.load(Ordering::SeqCst)
     }
 
-    /// 设置下次 owner 约束输入的回执，模拟已提交但调用方无法确认的 writer 结果。
+    /// Set the reply message for the next owner constraint, simulating a situation where the submission has been completed, but the caller cannot confirm the actual outcome.
     /// @author kongweiguang
     fn set_ui_input_mode(&self, mode: UiInputMode) {
         *self
@@ -159,7 +159,7 @@ impl MemorySessions {
             .expect("UI input mode fixture mutex should not be poisoned") = mode;
     }
 
-    /// 替换固定 session 目标，以验证 plan 不会被重连或目标切换静默改绑。
+    /// Reconnect the fixed session target to ensure that the plan will not be reconnected or the target will not switch silently.
     /// @author kongweiguang
     fn set_target(&self, target: SessionTarget) {
         self.info
@@ -171,12 +171,12 @@ impl MemorySessions {
 
 #[async_trait]
 impl SessionService for MemorySessions {
-    /// 片段测试只绑定预先构造的 session，不创建第二个终端。
+    /// The fragment test only binds to pre-configured sessions; no additional terminals are created.
     async fn create(&self, _request: CreateSessionRequest) -> AppResult<SessionInfo> {
         unsupported()
     }
 
-    /// 片段测试不创建终端，也不调用真实 transport factory。
+    /// The fragment test does not create any terminals, nor does it invoke any actual transport factories.
     async fn create_cancellable(
         &self,
         _request: CreateSessionRequest,
@@ -185,7 +185,7 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 按请求筛选返回固定 session，不让测试隐式依赖当前 Tab；可变快照用于 stale 目标用例。
+    /// Filter the returned fixed sessions based on requests, preventing tests from implicitly relying on the current tab. Variable snapshots are used for stale target use cases.
     /// @author kongweiguang
     async fn list(&self, filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
         let info = self
@@ -206,12 +206,12 @@ impl SessionService for MemorySessions {
         Ok(vec![info.clone()])
     }
 
-    /// 此场景不查询本地 PID 或 shell integration 安装状态。
+    /// In this scenario, neither the local PID nor the installation status of shell integration will be checked.
     async fn runtime_metadata(&self, _session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
         unsupported()
     }
 
-    /// 返回固定可信 tracker 状态，供渲染器按实际 Posix dialect 转义变量。
+    /// Return the fixed trusted tracker status, allowing the renderer to escape variables according to the actual Posix dialect.
     async fn terminal_command_context(
         &self,
         _session_id: SessionId,
@@ -223,12 +223,12 @@ impl SessionService for MemorySessions {
             .clone())
     }
 
-    /// 片段运行经受管命令端口执行，不走 raw bytes 写入。
+    /// The execution of the segment is carried out through the managed command port, without using raw byte writes.
     async fn write(&self, _session_id: SessionId, _bytes: Vec<u8>) -> AppResult<()> {
         unsupported()
     }
 
-    /// 片段测试不注入按键或粘贴事件。
+    /// Fragment tests do not involve the injection of any key presses or event triggers.
     async fn write_input(
         &self,
         _session_id: SessionId,
@@ -237,8 +237,10 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 模拟真实 UI writer 的 owner/context 准入；携带 context 的输入只有 Tracked 投影才可写入。
-    /// Unknown 模式保留已到达 writer 的请求，用于证明应用层不会隐式重放。
+    /// Simulate the admission process for the owner/context of a real-time UI writer. Only requests
+    /// with context can be written to the Tracked projection. In the unknown mode, requests that
+    /// have already reached the writer are retained, ensuring that the application layer does not
+    /// implicitly replay these requests.
     /// @author kongweiguang
     async fn write_ui_input(
         &self,
@@ -274,7 +276,7 @@ impl SessionService for MemorySessions {
             .clone())
     }
 
-    /// 片段执行通过 shell integration，不得退化为可见命令行逐行提交。
+    /// Fragmentation of executions is achieved through shell integration; it cannot be converted into individual line-by-line submissions via the command line.
     ///
     /// @author kongweiguang
     async fn submit_ui_command_line(
@@ -284,12 +286,12 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 片段执行不改变目标终端网格。
+    /// The execution of this fragment does not affect the target terminal grid.
     async fn resize(&self, _session_id: SessionId, _size: TerminalSize) -> AppResult<()> {
         unsupported()
     }
 
-    /// 此测试不构造 GPU 终端渲染快照。
+    /// This test does not generate a snapshot of the GPU's terminal rendering.
     async fn render_snapshot(
         &self,
         _session_id: SessionId,
@@ -298,7 +300,7 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 此测试不改写终端颜色配置。
+    /// This test does not modify the terminal’s color configuration.
     async fn set_palette(
         &self,
         _session_id: SessionId,
@@ -307,7 +309,7 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 此测试不改写终端 scrollback 限额。
+    /// This test does not involve any changes to the terminal’s scrollback limit.
     async fn set_scrollback_limit(
         &self,
         _session_id: SessionId,
@@ -316,7 +318,7 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 片段运行使用 OSC 133 结果端口，不从屏幕快照推测完成状态。
+    /// The segment runs using port 133 of OSC, and the completion status is not inferred from screen snapshots.
     async fn plaintext_snapshot(
         &self,
         _session_id: SessionId,
@@ -325,12 +327,12 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 本用例不改变终端滚动位置。
+    /// This use case does not change the scrolling position of the terminal.
     async fn scroll(&self, _session_id: SessionId, _request: ScrollRequest) -> AppResult<()> {
         unsupported()
     }
 
-    /// 此测试不经可见 pane 视口执行绑定滚动。
+    /// This test does not involve any binding of scrolling behavior within the visible pane.
     async fn scroll_ui(
         &self,
         _binding: UiSessionBinding,
@@ -339,7 +341,7 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 此测试不改变终端文本选择。
+    /// This test does not affect the selection of terminal text.
     async fn set_selection(
         &self,
         _session_id: SessionId,
@@ -348,12 +350,12 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 此测试不读取终端选择区文本。
+    /// This test does not read the text in the terminal’s selection area.
     async fn selected_text(&self, _session_id: SessionId) -> AppResult<Option<String>> {
         unsupported()
     }
 
-    /// 此测试不查询 scrollback 文本。
+    /// This test does not include any processing of scrollback text.
     async fn search(
         &self,
         _session_id: SessionId,
@@ -362,7 +364,7 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 片段运行不重连已经固定的测试 session。
+    /// The fragment does not reconnect to the already fixed test session during execution.
     async fn reconnect_cancellable(
         &self,
         _session_id: SessionId,
@@ -371,12 +373,12 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 此测试不关闭 session runtime。
+    /// This test does not terminate the session runtime.
     async fn close(&self, _session_id: SessionId) -> AppResult<()> {
         unsupported()
     }
 
-    /// 此测试不执行带 deadline 的 runtime 清理。
+    /// This test does not include the execution of any runtime cleanup tasks with a specified deadline.
     async fn close_until(
         &self,
         _session_id: SessionId,
@@ -385,18 +387,20 @@ impl SessionService for MemorySessions {
         unsupported()
     }
 
-    /// 此测试不关闭应用级终端集合。
+    /// This test does not disable the application-level terminal collection.
     async fn close_all(&self) -> AppResult<()> {
         unsupported()
     }
 
-    /// 此用例不订阅输出；执行结果由显式命令 outcome 返回。
+    /// This use case does not subscribe to any output; the execution result is returned by the explicit command `outcome`.
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         unsupported()
     }
 
-    /// 记录单次受管命令并返回可控终态，不启动 shell 子进程。
-    /// 确定失败与准入拒绝不混用；取消后可返回迟到 Finished，确保取消请求不覆盖真实回执。
+    /// Record the single managed command and return to the controllable final state. Do not start
+    /// shell child processes. Ensure that failure and admission rejection are not used
+    /// interchangeably; after cancellation, it can return to the status of “Finished” to ensure
+    /// that the cancellation request does not overwrite the actual receipt.
     /// @author kongweiguang
     async fn execute_shell_command(
         &self,
@@ -474,7 +478,7 @@ struct MemorySnippets {
 }
 
 impl MemorySnippets {
-    /// 固定精确用户项及原始字节 revision，允许用例模拟外部文件编辑。
+    /// Fixed precise user items and original byte revisions, allowing use cases to simulate external file editing.
     fn new(definition: SnippetDefinition) -> Self {
         Self {
             versioned: Mutex::new(VersionedCommandDefinition {
@@ -485,7 +489,7 @@ impl MemorySnippets {
         }
     }
 
-    /// 替换只读内置目录元数据，验证它参与运行计划的 revision，而不改变模板正文。
+    /// Replace the read-only metadata of the built-in directory. Verify that the relevant revisions are included in the running plan, without changing the actual content of the template.
     fn replace_catalog_item(&self, item: SnippetCatalogItem) {
         *self
             .catalog_item
@@ -493,7 +497,7 @@ impl MemorySnippets {
             .expect("snippet fixture catalog mutex should not be poisoned") = Some(item);
     }
 
-    /// 在预览和运行之间替换文件与 revision，模拟另一个编辑器完成保存。
+    /// Replace the file and revision between previewing and running, simulating the saving process in another editor.
     fn replace(&self, definition: SnippetDefinition, revision: &str) {
         *self
             .versioned
@@ -507,7 +511,7 @@ impl MemorySnippets {
 
 #[async_trait]
 impl SnippetRepository for MemorySnippets {
-    /// 列表仅供目录测试；本测试调用精确的版本化读取端口。
+    /// The list is only for directory testing purposes. This test utilizes precise versioning techniques to determine the appropriate reading port.
     async fn list(
         &self,
         _request: SnippetCatalogListRequest,
@@ -521,7 +525,7 @@ impl SnippetRepository for MemorySnippets {
             .collect())
     }
 
-    /// 精确读取 fixture 中的内置项；用户项仍通过版本化用户定义端口读取。
+    /// Accurately retrieve the built-in items within the fixture; user-defined items are still accessed through versioned user-defined ports.
     async fn get_catalog_item(
         &self,
         origin: SnippetCatalogOrigin,
@@ -536,7 +540,7 @@ impl SnippetRepository for MemorySnippets {
             .cloned())
     }
 
-    /// 确认使用回执仍对应当前精确用户定义。
+    /// It has been confirmed that the usage record still corresponds to the currently defined user.
     async fn catalog_identity_exists(
         &self,
         origin: SnippetCatalogOrigin,
@@ -557,7 +561,7 @@ impl SnippetRepository for MemorySnippets {
         Ok(versioned.definition.id == snippet_id)
     }
 
-    /// 批量导入不属于本测试，意外调用时明确失败。
+    /// The batch import operation does not belong to this test. Any accidental calls will result in failure.
     async fn commit_import_batch(
         &self,
         _request: SnippetImportBatchRequest,
@@ -565,12 +569,12 @@ impl SnippetRepository for MemorySnippets {
         unsupported()
     }
 
-    /// 批次状态不属于本测试，意外调用时明确失败。
+    /// The batch status is not related to this test. Any unexpected calls will result in failure.
     async fn import_batch_status(&self, _batch_id: String) -> AppResult<SnippetImportBatchState> {
         unsupported()
     }
 
-    /// 精确读取用户定义，不通过有限列表回退或猜测来源。
+    /// Precisely read the user-defined values, without relying on a limited list of fallback options or guessing the source.
     async fn get_user(&self, snippet_id: String) -> AppResult<Option<SnippetDefinition>> {
         let versioned = self
             .versioned
@@ -579,17 +583,17 @@ impl SnippetRepository for MemorySnippets {
         Ok((versioned.definition.id == snippet_id).then(|| versioned.definition.clone()))
     }
 
-    /// 本用例不保存编辑器内容。
+    /// This use case does not save the editor's content.
     async fn save_user(&self, _definition: SnippetDefinition) -> AppResult<SnippetDefinition> {
         unsupported()
     }
 
-    /// 本用例不删除目录项。
+    /// This use case does not delete directory items.
     async fn delete_user(&self, _snippet_id: String) -> AppResult<bool> {
         unsupported()
     }
 
-    /// 返回当前内容与其 revision，供 execution plan 前后做完整快照比较。
+    /// Returns the current content and its revisions, allowing for a complete comparison between the execution plan before and after.
     async fn get_user_versioned(
         &self,
         snippet_id: String,
@@ -602,7 +606,7 @@ impl SnippetRepository for MemorySnippets {
         Ok((versioned.definition.id == snippet_id).then_some(versioned))
     }
 
-    /// 版本化编辑不属于本测试。
+    /// Versioned editing is not part of this test.
     async fn save_user_versioned(
         &self,
         _definition: SnippetDefinition,
@@ -611,7 +615,7 @@ impl SnippetRepository for MemorySnippets {
         unsupported()
     }
 
-    /// 版本化删除不属于本测试。
+    /// Version-based deletion is not part of this test.
     async fn delete_user_versioned(
         &self,
         _snippet_id: String,
@@ -627,7 +631,7 @@ struct MemoryHistory {
 }
 
 impl MemoryHistory {
-    /// 独立观察 CommandsService 的历史过滤结果，不写 SQLite 或用户数据。
+    /// Independently observes the historical filtering results of CommandsService, without modifying any SQLite or user data.
     fn new(fail_append: bool) -> Self {
         Self {
             drafts: Mutex::new(Vec::new()),
@@ -635,7 +639,7 @@ impl MemoryHistory {
         }
     }
 
-    /// 返回 adapter 收到的安全 draft，确保敏感内容未被提交。
+    /// The return adapter receives the secure draft, ensuring that any sensitive information has not been submitted.
     fn drafts(&self) -> Vec<CommandHistoryDraft> {
         self.drafts
             .lock()
@@ -646,12 +650,12 @@ impl MemoryHistory {
 
 #[async_trait]
 impl CommandHistoryRepository for MemoryHistory {
-    /// 隔离历史仓储可用，真实应用层仍执行命令规范化和敏感过滤。
+    /// The isolated historical storage is still available. However, actual command execution continues to follow standard procedures and involves sensitive data filtering.
     fn availability(&self) -> CommandHistoryAvailability {
         CommandHistoryAvailability::Available
     }
 
-    /// 查询历史不属于当前运行用例。
+    /// Querying history does not belong to the currently running use case.
     async fn list(
         &self,
         _request: CommandHistoryListRequest,
@@ -659,7 +663,7 @@ impl CommandHistoryRepository for MemoryHistory {
         Ok(Vec::new())
     }
 
-    /// 捕获完整安全记录请求，或模拟存储失败而不影响已完成命令事实。
+    /// Captures the complete security record of requests, or simulates storage failures without affecting the facts of already executed commands.
     async fn append(&self, draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
         if self.fail_append {
             return Err(AppError::infrastructure("history fixture unavailable"));
@@ -685,12 +689,12 @@ impl CommandHistoryRepository for MemoryHistory {
         })
     }
 
-    /// 历史删除不属于当前执行用例。
+    /// Historical deletions are not part of the currently executed use cases.
     async fn delete(&self, _entry_id: String) -> AppResult<bool> {
         Ok(false)
     }
 
-    /// 历史清理不属于当前执行用例。
+    /// Historical cleanup does not belong to the current execution use case.
     async fn clear(&self, _request: CommandHistoryClearRequest) -> AppResult<u64> {
         Ok(0)
     }
@@ -702,7 +706,7 @@ struct MemorySnippetPreferences {
 }
 
 impl MemorySnippetPreferences {
-    /// 记录执行用量独立于命令历史，允许二者分别成功或失败。
+    /// The recording of execution metrics is independent of the command history. It’s possible for both the command and its execution to succeed or fail independently.
     fn new(fail_record: bool) -> Self {
         Self {
             receipts: Mutex::new(Vec::new()),
@@ -710,7 +714,7 @@ impl MemorySnippetPreferences {
         }
     }
 
-    /// 返回片段使用仓储收到的稳定 receipt 请求。
+    /// The return segment uses the stable receipt requests received from the warehouse.
     fn receipts(&self) -> Vec<SnippetUsageRecordRequest> {
         self.receipts
             .lock()
@@ -721,17 +725,17 @@ impl MemorySnippetPreferences {
 
 #[async_trait]
 impl SnippetPreferenceRepository for MemorySnippetPreferences {
-    /// 测试中的偏好仓储固定可用，写入结果仍由真实应用用例请求。
+    /// The preference storage during testing remains available, and the writing results are still determined by the requests from real use cases.
     fn availability(&self) -> SnippetPreferenceAvailability {
         SnippetPreferenceAvailability::Available
     }
 
-    /// 目录偏好批量读取不属于当前执行用例。
+    /// The directory preference for batch reading does not apply to the currently executed use cases.
     async fn list(&self, _keys: Vec<SnippetPreferenceKey>) -> AppResult<Vec<SnippetPreference>> {
         Ok(Vec::new())
     }
 
-    /// 收藏变更不属于当前执行用例。
+    /// The change in favorites does not belong to the currently executed use case.
     async fn set_favorite(
         &self,
         _key: SnippetPreferenceKey,
@@ -740,7 +744,7 @@ impl SnippetPreferenceRepository for MemorySnippetPreferences {
         unsupported()
     }
 
-    /// 记录稳定使用回执，或模拟偏好库故障但不反转 shell 完成结果。
+    /// Record stable usage patterns of the receipt system, or simulate failures in the preference library while not reversing the results of shell commands.
     async fn record_usage(
         &self,
         request: SnippetUsageRecordRequest,
@@ -760,7 +764,7 @@ impl SnippetPreferenceRepository for MemorySnippetPreferences {
         })
     }
 
-    /// 清理用量历史不属于当前执行用例。
+    /// Cleaning up usage history is not part of the current use case.
     async fn clear_usage(&self) -> AppResult<SnippetUsageClearResult> {
         Ok(SnippetUsageClearResult::default())
     }
@@ -770,27 +774,27 @@ struct UnusedWorkflows;
 
 #[async_trait]
 impl WorkflowRepository for UnusedWorkflows {
-    /// 当前测试不列出工作流。
+    /// The workflow is not listed in the current test.
     async fn list(&self, _request: WorkflowListRequest) -> AppResult<Vec<CommandWorkflow>> {
         unsupported()
     }
 
-    /// 当前测试不读取工作流。
+    /// The current test does not read any workflows.
     async fn get(&self, _workflow_id: String) -> AppResult<Option<CommandWorkflow>> {
         unsupported()
     }
 
-    /// 当前测试不保存工作流。
+    /// The current test does not save the workflow.
     async fn save(&self, _workflow: CommandWorkflow) -> AppResult<CommandWorkflow> {
         unsupported()
     }
 
-    /// 当前测试不删除工作流。
+    /// The workflow will not be deleted during this test.
     async fn delete(&self, _workflow_id: String) -> AppResult<bool> {
         unsupported()
     }
 
-    /// 当前测试不查询版本化工作流。
+    /// The current test does not include any queries related to versioned workflows.
     async fn get_versioned(
         &self,
         _workflow_id: String,
@@ -798,7 +802,7 @@ impl WorkflowRepository for UnusedWorkflows {
         unsupported()
     }
 
-    /// 当前测试不保存版本化工作流。
+    /// The current test does not save any versioned workflows.
     async fn save_versioned(
         &self,
         _workflow: CommandWorkflow,
@@ -807,7 +811,7 @@ impl WorkflowRepository for UnusedWorkflows {
         unsupported()
     }
 
-    /// 当前测试不删除版本化工作流。
+    /// The current test does not delete versioned workflows.
     async fn delete_versioned(
         &self,
         _workflow_id: String,
@@ -821,12 +825,12 @@ struct NoSuggestions;
 
 #[async_trait]
 impl CommandSuggestionProvider for NoSuggestions {
-    /// 该假服务不声明任何建议来源。
+    /// This fake service does not indicate any source of recommendations.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         Vec::new()
     }
 
-    /// 当前测试不生成命令建议。
+    /// Currently, no commands are generated during the testing process.
     async fn suggest(
         &self,
         _request: CommandSuggestionRequest,
@@ -847,7 +851,7 @@ struct World {
     binding: UiSessionBinding,
 }
 
-/// 装配完全隔离的 Commands 与 SessionService，所有调用都停留在内存 fake 端口。
+/// The Commands and SessionService are completely isolated from each other. All calls are processed via a fake port in memory.
 fn world(
     definition: SnippetDefinition,
     mode: ExecutionMode,
@@ -864,7 +868,7 @@ fn world(
     )
 }
 
-/// 装配指定来源的片段 fixture；内置适用性声明与用户可编辑定义保持不同读取路径。
+/// Assembles fragments from the specified source; includes built-in applicability statements, and maintains a different reading path compared to user-defined definitions.
 fn world_with_origin(
     definition: SnippetDefinition,
     mode: ExecutionMode,
@@ -941,7 +945,7 @@ fn world_with_origin(
     }
 }
 
-/// 构造内置目录投影，使适用性测试走真实 execution snapshot 和 prepare/commit 用例。
+/// Construct a built-in directory projection, allowing applicability testing to proceed with real execution snapshots and prepare/commit use cases.
 fn builtin_world(
     definition: SnippetDefinition,
     mode: ExecutionMode,
@@ -964,7 +968,7 @@ fn builtin_world(
     )
 }
 
-/// 只填充执行和适用性需要的目录字段，其余展示元数据使用确定空值。
+/// Only the directory fields necessary for execution and applicability are filled in; all other fields are left empty, indicating that they do not contain any metadata.
 fn catalog_item_for_definition(
     definition: &SnippetDefinition,
     origin: SnippetCatalogOrigin,
@@ -1006,7 +1010,7 @@ fn catalog_item_for_definition(
     }
 }
 
-/// 为测试构造默认只读定义；风险和敏感变量可由单项用例覆盖。
+/// To test the default read-only definition; risks and sensitive variables can be covered by individual use cases.
 fn definition(command: &str, risk: SnippetRisk) -> SnippetDefinition {
     SnippetDefinition {
         id: SNIPPET_ID.to_owned(),
@@ -1025,7 +1029,7 @@ fn definition(command: &str, risk: SnippetRisk) -> SnippetDefinition {
     }
 }
 
-/// 开始真实应用准备流程并使用明确的 session binding，不调用 UI 当前 Tab 全局状态。
+/// Begin the preparation process for actual applications, and use proper session binding mechanisms. Do not access the global state of the current UI tab.
 async fn prepare(
     world: &World,
     record_history: bool,
@@ -1043,7 +1047,7 @@ async fn prepare(
         .expect("fixture definition and binding should produce a plan")
 }
 
-/// 仅对应用标记需要确认的计划生成其专属 token，避免测试漏掉真实审批门禁。
+/// Only the plans that require specific markings need to generate their exclusive tokens. This ensures that no real approval processes are missed during testing.
 fn confirmation(
     plan: &crate::commands::SnippetRunPlan,
 ) -> Option<crate::commands::SnippetRunConfirmation> {
@@ -1052,7 +1056,7 @@ fn confirmation(
         .then(|| plan.confirm())
 }
 
-/// 统一按 fixture 的当前精确定义与 revision 准备 Fill，避免用例把运行目标留给全局状态推断。
+/// It is recommended to prepare the Fill according to the current precise definition of the fixture and its revisions, to avoid using cases that leave the execution target to global state inference.
 /// @author kongweiguang
 async fn prepare_fill(
     world: &World,
@@ -1075,7 +1079,7 @@ async fn prepare_fill(
         .expect("fixture definition and binding should produce a fill plan")
 }
 
-/// Fill 必须发送一个带原始 binding/context 的 Paste，既不提交命令也不触碰执行记录。
+/// Fill must send a Paste request along with the original binding/context information. It neither submits any commands nor affects the execution records.
 /// @author kongweiguang
 #[tokio::test]
 async fn fill_writes_exact_ui_paste_without_enter_history_or_usage() {
@@ -1115,7 +1119,7 @@ async fn fill_writes_exact_ui_paste_without_enter_history_or_usage() {
     assert!(world.preferences.receipts().is_empty());
 }
 
-/// 普通填入在无 Shell 集成终端仍只发送 Paste；首尾空白按 main 去除，行内 Tab 保留。
+/// When filled into a terminal without any shell integration, it still only sends the “Paste” result. Blank spaces at the beginning and end of the text are removed; tabs within lines are retained.
 /// @author kongweiguang
 #[tokio::test]
 async fn direct_fill_supports_unobserved_shell_without_enter_or_history() {
@@ -1157,7 +1161,7 @@ async fn direct_fill_supports_unobserved_shell_without_enter_or_history() {
     assert!(world.preferences.receipts().is_empty());
 }
 
-/// 无效单行、取消和 owner 变化都在 writer 前闭合，不能因普通填入不探测提示符而放松目标边界。
+/// Invalid single lines, cancellations, and changes in the owner all close before the writer. The target boundary cannot be relaxed due to the normal filling of non-detection prompts.
 /// @author kongweiguang
 #[tokio::test]
 async fn direct_fill_rejects_invalid_cancelled_and_stale_targets_before_write() {
@@ -1221,7 +1225,7 @@ async fn direct_fill_rejects_invalid_cancelled_and_stale_targets_before_write() 
     assert_eq!(world.sessions.ui_input_call_count(), 0);
 }
 
-/// writer 回执未知时只报告原结果，不能因为缺少 Shell 集成而自动重放 Paste。
+/// When the writer receives an unknown receipt, it only reports the original result. It cannot automatically replay the Paste operation due to a lack of Shell integration.
 /// @author kongweiguang
 #[tokio::test]
 async fn direct_fill_unknown_receipt_is_not_replayed() {
@@ -1252,7 +1256,7 @@ async fn direct_fill_unknown_receipt_is_not_replayed() {
     assert_eq!(world.sessions.ui_input_call_count(), 1);
 }
 
-/// Fill 仅接受安全的单行输入；换行和其余控制字符必须在任何 writer 调用前引导用户走 Run。
+/// The Fill function only accepts secure single-line inputs. Any need to handle multi-line input or other special characters requires the user to go through the Run process before any writer calls can be made.
 /// @author kongweiguang
 #[tokio::test]
 async fn fill_rejects_multiline_and_control_character_templates() {
@@ -1280,7 +1284,7 @@ async fn fill_rejects_multiline_and_control_character_templates() {
     }
 }
 
-/// Prepare 的定义正文或 revision 与已展示快照不符时，必须要求重选，不得先生成可用 Fill 计划。
+/// When the definition of "Prepare" or the revision does not match the displayed snapshot, it is necessary to require a re-selection. No usable Fill plan should be generated first.
 /// @author kongweiguang
 #[tokio::test]
 async fn fill_rejects_stale_expected_definition_and_revision() {
@@ -1323,7 +1327,7 @@ async fn fill_rejects_stale_expected_definition_and_revision() {
     assert_eq!(world.sessions.ui_input_call_count(), 0);
 }
 
-/// Fill 在等待后重新核对目录正文与 revision，旧计划不能写入被替换的片段。
+/// After waiting for the necessary time, Fill rechecks the directory content and revisions. The old plan cannot be applied to the replaced sections.
 /// @author kongweiguang
 #[tokio::test]
 async fn fill_rejects_catalog_change_after_preparation() {
@@ -1354,7 +1358,7 @@ async fn fill_rejects_catalog_change_after_preparation() {
     assert_eq!(world.sessions.ui_input_call_count(), 0);
 }
 
-/// 目标、session generation 或 prompt/input version 改变都会使准备时的输入计划失效。
+/// Any changes to the target, session generation method, or prompt/input format will render the initial input preparation ineffective.
 /// @author kongweiguang
 #[tokio::test]
 async fn fill_rejects_target_generation_and_context_changes() {
@@ -1426,7 +1430,7 @@ async fn fill_rejects_target_generation_and_context_changes() {
     assert_eq!(context_world.sessions.ui_input_call_count(), 0);
 }
 
-/// 在任何 writer 调用前观察到取消时立即停止，避免取消与用户再次点击之间形成双重粘贴。
+/// Stop immediately when the cancel is detected before any writer calls it, to avoid double-pasting when the cancel is triggered again by the user.
 /// @author kongweiguang
 #[tokio::test]
 async fn fill_cancelled_before_write_does_not_touch_terminal() {
@@ -1452,7 +1456,7 @@ async fn fill_cancelled_before_write_does_not_touch_terminal() {
     assert!(world.sessions.ui_input_requests().is_empty());
 }
 
-/// OutcomeUnknown 表示 Paste 是否到达 shell 不可确认；保持一次请求且不自动重放或记录执行。
+/// `OutcomeUnknown` means paste delivery to the shell cannot be confirmed; keep it to one request without auto-replaying or recording execution.
 /// @author kongweiguang
 #[tokio::test]
 async fn fill_unknown_writer_result_is_not_replayed_or_recorded() {
@@ -1481,7 +1485,7 @@ async fn fill_unknown_writer_result_is_not_replayed_or_recorded() {
     assert!(world.preferences.receipts().is_empty());
 }
 
-/// 详情评估保留内置声明；没有精确目标或 Bash/Zsh 名称时只返回 Unknown。
+/// Detailed evaluations retain the original statements; when there are no precise targets or Bash/Zsh names, “Unknown” is returned.
 #[tokio::test]
 async fn applicability_projection_preserves_constraints_and_unknown_reasons() {
     let world = builtin_world(
@@ -1523,7 +1527,7 @@ async fn applicability_projection_preserves_constraints_and_unknown_reasons() {
     );
 }
 
-/// 用户定义即使来自内置片段的另存副本，也不自动继承只读目录的执行范围。
+/// Even if a backup is created from a built-in segment, it does not automatically gain access to the read-only directories.
 #[tokio::test]
 async fn user_snippet_applicability_does_not_inherit_builtin_declarations() {
     let mut definition = definition("pwd", SnippetRisk::Inspect);
@@ -1545,7 +1549,7 @@ async fn user_snippet_applicability_does_not_inherit_builtin_declarations() {
     assert_eq!(projection.assessment.reason, None);
 }
 
-/// 即使 live dialect 与声明一致，未报告的远端平台也不能被 UI 标成兼容。
+/// Even if the live dialect matches the declared specifications, remote platforms that are not reported as compatible cannot be marked as compatible in the UI.
 #[tokio::test]
 async fn applicability_projection_keeps_platform_unreported() {
     let world = builtin_world(
@@ -1575,7 +1579,7 @@ async fn applicability_projection_keeps_platform_unreported() {
     );
 }
 
-/// 只有可信方言能证明 shell 家族冲突时才拒绝 prepare，且终端 writer 不会收到命令。
+/// Only credible dialects can prove that there is a conflict within the Shell family. In such cases, prepare will be rejected, and the terminal writer will not receive any commands at all.
 #[tokio::test]
 async fn builtin_shell_family_mismatch_is_rejected_before_execution() {
     let world = builtin_world(
@@ -1600,7 +1604,7 @@ async fn builtin_shell_family_mismatch_is_rejected_before_execution() {
     assert_eq!(world.sessions.call_count(), 0);
 }
 
-/// 投影失效不能伪称会话代次变化，也不能在准备阶段触发终端写入。
+/// Projection failures cannot be falsely attributed to changes in session generations, nor can they trigger terminal writes during the preparation phase.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1640,7 +1644,7 @@ async fn invalidated_prompt_projection_reports_safe_recovery_without_running() {
     assert_eq!(world.sessions.ui_input_call_count(), 0);
 }
 
-/// POSIX 方言无法区分 Bash/Zsh，因此 Unknown 仍沿用显式预览和运行流程。
+/// The POSIX dialect cannot distinguish between Bash and Zsh. Therefore, the “Unknown” category still follows the same explicit preview and execution processes.
 #[tokio::test]
 async fn ambiguous_posix_builtin_remains_explicitly_runnable() {
     let world = builtin_world(
@@ -1663,7 +1667,7 @@ async fn ambiguous_posix_builtin_remains_explicitly_runnable() {
     assert_eq!(world.sessions.call_count(), 1);
 }
 
-/// 目录声明改变会使旧 plan 冲突，即使模板正文和目录版本字符串保持不变。
+/// Changes to the directory declaration will cause conflicts with existing plans, even if the content of the template and the directory version string remain unchanged.
 #[tokio::test]
 async fn changed_builtin_applicability_declarations_invalidate_prepared_plan() {
     let world = builtin_world(
@@ -1691,7 +1695,7 @@ async fn changed_builtin_applicability_declarations_invalidate_prepared_plan() {
     assert_eq!(world.sessions.call_count(), 0);
 }
 
-/// 目录变更后的旧计划在调用 writer 前冲突，不能用旧命令或当前内容自动替代。
+/// After the directory changes, the old plans will conflict with the current state. Therefore, it’s not possible to use the old commands or replace the current content automatically.
 #[tokio::test]
 async fn changed_definition_after_preview_is_rejected_before_execution() {
     let world = world(
@@ -1717,8 +1721,9 @@ async fn changed_definition_after_preview_is_rejected_before_execution() {
     assert!(world.preferences.receipts().is_empty());
 }
 
-/// Finished 命令将用量与安全历史分别回执，且确认页显示准备时锁定的 session owner。
-/// Arc 只改变结果共享方式，不改变持久化语义。
+/// The “Finished” command generates reports for usage and security history. The confirmation page
+/// also displays the session owner who was locked during the processing phase. Arc only changes the
+/// way results are stored, but does not alter the persistence semantics of the data.
 /// @author kongweiguang
 #[tokio::test]
 async fn finished_run_records_snippet_usage_and_command_history() {
@@ -1778,7 +1783,7 @@ async fn finished_run_records_snippet_usage_and_command_history() {
     );
 }
 
-/// 敏感值只进入执行计划与 terminal request；预览、Debug、历史仓储均不接收展开值。
+/// The sensitive values are only used in the execution plan and terminal requests. Preview, debugging, and historical data storage do not receive any expanded values.
 #[tokio::test]
 async fn sensitive_run_requires_confirmation_and_never_persists_expanded_command() {
     let mut definition = definition("echo {{secret}}", SnippetRisk::Inspect);
@@ -1826,7 +1831,7 @@ async fn sensitive_run_requires_confirmation_and_never_persists_expanded_command
     assert_eq!(world.preferences.receipts().len(), 1);
 }
 
-/// 变更风险必须使用同一 plan 的确认令牌，缺少确认时不会调用终端或写入统计。
+/// For any changes, it is necessary to use the confirmation token of the same plan. If confirmation is not provided, neither terminal calls nor statistics will be recorded.
 #[tokio::test]
 async fn change_risk_requires_plan_bound_confirmation() {
     let world = world(
@@ -1849,7 +1854,7 @@ async fn change_risk_requires_plan_bound_confirmation() {
     assert!(world.preferences.receipts().is_empty());
 }
 
-/// 终端 Unknown 保留原请求身份且不生成成功历史或统计，也绝不自动重放命令。
+/// For terminals with the "Unknown" status, the original request identity remains preserved. No success records or statistics are generated, and commands will never be replayed automatically.
 #[tokio::test]
 async fn unknown_result_is_not_recorded_or_retried() {
     let world = world(
@@ -1872,7 +1877,7 @@ async fn unknown_result_is_not_recorded_or_retried() {
     assert!(world.preferences.receipts().is_empty());
 }
 
-/// 终端回执串错 request ID 时转为 outcome_unknown，禁止把另一条命令记到本片段名下。
+/// When the terminal receipt string contains incorrect request IDs, it is set to `outcome_unknown`. It is also prohibited to record any other commands under this segment.
 #[tokio::test]
 async fn mismatched_terminal_receipt_is_unknown_and_never_attributed() {
     let world = world(
@@ -1895,7 +1900,7 @@ async fn mismatched_terminal_receipt_is_unknown_and_never_attributed() {
     assert!(world.preferences.receipts().is_empty());
 }
 
-/// Unknown 回执也必须匹配本次 command ID，避免把外部命令的不确定结果归属给片段或自动重试。
+/// The unknown response messages must also match the current command ID. This ensures that uncertain results from external commands are not attributed to any specific segment, and no additional retries are performed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1920,7 +1925,7 @@ async fn mismatched_unknown_terminal_receipt_is_not_retried_or_attributed() {
     assert!(world.preferences.receipts().is_empty());
 }
 
-/// 用量库失败单独返回，不能把已经 Finished 的 shell 命令改报执行失败。
+/// Failed commands are returned separately. It’s not possible to report failed execution of already completed shell commands.
 #[tokio::test]
 async fn usage_storage_failure_does_not_reverse_finished_execution() {
     let world = world(
@@ -1951,7 +1956,7 @@ async fn usage_storage_failure_does_not_reverse_finished_execution() {
     assert!(world.history.drafts().is_empty());
 }
 
-/// 历史存储故障只改变历史回执，usage 与 Finished 终态仍分别保留。
+/// Historical storage failures only affect the historical records. The `usage` and `Finished` states are still retained as usual.
 #[tokio::test]
 async fn history_storage_failure_is_reported_separately() {
     let world = world(
@@ -1982,7 +1987,7 @@ async fn history_storage_failure_is_reported_separately() {
     assert_eq!(world.preferences.receipts().len(), 1);
 }
 
-/// 用稳定的 unsupported 错误让未覆盖的测试端口失败闭合，不伪造应用操作成功。
+/// Use stable, non-existent errors to fail the testing of unoverridden test ports. Avoid creating false indications of successful application operations.
 fn unsupported<T>() -> AppResult<T> {
     Err(AppError::unsupported(
         "unused snippet execution fixture port",

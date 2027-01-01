@@ -1,4 +1,4 @@
-//! 恢复只读入口及写前持久化门禁的受控回归，不启动文件系统或网络传输。
+//! Controlled regression of the recovery read-only entries and pre-write persistence gates, without starting filesystem or network transfers.
 //!
 //! @author kongweiguang
 
@@ -30,12 +30,12 @@ struct ReadOnlyBackend {
 
 #[async_trait]
 impl TransferBackend for ReadOnlyBackend {
-    /// 受控后端仅支持测试本机端点，避免测试误路由到真实 SSH。
+    /// The controlled backend only supports test-local endpoints, preventing tests from being misrouted to real SSH.
     fn supports(&self, _: &TransferRequest) -> bool {
         true
     }
 
-    /// 恢复入口不应触发 execute，调用计数固定此边界而不写入任何目标。
+    /// Recovery entries must not trigger execute; the call count pins this boundary without writing to any target.
     async fn execute(
         &self,
         _: TransferExecutionContext,
@@ -47,7 +47,7 @@ impl TransferBackend for ReadOnlyBackend {
         })
     }
 
-    /// 只返回目标缺失证据，不把核对视作新传输或旧任务成功。
+    /// Only target-missing evidence is returned; verification is never treated as a new transfer or a success of the old task.
     async fn inspect_recovery(
         &self,
         _: &TransferRecoveryRecord,
@@ -66,11 +66,11 @@ struct FailSecondWriteRepository {
 
 #[async_trait]
 impl TransferRecoveryRepository for FailSecondWriteRepository {
-    /// 所有读取保持正常，聚焦暂存创建前第二次可靠写入的失败边界。
+    /// All reads stay normal, focusing the failure boundary on the second reliable write before staging creation.
     async fn list(&self, token: CancellationToken) -> AppResult<Vec<TransferRecoveryRecord>> {
         self.inner.list(token).await
     }
-    /// 入队材料成功但 stage 意图落盘失败，后端不得在未获许可时创建对象。
+    /// Enqueue material succeeds but persisting the stage intent fails; the backend must not create objects without permission.
     async fn upsert(
         &self,
         record: TransferRecoveryRecord,
@@ -81,18 +81,18 @@ impl TransferRecoveryRepository for FailSecondWriteRepository {
         }
         self.inner.upsert(record, token).await
     }
-    /// 删除仍遵循原内存仓储契约，不吞掉其他所有者的材料。
+    /// Deletion still follows the original in-memory repository contract and never swallows material owned by others.
     async fn remove(&self, id: &TransferId, token: CancellationToken) -> AppResult<()> {
         self.inner.remove(id, token).await
     }
 
-    /// 替身显式代理归档，不能用默认实现掩盖真实仓储的接口遗漏。
+    /// The double explicitly proxies archiving; default implementations must not mask interface omissions of the real repository.
     /// @author kongweiguang
     async fn archive(&self, id: &TransferId, token: CancellationToken) -> AppResult<()> {
         self.inner.archive(id, token).await
     }
 
-    /// 历史与 active 使用同一内存替身，分页预算继续由真正实现执行。
+    /// History and active share the same in-memory double; the paging budget is still enforced by the real implementation.
     /// @author kongweiguang
     async fn list_archived(
         &self,
@@ -110,12 +110,12 @@ struct StagingBackend {
 
 #[async_trait]
 impl TransferBackend for StagingBackend {
-    /// 受控后端不调用文件系统，许可是唯一允许增加模拟副作用计数的边界。
+    /// The controlled backend never touches the filesystem; permission is the only boundary allowed to increment simulated side-effect counts.
     fn supports(&self, _: &TransferRequest) -> bool {
         true
     }
 
-    /// 模拟 marker 创建前的首个可靠登记；回执失败直接结束，不创建 marker 或数据对象。
+    /// Simulates the first reliable registration before marker creation; a failed acknowledgement ends directly without creating marker or data objects.
     async fn execute(
         &self,
         context: TransferExecutionContext,
@@ -140,26 +140,26 @@ impl TransferBackend for StagingBackend {
 
 #[async_trait]
 impl TransferRecoveryRepository for FailingRepository {
-    /// 首次读取合法为空，隔离测试聚焦写前门禁。
+    /// The first read is legitimately empty; the isolated test focuses on the pre-write gate.
     async fn list(&self, _: CancellationToken) -> AppResult<Vec<TransferRecoveryRecord>> {
         Ok(Vec::new())
     }
-    /// 模拟落盘失败时应用必须拒绝启动 worker。
+    /// When persistence failure is simulated, the application must refuse to start the worker.
     async fn upsert(&self, _: TransferRecoveryRecord, _: CancellationToken) -> AppResult<()> {
         Err(AppError::infrastructure("受控保存失败"))
     }
-    /// 测试无终态材料可删，保持删除为幂等无副作用。
+    /// The test has no terminal-state material to delete, keeping deletion idempotent and side-effect free.
     async fn remove(&self, _: &TransferId, _: CancellationToken) -> AppResult<()> {
         Ok(())
     }
 
-    /// 受控写失败也覆盖归档写，不能让测试替身假报材料已经耐久保存。
+    /// Controlled write failures also cover archive writes; the test double must never falsely report material as durably saved.
     /// @author kongweiguang
     async fn archive(&self, _: &TransferId, _: CancellationToken) -> AppResult<()> {
         Err(AppError::infrastructure("受控归档失败"))
     }
 
-    /// 空历史是此替身明确声明的能力，不依赖 trait 默认兜底。
+    /// Empty history is a capability this double explicitly declares, not a reliance on trait default fallbacks.
     /// @author kongweiguang
     async fn list_archived(
         &self,
@@ -174,7 +174,7 @@ impl TransferRecoveryRepository for FailingRepository {
     }
 }
 
-/// 生成合法业务事实，不包含凭据、运行时 owner 或真实用户目录。
+/// Generate legitimate business facts without credentials, runtime owners, or real user directories.
 fn recovery_record() -> TransferRecoveryRecord {
     TransferRecoveryRecord {
         id: TransferId::new(),
@@ -203,7 +203,7 @@ fn recovery_record() -> TransferRecoveryRecord {
     }
 }
 
-/// 使用显式注入的仓储建立服务，不运行真实 IO 或创建第二套 runtime。
+/// Build the service with explicitly injected repositories, without running real IO or creating a second runtime.
 fn service(
     repository: Arc<dyn TransferRecoveryRepository>,
     executions: Arc<AtomicUsize>,
@@ -219,7 +219,7 @@ fn service(
     .expect("fixture queue")
 }
 
-/// 重启后的来源只认持久化身份；相同端点及旧的无来源记录不能泄露到其他面板。
+/// After restart, sources only trust persisted identity; same-endpoint and legacy source-less records must not leak into other panels.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -278,7 +278,7 @@ async fn orphan_recovery_records_are_visible_only_to_their_exact_origin() {
     }
 }
 
-/// 重启和冷归档历史均不创建 worker；归档后核对入口必须拒绝，且保留此前的证据结论。
+/// Neither restart nor cold-archived history creates workers; post-archive verification entries must refuse while preserving earlier evidence conclusions.
 /// @author kongweiguang
 #[tokio::test]
 async fn restart_inspection_never_replays_transfer() {
@@ -358,7 +358,7 @@ async fn restart_inspection_never_replays_transfer() {
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 }
 
-/// 恢复材料未持久化时拒绝入队，不能先写目标再报告记录失败。
+/// Enqueue is refused when recovery material is not persisted; never write the target first and then report recording failure.
 #[tokio::test]
 async fn persistence_failure_prevents_backend_execution() {
     let executions = Arc::new(AtomicUsize::new(0));
@@ -368,7 +368,7 @@ async fn persistence_failure_prevents_backend_execution() {
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 }
 
-/// 冷归档不会抛弃旧资源 owner，材料改由有界历史入口读取而不再占 active 容量。
+/// Cold archiving does not abandon old resource owners; material is read through the bounded history entry instead of occupying active capacity.
 /// @author kongweiguang
 #[tokio::test]
 async fn archive_keeps_unresolved_cleanup_visible() {
@@ -395,7 +395,7 @@ async fn archive_keeps_unresolved_cleanup_visible() {
     assert!(records.records[0].archived && records.records[0].cleanup_pending);
 }
 
-/// 目录或临时目标可能永远缺少自动核对证据，显式人工归档仍保留未知事实而不是制造成功。
+/// Directory or temporary targets may never gain automatic verification evidence; explicit manual archiving still preserves unknown facts instead of fabricating success.
 /// @author kongweiguang
 #[tokio::test]
 async fn manual_archive_allows_insufficient_evidence_without_changing_facts() {
@@ -428,7 +428,7 @@ async fn manual_archive_allows_insufficient_evidence_without_changing_facts() {
     assert_eq!(executions.load(Ordering::SeqCst), 0);
 }
 
-/// 首个可信字节断点之前也必须保留创建意图，失败回执不能被误当允许创建暂存。
+/// Creation intent must be kept even before the first trusted byte checkpoint; a failed acknowledgement must not be mistaken as permission to create staging.
 #[tokio::test]
 async fn staging_registration_failure_prevents_first_staging_creation() {
     let repository = Arc::new(FailSecondWriteRepository {

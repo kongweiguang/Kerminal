@@ -1,6 +1,6 @@
-//! 命令历史、片段、工作流、建议和终端广播用例。
+//! Command history, segments, workflows, suggestions, and terminal broadcasts use cases.
 //!
-//! 用户目录、SQLite 与终端 session 都经端口注入；此模块不接触文件路径或基础设施实现。
+//! User directories, SQLite, and terminal sessions are all accessed via port injections. This module does not directly interact with file paths or underlying infrastructure mechanisms.
 //!
 //! @author kongweiguang
 
@@ -51,9 +51,9 @@ mod terminal_suggestions;
 mod versioned;
 mod workflow_execution;
 
-/// 用户片段单次交换的统一条目上限，供应用用例与基础设施 journal 共用。
+/// The upper limit of unified entries for a single exchange of user segments, shared by application use cases and infrastructure journals.
 pub const MAX_SNIPPET_TRANSFER_ITEMS: usize = 1_000;
-/// 用户片段导入或导出的统一 UTF-8 JSON 预算，防止单次批量操作无界占用内存和磁盘。
+/// A unified UTF-8 JSON format is used for both importing and exporting user segments, thereby preventing unlimited memory and disk usage due to single batch operations.
 pub const MAX_SNIPPET_TRANSFER_BYTES: usize = 32 * 1024 * 1024;
 
 pub use execution::CommandExecutionReceipt;
@@ -101,21 +101,21 @@ pub use workflow_execution::{
     WorkflowStepExecution, WorkflowStepProgress,
 };
 
-/// 命令建议反馈和审计的联合清理结果，使用数据库实际删除数量供诊断界面回报。
+/// The combined cleanup results of command suggestions, feedback, and audits should be based on the actual number of records deleted by the database, which will then be used in the diagnostic interface for reporting purposes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct CommandSuggestionRetentionResult {
     pub feedback_deleted: u64,
     pub audit_deleted: u64,
 }
 
-/// 敏感输入在 application 边界被跳过，不允许 UI 将脱敏判断交给 SQLite 实现。
+/// Sensitive input data is skipped at the application boundary. The UI is not allowed to handle any masking operations directly through SQLite.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandSuggestionFeedbackOutcome {
     Recorded,
     SkippedSensitive,
 }
 
-/// 历史追加输入不含数据库分配的 id/timestamp，避免用例伪造存储身份和顺序。
+/// Historical input data does not contain the IDs/timestamps assigned by the database, to prevent use cases from falsifying the storage of identities and sequences.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandHistoryDraft {
     pub command: String,
@@ -130,7 +130,7 @@ pub struct CommandHistoryDraft {
     pub shell: Option<String>,
 }
 
-/// 清理历史可按显式会话、分屏或主机缩小范围；空筛选代表用户明确请求清空全部历史。
+/// Cleaning up history can be done by specifying the session, split pane, or host as the filter range; an empty filter indicates that the user explicitly requested to clear all history.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CommandHistoryClearRequest {
     pub target: Option<CommandHistoryTarget>,
@@ -139,7 +139,7 @@ pub struct CommandHistoryClearRequest {
     pub remote_host_id: Option<HostId>,
 }
 
-/// 历史仓储启动状态供 UI 和 MCP 明确呈现；不可用时不能伪装成空历史。
+/// The status of historical storage should be clearly displayed in both the UI and the MCP. If it is not available, it cannot be represented as “empty history”.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandHistoryAvailability {
     Available,
@@ -148,7 +148,7 @@ pub enum CommandHistoryAvailability {
     },
 }
 
-/// 仓储启动失败只暴露稳定类别，不携带本地路径、SQL 或秘密字段。
+/// The failure to start the storage process only reveals information related to the stability category, without providing any details about the local path, SQL statements, or other sensitive information.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandHistoryUnavailableReason {
     UnsupportedSchemaVersion(u32),
@@ -158,17 +158,17 @@ pub enum CommandHistoryUnavailableReason {
     StorageLockUnavailable,
 }
 
-/// SQLite 适配器实现的历史 repository port；调用方不依赖表名或 SQL 版本。
+/// It represents a historical implementation of the SQLite adapter. Callers do not need to rely on table names or SQL versions.
 #[async_trait]
 pub trait CommandHistoryRepository: Send + Sync + 'static {
-    /// 返回仓储初始化时的稳定状态，调用方据此区别空结果和不可用历史。
+    /// Returns to the stable state at the time of storage initialization. The caller can then distinguish between empty results and unavailable historical data.
     fn availability(&self) -> CommandHistoryAvailability;
 
-    /// 按已经约束过的过滤条件查询，结果按时间倒序并受 limit 限制。
+    /// Queries are performed based on the filtered conditions that have been defined. The results are displayed in reverse chronological order and are limited by the specified limit.
     async fn list(&self, request: CommandHistoryListRequest)
     -> AppResult<Vec<CommandHistoryEntry>>;
 
-    /// 建议必须先按精确前缀过滤再截断；未实现的仓储显式降级，不能伪装为完整结果。
+    /// It is recommended to filter results using precise prefixes before truncating them. Storage systems that do not support this functionality will be explicitly marked as “downgraded”, and cannot be disguised as complete results.
     async fn list_prefix(
         &self,
         _request: CommandHistoryListRequest,
@@ -177,23 +177,23 @@ pub trait CommandHistoryRepository: Send + Sync + 'static {
         Err(AppError::unsupported("命令历史前缀查询不可用"))
     }
 
-    /// 持久化安全 draft 并由存储层分配稳定 ID 与创建时间。
+    /// It involves persistent security measures, with stable IDs and creation timestamps assigned by the storage layer.
     async fn append(&self, draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry>;
 
-    /// 删除单条记录；不存在时返回 false，重复删除按幂等结果处理。
+    /// Delete a single record; return false if it does not exist. Repeated deletions will be handled as idempotent operations.
     async fn delete(&self, entry_id: String) -> AppResult<bool>;
 
-    /// 清理指定范围记录并返回实际删除数量。
+    /// Clean up the records within the specified range, and return the actual number of records that were deleted.
     async fn clear(&self, request: CommandHistoryClearRequest) -> AppResult<u64>;
 }
 
-/// 用户片段文件与内置只读 catalog 的统一访问端口。
+/// It serves as a unified access point for user-defined segment files and the built-in read-only catalogs.
 #[async_trait]
 pub trait SnippetRepository: Send + Sync + 'static {
-    /// 将内置和用户片段统一投影；`limit: None` 读取完整目录，显式 limit 才限制返回量。
+    /// Both built-in segments and user-defined segments are projected together. `limit: None` reads the entire directory, and explicit limits are applied to control the number of results returned.
     async fn list(&self, request: SnippetCatalogListRequest) -> AppResult<Vec<SnippetCatalogItem>>;
 
-    /// 按来源和稳定 ID 精确读取单条目录项；默认完整枚举仅供轻量 fake 兼容，文件适配器覆盖为直接读取。
+    /// Precisely retrieve individual directory items based on their source and stable IDs. By default, the full enumeration is only available for lightweight fake implementations. File adapters, however, allow direct retrieval of these items.
     async fn get_catalog_item(
         &self,
         origin: SnippetCatalogOrigin,
@@ -208,45 +208,45 @@ pub trait SnippetRepository: Send + Sync + 'static {
         .map(|items| items.into_iter().find(|item| item.id == snippet_id))
     }
 
-    /// 按真实目录来源校验身份，阻止 SQLite 收藏表保存孤儿或伪造的 snippet key。
+    /// Verifies identity based on the actual source of the directory structure. This prevents SQLite from saving any orphaned or forged snippet keys in the collection tables.
     async fn catalog_identity_exists(
         &self,
         origin: kerminal_domain::commands::SnippetCatalogOrigin,
         snippet_id: String,
     ) -> AppResult<bool>;
 
-    /// 在专用 journal 与同一存储锁内原子导入整批新用户文件，顺序按请求保留并追加到目录末尾。
+    /// Atomicly import entire batches of new user files into the dedicated journal, within the same storage lock. These files are arranged in a specific order based on their requests, and then appended to the end of the directory.
     async fn commit_import_batch(
         &self,
         request: SnippetImportBatchRequest,
     ) -> AppResult<SnippetImportBatchState>;
 
-    /// 读取导入批次的可证明状态；未知结果只查询，不由调用方自动重放写入。
+    /// Read the proven status of the imported batch. For unknown results, only queries are performed; no automatic replay of the written data is carried out by the caller.
     async fn import_batch_status(&self, batch_id: String) -> AppResult<SnippetImportBatchState>;
 
-    /// 只读取可编辑的用户定义，内置项不会被转换成可写副本。
+    /// Only editable user-defined items are read. Built-in items will not be converted into writable copies.
     async fn get_user(&self, snippet_id: String) -> AppResult<Option<SnippetDefinition>>;
 
-    /// 原子保存经过领域验证的用户定义。
+    /// Atomic saves allow for the preservation of user-defined definitions that have been verified in the field.
     async fn save_user(&self, definition: SnippetDefinition) -> AppResult<SnippetDefinition>;
 
-    /// 删除用户片段；内置条目和未知 ID 均返回 false。
+    /// Deleting the user segment; both built-in entries and entries with unknown IDs will return false.
     async fn delete_user(&self, snippet_id: String) -> AppResult<bool>;
 
-    /// 读取带原始字节 revision 的片段，缺少 CAS 能力的仓储不得伪装成安全更新。
+    /// Reading segments with original byte revisions is possible. However, warehouses that lack CAS capabilities should not be misrepresented as secure updates.
     async fn get_user_versioned(
         &self,
         snippet_id: String,
     ) -> AppResult<Option<VersionedCommandDefinition<SnippetDefinition>>>;
 
-    /// 按读取时 revision 执行创建或替换，避免覆盖文件系统 watcher 之外的编辑器修改。
+    /// Create or replace files based on the revision at the time of reading, to prevent overwriting changes made by editors other than the file system watcher.
     async fn save_user_versioned(
         &self,
         definition: SnippetDefinition,
         expected_revision: Option<ConfigRevision>,
     ) -> AppResult<VersionedCommandDefinition<SnippetDefinition>>;
 
-    /// 只有版本化 UI 可以删除用户草稿，CAS 不匹配时保留外部编辑结果。
+    /// Only with versioned UI can user drafts be deleted. When there are discrepancies between the CAS and other versions, the external editing results will be retained.
     async fn delete_user_versioned(
         &self,
         snippet_id: String,
@@ -254,35 +254,35 @@ pub trait SnippetRepository: Send + Sync + 'static {
     ) -> AppResult<bool>;
 }
 
-/// 工作流配置文件 repository；持久化实现负责原子替换与损坏文件的恢复状态。
+/// The workflow configuration file is stored in a repository. The persistence mechanism ensures that atomic replacements can be performed, and damaged files can be restored to their original state.
 #[async_trait]
 pub trait WorkflowRepository: Send + Sync + 'static {
-    /// 按关键词、scope、tag 查询并稳定排序工作流定义。
+    /// Search for workflow definitions based on keywords, scope, and tags, and sort the results properly.
     async fn list(&self, request: WorkflowListRequest) -> AppResult<Vec<CommandWorkflow>>;
 
-    /// 按稳定工作流 ID 读取当前定义。
+    /// Read the currently defined stable workflow ID.
     async fn get(&self, workflow_id: String) -> AppResult<Option<CommandWorkflow>>;
 
-    /// 原子新增或更新经过领域校验的工作流。
+    /// The addition or update of atoms involves a workflow that undergoes domain validation.
     async fn save(&self, workflow: CommandWorkflow) -> AppResult<CommandWorkflow>;
 
-    /// 删除工作流定义；运行实例由应用层独立管理。
+    /// The workflow definition is being deleted. The running instances are managed independently at the application level.
     async fn delete(&self, workflow_id: String) -> AppResult<bool>;
 
-    /// 读取带原始字节 revision 的工作流，避免调用方用非原子读取构造 CAS。
+    /// Read workflows with original byte revisions, to avoid using non-atomic reads in CAS operations.
     async fn get_versioned(
         &self,
         workflow_id: String,
     ) -> AppResult<Option<VersionedCommandDefinition<CommandWorkflow>>>;
 
-    /// 按先前读取的 revision 创建或替换工作流定义。
+    /// Create or replace the workflow definition based on the revision that was previously read.
     async fn save_versioned(
         &self,
         workflow: CommandWorkflow,
         expected_revision: Option<ConfigRevision>,
     ) -> AppResult<VersionedCommandDefinition<CommandWorkflow>>;
 
-    /// 删除时必须携带读取 revision，避免陈旧的删除操作移除外部刚编辑的定义。
+    /// When deleting, it is necessary to specify the version number for accuracy. This prevents outdated deletions from removing definitions that have just been edited by others.
     async fn delete_versioned(
         &self,
         workflow_id: String,
@@ -290,16 +290,17 @@ pub trait WorkflowRepository: Send + Sync + 'static {
     ) -> AppResult<bool>;
 }
 
-/// Suggestion SQLite port 与 command.sqlite 使用同一事务边界，不保存展开的片段秘密。
+/// It is suggested that the SQLite port uses the same transaction boundaries as command.sqlite, thereby avoiding the need to save any secrets related to expanded fragments.
 #[async_trait]
 pub trait CommandSuggestionFeedbackRepository: Send + Sync + 'static {
-    /// 原子保存一次安全反馈；SQLite adapter 复核长度和敏感文本。
+    /// The atomic storage mechanism ensures secure feedback during storage; the SQLite adapter handles validation of lengths and sensitive text.
     async fn record_feedback(&self, request: CommandSuggestionFeedbackRequest) -> AppResult<()>;
 
-    /// 返回指定目标上下文下各候选文本（`replacement_text`）的净反馈得分
-    /// （`accepted = +1`、`dismissed = -1`），供建议聚合器闭环调整排序。
+    /// Return the net feedback scores (`accepted = +1`, `dismissed = -1`) for each candidate text
+    /// (`replacement_text`) under the specified target context, so that the recommendation
+    /// aggregator can adjust the sorting based on these scores.
     ///
-    /// 默认返回空映射，避免轻量测试 fake 被迫实现查询逻辑。
+    /// By default, an empty mapping is returned, thereby avoiding the need for lightweight tests to implement query logic manually.
     ///
     /// @author kongweiguang
     async fn candidate_scores(
@@ -310,7 +311,7 @@ pub trait CommandSuggestionFeedbackRepository: Send + Sync + 'static {
         Ok(std::collections::HashMap::new())
     }
 
-    /// 按当前配置的天数清理 feedback 与 audit，时间计算和事务由存储适配器完成。
+    /// Clean up the feedback and audit data according to the number of days specified in the current configuration. The calculation of time periods and handling of transactions is performed by the storage adapter.
     async fn prune_expired(
         &self,
         feedback_retention_days: u32,
@@ -318,13 +319,13 @@ pub trait CommandSuggestionFeedbackRepository: Send + Sync + 'static {
     ) -> AppResult<CommandSuggestionRetentionResult>;
 }
 
-/// shell 建议生成器由终端快照、历史或平台语境实现，应用层不猜测当前 active Tab。
+/// Shell recommends that the generator be implemented using terminal snapshots, historical data, or platform context. The application layer should not make assumptions about the currently active tab.
 #[async_trait]
 pub trait CommandSuggestionProvider: Send + Sync + 'static {
-    /// 声明此 provider 的限界范围，让应用组合器只调用配置选中的来源。
+    /// Indicate the limit of this provider, so that the application combiner only calls the selected sources.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind>;
 
-    /// 来源可按目标排除不适用的 adapter，避免将未执行的远端查询误报为成功。
+    /// The source can exclude adapters that are not applicable to the target, thereby avoiding false positives for remote queries that were not actually executed.
     fn supports_provider_target(
         &self,
         _provider: SuggestionProviderKind,
@@ -333,14 +334,14 @@ pub trait CommandSuggestionProvider: Send + Sync + 'static {
         true
     }
 
-    /// 根据明确 session 与输入前缀产生候选；token 让远端探测在取消时结束内部 I/O。
+    /// Based on the clear session and input prefixes, candidates are generated; tokens allow remote probes to end internal I/O when canceling.
     async fn suggest(
         &self,
         request: CommandSuggestionRequest,
         cancellation: CancellationToken,
     ) -> AppResult<Vec<CommandSuggestionCandidate>>;
 
-    /// 可选进度接口保留旧 provider 的单批实现；聚合器可覆盖为按来源增量返回。
+    /// The optional progress interface retains the old batch-based implementation used by the previous provider. The aggregator can be configured to return data incrementally based on the source of the data.
     async fn suggest_with_progress(
         &self,
         request: CommandSuggestionRequest,
@@ -373,7 +374,7 @@ pub trait CommandSuggestionProvider: Send + Sync + 'static {
     }
 }
 
-/// 广播绑定显式指定 pane/session，切 Tab 不会把一条命令重定向到另一个终端。
+/// The broadcast binding explicitly specifies the pane/session to be used. Switching to the Tab key will not redirect any commands to another terminal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BroadcastSessionBinding {
     pub pane_id: PaneId,
@@ -381,7 +382,7 @@ pub struct BroadcastSessionBinding {
     pub target: CommandHistoryTarget,
 }
 
-/// 每个广播目标单独报告写入结果，部分失败不会伪装为全成功或重发已送达目标。
+/// Each broadcast target reports its own completion status. Partial failures will not be disguised as complete successes, nor will messages that have already been delivered be resent.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BroadcastDeliveryResult {
     pub pane_id: PaneId,
@@ -395,34 +396,34 @@ pub struct BroadcastDeliveryResult {
     pub history_error_code: Option<PublicErrorCode>,
 }
 
-/// 广播响应携带风险说明与逐目标结果，UI 可以清楚呈现部分送达。
+/// The broadcast response includes information on potential risks and results for each target. The UI allows for a clear visualization of the delivery status of certain items.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BroadcastExecutionResult {
     pub analysis: BroadcastAnalysis,
     pub deliveries: Vec<BroadcastDeliveryResult>,
 }
 
-/// 同一逐目标执行循环服务普通广播和片段发送；片段用完整 UI binding 做 generation CAS。
+/// This loop processes both regular broadcasts and segment transmissions for each target. Segments are generated using a complete UI-binding mechanism.
 enum BroadcastBindings {
     Stable(Vec<BroadcastSessionBinding>),
     Ui(Vec<UiSessionBinding>),
 }
 
-/// 保持广播入口的来源、敏感性和目标写法成组传递，避免调用参数与历史策略错位。
+/// Ensure that the source, sensitivity, and target specifications of broadcast entries are transmitted in groups, to avoid conflicts between the parameters used and existing policies.
 #[derive(Clone, Copy)]
 struct BroadcastMode {
     history_source: CommandHistorySource,
     sensitive: bool,
 }
 
-/// 写入前解析出的稳定接收方；带 UI binding 的片段路径由 session writer 原子核对 owner/generation。
+/// The stable recipient is determined before writing data. The path to the fragment, which includes UI binding capabilities, is managed by the session writer’s atomic counters, along with its owner and generation information.
 struct ResolvedBroadcastTarget {
     pane_id: PaneId,
     session_id: SessionId,
     ui_binding: Option<UiSessionBinding>,
 }
 
-/// 逐目标交付所需的不可变快照；共享循环统一处理取消、写入回执和历史策略。
+/// Deliver immutable snapshots required for target-specific deliveries; the shared cycle processes cancellations, writes to the receipt, and historical policies uniformly.
 struct BroadcastDeliveryPlan<'a> {
     analysis: BroadcastAnalysis,
     targets: Vec<ResolvedBroadcastTarget>,
@@ -431,7 +432,7 @@ struct BroadcastDeliveryPlan<'a> {
     mode: BroadcastMode,
 }
 
-/// 命令用例聚合稳定 repository ports 与唯一 SessionService。
+/// The command use case aggregates stable repository ports and unique SessionService.
 #[derive(Clone)]
 pub struct CommandsService {
     history: Arc<dyn CommandHistoryRepository>,
@@ -447,14 +448,14 @@ pub struct CommandsService {
     command_coordinator: coordinator::SessionCommandCoordinator,
 }
 
-/// Root 在设置预览更新时写入共享快照，终端查询只短暂持锁并复制设置值。
+/// When the Root sets up a preview update, it writes the shared snapshot. The terminal only briefly holds the lock and copies the set values.
 #[derive(Clone, Default)]
 struct SuggestionSettingsPreview {
     settings: Arc<RwLock<Option<TerminalInlineSuggestionSettings>>>,
 }
 
 impl SuggestionSettingsPreview {
-    /// 以最新预览覆盖前一快照，避免快速连续编辑累积未消费的配置事件。
+    /// Use the latest preview to overwrite the previous snapshot, preventing accumulation of unconsumed configuration events due to rapid continuous editing.
     fn update(&self, settings: &TerminalInlineSuggestionSettings) {
         *self
             .settings
@@ -462,7 +463,7 @@ impl SuggestionSettingsPreview {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(settings.clone());
     }
 
-    /// 复制当前快照后立即释放锁，禁止持锁跨越异步 provider 查询。
+    /// Release the lock immediately after copying the current snapshot. It is prohibited to hold the lock during queries across asynchronous providers.
     fn current(&self) -> Option<TerminalInlineSuggestionSettings> {
         self.settings
             .read()
@@ -471,7 +472,7 @@ impl SuggestionSettingsPreview {
     }
 }
 
-/// 判断请求显式选择的来源是否包含远端能力；缺省列表按 provider 实际注册能力处理。
+/// Determine whether the source of the explicitly selected request includes remote capabilities. By default, the list is sorted based on the capabilities actually registered by the provider.
 fn request_has_remote_provider(
     request: &CommandSuggestionRequest,
     supported: &[SuggestionProviderKind],
@@ -486,7 +487,7 @@ fn request_has_remote_provider(
             .any(is_remote_suggestion_provider)
 }
 
-/// 只将三类需要 SSH/SFTP 的来源纳入远端配置门禁，本地历史、片段和 spec 仍由请求方选择。
+/// Only three types of sources that require SSH/SFTP access are included in the remote configuration gate. Local history, fragments, and specifications are still up to the requester to decide.
 fn is_remote_suggestion_provider(provider: SuggestionProviderKind) -> bool {
     matches!(
         provider,
@@ -496,7 +497,7 @@ fn is_remote_suggestion_provider(provider: SuggestionProviderKind) -> bool {
     )
 }
 
-/// 保留请求已选的本地来源，并对远端来源再次应用持久设置和配置恢复硬门禁。
+/// The request retains the selected local source, and applies persistent settings and configuration restoration to the remote source, thereby closing the hard gate again.
 fn restrict_remote_providers_to_persisted_settings(
     request: &mut CommandSuggestionRequest,
     supported: Vec<SuggestionProviderKind>,
@@ -539,19 +540,19 @@ fn restrict_remote_providers_to_persisted_settings(
 mod suggestion_policy_tests;
 
 impl CommandsService {
-    /// 返回历史子系统启动状态，保留只读恢复或 SQLite 初始化故障的可见原因。
+    /// Returns the historical startup status of the subsystem, keeping track of the reasons for read-only recovery or SQLite initialization failures.
     pub fn history_availability(&self) -> CommandHistoryAvailability {
         self.history.availability()
     }
 
-    /// 返回共享 watcher 的独立游标；未由组合根装配时保留静态目录读取行为。
+    /// Returns the independent cursor that manages the shared watcher. This cursor retains the behavior of reading from static directories, even when not used in combination with other cursors.
     pub fn subscribe_configuration_changes(&self) -> Option<ConfigurationChangeSubscription> {
         self.configuration_changes
             .as_ref()
             .map(ConfigurationChangeService::subscribe)
     }
 
-    /// 读取指定会话的当前目标元数据；UI 用于构造精确建议上下文，不推断活动 Tab。
+    /// Read the current target metadata of the specified session. The UI is used to generate precise contextual recommendations, without inferring active tabs.
     pub async fn session_info(&self, session_id: SessionId) -> AppResult<SessionInfo> {
         self.sessions
             .list(SessionFilter::default())
@@ -561,12 +562,12 @@ impl CommandsService {
             .ok_or_else(|| AppError::not_found("指定终端会话不存在"))
     }
 
-    /// 用已固定版本的 UUID 为 UI 新建片段和工作流生成无路径语义的稳定 ID。
+    /// Use the fixed version of the UUID to create new segments and workflows, ensuring that the generated IDs are stable and have no path-related semantics.
     pub fn new_definition_id(&self) -> String {
         uuid::Uuid::new_v4().to_string()
     }
 
-    /// 只返回仍运行且由可见工作区拥有的分屏，供用户显式构造广播目标集合。
+    /// Only those split panes that are still running and owned by visible workpaces are returned, allowing users to explicitly construct broadcast target collections.
     pub async fn list_ui_sessions(&self) -> AppResult<Vec<SessionInfo>> {
         Ok(self
             .sessions
@@ -580,7 +581,7 @@ impl CommandsService {
             .collect())
     }
 
-    /// 显式注入各限界上下文依赖，避免服务定位器掩盖配置、存储和终端写入边界。
+    /// Explicitly injects dependencies related to various context boundaries, preventing service locator mechanisms from obscuring boundaries related to configuration, storage, and terminal writes.
     pub fn new(
         history: Arc<dyn CommandHistoryRepository>,
         snippets: Arc<dyn SnippetRepository>,
@@ -603,24 +604,24 @@ impl CommandsService {
         }
     }
 
-    /// 复用 desktop 持有的共享 watcher，避免命令面板自行创建重复文件监听器。
+    /// Reuse the shared watcher provided by the desktop environment, to avoid creating duplicate file listeners in the command panel.
     pub fn with_configuration_changes(mut self, service: ConfigurationChangeService) -> Self {
         self.configuration_changes = Some(service);
         self
     }
 
-    /// 复用同一 settings 用例；通用建议按持久策略筛选，终端预览可由 Root 单独覆盖。
+    /// Reuse the same use case; it is recommended to filter by persistence strategy. Terminal preview can be overridden by the Root individually.
     pub fn with_preferences(mut self, service: PreferencesService) -> Self {
         self.preferences = Some(service);
         self
     }
 
-    /// 将设置面板当前快照提供给绑定 UI 的终端建议，不改变通用或 MCP 查询策略。
+    /// It provides recommendations for the terminal bound to the UI based on the current snapshot in the settings panel, without changing the general or MCP query policies.
     pub fn update_suggestion_settings(&self, settings: &TerminalInlineSuggestionSettings) {
         self.suggestion_settings_preview.update(settings);
     }
 
-    /// 让同一个 command.sqlite repository 同时承担建议反馈和保留期清理。
+    /// Allow the same command.sqlite repository to handle both providing suggestions and cleaning up outdated data.
     pub fn with_suggestion_feedback_repository(
         mut self,
         repository: Arc<dyn CommandSuggestionFeedbackRepository>,
@@ -629,7 +630,7 @@ impl CommandsService {
         self
     }
 
-    /// 查询历史时应用旧默认值与上限，阻止异常 limit 扫描或返回过大数据库结果。
+    /// When querying historical data, the old default values and upper limits are used to prevent abnormal limit scans or returning too much data from the database.
     pub async fn list_history(
         &self,
         mut request: CommandHistoryListRequest,
@@ -645,7 +646,7 @@ impl CommandsService {
         self.history.list(request).await
     }
 
-    /// 先规范化、校验上下文并过滤敏感命令，再调用存储 port，确保凭据不会落入 SQLite。
+    /// First, standardize and verify the context, and filter out any sensitive commands. Then, use the stored port to ensure that credentials do not end up in SQLite.
     pub async fn record_history(
         &self,
         request: CommandHistoryRecordRequest,
@@ -692,7 +693,7 @@ impl CommandsService {
         })
     }
 
-    /// 删除单条历史时只传稳定条目 ID，不允许用拼接条件执行任意 SQL。
+    /// When deleting a single historical record, only the ID of the record needs to be provided. It is not allowed to use concatenated conditions to execute any SQL queries.
     pub async fn delete_history(&self, entry_id: String) -> AppResult<bool> {
         if entry_id.is_empty()
             || entry_id.chars().count() > 160
@@ -703,12 +704,12 @@ impl CommandsService {
         self.history.delete(entry_id).await
     }
 
-    /// 按显式上下文范围清理历史并返回删除数量，UI 可据此确认清理结果。
+    /// Clean up historical data within the specified context, and report the number of items deleted. The UI can then verify the cleanup results.
     pub async fn clear_history(&self, request: CommandHistoryClearRequest) -> AppResult<u64> {
         self.history.clear(request).await
     }
 
-    /// 查询合并的用户与内置片段目录；底层文件损坏由 repository 明确返回错误。
+    /// The query results include information about merged users and the built-in segment directory. If there are any file corruption issues at the underlying level, the repository will explicitly return an error message.
     pub async fn list_snippets(
         &self,
         request: SnippetCatalogListRequest,
@@ -731,7 +732,7 @@ impl CommandsService {
         snippet_catalog::decorate_catalog_preferences(self, items).await
     }
 
-    /// 保存用户片段前执行模板、变量、安全策略和上下文绑定的领域校验。
+    /// Before saving user segments, perform domain validation for templates, variables, security policies, and context settings.
     pub async fn save_snippet(
         &self,
         definition: SnippetDefinition,
@@ -745,7 +746,7 @@ impl CommandsService {
             .map(|saved| saved.definition)
     }
 
-    /// 读取用户片段详情；内置片段以目录投影展示，不能被当作用户文件修改。
+    /// Reading user segment details; built-in segments are displayed as directories, and cannot be modified as user files.
     pub async fn get_user_snippet(
         &self,
         snippet_id: String,
@@ -757,7 +758,7 @@ impl CommandsService {
             .map(|result| result.map(|saved| saved.definition))
     }
 
-    /// 先取 revision 再由 adapter 原子复核后删除，避免陈旧 UI 删除外部刚更新的片段。
+    /// First, retrieve the revision information. After that, the adapter performs an atomic review on it before deleting it. This prevents outdated UI elements from deleting recently updated segments.
     pub async fn delete_snippet(&self, snippet_id: String) -> AppResult<bool> {
         validate_catalog_id(&snippet_id)?;
         let Some(current) = self.snippets.get_user_versioned(snippet_id.clone()).await? else {
@@ -771,7 +772,7 @@ impl CommandsService {
             .await
     }
 
-    /// 查询工作流定义；返回值不含运行实例状态，避免配置对象与聚合生命周期混合。
+    /// Querying workflow definitions; the returned values do not include information about the status of running instances. This helps to prevent conflicts between configuration objects and aggregate lifecycle processes.
     pub async fn list_workflows(
         &self,
         request: WorkflowListRequest,
@@ -786,7 +787,7 @@ impl CommandsService {
         self.workflows.list(request).await
     }
 
-    /// 载入单个工作流配置用于编辑或执行，未知 ID 不会回退到首个条目。
+    /// Fallback is used for editing or executing individual workflow configurations. Unknown IDs will not be reverted to the first entry.
     pub async fn get_workflow(&self, workflow_id: String) -> AppResult<Option<CommandWorkflow>> {
         validate_catalog_id(&workflow_id)?;
         self.workflows
@@ -795,7 +796,7 @@ impl CommandsService {
             .map(|result| result.map(|saved| saved.definition))
     }
 
-    /// 保存前将完整定义映射到领域输入契约，拒绝空流程、过长命令及异常标签。
+    /// Before saving, map the complete definitions to the domain input contract. Reject empty processes, overly long commands, and abnormal tags.
     pub async fn save_workflow(&self, workflow: CommandWorkflow) -> AppResult<CommandWorkflow> {
         let steps: Vec<_> = workflow
             .steps
@@ -822,7 +823,7 @@ impl CommandsService {
             .map(|saved| saved.definition)
     }
 
-    /// 更新时保留现有步骤身份由 repository 决定，输入仍统一经过领域校验。
+    /// The decision regarding which steps to retain during updates is made by the repository. All inputs are still subject to domain validation.
     pub async fn update_workflow(
         &self,
         request: WorkflowUpdateRequest,
@@ -854,7 +855,7 @@ impl CommandsService {
             .map(|saved| saved.definition)
     }
 
-    /// 以读取时 revision 原子删除定义；运行实例仍绑定已启动的快照。
+    /// It is defined as atomic deletion at the time of reading; the running instance is still bound to the activated snapshot.
     pub async fn delete_workflow(&self, workflow_id: String) -> AppResult<bool> {
         validate_catalog_id(&workflow_id)?;
         let Some(current) = self.workflows.get_versioned(workflow_id.clone()).await? else {
@@ -866,7 +867,7 @@ impl CommandsService {
         self.workflows.delete_versioned(workflow_id, revision).await
     }
 
-    /// 返回显式 session 上的建议候选；远端来源只按持久设置筛选，不读取 UI 预览。
+    /// Returns the recommended candidates from the explicit session. The remote source only filters based on persistent settings, without attempting to retrieve UI preview data.
     pub async fn suggestions(
         &self,
         mut request: CommandSuggestionRequest,
@@ -904,7 +905,7 @@ impl CommandsService {
         self.suggestions.suggest(request, cancellation).await
     }
 
-    /// 按候选来源执行最小化反馈存储；snippet 只写标识，禁止把展开内容持久化。
+    /// Perform minimal feedback storage for candidates based on their origins. Only the identifier of the snippet should be stored; any extended content should not be persisted.
     pub async fn record_suggestion_feedback(
         &self,
         mut request: CommandSuggestionFeedbackRequest,
@@ -937,7 +938,7 @@ impl CommandsService {
         Ok(CommandSuggestionFeedbackOutcome::Recorded)
     }
 
-    /// 按当前 settings 的 feedback/audit retention 清理既有数据库记录，供启动用例调用一次。
+    /// Clean up existing database records according to the current settings for feedback/audit retention, so that the use case can be executed once.
     pub async fn prune_suggestion_data(&self) -> AppResult<CommandSuggestionRetentionResult> {
         let preferences = self
             .preferences
@@ -961,7 +962,7 @@ impl CommandsService {
             .await
     }
 
-    /// 直接调用以单一取消令牌执行广播，并复用统一的逐目标编排与回执构造。
+    /// Directly invoke broadcasts using a single cancel token, and reuse a unified target-based orchestration and acknowledgment mechanism.
     ///
     /// @author kongweiguang
     pub async fn broadcast(
@@ -986,7 +987,7 @@ impl CommandsService {
         .await
     }
 
-    /// 借用取消源集合复用单令牌和多令牌入口；UI 片段先用 trim 结果拒绝空白，再恢复原展开正文，普通广播保留既有 trim 语义。
+    /// Borrowing can cancel the reuse of single and multiple tokens for entry points; the UI fragment first rejects empty results using the trim function, then restores the original expanded text. For regular broadcasts, the existing trim semantics are retained.
     ///
     /// @author kongweiguang
     async fn broadcast_inner(
@@ -1029,7 +1030,7 @@ impl CommandsService {
         .await
     }
 
-    /// 逐目标一次写入，并共享普通广播和片段发送的取消、敏感历史与部分失败语义。
+    /// Write each target individually, and share the cancellation, sensitive history, and partial failure semantics of regular broadcasts and segment transmissions.
     ///
     /// @author kongweiguang
     async fn deliver_broadcast_targets(
@@ -1131,7 +1132,7 @@ impl CommandsService {
         })
     }
 
-    /// 将用户取消与应用关闭统一收敛，并在每个目标边界复核原始信号以排除调度竞态。
+    /// Unify the cancellation of users and the closure of applications, and review the original signals at each target boundary to eliminate race conditions during scheduling.
     ///
     /// @author kongweiguang
     pub async fn broadcast_with_cancellation(
@@ -1172,7 +1173,7 @@ impl CommandsService {
         operation.await
     }
 
-    /// 片段按钮本身是用户的发送动作，因此不再弹第二次风险确认；敏感正文不会进入历史。
+    /// The “Segment” button itself represents the user’s action to send the message. Therefore, there will be no second confirmation step for risk assessment. The sensitive content will not be stored in the history.
     ///
     /// @author kongweiguang
     pub async fn broadcast_snippet_with_cancellation(
@@ -1213,7 +1214,7 @@ impl CommandsService {
     }
 }
 
-/// 构造不会把敏感命令或上下文保留到历史中的明确跳过结果。
+/// The system will explicitly skip any results that involve sensitive commands or context information, thereby preventing such data from being stored in the history.
 fn skipped_history(reason: &str) -> CommandHistoryRecordResult {
     CommandHistoryRecordResult {
         recorded: false,
@@ -1222,7 +1223,7 @@ fn skipped_history(reason: &str) -> CommandHistoryRecordResult {
     }
 }
 
-/// 拒绝空值、路径分隔符和控制字符，阻止 catalog ID 逃逸配置目录。
+/// Rejects empty values, path separators, and control characters. This prevents the catalog ID from escaping out of the configuration directory.
 fn validate_catalog_id(value: &str) -> AppResult<()> {
     if value.trim().is_empty()
         || value.chars().count() > 160
@@ -1236,7 +1237,7 @@ fn validate_catalog_id(value: &str) -> AppResult<()> {
     }
 }
 
-/// 保证 broadcast 的 pane/session/target 三元组与风险分析中的目标集合完全一致。
+/// Ensure that the triplet consisting of the broadcast target, session, and pane is exactly matching the target list used in the risk analysis.
 fn validate_broadcast_bindings(
     analysis: &BroadcastAnalysis,
     bindings: &[BroadcastSessionBinding],
@@ -1261,7 +1262,7 @@ fn validate_broadcast_bindings(
     Ok(())
 }
 
-/// 在读取 session 快照前拒绝缺失、重复、非 UI 或未选中的片段目标绑定。
+/// Reject any missing, duplicate, non-UI, or unselected segment target bindings before reading the session snapshot.
 ///
 /// @author kongweiguang
 fn validate_broadcast_binding_shape(
@@ -1307,7 +1308,7 @@ fn validate_broadcast_binding_shape(
     }
 }
 
-/// 在任何写入前确认显式 session 仍运行且仍归属相同 pane，失效目标不自动换 Tab。
+/// Confirm that the explicit session is still running and belongs to the same pane before performing any writes. The invalidated target will not automatically switch tabs.
 fn resolve_broadcast_sessions(
     analysis: &BroadcastAnalysis,
     bindings: &[BroadcastSessionBinding],
@@ -1340,7 +1341,7 @@ fn resolve_broadcast_sessions(
         .collect()
 }
 
-/// 解析稳定广播或完整 UI binding；片段 generation 最终仍由唯一 session writer 原子复核。
+/// Parsing stable broadcasts or complete UI bindings is essential. The generation of segments is ultimately verified by a single session writer.
 ///
 /// @author kongweiguang
 fn resolve_broadcast_targets(
@@ -1394,7 +1395,7 @@ fn resolve_broadcast_targets(
     }
 }
 
-/// 对照协议类别而不把本地与远端 host ID 丢失后误认为同一运行目标。
+/// Compare the protocol categories without considering the loss of local and remote host IDs, as this could lead to incorrect assumptions about the same operating target.
 fn target_matches_session(expected: CommandHistoryTarget, actual: &SessionTarget) -> bool {
     matches!(
         (expected, actual),
@@ -1406,7 +1407,7 @@ fn target_matches_session(expected: CommandHistoryTarget, actual: &SessionTarget
     )
 }
 
-/// 将工作流 update request 映射回已有定义，保留元数据并按 step ID 复用时间字段。
+/// Map the workflow update requests back to existing definitions. Keep the metadata intact, and reuse the time field based on the step ID.
 fn apply_workflow_update(
     mut current: CommandWorkflow,
     request: WorkflowUpdateRequest,
@@ -1449,7 +1450,7 @@ fn apply_workflow_update(
     Ok(current)
 }
 
-/// 对反馈内容应用领域敏感命令规则，空值或非法文本采取 fail-closed 处理。
+/// For command rules that are sensitive to the field of application involved in the feedback, null values or invalid text will be treated as failures.
 fn input_is_sensitive(input: &str) -> bool {
     match NormalizedCommandHistory::new(input) {
         Ok(normalized) => normalized.sensitive_skip_reason().is_some(),
@@ -1457,7 +1458,7 @@ fn input_is_sensitive(input: &str) -> bool {
     }
 }
 
-/// 只允许将稳定、短且无路径语义的来源 ID 写入 snippet 反馈标记。
+/// Only those sources that are stable, short in length, and do not contain any semantic information about paths are allowed to be included in the snippet feedback.
 fn valid_feedback_source_id(value: &str) -> bool {
     !value.is_empty()
         && value != "."

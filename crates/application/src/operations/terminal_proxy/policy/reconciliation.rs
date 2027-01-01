@@ -1,4 +1,4 @@
-//! Unknown-result 回读使用与恢复相同的互斥状态，避免同时注入或撤销脚本。
+//! For unknown results, read-back uses the same mutual exclusion state as recovery to avoid simultaneous injection or revocation of scripts.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use super::{
     ProxyApplicationResolution, StoredProxyApplication, lock_recover,
 };
 
-/// 回读申请区分无记录和其他 shell 操作持有互斥锁的情况。
+/// The read-back application distinguishes between cases where there are no records and cases where other shell operations hold mutual exclusion locks.
 pub(in crate::operations::terminal_proxy) enum ReconciliationReservation {
     Acquired(StoredProxyApplication),
     Busy,
@@ -17,7 +17,7 @@ pub(in crate::operations::terminal_proxy) enum ReconciliationReservation {
 }
 
 impl FutureProxyPolicyStore {
-    /// 对成功态或待核实态取得回读租约；apply、restore 和另一回读期间一律拒绝并发。
+    /// Read-back of lease agreements is obtained for successful or pending states; applications, restores, and another read-back period are all rejected concurrently.
     pub(in crate::operations::terminal_proxy) fn begin_reconciliation(
         &self,
         key: &ProxyApplicationKey,
@@ -38,7 +38,7 @@ impl FutureProxyPolicyStore {
         ReconciliationReservation::Acquired(application.value.clone())
     }
 
-    /// 只有已回读为活动代理才能开放撤销；未知状态继续锁住恢复入口。
+    /// Only those who have performed a read-back on the active proxy can proceed with the cancellation process. In cases where the status is unknown, the recovery entry remains locked.
     pub(in crate::operations::terminal_proxy) fn finish_reconciliation(
         &self,
         key: &ProxyApplicationKey,
@@ -47,7 +47,7 @@ impl FutureProxyPolicyStore {
         self.resolve_application(key, resolution);
     }
 
-    /// 会话确实退出或关闭后清理它独占的 shell 凭据，避免无主恢复令牌残留。
+    /// After a session is indeed terminated or closed, its exclusive shell credentials are cleared to prevent any residual recovery tokens from remaining.
     pub(in crate::operations::terminal_proxy) fn discard_session_applications(
         &self,
         session_id: &SessionId,
@@ -56,7 +56,7 @@ impl FutureProxyPolicyStore {
         remove_session_applications(&mut data, session_id, |_| true);
     }
 
-    /// 只有运行时已证明代次递增时清理旧 transport 凭据，保留其他代次的独立状态。
+    /// Only when it is proven during runtime that the generations are increasing, will old transport credentials be cleared, while other generations remain independent.
     pub(in crate::operations::terminal_proxy) fn discard_older_session_generations(
         &self,
         session_id: &SessionId,
@@ -69,7 +69,7 @@ impl FutureProxyPolicyStore {
     }
 }
 
-/// 按一个会话的精确代次条件删记录，并同步压缩 FIFO 索引。
+/// Delete records based on the exact generation of a session, and simultaneously compress the FIFO index.
 fn remove_session_applications(
     data: &mut FutureProxyPolicyData,
     session_id: &SessionId,

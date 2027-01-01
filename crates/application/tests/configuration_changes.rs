@@ -1,4 +1,4 @@
-//! 配置订阅的取消、lag 恢复与只读门禁查询契约测试。
+//! Test the cancellation of subscribed services, the recovery of lag, and the querying of read-only gate settings related to contracts.
 //!
 //! @author kongweiguang
 
@@ -20,18 +20,18 @@ struct TestChangeRepository {
 }
 
 impl ConfigurationChangeRepository for TestChangeRepository {
-    /// 每个订阅者各自取得广播游标，测试可独立模拟 lag。
+    /// Each subscriber obtains their own broadcast cursor, allowing for independent simulation of delays during testing.
     fn subscribe_changes(&self) -> broadcast::Receiver<ConfigurationChangeEvent> {
         self.sender.subscribe()
     }
 
-    /// 返回当前测试恢复态，不执行文件 I/O。
+    /// Return to the current test recovery state, without performing any file I/O operations.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         self.recovery.clone()
     }
 }
 
-/// 创建容量为一的事件通道，确保连续更新会触发可观察的 lag 状态。
+/// Create a channel with a capacity of one, ensuring that continuous updates will trigger an observable lag state.
 fn test_service() -> (
     ConfigurationChangeService,
     broadcast::Sender<ConfigurationChangeEvent>,
@@ -52,7 +52,7 @@ fn test_service() -> (
     (ConfigurationChangeService::new(repository), sender)
 }
 
-/// 创建不含文件正文的安全配置变更事件。
+/// Created a security configuration change event without any files involved in the update.
 fn test_event() -> ConfigurationChangeEvent {
     ConfigurationChangeEvent {
         relative_paths: vec!["settings.toml".to_owned()],
@@ -65,7 +65,7 @@ fn test_event() -> ConfigurationChangeEvent {
 }
 
 #[tokio::test]
-/// 页面生命周期 token 取消后，等待中的事件 future 立即返回而不依赖全局 watcher 关闭。
+/// After the page lifecycle token is canceled, the pending events' futures will be returned immediately, without relying on the global watcher to close them.
 async fn cancellation_stops_a_pending_configuration_receive() {
     let (service, _) = test_service();
     let mut subscription = service.subscribe();
@@ -79,7 +79,7 @@ async fn cancellation_stops_a_pending_configuration_receive() {
 }
 
 #[tokio::test]
-/// 广播队列 lag 显式要求全量重读，恢复态可从共享服务同步取回。
+/// The broadcast queue has a significant latency issue, requiring an explicit full read operation. The recovered state can be retrieved from the shared service.
 async fn lag_requests_rescan_and_exposes_current_recovery_state() {
     let (service, sender) = test_service();
     let mut subscription = service.subscribe();

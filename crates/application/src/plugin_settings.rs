@@ -1,4 +1,4 @@
-//! 外部插件设置、状态与秘密的应用端口。
+//! External plugins require proper settings, as well as access to secure application ports.
 //! @author kongweiguang
 
 use crate::{AppError, AppResult, PublicErrorCode, plugin_ports::PluginProcessPort};
@@ -22,7 +22,7 @@ use schema::{clear_secret_values, remove_pointer, secret_paths, set_pointer};
 
 pub const MAX_PLUGIN_STATE_BYTES: usize = 1024 * 1024;
 
-/// 全局 settings revision 防止插件页面覆盖其他页面或外部编辑器的变更。
+/// The global settings feature prevents plugins from overwriting changes made by other pages or external editors.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginSettingsSnapshot {
     pub values: Value,
@@ -30,7 +30,7 @@ pub struct PluginSettingsSnapshot {
     pub revision: Option<ConfigRevision>,
 }
 
-/// 供插件设置表单回显已保存秘密的编辑快照；广播事件仍只发送脱敏的 `PluginSettingsSnapshot`。
+/// The snapshot allows the plugin settings form to display the saved secrets of the edited snapshot; broadcast events still only send masked `PluginSettingsSnapshot`.
 ///
 /// @author kongweiguang
 pub struct EditablePluginSettingsSnapshot {
@@ -39,7 +39,7 @@ pub struct EditablePluginSettingsSnapshot {
 }
 
 impl std::fmt::Debug for EditablePluginSettingsSnapshot {
-    /// 只输出脱敏快照与已保存秘密数量，避免明文进入日志。
+    /// Only the number of masked snapshots and saved secrets should be displayed, to prevent plaintext data from being logged.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -51,43 +51,43 @@ impl std::fmt::Debug for EditablePluginSettingsSnapshot {
     }
 }
 
-/// 原始快照只在服务与仓储之间传递，秘密字段持有引用而非明文。
+/// The original snapshot is only transmitted between the service and the storage system. The secret fields are stored as references, not in plain text.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredPluginSettings {
     pub values: Option<Value>,
     pub revision: Option<ConfigRevision>,
 }
 
-/// 替换秘密由单独输入携带，防止表单快照或调试日志持有其明文。
+/// The replacement secret is carried as a separate input, to prevent the snapshot of the form or debug logs from holding its plaintext.
 pub enum PluginSecretEdit {
     Replace(Zeroizing<String>),
     Remove,
 }
 
-/// 表单以 JSON Pointer 区分秘密字段；未列出的字段保留原引用。
+/// The form uses JSON pointers to identify secret fields; fields not listed are kept as they are.
 pub struct PluginSettingsSave {
     pub values: Value,
     pub secrets: BTreeMap<String, PluginSecretEdit>,
     pub expected_revision: Option<ConfigRevision>,
 }
 
-/// 已提交事件只包含脱敏快照，不携带秘密或待提交草稿。
+/// The submitted events only include masked snapshots and do not contain secrets or drafts that need to be submitted.
 #[derive(Clone, Debug)]
 pub struct PluginSettingsChanged {
     pub plugin: PluginId,
     pub snapshot: PluginSettingsSnapshot,
 }
 
-/// 文件实现必须在相同配置仓储中执行 CAS，取消不能掩盖已开始的提交。
+/// The file implementation must be executed in the same configuration storage system. Canceling cannot override already started submissions.
 #[async_trait]
 pub trait PluginSettingsRepository: Send + Sync + 'static {
-    /// 缺失插件节与空对象分别表示尚未配置和明确保存的空设置。
+    /// The “Missing Plugin Sections” and “Empty Objects” fields indicate that there are no configured settings for those sections/objects, or that they have been explicitly preserved as empty values.
     async fn load(
         &self,
         plugin: &PluginId,
         cancellation: CancellationToken,
     ) -> AppResult<StoredPluginSettings>;
-    /// 写入只替换当前插件节，旧 revision 必须与整份文件匹配。
+    /// The write operation only replaces the current plugin section. The old version must be compatible with the entire file.
     async fn save(
         &self,
         plugin: &PluginId,
@@ -95,16 +95,16 @@ pub trait PluginSettingsRepository: Send + Sync + 'static {
         expected: Option<ConfigRevision>,
         cancellation: CancellationToken,
     ) -> AppResult<ConfigRevision>;
-    /// 删除插件节时仍要求调用方提供读取时的文件 revision。
+    /// When deleting a plugin section, it is still necessary for the caller to provide the file revision used during the retrieval process.
     async fn delete(
         &self,
         plugin: &PluginId,
         expected: Option<ConfigRevision>,
         cancellation: CancellationToken,
     ) -> AppResult<Option<ConfigRevision>>;
-    /// 只读枚举配置文档中存在 `[plugins.<id>]` 节的合法插件 ID，供孤儿数据扫描发现纯设置残留。
+    /// In the read-only enumeration configuration document, there is a section labeled `[plugins.<id>]`, which contains valid plugin IDs. These IDs are used to identify remaining settings after the scanning process for orphan data has been completed.
     ///
-    /// 默认返回空集合以兼容仅覆盖单插件读写的轻量测试桩。
+    /// By default, an empty collection is returned, allowing for compatibility with lightweight test stumps that only affect the reading and writing of a single plugin.
     ///
     /// @author kongweiguang
     async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
@@ -112,29 +112,29 @@ pub trait PluginSettingsRepository: Send + Sync + 'static {
     }
 }
 
-/// 状态文件和整个插件数据目录归基础设施管理，不能从插件提供的路径拼接。
+/// The state file and the entire plugin data directory are managed by the infrastructure system. They cannot be concatenated from the paths provided by the plugin itself.
 #[async_trait]
 pub trait PluginStateRepository: Send + Sync + 'static {
-    /// 不存在状态时返回 None，损坏状态不得改写成默认值。
+    /// When the state does not exist, return None. In cases of damage, the value should not be set to the default value.
     async fn get(
         &self,
         plugin: &PluginId,
         cancellation: CancellationToken,
     ) -> AppResult<Option<Value>>;
-    /// 实现必须在原子提交前检查取消，并限制编码后不超过一 MiB。
+    /// It is necessary to check for cancellations before atomic submission, and the size of the encoded data should not exceed one MiB.
     async fn set(
         &self,
         plugin: &PluginId,
         state: Value,
         cancellation: CancellationToken,
     ) -> AppResult<()>;
-    /// 仅由显式删除插件数据流程调用；普通卸载必须保留数据。
+    /// It is called only when the plugin data process is explicitly deleted; normal unmounts require retaining the data.
     async fn delete_data(
         &self,
         plugin: &PluginId,
         cancellation: CancellationToken,
     ) -> AppResult<()>;
-    /// 只读枚举状态仓储中存在持久化数据的合法插件 ID；默认返回空集合以兼容轻量测试桩。
+    /// There are valid plugin IDs in the read-only enumeration state storage that contain persistent data. By default, an empty collection is returned to ensure compatibility with lightweight test stumps.
     ///
     /// @author kongweiguang
     async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
@@ -142,10 +142,10 @@ pub trait PluginStateRepository: Send + Sync + 'static {
     }
 }
 
-/// Vault 引用由适配器产生和核对，调用方不能传入别的插件的裸引用。
+/// Vault references are generated and verified by the adapter. Callers cannot provide raw references to other plugins.
 #[async_trait]
 pub trait PluginSecretRepository: Send + Sync + 'static {
-    /// 新建不可变候选；未知提交结果需保留候选以便读回。
+    /// Created immutable candidates; the submission result is unknown, so the candidates need to be retained for future reference.
     async fn create_setting(
         &self,
         plugin: &PluginId,
@@ -153,7 +153,7 @@ pub trait PluginSecretRepository: Send + Sync + 'static {
         secret: Zeroizing<String>,
         cancellation: CancellationToken,
     ) -> AppResult<String>;
-    /// 只解密插件、字段和引用三者均匹配的设置项。
+    /// Only those settings where the plugin, fields, and references are all matched will be decrypted.
     async fn read_setting(
         &self,
         plugin: &PluginId,
@@ -161,14 +161,14 @@ pub trait PluginSecretRepository: Send + Sync + 'static {
         reference: &str,
         cancellation: CancellationToken,
     ) -> AppResult<Zeroizing<String>>;
-    /// API 槽与设置候选分开，运行时必须在调用前检查 secrets 权限。
+    /// The API slots are separated from the set candidates. It is necessary to check the secrets permissions before making any calls during runtime.
     async fn get(
         &self,
         plugin: &PluginId,
         slot: &str,
         cancellation: CancellationToken,
     ) -> AppResult<Option<Zeroizing<String>>>;
-    /// 覆盖固定槽位后，结果未知时调用方必须先读回而非自动重放。
+    /// After covering the fixed slots, if the result is unknown, the caller must read back the data instead of automatically playing it again.
     async fn set(
         &self,
         plugin: &PluginId,
@@ -176,19 +176,19 @@ pub trait PluginSecretRepository: Send + Sync + 'static {
         secret: Zeroizing<String>,
         cancellation: CancellationToken,
     ) -> AppResult<()>;
-    /// 缺失槽按幂等操作处理，不能删除其它插件条目。
+    /// Missing slots are treated as idempotent elements, and other plugin entries cannot be deleted.
     async fn delete(
         &self,
         plugin: &PluginId,
         slot: &str,
         cancellation: CancellationToken,
     ) -> AppResult<bool>;
-    /// 只清除此插件的 API 槽及设置候选，不清除任何其他 Vault 条目。
+    /// Only the API slots associated with this plugin will be removed, while all other Vault entries remain intact.
     async fn delete_all(&self, plugin: &PluginId, cancellation: CancellationToken)
     -> AppResult<()>;
-    /// 只读枚举 Vault 中含插件秘密命名空间条目的合法插件 ID，不解密任何密文。
+    /// It represents the valid plugin IDs found in the read-only enumeration of the Vault, including those corresponding to plugin-specific secret namespaces. No ciphertexts are decrypted during this process.
     ///
-    /// 默认返回空集合以兼容仅覆盖单插件读写的轻量测试桩。
+    /// By default, an empty collection is returned, allowing for compatibility with lightweight test stumps that only affect the reading and writing of a single plugin.
     ///
     /// @author kongweiguang
     async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
@@ -196,7 +196,7 @@ pub trait PluginSecretRepository: Send + Sync + 'static {
     }
 }
 
-/// 同一个服务实例串行协调删除与提交，调用方共享 clone 才能保持该边界。
+/// The deletion and submission of the same service instance are carried out in a serial manner. The caller must share the clone instance in order to maintain this consistency.
 #[derive(Clone)]
 pub struct PluginSettingsService {
     settings: Arc<dyn PluginSettingsRepository>,
@@ -208,7 +208,7 @@ pub struct PluginSettingsService {
 }
 
 impl PluginSettingsService {
-    /// 等待其他插件操作时仍响应取消，已获得锁后才允许开始副作用。
+    /// Still responding to cancels when waiting for other plugins to complete their operations. Only after obtaining the lock is it allowed to start the side effects.
     async fn lock_operation(
         &self,
         cancellation: &CancellationToken,
@@ -223,7 +223,7 @@ impl PluginSettingsService {
         }
     }
 
-    /// 组合根注入共享根的三个端口，不让 UI 或 RPC 直接访问文件和 Vault。
+    /// The combined root is connected to the three ports of the shared root. This prevents the UI or RPC from directly accessing files and the Vault.
     pub fn new(
         settings: Arc<dyn PluginSettingsRepository>,
         state: Arc<dyn PluginStateRepository>,
@@ -240,10 +240,11 @@ impl PluginSettingsService {
         }
     }
 
-    /// 绑定受监督进程端口，供显式数据删除前检查 Sidecar/Oneshot 是否仍在运行。
+    /// Bind the port to the supervised process, so that we can check whether Sidecar/Oneshot is still running before performing explicit data deletion.
     ///
-    /// 通过共享 `Arc<StdMutex<_>>` 原地绑定，使桌面与无头组合根通过 `PluginHostApiService`
-    /// 注入的同一服务克隆自动继承进程状态视图。
+    /// By using the `Arc<StdMutex<_>>` mechanism for in-place binding, the desktop and headless
+    /// components can inherit the process state view automatically. This is achieved through the
+    /// same service cloned via `PluginHostApiService`.
     ///
     /// @author kongweiguang
     pub fn bind_process_port(&self, process: Arc<dyn PluginProcessPort>) {
@@ -254,7 +255,7 @@ impl PluginSettingsService {
         *guard = Some(process);
     }
 
-    /// 以构建器形式绑定受监督进程端口，便于测试或独立组合根直接注入。
+    /// The supervised process ports are bound in the form of builders, making it easy to inject them into tests or for independent integration purposes.
     ///
     /// @author kongweiguang
     pub fn with_process_port(self, process: Arc<dyn PluginProcessPort>) -> Self {
@@ -262,10 +263,12 @@ impl PluginSettingsService {
         self
     }
 
-    /// 合并状态数据、`settings.toml` 与 Vault 三个持久化来源中所有存在插件残留的身份集合。
+    /// Combines data from various sources such as the merge state database, `settings.toml`, and the Vault, to generate a unified collection of identities that contain remnants of plugins from all these sources.
     ///
-    /// 仅执行只读索引扫描且不解密 Vault 明文，供安装器总览与 `plugins/data/` 取并集，
-    /// 彻底覆盖卸载后只残留纯设置或纯 Vault 凭据的孤儿清理发现。
+    /// Only perform read-only index scans and do not decrypt the Vault plaintext. Combine the
+    /// results with `plugins/data/` to completely overwrite any remnants left after unmounting.
+    /// This will completely eliminate any orphaned entries that remain after unmounting, leaving
+    /// only pure settings or Vault credentials.
     ///
     /// @author kongweiguang
     pub async fn list_stored_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {
@@ -275,12 +278,12 @@ impl PluginSettingsService {
         Ok(ids)
     }
 
-    /// 订阅落后时应重新读取快照，不能把事件当作权威存储。
+    /// When subscriptions fall behind, the snapshot should be reread. Events should not be regarded as authoritative data storage.
     pub fn subscribe(&self) -> broadcast::Receiver<PluginSettingsChanged> {
         self.changes.subscribe()
     }
 
-    /// 用清单 schema 校验实际值后返回脱敏快照；缺失配置留给表单初始化。
+    /// After verifying the actual value using the list schema, a masked snapshot is returned; any missing configurations are left for form initialization.
     pub async fn load(
         &self,
         plugin: &PluginId,
@@ -291,7 +294,7 @@ impl PluginSettingsService {
         Ok(editable.snapshot)
     }
 
-    /// 为插件设置编辑表单读取已校验配置及零化秘密明文，使秘密框可直接回显与编辑。
+    /// Set the editing form for plugins to read the verified configurations and zeroed-secret plaintext, enabling the ability to directly display and edit the secret values in the corresponding fields.
     ///
     /// @author kongweiguang
     pub async fn load_for_editing(
@@ -305,7 +308,7 @@ impl PluginSettingsService {
             .await
     }
 
-    /// 先校验明文与 schema，再建立独立候选并 CAS 发布引用；失败保留候选供恢复。
+    /// First, verify the plaintext and the schema. Then, generate independent candidates for consideration, and use CAS to publish references to those candidates. If any attempt fails, the candidates can be retained for later use in case of failure.
     pub async fn save(
         &self,
         plugin: &PluginId,
@@ -319,7 +322,7 @@ impl PluginSettingsService {
         Ok(editable.snapshot)
     }
 
-    /// 保存插件设置并返回最新编辑快照与秘密明文；事件广播仍只推送脱敏快照。
+    /// Save the plugin settings and return the latest edited snapshot along with the secret plaintext; event broadcasting will still only push the masked snapshot.
     ///
     /// @author kongweiguang
     pub async fn save_for_editing(
@@ -440,7 +443,7 @@ impl PluginSettingsService {
         Ok(editable)
     }
 
-    /// 状态限制按实际 JSON 字节计算，避免多字节内容绕过上限。
+    /// State limits are calculated based on the actual number of JSON bytes, ensuring that multiple-byte contents cannot exceed the maximum limit.
     pub async fn state_get(
         &self,
         plugin: &PluginId,
@@ -449,7 +452,7 @@ impl PluginSettingsService {
         self.state.get(plugin, cancellation).await
     }
 
-    /// 状态写入和删除共享用例锁，避免显式删除后迟到写入重新创建目录。
+    /// Write and delete shared use case locks to avoid re-creating directories after late writes after explicit deletion.
     pub async fn state_set(
         &self,
         plugin: &PluginId,
@@ -468,7 +471,7 @@ impl PluginSettingsService {
         self.state.set(plugin, state, cancellation).await
     }
 
-    /// 槽读取仅在运行时完成权限检查后调用，返回值会在释放时清零。
+    /// The slot read operation is only called after the permission check is completed during runtime. The return value will be cleared when the resource is released.
     pub async fn secret_get(
         &self,
         plugin: &PluginId,
@@ -478,7 +481,7 @@ impl PluginSettingsService {
         self.secrets.get(plugin, slot, cancellation).await
     }
 
-    /// 槽写入与显式数据删除共用顺序，避免删除结束后迟到回执重建秘密。
+    /// Both slot writing and explicit data deletion use the same order, thereby avoiding any delays in rebuilding the receipt after deletion. This ensures that all operations are executed efficiently.
     pub async fn secret_set(
         &self,
         plugin: &PluginId,
@@ -491,7 +494,7 @@ impl PluginSettingsService {
         self.secrets.set(plugin, slot, secret, cancellation).await
     }
 
-    /// 删除目标仅由插件身份和槽决定，不接受调用方提供的 Vault 引用。
+    /// The deletion of the target is determined solely by the plugin identity and the corresponding slot. The Vault reference provided by the caller is not considered during the deletion process.
     pub async fn secret_delete(
         &self,
         plugin: &PluginId,
@@ -503,10 +506,12 @@ impl PluginSettingsService {
         self.secrets.delete(plugin, slot, cancellation).await
     }
 
-    /// 此操作可能分阶段完成；任一失败都保留剩余材料并要求调用方读回再决定是否继续。
+    /// This process may be carried out in stages. If any step fails, the remaining parts will be retained, and the caller will be asked to retrieve those parts again before deciding whether to continue with the process or not.
     ///
-    /// 删除前必须确认对应插件没有活跃 Sidecar/Oneshot 进程，防止 Windows `cwd`
-    /// 句柄锁定导致部分删除，或运行中插件在删除后写回脏 Vault 与配置。
+    /// Before deletion, it is necessary to ensure that the corresponding plugin does not have any
+    /// active Sidecar/Oneshot processes. This prevents partial deletion due to the Windows `cwd`
+    /// handle being locked, or ensuring that running plugins are properly written back to the dirty
+    /// vault and configuration after deletion.
     ///
     /// @author kongweiguang
     pub async fn delete_data(
@@ -546,7 +551,7 @@ impl PluginSettingsService {
             })
     }
 
-    /// 核对目标插件当前不存在活跃 Sidecar/Oneshot 运行态；无进程端口或未注册按非运行态放行。
+    /// It is confirmed that the target plugin does not have any active Sidecar/OneShot instances running. There are no corresponding processes or ports available, and none of them are configured to operate in non-running states.
     ///
     /// @author kongweiguang
     fn ensure_plugin_inactive_for_delete(&self, plugin: &PluginId) -> AppResult<()> {
@@ -575,7 +580,7 @@ impl PluginSettingsService {
         }
     }
 
-    /// 解密并按同一 schema 校验实际值；脱敏快照用于广播，零化秘密单独交给编辑表单回显。
+    /// Decrypt and verify the actual value using the same schema. The masked snapshot is used for broadcasting, while the zeroed secrets are displayed separately in the editing form.
     ///
     /// @author kongweiguang
     async fn decode_for_editing(
@@ -632,7 +637,7 @@ impl PluginSettingsService {
     }
 }
 
-/// 等待共享锁后再次检查取消，已经开始的不可撤销提交由仓储返回真实结果。
+/// After waiting for the shared lock, check again to cancel it. The irreversible commits that have already started will return the actual results from the storage.
 fn ensure_active(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
         Err(AppError::cancelled("插件操作已取消"))

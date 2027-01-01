@@ -1,4 +1,4 @@
-//! 交互式广播的目标边界与生命周期投影测试。
+//! Tests for the target boundaries and lifecycle projection of interactive broadcast.
 //!
 //! @author kongweiguang
 
@@ -15,20 +15,20 @@ use kerminal_domain::{
 };
 use std::{collections::BTreeMap, ffi::OsString};
 
-/// 拒绝空广播集合，避免调用方把“没有目标”误认为已启用。
+/// Reject empty broadcast sets so callers do not mistake "no targets" for enabled.
 #[test]
 fn rejects_empty_target_set() {
     assert!(validate_target_ids(&[]).is_err());
 }
 
-/// 拒绝重复目标，确保一条按序输入不会被同一会话写入两次。
+/// Reject duplicate targets, ensuring one ordered input is never written twice into the same session.
 #[test]
 fn rejects_duplicate_target_ids() {
     let session_id = SessionId::parse("session-a").expect("valid fixture id");
     assert!(validate_target_ids(&[session_id.clone(), session_id]).is_err());
 }
 
-/// 同步固定目标预算，避免 UI 改动后 application 意外接受大规模扇出。
+/// Fix the target budget in sync so UI changes do not silently let application accept large-scale fan-out.
 #[test]
 fn rejects_target_sets_above_the_shared_limit() {
     let session_ids = (0..=MAX_BROADCAST_TARGETS)
@@ -37,7 +37,7 @@ fn rejects_target_sets_above_the_shared_limit() {
     assert!(validate_target_ids(&session_ids).is_err());
 }
 
-/// 只允许 Running 会话启动广播，并让关闭中目标保留可诊断的生命周期。
+/// Only Running sessions may start broadcast, and closing targets keep a diagnosable lifecycle.
 #[test]
 fn classifies_running_and_closing_targets_without_rebinding() {
     let running_id = SessionId::parse("session-running").expect("valid fixture id");
@@ -62,7 +62,7 @@ fn classifies_running_and_closing_targets_without_rebinding() {
     );
 }
 
-/// 保持用户选择顺序，避免应用层按 registry 顺序重排明确广播目标。
+/// Preserve the user selection order instead of letting the application layer reorder explicit broadcast targets by registry order.
 #[test]
 fn target_projection_preserves_the_requested_order() {
     let first_id = SessionId::parse("session-first").expect("valid fixture id");
@@ -78,7 +78,7 @@ fn target_projection_preserves_the_requested_order() {
     assert_eq!(checks[1].session_id, second_id);
 }
 
-/// 构造最小真实领域快照，测试只关注 SessionId 与 lifecycle 的广播约束。
+/// Build the minimal real domain snapshot; the test only cares about the broadcast constraints on SessionId and lifecycle.
 fn session(session_id: SessionId, lifecycle: SessionLifecycle) -> SessionInfo {
     SessionInfo {
         session_id,

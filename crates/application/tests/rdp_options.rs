@@ -1,4 +1,4 @@
-//! RDP 配置边界在应用层保持与配置文件入口一致。
+//! The RDP configuration boundary maintains consistency with the configuration file entry at the application layer.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::connections::management::{
     RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
 };
 
-/// 使用当前平台绝对路径，确保用例验证规则而非依赖特定系统盘符。
+/// Use the absolute path of the current platform to ensure that the use case validation rules are applied, rather than relying on specific system drive letters.
 fn folder(name: &str) -> RdpSharedFolder {
     RdpSharedFolder {
         name: name.to_owned(),
@@ -17,7 +17,7 @@ fn folder(name: &str) -> RdpSharedFolder {
     }
 }
 
-/// 缺省模式保证旧主机兼容；尺寸成对且不允许边界外的值。
+/// The default mode ensures compatibility with older hosts; dimensions must be paired, and values outside the specified range are not allowed.
 #[test]
 fn rdp_defaults_and_dimensions() {
     let mut options = RdpDisplayOptions::default();
@@ -34,7 +34,7 @@ fn rdp_defaults_and_dimensions() {
     assert!(options.validate().is_ok());
 }
 
-/// 覆盖名称、大小写冲突、路径和数量边界，避免不同保存入口产生不一致配置。
+/// Avoid conflicts in naming conventions, case sensitivity, path structure, and quantity limits. This helps prevent inconsistencies in configuration across different storage entries.
 #[test]
 fn rdp_shared_folder_constraints() {
     let mut options = RdpDisplayOptions {

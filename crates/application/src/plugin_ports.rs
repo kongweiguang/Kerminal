@@ -1,4 +1,4 @@
-//! 外部插件运行服务与宿主适配器之间的纯数据端口。
+//! It is a pure data port between the external plugin service and the host adapter.
 //! @author kongweiguang
 
 use std::{
@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 pub use crate::external_contributions::PreparedPlugin;
 use crate::{AppError, AppResult};
 
-/// 实例代次与进程代次独立，视图关闭重开时旧进程回调也不能命中新实例。
+/// The generation of instances is independent of the generation of processes. Even when the view is closed and reopened, the callback for old processes cannot be triggered on new instances.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct PluginViewIdentity {
     pub plugin: PluginId,
@@ -26,21 +26,21 @@ pub struct PluginViewIdentity {
     pub generation: u64,
 }
 
-/// 缓存仅保存已校验的状态，以便同步 ContentInstance 快照不等待进程。
+/// The cache only stores the verified states, so that the synchronization of ContentInstance snapshots does not wait for the process to complete.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginViewSavedState {
     pub state_version: u32,
     pub state: Value,
 }
 
-/// 缓存和修订号在同一个实例锁下读取，供订阅者过滤快照之前的缓冲事件。
+/// The cache and revision numbers are read under the same instance lock, allowing subscribers to filter buffer events before the snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginViewDataSnapshot {
     pub revision: u64,
     pub data: Value,
 }
 
-/// 业务错误由明确插件协议错误码产生，文本经过限长和控制字符清理。
+/// Business-related errors are caused by specific plugin protocol error codes. The text has been truncated to the appropriate length, and any special characters have been removed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PluginBusinessError {
     code: i32,
@@ -48,7 +48,7 @@ pub struct PluginBusinessError {
 }
 
 impl PluginBusinessError {
-    /// 仅允许业务错误范围携带插件文案，避免把协议或系统异常直接展示给用户。
+    /// Only cases involving business errors are allowed to include additional information about plugins. This helps prevent users from being exposed to information related to protocol issues or system failures.
     pub fn new(code: i32, message: &str) -> Option<Self> {
         use kerminal_plugin_protocol::error_code::{PLUGIN_BUSINESS_MAX, PLUGIN_BUSINESS_MIN};
         if !(PLUGIN_BUSINESS_MIN..=PLUGIN_BUSINESS_MAX).contains(&code) {
@@ -69,19 +69,19 @@ impl PluginBusinessError {
         })
     }
 
-    /// 保留协议业务分类，调用方可据此提供插件自己的针对性反馈。
+    /// The protocol business category is retained for use by callers, allowing them to provide targeted feedback regarding their plugins.
     pub fn code(&self) -> i32 {
         self.code
     }
 
-    /// 消费方显式提取受控文案；AppError 的通用展示仍保持固定脱敏文本。
+    /// The consumer explicitly extracts the controlled text; the general display for AppError remains fixed, with no need for masking.
     pub fn message(&self) -> &str {
         &self.message
     }
 }
 
 impl Display for PluginBusinessError {
-    /// 此类型只在调用方显式解包业务错误时展示，内容已经限长并剔除控制字符。
+    /// This type of information is only displayed when the caller explicitly unwraps the business error messages. The content has been truncated, and any control characters have been removed.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.message)
     }
@@ -89,15 +89,15 @@ impl Display for PluginBusinessError {
 
 impl Error for PluginBusinessError {}
 
-/// 仅提取已验证的插件业务错误，不能把普通内部错误 source 暴露给界面。
+/// Only those plugin-related errors that have been verified are displayed. Ordinary internal errors cannot be exposed to the interface.
 pub fn plugin_business_error(error: &AppError) -> Option<&PluginBusinessError> {
     error.source()?.downcast_ref::<PluginBusinessError>()
 }
 
-/// 观察器只做同步内存校验和提交，真实传输在读取后续帧之前调用。
+/// The observer only performs synchronization-related operations such as memory checksum verification and submission. The actual transmission occurs before reading the next frame.
 pub type PluginResponseObserver = Box<dyn FnOnce(&Value) -> AppResult<()> + Send + 'static>;
 
-/// 服务发布的事件始终携带宿主确认过的实例身份；订阅落后时须重新读取缓存。
+/// The events related to service release always carry the instance identity confirmed by the host. When subscriptions are delayed, the cache needs to be reread.
 #[derive(Clone, Debug)]
 pub enum PluginRuntimeEvent {
     ProcessState {
@@ -142,17 +142,17 @@ pub enum PluginRuntimeEvent {
     },
 }
 
-/// 仅传递协议错误码和受控文案，避免跨进程暴露宿主错误源。
+/// Only the protocol error code and controlled text are transmitted to avoid exposing the host's error source across processes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PluginHostError {
     pub code: i32,
     pub message: String,
 }
 
-/// 应用服务是外部插件进程回调与宿主能力调用的共同权限门禁。
+/// The application service is a common permission gate for both external plugin processes' callbacks and the host's ability calls.
 #[async_trait]
 pub trait PluginHostRouter: Send + Sync + 'static {
-    /// 视图更新只能同步修改内存；读取器按消息顺序调用，不能在这里执行 I/O。
+    /// View updates can only be modified in memory through synchronization. Readers must call operations in the order of messages received; no I/O operations can be performed here.
     fn ordered_view_update(
         &self,
         _plugin: &PluginId,
@@ -165,7 +165,7 @@ pub trait PluginHostRouter: Send + Sync + 'static {
         })
     }
 
-    /// 进程身份和代次由监督器提供，不能采信插件自报的身份。
+    /// The process identity and generation are provided by the supervisor, and the identities reported by plugins cannot be trusted.
     async fn route(
         &self,
         plugin: &PluginId,
@@ -176,10 +176,10 @@ pub trait PluginHostRouter: Send + Sync + 'static {
     ) -> Result<Value, PluginHostError>;
 }
 
-/// 权限检查之后才调用的宿主能力，具体 UI、Vault 等实现由组合根注入。
+/// The host capabilities are called only after permission checks have been performed. The specific UI, Vault, and other implementations are injected by the composite root.
 #[async_trait]
 pub trait PluginHostApi: Send + Sync + 'static {
-    /// 实例为空时不得把对话框等操作隐式绑定到当前窗口。
+    /// When the instance is empty, actions such as dialog boxes should not be implicitly associated with the current window.
     async fn invoke(
         &self,
         plugin: &PluginId,
@@ -191,7 +191,7 @@ pub trait PluginHostApi: Send + Sync + 'static {
     ) -> Result<Value, PluginHostError>;
 }
 
-/// 原始进程消息只作为应用用例的输入，不直接暴露给界面。
+/// The messages from the original processes are only used as input for the application use cases and are not directly exposed to the interface.
 #[derive(Clone, Debug)]
 pub struct PluginProcessMessage {
     pub plugin: PluginId,
@@ -200,31 +200,31 @@ pub struct PluginProcessMessage {
     pub params: Value,
 }
 
-/// 进程所有权和 I/O 留在基础设施；每次调用都固定绝对截止时间与代次。
-// 观察器与原有调用参数必须原子传给传输层，以便按帧顺序提交视图状态。
+/// Process ownership and I/O remain on the infrastructure; each invocation has a fixed absolute deadline and generation.
+// The observers and original invocation parameters must be transmitted to the transport layer in an atomic manner, so that the view state can be submitted sequentially per frame.
 #[allow(clippy::too_many_arguments)]
 #[async_trait]
 pub trait PluginProcessPort: Send + Sync + 'static {
-    /// 弱引用打破服务与进程监督器的所有权环，关闭后不保留应用服务。
+    /// Weak references break the ownership relationship between services and the process supervisor. After it is disabled, the application service will no longer be retained.
     fn register_host_router(&self, router: Weak<dyn PluginHostRouter>) -> AppResult<()>;
 
-    /// 读取受监督进程的实际状态，供事件丢失时重新对账。
+    /// Read the actual status of the supervised processes, afin to recheck the balance in case of event loss.
     fn state(&self, plugin: &PluginId) -> AppResult<PluginRuntimeState>;
 
-    /// 同一插件只启动一个进程；返回已完成握手的当前进程代次。
+    /// The same plugin only starts one process at a time; returns the current generation of the process that has completed the handshake.
     async fn activate(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64>;
 
-    /// 只有明确的用户重试能解除失败状态，缺少实现时必须返回错误。
+    /// Only clear user-retry mechanisms can resolve failure states. If such mechanisms are not implemented, an error must be returned.
     async fn retry(&self, _plugin: &PluginId, _deadline: Instant) -> AppResult<u64> {
         Err(crate::AppError::unsupported("插件进程不支持重试"))
     }
 
-    /// 开发重载要求旧代次彻底回收后再启动，未实现的进程适配器必须明确拒绝。
+    /// The development of heavy loads requires that the old generation be completely reclaimed before starting again. Process adapters that have not been implemented must explicitly refuse to do so.
     async fn restart(&self, _plugin: &PluginId, _deadline: Instant) -> AppResult<u64> {
         Err(crate::AppError::unsupported("插件进程不支持重启"))
     }
 
-    /// 传输层负责有界请求表、取消消息和旧代次拒绝，不自动重放副作用。
+    /// The transport layer is responsible for bounded request tables, cancel messages, and rejection from older generations. It does not automatically replay side effects.
     async fn call(
         &self,
         plugin: &PluginId,
@@ -235,7 +235,7 @@ pub trait PluginProcessPort: Send + Sync + 'static {
         cancellation: CancellationToken,
     ) -> AppResult<Value>;
 
-    /// 观察器必须在读取后续传入视图帧前提交；默认路径仅供串行模拟器使用。
+    /// The observer must submit its results before reading any subsequent view frames. The default path is only available for serial simulators.
     async fn call_observed(
         &self,
         plugin: &PluginId,
@@ -253,7 +253,7 @@ pub trait PluginProcessPort: Send + Sync + 'static {
         Ok(response)
     }
 
-    /// 通知不等待业务响应，但仍受代次、分帧和发送截止时间约束。
+    /// The notification does not wait for business responses, but is still subject to generation, frame division, and sending deadlines.
     async fn notify(
         &self,
         plugin: &PluginId,
@@ -263,20 +263,20 @@ pub trait PluginProcessPort: Send + Sync + 'static {
         deadline: Instant,
     ) -> AppResult<()>;
 
-    /// 订阅只反映受监督进程实际发送的消息，落后由用例层显式处理。
+    /// Subscriptions only reflect the messages actually sent by the supervised processes. Any delays are explicitly handled at the use case level.
     fn subscribe(&self) -> broadcast::Receiver<PluginProcessMessage>;
 
-    /// 所有插件共享调用方提供的截止时间，超时不得冒充资源已回收。
+    /// All plugins share the deadline provided by the caller. If the timeout occurs, it cannot be claimed as if the resources have been reclaimed.
     async fn shutdown_until(&self, deadline: Instant) -> AppResult<()>;
 }
 
-/// 界面只调用应用服务并消费冻结资源；不会直接创建进程或读取文件。
+/// The interface only calls the relevant application services and utilizes the frozen resources available. It does not create processes or read files directly.
 #[async_trait]
 pub trait PluginRuntime: Send + Sync + 'static {
-    /// 获得启动时冻结的资源，即使进程尚未启动也可先构建原生视图。
+    /// Obtain the resources that are frozen during startup. It’s possible to construct the native view even before the process starts.
     fn prepared_plugin(&self, id: &PluginId) -> AppResult<Arc<PreparedPlugin>>;
 
-    /// 注册宿主实例并请求打开；超时和取消不改变其他实例的绑定。
+    /// Register the host instance and request to open it; timeout and cancel do not affect the binding of other instances.
     async fn open(
         &self,
         identity: PluginViewIdentity,
@@ -286,7 +286,7 @@ pub trait PluginRuntime: Send + Sync + 'static {
         cancellation: CancellationToken,
     ) -> AppResult<Value>;
 
-    /// 普通视图调用固定当前实例身份，调用方负责按具体动作选择超时。
+    /// The ordinary view calls the current instance identity. The caller is responsible for selecting a timeout based on specific actions.
     async fn invoke(
         &self,
         identity: &PluginViewIdentity,
@@ -296,13 +296,13 @@ pub trait PluginRuntime: Send + Sync + 'static {
         cancellation: CancellationToken,
     ) -> AppResult<Value>;
 
-    /// 同步读取最近一次有效状态；未取得快照时返回 None 而不伪造空状态。
+    /// Read the most recent valid state synchronously; return None if no snapshot is available, without creating an empty state.
     fn cached_state(
         &self,
         identity: &PluginViewIdentity,
     ) -> AppResult<Option<PluginViewSavedState>>;
 
-    /// 请求新的异步快照并更新缓存，成功事件必须关联原实例代次。
+    /// Request a new asynchronous snapshot and update the cache. The successful event must be associated with the original instance generation.
     async fn snapshot(
         &self,
         identity: &PluginViewIdentity,
@@ -310,25 +310,27 @@ pub trait PluginRuntime: Send + Sync + 'static {
         cancellation: CancellationToken,
     ) -> AppResult<PluginViewSavedState>;
 
-    /// 返回关闭回执中的最终状态；宿主在移除实例前负责持久化该状态。
+    /// Return the final state in the closed receipt; the host is responsible for persisting this state before removing the instance.
     async fn close(
         &self,
         identity: &PluginViewIdentity,
         deadline: Instant,
     ) -> AppResult<Option<PluginViewSavedState>>;
 
-    /// 接收状态、补丁和最终关闭通知；Lagged 后重读缓存恢复。
+    /// Receiving status updates, patch notifications, and final shutdown announcements; reading the cache again after a delay.
     fn subscribe(&self) -> broadcast::Receiver<PluginRuntimeEvent>;
 }
 
-/// 受控外部浏览器打开端口；仅允许经过校验的 `https://` URL，供宿主 API 与无窗口场景复用。
+/// The port is opened by a controlled external browser; only verified `https://` URLs are allowed, for reuse by the host API in windowless scenarios.
 ///
-/// 之所以在应用层独立抽象此端口，是因为 `shell.openExternal` 不再假设一定存在 GPUI 窗口上下文，
-/// Oneshot 与后台 MCP 插件调用同样可通过受控基础设施适配器安全打开外部链接。
+/// The reason for abstracting this port independently at the application layer is that
+/// `shell.openExternal` no longer assumes that a GPUI window context is always present. Both
+/// OneShot and background MCP plugins can still access external links through the controlled
+/// infrastructure adapter.
 ///
 /// @author kongweiguang
 #[async_trait]
 pub trait ExternalBrowserPort: Send + Sync + 'static {
-    /// 打开经过校验的 `https://` URL；返回成功仅表示系统启动器已接受请求。
+    /// The `https://` URL has been verified and can be accessed. The success response indicates that the system launcher has accepted the request.
     async fn open_external(&self, url: &str, cancellation: CancellationToken) -> AppResult<()>;
 }

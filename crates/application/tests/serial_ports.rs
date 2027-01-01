@@ -1,4 +1,4 @@
-//! 串口目录应用用例的取消与结果边界。
+//! Cancel and result boundaries of use case applications in the serial port directory.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ struct WaitingSerialPortRepository {
 
 #[async_trait]
 impl SerialPortRepository for WaitingSerialPortRepository {
-    /// 等待本次取消令牌，确认取消可以从应用用例传到正在枚举的目录适配器。
+    /// Wait for this cancel token. Confirming the cancel operation can be transmitted from the application use case to the directory adapter being enumerated.
     /// @author kongweiguang
     async fn list(&self, cancel: CancellationToken) -> AppResult<Vec<SerialPortDescriptor>> {
         self.started.notify_one();
@@ -37,7 +37,7 @@ impl SerialPortRepository for WaitingSerialPortRepository {
 
 #[async_trait]
 impl SerialPortRepository for FakeSerialPortRepository {
-    /// 测试目录返回固定快照或受控错误，不访问当前机器的串口设备。
+    /// The test directory returns a fixed snapshot or controlled errors, and the serial port devices of the current machine are not accessed.
     /// @author kongweiguang
     async fn list(&self, cancel: CancellationToken) -> AppResult<Vec<SerialPortDescriptor>> {
         self.calls.fetch_add(1, Ordering::Relaxed);
@@ -57,7 +57,7 @@ impl SerialPortRepository for FakeSerialPortRepository {
     }
 }
 
-/// 确认用例原样传递设备身份和硬件元数据，UI 无需绑定驱动 crate。
+/// It confirms that the use case transmits device identity and hardware metadata as they are, without requiring any UI to be bound to the driver crate.
 /// @author kongweiguang
 #[tokio::test]
 async fn lists_platform_descriptors_without_rewriting_identity() {
@@ -81,7 +81,7 @@ async fn lists_platform_descriptors_without_rewriting_identity() {
     assert_eq!(repository.calls.load(Ordering::Relaxed), 1);
 }
 
-/// 已取消的面板请求必须在进入阻塞设备枚举前结束。
+/// Canceled panel requests must be completed before entering the blocking device enumeration phase.
 /// @author kongweiguang
 #[tokio::test]
 async fn does_not_enumerate_after_request_was_cancelled() {
@@ -99,7 +99,7 @@ async fn does_not_enumerate_after_request_was_cancelled() {
     assert_eq!(repository.calls.load(Ordering::Relaxed), 0);
 }
 
-/// 枚举开始后取消也必须到达 repository，不能只在 UI 丢弃返回结果。
+/// After the enumeration starts, the cancel operation must also reach the repository. It cannot simply discard the returned results in the UI.
 /// @author kongweiguang
 #[tokio::test]
 async fn forwards_cancellation_to_an_in_flight_enumeration() {
@@ -124,7 +124,7 @@ async fn forwards_cancellation_to_an_in_flight_enumeration() {
     assert_eq!(error.public_code().as_str(), "cancelled");
 }
 
-/// 目录错误不能被转换成“没有设备”，否则用户会失去区分空列表和枚举失败的依据。
+/// If a directory error is not correctly handled, it may result in an indication that “no device is available”. This would make it difficult for users to distinguish between empty lists and cases where enumeration failed.
 /// @author kongweiguang
 #[tokio::test]
 async fn preserves_repository_failure_category() {

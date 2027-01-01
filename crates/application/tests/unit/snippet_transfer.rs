@@ -1,4 +1,4 @@
-//! 旧 JSON v1 片段交换契约的边界回归。
+//! Boundary regression of the legacy JSON v1 snippet exchange contract.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use super::*;
 
 const PREVIOUS_BATCH_ROUNDTRIP_ITEMS: usize = 501;
 
-/// 预览忽略导出源 ID、生成新的用户身份，并保留重复标题为可选择警告。
+/// Preview ignores export source IDs, generates fresh user identities, and keeps duplicate titles as selectable warnings.
 #[test]
 fn preview_generates_fresh_identity_and_marks_title_conflict() {
     let preview = preview_document(
@@ -38,7 +38,7 @@ fn preview_generates_fresh_identity_and_marks_title_conflict() {
     );
 }
 
-/// 明文凭据命令与敏感变量预设不能进入预览候选，错误只显示固定类别。
+/// Plaintext-credential commands and sensitive variable presets never enter preview candidates; errors only show fixed categories.
 #[test]
 fn preview_rejects_sensitive_literals_and_secret_defaults() {
     let preview = preview_document(
@@ -56,7 +56,7 @@ fn preview_rejects_sensitive_literals_and_secret_defaults() {
     );
 }
 
-/// 结构错误和超量输入都作为预览 issue 返回，不接受部分静默截断的批次。
+/// Structural errors and over-limit input are both returned as preview issues; partially silently truncated batches are never accepted.
 /// @author kongweiguang
 #[test]
 fn preview_rejects_unsupported_document_and_oversized_batch() {
@@ -68,7 +68,7 @@ fn preview_rejects_unsupported_document_and_oversized_batch() {
     assert_eq!(preview.issues[0].source_index, None);
 }
 
-/// JSON v1 导出省略敏感默认值与候选建议，不携带片段身份或使用统计。
+/// JSON v1 export omits sensitive defaults and candidate suggestions, carrying no snippet identity or usage statistics.
 /// @author kongweiguang
 #[test]
 fn export_scrubs_sensitive_variable_values_and_usage_metadata() {
@@ -131,7 +131,7 @@ fn export_scrubs_sensitive_variable_values_and_usage_metadata() {
     assert!(!serialized.contains("must-not-export"));
 }
 
-/// 确认旧版 501 条清单可完整导出并参与重名检查，避免收紧传输预算时丢掉兼容范围。
+/// Confirm legacy 501-entry manifests export completely and participate in duplicate-name checks, avoiding losing compatibility scope when tightening transfer budgets.
 /// @author kongweiguang
 #[tokio::test]
 async fn transfer_reads_complete_catalog_beyond_previous_batch_limit() {
@@ -191,7 +191,7 @@ async fn transfer_reads_complete_catalog_beyond_previous_batch_limit() {
     assert!(preview.candidates[0].title_conflicts);
 }
 
-/// 501 条旧版清单在统一预算下仍可作为一个批次完成预览和应用层校验。
+/// A 501-entry legacy manifest still completes preview and application-layer validation as one batch under the unified budget.
 /// @author kongweiguang
 #[test]
 fn previous_501_item_export_remains_one_valid_import_batch() {
@@ -222,7 +222,7 @@ fn previous_501_item_export_remains_one_valid_import_batch() {
     validate_batch_request(&request).expect("旧 501 条清单仍保持单批导入");
 }
 
-/// 超出共享条目预算时整份导出失败，不返回不完整但看似成功的 JSON。
+/// Exceeding the shared entry budget fails the whole export; never return incomplete but seemingly successful JSON.
 /// @author kongweiguang
 #[tokio::test]
 async fn export_rejects_more_than_one_thousand_items_without_truncation() {
@@ -241,7 +241,7 @@ async fn export_rejects_more_than_one_thousand_items_without_truncation() {
     assert!(export_user_snippets_json(&repository).await.is_err());
 }
 
-/// 序列化逐块执行 32 MiB 实际输出预算，超限时不产生可保存的部分文件。
+/// Serialization enforces the 32 MiB actual output budget chunk by chunk; no saveable partial file is produced when exceeded.
 /// @author kongweiguang
 #[tokio::test]
 async fn export_rejects_serialized_json_over_byte_budget() {
@@ -255,7 +255,7 @@ async fn export_rejects_serialized_json_over_byte_budget() {
     assert!(export_user_snippets_json(&repository).await.is_err());
 }
 
-/// 1,000 条、最长合法 ID 和含引号/反斜线的路径必须完整导出、预览并通过批次校验。
+/// 1,000 entries, longest valid IDs, and paths containing quotes/backslashes must fully export, preview, and pass batch validation.
 /// @author kongweiguang
 #[tokio::test]
 async fn maximum_item_batch_round_trips_escaped_paths_and_long_ids() {
@@ -308,7 +308,7 @@ async fn maximum_item_batch_round_trips_escaped_paths_and_long_ids() {
     validate_batch_request(&request).expect("最长合法 ID 和完整批次应通过边界校验");
 }
 
-/// 直接提交 1,001 个有效定义也必须整批拒绝，不能依赖 UI 预览限制。
+/// Directly submitting 1,001 valid definitions must also be rejected as a whole batch, never relying on UI preview limits.
 /// @author kongweiguang
 #[test]
 fn import_commit_rejects_one_item_over_the_shared_limit() {
@@ -330,7 +330,7 @@ struct AllUserSnippets {
 
 #[async_trait]
 impl SnippetRepository for AllUserSnippets {
-    /// Fake 仓储按现有 port 语义将无 limit 请求完整返回，并记录 transfer 的真实请求。
+    /// The fake repository returns limit-less requests completely per existing port semantics and records the real transfer request.
     async fn list(&self, request: SnippetCatalogListRequest) -> AppResult<Vec<SnippetCatalogItem>> {
         *self
             .last_request
@@ -348,7 +348,7 @@ impl SnippetRepository for AllUserSnippets {
         Ok(items)
     }
 
-    /// 该 transfer 回归只读取目录，不执行收藏身份检查。
+    /// This transfer regression only reads the catalog and never checks favorite identity.
     async fn catalog_identity_exists(
         &self,
         _origin: SnippetCatalogOrigin,
@@ -357,7 +357,7 @@ impl SnippetRepository for AllUserSnippets {
         Err(AppError::unsupported("test endpoint not used"))
     }
 
-    /// 该 transfer 回归不提交导入文件。
+    /// This transfer regression never commits import files.
     async fn commit_import_batch(
         &self,
         _request: SnippetImportBatchRequest,
@@ -365,27 +365,27 @@ impl SnippetRepository for AllUserSnippets {
         Err(AppError::unsupported("test endpoint not used"))
     }
 
-    /// 该 transfer 回归不查询 journal 状态。
+    /// This transfer regression never queries journal state.
     async fn import_batch_status(&self, _batch_id: String) -> AppResult<SnippetImportBatchState> {
         Err(AppError::unsupported("test endpoint not used"))
     }
 
-    /// 该 transfer 回归不读取可编辑定义。
+    /// This transfer regression never reads editable definitions.
     async fn get_user(&self, _snippet_id: String) -> AppResult<Option<SnippetDefinition>> {
         Err(AppError::unsupported("test endpoint not used"))
     }
 
-    /// 该 transfer 回归不保存定义。
+    /// This transfer regression never saves definitions.
     async fn save_user(&self, _definition: SnippetDefinition) -> AppResult<SnippetDefinition> {
         Err(AppError::unsupported("test endpoint not used"))
     }
 
-    /// 该 transfer 回归不删除定义。
+    /// This transfer regression never deletes definitions.
     async fn delete_user(&self, _snippet_id: String) -> AppResult<bool> {
         Err(AppError::unsupported("test endpoint not used"))
     }
 
-    /// 该 transfer 回归不读取版本化定义。
+    /// This transfer regression never reads versioned definitions.
     async fn get_user_versioned(
         &self,
         _snippet_id: String,
@@ -393,7 +393,7 @@ impl SnippetRepository for AllUserSnippets {
         Err(AppError::unsupported("test endpoint not used"))
     }
 
-    /// 该 transfer 回归不保存版本化定义。
+    /// This transfer regression never saves versioned definitions.
     async fn save_user_versioned(
         &self,
         _definition: SnippetDefinition,
@@ -402,7 +402,7 @@ impl SnippetRepository for AllUserSnippets {
         Err(AppError::unsupported("test endpoint not used"))
     }
 
-    /// 该 transfer 回归不删除版本化定义。
+    /// This transfer regression never deletes versioned definitions.
     async fn delete_user_versioned(
         &self,
         _snippet_id: String,
@@ -412,7 +412,7 @@ impl SnippetRepository for AllUserSnippets {
     }
 }
 
-/// 为纯 transfer 测试构造最小目录投影，避免使用数据库或文件 fixture。
+/// Build a minimal catalog projection for pure transfer tests, avoiding database or file fixtures.
 fn catalog_item(title: &str) -> SnippetCatalogItem {
     SnippetCatalogItem {
         id: "stored-id".to_owned(),
@@ -449,7 +449,7 @@ fn catalog_item(title: &str) -> SnippetCatalogItem {
     }
 }
 
-/// 构造通过真实领域定义校验的导入 DTO，测试提交端口而不绕过变量与模板规则。
+/// Build import DTOs that pass real domain definition validation, testing the commit port without bypassing variable and template rules.
 /// @author kongweiguang
 fn transfer_definition(id: String, index: usize) -> SnippetDefinition {
     SnippetDefinition {

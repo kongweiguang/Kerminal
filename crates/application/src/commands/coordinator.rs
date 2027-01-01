@@ -1,4 +1,4 @@
-//! 串行化同一终端的命令写入，避免工作流、片段与广播交错。
+//! Serialize commands from the same terminal to avoid overlapping between workflows, segments, and broadcasts.
 //!
 //! @author kongweiguang
 
@@ -10,14 +10,14 @@ use std::{
 use kerminal_domain::identity::SessionId;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-/// 会话命令互斥表仅持有弱引用，空闲会话的锁在下次访问时被回收。
+/// The session command mutex table only holds weak references. The locks of idle sessions are reclaimed during the next access.
 #[derive(Clone, Default)]
 pub(super) struct SessionCommandCoordinator {
     locks: Arc<Mutex<HashMap<SessionId, Weak<Mutex<()>>>>>,
 }
 
 impl SessionCommandCoordinator {
-    /// 同一 session 的命令串行执行，但不同 session 保持并行。
+    /// Commands within the same session are executed serially, while commands from different sessions can be executed concurrently.
     pub(super) async fn acquire(&self, session_id: &SessionId) -> OwnedMutexGuard<()> {
         let lock = {
             let mut locks = self.locks.lock().await;

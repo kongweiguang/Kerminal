@@ -1,4 +1,4 @@
-//! Agent 持久化工作区的窄端口；application 传递读取 revision，adapter 负责恢复写入事务。
+//! Narrow ports for the Agent persistence workspace; the application passes read revisions while adapters own recovery write transactions.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{AppError, AppResult};
 
-/// 应用用例可读取或提交的固定文件集合，拒绝把任意相对路径交给 adapter。
+/// Fixed file set that application use cases may read or commit; arbitrary relative paths are never handed to the adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentWorkspaceDocumentKind {
     Session,
@@ -29,7 +29,7 @@ pub enum AgentWorkspaceDocumentKind {
     WorkspaceSnapshotContext,
 }
 
-/// Provider 文件的可读状态；坏文件与未来 schema 均保留为独立状态，不能当作缺失播种默认值。
+/// Readable states of the provider file; corrupt files and future schemas stay distinct states and must not be seeded with defaults as if missing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentProviderSessionStatus {
     Available(AgentProviderSession),
@@ -39,7 +39,7 @@ pub enum AgentProviderSessionStatus {
     ProviderMismatch,
 }
 
-/// Provider 正文、所在路径和原始 CAS revision 来自同一次受锁读取。
+/// Provider contents, path, and original CAS revision all come from the same locked read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentProviderSessionSnapshot {
     pub status: AgentProviderSessionStatus,
@@ -47,14 +47,14 @@ pub struct AgentProviderSessionSnapshot {
     pub path: String,
 }
 
-/// Agent 文档读取时的磁盘版本；Missing 也是明确的 CAS 基线。
+/// On-disk version of the Agent document at read time; Missing is also an explicit CAS baseline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentWorkspaceRevision {
     Missing,
     Sha256(String),
 }
 
-/// Pending resume 的两阶段持久确认；Unknown 是业务投影，不写成可误读的成功态。
+/// Two-phase durable confirmation for pending resume; Unknown is a business projection and is never persisted as a misreadable success state.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,7 +63,7 @@ pub enum AgentResumeCheckpointPhase {
     Committed,
 }
 
-/// 只记录核对所需身份和 revision，不复制 session/provider 正文或启动数据。
+/// Records only the identity and revision needed for verification, never copying session/provider contents or launch data.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,7 +77,7 @@ pub struct AgentResumeCheckpoint {
     pub phase: AgentResumeCheckpointPhase,
 }
 
-/// checkpoint 原始字节的 CAS revision 与其 typed 投影必须一起传递。
+/// The checkpoint raw bytes' CAS revision and its typed projection must travel together.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +86,7 @@ pub struct AgentResumeCheckpointSnapshot {
     pub revision: AgentWorkspaceRevision,
 }
 
-/// 预备 checkpoint 的一次性 typed 请求；不提供任意文件路径或命令字段。
+/// One-shot typed request for preparing a checkpoint; exposes no arbitrary file path or command fields.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -100,7 +100,7 @@ pub struct PrepareAgentResumeCheckpointRequest {
     pub intended_provider: AgentProviderSession,
 }
 
-/// 将原 attempt 的 typed 意图并入既有 workspace journal，不从磁盘重建启动数据。
+/// Merges the original attempt's typed intent into the existing workspace journal without rebuilding launch data from disk.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -111,28 +111,28 @@ pub struct CommitAgentResumeCheckpointRequest {
     pub intended_provider: AgentProviderSession,
 }
 
-/// Session 聚合和其原始文件 revision 必须一起传递，避免提交时现读覆盖外部编辑。
+/// The Session aggregate and its original file revision must travel together, so commits never re-read and overwrite external edits.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentWorkspaceSessionSnapshot {
     pub session: AgentSession,
     pub revision: AgentWorkspaceRevision,
 }
 
-/// 文档正文和原始字节 revision 来自同一次受锁读取。
+/// Document contents and original byte revision come from the same locked read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentWorkspaceDocumentSnapshot {
     pub contents: Option<String>,
     pub revision: AgentWorkspaceRevision,
 }
 
-/// 成功提交后返回的文档版本，使同一用例中的后续状态写继续消费 CAS。
+/// Document version returned after a successful commit, letting subsequent state writes in the same use case keep consuming CAS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentWorkspaceWriteReceipt {
     pub kind: AgentWorkspaceDocumentKind,
     pub revision: AgentWorkspaceRevision,
 }
 
-/// 区分应用文本与旧版文件契约；Session 独占堆内存，避免每份文本受管文档承担聚合大小。
+/// Distinguishes application text from legacy file contracts; Session owns its heap memory exclusively so text-managed documents do not carry aggregate size.
 ///
 /// @author kongweiguang
 #[derive(Clone, PartialEq, Eq)]
@@ -143,7 +143,7 @@ pub enum AgentWorkspaceDocumentContent {
 }
 
 impl fmt::Debug for AgentWorkspaceDocumentContent {
-    /// 只显示内容种类，不展开 Agent 启动快照、Provider 恢复命令或用户文本。
+    /// Shows only the content kind, never expanding Agent launch snapshots, provider resume commands, or user text.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = match self {
             Self::Text(_) => "Text",
@@ -154,7 +154,7 @@ impl fmt::Debug for AgentWorkspaceDocumentContent {
     }
 }
 
-/// 一份已由 application 生成的受管文档；正文值不参与 Debug，避免日志泄露敏感值。
+/// A managed document already generated by the application; content values are excluded from Debug so logs never leak sensitive values.
 #[derive(Clone, PartialEq, Eq)]
 pub struct AgentWorkspaceDocument {
     pub kind: AgentWorkspaceDocumentKind,
@@ -163,7 +163,7 @@ pub struct AgentWorkspaceDocument {
 }
 
 impl fmt::Debug for AgentWorkspaceDocument {
-    /// 只记录文件类别和内容种类，不展开 session.toml 或 Agent 配置正文。
+    /// Records only file category and content kind, never expanding session.toml or Agent configuration contents.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AgentWorkspaceDocument")
@@ -174,39 +174,39 @@ impl fmt::Debug for AgentWorkspaceDocument {
     }
 }
 
-/// Agent workspace 的实际文件边界；应用层负责调用顺序和文档策略，adapter 负责安全 I/O。
+/// The actual file boundary of the Agent workspace; the application layer owns call ordering and document policy while the adapter owns safe I/O.
 #[async_trait]
 pub trait AgentWorkspaceRepository: Send + Sync {
-    /// 返回当前应用配置根，作为持久 AgentSession 的 workspace 身份快照。
+    /// Returns the current application configuration root as the workspace identity snapshot of a persisted AgentSession.
     fn workspace_root(&self) -> String;
 
-    /// 创建一个本次独占的新 session 目录；已存在目录必须冲突而不能复用。
+    /// Creates a new session directory exclusive to this call; an existing directory must conflict rather than be reused.
     async fn create_session_root(
         &self,
         agent_session_id: AgentSessionId,
         cancellation: CancellationToken,
     ) -> AppResult<String>;
 
-    /// 只回滚本调用成功创建且 ID 完全匹配的 workspace，不能清理历史目录。
+    /// Rolls back only workspaces successfully created by this call with exactly matching IDs; never cleans up historic directories.
     async fn rollback_created_session_root(
         &self,
         agent_session_id: AgentSessionId,
     ) -> AppResult<()>;
 
-    /// 读取并验证一个准确 ID 的聚合；未来 schema 或损坏状态必须显式失败。
+    /// Reads and validates the aggregate of one exact ID; future schemas or corrupt states must fail explicitly.
     async fn read_session(
         &self,
         agent_session_id: AgentSessionId,
         cancellation: CancellationToken,
     ) -> AppResult<AgentWorkspaceSessionSnapshot>;
 
-    /// 枚举并逐个验证持久会话；损坏记录不能静默过滤成空列表。
+    /// Enumerates and validates persisted sessions one by one; corrupt records must not be silently filtered into an empty list.
     async fn list_sessions(
         &self,
         cancellation: CancellationToken,
     ) -> AppResult<Vec<AgentWorkspaceSessionSnapshot>>;
 
-    /// 读取一个固定受管文档，缺失返回 None 以供 application 首次生成。
+    /// Reads one fixed managed document; returns None when missing so the application can generate it for the first time.
     async fn read_document(
         &self,
         agent_session_id: AgentSessionId,
@@ -214,14 +214,14 @@ pub trait AgentWorkspaceRepository: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<AgentWorkspaceDocumentSnapshot>;
 
-    /// 读取 provider.toml 并与 session.toml 校验归属；状态分类不修改原始文件。
+    /// Reads provider.toml and validates ownership against session.toml; state classification never modifies the original files.
     async fn read_provider_session(
         &self,
         agent_session_id: AgentSessionId,
         cancellation: CancellationToken,
     ) -> AppResult<AgentProviderSessionSnapshot>;
 
-    /// 仅在读取 revision 仍匹配且当前文件可验证时更新 provider.toml。
+    /// Updates provider.toml only when the read revision still matches and the current file validates.
     async fn write_provider_session(
         &self,
         agent_session_id: AgentSessionId,
@@ -230,7 +230,7 @@ pub trait AgentWorkspaceRepository: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<AgentWorkspaceWriteReceipt>;
 
-    /// 按读取时 CAS 基线批量提交；adapter 用 journal 恢复，不承诺多文件瞬时原子可见。
+    /// Batch-commits against the read-time CAS baseline; the adapter recovers via journal and does not promise instantaneous atomic visibility across files.
     async fn write_documents(
         &self,
         agent_session_id: AgentSessionId,
@@ -238,7 +238,7 @@ pub trait AgentWorkspaceRepository: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<Vec<AgentWorkspaceWriteReceipt>>;
 
-    /// 在创建 PTY 前核对两份 base revision 并持久化精确 intended hashes；未实现时必须 fail closed。
+    /// Verifies both base revisions and persists exact intended hashes before creating the PTY; must fail closed when unimplemented.
     ///
     /// @author kongweiguang
     async fn prepare_resume_checkpoint(
@@ -252,7 +252,7 @@ pub trait AgentWorkspaceRepository: Send + Sync {
         ))
     }
 
-    /// 以原 typed 意图和 checkpoint CAS 复用 workspace journal 提交 Session、Provider 与 Committed 标记。
+    /// Reuses the workspace journal with the original typed intent and checkpoint CAS to commit the Session, Provider, and Committed markers.
     ///
     /// @author kongweiguang
     async fn commit_resume_checkpoint(
@@ -266,7 +266,7 @@ pub trait AgentWorkspaceRepository: Send + Sync {
         ))
     }
 
-    /// 读取准确 attempt 的 durable checkpoint；不支持的 adapter 不能把未知误报为不存在。
+    /// Reads the durable checkpoint of an exact attempt; unsupported adapters must not misreport unknown as absent.
     ///
     /// @author kongweiguang
     async fn read_resume_checkpoint(
@@ -280,8 +280,8 @@ pub trait AgentWorkspaceRepository: Send + Sync {
         ))
     }
 
-    /// 仅按 caller 已核实的 attempt 与 checkpoint revision 清除 marker；不承担 terminal cleanup 判断。
-    /// adapter 还必须锁内核对 Session/Provider：Prepared 匹配 base、Committed 匹配 intended；第三值必须保留记录并报冲突。
+    /// Clears the marker only for the caller-verified attempt and checkpoint revision; does not own terminal cleanup decisions.
+    /// The adapter must additionally verify Session/Provider under lock: Prepared matches base, Committed matches intended; any third value must keep the record and report a conflict.
     ///
     /// @author kongweiguang
     async fn clear_resume_checkpoint(

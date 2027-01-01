@@ -1,4 +1,4 @@
-//! 桌面平台边界：系统托盘、系统通知与外部启动请求。  
+//! Desktop platform boundaries: system tray, system notifications, and external startup requests.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ pub mod external_launch;
 pub mod window_state;
 pub use external_launch::ExternalActivation;
 
-/// 系统托盘菜单保留旧版显示、隐藏和退出三种明确动作。
+/// The system tray menu retains three clear actions: display, hide, and exit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrayAction {
     Show,
@@ -31,7 +31,7 @@ pub enum TrayAction {
     Quit,
 }
 
-/// 平台能力可能随系统托盘宿主或系统策略变化，UI 可将条件和原因直接展示给用户。
+/// The capabilities of the platform may change depending on the system tray host or system policies. The UI can directly display the conditions and reasons to users.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlatformAvailability {
     Available,
@@ -39,16 +39,16 @@ pub enum PlatformAvailability {
     Unsupported { reason: String },
 }
 
-/// 原生托盘安装接口不要求 Send，确保 macOS 实现可以由 GPUI 主线程持有和销毁。
+/// The native tray installation interface does not require sending any signals. This ensures that the macOS implementation can be held and destroyed by the GPUI main thread.
 pub trait TrayPort {
-    /// 必须在平台要求的 UI 线程与事件循环时序内调用；调用方持有 adapter 以维持托盘生命周期。
+    /// It must be called within the UI thread and event loop timing required by the platform. The caller holds the adapter to maintain the tray’s lifecycle.
     fn install(&mut self, actions: tokio::sync::mpsc::Sender<TrayAction>) -> AppResult<()>;
 
-    /// 返回当前平台与桌面托盘宿主的支持边界，不把编译成功误报为图标一定可见。
+    /// Return to the support boundary between the current platform and the desktop tray host. Ensure that successfully compiled false positives are not marked as always visible icons.
     fn availability(&self) -> PlatformAvailability;
 }
 
-/// 通知事件重要程度用于实现设置过滤和前台短任务抑制。
+/// The notification event severity is used to determine whether to apply filtering rules or suppress certain tasks from being displayed in the front end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotificationImportance {
     Low,
@@ -56,7 +56,7 @@ pub enum NotificationImportance {
     High,
 }
 
-/// 前台窗口只压制短时普通任务，后台或最小化窗口保留完成提醒。
+/// The front-end window only suppresses short-term regular tasks. Background processes or minimized windows continue to receive notifications regarding their completion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowVisibility {
     Foreground,
@@ -64,7 +64,7 @@ pub enum WindowVisibility {
     Minimized,
 }
 
-/// 系统通知以结构化事件承载；终端传入的自由文本在系统发送前统一脱敏和截断。
+/// System notifications are presented in a structured format. Any raw text provided by the terminal is processed and masked before being sent to the system.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DesktopNotificationEvent {
     TerminalNotification {
@@ -112,7 +112,7 @@ pub enum DesktopNotificationEvent {
 }
 
 impl DesktopNotificationEvent {
-    /// 对应旧通知族建立稳定节流键；终端不同事件共享同一会话键。
+    /// Establish a stable throttle key corresponding to the old notification family; different events on the terminal share the same session key.
     ///
     /// @author kongweiguang
     fn key(&self) -> String {
@@ -143,7 +143,7 @@ impl DesktopNotificationEvent {
         }
     }
 
-    /// 错误事件默认高优先级，成功事件默认普通；终端事件遵循普通重要性过滤。
+    /// Error events are assigned a high priority by default, while successful events are assigned a normal priority. Terminal events, on the other hand, follow the standard rules for prioritizing events based on their importance.
     ///
     /// @author kongweiguang
     fn importance(&self) -> NotificationImportance {
@@ -170,7 +170,7 @@ impl DesktopNotificationEvent {
         })
     }
 
-    /// 生成任务摘要并对终端传来的不可信标题与正文执行相同脱敏。
+    /// Generate a summary of the task, and perform the same masking process on those headers and bodies that are deemed unreliable from the terminal.
     ///
     /// @author kongweiguang
     fn payload(&self) -> NotificationPayload {
@@ -277,7 +277,7 @@ impl DesktopNotificationEvent {
         }
     }
 
-    /// 终端事件共享后台限制与以 session 为单位的冷却，不使用调用方控制的正文做键。
+    /// Terminal event sharing is subject to backend restrictions and cooling periods based on sessions. No keys are used that depend on the caller’s control mechanisms.
     ///
     /// @author kongweiguang
     fn is_terminal(&self) -> bool {
@@ -289,7 +289,7 @@ impl DesktopNotificationEvent {
         )
     }
 
-    /// 普通前台通知按实际耗时抑制；失败等高优先级事件不受这个阈值影响。
+    /// Normal front-end notifications will be suppressed based on the actual duration of the event. Failed events and other high-priority events, however, are not affected by this threshold.
     fn duration(&self) -> Duration {
         match self {
             Self::SftpBatchCompleted { duration, .. } | Self::AgentFinished { duration, .. } => {
@@ -300,7 +300,7 @@ impl DesktopNotificationEvent {
     }
 }
 
-/// 通知设置采用旧版默认值；应用设置模块负责持久化及字段归一化。
+/// The notification settings use the default values from the previous version. The application settings module is responsible for persisting data and normalizing various fields.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DesktopNotificationSettings {
     pub enabled: bool,
@@ -313,7 +313,7 @@ pub struct DesktopNotificationSettings {
 impl From<crate::preferences::settings::DesktopNotificationSettings>
     for DesktopNotificationSettings
 {
-    /// 把持久化的毫秒偏好投影为运行时策略，并在消费者边界再次钳制范围。
+    /// Persistently store millisecond-based preferences as runtime policies, and enforce these constraints again at the consumer level.
     fn from(settings: crate::preferences::settings::DesktopNotificationSettings) -> Self {
         Self {
             enabled: settings.enabled,
@@ -328,7 +328,7 @@ impl From<crate::preferences::settings::DesktopNotificationSettings>
 }
 
 impl Default for DesktopNotificationSettings {
-    /// 默认保持通知关闭，避免升级后绕过用户此前的明确设置。
+    /// By default, notifications are turned off to prevent users from circumventing their previous settings after an upgrade occurs.
     fn default() -> Self {
         Self {
             enabled: false,
@@ -340,21 +340,21 @@ impl Default for DesktopNotificationSettings {
     }
 }
 
-/// 清理后的系统通知文案；实现层仍必须由操作系统通知服务决定是否实际呈现。
+/// The system notification message has been cleaned up. However, whether it will be actually displayed or not still depends on the decision made by the operating system’s notification service at the implementation level.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NotificationPayload {
     pub title: String,
     pub body: String,
 }
 
-/// 系统通知发送接口；平台适配器负责将阻塞 API 放入专用线程池。
+/// It is an interface for sending system notifications. The platform adapter is responsible for placing blocked APIs into the dedicated thread pool.
 #[async_trait]
 pub trait NotificationPort: Send + Sync + 'static {
-    /// 返回成功只表示 OS 通知 API 接受请求，不代表用户已看到或授权通知。
+    /// The success return indicates that the OS notification API has accepted the request, but it does not mean that the user has actually seen or authorized the notification.
     async fn send(&self, payload: NotificationPayload) -> AppResult<()>;
 }
 
-/// 一次通知的结果区分用户设置过滤、节流和已提交给系统服务。
+/// The results of a single notification are categorized based on user-defined filtering, throttle settings, and those that have been submitted to the system services.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotificationDisposition {
     Submitted,
@@ -365,7 +365,7 @@ pub enum NotificationDisposition {
     Throttled,
 }
 
-/// 只投影终端通知需要的字段；0 秒明确关闭后台命令提醒。
+/// Only the fields necessary for terminal notifications are displayed; background command alerts are permanently disabled after 0 seconds.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -374,7 +374,7 @@ struct TerminalNotificationPolicy {
     background_command_notify_seconds: u32,
 }
 
-/// 应用层通知策略负责设置、前台抑制、节流和脱敏，基础设施只发送最终 payload。
+/// The application layer notification policy is responsible for setting up, suppressing foreground activities, throttle control, and data masking. The infrastructure only sends the final payload.
 #[derive(Clone)]
 pub struct DesktopNotificationService {
     port: Arc<dyn NotificationPort>,
@@ -386,7 +386,7 @@ pub struct DesktopNotificationService {
 }
 
 impl DesktopNotificationService {
-    /// 要求 composition 注入已读取的用户偏好，避免默认策略覆盖现存配置；终端策略另行注入。
+    /// It is required that the composition module takes into account the previously retrieved user preferences, afin to prevent default policies from overriding existing configurations. Terminal-specific policies will be applied separately.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -397,14 +397,14 @@ impl DesktopNotificationService {
             port,
             settings: Arc::new(RwLock::new(settings.into())),
             terminal_policy: Arc::new(RwLock::new(None)),
-            // 未收到真实窗口状态前按前台处理，确保 background_only 不会误报后台通知。
+            // If no real window status is received, proceed with the foreground processing. Ensure that the “background-only” setting prevents false notifications from being sent to the background.
             visibility: Arc::new(RwLock::new(WindowVisibility::Foreground)),
             last_sent_at: Arc::new(Mutex::new(HashMap::new())),
             terminal_last_sent_at: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    /// 由窗口生命周期事件更新共享可见性；缺少状态时仍保持前台安全默认值。
+    /// The shared visibility is updated based on window lifecycle events. In the absence of specific status information, the default front-end security setting remains in effect.
     pub fn set_window_visibility(&self, visibility: WindowVisibility) -> AppResult<()> {
         *self
             .visibility
@@ -413,7 +413,7 @@ impl DesktopNotificationService {
         Ok(())
     }
 
-    /// 返回 composition 与 UI 共用的最新窗口状态，未知状态以初始化的前台值表示。
+    /// Returns the latest window state shared by the composition and the UI. Unknown states are represented by the initial foreground values.
     pub fn window_visibility(&self) -> AppResult<WindowVisibility> {
         self.visibility
             .read()
@@ -421,7 +421,7 @@ impl DesktopNotificationService {
             .map_err(|_| AppError::infrastructure("通知窗口状态不可用"))
     }
 
-    /// 设置保存后更新同一应用服务实例，后续通知立即使用新策略而不读文件或 UI 状态。
+    /// After the settings are saved, the corresponding application service instance will be updated. Subsequent notifications will use the new policy directly, without the need to read any files or check the UI status.
     pub fn update_settings(
         &self,
         settings: crate::preferences::settings::DesktopNotificationSettings,
@@ -433,7 +433,7 @@ impl DesktopNotificationService {
         Ok(())
     }
 
-    /// 接收经过校验的终端设置快照；缺失快照时命令与响铃通知保持关闭。
+    /// Receive the verified terminal settings snapshot; when the snapshot is missing, commands and notifications will be disabled.
     ///
     /// @author kongweiguang
     pub fn update_terminal_settings(&self, settings: &TerminalSettings) -> AppResult<()> {
@@ -448,7 +448,7 @@ impl DesktopNotificationService {
         Ok(())
     }
 
-    /// 配置进入恢复状态或读取失败时撤销旧策略，防止继续使用过期终端偏好。
+    /// The configuration will enter a recovery state, or revert to the previous policy in case of read failures. This helps prevent the continued use of outdated terminal preferences.
     ///
     /// @author kongweiguang
     pub fn clear_terminal_settings(&self) -> AppResult<()> {
@@ -459,7 +459,7 @@ impl DesktopNotificationService {
         Ok(())
     }
 
-    /// 发送前短暂锁定去重预留；异步系统调用期间不持锁，失败只撤销本请求的 UUID 预留。
+    /// There is a short lock period before sending to perform deduplication reservations. During asynchronous system calls, no locks are required. If there is a failure, only the UUID reservation for this request will be revoked.
     ///
     /// @author kongweiguang
     pub async fn notify(
@@ -557,7 +557,7 @@ impl DesktopNotificationService {
                     .min_by_key(|(_, reservation)| reservation.0)
                     .map(|(key, reservation)| (key.clone(), reservation.0))
             {
-                // 满载时宁可丢弃新通知，也不能淘汰仍在三秒保护期内的会话。
+                // In cases of full load, it is better to discard new notifications than to eliminate sessions that are still within the three-second protection period.
                 if event.is_terminal()
                     && now.saturating_duration_since(oldest_time) < Duration::from_secs(3)
                 {
@@ -587,38 +587,38 @@ impl DesktopNotificationService {
     }
 }
 
-/// Windows 协议处理程序查询结果只暴露当前 Kerminal 是否拥有用户级关联。
+/// The Windows protocol handler’s query results only indicate whether the current Kerminal instance has user-level permissions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ExternalProtocolStatus {
     pub supported: bool,
     pub registered: bool,
 }
 
-/// 外部协议注册端口仅供设置界面的显式用户动作调用。
+/// The external protocol registration port is used only for explicitly triggering actions within the setup interface.
 pub trait ExternalProtocolPort: Send + Sync + 'static {
-    /// 查询系统级能力与当前程序关联，不在应用启动时自动修改系统设置。
+    /// This function queries the system-level capabilities related to the current program. It does not automatically modify system settings during application startup.
     fn status(&self) -> AppResult<ExternalProtocolStatus>;
 
-    /// 用户明确启用 kerminal:// 后才建立当前账户的协议关联。
+    /// The protocol association for the current account is only established after the user explicitly enables the kerminal:// protocol.
     fn register_for_current_user(&self) -> AppResult<ExternalProtocolStatus>;
 
-    /// 只移除指向当前 Kerminal 可执行文件的当前账户关联。
+    /// Only the associations related to the current account and pointing to the current Kerminal executable file are removed.
     fn unregister_for_current_user(&self) -> AppResult<ExternalProtocolStatus>;
 }
 
-/// 外部协议设置用例保持操作显式，避免启动时覆盖用户已经选择的 URL handler。
+/// The use cases for external protocol settings should maintain explicit operations, to avoid overriding the URL handlers selected by the user during startup.
 #[derive(Clone)]
 pub struct ExternalProtocolService {
     port: Arc<dyn ExternalProtocolPort>,
 }
 
 impl ExternalProtocolService {
-    /// composition root 装配平台 adapter；非 Windows adapter 只报告不可用。
+    /// Composition Root: This refers to the assembly platform adapter. For non-Windows adapters, it only indicates that the adapter is unavailable.
     pub fn new(port: Arc<dyn ExternalProtocolPort>) -> Self {
         Self { port }
     }
 
-    /// 将可能阻塞的平台注册表读取放进 Tokio blocking pool，避免占住应用异步 worker。
+    /// Registering platforms that may cause blocking operations in the registry as part of the Tokio blocking pool, thereby preventing them from occupying resources used by asynchronous workers.
     ///
     /// @author kongweiguang
     pub async fn status(&self) -> AppResult<ExternalProtocolStatus> {
@@ -630,7 +630,7 @@ impl ExternalProtocolService {
             })?
     }
 
-    /// 注册可能跨越系统调用边界；worker 异常时回执未知，必须由调用方显式回读确认。
+    /// Registration may cross the system call boundary; when a worker encounters an exception, the response is unknown, and it must be explicitly confirmed by the caller through a read-back operation.
     ///
     /// @author kongweiguang
     pub async fn enable_for_current_user(&self) -> AppResult<ExternalProtocolStatus> {
@@ -640,7 +640,7 @@ impl ExternalProtocolService {
             .map_err(|error| AppError::outcome_unknown_with_source("外部协议注册结果未知", error))?
     }
 
-    /// 注销也可能在系统已写入后失去 worker 回执，因此异常不伪装成确定失败。
+    /// Logging out may also result in the worker’s acknowledgment being lost after the action has been performed. Therefore, exceptions are not disguised as confirmed failures.
     ///
     /// @author kongweiguang
     pub async fn disable_for_current_user(&self) -> AppResult<ExternalProtocolStatus> {
@@ -651,7 +651,7 @@ impl ExternalProtocolService {
     }
 }
 
-/// 限制通知标题和正文长度，并屏蔽常见凭据格式及用户目录，避免 OS 通知泄露本机信息；已生成的占位符需保持稳定，防止后续规则覆盖脱敏类别。
+/// Limit the length of both the notification title and body. Also, eliminate common credential formats and user directories to prevent the OS notifications from revealing local information. The generated placeholders should remain unchanged to avoid subsequent rules overwriting the masking categories.
 fn sanitize_notification_text(value: &str, max_length: usize) -> String {
     use std::sync::OnceLock;
 
@@ -719,14 +719,14 @@ fn sanitize_notification_text(value: &str, max_length: usize) -> String {
     format!("{}...", normalized[..boundary].trim_end())
 }
 
-/// 主机标签仅作为 SFTP 通知的可选说明，并由调用方统一脱敏和长度限制。
+/// The host tag serves only as an optional description for SFTP notifications. It is masked and its length is regulated by the caller.
 fn target_suffix(host_label: Option<&str>) -> String {
     host_label
         .map(|label| format!("（{}）", sanitize_notification_text(label, 72)))
         .unwrap_or_default()
 }
 
-/// 用有界固定长度哈希生成节流键，避免任意主机标签或 Agent 名称扩张长期内存状态。
+/// Use bounded fixed-length hashing to generate throttle keys, preventing any host tags or agent names from expanding the long-term memory state.
 fn event_key(family: &str, value: &str) -> String {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     value.hash(&mut hasher);

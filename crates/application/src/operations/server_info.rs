@@ -1,6 +1,6 @@
-//! 主机资源快照用例与按目标/采样层级合并的只读缓存。
+//! The snapshot of host resources is combined with the read-only cache based on target/sampling levels.
 //!
-//! 高成本采样经 collector port 执行；并发请求共享同一目标窗口，UI 不会重复启动探针。
+//! High-cost sampling is performed through the collector port. Concurrent requests share the same target window, and the UI will not repeatedly launch the probe.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ const MAX_CACHE_ENTRIES: usize = 24;
 const MAX_NETWORK_RATE_BASELINES: usize = 24;
 const MAX_NETWORK_RATE_SAMPLE_GAP: Duration = Duration::from_secs(120);
 
-/// 查询采样层级；快速刷新不触发磁盘、进程或 GPU/NPU 的慢探针。
+/// Query the sampling level; rapid refresh does not trigger slow probes for disks, processes, or GPUs/NPUs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ServerInfoTier {
     Fast,
@@ -33,17 +33,17 @@ pub enum ServerInfoTier {
     Full,
 }
 
-/// 显式目标与所需采样范围；未指定目标时不会隐式选择当前 UI Tab。
+/// Explicit target and required sampling range; if no target is specified, the current UI tab will be used implicitly.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct ServerInfoQuery {
     pub target: ServerInfoTarget,
     pub tier: ServerInfoTier,
 }
 
-/// 基础设施采集器负责平台命令和协议解析，返回数据仍使用领域快照契约。
+/// The infrastructure collector is responsible for parsing platform commands and protocols. The returned data still uses the domain snapshot contract.
 #[async_trait]
 pub trait ServerInfoCollector: Send + Sync + 'static {
-    /// 采集所需层级；实现必须响应取消并将不可用传感器留空而非填零。
+    /// Collect the required levels; it is necessary to respond to cancellations and leave unavailable sensors empty instead of filling them with zeros.
     async fn collect(
         &self,
         target: ServerInfoTarget,
@@ -51,27 +51,27 @@ pub trait ServerInfoCollector: Send + Sync + 'static {
         cancel: CancellationToken,
     ) -> AppResult<ServerInfoSnapshot>;
 
-    /// 在应用退出时按共享绝对截止时间回收采集器持有的缓存连接或后台资源。
+    /// Reclaim the cache connections or backend resources held by the collector when the application exits, in accordance with the specified deadline.
     ///
     /// @author kongweiguang
     async fn shutdown_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
 
-    /// 显式刷新/失效指定目标时清理采集器内部硬件负探针缓存，确保新装驱动或设备可立即被发现。
+    /// When explicitly refreshing/failing a target, the collector will clean up the internal hardware probe cache to ensure that newly installed drivers or devices can be detected immediately.
     ///
     /// @author kongweiguang
     async fn invalidate_target(&self, _target: &ServerInfoTarget) {}
 }
 
-/// 缓存值按 TTL 与采样层级分别管理，资源采样失效不会覆盖另一个层级。
+/// Cache values are managed separately based on TTL and sampling level. If one level of resources becomes invalid, it will not overwrite the values at other levels.
 #[derive(Clone)]
 struct CachedSnapshot {
     snapshot: ServerInfoSnapshot,
     expires_at: Instant,
 }
 
-/// 区分容器聚合 stats 计数与接口级 `/proc/net/dev` 计数，避免容器 Fast 与 Full 互相冲毁速率基线。
+/// It is necessary to distinguish between container-level statistics and interface-level `/proc/net/dev` statistics, afin to prevent the interference between fast and full modes of containers, which could disrupt the rate baseline.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -80,7 +80,7 @@ enum NetworkBaselineSource {
     InterfaceCounters,
 }
 
-/// 根据目标与计数形态判定网络基线来源，保持 SSH/本机 Fast 与 Full 共享，而容器两类来源隔离。
+/// Determine the source of network resources based on the target and count metrics. Maintain separate sharing mechanisms for SSH/local machines, while isolating the two sources related to containers.
 ///
 /// @author kongweiguang
 fn network_baseline_source(
@@ -97,7 +97,7 @@ fn network_baseline_source(
     }
 }
 
-/// 保存最近一次同目标同来源的网络累计计数；按时间戳防慢请求倒灌覆盖新基线。
+/// Save the last cumulative count of requests from the same source and target networks. Requests are sorted by timestamp to prevent slowdowns, ensuring that new baselines are not overwritten.
 #[derive(Clone)]
 struct NetworkCounterBaseline {
     sampled_at: Instant,
@@ -105,7 +105,7 @@ struct NetworkCounterBaseline {
     counters: Vec<NetworkCounterSnapshot>,
 }
 
-/// 只读服务器信息用例；缓存条目与 single-flight 锁都有固定上限。
+/// Use case for read-only server information; both cache entries and single-flight locks have fixed limits.
 #[derive(Clone)]
 pub struct ServerInfoService {
     collector: Arc<dyn ServerInfoCollector>,
@@ -116,7 +116,7 @@ pub struct ServerInfoService {
 }
 
 impl ServerInfoService {
-    /// 每个实例只依赖一个采集端口，避免 UI、MCP 各自构造重复轮询器。
+    /// Each instance only depends on one collection port, preventing the need for duplicate pollers in the UI and MCP systems.
     pub fn new(collector: Arc<dyn ServerInfoCollector>) -> Self {
         Self {
             collector,
@@ -126,7 +126,7 @@ impl ServerInfoService {
         }
     }
 
-    /// 缓存命中直接返回；miss 共享 per-key gate，并按目标共享前帧计数推导网络速率。
+    /// If the cache is hit, the result is returned directly; if it is miss, the shared rate per key is calculated using the number of previous frames shared as a reference.
     ///
     /// @author kongweiguang
     pub async fn snapshot(
@@ -170,7 +170,7 @@ impl ServerInfoService {
         Ok(snapshot)
     }
 
-    /// 移除某目标缓存以触发新采样，同步清理硬件负探针缓存，同时保留上一成功计数供新帧比较。
+    /// Remove the target cache to trigger a new sampling. Also, clean up the hardware negative probe cache. At the same time, retain the previous successful count for comparison with the new frame.
     pub async fn invalidate(&self, target: &ServerInfoTarget) {
         self.cache
             .lock()
@@ -179,15 +179,18 @@ impl ServerInfoService {
         self.collector.invalidate_target(target).await;
     }
 
-    /// 在应用退出截止时间内回收底层采集器持有的缓存 SSH 监控租约。
+    /// Reclaim the cache SSH monitoring leases held by the underlying collectors within the deadline for application exit.
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.collector.shutdown_until(deadline).await
     }
 
-    /// 速率历史按目标+计数来源共享，使 SSH/本机 Fast 与 Full 延续连续基线且容器 stats 与 `/proc/net/dev` 互不污染；
-    /// 同时校验 `fast_at_unix_ms` 单调性，防止慢返 Full 采样倒灌覆盖较新的 Fast 基线。
+    /// The rate history is shared based on target and counting sources. This ensures that SSH/local
+    /// Fast and Full sampling continue to follow the same baseline, while container stats and
+    /// `/proc/net/dev` do not interfere with each other. Additionally, `fast_at_unix_ms`
+    /// monotonicity is verified to prevent slow-backward trends from overwriting the newer Fast
+    /// baseline.
     ///
     /// @author kongweiguang
     async fn derive_network_rates(
@@ -254,7 +257,7 @@ impl ServerInfoService {
         }
     }
 
-    /// 读取未过期快照并清除该 key 的过期项。
+    /// Read the non-expired snapshot and clear the expiration entries for that key.
     async fn cached(&self, query: &ServerInfoQuery) -> Option<ServerInfoSnapshot> {
         let mut cache = self.cache.lock().await;
         match cache.get(query) {
@@ -267,7 +270,7 @@ impl ServerInfoService {
         }
     }
 
-    /// 确保同一采样 key 只有一个 collector 调用。
+    /// Make sure that only one collector calls the same sampling key.
     async fn gate_for(&self, query: &ServerInfoQuery) -> Arc<Mutex<()>> {
         let mut gates = self.in_flight.lock().await;
         gates
@@ -276,7 +279,7 @@ impl ServerInfoService {
             .clone()
     }
 
-    /// 缓存不超过固定目标层级数，优先淘汰最早过期快照。
+    /// The cache should not exceed a fixed number of levels. Snapshots that have expired first will be evicted first.
     async fn insert_cache(&self, query: ServerInfoQuery, snapshot: ServerInfoSnapshot) {
         let mut cache = self.cache.lock().await;
         let expires_at = Instant::now() + cache_ttl(query.tier);
@@ -300,7 +303,7 @@ impl ServerInfoService {
         }
     }
 
-    /// 无 waiter 时移除 gate，避免历史 host ID 令同步表无限增长。
+    /// When there are no waiters present, the “gate” mechanism should be removed. This helps prevent the synchronization table from growing indefinitely due to historical host IDs.
     async fn release_gate(&self, query: &ServerInfoQuery, gate: &Arc<Mutex<()>>) {
         let mut gates = self.in_flight.lock().await;
         let can_remove = gates
@@ -312,7 +315,7 @@ impl ServerInfoService {
     }
 }
 
-/// 两个 monotonic 样本间隔需有限且不超过窗口；网卡新增时仅该网卡速率未知。
+/// The interval between two monotonic samples must be finite and should not exceed the size of the window. When adding a new network card, only its speed is unknown at that time.
 fn calculate_network_rates(
     previous: Option<&NetworkCounterBaseline>,
     current: &[NetworkCounterSnapshot],
@@ -343,7 +346,7 @@ fn calculate_network_rates(
         .collect()
 }
 
-/// 新接口没有可比较的前值；None 明确表示尚未形成有效速率窗口。
+/// The new interface has no previous values to compare with. “None” indicates that no valid rate window has been established yet.
 fn unknown_network_rate(counter: &NetworkCounterSnapshot) -> NetworkRateSnapshot {
     NetworkRateSnapshot {
         name: counter.name.clone(),
@@ -353,7 +356,7 @@ fn unknown_network_rate(counter: &NetworkCounterSnapshot) -> NetworkRateSnapshot
     }
 }
 
-/// 将目标校验集中在用例入口，防止无效容器 ID 进入平台 collector。
+/// Concentrate target verification at the use case level to prevent invalid container IDs from entering the platform collector.
 fn validate_query(query: &ServerInfoQuery) -> AppResult<()> {
     if let ServerInfoTarget::Container { container_id, .. } = &query.target {
         let valid = !container_id.is_empty()
@@ -368,7 +371,7 @@ fn validate_query(query: &ServerInfoQuery) -> AppResult<()> {
     Ok(())
 }
 
-/// 快速采样共享短窗口，慢/静态数据采用旧产品明确的刷新周期。
+/// For fast sampling and sharing of short windows, slow/stationary data uses the traditional refresh cycle of the old product.
 fn cache_ttl(tier: ServerInfoTier) -> Duration {
     match tier {
         ServerInfoTier::Fast => Duration::from_millis(750),

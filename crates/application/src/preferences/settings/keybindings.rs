@@ -1,10 +1,10 @@
-//! 快捷键持久模型与兼容默认动作目录。
+//! The shortcut keys correspond to the persistent model and the compatible default action directory.
 //!
 //! @author kongweiguang
 
 use serde::{Deserialize, Serialize};
 
-/// 快捷键行的 UI 投影；保存只修改同 action 的绑定字段，保留扩展元数据。
+/// UI projection for the shortcut key row; only those fields associated with the same action are modified during saving, while extended metadata remains intact.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeybindingPreference {
@@ -18,14 +18,14 @@ pub struct KeybindingPreference {
     pub windows_binding: String,
     #[serde(default)]
     pub mac_binding: String,
-    /// Linux 专用绑定；缺失时保留旧版非 macOS 的 Windows 字段回退语义。
+    /// Dedicated to Linux; retains the semantic meaning of the old non-MacOS Windows fields in case of absence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linux_binding: Option<String>,
     pub scope: KeybindingScope,
     pub editable: bool,
 }
 
-/// 快捷键作用范围，值兼容旧版 keybindings 数组。
+/// The range of keys that the shortcut can act on. The value is compatible with the older version of the keybindings array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum KeybindingScope {
@@ -34,7 +34,7 @@ pub enum KeybindingScope {
     Workspace,
 }
 
-/// 保留既有 action ID 和跨平台键位契约，标签切换名称覆盖工作区所有类型；用户自定义绑定仍由配置读取覆盖。
+/// Retain the existing action IDs and cross-platform key contracts. The name of the tag switch will override all types in the workspace. User-defined bindings will still be overridden by the configuration settings.
 ///
 /// @author kongweiguang
 pub(super) fn default_keybindings() -> Vec<KeybindingPreference> {
@@ -491,7 +491,7 @@ pub(super) fn default_keybindings() -> Vec<KeybindingPreference> {
     defaults
 }
 
-/// 为系统剪贴板粘贴提供单一终端动作，并让平台默认值由各自绑定字段表达。
+/// Provides a single-terminal action for pasting into the system clipboard, and ensures that default values on the platform are represented by corresponding fields.
 ///
 /// @author kongweiguang
 pub(super) fn default_terminal_paste_keybinding() -> KeybindingPreference {
@@ -499,7 +499,7 @@ pub(super) fn default_terminal_paste_keybinding() -> KeybindingPreference {
         action: "terminal.paste".to_owned(),
         label: "粘贴到终端".to_owned(),
         description: String::new(),
-        // 通用字段保持空值，确保平台字段显式清空时不会偷偷恢复另一平台的按键。
+        // The generic fields remain empty. This ensures that when the platform-specific fields are explicitly cleared, the values from other platforms won’t be accidentally restored.
         binding: String::new(),
         windows_binding: "Ctrl+V".to_owned(),
         mac_binding: "Cmd+V".to_owned(),

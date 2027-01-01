@@ -1,7 +1,11 @@
-//! 插件后台终端能力（`terminal.*`）、`SessionOwner::Service` 代次隔离级联清理与 `session.lifecycle` 事件分发。
+//! Plugin backend terminal capabilities (`terminal.*`), `SessionOwner::Service` generation-level isolation and cascading cleanup, and `session.lifecycle` event distribution.
 //!
-//! 所有由插件创建的 PTY 均使用带进程代次编码的 `SessionOwner::Service { name: "plugin:<plugin_id>:<generation>" }`，
-//! 插件只能操作归属自身与当前代次的会话；当插件停止、崩溃或卸载时，按代次安全级联关闭旧会话，绝不误杀快重启后的新代次会话。
+//! All PTYs created by plugins use the
+//! `SessionOwner::Service { name: "plugin:<plugin_id>:<generation>" }` encoding based on the
+//! generation. Plugins can only operate on sessions belonging to themselves and the current
+//! generation. When a plugin stops, crashes, or is unmounted, old sessions are safely closed in
+//! order of generation, ensuring that new sessions in the next generation are not accidentally
+//! killed during restarting.
 //!
 //! @author kongweiguang
 
@@ -49,9 +53,9 @@ const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
 const MAX_SNAPSHOT_LINES: usize = 10_000;
 const EVENT_PUBLISH_BUDGET: Duration = Duration::from_secs(2);
 
-/// 构造不带代次的插件服务会话历史前缀标识，保留用于只读兼容校验。
+/// Construct a prefix for the session history of plugin services without generation, and retain it for read-only compatibility verification.
 ///
-/// 新建后台终端统一使用 [`plugin_session_owner`] 携带精确进程代次。
+/// The new backend terminals should use [`plugin_session_owner`] to carry the precise generation information.
 ///
 /// @author kongweiguang
 pub fn plugin_service_owner(plugin: &PluginId) -> SessionOwner {
@@ -60,8 +64,10 @@ pub fn plugin_service_owner(plugin: &PluginId) -> SessionOwner {
     }
 }
 
-/// 构造携带进程代次编码的插件服务会话归属标识（`plugin:<plugin_id>:<generation>`），
-/// 同时隔离 UI/Agent/MCP、其他插件以及同插件崩溃快速重启后的新旧代次会话。
+/// Construct a plugin service session identification (`plugin:<plugin_id>:<generation>`) that
+/// carries the generation-based encoding. At the same time, isolate sessions from different
+/// generations after rapid restarts due to crashes of UI/Agent/MCP, other plugins, or the same
+/// plugin.
 ///
 /// @author kongweiguang
 pub fn plugin_session_owner(plugin: &PluginId, generation: u64) -> SessionOwner {
@@ -70,10 +76,11 @@ pub fn plugin_session_owner(plugin: &PluginId, generation: u64) -> SessionOwner 
     }
 }
 
-/// 从 `SessionOwner::Service` 名称解析插件 ID 与可选进程代次。
+/// Parse the plugin ID and optional process generation from the `SessionOwner::Service` name.
 ///
-/// 兼容新格式 `plugin:<plugin_id>:<generation>` 与旧格式 `plugin:<plugin_id>`；
-/// 非法前缀或无法解析为 `u64` 的代次后缀一律返回 `None`，避免模糊前缀越权命中。
+/// Compatible with the new format `plugin:<plugin_id>:<generation>` and the old format
+/// `plugin:<plugin_id>`; any illegal prefixes or suffixes that cannot be parsed as `u64` will be
+/// returned as `None`, to avoid ambiguous prefixes causing unauthorized access.
 ///
 /// @author kongweiguang
 pub fn parse_plugin_session_owner(name: &str) -> Option<(&str, Option<u64>)> {
@@ -93,7 +100,7 @@ pub fn parse_plugin_session_owner(name: &str) -> Option<(&str, Option<u64>)> {
     }
 }
 
-/// 从 `SessionOwner::Service` 名称中解析所属插件 ID；兼容带代次与历史无代次前缀，非插件服务会话返回 `None`。
+/// Parse the plugin ID from the `SessionOwner::Service` name; compatible with sessions that have both generation and prefix-free identifiers. Sessions that are not plugin services return `None`.
 ///
 /// @author kongweiguang
 pub fn plugin_id_from_service_owner(owner: &SessionOwner) -> Option<&str> {
@@ -103,7 +110,7 @@ pub fn plugin_id_from_service_owner(owner: &SessionOwner) -> Option<&str> {
     }
 }
 
-/// 判断会话归属是否命中目标插件与可选代次上限；历史无代次前缀在清理中统一视作待回收旧会话。
+/// Determine whether the session belongs to the target plugin and the upper limit of generations; prefixes without any generations in the history are considered as old sessions that need to be reclaimed during cleaning.
 ///
 /// @author kongweiguang
 fn session_matches_plugin_generation(
@@ -126,7 +133,7 @@ fn session_matches_plugin_generation(
     }
 }
 
-/// 将领域会话生命周期映射为脱敏的 `session.lifecycle` 事件载荷，绝不泄露路径、凭据或环境变量。
+/// Map the domain session lifecycle to a masked `session.lifecycle` event payload, ensuring that no paths, credentials, or environment variables are disclosed.
 ///
 /// @author kongweiguang
 pub fn session_lifecycle_payload(session: &SessionInfo) -> Value {
@@ -162,12 +169,13 @@ pub fn session_lifecycle_payload(session: &SessionInfo) -> Value {
     payload
 }
 
-/// 在绝对截止时间内级联关闭指定插件名下符合代次条件的 `SessionOwner::Service` 会话。
+/// Cascade shut down the `SessionOwner::Service` sessions that meet the generation conditions within the absolute deadline for specified plugins.
 ///
-/// - `max_generation = Some(gen)` 时仅关闭代次 `<= gen` 的旧代次会话（以及历史无代次前缀），
-///   绝不误杀快重启后已创建的 `gen + 1` 新代次会话；
-/// - `max_generation = None` 时关闭该插件名下全部会话；
-/// - 即使其中某个会话关闭失败或超时，也会继续尝试回收其余会话并保留首个错误。
+/// - When `max_generation = Some(gen)` is reached, only the old generation sessions with `<= gen`
+///   are closed (as well as those without a generation prefix in the history). No new generation
+///   sessions created after a quick restart will be accidentally terminated.
+/// - Close all sessions under this plugin when `max_generation = None` is triggered.
+/// - Even if one of the sessions fails to close or times out, the system will continue to try to reclaim the remaining sessions and keep track of the first error.
 ///
 /// @author kongweiguang
 pub async fn cleanup_plugin_sessions_until(
@@ -184,7 +192,7 @@ pub async fn cleanup_plugin_sessions_until(
     close_sessions_until(sessions, owned, deadline).await
 }
 
-/// 在宿主退出或批量插件卸载时级联关闭所有插件持有的 `SessionOwner::Service` 会话。
+/// When the host exits or batch plugins are unmounted, all plugins that hold `SessionOwner::Service` sessions will be closed in a cascading manner.
 ///
 /// @author kongweiguang
 pub async fn cleanup_all_plugin_sessions_until(
@@ -199,7 +207,7 @@ pub async fn cleanup_all_plugin_sessions_until(
     close_sessions_until(sessions, owned, deadline).await
 }
 
-/// 逐一关闭已筛选出的会话列表并记录首个清理错误，不跳过任何仍存活的会话。
+/// Close each filtered session one by one and record the first cleanup error. Do not skip any sessions that are still active.
 ///
 /// @author kongweiguang
 async fn close_sessions_until(
@@ -226,7 +234,7 @@ async fn close_sessions_until(
     }
 }
 
-/// 创建受插件 `SessionOwner::Service` 拥有的后台终端并编码当前进程代次，同时启动生命周期事件转发。
+/// Create a backend terminal owned by the plugin `SessionOwner::Service` and encode the current process generation. Also, initiate the forwarding of lifecycle events.
 ///
 /// @author kongweiguang
 #[allow(clippy::too_many_arguments)]
@@ -306,7 +314,7 @@ pub(super) async fn handle_terminal_create(
     }))
 }
 
-/// 向插件自有的后台终端写入 UTF-8 数据；跨插件或跨代次会话一律拒绝。
+/// Write UTF-8 data to the backend terminal owned by the plugin; all cross-plugin or cross-generation sessions are rejected.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_terminal_write(
@@ -341,7 +349,7 @@ pub(super) async fn handle_terminal_write(
     Ok(json!({ "acknowledgedBytes": byte_len }))
 }
 
-/// 读取插件自有后台终端的有界纯文本快照；跨插件或跨代次会话一律拒绝。
+/// Read the bounded plain text snapshot of the plugin’s own backend terminal; all sessions across plugins or generations are rejected.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_terminal_snapshot(
@@ -395,7 +403,7 @@ pub(super) async fn handle_terminal_snapshot(
     }))
 }
 
-/// 调整插件自有后台终端的网格尺寸；跨插件或跨代次会话一律拒绝。
+/// Adjust the grid size of the plugin's own backend terminal; sessions across plugins or generations are strictly prohibited.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_terminal_resize(
@@ -429,7 +437,7 @@ pub(super) async fn handle_terminal_resize(
     Ok(json!({ "cols": cols, "rows": rows }))
 }
 
-/// 在有界截止时间内关闭插件自有的后台终端会话；跨插件或跨代次会话一律拒绝。
+/// Close the backend session of the plugin within the specified time limit; sessions across plugins or generations are strictly prohibited.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_terminal_close(
@@ -464,7 +472,7 @@ pub(super) async fn handle_terminal_close(
     }))
 }
 
-/// 为新建插件会话订阅 `SessionService` 变更流，并在生命周期切换或关闭时发布 `session.lifecycle`。
+/// Subscribe to the `SessionService` change stream for the new plugin session, and publish `session.lifecycle` when the lifecycle changes or the session is closed.
 ///
 /// @author kongweiguang
 pub fn spawn_session_lifecycle_watcher(
@@ -528,8 +536,10 @@ pub fn spawn_session_lifecycle_watcher(
     });
 }
 
-/// 严格核对会话归属：`sessionId` 必须属于当前插件的 `SessionOwner::Service` 且匹配当前进程代次（兼容无代次旧前缀），
-/// 防止跨插件或跨代次越权操作他方会话。
+/// Strictly verify the ownership of the session: `sessionId` must belong to the current plugin's
+/// `SessionOwner::Service`, and must match the current session generation (compatible with older
+/// prefixes without generations). This prevents unauthorized operations on other sessions across
+/// plugins or between different generations.
 ///
 /// @author kongweiguang
 async fn require_owned_session(
@@ -560,7 +570,7 @@ async fn require_owned_session(
     Ok(session)
 }
 
-/// 解析并校验 `terminal.create` 的目标参数（仅支持 `local` 与 `ssh`，拒绝控制字符）。
+/// Parse and verify the target parameters of `terminal.create` (only supports `local` and `ssh`; control characters are not allowed).
 ///
 /// @author kongweiguang
 async fn parse_create_target(
@@ -660,7 +670,7 @@ async fn parse_create_target(
     }
 }
 
-/// 解析必填 `sessionId` 字段，防止空串或非法 UUID 进入服务层。
+/// Parsing the required `sessionId` field is necessary to prevent empty strings or invalid UUIDs from being processed by the service layer.
 ///
 /// @author kongweiguang
 fn parse_session_id(object: &Map<String, Value>) -> Result<SessionId, PluginHostError> {
@@ -671,7 +681,7 @@ fn parse_session_id(object: &Map<String, Value>) -> Result<SessionId, PluginHost
     SessionId::parse(raw).map_err(|_| host_error(error_code::INVALID_PARAMS))
 }
 
-/// 读取可选无符号 16 位整数参数；类型错误或溢出返回 `INVALID_PARAMS`。
+/// Reads a optional 16-bit unsigned integer parameter. If the type is incorrect or there is an overflow, `INVALID_PARAMS` will be returned.
 ///
 /// @author kongweiguang
 fn optional_u16(object: &Map<String, Value>, key: &str) -> Result<Option<u16>, PluginHostError> {
@@ -685,7 +695,7 @@ fn optional_u16(object: &Map<String, Value>, key: &str) -> Result<Option<u16>, P
     }
 }
 
-/// 读取可选无符号 64 位整数参数；非正整数类型返回 `INVALID_PARAMS`。
+/// Reads a optional 64-bit unsigned integer parameter; returns `INVALID_PARAMS` for non-positive integer values.
 ///
 /// @author kongweiguang
 fn optional_u64(object: &Map<String, Value>, key: &str) -> Result<Option<u64>, PluginHostError> {
@@ -698,7 +708,7 @@ fn optional_u64(object: &Map<String, Value>, key: &str) -> Result<Option<u64>, P
     }
 }
 
-/// 读取可选 `usize` 限额参数，避免负数或浮点破坏内存边界。
+/// Read the optional `usize` limit parameter. Avoid using negative or floating-point values that could cause memory boundaries to be violated.
 ///
 /// @author kongweiguang
 fn optional_usize(
@@ -715,7 +725,7 @@ fn optional_usize(
     }
 }
 
-/// 将会话生命周期枚举转换为稳定的协议小写字符串。
+/// Converts the enumeration of the session lifecycle into a stable, lowercase string.
 ///
 /// @author kongweiguang
 fn lifecycle_label(lifecycle: SessionLifecycle) -> &'static str {

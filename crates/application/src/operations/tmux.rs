@@ -1,6 +1,6 @@
-//! tmux 命令用例和唯一终端会话的 attach 编排。
+//! tmux commands are used to manage the attach operation for a unique terminal session.
 //!
-//! 程序与参数始终分开传递；SSH attach 通过可信 connection lease 建立 PTY transport。
+//! Programs and parameters are always transmitted separately. SSH attach uses a trusted connection lease to establish a PTY transport mechanism.
 //!
 //! @author kongweiguang
 
@@ -42,7 +42,7 @@ const OUTPUT_LIMIT: usize = 512 * 1024;
 const CAPTURE_OUTPUT_LIMIT: usize = 1024 * 1024;
 const FIELD_SEPARATOR: char = '\u{1f}';
 
-/// 可用性探测保持连接错误与目标未安装 tmux 的结果区分。
+/// The availability detection distinguishes between connection errors and the fact that the target does not have tmux installed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TmuxCapability {
     pub target_ref: String,
@@ -51,7 +51,7 @@ pub struct TmuxCapability {
     pub reason: Option<String>,
 }
 
-/// 创建请求不接受 shell 文本，名称和目录作为独立 argv 数据传递。
+/// The creation request does not accept shell-based text. The name and directory are passed as separate argv elements.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TmuxCreateRequest {
     pub target: TmuxTarget,
@@ -59,7 +59,7 @@ pub struct TmuxCreateRequest {
     pub working_directory: Option<String>,
 }
 
-/// tmux 管理用例；同一 SessionService 负责所有 attach 终端的生命周期。
+/// The tmux management use case; the same SessionService is responsible for the lifecycle of all attached terminals.
 #[derive(Clone)]
 pub struct TmuxService {
     commands: Arc<dyn OperationsCommandExecutor>,
@@ -69,7 +69,7 @@ pub struct TmuxService {
     local_hosts: Option<HostManagementService>,
 }
 
-/// 单次 SSH attach 的 transport factory；SessionService 先持有容量和清理所有权再调用它。
+/// It represents the transport factory used during a single SSH attach process. The SessionService instance first acquires ownership of the resources involved, and then uses this factory for further processing.
 struct TmuxSshSessionFactory {
     connections: Arc<dyn RemoteConnectionService>,
     host_id: kerminal_domain::identity::HostId,
@@ -77,14 +77,14 @@ struct TmuxSshSessionFactory {
     arguments: Vec<String>,
 }
 
-/// SSH terminal 创建失败后仍由 SessionManager 重试关闭的本次独立 lease。
+/// Even after the SSH terminal attempt to create the lease failed, SessionManager will still try to close this independent lease once more.
 struct TmuxLeaseCleanupOwner {
     lease: RemoteConnectionLease,
 }
 
 #[async_trait]
 impl SessionOpenCleanupOwner for TmuxLeaseCleanupOwner {
-    /// 只关闭本次 attach 持有的 peer；超时后保留 lease 供 SessionManager 再次清理。
+    /// Only the peer held by this attach operation will be closed. After the timeout, the lease will be retained for the SessionManager to clean up again.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -96,7 +96,7 @@ impl SessionOpenCleanupOwner for TmuxLeaseCleanupOwner {
 
 #[async_trait]
 impl SessionTransportFactory for TmuxSshSessionFactory {
-    /// 只为本次 attach 建立 SSH lease；失败清理超时时把 owner 留给 SessionManager 重试。
+    /// Only establishes an SSH lease for this attachment; if it fails, the owner is reserved for retry by SessionManager during the timeout period.
     ///
     /// @author kongweiguang
     async fn open(
@@ -155,7 +155,7 @@ impl SessionTransportFactory for TmuxSshSessionFactory {
     }
 }
 
-/// 尝试在首次预算内关闭失败的 lease；清理失败时将唯一 owner 交还给 SessionManager。
+/// Attempt to terminate the failed lease within the initial budget limit. In case of failure, the unique owner will be returned to the SessionManager.
 ///
 /// @author kongweiguang
 async fn close_failed_tmux_lease(
@@ -178,7 +178,7 @@ async fn close_failed_tmux_lease(
 }
 
 impl TmuxService {
-    /// 注入共用用例端口，测试环境可独立装配本地主机服务。
+    /// Inject the common use case port, allowing the test environment to independently assemble local host services.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -196,7 +196,7 @@ impl TmuxService {
         }
     }
 
-    /// 显式本地主机必须经同一 host 目录与 vault 解析，不能回退到同名模板。
+    /// The explicit local host must be within the same host directory and must not fall back to a template with the same name.
     ///
     /// @author kongweiguang
     pub fn with_local_host_service(mut self, local_hosts: HostManagementService) -> Self {
@@ -204,7 +204,7 @@ impl TmuxService {
         self
     }
 
-    /// 以固定 C locale 探测版本；命令不存在作为不可用能力返回，其它连接错误仍传播。
+    /// The C locale detection version is set as fixed. If the command fails, it will be returned as “unavailable”. Other connection errors will still be reported.
     pub async fn probe(
         &self,
         target: TmuxTarget,
@@ -217,7 +217,7 @@ impl TmuxService {
         Ok(capability_from_output(&output, &target))
     }
 
-    /// 列出指定 host/socket 下的 session；无 server 按 tmux 语义返回空集合。
+    /// List the sessions under the specified host/socket. For hosts without a server, an empty collection is returned, as per tmux semantics.
     pub async fn list_sessions(
         &self,
         target: TmuxTarget,
@@ -251,7 +251,7 @@ impl TmuxService {
             .collect()
     }
 
-    /// 创建后以同一 target 的列表回读确认 session 仍存活；回读失败保留可重试回执，不重放创建。
+    /// After creation, read-back the list of sessions with the same target to confirm that the session is still alive. If the read-back fails, a retry receipt will be retained, and no reattempts will be made.
     ///
     /// @author kongweiguang
     pub async fn create_session(
@@ -300,7 +300,7 @@ impl TmuxService {
         receipt_after_create_refresh(created, refreshed)
     }
 
-    /// 重命名成功后刷新目标摘要；失败时保留已确认的 mutation 结果并要求单独刷新。
+    /// After the renaming is successful, the target summary will be refreshed. If there are any failures, the confirmed mutations will remain unchanged, and users will need to refresh the summary manually.
     pub async fn rename_session(
         &self,
         target: TmuxTarget,
@@ -353,7 +353,7 @@ impl TmuxService {
         }
     }
 
-    /// 仅将确认成功映射为 true、明确缺失映射为 false，其它远端失败保持可见错误。
+    /// Only true values indicate successful mappings, while false values indicate missing mappings. Other remote failures are still reflected as visible errors.
     pub async fn kill_session(
         &self,
         target: TmuxTarget,
@@ -374,7 +374,7 @@ impl TmuxService {
         classify_kill_result(&output)
     }
 
-    /// 从指定 tmux session 分离客户端，不会杀死 server 或其它客户端。
+    /// Detaching the client from the specified tmux session will not kill the server or other clients.
     pub async fn detach_session(
         &self,
         target: TmuxTarget,
@@ -395,7 +395,7 @@ impl TmuxService {
         ensure_success(&output)
     }
 
-    /// 返回指定 session 的窗口快照；窗口字段按固定格式解析，不暴露任意 tmux format 输入。
+    /// Return the snapshot of the specified session; the window field is parsed in a fixed format, and no tmux format input is exposed.
     pub async fn list_windows(
         &self,
         target: TmuxTarget,
@@ -433,7 +433,7 @@ impl TmuxService {
             .collect()
     }
 
-    /// 返回指定 session/window/pane 范围下的 pane 快照，目标字符串仍作为单个 argv。
+    /// Return the pane snapshot within the specified session/window/pane range. The target string is still treated as a single argv.
     pub async fn list_panes(
         &self,
         target: TmuxTarget,
@@ -471,7 +471,7 @@ impl TmuxService {
             .collect()
     }
 
-    /// 捕获 pane 有界历史；不启用 escape 输出，返回纯文本快照供调用方按契约脱敏。
+    /// The capture pane has a limited history; escape output is not enabled. The result is a plain-text snapshot that can be processed according to the contract requirements.
     pub async fn capture_pane(
         &self,
         target: TmuxTarget,
@@ -513,7 +513,7 @@ impl TmuxService {
         })
     }
 
-    /// 生成 attach 规格时沿用目标本地主机的目录，不创建 UI pane 或 session。
+    /// When generating attachments, the directory of the target local host is used instead of creating a UI panel or session.
     ///
     /// @author kongweiguang
     pub async fn attach_plan(
@@ -564,7 +564,7 @@ impl TmuxService {
         })
     }
 
-    /// 本地 attach 使用明确主机的目录和环境，SSH 目标不借用本地配置。
+    /// For local attach, it uses the directory and environment of the host explicitly. The SSH target does not borrow from the local configuration.
     ///
     /// @author kongweiguang
     pub async fn attach_session(
@@ -629,7 +629,7 @@ impl TmuxService {
         }
     }
 
-    /// 显式本地主机按 host ID 解析，未指定时只使用唯一默认模板；取消和缺失均保留错误。
+    /// Explicit local hosts are resolved by host ID. If not specified, only the unique default template is used. Both cancel and missing cases will retain errors.
     ///
     /// @author kongweiguang
     async fn resolve_local_context(
@@ -677,7 +677,7 @@ impl TmuxService {
         }
     }
 
-    /// 为查询执行程序并注入固定 locale，避免输出解析受用户系统语言影响。
+    /// This function allows for the execution of queries, while injecting a fixed locale setting to ensure that output parsing is not affected by the user’s system language preferences.
     async fn execute(
         &self,
         target: &TmuxTarget,
@@ -688,7 +688,7 @@ impl TmuxService {
             .await
     }
 
-    /// 本地查询和 attach 共享目标环境，SSH 查询保持远程身份并使用固定输出语言。
+    /// Local queries and attachments use the shared target environment. SSH queries remain on the remote side, with fixed output languages used throughout.
     ///
     /// @author kongweiguang
     async fn execute_with_limit(
@@ -740,9 +740,9 @@ impl TmuxService {
     }
 }
 
-/// 只在同一 target 回读到刚创建的 session identity 后报告持久创建，避免把短命 shell 当成仍存活资源。
+/// Only report persistent creation after the read-back of the session identity is completed for the same target. This prevents short-lived shells from being considered as still active resources.
 ///
-/// 列表失败仍返回原创建回执并要求单独刷新，因为写命令已确认成功且不能自动重放；明确回读为空则报未找到。
+/// Even if the list operation fails, the original receipt is still returned, and a separate refresh is required. This is because the write command has been confirmed to be successful, and it cannot be replayed automatically. If the read-back result is empty, an error message indicating that the result was not found will be displayed.
 ///
 /// @author kongweiguang
 fn receipt_after_create_refresh(
@@ -771,7 +771,7 @@ fn receipt_after_create_refresh(
     }
 }
 
-/// 构造不含目标机命令片段的 tmux 稳定格式字符串。
+/// Construct a stable TMUX format string that does not contain commands specific to the target machine.
 fn session_format() -> String {
     [
         "#{session_id}",
@@ -785,7 +785,7 @@ fn session_format() -> String {
     .join(&FIELD_SEPARATOR.to_string())
 }
 
-/// 探测只把明确版本输出认作可用，SSH/命令执行端口错误在调用点继续作为错误传播。
+/// The detector only considers versions that are explicitly identified as valid. Any errors related to SSH/command execution ports will continue to be reported as errors at the point of invocation.
 fn capability_from_output(
     output: &super::CommandExecutionResult,
     target: &TmuxTarget,
@@ -808,7 +808,7 @@ fn capability_from_output(
     }
 }
 
-/// tmux window 元数据只包含产品展示所需字段，并固定使用 unit separator 防止换行歧义。
+/// The tmux window metadata only includes the fields necessary for product presentation. Additionally, a fixed format is used for the unit separators, to avoid any potential misunderstandings due to line wrapping.
 fn window_format() -> String {
     [
         "#{window_id}",
@@ -825,7 +825,7 @@ fn window_format() -> String {
     .join(&FIELD_SEPARATOR.to_string())
 }
 
-/// tmux pane 快照保持 target/session/window/pane 标识和尺寸，避免后续重查时猜目标。
+/// The tmux pane snapshot retains the identification and size of the target/session/window/pane, preventing unnecessary searches for the target in the future.
 fn pane_format() -> String {
     [
         "#{pane_id}",
@@ -843,10 +843,11 @@ fn pane_format() -> String {
     .join(&FIELD_SEPARATOR.to_string())
 }
 
-/// 组合 tmux UTF-8 输出模式与 socket 作用域，避免 C locale 把控制分隔符净化成下划线。
+/// By combining the tmux UTF-8 output mode with the socket scope, it’s possible to avoid issues where the C locale converts control characters into underscores.
 ///
-/// `-u` 是客户端输出选项；保留 `LC_ALL=C` 仍可稳定解析诊断文本，tmux 元数据则继续以 UTF-8
-/// 字节输出。该标志位于 `-L`/`-S` 之前，所有目标值仍保持独立 argv。
+/// `-u` represents the client-side output options. Keeping `LC_ALL=C` still allows for stable
+/// parsing of diagnostic texts. The tmux metadata is continued to be output as UTF-8 bytes. This
+/// flag is placed before `-L`/`-S`. All target values remain independent within the argv structure.
 ///
 /// @author kongweiguang
 fn target_program_and_scope(target: &TmuxTarget) -> (String, Vec<String>) {
@@ -865,7 +866,7 @@ fn target_program_and_scope(target: &TmuxTarget) -> (String, Vec<String>) {
     )
 }
 
-/// 将一行 unit-separator 数据校验后转成 tmux session 投影。
+/// After verifying the data contained in the line of unit-separators, it is converted into a TMUX session for projection.
 fn parse_session(line: &[u8], target: &TmuxTarget) -> AppResult<TmuxSession> {
     let text = std::str::from_utf8(line)
         .map_err(|_| AppError::infrastructure("tmux session 行不是有效 UTF-8"))?;
@@ -894,7 +895,7 @@ fn parse_session(line: &[u8], target: &TmuxTarget) -> AppResult<TmuxSession> {
     })
 }
 
-/// 将窗口行校验后投影为 application DTO；格式损坏作为基础设施错误返回。
+/// After verifying the window rows, they are projected into the application DTO format; any format errors are reported as infrastructure errors.
 fn parse_window(line: &[u8], target: &TmuxTarget) -> AppResult<TmuxWindow> {
     let text = std::str::from_utf8(line)
         .map_err(|_| AppError::infrastructure("tmux window 行不是有效 UTF-8"))?;
@@ -917,7 +918,7 @@ fn parse_window(line: &[u8], target: &TmuxTarget) -> AppResult<TmuxWindow> {
     })
 }
 
-/// 将 pane 行映射为稳定快照；解析失败不返回部分或猜测性的 pane 状态。
+/// Map the pane row to a stable snapshot; if the parsing fails, no partial or speculative pane state will be returned.
 fn parse_pane(line: &[u8], target: &TmuxTarget) -> AppResult<TmuxPane> {
     let text = std::str::from_utf8(line)
         .map_err(|_| AppError::infrastructure("tmux pane 行不是有效 UTF-8"))?;
@@ -941,12 +942,12 @@ fn parse_pane(line: &[u8], target: &TmuxTarget) -> AppResult<TmuxPane> {
     })
 }
 
-/// 只把 tmux 固定格式中的空文本映射为缺失值，保留其他字段原样供兼容层解释。
+/// Only the empty text fields in the tmux fixed format are mapped to missing values. All other fields remain unchanged, allowing them to be interpreted by the compatibility layer.
 fn optional_tmux_text(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// tmux 固定格式布尔项只接受 0/1，阻止未知输出悄悄变成 false。
+/// In tmux’s fixed-format boolean items, only values of 0/1 are allowed. Unknown outputs must be explicitly marked as “false”.
 fn parse_tmux_bool(value: &str) -> AppResult<bool> {
     match value {
         "0" => Ok(false),
@@ -955,14 +956,14 @@ fn parse_tmux_bool(value: &str) -> AppResult<bool> {
     }
 }
 
-/// tmux 尺寸和计数统一按无符号十进制解析，不接受 locale 字符串或负数。
+/// The dimensions and counts of items in tmux are all represented as unsigned decimal numbers. Localization strings or negative values are not allowed.
 fn parse_tmux_u32(value: &str) -> AppResult<u32> {
     value
         .parse()
         .map_err(|_| AppError::infrastructure("tmux 数字字段无效"))
 }
 
-/// 将 tmux 空值标记映射为 None，其它非数字字段作为损坏输出失败。
+/// Map the null value marker of tmux to None. All other non-numeric fields will be treated as corrupted and resulting in a failure.
 fn parse_optional_u64(value: &str) -> AppResult<Option<u64>> {
     if value.is_empty() || value == "0" {
         return Ok(None);
@@ -973,7 +974,7 @@ fn parse_optional_u64(value: &str) -> AppResult<Option<u64>> {
         .map_err(|_| AppError::infrastructure("tmux 时间字段无效"))
 }
 
-/// 用兼容旧 wire 的 host/profile 基础标识加显式 socket scope，避免同一目标出现两种身份编码。
+/// Use a base identifier that is compatible with older wires, along with an explicit socket scope, to avoid having the same target appear under two different identities.
 fn target_reference(target: &TmuxTarget) -> String {
     let base = if let Some(host_id) = target.host_id.as_ref() {
         format!("ssh:{}", host_id.as_str())
@@ -992,7 +993,7 @@ fn target_reference(target: &TmuxTarget) -> String {
     }
 }
 
-/// 限制 session 名称并拒绝控制字符，降低 tmux 格式输出和输入法中的边界混淆。
+/// Limit the number of session names and avoid using special characters. This helps reduce confusion between different formats of tmux output and input methods.
 fn validate_session_name(value: &str) -> AppResult<()> {
     if value.trim().is_empty() || value.chars().count() > 80 || value.chars().any(char::is_control)
     {
@@ -1002,7 +1003,7 @@ fn validate_session_name(value: &str) -> AppResult<()> {
     }
 }
 
-/// session ID/name 作为单个 argv 传递，但仍拒绝控制字符和空值。
+/// The session ID/name is passed as a single argument, but characters that indicate control operations and empty values are still rejected.
 fn validate_session_reference(value: &str) -> AppResult<()> {
     if value.trim().is_empty() || value.chars().any(char::is_control) {
         Err(AppError::invalid("tmux session 标识无效"))
@@ -1011,7 +1012,7 @@ fn validate_session_reference(value: &str) -> AppResult<()> {
     }
 }
 
-/// 仅在非零退出后的固定 C locale 诊断明确表示 server/socket 不存在时映射为空列表；权限等故障继续报错。
+/// Only after a non-zero exit code, and when the C locale diagnosis indicates that the server/socket does not exist, will an empty list be returned as the mapping. Other errors, such as those related to permissions, will still cause errors to be reported.
 ///
 /// @author kongweiguang
 fn no_server_running(stderr: &[u8]) -> bool {
@@ -1027,7 +1028,7 @@ fn no_server_running(stderr: &[u8]) -> bool {
                 || message.contains("not found")))
 }
 
-/// 识别已不存在 session 的稳定失败文本，保留 kill 用例的删除幂等性。
+/// Identify the stable failure text of sessions that no longer exist, and maintain the idempotence of deletion in the kill use case.
 fn missing_session(stderr: &[u8]) -> bool {
     let message = String::from_utf8_lossy(stderr).to_ascii_lowercase();
     [
@@ -1039,7 +1040,7 @@ fn missing_session(stderr: &[u8]) -> bool {
     .any(|marker| message.contains(marker))
 }
 
-/// 只有退出码确认成功或 stderr 明确说明目标已不存在时才给出确定 kill 结果。
+/// The kill result is considered valid only if the exit code indicates success, or if the stderr output clearly indicates that the target no longer exists.
 fn classify_kill_result(output: &super::CommandExecutionResult) -> AppResult<bool> {
     if output.exit_code == Some(0) {
         return Ok(true);
@@ -1050,7 +1051,7 @@ fn classify_kill_result(output: &super::CommandExecutionResult) -> AppResult<boo
     Err(AppError::remote_exit(output.exit_code))
 }
 
-/// 非零退出码作为 tmux 业务失败返回，不能把失败刷新伪装成成功变更。
+/// A non-zero exit code indicates a failure in the tmux process. It’s not possible to mask such failures as successful changes.
 fn ensure_success(output: &super::CommandExecutionResult) -> AppResult<()> {
     if output.exit_code == Some(0) {
         Ok(())

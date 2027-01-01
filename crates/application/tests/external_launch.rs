@@ -1,6 +1,6 @@
-//! 外部启动的应用边界回归测试。
+//! Regression testing for applications launched from external sources.
 //!
-//! 使用内存端口验证解析、分类与一次性认证闭环，不启动网络连接或写入用户配置。
+//! Use memory ports to verify parsing, classification, and one-time authentication in an end-to-end manner. Do not initiate network connections or write user configurations.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ struct TestSavedLookup {
 
 #[async_trait]
 impl SavedExternalTargetLookup for TestSavedLookup {
-    /// 测试只返回保存目标身份，特意不暴露连接 profile 或 Vault 凭据。
+    /// The test only returns the target identity, without revealing any details about the connection profile or Vault credentials.
     async fn find_exact(
         &self,
         _target: &kerminal_application::platform::external_launch::ExternalTargetIdentity,
@@ -60,7 +60,7 @@ struct TestTemporaryRegistry {
 
 #[async_trait]
 impl ExternalTemporaryTargetRegistry for TestTemporaryRegistry {
-    /// 临时注册只保存在测试内存，并为初始消费者建立一个可回收 owner scope。
+    /// Temporary registrations live only in test memory and create a reclaimable owner scope for the initial consumer.
     async fn register(
         &self,
         target: ExternalTemporaryTargetSpec,
@@ -75,7 +75,7 @@ impl ExternalTemporaryTargetRegistry for TestTemporaryRegistry {
         ExternalTargetLease::new_registered(host_id, Arc::new(self.clone()))
     }
 
-    /// 记录用户提示输入供测试断言，生产实现由凭据适配器接管 Zeroizing 值。
+    /// Record the user's prompt for input to test the assertion. In production, the credentials adapter will take over and zeroize the value.
     async fn set_password(&self, host_id: &HostId, password: Zeroizing<String>) -> AppResult<()> {
         self.state
             .lock()
@@ -85,7 +85,7 @@ impl ExternalTemporaryTargetRegistry for TestTemporaryRegistry {
         Ok(())
     }
 
-    /// 进程退出时清空测试 registry，旧 lease 的后续 Drop 必须安全成为空操作。
+    /// When the process exits, the test registry is cleared. Any subsequent drops related to the old lease must also be safely handled, ensuring that they result in no changes being applied.
     async fn clear_all(&self) -> AppResult<()> {
         let mut state = self.state.lock().expect("test mutex poisoned");
         let active = std::mem::take(&mut state.active_scopes);
@@ -95,7 +95,7 @@ impl ExternalTemporaryTargetRegistry for TestTemporaryRegistry {
 }
 
 impl ExternalTargetLeaseOwner for TestTemporaryRegistry {
-    /// 测试替身只对仍在表内的目标增加引用，模拟退出清理后的失效行为。
+    /// The test dummy only adds references to targets that are still within the table. This simulates the behavior of objects when they become invalid after exiting the system.
     fn retain_scope(&self, host_id: &HostId) -> AppResult<()> {
         let mut state = self.state.lock().expect("test mutex poisoned");
         let count = state
@@ -106,7 +106,7 @@ impl ExternalTargetLeaseOwner for TestTemporaryRegistry {
         Ok(())
     }
 
-    /// lease Drop 只调整内存引用数，并在最后一个 owner 离开时记录 profile 清理。
+    /// Lease Drop only adjusts the number of memory references. It also records the cleanup process when the last “owner” leaves the system.
     fn release_scope(&self, host_id: &HostId) {
         let mut state = self.state.lock().expect("test mutex poisoned");
         let Some(count) = state.active_scopes.get_mut(host_id) else {
@@ -120,12 +120,12 @@ impl ExternalTargetLeaseOwner for TestTemporaryRegistry {
     }
 }
 
-/// 构造只依赖内存端口的服务，避免测试意外触发连接或持久化。
+/// Construct services that rely solely on memory ports, to avoid unexpected connections or persistence during testing.
 fn service(matched_host: Option<HostId>) -> (ExternalLaunchService, TestTemporaryRegistry) {
     service_with_settings(matched_host, ExternalLaunchSettings::default())
 }
 
-/// 提供可注入偏好的隔离服务装配，所有协议与存储依赖仍留在内存测试替身。
+/// Provides isolated service configurations that can be customized according to preferences. All protocol and storage-related dependencies remain in the memory proxy for testing purposes.
 fn service_with_settings(
     matched_host: Option<HostId>,
     settings: ExternalLaunchSettings,
@@ -142,7 +142,7 @@ fn service_with_settings(
     (service, registry)
 }
 
-/// 统一创建仿照 Windows 启动参数的有界 activation DTO。
+/// A unified format for creating activation DTOs is provided, which follow the same parameters as those used in Windows startup processes.
 fn activation(arguments: &[&str]) -> ExternalActivation {
     ExternalActivation {
         arguments: arguments
@@ -153,7 +153,7 @@ fn activation(arguments: &[&str]) -> ExternalActivation {
     }
 }
 
-/// Kerminal SSH URL 保持临时目标隔离；默认 agent 目标可由用户选择密码重试。
+/// The Kerminal SSH URL ensures that temporary targets remain isolated. By default, the agent target can be reattempted by selecting a password.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -190,7 +190,7 @@ async fn kerminal_ssh_url_routes_as_typed_known_target() {
     );
 }
 
-/// 真实入口始终以 Kerminal 为 argv0；参数签名仍须经过各客户端来源开关。
+/// The actual entry point always uses Kerminal as argv0; the parameter signature still needs to be processed by each client’s own settings.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -293,7 +293,7 @@ async fn actual_kerminal_executable_routes_vendor_examples_and_enforces_each_sou
     }
 }
 
-/// OpenSSH 的无选项目标仍需要来源策略保护，不能被当作普通应用启动忽略。
+/// The OpenSSH non-option target still requires protection under the source policy. It cannot be ignored as if it were an ordinary application.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -327,7 +327,7 @@ async fn bare_openssh_destination_uses_the_openssh_source_policy() {
     );
 }
 
-/// 原生 flags 和 JSON 必须消费完整参数，且 JSON 不得携带未声明的敏感字段。
+/// The native flags and JSON data must contain all required parameters. Additionally, JSON data must not include any sensitive fields that have not been explicitly declared.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -395,8 +395,10 @@ async fn native_flags_and_restricted_json_preserve_validated_identity() {
     }
 }
 
-/// 已移除的 `--host-key`/`--hostkey` 仅为兼容旧脚本而忽略：携带 pin 时仍注册目标，
-/// pin 值不参与连接；缺失值也只告警，不中断启动。
+/// The removed `--host-key`/`--hostkey` values are ignored solely to ensure compatibility with
+/// older scripts. When the pin is present, the target remains registered; the pin value is not used
+/// for connection purposes. Missing values are only reported as alerts, without causing any
+/// interruption in the startup process.
 /// @author kongweiguang
 #[tokio::test]
 async fn kerminal_cli_ignores_host_key_pin_and_still_registers_target() {
@@ -454,8 +456,9 @@ async fn kerminal_cli_ignores_host_key_pin_and_still_registers_target() {
     );
 }
 
-/// SFTP 客户端入口同样兼容忽略 `/hostkey` 与 `--host-key`，目标仍会注册；
-/// pin 值缺失时也只告警并继续解析 URL。
+/// The SFTP client interface also supports ignoring `/hostkey` and `--host-key`. The target will
+/// still be registered. If the pin value is missing, only an alert will be issued, and the URL will
+/// continue to be parsed.
 /// @author kongweiguang
 #[tokio::test]
 async fn sftp_client_ignores_host_key_pin_and_still_registers_target() {
@@ -482,8 +485,9 @@ async fn sftp_client_ignores_host_key_pin_and_still_registers_target() {
     }
 }
 
-/// SFTP 客户端的 pin 只能消费独立值：紧随其后的 URL、空串和 `-`/`/` 选项都不能被误吞；
-/// 空值按缺失处理，后续 URL 仍能正常解析并注册目标。
+/// The PIN of the SFTP client can only accept integer values. URLs, empty strings, and `-`/`/`
+/// options cannot be used as PINs. Empty values are treated as missing values, but URLs still can
+/// be properly parsed and used to register targets.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -514,7 +518,7 @@ async fn sftp_client_host_key_pin_does_not_swallow_following_url_or_empty_value(
     }
 }
 
-/// Kerminal CLI 的 pin 缺少值时不能吞掉紧随其后的选项；未知参数仍保持拒绝。
+/// When the Kerminal CLI’s parameters lack certain values, the subsequent options cannot be processed. Unknown parameters will still be rejected.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -549,7 +553,7 @@ async fn kerminal_cli_host_key_pin_does_not_swallow_following_option() {
     );
 }
 
-/// URL 的附加 SFTP 意图跨用户名补齐保留，SSH 仍为主连接动作。
+/// The SFTP intention associated with the URL is retained across usernames. SSH remains the primary connection method.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -580,7 +584,7 @@ async fn explicit_open_sftp_preserves_ssh_intent_after_username_prompt() {
     assert!(target.open_sftp_after_connect);
 }
 
-/// 不允许把 SSH 地址和 SFTP 主意图混用，避免创建必然无法路由的目标。
+/// It is not allowed to mix the SSH address with the SFTP hostname. This prevents the creation of targets that cannot be routed at all.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -620,7 +624,7 @@ async fn native_ssh_rejects_sftp_path_and_mixed_url_arguments() {
     }
 }
 
-/// URI query allowlist拒绝密码或未知字段，且拒绝结果之前不会注册连接目标。
+/// The URI query allowlist includes rejected passwords or unknown fields. Additionally, the connection target is not registered in the rejection results.
 #[tokio::test]
 async fn kerminal_url_rejects_credentials_and_unknown_parameters() {
     for raw_url in [
@@ -645,7 +649,7 @@ async fn kerminal_url_rejects_credentials_and_unknown_parameters() {
     }
 }
 
-/// OpenSSH 保留命令和跳板边界；多跳认证失败不能误导为最终目标可密码重试。
+/// OpenSSH retains commands and relay boundaries; failures in multi-relay authentication cannot be misinterpreted as a failure to reach the final destination. Password retries are allowed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -683,7 +687,7 @@ async fn openssh_preserves_remote_command_arguments_and_jump_chain() {
     );
 }
 
-/// `--` 后的 OpenSSH destination 仍按 host 解析，避免把选项结束符当目标主机。
+/// The OpenSSH destination after `--` is still resolved based on the host name. This prevents the option terminator from being misinterpreted as indicating the target host.
 #[tokio::test]
 async fn openssh_double_dash_keeps_destination_and_command_boundaries() {
     let (service, _) = service(None);
@@ -703,7 +707,7 @@ async fn openssh_double_dash_keeps_destination_and_command_boundaries() {
     );
 }
 
-/// SFTP URL 路径严格百分号解码为远端绝对路径，并要求用户明确提供认证。
+/// The SFTP URL path is decoded using percent signs, resulting in a remote absolute path. Users are required to provide authentication credentials explicitly.
 #[tokio::test]
 async fn sftp_url_requests_password_without_identity_file() {
     let saved_host = HostId::parse("saved:sftp").expect("valid host id");
@@ -748,7 +752,7 @@ async fn sftp_url_requests_password_without_identity_file() {
     );
 }
 
-/// URL userinfo 密码必须被拒绝，不能被误当成用户名或写入临时认证仓储。
+/// The URL userinfo password must be rejected and cannot be mistakenly used as a username or stored in the temporary authentication cache.
 #[tokio::test]
 async fn sftp_url_rejects_password_userinfo() {
     let (service, registry) = service(None);
@@ -771,7 +775,7 @@ async fn sftp_url_rejects_password_userinfo() {
     );
 }
 
-/// PuTTY 的显式私钥目标不允许被密码重试替换；秘密参数不能跨进程边界传入。
+/// The explicit private key target of PuTTY cannot be replaced by password retries. The secret parameter must not be passed across process boundaries.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -830,7 +834,7 @@ async fn putty_accepts_key_path_and_rejects_inline_password() {
     );
 }
 
-/// 全局开关关闭时在 parser 前拒绝，即使输入像连接链接也不查询或注册目标。
+/// When the global switch is turned off, requests will be rejected before they reach the parser. Even if a connection is established, no targets will be queried or registered.
 #[tokio::test]
 async fn disabled_external_launch_is_rejected_before_parsing_or_registration() {
     let (service, registry) = service_with_settings(
@@ -859,7 +863,7 @@ async fn disabled_external_launch_is_rejected_before_parsing_or_registration() {
     );
 }
 
-/// 关闭第三方参数仍允许原生 Kerminal 链接，单个客户端禁用项则精确拒绝该来源。
+/// Even when third-party parameters are disabled, native Kerminal connections are still allowed. If a single client’s settings are disabled, then that specific source will be completely blocked from being used.
 #[tokio::test]
 async fn vendor_argument_and_per_tool_policies_are_applied() {
     let (service, registry) = service_with_settings(
@@ -914,7 +918,7 @@ async fn vendor_argument_and_per_tool_policies_are_applied() {
     );
 }
 
-/// PuTTY 密码参数在拒绝秘密前先命中来源策略，不能因小写前缀被当成 OpenSSH。
+/// The PuTTY password parameter adheres to the specified policy before rejecting requests. It cannot be mistaken for an OpenSSH request due to the lowercase prefix used in the parameter name.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -962,7 +966,7 @@ async fn putty_secret_arguments_still_use_putty_source_policy() {
     }
 }
 
-/// 在精确保存目标查询期间收到禁用偏好时，恢复后仍须重新检查并阻止临时目标创建。
+/// When disabling preferences is requested during the process of ensuring the accuracy of target queries, it is necessary to re-check the situation after restoration, and prevent the creation of temporary targets.
 #[tokio::test]
 async fn policy_update_during_saved_lookup_prevents_target_registration() {
     let entered = Arc::new(tokio::sync::Notify::new());
@@ -1004,7 +1008,7 @@ async fn policy_update_during_saved_lookup_prevents_target_registration() {
     );
 }
 
-/// MobaXterm 命令解析保留 Windows 路径反斜线且只生成 OpenSSH 连接意图。
+/// MobaXterm commands preserve Windows path backslashes, and only generate OpenSSH connection instructions.
 #[tokio::test]
 async fn mobaxterm_command_keeps_windows_key_path() {
     let (service, registry) = service(None);
@@ -1030,7 +1034,7 @@ async fn mobaxterm_command_keeps_windows_key_path() {
     );
 }
 
-/// 无关普通启动参数保持无动作，避免桌面应用启动参数被误解为连接请求。
+/// For ordinary startup parameters, no actions are taken to prevent misunderstandings regarding their purpose. This helps ensure that desktop application startup parameters aren’t misinterpreted as indications of connection requests.
 #[tokio::test]
 async fn unrelated_activation_is_ignored_without_registering_target() {
     let (service, registry) = service(None);
@@ -1051,7 +1055,7 @@ async fn unrelated_activation_is_ignored_without_registering_target() {
     );
 }
 
-/// 缺少用户名时先返回原请求，用户补全后才创建外部目标。
+/// When the username is missing, the original request is returned first. Only after the user completes the entry process will an external target be created.
 #[tokio::test]
 async fn missing_username_waits_for_explicit_user_input() {
     let (service, registry) = service(None);
@@ -1084,7 +1088,7 @@ async fn missing_username_waits_for_explicit_user_input() {
     assert_eq!(target.identity.endpoint.username, "alice");
 }
 
-/// Debug 输出必须隐藏原始 argv，以防启动链接中的路径、命令和敏感文本进入日志。
+/// The debug output should hide the original argv values, to prevent paths, commands, and sensitive text from being included in the log files.
 #[test]
 fn activation_debug_redacts_arguments_and_paths() {
     let activation = activation(&[
@@ -1099,7 +1103,7 @@ fn activation_debug_redacts_arguments_and_paths() {
     assert!(!rendered.contains("C:\\Users\\tester"));
 }
 
-/// 普通 Clone 共享一个 scope，retain 为独立 consumer 增加 scope，最后关闭时才回收 profile。
+/// The regular Clone shares a scope. Retain adds a scope for independent consumers. The profile is only reclaimed when the process ends.
 #[tokio::test]
 async fn temporary_target_lease_releases_after_last_consumer_closes() {
     let (service, registry) = service(None);
@@ -1143,7 +1147,7 @@ async fn temporary_target_lease_releases_after_last_consumer_closes() {
     assert_eq!(state.released, vec![host_id]);
 }
 
-/// 退出清理立即移除 profile，且旧 lease 后续释放或 retain 不会复活该目标。
+/// Exiting this process will immediately terminate the profile. Any subsequent releases or retention of the old lease will not bring the target back to life.
 #[tokio::test]
 async fn shutdown_clear_invalidates_outstanding_leases() {
     let (service, registry) = service(None);
@@ -1183,7 +1187,7 @@ async fn shutdown_clear_invalidates_outstanding_leases() {
     );
 }
 
-/// 动态偏好只投影为 SSH 成功后的附加 SFTP 动作，绝不替换显式 SFTP 意图。
+/// Dynamic preferences are only applied as additional SFTP actions after SSH success. They never replace the explicit SFTP intentions.
 /// @author kongweiguang
 #[tokio::test]
 async fn auto_open_sftp_is_applied_only_to_ssh_terminal_routes() {

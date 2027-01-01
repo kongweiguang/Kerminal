@@ -1,4 +1,4 @@
-//! 关闭工作区来源前读取真实队列 owner 与恢复孤儿，避免 UI 缓存承担生命周期判断。
+//! Before closing the workspace source, read the real queue owner and restore orphaned objects to avoid the UI cache from taking on lifecycle decisions.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use crate::{
 };
 
 impl TransferService {
-    /// 兼容单来源关闭入口，统一复用范围门禁以免迁移后的别名与旧页面走不同生命周期规则。
+    /// It is compatible with single-source closed access points. It is recommended to reuse the unified range of gateways to avoid different lifecycle rules for aliases after migration and old pages.
     ///
     /// @author kongweiguang
     pub async fn origin_has_close_blockers(
@@ -26,7 +26,7 @@ impl TransferService {
             .await
     }
 
-    /// 一次核对全部来源的真实 owner 与恢复孤儿，任一查询错误或取消都不能冒充允许关闭。
+    /// Cancel all checks to verify the actual owners of all sources and restore orphaned items. No errors in any queries or cancellations can be allowed to lead to the closure of these items.
     ///
     /// @author kongweiguang
     pub async fn scope_has_close_blockers(
@@ -71,7 +71,7 @@ impl TransferService {
     }
 }
 
-/// 把队列 owner 的真实结束事实与面板可见的待办状态合并判定，防止终态快照早于 worker join。
+/// Merge the actual end state of the queue owner with the pending status visible in the panel, to prevent the final snapshot from being earlier than the worker joins.
 ///
 /// @author kongweiguang
 fn live_transfer_blocks_close(record: &TransferRecord, service: &TransferService) -> bool {
@@ -89,7 +89,7 @@ fn live_transfer_blocks_close(record: &TransferRecord, service: &TransferService
     )
 }
 
-/// 只对仍需用户处理的摘要阻止关闭；可续传取消、未知提交和清理 owner 与传输面板保持同义。
+/// Only summaries that still require user intervention can be canceled. Continued transmission, unknown submissions, and cleanup operations are synonymous with the concepts of “owner” and “transfer panel”.
 ///
 /// @author kongweiguang
 fn transfer_summary_blocks_close(
@@ -105,7 +105,7 @@ fn transfer_summary_blocks_close(
         || pending_delivery
 }
 
-/// live 记录同 ID 时以其运行态为准，避免成功回执尚未清理的持久事实把正常关闭误判为待办。
+/// When recording live events and IDs, it is necessary to refer to the state in which the system is currently operating. This helps prevent misjudgments—such as mistakenly considering a successful transaction as still pending—when actual pending transactions have already been cleared from the system.
 ///
 /// @author kongweiguang
 fn recovery_orphan_blocks_close(

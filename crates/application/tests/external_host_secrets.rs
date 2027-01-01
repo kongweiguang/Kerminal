@@ -1,4 +1,4 @@
-//! 主机秘密只在指定主机和字段范围内解密，保存测试不得产生配置副作用。
+//! The host secrets are decrypted only within the specified host and field range. During testing, it is important to ensure that no unintended side effects occur due to incorrect configuration settings.
 //! @author kongweiguang
 use async_trait::async_trait;
 use kerminal_application::{
@@ -22,7 +22,7 @@ struct Vault {
 }
 #[async_trait]
 impl PluginSecretRepository for Vault {
-    /// 测试候选绑定槽身份，模拟真实 Vault 的不可变引用。
+    /// Test the identity of candidate binding slots, simulating the immutable references found in real Vaults.
     async fn create_setting(
         &self,
         _: &PluginId,
@@ -40,7 +40,7 @@ impl PluginSecretRepository for Vault {
             .insert(reference.clone(), (path.to_owned(), secret.to_string()));
         Ok(reference)
     }
-    /// 测试替换主机身份时拒绝读取其他槽。
+    /// Failed to read data from other slots during host identity replacement testing.
     async fn read_setting(
         &self,
         _: &PluginId,
@@ -57,7 +57,7 @@ impl PluginSecretRepository for Vault {
         }
         Ok(Zeroizing::new(value.clone()))
     }
-    /// 测试不使用通用插件 API 槽。
+    /// The test does not utilize the common plugin API slots.
     async fn get(
         &self,
         _: &PluginId,
@@ -66,7 +66,7 @@ impl PluginSecretRepository for Vault {
     ) -> AppResult<Option<Zeroizing<String>>> {
         unreachable!()
     }
-    /// 测试不使用通用插件 API 槽。
+    /// The test does not utilize the common plugin API slots.
     async fn set(
         &self,
         _: &PluginId,
@@ -76,17 +76,17 @@ impl PluginSecretRepository for Vault {
     ) -> AppResult<()> {
         unreachable!()
     }
-    /// 测试不使用通用插件 API 槽。
+    /// The test does not utilize the common plugin API slots.
     async fn delete(&self, _: &PluginId, _: &str, _: CancellationToken) -> AppResult<bool> {
         unreachable!()
     }
-    /// 测试不使用全量清除。
+    /// Testing does not involve using full cleanup methods.
     async fn delete_all(&self, _: &PluginId, _: CancellationToken) -> AppResult<()> {
         unreachable!()
     }
 }
 
-/// 新秘密先生成引用，草稿测试只读旧值，跨主机不能复用引用。
+/// The new secret value is being referenced. The draft value is a read-only copy of the old value. References cannot be reused across different hosts.
 #[tokio::test]
 async fn host_secret_is_scoped_and_preview_does_not_write() {
     let vault = Arc::new(Vault::default());
@@ -140,7 +140,7 @@ async fn host_secret_is_scoped_and_preview_does_not_write() {
     );
 }
 
-/// 可选秘密的移除只影响本次草稿，预览不能修改已有候选或泄漏秘密到普通配置。
+/// The removal of selected secrets only affects the current draft version. The preview cannot modify any existing candidates, nor can it reveal secrets to regular configurations.
 #[tokio::test]
 async fn preview_removes_optional_secret_without_writing_vault() {
     let vault = Arc::new(Vault::default());
@@ -186,7 +186,7 @@ async fn preview_removes_optional_secret_without_writing_vault() {
     assert_eq!(vault.values.lock().unwrap().len(), 1);
 }
 
-/// 必填秘密的移除必须被 schema 拒绝，原始候选仍可供撤销操作读取。
+/// The removal of the required secret must be rejected by the schema. The original candidates can still be read by the system for purposes of cancellation.
 #[tokio::test]
 async fn preview_rejects_removing_required_secret() {
     let vault = Arc::new(Vault::default());

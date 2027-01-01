@@ -1,4 +1,4 @@
-//! 通知可见性由同一 service 克隆共享，未知初态必须压制后台通知。
+//! The visibility of notifications is shared among instances of the same service. For unknown initial states, background notifications must be disabled.
 //!
 //! @author kongweiguang
 
@@ -18,13 +18,13 @@ struct NoopNotificationPort;
 
 #[async_trait]
 impl NotificationPort for NoopNotificationPort {
-    /// 本测试只检查共享窗口状态，不调用操作系统通知 API。
+    /// This test only checks the status of shared windows, without invoking any operating system notification APIs.
     async fn send(&self, _payload: NotificationPayload) -> AppResult<()> {
         Ok(())
     }
 }
 
-/// 窗口状态 setter 必须作用于 AppServices 可克隆的同一个通知服务实例。
+/// The window state setter must be applied to the same notification service instance that can be cloned by AppServices.
 #[test]
 fn notification_visibility_is_shared_and_defaults_to_foreground() {
     let service = DesktopNotificationService::new(

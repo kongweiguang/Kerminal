@@ -1,6 +1,6 @@
-//! 外部协议和第三方客户端的安全路由用例。
+//! Use cases for secure routing of external protocols and third-party clients.
 //!
-//! 解析只产生类型化意图；实际连接由工作区显式发起，未知输入不会触发网络副作用。
+//! Parsing only generates typed intentions; actual connections are explicitly initiated by the workspace. Unknown inputs will not trigger any network-side effects.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::{AppError, AppResult};
 
-/// 把首次启动参数和单实例转发统一收敛成有界数据，避免宿主为两种入口各写解析器。
+/// Unify the initial startup parameters and single-instance forwarding into bounded data, to avoid having the host write parsers for both entries separately.
 #[derive(Clone, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalActivation {
@@ -31,7 +31,7 @@ pub struct ExternalActivation {
 }
 
 impl ExternalActivation {
-    /// 在单实例 IPC 反序列化后、进入解析器前限制资源消耗并拒绝 NUL 注入。
+    /// After deserialization in the single-instance IPC mechanism, resource consumption is limited before reaching the parser. Additionally, attempts to perform NUL injections are rejected.
     pub fn validate(&self) -> AppResult<()> {
         const MAX_ARGUMENTS: usize = 128;
         const MAX_ARGUMENT_BYTES: usize = 16 * 1024;
@@ -60,7 +60,7 @@ impl ExternalActivation {
 }
 
 impl fmt::Debug for ExternalActivation {
-    /// argv 和工作目录可能包含凭据或用户路径，诊断输出只保留其结构信息。
+    /// The argv and working directory may contain credentials or user paths. Diagnostic output only retains structural information.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ExternalActivation")
@@ -73,7 +73,7 @@ impl fmt::Debug for ExternalActivation {
     }
 }
 
-/// 识别出的来源仅用于显示标签和兼容既有外部客户端入口。
+/// The identified sources are used only for displaying relevant tags and facilitating access by existing external clients.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExternalLaunchSource {
     Kerminal,
@@ -85,7 +85,7 @@ pub enum ExternalLaunchSource {
     SftpClient,
 }
 
-/// 跳板路由身份与目标连接参数；此结构不含认证秘密。
+/// It contains the connection parameters between the jump route and the target. This structure does not include any authentication credentials.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExternalTargetIdentity {
     pub protocol: RemoteProtocol,
@@ -94,7 +94,7 @@ pub struct ExternalTargetIdentity {
 }
 
 impl fmt::Debug for ExternalTargetIdentity {
-    /// 主机和用户名属于用户连接上下文，避免被普通调试日志展开。
+    /// The host name and username are part of the user’s connection context, and should not be exposed in regular debugging logs.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ExternalTargetIdentity")
@@ -105,7 +105,7 @@ impl fmt::Debug for ExternalTargetIdentity {
     }
 }
 
-/// 应用层提交给短期连接仓储的认证方式提示，不包含任何秘密材料。
+/// The authentication methods submitted to the short-term connection storage layer by applications do not contain any sensitive information.
 #[derive(Clone, Eq, PartialEq)]
 pub enum ExternalAuthenticationHint {
     Agent,
@@ -114,7 +114,7 @@ pub enum ExternalAuthenticationHint {
 }
 
 impl fmt::Debug for ExternalAuthenticationHint {
-    /// 私钥路径会暴露用户目录，普通诊断仅展示认证方式。
+    /// The private key path exposes the user’s directory. During standard diagnostics, only the authentication method is displayed.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Agent => formatter.write_str("Agent"),
@@ -124,7 +124,7 @@ impl fmt::Debug for ExternalAuthenticationHint {
     }
 }
 
-/// 未保存的目标只能存在于运行时内存，配置仓储不得将其写入 host TOML。
+/// Targets that have not been saved can only exist in the runtime memory. Configuration data should not be written to the host TOML file.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExternalTemporaryTargetSpec {
     pub identity: ExternalTargetIdentity,
@@ -133,7 +133,7 @@ pub struct ExternalTemporaryTargetSpec {
 }
 
 impl fmt::Debug for ExternalTemporaryTargetSpec {
-    /// 隔离显示名和用户路径，避免外部 URL 内容出现在结构化日志。
+    /// Isolates the display name and user path, preventing external URLs from being included in the structured logs.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ExternalTemporaryTargetSpec")
@@ -144,19 +144,19 @@ impl fmt::Debug for ExternalTemporaryTargetSpec {
     }
 }
 
-/// 连接目标的只读查找端口；命中仅用于显示与旧版 Known 安全分类。
+/// It serves as a read-only lookup port for targeting purposes. Results that match the criteria are used to display information related to older “Known” security categories.
 #[async_trait]
 pub trait SavedExternalTargetLookup: Send + Sync + 'static {
-    /// 按完整 endpoint 和有序跳板链匹配保存目标，不返回或读取其 Vault 凭据。
+    /// Saves targets based on complete endpoints and ordered proxy chains. No vault credentials are returned or accessed during this process.
     async fn find_exact(&self, target: &ExternalTargetIdentity) -> AppResult<Option<HostId>>;
 }
 
-/// 为临时连接的每个消费者持有独立生命周期；release 必须短小、同步且不可失败。
+/// Each temporarily connected consumer has its own independent lifecycle. The release process must be short, synchronous, and must not fail.
 pub trait ExternalTargetLeaseOwner: Send + Sync + 'static {
-    /// 在目标仍有效时为一个独立消费者增加引用计数，退出清理后拒绝继续 retain。
+    /// When the target is still valid, increment the reference count for the independent consumer. After exiting the cleanup process, refuse to continue retaining the consumer.
     fn retain_scope(&self, host_id: &HostId) -> AppResult<()>;
 
-    /// 释放一个消费者 scope；实现只执行内存状态更新，不访问磁盘或网络。
+    /// Released one consumer instance. This mode only involves updates to the memory state, without any access to disk or network resources.
     fn release_scope(&self, host_id: &HostId);
 }
 
@@ -166,20 +166,20 @@ struct ExternalTargetLeaseScope {
 }
 
 impl Drop for ExternalTargetLeaseScope {
-    /// 最后一个 lease clone 消失时同步通知仓储，确保密码和 profile 不因遗忘显式清理而残留。
+    /// When the last instance of the lease clone is eliminated, a synchronization notification will be sent to the storage system. This ensures that both the password and profile are properly cleared, preventing any potential issues due to accidental deletion.
     fn drop(&mut self) {
         self.owner.release_scope(&self.host_id);
     }
 }
 
-/// 一个临时连接消费者的 RAII 所有权；普通 Clone 共享 scope，retain 创建独立 scope。
+/// It manages the ownership of temporary connections to consumers using RAII principles. The standard cloning mechanism allows for shared scopes, while maintaining the ability to create independent scopes.
 #[derive(Clone)]
 pub struct ExternalTargetLease {
     scope: Arc<ExternalTargetLeaseScope>,
 }
 
 impl ExternalTargetLease {
-    /// 注册成功时由基础设施创建初始 scope；非法 ID 会立即释放注册计数。
+    /// When registration is successful, the infrastructure will create an initial scope. If an invalid ID is used, the registered count will be immediately released.
     pub fn new_registered(
         host_id: HostId,
         owner: Arc<dyn ExternalTargetLeaseOwner>,
@@ -193,12 +193,12 @@ impl ExternalTargetLease {
         })
     }
 
-    /// 从 lease 读取临时 host 标识，避免调用者另存一份可能脱离所有权的身份。
+    /// Read the temporary host identifier from the lease file, thereby avoiding the need for the caller to save a copy of the information—since such copies might not retain the proper ownership status.
     pub fn host_id(&self) -> &HostId {
         &self.scope.host_id
     }
 
-    /// 为另一个终端或文件面板创建独立 owner scope，避免一个消费者关闭时误删其他消费者的目标。
+    /// Create a separate owner scope for another terminal or file panel, to prevent the deletion of other consumers’ targets in case one consumer closes down unexpectedly.
     pub fn retain(&self) -> AppResult<Self> {
         self.scope.owner.retain_scope(&self.scope.host_id)?;
         Ok(Self {
@@ -211,7 +211,7 @@ impl ExternalTargetLease {
 }
 
 impl fmt::Debug for ExternalTargetLease {
-    /// Debug 仅展示不含认证材料的 opaque ID，避免打印目标 profile 或凭据。
+    /// The Debug option only displays opaque IDs, which do not contain any authentication information. This helps prevent the printing of sensitive profiles or credentials.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ExternalTargetLease")
@@ -221,7 +221,7 @@ impl fmt::Debug for ExternalTargetLease {
 }
 
 impl PartialEq for ExternalTargetLease {
-    /// 生命周期 scope 不参与业务相等性，临时目标以 host ID 标识。
+    /// The lifecycle scope does not participate in business equality checks. Temporary targets are identified by their host IDs.
     fn eq(&self, other: &Self) -> bool {
         self.host_id() == other.host_id()
     }
@@ -229,21 +229,21 @@ impl PartialEq for ExternalTargetLease {
 
 impl Eq for ExternalTargetLease {}
 
-/// 外部临时目标的内存生命周期端口，由连接基础设施提供组合仓储实现。
+/// The memory lifecycle port for external temporary targets is managed by the connection infrastructure, using combined storage mechanisms to achieve efficient management.
 #[async_trait]
 pub trait ExternalTemporaryTargetRegistry: ExternalTargetLeaseOwner {
-    /// 创建进程内 profile 和初始 lease，禁止写入 host TOML 或持久化历史。
+    /// Create profiles and initial leases within the process. Writing data to the host TOML file or persisting historical data is prohibited.
     async fn register(&self, target: ExternalTemporaryTargetSpec)
     -> AppResult<ExternalTargetLease>;
 
-    /// 将用户在 Kerminal 提示框输入的密码短暂放入内存凭据解析器。
+    /// The password entered by the user in the Kerminal prompt box is temporarily stored in the memory credentials resolver.
     async fn set_password(&self, host_id: &HostId, password: Zeroizing<String>) -> AppResult<()>;
 
-    /// 进程退出时强制清空全部目标和凭据；后续旧 lease 的释放按失效目标处理。
+    /// When a process exits, all related targets and credentials are forcibly cleared. Subsequent releases of old leases will be handled according to the rules for expired targets.
     async fn clear_all(&self) -> AppResult<()>;
 }
 
-/// 目标字段尚不完整时保留已解析的意图，等待 UI 明确补齐用户名。
+/// If the target fields are not yet complete, the parsed intent information should be retained. The system will wait for the UI to provide the username properly.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExternalLaunchRequest {
     pub source: ExternalLaunchSource,
@@ -251,12 +251,12 @@ pub struct ExternalLaunchRequest {
     pub intent: ExternalLaunchIntent,
     pub display_name: Option<String>,
     pub identity_file: Option<PathBuf>,
-    /// 此请求显式要求 SSH 连接成功后打开 SFTP，不改变连接的主协议或意图。
+    /// This request explicitly requires that SFTP be enabled after the SSH connection is established. This does not alter the underlying protocol used for the connection, nor does it change any of the original intentions behind this connection.
     pub open_sftp_after_connect: bool,
 }
 
 impl fmt::Debug for ExternalLaunchRequest {
-    /// 外部请求中的命令、主机名和本机密钥路径不应进入默认 Debug 输出。
+    /// Commands, host names, and local key paths mentioned in external requests should not be logged in the default debug output.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -272,7 +272,7 @@ impl fmt::Debug for ExternalLaunchRequest {
     }
 }
 
-/// 尚未补齐用户名的目标草稿；只有 route 完成验证后才能转为连接身份。
+/// The target draft for the username has not been completed yet. It can only be converted into a connected identity after the route verification is successful.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExternalTargetDraft {
     pub protocol: RemoteProtocol,
@@ -283,7 +283,7 @@ pub struct ExternalTargetDraft {
 }
 
 impl fmt::Debug for ExternalTargetDraft {
-    /// Draft 可能来自任意外部链接，普通 Debug 只显示字段是否齐全。
+    /// The “Draft” may come from any external link. The standard “Debug” mode only checks whether all required fields are present.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ExternalTargetDraft")
@@ -296,7 +296,7 @@ impl fmt::Debug for ExternalTargetDraft {
     }
 }
 
-/// 一个跳板 endpoint 草稿；缺省用户名会在目标用户名确定后继承。
+/// It’s a draft version of a jump-starter endpoint. The default username will be inherited once the target username is determined.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExternalJumpHostDraft {
     pub host: String,
@@ -305,7 +305,7 @@ pub struct ExternalJumpHostDraft {
 }
 
 impl fmt::Debug for ExternalJumpHostDraft {
-    /// 跳板登录标识可能泄露内部拓扑，Debug 不输出具体连接字段。
+    /// Bootstrap login credentials may reveal internal network topology information. The Debug mode does not display specific connection details.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ExternalJumpHostDraft")
@@ -316,7 +316,7 @@ impl fmt::Debug for ExternalJumpHostDraft {
     }
 }
 
-/// 外部调用要求的工作区动作；远程命令保持 argv 结构，禁止拼接成 shell 文本。
+/// The workspace actions required for external calls; remote commands maintain the argv structure and are not allowed to be concatenated into shell text.
 #[derive(Clone, Eq, PartialEq)]
 pub enum ExternalLaunchIntent {
     SshTerminal { remote_command: Vec<String> },
@@ -324,7 +324,7 @@ pub enum ExternalLaunchIntent {
 }
 
 impl fmt::Debug for ExternalLaunchIntent {
-    /// 远程命令和 SFTP 路径由不可信进程提供，日志只记录动作种类与参数数量。
+    /// Remote commands and SFTP paths are provided by untrusted processes. Logs only record the type of actions performed and the number of parameters involved.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::SshTerminal { remote_command } => formatter
@@ -339,7 +339,7 @@ impl fmt::Debug for ExternalLaunchIntent {
     }
 }
 
-/// 精确匹配结果仅说明目标与保存配置相同，不代表授权使用其中的认证凭据。
+/// The exact match indicates that the target configuration is identical to the saved configuration. However, it does not guarantee that the authentication credentials can be used for authorization purposes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExternalTargetClassification {
     Known { saved_host_id: HostId },
@@ -347,7 +347,7 @@ pub enum ExternalTargetClassification {
     LookupUnavailable,
 }
 
-/// 已注册的本次外部目标，可由 UI 路由到终端或 SFTP 工作区。
+/// The registered external targets can be accessed via the UI, either through terminal or SFTP workspace.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ExternalRoutedTarget {
     pub lease: ExternalTargetLease,
@@ -356,21 +356,21 @@ pub struct ExternalRoutedTarget {
     pub intent: ExternalLaunchIntent,
     pub display_name: Option<String>,
     pub authentication_required: bool,
-    /// 仅初始使用 SSH agent 的目标允许用户选择一次性密码重试。
+    /// Users who are using the SSH agent for the first time can choose to retried the one-time password.
     pub password_retry_available: bool,
-    /// SSH 连接成功后额外打开同一目标的 SFTP；不改变 SSH 的主意图。
+    /// After the SSH connection is established successfully, an additional SFTP connection to the same target is opened. This does not alter the main purpose of the SSH connection.
     pub open_sftp_after_connect: bool,
 }
 
 impl ExternalRoutedTarget {
-    /// 提供兼容便捷读取；消费者持有本结构时同时持有对应 owner scope。
+    /// It provides compatibility and convenience in reading data. When a consumer holds this structure, they also hold access to the corresponding owner scope.
     pub fn host_id(&self) -> &HostId {
         self.lease.host_id()
     }
 }
 
 impl fmt::Debug for ExternalRoutedTarget {
-    /// 路由结果携带用户主机信息，诊断仅显示安全分类和会话动作。
+    /// The routing results include information about the user's host. Diagnostics only displays security categories and session actions.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -386,7 +386,7 @@ impl fmt::Debug for ExternalRoutedTarget {
     }
 }
 
-/// 外部输入解析后的路由结果；所有分支均由 UI 明确处理。
+/// The routing results after parsing external inputs are processed by the UI. All branches are handled accordingly.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExternalLaunchOutcome {
     Ignored,
@@ -395,7 +395,7 @@ pub enum ExternalLaunchOutcome {
     Ready { target: ExternalRoutedTarget },
 }
 
-/// 协调白名单解析、保存目标安全分类及临时连接目标注册。
+/// Coordinate the parsing of allowlists, save target security categories, and register temporary connections to targets.
 #[derive(Clone)]
 pub struct ExternalLaunchService {
     saved_targets: Arc<dyn SavedExternalTargetLookup>,
@@ -404,7 +404,7 @@ pub struct ExternalLaunchService {
 }
 
 impl ExternalLaunchService {
-    /// 通过明确依赖注入查找、临时目标和初始策略，避免业务服务自行读取 UI 或磁盘设置。
+    /// By defining dependency injection points, temporary targets, and initial strategies, it’s possible to prevent business services from directly accessing UI or disk settings.
     pub fn new(
         saved_targets: Arc<dyn SavedExternalTargetLookup>,
         temporary_targets: Arc<dyn ExternalTemporaryTargetRegistry>,
@@ -417,7 +417,7 @@ impl ExternalLaunchService {
         }
     }
 
-    /// 设置保存后更新共享策略快照，使下一次启动请求立即按新开关执行。
+    /// Set the snapshot to update the sharing policy after saving, so that the next startup request will be executed immediately according to the new settings.
     pub fn update_settings(&self, settings: ExternalLaunchSettings) -> AppResult<()> {
         *self
             .settings
@@ -426,7 +426,7 @@ impl ExternalLaunchService {
         Ok(())
     }
 
-    /// 先执行全局和来源策略，再运行白名单解析；普通或被禁用参数不会创建连接目标。
+    /// First, execute the global and source policies, then perform the allowlist parsing. Parameters that are not allowed or disabled will not be used to create connection targets.
     pub async fn handle_activation(
         &self,
         activation: ExternalActivation,
@@ -443,7 +443,7 @@ impl ExternalLaunchService {
         self.route_request(request).await
     }
 
-    /// 用户补齐用户名后复用同一请求解析结果，不重新解释或拼接原始 argv。
+    /// After completing the username entry, the user can reuse the same request parsing results. There is no need to re-evaluate or reassemble the original argv.
     pub async fn supply_username(
         &self,
         mut request: ExternalLaunchRequest,
@@ -457,8 +457,10 @@ impl ExternalLaunchService {
         self.route_request(request).await
     }
 
-    /// 将已解析请求物化为一次性 host；显式 SFTP 后续动作与偏好合并，但不改变 SSH 主意图。
-    /// 精确保存匹配只影响安全分类，不继承其 Vault 凭据。
+    /// Convert the parsed request into a one-time host object. Explicitly combine the subsequent
+    /// SFTP actions with existing preferences, but do not change the main intention of the SSH
+    /// command. This precise storage mechanism only affects the security classification; it does
+    /// not inherit any credentials from the vault.
     ///
     /// @author kongweiguang
     pub async fn route_request(
@@ -482,7 +484,7 @@ impl ExternalLaunchService {
             Ok(None) => ExternalTargetClassification::RestrictedUnknown,
             Err(_) => ExternalTargetClassification::LookupUnavailable,
         };
-        // 查找可能等待磁盘或缓存；再次读取策略可阻止等待期间被禁用的请求创建临时目标。
+        // Check for potential delays due to disk or cache issues. The re-reading strategy can prevent requests from being disabled during waiting periods, thereby avoiding the creation of temporary targets.
         self.ensure_source_enabled(request.source)?;
         let open_sftp_after_connect = self.open_sftp_after_connect(&request.intent)?
             || (request.open_sftp_after_connect
@@ -522,7 +524,7 @@ impl ExternalLaunchService {
         }
     }
 
-    /// 只允许把 UI 密码提示输入交给本次临时 profile，凭据不进入 argv 或持久化配置。
+    /// Only the UI password prompt can be provided to this temporary profile. The credentials are not stored in the argv or persisted as configuration settings.
     pub async fn provide_password(
         &self,
         lease: &ExternalTargetLease,
@@ -539,12 +541,12 @@ impl ExternalLaunchService {
         self.temporary_targets.set_password(host_id, password).await
     }
 
-    /// 进程退出时清空暂存 profile 和零化密码；普通会话关闭依靠各自 lease 自动回收。
+    /// When the process exits, the temporary profile and zeroization password are cleared. For ordinary sessions, they are automatically reclaimed through their respective leases when they are closed.
     pub async fn clear_temporary_targets_on_shutdown(&self) -> AppResult<()> {
         self.temporary_targets.clear_all().await
     }
 
-    /// 服务关闭时在参数解析前拒绝一切外部启动，确保开关关闭没有连接副作用。
+    /// When the service is disabled, all external connections are rejected before any parameters are parsed. This ensures that disabling the service does not cause any unintended side effects.
     fn ensure_launch_enabled(&self) -> AppResult<()> {
         let settings = self
             .settings
@@ -557,7 +559,7 @@ impl ExternalLaunchService {
         }
     }
 
-    /// 对已识别的来源应用客户端白名单与动态禁用表，拒绝路径不调用查找或临时目标端口。
+    /// For the allowlist of identified source application clients and the dynamic disallowlist, reject path calls to search or temporary target ports.
     fn ensure_source_enabled(&self, source: ExternalLaunchSource) -> AppResult<()> {
         let settings = self
             .settings
@@ -578,7 +580,7 @@ impl ExternalLaunchService {
         Ok(())
     }
 
-    /// 把旧版自动打开偏好保留为 SSH 成功后的附加动作，不覆盖 SFTP 或 SSH 主意图。
+    /// Keep the old version of the automatic startup preference as an additional action after successful SSH connection. This does not override the original intentions related to SFTP or SSH operations.
     fn open_sftp_after_connect(&self, intent: &ExternalLaunchIntent) -> AppResult<bool> {
         let settings = self
             .settings
@@ -588,7 +590,7 @@ impl ExternalLaunchService {
     }
 }
 
-/// 把解析器来源映射到偏好中的稳定客户端 ID，避免两处各自维护字符串协议。
+/// Map the source of the parser to the stable client ID in the preferences, thereby avoiding the need to maintain separate strings for both locations.
 fn external_tool_setting(source: ExternalLaunchSource) -> ExternalLaunchToolSetting {
     match source {
         ExternalLaunchSource::Kerminal => ExternalLaunchToolSetting::KerminalNative,
@@ -601,7 +603,7 @@ fn external_tool_setting(source: ExternalLaunchSource) -> ExternalLaunchToolSett
     }
 }
 
-/// 把目标草稿转为完整身份，并为每个未指定用户名的跳板继承最终目标用户名。
+/// Convert the target draft into a complete username. Also, assign the final target username to each jump server that does not have a specified username.
 fn build_identity(
     target: &ExternalTargetDraft,
     username: &str,
@@ -640,7 +642,7 @@ fn build_identity(
     })
 }
 
-/// 只应用旧版安全匹配所需的主机名等价规则，不重写用户实际输入或做 DNS 查询。
+/// Only the host name equivalence rules required by older versions of security matching mechanisms are applied. No changes are made to the values entered by users or any DNS queries are performed.
 fn canonical_host(host: &str) -> String {
     host.trim()
         .trim_start_matches('[')
@@ -649,7 +651,7 @@ fn canonical_host(host: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// 缺省认证方式沿用外部 SSH agent；SFTP 无 key 时显式要求 UI 询问密码。
+/// The default authentication method still uses the external SSH agent. When SFTP is used without a key, the system explicitly requires the user to enter a password via the UI.
 fn authentication_hint(request: &ExternalLaunchRequest) -> ExternalAuthenticationHint {
     if let Some(path) = &request.identity_file {
         ExternalAuthenticationHint::PrivateKey { path: path.clone() }

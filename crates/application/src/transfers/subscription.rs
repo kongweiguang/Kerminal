@@ -1,4 +1,4 @@
-//! 可取消的有界队列唤醒订阅；广播只提示重新查询状态，不承担状态存储。
+//! The bounded queue wake-up subscription can be canceled. The broadcast only prompts for a recheck of the status, without taking responsibility for storing the status information.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::transfers::TransferQueueEvent;
 
-/// 保留清理事件与丢帧事实，避免观察者仅凭剩余快照漏掉短暂完成的目录写入。
+/// Keep track of cleanup events and frame loss incidents, so that observers won’t miss any temporarily completed directory writes just based on the remaining snapshots.
 ///
 /// @author kongweiguang
 pub(crate) async fn receive_transfer_event(

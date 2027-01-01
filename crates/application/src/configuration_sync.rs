@@ -1,7 +1,8 @@
-//! 端到端加密配置同步的应用用例与仓储端口。
+//! The application use cases for end-to-end encryption configuration synchronization and storage ports.
 //!
-//! 负责统一前置门禁、单飞互斥、参数校验与结果分类；具体加密、合并与
-//! WebDAV/S3/Folder 传输均由 `kerminal-infrastructure` 实现。
+//! Responsible for unified gate management, single-flight mutual exclusion, parameter verification,
+//! and result classification. The actual encryption, merging, and transmission via WebDAV/S3/Folder
+//! are all handled by `kerminal-infrastructure`.
 //!
 //! @author kongweiguang
 
@@ -28,45 +29,46 @@ pub use types::{
     SyncStatusSnapshot, WebDavBackendConfig, validate_passphrase,
 };
 
-/// 基础设施同步引擎端口；所有网络和磁盘持久化均由此 trait 封装。
+/// Infrastructure synchronization engine port; all network and disk-related operations are encapsulated through this trait.
 #[async_trait]
 pub trait ConfigurationSyncRepository: Send + Sync + 'static {
-    /// 只读查询本机同步状态快照，不发起网络请求。
+    /// Perform a read-only query of the local synchronization status snapshot, without initiating any network requests.
     async fn status(&self) -> AppResult<SyncStatusSnapshot>;
 
-    /// 测试指定后端的连通性与写权限，并探测远端是否已存在加密信封。
+    /// Tests the connectivity and write permissions of the specified backend, and checks whether encrypted envelopes already exist on the remote side.
     ///
-    /// 写权限检查会按需确保远端基础目录存在，并写入后立即删除一个临时探测对象；
-    /// 不会创建 `blobs/` 业务子目录，也不会修改任何已有业务文件。
+    /// The write permission check ensures that the remote base directory exists. After writing
+    /// data, a temporary detection object is deleted immediately. No new `blobs/` business
+    /// subdirectories are created, and no existing business files are modified.
     async fn probe(
         &self,
         request: SyncProbeRequest,
         cancellation: CancellationToken,
     ) -> AppResult<SyncProbeResult>;
 
-    /// 保存连接配置与凭据、建立或解锁端到端加密信封，并执行首次全量对齐同步。
+    /// Save the connection configuration and credentials, establish or unlock end-to-end encrypted envelopes, and perform a full synchronization operation.
     async fn setup_and_enable(
         &self,
         request: SyncSetupRequest,
         cancellation: CancellationToken,
     ) -> AppResult<SyncRunReport>;
 
-    /// 更新本机同步范围、自动同步开关与设备名称，不改变远端后端或口令。
+    /// Update the local synchronization range, enable/disable automatic synchronization, and change the device name. Do not modify the remote backend settings or password.
     async fn update_preferences(
         &self,
         preferences: SyncPreferences,
     ) -> AppResult<SyncStatusSnapshot>;
 
-    /// 执行一次端到端三方合并同步（短锁快照 -> 锁外传输 -> 短锁原子应用）。
+    /// Perform a end-to-end third-party merge synchronization (short lock snapshot -> lock-out transfer -> short lock atomic application).
     async fn synchronize(&self, cancellation: CancellationToken) -> AppResult<SyncRunReport>;
 
-    /// 上次同步出现 `OutcomeUnknown` 时执行只读核对，不盲目重放写操作。
+    /// Last time, during the synchronization process, `OutcomeUnknown` occurred. At that time, a read-only check was performed to prevent any accidental reexecution of write operations.
     async fn verify_unknown_outcome(
         &self,
         cancellation: CancellationToken,
     ) -> AppResult<SyncStatusSnapshot>;
 
-    /// 按用户选定策略解决单条实体冲突并同步推进基线。
+    /// Resolve conflicts for individual entities based on the policies selected by users, while simultaneously updating the baseline.
     async fn resolve_conflict(
         &self,
         entity_id: String,
@@ -74,7 +76,7 @@ pub trait ConfigurationSyncRepository: Send + Sync + 'static {
         cancellation: CancellationToken,
     ) -> AppResult<SyncRunReport>;
 
-    /// 校验当前同步口令后，用新口令重新包裹密钥信封与远端加密载荷。
+    /// After verifying the current synchronization password, use the new password to re-encrypt the key envelope and the encrypted payload with the remote server.
     async fn change_passphrase(
         &self,
         current_passphrase: Zeroizing<String>,
@@ -82,22 +84,22 @@ pub trait ConfigurationSyncRepository: Send + Sync + 'static {
         cancellation: CancellationToken,
     ) -> AppResult<SyncRunReport>;
 
-    /// 停用本机同步并按需清理本机保存的远端认证凭据，不影响任何本地配置或远端文件。
+    /// Disable local synchronization and clean up any locally stored credentials as needed. This will not affect any local configurations or remote files.
     async fn disable(&self, clear_credentials: bool) -> AppResult<SyncStatusSnapshot>;
 
-    /// 关闭从旧版 Git 同步迁移而来的一次性过渡提示。
+    /// Disables the one-time transition warning that occurs when syncing from older versions of Git.
     async fn dismiss_legacy_git_notice(&self) -> AppResult<()>;
 
-    /// 生成一条高熵、人类易读的 24 位分组恢复码（如 `KRM1-XXXX-XXXX-XXXX-XXXX-XXXX`）。
+    /// Generate a 24-digit recovery code that is easy for humans to understand and read. This code should be high in entropy, such as `KRM1-XXXX-XXXX-XXXX-XXXX-XXXX`.
     async fn generate_recovery_code(&self) -> AppResult<Zeroizing<String>>;
 
-    /// 打开系统原生目录选择器以选取同步文件夹；无界面或取消时返回 `Ok(None)`。
+    /// Open the system's native directory selector to select the synchronization folder; return to `Ok(None)` if there is no interface or cancel operation.
     async fn pick_sync_folder(&self) -> AppResult<Option<String>> {
         Ok(None)
     }
 }
 
-/// 桌面 UI 与后台自动同步共用的应用服务句柄，内置写操作单飞互斥门禁。
+/// The application service handle used for both the desktop UI and the background automatic synchronization is designed to ensure exclusive access during write operations.
 #[derive(Clone)]
 pub struct ConfigurationSyncService {
     repository: Arc<dyn ConfigurationSyncRepository>,
@@ -105,7 +107,7 @@ pub struct ConfigurationSyncService {
 }
 
 impl ConfigurationSyncService {
-    /// 注入统一同步仓储，使界面手动操作与后台自动同步共享同一单飞锁与状态口径。
+    /// Data is synchronized into the unified storage system, ensuring that both manual interface operations and backend automatic processes use the same lock mechanism and status indicators.
     pub fn new(repository: Arc<dyn ConfigurationSyncRepository>) -> Self {
         Self {
             repository,
@@ -113,12 +115,12 @@ impl ConfigurationSyncService {
         }
     }
 
-    /// 读取权威同步状态快照，不阻塞于后台同步锁。
+    /// Read the snapshot of the authoritative synchronization status without blocking the background synchronization lock.
     pub async fn status(&self) -> AppResult<SyncStatusSnapshot> {
         self.repository.status().await
     }
 
-    /// 校验参数后探测远端连通性与是否已有加密同步空间。
+    /// After verifying the parameters, check whether remote connectivity is established and whether there is already an encrypted synchronization space available.
     ///
     /// @author kongweiguang
     pub async fn probe(
@@ -138,7 +140,7 @@ impl ConfigurationSyncService {
             .await
     }
 
-    /// 校验配置、口令与本地可写门禁后启用同步并完成首次对齐。
+    /// After verifying the configuration, password settings, and enabling the writable local gate, synchronization can be completed, and the initial alignment is achieved.
     ///
     /// @author kongweiguang
     pub async fn setup_and_enable(
@@ -182,7 +184,7 @@ impl ConfigurationSyncService {
         }
     }
 
-    /// 更新同步偏好设置；不中断正在进行的读取，但与同步写操作串行避免基线竞争。
+    /// Update synchronization preferences. This does not interrupt ongoing reads, but ensures that synchronization write operations are executed in a serial manner to avoid conflicts with existing data.
     ///
     /// @author kongweiguang
     pub async fn update_preferences(
@@ -194,7 +196,7 @@ impl ConfigurationSyncService {
         self.repository.update_preferences(preferences).await
     }
 
-    /// 显式执行一次完整同步；在只读、未启用、存在冲突或结果未知时拦截并返回清晰原因。
+    /// Explicitly performs a full synchronization operation. Intercepts and returns detailed error messages when the operation is read-only, not enabled, involves conflicts, or the result is unknown.
     ///
     /// @author kongweiguang
     pub async fn synchronize(&self, cancellation: CancellationToken) -> AppResult<SyncRunReport> {
@@ -202,7 +204,7 @@ impl ConfigurationSyncService {
         self.synchronize_locked(cancellation).await
     }
 
-    /// 供后台自动同步使用的非阻塞入口；若已有手动同步在途则立即让出而不排队堆积。
+    /// It serves as a non-blocking entry point for automatic synchronization at the backend. If there is already a manual synchronization process in progress, this entry point will be immediately released without causing any delays or delays in the synchronization process.
     ///
     /// @author kongweiguang
     pub async fn try_background_synchronize(
@@ -216,7 +218,7 @@ impl ConfigurationSyncService {
         Ok(Some(report))
     }
 
-    /// 在结果未知状态执行只读回读核对，确认远端与本地一致后才解除写入封锁。
+    /// Perform read-back in the unknown result state. Only after confirming that the remote and local states are consistent can the write lock be lifted.
     ///
     /// @author kongweiguang
     pub async fn verify_unknown_outcome(
@@ -227,7 +229,7 @@ impl ConfigurationSyncService {
         self.repository.verify_unknown_outcome(cancellation).await
     }
 
-    /// 按用户显式选择解决单条并发冲突。
+    /// You can explicitly choose to resolve individual concurrency conflicts based on user selection.
     ///
     /// @author kongweiguang
     pub async fn resolve_conflict(
@@ -256,7 +258,7 @@ impl ConfigurationSyncService {
             .await
     }
 
-    /// 修改同步口令并重新包裹远端加密信封。
+    /// Modify the synchronization password and re-wrap the encrypted envelope for transmission.
     ///
     /// @author kongweiguang
     pub async fn change_passphrase(
@@ -290,28 +292,28 @@ impl ConfigurationSyncService {
             .await
     }
 
-    /// 停用同步；不删除本机业务数据，也不删除远端已有备份。
+    /// Synchronization will be disabled. Neither the local business data nor the existing backups on the remote server will be deleted.
     pub async fn disable(&self, clear_credentials: bool) -> AppResult<SyncStatusSnapshot> {
         let _guard = self.operation_gate.lock().await;
         self.repository.disable(clear_credentials).await
     }
 
-    /// 关闭老 Git 同步迁移后的一次性过渡提示。
+    /// Closed the one-time transition prompt that appeared after the old Git synchronization migration was completed.
     pub async fn dismiss_legacy_git_notice(&self) -> AppResult<()> {
         self.repository.dismiss_legacy_git_notice().await
     }
 
-    /// 生成新的高熵 24 位分组恢复码。
+    /// A new 24-bit group recovery code with high entropy is generated.
     pub async fn generate_recovery_code(&self) -> AppResult<Zeroizing<String>> {
         self.repository.generate_recovery_code().await
     }
 
-    /// 调用系统目录选择器选取本地同步文件夹。
+    /// Call the system directory selector to select the local synchronization folder.
     pub async fn pick_sync_folder(&self) -> AppResult<Option<String>> {
         self.repository.pick_sync_folder().await
     }
 
-    /// 在持有单飞互斥锁的情况下完成前置门禁检查与同步执行。
+    /// Complete the pre-gate checks and synchronous execution while holding the single-threaded mutual exclusion lock.
     async fn synchronize_locked(
         &self,
         cancellation: CancellationToken,

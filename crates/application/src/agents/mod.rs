@@ -1,4 +1,4 @@
-//! Agent 会话用例端口与跨界 DTO。
+//! Agent session use-case ports and cross-boundary DTOs.
 //!
 //! @author kongweiguang
 
@@ -39,7 +39,7 @@ pub use repository::{
 pub use session_matching::find_reusable_agent_session;
 pub use session_service::AgentSessionService;
 
-/// 右栏历史的显示范围；归档是过滤视图，不执行物理删除。
+/// Display scope of the right-rail history; archiving is a filtered view and performs no physical deletion.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -50,7 +50,7 @@ pub enum AgentHistoryMode {
     Archived,
 }
 
-/// 历史按会话归属筛选；保留候选字段以兼容调用方，但筛选不依据它隐藏会话或重绑目标。
+/// History is filtered by session ownership; the candidate field is kept for caller compatibility, but filtering never hides sessions or rebinds targets based on it.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -60,7 +60,7 @@ pub struct AgentHistoryRequest {
     pub mode: AgentHistoryMode,
 }
 
-/// 同时返回全量 session 供切换器使用，以及经过 application 规则筛选的历史身份。
+/// Returns both the full session list for the switcher and the history identities filtered by application rules.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,7 +72,7 @@ pub struct AgentHistoryProjection {
     pub archived_count: usize,
 }
 
-/// 从历史启动定义新会话；source 仅提供配置快照，目标、ID 和 workspace 均重新创建。
+/// Defines a new session from history; the source only provides a configuration snapshot while target, ID, and workspace are all recreated.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -81,11 +81,11 @@ pub struct CreateAgentSessionFromHistoryRequest {
     pub title: Option<String>,
     pub scope: AgentSessionScope,
     pub target: AgentTargetBinding,
-    /// 传给新 PTY 的首帧色盘，在 CLI 首次读取 OSC 颜色前生效。
+    /// First-frame palette passed to the new PTY, effective before the CLI first reads OSC colors.
     pub initial_palette: Option<TerminalPalette>,
 }
 
-/// 以调用方读取到的标题作为前置值，避免并发改名覆盖其他窗口的新标题。
+/// Uses the title read by the caller as the precondition so concurrent renames never overwrite another window's newer title.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -95,7 +95,7 @@ pub struct RenameAgentSessionTitleRequest {
     pub title: String,
 }
 
-/// 新建 Agent 请求可携带显式 launcher 意图；启动前从最新已验证配置解析并固化快照。
+/// A new-Agent request may carry an explicit launcher intent; it is resolved from the latest validated configuration and frozen into a snapshot before launch.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,26 +103,26 @@ pub struct CreateAgentSessionRequest {
     pub title: Option<String>,
     pub scope: AgentSessionScope,
     pub target: AgentTargetBinding,
-    /// 显式选择只影响本次新建；application 会按最新配置重新验证，缺失时不回退。
+    /// The explicit selection affects only this creation; the application re-validates against the latest configuration and never falls back when missing.
     pub launcher_key: Option<AgentLauncherKey>,
-    /// 传给新 PTY 的首帧色盘，在 CLI 首次读取 OSC 颜色前生效。
+    /// First-frame palette passed to the new PTY, effective before the CLI first reads OSC colors.
     pub initial_palette: Option<TerminalPalette>,
 }
 
-/// 当前配置中可供新建界面选择的启动项；命令只经显式展示读取器返回，不进入选项或 Debug 投影。
+/// Launch entries selectable in the creation UI from the current configuration; commands are only returned through the explicit display reader and never enter options or Debug projections.
 ///
 /// @author kongweiguang
 #[derive(Clone, PartialEq, Eq)]
 pub struct AgentLauncherCatalog {
     pub selected_key: AgentLauncherKey,
     pub options: Vec<AgentLauncherOption>,
-    /// `None` 代表当前执行环境未接入探测器；Custom 启动器不参与 builtin 检查。
+    /// `None` means the current execution environment has no probe wired in; Custom launchers do not participate in builtin checks.
     pub installations: Option<Vec<AgentLauncherInstallation>>,
     legacy_custom_commands: Vec<(AgentLauncherKey, String)>,
 }
 
 impl fmt::Debug for AgentLauncherCatalog {
-    /// 自定义命令可能包含任意用户文本，调试信息仅说明兼容数据已存在而不输出正文。
+    /// Custom commands may contain arbitrary user text, so debug output only notes that compatibility data exists without printing the content.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -137,8 +137,8 @@ impl fmt::Debug for AgentLauncherCatalog {
 }
 
 impl AgentLauncherCatalog {
-    /// main 的启动命令提示需要用户配置原文；显式读取避免命令进入普通选项、日志或外部协议投影。
-    /// 返回值仅用于本地 UI 展示，执行仍由应用层按最新配置重新解析与校验。
+    /// main's launch command hint needs the user's original configuration text; the explicit read keeps commands out of ordinary options, logs, and external protocol projections.
+    /// The return value is only for local UI display; execution is still re-resolved and validated by the application layer against the latest configuration.
     ///
     /// @author kongweiguang
     pub fn custom_command_for_display(&self, key: &AgentLauncherKey) -> Option<&str> {
@@ -148,7 +148,7 @@ impl AgentLauncherCatalog {
             .map(|(_, command)| command.as_str())
     }
 
-    /// 以 provider 身份读取当前快照；未探测或 Custom 返回 None，不推断已安装状态。
+    /// Reads the current snapshot by provider identity; unprobed or Custom entries return None without inferring installation status.
     ///
     /// @author kongweiguang
     pub fn installation_for(&self, provider: AgentProvider) -> Option<bool> {
@@ -159,7 +159,7 @@ impl AgentLauncherCatalog {
             .map(|installation| installation.installed)
     }
 
-    /// 在不向 UI 或 MCP 调用方返回命令正文的前提下匹配旧版 Custom 会话。
+    /// Matches legacy Custom sessions without returning command contents to UI or MCP callers.
     ///
     /// @author kongweiguang
     pub fn matches_legacy_custom_launch(
@@ -176,7 +176,7 @@ impl AgentLauncherCatalog {
     }
 }
 
-/// 安全的 Launcher 选择项仅公开稳定身份、provider 和用户可见名称。
+/// A safe Launcher option exposes only the stable identity, provider, and user-visible name.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,7 +186,7 @@ pub struct AgentLauncherOption {
     pub label: String,
 }
 
-/// 内置 provider 的只读可执行项探测结果；不包含 CLI 输出、参数或配置正文。
+/// Read-only executable probe result for a builtin provider; contains no CLI output, arguments, or configuration contents.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,51 +195,51 @@ pub struct AgentLauncherInstallation {
     pub installed: bool,
 }
 
-/// 保留用例实现中的语义名称，同时让所有入口共享一个请求类型。
+/// Keeps the semantic names used in the use-case implementation while letting all entries share one request type.
 pub type CreateSelectedAgentSessionRequest = CreateAgentSessionRequest;
 
-/// 保存的恢复定义是否可作为显式继续入口；不代表本机已安装对应 CLI 或启动环境可用。
+/// Whether the saved resume definition qualifies as an explicit continue entry; it does not imply the CLI is installed locally or the launch environment is available.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentResumeCapability {
-    /// 当前 provider 文档和恢复定义均通过静态策略校验。
+    /// Both the current provider document and resume definition pass static policy validation.
     Supported,
-    /// 当前有效 provider 文档明确声明不支持恢复。
+    /// The current valid provider document explicitly declares resume unsupported.
     Unsupported,
-    /// 文档缺失、损坏或定义未通过静态校验，暂不能确认能力。
+    /// The document is missing or corrupt, or the definition fails static validation, so capability cannot be confirmed yet.
     MetadataUnavailable,
 }
 
-/// Agent 查询视图保留业务身份、运行期 CLI terminal、恢复能力和未确认恢复状态。
+/// The Agent query view retains business identity, the runtime CLI terminal, resume capability, and unconfirmed resume state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSessionView {
     pub session: AgentSession,
     pub terminal: Option<SessionInfo>,
-    /// CLI 已收到启动确认、但 session/provider 还未完成读回核对时保留其真实 owner。
+    /// Keeps the real owner when the CLI has acknowledged launch but session/provider read-back verification has not completed.
     pub resume_recovery: Option<AgentResumeRecovery>,
-    /// 只投影已持久化且静态合法的恢复定义，不探测当前 CLI、profile 或外部进程。
+    /// Projects only persisted and statically valid resume definitions; never probes the current CLI, profile, or external processes.
     pub resume_capability: AgentResumeCapability,
 }
 
-/// 一次已启动但尚未从 session 与 provider 文件确认提交结果的恢复操作。
+/// A resume operation that has launched but whose commit result has not yet been confirmed from the session and provider files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentResumeRecovery {
     pub terminal_session_id: SessionId,
     pub status: AgentResumeRecoveryStatus,
 }
 
-/// Pending 表示已知需要重试元数据提交；Unknown 表示存储结果或读回状态不一致。
+/// Pending means the metadata commit is known to need retry; Unknown means the storage result or read-back state is inconsistent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentResumeRecoveryStatus {
     Pending,
     Unknown,
 }
 
-/// MCP 与其它查询边界可安全消费的 Agent 记录；不含 launch env，并携带未确认的恢复 owner。
+/// An Agent record safe for MCP and other query boundaries to consume; excludes the launch env and carries the unconfirmed resume owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSessionRecordProjection {
     pub session: AgentSessionRecordSessionProjection,
     pub provider: Option<AgentProviderSession>,
-    /// ACK 后尚未能确认 session/provider 提交结果时，保留原 CLI owner 与恢复状态。
+    /// Preserves the original CLI owner and resume state when the session/provider commit result cannot yet be confirmed after the ACK.
     pub resume_recovery: Option<AgentResumeRecovery>,
     pub target_binding: Option<AgentTargetBindingContextProjection>,
     pub mcp_endpoint: Option<AgentMcpEndpointContextProjection>,
@@ -247,7 +247,7 @@ pub struct AgentSessionRecordProjection {
     pub diagnostics: Vec<AgentSessionRecordDiagnostic>,
 }
 
-/// 会话主记录的安全字段；运行时环境变量不属于可查询 MCP 记录。
+/// Safe fields of the session master record; runtime environment variables are not part of queryable MCP records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSessionRecordSessionProjection {
     pub schema_version: u32,
@@ -265,7 +265,7 @@ pub struct AgentSessionRecordSessionProjection {
     pub target: Option<AgentTargetBinding>,
 }
 
-/// CLI 恢复快照只暴露旧记录字段，不把进程环境中的秘密带入 MCP。
+/// The CLI resume snapshot exposes only legacy record fields and never carries secrets from the process environment into MCP.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSessionLaunchProjection {
     pub command_label: String,
@@ -274,7 +274,7 @@ pub struct AgentSessionLaunchProjection {
     pub cwd: String,
 }
 
-/// 已验证的 `context/target-binding.json` 查询投影。
+/// Validated query projection of `context/target-binding.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentTargetBindingContextProjection {
     pub schema_version: u32,
@@ -285,7 +285,7 @@ pub struct AgentTargetBindingContextProjection {
     pub generated_at: String,
 }
 
-/// 持久 target-binding context 中与旧记录兼容的绑定字段。
+/// Binding fields in the persisted target-binding context that stay compatible with legacy records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentTargetBindingContextBindingProjection {
     pub binding_id: Option<String>,
@@ -300,14 +300,14 @@ pub struct AgentTargetBindingContextBindingProjection {
     pub shell: Option<String>,
 }
 
-/// Agent 自身的真实 CLI terminal 摘要，与用户首选 target 分开保存。
+/// Summary of the Agent's own real CLI terminal, stored separately from the user's preferred target.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentTerminalContextProjection {
     pub session_id: Option<String>,
     pub status: String,
 }
 
-/// 已验证的 `context/mcp-endpoint.json` 查询投影。
+/// Validated query projection of `context/mcp-endpoint.json`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentMcpEndpointContextProjection {
     pub schema_version: u32,
@@ -318,7 +318,7 @@ pub struct AgentMcpEndpointContextProjection {
     pub generated_at: String,
 }
 
-/// 与 Agent workspace 关联的关键受管文件路径。
+/// Key managed file paths associated with the Agent workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSessionPathsProjection {
     pub workspace_root: String,
@@ -328,7 +328,7 @@ pub struct AgentSessionPathsProjection {
     pub context: AgentSessionContextPathsProjection,
 }
 
-/// Agent context 目录中的固定文件路径集合。
+/// The fixed set of file paths inside the Agent context directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSessionContextPathsProjection {
     pub target_binding_json: String,
@@ -337,7 +337,7 @@ pub struct AgentSessionContextPathsProjection {
     pub workspace_snapshot_json: String,
 }
 
-/// 持久文档异常以稳定诊断返回，不把解析器原文或用户正文附加到错误中。
+/// Persistent document failures are returned as stable diagnostics without attaching parser output or user contents to the error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSessionRecordDiagnostic {
     pub path: Option<String>,
@@ -347,31 +347,31 @@ pub struct AgentSessionRecordDiagnostic {
     pub column: Option<usize>,
 }
 
-/// 目标解析结果同时保留失效状态和旧 SessionId，调用方不得用其它 Tab 替代。
+/// The target resolution result preserves both the stale state and the old SessionId; callers must not substitute another tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentTargetResolution {
     pub agent_session_id: AgentSessionId,
     pub binding: AgentTargetBinding,
     pub resolved_session_id: Option<SessionId>,
     pub status: AgentTargetLiveStatus,
-    /// 目标状态本次被用例核验的 Unix 毫秒时间，不从缺失的历史字段造值。
+    /// Unix millisecond time when the use case verified the target status; never fabricated from missing historical fields.
     pub observed_at_ms: u64,
 }
 
-/// Agent 当前上下文快照；失效或未绑定时 snapshot 为空，不能隐式读取活动终端。
+/// The Agent's current context snapshot; when stale or unbound the snapshot is empty — the active terminal is never read implicitly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentTargetContext {
     pub session: AgentSessionView,
     pub record: AgentSessionRecordProjection,
     pub target: AgentTargetResolution,
     pub snapshot: Option<PlainTextSnapshot>,
-    /// 终端引擎在脱敏前实际捕获的 UTF-8 字节数，兼容外部快照契约。
+    /// UTF-8 byte count actually captured by the terminal engine before redaction, compatible with the external snapshot contract.
     pub captured_bytes: usize,
-    /// 终端文本是否按常见凭据形式脱敏，供调用方和 context 文件准确标注。
+    /// Whether the terminal text is redacted against common credential shapes, so callers and context files can label it accurately.
     pub redacted: bool,
 }
 
-/// 已脱敏的终端输出与目标身份；只用于更新 Agent 工作区中的 snapshot context。
+/// Redacted terminal output with target identity; only used to update the snapshot context in the Agent workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentTerminalSnapshotRequest {
     pub agent_session_id: AgentSessionId,
@@ -382,7 +382,7 @@ pub struct AgentTerminalSnapshotRequest {
     pub redacted: bool,
 }
 
-/// Agent 侧已脱敏且按 UTF-8 字节预算裁剪的临时文本预览，不写入 workspace。
+/// A transient Agent-side text preview, redacted and trimmed to the UTF-8 byte budget, never written to the workspace.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -393,7 +393,7 @@ pub struct AgentTextPreview {
 }
 
 impl fmt::Debug for AgentTextPreview {
-    /// 预览正文仍可能包含用户上下文，调试输出仅提供长度和安全状态。
+    /// The preview content may still carry user context, so debug output only provides length and safety status.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -407,7 +407,7 @@ impl fmt::Debug for AgentTextPreview {
     }
 }
 
-/// 用户确认后要发送到指定 Agent CLI 的精确文本和 terminal 代次，不含隐式目标查找。
+/// The exact text and terminal generation to send to the designated Agent CLI after user confirmation, with no implicit target lookup.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -419,7 +419,7 @@ pub struct SendAgentCommandRequest {
 }
 
 impl fmt::Debug for SendAgentCommandRequest {
-    /// 多行提示或命令输出可能包含用户数据，禁止在日志中回显正文。
+    /// Multi-line prompts or command output may contain user data; echoing the content in logs is forbidden.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -437,7 +437,7 @@ impl fmt::Debug for SendAgentCommandRequest {
     }
 }
 
-/// 终端完整接收的字节数；只代表 Paste+Enter 输入被 writer ACK，不代表 Agent 已执行或理解。
+/// Bytes fully accepted by the terminal; only means the Paste+Enter input was ACKed by the writer, not that the Agent executed or understood it.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -445,19 +445,19 @@ pub struct AgentTextSubmissionReceipt {
     pub acknowledged_bytes: usize,
 }
 
-/// Agent 业务用例端口；所有操作显式接收取消令牌，避免默认包装误报中途可取消。
+/// Agent business use-case port; all operations take an explicit cancellation token so default wrappers never falsely claim mid-flight cancellability.
 ///
 /// @author kongweiguang
 #[async_trait]
 pub trait AgentService: Send + Sync {
-    /// 同步 live MCP endpoint 到当前运行的受管 workspace；归档或自定义文件不属于该更新范围。
+    /// Syncs the live MCP endpoint into currently running managed workspaces; archived or custom files are outside this update scope.
     async fn configure_mcp_endpoint(
         &self,
         endpoint: Option<String>,
         cancellation: CancellationToken,
     ) -> AppResult<()>;
 
-    /// 查询当前已验证设置中的 Launcher 选项；catalog 不探测 CLI 是否已安装。
+    /// Queries Launcher options in the currently validated settings; the catalog does not probe whether CLIs are installed.
     ///
     /// @author kongweiguang
     async fn launcher_catalog(
@@ -465,7 +465,7 @@ pub trait AgentService: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<AgentLauncherCatalog>;
 
-    /// 只更新全局 selected key，并以读取时的 settings revision 做 CAS 保存。
+    /// Updates only the global selected key, saving with CAS against the settings revision captured at read time.
     ///
     /// @author kongweiguang
     async fn select_launcher(
@@ -474,52 +474,52 @@ pub trait AgentService: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<AgentLauncherCatalog>;
 
-    /// 创建受管会话和 CLI terminal；启动成功后若后续失败，实现在返回前必须回收半成品。
+    /// Creates the managed session and CLI terminal; if a later step fails after a successful launch, the implementation must reclaim the partial result before returning.
     async fn create(
         &self,
         request: CreateAgentSessionRequest,
         cancellation: CancellationToken,
     ) -> AppResult<AgentSessionView>;
 
-    /// 列出历史会话及当前运行态关联，取消后不得返回陈旧列表。
+    /// Lists historical sessions with their current runtime associations; after cancellation a stale list must not be returned.
     async fn list(&self, cancellation: CancellationToken) -> AppResult<Vec<AgentSessionView>>;
 
-    /// 按右栏归属计算历史视图及数量；候选变化不隐藏同一归属的会话，也不触发目标重绑。
+    /// Computes the history view and counts by right-rail ownership; candidate changes neither hide sessions of the same ownership nor trigger target rebinding.
     async fn history(
         &self,
         request: AgentHistoryRequest,
         cancellation: CancellationToken,
     ) -> AppResult<AgentHistoryProjection>;
 
-    /// 从某条历史会话的启动定义创建全新 AgentSession，不复用旧 CLI 或 provider 会话 ID。
+    /// Creates a brand-new AgentSession from a historical session's launch definition without reusing the old CLI or provider session ID.
     async fn create_from_history(
         &self,
         request: CreateAgentSessionFromHistoryRequest,
         cancellation: CancellationToken,
     ) -> AppResult<AgentSessionView>;
 
-    /// 使用标题 CAS 持久化改名；仓储冲突交由调用方保留草稿并显式重试。
+    /// Persists renames with title CAS; on repository conflict the caller keeps the draft and retries explicitly.
     async fn rename_title(
         &self,
         request: RenameAgentSessionTitleRequest,
         cancellation: CancellationToken,
     ) -> AppResult<AgentSessionView>;
 
-    /// 读取单个 Agent 会话；未找到时返回 not_found，不退回其它历史条目。
+    /// Reads a single Agent session; returns not_found when missing instead of falling back to other history entries.
     async fn get(
         &self,
         agent_session_id: AgentSessionId,
         cancellation: CancellationToken,
     ) -> AppResult<AgentSessionView>;
 
-    /// 显式继续会话；存储结果未确认时保留已启动 owner，并通过 view 暴露可恢复状态。
+    /// Explicitly continues a session; when the storage result is unconfirmed it keeps the launched owner and exposes the recoverable state through the view.
     async fn resume(
         &self,
         agent_session_id: AgentSessionId,
         cancellation: CancellationToken,
     ) -> AppResult<AgentSessionView>;
 
-    /// 继续会话时先把 Root 当前色盘装入 PTY engine，避免恢复后的 CLI 启动时查询到旧默认色。
+    /// When continuing a session, first installs Root's current palette into the PTY engine so the resumed CLI does not query stale default colors at startup.
     ///
     /// @author kongweiguang
     async fn resume_with_palette(
@@ -536,7 +536,7 @@ pub trait AgentService: Send + Sync {
         self.resume(agent_session_id, cancellation).await
     }
 
-    /// 只核对已有恢复事务；缺省实现让外部 adapter 保持兼容且不会误调用继续启动。
+    /// Only verifies existing resume transactions; the default implementation keeps external adapters compatible and never mistakenly triggers a continue-launch.
     ///
     /// @author kongweiguang
     async fn reconcile_resume(
@@ -549,14 +549,14 @@ pub trait AgentService: Send + Sync {
         ))
     }
 
-    /// 归档会话并保留 session 文件和自定义上下文；关闭提交开始后须返回实际终态。
+    /// Archives the session while keeping the session file and custom context; once close-commit starts it must return the actual terminal state.
     async fn archive(
         &self,
         agent_session_id: AgentSessionId,
         cancellation: CancellationToken,
     ) -> AppResult<AgentSessionView>;
 
-    /// 仅在用户显式请求时绑定首选目标；普通 Tab 切换不得调用此用例。
+    /// Binds the preferred target only on explicit user request; ordinary tab switching must not invoke this use case.
     async fn bind_preferred_target(
         &self,
         agent_session_id: AgentSessionId,
@@ -564,14 +564,14 @@ pub trait AgentService: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<AgentSessionView>;
 
-    /// 返回首选 target 的 live/stale 状态，不会搜索或替换其它会话。
+    /// Returns the live/stale status of the preferred target without searching for or substituting other sessions.
     async fn resolve_preferred_target(
         &self,
         agent_session_id: AgentSessionId,
         cancellation: CancellationToken,
     ) -> AppResult<AgentTargetResolution>;
 
-    /// 读取 Agent 元数据与指定目标的有界快照；失效目标不提供替代输出。
+    /// Reads Agent metadata and a bounded snapshot of the designated target; stale targets get no substitute output.
     async fn target_context(
         &self,
         agent_session_id: AgentSessionId,
@@ -579,7 +579,7 @@ pub trait AgentService: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<AgentTargetContext>;
 
-    /// 创建只存在于当前确认流程的脱敏预览；只读校验 Agent 记录，不读取首选终端或启动 CLI。
+    /// Creates a redacted preview that exists only within the current confirmation flow; validates the Agent record read-only without reading the preferred terminal or launching the CLI.
     ///
     /// @author kongweiguang
     async fn preview_text(
@@ -590,7 +590,7 @@ pub trait AgentService: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<AgentTextPreview>;
 
-    /// 将用户确认的多行预览原文原子提交到指定 Agent CLI；未知 ACK 由 caller 查询，不自动重放。
+    /// Atomically submits the user-confirmed multi-line preview text to the designated Agent CLI; unknown ACKs are queried by the caller, never replayed automatically.
     ///
     /// @author kongweiguang
     async fn send_command_block_text(
@@ -599,7 +599,7 @@ pub trait AgentService: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<AgentTextSubmissionReceipt>;
 
-    /// 将调用方已脱敏的实际 session 快照写入对应 Agent context 文件。
+    /// Writes the caller-redacted actual session snapshot into the corresponding Agent context file.
     async fn record_terminal_snapshot(
         &self,
         request: AgentTerminalSnapshotRequest,

@@ -1,4 +1,4 @@
-//! 终端通知策略的后台、阈值、脱敏和跨事件冷却回归。
+//! Regression tests for terminal notification policy: backgrounding, thresholds, redaction, and cross-event cooldown.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ use kerminal_domain::{
     connections::RemoteShellDialect, identity::SessionId, sessions::SessionOwner,
 };
 
-/// 四种信号都必须绑定同一 SessionId 和当前代次，重连或目标变化时不能触发宿主副作用。
+/// All four signals must bind the same SessionId and current generation; reconnects or target changes must not trigger host side effects.
 ///
 /// @author kongweiguang
 #[test]
@@ -98,7 +98,7 @@ struct RecordingPort {
 
 #[async_trait]
 impl NotificationPort for RecordingPort {
-    /// 记录实际交付 payload，让测试同时验证过滤和系统通知边界。
+    /// Record the actually delivered payload so the test verifies filtering and system notification boundaries at once.
     ///
     /// @author kongweiguang
     async fn send(&self, payload: NotificationPayload) -> AppResult<()> {
@@ -110,7 +110,7 @@ impl NotificationPort for RecordingPort {
     }
 }
 
-/// 终端通知始终受后台限制；同一 session 的不同事件共享至少三秒冷却。
+/// Terminal notifications are always background-limited; different events of the same session share at least a three-second cooldown.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -184,7 +184,7 @@ async fn terminal_events_respect_background_policy_and_session_cooldown() {
     assert!(!sent[0].body.contains("secret"));
 }
 
-/// 饱和时拒绝新键，避免大量短命会话挤掉仍受三秒冷却保护的首个会话。
+/// When saturated, reject new keys so masses of short-lived sessions cannot crowd out the first session still protected by the three-second cooldown.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -232,14 +232,14 @@ async fn terminal_cooldown_survives_full_reservation_table() {
         .notify(event(first), WindowVisibility::Hidden)
         .await
         .expect("original cooldown");
-    // 慢机器若已经超过真实冷却期，不能把过期后的合法发送误报为回归。
+    // On slow machines the real cooldown may already have elapsed; a legitimate send after expiry must not be misreported as a regression.
     if started.elapsed() < Duration::from_secs(3) {
         assert_eq!(overflow, NotificationDisposition::Throttled);
         assert_eq!(original, NotificationDisposition::Throttled);
     }
 }
 
-/// 只有已注入的终端设置允许符合阈值的命令和 notification 模式响铃；零秒表示关闭。
+/// Only injected terminal settings allow threshold-matching commands and notification-mode bells; zero seconds means disabled.
 ///
 /// @author kongweiguang
 #[tokio::test]

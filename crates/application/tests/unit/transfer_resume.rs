@@ -1,4 +1,4 @@
-//! 同记录续传的状态、所有权与写前门禁回归。
+//! State, ownership, and pre-write gate regression of same-record resume.
 //!
 //! @author kongweiguang
 
@@ -56,17 +56,17 @@ struct ResumeBackend {
 
 #[async_trait]
 impl TransferBackend for ResumeBackend {
-    /// 受控后端只验证队列约束，不执行任何真实文件或网络操作。
+    /// The controlled backend only verifies queue constraints and performs no real file or network operations.
     fn supports(&self, _request: &TransferRequest) -> bool {
         true
     }
 
-    /// 固定使用 SFTP 策略以验证设置变化不会替换原任务快照。
+    /// Pin the SFTP strategy to verify settings changes never replace the original task snapshot.
     fn uses_sftp_policy(&self, _request: &TransferRequest) -> bool {
         true
     }
 
-    /// 首轮发布可核对暂存并等待暂停；续传在确认全部字节后提供完整摘要。
+    /// The first round publishes verifiable staging and waits for pause; resume provides the full summary after confirming all bytes.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -192,11 +192,11 @@ struct SwitchableRepository {
 
 #[async_trait]
 impl TransferRecoveryRepository for SwitchableRepository {
-    /// 读取仍交给真实内存实现，以隔离写入门禁的失败场景。
+    /// Reads still go to the real in-memory implementation, isolating failure scenarios of the write gate.
     async fn list(&self, token: CancellationToken) -> AppResult<Vec<TransferRecoveryRecord>> {
         self.inner.list(token).await
     }
-    /// 在测试指定时拒绝完整保存，确保失败不会启动新 worker。
+    /// Refuse full save when the test specifies, ensuring failure never starts a new worker.
     async fn upsert(
         &self,
         record: TransferRecoveryRecord,
@@ -207,15 +207,15 @@ impl TransferRecoveryRepository for SwitchableRepository {
         }
         self.inner.upsert(record, token).await
     }
-    /// 删除沿用内存仓储，避免替身改变生命周期语义。
+    /// Deletion uses the in-memory repository as-is, preventing the double from altering lifecycle semantics.
     async fn remove(&self, id: &TransferId, token: CancellationToken) -> AppResult<()> {
         self.inner.remove(id, token).await
     }
-    /// 显式代理归档接口，避免替身屏蔽业务约束。
+    /// Explicitly proxy the archive interface, preventing the double from masking business constraints.
     async fn archive(&self, id: &TransferId, token: CancellationToken) -> AppResult<()> {
         self.inner.archive(id, token).await
     }
-    /// 显式代理归档分页，保持仓储契约完整。
+    /// Explicitly proxy archive paging, keeping the repository contract complete.
     async fn list_archived(
         &self,
         cursor: Option<TransferId>,
@@ -226,7 +226,7 @@ impl TransferRecoveryRepository for SwitchableRepository {
     }
 }
 
-/// 每项测试拥有独立的后端闸门和仓储，不触碰用户配置或共享目录。
+/// Each test owns independent backend gates and repositories, never touching user configuration or shared directories.
 ///
 /// @author kongweiguang
 fn fixture(
@@ -240,7 +240,7 @@ fn fixture(
     fixture_with_checkpoint(shutdown_timeout, Some("b".repeat(64)), 40)
 }
 
-/// 独立指定初始摘要及进度，覆盖旧断点和到达文件末尾但尚未读到 EOF 的断点。
+/// Independently specify initial summaries and progress, covering both legacy checkpoints and checkpoints that reached end-of-file without reading EOF.
 ///
 /// @author kongweiguang
 fn fixture_with_checkpoint(
@@ -290,7 +290,7 @@ fn fixture_with_checkpoint(
     (service, backend, repository, request)
 }
 
-/// 等待特定真实状态，避免以广播时间或固定延迟推断后台线程是否执行。
+/// Wait for specific real states instead of inferring background thread execution from broadcast timing or fixed delays.
 ///
 /// @author kongweiguang
 async fn wait_status(service: &TransferService, id: &TransferId, status: TransferStatus) {
@@ -306,7 +306,7 @@ async fn wait_status(service: &TransferService, id: &TransferId, status: Transfe
     .expect("status deadline");
 }
 
-/// 确认指定断点已经进入队列后再取消，避免测试调度覆盖真实的进度确认边界。
+/// Cancel only after confirming the specified checkpoint entered the queue, avoiding test scheduling covering the real progress-acknowledgement boundary.
 ///
 /// @author kongweiguang
 async fn pause(
@@ -342,7 +342,7 @@ async fn pause(
     task.id
 }
 
-/// 没有完整摘要的部分断点和 EOF 前完整长度断点均须保留、续传并在提交时补全摘要。
+/// Partial checkpoints without a full summary and pre-EOF full-length checkpoints must all be preserved, resumed, and have summaries completed at commit.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -369,7 +369,7 @@ async fn resume_accepts_checkpoints_without_complete_source_digest() {
     }
 }
 
-/// 旧完整摘要、元数据和同一偏移前缀一经确认不得被进度或回执替换。
+/// Legacy full summaries, metadata, and same-offset prefixes once confirmed must never be replaced by progress or receipts.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -421,7 +421,7 @@ async fn checkpoint_updates_cannot_replace_confirmed_evidence() {
     service.shutdown().await.unwrap();
 }
 
-/// 续传尚未启动时再取消必须保留原断点，等待该轮 worker 退出后仍可继续。
+/// Cancelling again before resume starts must preserve the original checkpoint; resumption stays possible after that worker round exits.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -482,7 +482,7 @@ async fn cancelling_queued_resume_keeps_checkpoint_for_next_resume() {
     service.shutdown().await.expect("join");
 }
 
-/// 并发继续只启动一轮，且原 ID、顺序、源配置与暂存 owner 始终不变。
+/// Concurrent continues start only one round, with original ID, ordering, source configuration, and staging owner always unchanged.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -553,7 +553,7 @@ async fn resume_preserves_identity_checkpoint_and_frozen_policy_under_concurrenc
     service.shutdown().await.expect("join");
 }
 
-/// 超时和调用 future 中止均保留同一旧句柄；迟到回执结束后才可启动新一轮。
+/// Both timeout and caller-future abort keep the same old handle; a new round may only start after the late receipt finishes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -625,7 +625,7 @@ async fn resume_retains_delayed_worker_across_timeout_and_caller_cancellation() 
     service.shutdown().await.unwrap();
 }
 
-/// 写前持久化失败保留原终态和断点，显式重试成功前不能创建新 worker。
+/// Pre-write persistence failure keeps the original terminal state and checkpoint; no new worker may be created before explicit retry succeeds.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -662,13 +662,13 @@ struct PendingCleanup;
 
 #[async_trait]
 impl TransferResourceCleanup for PendingCleanup {
-    /// 清理替身保留 owner 身份，测试只验证续传入口的拒绝。
+    /// The cleanup double keeps owner identity; the test only verifies rejection at the resume entry.
     async fn cleanup_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
 }
 
-/// 清理未完成、断点损坏和已有后继分别拒绝续传，原执行次数保持不变。
+/// Incomplete cleanup, corrupted checkpoints, and existing successors each refuse resume, with original execution counts unchanged.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -709,7 +709,7 @@ async fn resume_rejects_pending_cleanup_untrusted_checkpoint_and_successor() {
     service.shutdown().await.unwrap();
 }
 
-/// join 失败的 owner 需持续保留，后续续传和关闭都不能把异常当作已回收。
+/// Owners whose join failed must be persistently retained; neither later resume nor close may treat the exception as reclaimed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -750,7 +750,7 @@ async fn resume_retains_worker_join_failure() {
     assert!(service.shutdown().await.is_err());
 }
 
-/// 没有句柄也没有完成回执时不能假定旧线程已经退出。
+/// With neither handle nor completion receipt, never assume the old thread already exited.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -795,15 +795,15 @@ async fn resume_rejects_missing_worker_completion_evidence() {
 struct LeaseOwner;
 
 impl ExternalTargetLeaseOwner for LeaseOwner {
-    /// 所有测试 scope 均可重新 retain，隔离 HostId 校验本身。
+    /// All test scopes can be re-retained, isolating HostId validation itself.
     fn retain_scope(&self, _host_id: &HostId) -> AppResult<()> {
         Ok(())
     }
-    /// 测试 scope 无外部资源，仅遵守释放接口。
+    /// Test scopes hold no external resources and only honor the release interface.
     fn release_scope(&self, _host_id: &HostId) {}
 }
 
-/// 外部目标必须重新提供精确原 HostId，错误目标和缺失 lease 均不能启动续传。
+/// External targets must re-present the exact original HostId; wrong targets and missing leases must never start resume.
 ///
 /// @author kongweiguang
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! 验证 `::` 片段建议在注入唯一内置注册表与未注入注册表时均保持正常候选。
+//! It is recommended to verify the `::` segment both when it is injected into the built-in registry and when it is not injected into the registry. This ensures that it remains a valid candidate for selection.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ use kerminal_domain::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 对未涉及的 command port 调用显式失败，避免 fake 隐式掩盖额外依赖。
+/// Explicit failures are reported for any command ports that are not involved in the operation, thereby preventing any potential masking of additional dependencies through fake indications.
 ///
 /// @author kongweiguang
 fn unused_port<T>() -> AppResult<T> {
@@ -38,19 +38,19 @@ fn unused_port<T>() -> AppResult<T> {
     ))
 }
 
-/// 片段门禁测试只查询 Snippet 来源，历史 port 不应被访问。
+/// The snippet gate test only checks the source of the snippet; historical ports should not be accessed.
 struct UnusedHistory;
 
 #[async_trait]
 impl CommandHistoryRepository for UnusedHistory {
-    /// 门禁测试不依赖历史存储状态，固定报告可用即可。
+    /// The gate test does not rely on historical storage status; a fixed report of availability is sufficient.
     ///
     /// @author kongweiguang
     fn availability(&self) -> CommandHistoryAvailability {
         CommandHistoryAvailability::Available
     }
 
-    /// 请求已限定 Snippet 来源，历史枚举一旦发生说明门禁把范围扩大了。
+    /// The request has limited the source of Snippets. Once historical enumeration occurs, it indicates that the gate has expanded its scope.
     ///
     /// @author kongweiguang
     async fn list(
@@ -60,21 +60,21 @@ impl CommandHistoryRepository for UnusedHistory {
         unused_port()
     }
 
-    /// 建议查询不写历史。
+    /// It is recommended not to write the history information in the query results.
     ///
     /// @author kongweiguang
     async fn append(&self, _draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
         unused_port()
     }
 
-    /// 建议查询不删除历史。
+    /// It is recommended not to delete historical records during queries.
     ///
     /// @author kongweiguang
     async fn delete(&self, _entry_id: String) -> AppResult<bool> {
         unused_port()
     }
 
-    /// 建议查询不清理历史。
+    /// It is recommended not to clean up historical data.
     ///
     /// @author kongweiguang
     async fn clear(&self, _request: CommandHistoryClearRequest) -> AppResult<u64> {
@@ -82,13 +82,13 @@ impl CommandHistoryRepository for UnusedHistory {
     }
 }
 
-/// 统计目录读取次数，用于证明 commands 禁用时建议入口不触碰仓储。
+/// Count the number of times the directory is read. This helps to demonstrate that it is recommended to avoid accessing the storage mechanism when commands are disabled.
 struct CountingSnippets {
     lists: AtomicUsize,
 }
 
 impl CountingSnippets {
-    /// 从零计数开始，测试只关心本次查询是否到达仓储。
+    /// Starting from zero, the test only focuses on whether the query successfully reaches the warehouse.
     ///
     /// @author kongweiguang
     fn new() -> Self {
@@ -97,7 +97,7 @@ impl CountingSnippets {
         }
     }
 
-    /// 返回已发生的目录枚举次数，供门禁断言使用。
+    /// Returns the number of directory enumeration events that have occurred, for use in gate assertions.
     ///
     /// @author kongweiguang
     fn list_count(&self) -> usize {
@@ -107,7 +107,7 @@ impl CountingSnippets {
 
 #[async_trait]
 impl SnippetRepository for CountingSnippets {
-    /// 记录一次目录读取并返回可被 `::de` 匹配的用户片段。
+    /// Record the process of reading the directory and returning the user segments that match `::de`.
     ///
     /// @author kongweiguang
     async fn list(
@@ -118,7 +118,7 @@ impl SnippetRepository for CountingSnippets {
         Ok(vec![catalog_item()])
     }
 
-    /// 建议查询不校验片段收藏身份。
+    /// It is recommended to query fragment collection without verifying the identity.
     ///
     /// @author kongweiguang
     async fn catalog_identity_exists(
@@ -129,7 +129,7 @@ impl SnippetRepository for CountingSnippets {
         unused_port()
     }
 
-    /// 建议查询不导入片段批次。
+    /// It is recommended to avoid importing segment batches.
     ///
     /// @author kongweiguang
     async fn commit_import_batch(
@@ -139,35 +139,35 @@ impl SnippetRepository for CountingSnippets {
         unused_port()
     }
 
-    /// 建议查询不读取导入回执。
+    /// It is recommended not to read the import confirmation message during the query process.
     ///
     /// @author kongweiguang
     async fn import_batch_status(&self, _batch_id: String) -> AppResult<SnippetImportBatchState> {
         unused_port()
     }
 
-    /// 建议查询不读取可编辑片段。
+    /// It is recommended not to read the editable segments during the query process.
     ///
     /// @author kongweiguang
     async fn get_user(&self, _snippet_id: String) -> AppResult<Option<SnippetDefinition>> {
         unused_port()
     }
 
-    /// 建议查询不保存片段。
+    /// It is recommended not to save any fragments during the query process.
     ///
     /// @author kongweiguang
     async fn save_user(&self, _definition: SnippetDefinition) -> AppResult<SnippetDefinition> {
         unused_port()
     }
 
-    /// 建议查询不删除片段。
+    /// It is recommended not to delete the segments during the query process.
     ///
     /// @author kongweiguang
     async fn delete_user(&self, _snippet_id: String) -> AppResult<bool> {
         unused_port()
     }
 
-    /// 建议查询不读取版本化片段。
+    /// It is recommended not to read versioned segments during queries.
     ///
     /// @author kongweiguang
     async fn get_user_versioned(
@@ -177,7 +177,7 @@ impl SnippetRepository for CountingSnippets {
         unused_port()
     }
 
-    /// 建议查询不写入版本化片段。
+    /// It is recommended not to write any versioned segments during the query process.
     ///
     /// @author kongweiguang
     async fn save_user_versioned(
@@ -188,7 +188,7 @@ impl SnippetRepository for CountingSnippets {
         unused_port()
     }
 
-    /// 建议查询不删除版本化片段。
+    /// It is recommended to query versioned segments without deleting them.
     ///
     /// @author kongweiguang
     async fn delete_user_versioned(
@@ -200,7 +200,7 @@ impl SnippetRepository for CountingSnippets {
     }
 }
 
-/// 唯一目录项只提供门禁断言所需的标题与稳定 ID，其余字段保持中性值。
+/// The unique directory entry only provides the title and stable ID required by the gate assertion. All other fields remain neutral.
 ///
 /// @author kongweiguang
 fn catalog_item() -> SnippetCatalogItem {
@@ -239,7 +239,7 @@ fn catalog_item() -> SnippetCatalogItem {
     }
 }
 
-/// 输入固定为 `::de`，只请求 Snippet 来源，避免历史查询干扰仓储计数。
+/// The value is fixed as `::de`. Only the source of the Snippet is requested, to avoid interference from historical queries on storage counts.
 ///
 /// @author kongweiguang
 fn request() -> CommandSuggestionRequest {
@@ -261,7 +261,7 @@ fn request() -> CommandSuggestionRequest {
     }
 }
 
-/// 注入唯一内置注册表时保持既有片段候选与目录查询行为。
+/// When injecting a unique registration key, it is necessary to maintain the existing candidate segments and directory querying mechanisms.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -285,7 +285,7 @@ async fn enabled_commands_keep_snippet_candidates() {
     assert_eq!(snippets.list_count(), 1);
 }
 
-/// 未注入 registry 的离线/旧测试构造保持原行为，不被 commands 门禁误伤。
+/// Offline/old test configurations that have not been injected into the registry will continue to behave as they did before, and will not be affected by the actions taken by the gate.
 ///
 /// @author kongweiguang
 #[tokio::test]

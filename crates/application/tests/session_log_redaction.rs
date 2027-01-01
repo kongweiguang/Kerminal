@@ -1,10 +1,10 @@
-//! 应用层共享终端输出脱敏规则测试。
+//! Test the masking rules used for sharing terminal outputs at the application layer.
 //!
 //! @author kongweiguang
 
 use kerminal_application::sessions::logging::redact_terminal_text;
 
-/// 固定旧版凭据赋值、Bearer 和 API key 规则，避免日志与 MCP 快照分叉。
+/// Fix the rules for old version credentials, Bearer, and API keys to prevent conflicts between logs and MCP snapshots.
 #[test]
 fn redacts_legacy_terminal_secret_shapes() {
     let input = "password=fixture-secret bearer fixture-token-1234567890 sk-abcdefghij123456";
@@ -20,7 +20,7 @@ fn redacts_legacy_terminal_secret_shapes() {
     assert!(redacted.contains("[已脱敏:api-key]"));
 }
 
-/// 无匹配文本必须保持逐字节内容且报告未发生改写，方便 MCP 保留 redacted 标志语义。
+/// If there is no matching text, the entire content must be reported byte by byte, and it should be indicated that no changes have occurred. This facilitates the use of the “redacted” flag by MCP, allowing it to retain its semantic meaning.
 #[test]
 fn leaves_unmatched_terminal_text_unchanged() {
     let input = "ordinary terminal output and tokenized command";

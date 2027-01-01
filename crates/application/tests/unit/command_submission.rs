@@ -1,4 +1,4 @@
-//! 命令提交历史只记录可证明的输入边界，不把终端写入误报为 shell 完成。
+//! Command submission history only records provable input boundaries; terminal writes are never misreported as shell completion.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use std::{collections::BTreeMap, ffi::OsString};
 #[path = "command_submission_runtime.rs"]
 mod runtime;
 
-/// 快命令可能在 writer ack 返回前产生下一个 prompt，但输入代次仍能证明本次 Enter 已接受。
+/// A fast command may produce the next prompt before the writer ack returns, but the input generation still proves this Enter was accepted.
 #[test]
 fn ui_submission_accepts_a_new_prompt_epoch_after_exact_writer_ack() {
     let session_id = session_id();
@@ -69,7 +69,7 @@ fn ui_submission_accepts_a_new_prompt_epoch_after_exact_writer_ack() {
     ));
 }
 
-/// 不精确的输入代次、重连代次或 owner 不能成为 User 历史的依据。
+/// Inexact input generations, reconnect generations, or owners can never be the basis of User history.
 #[test]
 fn ui_submission_rejects_stale_or_ambiguous_acknowledgements() {
     let session_id = session_id();
@@ -129,7 +129,7 @@ fn ui_submission_rejects_stale_or_ambiguous_acknowledgements() {
     ));
 }
 
-/// MCP 写入只有一个显式终止符的普通单行可进入历史候选，原始输入仍由调用方照常发送。
+/// MCP writes enter history candidates only for a plain single line with one explicit terminator; the raw input is still sent by the caller as usual.
 #[test]
 fn mcp_history_candidate_requires_one_printable_complete_line() {
     assert_eq!(single_printable_mcp_command("pwd\r"), Some("pwd"));
@@ -151,7 +151,7 @@ fn mcp_history_candidate_requires_one_printable_complete_line() {
     );
 }
 
-/// MCP 只有完整、同目标且准确递增一次的 writer admission 才有历史记录资格。
+/// MCP only grants history eligibility to writer admissions that are complete, same-target, and accurately incremented by one.
 #[test]
 fn mcp_history_requires_same_writer_complete_clean_shell_admission() {
     let session_id = session_id();
@@ -251,7 +251,7 @@ fn mcp_history_requires_same_writer_complete_clean_shell_admission() {
     ));
 }
 
-/// 读取会话目标只用于组装历史字段，并必须仍匹配 writer admission 中的 session/owner/lifecycle。
+/// Reading the session target is only used to assemble history fields and must still match the session/owner/lifecycle of the writer admission.
 #[test]
 fn history_metadata_must_still_match_the_admitted_writer_target() {
     let session_id = session_id();
@@ -272,7 +272,7 @@ fn history_metadata_must_still_match_the_admitted_writer_target() {
     assert!(!history_session_matches_admission(&closed, &admission));
 }
 
-/// 组合 Enter 仍原样写入终端，但不被误归因为普通 shell 行提交。
+/// A composed Enter is still written to the terminal as-is but never misattributed as a plain shell line submission.
 #[test]
 fn modified_enter_is_not_history_submission_evidence() {
     let modifiers = [
@@ -305,7 +305,7 @@ fn modified_enter_is_not_history_submission_evidence() {
     assert!(is_prompt_submit_event(&enter_event()));
 }
 
-/// 可写的 CR/LF 脚本保留，但 ANSI、NUL 与其它控制字符 fail closed。
+/// Writable CR/LF scripts are kept, but ANSI, NUL, and other control characters fail closed.
 #[test]
 fn history_text_allows_multiline_scripts_without_terminal_controls() {
     assert!(is_history_text("cd /tmp\nprintf 'ready'"));
@@ -317,7 +317,7 @@ fn history_text_allows_multiline_scripts_without_terminal_controls() {
     assert!(sensitive.sensitive_skip_reason().is_some());
 }
 
-/// 统一使用显式 UI Enter 按下事件，避免粘贴换行混成命令提交证据。
+/// Use explicit UI Enter key-down events uniformly so pasted newlines never mix into command submission evidence.
 fn enter_event() -> TerminalInputEvent {
     TerminalInputEvent::Key(kerminal_terminal::input::TerminalKeyEvent {
         key: TerminalKey::Enter,
@@ -326,7 +326,7 @@ fn enter_event() -> TerminalInputEvent {
     })
 }
 
-/// 构造可信上下文投影；调用方仍需单独确认版本与历史记录资格。
+/// Build a trusted context projection; callers still separately confirm version and history eligibility.
 fn context(
     session_id: SessionId,
     owner: SessionOwner,
@@ -349,12 +349,12 @@ fn context(
     }
 }
 
-/// 固定合法 fixture ID，避免测试结果依赖随机身份值。
+/// Pin legitimate fixture IDs so test results never depend on random identity values.
 fn session_id() -> SessionId {
     SessionId::parse("session-submission").expect("fixture session ID is valid")
 }
 
-/// 构造可信 runtime 生成的有效 admission，帮助测试每项历史资格约束独立失效。
+/// Build valid admissions from trusted runtime generation, helping the test invalidate each history eligibility constraint independently.
 fn admission(session_id: SessionId, owner: SessionOwner) -> TerminalWriteAdmission {
     TerminalWriteAdmission {
         session_id,
@@ -373,7 +373,7 @@ fn admission(session_id: SessionId, owner: SessionOwner) -> TerminalWriteAdmissi
     }
 }
 
-/// 构造拥有唯一 pane/tab 的 UI owner，验证记录目标不会从 active Tab 推断。
+/// Build a UI owner with a unique pane/tab, verifying the record target is never inferred from the active tab.
 fn ui_owner() -> SessionOwner {
     SessionOwner::Ui {
         tab_id: TabId::parse("tab-submission").expect("fixture tab ID is valid"),
@@ -381,7 +381,7 @@ fn ui_owner() -> SessionOwner {
     }
 }
 
-/// 构造最小会话快照，只暴露本地目标与生命周期供用例证明检查。
+/// Build a minimal session snapshot exposing only the local target and lifecycle for use-case proof checking.
 fn session(session_id: SessionId, owner: SessionOwner) -> SessionInfo {
     SessionInfo {
         session_id,

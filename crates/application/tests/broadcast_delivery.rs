@@ -1,4 +1,4 @@
-//! 广播交付回归通过 public CommandsService 验证逐目标写入与取消回执。
+//! Broadcast delivery regression verifies target-specific write operations and cancellation of receipts through the public CommandsService.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use kerminal_domain::{
 use support::{BroadcastSessions, WriteAction, commands_service, target_and_binding, ui_session};
 use tokio_util::sync::CancellationToken;
 
-/// 两个固定目标中一个写入结果未知时，保留已尝试状态并继续处理后续目标。
+/// When the results of one of the two fixed targets are unknown, simply retain the status of that target and proceed with processing the remaining targets.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -88,7 +88,7 @@ async fn broadcast_keeps_attempted_unknown_failure_and_delivers_later_target() {
     assert_eq!(result.deliveries[1].error_code, None);
 }
 
-/// 首个 writer 触发用户取消后，保留该次尝试并将后续目标标为未尝试取消。
+/// After the first writer triggers a user cancellation, this attempt will be retained, and subsequent targets will be marked as not having attempted a cancellation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn broadcast_cancellation_after_first_write_marks_remaining_target_unattem
     assert_eq!(result.deliveries[1].error_code, None);
 }
 
-/// Pane binding 在写入前必须与分析目标一致；非法绑定不得触及任一 session writer。
+/// The Pane Binding must be consistent with the analysis target before it is written to disk. Any invalid bindings should not affect any session writers.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -189,7 +189,7 @@ async fn invalid_broadcast_binding_is_rejected_without_session_writes() {
     assert_eq!(sessions.list_calls(), 0);
 }
 
-/// 片段经群发仍须把首尾空白和换行原样交给 UI writer；trim 仅用于拒绝空白正文，敏感正文不进历史。
+/// Even after being sent in bulk, the beginning and end of the text still need to be left blank, and line breaks must be maintained as they are. The “trim” function is used only to remove any blank sections from the text; sensitive information will not be included in the historical data.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -269,7 +269,7 @@ async fn sensitive_snippet_uses_direct_ui_writer_without_history_or_shell_gate()
     assert_eq!(sessions.snippet_submissions().len(), 1);
 }
 
-/// 右栏直发同样只提交一次固定目标；没有目录或 prompt 能力也能发送，未知回执不重试。
+/// The right rail also only submits a fixed target once; it can be sent even without a directory or prompt. Unknown receipts will not be retried.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -326,7 +326,7 @@ async fn sidebar_snippet_direct_send_uses_one_writer_and_preserves_unknown_resul
     }
 }
 
-/// 结果条数必须与完整目标集合相同，避免错误或取消后丢失未尝试目标。
+/// The number of results must be the same as the complete target set to avoid errors or losing untested targets after cancellation.
 ///
 /// @author kongweiguang
 fn assert_delivery_count(result: &BroadcastExecutionResult, expected: usize) {

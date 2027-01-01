@@ -1,4 +1,4 @@
-//! RDP 外部客户端启动状态的应用层只读端口与类型化观察器。
+//! It refers to the read-only ports at the application layer, as well as the typed observers, which are associated with the startup status of RDP external clients.
 //!
 //! @author kongweiguang
 
@@ -8,45 +8,45 @@ use uuid::Uuid;
 
 use crate::{AppError, AppResult, PublicErrorCode};
 
-/// 一次 RDP 启动尝试的短期不透明身份，不暴露主机、用户名或临时文件路径。
+/// The short-term identity of each RDP startup attempt is opaque; it does not reveal the host computer, username, or temporary file path.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RdpLaunchId(Uuid);
 
 impl RdpLaunchId {
-    /// 每次新建客户端请求都生成独立 ID，避免按端点复用状态或泄露配置字段。
+    /// Each new client request generates a unique ID, preventing the need to reuse IDs based on endpoints or exposing configuration details.
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
 
-    /// 仅供 adapter 将不透明身份放入内部运行态 registry 的 key。
+    /// This is a key that the adapter uses to store opaque identities in the internal registry. It’s only intended for use by adapters.
     pub const fn as_uuid(self) -> Uuid {
         self.0
     }
 }
 
 impl Default for RdpLaunchId {
-    /// 默认值仍需是新建的 v4 启动身份，不能落为 `Uuid::default()` 的空标识。
+    /// The default value must still be the newly created v4 startup identity. It cannot be set to an empty marker like `Uuid::default()`.
     /// @author kongweiguang
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// RDP 本地启动与资源生命周期状态；系统委派不推断远端登录或客户端进程状态。
+/// RDP local startup is related to the resource lifecycle status; system delegation does not reflect the status of remote login or client processes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpLaunchStatus {
-    /// 启动请求已经登记；系统 broker 仍可能在异步返回时失败。
+    /// The startup request has been registered. The system’s broker may still fail during the asynchronous processing phase.
     Requested,
-    /// 系统 broker 成功完成请求且临时文件已清理，不表示 RDP 客户端已启动或登录。
+    /// The fact that the request has been successfully processed by the system broker, and all temporary files have been cleared, does not mean that the RDP client has been started or that the user is currently logged in.
     DelegatedToSystem,
-    /// 本地启动或受管退出失败；只暴露稳定错误码，不包含命令、路径或凭据。
+    /// Failed to start locally or exit under managed conditions. Only the error code is provided; commands, paths, or credentials are not included.
     Failed { code: PublicErrorCode },
-    /// 应用实际管理的客户端进程已退出且相关临时文件清理完成。
+    /// The client process that was being managed has now terminated, and all related temporary files have been cleaned up.
     Closed,
 }
 
 impl RdpLaunchStatus {
-    /// 终态不再接受更新；系统委派成功表示 Kerminal 的请求已结束，不表示远端会话终止。
+    /// The final state no longer accepts updates; successful system delegation indicates that the Kerminal request has been completed, but it does not mean that the remote session has ended.
     pub const fn is_terminal(self) -> bool {
         matches!(
             self,
@@ -55,7 +55,7 @@ impl RdpLaunchStatus {
     }
 }
 
-/// 一次状态变更的不可变快照；revision 在单次 launch 内单调递增。
+/// An immutable snapshot of the state at a single point in time; revisions increase monotonically within a single launch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RdpLaunchStatusMessage {
     pub launch_id: RdpLaunchId,
@@ -63,12 +63,12 @@ pub struct RdpLaunchStatusMessage {
     pub status: RdpLaunchStatus,
 }
 
-/// UI 和其它应用调用方通过此端口查询或订阅启动状态，不直接依赖 infra registry。
+/// The UI and other application callers use this port to query or subscribe to the startup status. They do not rely directly on the infra registry for this purpose.
 pub trait RdpLaunchStatusService: Send + Sync + 'static {
-    /// 查询仍在保留窗口内的最新状态；已淘汰的终态按未找到返回。
+    /// The query still returns the latest status available in the window. Final states that have been eliminated are reported as “not found”.
     fn query(&self, launch_id: RdpLaunchId) -> AppResult<RdpLaunchStatusMessage>;
 
-    /// 订阅指定启动 ID 的最新值；无效或已淘汰的身份不得退回到其它启动记录。
+    /// Subscribe to the latest values for the specified startup IDs. Invalid or outdated identities cannot be reverted to any other startup records.
     fn subscribe(&self, launch_id: RdpLaunchId) -> AppResult<RdpLaunchStatusSubscription>;
 }
 
@@ -77,13 +77,13 @@ struct SubscriptionState {
     initial_pending: bool,
 }
 
-/// 单消费者最新值订阅；取消只停止观察，不会取消或关闭被观察的客户端。
+/// Single consumer subscribes to the latest value; canceling only stops observing, and does not cancel or shut down the observed client.
 pub struct RdpLaunchStatusSubscription {
     state: Mutex<SubscriptionState>,
 }
 
 impl RdpLaunchStatusSubscription {
-    /// 由 application port adapter 包装 watch 接收端，UI 不需要直接持有 Tokio watch 类型。
+    /// The watch receiver is packaged by the application port adapter. The UI does not need to directly manage Tokio watch instances.
     pub fn from_receiver(receiver: watch::Receiver<RdpLaunchStatusMessage>) -> Self {
         Self {
             state: Mutex::new(SubscriptionState {
@@ -93,7 +93,7 @@ impl RdpLaunchStatusSubscription {
         }
     }
 
-    /// 首次立即返回当前快照，后续等待更新；取消仅结束观察并返回脱敏取消错误。
+    /// Return to the current snapshot immediately for the first time, and wait for updates later. Canceling will only end the observation process and return to the masking cancel error state.
     pub async fn recv(&self, cancellation: CancellationToken) -> AppResult<RdpLaunchStatusMessage> {
         let mut state = tokio::select! {
             biased;

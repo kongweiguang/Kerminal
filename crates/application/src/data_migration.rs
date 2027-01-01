@@ -1,4 +1,4 @@
-//! 0.4 用户数据格式迁移用例与安全结果契约。
+//! 0.4 User Data Format Migration Use Case and Security Result Contract.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::AppResult;
 
-/// 用受控分类描述纯当前格式根目录校验阻断原因；相对路径仅由 adapter 使用固定 Kerminal 路径填充。
+/// The reasons for blocking the root directory in the current format are described using controlled categories. Relative paths are filled in using a fixed Kerminal path, which is used only by the adapter.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,40 +29,40 @@ pub enum DataMigrationBlocker {
     ManagedDataInvalid {
         relative_path: String,
     },
-    /// 发现无法归类或不足以安全隔离的插件材料，原文件必须保留。
+    /// If it is determined that a certain plugin material cannot be categorized or needs to be isolated for security reasons, the original file must be retained.
     PluginLayoutUnsupportedMaterial,
-    /// 状态文件、清单或目录身份不一致；不覆盖原状态。
+    /// The status file, list, or directory IDs are inconsistent; the original state will not be overwritten.
     PluginLayoutStateInvalid {
         schema: Option<u32>,
     },
-    /// 残留未证明归属的恢复或未知材料，不能盲删。
+    /// Any remaining materials that cannot be identified as belonging to any specific category should not be deleted blindly.
     PluginLayoutResidualMaterial,
 }
 
-/// 只回报不会单独阻断迁移的范围提示；WAL 会使主库头部版本仅作提示，完整校验留给 apply。
+/// It only provides feedback, without actually blocking the scope of migrations. WAL ensures that the version at the head of the primary database is only used for indication purposes; the actual verification is left to apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DataMigrationNotice {
     SqliteWalPresent,
 }
 
-/// 插件布局与数据格式分开预检，桌面屏障据此决定能否冻结插件目录。
+/// The plugin layout and data format are checked separately. The desktop barrier determines whether to freeze the plugin directory based on these checks.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PluginLayoutReadiness {
-    /// 数据根尚无插件目录或目录为空。
+    /// The data root directory does not exist, or it is empty.
     #[default]
     Fresh,
-    /// 当前插件布局（schema 2 可平滑升级 / schema 3）且没有阻断恢复材料。
+    /// Current plugin layout (schema 2 can be smoothly upgraded / schema 3) and no blocking of recovery materials.
     Current,
-    /// 未知、不安全或损坏状态，必须保留现场。
+    /// If it is in an unknown, unsafe, or damaged state, it must be kept on the scene.
     Blocked,
 }
 
 impl PluginLayoutReadiness {
-    /// 只有已确认的当前/空布局才允许放行启动；Fresh 没有待迁移材料。
+    /// Only the confirmed current/live layouts are allowed to be released; Fresh does not have any materials that need to be migrated.
     ///
     /// @author kongweiguang
     pub fn is_settled(self) -> bool {
@@ -70,7 +70,7 @@ impl PluginLayoutReadiness {
     }
 }
 
-/// 插件布局检查回执（保留兼容性结构，不再搬运 schema 1 目录）。
+/// Plugin layout inspection receipt (Maintains compatibility structure; no longer includes the schema 1 directory).
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,42 +79,42 @@ pub struct PluginLayoutReport {
     pub outcome: PluginLayoutOutcome,
 }
 
-/// 区分当前格式幂等回执。
+/// Distinguish between idempotent receipts in the current format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PluginLayoutOutcome {
     AlreadyCurrent,
 }
 
-/// 启动入口的三种分流结论；UI 与桌面屏障只消费该判定，不再各自解释底层阻断字段。
+/// There are three ways in which the startup process can be divided: UI and desktop interfaces only handle relevant decisions, while the underlying blocking mechanisms are not explained separately.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StartupDisposition {
-    /// 无需维护或恢复，直接打开工作台。
+    /// No maintenance or recovery required. Simply open the workbench.
     #[default]
     Ready,
-    /// 可在后台安全执行迁移、自愈隔离或事务前滚，不阻塞用户进入工作台。
+    /// Migrations can be performed securely in the background, with features like self-healing isolation and transaction forward rolling. This ensures that user interactions with the workbench are not disrupted.
     MaintenanceRequired,
-    /// 根目录受保护、未来格式或严重安全边界，必须进入原生恢复窗口由用户显式选择。
+    /// The root directory is protected, and requires explicit selection through the native recovery interface due to potential format issues or serious security concerns.
     RecoveryRequired,
 }
 
-/// 单个问题对启动能力和用户体验的影响等级，用于恢复窗口排序与工作台降级提示。
+/// The severity of each issue in terms of its impact on startup capabilities and user experience. This information is used for sorting issues during recovery processes and providing notifications when the workbench needs to be downgraded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RecoveryImpact {
-    /// 非关键文件已自愈或隔离，应用正常启动并展示可关闭提示。
+    /// Non-critical files have been repaired or isolated. Applications can now start normally, and there are no prompts indicating that they can be disabled.
     Notice,
-    /// 特定可选功能降级，例如外部插件仅内置模式或命令历史不可用。
+    /// Certain optional features have been disabled. For example, external plugins are only available in built-in mode, or the command history function is not available.
     FeatureUnavailable,
-    /// 单个损坏配置已保留现场，工作台进入只读配置恢复态。
+    /// The damaged configuration for that individual device has been preserved on-site. The workbench now operates in a read-only mode for configuration restoration.
     ConfigurationReadOnly,
-    /// 无法安全自动打开或改写该根目录，必须由用户在恢复窗口显式选择。
+    /// It is not possible to automatically open or modify this root directory securely. Users must explicitly choose to do so in the recovery window.
     RootProtected,
 }
 
 impl RecoveryImpact {
-    /// 为多个问题共存的预检提供稳定的严重度顺序，避免依赖 Vec 插入顺序决定主动作。
+    /// Provides a stable order of severity for pre-checks involving multiple issues, preventing decisions about actions being based on the insertion order of elements in the Vec.
     fn recovery_priority(self) -> u8 {
         match self {
             Self::RootProtected => 3,
@@ -125,7 +125,7 @@ impl RecoveryImpact {
     }
 }
 
-/// 受保护根内的稳定数据子系统分类，供问题定位、自愈摘要和降级提示复用同一份枚举。
+/// The stable data subsystem within the protected root is categorized for reuse in problem identification, self-healing summaries, and degradation notifications. The same enumeration is used across all cases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DataMigrationSubsystem {
@@ -142,7 +142,7 @@ pub enum DataMigrationSubsystem {
     Sync,
 }
 
-/// 恢复窗口允许用户显式触发的动作集合；自动分支只消费 `recommended_primary_action`。
+/// The recovery window allows users to explicitly specify a set of actions to be executed. Automatic branching only processes actions related to `recommended_primary_action`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RecoveryAction {
@@ -155,7 +155,7 @@ pub enum RecoveryAction {
     Exit,
 }
 
-/// 安全、可序列化的单条启动问题；相对路径只能是受控数据根内路径，禁止携带宿主机绝对路径或秘密。
+/// A safe and serializable single startup issue; relative paths can only be within the controlled data root path. Carrying absolute paths or secrets of the host is prohibited.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataMigrationIssue {
@@ -171,7 +171,7 @@ pub struct DataMigrationIssue {
     pub suggested_actions: Vec<RecoveryAction>,
 }
 
-/// 描述格式标记与迁移可行性预检；不承诺 SQLite 全面健康，`recovery_pending` 表示可按原 journal 前滚。
+/// Describes format markers and the feasibility of migration. It does not guarantee that SQLite is completely healthy. `recovery_pending` indicates that rolling back to the original journal is possible.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataMigrationInspection {
@@ -181,24 +181,27 @@ pub struct DataMigrationInspection {
     pub blockers: Vec<DataMigrationBlocker>,
     pub notices: Vec<DataMigrationNotice>,
     pub recovery_pending: bool,
-    /// 插件布局单独分类；旧插件留在旧目录时数据格式也不能被认为已完整当前。
+    /// The layout of plugins should be categorized separately; when old plugins are kept in the old directory, their data formats cannot be considered complete.
     #[serde(default)]
     pub plugin_layout: PluginLayoutReadiness,
-    /// 结构化启动分流结论；旧 JSON 缺省为 Ready，有效判定仍会结合旧阻断字段保守升级。
+    /// Structured startup routing conclusions: The default value for the old JSON format is “Ready”. For effective decision-making, upgrades will still be carried out considering the values of existing blocking fields.
     #[serde(default)]
     pub disposition: StartupDisposition,
-    /// 安全分类的问题列表；仅携带受控相对路径和稳定诊断码。
+    /// List of security classification issues; only includes controlled relative paths and stable diagnostic codes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub issues: Vec<DataMigrationIssue>,
-    /// 当前恢复窗口可提供的动作清单，顺序表示建议优先级。
+    /// List of actions available in the recovery window, with suggested priorities indicated by order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub available_actions: Vec<RecoveryAction>,
 }
 
 impl DataMigrationInspection {
-    /// 计算真实启动分流：只有根目录安全底线（未来格式、受保护根/标记、无法自动恢复的活跃未知事务）
-    /// 才进入 RecoveryRequired；普通 issues、局部可跳过异常和旧阻断字段只表示需要自动维护。
-    /// 旧 JSON 缺少 `disposition` 时结合 readiness/blocker 字段保守推导，避免误放行受保护根。
+    /// Calculate the actual startup load: Only the root directory’s security baseline (in future
+    /// formats, protected roots/tags, and active transactions that cannot be automatically
+    /// recovered) will trigger RecoveryRequired. Ordinary issues, local exceptions, and old
+    /// blocking fields indicate that automatic maintenance is required. When the old JSON lacks
+    /// `disposition`, conservative inferences based on readiness/blocker fields are used to avoid
+    /// mistakenly allowing access to protected roots.
     ///
     /// @author kongweiguang
     pub fn effective_disposition(&self) -> StartupDisposition {
@@ -216,24 +219,26 @@ impl DataMigrationInspection {
         StartupDisposition::Ready
     }
 
-    /// 只有根目录安全底线才视为被阻断；局部数据问题由自动维护或跳过处理，不再阻断启动。
+    /// Only the root directory is considered to be at risk of being blocked. Local data issues are handled automatically, and startup will not be interrupted.
     ///
     /// @author kongweiguang
     pub fn is_blocked(&self) -> bool {
         self.requires_recovery()
     }
 
-    /// 只有真正需要用户显式处理的受保护根才要求恢复窗口，自动维护与事务前滚不算恢复阻断。
+    /// Only those protected roots that actually require explicit handling by the user should be considered for recovery. Automatic maintenance and transaction forward rolling do not count as recovery actions.
     ///
     /// @author kongweiguang
     pub fn requires_recovery(&self) -> bool {
         self.effective_disposition() == StartupDisposition::RecoveryRequired
     }
 
-    /// 判定旧阻断字段或结构化问题是否属于不可自动触碰的根目录底线。
+    /// Determine whether the old blocking fields or structured issues are those that cannot be automatically resolved.
     ///
-    /// 大号不可分类 marker 由结构化的 `RootProtected` 问题表达；旧 JSON 缺少 issues 时
-    /// 只有 readiness=Blocked 与 MarkerCorrupt 组合仍被视为无法排除未来格式的受保护标记。
+    /// Large unclassified markers are represented using structured `RootProtected` formats. When
+    /// the old JSON files lack information about issues, only those with the status
+    /// “readiness=Blocked” and the flag “MarkerCorrupt” can be considered as protected markers that
+    /// cannot be ignored in future formats.
     ///
     /// @author kongweiguang
     fn has_root_protected_signal(&self) -> bool {
@@ -257,8 +262,11 @@ impl DataMigrationInspection {
                     .any(|blocker| matches!(blocker, DataMigrationBlocker::MarkerCorrupt)))
     }
 
-    /// 由预检字段统一推导恢复窗口主按钮：优先保留事务前滚，再选最高严重度问题建议动作，
-    /// 其次采用仓储声明的可用动作顺序，最后提供安全回退动作，避免界面各自硬编码策略。
+    /// The main button for the recovery window is determined by the pre-check fields: First, the
+    /// transaction rollback is retained. Then, the action recommended for the highest severity
+    /// issue is selected. Next, the available actions specified in the storage system are used.
+    /// Finally, a safe fallback action is provided to avoid hard-coding strategies in the
+    /// interface.
     ///
     /// @author kongweiguang
     pub fn recommended_primary_action(&self) -> RecoveryAction {
@@ -291,7 +299,7 @@ impl DataMigrationInspection {
     }
 }
 
-/// 标记当前数据代、干净新根或必须人工处理的安全状态。
+/// Mark the current data state as either “clean new root” or requiring manual handling.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,7 +310,7 @@ pub enum DataMigrationReadiness {
     Blocked,
 }
 
-/// 单条被自愈隔离文件的恢复记录；只保留受控相对路径和分类码，供工作台摘要展示。
+/// Records of the recovery of individual files that have been self-isolated. Only controlled relative paths and classification codes are retained, for display in the workbench summary.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveredItem {
@@ -313,8 +321,10 @@ pub struct RecoveredItem {
     pub impact: RecoveryImpact,
 }
 
-/// 进入工作台后展示的自愈摘要；隔离启动与备份重启也复用该结构。
-/// 历史 JSON 中已移除的 `degradedSubsystems` 字段按默认未知字段忽略，保持旧回执可解码。
+/// The self-healing summary is displayed upon entering the workbench; the same structure is used
+/// for both isolation startup and backup restart operations. The `degradedSubsystems` field, which
+/// has been removed from the historical JSON files, is ignored as being unknown by default. This
+/// ensures that old feedback messages can still be decoded.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupRecoverySummary {
@@ -329,7 +339,7 @@ pub struct StartupRecoverySummary {
 }
 
 impl StartupRecoverySummary {
-    /// 摘要只承载需要展示的恢复信息，避免空对象在工作台制造无意义提示。
+    /// The summary only contains the recovery information that needs to be displayed. This helps prevent empty objects from causing meaningless alerts during operation on the workbench.
     ///
     /// @author kongweiguang
     pub fn is_empty(&self) -> bool {
@@ -340,7 +350,7 @@ impl StartupRecoverySummary {
     }
 }
 
-/// 迁移回执只返回变更数量和根目录内的恢复材料相对路径，不回传文件正文或绝对路径。
+/// The migration confirmation only returns the number of changes made, as well as the relative paths to the recovery files in the root directory. The actual file content or absolute paths are not returned.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataMigrationReport {
@@ -348,18 +358,18 @@ pub struct DataMigrationReport {
     pub changed_file_count: usize,
     pub resumed: bool,
     pub backup_relative_path: Option<String>,
-    /// 连续恢复旧事务再升级新契约时保留全部恢复目录；旧单路径字段继续指向最后一份。
+    /// When upgrading a new contract after continuously restoring old transactions, all restored directories should be retained. The path field of the old orders should continue to point to the last one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub backup_relative_paths: Vec<String>,
-    /// 本次调用同时完成的插件布局步骤；纯数据迁移或幂等读回时缺省。
+    /// The plugin layout steps that are completed in this call; default when it's a pure data migration or idempotent read-back operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin_layout: Option<PluginLayoutReport>,
-    /// 自愈隔离或用户确认恢复后的摘要；普通迁移与幂等读回缺省以保持旧 JSON 形状。
+    /// Self-healing isolation or the summary after user confirmation of recovery; normal migration and idempotent read-back are used by default to maintain the old JSON format.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_summary: Option<StartupRecoverySummary>,
 }
 
-/// 用有限结果区分空根初始化与当前格式幂等读回。
+/// Use finite results to distinguish between initializing with an empty root and performing idempotent readbacks in the current format.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -369,7 +379,7 @@ pub enum DataMigrationOutcome {
     Initialized,
 }
 
-/// 用户确认“备份并全新启动”后的安全回执；仅暴露相邻备份目录名与初始化报告。
+/// The security confirmation message is sent after the user selects “Backup and Reboot”. Only the names of adjacent backup directories and the initialization report are exposed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupAndInitializeReport {
@@ -377,7 +387,7 @@ pub struct BackupAndInitializeReport {
     pub migration_report: DataMigrationReport,
 }
 
-/// 用户确认“使用新目录启动”后的结果；隔离根是新建的独立私有数据根，不改写原根。
+/// After the user confirms to use the new directory for startup, a new independent private data root is created. The original root directory remains unchanged.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IsolatedWorkspaceReport {
@@ -385,22 +395,22 @@ pub struct IsolatedWorkspaceReport {
     pub migration_report: DataMigrationReport,
 }
 
-/// 桌面与 console 共用的同步迁移入口；检查和迁移在 runtime 服务装配前执行。
+/// There is a shared synchronization interface for both desktops and consoles. It is necessary to check and migrate data before the runtime services are deployed.
 pub trait DataMigrationRepository: Send + Sync + 'static {
-    /// 只读取根目录和格式状态，禁止创建目录、锁、日志、备份或 SQLite 辅助文件。
+    /// Only the root directory and format information are read. Creating directories, locks, logs, backups, or SQLite-related files is prohibited.
     fn inspect(&self) -> AppResult<DataMigrationInspection>;
 
-    /// 在 adapter 的共享根锁内重新检查输入 revision，再按 journal 执行或恢复迁移。
+    /// Recheck the input revision within the shared root lock of the adapter, then proceed with the migration based on the journal data.
     fn migrate(&self) -> AppResult<DataMigrationReport>;
 
-    /// 仅由用户显式确认后执行备份原根并初始化全新数据根；默认端口明确返回未实现。
+    /// The backup of the original root and the initialization of a new data root can only be performed after explicit confirmation by the user. The default port indicates that this functionality is not available.
     fn backup_and_initialize(&self) -> AppResult<BackupAndInitializeReport> {
         Err(crate::AppError::unsupported(
             "当前数据仓储不支持备份并全新初始化",
         ))
     }
 
-    /// 仅由用户显式确认后创建独立隔离根；默认端口明确返回未实现，避免伪成功。
+    /// An independent, isolated root is created only after explicit confirmation by the user. By default, the port is not specified, thereby avoiding any potential false successes.
     fn create_isolated_workspace(&self) -> AppResult<IsolatedWorkspaceReport> {
         Err(crate::AppError::unsupported(
             "当前数据仓储不支持创建隔离工作区",
@@ -408,34 +418,34 @@ pub trait DataMigrationRepository: Send + Sync + 'static {
     }
 }
 
-/// desktop/console 共用的用例 facade；磁盘事务细节留在 repository adapter。
+/// The use cases shared by desktop and console are implemented through a common facade. The details of disk transactions are kept in the repository adapter.
 #[derive(Clone)]
 pub struct DataMigrationService {
     repository: Arc<dyn DataMigrationRepository>,
 }
 
 impl DataMigrationService {
-    /// 注入同一数据根的迁移 adapter，避免 application 直接访问文件系统或 SQLite。
+    /// Use migration adapters that rely on the same data root, to avoid direct access by the application to the file system or SQLite.
     pub fn new(repository: Arc<dyn DataMigrationRepository>) -> Self {
         Self { repository }
     }
 
-    /// 预检只返回安全 DTO；启动入口据 readiness 决定继续迁移还是进入可见恢复状态。
+    /// Pre-checking only returns the secure DTOs. Whether to continue the migration or enter a visible recovery state depends on the readiness status at the entry point.
     pub fn inspect(&self) -> AppResult<DataMigrationInspection> {
         self.repository.inspect()
     }
 
-    /// 执行一次迁移或幂等读回；结果未知时 adapter 保留 journal 供后续安全前滚。
+    /// Perform a migration or idempotent read operation once; when the result is unknown, the adapter retains the journal for subsequent safe forward rolling.
     pub fn migrate(&self) -> AppResult<DataMigrationReport> {
         self.repository.migrate()
     }
 
-    /// 转发用户确认的“备份并全新启动”，由唯一仓储在共享锁内完成备份、校验和初始化。
+    /// Forward the request for “backup and reinstallation” confirmed by the user. The unique storage system will perform the backup, verification, and initialization processes within the shared lock.
     pub fn backup_and_initialize(&self) -> AppResult<BackupAndInitializeReport> {
         self.repository.backup_and_initialize()
     }
 
-    /// 转发用户确认的“使用新目录启动”，隔离根创建与初始化细节留在基础设施 adapter。
+    /// Forwarding the user's confirmation to “using the new directory for startup”. Details related to isolation and initialization are kept in the infrastructure adapter.
     pub fn create_isolated_workspace(&self) -> AppResult<IsolatedWorkspaceReport> {
         self.repository.create_isolated_workspace()
     }

@@ -1,4 +1,4 @@
-//! 远程连接端口。所有通道均拥有独立生命周期，避免终端、命令和传输互相阻塞。
+//! Remote connection port. All channels have independent lifecycle, preventing interference between terminals, commands, and transmissions.
 //!
 //! @author kongweiguang
 
@@ -46,11 +46,11 @@ use zeroize::Zeroizing;
 
 use crate::{AppError, AppResult, sessions::SessionTransport};
 
-/// 隐去具体 socket 类型，避免应用层绑定某种网络实现。
+/// Hide the specific socket type, to prevent the application layer from binding to a particular network implementation.
 pub trait AsyncDuplex: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncDuplex for T {}
 
-/// 连接时所需能力；服务必须在读取凭据或建立网络连接前校验目标协议。
+/// The capabilities required during connection; services must verify the target protocol before reading credentials or establishing network connections.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConnectionIntent {
     Terminal,
@@ -59,7 +59,7 @@ pub enum ConnectionIntent {
     Tunnel,
 }
 
-/// 当前已认证连接中经过只读 nonce 探测确认的 shell 实现类型。
+/// It indicates the type of shell implementation that has been authenticated. Such implementations undergo read-only nonce checks during authentication processes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RemoteShellKind {
     Bash,
@@ -70,17 +70,17 @@ pub enum RemoteShellKind {
     Unknown,
 }
 
-/// 服务端公钥身份；它是公开验证材料，不是认证密钥，Debug 仍隐藏正文以减少日志噪声。
+/// Server-side public key identity; it serves as a publicly verifiable credential, not an authentication key. The text content remains hidden to reduce noise in the logs.
 #[derive(Clone, Eq, PartialEq)]
 pub struct HostKeyIdentity {
     pub algorithm: String,
     pub fingerprint_sha256: String,
-    /// 完整 OpenSSH 公钥字段，由当前 SSH 握手观察得到，用于写入有效 known_hosts 记录。
+    /// The complete OpenSSH public key field is obtained during the SSH handshake process. This field is used to create valid `known_hosts` records.
     pub public_key_openssh: String,
 }
 
 impl std::fmt::Debug for HostKeyIdentity {
-    /// 主机公钥虽非秘密，但摘要和公钥正文重复且不适合出现在错误日志里。
+    /// Although the host’s public key is not secret, its digest and actual content are identical, and it doesn’t make sense to include it in error logs.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("HostKeyIdentity")
@@ -91,7 +91,7 @@ impl std::fmt::Debug for HostKeyIdentity {
     }
 }
 
-/// known_hosts 的状态由连接策略决定：自动信任会记录变化，严格模式只接受 Known。
+/// The status of the known_hosts file is determined by the connection policy: In automatic trust mode, changes are automatically recorded; in strict mode, only valid hosts are accepted.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HostKeyStatus {
     Unknown,
@@ -99,7 +99,7 @@ pub enum HostKeyStatus {
     Known,
 }
 
-/// 严格模式下待用户核对的公钥；完整公钥仅用于确认后的写入，Debug 不展开正文。
+/// The public key that requires user verification in strict mode. The complete public key is used only for confirmation purposes before actual writing. The details of the public key are not displayed in the Debug mode.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnknownHostKey {
     pub endpoint: HostEndpoint,
@@ -107,7 +107,7 @@ pub struct UnknownHostKey {
 }
 
 impl std::fmt::Display for UnknownHostKey {
-    /// 将握手身份与固定安全提示一起呈现，调用方仍须通过独立渠道核对指纹。
+    /// By presenting both the handshake identifier and the fixed security prompts, the caller still needs to verify the fingerprint through a separate channel.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
@@ -122,7 +122,7 @@ impl std::fmt::Display for UnknownHostKey {
 
 impl std::error::Error for UnknownHostKey {}
 
-/// 变化的密钥不能进入首次信任流程，必须先核查服务端身份。
+/// A changed key cannot be used in the initial trust process. It is necessary to verify the identity of the server first.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ChangedHostKey {
     pub endpoint: HostEndpoint,
@@ -131,7 +131,7 @@ pub struct ChangedHostKey {
 }
 
 impl std::fmt::Display for ChangedHostKey {
-    /// 仅展示公钥摘要与地址，不展示密钥正文或认证材料。
+    /// Only the public key digest and address are displayed. The key text or authentication materials are not shown.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
@@ -146,17 +146,18 @@ impl std::fmt::Display for ChangedHostKey {
 
 impl std::error::Error for ChangedHostKey {}
 
-/// 导入只保存密钥路径，绝不包含私钥正文或凭据。
+/// The import process only saves the path to the key file, and never includes any private keys or credentials.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshConfigImportJump {
     pub endpoint: HostEndpoint,
     pub identity_file: Option<PathBuf>,
 }
 
-/// 预览后的独立 SSH 主机配置；跳板顺序与 OpenSSH 的连接顺序一致。
+/// The configuration of the independent SSH host after previewing is as follows: the order of the jump servers matches the connection order defined in OpenSSH.
 ///
-/// `keepalive_interval_ms` 为 `None` 表示显式关闭保活（如 `ServerAliveInterval 0`），
-/// 避免经过桌面端预览 DTO 时丢失用户原有的保活配置。
+/// If `keepalive_interval_ms` is equal to `None`, it means that the keep-alive feature is
+/// explicitly disabled (e.g., `ServerAliveInterval 0`). This prevents the loss of the user’s
+/// original keep-alive settings during previewing of DTOs on the desktop interface.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -169,14 +170,14 @@ pub struct SshConfigImportEntry {
     pub keepalive_interval_ms: Option<u64>,
 }
 
-/// 冲突保留完整候选，便于调用方展示并决定是否跳过。
+/// The conflict is retained as a complete candidate, allowing the caller to decide whether to skip it or not.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshConfigImportConflict {
     pub entry: SshConfigImportEntry,
     pub reason: String,
 }
 
-/// 无法可靠转换的来源项必须明确说明，不能伪装成已导入。
+/// It is necessary to clearly indicate which source items cannot be reliably converted. They cannot be falsely claimed to be already imported.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshConfigImportSkipped {
     pub name: String,
@@ -190,11 +191,11 @@ pub struct SshConfigImportPreview {
     pub skipped: Vec<SshConfigImportSkipped>,
 }
 
-/// 保存结果保留原始类型化错误，结果未知时调用方必须先回读。
+/// The saved results retain the original typographical errors. When the results are unknown, the caller must first perform a read-back operation.
 #[derive(Clone, Debug)]
 pub struct SshConfigImportFailure {
     pub name: String,
-    /// 发起写入前分配的身份，供结果未知时按原身份回读。
+    /// An identity allocated before writing is initiated, used for read-back when the result is unknown.
     pub host_id: Option<HostId>,
     pub error: AppError,
 }
@@ -206,16 +207,16 @@ pub struct SshConfigImportReport {
     pub failed: Vec<SshConfigImportFailure>,
 }
 
-/// 文件解析与主机事务由基础设施实现，调用方只传用户明确选择的条目。
+/// File parsing and host-related transactions are handled by the infrastructure. The caller only needs to provide those items that they have explicitly selected.
 #[async_trait]
 pub trait SshConfigImportService: Send + Sync {
-    /// 不修改来源文件或读取私钥；None 表示系统用户的默认配置路径。
+    /// Do not modify the source file or read the private key. “None” indicates that the system uses the default configuration path set by the user.
     async fn preview(
         &self,
         path: Option<&Path>,
         existing_hosts: &[management::ManagedHost],
     ) -> AppResult<SshConfigImportPreview>;
-    /// 逐项提交；结果未知时停止后续写入并保留回读所需的错误。
+    /// Submit each item individually; stop further writing when the results are unknown, and retain the errors required for read-back.
     async fn import(
         &self,
         entries: Vec<SshConfigImportEntry>,
@@ -224,30 +225,31 @@ pub trait SshConfigImportService: Send + Sync {
     ) -> AppResult<SshConfigImportReport>;
 }
 
-/// 凭据解析器只向 SSH adapter 交付短生命周期的运行态凭据。
+/// The credential resolver only delivers credentials that require short-lived operation in the form of SSH adapters.
 pub enum ResolvedCredential {
     Password(Zeroizing<String>),
     PrivateKey(Zeroizing<Vec<u8>>),
     KeyPassphrase(Zeroizing<String>),
 }
 
-/// Host profile 按稳定身份从当前配置仓储读取。
+/// The host profile is retrieved from the current configuration database, based on the stability of the host.
 #[async_trait]
 pub trait HostConnectionRepository: Send + Sync {
-    /// 按稳定主机 ID 读取连接配置，避免 UI 或运行时依赖文件路径。
+    /// Read connection settings using the stable host ID, to avoid relying on UI or runtime dependencies on file paths.
     async fn load(&self, host_id: &HostId) -> AppResult<HostConnectionProfile>;
 
-    /// 内置 RDP 需要同一份配置快照中的名称和共享目录；不支持的仓储必须明确拒绝，
-    /// 不能用空目录或 endpoint 冒充已读取的设置。
+    /// The built-in RDP requires the same name and shared directory as in the configuration
+    /// snapshot. Un-supported storage must be explicitly rejected, and no empty directories or
+    /// endpoints should be used to replace the read settings.
     async fn load_rdp_host(&self, _host_id: &HostId) -> AppResult<rdp_session::RdpHostSnapshot> {
         Err(AppError::capability_not_supported("RDP host snapshot"))
     }
 }
 
-/// 凭据仅在使用时从加密 vault 解析，不复制到主机配置。
+/// Credentials are parsed from the encrypted vault only when needed, and are not copied to the host configuration.
 #[async_trait]
 pub trait CredentialResolver: Send + Sync {
-    /// 仅在连接时从凭据库解析引用，并由 Zeroizing 包装返回的秘密。
+    /// It represents a secret that is resolved from the secrets repository only during connection processes, and returned by Zeroizing.
     async fn resolve(
         &self,
         reference: &CredentialRef,
@@ -255,16 +257,16 @@ pub trait CredentialResolver: Send + Sync {
     ) -> AppResult<ResolvedCredential>;
 }
 
-/// known_hosts 访问通过端口注入，使桌面复用应用存储、测试使用隔离状态。
+/// The access to known_hosts is controlled through specific ports, ensuring that desktop applications can reuse stored data while tests are conducted in a isolated environment.
 #[async_trait]
 pub trait KnownHostsRepository: Send + Sync {
-    /// 读取当前指纹状态；连接层按自动信任或严格策略决定是否准入。
+    /// Read the current fingerprint status; the connection layer decides whether to allow access based on automatic trust or strict policies.
     async fn inspect(
         &self,
         endpoint: &HostEndpoint,
         identity: &HostKeyIdentity,
     ) -> AppResult<HostKeyStatus>;
-    /// 严格策略可要求仓储额外检查撤销记录；默认实现沿用现有分类端口。
+    /// The strict policy requires additional checks to be performed on the revoked records. By default, the existing classification-based porting mechanism is used for implementation.
     async fn inspect_strict(
         &self,
         endpoint: &HostEndpoint,
@@ -272,9 +274,9 @@ pub trait KnownHostsRepository: Send + Sync {
     ) -> AppResult<HostKeyStatus> {
         self.inspect(endpoint, identity).await
     }
-    /// 自动信任模式可对变化的密钥执行 upsert；严格模式不得自动调用。
+    /// The automatic trust mode allows for upsert operations on keys that have changed over time. In contrast, the strict mode does not allow such automatic calls to be made.
     async fn record(&self, endpoint: &HostEndpoint, identity: &HostKeyIdentity) -> AppResult<()>;
-    /// 显式确认只允许新增未知密钥或重放同一密钥；实现须原子拒绝并发出现的不同密钥。
+    /// Explicit confirmation only allows the addition of new keys or the reuse of existing keys. Any attempts to use different keys simultaneously will be rejected atomically.
     async fn record_unknown(
         &self,
         _endpoint: &HostEndpoint,
@@ -286,10 +288,10 @@ pub trait KnownHostsRepository: Send + Sync {
     }
 }
 
-/// 桌面平台的 RDP 启动 adapter；密码只能短暂交给平台凭据/DPAPI 实现，不得写进 argv。
+/// It is an RDP startup adapter for desktop platforms. The password should be passed to the platform’s credentials/DPAPI mechanism, and must not be stored in the argv array.
 #[async_trait]
 pub trait RdpPlatformLauncher: Send + Sync {
-    /// 仅以 cancel 约束启动和资源注册；成功后平台 adapter 将进程交给应用生命周期 owner。
+    /// Only using the “cancel” constraint to initiate processes and manage resource registration. After successful execution, the platform’s adapter will pass control of the process to the application’s lifecycle manager.
     async fn launch(
         &self,
         target: RdpLaunchTarget,
@@ -297,40 +299,40 @@ pub trait RdpPlatformLauncher: Send + Sync {
     ) -> AppResult<RdpLaunchReceipt>;
 }
 
-/// 桌面或 MCP 发起 RDP 启动时只传稳定主机身份，不传 host/credential 内容。
+/// When the desktop or MCP initiates a RDP connection, only the stable host identity is transmitted, not including the host credentials.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpLaunchRequest {
     pub host_id: HostId,
 }
 
-/// 平台 adapter 的短生命周期输入；password 不实现 Debug，降低误记录泄密风险。
+/// Input for the short lifecycle of the platform adapter; the password does not support debugging functions, thereby reducing the risk of unauthorized data recording and leakage.
 pub struct RdpLaunchTarget {
     pub endpoint: HostEndpoint,
     pub password: Option<Zeroizing<String>>,
     pub display: management::RdpDisplayOptions,
 }
 
-/// 仅在平台客户端确认启动后返回的安全回执。
+/// It is a security confirmation email sent back only after the startup process has been successfully completed on the platform client side.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpLaunchReceipt {
-    /// 与状态查询/订阅对应的不透明启动身份，不暴露主机信息。
+    /// It represents an opaque startup identity, corresponding to state query/subscription mechanisms. This identity does not reveal any information about the host machine.
     pub launch_id: RdpLaunchId,
     pub endpoint: HostEndpoint,
     pub process_id: Option<u32>,
-    /// 区分由本进程监督的客户端与交给系统打开器的客户端，避免把启动回执误当成可管理进程。
+    /// It differentiates between clients supervised by this process, and those that are handed over to the system’s opener. This helps prevent the mistake of treating startup notifications as legitimate management processes.
     pub lifecycle: RdpClientLifecycle,
 }
 
-/// 表示 RDP 客户端资源的真正所有者，供 UI 和退出流程选择正确的状态语义。
+/// It indicates the actual owner of the RDP client resources, allowing the UI and exit processes to select the appropriate state semantics.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpClientLifecycle {
-    /// Kerminal 启动并监督子进程，退出时负责停止并回收临时资源。
+    /// Kerminal starts and oversees the sub-processes. When it exits, it is responsible for stopping and reclaiming temporary resources.
     ManagedProcess,
-    /// 系统打开器接管客户端，Kerminal 不拥有客户端进程生命周期。
+    /// The system launcher takes over control of the client. Kerminal does not possess any control over the client’s process lifecycle.
     DelegatedToSystem,
 }
 
-/// 解析 RDP host 与 vault 引用，再委托平台 launcher 安全创建客户端会话。
+/// Parse the references between the RDP host and the vault, and then use the platform launcher to securely create client sessions.
 pub struct RdpLaunchService {
     hosts: Arc<dyn HostConnectionRepository>,
     host_management: Option<management::HostManagementService>,
@@ -339,7 +341,7 @@ pub struct RdpLaunchService {
 }
 
 impl RdpLaunchService {
-    /// 显式注入主机目录、凭据 vault 与平台启动器，避免该用例自行访问磁盘或 keychain。
+    /// Explicitly inject the host directory, credentials vault, and platform launcher to prevent this use case from accessing disks or keychains on its own.
     pub fn new(
         hosts: Arc<dyn HostConnectionRepository>,
         credentials: Arc<dyn CredentialResolver>,
@@ -353,7 +355,7 @@ impl RdpLaunchService {
         }
     }
 
-    /// 可选注入与主机编辑器共用的选项来源，保持既有 factory 构造调用兼容。
+    /// You can choose the source of options to be injected, which can be shared with the host editor. This ensures compatibility with the existing factory-based configuration methods.
     ///
     /// @author kongweiguang
     pub fn with_host_management(mut self, hosts: management::HostManagementService) -> Self {
@@ -361,7 +363,7 @@ impl RdpLaunchService {
         self
     }
 
-    /// 校验目标协议并读取同一主机显示设置；只有 launcher 成功启动后才产生回执。
+    /// Verifies the target protocol and reads the settings displayed by the same host. The acknowledgment is only generated after the launcher successfully starts.
     ///
     /// @author kongweiguang
     pub async fn launch(
@@ -428,7 +430,7 @@ impl RdpLaunchService {
     }
 }
 
-/// 串口枚举与平台 API 解耦；UI 不依赖 serialport/tokio-serial 的具体类型。
+/// Serial port enumeration is decoupled from platform APIs; the UI does not depend on the specific type of serialport/tokio-serial.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SerialPortDescriptor {
     pub name: String,
@@ -438,28 +440,28 @@ pub struct SerialPortDescriptor {
     pub product_id: Option<u16>,
 }
 
-/// 提供可连接串口的只读目录，枚举失败作为明确应用错误返回。
+/// Provides a read-only directory that can be connected to serial ports. If the enumeration fails, it will be reported as a valid error.
 #[async_trait]
 pub trait SerialPortRepository: Send + Sync {
-    /// 列出当前可见串口；取消只结束本次枚举请求。
+    /// List the currently visible serial ports; cancel to end this enumeration request.
     async fn list(&self, cancel: CancellationToken) -> AppResult<Vec<SerialPortDescriptor>>;
 }
 
-/// 通过应用用例访问当前平台可用的串口目录，避免 UI 直接依赖设备驱动 crate。
+/// By using use cases, you can access the serial port directories available on the current platform, avoiding direct reliance on device driver crates in the UI.
 #[derive(Clone)]
 pub struct SerialPortService {
     repository: Arc<dyn SerialPortRepository>,
 }
 
 impl SerialPortService {
-    /// 注入 composition root 选择的平台目录适配器；表单可安全共享同一只读服务。
+    /// The adapter is injected into the platform directory selected for the composition root; forms can securely share the same read-only services.
     ///
     /// @author kongweiguang
     pub fn new(repository: Arc<dyn SerialPortRepository>) -> Self {
         Self { repository }
     }
 
-    /// 将单次、可取消的设备枚举转交给平台目录，并避免已取消的 UI 请求继续触碰设备 API。
+    /// Transfer the single, cancelable device enumeration to the platform directory, and prevent canceled UI requests from continuing to access the device API.
     ///
     /// @author kongweiguang
     pub async fn list(&self, cancel: CancellationToken) -> AppResult<Vec<SerialPortDescriptor>> {
@@ -474,21 +476,21 @@ impl SerialPortService {
     }
 }
 
-/// 连接总数包含建立中和等待回收的路由；代次用于检测数量相同但连接已替换。
+/// The total number of connections includes both those that have been established and those that are waiting to be reclaimed. Generation is used to detect cases where the numbers of connections are the same, but the connections themselves have been replaced.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RemoteConnectionActivity {
     pub routes: usize,
     pub generation: u64,
 }
 
-/// 终端、文件与运维适配器共用的 SSH 连接端口。
+/// The SSH connection port shared by terminals, files, and operation and maintenance adapters.
 #[async_trait]
 pub trait RemoteConnectionService: Send + Sync {
-    /// 缺少真实统计时拒绝重启确认，避免把未知连接误认为空闲。
+    /// Rejection of restart attempts when real statistics are unavailable, to prevent misidentifying unknown connections as idle.
     fn activity(&self) -> AppResult<RemoteConnectionActivity> {
         Err(AppError::unsupported("SSH 连接状态不可用"))
     }
-    /// 先验证协议能力，再解析凭据和建立连接，保证 SFTP-only 目标不会意外联网启动 shell。
+    /// First, verify the capabilities of the protocol. Then, parse the credentials and establish a connection. This ensures that the SFTP-only target never attempts to access the network and thus avoids launching any shells unintentionally.
     async fn connect(
         &self,
         host_id: HostId,
@@ -497,43 +499,43 @@ pub trait RemoteConnectionService: Send + Sync {
     ) -> AppResult<RemoteConnectionLease>;
 }
 
-/// 已认证连接的拥有式租约；各操作在共享 transport 上打开各自的 channel。
+/// It represents an authenticated connection with a specific tenant identity. Each operation involves opening a channel over the shared transport layer.
 #[derive(Clone)]
 pub struct RemoteConnectionLease {
     inner: Arc<dyn RemoteConnectionHandle>,
 }
 
 impl RemoteConnectionLease {
-    /// 公开构造仅供基础设施 adapter 实现应用端口，调用方应只从 service 获取 lease。
+    /// The application ports are designed for use by infrastructure adapters only. Callers should obtain leases from the service itself.
     pub fn new(inner: Arc<dyn RemoteConnectionHandle>) -> Self {
         Self { inner }
     }
-    /// 返回稳定主机 ID，供终端会话和运行态资源绑定目标。
+    /// Return the stable host ID, which is used to bind the target with terminal sessions and running resources.
     pub fn host_id(&self) -> &HostId {
         self.inner.host_id()
     }
-    /// 返回已验证的协议能力，用于 UI 与业务层保持一致判断。
+    /// Returns verified protocol capabilities, ensuring consistency between the UI and business layer.
     pub fn capabilities(&self) -> ConnectionCapabilities {
         self.inner.capabilities()
     }
-    /// 返回 host profile 的可信 shell 方言，调用方不可覆盖它以控制命令编码。
+    /// Returns the trusted shell dialect used by the host profile. The caller cannot override this value to control the command encoding.
     pub fn shell_dialect(&self) -> RemoteShellDialect {
         self.inner.shell_dialect()
     }
 
-    /// 返回当前 lease 的 shell 实现探测结果；Posix 方言本身不足以推断 Bash。
+    /// Returns the detection results based on the shell implementation of the current lease. The Posix dialect alone is not sufficient to accurately determine the status of Bash environments.
     pub fn shell_kind(&self) -> RemoteShellKind {
         self.inner.shell_kind()
     }
 
-    /// 检查底层 SSH 传输是否仍处于可用状态；连接池借出前用它提前淘汰已断线的旧租约。
+    /// Check whether the underlying SSH transmission mechanism is still available. Before releasing connections from the pool, any old contracts that have become disconnected should be terminated using this mechanism.
     ///
     /// @author kongweiguang
     pub fn is_alive(&self) -> bool {
         self.inner.is_alive()
     }
 
-    /// 返回自有 shell transport 交给 SessionService；连接层不维护第二个 PTY/session registry。
+    /// The process is sent to SessionService via the proprietary shell transport mechanism. The connection layer does not maintain a separate PTY/session registry for this purpose.
     pub async fn open_terminal(
         &self,
         request: TerminalOpenRequest,
@@ -543,7 +545,7 @@ impl RemoteConnectionLease {
         self.inner.open_terminal(request, cancel).await
     }
 
-    /// 在已认证 SSH 连接上打开独立 exec channel，避免与交互终端争用字节流。
+    /// Open a separate exec channel on the authenticated SSH connection to avoid competing for byte streams with the interactive terminal.
     pub async fn exec_stream(
         &self,
         request: ExecRequest,
@@ -553,7 +555,7 @@ impl RemoteConnectionLease {
         self.inner.exec_stream(request, cancel).await
     }
 
-    /// 按 SSH 本义执行调用方明确提供的原始 shell 脚本；环境变量仍由 adapter 按可信方言编码。
+    /// The command executes the original shell script provided by the caller, as intended through SSH. Environmental variables are still managed by the adapter, using secure encoding methods.
     pub async fn exec_shell(
         &self,
         request: ShellScriptRequest,
@@ -563,7 +565,7 @@ impl RemoteConnectionLease {
         self.inner.exec_shell(request, cancel).await
     }
 
-    /// 独立 SFTP subsystem channel 自己承担背压，批量传输不阻塞终端输入。
+    /// The independent SFTP subsystem handles its own backpressure, ensuring that batch transfers do not block the terminal input.
     pub async fn open_sftp(
         &self,
         request: OpenSftpRequest,
@@ -573,7 +575,7 @@ impl RemoteConnectionLease {
         self.inner.open_sftp(request, cancel).await
     }
 
-    /// 打开 direct-tcpip 通道；监听 socket 与 SOCKS 编排留给端口转发应用服务。
+    /// Open the direct-tcpip channel; the listening socket is used for port forwarding to apply services in SOCKS orchestration.
     pub async fn open_tunnel(
         &self,
         request: TunnelRequest,
@@ -583,7 +585,7 @@ impl RemoteConnectionLease {
         self.inner.open_tunnel(request, cancel).await
     }
 
-    /// 在远端申请监听口，供 Remote 与 RemoteDynamic 转发复用同一个认证连接。
+    /// Apply for a listening port remotely, so that Remote and RemoteDynamic can reuse the same authentication connection.
     pub async fn request_remote_forward(
         &self,
         request: RemoteForwardRequest,
@@ -593,7 +595,7 @@ impl RemoteConnectionLease {
         self.inner.request_remote_forward(request, cancel).await
     }
 
-    /// 仅由连接所有者结束共享 SSH transport；单个 channel 释放不影响同连接的其它能力。
+    /// The sharing of the SSH transport is terminated only by the owner of the connection. Release of a single channel does not affect the other capabilities of the same connection.
     pub async fn close(&self, reason: &str) -> AppResult<()> {
         self.close_until(
             tokio::time::Instant::now() + std::time::Duration::from_secs(5),
@@ -602,12 +604,12 @@ impl RemoteConnectionLease {
         .await
     }
 
-    /// 将调用方的绝对关闭期限直接交给 transport owner，避免多租约清理时重置相对超时。
+    /// The absolute close period of the caller is directly handed over to the transport owner, avoiding resetting the relative timeout during the lease cleanup process.
     pub async fn close_until(&self, deadline: tokio::time::Instant, reason: &str) -> AppResult<()> {
         self.inner.close_until(deadline, reason).await
     }
 
-    /// 在操作触碰连接之前执行能力门禁，确保 SFTP-only 目标 fail closed。
+    /// Execute the gate function before making any touch connections, to ensure that the SFTP-only target is properly closed.
     fn require(&self, intent: ConnectionIntent) -> AppResult<()> {
         let c = self.capabilities();
         let allowed = match intent {
@@ -630,62 +632,62 @@ impl RemoteConnectionLease {
     }
 }
 
-/// russh adapter 实现的动态分发端口；各操作返回自有 channel 以明确资源寿命。
+/// The Russh adapter implements dynamic port allocation. All operations return results through the designated channel, ensuring proper management of resources over their entire lifespan.
 #[async_trait]
 pub trait RemoteConnectionHandle: Send + Sync {
-    /// 返回资源归属主机，供业务调用方核对目标绑定。
+    /// Returns the host to which the resource belongs, allowing the service caller to verify the target binding.
     fn host_id(&self) -> &HostId;
-    /// 返回服务建立连接时已经校验的目标能力。
+    /// Returns the target capabilities that were verified during the connection establishment process.
     fn capabilities(&self) -> ConnectionCapabilities;
-    /// 返回通过 host repository 解析的方言，供 operations 显示或记录执行来源。
+    /// Returns the dialect resolved through the host repository, which can be used by operations to display or record the source of the execution.
     fn shell_dialect(&self) -> RemoteShellDialect;
-    /// 返回此已认证连接上通过 nonce 应答确认的 shell 类型，无法确定时保持 Unknown。
+    /// Returns the shell type confirmed through the nonce response for this authenticated connection. If it cannot be determined, it is set to “Unknown”.
     fn shell_kind(&self) -> RemoteShellKind {
         RemoteShellKind::Unknown
     }
-    /// 检查底层传输是否仍可复用；默认返回 true 以保持既有测试夹具兼容。
+    /// Check whether the underlying transmission mechanism can still be reused. By default, true is returned to ensure compatibility with existing testing fixtures.
     ///
     /// @author kongweiguang
     fn is_alive(&self) -> bool {
         true
     }
-    /// 打开 shell channel 并转换成共享 SessionService 使用的 transport。
+    /// Open the shell channel and convert it into the transport format used by SessionService.
     async fn open_terminal(
         &self,
         request: TerminalOpenRequest,
         cancel: CancellationToken,
     ) -> AppResult<SessionTransport>;
-    /// 打开独立 exec channel；取消只关闭本次命令，不销毁共享 SSH lease。
+    /// Open an independent exec channel; canceling this command will only close the current session, without terminating the shared SSH lease.
     async fn exec_stream(
         &self,
         request: ExecRequest,
         cancel: CancellationToken,
     ) -> AppResult<CommandStreamHandle>;
-    /// 执行调用方显式提供的 shell script；实现不可把它重新解释为 argv 或拼接额外用户输入。
+    /// Executes the shell script explicitly provided by the caller. It cannot be reinterpreted as argv or combined with any additional user input.
     async fn exec_shell(
         &self,
         request: ShellScriptRequest,
         cancel: CancellationToken,
     ) -> AppResult<CommandStreamHandle>;
-    /// 打开独立 SFTP subsystem channel，批量通道可与交互通道隔离。
+    /// Open a separate SFTP subsystem channel. Batch channels can be isolated from interactive channels.
     async fn open_sftp(
         &self,
         request: OpenSftpRequest,
         cancel: CancellationToken,
     ) -> AppResult<SftpChannelHandle>;
-    /// 打开单个 direct-tcpip channel，forward listener 的所有权另由转发服务管理。
+    /// By opening a single direct-tcpip channel, the ownership of the forwarding listener is transferred to the forwarding service.
     async fn open_tunnel(
         &self,
         request: TunnelRequest,
         cancel: CancellationToken,
     ) -> AppResult<TunnelChannelHandle>;
-    /// 请求 SSH server 监听远端端口，接收的每条连接仍是独立 channel。
+    /// Request the SSH server to listen on the remote port. Each connection received will still be considered as a separate channel.
     async fn request_remote_forward(
         &self,
         request: RemoteForwardRequest,
         cancel: CancellationToken,
     ) -> AppResult<RemoteForwardHandle>;
-    /// 在调用方提供的统一绝对期限内关闭连接及仍附着的 channel。
+    /// Close the connection and keep any still-attached channels open within the unified absolute time limit provided by the caller.
     async fn close_until(&self, deadline: tokio::time::Instant, reason: &str) -> AppResult<()>;
 }
 
@@ -694,17 +696,17 @@ pub struct TerminalOpenRequest {
     pub term: String,
     pub size: TerminalSize,
     pub environment: BTreeMap<String, String>,
-    /// 人工明确指定的初始 shell 命令；结构化运维命令仍通过 `ExecRequest` 编码。
+    /// It refers to the initially specified shell command, which is explicitly defined by humans. Structured operation commands are still encoded using `ExecRequest`.
     pub command: Option<String>,
-    /// 需要在交互 PTY 中启动的显式程序；与原始 shell 命令互斥。
+    /// It’s an explicit program that needs to be initiated through the interactive PTY interface. It operates in contrast to the original shell command.
     pub program: Option<String>,
-    /// 与 `program` 配对的参数，按 profile shell 方言编码为单条 SSH exec payload。
+    /// The parameter paired with `program` is encoded as a single SSH exec payload according to the profile shell dialect.
     pub args: Vec<String>,
-    /// 结构化程序启动前的工作目录。
+    /// The working directory used before the structured program starts.
     pub working_directory: Option<String>,
 }
 
-/// 结构化程序和参数；发送到 SSH exec wire 前仍须按目标 shell 方言正确 quoting。
+/// Structured programs and parameters must be properly quoted according to the target shell’s conventions, even before being sent to the SSH exec wire.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExecRequest {
     pub program: String,
@@ -713,7 +715,7 @@ pub struct ExecRequest {
     pub working_directory: Option<String>,
 }
 
-/// 原始脚本请求仅用于明确接受 shell 语义的能力；环境值须由 adapter 安全编码。
+/// The original script request is used solely for enabling the ability to understand shell semantics clearly. The values in the environment variables must be encoded securely by the adapter.
 #[derive(Clone, Eq, PartialEq)]
 pub struct ShellScriptRequest {
     pub script: String,
@@ -732,30 +734,30 @@ pub enum CommandEvent {
 
 #[async_trait]
 pub trait RemoteCommandInput: Send + Sync {
-    /// 并发写入当前命令 stdin；实现必须串行化单个 channel 的写操作并响应 close/cancel。
+    /// Concurrently write the current command to stdin; it is necessary to serialize the write operations of a single channel and respond to close/cancel commands.
     async fn write_stdin(&self, bytes: Vec<u8>) -> AppResult<()>;
-    /// 半关闭 stdin；重复关闭必须幂等，且不得结束 stdout/stderr 消费。
+    /// Half-closed stdin; repeated closures must be idempotent, and the consumption of stdout/stderr should not be terminated.
     async fn close_stdin(&self) -> AppResult<()>;
 }
 
-/// 可与命令输出 reader 并行驱动的独立输入句柄。
+/// An independent input handle that can be driven concurrently with the command output reader.
 #[derive(Clone)]
 pub struct CommandInputHandle {
     inner: Arc<dyn RemoteCommandInput>,
 }
 
 impl CommandInputHandle {
-    /// 包装可并发共享的 transport writer，不暴露 russh 或 PTY 实现类型。
+    /// The packaging supports concurrent sharing of transport writers, without revealing any details about the implementation methods used (e.g., Russh or PTY).
     pub fn new(inner: Arc<dyn RemoteCommandInput>) -> Self {
         Self { inner }
     }
 
-    /// 向远端 stdin 写入拥有式字节，避免调用方的临时 buffer 跨异步 await 借用。
+    /// Write the ownership bytes to the remote stdin to avoid the caller's temporary buffer being borrowed across asynchronous awaits.
     pub async fn write_stdin(&self, bytes: impl Into<Vec<u8>>) -> AppResult<()> {
         self.inner.write_stdin(bytes.into()).await
     }
 
-    /// 发送 stdin EOF，同时保留正在读取的输出通道。
+    /// Send EOF from stdin, while keeping the output channel that is currently being read.
     pub async fn close_stdin(&self) -> AppResult<()> {
         self.inner.close_stdin().await
     }
@@ -763,13 +765,13 @@ impl CommandInputHandle {
 
 #[async_trait]
 pub trait RemoteCommandStream: Send + Sync {
-    /// 读取 stdout/stderr 或一次退出事件；字节保持原样交给调用层解码。
+    /// Read the stdout/stderr messages or exit immediately. The bytes remain unchanged and are decoded by the calling layer.
     async fn next_event(&mut self) -> AppResult<Option<CommandEvent>>;
-    /// 返回可独立于 next_event 并发使用的 stdin writer。
+    /// Returns a stdin writer that can be used concurrently, independently of next_event.
     fn input_handle(&self) -> CommandInputHandle;
-    /// 用统一绝对 deadline 结束本次命令 channel，超时需保留内部清理 owner 以便后续重试。
+    /// End this command channel with a unified absolute deadline. If the timeout occurs, it is necessary to retain the internal cleanup owner for subsequent retries.
     async fn close_until(&mut self, deadline: tokio::time::Instant) -> AppResult<()>;
-    /// 使用有限默认预算关闭本 channel；需要与其它资源共享预算时必须调用 close_until。
+    /// Use the limited default budget to close this channel. If it is necessary to share the budget with other channels, you must call close_until.
     async fn close(&mut self) -> AppResult<()> {
         self.close_until(tokio::time::Instant::now() + std::time::Duration::from_secs(5))
             .await
@@ -781,32 +783,32 @@ pub struct CommandStreamHandle {
     input: CommandInputHandle,
 }
 impl CommandStreamHandle {
-    /// 包装 adapter stream，隐藏其具体 reader/channel 类型。
+    /// The packaging adapter stream hides the specific type of reader/channel used for processing the data.
     pub fn new(inner: Box<dyn RemoteCommandStream>) -> Self {
         let input = inner.input_handle();
         Self { inner, input }
     }
-    /// 读取下一条有序命令事件。
+    /// Read the next ordered command event.
     pub async fn next_event(&mut self) -> AppResult<Option<CommandEvent>> {
         self.inner.next_event().await
     }
-    /// 写入交互式 exec 子进程 stdin。
+    /// Data is written to the stdin of the interactive exec child process.
     pub async fn write_stdin(&mut self, bytes: &[u8]) -> AppResult<()> {
         self.input.write_stdin(bytes.to_vec()).await
     }
-    /// 半关闭命令 stdin，同时保持 stdout/stderr 读取能力。
+    /// It represents a semi-closed command for stdin, while still allowing reading from stdout/stderr.
     pub async fn close_stdin(&mut self) -> AppResult<()> {
         self.input.close_stdin().await
     }
-    /// 克隆出可与 reader 并发使用的输入端，避免双向流动时借用同一个 handle。
+    /// Create input ports that can be used concurrently with the reader, to avoid borrowing the same handle during bidirectional communication.
     pub fn input_handle(&self) -> CommandInputHandle {
         self.input.clone()
     }
-    /// 结束该命令流并释放独立 channel。
+    /// End the command sequence and release the independent channel.
     pub async fn close(&mut self) -> AppResult<()> {
         self.inner.close().await
     }
-    /// 将同一绝对关闭期限交给 adapter，避免外层 timeout 丢弃拥有读泵的关闭 future。
+    /// Pass the same absolute shutdown deadline to the adapter. This prevents the outer layer from discarding shutdown futures that have read pumps.
     pub async fn close_until(&mut self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.inner.close_until(deadline).await
     }
@@ -820,12 +822,12 @@ pub struct OpenSftpRequest {
 pub trait RemoteSftpChannelIo: AsyncDuplex {}
 impl<T: AsyncDuplex> RemoteSftpChannelIo for T {}
 
-/// 自有 SSH SFTP subsystem 字节流；交给 SFTP client 后仍保持 SSH lease 存活。
+/// A proprietary SSH SFTP subsystem byte stream; the SSH lease remains active even after being handed over to the SFTP client.
 pub struct SftpChannelHandle {
     inner: Pin<Box<dyn RemoteSftpChannelIo>>,
 }
 impl SftpChannelHandle {
-    /// 将拥有底层 SSH session 引用的 subsystem stream 包装成高层 SFTP client 的输入。
+    /// The subsystem streams that are referenced by the underlying SSH sessions are transformed into inputs for a higher-level SFTP client.
     pub fn new(inner: Box<dyn RemoteSftpChannelIo>) -> Self {
         Self {
             inner: Box::into_pin(inner),
@@ -833,7 +835,7 @@ impl SftpChannelHandle {
     }
 }
 impl AsyncRead for SftpChannelHandle {
-    /// 直接轮询底层 channel reader，保留异步背压语义。
+    /// Directly polling the underlying channel readers, maintaining the semantics of asynchronous backpressure.
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -843,7 +845,7 @@ impl AsyncRead for SftpChannelHandle {
     }
 }
 impl AsyncWrite for SftpChannelHandle {
-    /// 直接轮询底层 writer，避免在传输层复制整块文件内容。
+    /// Directly polling the underlying writers, avoiding the need to copy entire file contents at the transport layer.
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -851,11 +853,11 @@ impl AsyncWrite for SftpChannelHandle {
     ) -> Poll<std::io::Result<usize>> {
         self.inner.as_mut().poll_write(cx, buf)
     }
-    /// 将 flush 交给 channel writer，等待已排队数据被送出。
+    /// Pass the flush to the channel writer, and wait for the queued data to be sent out.
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         self.inner.as_mut().poll_flush(cx)
     }
-    /// 结束当前 subsystem channel，不关闭 lease 内其它会话 channel。
+    /// End the current subsystem channel, but do not close other session channels within the lease.
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         self.inner.as_mut().poll_shutdown(cx)
     }
@@ -866,7 +868,7 @@ pub struct TunnelRequest {
     pub destination: TunnelEndpoint,
 }
 
-/// 请求 SSH server 创建远端 listener；port 为 0 时允许服务器分配可用端口。
+/// Request the SSH server to create a remote listener. When the port value is 0, the server is allowed to assign any available port.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RemoteForwardRequest {
     pub bind_host: String,
@@ -875,36 +877,36 @@ pub struct RemoteForwardRequest {
 
 #[async_trait]
 pub trait RemoteForwardListener: Send + Sync {
-    /// 阻塞到下一条 forwarded-tcpip channel 到达或 token 被取消。
+    /// The process is blocked until the next forwarded-tcpip channel arrives, or the token is canceled.
     async fn accept(&mut self, cancel: CancellationToken)
     -> AppResult<Option<TunnelChannelHandle>>;
-    /// 撤销远端 listener，且不影响共享 SSH lease 上的其它 channel。
+    /// The remote listener is disabled, but this does not affect any other channels that share the same SSH lease.
     async fn close(&mut self) -> AppResult<()>;
-    /// 返回服务端确认的 bind endpoint，包含动态分配端口。
+    /// Returns the bind endpoint confirmed by the server, including the dynamically assigned port number.
     fn bind_endpoint(&self) -> (&str, u16);
 }
 
-/// 可独立取消的远端 listener；所有权与连接 lease 分开，避免关闭转发时重连 SSH。
+/// A remote listener that can be canceled independently; ownership is separate from the connection lease, preventing reconnection of SSH when forwarding is canceled.
 pub struct RemoteForwardHandle {
     inner: Box<dyn RemoteForwardListener>,
 }
 impl RemoteForwardHandle {
-    /// 包装基础设施 listener，使操作服务不依赖 russh 类型。
+    /// A packaging infrastructure listener, ensuring that operations on services do not depend on the Russh type.
     pub fn new(inner: Box<dyn RemoteForwardListener>) -> Self {
         Self { inner }
     }
-    /// 返回远端确认的实际绑定地址。
+    /// Returns the actual binding address confirmed by the remote party.
     pub fn bind_endpoint(&self) -> (&str, u16) {
         self.inner.bind_endpoint()
     }
-    /// 接收远端新连接；取消仅结束该 accept。
+    /// Accept a new connection from the remote end; cancel and only end the current accept.
     pub async fn accept(
         &mut self,
         cancel: CancellationToken,
     ) -> AppResult<Option<TunnelChannelHandle>> {
         self.inner.accept(cancel).await
     }
-    /// 显式撤销服务器 listener。
+    /// Explicitly cancels the server listener.
     pub async fn close(&mut self) -> AppResult<()> {
         self.inner.close().await
     }
@@ -912,12 +914,12 @@ impl RemoteForwardHandle {
 pub trait RemoteTunnelIo: AsyncDuplex {}
 impl<T: AsyncDuplex> RemoteTunnelIo for T {}
 
-/// 自有 direct-tcpip channel；释放此值只关闭当前隧道，不关闭同一 lease 下的其它通道。
+/// Own direct-tcpip channel; releasing this value only closes the current tunnel, without closing any other channels under the same lease.
 pub struct TunnelChannelHandle {
     inner: Pin<Box<dyn RemoteTunnelIo>>,
 }
 impl TunnelChannelHandle {
-    /// 包装单个隧道 stream，令 reader/writer 与该 channel 共用一个 drop 生命周期。
+    /// It packages individual tunnel streams, allowing the reader/writer to share the same lifecycle of that channel.
     pub fn new(inner: Box<dyn RemoteTunnelIo>) -> Self {
         Self {
             inner: Box::into_pin(inner),
@@ -925,7 +927,7 @@ impl TunnelChannelHandle {
     }
 }
 impl AsyncRead for TunnelChannelHandle {
-    /// 读取该隧道接收数据，保留 Tokio poll/backpressure 契约。
+    /// Read the data received through this tunnel and retain the Tokio poll/backpressure contract.
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -935,7 +937,7 @@ impl AsyncRead for TunnelChannelHandle {
     }
 }
 impl AsyncWrite for TunnelChannelHandle {
-    /// 将数据写入目标 TCP 转发 channel。
+    /// Data is written to the target TCP forwarding channel.
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -943,11 +945,11 @@ impl AsyncWrite for TunnelChannelHandle {
     ) -> Poll<std::io::Result<usize>> {
         self.inner.as_mut().poll_write(cx, buf)
     }
-    /// 刷新转发数据，避免把拷贝缓冲无界堆积在应用层。
+    /// Refresh the forwarding data to prevent the copy buffer from becoming unbounded and causing issues at the application layer.
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         self.inner.as_mut().poll_flush(cx)
     }
-    /// 关闭当前隧道方向，释放本地数据通道。
+    /// Close the current tunnel direction and release the local data channel.
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         self.inner.as_mut().poll_shutdown(cx)
     }

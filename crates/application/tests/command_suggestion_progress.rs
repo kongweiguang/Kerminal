@@ -1,4 +1,4 @@
-//! 验证多来源候选的增量、隔离与通用替换契约。
+//! Verify the incremental, isolated, and general replacement contracts of multi-source candidates.
 //!
 //! @author kongweiguang
 
@@ -26,12 +26,12 @@ struct Provider {
 
 #[async_trait]
 impl CommandSuggestionProvider for Provider {
-    /// 每个夹具只占有一个来源，避免测试依赖聚合器内部实现顺序。
+    /// Each fixture only relies on one source of data, thereby avoiding any dependencies on the order in which the aggregators operate.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         vec![self.kind]
     }
 
-    /// 用可取消的显式门模拟慢来源，避免依赖不稳定的真实网络。
+    /// Use cancelable explicit gates to simulate slow sources, avoiding reliance on unstable real networks.
     async fn suggest(
         &self,
         _request: CommandSuggestionRequest,
@@ -50,7 +50,7 @@ impl CommandSuggestionProvider for Provider {
     }
 }
 
-/// 测试输入固定为命令起始前缀，便于检查大小写和追加范围。
+/// The input for testing is fixed as the prefix of the command. This makes it easier to check for case sensitivity and proper range validation.
 fn request() -> CommandSuggestionRequest {
     CommandSuggestionRequest {
         input: "gi".to_owned(),
@@ -70,7 +70,7 @@ fn request() -> CommandSuggestionRequest {
     }
 }
 
-/// 保留可辨认的来源后缀，用于验证共享聚合器不会擅自改写普通草稿候选。
+/// It retains the identifiable source suffix, ensuring that the shared aggregator does not alter the normal draft candidates without permission.
 fn candidate(
     kind: SuggestionProviderKind,
     id: &str,
@@ -98,7 +98,7 @@ fn candidate(
     }
 }
 
-/// 本地候选先于阻塞来源送达，同时保留该来源的 Pending 状态。
+/// The local candidates will be delivered before those from the blocking source. At the same time, the blocking source will remain in the “Pending” state.
 #[tokio::test]
 async fn ready_candidates_are_published_before_a_slow_source() {
     let gate = Arc::new(Notify::new());
@@ -151,7 +151,7 @@ async fn ready_candidates_are_published_before_a_slow_source() {
     );
 }
 
-/// 失败来源不清空其它来源，共享聚合仍保留普通草稿可用的非前缀替换。
+/// The source of the failure is unclear. Please clear other sources. The shared aggregation still retains the option of using non-prefix replacements, which are available for regular drafts.
 #[tokio::test]
 async fn failures_are_isolated_and_generic_replacements_survive() {
     let provider = CompositeCommandSuggestionProvider::new(vec![
@@ -204,7 +204,7 @@ async fn failures_are_isolated_and_generic_replacements_survive() {
     );
 }
 
-/// 普通草稿可以在光标不在行尾时替换已有范围，不能受终端追加策略限制。
+/// Normal drafts can replace existing text areas even when the cursor is not at the end of the line. They are not subject to any terminal-specific restrictions or policies.
 #[tokio::test]
 async fn generic_query_preserves_middle_of_line_replacement() {
     let provider = CompositeCommandSuggestionProvider::new(vec![Arc::new(Provider {
@@ -231,7 +231,7 @@ async fn generic_query_preserves_middle_of_line_replacement() {
     assert_eq!(result.candidates[0].suffix, "untrusted");
 }
 
-/// 用户取消查询后应把取消传递给慢来源，不能把取消转成空成功。
+/// After the user cancels the query, they must pass the cancellation to the slow source. The cancellation cannot be treated as a successful operation with an empty result.
 #[tokio::test]
 async fn cancellation_reaches_a_slow_source() {
     let provider = Arc::new(
@@ -292,7 +292,7 @@ impl kerminal_application::commands::CommandSuggestionFeedbackRepository for Stu
     }
 }
 
-/// 验证净反馈得分能闭环调整候选排序，且反馈查询失败时 fail-open 不影响建议结果。
+/// It is verified that the net feedback score can be used to adjust the candidate ranking in an end-to-end manner. Additionally, when the feedback query fails (fail-open), it does not affect the recommended results.
 ///
 /// @author kongweiguang
 #[tokio::test]

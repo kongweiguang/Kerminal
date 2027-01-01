@@ -1,4 +1,4 @@
-//! 配置目录应用用例的固定身份、请求回执与取消门禁测试。
+//! Configure fixed identities for use case applications, request receipts, and cancel gate tests.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ struct FakeDirectoryPort {
 
 #[async_trait]
 impl ConfigurationDirectoryPort for FakeDirectoryPort {
-    /// 记录固定目录身份并在测试取消时拒绝请求，模拟平台端口的协作边界。
+    /// Record the identity of the fixed directory and reject requests during testing, simulating the collaboration boundary of the platform ports.
     async fn request_open(
         &self,
         kind: ConfigurationDirectoryKind,
@@ -33,7 +33,7 @@ impl ConfigurationDirectoryPort for FakeDirectoryPort {
     }
 }
 
-/// 应用回执只表明系统打开请求已接受，不伪装成文件管理器窗口已显示。
+/// The application receipt only indicates that the request has been accepted by the system, without implying that a file manager window has been displayed.
 #[tokio::test]
 async fn returns_request_accepted_for_fixed_snippets_kind() {
     let port = Arc::new(FakeDirectoryPort::default());
@@ -59,7 +59,7 @@ async fn returns_request_accepted_for_fixed_snippets_kind() {
     );
 }
 
-/// 偏好页的恢复入口只请求打开固定配置根，不扩展为任意路径。
+/// The recovery entry on the preference page only requests access to the root directory, without allowing expansion to any arbitrary path.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -84,7 +84,7 @@ async fn opens_the_fixed_configuration_root_kind() {
     );
 }
 
-/// 已取消的调用在应用边界即返回，不会启动平台文件管理器。
+/// Canceled calls will be returned at the application boundary, and the platform file manager will not be launched.
 #[tokio::test]
 async fn cancellation_prevents_open_request() {
     let port = Arc::new(FakeDirectoryPort::default());

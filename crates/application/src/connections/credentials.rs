@@ -1,4 +1,4 @@
-//! 凭据保存与 vault key 管理用例端口。
+//! Use case for credential storage and vault key management.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::{AppError, AppResult};
 
-/// 一次凭据保存请求；Debug 有意隐藏秘密正文。
+/// One credential saving request at a time; Debug intentionally hides certain sensitive information.
 pub struct SaveCredentialRequest {
     pub kind: CredentialKind,
     pub host_id: HostId,
@@ -25,7 +25,7 @@ pub struct SaveCredentialRequest {
     pub secret: SecretValue,
 }
 
-/// 保存后供 MCP 返回兼容元数据；reference 与诊断输出保持脱敏。
+/// After saving, it will be returned by the MCP as compatible metadata. The reference values and diagnostic outputs are masked accordingly.
 #[derive(Clone, Eq, PartialEq)]
 pub struct CredentialSaveReceipt {
     pub reference: CredentialRef,
@@ -35,7 +35,7 @@ pub struct CredentialSaveReceipt {
     pub updated_at: String,
 }
 
-/// Vault adapter 写入后的稳定元数据，不包含明文、nonce 或密文。
+/// The metadata written by the Vault adapter is stable and secure, containing neither plaintext, nonce, nor ciphertext.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CredentialVaultSaveMetadata {
     pub entry_id: String,
@@ -44,20 +44,20 @@ pub struct CredentialVaultSaveMetadata {
     pub updated_at: String,
 }
 
-/// 暂存一条 vault 引用供 UI 显示已保存/缺失，不能据此回显秘密。
+/// A temporary reference to the vault is created for display in the UI. This reference indicates whether the item has been saved or is missing. However, this information should not be used to retrieve the secret data directly.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CredentialPresence {
     Saved,
     Missing,
 }
 
-/// 明文只在当前用例内短暂存在，进入 repository 时转换为零化字符串。
+/// The plaintext only exists temporarily within the current use case. When it is stored in the repository, it is converted into a zero-string.
 pub struct SecretValue(Zeroizing<String>);
 
-/// 明确标注一次性导入或导出的 key TOML，且默认调试输出不含 key 正文。
+/// The TOML file used for one-time import/export should be clearly marked. By default, the debug output does not include the key values.
 pub struct VaultKeyDocument(Zeroizing<String>);
 
-/// key 保存、导入和轮换的脱敏回执。
+/// The masking forms are saved, imported, and rotated using the “Key” function.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VaultKeyOperationReceipt {
     pub key_id: String,
@@ -66,7 +66,7 @@ pub struct VaultKeyOperationReceipt {
     pub backup_created: bool,
 }
 
-/// 文件内容错误时只返回有限原因码，不把路径、TOML 或凭据内容传到 UI。
+/// When there are errors in the file content, only limited error codes are returned. The path, TOML data, or credentials are not sent to the UI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VaultRecoveryReason {
     InvalidKey,
@@ -77,7 +77,7 @@ pub enum VaultRecoveryReason {
     StorageUnavailable,
 }
 
-/// Vault readiness 同时区分空工作区、可用、缺少独立 key 和需显式恢复的文件。
+/// Vault readiness also distinguishes between empty workspaces, available spaces, files that lack independent keys, and files that require explicit recovery.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum VaultKeyAvailability {
     NotInitialized,
@@ -87,73 +87,73 @@ pub enum VaultKeyAvailability {
     RecoveryRequired { reason: VaultRecoveryReason },
 }
 
-/// 文件导出只允许调用方明确选择新建或覆盖，避免隐式覆盖安全备份。
+/// File export only allows the caller to explicitly choose between creating a new file or overwriting the existing one. This prevents implicit overwriting of secure backups.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VaultKeyExportMode {
     CreateNew,
     ReplaceExisting,
 }
 
-/// 凭据 vault 的持久化端口；明文用零化类型跨越应用与基础设施边界。
+/// It’s the persistence port for credentials in the vault. Plain text is transmitted using zero-knowledge protocols, allowing for seamless communication between applications and infrastructure components.
 #[async_trait]
 pub trait CredentialVaultRepository: Send + Sync + 'static {
-    /// 加密并 upsert 单条凭据；更新 entry 不改变其首次创建时间。
+    /// Encrypt and upsert a single secret token. Updating an entry does not change its creation time.
     async fn save(
         &self,
         reference: CredentialReference,
         secret: Zeroizing<String>,
     ) -> AppResult<CredentialVaultSaveMetadata>;
 
-    /// 检查引用是否存在但不解密或回传秘密。
+    /// Check whether the reference exists, but it hasn’t been decrypted or the secrets haven’t been returned.
     async fn contains(&self, reference: &CredentialRef) -> AppResult<bool>;
 
-    /// 删除指定引用；缺失项返回 false，调用方可在 host CAS 成功后安全清理。
+    /// Delete the specified reference. If the reference is missing, return false. The caller can then proceed with safe cleanup after the host CAS operation is successful.
     async fn remove(&self, reference: &CredentialRef) -> AppResult<bool>;
 }
 
-/// legacy key 文档管理端口；实现负责兼容 schema 1 和 pair recovery。
+/// The Legacy Key document management port; responsible for supporting compatibility with Schema 1 and Pair Recovery mechanisms.
 #[async_trait]
 pub trait VaultKeyRepository: Send + Sync + 'static {
-    /// 先恢复本地 pair journal，再诊断当前状态；不自动创建 key 或替换损坏文件。
+    /// First, restore the local pair journal. Then, determine the current state of the system. Do not automatically create new keys or replace damaged files.
     async fn availability(&self) -> AppResult<VaultKeyAvailability>;
 
-    /// 仅在 key/vault 均缺失时创建 key；若有密文却缺 key 则不覆盖任何文件。
+    /// The key is created only when neither the key nor the vault exists. If there are ciphertext files but no corresponding key, then no files will be overwritten.
     async fn ensure_key(&self) -> AppResult<VaultKeyAvailability>;
 
-    /// 显式创建新 key，只允许 key 和 vault 都不存在的空工作区。
+    /// Explicitly create a new key. Only empty workpaces where neither the key nor the vault exist are allowed.
     async fn create_key(&self) -> AppResult<VaultKeyOperationReceipt>;
 
-    /// 读取原始 key TOML 供用户保存到离线安全位置。
+    /// The original TOML format is read and saved by the user in an offline, secure location.
     async fn read_key(&self) -> AppResult<VaultKeyDocument>;
 
-    /// 按旧版导出语义规范化并返回 key TOML。
+    /// Export the semantic data in a standardized format and return it in TOML format.
     async fn export_key(&self) -> AppResult<VaultKeyDocument>;
 
-    /// 将规范化 key 导出到用户显式选择的路径，覆盖语义必须由调用方明确传入。
+    /// The normalized key will be exported to the path explicitly selected by the user. It is important to ensure that any semantic overrides are properly specified by the caller.
     async fn export_key_to_path(
         &self,
         path: PathBuf,
         mode: VaultKeyExportMode,
     ) -> AppResult<VaultKeyOperationReceipt>;
 
-    /// 校验 key 与当前 vault 后保存，保留旧版 key 备份行为。
+    /// After verifying that the key is valid for the current vault, it will be saved. Retaining backups of older versions of keys is also necessary.
     async fn save_key(&self, document: VaultKeyDocument) -> AppResult<VaultKeyOperationReceipt>;
 
-    /// dry-run 只校验现有 vault 是否可用输入 key 解密，不写入文件。
+    /// The dry-run operation only verifies whether the existing vault is available for decryption using the provided key, without actually writing any data to the file.
     async fn import_key(
         &self,
         document: VaultKeyDocument,
         dry_run: bool,
     ) -> AppResult<VaultKeyOperationReceipt>;
 
-    /// 从用户显式选择的文件导入 key；读取与验证由 adapter 完成，不交给 UI 做文件 IO。
+    /// Importing keys from files explicitly selected by the user. Reading and verification are handled by the adapter, without involving the UI for any file I/O operations.
     async fn import_key_from_path(
         &self,
         path: PathBuf,
         dry_run: bool,
     ) -> AppResult<VaultKeyOperationReceipt>;
 
-    /// 从用户选择的一组 key/vault 文件恢复损坏 pair；只有全量校验通过才会提交。
+    /// Restores the damaged pair from a set of key/vault files selected by the user. Only when the full verification succeeds will the restoration be carried out.
     async fn restore_pair_from_paths(
         &self,
         key_path: PathBuf,
@@ -161,91 +161,91 @@ pub trait VaultKeyRepository: Send + Sync + 'static {
         dry_run: bool,
     ) -> AppResult<VaultKeyOperationReceipt>;
 
-    /// 重新加密全部 entries；提交前备份旧 key 和 vault，dry-run 不改磁盘。
+    /// Re-encrypt all entries. Back up the old key and the vault before submitting the changes. The dry-run will not affect the actual disk operations.
     async fn rotate_key(&self, dry_run: bool) -> AppResult<VaultKeyOperationReceipt>;
 }
 
-/// 只保存一次性输入并返回 opaque ref，避免 UI 或 MCP DTO 持有 vault adapter。
+/// Only save the data that is entered once, and return an opaque reference. This prevents the UI or MCP DTO from holding a reference to the vault adapter.
 #[derive(Clone)]
 pub struct CredentialService {
     repository: Arc<dyn CredentialVaultRepository>,
 }
 
-/// 将旧版 key 维护命令转换为可注入的 typed application use case。
+/// The old-style “key maintenance” commands have been transformed into typed application cases that can be integrated into the system.
 #[derive(Clone)]
 pub struct VaultKeyManagementService {
     repository: Arc<dyn VaultKeyRepository>,
 }
 
 impl SecretValue {
-    /// 接收 UI/MCP 一次性秘密并立即置于 zeroize 容器中。
+    /// Receive the UI/MCP secret keys once, and immediately store them in the zeroize container.
     pub fn new(value: String) -> Self {
         Self(Zeroizing::new(value))
     }
 
-    /// 将秘密所有权交给加密 adapter，防止调用方保存第二份普通 String。
+    /// The secret ownership is transferred to the encryption adapter, preventing the caller from saving a second, ordinary string version of the data.
     pub fn into_zeroizing(self) -> Zeroizing<String> {
         self.0
     }
 }
 
 impl VaultKeyDocument {
-    /// 包装用户选定的旧格式 key TOML，退出应用用例后清除临时文本。
+    /// Package the selected old format key TOML, and clear the temporary text after exiting the application use case.
     pub fn new(source: String) -> Self {
         Self(Zeroizing::new(source))
     }
 
-    /// 接收已经零化的 key 编码，避免 adapter 生成导出文本时再创建普通明文副本。
+    /// Receive the already zeroed-key encoded data, thereby avoiding the need to create an ordinary plaintext copy when the adapter generates the export text.
     pub fn from_zeroizing(source: Zeroizing<String>) -> Self {
         Self(source)
     }
 
-    /// 返回只读文本以供 UI 导出或用户检查，调用方不得记录或缓存。
+    /// Returns read-only text for UI export or user inspection purposes. The caller must not record or cache this information.
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
 
-    /// 将文档交给 repository 解析并写入，避免再复制一份明文 TOML。
+    /// Submit the document to the repository for parsing and storage, thereby avoiding the need to create another copy of the plaintext TOML file.
     pub fn into_zeroizing(self) -> Zeroizing<String> {
         self.0
     }
 }
 
 impl std::fmt::Debug for SecretValue {
-    /// 脱敏调试输出，防止误将用户输入的凭据写进日志。
+    /// Output is masked and adjusted to prevent the log from containing incorrect credentials entered by users.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("SecretValue([redacted])")
     }
 }
 
 impl std::fmt::Debug for CredentialSaveReceipt {
-    /// MCP 需显式序列化兼容字段，普通 Debug 不暴露主机引用或 vault entry id。
+    /// MCP requires that compatible fields be explicitly serialized. Regular Debug versions do not expose host references or vault entry IDs.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("CredentialSaveReceipt([redacted])")
     }
 }
 
 impl std::fmt::Debug for VaultKeyDocument {
-    /// key TOML 本身含 master key，调试信息只能显示固定占位符。
+    /// The key TOML itself contains a master key, so the debugging information can only display fixed placeholders.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("VaultKeyDocument([redacted])")
     }
 }
 
 impl CredentialService {
-    /// 由 composition root 注入 vault repository，应用用例不认识文件路径。
+    /// The use case involves injecting the vault repository through the composition root, where the application does not recognize the file path.
     pub fn new(repository: Arc<dyn CredentialVaultRepository>) -> Self {
         Self { repository }
     }
 
-    /// 保存到 legacy reference 对应 entry；host 配置仍由调用方以 CAS 独立提交。
+    /// The data is saved as an entry in the legacy reference database. However, the host configuration remains under the control of the caller, who still needs to submit it independently using the CAS mechanism.
     pub async fn save(&self, request: SaveCredentialRequest) -> AppResult<CredentialRef> {
         self.save_with_metadata(request)
             .await
             .map(|receipt| receipt.reference)
     }
 
-    /// 保存凭据并返回旧 MCP 所需的脱敏索引元数据，避免 adapter 被 MCP 直接调用。
+    /// Save the credentials and retrieve the masking index metadata required for the old MCP. This helps prevent the adapter from being directly called by the MCP.
     pub async fn save_with_metadata(
         &self,
         request: SaveCredentialRequest,
@@ -270,7 +270,7 @@ impl CredentialService {
         })
     }
 
-    /// 只确认已保存状态，编辑界面不得回填旧秘密。
+    /// Only the saved status needs to be confirmed. The editing interface should not be used to enter old secrets again.
     pub async fn inspect(&self, reference: &CredentialRef) -> AppResult<CredentialPresence> {
         CredentialReference::parse(reference.clone())
             .map_err(|_| AppError::invalid("凭据引用格式无效"))?;
@@ -281,7 +281,7 @@ impl CredentialService {
         }
     }
 
-    /// 删除明确指定的 vault ref；host CAS 的调用方应只在清除引用成功后调用。
+    /// Deletes a specifically designated vault reference. The party calling the host CAS should only proceed with the deletion after ensuring that all references have been successfully removed.
     pub async fn remove(&self, reference: &CredentialRef) -> AppResult<bool> {
         CredentialReference::parse(reference.clone())
             .map_err(|_| AppError::invalid("凭据引用格式无效"))?;
@@ -290,37 +290,37 @@ impl CredentialService {
 }
 
 impl VaultKeyManagementService {
-    /// 注入共享 vault adapter，令设置界面不直接读写 key/vault 文件。
+    /// The shared vault adapter is injected into the system, ensuring that the configuration interface no longer directly accesses the key/vault files.
     pub fn new(repository: Arc<dyn VaultKeyRepository>) -> Self {
         Self { repository }
     }
 
-    /// 读取 typed readiness，不创建 key，供设置页与全局恢复提示展示当前状态。
+    /// Read the typed readiness status. No key is created; this information is used in the settings page and global recovery prompts to indicate the current state.
     pub async fn availability(&self) -> AppResult<VaultKeyAvailability> {
         self.repository.availability().await
     }
 
-    /// 读取兼容格式 key 文档；返回值调试输出脱敏并会在释放时清除。
+    /// Reading key documents in compatible formats; the return value contains debugging information that is masked before being returned. This information will be cleared upon release of the resource.
     pub async fn read(&self) -> AppResult<VaultKeyDocument> {
         self.repository.read_key().await
     }
 
-    /// 确保新工作区可创建凭据，但不会用随机 key 覆盖现存密文。
+    /// Ensure that the new workspace can create secrets, but existing ciphertext will not be overwritten with random keys.
     pub async fn ensure(&self) -> AppResult<VaultKeyAvailability> {
         self.repository.ensure_key().await
     }
 
-    /// 显式创建首个 key，已存在 key 或 vault 时返回冲突。
+    /// When explicitly creating the first key, or when a key or vault already exists, a conflict will be returned.
     pub async fn create(&self) -> AppResult<VaultKeyOperationReceipt> {
         self.repository.create_key().await
     }
 
-    /// 导出规范化 key TOML，沿用旧版离线备份能力。
+    /// Export the standardized TOML format, maintaining the old-style offline backup functionality.
     pub async fn export(&self) -> AppResult<VaultKeyDocument> {
         self.repository.export_key().await
     }
 
-    /// 将用户明确选择的 key 写到路径，原子提交并拒绝未授权覆盖。
+    /// Write the key explicitly selected by the user to the corresponding path. The operation is performed atomically, and any attempts at unauthorized overwriting will be rejected.
     pub async fn export_to_path(
         &self,
         path: PathBuf,
@@ -329,12 +329,12 @@ impl VaultKeyManagementService {
         self.repository.export_key_to_path(path, mode).await
     }
 
-    /// 保存 key 前验证它能够解密当前所有 vault entries。
+    /// Before saving the key, make sure it can decrypt all the vault entries currently stored in the vault.
     pub async fn save(&self, document: VaultKeyDocument) -> AppResult<VaultKeyOperationReceipt> {
         self.repository.save_key(document).await
     }
 
-    /// dry-run 可用于导入前检查，写入成功回执包含备份与 entry 数量。
+    /// The “dry-run” function can be used for pre-import checks. The success notification after writing data includes information about the number of backups and entries involved.
     pub async fn import(
         &self,
         document: VaultKeyDocument,
@@ -343,7 +343,7 @@ impl VaultKeyManagementService {
         self.repository.import_key(document, dry_run).await
     }
 
-    /// 从用户选择的文件导入 key，避免 UI 读取或缓存明文 key TOML。
+    /// Import the key from the file selected by the user, to avoid the need for the UI to handle or cache plain-text keys in TOML format.
     pub async fn import_from_path(
         &self,
         path: PathBuf,
@@ -352,7 +352,7 @@ impl VaultKeyManagementService {
         self.repository.import_key_from_path(path, dry_run).await
     }
 
-    /// 显式恢复选定的 key 与密文文件；adapter 完整验证 pair 后才备份并提交。
+    /// The selected key and ciphertext files are explicitly restored. The adapter verifies the pair thoroughly before performing backup and submission.
     pub async fn restore_pair_from_paths(
         &self,
         key_path: PathBuf,
@@ -364,7 +364,7 @@ impl VaultKeyManagementService {
             .await
     }
 
-    /// 轮换时重新加密所有凭据并保留旧版回滚备份。
+    /// Re-encrypt all credentials during rotation and retain the older rollback backups.
     pub async fn rotate(&self, dry_run: bool) -> AppResult<VaultKeyOperationReceipt> {
         self.repository.rotate_key(dry_run).await
     }

@@ -1,11 +1,11 @@
-//! 终端设置默认值与校验边界测试。
+//! Tests for terminal settings defaults and validation boundaries.
 //!
 //! @author kongweiguang
 
 use super::*;
 use crate::preferences::SettingsSnapshot;
 
-/// 生成完整的 16 色样本，供引用和格式边界共用。
+/// Generate the full 16-color sample shared by reference and format boundary tests.
 fn scheme(id: &str) -> CustomTerminalColorScheme {
     CustomTerminalColorScheme {
         id: id.to_owned(),
@@ -17,7 +17,7 @@ fn scheme(id: &str) -> CustomTerminalColorScheme {
     }
 }
 
-/// 旧设置与旧规则缺省新字段，不能因为升级改变已有用户行为。
+/// Legacy settings and legacy rules omit the new fields; upgrading must not change existing user behavior.
 #[test]
 fn legacy_fields_default_and_enum_names_are_stable() {
     let terminal: TerminalSettings = serde_json::from_str("{}").expect("legacy terminal");
@@ -48,7 +48,7 @@ fn legacy_fields_default_and_enum_names_are_stable() {
     );
 }
 
-/// 自定义色盘必须引用存在的唯一 ID，颜色只能是完整 ASCII 六位 RGB。
+/// Custom palettes must reference existing unique IDs, and colors may only be full ASCII six-digit RGB.
 #[test]
 fn custom_schemes_validate_colors_ids_counts_and_references() {
     let mut snapshot = SettingsSnapshot::default();
@@ -77,7 +77,7 @@ fn custom_schemes_validate_colors_ids_counts_and_references() {
     assert!(snapshot.validated().is_err());
 }
 
-/// 数值、Unicode 字符数和控制字符均在保存及 validator 共用的边界拒绝。
+/// Values, Unicode character counts, and control characters are all rejected at the boundary shared by save and validator.
 #[test]
 fn new_numeric_and_font_limits_are_enforced() {
     let mut snapshot = SettingsSnapshot::default();

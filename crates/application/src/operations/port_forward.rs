@@ -1,4 +1,4 @@
-//! 端口转发用例协调领域状态与独立隧道运行时资源。
+//! The port forwarding use case coordinates the state of the domain with the resources used by the independent tunnel during operation.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ use crate::{AppError, AppResult, PublicErrorCode};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// 已启动的端口转发视图同时保留配置、实际绑定端点与稳定失败码。
+/// The enabled port forwarding interface provides access to both the configuration settings and the actual bound endpoints, along with any stable failure codes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PortForwardSnapshot {
     pub forward: PortForward,
@@ -39,7 +39,7 @@ pub struct PortForwardSnapshot {
     pub failure_code: Option<PublicErrorCode>,
 }
 
-/// 用户保存的转发定义只持有稳定 ID 与经过领域校验的配置，不保存任何运行资源。
+/// The forwarding definitions saved by users only contain stable IDs and configurations that have been verified by the system. No actual running resources are stored in these definitions.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PortForwardDefinition {
@@ -48,34 +48,34 @@ pub struct PortForwardDefinition {
 }
 
 impl PortForwardDefinition {
-    /// 仓储边界复核稳定标识和领域配置，防止从磁盘绕过新建/编辑用例写入非法定义。
+    /// Stabilize the identification of storage boundary checks and domain configurations to prevent illegal definitions from being written through new/edited use cases on disk.
     pub fn validate(&self) -> AppResult<()> {
         validate_definition_id(&self.id)?;
         validate_forward_config(&self.config)
     }
 }
 
-/// 定义仓储以原子文档保存转发配置；缺失文档可视为空，损坏文档必须作为错误返回。
+/// Define storage settings for storing and forwarding atomic documents. Missing documents can be treated as empty, while damaged documents must be returned as errors.
 #[async_trait]
 pub trait PortForwardDefinitionRepository: Send + Sync + 'static {
-    /// 读取全部当前格式定义；实现不得把解析失败降级为空列表。
+    /// Read all currently defined formats. It is important to ensure that cases where parsing fails are not handled by returning an empty list instead.
     async fn list(&self) -> AppResult<Vec<PortForwardDefinition>>;
 
-    /// 仅在稳定 ID 尚不存在时新增，重复 ID 不能覆盖其它窗口刚保存的定义。
+    /// It can only be added when the stable ID does not already exist. Duplicate IDs cannot overwrite definitions that have just been saved in other windows.
     async fn create(&self, definition: PortForwardDefinition) -> AppResult<()>;
 
-    /// 只替换与编辑基线完全一致的定义，避免长时间打开的表单覆盖外部修改。
+    /// Only those definitions that are completely identical to the baseline will be replaced or edited. This prevents permanently modified forms from overwriting changes made by others.
     async fn update(
         &self,
         expected: PortForwardDefinition,
         definition: PortForwardDefinition,
     ) -> AppResult<()>;
 
-    /// 删除同一配置基线的精确 ID；配置已变化时保留新内容并返回冲突。
+    /// Deletes the exact ID of the same configuration baseline. If there are any changes to the configuration, the new content will be retained, resulting in a conflict.
     async fn delete(&self, expected: PortForwardDefinition) -> AppResult<bool>;
 }
 
-/// 工作台转发清单把持久定义与运行实例合并，停止定义的实际监听地址保持为空。
+/// The workbench’s forwarding list combines persistent definitions with running instances. The actual listening addresses defined in the stop command remain empty.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ManagedPortForwardSnapshot {
     pub forward: PortForward,
@@ -86,23 +86,23 @@ pub struct ManagedPortForwardSnapshot {
     pub failure_code: Option<PublicErrorCode>,
 }
 
-/// 转发数据面资源由 infra 独占，应用层只观察失败并请求幂等关闭。
+/// The forwarding data resources are exclusively managed by the infrastructure layer. The application layer only monitors failures and requests idempotence to close the process.
 #[async_trait]
 pub trait PortForwardRuntimeHandle: Send + Sync + 'static {
-    /// 返回操作系统或 SSH server 确认的监听 endpoint。
+    /// Returns the listening endpoint confirmed by the operating system or SSH server.
     fn actual_bind(&self) -> ForwardEndpoint;
 
-    /// 订阅隧道、listener 或共享连接故障，允许活动实例及时进入 Failed。
+    /// If there are failures with subscription tunnels, listeners, or shared connections, active instances should be promptly marked as “Failed”.
     fn subscribe_failure(&self) -> watch::Receiver<Option<PublicErrorCode>>;
 
-    /// 按 composition root 的绝对 deadline 释放本转发 listener、活动 channel 与独立 SSH lease。
+    /// Release this forwarding listener, active channel, and independent SSH lease according to the specified deadline.
     async fn close_until(&self, deadline: Instant) -> AppResult<()>;
 }
 
-/// 按四类 ForwardKind 建立数据面；端口转发服务不直接绑定 socket 或实现 SOCKS5。
+/// Data planes are established based on four types of ForwardKind. Port forwarding services do not directly bind to sockets or implement SOCKS5 protocols.
 #[async_trait]
 pub trait PortForwardRuntime: Send + Sync + 'static {
-    /// 创建独立转发资源；失败时 adapter 必须回收尚未交付的临时监听器。
+    /// Create an independent forwarding resource; if it fails, the adapter must reclaim any temporarily assigned listeners that have not been delivered yet.
     async fn start(
         &self,
         id: String,
@@ -111,7 +111,7 @@ pub trait PortForwardRuntime: Send + Sync + 'static {
     ) -> AppResult<Arc<dyn PortForwardRuntimeHandle>>;
 }
 
-/// 端口转发运行期归属；区分用户/MCP 与特定插件及进程代次，防止跨方越权停用与快重启代次误杀。
+/// Port forwarding is managed at the generation level. It differentiates between user/MCP and specific plugins and processes, preventing unauthorized disconnection and premature restart of generations.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -143,7 +143,7 @@ struct ForwardLifecycle {
     shutdown_deadline: Option<Instant>,
 }
 
-/// 运行态转发目录；句柄按稳定 ID 关闭，网络故障通过 service 快照可见。
+/// Running state forwarding directory; handles are closed based on stable IDs, and network failures can be seen through service snapshots.
 #[derive(Clone)]
 pub struct PortForwardService {
     runtime: Arc<dyn PortForwardRuntime>,
@@ -157,7 +157,7 @@ pub struct PortForwardService {
 }
 
 impl PortForwardService {
-    /// 注入单一数据面适配器并创建本地策略存储，退出时可取消尚未发布的启动和后续代理尝试。
+    /// Inject a single data plane adapter and create a local policy storage. When exiting, any unissued startup attempts and subsequent proxy attempts can be canceled.
     pub fn new(runtime: Arc<dyn PortForwardRuntime>) -> Self {
         let (start_count, _) = watch::channel(0);
         let (changes, _) = watch::channel(0);
@@ -177,7 +177,7 @@ impl PortForwardService {
         }
     }
 
-    /// 注入桌面专用定义仓储；MCP 直接启动能力仍可使用无持久定义的原始 runtime 服务。
+    /// Data is stored in a dedicated storage facility designed for use on desktops. The MCP can still initiate operations using raw runtime services that do not require any persistent definitions.
     pub fn with_definition_repository(
         mut self,
         repository: Arc<dyn PortForwardDefinitionRepository>,
@@ -186,23 +186,23 @@ impl PortForwardService {
         self
     }
 
-    /// 让转发生命周期与代理用例共享同一策略存储，不创建平行订阅或第二份策略表。
+    /// Let the lifecycle and proxy use cases share the same policy storage. Do not create parallel subscriptions or a second policy table.
     pub fn with_future_proxy_policy_store(mut self, store: FutureProxyPolicyStore) -> Self {
         self.future_proxy_policy = store;
         self
     }
 
-    /// 返回本服务使用的共享策略存储，组合根可将同一实例注入代理用例。
+    /// Returns the shared policy storage used by this service. Combined roots can inject the same instance into proxy use cases.
     pub fn future_proxy_policy_store(&self) -> FutureProxyPolicyStore {
         self.future_proxy_policy.clone()
     }
 
-    /// 订阅运行目录 revision；通知只表示快照可能变化，调用方应重新读取完整列表。
+    /// Subscribe to the running directory revision; notifications only indicate possible changes in the snapshot. The caller should re-read the full list.
     pub fn subscribe_changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
     }
 
-    /// 先登记可取消的启动，再发布成功创建的 handle，避免退出快照漏掉并发启动。
+    /// First register the cancelable startup, then release the successfully created handle to avoid missing concurrent startups when exiting the snapshot.
     pub async fn start(
         &self,
         config: PortForwardConfig,
@@ -213,7 +213,7 @@ impl PortForwardService {
             .await
     }
 
-    /// 以指定插件与进程代次身份启动临时端口转发；写入 `records` 时原子绑定归属，彻底消除取消竞态孤儿。
+    /// Start the temporary port forwarding as the specified plugin and generation. When writing `records`, perform atomic binding to ensure no race conditions occur, thereby completely eliminating the need for cancellation.
     ///
     /// @author kongweiguang
     pub async fn start_for_owner(
@@ -233,7 +233,7 @@ impl PortForwardService {
         .await
     }
 
-    /// 运行定义使用其稳定 ID 作为 runtime owner，因而停止、代理策略和重启后的再次启动都指向同一条记录。
+    /// The running definition uses its stable ID as the runtime owner. Therefore, both stop commands, proxy policies, and restarts refer to the same record.
     pub async fn start_definition(
         &self,
         id: &str,
@@ -243,7 +243,7 @@ impl PortForwardService {
             .await
     }
 
-    /// 以指定插件与进程代次身份启动持久化转发定义；同 `definitionId` 被 UI 停用并重建后归属自动切回 `User`。
+    /// Start the persistent forwarding definition as a specified plugin and process generation. Similar to `definitionId`, it can be disabled by the UI and re-established, then automatically switched back to `User`.
     ///
     /// @author kongweiguang
     pub async fn start_definition_for_owner(
@@ -261,7 +261,7 @@ impl PortForwardService {
         .await
     }
 
-    /// 在定义锁下读取持久化配置并以指定归属原子启动，避免定义读取与运行态登记交错。
+    /// Read the persistent configuration under the defined lock, and initiate the process with the specified atom. This prevents conflicts between read operations and registration processes during runtime.
     ///
     /// @author kongweiguang
     async fn start_definition_with_owner(
@@ -282,7 +282,7 @@ impl PortForwardService {
             .await
     }
 
-    /// 新建保存定义；单一应用门禁串行化校验与写入，避免两个同时创建覆盖同一文档。
+    /// Create and save a definition; serialize the single application's gate access before writing it, to prevent two instances from creating and overwriting the same document at the same time.
     pub async fn create_definition(
         &self,
         config: PortForwardConfig,
@@ -291,7 +291,7 @@ impl PortForwardService {
         self.create_definition_with_id(id, config).await
     }
 
-    /// UI 在提交前保留稳定 ID，未知回执后可只核对该条原事务，不重复创建另一份配置。
+    /// The UI retains a stable ID until the submission is completed. After receiving an acknowledgment for the unknown transaction, only that single transaction needs to be verified, and no additional configuration entries will be created.
     pub async fn create_definition_with_id(
         &self,
         id: String,
@@ -306,7 +306,7 @@ impl PortForwardService {
         Ok(definition)
     }
 
-    /// 未知提交只回读原 ID；既不重放写入也不隐式启动 listener。
+    /// The unknown submission only reads-back the original ID; it neither replays the written data nor implicitly starts the listener.
     pub async fn get_definition(&self, id: &str) -> AppResult<Option<PortForwardDefinition>> {
         validate_definition_id(id)?;
         let _definition_guard = self.definition_lock.lock().await;
@@ -322,7 +322,7 @@ impl PortForwardService {
         Ok(definition)
     }
 
-    /// 编辑前拒绝运行中实例并核对原定义仍存在，避免表单迟到回执覆盖另一份配置。
+    /// Reject any instances that are currently running before editing, and ensure that the original definitions remain valid. This helps prevent issues where the form’s notifications overwrite other configurations.
     pub async fn update_definition(
         &self,
         expected: PortForwardDefinition,
@@ -347,7 +347,7 @@ impl PortForwardService {
         Ok(definition)
     }
 
-    /// 删除只移除已停止的配置；运行资源必须先经 stop 确认回收。
+    /// Deletion only removes configurations that have been stopped; running resources must first be confirmed to be reclaimed through the stop command.
     pub async fn delete_definition(&self, expected: PortForwardDefinition) -> AppResult<()> {
         expected.validate()?;
         let _definition_guard = self.definition_lock.lock().await;
@@ -362,7 +362,7 @@ impl PortForwardService {
         Ok(())
     }
 
-    /// 工作台读取定义和活动实例的并集，停止定义不伪造 runtime endpoint。
+    /// The workbench reads the union of both definitions and active instances. It prevents the creation of fake runtime endpoints.
     pub async fn list_managed(&self) -> AppResult<Vec<ManagedPortForwardSnapshot>> {
         let definitions = self.definition_repository()?.list().await?;
         let mut items = HashMap::with_capacity(definitions.len());
@@ -417,7 +417,7 @@ impl PortForwardService {
         Ok(items)
     }
 
-    /// 运行 handle 一旦产生就先原子登记归属与所有权；取消和退出只改变回执，清理失败仍保留同一 ID 可重试。
+    /// Once the handle is executed, the ownership and rights are registered atomically. Canceling or exiting only changes the receipt status. If the cleanup fails, the same ID can still be retried.
     ///
     /// @author kongweiguang
     async fn start_with_id(
@@ -473,7 +473,7 @@ impl PortForwardService {
             future_proxy_policy: self.future_proxy_policy.clone(),
             changes: self.changes.clone(),
         });
-        // 同一 ID 从 intake 到本函数返回一直被 starts 保留；只有当前启动可发布，stop 只会移除。
+        // The same ID is reserved for use from the “intake” stage until it is returned by this function. Only the currently activated instances can be released; those that are stopped will be removed from the system.
         lock_recover(&self.records).insert(id.clone(), record.clone());
         let monitor = spawn_failure_monitor(record.clone());
         *lock_recover(&record.monitor_task) = Some(monitor);
@@ -506,14 +506,14 @@ impl PortForwardService {
             .ok_or_else(|| AppError::infrastructure("端口转发启动后未能读取状态"))
     }
 
-    /// 无持久仓储时明确拒绝定义操作，避免 UI 把不可保存状态展示成空列表。
+    /// When there is no persistent storage available, the operation should be explicitly rejected. This prevents the UI from displaying an empty list when the data cannot be saved.
     fn definition_repository(&self) -> AppResult<Arc<dyn PortForwardDefinitionRepository>> {
         self.definitions
             .clone()
             .ok_or_else(|| AppError::unsupported("端口转发定义存储未配置"))
     }
 
-    /// 列出当前仍有资源记录的转发，失败实例保留以便用户查看并再次释放。
+    /// The list shows all the forwarding resources that are still recorded. Any failed instances are retained for users to review and release later if necessary.
     pub async fn list(&self) -> Vec<PortForwardSnapshot> {
         let records: Vec<_> = lock_recover(&self.records).values().cloned().collect();
         let mut snapshots = Vec::with_capacity(records.len());
@@ -524,19 +524,21 @@ impl PortForwardService {
         snapshots
     }
 
-    /// 查询指定实例；未知 ID 硬失败，不回退到当前或任意其他转发。
+    /// Query the specified instance; if the hard failure occurs due to an unknown ID, no fallback to the current or any other forwarding method will be performed.
     pub async fn get(&self, id: &str) -> Option<PortForwardSnapshot> {
         let record = lock_recover(&self.records).get(id).cloned()?;
         Some(snapshot_record(&record).await)
     }
 
-    /// 关闭指定实例；固定清理预算避免网络关闭等待无限延长用户操作。
+    /// The specified instance has been shut down. Regular cleanup operations are performed to prevent network delays that could prolong users’ interaction times indefinitely.
     pub async fn stop(&self, id: &str) -> AppResult<()> {
         self.stop_until(id, Instant::now() + STOP_TIMEOUT).await
     }
 
-    /// 仅在目标转发归属指定插件且代次匹配时在给定绝对截止时间内执行关闭；
-    /// 用户/MCP、他方插件或重启后新代次持有的转发一律拒绝，绝不提前取消其代理策略。
+    /// It will only be executed within the given absolute deadline when the target forwarding
+    /// belongs to the specified plugin and the generation matches. Any forwarding held by the new
+    /// generation after user/MCP, other plugins, or a restart will be rejected, and the proxy
+    /// strategy will never be canceled in advance.
     ///
     /// @author kongweiguang
     pub async fn stop_for_owner_until(
@@ -569,7 +571,7 @@ impl PortForwardService {
         self.stop_record_until(id, &record, deadline).await
     }
 
-    /// 仅在目标转发归属指定插件时执行关闭（保留默认停止预算的便捷入口）。
+    /// Only execute the shutdown process when the target forwarding service belongs to the specified plugin. This ensures that the convenient option to stop the budget remains available by default.
     ///
     /// @author kongweiguang
     pub async fn stop_for_owner(&self, id: &str, plugin: &PluginId) -> AppResult<()> {
@@ -577,11 +579,11 @@ impl PortForwardService {
             .await
     }
 
-    /// 在统一绝对截止时间内回收指定插件名下符合代次上限的端口转发（含取消在途启动）。
+    /// Reclaim port forwarding that meets the generation limit under the unified deadline, including canceling ongoing starts.
     ///
-    /// - `max_generation = Some(gen)` 时仅清理代次 `<= gen` 的旧转发，绝不误杀快重启后的新代次转发；
-    /// - `max_generation = None` 时清理该插件名下全部转发；
-    /// - 永远不会触碰 `PortForwardOwner::User` 或其他插件的转发。
+    /// - When `max_generation = Some(gen)` is reached, only the old forwarding mechanisms of the generation are cleared. Never mistakenly remove the new forwarding mechanisms of the generation that have just started to restart;
+    /// - During `max_generation = None`, all forwarding actions associated with this plugin are cleared.
+    /// - It will never touch `PortForwardOwner::User` or the forwarding functions of other plugins.
     ///
     /// @author kongweiguang
     pub async fn cleanup_plugin_forwards_until(
@@ -606,7 +608,7 @@ impl PortForwardService {
         self.stop_records_until(targets, deadline).await
     }
 
-    /// 在统一绝对截止时间内回收全部插件持有的端口转发（含取消在途插件启动），不影响用户/MCP 转发。
+    /// Reclaim all port forwarding resources held by plugins within the unified deadline (including canceling the activation of ongoing plugins). This will not affect user/MCP forwarding.
     ///
     /// @author kongweiguang
     pub async fn cleanup_all_plugin_forwards_until(&self, deadline: Instant) -> AppResult<usize> {
@@ -626,7 +628,7 @@ impl PortForwardService {
         self.stop_records_until(targets, deadline).await
     }
 
-    /// 并发按同一绝对截止时间关闭已筛选出的转发记录，累加确认释放数并保留首个错误。
+    /// All filtered forwarding records will be terminated at the same absolute deadline. The number of successfully released records will be accumulated, and the first occurrence of errors will be retained.
     ///
     /// @author kongweiguang
     async fn stop_records_until(
@@ -660,7 +662,7 @@ impl PortForwardService {
         }
     }
 
-    /// 表单编辑和直接删除先释放冻结配置的同代运行实例；已停止定义无需伪造 stop 成功。
+    /// When editing or deleting forms, ensure that any frozen instances are released first. Instances that have already been stopped should not be tried to stop again, as this may lead to errors.
     /// @author kongweiguang
     pub async fn stop_definition_instance(
         &self,
@@ -680,7 +682,7 @@ impl PortForwardService {
             .await
     }
 
-    /// 同步关闭转发 intake、后续代理策略和未发布启动，让组合根可先 quiesce 再并行 join。
+    /// Synchronously shut down the forwarding process, as well as any subsequent proxy policies and unpublished instances. This allows the composite root to be quiesced first, before proceeding with parallel joins.
     pub fn begin_shutdown(&self, deadline: Instant) {
         self.future_proxy_policy.cancel_all();
         let mut lifecycle = lock_recover(&self.lifecycle);
@@ -696,7 +698,7 @@ impl PortForwardService {
         self.start_count.send_replace(lifecycle.starts.len());
     }
 
-    /// 退出期间反复收集新发布 owner，每个 owner 只尝试一次，不能漏掉取消启动后迟到的失败资源。
+    /// During the exit process, continuously collect newly released owners. Each owner can only attempt once. It is important not to miss any failed resources that become available after the cancelation process is initiated.
     pub async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
         self.begin_shutdown(deadline);
         let mut starts = self.start_count.subscribe();
@@ -721,7 +723,7 @@ impl PortForwardService {
             }
             let has_starts = *starts.borrow_and_update() > 0;
             if stops.is_empty() && !has_starts {
-                // 最后一个 start 可能在本轮收集之后才发布失败 owner；计数归零后再扫一次才能宣告完成。
+                // The last “start” may not result in a successful completion until after the current round of collection is finished. After the count reaches zero, another attempt must be made to complete the process.
                 if lock_recover(&self.records)
                     .keys()
                     .any(|id| !scheduled.contains(id))
@@ -769,7 +771,7 @@ impl PortForwardService {
         Ok(())
     }
 
-    /// 公开停止先捕获精确 owner，再进入有界关闭，稳定 ID 的下一代运行不能被迟到 stop 移除。
+    /// It is necessary to publicly halt the process by first capturing the exact owner, then proceeding with the bounded shutdown. The operation to stabilize the next-generation ID cannot be interrupted by a delayed stop mechanism.
     async fn stop_until(&self, id: &str, deadline: Instant) -> AppResult<()> {
         self.future_proxy_policy.cancel_by_forward(id);
         let record = lock_recover(&self.records)
@@ -779,7 +781,7 @@ impl PortForwardService {
         self.stop_record_until(id, &record, deadline).await
     }
 
-    /// 取消、退出和显式关闭共用同一清理 owner；超时或 watcher 失败都保留记录，不冒充已释放。
+    /// Canceling, exiting, and explicitly closing share the same cleanup owner. Both timeout and watcher failures are recorded, and no attempt is made to claim that resources have been released.
     /// @author kongweiguang
     async fn stop_record_until(
         &self,
@@ -845,7 +847,7 @@ impl PortForwardService {
         }
     }
 
-    /// 同一稳定定义可再次启动；迟到旧关闭仅能移除自己持有的 Arc，不能删除新一代 owner。
+    /// The same stable definition can be activated again. Those who were late and have their connections disabled can only remove the Arc they currently hold, but cannot delete the new generation owners.
     /// @author kongweiguang
     fn remove_record_if_owned(&self, id: &str, record: &Arc<PortForwardRecord>) {
         let mut records = lock_recover(&self.records);
@@ -859,7 +861,7 @@ impl PortForwardService {
     }
 }
 
-/// 判断端口转发归属是否命中指定插件与可选代次上限；`PortForwardOwner::User` 永不命中。
+/// Determine whether the port forwarding belongs to the specified plugin or the optional generation limit; `PortForwardOwner::User` never matches.
 ///
 /// @author kongweiguang
 fn owner_matches_plugin(
@@ -876,7 +878,7 @@ fn owner_matches_plugin(
     }
 }
 
-/// 转发配置从 UI、MCP 与磁盘进入同一领域校验，避免持久化路径放宽运行规则。
+/// The forwarding configuration is verified across the UI, MCP, and disk layers to ensure that persistent paths do not violate operational rules.
 fn validate_forward_config(config: &PortForwardConfig) -> AppResult<()> {
     config
         .validate()
@@ -892,13 +894,13 @@ fn validate_forward_config(config: &PortForwardConfig) -> AppResult<()> {
     Ok(())
 }
 
-/// 文件反序列化不会经过 endpoint 构造器，因此在应用边界复核并要求主机已规范化。
+/// File deserialization does not involve the use of an endpoint constructor. Therefore, it is necessary to ensure that the host is properly normalized at the application boundary.
 fn is_valid_endpoint(endpoint: &ForwardEndpoint) -> bool {
     ForwardEndpoint::new(endpoint.host.clone(), endpoint.port.get())
         .is_ok_and(|normalized| normalized == *endpoint)
 }
 
-/// 定义 ID 只用于文档内稳定关联，仍限制为安全短标识以避免跨边界歧义。
+/// The ID is used solely for stable identification within documents. It remains a short, secure identifier to avoid any potential ambiguity across different boundaries.
 fn validate_definition_id(id: &str) -> AppResult<()> {
     if id.is_empty()
         || id.len() > 128
@@ -911,7 +913,7 @@ fn validate_definition_id(id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 合并清理故障时保留首个公开错误类别，并把后续错误串入内部诊断链。
+/// During merging and troubleshooting, only the first reported error category is retained. Subsequent errors are incorporated into the internal diagnostic process.
 fn aggregate_cleanup_error(primary: Option<AppError>, next: AppError) -> AppError {
     match primary {
         Some(primary) => primary.with_source(next),
@@ -919,7 +921,7 @@ fn aggregate_cleanup_error(primary: Option<AppError>, next: AppError) -> AppErro
     }
 }
 
-/// 收集并发清理结果，确保 shutdown 不因先完成的一个错误丢失其他失败证据。
+/// Collect and clean up the results, ensuring that the shutdown process can proceed smoothly, even in the event of any errors. This helps to prevent the loss of other failure-related evidence due to one error causing the entire process to fail.
 fn retain_cleanup_error(errors: &mut Option<AppError>, next: AppError) {
     *errors = Some(aggregate_cleanup_error(errors.take(), next));
 }
@@ -930,13 +932,13 @@ struct StartPermit {
     start_count: watch::Sender<usize>,
 }
 
-/// 增加运行目录版本号；watch 只合并通知，读者始终重新读取完整快照。
+/// Increase the version number of the running directory; the watch function only combines notifications, and readers always re-read the complete snapshot.
 fn publish_forward_change(changes: &watch::Sender<u64>) {
     changes.send_modify(|revision| *revision = revision.wrapping_add(1));
 }
 
 impl Drop for StartPermit {
-    /// 退出启动调用时更新计数，使应用关闭能确认所有启动都已结束或回滚。
+    /// Exit the startup call and update the count, ensuring that all startups have been completed or rolled back before the application closes.
     fn drop(&mut self) {
         let mut lifecycle = lock_recover(&self.lifecycle);
         lifecycle.starts.remove(&self.id);
@@ -944,7 +946,7 @@ impl Drop for StartPermit {
     }
 }
 
-/// 监听数据面失败并更新领域状态；资源关闭仍由 stop/shutdown 重试。
+/// Failed to monitor the data plane, and the domain status has been updated accordingly. Resource closure will still be attempted through stop/shutdown operations.
 fn spawn_failure_monitor(record: Arc<PortForwardRecord>) -> JoinHandle<()> {
     let mut failures = record.runtime.subscribe_failure();
     let cancel = record.monitor_cancel.clone();
@@ -968,7 +970,7 @@ fn spawn_failure_monitor(record: Arc<PortForwardRecord>) -> JoinHandle<()> {
     })
 }
 
-/// 失败转换同步取消该转发的后续代理尝试；关闭失败仍可见且允许显式 stop 重试。
+/// Cancel the subsequent proxy attempts for the failed conversion synchronization; the failed attempts can still be seen, and explicit stop retries are allowed.
 async fn observe_failure_and_close(record: &PortForwardRecord, failure_code: PublicErrorCode) {
     if let Err(error) = mark_forward_failed(record, failure_code).await {
         *record.failure_code.lock().await = Some(error.public_code());
@@ -983,7 +985,7 @@ async fn observe_failure_and_close(record: &PortForwardRecord, failure_code: Pub
     }
 }
 
-/// 标记仍有运行态资源的失败、保存脱敏错误码并同步取消关联的后续代理尝试。
+/// Mark the failures of resources that are still in operation, save the masking error codes, and simultaneously cancel any subsequent proxy attempts associated with these resources.
 async fn mark_forward_failed(record: &PortForwardRecord, code: PublicErrorCode) -> AppResult<()> {
     let mut forward = record.forward.lock().await;
     if matches!(
@@ -1001,7 +1003,7 @@ async fn mark_forward_failed(record: &PortForwardRecord, code: PublicErrorCode) 
     Ok(())
 }
 
-/// 取消并 join 故障观察任务，避免应用退出后留下无主 watcher。
+/// Cancel and join the fault observation task to avoid leaving any unmanaged watchers after the application exits.
 async fn cancel_failure_monitor_until(
     record: &PortForwardRecord,
     deadline: Instant,
@@ -1028,7 +1030,7 @@ async fn cancel_failure_monitor_until(
     }
 }
 
-/// 构造无副作用状态副本，避免调用方持有运行态锁或直接改写聚合。
+/// Create a state copy without any side effects, to avoid requiring the caller to hold a lock or modify the aggregate directly.
 async fn snapshot_record(record: &PortForwardRecord) -> PortForwardSnapshot {
     let forward = record.forward.lock().await.clone();
     let actual_bind = record.runtime.actual_bind();
@@ -1044,7 +1046,7 @@ async fn snapshot_record(record: &PortForwardRecord) -> PortForwardSnapshot {
     }
 }
 
-/// 从运行时确认的 bind 构造可交给调用方的 SOCKS5h URL，不将代理注入任何外部环境。
+/// The binding operation, which is confirmed during runtime, can be performed using the caller’s SOCKS5 URL. No proxy servers are involved in this process, ensuring that no external environment is affected.
 fn proxy_url(kind: &ForwardKind, actual_bind: &ForwardEndpoint) -> Option<String> {
     if !matches!(kind, ForwardKind::Dynamic | ForwardKind::RemoteDynamic) {
         return None;
@@ -1058,7 +1060,7 @@ fn proxy_url(kind: &ForwardKind, actual_bind: &ForwardEndpoint) -> Option<String
     Some(format!("socks5h://{endpoint}"))
 }
 
-/// 锁中毒后保留已有运行目录，避免一次观察 panic 令资源句柄不可再关闭。
+/// After lock poisoning, the existing running directory is retained to prevent resources from becoming unreachable due to panics caused by one-time observations.
 fn lock_recover<T>(mutex: &StdMutex<T>) -> StdMutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,

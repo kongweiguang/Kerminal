@@ -1,4 +1,4 @@
-//! 运维应用用例的隔离生命周期测试。
+//! Isolate the lifecycle testing of use cases for operational applications.
 //!
 //! @author kongweiguang
 
@@ -38,7 +38,7 @@ struct LateRuntimeFixture {
 
 #[async_trait]
 impl PortForwardRuntime for LateRuntimeFixture {
-    /// 模拟底层已创建资源却迟于取消才交回 handle，暴露启动回滚丢 owner 的竞态。
+    /// It simulates a situation where resources are created at the underlying level, but they are returned to the handle only after cancellation is performed. This exposes the race condition where the rollback process loses control of the owner.
     async fn start(
         &self,
         _id: String,
@@ -64,7 +64,7 @@ struct HandleFixture {
 
 #[async_trait]
 impl PortForwardRuntime for RuntimeFixture {
-    /// 测试运行时只生成 watch failure 与关闭计数，不创建真实网络监听器。
+    /// During testing, only counts of watch failures and closed listeners are generated, without creating actual network listeners.
     async fn start(
         &self,
         _id: String,
@@ -77,17 +77,17 @@ impl PortForwardRuntime for RuntimeFixture {
 
 #[async_trait]
 impl PortForwardRuntimeHandle for HandleFixture {
-    /// 返回夹具中预设的实际绑定端点。
+    /// Returns the pre-configured actual binding endpoints within the fixture.
     fn actual_bind(&self) -> ForwardEndpoint {
         self.bind.clone()
     }
 
-    /// 订阅夹具故障状态，验证活动中断可以更新领域聚合。
+    /// Subscribe to the failure status of fixtures. Verifying that interruptions during activities can still update domain aggregates.
     fn subscribe_failure(&self) -> watch::Receiver<Option<PublicErrorCode>> {
         self.failure.subscribe()
     }
 
-    /// 计数运行时释放请求以验证停止操作确实关闭底层资源。
+    /// During the counting process, requests are released to ensure that the termination operations actually shut down all underlying resources.
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.close_count.fetch_add(1, Ordering::SeqCst);
         *self
@@ -104,7 +104,7 @@ impl PortForwardRuntimeHandle for HandleFixture {
     }
 }
 
-/// 验证活动隧道的断线将状态转为 Failed，随后显式 stop 仍释放句柄。
+/// Verifying the status of the active tunnel will result in it being set to Failed. However, explicitly stopping the tunnel still releases the handle.
 /// @author kongweiguang
 #[tokio::test]
 async fn active_forward_failure_remains_visible_and_can_be_stopped() {
@@ -154,7 +154,7 @@ async fn active_forward_failure_remains_visible_and_can_be_stopped() {
     assert!(service.get(&failed.forward.id).await.is_none());
 }
 
-/// 验证异步断线会发布目录 revision，使 UI 无需手动刷新也能重新读取 Failed 状态。
+/// Verifying asynchronous disconnection will ensure that the directory revision is updated accordingly. This allows the UI to re-read the “Failed” status without requiring manual refreshing of the page.
 #[tokio::test]
 async fn asynchronous_forward_failure_publishes_snapshot_change() {
     let (failure, _receiver) = watch::channel(None);
@@ -196,7 +196,7 @@ async fn asynchronous_forward_failure_publishes_snapshot_change() {
         .expect("fixture cleanup succeeds");
 }
 
-/// 验证取消请求不会调用底层 runtime，也不会创建活动实例。
+/// Canceling the request will not trigger the underlying runtime, nor will it create any active instances.
 #[tokio::test]
 async fn cancelled_start_is_rejected_before_runtime_creation() {
     let (failure, _receiver) = watch::channel(None);
@@ -219,7 +219,7 @@ async fn cancelled_start_is_rejected_before_runtime_creation() {
     assert_eq!(handle.close_count.load(Ordering::SeqCst), 0);
 }
 
-/// 退出关闭并发转发时逐个尝试资源；一次失败保留实例供下一次 shutdown 重试。
+/// When shutting down and terminating concurrent forwarding, resources are tried one by one. If one attempt fails, the instance will be retained for retrying during the next shutdown process.
 #[tokio::test]
 async fn shutdown_continues_closing_forwards_after_one_failure() {
     let (failure, _receiver) = watch::channel(None);
@@ -262,7 +262,7 @@ async fn shutdown_continues_closing_forwards_after_one_failure() {
     assert!(service.list().await.is_empty());
 }
 
-/// 验证并发 forward 清理都失败时，退出结果保留后续失败作为诊断来源。
+/// If all attempts at verification and cleanup fail, the process will be aborted. The resulting errors can then be used as sources for diagnosis purposes.
 #[tokio::test]
 async fn shutdown_retains_all_concurrent_close_failures() {
     let (failure, _receiver) = watch::channel(None);
@@ -296,7 +296,7 @@ async fn shutdown_retains_all_concurrent_close_failures() {
     assert!(source.downcast_ref::<AppError>().is_some());
 }
 
-/// 验证退出清理把 composition root 的同一个绝对 deadline 原样交给运行时资源。
+/// After verification and exit, the same absolute deadline for the composition root is returned to the runtime resources.
 #[tokio::test]
 async fn shutdown_forwards_the_shared_absolute_deadline() {
     let (failure, _receiver) = watch::channel(None);
@@ -331,7 +331,7 @@ async fn shutdown_forwards_the_shared_absolute_deadline() {
     );
 }
 
-/// 动态转发只返回可用 URL 和未应用原因，不把请求范围伪装成终端环境变更。
+/// Dynamic forwarding only returns the available URLs and indicates no reasons for the requests to be rejected. It does not attempt to mask the fact that the request scope has changed due to changes in the terminal environment.
 #[tokio::test]
 async fn dynamic_forward_exposes_proxy_url_without_claiming_application() {
     let (failure, _receiver) = watch::channel(None);
@@ -376,7 +376,7 @@ async fn dynamic_forward_exposes_proxy_url_without_claiming_application() {
         .expect("dynamic forward closes");
 }
 
-/// 构造固定本机转发配置，测试值不引用用户配置目录或外部服务。
+/// Configure local forwarding settings. Test values should not reference user configuration directories or external services.
 fn config() -> PortForwardConfig {
     PortForwardConfig {
         host_id: HostId::new(),
@@ -390,7 +390,7 @@ fn config() -> PortForwardConfig {
     }
 }
 
-/// 构造测试 IPv4 endpoint，失败代表测试常量本身无效。
+/// Attempting to configure the IPv4 endpoint failed. It appears that the test constants are not valid.
 fn endpoint(a: u8, b: u8, c: u8, d: u8, port: u16) -> ForwardEndpoint {
     ForwardEndpoint::new(format!("{a}.{b}.{c}.{d}"), port).expect("valid test endpoint")
 }
@@ -400,12 +400,12 @@ struct DefinitionsFixture(Mutex<Vec<PortForwardDefinition>>, AtomicBool);
 
 #[async_trait]
 impl PortForwardDefinitionRepository for DefinitionsFixture {
-    /// 仓储夹具只复制当前定义，不创建任何隧道或文件。
+    /// The storage fixture only copies the current definitions, without creating any tunnels or files.
     async fn list(&self) -> AppResult<Vec<PortForwardDefinition>> {
         Ok(self.0.lock().unwrap().clone())
     }
 
-    /// 与真实仓储一致拒绝重复 ID，防止测试无条件 upsert 掩盖应用层缺陷。
+    /// Same as in real storage systems: we reject duplicate IDs to prevent any potential issues caused by unconditional upserts during testing. This helps identify defects at the application layer.
     async fn create(&self, definition: PortForwardDefinition) -> AppResult<()> {
         let mut definitions = self.0.lock().unwrap();
         if definitions.iter().any(|item| item.id == definition.id) {
@@ -418,7 +418,7 @@ impl PortForwardDefinitionRepository for DefinitionsFixture {
         Ok(())
     }
 
-    /// 更新只允许配置基线完全相等，不接受表单持有的过期副本。
+    /// Updates only allow for the configuration of baselines that are identical to each other. Copies that have expired cannot be used for updates.
     async fn update(
         &self,
         expected: PortForwardDefinition,
@@ -436,7 +436,7 @@ impl PortForwardDefinitionRepository for DefinitionsFixture {
         Ok(())
     }
 
-    /// 精确删除基线，缺失和冲突具有不同含义。
+    /// Deleting a baseline precisely means removing it completely. However, “missing” and “conflicting” terms refer to different scenarios where a baseline may still be needed or should be handled differently.
     async fn delete(&self, expected: PortForwardDefinition) -> AppResult<bool> {
         let mut definitions = self.0.lock().unwrap();
         let Some(index) = definitions.iter().position(|item| item.id == expected.id) else {
@@ -450,7 +450,7 @@ impl PortForwardDefinitionRepository for DefinitionsFixture {
     }
 }
 
-/// 保存本身不启动；停止后定义保留，重新装配同一仓储只恢复停止态而不恢复 listener。
+/// The save operation itself does not initiate any actions. Only after a stop command is issued can the state be preserved. Reassembling the same storage system will only restore the stopped state, but not the listeners associated with it.
 #[tokio::test]
 async fn saved_forward_lifecycle_keeps_stable_identity_without_auto_start() {
     let definitions = Arc::new(DefinitionsFixture::default());
@@ -506,7 +506,7 @@ async fn saved_forward_lifecycle_keeps_stable_identity_without_auto_start() {
     assert!(restarted.list_managed().await.unwrap().is_empty());
 }
 
-/// 停止定义对缺失 owner 幂等，对运行实例严格绑定 ID 与配置，并允许停止后更新和删除。
+/// Stop defining idempotents for missing owners. Strictly bind the ID with configurations for running instances, and allow updates and deletions after stopping.
 /// @author kongweiguang
 #[tokio::test]
 async fn stop_definition_instance_checks_exact_owner_and_allows_stopped_mutations() {
@@ -591,7 +591,7 @@ async fn stop_definition_instance_checks_exact_owner_and_allows_stopped_mutation
     assert!(service.list_managed().await.unwrap().is_empty());
 }
 
-/// 关闭失败必须保留运行 owner 阻止删除；显式重试成功后才允许完成删除。
+/// Failed to close the instance. It is necessary to keep the running instance blocked from being deleted. Only after an explicit retry success can the deletion process be completed.
 /// @author kongweiguang
 #[tokio::test]
 async fn stop_definition_instance_retains_owner_after_close_failure_for_retry() {
@@ -653,7 +653,7 @@ async fn stop_definition_instance_retains_owner_after_close_failure_for_retry() 
     assert!(service.list_managed().await.unwrap().is_empty());
 }
 
-/// 提交已落盘但回执丢失时，原 ID 只读核对能找到原事务，不创建第二条定义或启动隧道。
+/// When the submitted data has been persisted to disk, but the receipt is lost, the original ID can still be used to locate the original transaction. No new definition will be created, and no tunnel will be initiated.
 #[tokio::test]
 async fn unknown_definition_save_can_be_reviewed_by_original_id_without_replay() {
     let definitions = Arc::new(DefinitionsFixture::default());
@@ -684,7 +684,7 @@ async fn unknown_definition_save_can_be_reviewed_by_original_id_without_replay()
     assert!(service.list().await.is_empty());
 }
 
-/// 取消后的首次清理失败保留运行记录及稳定 ID，后续显式 stop 释放的是同一个 handle。
+/// After the cancel, if the first cleanup fails, the operation record and stable ID will be retained. Subsequent explicit stops will still use the same handle.
 #[tokio::test]
 async fn cancelled_late_start_retains_owner_when_first_close_fails() {
     let (service, handle, entered, observed, release) = late_runtime(false);
@@ -708,7 +708,7 @@ async fn cancelled_late_start_retains_owner_when_first_close_fails() {
     assert_eq!(handle.close_count.load(Ordering::SeqCst), 2);
 }
 
-/// 退出等待启动结束时仍扫描迟到 owner；所有关闭失败则保留记录供下一次 shutdown 重试。
+/// Even after the waiting period for startup has ended, the system still continues to scan for late-running owners. If all shutdowns fail, records will be retained for retrying the shutdown process next time.
 #[tokio::test]
 async fn shutdown_tracks_late_cancelled_owner_and_keeps_failed_cleanup_retryable() {
     let (service, handle, entered, observed, release) = late_runtime(true);
@@ -750,7 +750,7 @@ type LateRuntime = (
     Arc<tokio::sync::Notify>,
 );
 
-/// 无外部进程的门控夹具，把取消、迟到 handle 和清理失败按确定顺序交给用例。
+/// For the gating fixture without external processes, cancel, handle delays, and clean up failures should be processed in the order specified in the use case.
 fn late_runtime(fail_all_closes: bool) -> LateRuntime {
     let (failure, _receiver) = watch::channel(None);
     let handle = Arc::new(HandleFixture {

@@ -1,4 +1,4 @@
-//! 唯一内置提供方 `kerminal` 与外部插件启停视图契约；不启动桌面或运行服务。
+//! The only built-in provider `kerminal` has a contract with external plugins for starting and stopping operations; it does not launch the desktop or run any services.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_application::plugins::{
     ToolDescriptor, ToolId, is_reserved_plugin_id,
 };
 
-/// 构造一个启停状态由缺省值决定的外部插件，验证声明保留与可用性分离。
+/// Created an external plugin whose state is determined by default values. Verified that declarations of retention are separated from considerations related to availability.
 ///
 /// @author kongweiguang
 fn external_registry(default_enabled: bool) -> PluginRegistry {
@@ -46,7 +46,7 @@ fn external_registry(default_enabled: bool) -> PluginRegistry {
     builder.freeze().expect("valid registry")
 }
 
-/// 唯一内置提供方为 `kerminal`，10 种内容类型、6 种主机类型与 9 个工具均静态注册且不可关闭。
+/// The only provider officially supported is `kerminal`. There are 10 types of content, 6 types of hosts, and 9 tools available for use. These tools are registered statically and cannot be disabled.
 ///
 /// @author kongweiguang
 #[test]
@@ -137,7 +137,7 @@ fn builtin_provider_owns_all_core_contributions() {
     assert!(!registry.host_type_enabled_for(BUILTIN_PROVIDER_ID, "missing"));
 }
 
-/// 外部插件缺省停用仍完整注册声明，启用只改变可用视图，不重建身份。
+/// External plugins remain fully registered even when disabled by default. Enabling them only changes the available views, without re-establishing any credentials.
 ///
 /// @author kongweiguang
 #[test]

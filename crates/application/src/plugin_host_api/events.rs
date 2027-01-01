@@ -1,4 +1,4 @@
-//! 进程代次绑定的插件事件订阅；事件来源由组合根显式发布。
+//! Plugin events subscribed to by the generation. The source of the events is explicitly published by the composite root.
 //! @author kongweiguang
 
 use std::{
@@ -25,14 +25,14 @@ struct Subscription {
     cancellation: CancellationToken,
 }
 
-/// 订阅不持有进程实例；进程结束时令牌失效，旧订阅不能复用于重启后的代次。
+/// Subscriptions do not hold process instances; when the process ends, the tokens become invalid, and old subscriptions cannot be reused in subsequent generations.
 pub struct PluginEventSubscriptions {
     process: Arc<dyn PluginProcessPort>,
     subscriptions: Mutex<BTreeMap<PluginId, Arc<Subscription>>>,
 }
 
 impl PluginEventSubscriptions {
-    /// 与运行服务共享同一个监督器，通知始终按订阅时的代次发送。
+    /// Share the same supervisor with the running service. Notifications are always sent according to the generation at the time of subscription.
     pub fn new(process: Arc<dyn PluginProcessPort>) -> Self {
         Self {
             process,
@@ -40,7 +40,7 @@ impl PluginEventSubscriptions {
         }
     }
 
-    /// 只接受路由器验证的进程代次；空集合取消订阅，避免旧请求改写新进程的注册。
+    /// Only processes that are verified by the router are accepted; an empty set is used to cancel subscriptions, to avoid rewriting the registration of new processes with old requests.
     pub fn subscribe(
         &self,
         plugin: &PluginId,
@@ -68,7 +68,7 @@ impl PluginEventSubscriptions {
         if cancellation.is_cancelled() {
             return Err(host_error(error_code::CANCELLED));
         }
-        // 等锁期间进程可能已经重启，写入或取消前须再次核对原代次。
+        // During the wait for locking period, the process may have been restarted. Therefore, it is necessary to re-check the original generation before writing or canceling.
         if self.process.state(plugin).ok() != Some(PluginRuntimeState::Ready { generation }) {
             return Err(host_error(error_code::STALE));
         }
@@ -94,13 +94,13 @@ impl PluginEventSubscriptions {
         Ok(())
     }
 
-    /// 发布方只传可公开给插件的数据；失败如实返回，不能声称所有接收者均已收到。
+    /// The publisher is only required to send data that can be made public to all plugins. If there is a failure in transmission, the error message should be returned accordingly. The publisher cannot claim that all recipients have received the data.
     pub async fn publish(&self, name: &str, payload: Value, deadline: Instant) -> AppResult<usize> {
         self.publish_cancellable(name, payload, deadline, CancellationToken::new())
             .await
     }
 
-    /// 窗口收尾必须中断正在等待的通知，并停止后续接收方；已投递的事件不回滚或重放。
+    /// The cleanup must interrupt notifications that are waiting, and stop subsequent recipients. Events that have been delivered will not be rolled back or replayed.
     pub async fn publish_cancellable(
         &self,
         name: &str,
@@ -171,7 +171,7 @@ impl PluginEventSubscriptions {
         }
     }
 
-    /// 检查快照仍是当前订阅，避免取消或替换后再启动旧通知。
+    /// Check that the snapshot is still currently subscribed to, to avoid canceling or replacing it before starting the old notifications again.
     fn is_current(&self, plugin: &PluginId, entry: &Arc<Subscription>) -> bool {
         self.subscriptions
             .lock()
@@ -184,7 +184,7 @@ impl PluginEventSubscriptions {
             .unwrap_or(false)
     }
 
-    /// 清理必须比较分配身份，迟到的旧代次不能删除同插件的新订阅。
+    /// Cleanup requires a comparison of allocation identities. Old generations that are late cannot be deleted along with new subscriptions of the same plugin.
     fn remove_if_current(&self, plugin: &PluginId, entry: &Arc<Subscription>) {
         if let Ok(mut subscriptions) = self.subscriptions.lock()
             && subscriptions

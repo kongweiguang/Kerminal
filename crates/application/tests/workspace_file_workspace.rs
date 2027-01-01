@@ -1,4 +1,4 @@
-//! 文件工作区 codec 的版本、引用和未知字段保真边界。
+//! Version, reference, and unknown-field fidelity boundaries of the file workspace codec.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_application::workspace::{
 use kerminal_domain::identity::TabId;
 use serde_json::{Value, json};
 
-/// 最小 v3 外壳保持不变，内部状态版本单独演进，不借用插件 Extension 绕过生命周期。
+/// The minimal v3 shell stays unchanged; inner state versions evolve independently, never borrowing the plugin Extension to bypass lifecycle.
 /// @author kongweiguang
 fn document_value() -> Value {
     json!({
@@ -31,7 +31,7 @@ fn document_value() -> Value {
     })
 }
 
-/// 重排、改名及改变活动项只改已知字段，内部项的扩展按 ID 跟随，而非原数组位置。
+/// Reordering, renaming, and changing the active item only modify known fields; inner item extensions follow by ID, not by original array position.
 /// @author kongweiguang
 #[test]
 fn file_workspace_roundtrip_preserves_nested_unknown_fields_by_identity() {
@@ -66,7 +66,7 @@ fn file_workspace_roundtrip_preserves_nested_unknown_fields_by_identity() {
     assert_eq!(row["state"]["sourceTabIds"], json!(["old-a", "old-b"]));
 }
 
-/// 未知内部版本、非法引用和权限绝不退化成可写或空工作区，避免下一次保存覆盖恢复材料。
+/// Unknown inner versions, illegal references, and permissions must never degrade into a writable or empty workspace, avoiding the next save overwriting recovery material.
 /// @author kongweiguang
 #[test]
 fn file_workspace_rejects_future_versions_and_invalid_references() {
@@ -97,7 +97,7 @@ fn file_workspace_rejects_future_versions_and_invalid_references() {
     }
 }
 
-/// 旧来源别名可以在文档关闭后保留，但不能被另一 owner 或仍存活顶层标签认领。
+/// Legacy source aliases may survive after the document closes, but must never be claimed by another owner or a still-living top-level tab.
 /// @author kongweiguang
 #[test]
 fn file_workspace_source_aliases_outlive_documents_without_becoming_cross_owner_references() {
@@ -126,7 +126,7 @@ fn file_workspace_source_aliases_outlive_documents_without_becoming_cross_owner_
     assert!(WorkspaceSessionDocument::try_from_value(value).is_err());
 }
 
-/// 新构造的 typed 状态也经过同一 codec 门禁，不要求先有原始 JSON 才能持久化。
+/// Newly constructed typed state also passes the same codec gate; no original JSON is required before persisting.
 /// @author kongweiguang
 #[test]
 fn typed_file_workspace_writes_explicit_state_version_without_legacy_top_level_fields() {
@@ -141,7 +141,7 @@ fn typed_file_workspace_writes_explicit_state_version_without_legacy_top_level_f
     assert_eq!(empty.workspace_snapshot().unwrap(), snapshot);
 }
 
-/// 测试同时覆盖三种可持久文件系统，避免协议来源校验依赖路径或 machine 标题猜测。
+/// Tests cover all three persistable filesystems at once, avoiding protocol source validation depending on path or machine-title guessing.
 /// @author kongweiguang
 fn file_targets() -> [(Value, &'static str, WorkspaceFileSource); 3] {
     [
@@ -163,7 +163,7 @@ fn file_targets() -> [(Value, &'static str, WorkspaceFileSource); 3] {
     ]
 }
 
-/// 旧单文件输入保留独立扩展，验证迁移前与新宿主共用来源语义。
+/// Legacy single-file input keeps independent extensions, verifying shared source semantics with the new host before migration.
 /// @author kongweiguang
 fn legacy_document_value(target: Value, source: &str) -> Value {
     let mut value = document_value();
@@ -175,7 +175,7 @@ fn legacy_document_value(target: Value, source: &str) -> Value {
     value
 }
 
-/// 协议来源绑定真实目标；workspace 和 composeYaml 表达入口语义，应继续支持三种文件系统。
+/// Protocol sources bind real targets; workspace and composeYaml express entry semantics and should keep supporting all three filesystems.
 /// @author kongweiguang
 #[test]
 fn matching_sources_and_semantic_origins_round_trip_for_every_filesystem() {
@@ -211,7 +211,7 @@ fn matching_sources_and_semantic_origins_round_trip_for_every_filesystem() {
     }
 }
 
-/// 输入、直接构造的快照与旧迁移输入都使用同一门禁；失败不能改变待保存原文。
+/// Input, directly constructed snapshots, and legacy migration input all use the same gate; failure must never alter the original text pending save.
 /// @author kongweiguang
 #[test]
 fn mismatched_protocol_sources_are_rejected_before_read_or_write() {
@@ -259,7 +259,7 @@ fn mismatched_protocol_sources_are_rejected_before_read_or_write() {
                     panic!("文档项");
                 };
                 *source = wrong_typed_source;
-                // 运行态结构门禁需要允许被投影排除的本机临时容器占位目标。
+                // The runtime structure gate needs to allow local temporary container placeholder targets excluded by projection.
                 assert!(snapshot.validate().is_ok());
                 assert_eq!(
                     document.update_known_fields(&snapshot),
@@ -271,7 +271,7 @@ fn mismatched_protocol_sources_are_rejected_before_read_or_write() {
     }
 }
 
-/// 本机容器的真实 endpoint 仅在运行态持有，Local 占位不能误入持久化文档。
+/// Real endpoints of local containers are runtime-only; the Local placeholder must never enter the persisted document.
 /// @author kongweiguang
 #[test]
 fn transient_local_container_placeholder_remains_runtime_only() {
@@ -295,7 +295,7 @@ fn transient_local_container_placeholder_remains_runtime_only() {
     );
 }
 
-/// 不可用 target 的未知原文和具体原因继续由既有恢复路径处理，不能被伪装为协议不匹配。
+/// Unknown payloads of unusable targets and their concrete reasons continue through the existing recovery path; they must never be disguised as protocol mismatch.
 /// @author kongweiguang
 #[test]
 fn unavailable_target_keeps_its_existing_recovery_identity() {

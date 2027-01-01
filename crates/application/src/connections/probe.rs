@@ -1,4 +1,4 @@
-//! 未保存主机草稿的短生命周期连接探测用例。
+//! Use case for connection detection with a short lifecycle without saving the host draft.
 //!
 //! @author kongweiguang
 
@@ -26,14 +26,14 @@ use super::{
 };
 use crate::{AppError, AppResult};
 
-/// 单次探测的超时边界，避免未保存草稿占用后台任务过久。
+/// The timeout boundary for a single detection to avoid keeping the draft in the background for too long.
 pub const MIN_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 pub const MAX_PROBE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// 应用层探测端口；协议 socket、known_hosts 与设备操作留在基础设施适配器。
+/// Application-layer detection ports; protocols like socket and known_hosts, along with device operations, are handled by the infrastructure adapter.
 #[async_trait]
 pub trait ConnectionProbeBackend: Send + Sync {
-    /// 对已经校验和归一化的草稿执行一次有界探测，不得持久化 profile 或临时凭据。
+    /// Perform a bounded detection on the draft version that has already been verified and normalized. Do not persist the profile or temporary credentials.
     async fn probe(
         &self,
         target: ConnectionProbeTarget,
@@ -41,24 +41,24 @@ pub trait ConnectionProbeBackend: Send + Sync {
     ) -> AppResult<ConnectionProbeOutcome>;
 }
 
-/// 未保存连接的输入。凭据变更只用于本次探测，不能传给主机配置或 vault 写入用例。
+/// The input for the connection has not been saved. Changes to credentials are only used for this detection and cannot be passed to host configurations or written to the vault as a use case.
 pub struct ConnectionProbeRequest {
     pub draft: HostDraft,
     pub credential_changes: Vec<HostCredentialChange>,
     pub timeout: Duration,
 }
 
-/// 本机可用的 RDP 客户端；不表达远端连通性或认证状态。
+/// RDP client available on this machine; remote connectivity or authentication status is not supported.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpClientKind {
     WindowsMstsc,
     LinuxFreeRdp,
 }
 
-/// 本机 RDP 启动能力与远端 TCP 探测分别记录，避免一项结果冒充另一项。
+/// The local RDP startup capability and remote TCP probe results are recorded separately, to prevent one result from overriding the other.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpLocalAvailability {
-    /// 内置模式不依赖外部启动器；此结果不证明握手或登录成功。
+    /// The built-in mode does not rely on any external initiators. This result does not indicate that the handshake or login process was successful.
     EmbeddedEngineReady,
     ClientAvailable(RdpClientKind),
     SystemLauncherAvailable {
@@ -67,7 +67,7 @@ pub enum RdpLocalAvailability {
     Unavailable,
 }
 
-/// TCP 建连错误只分类传输层现象，不把端口可达描述为 RDP 握手或认证成功。
+/// TCP connection establishment errors are categorized as problems related to the transport layer. The availability of a port is not considered as indicating successful RDP handshake or authentication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpTcpFailure {
     ConnectionRefused,
@@ -75,14 +75,14 @@ pub enum RdpTcpFailure {
     NetworkError,
 }
 
-/// 远端 TCP 层的实际探测结果；超时和取消仍通过应用错误单独返回。
+/// The actual detection results of the remote TCP layer; timeout and cancel errors are still reported separately through application errors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpTcpReachability {
     Reachable,
     Unreachable(RdpTcpFailure),
 }
 
-/// 一次 RDP 测试中独立采集的本机启动能力和远端 TCP 结果。
+/// In one RDP test, we measured the local startup capability and remote TCP results.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RdpConnectivityProbe {
     pub local_availability: RdpLocalAvailability,
@@ -90,15 +90,15 @@ pub struct RdpConnectivityProbe {
     pub remote_port: u16,
 }
 
-/// 探测结果刻意区分认证/子系统、Telnet/串口传输和 RDP 本机/远端测试。
+/// The detection results distinguish between authentication/subsystem operations, Telnet/serial port transfers, and RDP local/remote tests.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ConnectionProbeOutcome {
     Verified(ProbeVerificationLevel),
-    /// SSH 认证已成功；附加 SFTP 检查失败不会覆写主连接结果。
+    /// SSH authentication succeeded. The additional SFTP check failed, but this does not affect the main connection status.
     SshAuthenticated {
         sftp: SftpProbeStatus,
     },
-    /// 连接前可定位的字段错误，以 typed field 避免界面解析错误文案。
+    /// There is an error with the fields that can be located before connection. Please use “typed field” to avoid parsing errors in the interface.
     InvalidInput {
         field: ProbeField,
         message: &'static str,
@@ -106,14 +106,14 @@ pub enum ConnectionProbeOutcome {
     RdpConnectivity(RdpConnectivityProbe),
 }
 
-/// 只对当前 probe 能在拨号前确定的输入字段提供精确定位。
+/// Only those input fields that can be determined before dialing are displayed with precise location information.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProbeField {
     SerialDevice,
     SerialBaud,
 }
 
-/// SSH 主连接保持权威结果，同时单独报告用户启用的可选 SFTP 能力。
+/// The SSH main connection maintains authoritative results, while the optional SFTP capabilities enabled by users are reported separately.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SftpProbeStatus {
     Available,
@@ -123,7 +123,7 @@ pub enum SftpProbeStatus {
     },
 }
 
-/// 可以证明的连接层级，不把 Telnet TCP 或串口打开误报为远端登录。
+/// It is possible to prove the authenticity of the connection layer. Do not mistake the use of Telnet TCP or serial ports for remote login attempts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProbeVerificationLevel {
     SshAuthenticated,
@@ -133,27 +133,27 @@ pub enum ProbeVerificationLevel {
     SerialDeviceOpened,
 }
 
-/// 短生命周期运行计划；凭据引用只指向本次内存 resolver 或原有 vault。
+/// Short-lived lifecycle deployment plans; Secret references are limited to either the current memory resolver or the existing vault.
 pub struct ConnectionProbeTarget {
     pub profile: HostConnectionProfile,
-    /// SFTP 探测的只读起始目录；SFTP 未配置时按 UI 默认根目录 `/` 探测，其它协议为 None。
+    /// The read-only root directory used for SFTP detection. If SFTP is not configured, the system will use the default root directory specified in the UI for detection. For other protocols, this parameter will be set to “None”.
     pub sftp_remote_start_directory: Option<RemotePath>,
-    /// SSH 主认证成功后是否额外打开 SFTP 子系统；SFTP-only 始终执行自己的子系统探测。
+    /// Whether to enable the SFTP subsystem additionally after successful SSH authentication. If set to “SFTP-only”, only the SFTP subsystem will be used for detection.
     pub check_optional_sftp: bool,
     pub serial: Option<SerialSessionTarget>,
-    /// 模式随未保存草稿传递，适配器无需从磁盘猜测本机启动能力。
+    /// The mode is determined based on the draft that hasn’t been saved yet. This means the adapter doesn’t need to guess how to start up on the local machine from the disk.
     pub rdp_client_mode: RdpClientMode,
     pub timeout: Duration,
     pub transient_credentials: Vec<ProbeCredential>,
 }
 
-/// 本次 UI 输入的零化凭据材料，不允许以 Debug/错误格式展开正文。
+/// The credentials submitted through the UI cannot be displayed in Debug/Error format.
 pub struct ProbeCredential {
     pub reference: CredentialRef,
     pub material: ProbeCredentialMaterial,
 }
 
-/// 短生命周期凭据类型，按协议所需形状交给 credential resolver。
+/// These are credentials with a short lifespan. They are formatted according to the requirements of the specific protocol, and are then passed on to the credential resolver.
 pub enum ProbeCredentialMaterial {
     Password(Zeroizing<String>),
     PrivateKey(Zeroizing<Vec<u8>>),
@@ -161,7 +161,7 @@ pub enum ProbeCredentialMaterial {
 }
 
 impl fmt::Debug for ProbeCredential {
-    /// 日志仅显示材料类型和脱敏引用，绝不输出用户刚输入的秘密。
+    /// The log only displays the type of material and any masking references. The user’s confidential information is never transmitted in its raw form.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let material = match &self.material {
             ProbeCredentialMaterial::Password(_) => "Password([redacted])",
@@ -176,14 +176,14 @@ impl fmt::Debug for ProbeCredential {
     }
 }
 
-/// 以显式 backend 注入创建 probe 用例，避免应用层自行获取网络、设备或文件系统能力。
+/// Use use cases to explicitly inject probes during creation, preventing the application layer from directly accessing network, device, or file system capabilities.
 pub struct ConnectionProbeService {
     backend: Arc<dyn ConnectionProbeBackend>,
     host_types: Option<Arc<HostConfigurationCatalog>>,
 }
 
 impl ConnectionProbeService {
-    /// 只绑定一个执行端口，确保未保存草稿不绕过统一基础设施连接实现。
+    /// Only one execution port can be bound. Make sure that drafts are not saved in a way that bypasses the unified infrastructure connections.
     pub fn new(backend: Arc<dyn ConnectionProbeBackend>) -> Self {
         Self {
             backend,
@@ -191,18 +191,18 @@ impl ConnectionProbeService {
         }
     }
 
-    /// UI 用例通过已冻结类型目录分派；提供方持有未分派版本防止递归。
+    /// UI use cases are dispatched through the frozen type directory; the provider holds undispatched versions to prevent recursion.
     pub fn with_host_types(mut self, host_types: Arc<HostConfigurationCatalog>) -> Self {
         self.host_types = Some(host_types);
         self
     }
 
-    /// 提供方只获得不再分派的实例，调用者误传目录版本也不会造成递归。
+    /// The provider only gets the instance that is no longer distributed. Therefore, if the caller mistakenly sends a wrong version of the directory, it will not cause any recursion issues.
     pub(super) fn direct(&self) -> Self {
         Self::new(self.backend.clone())
     }
 
-    /// 先返回可定位的串口前置错误，再校验草稿并调用单次探测端口；取消不触碰设备或网络。
+    /// First, return the locatable serial port errors. Then, verify the draft and call for a single probe of the port. Cancel if no devices or networks are touched.
     /// @author kongweiguang
     pub async fn probe(
         &self,
@@ -239,8 +239,9 @@ impl ConnectionProbeService {
     }
 }
 
-/// 把 UI 草稿转换为隔离 profile，并将秘密转成仅本次 resolver 可识别的随机引用。
-/// SFTP 起始目录归一化为领域路径，RDP 客户端模式随草稿传给 adapter。
+/// Convert the UI draft into an isolated profile, and transform the secrets into random references
+/// that can only be recognized by the resolver itself. The SFTP root directory is normalized to a
+/// domain-based path. The RDP client mode is transmitted along with the draft data to the adapter.
 ///
 /// @author kongweiguang
 fn build_probe_target(mut request: ConnectionProbeRequest) -> AppResult<ConnectionProbeTarget> {
@@ -307,7 +308,7 @@ fn build_probe_target(mut request: ConnectionProbeRequest) -> AppResult<Connecti
         protocol,
         endpoint: request.draft.endpoint,
         authentication,
-        // RDP 探测只建立 TCP 连接，不进行协议认证，因此不解析或传递远端口令。
+        // The RDP detection only establishes TCP connections, without performing any protocol authentication. Therefore, it does not parse or transmit any remote port commands.
         rdp_password: None,
         route,
         shell_dialect: RemoteShellDialect::Unknown,
@@ -327,7 +328,7 @@ fn build_probe_target(mut request: ConnectionProbeRequest) -> AppResult<Connecti
     })
 }
 
-/// 将可直接定位的 Serial 输入错误返回为稳定字段 ID，避免 UI 根据校验句子猜控件。
+/// Serial input errors that can be directly identified will be returned as stable field IDs, thereby preventing the UI from making incorrect assumptions based on the validation results.
 /// @author kongweiguang
 fn serial_probe_input_issue(draft: &HostDraft) -> Option<(ProbeField, &'static str)> {
     if draft.protocol != RemoteProtocol::Serial {
@@ -343,8 +344,10 @@ fn serial_probe_input_issue(draft: &HostDraft) -> Option<(ProbeField, &'static s
     }
 }
 
-/// 仅验证连接测试所需字段，避免调用主机保存路径或复用其持久化副作用。
-/// SFTP 目录和内置共享目录复用保存约束，外部模式不因隐藏目录草稿阻塞探测。
+/// Only the fields necessary for connection verification are checked, thereby avoiding the need to
+/// call the host’s storage path or exploit its persistent features. SFTP directories and built-in
+/// shared directories share the same storage constraints; therefore, external protocols won’t be
+/// blocked by hidden directory drafts during verification.
 ///
 /// @author kongweiguang
 fn validate_probe_input(draft: &HostDraft, timeout: Duration) -> AppResult<()> {
@@ -427,7 +430,7 @@ fn validate_probe_input(draft: &HostDraft, timeout: Duration) -> AppResult<()> {
     Ok(())
 }
 
-/// 确保代理和每个跳板均属于 SSH/SFTP 草稿，并在拨号前拒绝无效 endpoint。
+/// Ensure that both the proxy and each gateway instances belong to the SSH/SFTP draft category. Also, reject any invalid endpoints before making the connection.
 fn validate_route(draft: &HostDraft) -> AppResult<()> {
     if let Some(proxy) = &draft.route.proxy {
         validate_network_endpoint(&proxy.endpoint, false)?;
@@ -443,7 +446,7 @@ fn validate_route(draft: &HostDraft) -> AppResult<()> {
     Ok(())
 }
 
-/// 校验无需领域用户名的网络 endpoint，同时约束地址和端口不会进入命令解释路径。
+/// Verifies that the network endpoint does not require a domain username. Additionally, it ensures that both the address and port do not end up in the command interpretation path.
 fn validate_network_endpoint(endpoint: &HostEndpoint, require_port: bool) -> AppResult<()> {
     if endpoint.host.trim().is_empty()
         || endpoint.host.chars().any(|ch| ch.is_control())
@@ -454,7 +457,7 @@ fn validate_network_endpoint(endpoint: &HostEndpoint, require_port: bool) -> App
     Ok(())
 }
 
-/// 将编辑表单的一次性秘密挂到随机凭据引用；清除只影响副本，不写配置或 vault。
+/// Attach the edited form to the random credentials reference. This operation only affects the copy level; no changes are made to the configuration or the vault itself.
 fn apply_transient_credentials(
     draft: &mut HostDraft,
     changes: Vec<HostCredentialChange>,
@@ -472,7 +475,7 @@ fn apply_transient_credentials(
         validate_credential_slot(draft, slot)?;
         let reference = match replacement {
             Some(secret) if slot == HostCredentialSlot::RdpPassword => {
-                // RDP 连通性测试不执行认证，不把刚输入的口令送入客户端或临时文件。
+                // The RDP connectivity test does not perform authentication steps, nor does it send any passwords entered into the client or temporary files.
                 drop(secret.into_zeroizing());
                 None
             }
@@ -497,7 +500,7 @@ fn apply_transient_credentials(
     Ok(credentials)
 }
 
-/// 按表单槽位校验凭据材料类别，防止例如跳板口令误绑定到目标或 RDP。
+/// Verify the category of credentials based on the form slot. This helps prevent issues like incorrect binding of jumpstart passwords to targets or RDP connections.
 fn validate_credential_slot(draft: &HostDraft, slot: HostCredentialSlot) -> AppResult<()> {
     let ssh = matches!(draft.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp);
     let valid =
@@ -529,7 +532,7 @@ fn validate_credential_slot(draft: &HostDraft, slot: HostCredentialSlot) -> AppR
     }
 }
 
-/// 把一次性字符串转换为适配器所需的零化凭据形状。
+/// Convert the disposable string into a format suitable for use as credentials by the adapter.
 fn transient_material(
     slot: HostCredentialSlot,
     secret: Zeroizing<String>,
@@ -545,7 +548,7 @@ fn transient_material(
     }
 }
 
-/// 将替换或清除应用到草稿副本，不调用 vault 或配置仓储。
+/// The replacement or deletion operations are applied to the draft copy, without needing to contact the vault or configure any storage settings.
 fn set_credential_reference(
     draft: &mut HostDraft,
     slot: HostCredentialSlot,
@@ -607,7 +610,7 @@ fn set_credential_reference(
     Ok(())
 }
 
-/// 拆出可复制的私钥来源，同时拒绝在口令认证模式下误改私钥字段。
+/// It identifies the source of the private key, and prevents any attempts to modify the private key field during password authentication.
 fn take_private_key(
     authentication: Option<SshAuthentication>,
 ) -> AppResult<(
@@ -626,7 +629,7 @@ fn take_private_key(
     }
 }
 
-/// 将表单认证模式落为运行时必需的 SSH authentication；缺少认证材料时在拨号前拒绝。
+/// The form authentication mode has been set to SSH authentication, which is required at runtime. If authentication credentials are not provided, the request will be rejected before it can even be processed.
 fn resolve_authentication(
     authentication: Option<SshAuthentication>,
     mode: HostAuthenticationMode,

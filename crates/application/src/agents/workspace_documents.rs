@@ -1,4 +1,4 @@
-//! Agent 工作区的受管文档生成策略；文件访问仍通过 `AgentWorkspaceRepository` 完成。
+//! The managed document generation policy for the Agent workspace; file access is still handled through `AgentWorkspaceRepository`.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ const BLOCK_END: &str = "<!-- KERMINAL_EXTERNAL_AGENT_END -->";
 const CODEX_SESSION_MCP_SERVER_KEY: &str = "kerminal_session";
 const LEGACY_CODEX_MCP_SERVER_KEY: &str = "kerminal";
 
-/// 将聚合与原始 CAS 基线绑定；借用正文，不在组合文档时重读版本或复制整个聚合。
+/// Bind the aggregation to the original CAS baseline; borrow the text, and do not reread the version or copy the entire aggregation when combining documents.
 ///
 /// @author kongweiguang
 pub(super) struct SessionDocumentWrite<'a> {
@@ -34,7 +34,7 @@ pub(super) struct SessionDocumentWrite<'a> {
     pub(super) expected_revision: AgentWorkspaceRevision,
 }
 
-/// Provider 更新携带独立读取版本，与 session 保持在同一 journal 批次中提交。
+/// The provider updates the independent version of the data to be read, and ensures that these versions are submitted within the same journal batch as the session data.
 ///
 /// @author kongweiguang
 pub(super) struct ProviderDocumentWrite<'a> {
@@ -42,7 +42,7 @@ pub(super) struct ProviderDocumentWrite<'a> {
     pub(super) expected_revision: AgentWorkspaceRevision,
 }
 
-/// 快照来源、正文和预算属于同一次捕获；None 保留首选绑定规则，显式来源不触发重绑。
+/// The snapshot source, body, and budget belong to the same capture; None retains the preferred binding rules, and explicit sources do not trigger re-binding.
 ///
 /// @author kongweiguang
 pub(super) struct WorkspaceSnapshotInput<'a> {
@@ -53,15 +53,18 @@ pub(super) struct WorkspaceSnapshotInput<'a> {
     pub(super) redacted: bool,
 }
 
-/// 为 Agent 新建、恢复和目标更新生成一个事务内提交的完整受管文件集。
+/// Creates a complete set of managed files that can be committed within a single transaction. These files are used for creating agents, restoring data, and updating targets.
 ///
-/// provider 文件在写入前先读取并合并现有用户内容；context 则由运行态快照重建。
-/// 快照目标可独立于首选绑定指定，记录输出时保留来源会话但不隐式改绑。
-/// 传入插件启用视图时只保留当前可用的工具提示；None 用于离线装配和纯模板测试。
+/// The provider file is read and merged with existing user content before being written; the
+/// context is reconstructed from the running snapshot. The target of the snapshot can be specified
+/// independently of the preferred binding. When recording output, the source session is retained
+/// without implicitly changing the binding. When the plugin is enabled, only the currently
+/// available tooltips are retained; None is used for offline assembly and pure template testing.
 ///
 /// @author kongweiguang
-// 聚合写入、快照与插件启用视图属于同一次事务装配，扁平参数显式保留调用顺序，
-// 再包一层分组类型会掩盖 journal 提交顺序，故保留现有签名。
+// Aggregate writing, snapshot, and plugin-enabled views belong to the same transaction assembly.
+// The flat parameters explicitly retain the call order. Additionally, a layer of grouping type will
+// mask the journal submission order. Therefore, the existing signature is retained.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn compose_workspace_documents(
     repository: &dyn AgentWorkspaceRepository,
@@ -151,11 +154,13 @@ pub(super) async fn compose_workspace_documents(
     Ok(documents)
 }
 
-/// 生成恢复 CLI 启动前必须刷新的运行时文档：说明、provider MCP 配置和 endpoint context。
+/// Runtime documents that must be refreshed before starting the recovery CLI process are generated. These documents include instructions, provider MCP configuration details, and endpoint context information.
 ///
-/// 创建与恢复共用同一 builder，避免两处 endpoint、插件门禁或用户内容合并规则漂移。
-/// 这里刻意不包含 Session/Provider 文档，使恢复前刷新不会改变 checkpoint 的 CAS 基线；
-/// 用户自定义段落和未知配置仍由各自的 patch 逻辑保留。
+/// The creation and restoration processes use the same builder, to avoid discrepancies in endpoint
+/// settings, plugin gate rules, or user content merging rules. It is deliberately not included any
+/// Session/Provider documentation here, so refreshing before restoration will not change the CAS
+/// baseline of the checkpoint. Custom user-defined sections and unknown configurations are still
+/// managed by their respective patch logic.
 ///
 /// @author kongweiguang
 pub(super) async fn compose_agent_runtime_documents(
@@ -166,8 +171,9 @@ pub(super) async fn compose_agent_runtime_documents(
     cancellation: tokio_util::sync::CancellationToken,
 ) -> AppResult<Vec<AgentWorkspaceDocument>> {
     let _ = plugins;
-    // 调用方只提供已验证的全局 listener 基地址；写入磁盘前统一派生 scoped 路径，
-    // 使 provider 原生配置与 context 元数据使用同一个入口。
+    // The caller only provides the verified global listener address. The scoped path is generated
+    // before writing data to the disk, ensuring that the provider’s native configurations are used
+    // together with the context metadata through a single entry point.
     let endpoint = agent_mcp_endpoint(endpoint, &session.agent_session_id);
     let instructions = managed_markdown(
         repository,
@@ -232,7 +238,7 @@ pub(super) async fn compose_agent_runtime_documents(
     Ok(documents)
 }
 
-/// 按读取时 revision 生成 endpoint context，None 明确表示 listener 已停止。
+/// The endpoint context is generated based on the revision at the time of reading. “None” indicates that the listener has stopped functioning.
 pub(super) fn serialize_mcp_endpoint_document(
     session: &AgentSession,
     endpoint: Option<&str>,
@@ -252,7 +258,7 @@ pub(super) fn serialize_mcp_endpoint_document(
     })
 }
 
-/// 将受校验的 provider 元数据放进同一批 CAS 文档，避免 session 与恢复能力分批落盘。
+/// Persist to disk the verified provider metadata together with other CAS documents, to avoid having sessions and recovery capabilities persisted to disk in separate batches.
 fn serialize_provider_document(
     provider_session: &AgentProviderSession,
     expected_revision: AgentWorkspaceRevision,
@@ -267,7 +273,7 @@ fn serialize_provider_document(
     })
 }
 
-/// Session 文档独占聚合副本；堆布局不改变基础设施唯一适配的旧版 TOML 契约。
+/// The Session document exclusively uses aggregated copies; the heap layout does not alter the old TOML contract that is uniquely adapted to the infrastructure.
 ///
 /// @author kongweiguang
 pub(super) fn serialize_session_document(
@@ -281,7 +287,7 @@ pub(super) fn serialize_session_document(
     }
 }
 
-/// 用 application 固定的受管标记更新说明文件，并保留用户自定义段落。
+/// Update the description file using the managed tags defined by the application, while retaining any user-defined sections.
 async fn managed_markdown(
     repository: &dyn AgentWorkspaceRepository,
     session: &AgentSession,
@@ -300,7 +306,7 @@ async fn managed_markdown(
     })
 }
 
-/// 只替换成对的受管标记，缺少闭合标记时追加新块且不吞掉原正文。
+/// Only the paired managed markers are replaced. When a closing marker is missing, a new block is added instead, without overwriting the original text.
 fn patch_managed_block(current: &str, managed: &str) -> String {
     if let Some(start) = current.find(BLOCK_START)
         && let Some(end_relative) = current[start..].find(BLOCK_END)
@@ -320,7 +326,7 @@ fn patch_managed_block(current: &str, managed: &str) -> String {
     }
 }
 
-/// 更新 provider 原生 MCP JSON 但保留其它 server、未知配置字段和用户自定义值。
+/// Update the native MCP JSON format for the provider, while keeping other server-related fields, unknown configuration fields, and custom values unchanged.
 async fn json_mcp_config(
     repository: &dyn AgentWorkspaceRepository,
     session: &AgentSession,
@@ -357,12 +363,15 @@ async fn json_mcp_config(
     })
 }
 
-/// 为 Codex 设置 Kerminal 会话级 MCP endpoint，同时用 TOML 编辑器保留注释及其他配置。
+/// Set the Kerminal session-level MCP endpoint for Codex, and use the TOML editor to retain annotations and other configurations.
 ///
-/// Codex 会将项目级 `.codex/config.toml` 与全局 `~/.codex/config.toml` 的同键表做深合并；
-/// 若受管会话继续使用 `[mcp_servers.kerminal]`，用户全局配置了 stdio 版 `kerminal-mcp` 时会触发
-/// `url is not supported for stdio`。因此受管会话固定使用独立键 `[mcp_servers.kerminal_session]`，
-/// 并在刷新历史会话时原地迁移旧的 Kerminal 回环 HTTP `[mcp_servers.kerminal]` 表。
+/// Codex will deeply merge the key tables of project-level `.codex/config.toml` with global
+/// `~/.codex/config.toml`; if the managed session continues to use `[mcp_servers.kerminal]`, and
+/// the user has globally configured the stdio version of `kerminal-mcp`, then
+/// `url is not supported for stdio` will be triggered. Therefore, the managed session will always
+/// use the independent key `[mcp_servers.kerminal_session]`, and when refreshing historical
+/// sessions, the old Kerminal loopback HTTP `[mcp_servers.kerminal]` tables will be migrated
+/// accordingly.
 ///
 /// @author kongweiguang
 async fn codex_config(
@@ -397,10 +406,12 @@ async fn codex_config(
     })
 }
 
-/// 将旧版 Kerminal 写入的 `[mcp_servers.kerminal]` 回环 HTTP 表迁至 `kerminal_session`。
+/// The `[mcp_servers.kerminal]` HTTP tables stored in the old version of Kerminal have been moved to `kerminal_session`.
 ///
-/// 仅当旧表不含 `command` 且 `url` 指向本机回环 `/mcp` 或 `/mcp/agents/...` 时才移除/迁移，
-/// 保留原有前置注释与扩展字段；用户手工写入的 stdio 或非 Kerminal 服务原样保留。
+/// It will only be removed/migrated if the old table does not contain `command`, and `url` points
+/// to the local loopback address `/mcp` or `/mcp/agents/...`. All original comments and extended
+/// fields will remain intact. Values entered manually by users via stdio or other non-Kerminal
+/// services will also be retained as is.
 ///
 /// @author kongweiguang
 fn migrate_legacy_kerminal_codex_server(servers: &mut Table) {
@@ -435,7 +446,7 @@ fn migrate_legacy_kerminal_codex_server(servers: &mut Table) {
     }
 }
 
-/// 判定表是否为旧版 Kerminal 生成的本机回环 HTTP MCP 配置，避免误伤用户自建服务。
+/// Determines whether the configuration file is generated by the older version of Kerminal, and thus avoids potentially damaging users’ own custom services.
 ///
 /// @author kongweiguang
 fn is_kerminal_managed_http_table(table: &Table) -> bool {
@@ -460,7 +471,7 @@ fn is_kerminal_managed_http_table(table: &Table) -> bool {
         && (path == "mcp" || path.starts_with("mcp/agents/"))
 }
 
-/// 确保 MCP JSON 的既有层级仍是 object；错误类型结构不能被默认值覆盖。
+/// Ensure that the existing hierarchy of the MCP JSON file remains as an object structure. The error message should not be overwritten by any default values.
 fn ensure_json_object<'a>(
     parent: &'a mut Map<String, Value>,
     key: &str,
@@ -472,7 +483,7 @@ fn ensure_json_object<'a>(
         .ok_or_else(|| AppError::configuration_corrupt("Agent MCP JSON"))
 }
 
-/// 确保 Codex MCP 配置层级为 TOML table，不通过文本替换破坏注释和相邻字段。
+/// Ensure that the Codex MCP configuration is stored as a TOML table. Avoid using text replacement to alter any comments or related fields.
 fn ensure_toml_table<'a>(parent: &'a mut Table, key: &str) -> AppResult<&'a mut Table> {
     parent
         .entry(key)
@@ -481,9 +492,9 @@ fn ensure_toml_table<'a>(parent: &'a mut Table, key: &str) -> AppResult<&'a mut 
         .ok_or_else(|| AppError::configuration_corrupt("Codex config.toml"))
 }
 
-/// 所有 provider 使用唯一 live 上下文入口与保留的运行态工具；审批仍由 host 决定。
+/// All providers use a unique live context entry point and reserved tools for operation; approval decisions are still made by the host itself.
 ///
-/// 先给出绑定终端的执行规则，再说明独立后台工具；SSH、SFTP 与 Agents 为核心固有能力，始终可用。
+/// First, let’s describe the rules for binding terminals. Next, we will discuss the independent backend tools used for communication. SSH, SFTP, and agents are essential capabilities that are always available.
 ///
 /// @author kongweiguang
 fn agent_instructions_with(session: &AgentSession, endpoint: &str) -> String {
@@ -517,7 +528,7 @@ fn agent_instructions_with(session: &AgentSession, endpoint: &str) -> String {
     )
 }
 
-/// Claude 复用同一目标上下文规则，保持 provider 交接契约一致。
+/// Claude reuses the same target context rules to maintain consistency in the provider's contract.
 ///
 /// @author kongweiguang
 fn claude_instructions(endpoint: &str) -> String {
@@ -537,7 +548,7 @@ fn claude_instructions(endpoint: &str) -> String {
     )
 }
 
-/// 序列化一个固定路径的 JSON context 文件，避免调用者传入路径或暴露绝对目录。
+/// Serialize the JSON context file with a fixed path, to prevent the caller from providing the exact path or exposing the absolute directory.
 async fn json_document<T: Serialize>(
     repository: &dyn AgentWorkspaceRepository,
     session: &AgentSession,
@@ -558,7 +569,7 @@ async fn json_document<T: Serialize>(
     })
 }
 
-/// 生成 UTC epoch 时间戳字符串，兼容现有 Agent session schema 的秒级格式。
+/// Generates a UTC epoch timestamp string, compatible with the second-level format used in existing Agent session schemas.
 fn current_timestamp() -> String {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -578,7 +589,7 @@ struct McpEndpointContext<'a> {
 }
 
 impl<'a> McpEndpointContext<'a> {
-    /// 固定 Streamable HTTP context schema，供 Agent 初始化时发现自身 MCP endpoint。
+    /// It defines the fixed Streamable HTTP context schema, which helps the Agent to identify its own MCP endpoint during initialization.
     fn new(session: &'a AgentSession, endpoint: Option<&'a str>) -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
@@ -631,7 +642,7 @@ struct AgentTerminalSnapshot {
 }
 
 impl<'a> TargetBindingContext<'a> {
-    /// 仅持久化显式首选目标状态；Agent 自己的 CLI 不会进入用户目标列表。
+    /// It only persists the explicitly selected target state. The agent’s own CLI does not get added to the user’s target list.
     fn new(session: &'a AgentSession, terminal: Option<&'a SessionInfo>) -> Self {
         let binding = match session.target.as_ref() {
             Some(target) => TargetBindingSnapshot {
@@ -696,7 +707,7 @@ struct TerminalSnapshotContext<'a> {
 }
 
 impl<'a> TerminalSnapshotContext<'a> {
-    /// 保存实际有界并脱敏的输出，携带截断和脱敏元数据供 Agent 正确理解。
+    /// Save the output that is indeed bounded and has been masked appropriately. Include truncated and masked metadata to ensure that agents can understand the data correctly.
     fn new(
         session: &'a AgentSession,
         target_session_id: Option<&'a str>,
@@ -731,7 +742,7 @@ struct WorkspaceSnapshotContext<'a> {
 }
 
 impl<'a> WorkspaceSnapshotContext<'a> {
-    /// 记录 workspace snapshot 固定路径，避免 Agent 根据绝对目录猜测持久状态文件。
+    /// Set a fixed path for recording the snapshot of the workspace. This prevents the Agent from attempting to determine the location of persistent files based on absolute directory paths.
     fn new(session: &'a AgentSession) -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
@@ -748,7 +759,7 @@ impl<'a> WorkspaceSnapshotContext<'a> {
     }
 }
 
-/// 把领域状态编码成 context 文件兼容的小写枚举。
+/// Encode the domain status as a smallercase enumeration that is compatible with context files.
 fn target_status(status: AgentTargetLiveStatus) -> &'static str {
     match status {
         AgentTargetLiveStatus::Unbound => "unbound",
@@ -758,7 +769,7 @@ fn target_status(status: AgentTargetLiveStatus) -> &'static str {
     }
 }
 
-/// 把终端实际 lifecycle 投影到 Agent context 使用的稳定小写状态。
+/// Project the actual lifecycle of the terminal onto the stable, lowercase state used by the Agent context.
 fn lifecycle_status(status: SessionLifecycle) -> &'static str {
     match status {
         SessionLifecycle::Starting => "starting",

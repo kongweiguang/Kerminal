@@ -1,5 +1,5 @@
 // @author kongweiguang
-//! 更新用例只验证端口边界，不执行网络、磁盘安装或平台重启。
+//! Update use cases only verify port boundaries; they never execute network, disk install, or platform restart.
 
 use std::sync::{
     Arc, Mutex,
@@ -28,7 +28,7 @@ struct FakeUpdatePort {
 
 #[async_trait]
 impl UpdatePort for FakeUpdatePort {
-    /// 记录调用并返回固定候选，避免测试依赖真实 release feed。
+    /// Record calls and return fixed candidates so tests never depend on the real release feed.
     async fn check(&self, cancel: CancellationToken) -> AppResult<Option<UpdateCandidate>> {
         self.checks.fetch_add(1, Ordering::SeqCst);
         if self.check_error {
@@ -45,7 +45,7 @@ impl UpdatePort for FakeUpdatePort {
         }))
     }
 
-    /// 返回隔离的已下载身份并发布最新进度快照。
+    /// Return isolated downloaded identities and publish the latest progress snapshot.
     async fn download(
         &self,
         _candidate_id: UpdateCandidateId,
@@ -66,19 +66,19 @@ impl UpdatePort for FakeUpdatePort {
         })
     }
 
-    /// 记录已验签句柄的安装委托，不在单元测试中重启或替换应用文件。
+    /// Record install delegation of verified-signature handles; never restart or replace application files in unit tests.
     async fn install(&self, _update_id: DownloadedUpdateId) -> UpdateInstallResult {
         self.installs.fetch_add(1, Ordering::SeqCst);
         UpdateInstallResult::Installed(UpdateInstallDisposition::RestartRequired)
     }
 
-    /// 记录显式丢弃，验证应用层不会把 cleanup 静默跳过。
+    /// Record explicit discards, verifying the application layer never silently skips cleanup.
     async fn discard(&self, _update_id: DownloadedUpdateId) -> AppResult<()> {
         self.discards.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 
-    /// 只返回恢复元数据，确保列出未知安装状态不会触发 SDK 或清理材料。
+    /// Only return recovery metadata, ensuring listing unknown install states triggers neither SDK nor cleanup material.
     async fn recoveries(&self) -> AppResult<Vec<UpdateRecoveryRecord>> {
         self.recoveries
             .lock()
@@ -86,7 +86,7 @@ impl UpdatePort for FakeUpdatePort {
             .map_err(|_| AppError::infrastructure("测试恢复目录锁不可用"))
     }
 
-    /// 模拟用户明确核实后的恢复记录清理，不将该确认映射为安装重试。
+    /// Simulate recovery-record cleanup after explicit user verification, never mapping that confirmation into an install retry.
     async fn acknowledge_recovery(&self, recovery_id: UpdateRecoveryId) -> AppResult<()> {
         self.acknowledgements.fetch_add(1, Ordering::SeqCst);
         let mut records = self
@@ -102,7 +102,7 @@ impl UpdatePort for FakeUpdatePort {
 }
 
 #[tokio::test]
-/// 预先取消时应在应用层短路，避免制造无意义的网络任务。
+/// Pre-cancellation should short-circuit at the application layer, avoiding pointless network tasks.
 async fn cancelled_check_does_not_call_port() {
     let port = Arc::new(FakeUpdatePort::default());
     let service = UpdateService::new(port.clone());
@@ -116,7 +116,7 @@ async fn cancelled_check_does_not_call_port() {
 }
 
 #[tokio::test]
-/// 失败和无更新使用不同结果，避免 UI 将网络故障显示成“已是最新版”。
+/// Failure and no-update use different results so the UI never displays network failure as "already up to date".
 async fn check_error_is_not_reported_as_no_update() {
     let port = Arc::new(FakeUpdatePort {
         check_error: true,
@@ -131,7 +131,7 @@ async fn check_error_is_not_reported_as_no_update() {
 }
 
 #[tokio::test]
-/// watch 只保留最新进度，下载 ID 与候选 ID 通过不同 newtype 隔离。
+/// Watch only keeps the latest progress; download IDs and candidate IDs are isolated through different newtypes.
 async fn downloaded_progress_is_latest_value_and_install_uses_typed_handle() {
     let port = Arc::new(FakeUpdatePort::default());
     let service = UpdateService::new(port.clone());
@@ -164,7 +164,7 @@ async fn downloaded_progress_is_latest_value_and_install_uses_typed_handle() {
 }
 
 #[tokio::test]
-/// 已取消操作不得进入 updater 的阻塞 HTTP 下载实现。
+/// A cancelled operation must never enter the updater blocking HTTP download implementation.
 async fn cancelled_download_does_not_call_port() {
     let port = Arc::new(FakeUpdatePort::default());
     let service = UpdateService::new(port.clone());
@@ -187,7 +187,7 @@ struct CancellationProbePort {
 
 #[async_trait]
 impl UpdatePort for CancellationProbePort {
-    /// 保持检查挂起直到用例发出取消，以验证取消传播和后台任务 join 顺序。
+    /// Keep the check pending until the use case issues cancellation, verifying cancel propagation and background task join order.
     async fn check(&self, cancel: CancellationToken) -> AppResult<Option<UpdateCandidate>> {
         self.started.notify_one();
         cancel.cancelled().await;
@@ -195,7 +195,7 @@ impl UpdatePort for CancellationProbePort {
         Err(AppError::cancelled("测试检查已取消"))
     }
 
-    /// 该探针只测试检查取消，下载路径明确返回测试错误。
+    /// This probe only tests check cancellation; the download path explicitly returns a test error.
     async fn download(
         &self,
         _candidate_id: UpdateCandidateId,
@@ -205,19 +205,19 @@ impl UpdatePort for CancellationProbePort {
         Err(AppError::unsupported("探针不支持下载"))
     }
 
-    /// 该探针不安装更新，避免测试携带未创建的下载句柄。
+    /// This probe never installs updates, avoiding tests carrying download handles that were never created.
     async fn install(&self, _update_id: DownloadedUpdateId) -> UpdateInstallResult {
         UpdateInstallResult::NotStarted(AppError::unsupported("探针不支持安装"))
     }
 
-    /// 该探针不持有暂存包，因此丢弃调用属于测试错误。
+    /// This probe holds no staged package, so discard calls are test errors.
     async fn discard(&self, _update_id: DownloadedUpdateId) -> AppResult<()> {
         Err(AppError::unsupported("探针不支持丢弃"))
     }
 }
 
 #[tokio::test]
-/// UI 的取消状态只有在端口观察到取消并结束后才返回，避免后台请求脱离 supervisor。
+/// The UI cancelled state only returns after the port observes cancellation and finishes, keeping background requests supervised.
 async fn cancellation_is_forwarded_and_joined_before_check_returns() {
     let port = Arc::new(CancellationProbePort {
         started: tokio::sync::Notify::new(),
@@ -241,7 +241,7 @@ async fn cancellation_is_forwarded_and_joined_before_check_returns() {
 }
 
 #[test]
-/// 安装重试策略只接受能证明未提交或无副作用的结果，未知结果必须阻止盲目重放。
+/// The install retry policy only accepts results proving uncommitted or side-effect-free state; unknown results must block blind replay.
 fn only_proven_no_effect_install_results_are_retryable() {
     assert!(UpdateInstallResult::NotStarted(AppError::conflict("测试未启动")).can_retry());
     assert!(
@@ -254,7 +254,7 @@ fn only_proven_no_effect_install_results_are_retryable() {
 }
 
 #[tokio::test]
-/// UI 只拿 application subscription；下载结束后仍能读取最后一个进度快照和正常关闭态。
+/// The UI only takes the application subscription; after download finishes it can still read the final progress snapshot and normal closure.
 async fn progress_subscription_hides_watch_and_returns_final_snapshot() {
     let port = Arc::new(FakeUpdatePort::default());
     let service = UpdateService::new(port);
@@ -286,7 +286,7 @@ async fn progress_subscription_hides_watch_and_returns_final_snapshot() {
 }
 
 #[tokio::test]
-/// 恢复状态只在用户显式确认后清理，查询本身不能安装或删除记录。
+/// Recovery state is only cleaned after explicit user confirmation; querying itself must never install or delete records.
 async fn recovery_listing_is_read_only_and_acknowledgement_is_explicit() {
     let recovery_id = UpdateRecoveryId::new();
     let port = Arc::new(FakeUpdatePort {

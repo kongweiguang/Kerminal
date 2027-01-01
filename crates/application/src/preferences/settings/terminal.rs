@@ -1,4 +1,4 @@
-//! 终端外观、输入建议与关键词高亮的持久化设置契约。
+//! Persistent settings for the appearance of the terminal, input suggestions, and highlighting of keywords within the contract.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::{AppError, AppResult};
 
-/// 终端配色 preset；GPUI 渲染器负责把逻辑 preset 映射到当前主题。
+/// Terminal color preset; the GPUI renderer is responsible for mapping the logical preset to the current theme.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalColorScheme {
@@ -26,8 +26,10 @@ pub enum TerminalColorScheme {
     OneDark,
 }
 
-/// 响铃设置只保存意图，后续运行态分别实现视觉、声音和通知反馈。
-/// 默认关闭，避免普通退格和 Tab 补全触发的 BEL 造成终端边框或画面反复闪烁。
+/// The ringing settings only save the intended behavior; subsequent visual, auditory, and
+/// notification feedback mechanisms are implemented separately. This feature is disabled by default
+/// to avoid issues caused by BEL signals triggered by normal backspace or tab key inputs, which
+/// could cause the terminal border or screen to flash repeatedly.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalBellMode {
@@ -38,7 +40,7 @@ pub enum TerminalBellMode {
     Notification,
 }
 
-/// 自定义色盘与 Copy 预设分开存储，ANSI 顺序与终端标准 16 色一致。
+/// The custom color palette is stored separately from the copied preset colors. The ANSI ordering scheme corresponds to the 16-color standard used by most terminals.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomTerminalColorScheme {
@@ -50,7 +52,7 @@ pub struct CustomTerminalColorScheme {
     pub ansi: [String; 16],
 }
 
-/// 终端光标形态。
+/// Terminal cursor position.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalCursorStyle {
@@ -60,7 +62,7 @@ pub enum TerminalCursorStyle {
     Underline,
 }
 
-/// 终端普通文本字重。
+/// The font weight for regular text on the terminal.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalFontWeight {
@@ -70,7 +72,7 @@ pub enum TerminalFontWeight {
     Bold,
 }
 
-/// 终端右键的明确动作。
+/// A specific action performed by right-clicking on the terminal.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalRightClickBehavior {
@@ -80,7 +82,7 @@ pub enum TerminalRightClickBehavior {
     Menu,
 }
 
-/// inline suggestion 接受键。
+/// Inline suggestions accept key inputs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalInlineSuggestionAcceptKey {
@@ -89,7 +91,7 @@ pub enum TerminalInlineSuggestionAcceptKey {
     RightArrow,
 }
 
-/// 命令候选的呈现模式。
+/// The presentation mode for the command candidates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalCommandSuggestionPresentation {
@@ -99,7 +101,7 @@ pub enum TerminalCommandSuggestionPresentation {
     InlineAndMenu,
 }
 
-/// 命令建议菜单触发键。
+/// Command suggests the menu trigger key.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalCommandSuggestionMenuShortcut {
@@ -107,7 +109,7 @@ pub enum TerminalCommandSuggestionMenuShortcut {
     CtrlSpace,
 }
 
-/// 远端建议缓存刷新策略。
+/// Remote recommendations for caching refresh strategies.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalCommandSuggestionRemoteRefresh {
@@ -116,7 +118,7 @@ pub enum TerminalCommandSuggestionRemoteRefresh {
     Safe,
 }
 
-/// inline suggestion 的可独立启停来源。
+/// The inline suggestions can be activated or disabled independently.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TerminalInlineSuggestionProviderSettings {
@@ -128,7 +130,7 @@ pub struct TerminalInlineSuggestionProviderSettings {
 }
 
 impl Default for TerminalInlineSuggestionProviderSettings {
-    /// 缺字段时维持旧版启用的五类 provider。
+    /// When certain fields are missing, the five types of providers used in the older version will still be retained.
     fn default() -> Self {
         Self {
             history: true,
@@ -140,7 +142,7 @@ impl Default for TerminalInlineSuggestionProviderSettings {
     }
 }
 
-/// 终端命令 inline 与菜单建议的行为参数。
+/// Terminal commands and menu suggestions should follow these behavioral parameters.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TerminalInlineSuggestionSettings {
@@ -158,7 +160,7 @@ pub struct TerminalInlineSuggestionSettings {
 }
 
 impl Default for TerminalInlineSuggestionSettings {
-    /// 保持旧版右方向接受、inline+menu 和远端安全刷新默认值。
+    /// Keep the default values for the “Right Arrow” button, inline+menu functionality, and remote security refresh settings from the previous version.
     fn default() -> Self {
         Self {
             enabled: true,
@@ -177,7 +179,7 @@ impl Default for TerminalInlineSuggestionSettings {
 }
 
 impl TerminalInlineSuggestionSettings {
-    /// 沿用旧版建议开关的互斥规则，并限制本地诊断保留期避免无界增长。
+    /// Adhere to the mutual exclusion rules proposed in the previous version of the guidelines. Also, limit the duration of local diagnostics to prevent any potential unbounded growth.
     pub(super) fn normalized(mut self) -> Self {
         self.audit_retention_days = self.audit_retention_days.clamp(1, 3650);
         self.feedback_retention_days = self.feedback_retention_days.clamp(1, 3650);
@@ -197,7 +199,7 @@ impl TerminalInlineSuggestionSettings {
     }
 }
 
-/// 关键词的匹配模式。
+/// The matching mode for keywords.
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalKeywordHighlightMatchMode {
@@ -207,7 +209,7 @@ pub enum TerminalKeywordHighlightMatchMode {
     Regex,
 }
 
-/// 关键词高亮预置色。
+/// Keywords are highlighted with a predefined color.
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalKeywordHighlightStyle {
@@ -223,7 +225,7 @@ pub enum TerminalKeywordHighlightStyle {
     Custom,
 }
 
-/// 单主题下可选的自定义前景和背景颜色。
+/// Custom foreground and background colors are available under a single theme.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TerminalKeywordHighlightColorPair {
@@ -231,7 +233,7 @@ pub struct TerminalKeywordHighlightColorPair {
     pub background: Option<String>,
 }
 
-/// 浅色和深色主题分别使用的自定义高亮颜色。
+/// Light and dark themes use custom highlighting colors respectively.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TerminalKeywordHighlightCustomColors {
@@ -239,10 +241,10 @@ pub struct TerminalKeywordHighlightCustomColors {
     pub dark: TerminalKeywordHighlightColorPair,
 }
 
-/// 关键词高亮规则总量上限；应用校验、导入规划与设置界面共享同一上限来源。
+/// The total number of keyword highlighting rules has a limit. The same limit applies to applications for verification, as well as the interface used for importing and setting up rules.
 pub const MAX_KEYWORD_HIGHLIGHT_RULES: usize = 64;
 
-/// 关键词命中后的轻量动作；默认不触发额外通知。
+/// Lightweight actions taken when keywords are matched; by default, no additional notifications are triggered.
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalKeywordTriggerAction {
@@ -252,7 +254,7 @@ pub enum TerminalKeywordTriggerAction {
     TabBadge,
 }
 
-/// 单条关键词规则；数组顺序决定重叠匹配时的优先级。
+/// Single keyword rules; the order of elements in an array determines the priority of overlapping matches.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TerminalKeywordHighlightRule {
@@ -269,7 +271,7 @@ pub struct TerminalKeywordHighlightRule {
 }
 
 impl Default for TerminalKeywordHighlightRule {
-    /// 只为 TOML 反序列化提供字段缺省；无 pattern 的规则仍会被 validated 拒绝。
+    /// Only fields are provided as defaults for deserialization using TOML format. Rules without a specific pattern will still be rejected during validation.
     fn default() -> Self {
         Self {
             id: String::new(),
@@ -286,7 +288,7 @@ impl Default for TerminalKeywordHighlightRule {
 }
 
 impl TerminalKeywordHighlightRule {
-    /// 在设置用例边界创建带稳定 UUID 的新规则，避免 UI 自行定义持久身份。
+    /// When setting the boundaries of use cases, create new rules with stable UUIDs to prevent the UI from defining persistent identities on its own.
     pub fn new(pattern: impl Into<String>, note: impl Into<String>) -> Self {
         Self {
             id: Uuid::new_v4().to_string(),
@@ -302,7 +304,7 @@ impl TerminalKeywordHighlightRule {
     }
 }
 
-/// 全局终端关键词高亮和有序规则集合。
+/// A collection of rules for highlighting global terminal keywords and organizing them in a specific order.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TerminalKeywordHighlightSettings {
@@ -311,7 +313,7 @@ pub struct TerminalKeywordHighlightSettings {
 }
 
 impl Default for TerminalKeywordHighlightSettings {
-    /// 高亮默认可用，但不额外预置会改变现有终端文本颜色的规则。
+    /// Highlighting is available by default, but the rule that changes the text color of existing terminals does not change due to any additional settings.
     fn default() -> Self {
         Self {
             enabled: true,
@@ -321,7 +323,7 @@ impl Default for TerminalKeywordHighlightSettings {
 }
 
 impl TerminalKeywordHighlightSettings {
-    /// 验证规则身份、长度、regex 运行时边界与主题色，拒绝零宽和回溯特性。
+    /// Verify the identity of the rule, its length, compliance with regex regulations, and adherence to the theme color scheme. Zero-width characters and backtracking features must be avoided.
     pub(super) fn validated(mut self) -> AppResult<Self> {
         if self.rules.len() > MAX_KEYWORD_HIGHLIGHT_RULES {
             return Err(AppError::invalid("关键词高亮规则数量超过上限"));
@@ -361,7 +363,7 @@ impl TerminalKeywordHighlightSettings {
     }
 }
 
-/// 终端关键视觉、输入行为与显示开关，rendererType 刻意不建模以保留旧文件字段但不暴露失效选项。
+/// For terminal-related key visual elements, input behaviors, and display controls, rendererType deliberately avoids modeling these components, thereby preserving the old file fields while preventing users from accessing invalid options.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TerminalSettings {
@@ -387,7 +389,7 @@ pub struct TerminalSettings {
     pub font_ligatures: bool,
     #[serde(default = "default_minimum_contrast")]
     pub minimum_contrast: f32,
-    /// 旧文件缺少单一主题字段时保留来源事实；此状态只存在于读取结果，不写入 TOML。
+    /// When old files lack a single “subject” field, the source information is still retained. This status only applies to the reading results; it is not written into the TOML file.
     #[serde(skip)]
     pub legacy_color_scheme_missing: bool,
     pub font_family: String,
@@ -402,10 +404,11 @@ pub struct TerminalSettings {
     pub show_command_block_rail: bool,
     pub show_tab_numbers: bool,
     pub confirm_close_tab: bool,
-    /// 右侧栏 Agent 的终端写入是否进入可见终端；关闭后只允许显式 headless 会话。
+    /// In the right-side column, check whether the terminal of the Agent is visible to other terminals. Once this option is disabled, only explicit headless sessions will be allowed.
     ///
-    /// 默认保持旧行为（可见终端），避免升级后改变既有交互；路由判定仍由 MCP
-    /// 在每次请求时读取已提交设置，不额外缓存或要求重启。
+    /// The default setting preserves the old behavior (terminal is still visible). This prevents
+    /// any changes to existing interactions after the upgrade. Route decisions are still determined
+    /// by the MCP at each request, without the need for additional caching or restarts.
     ///
     /// @author kongweiguang
     pub agent_commands_in_terminal: bool,
@@ -415,7 +418,7 @@ pub struct TerminalSettings {
 }
 
 impl Default for TerminalSettings {
-    /// 与现行 settings.toml 的终端默认值一致，避免初次读取改变用户体验。
+    /// This setting matches the default values in the current settings.toml file. This ensures that the user’s experience remains consistent upon first use of this setting.
     fn default() -> Self {
         Self {
             auto_reconnect: true,
@@ -454,7 +457,7 @@ impl Default for TerminalSettings {
 }
 
 impl TerminalSettings {
-    /// 在窗口外观已知后一次性归并旧浅深选择；只改变快照，磁盘更新仍走原有 CAS 保存。
+    /// After the window appearance is known, the old shallow depth selection can be merged in one go. Only the snapshot is changed, and the disk update still follows the original CAS preservation method.
     ///
     /// @author kongweiguang
     pub fn resolve_legacy_terminal_scheme(&mut self, effective_dark: bool) {
@@ -472,7 +475,7 @@ impl TerminalSettings {
         self.legacy_color_scheme_missing = false;
     }
 
-    /// 在设置边界统一校验新字段，再收敛已有建议和关键词配置。
+    /// Please set a unified validation for new fields, and then refine the existing recommendations as well as keyword configurations.
     ///
     /// @author kongweiguang
     pub(super) fn validated(mut self) -> AppResult<Self> {
@@ -528,28 +531,28 @@ impl TerminalSettings {
     }
 }
 
-/// 保持缺失字段的旧行为，不依赖 serde 对 bool 的默认 false。
+/// Maintain the old behavior for missing fields, without relying on serde’s default handling of bool values, which assigns them to “false”.
 fn default_enabled() -> bool {
     true
 }
 
-/// 与旧行为兼容的后台通知默认阈值；零由调用方解释为关闭。
+/// Default thresholds for background notifications that are compatible with old behaviors; zero is interpreted by the caller as “off”.
 fn default_background_command_notify_seconds() -> u32 {
     10
 }
 
-/// 对比度默认不额外改写终端文字色。
+/// By default, the contrast setting does not affect the color of terminal text.
 fn default_minimum_contrast() -> f32 {
     1.0
 }
 
-/// 严格按 ASCII 字节检查，避免非 ASCII 字符切片触发 panic。
+/// Check each character strictly as an ASCII byte, to prevent panics caused by slicing non-ASCII characters.
 fn is_hex_color(color: &str) -> bool {
     let bytes = color.as_bytes();
     bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
 }
 
-/// 拒绝高成本回溯特征与零宽匹配，终端输出路径只接受有限时间 regex 子集。
+/// Reject high-cost backtracking features and zero-width matching. The terminal output path only accepts a subset of regular expressions that operate within a limited time frame.
 fn validate_keyword_regex(pattern: &str) -> AppResult<()> {
     if pattern.contains("(?=")
         || pattern.contains("(?!")
@@ -573,13 +576,13 @@ fn validate_keyword_regex(pattern: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 规范化主题颜色并拒绝无法映射成 GPUI 颜色的配置。
+/// Standardize the colors of themes, and reject any configurations that cannot be mapped to GPUI-compatible colors.
 fn normalize_color_pair(pair: &mut TerminalKeywordHighlightColorPair) -> AppResult<()> {
     normalize_hex_color(&mut pair.foreground)?;
     normalize_hex_color(&mut pair.background)
 }
 
-/// 保证非空颜色符合 #RRGGBB，空白值被当作未覆盖颜色。
+/// It is ensured that non-empty colors match the format #RRGGBB. Blank values are treated as colors that have not been covered.
 fn normalize_hex_color(color: &mut Option<String>) -> AppResult<()> {
     let Some(value) = color.as_mut() else {
         return Ok(());
@@ -598,7 +601,7 @@ fn normalize_hex_color(color: &mut Option<String>) -> AppResult<()> {
     Ok(())
 }
 
-/// 自定义主题只有提供前景色或背景色时才有可见效果。
+/// Custom themes become visible only when foreground or background colors are specified.
 fn has_custom_color(pair: &TerminalKeywordHighlightColorPair) -> bool {
     pair.foreground.is_some() || pair.background.is_some()
 }

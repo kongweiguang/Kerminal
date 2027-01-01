@@ -1,10 +1,10 @@
-//! 外部贡献身份与旧配置共享入口，防止工具栏持久化截断命名空间。
+//! The external contributor identity shares the same entry point as the previous configuration, thereby preventing the toolbar from permanently restricting namespace naming.
 //!
 //! @author kongweiguang
 
 use kerminal_application::{plugins::ToolId, preferences::ToolRailToolId};
 
-/// 名称扩展不得改变旧工具映射，也不能在序列化时丢掉插件身份。
+/// The name must not be changed, and the plugin identity must not be lost during serialization.
 #[test]
 fn namespaced_tool_identity_round_trips_without_changing_builtins() {
     for value in [
@@ -22,7 +22,7 @@ fn namespaced_tool_identity_round_trips_without_changing_builtins() {
     }
 }
 
-/// 长身份必须仍满足 publisher.plugin 语法，不能用越界长度掩盖无效的命名空间前缀。
+/// The length of the identity must still comply with the rules defined by the publisher plugin syntax. It’s not allowed to use an excessively long length to conceal invalid namespace prefixes.
 #[test]
 fn identity_bounds_reject_paths_and_preserve_long_contributions() {
     let longest = format!("{}.{}/{}", "a".repeat(39), "a".repeat(63), "b".repeat(63));

@@ -1,4 +1,4 @@
-//! 按可信终端输入上下文查询 inline 与菜单建议。
+//! Enter the context information in a trusted terminal to query inline content and menu recommendations.
 //!
 //! @author kongweiguang
 
@@ -31,19 +31,19 @@ use crate::{
 
 use super::{CommandsService, execution};
 
-/// 查询绑定会话 owner、prompt 和输入代次；代次不匹配时不得展示返回候选。
+/// Query the binding session's owner, prompt, and generation. If the generation does not match, no candidates should be displayed as a result.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalSuggestionQuery {
     pub binding: UiSessionBinding,
     pub expected_context: TerminalCommandContextVersion,
     pub request_generation: u64,
     pub input: String,
-    /// 光标位置使用 Unicode 标量索引，避免中文和组合输入产生 UTF-8 字节偏移。
+    /// The cursor position uses Unicode scalar indices, thereby avoiding any UTF-8 byte offsets that may result from Chinese characters or mixed input.
     pub cursor: usize,
     pub mode: SuggestionQueryMode,
 }
 
-/// 查询结果与完整 session/prompt/input 版本绑定，不能跨 Tab 或重连复用。
+/// The query results are bound to the complete session/prompt/input version and cannot be reused across tabs or after reconnection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerminalSuggestionBatch {
     pub binding: UiSessionBinding,
@@ -52,7 +52,7 @@ pub struct TerminalSuggestionBatch {
     pub candidates: Vec<CommandSuggestionCandidate>,
 }
 
-/// 一次可信编辑快照对应的增量或最终结果；来源状态不包含底层错误正文。
+/// The incremental or final result of a trusted snapshot editing operation; the source status does not include any underlying errors.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerminalSuggestionProgress {
     pub batch: TerminalSuggestionBatch,
@@ -60,15 +60,15 @@ pub struct TerminalSuggestionProgress {
     pub sources: Vec<SuggestionSourceStatus>,
 }
 
-/// 有界进度出口隐藏运行时通道类型，界面无需依赖 Tokio 或拥有额外执行器。
+/// The bounded progress exit hides the channel type during runtime. The interface does not require reliance on Tokio or additional executors.
 #[derive(Clone)]
 pub struct TerminalSuggestionProgressPublisher(mpsc::Sender<TerminalSuggestionProgress>);
 
-/// 订阅者只消费当前查询的增量；最终结果仍由原用例回执提供，通道拥塞不会丢失完成态。
+/// Subscribers only consume the incremental data currently queried; the final result is still provided by the original use case receipt. Channel congestion will not cause the completion state to be lost.
 pub struct TerminalSuggestionProgressSubscription(mpsc::Receiver<TerminalSuggestionProgress>);
 
 impl TerminalSuggestionProgressPublisher {
-    /// 固定小容量限制慢界面的积压；来源发布不等待主线程，避免查询反向阻塞输入。
+    /// Fixed the backlog in the slow interface due to limited small-capacity limits. Data submission now occurs without waiting for the main thread to complete, thereby avoiding reverse blocking of queries.
     pub fn channel() -> (Self, TerminalSuggestionProgressSubscription) {
         let (sender, receiver) = mpsc::channel(8);
         (
@@ -77,21 +77,21 @@ impl TerminalSuggestionProgressPublisher {
         )
     }
 
-    /// 中间帧可被后续完整投影覆盖；终态由用例返回，丢弃拥塞帧不会伪造成功或失败。
+    /// The intermediate frames can be completely covered by the subsequent projections. The final state is returned by the use cases. Discarding congested frames does not result in false success or failure.
     fn try_publish(&self, progress: TerminalSuggestionProgress) {
         let _ = self.0.try_send(progress);
     }
 }
 
 impl TerminalSuggestionProgressSubscription {
-    /// 等待属于这次查询的下一帧，全部发布者退出后结束，不创建独立运行时。
+    /// Wait for the next frame related to this query. The process will end once all publishers have exited, without creating a separate runtime environment.
     pub async fn recv(&mut self) -> Option<TerminalSuggestionProgress> {
         self.0.recv().await
     }
 }
 
 impl CommandsService {
-    /// 旧入口不再把启动目录冒充实时目录；新增界面应使用带 Shell 快照的入口。
+    /// The old entry no longer impersonates the real-time directory as the startup directory; new interfaces should use entries with Shell snapshots.
     pub async fn terminal_suggestions(
         &self,
         query: TerminalSuggestionQuery,
@@ -118,7 +118,7 @@ impl CommandsService {
         Ok(result.batch)
     }
 
-    /// 绑定真实 Shell 缓冲、实时目录和代次；增量结果及最终结果采用同一快照版本。
+    /// Bind the real Shell buffer, real-time directory, and generation; use the same snapshot version for incremental results and final results.
     pub async fn terminal_suggestions_from_snapshot(
         &self,
         snapshot: ShellEditingSnapshot,
@@ -146,7 +146,7 @@ impl CommandsService {
         .await
     }
 
-    /// 合并新输入与应用退出取消，并给来源有限时间完成取消与资源回收。
+    /// Cancel the newly added entries and the exits of applications, and give a limited time to complete the cancellation and resource reclaiming.
     async fn terminal_suggestions_internal(
         &self,
         query: TerminalSuggestionQuery,
@@ -179,7 +179,7 @@ impl CommandsService {
         }
     }
 
-    /// 使用最新 UI 设置预览，并在 provider 前后复核 UI owner 与可信上下文，迟到结果统一返回空候选。
+    /// Use the latest UI settings for previewing the results. Ensure that both the UI owner and trusted contexts are verified before and after processing the request. Any failed requests will result in an empty candidate being returned.
     async fn query_terminal_suggestions(
         &self,
         query: TerminalSuggestionQuery,
@@ -292,7 +292,7 @@ impl CommandsService {
                 .as_ref()
                 .map(|snapshot| snapshot_shell_name(snapshot.shell).to_owned()),
             providers: Some(providers),
-            // 留出过滤余量，避免非终端替换候选提前挤掉可追加候选。
+            // Leave some extra space for filtering purposes, to prevent unnecessary elimination of potential candidates due to premature replacement by non-terminal candidates.
             limit: Some(100),
             mode: query.mode,
             generation: Some(query.request_generation),
@@ -344,7 +344,7 @@ impl CommandsService {
     }
 }
 
-/// 终端只允许在 writer 的字节与整行上限内追加，展示前过滤确定不可接受的结果；共享草稿仍可替换。
+/// The terminal only allows additions within the maximum number of bytes per entry and within the limit of a whole line at a time. Results that are determined to be unacceptable will be filtered out before being displayed. Shared drafts can still be used for replacement purposes.
 fn terminal_candidates(
     query: &TerminalSuggestionQuery,
     candidates: Vec<CommandSuggestionCandidate>,
@@ -405,7 +405,7 @@ fn terminal_candidates(
     retained
 }
 
-/// 限制输入长度、控制字符与 Unicode 光标边界，避免 provider 收到不完整或不可见上下文。
+/// Limit the input length, control characters, and the boundaries of Unicode cursors. This helps ensure that the provider receives complete and valid context information.
 fn validate_query(query: &TerminalSuggestionQuery) -> AppResult<()> {
     let char_count = query.input.chars().count();
     if char_count > SHELL_EDITING_MAX_INPUT_CHARACTERS
@@ -418,7 +418,7 @@ fn validate_query(query: &TerminalSuggestionQuery) -> AppResult<()> {
     Ok(())
 }
 
-/// 只在 B 提供的完整可用状态与 query 三元代次完全匹配时接受 runtime。
+/// Runtime is only accepted when the complete availability state provided by B fully matches the query triple generation.
 fn context_matches(
     query: &TerminalSuggestionQuery,
     runtime: &crate::sessions::TerminalCommandContext,
@@ -432,7 +432,7 @@ fn context_matches(
         && !runtime.alternate_screen
 }
 
-/// 沿用领域历史过滤器；解析失败时拒绝把可能的凭据交给 provider。
+/// Continues to use the historical filter for domain identification. If parsing fails, potential credentials will not be provided to the provider.
 fn is_sensitive_input(input: &str) -> bool {
     match NormalizedCommandHistory::new(input) {
         Ok(normalized) => normalized.sensitive_skip_reason().is_some(),
@@ -440,7 +440,7 @@ fn is_sensitive_input(input: &str) -> bool {
     }
 }
 
-/// 依据全局呈现偏好限制 inline 和主动菜单的查询入口。
+/// Inline and active menus are restricted based on global presentation preferences.
 fn presentation_enabled(
     configured: TerminalCommandSuggestionPresentation,
     requested: SuggestionQueryMode,
@@ -458,7 +458,7 @@ fn presentation_enabled(
     )
 }
 
-/// 只按当前查询配置选择来源；远端探测还需满足 SSH、安全刷新和可写恢复态。
+/// Only those sources that meet the current query configurations should be selected as the source of the connection. For remote detection, it is also necessary for the target to be in a state where SSH communication is possible, security settings can be updated, and the system can perform write operations.
 fn selected_providers(
     settings: &TerminalInlineSuggestionSettings,
     mode: SuggestionQueryMode,
@@ -501,7 +501,7 @@ fn selected_providers(
     providers
 }
 
-/// 只投影会话内已确认的精确 Shell 身份，不把泛化 POSIX 方言猜成 Bash。
+/// Only the accurately identified Shell identities within the session are projected; generalized POSIX dialects are not used to infer Bash identities.
 fn snapshot_shell_name(shell: ShellEditingShell) -> &'static str {
     match shell {
         ShellEditingShell::Bash => "bash",

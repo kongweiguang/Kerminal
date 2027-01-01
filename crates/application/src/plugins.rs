@@ -1,4 +1,4 @@
-//! 静态插件贡献的纯数据目录；运行服务及视图实例仍由各自的组合根持有。
+//! It represents the pure data directories contributed by static plugins. The actual execution of services and view instances remains under the control of their respective combination roots.
 //!
 //! @author kongweiguang
 
@@ -8,24 +8,28 @@ use thiserror::Error;
 
 mod builtin;
 
-/// 宿主插件 API 契约的权威版本；桌面启动、目录装配与迁移入口统一引用此常量。
+/// The authoritative version of the host plugin API contract; this constant is uniformly referenced in desktop startup, directory assembly, and migration processes.
 ///
-/// 设计原因：该版本描述宿主向插件暴露的能力契约（1.1.0 起包含二维码、目录选择器
-/// 等新贡献节点），因此声明 `>=1.1.0 <2.0.0` 的正式插件必须被旧 1.0 宿主拒绝。
-/// 它与 SDK crate 自身版本以及 JSON-RPC `PROTOCOL_VERSION`（`sdk/protocol/src/runtime.rs`）
-/// 是三个独立维度，禁止一起升级或互相推导。权威值放在 application 宿主侧而不是 SDK，
-/// 避免旧构建把 crate 版本冒充当前宿主能力，也让 desktop 与 UI 依赖同一来源。
+/// Design rationale: This version describes the contract that the host exposes to plugins
+/// (including new features such as QR codes and directory selectors since 1.1.0). Therefore,
+/// official plugins marked with `>=1.1.0 <2.0.0` must be rejected by the old 1.0 host. This is a
+/// separate dimension from the SDK crate itself and JSON-RPC `PROTOCOL_VERSION`
+/// (`sdk/protocol/src/runtime.rs`). They cannot be upgraded together or inferred from each other.
+/// The authoritative value should be located on the application host side, rather than the SDK, to
+/// prevent older builds from misusing the crate version as if it were part of the current host’s
+/// capabilities. This also ensures that the desktop and UI rely on the same source.
 ///
 /// @author kongweiguang
 pub const HOST_API_VERSION: &str = "1.1.0";
 
-/// 唯一内置提供方身份；主机 codec、工具与内容类型均由该提供方静态声明。
+/// It represents the only entity that is explicitly identified as a provider. The host’s codec, tools, and content types are all statically declared by this provider.
 ///
 /// @author kongweiguang
 pub const BUILTIN_PROVIDER_ID: &str = "kerminal";
 
-/// 安装器、drop-in 扫描和旧布局迁移共用同一保留身份判定，拒绝与内置提供方
-/// 及官方历史保留命名空间冲突的外部插件。
+/// The installer, drop-in scanning, and old layout migration share the same retention identity
+/// determination. External plugins that conflict with the built-in providers and the officially
+/// retained namespaces are rejected.
 ///
 /// @author kongweiguang
 pub fn is_reserved_plugin_id(id: &str) -> bool {
@@ -33,7 +37,7 @@ pub fn is_reserved_plugin_id(id: &str) -> bool {
         || (id.starts_with("kerminal.") && kerminal_domain::plugins::PluginId::parse(id).is_ok())
 }
 
-/// 注册失败保留具体身份，方便启动阶段定位静态装配错误。
+/// Registration failed. The specific identity information is retained, which helps in identifying static assembly errors during the initialization phase.
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum PluginRegistryError {
     #[error("invalid contribution identifier: {0}")]
@@ -54,9 +58,11 @@ pub enum PluginRegistryError {
     EmptyName(String),
 }
 
-/// 兼容既有静态身份，并为外部贡献保留唯一的命名空间分隔符。
-/// 提供方沿用领域插件 ID（允许尾部连字符），贡献段仍采用局部 ID 规则；
-/// 命名空间前缀必须是领域插件 ID；旧内置身份仅在没有分隔符时沿用原规则。
+/// It is compatible with existing static identities, and provides a unique namespace separator for
+/// external contributions. Providers continue to use the domain plugin ID (with hyphens at the
+/// end), while the contribution section still follows the local ID rules. The namespace prefix must
+/// be the domain plugin ID. For old built-in identities, the original rules apply, provided that
+/// there is no separator present.
 ///
 /// @author kongweiguang
 pub(crate) fn validate_id(value: &str) -> Result<(), PluginRegistryError> {
@@ -94,7 +100,7 @@ macro_rules! contribution_id {
         pub struct $name(String);
 
         impl $name {
-            /// 仅接受稳定的 ASCII 身份，避免空白和本地化名称改变持久引用。
+            /// Only stable ASCII identities are accepted. Blank spaces and localized names should be avoided to prevent persistent references to them.
             ///
             /// @author kongweiguang
             pub fn new(value: impl Into<String>) -> Result<Self, PluginRegistryError> {
@@ -103,7 +109,7 @@ macro_rules! contribution_id {
                 Ok(Self(value))
             }
 
-            /// 暴露原始稳定字符串，供配置和 UI 边界显式映射。
+            /// The original stable string is exposed for explicit mapping in configuration settings and UI boundaries.
             ///
             /// @author kongweiguang
             pub fn as_str(&self) -> &str {
@@ -112,7 +118,7 @@ macro_rules! contribution_id {
         }
 
         impl AsRef<str> for $name {
-            /// 只借用稳定身份，不分配另一份字符串。
+            /// Only the stable identity is borrowed, and no additional string is assigned.
             ///
             /// @author kongweiguang
             fn as_ref(&self) -> &str {
@@ -121,7 +127,7 @@ macro_rules! contribution_id {
         }
 
         impl fmt::Display for $name {
-            /// 日志及诊断保留原始身份，展示文案不参与身份计算。
+            /// Logs and diagnostic data retain their original identities. The displayed text does not participate in identity verification processes.
             ///
             /// @author kongweiguang
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -132,7 +138,7 @@ macro_rules! contribution_id {
         impl FromStr for $name {
             type Err = PluginRegistryError;
 
-            /// 解析与直接构造共用同一校验，防止不同入口接受不同身份。
+            /// Both parsing and direct construction use the same verification mechanism, ensuring that different entries cannot be accepted as different identities.
             ///
             /// @author kongweiguang
             fn from_str(value: &str) -> Result<Self, Self::Err> {
@@ -147,8 +153,10 @@ contribution_id!(HostTypeId, "主机类型的稳定身份，与具体主机实�
 contribution_id!(ContentTypeId, "工作区内容类型的稳定身份。");
 contribution_id!(ToolId, "工具入口的稳定身份。");
 
-/// 插件来源决定启停状态的取值方式：内置单元读持久状态表，外部插件的启用性
-/// 由安装记录在装配时投影为 `default_enabled`，目录本身不写磁盘。
+/// The source of the plugin determines how its status is determined during initialization or
+/// termination: For built-in units, the persistent status is read from a table. For external
+/// plugins, their activation status is determined by the installation record, which is stored as
+/// `default_enabled` during installation. The directory itself is not written to the disk.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -158,7 +166,7 @@ pub enum PluginSource {
 }
 
 impl PluginSource {
-    /// 启停校验需要区分内置与外部，避免把外部插件当成可写内置状态。
+    /// It is necessary to distinguish between built-in and external components during the start/stop verification process, to avoid treating external plugins as built-in components that can be modified.
     ///
     /// @author kongweiguang
     pub fn is_builtin(self) -> bool {
@@ -166,22 +174,24 @@ impl PluginSource {
     }
 }
 
-/// 插件来源只描述静态贡献；启停或进程执行器不由目录管理。
+/// The source of plugins only describes the static contributions involved; the initiation/termination of processes or their execution is not managed by directories.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct PluginDescriptor {
     pub id: PluginId,
     pub name: String,
     pub default_enabled: bool,
-    /// 内置单元与外部插件的启用状态来源不同，装配阶段必须能区分。
+    /// The status of both built-in units and external plugins comes from different sources, so it’s essential to be able to distinguish between them during the assembly process.
     pub source: PluginSource,
-    /// 核心单元必须始终启用，扩展页和状态写入据此拒绝关闭。
+    /// The core unit must always be enabled. Any attempts to disable it due to the presence of additional pages or state-related data will be rejected.
     pub can_disable: bool,
 }
 
 impl PluginDescriptor {
-    /// 显式指定缺省启用状态，避免未来增加描述字段时破坏第三方构造代码。
-    /// 第三方插件此时只能来自外部目录，因此固定为可关闭的外部来源。
+    /// It is recommended to explicitly specify the default enabled state, afin of avoiding any
+    /// issues when additional description fields need to be added in the future. At this point,
+    /// third-party plugins can only come from external directories; therefore, they are considered
+    /// as external sources that can be disabled.
     ///
     /// @author kongweiguang
     pub fn new(id: PluginId, name: impl Into<String>, default_enabled: bool) -> Self {
@@ -194,7 +204,7 @@ impl PluginDescriptor {
         }
     }
 
-    /// 内置单元缺省全部启用；只有核心单元声明不可关闭，避免调用方另写开关表。
+    /// All built-in units are enabled by default. Only those core units are marked as non-disabling, thereby avoiding the need for the caller to specify additional switch tables.
     ///
     /// @author kongweiguang
     pub fn builtin(id: PluginId, name: impl Into<String>, can_disable: bool) -> Self {
@@ -208,20 +218,20 @@ impl PluginDescriptor {
     }
 }
 
-/// 主机可以引用实际工作区内容，也可以像系统 RDP 启动器一样没有内容。
+/// The host can reference the actual workspace content, or it can be empty, just like a system RDP launcher.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct HostTypeDescriptor {
     pub id: HostTypeId,
     pub provider: PluginId,
-    /// 内置主机沿用现有文件键；插件贡献身份仍须在全部类别中唯一。
+    /// The built-in host continues to use the existing file keys. The plugin contributor identity must still be unique across all categories.
     pub configuration_type: String,
     pub name: String,
     pub content_type: Option<ContentTypeId>,
 }
 
 impl HostTypeDescriptor {
-    /// 将贡献身份与磁盘配置键分别传入，以兼容现有内置主机的持久化格式。
+    /// Pass both the contribution identity and disk configuration keys in order to maintain compatibility with the persistent format used by existing built-in hosts.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -241,7 +251,7 @@ impl HostTypeDescriptor {
     }
 }
 
-/// 工作区内容只声明身份与来源，具体 GPUI 工厂保留在 UI 侧。
+/// The content of the workspace only declares the identity and source, while the specific GPUI factory is retained on the UI side.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct ContentDescriptor {
@@ -251,7 +261,7 @@ pub struct ContentDescriptor {
 }
 
 impl ContentDescriptor {
-    /// 构造只含稳定身份的声明；跨贡献引用由冻结阶段统一校验。
+    /// The construction process only involves declarations of stable identities; cross-contribution references are verified during the freezing phase.
     ///
     /// @author kongweiguang
     pub fn new(id: ContentTypeId, provider: PluginId, name: impl Into<String>) -> Self {
@@ -263,7 +273,7 @@ impl ContentDescriptor {
     }
 }
 
-/// 工具面板可以关联工作区内容，但不拥有内容对应的会话或任务。
+/// The tool panel can be associated with workspace content, but it does not own the sessions or tasks corresponding to that content.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct ToolDescriptor {
@@ -274,7 +284,7 @@ pub struct ToolDescriptor {
 }
 
 impl ToolDescriptor {
-    /// 内容关联保持可选，使只提供侧栏视图的工具无需伪造工作区内容。
+    /// Content association is optional, so tools that only provide sidebar views do not need to fake the workspace content.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -292,7 +302,7 @@ impl ToolDescriptor {
     }
 }
 
-/// 仅在启动装配阶段可变，允许贡献按任意顺序声明并统一校验引用。
+/// It becomes variable only during the initialization phase of the assembly process. This allows for the declaration of contributions in any order, with all references being verified uniformly.
 #[derive(Default)]
 pub struct PluginRegistryBuilder {
     providers: Vec<PluginDescriptor>,
@@ -302,14 +312,14 @@ pub struct PluginRegistryBuilder {
 }
 
 impl PluginRegistryBuilder {
-    /// 返回空的装配器；冻结后由类型边界禁止继续注册。
+    /// Returns an empty assembler. After being frozen, it cannot be registered anymore due to restrictions imposed by type boundaries.
     ///
     /// @author kongweiguang
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 复用生产内置声明后再附加其它静态来源；最终仍需统一冻结和校验。
+    /// After the built-in metadata for reuse is defined, other static sources can be added to it. Ultimately, all these elements need to be unified and verified before use.
     ///
     /// @author kongweiguang
     pub fn register_builtins(&mut self) -> Result<&mut Self, PluginRegistryError> {
@@ -317,7 +327,7 @@ impl PluginRegistryBuilder {
         Ok(self)
     }
 
-    /// 记录提供方，重复及引用校验留到所有静态来源装配完成时执行。
+    /// The recording of providers should be done later, with any duplicate entries or references being verified after all static sources have been compiled.
     ///
     /// @author kongweiguang
     pub fn register_provider(&mut self, descriptor: PluginDescriptor) -> &mut Self {
@@ -325,7 +335,7 @@ impl PluginRegistryBuilder {
         self
     }
 
-    /// 记录主机类型，不接管协议服务或主机配置。
+    /// Records the type of host, without taking over any protocol services or host configurations.
     ///
     /// @author kongweiguang
     pub fn register_host_type(&mut self, descriptor: HostTypeDescriptor) -> &mut Self {
@@ -333,7 +343,7 @@ impl PluginRegistryBuilder {
         self
     }
 
-    /// 记录工作区内容类型，运行时工厂由上层装配。
+    /// Record the type of content in the workspace. The runtime factory is assembled from higher-level components.
     ///
     /// @author kongweiguang
     pub fn register_content_type(&mut self, descriptor: ContentDescriptor) -> &mut Self {
@@ -341,7 +351,7 @@ impl PluginRegistryBuilder {
         self
     }
 
-    /// 记录工具入口，避免目录成为另一套面板或服务 owner。
+    /// Record the entry point for this tool, to prevent the directory from becoming part of another panel or service’s ownership.
     ///
     /// @author kongweiguang
     pub fn register_tool(&mut self, descriptor: ToolDescriptor) -> &mut Self {
@@ -349,8 +359,10 @@ impl PluginRegistryBuilder {
         self
     }
 
-    /// 先校验全局身份和全部引用，再消费装配器，确保配置扫描看到不可变快照。
-    /// 唯一内置提供方 `kerminal` 始终启用，外部插件按各自的缺省值决定启用状态。
+    /// First, verify the global identity and all references. Then, consume the assembler to ensure
+    /// that the configuration scan identifies immutable snapshots. The built-in provider `kerminal`
+    /// is always enabled; external plugins determine their enabling status based on their default
+    /// values.
     ///
     /// @author kongweiguang
     pub fn freeze(self) -> Result<PluginRegistry, PluginRegistryError> {
@@ -462,26 +474,26 @@ impl PluginRegistryBuilder {
     }
 }
 
-/// 已验证且不可修改的目录快照，不持有任何运行服务或视图。
+/// It is a verified and unmodifiable directory snapshot that does not hold any running services or views.
 #[derive(Clone, Debug, Default)]
 pub struct PluginRegistry {
     providers: Vec<PluginDescriptor>,
     host_types: Vec<HostTypeDescriptor>,
     content_types: Vec<ContentDescriptor>,
     tools: Vec<ToolDescriptor>,
-    /// 冻结时的启用插件集合；声明本身全量保留，入口只查询该视图。
+    /// The set of plugins that are enabled during freezing period. All declarations are retained permanently, and the entry point only queries this view.
     enabled: BTreeSet<PluginId>,
 }
 
 impl PluginRegistry {
-    /// 空目录供不需要插件的测试和独立界面构造，生产桌面显式注入完整快照。
+    /// Empty directories are used for testing without the need for plugins and for creating independent interfaces. Production desktops require explicit injection of complete snapshots.
     ///
     /// @author kongweiguang
     pub fn empty() -> Self {
         Self::default()
     }
 
-    /// 复用生产内置声明并在返回前校验；无效声明会使启动明确失败。
+    /// Reuse the built-in declarations for production purposes, and verify them before returning them. Invalid declarations will cause the startup to fail outright.
     ///
     /// @author kongweiguang
     pub fn builtin() -> crate::AppResult<Self> {
@@ -494,49 +506,49 @@ impl PluginRegistry {
         })
     }
 
-    /// 按装配顺序返回已验证的静态来源。
+    /// Return to the verified static sources in the specified assembly order.
     ///
     /// @author kongweiguang
     pub fn providers(&self) -> &[PluginDescriptor] {
         &self.providers
     }
 
-    /// 按装配顺序返回主机描述，供配置及主机 UI 共享同一目录。
+    /// Return to the host description in the order of assembly, so that the configuration settings can be shared with the host UI in the same directory.
     ///
     /// @author kongweiguang
     pub fn host_types(&self) -> &[HostTypeDescriptor] {
         &self.host_types
     }
 
-    /// 返回工作区内容描述，不暴露工厂的运行态所有权。
+    /// Return the description of the workspace without exposing the ownership of the factory in its operational state.
     ///
     /// @author kongweiguang
     pub fn content_types(&self) -> &[ContentDescriptor] {
         &self.content_types
     }
 
-    /// 返回工具描述，不改变已有顺序或面板生命周期。
+    /// Returns the description of the tool, without changing the existing order or the lifecycle of the panel.
     ///
     /// @author kongweiguang
     pub fn tools(&self) -> &[ToolDescriptor] {
         &self.tools
     }
 
-    /// 允许边界按持久字符串查找来源，未知身份不会被替换为其它插件。
+    /// It allows the boundary to search for sources using persistent strings. Identities that are unknown will not be replaced by other plugins.
     ///
     /// @author kongweiguang
     pub fn provider(&self, id: &str) -> Option<&PluginDescriptor> {
         self.providers.iter().find(|entry| entry.id.as_str() == id)
     }
 
-    /// 配置读取按稳定身份查找主机描述，不根据显示名称推断类型。
+    /// Configured to read host descriptions based on stable identities, rather than inferring types based on display names.
     ///
     /// @author kongweiguang
     pub fn host_type(&self, id: &str) -> Option<&HostTypeDescriptor> {
         self.host_types.iter().find(|entry| entry.id.as_str() == id)
     }
 
-    /// 用原主机配置类型和来源查找贡献，避免把旧磁盘键误当作跨类别身份。
+    /// Use the original host configuration and source to find relevant contributions, avoiding the mistake of treating old disk keys as cross-category identities.
     ///
     /// @author kongweiguang
     pub fn host_type_for_configuration(
@@ -549,7 +561,7 @@ impl PluginRegistry {
             .find(|entry| entry.provider.as_str() == provider && entry.configuration_type == kind)
     }
 
-    /// 允许内容工厂核对其贡献声明，避免渲染未知身份。
+    /// Allow the content factory to verify their contribution statements, preventing rendering of unknown identities.
     ///
     /// @author kongweiguang
     pub fn content_type(&self, id: &str) -> Option<&ContentDescriptor> {
@@ -558,21 +570,21 @@ impl PluginRegistry {
             .find(|entry| entry.id.as_str() == id)
     }
 
-    /// 允许工具工厂核对其贡献声明，避免错用其它入口。
+    /// It is allowed for the tool factory to verify their contribution statements, thereby preventing the misuse of other entry points.
     ///
     /// @author kongweiguang
     pub fn tool(&self, id: &str) -> Option<&ToolDescriptor> {
         self.tools.iter().find(|entry| entry.id.as_str() == id)
     }
 
-    /// 插件查询与 provider 查询同义；新增命名便于启停入口表达"插件是否可用"。
+    /// plugin query is synonymous with provider query. The new naming convention makes it easier to express whether a plugin is available or not.
     ///
     /// @author kongweiguang
     pub fn plugin(&self, id: &str) -> Option<&PluginDescriptor> {
         self.provider(id)
     }
 
-    /// 目录中存在且处于启用视图才返回 true；未知身份一律视为不可用。
+    /// Only those directories that exist and are enabled for viewing will return true. All identities that are unknown are considered unavailable.
     ///
     /// @author kongweiguang
     pub fn is_enabled(&self, id: &str) -> bool {
@@ -581,7 +593,7 @@ impl PluginRegistry {
             .any(|entry| entry.id.as_str() == id && self.enabled.contains(&entry.id))
     }
 
-    /// 内容是否可用由提供方决定，禁用外部插件后声明仍在，供工作区恢复识别原身份。
+    /// Whether the content is available is determined by the provider. After disabling external plugins, the declaration remains active, allowing the workspace to recognize the original identity again.
     ///
     /// @author kongweiguang
     pub fn content_type_enabled(&self, id: &str) -> bool {
@@ -589,7 +601,7 @@ impl PluginRegistry {
             .is_some_and(|entry| self.enabled.contains(&entry.provider))
     }
 
-    /// 工具入口随提供方启停；面板顺序和停靠偏好由设置层单独保留。
+    /// The tool interface can be activated or deactivated depending on the provider. The order in which the panels appear, as well as their positioning preferences, are determined by the settings layer.
     ///
     /// @author kongweiguang
     pub fn tool_enabled(&self, id: &str) -> bool {
@@ -597,7 +609,7 @@ impl PluginRegistry {
             .is_some_and(|entry| self.enabled.contains(&entry.provider))
     }
 
-    /// 按主机配置类型判断可用性；配置键在冻结时保证全局唯一。
+    /// Determine availability based on the host configuration type. The configuration key must be unique across all instances during freezing period.
     ///
     /// @author kongweiguang
     pub fn host_type_enabled(&self, configuration_type: &str) -> bool {
@@ -607,7 +619,7 @@ impl PluginRegistry {
             .is_some_and(|entry| self.enabled.contains(&entry.provider))
     }
 
-    /// 旧主机配置同时携带 provider 与类型，按两者定位后查询提供方启用状态。
+    /// The old host configuration includes both the provider and type information. It is necessary to determine the location of these elements before checking the activation status of the corresponding providers.
     ///
     /// @author kongweiguang
     pub fn host_type_enabled_for(&self, provider: &str, configuration_type: &str) -> bool {

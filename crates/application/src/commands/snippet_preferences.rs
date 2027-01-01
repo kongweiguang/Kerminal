@@ -1,4 +1,4 @@
-//! 片段收藏与使用统计的应用端口。
+//! Application port for managing clip collections and tracking usage statistics.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_domain::commands::{
 
 use super::{AppError, AppResult, CommandsService, validate_catalog_id};
 
-/// 偏好存储状态独立于目录读取；不可用时 UI 仍可浏览片段，但写入会明确失败。
+/// The preference for storage status is independent of directory reading operations. When this feature is unavailable, the UI can still be used to browse segments, but any attempts to write data will fail explicitly.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnippetPreferenceAvailability {
     Available,
@@ -19,7 +19,7 @@ pub enum SnippetPreferenceAvailability {
     },
 }
 
-/// 暴露稳定故障类别，不泄漏配置路径、SQL 或本地内容。
+/// Expose only stable fault categories, without revealing configuration paths, SQL statements, or local data.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnippetPreferenceUnavailableReason {
     NotConfigured,
@@ -30,34 +30,34 @@ pub enum SnippetPreferenceUnavailableReason {
     StorageLockUnavailable,
 }
 
-/// SQLite v3 adapter 实现此端口；每个操作在有限数据集上完成并通过 async port 返回。
+/// The SQLite v3 adapter is responsible for handling operations on this port. Each operation is performed on a limited dataset and results are returned through the async port.
 #[async_trait]
 pub trait SnippetPreferenceRepository: Send + Sync + 'static {
-    /// 返回初始化时的稳定可用状态，避免把存储故障伪装成空收藏列表。
+    /// Return to a stable and available state as initially established, thereby avoiding misidentifying storage failures as simply an empty collection list.
     fn availability(&self) -> SnippetPreferenceAvailability;
 
-    /// 按目录当前页的稳定 key 批量查询，缺少的数据库行由调用方解释为默认偏好。
+    /// Batch querying is performed using the stable key of the current page in the directory. Database rows that are missing will be interpreted by the caller as default preferences.
     async fn list(&self, keys: Vec<SnippetPreferenceKey>) -> AppResult<Vec<SnippetPreference>>;
 
-    /// 收藏状态按 origin 与 ID upsert，不能覆盖既有使用计数和最近动作。
+    /// The collection status is determined based on the origin and ID used for upserting. It cannot overwrite existing usage counts or recent actions.
     async fn set_favorite(
         &self,
         key: SnippetPreferenceKey,
         favorite: bool,
     ) -> AppResult<SnippetPreference>;
 
-    /// 按调用方稳定 receipt 幂等写入已完成动作，重复请求不得增加第二次计数。
+    /// Idempotent writes are performed based on the caller's stability. Repeated requests do not increase the second count.
     async fn record_usage(
         &self,
         request: SnippetUsageRecordRequest,
     ) -> AppResult<SnippetUsageReceipt>;
 
-    /// 原子清理使用回执并重置统计，但保留所有 favorite 状态。
+    /// The atomic cleanup process uses the receipt information and resets the statistics, but retains all items in the “favorite” state.
     async fn clear_usage(&self) -> AppResult<SnippetUsageClearResult>;
 }
 
 impl CommandsService {
-    /// 返回收藏/使用统计的存储状态，让入口能显示目录可用而偏好不可用的降级原因。
+    /// Return the storage status of the reclaimed/used statistics, so that the entry can display that the directory is available, while indicating the reasons for the downgrade of the unavailable preference.
     pub fn snippet_preference_availability(&self) -> SnippetPreferenceAvailability {
         self.snippet_preferences.as_ref().map_or(
             SnippetPreferenceAvailability::Unavailable {
@@ -67,7 +67,7 @@ impl CommandsService {
         )
     }
 
-    /// 注入与命令历史共享同一 SQLite 实例的偏好仓储，不创建第二连接或本地缓存。
+    /// The preferences are stored in the same SQLite instance as the command history. There is no need to create a second connection or use local caching.
     pub fn with_snippet_preference_repository(
         mut self,
         repository: std::sync::Arc<dyn SnippetPreferenceRepository>,
@@ -76,7 +76,7 @@ impl CommandsService {
         self
     }
 
-    /// 只写用户明确点击收藏的状态，存储异常作为可见错误返回而不伪造成功。
+    /// Only records the state when users explicitly choose to bookmark items. Any storage errors will be reported as visible errors, rather than being falsely reported as successful results.
     pub async fn set_snippet_favorite(
         &self,
         key: SnippetPreferenceKey,
@@ -94,7 +94,7 @@ impl CommandsService {
         repository.set_favorite(key, favorite).await
     }
 
-    /// 记录已完成的 Insert/Run/CopyRendered 动作；调用方需在 ACK/成功后才调用并重用 receipt。
+    /// Records the completed Insert/Run/CopyRendered actions. The caller should call these functions only after receiving an ACK or success message, and reuse the receipt objects thereafter.
     pub async fn record_snippet_usage(
         &self,
         request: SnippetUsageRecordRequest,
@@ -117,12 +117,12 @@ impl CommandsService {
         repository.record_usage(request).await
     }
 
-    /// 清除使用统计时保留收藏，返回仓储确认的真实删除与重置数量。
+    /// When clearing usage statistics, it’s necessary to retain the information about favorited items. This helps to ensure that the actual number of items deleted or reset is accurate.
     pub async fn clear_snippet_usage(&self) -> AppResult<SnippetUsageClearResult> {
         self.require_snippet_preferences()?.clear_usage().await
     }
 
-    /// 收藏或统计写入要求已配置且可用的仓储，不把缺少 adapter 转为无操作。
+    /// Collect or count warehouses for which write requirements have been configured and are available. No actions will be taken for those warehouses where adapters are missing.
     fn require_snippet_preferences(&self) -> AppResult<&dyn SnippetPreferenceRepository> {
         let repository = self
             .snippet_preferences

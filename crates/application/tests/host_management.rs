@@ -1,4 +1,4 @@
-//! 主机与 vault 组合保存的 CAS、未知结果和并发回归测试。
+//! The CAS, unknown results, and concurrent regression tests are stored in a combination of hosts and vaults.
 //!
 //! @author kongweiguang
 
@@ -69,7 +69,7 @@ struct MemoryHosts {
 }
 
 impl MemoryHosts {
-    /// 使用可控 CAS 结果的内存仓储，避免这些用例依赖文件系统或真实配置目录。
+    /// Use a controllable memory storage for CAS results to avoid these use cases relying on file systems or actual configuration directories.
     fn new(host: ManagedHost, disposition: SaveDisposition) -> Self {
         Self {
             state: Arc::new(Mutex::new(HostState {
@@ -85,7 +85,7 @@ impl MemoryHosts {
         }
     }
 
-    /// 以完整目录初始化隔离测试仓储；revision 构造器消费拥有所有权的摘要文本。
+    /// Initialize the isolated testing repository using the complete directory structure. The revision constructor processes the summary text that indicates ownership of the resource.
     fn with_directory(hosts: Vec<ManagedHost>, groups: Vec<HostGroup>) -> Self {
         let hosts = hosts
             .into_iter()
@@ -109,7 +109,7 @@ impl MemoryHosts {
 
 #[async_trait]
 impl HostManagementRepository for MemoryHosts {
-    /// 模拟配置仓储共享的当前读写门禁，最终写入仍由 save_host 独立复核。
+    /// The current read/write permissions for storage sharing are simulated. Ultimately, the final write operations will still be independently reviewed by save_host.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         if self.state.lock().await.read_only {
             return Err(AppError::configuration_corrupt("主机配置需要先恢复"));
@@ -117,7 +117,7 @@ impl HostManagementRepository for MemoryHosts {
         Ok(())
     }
 
-    /// 返回完整测试目录，供应用层清理前验证所有 host 引用。
+    /// Return to the full test directory, where all host references can be verified before cleaning up at the application layer.
     async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
         Ok(self
             .state
@@ -130,12 +130,12 @@ impl HostManagementRepository for MemoryHosts {
             .into())
     }
 
-    /// 按稳定 ID 返回一份可编辑快照，不为不存在的条目合成默认值。
+    /// Return an editable snapshot based on the stable ID. Do not generate default values for non-existent entries.
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
         Ok(self.state.lock().await.hosts.get(host_id.as_str()).cloned())
     }
 
-    /// 在内存仓储中模拟 CAS、二次恢复态门禁及提交前/后的未知结果。
+    /// Simulate CAS, secondary recovery states of the gate, as well as unknown results before and after submission in the memory storage.
     ///
     /// @author kongweiguang
     async fn save_host(
@@ -178,7 +178,7 @@ impl HostManagementRepository for MemoryHosts {
         Ok(host)
     }
 
-    /// 以 revision 比对后删除内存主机；未知结果模拟提交已发生但回执丢失。
+    /// The memory host was deleted after comparison using the “revision” method. Unknown results indicate that the submission was attempted, but any confirmation emails were lost.
     async fn delete_host(
         &self,
         host_id: &HostId,
@@ -208,7 +208,7 @@ impl HostManagementRepository for MemoryHosts {
         Ok(deleted)
     }
 
-    /// 返回夹具中的整份分组快照与 revision。
+    /// Return the entire grouped snapshot and revisions from the fixture.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         let state = self.state.lock().await;
         Ok(HostGroupSnapshot {
@@ -217,7 +217,7 @@ impl HostManagementRepository for MemoryHosts {
         })
     }
 
-    /// 当前用例不创建分组，误调用会显式失败以防测试夹具掩盖错误行为。
+    /// The current use case does not create any groups. Any accidental calls will result in an explicit failure, to prevent the test fixture from masking incorrect behaviors.
     async fn save_group(
         &self,
         _draft: HostGroupDraft,
@@ -226,7 +226,7 @@ impl HostManagementRepository for MemoryHosts {
         Err(AppError::unsupported("当前测试用例不覆盖分组编辑"))
     }
 
-    /// 在同一内存锁下核对全部 host revision 后迁移组成员并删除组。
+    /// After checking all host revisions under the same memory lock, the members of the group are migrated, and the group is then deleted.
     /// @author kongweiguang
     async fn delete_group_and_reassign(
         &self,
@@ -301,7 +301,7 @@ struct MemoryVault(
 
 #[async_trait]
 impl CredentialVaultRepository for MemoryVault {
-    /// 模拟密封 entry 持久化，并可在写入后注入一次 OutcomeUnknown；仅保存零化秘密。
+    /// Simulates persistent storage of sealed entries. After writing, an `OutcomeUnknown` value can be injected into the entry; only the zeroized secrets are saved.
     ///
     /// @author kongweiguang
     async fn save(
@@ -325,12 +325,12 @@ impl CredentialVaultRepository for MemoryVault {
         })
     }
 
-    /// 检查 vault 中 opaque 引用是否存在，不返回或复制明文秘密。
+    /// Check whether there are any opaque references in the vault. Do not return or copy the plaintext secrets.
     async fn contains(&self, reference: &CredentialRef) -> AppResult<bool> {
         Ok(self.0.lock().await.contains_key(reference.as_str()))
     }
 
-    /// 删除指定 vault entry；不存在时返回 false 并保持幂等，可注入一次删除失败验证恢复门禁。
+    /// Delete the specified vault entry; return false if it does not exist, while maintaining idempotence. It can be used to inject a verification mechanism for failed deletions, thereby allowing recovery of the gate.
     ///
     /// @author kongweiguang
     async fn remove(&self, reference: &CredentialRef) -> AppResult<bool> {
@@ -342,7 +342,7 @@ impl CredentialVaultRepository for MemoryVault {
     }
 }
 
-/// 以旧版 host schema 的稳定 target ref 建立密码主机快照。
+/// Create a snapshot of the password-protected host using the stable target reference of the older host schema.
 ///
 /// @author kongweiguang
 fn password_host() -> ManagedHost {
@@ -378,7 +378,7 @@ fn password_host() -> ManagedHost {
     }
 }
 
-/// 建立显式 revision 的分组夹具，供删除迁移用例检查成员归属。
+/// Establish explicit revision-based grouping fixtures to ensure that members of migration use cases are properly identified during deletion processes.
 fn host_group(id: &str, name: &str, sort_order: i64) -> HostGroup {
     HostGroup {
         id: id.to_owned(),
@@ -389,7 +389,7 @@ fn host_group(id: &str, name: &str, sort_order: i64) -> HostGroup {
     }
 }
 
-/// 生成既存 schema-v2 target password ref，确认更换时不会覆盖固定旧 entry。
+/// Created a reference to the existing schema-v2 target password. This ensures that the new password will not overwrite any existing entries.
 fn old_password_reference(host_id: &HostId) -> CredentialRef {
     let reference = CredentialReference::new(
         CredentialKind::parse("ssh-host").expect("valid kind"),
@@ -401,7 +401,7 @@ fn old_password_reference(host_id: &HostId) -> CredentialRef {
     reference.reference().clone()
 }
 
-/// 生成代理密码的既存 typed ref，验证代理密文与目标 SSH 密码不会共用 kind/scope。
+/// The existing typed reference used to generate the proxy password ensures that the encrypted proxy password does not share the same kind/scope as the target SSH password.
 fn old_proxy_password_reference(host_id: &HostId) -> CredentialRef {
     CredentialReference::new(
         CredentialKind::parse("proxy-host").expect("valid proxy kind"),
@@ -414,7 +414,7 @@ fn old_proxy_password_reference(host_id: &HostId) -> CredentialRef {
     .clone()
 }
 
-/// 构造带已保存代理密码的 SSH 主机，目标认证引用仍独立保留。
+/// An SSH host with the saved proxy password has been created. The target authentication credentials remain independent of the host.
 fn proxy_password_host() -> (ManagedHost, CredentialRef) {
     let mut host = password_host();
     let proxy_reference = old_proxy_password_reference(&host.id);
@@ -430,7 +430,7 @@ fn proxy_password_host() -> (ManagedHost, CredentialRef) {
     (host, proxy_reference)
 }
 
-/// 把应用草稿变成仓储返回快照，时间字段保持稳定以便测试只观察业务字段。
+/// Convert the application draft into a snapshot, keeping the time field stable so that testing can focus only on business-related fields.
 ///
 /// @author kongweiguang
 fn host_from_draft(draft: HostDraft, id: HostId, revision: ConfigRevision) -> ManagedHost {
@@ -459,7 +459,7 @@ fn host_from_draft(draft: HostDraft, id: HostId, revision: ConfigRevision) -> Ma
     }
 }
 
-/// 从测试基线构造可保存草稿，继续携带旧凭据直到 CAS 成功提交替换。
+/// It’s possible to create a draft from the test baseline. Keep using the old credentials until the replacement is successfully submitted via CAS.
 ///
 /// @author kongweiguang
 fn draft_for(host: &ManagedHost, name: &str) -> HostDraft {
@@ -485,7 +485,7 @@ fn draft_for(host: &ManagedHost, name: &str) -> HostDraft {
     }
 }
 
-/// 建立保存服务与 vault fake；预置旧 entry 后清零计数，只统计本次用例副作用。
+/// Create and save the service along with the vault fake; reset the count after pre-setting the old entry, only counting the side effects of this use case.
 async fn fixture(
     disposition: SaveDisposition,
     barrier: Option<Arc<Barrier>>,
@@ -509,7 +509,7 @@ async fn fixture(
     )
 }
 
-/// 关闭 SSH 文件能力时丢弃失效隐藏值，不能让无关字段阻止主机保存。
+/// When the ability to close the SSH file is disabled, any invalid hidden values will be discarded. This ensures that irrelevant fields cannot prevent the host from saving data.
 /// @author kongweiguang
 #[tokio::test]
 async fn disabled_ssh_sftp_settings_do_not_block_save_and_normalize() {
@@ -538,7 +538,7 @@ async fn disabled_ssh_sftp_settings_do_not_block_save_and_normalize() {
     assert!(saved.sftp_options.concurrency.is_none());
 }
 
-/// 全屏模式忽略尺寸草稿并将其清空，避免保存不可重读或之后意外生效的窗口尺寸。
+/// Full-screen mode ignores any temporary size settings and clears them completely, preventing the saving of window sizes that cannot be redone or that may change unexpectedly in the future.
 /// @author kongweiguang
 #[tokio::test]
 async fn fullscreen_rdp_ignores_and_clears_invalid_window_dimensions() {
@@ -568,7 +568,7 @@ async fn fullscreen_rdp_ignores_and_clears_invalid_window_dimensions() {
     assert!(saved.rdp_display.height.is_none());
 }
 
-/// 非 RDP 主机忽略隐藏共享目录的非法草稿，规范化后仍可安全持久化。
+/// Non-RDP hosts can ignore those illegal draft files located in hidden shared directories. After normalization, such files can be stored securely and permanently.
 /// @author kongweiguang
 #[tokio::test]
 async fn rdp_invalid_hidden_options_do_not_block_other_protocols() {
@@ -592,7 +592,7 @@ async fn rdp_invalid_hidden_options_do_not_block_other_protocols() {
     assert_eq!(saved.rdp_display, RdpDisplayOptions::default());
 }
 
-/// RDP 全屏也必须拒绝无效共享目录；不能把目录错误误归类为隐藏尺寸错误。
+/// The RDP full screen mode also requires that invalid shared directories be rejected. It’s important to avoid misclassifying errors related to directories as errors related to hidden files.
 /// @author kongweiguang
 #[tokio::test]
 async fn rdp_fullscreen_still_validates_shared_folders() {
@@ -620,7 +620,7 @@ async fn rdp_fullscreen_still_validates_shared_folders() {
     );
 }
 
-/// 独立 SFTP 即使来自旧 false 配置，显式保存也始终恢复其必需的文件能力。
+/// Even if the independent SFTP configuration comes from an outdated or incorrect setting, explicit saving still ensures that necessary files are restored.
 /// @author kongweiguang
 #[tokio::test]
 async fn sftp_only_host_is_enabled_after_explicit_save() {
@@ -642,7 +642,7 @@ async fn sftp_only_host_is_enabled_after_explicit_save() {
     assert!(saved.sftp_options.enabled);
 }
 
-/// 建立同时包含目标密码和代理密码的隔离 vault，确保清理只影响被替换的引用。
+/// Create an isolated vault that contains both the target password and the proxy password. This ensures that the cleanup only affects those references that have been replaced.
 async fn proxy_fixture(
     disposition: SaveDisposition,
 ) -> (
@@ -673,7 +673,7 @@ async fn proxy_fixture(
     )
 }
 
-/// 确认成功替换使用新 scope，并在 host CAS 后才删除旧 ref。
+/// Successfully replaced the existing scope with the new one. The old reference will be deleted only after the host CAS has been updated.
 #[tokio::test]
 async fn successful_update_publishes_unique_reference_then_cleans_old_entry() {
     let (service, host, vault) = fixture(SaveDisposition::Commit, None).await;
@@ -700,7 +700,7 @@ async fn successful_update_publishes_unique_reference_then_cleans_old_entry() {
     assert!(vault.contains(&new).await.expect("check new ref"));
 }
 
-/// 只读恢复态在密封任何新凭据前拒绝保存，并保留原始主机与旧 vault entry。
+/// The read-only recovery state prevents the saving of any new credentials until they are properly sealed. The original host and old vault entries remain intact.
 #[tokio::test]
 async fn read_only_recovery_blocks_before_vault_write() {
     let (service, host, vault) = fixture(SaveDisposition::InitiallyReadOnly, None).await;
@@ -723,7 +723,7 @@ async fn read_only_recovery_blocks_before_vault_write() {
     assert!(vault.contains(&old).await.expect("old entry remains"));
 }
 
-/// 即使恢复态在 preflight 后改变，CAS 写门仍阻断主机文件并清理本次唯一新引用。
+/// Even if the state changes after the preflight operation, the CAS write lock will still be applied to block the host file, and any unique new references will be cleared.
 #[tokio::test]
 async fn recovery_mode_change_after_preflight_cleans_only_new_credential() {
     let (service, host, vault) = fixture(SaveDisposition::ReadOnlyAfterPreflight, None).await;
@@ -746,7 +746,7 @@ async fn recovery_mode_change_after_preflight_cleans_only_new_credential() {
     assert!(vault.contains(&old).await.expect("old entry remains"));
 }
 
-/// 确认确定 CAS 失败只回收本次独有且未发布的新 entry，不动原 host 凭据。
+/// Confirm that if the CAS fails, only the newly created and unpublished entries will be reclaimed, while the original host credentials remain unchanged.
 #[tokio::test]
 async fn known_cas_failure_cleans_only_the_unpublished_replacement() {
     let (service, host, vault) = fixture(SaveDisposition::KnownFailure, None).await;
@@ -768,7 +768,7 @@ async fn known_cas_failure_cleans_only_the_unpublished_replacement() {
     assert_eq!(vault.0.lock().await.len(), 1);
 }
 
-/// 未知提交结果必须保留新旧 entry，禁止应用层凭一次失败猜测是否回滚。
+/// For unknown submission results, it is necessary to retain both the old and new entries. It is prohibited for the application layer to make assumptions about whether a rollback is needed based on a single failure.
 #[tokio::test]
 async fn unknown_commit_retains_both_old_and_new_entries() {
     let (service, host, vault) = fixture(SaveDisposition::UnknownFailure, None).await;
@@ -806,7 +806,7 @@ async fn unknown_commit_retains_both_old_and_new_entries() {
     );
 }
 
-/// 未知但实际已提交时，显式读回恢复会清理失去引用的旧 entry 并保留新 host 正在引用的 entry。
+/// When an entry is unknown but has actually been submitted, an explicit read-back operation will be performed to clean up those old entries that are no longer referenced. Meanwhile, the entries still referenced by the new host will remain intact.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -864,7 +864,7 @@ async fn recovery_after_unknown_commit_cleans_old_and_preserves_published_new_re
     assert_eq!(vault.0.lock().await.len(), 1);
 }
 
-/// Vault 第二次保存提交后回执未知时，恢复令牌包含已返回与推定候选两项新 ref，并保留旧 host 引用。
+/// When the response to the second save operation fails to be returned, the recovery token includes two new references: those that have been returned and those that are estimated to be valid. The old host reference is also retained.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -955,7 +955,7 @@ async fn recovery_after_unknown_vault_save_removes_only_new_unreferenced_candida
     assert_eq!(vault.0.lock().await.len(), 2);
 }
 
-/// 未知但未提交时仅回收新引用；一次删除失败返回 Deferred，保留令牌后重试可完成且不动旧引用。
+/// When it is unknown but not yet submitted, only the new references are reclaimed. If the deletion fails once, it will be set to “Deferred”. Retrying after retaining the token can complete the process without affecting the old references.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1036,7 +1036,7 @@ async fn recovery_after_unknown_uncommitted_save_is_deferred_and_retryable() {
     assert_eq!(vault.0.lock().await.len(), 1);
 }
 
-/// 两个旧 revision 并发写入时只允许一个 CAS 获胜，失败者只删除自己唯一的新 entry。
+/// In two older revisions, only one CAS operation can succeed at a time. The failed operation will simply delete its own new entry.
 #[tokio::test]
 async fn concurrent_updates_never_remove_the_winning_credential() {
     let barrier = Arc::new(Barrier::new(2));
@@ -1072,7 +1072,7 @@ async fn concurrent_updates_never_remove_the_winning_credential() {
     assert_eq!(vault.0.lock().await.len(), 1);
 }
 
-/// 空白代理密码不生成凭据变更，保存其它字段时仍保留原代理 ref 与密文。
+/// When the proxy password is empty, no credential changes will be generated. Other fields will still retain their original values, including the proxy reference and ciphertext.
 #[tokio::test]
 async fn empty_proxy_password_keeps_existing_reference() {
     let (service, host, old_proxy, vault) = proxy_fixture(SaveDisposition::Commit).await;
@@ -1094,7 +1094,7 @@ async fn empty_proxy_password_keeps_existing_reference() {
     assert_eq!(vault.0.lock().await.len(), 2);
 }
 
-/// 成功替换代理密码使用 host-bound 的唯一 proxy scope，并在回读提交后删除旧 entry。
+/// Successfully replaced the proxy password using the unique proxy scope bound to the host, and deleted the old entry after the read-back submission.
 #[tokio::test]
 async fn successful_proxy_password_replacement_publishes_before_cleanup() {
     let (service, host, old_proxy, vault) = proxy_fixture(SaveDisposition::Commit).await;
@@ -1145,7 +1145,7 @@ async fn successful_proxy_password_replacement_publishes_before_cleanup() {
     assert_eq!(vault.0.lock().await.len(), 2);
 }
 
-/// 明确清除代理密码只删除 CAS 后已不再被配置引用的旧 vault entry。
+/// Clearing the proxy password effectively removes those old vault entries that are no longer referenced by the CAS system.
 #[tokio::test]
 async fn clearing_proxy_password_removes_only_the_old_proxy_entry() {
     let (service, host, old_proxy, vault) = proxy_fixture(SaveDisposition::Commit).await;
@@ -1182,7 +1182,7 @@ async fn clearing_proxy_password_removes_only_the_old_proxy_entry() {
     assert_eq!(vault.0.lock().await.len(), 1);
 }
 
-/// 新代理密码在用户名缺失时于 vault 副作用前失败，原有代理 entry 保持完整。
+/// The new proxy password fails when the username is missing, but the existing proxy entry remains intact.
 #[tokio::test]
 async fn proxy_password_requires_username_before_vault_write() {
     let (service, host, old_proxy, vault) = proxy_fixture(SaveDisposition::Commit).await;
@@ -1213,7 +1213,7 @@ async fn proxy_password_requires_username_before_vault_write() {
     assert_eq!(vault.0.lock().await.len(), 2);
 }
 
-/// 确定 CAS 失败时只回收此次新建代理密文，旧代理和目标凭据都保持可用。
+/// It is confirmed that when the CAS fails, only the newly created proxy ciphertext will be reclaimed. The old proxy and target credentials remain available.
 #[tokio::test]
 async fn known_proxy_cas_failure_keeps_old_secret_and_removes_new_secret() {
     let (service, host, old_proxy, vault) = proxy_fixture(SaveDisposition::KnownFailure).await;
@@ -1240,7 +1240,7 @@ async fn known_proxy_cas_failure_keeps_old_secret_and_removes_new_secret() {
     assert_eq!(vault.0.lock().await.len(), 2);
 }
 
-/// 未知 CAS 结果必须保留新旧代理 ref，回读配置可确认此次提交实际发布了哪一个。
+/// The unknown CAS result must retain the old and new proxy references. The read-back configuration can confirm which one was actually published in this submission.
 #[tokio::test]
 async fn unknown_proxy_commit_retains_both_secrets_and_published_reference() {
     let (service, host, old_proxy, vault) = proxy_fixture(SaveDisposition::UnknownFailure).await;
@@ -1286,7 +1286,7 @@ async fn unknown_proxy_commit_retains_both_secrets_and_published_reference() {
     assert_eq!(vault.0.lock().await.len(), 3);
 }
 
-/// 副本只继承非秘密连接设置，密钥路径可复用但 target、代理和跳板的 vault refs 必须清空。
+/// The replica only inherits the settings related to non-secret connections. The key path can be reused, but the vault references for target, proxies, and jumpers must be cleared.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1397,7 +1397,7 @@ async fn copy_draft_preserves_connection_settings_without_credential_references(
     );
 }
 
-/// 无认证草稿允许缺省或显式 NoAuth，但拒绝混入密码/私钥字段或其他认证模式。
+/// The draft version allows for the use of NoAuth without any authentication requirements. However, it does not support the inclusion of password/private key fields or other forms of authentication mechanisms.
 /// @author kongweiguang
 #[tokio::test]
 async fn no_auth_draft_validation_distinguishes_missing_credentials() {
@@ -1471,7 +1471,7 @@ async fn no_auth_draft_validation_distinguishes_missing_credentials() {
     }
 }
 
-/// 非 SSH/SFTP 协议必须在应用草稿校验就拒绝 NoAuth（即使未配置 authentication），避免静默写回 Agent。
+/// For protocols other than SSH/SFTP, rejection of NoAuth requests during the draft verification phase is necessary (even if authentication is not configured). This helps prevent unnecessary data being sent back to the Agent.
 /// @author kongweiguang
 #[tokio::test]
 async fn no_auth_draft_rejects_non_ssh_protocols_without_authentication_material() {
@@ -1524,7 +1524,7 @@ async fn no_auth_draft_rejects_non_ssh_protocols_without_authentication_material
     }
 }
 
-/// 切到无认证后旧密码引用随成功提交清理；已知保存失败时保留旧引用供重试。
+/// After the transition to unauthenticated mode, any old passwords that are still referenced will be successfully cleared. If there are any failures in saving these passwords, the old references will be retained for retrying.
 /// @author kongweiguang
 #[tokio::test]
 async fn no_auth_save_cleans_old_references_only_after_commit() {
@@ -1569,7 +1569,7 @@ async fn no_auth_save_cleans_old_references_only_after_commit() {
     assert!(vault.contains(&old).await.expect("vault lookup"));
 }
 
-/// 无认证不接受目标或跳板凭据槽位动作，避免通过保存事务回写秘密引用。
+/// Without authentication, actions related to storing target or jump server credentials cannot be performed. This prevents the need to write secret references back during transaction processing.
 /// @author kongweiguang
 #[tokio::test]
 async fn no_auth_rejects_credential_slots_and_copy_preserves_mode() {
@@ -1622,7 +1622,7 @@ async fn no_auth_rejects_credential_slots_and_copy_preserves_mode() {
     );
 }
 
-/// 保存主机备注时保留有效换行、折叠纯空白，并在提交前拒绝超长或异常控制字符。
+/// When saving host notes, any valid line breaks and folded sections are retained. Additionally, any overly long or unusual characters are rejected before the document is submitted.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1672,7 +1672,7 @@ async fn host_notes_preserve_multiline_text_and_normalize_empty_values() {
     );
 }
 
-/// 未知删除回执不能猜测文件状态并清理旧凭据；确认删除后只清理已无主机引用的 entry。
+/// For unknown deletion receipts, it’s not possible to determine the file’s status or clean up outdated credentials. After confirmation of deletion, only those entries that are no longer referenced by any hosts will be cleared.
 #[tokio::test]
 async fn delete_host_cleans_credentials_only_after_confirmed_commit() {
     let (service, host, vault) = fixture(SaveDisposition::Commit, None).await;
@@ -1706,7 +1706,7 @@ async fn delete_host_cleans_credentials_only_after_confirmed_commit() {
     );
 }
 
-/// 删除分组可明确迁移到有效目标或未分组，返回事务快照并保留其它组与主机。
+/// Deleting a group allows for migration to a valid target or ungrouped state, while retaining transaction snapshots for other groups and hosts.
 #[tokio::test]
 async fn delete_group_reassigns_hosts_or_ungroups_atomically() {
     let first = host_group("dev", "Development", 0);
@@ -1767,8 +1767,10 @@ async fn delete_group_reassigns_hosts_or_ungroups_atomically() {
     );
 }
 
-/// 分组目标无效、删除自身或 host 快照并发变化时整项拒绝且不迁移任何主机。
-/// 调用会消费分组 ID，因此保留夹具 ID 的副本供后续状态断言使用。
+/// If the group target is invalid, or when deleting the snapshot of the host or other hosts occurs
+/// simultaneously, the entire operation will be rejected without any hosts being migrated. The call
+/// will consume the group ID, so a copy of the fixture ID should be retained for subsequent status
+/// assertion purposes.
 #[tokio::test]
 async fn delete_group_rejects_invalid_target_and_host_revision_race() {
     let source = host_group("dev", "Development", 0);
@@ -1827,7 +1829,7 @@ async fn delete_group_rejects_invalid_target_and_host_revision_race() {
     );
 }
 
-/// 构造与磁盘格式一致的最小插件主机快照，只用于门禁的身份匹配断言。
+/// Create a snapshot of the smallest plugin host that matches the disk format, which is only used for identity matching assertions in the gate system.
 ///
 /// @author kongweiguang
 fn plugin_host(provider_id: &str, type_id: &str) -> PluginHost {
@@ -1845,7 +1847,7 @@ fn plugin_host(provider_id: &str, type_id: &str) -> PluginHost {
     }
 }
 
-/// 插件主机门禁同时核对 provider 与类型，且 PluginHostService 复用同一判定不另建映射。
+/// The plugin host gate also checks the provider and type, and the PluginHostService uses the same criteria without creating additional mappings.
 ///
 /// @author kongweiguang
 #[test]
@@ -1857,7 +1859,7 @@ fn plugin_gating_matches_provider_and_type_through_host_service() {
     assert!(service.protocol_enabled(RemoteProtocol::Sftp));
     assert!(service.plugin_host_enabled(&plugin_host("kerminal", "sftp")));
     assert!(service.plugin_host_enabled(&plugin_host("kerminal", "ssh")));
-    // provider 与类型必须同时匹配目录声明，未知组合视为不可用而不是放行。
+    // Both the provider and the type must match the directory declarations. Any mismatch will result in the combination being considered unavailable, rather than being allowed through.
     assert!(!service.plugin_host_enabled(&plugin_host("example", "sftp")));
 
     let plugin_service = PluginHostService::new(
@@ -1873,7 +1875,7 @@ fn plugin_gating_matches_provider_and_type_through_host_service() {
     assert!(!plugin_service.host_enabled(&plugin_host("example", "sftp")));
 }
 
-/// 未注入冻结快照时保持全部可用，保证测试和离线工具无需装配插件系统。
+/// When the frozen snapshot is not injected, all resources remain available, ensuring that testing and offline tools do not require any plugin systems.
 ///
 /// @author kongweiguang
 #[test]
@@ -1895,7 +1897,7 @@ fn plugin_gating_defaults_to_all_available_without_registry() {
     assert!(service.plugin_host_enabled(&plugin_host("kerminal", "host.sftp")));
 }
 
-/// 新目录入口的默认实现保持旧三次列表语义，内存仓储和第三方适配器无需改代码。
+/// The default implementation of the new directory interface retains the old three-level listing structure. There is no need to modify any code related to memory storage or third-party adapters.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1915,7 +1917,7 @@ async fn default_catalog_falls_back_to_existing_lists() {
     assert!(catalog.local_hosts.is_empty(), "未实现的本地列表保持为空");
 }
 
-/// 编辑主机时可从已装配的解析器解密全部密码、私钥正文与口令，同时 Debug 保持脱敏。
+/// When editing hosts, all passwords, private key texts, and passwords can be decrypted from the installed parsers. At the same time, the “Debug” option remains enabled to ensure proper masking of sensitive information.
 ///
 /// @author kongweiguang
 #[tokio::test]

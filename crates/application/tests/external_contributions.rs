@@ -1,4 +1,4 @@
-//! 校验外部声明映射和注册前的一致性，不启动插件进程或桌面。
+//! Verifies the consistency between the external declarations and the registered data. No plugin processes or desktop applications are launched during this process.
 //! @author kongweiguang
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
@@ -15,7 +15,7 @@ use kerminal_domain::plugins::{PluginId, PluginVersion};
 use kerminal_plugin_protocol::{ManifestPolicy, ValidatedPackage, parse_manifest};
 use serde_json::json;
 
-/// 从真实协议解析清单，单独构造资源快照以聚焦注册行为。
+/// From the real protocol parsing list, resources are individually created as snapshots to focus on registration activities.
 fn prepared_plugin() -> PreparedPlugin {
     let document = json!({
         "schema":1,"id":"acme.notes","name":{"en":"Notes","zh-CN":"笔记"},
@@ -68,7 +68,7 @@ fn prepared_plugin() -> PreparedPlugin {
 }
 
 #[test]
-/// 贡献身份包含插件命名空间，空白或缺失的本地翻译使用英文，设置和命令仍可取得。
+/// The contributor identity includes information about the plugin’s namespace. Any missing or empty values for local translations will be represented in English. However, settings and commands will still be available as normal.
 fn registers_namespaced_declarations_and_localized_names() {
     let plugin = prepared_plugin();
     let mut builder = PluginRegistryBuilder::new();
@@ -98,7 +98,7 @@ fn registers_namespaced_declarations_and_localized_names() {
 }
 
 #[test]
-/// 同批次重复身份或不兼容 API 不得留下前半批已经注册的贡献。
+/// Contributions with duplicate identities or incompatible APIs from the same batch cannot be retained. All contributions registered in the first half of the batch must be processed accordingly.
 fn rejects_duplicate_or_incompatible_batch_without_partial_mutation() {
     let plugin = prepared_plugin();
     let mut builder = PluginRegistryBuilder::new();
@@ -116,7 +116,7 @@ fn rejects_duplicate_or_incompatible_batch_without_partial_mutation() {
 }
 
 #[test]
-/// 注册器冻结时仍统一检查内置及外部来源的冲突，避免按注册顺序覆盖。
+/// Even when the registrar becomes frozen, conflicts between built-in entries and external sources will still be checked to prevent overwriting of entries in the registration order.
 fn freeze_rejects_collision_with_existing_provider() {
     let plugin = prepared_plugin();
     let mut builder = PluginRegistryBuilder::new();

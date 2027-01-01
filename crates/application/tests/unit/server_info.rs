@@ -1,4 +1,4 @@
-//! 主机网络速率按目标跨 Fast/Full 共享基线，未知窗口不伪造零速率。
+//! Host network rates share a per-target baseline across Fast/Full; unknown windows never fabricate zero rates.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_domain::operations::{
     ServerInfoSampleTimes,
 };
 
-/// 首次读取、新网卡和采样间隔超限都没有可比较的速率窗口。
+/// First reads, new NICs, and out-of-range sampling intervals all have no comparable rate window.
 #[test]
 fn network_rate_is_unknown_without_a_valid_previous_counter() {
     let now = Instant::now();
@@ -51,7 +51,7 @@ fn network_rate_is_unknown_without_a_valid_previous_counter() {
     );
 }
 
-/// 单调计数按真实单调时间计算，计数回退时只标记 reset 而不返回负速率。
+/// Monotonic counters are computed against real monotonic time; counter regressions only mark reset without returning negative rates.
 #[test]
 fn network_rate_uses_elapsed_time_and_marks_counter_reset() {
     let now = Instant::now();
@@ -79,8 +79,8 @@ fn network_rate_uses_elapsed_time_and_marks_counter_reset() {
     assert!(reset[0].tx_bytes_per_second.is_none());
 }
 
-/// 同一目标下 Fast 自动轮询与 Full 手动刷新共享连续基线，避免手动刷新退回采样中；
-/// Slow/Static 或空计数样本不污染已建立基线，且不同目标之间保持严格隔离。
+/// Under the same target, Fast auto-polling and Full manual refresh share one continuous baseline so manual refresh never falls back to mid-sampling;
+/// Slow/Static or empty counter samples do not pollute the established baseline, and different targets stay strictly isolated.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -127,7 +127,7 @@ async fn server_info_baselines_are_shared_across_tiers_per_target() {
     assert!(manual_full.network_rates[0].tx_bytes_per_second.is_some());
     assert!(!manual_full.network_rates[0].counter_reset);
 
-    // Slow 与空网卡样本均不应覆盖既有基线。
+    // Neither Slow nor empty-NIC samples may overwrite an existing baseline.
     let slow = service
         .snapshot(slow_local, CancellationToken::new())
         .await
@@ -149,7 +149,7 @@ async fn server_info_baselines_are_shared_across_tiers_per_target() {
         .expect("subsequent fast sample should continue from full baseline");
     assert!(next_fast.network_rates[0].rx_bytes_per_second.is_some());
 
-    // 不同目标的首帧仍独立，不会误用 Local 的基线。
+    // First frames of different targets stay independent and never misuse the Local baseline.
     let first_remote = service
         .snapshot(
             ServerInfoQuery {
@@ -163,7 +163,7 @@ async fn server_info_baselines_are_shared_across_tiers_per_target() {
     assert!(first_remote.network_rates[0].rx_bytes_per_second.is_none());
 }
 
-/// collector 在首帧提供了有效帧内速率时保留该速率，后续帧仍由跨帧单调窗口统一计算。
+/// When the collector provides a valid in-frame rate on the first frame it is kept; later frames are still computed by the cross-frame monotonic window.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -203,7 +203,7 @@ async fn server_info_preserves_first_frame_collector_rates_until_cross_frame_bas
     assert!(second.network_rates[0].tx_bytes_per_second.is_some());
 }
 
-/// 测试样本载荷，可模拟 Fast、Slow 以及带首帧速率的不同快照形态。
+/// Test sample payload that can simulate Fast, Slow, and snapshot shapes with first-frame rates.
 struct TestSample {
     has_fast_timestamp: bool,
     counters: Vec<NetworkCounterSnapshot>,
@@ -239,7 +239,7 @@ impl TestSample {
     }
 }
 
-/// 只保留当前解析器需要的网卡计数，避免每个测试重复构造领域数据。
+/// Keep only the NIC counters the current parser needs, avoiding repeated domain-data construction per test.
 fn counter(name: &str, rx_bytes: u64, tx_bytes: u64) -> NetworkCounterSnapshot {
     NetworkCounterSnapshot {
         name: name.to_owned(),
@@ -248,13 +248,13 @@ fn counter(name: &str, rx_bytes: u64, tx_bytes: u64) -> NetworkCounterSnapshot {
     }
 }
 
-/// 让 service 测试可以逐次提供明确计数样本，而不访问宿主机资源。
+/// Let service tests supply explicit counter samples one at a time without touching host resources.
 struct CounterCollector {
     samples: Mutex<VecDeque<TestSample>>,
 }
 
 impl CounterCollector {
-    /// 测试替身只接受固定样本序列，耗尽时失败可见，不生成默认计数。
+    /// The test double accepts only a fixed sample sequence; exhaustion fails visibly instead of generating default counts.
     fn new(samples: impl IntoIterator<Item = TestSample>) -> Self {
         Self {
             samples: Mutex::new(samples.into_iter().collect()),
@@ -264,7 +264,7 @@ impl CounterCollector {
 
 #[async_trait]
 impl ServerInfoCollector for CounterCollector {
-    /// 仅回放一个网络计数快照，隔离对墙钟采样和系统接口的依赖。
+    /// Replay a single network counter snapshot, isolating the test from wall-clock sampling and system interfaces.
     ///
     /// @author kongweiguang
     async fn collect(

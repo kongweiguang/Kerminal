@@ -1,6 +1,6 @@
-//! 文件用例与协议适配端口。
+//! File use cases and protocol adapter ports.
 //!
-//! 业务层只处理已保存主机引用和文件元数据；路径 IO、SFTP 通道与持久化由基础设施适配。
+//! The business layer only handles saved host references and file metadata; path IO, SFTP channels, and persistence are adapted by infrastructure.
 //!
 //! @author kongweiguang
 
@@ -20,33 +20,33 @@ pub mod drag_manifest;
 pub mod drag_out;
 pub mod editor;
 
-/// 文本读取与编辑共享领域层预算，避免多个入口各自漂移出不同上限。
+/// Text reading and editing share domain-layer budgets, preventing multiple entry points from drifting into different limits.
 pub const MAX_TEXT_FILE_READ_BYTES: usize = kerminal_domain::files::editor::MAX_EDITOR_BYTES;
 
-/// 预览独立限制内存占用；超过它的内容由适配器标记 truncated，不进入编辑器。
+/// Previews independently bound memory usage; content exceeding it is marked truncated by the adapter and never enters the editor.
 pub const MAX_FILE_PREVIEW_BYTES: usize = 8 * 1024 * 1024;
 
-/// 文件适配器按目标选择协议实现；容器、SFTP 和本机文件系统共享同一用例契约。
+/// File adapters pick the protocol implementation by target; containers, SFTP, and the local filesystem share the same use-case contract.
 #[async_trait]
 pub trait FileAccessProvider: Send + Sync + 'static {
-    /// 判断适配器能否操作此目标，避免在服务层按协议字符串散落分支。
+    /// Whether an adapter can operate on a target, avoiding protocol-string branches scattered across the service layer.
     fn supports(&self, endpoint: &FileEndpoint) -> bool;
 
-    /// 拖出暂存目录由本机适配器拥有，默认拒绝以避免其他协议误提供宿主路径。
+    /// Drag-out staging directories are owned by the local adapter; other protocols refuse by default to avoid mis-providing host paths.
     ///
     /// @author kongweiguang
     async fn create_drag_staging(&self) -> AppResult<Arc<dyn drag_out::DragStaging>> {
         Err(AppError::unsupported("当前文件适配器不支持拖出暂存"))
     }
 
-    /// 列出目录的一层内容；递归加载由调用方显式发起以限制网络和 UI 工作量。
+    /// List one level of directory contents; recursive loading is initiated explicitly by the caller to bound network and UI work.
     async fn list_directory(
         &self,
         cancellation: CancellationToken,
         endpoint: FileEndpoint,
     ) -> AppResult<DirectoryListing>;
 
-    /// 以有界字节数读取预览，并返回二进制与截断信息供 UI 决定只读展示。
+    /// Read a byte-bounded preview, returning binary and truncation information so the UI can decide on read-only display.
     async fn preview_file(
         &self,
         cancellation: CancellationToken,
@@ -54,7 +54,7 @@ pub trait FileAccessProvider: Send + Sync + 'static {
         max_bytes: usize,
     ) -> AppResult<FilePreview>;
 
-    /// 读取可编辑文本及打开时 revision；实现必须拒绝超限或不可解码的编辑内容。
+    /// Read editable text with its open-time revision; implementations must reject over-limit or undecodable edit content.
     async fn read_text_file(
         &self,
         cancellation: CancellationToken,
@@ -62,21 +62,21 @@ pub trait FileAccessProvider: Send + Sync + 'static {
         max_bytes: usize,
     ) -> AppResult<TextDocument>;
 
-    /// 比较 revision 后写入新版本；覆盖冲突必须由用户请求明确授权。
+    /// Write a new version after comparing revisions; overwrite conflicts must be explicitly authorized by user request.
     async fn write_text_file(
         &self,
         cancellation: CancellationToken,
         request: WriteTextRequest,
     ) -> AppResult<WriteTextResult>;
 
-    /// 创建单层目录，已存在时返回明确冲突而不伪装成成功。
+    /// Create a single directory level, returning an explicit conflict when it already exists instead of faking success.
     async fn create_directory(
         &self,
         cancellation: CancellationToken,
         endpoint: FileEndpoint,
     ) -> AppResult<()>;
 
-    /// 在同一文件系统内重命名；跨连接移动应由传输用例处理。
+    /// Rename within the same filesystem; cross-connection moves belong to the transfer use case.
     async fn rename(
         &self,
         cancellation: CancellationToken,
@@ -84,7 +84,7 @@ pub trait FileAccessProvider: Send + Sync + 'static {
         destination: FileEndpoint,
     ) -> AppResult<()>;
 
-    /// 设置权限位；调用方在传入前必须排除协议不支持的高位。
+    /// Set permission bits; the caller must strip high bits unsupported by the protocol before passing them in.
     async fn chmod(
         &self,
         cancellation: CancellationToken,
@@ -92,7 +92,7 @@ pub trait FileAccessProvider: Send + Sync + 'static {
         mode: u32,
     ) -> AppResult<()>;
 
-    /// 删除一个文件或目录；目录实现不得跟随符号链接递归进入树外路径。
+    /// Delete one file or directory; directory implementations must not follow symlinks recursively into paths outside the tree.
     async fn delete(
         &self,
         cancellation: CancellationToken,
@@ -101,17 +101,17 @@ pub trait FileAccessProvider: Send + Sync + 'static {
     ) -> AppResult<()>;
 }
 
-/// 书签存储单独隔离，便于使用原子文件事务保存用户路径而不污染文件操作适配器。
+/// Bookmark storage is isolated separately, so atomic file transactions can save user paths without polluting file operation adapters.
 #[async_trait]
 pub trait FileBookmarkRepository: Send + Sync + 'static {
-    /// 返回指定目标的路径书签，加载失败必须可见而不能退化为空列表。
+    /// Return path bookmarks for the given target; load failures must be visible and must not degrade into an empty list.
     async fn list(
         &self,
         cancellation: CancellationToken,
         target: BookmarkTarget,
     ) -> AppResult<Vec<FileBookmark>>;
 
-    /// 设置收藏状态；相同状态重复提交必须幂等。
+    /// Set favorite state; repeated submissions of the same state must be idempotent.
     async fn set(
         &self,
         cancellation: CancellationToken,
@@ -120,7 +120,7 @@ pub trait FileBookmarkRepository: Send + Sync + 'static {
     ) -> AppResult<Vec<FileBookmark>>;
 }
 
-/// 可克隆文件服务句柄只持有 application ports，UI 和 MCP 不直接依赖协议实现。
+/// Cloneable file service handles hold only application ports; UI and MCP never depend on protocol implementations directly.
 #[derive(Clone)]
 pub struct FileService {
     providers: Arc<[Arc<dyn FileAccessProvider>]>,
@@ -128,7 +128,7 @@ pub struct FileService {
 }
 
 impl FileService {
-    /// 组装确定的文件适配器集合；空集合被拒绝，避免界面出现永远失败的假能力。
+    /// Assemble a deterministic set of file adapters; empty sets are rejected so the UI never shows a permanently failing fake capability.
     pub fn new(
         providers: Vec<Arc<dyn FileAccessProvider>>,
         bookmarks: Arc<dyn FileBookmarkRepository>,
@@ -142,7 +142,7 @@ impl FileService {
         })
     }
 
-    /// 从唯一匹配的适配器执行一次文件用例；重叠注册作为装配错误显式暴露。
+    /// Execute one file use case through the unique matching adapter; overlapping registrations surface explicitly as assembly errors.
     fn provider_for(&self, endpoint: &FileEndpoint) -> AppResult<Arc<dyn FileAccessProvider>> {
         let mut matched = self
             .providers
@@ -158,7 +158,7 @@ impl FileService {
         Ok(provider)
     }
 
-    /// 只由本机适配器创建隔离暂存，调用方不直接操作磁盘或推断目录所有权。
+    /// Isolated staging is created only by the local adapter; callers never touch disk directly or infer directory ownership.
     ///
     /// @author kongweiguang
     pub async fn create_drag_staging(&self) -> AppResult<Arc<dyn drag_out::DragStaging>> {
@@ -169,7 +169,7 @@ impl FileService {
         .await
     }
 
-    /// 返回指定路径的一层目录内容，避免 UI 递归扫描大型远端目录。
+    /// Return one level of the given path's directory contents, so the UI never recursively scans large remote directories.
     pub async fn list_directory(
         &self,
         cancellation: CancellationToken,
@@ -181,7 +181,7 @@ impl FileService {
             .await
     }
 
-    /// 通过本机适配器已使用的 symlink_metadata 目录投影检查上传源类型，不让 UI 直接访问磁盘。
+    /// Check the upload source type through the same symlink_metadata directory projection the local adapter uses, keeping the UI off the disk.
     ///
     /// @author kongweiguang
     pub async fn inspect_local_transfer_source(
@@ -211,7 +211,7 @@ impl FileService {
             .ok_or_else(|| AppError::not_found("本机上传源已不存在或无法枚举"))
     }
 
-    /// 读取限长预览；调用方必须把用户配置的最大尺寸限制在服务端策略上限内。
+    /// Read length-bounded previews; the caller must clamp the user-configured maximum size within the server-side policy limit.
     pub async fn preview_file(
         &self,
         cancellation: CancellationToken,
@@ -231,7 +231,7 @@ impl FileService {
             .await
     }
 
-    /// 为编辑器读取文本 revision，超过限制时由适配器返回截断只读文档或拒绝编辑。
+    /// Read text revision for the editor; over-limit content yields a truncated read-only document or a rejection from the adapter.
     pub async fn read_text_file(
         &self,
         cancellation: CancellationToken,
@@ -251,7 +251,7 @@ impl FileService {
             .await
     }
 
-    /// 保存文本仅接收显式 revision、新建或用户授权覆盖策略，拒绝隐式读改写。
+    /// Text saving accepts only explicit revision, create-new, or user-authorized overwrite policies, rejecting implicit read-modify-write.
     pub async fn write_text_file(
         &self,
         cancellation: CancellationToken,
@@ -264,7 +264,7 @@ impl FileService {
             .await
     }
 
-    /// 创建目录并由适配器区分已存在、权限错误和真实创建结果。
+    /// Directory creation distinguishes already-exists, permission errors, and genuine creation results via the adapter.
     pub async fn create_directory(
         &self,
         cancellation: CancellationToken,
@@ -276,7 +276,7 @@ impl FileService {
             .await
     }
 
-    /// 重命名只通过同时支持两端点的同一适配器执行，跨主机操作不能退化成伪移动。
+    /// Rename executes only through the single adapter supporting both endpoints; cross-host operations must not degrade into pseudo-moves.
     pub async fn rename(
         &self,
         cancellation: CancellationToken,
@@ -294,7 +294,7 @@ impl FileService {
         provider.rename(cancellation, source, destination).await
     }
 
-    /// 限制权限位为 Unix 文件权限范围，避免把 UI 文本直接当成任意属性写入。
+    /// Permission bits are limited to the Unix file permission range, so UI text is never written as arbitrary attributes.
     pub async fn chmod(
         &self,
         cancellation: CancellationToken,
@@ -310,7 +310,7 @@ impl FileService {
             .await
     }
 
-    /// 删除动作必须携带目标类型，适配器据此拒绝危险的递归/非递归混用。
+    /// Delete actions must carry the target type; adapters use it to reject dangerous recursive/non-recursive mixing.
     pub async fn delete(
         &self,
         cancellation: CancellationToken,
@@ -323,7 +323,7 @@ impl FileService {
             .await
     }
 
-    /// 读取按目标隔离的书签；空目标不能与其他主机的路径收藏混合。
+    /// Read bookmarks isolated per target; empty targets must not mix with path favorites of other hosts.
     pub async fn list_bookmarks(
         &self,
         cancellation: CancellationToken,
@@ -333,7 +333,7 @@ impl FileService {
         self.bookmarks.list(cancellation, target).await
     }
 
-    /// 书签设置是显式状态赋值，重复收藏或取消不会生成重复记录。
+    /// Bookmark setting is explicit state assignment; repeated favorite/unfavorite operations never create duplicate records.
     pub async fn set_bookmark(
         &self,
         cancellation: CancellationToken,
@@ -345,7 +345,7 @@ impl FileService {
     }
 }
 
-/// 在应用边界尽早拒绝已撤销请求，适配器随后负责其当前通道与提交阶段的安全收尾。
+/// Reject revoked requests as early as possible at the application boundary; the adapter then handles safe finalization of its channel and commit phase.
 ///
 /// @author kongweiguang
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
@@ -356,7 +356,7 @@ fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     }
 }
 
-/// 集中校验文本写入意图，使 MCP、UI 与其它应用入口采用同一并发语义。
+/// Centrally validate text write intents so MCP, UI, and other application entries share the same concurrency semantics.
 ///
 /// @author kongweiguang
 fn validate_write_text_request(request: &WriteTextRequest) -> AppResult<()> {

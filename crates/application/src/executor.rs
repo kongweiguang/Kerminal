@@ -1,4 +1,4 @@
-//! 将 GPUI 等外部执行器发起的用例 future 投递到应用唯一 Tokio runtime。
+//! Deliver use cases initiated by external executors such as GPUI to the application's unique Tokio runtime.
 //!
 //! @author kongweiguang
 
@@ -17,8 +17,10 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{AppError, AppResult};
 
-/// 在共享执行器任务内部等待已有资源回收；调用者保留超时后的资源 owner 和恢复入口。
-/// 超时实现留在应用层，UI 无需依赖异步运行时或自行创建计时器。
+/// Wait within the shared executor task for existing resources to be reclaimed; the caller retains
+/// the resource owner and recovery entry after a timeout occurs. The timeout implementation is left
+/// at the application layer, and the UI does not need to rely on the asynchronous runtime or create
+/// its own timers.
 ///
 /// @author kongweiguang
 pub async fn await_until<T>(
@@ -34,23 +36,23 @@ pub async fn await_until<T>(
         .map_err(|_| AppError::Timeout { operation })?
 }
 
-/// 可克隆的异步执行入口；提交任务均进入共享 tracker 并支持协作取消。
+/// Clonable asynchronous execution entry points; all submitted tasks enter a shared tracker and support collaborative cancellation.
 #[derive(Clone)]
 pub struct ApplicationTaskExecutor {
     runtime: Handle,
     supervisor: Arc<TaskSupervisor>,
 }
 
-/// 对外报告任务 intake 与受管任务数量；不将 executor 空闲误报为宿主全部清理成功。
+/// The number of tasks reported to external parties compared to the number of managed tasks; all idle executors have been correctly identified and removed from the host.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ApplicationTaskSnapshot {
-    /// false 表示应用已封口，不会再接受新的后台用例。
+    /// False indicates that the application is closed and will no longer accept new backend use cases.
     pub accepting: bool,
-    /// 当前由 supervisor 持有且尚未返回的后台用例数。
+    /// The number of background use cases currently held by the supervisor and not yet returned.
     pub active_tasks: usize,
 }
 
-/// 共享 supervisor 在一个短锁区间内关闭 intake 或登记任务，消除退出与提交竞态。
+/// The shared supervisor can close the intake or register tasks during a short lock interval, thereby eliminating race conditions that arise from exit and submission operations.
 struct TaskSupervisor {
     lifecycle: Arc<Mutex<ApplicationTaskSnapshot>>,
     updates: watch::Sender<ApplicationTaskSnapshot>,
@@ -58,15 +60,16 @@ struct TaskSupervisor {
     tasks: TaskTracker,
 }
 
-/// 等待方被丢弃时取消对应业务 token；Tokio task 仍由 tracker 负责收尾与 join。
+/// When the waiting party is discarded, the corresponding business token is canceled. The Tokio task is still handled by the tracker for cleanup and joining.
 struct CancelOnDrop {
     cancellation: CancellationToken,
     armed: bool,
 }
 
 impl ApplicationTaskExecutor {
-    /// 只接受 composition root 持有的 runtime handle，避免每个界面或服务创建线程池。
-    /// 同时发布零活动任务的初始快照，供宿主从同一个 executor 读取服务状态。
+    /// It only accepts the runtime handle held by the composition root, to avoid creating thread
+    /// pools for each interface or service. It also publishes the initial snapshot of inactive
+    /// tasks, allowing the host to retrieve service status from the same executor.
     ///
     /// @author kongweiguang
     pub fn new(runtime: Handle) -> Self {
@@ -86,14 +89,14 @@ impl ApplicationTaskExecutor {
         }
     }
 
-    /// 订阅真实 intake/任务计数变化，供宿主界面在关闭刚开始时撤下活工作台。
+    /// Subscribe to real-time changes in intake/task count, so that the host interface can remove the active workbench when it is first turned off.
     ///
     /// @author kongweiguang
     pub fn subscribe_state(&self) -> watch::Receiver<ApplicationTaskSnapshot> {
         self.supervisor.updates.subscribe()
     }
 
-    /// 把任务在应用 runtime 执行并登记；等待方取消只触发 token，不会 detach 或粗暴 abort。
+    /// Execute and register the task in the application runtime; the waiting party will only trigger the token, without detaching or abruptly aborting the task.
     pub async fn run<T, Build, Fut>(&self, build: Build) -> AppResult<T>
     where
         T: Send + 'static,
@@ -103,7 +106,7 @@ impl ApplicationTaskExecutor {
         self.run_inner(None, build).await
     }
 
-    /// 允许调用方请求业务取消，但保留任务 future 直到用例返回真实完成或未知结果收据。
+    /// Allow the caller to request cancellation of the service, but retain the task until the use case indicates that the task has been successfully completed or an unknown result is reported.
     pub async fn run_cancellable<T, Build, Fut>(
         &self,
         caller_cancellation: CancellationToken,
@@ -117,7 +120,7 @@ impl ApplicationTaskExecutor {
         self.run_inner(Some(caller_cancellation), build).await
     }
 
-    /// 共享受监督执行路径；额外取消源只通知业务 token，不会丢弃正在提交的写入 future。
+    /// There is a shared supervision mechanism for execution paths; additional cancellations only notify the business token, without discarding the currently submitted write operations.
     ///
     /// @author kongweiguang
     async fn run_inner<T, Build, Fut>(
@@ -166,7 +169,7 @@ impl ApplicationTaskExecutor {
         result
     }
 
-    /// 关闭新任务入口并协作取消现有任务；资源清理由带统一截止时间的等待阶段完成。
+    /// Close the new task entry and collaborate to cancel the existing tasks. The resources will be cleared during a waiting phase with a unified deadline.
     pub fn begin_shutdown(&self) -> AppResult<()> {
         let close_result = self.supervisor.close_intake();
         self.supervisor.cancellation.cancel();
@@ -174,7 +177,7 @@ impl ApplicationTaskExecutor {
         close_result
     }
 
-    /// 在应用级统一截止时间前等待已登记任务收尾，超时后保留 tracker 以供最终 runtime 回收。
+    /// Wait for the registered tasks to be cleaned up before the application-level deadline. If a timeout occurs, retain the tracker for eventual reclaim by the runtime.
     pub async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
         let close_result = self.begin_shutdown();
         let wait_result = timeout_at(deadline, self.supervisor.tasks.wait())
@@ -184,7 +187,7 @@ impl ApplicationTaskExecutor {
         wait_result
     }
 
-    /// 兼容独立调用方的默认关闭入口；桌面组合根应传入共享的绝对截止时间。
+    /// It is a default setting that allows for compatibility with independent callers. The desktop combination root should specify an absolute deadline for sharing.
     pub async fn shutdown(&self) -> AppResult<()> {
         self.shutdown_until(Instant::now() + Duration::from_secs(5))
             .await
@@ -192,8 +195,10 @@ impl ApplicationTaskExecutor {
 }
 
 impl TaskSupervisor {
-    /// 在同一锁区间验证并向 tracker 登记，再释放锁后调度。
-    /// 已停止的 runtime 可能同步丢弃 future，不能让 RAII 计数回写重入仍持有的生命周期锁。
+    /// Reentrancy is verified within the same lock interval, and registered with the tracker. After
+    /// releasing the lock, scheduling can proceed. The stopped runtime may synchronously discard
+    /// the future, preventing the RAII counter from being updated to reflect the lifetime of the
+    /// still-reentrant lock.
     ///
     /// @author kongweiguang
     fn spawn<F>(&self, runtime: &Handle, task: F) -> AppResult<()>
@@ -222,19 +227,19 @@ impl TaskSupervisor {
             task.await;
         });
         drop(lifecycle);
-        // JoinHandle 不承载所有权：tracker 已在封口锁内登记，负责保留关闭时的等待能力。
+        // JoinHandle does not hold any ownership rights. It is registered within the “seal lock” mechanism, and its role is to ensure that the system can continue to function even after the process is completed.
         drop(runtime.spawn(tracked));
         Ok(())
     }
 
-    /// 同步关闭 intake；锁中毒时恢复两个可复制状态字段，确保退出仍可封口。
+    /// Synchronously shut down the intake system. When lock poisoning occurs, restore both copyable status fields to ensure that the system can still be shut down upon exit.
     ///
     /// @author kongweiguang
     fn close_intake(&self) -> AppResult<()> {
         let mut lifecycle = self
             .lifecycle
             .lock()
-            // 状态仅含两个可复制计数/标记；即使先前持锁线程 panic，也可安全完成封口。
+            // The state contains only two copyable counters/marks. Even if the thread that previously held the lock experiences a panic, the process can still be completed safely.
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         lifecycle.accepting = false;
         self.updates.send_replace(*lifecycle);
@@ -242,14 +247,14 @@ impl TaskSupervisor {
     }
 }
 
-/// Future 正常返回或 panic unwind 时都发布准确的受管任务数量，供关闭界面刷新。
+/// When the system returns normal results or triggers a panic recovery scenario, it will provide an accurate count of tasks that have been managed. This information can then be used to refresh the interface without any issues.
 struct TaskCompletion {
     lifecycle: Arc<Mutex<ApplicationTaskSnapshot>>,
     updates: watch::Sender<ApplicationTaskSnapshot>,
 }
 
 impl Drop for TaskCompletion {
-    /// RAII 统计覆盖 panic 与取消路径，避免“已关闭”状态漏掉仍由 tracker 管理的任务。
+    /// RAII statistics cover both panic and cancel paths, preventing tasks still managed by the tracker from being missed when in a “closed” state.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -263,7 +268,7 @@ impl Drop for TaskCompletion {
 }
 
 impl CancelOnDrop {
-    /// 新建尚未完成的等待守卫，确保调用侧 future 被丢弃时通知具体任务。
+    /// Create new wait guards for unfinished tasks. This ensures that when the corresponding `future` objects are discarded, the relevant tasks are notified accordingly.
     fn new(cancellation: CancellationToken) -> Self {
         Self {
             cancellation,
@@ -271,14 +276,14 @@ impl CancelOnDrop {
         }
     }
 
-    /// 已收到任务结果后解除守卫，避免把正常完成误报为取消。
+    /// After receiving the task results, the guard will be removed to prevent false reports of normal completion from being mistaken for cancellations.
     fn disarm(&mut self) {
         self.armed = false;
     }
 }
 
 impl Drop for CancelOnDrop {
-    /// GPUI 切换视图或退出时只发协作取消，后台 task 仍保持受 supervisor 管理。
+    /// When switching views or exiting GPUI, only the cancellation of the collaboration will be sent. The background tasks remain under the management of the supervisor.
     fn drop(&mut self) {
         if self.armed {
             self.cancellation.cancel();

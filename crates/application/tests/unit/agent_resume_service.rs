@@ -14,7 +14,7 @@ use super::{
     validate_agent_text_controls, validate_agent_text_is_reviewed, validate_mcp_endpoint,
 };
 
-/// 构造无真实 workspace 或 CLI 依赖的隔离会话身份，用于 endpoint 路径校验。
+/// Build an isolated session identity with no real workspace or CLI dependencies, for endpoint path validation.
 ///
 /// @author kongweiguang
 fn endpoint_fixture_session() -> AgentSession {
@@ -40,7 +40,7 @@ fn endpoint_fixture_session() -> AgentSession {
     .expect("isolated endpoint session should satisfy domain invariants")
 }
 
-/// 为同一 schema 构造 endpoint context，令路径差异成为唯一变量。
+/// Build endpoint contexts for the same schema so the path difference is the only variable.
 ///
 /// @author kongweiguang
 fn stored_endpoint_context(
@@ -57,7 +57,7 @@ fn stored_endpoint_context(
     }
 }
 
-/// 运行时接受本会话的 scoped 路由或兼容旧全局路由；其他 scoped ID 仍必须拒绝。
+/// Runtime accepts this session's scoped route or the compatible legacy global route; other scoped IDs must still be rejected.
 ///
 /// @author kongweiguang
 #[test]
@@ -109,7 +109,7 @@ fn stored_endpoint_accepts_matching_scoped_or_legacy_global_route() {
     assert!(foreign_document.validate_for(&session).is_err());
 }
 
-/// 缺失 provider 文件必须先经过一次性迁移，运行时不能再猜测恢复策略。
+/// Missing provider files must first go through the one-time migration; runtime can no longer guess recovery policy.
 #[test]
 fn missing_provider_metadata_requires_migration_before_any_resume() {
     for provider in [
@@ -125,7 +125,7 @@ fn missing_provider_metadata_requires_migration_before_any_resume() {
     }
 }
 
-/// 同一初始工厂保留内建恢复能力，并确保 Custom 不会得到推测出的恢复命令。
+/// The same initial factory keeps builtin recovery capability and ensures Custom never receives a speculated recovery command.
 #[test]
 fn initial_provider_metadata_keeps_builtin_and_custom_capabilities_explicit() {
     for provider in [
@@ -148,7 +148,7 @@ fn initial_provider_metadata_keeps_builtin_and_custom_capabilities_explicit() {
     assert_eq!(custom.provider_session_id, None);
 }
 
-/// 损坏、未来版本和 provider 错配必须保留原文件并失败，不能按缺失重建。
+/// Corrupted, future-version, and provider-mismatched files must be preserved and fail, never rebuilt as missing.
 #[test]
 fn invalid_provider_metadata_is_not_replaced_with_defaults() {
     for status in [
@@ -168,7 +168,7 @@ fn invalid_provider_metadata_is_not_replaced_with_defaults() {
     }
 }
 
-/// 能力投影只采信匹配且通过恢复策略校验的文档，不从 Custom provider 类型猜测结果。
+/// Capability projection only trusts documents that match and pass recovery-policy validation, never guessing from the Custom provider type.
 ///
 /// @author kongweiguang
 #[test]
@@ -268,7 +268,7 @@ fn resume_capability_uses_validated_provider_metadata_without_probe() {
     );
 }
 
-/// Provider 读取故障仅隐藏能力；取消仍会终止原查询，避免把中断误报为成功。
+/// Provider read failures only hide capabilities; cancellation still terminates the original query, so interruption is never misreported as success.
 ///
 /// @author kongweiguang
 #[test]
@@ -293,7 +293,7 @@ fn resume_capability_projection_failure_is_soft_but_cancellation_is_not() {
     );
 }
 
-/// 临时预览复用终端统一脱敏规则，并保留用户确认所需的空白和多行结构。
+/// Ephemeral preview reuses the terminal uniform redaction rules and preserves blank and multi-line structure needed for user confirmation.
 ///
 /// @author kongweiguang
 #[test]
@@ -320,7 +320,7 @@ fn agent_text_preview_redacts_without_rewriting_surrounding_text() {
     assert!(!format!("{debug_probe:?}").contains("fixture-secret"));
 }
 
-/// 预览预算按 UTF-8 字节裁剪，且不接受零预算或超出一次原子提交能力的上限。
+/// The preview budget is trimmed by UTF-8 bytes and accepts neither zero budget nor sizes beyond one atomic commit.
 ///
 /// @author kongweiguang
 #[test]
@@ -335,7 +335,7 @@ fn agent_text_preview_truncates_at_utf8_boundary_within_submission_budget() {
     assert!(project_agent_text_preview("text".to_owned(), 32 * 1024 + 1).is_err());
 }
 
-/// 预览与提交允许 LF/TAB，但拒绝会改变终端控制流的其它控制字符。
+/// Preview and commit allow LF/TAB but reject other control characters that would alter terminal control flow.
 ///
 /// @author kongweiguang
 #[test]

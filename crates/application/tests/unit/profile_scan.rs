@@ -1,11 +1,11 @@
-//! 扫描比对只新增安全项，不把已有或自定义配置悄悄覆盖。
+//! Scan comparison only adds safe entries; it never silently overwrites existing or custom configurations.
 //!
 //! @author kongweiguang
 
 use super::*;
 use kerminal_domain::preferences::{ConfigRevision, TerminalProfile};
 
-/// 测试候选使用当前平台的绝对路径，命令参数用于区分同一个可执行文件的不同入口。
+/// Test candidates use absolute paths of the current platform; command arguments distinguish different entries of the same executable.
 /// @author kongweiguang
 fn candidate(id: &str, name: &str, file: &str, args: &[&str]) -> LocalShellCandidate {
     let path = if cfg!(windows) {
@@ -22,7 +22,7 @@ fn candidate(id: &str, name: &str, file: &str, args: &[&str]) -> LocalShellCandi
     .expect("合法测试候选")
 }
 
-/// 现存项包含用户的环境、工作目录、排序和 revision，便于检查建议不会丢失这些字段。
+/// Existing items carry the user environment, working directory, ordering, and revision, so suggestions can be checked for not dropping these fields.
 /// @author kongweiguang
 fn stored(id: &str, name: &str, shell: &str, args: &[&str]) -> VersionedProfile {
     VersionedProfile {
@@ -43,7 +43,7 @@ fn stored(id: &str, name: &str, shell: &str, args: &[&str]) -> VersionedProfile 
     }
 }
 
-/// 仅新入口加入写入计划；稳定 ID 识别重装后的路径变化，唯一同名自定义项进入确认。
+/// Only new entries join the write plan; stable IDs recognize path changes after reinstall, and a unique same-name custom item goes to confirmation.
 /// @author kongweiguang
 #[test]
 fn scan_adds_only_new_entries_and_proposes_non_destructive_updates() {
@@ -95,7 +95,7 @@ fn scan_adds_only_new_entries_and_proposes_non_destructive_updates() {
     }
 }
 
-/// 多个同名项没有安全的覆盖目标，不能默认选中某一个或再创建同名项。
+/// Multiple same-name entries have no safe overwrite target; none may be selected by default nor a duplicate created.
 /// @author kongweiguang
 #[test]
 fn scan_does_not_guess_between_duplicate_profile_names() {

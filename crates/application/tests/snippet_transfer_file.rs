@@ -1,4 +1,4 @@
-//! 片段传输文件应用用例的大小、取消和回执契约测试。
+//! Test the size of use cases for fragment transmission files, as well as the cancel and receipt contracts.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ struct FakeTransferFilePort {
 
 #[async_trait]
 impl SnippetTransferFilePort for FakeTransferFilePort {
-    /// 模拟受控 UTF-8 文件读取，并记录是否越过服务的取消门禁。
+    /// Simulate controlled UTF-8 file reading, and record whether the service’s cancel gate is crossed.
     async fn read_import_file(
         &self,
         _path: PathBuf,
@@ -40,7 +40,7 @@ impl SnippetTransferFilePort for FakeTransferFilePort {
         Ok(self.read_source.lock().expect("source mutex").clone())
     }
 
-    /// 模拟导出回执，以验证应用层将底层确认类型原样返回。
+    /// Simulated export of confirmation receipts is performed to verify that the application layer returns the underlying confirmation types as expected.
     async fn write_export_file(
         &self,
         _path: PathBuf,
@@ -59,7 +59,7 @@ impl SnippetTransferFilePort for FakeTransferFilePort {
     }
 }
 
-/// 服务检测端口返回的超限文本，避免信任单个基础设施实现的防护。
+/// The text returned by the service detection port indicates excessive thresholds. It’s important to avoid relying solely on protections provided by a single infrastructure.
 #[tokio::test]
 async fn rejects_oversized_import_after_port_read() {
     let port = Arc::new(FakeTransferFilePort::default());
@@ -75,7 +75,7 @@ async fn rejects_oversized_import_after_port_read() {
     assert_eq!(*port.read_calls.lock().expect("read calls mutex"), 1);
 }
 
-/// 超限导出在调用文件端口前失败，防止 UI 或替代适配器越过统一预算。
+/// The attempt to export data beyond the allowed limit failed before the file was called. This prevents the UI or alternative adapters from exceeding the overall budget.
 #[tokio::test]
 async fn rejects_oversized_export_before_port_call() {
     let port = Arc::new(FakeTransferFilePort::default());
@@ -93,7 +93,7 @@ async fn rejects_oversized_export_before_port_call() {
     assert_eq!(*port.write_calls.lock().expect("write calls mutex"), 0);
 }
 
-/// 取消的读写不会交给文件端口，应用执行器可安全保留后台任务收尾。
+/// The canceled read and write operations will not be sent to the file port. The application executor can safely retain the background tasks for cleanup.
 #[tokio::test]
 async fn cancellation_is_checked_before_file_io() {
     let port = Arc::new(FakeTransferFilePort::default());
@@ -121,7 +121,7 @@ async fn cancellation_is_checked_before_file_io() {
     assert_eq!(*port.write_calls.lock().expect("write calls mutex"), 0);
 }
 
-/// 读回确认类型由文件端口原样返回，供界面区分正常提交与未知结果后的确认。
+/// The “read-back confirmation type” is returned as is via the file port, allowing the interface to distinguish between normal submissions and cases where an unknown result occurs.
 #[tokio::test]
 async fn preserves_readback_confirmation_receipt() {
     let port = Arc::new(FakeTransferFilePort::default());

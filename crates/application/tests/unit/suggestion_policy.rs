@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// 构造明确 SSH 目标，避免测试把远端来源错归为活动 session 推断。
+/// Build an explicit SSH target so the test never misattributes remote sources to active session inference.
 fn ssh_request(providers: Option<Vec<SuggestionProviderKind>>) -> CommandSuggestionRequest {
     CommandSuggestionRequest {
         input: "git che".to_owned(),
@@ -24,7 +24,7 @@ fn ssh_request(providers: Option<Vec<SuggestionProviderKind>>) -> CommandSuggest
     }
 }
 
-/// 通用建议按磁盘持久来源开关过滤，显式请求的 History 与 Snippet 保持原样。
+/// Generic suggestions are filtered by the persisted source switches; explicitly requested History and Snippet sources stay unchanged.
 #[test]
 fn generic_suggestions_apply_persisted_remote_provider_settings() {
     let mut settings = TerminalInlineSuggestionSettings::default();
@@ -58,7 +58,7 @@ fn generic_suggestions_apply_persisted_remote_provider_settings() {
     );
 }
 
-/// 只读恢复硬门禁无需读取损坏设置，也会从通用请求中移除所有远端来源。
+/// The read-only recovery hard gate needs no access to corrupted settings and still removes all remote sources from generic requests.
 #[test]
 fn generic_suggestions_drop_remote_providers_during_read_only_recovery() {
     let mut request = ssh_request(None);

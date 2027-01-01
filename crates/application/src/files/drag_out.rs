@@ -1,4 +1,4 @@
-//! 将拖出来源交给统一传输队列，系统拖放只接收已确认完成的暂存路径。
+//! Hands drag-out sources to the unified transfer queue; system drag-and-drop only receives staging paths confirmed complete.
 //!
 //! @author kongweiguang
 
@@ -28,26 +28,26 @@ use crate::{
     transfers::{TransferOrigin, TransferService},
 };
 
-/// 暂存 owner 负责限制路径和清理；不能确认传输停止时必须保留整个目录。
+/// The staging owner constrains paths and cleanup; when transfer stop cannot be confirmed the entire directory must be preserved.
 #[async_trait::async_trait]
 pub trait DragStaging: Send + Sync + 'static {
-    /// 只接受可安全映射到本机文件系统的单层文件名。
+    /// Only accepts single-level file names that map safely onto the local filesystem.
     fn path_for(&self, name: &str) -> AppResult<PathBuf>;
 
-    /// 返回实际暂存根，供未知结果向用户提供可核对的位置。
+    /// Returns the actual staging root, giving unknown outcomes a verifiable location to offer the user.
     fn directory(&self) -> PathBuf;
 
-    /// 结果未知时放弃自动清理，避免删除仍可能被传输持有的文件。
+    /// Automatic cleanup is abandoned when the outcome is unknown, avoiding deletion of files the transfer may still hold.
     fn preserve(&self);
 
-    /// 确认材料确实被保留，避免向用户展示已经删除的目录。
+    /// Confirms the material is genuinely preserved, avoiding showing the user a directory that was already deleted.
     fn is_preserved(&self) -> bool;
 
-    /// 只有确定无活动传输及目标读取后，才显式删除私有目录。
+    /// The private directory is explicitly deleted only after confirming no active transfers or target reads remain.
     async fn cleanup(&self) -> AppResult<()>;
 }
 
-/// 一次拖动冻结条目类型与临时连接 lease，切换面板后也不得改用新目标。
+/// One drag freezes entry types and the temporary connection lease; switching panels must not retarget it.
 #[derive(Clone)]
 pub struct DragOutSource {
     pub endpoint: FileEndpoint,
@@ -56,13 +56,13 @@ pub struct DragOutSource {
     pub external_target_lease: Option<ExternalTargetLease>,
 }
 
-/// 已完成的暂存路径与所有权一起交给系统层，路径生命周期不得早于目标读取。
+/// Completed staging paths are handed to the system layer together with ownership; path lifetime must not end before the target reads them.
 pub struct PreparedDragOut {
     pub paths: Vec<(PathBuf, bool)>,
     pub session: Arc<DragOutSession>,
 }
 
-/// 每次拖动共同拥有暂存根和全部恢复记录，直到目标和文件流都释放它们。
+/// Each drag jointly owns the staging root and all recovery records until both target and file streams release them.
 pub struct DragOutSession {
     staging: Arc<dyn DragStaging>,
     transfers: TransferService,
@@ -72,14 +72,14 @@ pub struct DragOutSession {
 }
 
 impl DragOutSession {
-    /// 提供本机恢复位置，不暴露远端身份或认证材料。
+    /// Provides a local recovery location without exposing remote identities or authentication material.
     ///
     /// @author kongweiguang
     pub fn directory(&self) -> PathBuf {
         self.staging.directory()
     }
 
-    /// 同步冻结未知状态，供 COM 收尾时立刻保护 owner 而无需等待应用执行器。
+    /// Synchronously freeze the unknown state so COM finalization can protect the owner immediately without waiting for the application executor.
     ///
     /// @author kongweiguang
     pub fn preserve(&self) {
@@ -87,7 +87,7 @@ impl DragOutSession {
         self.staging.preserve();
     }
 
-    /// 结果未知时恢复列表必须可见，包括已经失去原 UI 目标的旧拖动。
+    /// When the outcome is unknown the recovery list must remain visible, including old drags whose original UI target is gone.
     ///
     /// @author kongweiguang
     pub async fn retain_unknown(&self) {
@@ -97,7 +97,7 @@ impl DragOutSession {
             .await;
     }
 
-    /// 删除前复验所有队列任务，再清理磁盘，最后移除持久恢复记录。
+    /// Before deletion, re-verify all queue tasks, then clean up disk, then remove persistent recovery records.
     ///
     /// @author kongweiguang
     pub async fn cleanup(&self) -> AppResult<()> {
@@ -133,14 +133,14 @@ impl DragOutSession {
         Ok(())
     }
 
-    /// 只在根目录确实保留时对外显示其位置。
+    /// Only display the root location externally when the directory is genuinely preserved.
     ///
     /// @author kongweiguang
     pub fn is_preserved(&self) -> bool {
         self.staging.is_preserved()
     }
 
-    /// 异步结果未知后禁止常规清理，即使传输后续返回终态。
+    /// Once the async outcome is unknown, regular cleanup is forbidden even if the transfer later reaches a terminal state.
     ///
     /// @author kongweiguang
     pub fn is_uncertain(&self) -> bool {
@@ -148,7 +148,7 @@ impl DragOutSession {
     }
 }
 
-/// 逐项通过统一队列暂存；任何一项失败都阻止发布整组文件路径。
+/// Stage item-by-item through the unified queue; any single failure blocks publication of the entire file path group.
 ///
 /// @author kongweiguang
 pub async fn prepare_drag_out(
@@ -176,7 +176,7 @@ pub async fn prepare_drag_out(
     result
 }
 
-/// 保留无来源观察入口，已有调用方仍能取得同样的暂存生命周期。
+/// The no-source-observation entry is retained so existing callers still get the same staging lifecycle.
 ///
 /// @author kongweiguang
 pub async fn prepare_drag_out_observed(
@@ -189,7 +189,7 @@ pub async fn prepare_drag_out_observed(
     prepare_drag_out_observed_inner(files, transfers, cancellation, sources, None, on_staging).await
 }
 
-/// 工作区来源在系统稍后请求数据之前确定，整批暂存和恢复记录沿用同一身份。
+/// The workspace source is fixed before the system later requests data; the whole staging batch and recovery records share one identity.
 ///
 /// @author kongweiguang
 pub async fn prepare_drag_out_observed_for_origin(
@@ -211,7 +211,7 @@ pub async fn prepare_drag_out_observed_for_origin(
     .await
 }
 
-/// 创建任务前发布暂存 owner；兼容入口和工作区入口共用失败、取消与清理语义。
+/// Publish the staging owner before creating tasks; the compatibility entry and workspace entry share failure, cancellation, and cleanup semantics.
 ///
 /// @author kongweiguang
 async fn prepare_drag_out_observed_inner(
@@ -313,14 +313,14 @@ async fn prepare_drag_out_observed_inner(
     Ok(PreparedDragOut { paths, session })
 }
 
-/// 终态也可能保留后端清理 owner 或未知提交，不能仅根据状态删除暂存目录。
+/// Terminal states may still retain backend cleanup owners or unknown commits, so staging directories cannot be deleted based on state alone.
 ///
 /// @author kongweiguang
 fn transfer_cleanup_uncertain(summary: &TransferSummary) -> bool {
     summary.cleanup_pending || summary.failure_kind == Some(TransferFailureKind::CommitUnknown)
 }
 
-/// 取消后等待明确终态；超时交还未知状态，由暂存 owner 保留材料。
+/// After cancellation, wait for a definite terminal state; on timeout hand back unknown state and let the staging owner preserve the material.
 ///
 /// @author kongweiguang
 async fn cancel_and_drain(transfers: &TransferService, id: &TransferId) -> Option<TransferSummary> {

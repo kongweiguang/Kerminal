@@ -1,4 +1,4 @@
-//! Agent 文本提交的恢复门禁与 writer 不重放编排测试。
+//! Recovery gate and writer non-replay orchestration tests for Agent text submission.
 //!
 //! @author kongweiguang
 
@@ -101,13 +101,13 @@ struct WorkspaceState {
     endpoint_write_counts: BTreeMap<String, usize>,
 }
 
-/// 使用受控内存快照模拟一个 Agent workspace 的读取与一次不确定提交。
+/// Simulate reading one Agent workspace and one indeterminate commit with controlled in-memory snapshots.
 struct MemoryAgentWorkspace {
     state: Mutex<WorkspaceState>,
 }
 
 impl MemoryAgentWorkspace {
-    /// 固定读取基线和下一次写入结果，并记录首次 Session/context 以验证 ID 在 CLI 前落盘。
+    /// Pin the read baseline and next write result, recording the first Session/context to verify the ID is persisted before the CLI.
     ///
     /// @author kongweiguang
     fn new(
@@ -154,7 +154,7 @@ impl MemoryAgentWorkspace {
         }
     }
 
-    /// 只在内存 fake 中播种 legacy endpoint 正文，确保兼容测试不接触用户配置。
+    /// Seed legacy endpoint content only in the in-memory fake, keeping compatibility tests away from user configuration.
     ///
     /// @author kongweiguang
     fn seed_mcp_endpoint_context(&self, id: &AgentSessionId, contents: String) {
@@ -171,7 +171,7 @@ impl MemoryAgentWorkspace {
             );
     }
 
-    /// 播种普通受管文本（如 Codex 配置），让恢复刷新能在隔离内存中读取旧地址。
+    /// Seed ordinary managed text (such as Codex configuration) so recovery refresh can read the old address in isolated memory.
     ///
     /// @author kongweiguang
     fn seed_text_document(
@@ -193,7 +193,7 @@ impl MemoryAgentWorkspace {
             );
     }
 
-    /// 回读受管文本，验证恢复前刷新实际提交了新 endpoint 且没有触碰 Session/Provider。
+    /// Read back managed text, verifying recovery refresh actually committed the new endpoint without touching Session/Provider.
     ///
     /// @author kongweiguang
     fn text_document(
@@ -209,7 +209,7 @@ impl MemoryAgentWorkspace {
             .and_then(|snapshot| snapshot.contents.clone())
     }
 
-    /// 返回 fake 实际保存的 endpoint 正文，验证 stop 清理写入了 None 终态。
+    /// Return the endpoint content the fake actually saved, verifying stop cleanup wrote the None terminal state.
     ///
     /// @author kongweiguang
     fn mcp_endpoint_context(&self, id: &AgentSessionId) -> Option<String> {
@@ -252,7 +252,7 @@ impl MemoryAgentWorkspace {
             .cloned()
     }
 
-    /// 读取外置测试实际写入的会话记录，确认派生创建没有改动来源身份。
+    /// Read the session record actually written by the external test, confirming derived creation did not alter source identity.
     fn stored_session(&self, id: &AgentSessionId) -> AgentSession {
         self.state
             .lock()
@@ -264,7 +264,7 @@ impl MemoryAgentWorkspace {
             .clone()
     }
 
-    /// 读取真实 provider document 状态，用于证明派生的新会话没有旧 CLI session ID。
+    /// Read the real provider document state, proving the derived new session has no legacy CLI session ID.
     fn stored_provider(&self, id: &AgentSessionId) -> AgentProviderSessionStatus {
         self.state
             .lock()
@@ -276,7 +276,7 @@ impl MemoryAgentWorkspace {
             .clone()
     }
 
-    /// 注入一次 checkpoint prepare 结果，覆盖拒绝与写后回执未知两种无 PTY 路径。
+    /// Inject one checkpoint prepare result, covering both rejection and post-write unknown-receipt paths without a PTY.
     ///
     /// @author kongweiguang
     fn set_next_prepare(&self, behavior: PrepareBehavior) {
@@ -286,7 +286,7 @@ impl MemoryAgentWorkspace {
             .next_prepare = behavior;
     }
 
-    /// 让 prepare 在 durable 写入后取消原 caller，稳定覆盖 ACK 与取消并发的准入竞态。
+    /// Let prepare cancel the original caller after the durable write, stably covering the admission race between ACK and cancellation.
     ///
     /// @author kongweiguang
     fn cancel_caller_after_next_prepare(&self, cancellation: CancellationToken) {
@@ -296,7 +296,7 @@ impl MemoryAgentWorkspace {
             .cancel_caller_after_prepare = Some(cancellation);
     }
 
-    /// 注入 clear 成功后的一次性读回故障，确认下一轮显式核对能安全结束 committed pending。
+    /// Inject a one-shot readback failure after clear success, confirming the next explicit verification can safely close committed pending.
     ///
     /// @author kongweiguang
     fn set_next_clear_readback_unknown(&self) {
@@ -306,7 +306,7 @@ impl MemoryAgentWorkspace {
             .next_clear = ClearBehavior::AcceptWithUnknownReadback;
     }
 
-    /// 返回当前 durable marker 副本，用于验证状态未因重启或替代 owner 被清除。
+    /// Return a copy of the current durable marker, verifying state was not cleared by restart or substitute owner.
     ///
     /// @author kongweiguang
     fn resume_checkpoint(&self, id: &AgentSessionId) -> Option<AgentResumeCheckpointSnapshot> {
@@ -318,7 +318,7 @@ impl MemoryAgentWorkspace {
             .cloned()
     }
 
-    /// 向隔离 workspace 加入一条额外历史记录，供筛选与派生用例复用真实服务。
+    /// Add one extra history record to the isolated workspace for filter and derivative cases to reuse the real service.
     ///
     /// @author kongweiguang
     fn insert_history_session(&self, session: AgentSession, provider: AgentProviderSession) {
@@ -344,7 +344,7 @@ impl MemoryAgentWorkspace {
         );
     }
 
-    /// 注入持久会话全表枚举的损坏历史，验证 endpoint 同步不再为此读取无关目录。
+    /// Inject a corrupted record into the full persistent-session enumeration, verifying endpoint sync no longer reads unrelated catalogs for this.
     ///
     /// @author kongweiguang
     fn fail_session_enumeration(&self) {
@@ -354,7 +354,7 @@ impl MemoryAgentWorkspace {
             .fail_session_enumeration = true;
     }
 
-    /// 指定准确 ID 的若干次读取失败，用于模拟仍被终端持有的 live workspace 损坏。
+    /// Specify exact-ID read failures to simulate corruption of a live workspace still held by a terminal.
     ///
     /// @author kongweiguang
     fn fail_session_reads(&self, id: &AgentSessionId, times: usize) {
@@ -365,7 +365,7 @@ impl MemoryAgentWorkspace {
             .insert(id.as_str().to_owned(), times);
     }
 
-    /// 返回 endpoint context 的提交次数，用于确认失败 owner 不连累其他活动会话。
+    /// Return the endpoint context commit count, confirming a failing owner never affects other active sessions.
     ///
     /// @author kongweiguang
     fn endpoint_write_count(&self, id: &AgentSessionId) -> usize {
@@ -380,8 +380,8 @@ impl MemoryAgentWorkspace {
             .unwrap_or_default()
     }
 
-    /// 改变隔离仓储里的会话状态并推进 revision，验证非 Active 会话在真实 snapshot 写入门禁前被拒绝。
-    /// 只服务于本文件的失败分支，不模拟 provider 或恢复材料的变化。
+    /// Change session state and advance revision in the isolated repository, verifying non-Active sessions are rejected before the real snapshot write gate.
+    /// Serve only the failure branches of this file; never simulate provider or recovery-material changes.
     ///
     /// @author kongweiguang
     fn set_session_status(&self, id: &AgentSessionId, status: AgentSessionStatus) {
@@ -400,12 +400,12 @@ impl MemoryAgentWorkspace {
 
 #[async_trait]
 impl AgentWorkspaceRepository for MemoryAgentWorkspace {
-    /// 返回隔离测试路径，避免测试探测或创建正式 `.kerminal` 目录。
+    /// Return the isolated test path, preventing the test from probing or creating the formal `.kerminal` directory.
     fn workspace_root(&self) -> String {
         "C:/fixture/.kerminal".to_owned()
     }
 
-    /// 新建历史派生用例返回当前平台的绝对假路径，不创建实际目录或触碰用户数据。
+    /// New history-derivation cases return an absolute fake path for the current platform, creating no actual directory and touching no user data.
     ///
     /// @author kongweiguang
     async fn create_session_root(
@@ -420,7 +420,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
             .into_owned())
     }
 
-    /// 本测试保留所有注入的 fixture，不执行 workspace 回滚。
+    /// This test keeps all injected fixtures and performs no workspace rollback.
     async fn rollback_created_session_root(
         &self,
         agent_session_id: AgentSessionId,
@@ -435,8 +435,8 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         Ok(())
     }
 
-    /// 按会话身份注入有限次数的读取失败，避免失败样本影响其他活动会话的清理断言。
-    /// 优先处理一次性取消，以模拟提交 ACK 之后存储读回被中断。
+    /// Inject a bounded number of read failures by session identity, preventing failure samples from affecting cleanup assertions of other active sessions.
+    /// Prioritize one-shot cancellation to simulate storage readback interruption after the commit ACK.
     ///
     /// @author kongweiguang
     async fn read_session(
@@ -469,7 +469,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
             .ok_or_else(|| AppError::not_found("Agent fixture session not found"))
     }
 
-    /// endpoint 初始化只需枚举固定的一个持久会话。
+    /// Endpoint initialization only needs to enumerate the single fixed persistent session.
     async fn list_sessions(
         &self,
         _cancellation: CancellationToken,
@@ -486,7 +486,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         Ok(state.sessions.values().cloned().collect())
     }
 
-    /// 返回同一隔离仓储保存的 context 正文，避免测试仅断言内存投影而漏掉实际序列化结果。
+    /// Return the context content saved by the same isolated repository, so tests do not assert only in-memory projection and miss actual serialization.
     ///
     /// @author kongweiguang
     async fn read_document(
@@ -520,7 +520,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         })
     }
 
-    /// 返回 provider 的同一读取快照，确保恢复判定比较 session/provider 成对状态。
+    /// Return the same provider read snapshot, ensuring recovery judgement compares paired session/provider state.
     async fn read_provider_session(
         &self,
         agent_session_id: AgentSessionId,
@@ -537,7 +537,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
             .ok_or_else(|| AppError::not_found("Agent fixture provider not found"))
     }
 
-    /// 先按 session/provider 双 revision CAS 持久化恢复意图，unknown 回执保留 marker 并禁止 CLI 创建。
+    /// First persist recovery intent with session/provider dual-revision CAS; an unknown receipt keeps the marker and forbids CLI creation.
     ///
     /// @author kongweiguang
     async fn prepare_resume_checkpoint(
@@ -611,7 +611,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         Ok(prepared)
     }
 
-    /// 只将与 durable Prepared snapshot 完全匹配的原始 typed 意图提交一次，并保留部分提交作为 Unknown。
+    /// Commit only once the raw typed intent exactly matches the durable Prepared snapshot, keeping partial commits as Unknown.
     ///
     /// @author kongweiguang
     async fn commit_resume_checkpoint(
@@ -695,7 +695,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         Ok(committed)
     }
 
-    /// 返回 checkpoint 原始 CAS snapshot；hard-restart 用例复用同一仓储来模拟磁盘留存。
+    /// Return the raw checkpoint CAS snapshot; the hard-restart case reuses the same repository to simulate disk persistence.
     ///
     /// @author kongweiguang
     async fn read_resume_checkpoint(
@@ -718,7 +718,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
             .cloned())
     }
 
-    /// 对齐真实仓储：marker CAS 外再按 phase 对两份文档 revision 做锁内清理 CAS。
+    /// Align with the real repository: outside marker CAS, also perform in-lock cleanup CAS on the two document revisions by phase.
     ///
     /// @author kongweiguang
     async fn clear_resume_checkpoint(
@@ -770,7 +770,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         Ok(())
     }
 
-    /// 单独 provider 更新不属于本 fixture；恢复只覆盖 session/provider 同批 journal 写入。
+    /// Standalone provider updates are outside this fixture; recovery only covers the session/provider journal batch write.
     ///
     /// @author kongweiguang
     async fn write_provider_session(
@@ -783,7 +783,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
         unused_port()
     }
 
-    /// 注入一次冲突、部分提交或 ACK 后读回取消，区分未提交与已经越过提交边界的结果。
+    /// Inject one conflict, partial commit, or post-ACK readback cancellation, distinguishing uncommitted from past-commit-boundary outcomes.
     ///
     /// @author kongweiguang
     async fn write_documents(
@@ -796,8 +796,8 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
             .state
             .lock()
             .expect("Agent workspace test mutex should not be poisoned");
-        // 恢复前的运行时文档刷新不是 checkpoint 事务，不应消费为 commit 预备的
-        // CAS/ACK 行为；只有含 Session/Provider 的整批写入才代表提交边界。
+        // Pre-recovery runtime document refresh is not a checkpoint transaction and should not consume the
+        // CAS/ACK behavior reserved for commit preparation; only the whole batch write containing Session/Provider marks the commit boundary.
         let is_checkpoint_transaction = documents.iter().any(|document| {
             matches!(
                 document.kind,
@@ -835,7 +835,7 @@ impl AgentWorkspaceRepository for MemoryAgentWorkspace {
     }
 }
 
-/// 按文档类型推进隔离快照并留存首次 Session 写入与受管 context，验证稳定身份落盘时序。
+/// Advance isolated snapshots by document type and retain the first Session write plus managed context, verifying stable identity persistence order.
 ///
 /// @author kongweiguang
 fn apply_documents(
@@ -909,8 +909,8 @@ fn apply_documents(
                     .or_default() += 1;
             }
             (kind, AgentWorkspaceDocumentContent::Text(contents)) if include_provider => {
-                // 所有受管文本（说明、provider MCP 配置、目标/快照 context）走同一快照表，
-                // 恢复回归才能直接核对 provider 原生配置是否已更新。
+                // All managed text (instructions, provider MCP configuration, target/snapshot context) goes through the same snapshot table,
+                // so recovery regression can directly verify whether the provider-native configuration was updated.
                 state.context_documents.insert(
                     (agent_session_id.to_owned(), *kind),
                     crate::agents::AgentWorkspaceDocumentSnapshot {
@@ -929,8 +929,8 @@ fn apply_documents(
     receipts
 }
 
-/// 历史目录中的一条损坏记录不能让关闭时的 endpoint 清理永远卡在同步阶段。
-/// 终端列表已经给出当前 owner，服务必须绕开全表枚举并仍真实清空活动会话。
+/// One corrupted record in the history catalog must never leave endpoint cleanup stuck in the sync phase forever.
+/// The terminal list already provides the current owner; the service must bypass full enumeration and still really clear active sessions.
 #[tokio::test]
 async fn stop_sync_ignores_corrupt_historical_session_enumeration() {
     let agent_session_id = AgentSessionId::new();
@@ -979,7 +979,7 @@ async fn stop_sync_ignores_corrupt_historical_session_enumeration() {
     assert!(saved["endpoint"].is_null());
 }
 
-/// 真正由运行中终端持有的 workspace 读取失败仍是错误，但不能连累其他 live owner。
+/// Read failures of a workspace genuinely held by a running terminal remain errors but must not affect other live owners.
 #[tokio::test]
 async fn stop_sync_reports_live_workspace_failure_without_blocking_other_owners() {
     let failed_id = AgentSessionId::new();
@@ -1057,8 +1057,8 @@ async fn stop_sync_reports_live_workspace_failure_without_blocking_other_owners(
     assert_eq!(workspace.endpoint_write_count(&failed_id), 0);
 }
 
-/// 目标上下文刷新会把兼容读取到的全局地址重建为 scoped 路径；停止后 listener
-/// 不再可用，因此回读受管文件确认 endpoint 被清空。
+/// Target-context refresh rebuilds compatible-read global addresses into scoped paths; after stop the listener
+/// is no longer available, so readback of the managed file confirms the endpoint was cleared.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1125,8 +1125,8 @@ async fn current_endpoint_context_is_refreshed_to_scoped_path_and_stop_sync_clea
     assert!(saved["endpoint"].is_null());
 }
 
-/// 恢复前必须刷新旧全局地址/旧端口的运行时文档，同时不改写 Session/Provider，
-/// 让 checkpoint 的 CAS 基线和用户配置内容都保持有效。
+/// Before recovery, refresh runtime documents with old global addresses/old ports while leaving Session/Provider untouched,
+/// keeping both the checkpoint CAS baseline and user configuration content valid.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1212,7 +1212,7 @@ async fn resume_refreshes_legacy_runtime_documents_before_cli_start() {
     assert!(instructions.contains(&expected));
 }
 
-/// 恢复结果未决时上下文不得回写，旧身份头仍给出迁移诊断并保留原文。
+/// Context must not be written back while the recovery outcome is undecided; the legacy identity header still provides migration diagnostics and preserves raw content.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1265,7 +1265,7 @@ async fn target_context_rejects_legacy_snake_case_context_headers_during_recover
     );
 }
 
-/// 删除历史记录只做本地状态转换；MCP listener 未启动时也必须成功且不改写上下文文档。
+/// Deleting a history record only performs a local state transition; it must succeed even when the MCP listener is not started and never rewrite context documents.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1318,7 +1318,7 @@ async fn archive_without_mcp_endpoint_keeps_history_and_workspace_context() {
     );
 }
 
-/// 旧 scoped endpoint 在迁移前仍失败闭合，停止同步不能绕过校验并覆盖原文档。
+/// Legacy scoped endpoints still fail closed before migration; stopping sync must not bypass validation and overwrite the original document.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1371,12 +1371,12 @@ async fn stop_sync_preserves_an_unmigrated_scoped_endpoint_for_recovery() {
     assert_eq!(saved["endpoint"].as_str(), Some(endpoint.as_str()));
 }
 
-/// 配置读取在 builtin provider resume 中不参与路径选择，测试若意外访问则失败闭合。
+/// Config reads do not participate in path selection for builtin provider resume; the test fails closed on unexpected access.
 struct UnusedConfigurationRepository;
 
 #[async_trait]
 impl SettingsRepository for UnusedConfigurationRepository {
-    /// 恢复用例使用 provider.toml 快照，不读取当前 selected launcher 设置。
+    /// Recovery cases use provider.toml snapshots and never read the current selected launcher settings.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         Ok(VersionedSettings {
             settings: SettingsSnapshot::default(),
@@ -1384,7 +1384,7 @@ impl SettingsRepository for UnusedConfigurationRepository {
         })
     }
 
-    /// 本用例只读配置，不允许测试假仓储伪造设置保存成功。
+    /// This use case only reads configuration; no test fake may forge settings-save success.
     async fn save_settings(
         &self,
         _settings: SettingsSnapshot,
@@ -1396,7 +1396,7 @@ impl SettingsRepository for UnusedConfigurationRepository {
 
 #[async_trait]
 impl ConfigurationRepository for UnusedConfigurationRepository {
-    /// 仅满足 PreferencesService 构造约束；此恢复路径不改配置状态。
+    /// Only satisfies PreferencesService construction constraints; this recovery path never changes configuration state.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationRecoveryState {
             mode: ConfigurationMode::ReadWrite,
@@ -1404,12 +1404,12 @@ impl ConfigurationRepository for UnusedConfigurationRepository {
         }
     }
 
-    /// 本测试不读取文件化设置。
+    /// This test never reads file-based settings.
     async fn read(&self, _path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         unused_port()
     }
 
-    /// 本测试不写入正式配置文件。
+    /// This test never writes formal configuration files.
     async fn write(
         &self,
         _path: ConfigDocumentPath,
@@ -1419,7 +1419,7 @@ impl ConfigurationRepository for UnusedConfigurationRepository {
         unused_port()
     }
 
-    /// 保留默认指南状态，不把设置指南纳入 Agent 恢复测试。
+    /// Keep the default guide state; the settings guide is not part of Agent recovery tests.
     fn configuration_guide_status(&self) -> ConfigurationGuideStatus {
         ConfigurationGuideStatus::Current
     }
@@ -1437,7 +1437,7 @@ struct MemorySessions {
 }
 
 impl MemorySessions {
-    /// 固定 live owner 和 generation，并记录到唯一 Agent writer 的提交次数。
+    /// Pin the live owner and generation, recording commit counts to the single Agent writer.
     ///
     /// @author kongweiguang
     fn new(
@@ -1457,12 +1457,12 @@ impl MemorySessions {
         }
     }
 
-    /// 返回唯一 Agent writer 调用数，验证拒绝路径从未触达输入边界。
+    /// Return the single Agent writer call count, verifying the rejection path never reached the input boundary.
     fn write_count(&self) -> usize {
         self.writes.load(Ordering::SeqCst)
     }
 
-    /// 返回 writer 收到的精确确认文本，用于锁定多行内容未被应用层重写。
+    /// Return the exact confirmation text received by the writer, locking that multiline content was not rewritten by the application layer.
     fn submitted_text(&self) -> Vec<String> {
         self.written_text
             .lock()
@@ -1470,14 +1470,14 @@ impl MemorySessions {
             .clone()
     }
 
-    /// 返回 PTY manager 的真实 create 调用数，验证 prepare 前不触发任何 provider 副作用。
+    /// Return the real PTY manager create call count, verifying no provider side effects before prepare.
     ///
     /// @author kongweiguang
     fn create_count(&self) -> usize {
         self.create_count.load(Ordering::SeqCst)
     }
 
-    /// 返回被测试 session adapter 接受的 IDs，锁定 checkpoint 与 PTY 使用同一预分配身份。
+    /// Return IDs accepted by the tested session adapter, locking checkpoint and PTY use the same pre-allocated identity.
     ///
     /// @author kongweiguang
     fn created_session_ids(&self) -> Vec<SessionId> {
@@ -1487,8 +1487,8 @@ impl MemorySessions {
             .clone()
     }
 
-    /// 为目标上下文用例配置可读的纯文本输出；未配置的会话仍走 unused_port，
-    /// 保证旧用例不会因新增 fake 能力而误读默认空快照。
+    /// Configure readable plain-text output for target-context cases; unconfigured sessions still use unused_port,
+    /// ensuring legacy cases never misread the default empty snapshot because of the new fake capability.
     ///
     /// @author kongweiguang
     fn set_snapshot_text(&self, session_id: &SessionId, text: &str) {
@@ -1498,7 +1498,7 @@ impl MemorySessions {
             .insert(session_id.clone(), text.to_owned());
     }
 
-    /// 改变已登记终端的生命周期，覆盖 Agent CLI 不在 Running 与显式目标已退出的真实服务分支。
+    /// Change the lifecycle of a registered terminal, covering real service branches where the Agent CLI is not Running or the explicit target has exited.
     ///
     /// @author kongweiguang
     fn set_lifecycle(&self, session_id: &SessionId, lifecycle: SessionLifecycle) {
@@ -1513,7 +1513,7 @@ impl MemorySessions {
         session.lifecycle = lifecycle;
     }
 
-    /// 移除终端以模拟显式目标已不存在；真实服务必须返回 not_found，不能用首选 A 补位。
+    /// Remove the terminal to simulate an explicit target no longer existing; the real service must return not_found, never falling back to preferred A.
     ///
     /// @author kongweiguang
     fn remove(&self, session_id: &SessionId) {
@@ -1526,7 +1526,7 @@ impl MemorySessions {
 
 #[async_trait]
 impl SessionService for MemorySessions {
-    /// 既有 session 用例不会通过这个假端口创建另一个 transport。
+    /// Existing session cases never create another transport through this fake port.
     async fn create(
         &self,
         _request: CreateSessionRequest,
@@ -1534,7 +1534,7 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// resume 真实路径在这里创建唯一 Agent owner，并返回有界测试终端信息。
+    /// The real resume path creates the unique Agent owner here and returns bounded test terminal information.
     ///
     /// @author kongweiguang
     async fn create_cancellable(
@@ -1565,7 +1565,7 @@ impl SessionService for MemorySessions {
         Ok(session)
     }
 
-    /// 只接受 service 预分配的 exact session ID，使 fake 覆盖 marker-before-PTY 的所有权契约。
+    /// Accept only the exact pre-allocated session ID, making the fake cover the marker-before-PTY ownership contract.
     ///
     /// @author kongweiguang
     async fn create_with_session_id(
@@ -1597,7 +1597,7 @@ impl SessionService for MemorySessions {
         Ok(session)
     }
 
-    /// endpoint 与 Agent use case 仅查询固定 live session 列表。
+    /// Endpoint and Agent use cases only query the fixed live session list.
     async fn list(
         &self,
         filter: SessionFilter,
@@ -1622,17 +1622,17 @@ impl SessionService for MemorySessions {
             .collect())
     }
 
-    /// 本用例不读取进程 PID 或 shell integration 元数据。
+    /// This use case never reads process PID or shell integration metadata.
     async fn runtime_metadata(&self, _session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
         unused_port()
     }
 
-    /// 此测试不通过 raw bytes 写入终端。
+    /// This test never writes to terminals via raw bytes.
     async fn write(&self, _session_id: SessionId, _bytes: Vec<u8>) -> AppResult<()> {
         unused_port()
     }
 
-    /// 不匹配的 UI 输入通道不能冒充 Agent 已确认提交。
+    /// A mismatched UI input channel cannot impersonate an Agent confirmation submission.
     async fn write_input(
         &self,
         _session_id: SessionId,
@@ -1641,7 +1641,7 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// UI 命令行提交必须经过绑定与 generation 准入；此 fake 不模拟该生产写入边界。
+    /// UI command-line submission must pass binding and generation admission; this fake does not model that production write boundary.
     ///
     /// @author kongweiguang
     async fn submit_ui_command_line(
@@ -1653,12 +1653,12 @@ impl SessionService for MemorySessions {
         ))
     }
 
-    /// application orchestration 不改终端尺寸。
+    /// Application orchestration never changes terminal dimensions.
     async fn resize(&self, _session_id: SessionId, _size: TerminalSize) -> AppResult<()> {
         unused_port()
     }
 
-    /// 本测试不构造 GPUI 渲染快照。
+    /// This test never constructs GPUI render snapshots.
     async fn render_snapshot(
         &self,
         _session_id: SessionId,
@@ -1667,7 +1667,7 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// 本测试不更改终端颜色。
+    /// This test never changes terminal colors.
     async fn set_palette(
         &self,
         _session_id: SessionId,
@@ -1676,7 +1676,7 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// 本测试不更改 scrollback 限额。
+    /// This test never changes scrollback limits.
     async fn set_scrollback_limit(
         &self,
         _session_id: SessionId,
@@ -1685,8 +1685,8 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// 只有显式配置过的终端才返回纯文本，让真实 target_context 能读取 A 的快照；
-    /// 未配置的旧用例继续走 unused_port，避免悄悄改变既有失败语义。
+    /// Only explicitly configured terminals return plain text, allowing the real target_context to read A snapshot;
+    /// unconfigured legacy cases keep using unused_port, avoiding silently changing existing failure semantics.
     ///
     /// @author kongweiguang
     async fn plaintext_snapshot(
@@ -1714,12 +1714,12 @@ impl SessionService for MemorySessions {
         })
     }
 
-    /// 本测试不滚动终端视口。
+    /// This test never scrolls the terminal viewport.
     async fn scroll(&self, _session_id: SessionId, _request: ScrollRequest) -> AppResult<()> {
         unused_port()
     }
 
-    /// 此 fake 不维护可见终端视口，避免测试误把普通滚动当作绑定滚动。
+    /// This fake maintains no visible terminal viewport, preventing the test from mistaking plain scrolling for bound scrolling.
     ///
     /// @author kongweiguang
     async fn scroll_ui(
@@ -1730,7 +1730,7 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// 本测试不变更文本选择。
+    /// This test never changes text selection.
     async fn set_selection(
         &self,
         _session_id: SessionId,
@@ -1739,12 +1739,12 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// 本测试不提取当前选择文本。
+    /// This test never extracts current selection text.
     async fn selected_text(&self, _session_id: SessionId) -> AppResult<Option<String>> {
         unused_port()
     }
 
-    /// 本测试不搜索 scrollback。
+    /// This test never searches scrollback.
     async fn search(
         &self,
         _session_id: SessionId,
@@ -1753,7 +1753,7 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// 本用例不重连远程 session。
+    /// This use case never reconnects remote sessions.
     async fn reconnect_cancellable(
         &self,
         _session_id: SessionId,
@@ -1762,12 +1762,12 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// Agent session 关闭属于生命周期测试范围之外。
+    /// Agent session closing is outside the scope of lifecycle tests.
     async fn close(&self, _session_id: SessionId) -> AppResult<()> {
         unused_port()
     }
 
-    /// 本测试不触发带 deadline 的终端清理。
+    /// This test never triggers terminal cleanup with a deadline.
     async fn close_until(
         &self,
         _session_id: SessionId,
@@ -1776,17 +1776,17 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// 本测试不关闭应用级终端集合。
+    /// This test never closes application-level terminal sets.
     async fn close_all(&self) -> AppResult<()> {
         unused_port()
     }
 
-    /// 本测试不运行 session watch 消费循环。
+    /// This test never runs the session watch consumption loop.
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         unused_port()
     }
 
-    /// 本测试不执行另一类受管 shell 命令。
+    /// This test never executes another class of managed shell command.
     async fn execute_shell_command(
         &self,
         _request: ShellCommandRequest,
@@ -1795,7 +1795,7 @@ impl SessionService for MemorySessions {
         unused_port()
     }
 
-    /// 提供带 session generation 的真实命令块查询边界供 Agent 用例复核。
+    /// Provide a real command-chunk query boundary with session generation for Agent use-case verification.
     async fn command_block_snapshot(
         &self,
         session_id: SessionId,
@@ -1809,7 +1809,7 @@ impl SessionService for MemorySessions {
         })
     }
 
-    /// 只在应用完成状态核对后计数提交；未知 ACK 返回 typed error 且不在 service 内重放。
+    /// Count submissions only after application completes state verification; unknown ACK returns a typed error and is never replayed inside the service.
     async fn write_agent_submission(
         &self,
         request: crate::sessions::AgentTerminalSubmissionRequest,
@@ -1832,7 +1832,7 @@ impl SessionService for MemorySessions {
     }
 }
 
-/// 以当前格式的显式全局归属构造隔离 Agent，不读取机器上的 CLI 或用户配置。
+/// Construct an isolated Agent with explicit global ownership in the current format, reading neither CLI nor user configuration on the machine.
 ///
 /// @author kongweiguang
 fn active_agent(agent_session_id: AgentSessionId, status: AgentSessionStatus) -> AgentSession {
@@ -1861,7 +1861,7 @@ fn active_agent(agent_session_id: AgentSessionId, status: AgentSessionStatus) ->
     .expect("Agent fixture must satisfy the domain invariants")
 }
 
-/// 为 builtin Codex 固定有效恢复元数据，避免解析当前 selected/custom 配置。
+/// Pin valid recovery metadata for builtin Codex, avoiding parsing current selected/custom configuration.
 fn codex_provider_session() -> AgentProviderSession {
     AgentProviderSession {
         schema_version: 1,
@@ -1873,7 +1873,7 @@ fn codex_provider_session() -> AgentProviderSession {
     }
 }
 
-/// 为 Custom 历史提供与原启动定义相符的 provider 文件快照。
+/// Provide a provider file snapshot matching the original launch definition for Custom history.
 ///
 /// @author kongweiguang
 fn custom_provider_session() -> AgentProviderSession {
@@ -1887,7 +1887,7 @@ fn custom_provider_session() -> AgentProviderSession {
     }
 }
 
-/// 构造一个可独立派生的 Custom 历史，不接触真实 CLI 或用户安装路径。
+/// Construct an independently derivable Custom history without touching real CLI or user installation paths.
 ///
 /// @author kongweiguang
 fn custom_history_agent(agent_session_id: AgentSessionId) -> AgentSession {
@@ -1921,7 +1921,7 @@ fn custom_history_agent(agent_session_id: AgentSessionId) -> AgentSession {
     .expect("custom history fixture must satisfy domain invariants")
 }
 
-/// 在 restore 校验后固定历史 scope 与 target 身份，避免测试绕过领域不变量。
+/// Pin legacy scope and target identity after restore validation, preventing tests from bypassing domain invariants.
 ///
 /// @author kongweiguang
 fn agent_with_history_binding(
@@ -1948,7 +1948,7 @@ fn agent_with_history_binding(
     .expect("history binding fixture must satisfy domain invariants")
 }
 
-/// 构造可用于历史筛选的 stale target；它只作为稳定身份，不要求活动终端存在。
+/// Construct a stale target usable for history filtering; it serves only as a stable identity and requires no active terminal.
 ///
 /// @author kongweiguang
 fn stale_target(reference: &str) -> AgentTargetBinding {
@@ -1959,7 +1959,7 @@ fn stale_target(reference: &str) -> AgentTargetBinding {
     binding
 }
 
-/// 创建仅用于恢复与发送用例的服务，workspace/session ports 都留在隔离内存中。
+/// Create a service used only for recovery and send cases, keeping workspace/session ports in isolated memory.
 fn agent_service(
     workspace: Arc<MemoryAgentWorkspace>,
     sessions: Arc<MemorySessions>,
@@ -1970,7 +1970,7 @@ fn agent_service(
     AgentSessionService::new(sessions, workspace, preferences)
 }
 
-/// 构造 owner、lifecycle 与目标均显式的终端记录，防止测试绕过身份字段。
+/// Build terminal records with explicit owner, lifecycle, and target, preventing tests from bypassing identity fields.
 fn terminal_info(
     session_id: SessionId,
     owner: SessionOwner,
@@ -1991,7 +1991,7 @@ fn terminal_info(
     }
 }
 
-/// 创建 generation 可控的在线 Agent writer fixture，初始状态不含 pending 恢复。
+/// Create an online Agent writer fixture with controllable generation and no pending recovery initially.
 fn submission_fixture(
     status: AgentSessionStatus,
     owner_matches: bool,
@@ -2034,7 +2034,7 @@ fn submission_fixture(
     )
 }
 
-/// 生成可直接提交的多行文本请求，固定 AgentId、TerminalId 与预览 generation。
+/// Generate directly submittable multiline text requests, pinning AgentId, TerminalId, and preview generation.
 fn submission_request(
     agent_session_id: AgentSessionId,
     terminal_session_id: SessionId,
@@ -2049,14 +2049,14 @@ fn submission_request(
     }
 }
 
-/// 标记本测试不会调用的 application port，意外走到时立即失败。
+/// Mark application ports this test never calls, failing immediately if reached unexpectedly.
 ///
 /// @author kongweiguang
 fn unused_port<T>() -> AppResult<T> {
     Err(AppError::unsupported("unused Agent submission test port"))
 }
 
-/// CAS 冲突后旧 session 与新 CLI 并存时必须阻止提交；完整读回后同一 owner 才可提交一次。
+/// After a CAS conflict, old session and new CLI coexist so submission must be blocked; only after full readback may the same owner submit once.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2194,7 +2194,7 @@ async fn pending_resume_blocks_then_readback_allows_one_exact_submission() {
     assert!(service.pending_resume(&agent_session_id).await.is_none());
 }
 
-/// 写盘已 ACK 后读回取消必须返回待核对 owner，不能把真实已启动会话伪装为取消成功。
+/// A readback cancellation after the disk write was ACKed must return an owner pending verification; never disguise a genuinely started session as cancel success.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2251,7 +2251,7 @@ async fn post_commit_readback_cancellation_retains_owner_until_explicit_reconcil
     );
 }
 
-/// 原 owner 停止后缺少 Running owner 证明时保持 Unknown，任何恢复入口都不得启动第二个 CLI。
+/// When the original owner stopped and no Running owner proof exists, stay Unknown; no recovery entry may launch a second CLI.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2318,7 +2318,7 @@ async fn stopped_pending_owner_reconciles_without_starting_another_cli() {
     assert!(workspace.resume_checkpoint(&id).is_some());
 }
 
-/// Prepare 拒绝或 ACK 未知时不得开启 PTY；未知 marker 必须阻断后续普通 resume。
+/// Never open a PTY when Prepare is rejected or ACK is unknown; an unknown marker must block subsequent normal resume.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2383,7 +2383,7 @@ async fn resume_prepare_failure_or_unknown_never_creates_a_terminal() {
     }
 }
 
-/// prepare 后取消保持 NotAdmitted；显式核对只清理原事务，之后的用户继续操作才启动 CLI。
+/// Cancellation after prepare keeps NotAdmitted; explicit verification only cleans the original transaction, and later explicit user continuation launches the CLI.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2459,7 +2459,7 @@ async fn resume_cancellation_after_prepare_clears_before_explicit_retry() {
     assert_eq!(sessions.created_session_ids().len(), 1);
     assert_ne!(sessions.created_session_ids()[0], historical_owner);
 }
-/// Session 或 provider 的任一基线改变，都阻止清理 NotAdmitted checkpoint。
+/// Any baseline change of Session or provider blocks cleanup of the NotAdmitted checkpoint.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2522,7 +2522,7 @@ async fn not_admitted_reconciliation_rejects_each_changed_base_revision() {
     }
 }
 
-/// 精确预留 ID 或其他仍活动的 Agent owner 都阻止 NotAdmitted checkpoint 清理。
+/// A precisely reserved ID or another still-active Agent owner blocks NotAdmitted checkpoint cleanup.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2585,7 +2585,7 @@ async fn not_admitted_reconciliation_rejects_reserved_id_or_live_agent_owner() {
     }
 }
 
-/// Clear ACK 后读回失败先保持 Unknown；后续显式核对仅凭同 RAM NotAdmitted 证据安全收敛。
+/// A readback failure after Clear ACK first stays Unknown; later explicit verification safely converges using same-RAM NotAdmitted evidence.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2637,7 +2637,7 @@ async fn not_admitted_clear_readback_failure_reconciles_without_starting_cli() {
     assert_eq!(sessions.create_count(), 0);
 }
 
-/// Clear ACK 后的短暂读回失败只报告 Unknown；下一次显式核对可凭原 revision 与 owner 安全收尾。
+/// A brief readback failure after Clear ACK only reports Unknown; the next explicit verification can safely finish using the original revision and owner.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2697,7 +2697,7 @@ async fn committed_resume_clear_readback_failure_recovers_without_opening_anothe
     assert_eq!(sessions.created_session_ids().len(), 1);
 }
 
-/// 新进程没有原 RAM typed 意图且 registry 没有 exact owner 时，保留 marker 并拒绝启动或重放。
+/// When the new process lacks the original RAM typed intent and the registry has no exact owner, keep the marker and refuse to start or replay.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2766,7 +2766,7 @@ async fn hard_restart_without_exact_owner_keeps_prepared_checkpoint_unknown() {
     assert_eq!(workspace.resume_checkpoint(&id), Some(marker));
 }
 
-/// 外部修改产生第三种基线时保持 Unknown 和原 owner，不能用恢复重试覆盖用户的新元数据。
+/// When external modification produces a third baseline, stay Unknown with the original owner; never overwrite user new metadata via recovery retry.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2840,7 +2840,7 @@ async fn reconciliation_preserves_external_session_changes_and_original_owner() 
     );
 }
 
-/// Starting 和 Closing 仍占有资源，不能被历史 Exited 条目遮挡后触发第二个 CLI。
+/// Starting and Closing still hold resources and must never be occluded by historical Exited entries to trigger a second CLI.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2891,7 +2891,7 @@ async fn resume_rejects_existing_starting_or_closing_owner() {
     }
 }
 
-/// 原 owner 已结束而另一个 owner 存活时，不把新 CLI 当成本事务，也不自动启动第三个。
+/// When the original owner ended and another owner is alive, treat the new CLI as outside this transaction and never auto-launch a third.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2953,7 +2953,7 @@ async fn reconciliation_retains_original_identity_when_live_owner_was_replaced()
     );
 }
 
-/// session 已部分落盘而 provider 未同步时返回 Unknown，不能将仍运行的 CLI 当作已确认。
+/// Return Unknown when the session is partially persisted but the provider is unsynced; never treat a still-running CLI as confirmed.
 #[tokio::test]
 async fn unknown_partial_resume_blocks_submission_without_touching_writer() {
     let agent_session_id = AgentSessionId::new();
@@ -3031,7 +3031,7 @@ async fn unknown_partial_resume_blocks_submission_without_touching_writer() {
     assert_eq!(sessions.write_count(), 0);
 }
 
-/// 只有 Active、精确 Agent owner 和当前 generation 可到达 writer；其它状态均零写入。
+/// Only Active, exact Agent owner, and current generation may reach the writer; all other states yield zero writes.
 #[tokio::test]
 async fn archived_stale_foreign_owner_and_stale_generation_never_reach_writer() {
     let (archived, archived_writer, archived_id, archived_terminal) = submission_fixture(
@@ -3082,7 +3082,7 @@ async fn archived_stale_foreign_owner_and_stale_generation_never_reach_writer() 
         TEST_SESSION_GENERATION,
         false,
     );
-    // fixture 使用独立业务 ID；foreign owner 与请求 ID 不相同，必须在 writer 前拒绝。
+    // The fixture uses a distinct business ID; the foreign owner differs from the request ID and must be rejected before the writer.
     let foreign_error = foreign
         .send_command_block_text(
             submission_request(
@@ -3120,7 +3120,7 @@ async fn archived_stale_foreign_owner_and_stale_generation_never_reach_writer() 
     assert_eq!(generation_writer.write_count(), 0);
 }
 
-/// writer ACK 未知透传给调用方且本用例只发起一次提交，禁止 service 自动重放。
+/// Writer ACK unknown is propagated to the caller and this case initiates only one submission; the service must never auto-replay.
 #[tokio::test]
 async fn unknown_writer_ack_is_returned_without_retry() {
     let (service, sessions, agent_session_id, terminal_session_id) = submission_fixture(
@@ -3147,7 +3147,7 @@ async fn unknown_writer_ack_is_returned_without_retry() {
     assert_eq!(sessions.submitted_text(), vec!["confirmed text".to_owned()]);
 }
 
-/// 当前视图按会话归属而非临时终端身份筛选；全部和归档仍隔离且计数准确。
+/// The current view filters by session ownership rather than transient terminal identity; All and Archived stay isolated with accurate counts.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -3318,7 +3318,7 @@ async fn history_modes_filter_by_scope_and_keep_archived_count() {
     assert_eq!(archived_view.archived_count, 1);
 }
 
-/// 标题更新以旧值做 CAS；冲突不会覆盖当前记录，且相同草稿可在读取后重试。
+/// Title updates perform CAS against the old value; conflicts never overwrite the current record, and the same draft may retry after readback.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -3368,7 +3368,7 @@ async fn title_rename_conflict_preserves_stored_value_and_can_retry() {
     assert_eq!(workspace.stored_session(&id).title, "reviewed title");
 }
 
-/// 从 Custom 历史新建一条新身份，验证新 target ID 在首次 workspace 提交时已存在。
+/// Derive a new identity from Custom history, verifying the new target ID already exists at first workspace submission.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -3678,7 +3678,7 @@ async fn target_binding_retry_keeps_identity_and_rejects_older_generation() {
     );
 }
 
-/// 同一 Tab 的 A/B 首选目标夹具；只保存测试需要的身份，避免用长元组掩盖每条断言来源。
+/// A/B preferred-target fixture for the same Tab; keep only the identities the test needs so long tuples do not obscure assertion sources.
 struct ContinuityTargets {
     service: AgentSessionService,
     workspace: Arc<MemoryAgentWorkspace>,
@@ -3692,8 +3692,8 @@ struct ContinuityTargets {
 
 const CONTINUITY_SNAPSHOT_LIMIT: usize = 4096;
 
-/// 构造真实 AgentSessionService 的三终端场景：Agent CLI、首选 A、同 Tab 另一 pane B。
-/// A/B 都必须是 Running 的 UI 终端，才能进入生产首选目标解析；快照文本只放在内存 fake 中。
+/// Build the three-terminal scenario of the real AgentSessionService: Agent CLI, preferred A, and another pane B in the same Tab.
+/// Both A and B must be Running UI terminals to enter production preferred-target resolution; snapshot text lives only in the in-memory fake.
 ///
 /// @author kongweiguang
 async fn continuity_targets() -> ContinuityTargets {
@@ -3766,8 +3766,8 @@ async fn continuity_targets() -> ContinuityTargets {
     }
 }
 
-/// 读取真实服务生成的受管 context 文档正文，只解析不修改；内存 workspace 不落盘，
-/// 因此这里覆盖的是服务实际生成的文档内容，而不是磁盘上的文件。
+/// Read the managed context document content generated by the real service, parse only without modifying; the in-memory workspace never writes to disk,
+/// so this covers the document content actually generated by the service rather than an on-disk file.
 ///
 /// @author kongweiguang
 fn context_json(
@@ -3781,8 +3781,8 @@ fn context_json(
     serde_json::from_str(&text).expect("context document should be valid JSON")
 }
 
-/// 通过真实 application service 记录显式目标输出；测试只替换 SessionService/workspace 端口，
-/// 不绕过 Active、Agent CLI Running、目标存在和脱敏/裁剪门禁。
+/// Record explicit target output through the real application service; the test only replaces SessionService/workspace ports,
+/// never bypassing Active, Agent CLI Running, target existence, or redaction/truncation gates.
 ///
 /// @author kongweiguang
 async fn record_terminal_output(
@@ -3806,8 +3806,8 @@ async fn record_terminal_output(
         .await
 }
 
-/// 显式记录 B 的快照只允许写 B 的来源元数据和输出；首选绑定仍为 A，重新读取
-/// target_context 必须按 A 刷新，而不是把 B 变成新的绑定。
+/// Explicitly recording B snapshot only allows writing B source metadata and output; preferred binding stays A, and re-reading
+/// target_context must refresh according to A instead of turning B into the new binding.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -3914,8 +3914,8 @@ async fn explicit_target_snapshot_keeps_preferred_a_and_target_context_refreshes
         &targets.agent_session_id,
         AgentWorkspaceDocumentKind::TerminalSnapshotContext,
     );
-    // `target_context` 以 None 表示“按首选绑定规则取快照来源”，文档层再回退到
-    // `session.target.terminal_session_id`，所以这里必须精确记录首选 A，而不是 B 或 null。
+    // `target_context` uses None to mean "take the snapshot source by preferred binding rules", and the document layer falls back to
+    // `session.target.terminal_session_id`, so the preferred A must be recorded exactly here, not B or null.
     assert_eq!(
         refreshed_document["targetTerminalSessionId"].as_str(),
         Some(targets.a_session_id.as_str()),
@@ -3958,8 +3958,8 @@ async fn explicit_target_snapshot_keeps_preferred_a_and_target_context_refreshes
     );
 }
 
-/// B 已退出或已不存在时，真实服务必须对显式目标返回 not_found；不能回退到首选 A，
-/// 也不能用失败请求覆盖上一次成功写入的 B 快照或改变 A 绑定。
+/// When B has exited or no longer exists, the real service must return not_found for the explicit target; it must not fall back to preferred A,
+/// nor overwrite the last successfully written B snapshot or change the A binding with a failing request.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -4041,8 +4041,8 @@ async fn exited_or_missing_explicit_target_returns_not_found_without_overwriting
     );
 }
 
-/// Agent CLI 不在 Running 或 session 非 Active 时，真实写入门禁必须拒绝；失败不得触碰
-/// 已成功写入的快照，也不得把首选绑定改成显式请求的目标。
+/// When the Agent CLI is not Running or the session is not Active, the real write gate must reject; failures must never touch
+/// already successfully written snapshots nor change the preferred binding to the explicit request target.
 ///
 /// @author kongweiguang
 #[tokio::test]

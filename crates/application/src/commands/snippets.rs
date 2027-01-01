@@ -1,4 +1,4 @@
-//! 片段正文准备：直接变量替换与保留的受管 shell 转义入口。
+//! Fragment text preparation: Direct variable substitution, as well as retaining the managed shell escape entries.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use regex::Regex;
 
 use super::{AppError, AppResult, CommandsService};
 
-/// 渲染器只支持经过审查的 POSIX shell 与 PowerShell 单参数转义规则。
+/// The renderer only supports approved POSIX shell and PowerShell single-parameter escape rules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnippetRenderDialect {
     Posix,
@@ -26,7 +26,7 @@ pub enum SnippetRenderDialect {
 }
 
 impl SnippetRenderDialect {
-    /// 只接受运行时已确认的 shell 方言，避免把 SSH 协议或未知 shell 猜成 POSIX。
+    /// Only accepts shell dialects that have been confirmed during runtime. This prevents the use of the SSH protocol or unknown shells as POSIX interfaces.
     ///
     /// @author kongweiguang
     pub fn from_trusted_shell(dialect: RemoteShellDialect) -> AppResult<Self> {
@@ -41,17 +41,20 @@ impl SnippetRenderDialect {
     }
 }
 
-/// 预览结果标注是否含用户输入的秘密，调用方据此禁止写入历史和遥测。
+/// Determine whether the preview results include secrets entered by the user. The caller can then decide whether to prohibit writes to the history and telemetry database.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SnippetRenderResult {
     pub command: String,
     pub sensitive: bool,
 }
 
-/// 直接发送按定义名替换的变量；未知或未提供的占位符保留原文，避免把不完整模板改写成别的命令。
+/// Send the variable that is replaced by its name directly. Placeholders that are unknown or not provided remain unchanged to avoid rewriting incomplete templates into other commands.
 ///
-/// 此路径刻意不推断目标平台、shell、scope 或变量类型，也不做 shell quoting；调用方负责把结果送入用户选定的终端。
-/// 占位符名称两侧空白与 main 保持一致；替换值不再扫描，避免用户值中的花括号触发递归展开。
+/// This path deliberately does not infer the target platform, shell, scope, or variable type, nor
+/// does it perform shell quoting. The caller is responsible for sending the results to the terminal
+/// selected by the user. The spacing around the placeholder names is consistent with that of the
+/// main element; no further checks are performed on the replacement values to avoid triggering
+/// recursive expansion due to curly braces in the user's values.
 ///
 /// @author kongweiguang
 pub fn direct_snippet_command(
@@ -100,7 +103,7 @@ pub fn direct_snippet_command(
     SnippetRenderResult { command, sensitive }
 }
 
-/// 从目录行复用同一直接替换逻辑；平台和 shell 元数据仅供展示，不参与是否可发送的判断。
+/// The same direct replacement logic is applied to directory entries. The platform and shell metadata are merely for display purposes only; they do not affect the decision regarding whether a message can be sent or not.
 ///
 /// @author kongweiguang
 pub fn direct_snippet_catalog_command(
@@ -114,7 +117,7 @@ pub fn direct_snippet_catalog_command(
 }
 
 impl CommandsService {
-    /// 读取用户片段并在本地渲染，变量值只停留在内存中并由领域策略约束。
+    /// Read the user's segments and render them locally. The variable values only remain in memory and are constrained by domain policies.
     pub async fn render_user_snippet(
         &self,
         snippet_id: String,
@@ -128,7 +131,7 @@ impl CommandsService {
         render_snippet_definition(&definition, &values, dialect)
     }
 
-    /// 按明确会话校验片段作用域，并从 session runtime 读取已确认方言，不按 SSH 类型推断 shell。
+    /// Use a clear session-based verification mechanism for the scope of the fragment. Read the confirmed dialect from the session runtime. Do not use SSH type to infer the shell.
     pub async fn render_snippet_for_session(
         &self,
         snippet_id: String,
@@ -145,7 +148,7 @@ impl CommandsService {
         render_snippet_definition(&definition, &values, dialect)
     }
 
-    /// 渲染只读 catalog 的内置定义；由应用层复用同一作用域校验，避免 UI 绕过领域边界。
+    /// Render the built-in definitions of read-only catalogs; reuse the same validation scope at the application layer to prevent the UI from bypassing domain boundaries.
     pub async fn render_definition_for_session(
         &self,
         definition: SnippetDefinition,
@@ -158,7 +161,7 @@ impl CommandsService {
         render_snippet_definition(&definition, &values, dialect)
     }
 
-    /// 片段填入或执行前复核真实 runtime owner 与运行代次，阻止旧 session id 转绑到重连实例。
+    /// Before filling in or executing the segments, it is necessary to verify the actual runtime owner and generation. This prevents the old session ID from being reattached to the reconnection instance.
     ///
     /// @author kongweiguang
     pub async fn render_snippet_for_binding(
@@ -188,7 +191,7 @@ impl CommandsService {
         render_snippet_definition(definition, values, dialect)
     }
 
-    /// 只从 runtime context 取方言；metadata 缺失或未知时拒绝生成可能错误引用的命令。
+    /// Only the dialect information from the runtime context is used. If the metadata is missing or unknown, the command will be rejected to avoid possible errors in references.
     ///
     /// @author kongweiguang
     async fn trusted_render_dialect(
@@ -206,7 +209,7 @@ impl CommandsService {
     }
 }
 
-/// 检查 Local/SSH 作用域，并拒绝无法从当前会话证明的 workspace 或 host-group 绑定。
+/// Check the Local/SSH scope and reject any workspace or host-group bindings that cannot be proven from the current session.
 fn validate_snippet_session(
     definition: &SnippetDefinition,
     session: &SessionInfo,
@@ -252,7 +255,7 @@ fn validate_snippet_session(
     Ok(())
 }
 
-/// 将双花括号模板替换为类型校验后的值，任何缺失或额外变量都在执行前失败。
+/// Replace the double curly brace template with the value obtained from the type verification. Any missing or extra variables will result in an error during execution.
 pub fn render_snippet_definition(
     definition: &SnippetDefinition,
     values: &BTreeMap<String, String>,
@@ -333,7 +336,7 @@ pub fn render_snippet_definition(
     })
 }
 
-/// 对变量类型和可选正则执行双重校验，避免模板把不可信文本解释为 shell 语法。
+/// Implementing dual validation for variable types and optional regular expressions helps prevent the template from interpreting suspicious text as shell syntax.
 fn validate_variable_value(variable: &SnippetVariable, value: &str) -> AppResult<()> {
     if value.chars().count() > 4_000 || value.chars().any(char::is_control) {
         return Err(AppError::invalid("命令片段变量包含过长或控制字符"));
@@ -393,7 +396,7 @@ fn validate_variable_value(variable: &SnippetVariable, value: &str) -> AppResult
     Ok(())
 }
 
-/// 用对应 shell 的安全单引号构造参数，避免变量中的空格、引号和替换语法被执行。
+/// Use the appropriate single quotes in the shell syntax to enclose parameters, thereby preventing spaces, quotes, and other formatting elements in the variables from being executed.
 fn quote_shell_argument(value: &str, dialect: SnippetRenderDialect) -> String {
     match dialect {
         SnippetRenderDialect::Posix => format!("'{}'", value.replace('\'', "'\\''")),

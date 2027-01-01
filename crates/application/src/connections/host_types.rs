@@ -1,4 +1,4 @@
-//! 主机配置类型及不可变 codec 目录；实现由组合根在数据扫描之前装配。
+//! Host configuration types and immutable codec directories; these elements are assembled by the composite root before data scanning begins.
 //!
 //! @author kongweiguang
 
@@ -28,18 +28,20 @@ use super::{
 };
 use crate::{AppError, AppResult, plugins::PluginRegistry};
 
-/// codec 只处理非秘密配置；宿主负责文件身份、revision、密钥检查和原子提交。
+/// The codec only handles non-secret configurations; the host is responsible for file identity, revision, key verification, and atomic submission.
 pub trait HostConfigurationCodec: Any + Send + Sync + 'static {
-    /// 从持久化字段生成插件投影；不能借此读取或改写其它主机的状态。
+    /// Generates plugin projections based on persistent fields. It cannot be used to read from or modify the status of other hosts.
     fn decode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value>;
 
-    /// 将插件草稿编码成持久化字段，实际写入前仍由宿主复核并调用 decode。
+    /// Encode the plugin draft into a persistent field. Before actual writing, it still needs to be reviewed and decoded by the host.
     fn encode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value>;
 
-    /// 只在能列出已解码配置中的全部 vault 引用时返回 Some；默认未知不能视为无引用。
+    /// Returns “Some” only when all vault references in the decoded configuration can be listed. By default, unknown configurations are not considered to have any references.
     ///
-    /// 必须覆盖持久配置中的全部引用；若解码投影不足以证明覆盖则返回 None。
-    /// 无秘密的类型应显式返回空集合；失败或 None 会阻止宿主清理候选凭据。
+    /// All references in the persistent configuration must be covered; if the decoding results are
+    /// insufficient to prove coverage, None will be returned. Types without secrets should
+    /// explicitly return an empty set; failures or None will prevent the host from cleaning up the
+    /// candidate credentials.
     ///
     /// @author kongweiguang
     fn credential_references(
@@ -51,7 +53,7 @@ pub trait HostConfigurationCodec: Any + Send + Sync + 'static {
     }
 }
 
-/// 保存冻结 schema 和用于校验秘密引用的静态投影，不需要解密即可扫描配置。
+/// The frozen schema and static projections used for verifying secret references can be saved for scanning without the need for decryption.
 pub struct ExternalHostCodec {
     schema: kerminal_plugin_protocol::ConfigurationSchema,
     stored_schema: kerminal_plugin_protocol::ConfigurationSchema,
@@ -59,7 +61,7 @@ pub struct ExternalHostCodec {
 }
 
 impl ExternalHostCodec {
-    /// 秘密约束在实际调用时用明文复核；静态扫描只接受本插件的 Vault 引用。
+    /// Secret constraints are verified using plain text during actual calls. Static scans only accept references to the Vault provided by this plugin.
     pub fn new(
         schema: kerminal_plugin_protocol::ConfigurationSchema,
         plugin_id: &str,
@@ -80,7 +82,7 @@ impl ExternalHostCodec {
     }
 }
 
-/// 替换秘密叶节点的约束以便检查引用，原 schema 仍用于调用期的明文校验。
+/// The constraints related to replacing secret leaf nodes are also adjusted, so as to enable checking references. The original schema remains used for verifying the plaintext during calls.
 fn project_secret_schema(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(object)
@@ -95,7 +97,7 @@ fn project_secret_schema(value: &mut serde_json::Value) {
 }
 
 impl HostConfigurationCodec for ExternalHostCodec {
-    /// 不接受明文或其他插件的秘密引用，普通字段按投影 schema 执行静态校验。
+    /// It does not accept any secret references related to plain text or other plugins. Regular fields are subjected to static verification according to the projection schema.
     fn decode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
         if version != 1 || !configuration.is_table() {
             return Err(AppError::unsupported("插件主机配置版本不可用"));
@@ -133,12 +135,12 @@ impl HostConfigurationCodec for ExternalHostCodec {
         Ok(configuration.clone())
     }
 
-    /// 保存与读取执行同一校验，不能绕过声明格式写入磁盘。
+    /// The same verification process is applied during both saving and reading. It is not possible to bypass this verification and write data to the disk in a way that violates the declared format.
     fn encode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
         self.decode(version, configuration)
     }
 
-    /// 列出全部声明的秘密引用，保证其他主机的凭据清理不会误删它们。
+    /// List all explicitly declared secrets, ensuring that the credentials of other hosts are not accidentally deleted as a result of this process.
     fn credential_references(
         &self,
         version: u32,
@@ -162,7 +164,7 @@ impl HostConfigurationCodec for ExternalHostCodec {
     }
 }
 
-/// 主机秘密候选在配置 CAS 前独立创建；未确认结果保留候选供恢复。
+/// The host secret candidates are created independently before the CAS is configured. Those candidates that have not been confirmed yet are kept aside for future use in recovery scenarios.
 #[derive(Clone)]
 pub struct ExternalHostSecretService {
     plugin: kerminal_domain::plugins::PluginId,
@@ -171,7 +173,7 @@ pub struct ExternalHostSecretService {
 }
 
 impl ExternalHostSecretService {
-    /// 插件身份和 schema 均来自冻结清单，禁止由表单草稿重新指定。
+    /// Both the plugin identity and schema are derived from the frozen list. They cannot be redefined during the form drafting process.
     pub fn new(
         plugin: kerminal_domain::plugins::PluginId,
         schema: kerminal_plugin_protocol::ConfigurationSchema,
@@ -184,7 +186,7 @@ impl ExternalHostSecretService {
         }
     }
 
-    /// 编辑已有插件主机时按 schema 秘密路径解密已保存条目，供表单直接回显与修改。
+    /// When editing existing plugin hosts, the secret path of the schema is used to decrypt the saved entries, allowing for direct display and modification of these entries in the form.
     ///
     /// @author kongweiguang
     pub async fn load_secrets(
@@ -214,7 +216,7 @@ impl ExternalHostSecretService {
         Ok(secrets)
     }
 
-    /// 测试未保存草稿时仅读取已有引用，不创建 Vault 候选或提交主机配置。
+    /// When testing, no drafts are saved. Only existing references are retrieved, and no new candidates or commitments to the host configuration are created.
     pub async fn preview(
         &self,
         host: &HostId,
@@ -296,7 +298,7 @@ impl ExternalHostSecretService {
         Ok((values, secrets))
     }
 
-    /// 明文只接受专用零化输入；原值须属于同一主机字段，候选成功后才返回可保存的引用。
+    /// The system only accepts zeroed-in values in plain text format. The original values must belong to the same host field. Only after the candidate is approved can a valid reference be returned for storage purposes.
     pub async fn prepare(
         &self,
         host: &HostId,
@@ -396,7 +398,7 @@ impl ExternalHostSecretService {
     }
 }
 
-/// 运行提供方只弱持有插件服务，避免主机目录与宿主 API 相互保活形成循环。
+/// The running provider only weakly holds the plugin service, to avoid a loop where the host directory and the host API are kept alive simultaneously.
 pub struct ExternalHostProvider {
     plugin: Arc<crate::external_contributions::PreparedPlugin>,
     runtime: Weak<crate::plugin_runtime::PluginRuntimeService>,
@@ -406,7 +408,7 @@ pub struct ExternalHostProvider {
 }
 
 impl ExternalHostProvider {
-    /// 类型和插件来自同一冻结声明，后续不能由请求参数替换提供方。
+    /// Both the type and the plugin originate from the same frozen declaration. Therefore, they cannot be replaced by request parameters in the future.
     pub fn new(
         plugin: Arc<crate::external_contributions::PreparedPlugin>,
         runtime: Weak<crate::plugin_runtime::PluginRuntimeService>,
@@ -433,7 +435,7 @@ impl ExternalHostProvider {
         })
     }
 
-    /// 仅在本次调用中解密已绑定主机和字段的秘密，并对实际值重新校验 schema。
+    /// Only decrypt the secrets associated with the bound hosts and fields during this call. Also, re-check the schema against the actual values.
     async fn call(
         &self,
         host: &PluginHost,
@@ -501,7 +503,7 @@ impl ExternalHostProvider {
             .iter()
             .map(|(path, secret)| (path.clone(), serde_json::Value::String(secret.to_string())))
             .collect();
-        // 探测可能涉及真实网络，按协议允许 60 秒；打开操作使用较短超时。
+        // The detection may involve real networks. According to the protocol, a timeout of 60 seconds is allowed. For opening operations, a shorter timeout should be used.
         let timeout = if method == "host.test" {
             Duration::from_secs(60)
         } else {
@@ -518,7 +520,7 @@ impl ExternalHostProvider {
             .await
     }
 
-    /// 标题在冻结资源中按当前语言和英文回退解析，不信任插件运行时提供的标题。
+    /// The title is parsed in the frozen resources section, both in the current language and English. The title provided by the untrusted plugin during runtime is not trusted.
     fn tab_title(&self, title: &str) -> AppResult<String> {
         let Some(key) = title
             .strip_prefix('%')
@@ -544,7 +546,7 @@ impl ExternalHostProvider {
 
 #[async_trait]
 impl HostTypeProvider for ExternalHostProvider {
-    /// 探测成功由插件明确给出，不把 RPC 成功等同连接成功。
+    /// The success of the detection is indicated by the plugin itself. It’s important to note that a successful RPC call doesn’t necessarily mean a successful connection.
     async fn test(&self, host: &PluginHost, cancel: CancellationToken) -> AppResult<()> {
         let value = self.call(host, "host.test", cancel).await?;
         let result: kerminal_plugin_protocol::HostTestResult =
@@ -556,7 +558,7 @@ impl HostTypeProvider for ExternalHostProvider {
         }
     }
 
-    /// 插件只能打开自己声明的标签，或返回经过结构化校验与防凭据检查的受控本地终端。
+    /// Plugins can only access tags that they have explicitly declared to be able to access, or they can return to a controlled local terminal where data is structured and protected from credential exposure.
     async fn open(
         &self,
         host: &PluginHost,
@@ -597,10 +599,11 @@ impl HostTypeProvider for ExternalHostProvider {
     }
 }
 
-/// 校验并将协议层 `HostOpenTerminalResult` 映射为 `PluginHostOpenIntent::Terminal`。
+/// Verified, and mapped protocol layer `HostOpenTerminalResult` to `PluginHostOpenIntent::Terminal`.
 ///
-/// 在协议校验的基础上进一步绑定当前宿主的绝对路径语义与 `LocalSessionTarget` 字段边界，
-/// 绝不允许从插件打开结果夹带非本地目标或明文凭据。
+/// Based on the protocol verification, further bind the absolute path semantics of the current host
+/// to the `LocalSessionTarget` field boundaries. It is strictly prohibited to open the result from
+/// plugins that contain non-local targets or plaintext credentials.
 ///
 /// @author kongweiguang
 pub fn map_host_open_terminal_intent(
@@ -645,7 +648,7 @@ pub fn map_host_open_terminal_intent(
     Ok(PluginHostOpenIntent::Terminal(target))
 }
 
-/// 在 `PluginHostService::open` 边界复核终端意图：只接受非空 `LocalSessionTarget`，拒绝其它传输类型。
+/// At the `PluginHostService::open` boundary, the terminal’s intentions are reviewed: only `LocalSessionTarget` with non-empty values are accepted; other types of transmissions are rejected.
 ///
 /// @author kongweiguang
 fn validate_terminal_open_target(target: &SessionTarget) -> AppResult<()> {
@@ -668,7 +671,7 @@ fn validate_terminal_open_target(target: &SessionTarget) -> AppResult<()> {
     Ok(())
 }
 
-/// 一个稳定类型只由一个提供方拥有，避免提供方缺失时被其他实现接管。
+/// A stable type is owned by only one provider. This ensures that if the original provider becomes unavailable, there will be another provider to take over the responsibility.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct HostConfigurationType {
@@ -679,7 +682,7 @@ pub struct HostConfigurationType {
 }
 
 impl HostConfigurationType {
-    /// 提前限制标识语法，使配置可跨平台保存并避免空白或控制字符产生歧义。
+    /// The syntax for indicating pre-restrictions ensures that configurations can be saved across platforms, thereby avoiding ambiguities caused by blank spaces or special characters.
     pub fn new(
         provider_id: impl Into<String>,
         type_id: impl Into<String>,
@@ -698,19 +701,19 @@ impl HostConfigurationType {
         })
     }
 
-    /// 无需运行时服务的实现可随 codec 一起登记；其他实现可在服务装配后绑定。
+    /// The implementation of runtime services is not required to be registered along with the codec. Other implementations can be bound after the service is assembled.
     pub fn with_provider(mut self, provider: Arc<dyn HostTypeProvider>) -> Self {
         self.provider = Some(provider);
         self
     }
 
-    /// 返回随 codec 预先登记的实现，后期绑定通过目录查询。
+    /// It returns the implementation that is pre-registered with the codec. Later binding is achieved through directory queries.
     pub fn provider(&self) -> Option<&Arc<dyn HostTypeProvider>> {
         self.provider.as_ref()
     }
 }
 
-/// 配置目录保持不变，运行提供方可在服务装配后按类型绑定一次。
+/// The configuration directory remains unchanged. The provider can be bound to the appropriate type after the service is assembled.
 #[derive(Clone, Default)]
 pub struct HostConfigurationCatalog {
     types: BTreeMap<String, HostConfigurationType>,
@@ -718,7 +721,7 @@ pub struct HostConfigurationCatalog {
 }
 
 impl HostConfigurationCatalog {
-    /// 重复类型一律拒绝，防止不同插件或内置实现发生顺序相关的覆盖。
+    /// All repetitive types are rejected to prevent any potential overwriting issues due to differences in plugin implementations or built-in functions.
     pub fn new(types: impl IntoIterator<Item = HostConfigurationType>) -> AppResult<Self> {
         let mut catalog = BTreeMap::new();
         for host_type in types {
@@ -740,19 +743,19 @@ impl HostConfigurationCatalog {
         })
     }
 
-    /// 同时匹配提供方和类型，防止已安装的同名类型读取不属于自己的配置。
+    /// It also ensures that both the provider and type are matched correctly, thereby preventing the reading of configurations belonging to other types when the same name is used for different providers.
     pub fn get(&self, provider_id: &str, type_id: &str) -> Option<&HostConfigurationType> {
         self.types
             .get(type_id)
             .filter(|entry| entry.provider_id == provider_id)
     }
 
-    /// 为主机编辑入口提供冻结顺序，不暴露可变注册表。
+    /// Provide a freezing order for editing entries for hosts, ensuring that mutable registry settings are not exposed.
     pub fn iter(&self) -> impl Iterator<Item = &HostConfigurationType> {
         self.types.values()
     }
 
-    /// 只允许已冻结类型绑定一次运行实现，防止运行期替换其所有者或 codec。
+    /// Only those frozen type bindings can be executed once. This prevents the owner or codec from being replaced during execution.
     pub fn bind_runtime_provider(
         &self,
         provider_id: &str,
@@ -776,7 +779,7 @@ impl HostConfigurationCatalog {
         Ok(())
     }
 
-    /// 同时核对提供方身份并取得共享实现，锁不会跨越异步调用。
+    /// At the same time, the identity of the provider is verified, and sharing is enabled. The lock will not be crossed between asynchronous calls.
     pub fn runtime_provider(
         &self,
         provider_id: &str,
@@ -796,13 +799,15 @@ impl HostConfigurationCatalog {
     }
 }
 
-/// 主机配置身份与其它贡献共享命名空间规则，避免清单通过后被配置目录拒绝。
-/// 旧内置身份仍按原值保存，外部身份允许唯一的插件分隔符与完整长度。
+/// The rules for sharing identities with other contributors and host configurations ensure that the
+/// inventory files are not rejected due to conflicting configurations in the configuration
+/// directory. Old built-in identities remain unchanged, while external identities can use any
+/// unique plugin delimiter and any length.
 pub fn valid_host_type_id(value: &str) -> bool {
     crate::plugins::validate_id(value).is_ok()
 }
 
-/// 缺失提供方时仍返回目录元数据，调用方必须禁止打开或编辑不可用主机。
+/// Even when the provider is missing, the directory metadata will still be returned. The caller must ensure that any unavailable hosts are not allowed to be opened or edited.
 #[derive(Clone)]
 pub struct PluginHost {
     pub id: HostId,
@@ -813,29 +818,29 @@ pub struct PluginHost {
     pub sort_order: i64,
     pub configuration_version: u32,
     pub configuration: Option<toml::Value>,
-    /// codec 与执行能力分别安装，避免可编辑的配置被误认为可运行。
+    /// The codec and the execution engine are installed separately, so that editable configurations cannot be mistakenly considered as executable files.
     pub runtime_available: bool,
     pub revision: ConfigRevision,
 }
 
 impl PluginHost {
-    /// 只有成功由已注册 codec 解码的配置才允许交给插件执行。
+    /// Only those configurations that can be decoded using registered codecs are allowed to be passed to the plugin for processing.
     pub fn is_available(&self) -> bool {
         self.configuration.is_some()
     }
 
-    /// 运行需要有效投影和实际提供方；仅有 codec 仍可保留或编辑配置。
+    /// Operation requires a valid projector and actual provider. Even if only the codec is available, the configuration can still be retained or edited.
     pub fn is_runnable(&self) -> bool {
         self.is_available() && self.runtime_available
     }
 }
 
-/// 将表单 JSON 转换为配置文档；界面层不依赖持久化格式实现。
+/// Convert the form's JSON data into a configuration document; the interface layer does not rely on persistent formats for implementation.
 pub fn host_configuration_from_json(value: serde_json::Value) -> AppResult<toml::Value> {
     toml::Value::try_from(value).map_err(|_| AppError::invalid("主机配置无法转换"))
 }
 
-/// 草稿仅携带非秘密字段；密钥仍须由现有 vault 能力单独管理。
+/// The draft version only contains non-secret fields; keys still need to be managed independently by the existing vault system.
 #[derive(Clone)]
 pub struct PluginHostDraft {
     pub id: Option<HostId>,
@@ -848,8 +853,10 @@ pub struct PluginHostDraft {
     pub configuration: toml::Value,
 }
 
-/// 内置主机保持原有类型和秘密引用，不能先转成插件的通用 TOML。
-/// 两种完整配置均间接持有，避免它们的字段尺寸扩大提供方分派及异步状态。
+/// The built-in host remains in its original format and uses secret references. It cannot be
+/// converted into a standard TOML format that can be used by all plugins. Both configurations are
+/// stored indirectly, thereby avoiding any increase in the size of their fields, and allowing for
+/// more efficient distribution of state across different providers.
 #[derive(Clone, Debug)]
 pub enum BuiltinHost {
     Remote(Box<ManagedHost>),
@@ -857,7 +864,7 @@ pub enum BuiltinHost {
 }
 
 impl BuiltinHost {
-    /// 操作和回读始终使用原始主机身份，避免提供方重定向其他主机。
+    /// Both operations and read-back always use the original host identity, preventing the provider from redirecting to other hosts.
     pub fn id(&self) -> &HostId {
         match self {
             Self::Remote(host) => &host.id,
@@ -865,7 +872,7 @@ impl BuiltinHost {
         }
     }
 
-    /// 协议 token 与已有配置格式一致，不能从显示名称推导。
+    /// The protocol token follows the same format as existing configurations. It cannot be deduced from the displayed name.
     pub fn configuration_type(&self) -> &'static str {
         match self {
             Self::Local(_) => "local",
@@ -879,7 +886,7 @@ impl BuiltinHost {
         }
     }
 
-    /// 只用持久化 revision 判断异步结果是否仍属于原配置。
+    /// Only by using persistent revisions can we determine whether the asynchronous result still corresponds to the original configuration.
     pub fn revision(&self) -> &ConfigRevision {
         match self {
             Self::Remote(host) => &host.revision,
@@ -888,14 +895,14 @@ impl BuiltinHost {
     }
 }
 
-/// 内置打开仅传身份和协议，具体 known_hosts 记录、外部凭据与进程生命周期交回已有用例。
+/// The built-in opening method only requires the transmission of identity and protocol information. Specific known_hosts records, external credentials, and process lifecycle are handled by existing use cases.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BuiltinHostOpenIntent {
     pub host_id: HostId,
     pub configuration_type: String,
 }
 
-/// 提供方只返回可由既有工作区、终端或 RDP 服务执行的受控目标。
+/// The provider only returns controlled targets that can be executed by existing workpaces, terminals, or RDP services.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum PluginHostOpenIntent {
@@ -913,27 +920,27 @@ pub enum PluginHostOpenIntent {
     },
 }
 
-/// 内置探测保留 known_hosts 记录结果和协议分层结果，扩展探测只承诺提供方返回成功。
+/// The built-in detection mechanism retains the results of both “known_hosts” records and protocol validation. Extended detection, on the other hand, only guarantees that the provider returns a successful response.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HostTestOutcome {
     Plugin,
     Builtin(ConnectionProbeOutcome),
 }
 
-/// 插件运行实现负责探测和目标转换，资源创建与回收仍归已有服务所有。
+/// The plugin's operation is responsible for detection and target conversion. Resource creation and reclaiming are still handled by the existing services.
 #[async_trait]
 pub trait HostTypeProvider: Send + Sync + 'static {
-    /// 取消信号传到实际探测实现，避免只丢弃已开始的网络结果。
+    /// The cancel signal is transmitted to the actual detection process, preventing the discarding of already started network results.
     async fn test(&self, host: &PluginHost, cancel: CancellationToken) -> AppResult<()>;
 
-    /// 返回经过类型约束的打开意图，调用方再交给相应会话 owner。
+    /// Returns the session with type constraints. The caller then passes it to the corresponding session owner.
     async fn open(
         &self,
         host: &PluginHost,
         cancel: CancellationToken,
     ) -> AppResult<PluginHostOpenIntent>;
 
-    /// 内置草稿测试有独立的外部凭据与 known_hosts 记录结果，不把缺省实现伪装成探测成功。
+    /// The built-in draft testing mechanism uses separate external credentials and known_hosts records to determine results. The default implementation does not attempt to mask the success of the detection.
     async fn test_builtin(
         &self,
         _host: &BuiltinHost,
@@ -942,7 +949,7 @@ pub trait HostTypeProvider: Send + Sync + 'static {
         Err(AppError::unsupported("内置主机测试由连接表单执行"))
     }
 
-    /// 草稿探测保留一次性凭据和强类型结果，不要求先保存配置。
+    /// The draft detection mechanism retains temporary credentials and strongly typed results. There is no need to save the configuration beforehand.
     async fn probe_builtin_draft(
         &self,
         _request: ConnectionProbeRequest,
@@ -951,7 +958,7 @@ pub trait HostTypeProvider: Send + Sync + 'static {
         Err(AppError::unsupported("内置主机草稿测试不可用"))
     }
 
-    /// 内置协议默认不交给插件目标转换，提供方须显式支持其强类型投影。
+    /// The built-in protocols are not automatically processed by the plugin for target conversion. Providers must explicitly support this feature, including its strong-type projection capabilities.
     async fn open_builtin(
         &self,
         _host: &BuiltinHost,
@@ -961,13 +968,13 @@ pub trait HostTypeProvider: Send + Sync + 'static {
     }
 }
 
-/// 只把已登记的内置主机送回既有连接 owner，不创建第二套协议运行时。
+/// Only the registered embedded hosts will be sent back to the existing connections. No new protocols will be created for operation.
 pub struct BuiltinHostProvider {
     probe: Arc<ConnectionProbeService>,
 }
 
 impl BuiltinHostProvider {
-    /// 依赖原始探测服务，避免通过贡献目录再次分派形成递归。
+    /// Rely on the original detection service to avoid recursive processing through the contribution directory.
     pub fn new(probe: Arc<ConnectionProbeService>) -> Self {
         Self {
             probe: Arc::new(probe.direct()),
@@ -977,12 +984,12 @@ impl BuiltinHostProvider {
 
 #[async_trait]
 impl HostTypeProvider for BuiltinHostProvider {
-    /// 内置实现不能接管扩展主机，避免配置身份被跨提供方解释。
+    /// The built-in implementation cannot take over extended hosts. This helps prevent issues caused by configurations being interpreted differently across different providers.
     async fn test(&self, _host: &PluginHost, _cancel: CancellationToken) -> AppResult<()> {
         Err(AppError::unsupported("内置提供方不能测试插件主机"))
     }
 
-    /// 内置实现不能为扩展主机伪造既有协议意图。
+    /// The built-in implementation cannot forge the intentions of existing protocols for extended hosts.
     async fn open(
         &self,
         _host: &PluginHost,
@@ -991,7 +998,7 @@ impl HostTypeProvider for BuiltinHostProvider {
         Err(AppError::unsupported("内置提供方不能打开插件主机"))
     }
 
-    /// 已保存远程主机完整保留显示状态并复用探测后端；本地主机没有远程探测语义。
+    /// The remote host’s configuration has been saved, maintaining its original state while also reusing the detection backend. The local host does not have any related settings related to remote detection.
     ///
     /// @author kongweiguang
     async fn test_builtin(
@@ -1034,7 +1041,7 @@ impl HostTypeProvider for BuiltinHostProvider {
         .await
     }
 
-    /// 将未经持久化的完整草稿交给原始用例，取消和结果原样传递。
+    /// Transfer the unpersisted complete draft to the original use case, and cancel it with the same results.
     async fn probe_builtin_draft(
         &self,
         request: ConnectionProbeRequest,
@@ -1043,7 +1050,7 @@ impl HostTypeProvider for BuiltinHostProvider {
         self.probe.probe(request, cancel).await
     }
 
-    /// 只传递配置身份，后续 owner 负责读取凭据、尽力记录主机密钥和实际打开。
+    /// Only the configured identities are transmitted. The owner will be responsible for retrieving credentials, recording the host keys, and ensuring that everything is properly set up.
     async fn open_builtin(
         &self,
         host: &BuiltinHost,
@@ -1063,7 +1070,7 @@ enum ResolvedHost {
 }
 
 impl ResolvedHost {
-    /// 提供方结果必须绑定本次读取的身份，不能借意图打开其他记录。
+    /// The results provided must be associated with the identity used for this query. It is not allowed to attempt to access other records through this process.
     fn id(&self) -> &HostId {
         match self {
             Self::Plugin(host) => &host.id,
@@ -1072,7 +1079,7 @@ impl ResolvedHost {
     }
 }
 
-/// 打开和探测均先回读当前配置，阻断缺失提供方或无运行实现的记录。
+/// Both opening and detection processes involve reading-back the current configuration to prevent the blocking of records that lack a providing party or whose implementation is not running.
 #[derive(Clone)]
 pub struct PluginHostService {
     hosts: HostManagementService,
@@ -1080,15 +1087,17 @@ pub struct PluginHostService {
 }
 
 impl PluginHostService {
-    /// 目录必须与配置仓储使用同一份冻结实例，调用方负责在组合根共享它。
+    /// The directory must use the same frozen instance as those used in configuring the storage. The caller is responsible for sharing this instance with the root of the combination.
     pub fn new(hosts: HostManagementService, catalog: Arc<HostConfigurationCatalog>) -> Self {
         Self { hosts, catalog }
     }
 
-    /// 把冻结启用视图注入同一主机管理实例，打开和探测复用唯一映射判定。
+    /// Inject the frozen-enabled view into the same host management instance. Enable the use of unique mappings for both opening and detection purposes.
     ///
-    /// 这里不另存 registry，避免 PluginHostService 与 HostManagementService 各自维护
-    /// 一份插件映射而在后续演进中漂移；调用方负责注入同一份冻结快照。
+    /// Do not save the registry here, to avoid issues where PluginHostService and
+    /// HostManagementService maintain separate copies of plugin mappings, which could lead to
+    /// inconsistencies in future versions. The caller is responsible for injecting the same frozen
+    /// snapshot.
     ///
     /// @author kongweiguang
     pub fn with_plugins(mut self, plugins: Arc<PluginRegistry>) -> Self {
@@ -1096,14 +1105,14 @@ impl PluginHostService {
         self
     }
 
-    /// 插件主机是否仍被启用；禁用后保留配置供查看和迁移，只拒绝打开与探测。
+    /// The plugin host is still enabled or not. If disabled, the configuration will remain available for review and migration purposes. Only detection processes will be prevented from running.
     ///
     /// @author kongweiguang
     pub fn host_enabled(&self, host: &PluginHost) -> bool {
         self.hosts.plugin_host_enabled(host)
     }
 
-    /// 测试前后核对配置并传递取消，旧配置的迟到结果不能报告为当前主机成功。
+    /// Check the configuration before and after testing, and report any cancellations accordingly. Late results from the old configuration cannot be reported as successful for the current host.
     pub async fn test(&self, id: &HostId, cancel: CancellationToken) -> AppResult<HostTestOutcome> {
         ensure_host_operation_not_cancelled(&cancel)?;
         let (host, provider) = self.resolve(id).await?;
@@ -1123,7 +1132,7 @@ impl PluginHostService {
         result
     }
 
-    /// 返回类型化意图而不直接操作 UI，调用方负责迟到结果和生命周期门禁。
+    /// Return to the typed intent without directly manipulating the UI. The caller is responsible for handling any late results and managing the lifecycle of the gate.
     pub async fn open(
         &self,
         id: &HostId,
@@ -1167,7 +1176,7 @@ impl PluginHostService {
         Ok(intent)
     }
 
-    /// 运行结果必须对应同一份持久配置；回读失败或记录变化都不能当作成功。
+    /// The running results must correspond to the same persistent configuration; both failed read-back attempts and changes in records cannot be considered successful.
     async fn ensure_current(
         &self,
         host: &ResolvedHost,
@@ -1205,7 +1214,7 @@ impl PluginHostService {
         }
     }
 
-    /// 内置与扩展记录分别读取强类型投影，再按冻结身份寻找运行实现。
+    /// The built-in and extended records are used to read the strongly typed projections. Then, by freezing the identity, we can find the appropriate implementation for running the system.
     async fn resolve(&self, id: &HostId) -> AppResult<(ResolvedHost, Arc<dyn HostTypeProvider>)> {
         if let Some(host) = self.hosts.load_plugin_host(id).await? {
             let provider = self
@@ -1230,7 +1239,7 @@ impl PluginHostService {
     }
 }
 
-/// 在只读回查和运行提供方边界重复确认取消，避免已取消操作进入下一阶段。
+/// Cancel the repeated confirmation at the provider boundary during read-only recheck and operation, to prevent canceled operations from proceeding to the next stage.
 fn ensure_host_operation_not_cancelled(cancel: &CancellationToken) -> AppResult<()> {
     if cancel.is_cancelled() {
         Err(AppError::cancelled("插件主机操作已取消"))

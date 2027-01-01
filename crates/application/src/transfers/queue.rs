@@ -1,4 +1,4 @@
-//! 有界传输队列：并发、幂等重试、取消与 idle 恢复在应用层形成闭环。
+//! Bounded transfer queue: Concurrency, idempotent retries, cancellation, and idle recovery form an end-to-end loop at the application layer.
 //!
 //! @author kongweiguang
 
@@ -47,7 +47,7 @@ use crate::{
     preferences::SftpPerformanceSettings,
 };
 
-/// 队列的资源预算；桌面装配层显式传入，测试可用短 idle 阈值覆盖慢后端。
+/// Queue resources are allocated based on a predefined budget. The desktop configuration layer provides explicit input values, and a low-threshold setting is used to handle slow backend scenarios during testing.
 #[derive(Clone, Debug)]
 pub struct TransferQueueOptions {
     pub max_concurrent: usize,
@@ -60,7 +60,7 @@ pub struct TransferQueueOptions {
 }
 
 impl Default for TransferQueueOptions {
-    /// 默认并发保持保守，长时间无确认进度时只尝试一次可信断点恢复。
+    /// The default concurrency level is set to a conservative level. Only one attempt at restoring from a reliable breakpoint will be made, if there is no progress for a long time.
     fn default() -> Self {
         Self {
             max_concurrent: 3,
@@ -74,7 +74,7 @@ impl Default for TransferQueueOptions {
     }
 }
 
-/// 可克隆队列服务句柄；每个传输后端负责协议 IO，队列集中维护业务状态。
+/// The queue service handle can be cloned; each transmission backend is responsible for protocol IO, and the queue centrally maintains business status.
 #[derive(Clone)]
 pub struct TransferService {
     inner: Arc<TransferServiceInner>,
@@ -88,12 +88,12 @@ struct TransferServiceInner {
     recovery_repository: Arc<dyn TransferRecoveryRepository>,
     host_management: Option<Arc<HostManagementService>>,
     records: Mutex<BTreeMap<TransferId, TransferRecord>>,
-    /// 标记会随历史快照收缩，所有视图都能区分暂存准备与最终目标复制。
+    /// The markers will shrink along with the historical snapshots. All views can distinguish between the temporary storage and the final target copies.
     drag_staging_ids: StdMutex<HashMap<TransferId, bool>>,
     host_slots: Mutex<HashMap<HostId, Arc<Semaphore>>>,
     global_slots: Arc<Semaphore>,
     events: broadcast::Sender<TransferQueueEvent>,
-    /// 只在活队列实际移除历史时递增，防止进度丢帧被误判成目录变更。
+    /// It is incremented only when the element is actually removed from the active queue. This prevents false detections of progress updates as directory changes.
     history_removal_epoch: Arc<AtomicU64>,
     next_sequence: AtomicU64,
     shutting_down: AtomicBool,
@@ -105,42 +105,42 @@ struct TransferServiceInner {
 
 struct TransferRecord {
     task: TransferTask,
-    /// 来源在受理前冻结，续传和重试不能跟随当前界面切换。
+    /// The source data is frozen before it is processed. Subsequent updates or retries cannot be performed while switching between different interfaces.
     origin: Option<TransferOrigin>,
-    /// 重启后仍需要区分暂存准备和最终目标传输。
+    /// Even after restarting, it’s still necessary to distinguish between the temporary storage process and the final transmission phase.
     drag_staging: bool,
-    /// 有效拖动仍持有暂存，不能人工清除对应队列记录。
+    /// The effective drag operation still retains a temporary storage mechanism; therefore, it is not possible to manually delete the corresponding queue records.
     drag_evidence_pending: bool,
     checkpoint: Option<TransferCheckpoint>,
     staging_ownership: Vec<TransferStagingOwnership>,
     sftp_policy: Option<SftpTransferPolicySnapshot>,
     source_sftp: Option<HostSftpOptions>,
     destination_sftp: Option<HostSftpOptions>,
-    /// 阶段仅是内存投影，不影响业务字节、超时活动序号或提交状态机。
+    /// The phase is merely an in-memory projection and does not affect business bytes, timeout activity sequences, or the commit state machine.
     phase: Option<TransferPhase>,
-    /// 入队时捕获的阈值属于本任务；设置热更新只影响之后新建的传输。
+    /// The threshold values captured during team membership assignment are specific to this task. The setting for hot update only affects newly created transfers.
     effective_idle_timeout_seconds: u64,
-    /// 仅用本任务实际新确认字节计算吞吐，不把恢复前缀计入速度。
+    /// The throughput is calculated based only on the newly confirmed bytes during this task. Any previously used prefixes are not taken into consideration when calculating the speed.
     speed_bytes_per_second: u64,
     last_progress_at: Option<u64>,
     progress_sample: Option<(u64, Instant)>,
-    /// 活动任务保留临时目标；只有未知提交或未确认清理时才跨终态保留。
+    /// Active tasks retain their temporary targets; they are only preserved across states when there is no known submission or confirmation of cleanup has been made.
     external_target_lease: Option<ExternalTargetLease>,
-    /// 未确认资源由原后端 owner 保留；不能仅靠释放临时目标凭据假设连接已关闭。
+    /// Resources that have not been confirmed to have been released are still retained by the original backend owner. It’s not sufficient to assume that connections have been closed just based on the release of temporary target credentials.
     cleanup_owner: Option<Arc<dyn TransferResourceCleanup>>,
     cancellation: CancellationToken,
     commit_finalized: bool,
     no_changes_finalized: bool,
-    /// 只有后端 future 已返回才能删除恢复材料；数据屏障成功不等于资源收尾完成。
+    /// The recovery materials can only be deleted after the backend processing is completed. The success of the data barrier does not mean that the resource cleanup is complete.
     attempt_finished: bool,
     worker: Option<JoinHandle<()>>,
-    /// 共享容器接管句柄后仍保留记录，直到该 worker 的 join 被确认。
+    /// The shared container will retain the record until the join of that worker is confirmed.
     worker_join_pending: bool,
     sequence: u64,
 }
 
 impl TransferRecord {
-    /// 摘要仅承诺当前可用能力；失去暂存归属或已产生后继的原任务不能继续展示续传。
+    /// The summary only indicates the current available capabilities. Tasks that have lost their temporary storage status, or those for which subsequent tasks have been generated, cannot be displayed anymore.
     ///
     /// @author kongweiguang
     fn summary(&self) -> TransferSummary {
@@ -165,7 +165,7 @@ impl TransferRecord {
     }
 }
 
-/// 关闭协调器保留 worker 的异常 join 事实，避免后续调用误报清洁关闭。
+/// The coordinator will keep track of any abnormal joins that occur during processing, thereby preventing false positives in subsequent calls. This helps to ensure accurate cleaning operations.
 enum ShutdownWorkerOwner {
     Running {
         id: TransferId,
@@ -178,7 +178,7 @@ enum ShutdownWorkerOwner {
     },
 }
 
-/// 单轮执行的输入快照，隔离队列协调参数与后端可见的执行上下文。
+/// A snapshot for single-round execution, which isolates queue coordination parameters and the execution context that is visible to the backend.
 ///
 /// @author kongweiguang
 struct TransferAttemptInput<'a> {
@@ -215,7 +215,7 @@ struct AttemptPermit {
 }
 
 impl TransferService {
-    /// 校验所有预算并冻结后端集合，避免服务启动后出现无界队列或零并发死锁。
+    /// Verify all budgets and freeze the backend collection to prevent unbounded queues or zero concurrency deadlocks after the service starts.
     pub fn new(
         backends: Vec<Arc<dyn TransferBackend>>,
         runtime: Handle,
@@ -234,7 +234,7 @@ impl TransferService {
         Self::new_with_sftp_policy(backends, runtime, options, policy)
     }
 
-    /// 复用 composition root 的策略 store，使设置热更新能影响后续准入与新任务快照。
+    /// Reuse the composition root’s policy store, so that setting hot updates can affect subsequent admission and new task snapshots.
     pub fn new_with_sftp_policy(
         backends: Vec<Arc<dyn TransferBackend>>,
         runtime: Handle,
@@ -251,7 +251,7 @@ impl TransferService {
         )
     }
 
-    /// 正式装配显式传入恢复仓储与主机目录；构造期不做 IO，恢复列表读取失败可在界面原位重试。
+    /// The restoration storage and host directories are explicitly provided during the setup process. During the construction phase, no IO operations are required. If the restoration list reading fails, you can try again directly on the interface.
     ///
     /// @author kongweiguang
     pub fn new_with_recovery_repository(
@@ -305,16 +305,16 @@ impl TransferService {
         })
     }
 
-    /// 与退出 intake 锁串行化入队和 worker 登记，避免 shutdown 漏掉刚创建的后台任务。
+    /// Serialize the process of enqueueing tasks when exiting the intake lock, and register them with the worker to prevent any forgotten background tasks during shutdown.
     ///
     /// @author kongweiguang
     pub async fn enqueue(&self, request: TransferRequest) -> AppResult<TransferSummary> {
         self.enqueue_inner(request, None, false, None).await
     }
 
-    /// 校验请求是否使用了临时外部目标以及其租约归属是否严格一致。
+    /// Verifies whether the temporary external target used in the request is properly allocated, and whether its lease terms are strictly adhered to.
     ///
-    /// 在多个入队入口之间复用同一校验，防止兼容入口遗漏外部目标匹配检查。
+    /// Reusing the same verification mechanism across multiple entry points helps ensure that compatibility issues caused by missing external target matching checks are avoided.
     ///
     /// @author kongweiguang
     fn validate_external_target_lease(
@@ -334,7 +334,7 @@ impl TransferService {
         }
     }
 
-    /// 按固定锁序（`shutdown_lock` -> `intake_lock`）获取恢复操作门禁并校验原任务已收尾。
+    /// Get the cleanup tasks according to the fixed sequence (`shutdown_lock` -> `intake_lock`), and verify that the original tasks have been completed.
     ///
     /// @author kongweiguang
     async fn acquire_recovery_gates(
@@ -361,7 +361,7 @@ impl TransferService {
         Ok((shutdown, intake))
     }
 
-    /// 为一次性外部连接显式保留活动传输 scope，普通 MCP/保存主机请求不能冒用该入口。
+    /// It is necessary to explicitly reserve a “active transmission scope” for one-time external connections. Regular MCP/backup host requests cannot use this entry instead.
     ///
     /// @author kongweiguang
     pub async fn enqueue_with_external_target(
@@ -375,7 +375,7 @@ impl TransferService {
             .await
     }
 
-    /// 在取得独立临时租约后冻结工作区来源，确保首个快照与恢复材料均具备相同归属。
+    /// After obtaining an independent temporary lease, freeze the source of the workspace to ensure that both the first snapshot and the recovery materials have the same ownership.
     ///
     /// @author kongweiguang
     pub async fn enqueue_for_origin(
@@ -389,7 +389,7 @@ impl TransferService {
             .await
     }
 
-    /// 保留无来源入口供非工作区调用方使用，不从端点反推工作区身份。
+    /// Retain no-source entries for use by non-workplace callers, and do not infer the workplace identity from endpoints.
     ///
     /// @author kongweiguang
     pub async fn enqueue_drag_staging(
@@ -400,7 +400,7 @@ impl TransferService {
         self.enqueue_drag_staging_inner(request, lease, None).await
     }
 
-    /// 在发布首个队列快照前冻结来源，确保拖出暂存及恢复证据属于发起工作区。
+    /// Freeze the source before publishing the first queue snapshot to ensure that dragging out the temporary storage and restoring evidence are done within the initiated workspace.
     ///
     /// @author kongweiguang
     pub async fn enqueue_drag_staging_for_origin(
@@ -413,7 +413,7 @@ impl TransferService {
             .await
     }
 
-    /// 有无来源共用暂存端点与临时租约校验，避免兼容入口绕开同一保护边界。
+    /// There is a mechanism for sharing source information between various endpoints, along with temporary lease validation measures. This helps ensure that compatibility issues are avoided when using the same protection boundaries across different systems.
     ///
     /// @author kongweiguang
     async fn enqueue_drag_staging_inner(
@@ -438,7 +438,7 @@ impl TransferService {
         self.enqueue_inner(request, retained, true, origin).await
     }
 
-    /// 标记仅描述当前内存队列中的任务，不从临时路径名称猜测传输目的。
+    /// The tag only describes the tasks currently in the memory queue. It does not attempt to infer the transmission destination from temporary path names.
     ///
     /// @author kongweiguang
     pub fn is_drag_staging(&self, id: &TransferId) -> bool {
@@ -449,7 +449,7 @@ impl TransferService {
             .contains_key(id)
     }
 
-    /// 活跃目标持有拖出副本时，界面不能将该任务标成可清除历史。
+    /// When an active target holds a copied item, the interface cannot mark this task as “can be cleared”.
     ///
     /// @author kongweiguang
     pub fn is_drag_staging_pending_delivery(&self, id: &TransferId) -> bool {
@@ -462,8 +462,11 @@ impl TransferService {
             .unwrap_or(false)
     }
 
-    /// 校验请求并固化本任务保护阈值，把临时 scope 放入 worker 所属记录以隔离 pane 生命周期。
-    /// Local→Local 也走统一后端，但只有含 Remote 的任务才申请 SFTP 策略与主机配额。
+    /// Verify the request and set the task protection thresholds. Place the temporary scope within
+    /// the record associated with the worker, thereby isolating the pane during its lifecycle. All
+    /// operations related to Local→Local also go through the unified backend system. However, only
+    /// tasks that involve Remote operations require the application of SFTP policies and host
+    /// quotas.
     ///
     /// @author kongweiguang
     async fn enqueue_inner(
@@ -552,14 +555,14 @@ impl TransferService {
                     .insert(id.clone(), true);
             }
             publish(&self.inner.events);
-            // 首次返回值与列表查询共用同一快照，避免默认保护值在两处出现差异。
+            // The first return value shares the same snapshot as the list query, ensuring that the default protection values do not differ in two locations.
             summary
         };
         self.spawn_worker(id).await;
         Ok(summary)
     }
 
-    /// 返回入队时间倒序的权威快照；UUID 不表达时间，重试作为新任务拥有新序号。
+    /// Return the authoritative snapshots in reverse order of insertion time; UUID does not represent time, and retries are treated as new tasks with new serial numbers.
     ///
     /// @author kongweiguang
     pub async fn list(&self) -> Vec<TransferSummary> {
@@ -574,7 +577,7 @@ impl TransferService {
         ordered.into_iter().map(|record| record.summary()).collect()
     }
 
-    /// 单来源与集合共用同一快照投影，避免旧调用方与工作区别名查询产生不同排序或归属。
+    /// The single source and the collection share the same snapshot projection, ensuring that old callers do not result in different sorting or ownership when querying with different names.
     ///
     /// @author kongweiguang
     pub async fn list_for_origin(&self, origin: &TransferOrigin) -> Vec<TransferSummary> {
@@ -582,7 +585,7 @@ impl TransferService {
             .await
     }
 
-    /// 恢复项只读加载，不恢复 worker 或 SSH lease；活跃任务仍由普通队列独占展示。
+    /// The recovered items are loaded in read-only mode. Workers or SSH leases are not restored. Active tasks remain available in the regular queue.
     pub async fn list_recovery(
         &self,
         cancellation: CancellationToken,
@@ -600,7 +603,7 @@ impl TransferService {
         Ok(recovery)
     }
 
-    /// 单来源复用集合查询的精确身份与取消门禁，旧未绑定记录仍不能按端点猜测归属。
+    /// For precise identity in single-source reuse collection queries and canceled gate operations, records that were not previously bound cannot be attributed based on endpoints.
     ///
     /// @author kongweiguang
     pub async fn list_recovery_for_origin(
@@ -615,7 +618,7 @@ impl TransferService {
         .await
     }
 
-    /// 动作在执行前校验冻结来源，活记录缺失时再核验持久孤儿材料。
+    /// The action is verified for its source before execution. If there are any missing activity records, then persistent orphan materials will be rechecked.
     ///
     /// @author kongweiguang
     pub async fn ensure_origin(
@@ -645,8 +648,10 @@ impl TransferService {
         }
     }
 
-    /// 对原事务做只读证据核对；运行中 owner 不可核对，也不会由此启动第二次传输。
-    /// 已归档事实不再交给 backend，避免证据不足短路把旧结论覆盖掉。
+    /// Perform read-only verification of the original transaction. During execution, the owner
+    /// cannot be verified, and thus a second transmission will not be initiated. Archived facts are
+    /// no longer sent to the backend, to prevent outdated conclusions from being overwritten due to
+    /// insufficient evidence.
     /// @author kongweiguang
     pub async fn inspect_recovery(
         &self,
@@ -686,7 +691,7 @@ impl TransferService {
         Ok(record)
     }
 
-    /// 归档由仓储先耐久保存再释放待恢复容量；活 cleanup owner 必须先清理，不能冒充传输成功。
+    /// Archiving involves storing data in a durable manner before releasing the stored capacity for reuse. The active cleanup owner must complete the cleanup process; no successful transmission can be claimed without proper processing.
     /// @author kongweiguang
     pub async fn archive_recovery(
         &self,
@@ -696,7 +701,7 @@ impl TransferService {
         let (_shutdown, _intake) = self
             .acquire_recovery_gates(id, &cancellation, "传输恢复归档已取消")
             .await?;
-        // 单次加锁原子核对清理 owner 与拖出证据状态，避免连续两次争用 records 锁。
+        // Each atomic lock is cleared from the ownership state and the evidence-related state after being used once. This prevents conflicts over the record locks on two consecutive occasions.
         {
             let records = self.inner.records.lock().await;
             if let Some(live) = records.get(id) {
@@ -736,7 +741,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 冷历史按有界页读取，与活队列和核对入口隔离，不会恢复 worker 或改变归档结论。
+    /// Cold history is stored using bounded pages. It is isolated from active queues and reconciliation processes. Therefore, it cannot affect the behavior of workers, nor can it change the results of archived data.
     /// @author kongweiguang
     pub async fn list_archived_recovery(
         &self,
@@ -751,7 +756,7 @@ impl TransferService {
             .await
     }
 
-    /// 必须有完成回执且原 worker 已退出，恢复写入才不会覆盖迟到的传输事实。
+    /// It is necessary for the receipt to be completed, and the original worker must have exited before the write operation can be performed. This ensures that any overwriting of late-transmitted data will not occur.
     ///
     /// @author kongweiguang
     async fn ensure_recovery_idle(&self, id: &TransferId) -> AppResult<()> {
@@ -771,7 +776,7 @@ impl TransferService {
         }
     }
 
-    /// 主机默认值只在准入时捕获，禁用 SFTP 不影响 SSH 终端，也不强杀在途任务。
+    /// The default values of the host are only captured during admission. Disabling SFTP does not affect the SSH terminal, nor does it force the termination of ongoing tasks.
     /// @author kongweiguang
     async fn sftp_options_for_endpoint(
         &self,
@@ -798,7 +803,7 @@ impl TransferService {
         Ok(Some(host.sftp_options))
     }
 
-    /// 在持锁状态下提交完整恢复快照，保证实际目标及 owner 先于提交许可落盘，旧进度不会覆盖新状态。
+    /// Persist to disk the complete recovery snapshot while holding the lock, ensuring that the actual target and owner are persisted to disk before permission is granted. The old progress will not overwrite the new state.
     async fn persist_recovery_record(&self, record: &TransferRecord) -> AppResult<()> {
         let summary = record.summary();
         let cancellation = CancellationToken::new();
@@ -849,14 +854,14 @@ impl TransferService {
             .await
     }
 
-    /// 提供当前 SFTP 策略默认值供新任务表单使用；已入队摘要使用各自冻结的阈值。
+    /// The default values of the current SFTP policy are provided for use in new task forms. The summaries that have been enqueued use their respective frozen thresholds.
     ///
     /// @author kongweiguang
     pub fn default_idle_timeout_seconds(&self) -> u64 {
         self.inner.sftp_policy.snapshot().idle_timeout().as_secs()
     }
 
-    /// 按 ID 读取单个状态快照，未知 ID 采用脱敏 not-found 错误。
+    /// Read a single state snapshot by ID. For unknown IDs, a “not-found” error will be reported.
     pub async fn get(&self, id: &TransferId) -> AppResult<TransferSummary> {
         self.inner
             .records
@@ -867,7 +872,7 @@ impl TransferService {
             .ok_or_else(|| AppError::not_found("传输任务不存在"))
     }
 
-    /// 暂存交接需要等待后端整个尝试退出，终态提交回执本身不证明资源已经收尾。
+    /// The cleanup needs to wait for the backend to attempt to exit completely. The final submission of the receipt does not prove that the resources have been properly cleaned up.
     ///
     /// @author kongweiguang
     pub async fn get_settled(&self, id: &TransferId) -> AppResult<Option<TransferSummary>> {
@@ -881,7 +886,7 @@ impl TransferService {
         )
     }
 
-    /// 拖出目录只能在每个任务都已结束且不存在未知提交或待清理 owner 后删除。
+    /// The directory can only be deleted after all tasks have been completed, and there are no unknown owners that need to be cleaned up.
     ///
     /// @author kongweiguang
     pub async fn validate_drag_staging_release(&self, directory: &Path) -> AppResult<()> {
@@ -903,7 +908,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 本机暂存已删除后才移除持久恢复记录，部分失败保留剩余事实以供人工核对。
+    /// The local storage is cleared only after the deletion is completed, ensuring that any persistent recovery records are preserved. In case of failures, the remaining data will be retained for manual verification.
     ///
     /// @author kongweiguang
     pub async fn release_drag_staging_evidence(&self, directory: &Path) -> AppResult<()> {
@@ -949,7 +954,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 结果未知时保留全部持久证据并让恢复列表可见，包括迟到完成的旧代拖动。
+    /// When the outcome is unknown, it’s necessary to retain all persistent evidence and make the recovery list visible. This includes any outdated data related to delayed completion of tasks.
     ///
     /// @author kongweiguang
     pub async fn expose_drag_staging_evidence(&self, directory: &Path) {
@@ -972,7 +977,7 @@ impl TransferService {
         publish(&self.inner.events);
     }
 
-    /// 先 join 可清理终态任务的 worker，再移除历史；删除线性化前可取消，并保留待核对提交与待清理 owner。
+    /// First, join the workers associated with terminated tasks to clean up their state. Then, remove the historical data. Before linearization, cancellations can be performed, while owners that need verification or cleanup should be retained.
     ///
     /// @author kongweiguang
     pub async fn clear_completed(
@@ -982,7 +987,7 @@ impl TransferService {
         self.clear_completed_inner(None, false, cancellation).await
     }
 
-    /// 使用原有清理锁和 worker 回收屏障，只移除指定来源的安全终态。
+    /// Use the existing cleanup locks and worker reclaim barriers to remove only the security states from the specified source.
     ///
     /// @author kongweiguang
     pub async fn clear_completed_for_origin(
@@ -994,7 +999,7 @@ impl TransferService {
             .await
     }
 
-    /// 面板清理同时收起已结束记录的恢复副本；先耐久归档证据，再释放活记录，旧清理契约保持独立。
+    /// While cleaning the panel, the restored copies of completed records are also archived. First, the evidence related to durability is archived, and then the active records are released. The old contract remains independent.
     ///
     /// @author kongweiguang
     pub async fn dismiss_completed_for_origin(
@@ -1007,7 +1012,7 @@ impl TransferService {
             .map(|_| ())
     }
 
-    /// 来源与归档资格在同一锁内判断；等待 worker 后才归档，失败保留活记录供下次清理接续。
+    /// The eligibility for source and archiving is determined within the same lock mechanism. Archiving is performed after waiting for the worker to complete its tasks. If there is a failure, a record is kept as a traceable history for subsequent processing.
     ///
     /// @author kongweiguang
     async fn clear_completed_inner(
@@ -1031,7 +1036,7 @@ impl TransferService {
         .await?;
         self.ensure_open()?;
 
-        // 共享 worker 容器在等待期间继续持有句柄，超时返回也不会 detach 后丢失所有权。
+        // The shared worker container continues to hold the handle during the waiting period. Even if it times out and is returned, the ownership will not be lost after detaching from the handle.
         let mut owned_workers = cancellable_clear(&cancellation, async {
             timeout_at(deadline, self.inner.shutdown_workers.lock())
                 .await
@@ -1150,7 +1155,7 @@ impl TransferService {
                 .map_err(|_| AppError::timeout("等待传输记录清理"))
         })
         .await?;
-        // 记录锁内复核候选；逐项归档确认后立即移除，后续取消不回滚已提交的项目。
+        // Record the candidates for recheck within the lock; remove them immediately after item-by-item confirmation. Subsequent cancels will not roll back any submitted items.
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("传输历史清理已取消"));
         }
@@ -1173,14 +1178,14 @@ impl TransferService {
                     return Err(AppError::cancelled("传输历史清理已取消"));
                 }
                 if recovery.iter().any(|saved| &saved.id == id) {
-                    // 磁盘原子提交不随 future 丢弃而停止，必须等待归档的权威回执。
+                    // Disk atomic submission does not stop after the file is discarded in the “future” state. It is necessary to wait for an official confirmation from the archiver.
                     if let Err(error) = self
                         .inner
                         .recovery_repository
                         .archive(id, cancellation.clone())
                         .await
                     {
-                        // 冷档可能已提交；保留持久证据，仅撤销旧 ID 的续传资格，普通重试仍使用新 ID。
+                        // The request may have already been submitted. Please keep a permanent record of this action. Only the qualification to continue submitting requests with the old ID will be revoked. Normal retries will still use the new ID.
                         if let Some(record) = records.get_mut(id) {
                             record.checkpoint = None;
                         }
@@ -1188,7 +1193,7 @@ impl TransferService {
                         return Err(error);
                     }
                 }
-                // 归档确认后立即移除；下项取消不能留下已封存但仍可重试的活卡片。
+                // Once the archiving confirmation is completed, the cards will be removed immediately. If the next cancellation attempt is made, no sealed but still revisable cards should remain.
                 records.remove(id);
                 self.inner
                     .drag_staging_ids
@@ -1237,7 +1242,7 @@ impl TransferService {
         Ok((removed.len(), remaining))
     }
 
-    /// 取消等待任务或登记提交中的延迟取消，避免打断已经获准的目标原子操作。
+    /// Cancel waiting tasks or register delayed cancellations during submission, to avoid interrupting already approved atomic operations.
     pub async fn cancel(&self, id: &TransferId) -> AppResult<TransferSummary> {
         let mut records = self.inner.records.lock().await;
         let record = records
@@ -1265,12 +1270,12 @@ impl TransferService {
         }
     }
 
-    /// 在 intake 锁内创建唯一后继任务；重复调用返回既有后继并保留可信检查点与 rename 目标。
+    /// Create a unique successor task within the intake lock. Repeat the call process until all necessary successors are obtained, while retaining valid checkpoints and the rename target.
     pub async fn retry(&self, id: &TransferId) -> AppResult<TransferSummary> {
         self.retry_inner(id, None).await
     }
 
-    /// 临时目标任务只在调用者仍持有匹配 scope 时创建后继，不把一次性凭据留在历史记录。
+    /// Temporary task targets are only created when the caller still holds a matching scope. Once the one-time credentials are used up, they are no longer retained in the history.
     ///
     /// @author kongweiguang
     pub async fn retry_with_external_target(
@@ -1281,7 +1286,7 @@ impl TransferService {
         self.retry_inner(id, Some(lease)).await
     }
 
-    /// 使用同一资源 owner 重试关闭，并在确认释放后才释放临时目标 scope。
+    /// Retry the process with the same resource owner. Only after confirming that the resource is actually released, proceed to release the temporary target scope.
     ///
     /// @author kongweiguang
     pub async fn retry_cleanup_until(&self, id: &TransferId, deadline: Instant) -> AppResult<()> {
@@ -1291,7 +1296,7 @@ impl TransferService {
         self.retry_cleanup_locked(id, deadline).await
     }
 
-    /// shutdown 与用户清理重试共用此路径；owner 仅在获得明确释放回执后从记录移除。
+    /// The shutdown process shares this path with the user’s cleanup retry mechanism. The owner is only removed from the records after receiving a clear release confirmation.
     ///
     /// @author kongweiguang
     async fn retry_cleanup_locked(&self, id: &TransferId, deadline: Instant) -> AppResult<()> {
@@ -1331,7 +1336,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 复用原请求和可信检查点；外部目标凭据必须由当前工作区重新提供并独立 retain。
+    /// Reuse the original request and trusted checkpoints; external target credentials must be provided again from the current workspace and retained independently.
     ///
     /// @author kongweiguang
     async fn retry_inner(
@@ -1457,7 +1462,7 @@ impl TransferService {
         self.get(&successor).await
     }
 
-    /// 订阅有界队列唤醒信号；先记录删除代次，再订阅广播，避免建立时漏掉记录移除。
+    /// Subscribe to the bounded queue wake-up signal; first record the deleted generation, then subscribe to the broadcast to avoid missing the record removal during establishment.
     ///
     /// @author kongweiguang
     pub fn subscribe(&self) -> TransferQueueSubscription {
@@ -1470,13 +1475,13 @@ impl TransferService {
         }
     }
 
-    /// 使用队列默认预算关闭；desktop 可用 shutdown_until 把此队列纳入单一应用退出 deadline。
+    /// The queue is currently disabled using the default budget settings. For the desktop version, the `shutdown_until` parameter can be used to set a deadline for the queue to be processed within a single application.
     pub async fn shutdown(&self) -> AppResult<()> {
         self.shutdown_until(Instant::now() + self.inner.options.shutdown_timeout)
             .await
     }
 
-    /// 串行化并发关闭与入队，遵守调用方绝对 deadline；未完成 worker 留在服务句柄并返回清理超时。
+    /// serialize concurrently and close the queue, adhering to the caller's absolute deadline; workers that have not completed their tasks will be left with the service handle and return after a cleanup timeout.
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
@@ -1487,7 +1492,7 @@ impl TransferService {
         self.inner.shutting_down.store(true, Ordering::Release);
         self.inner.sftp_policy.close();
 
-        // intake 临界区只登记请求与 worker；所有等待都使用同一绝对 deadline。
+        // The intake critical section only records requests and workers; all waits use the same absolute deadline.
         let _intake = timeout_at(deadline, self.inner.intake_lock.lock())
             .await
             .map_err(|_| AppError::timeout("等待传输入队锁关闭"))?;
@@ -1597,7 +1602,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 只允许在真实后端能力唯一匹配时路由请求，避免双适配器对同一目标产生竞态写入。
+    /// Only routes requests when the real backend capabilities match exactly, to avoid race conditions between two adapters attempting to write to the same target.
     fn backend_for(&self, request: &TransferRequest) -> AppResult<Arc<dyn TransferBackend>> {
         let mut supported = self
             .inner
@@ -1614,7 +1619,7 @@ impl TransferService {
         Ok(backend)
     }
 
-    /// 队列服务停止后拒绝新的 enqueue/retry，避免退出期间再次产生后台任务。
+    /// After the queue service stops, new enqueue/retry requests will be rejected to prevent background tasks from continuing to run during the shutdown process.
     fn ensure_open(&self) -> AppResult<()> {
         if self.inner.shutting_down.load(Ordering::Acquire) {
             Err(AppError::conflict("传输队列正在关闭"))
@@ -1623,7 +1628,7 @@ impl TransferService {
         }
     }
 
-    /// 持记录锁注册句柄后才允许 worker 读取任务，避免极快终态被裁剪并丢失 join 和恢复材料所有权。
+    /// Only after holding the record lock and registering the handle can the worker read the task. This prevents the task from being clipped and lost in the final state, as well as ensuring ownership of the join and recovery materials.
     async fn spawn_worker(&self, id: TransferId) {
         let mut records = self.inner.records.lock().await;
         let Some(record) = records.get_mut(&id) else {
@@ -1637,7 +1642,7 @@ impl TransferService {
         record.worker = Some(handle);
     }
 
-    /// 每轮只持有有界并发许可，idle 恢复等待期间释放连接配额让其它任务先运行。
+    /// Each round, only bounded concurrent permits are allowed. During the idle recovery period, the connection quota is released so that other tasks can proceed.
     async fn run_worker(&self, id: TransferId) {
         self.run_worker_inner(id.clone()).await;
         let mut records = self.inner.records.lock().await;
@@ -1650,7 +1655,7 @@ impl TransferService {
         }
     }
 
-    /// 执行结束后由外层统一持久化终态；任意提前返回均不能跳过恢复材料收尾。
+    /// After the execution is completed, the outer layer will unify and persist the final state. Any premature return cannot skip the recovery process for cleanup.
     async fn run_worker_inner(&self, id: TransferId) {
         let (request, cancellation, sftp_policy, source_sftp, destination_sftp) = {
             let records = self.inner.records.lock().await;
@@ -1781,7 +1786,7 @@ impl TransferService {
         }
     }
 
-    /// 申请共享计数下的入队快照许可，防止跨主机复制死锁及配置版本间重复计算活动任务。
+    /// Apply for a snapshot permission to queue under the shared count, to prevent deadlocks during cross-host replication and to avoid duplicate calculations of active tasks between versions.
     /// @author kongweiguang
     async fn acquire_permits(
         &self,
@@ -1853,8 +1858,11 @@ impl TransferService {
         })
     }
 
-    /// 单次执行固定本轮的空闲超时、取消令牌与策略快照，避免后续队列变化改写运行中尝试的约束；
-    /// 进度快照仅刷新展示，必经状态由控制消息确认；空闲失败须保留真实回执及最新可信断点。
+    /// It performs a snapshot of the idle timeout, cancel tokens, and policies for each round, to
+    /// avoid any changes in the queue from rewriting the constraints that are currently being
+    /// enforced. The progress snapshot is only refreshed for display purposes; the status is
+    /// confirmed by control messages. If an idle attempt fails, the actual receipt and the latest
+    /// reliable breakpoint must be retained.
     ///
     /// @author kongweiguang
     async fn run_attempt(&self, attempt: TransferAttemptInput<'_>) -> AttemptOutcome {
@@ -1903,7 +1911,7 @@ impl TransferService {
             tokio::select! {
                 biased;
                 _ = cancellation.cancelled(), if !commit_item_in_progress && !commit_finalized && !no_changes_finalized && !cancellation_observed => {
-                    // 取消只通知后端协作停止；在它报告 channel 与 staging 已收尾前不丢弃执行 future。
+                    // Cancel only notifies the backend to stop cooperation; no actions are performed until it reports that the channel and staging have been cleaned up.
                     cancellation_observed = true;
                 }
                 changed = progress.changed(), if progress_open => {
@@ -2009,7 +2017,7 @@ impl TransferService {
                         }
                     };
                     if request_kind == 1 && succeeded && acknowledgment_failed {
-                        // 未送达后端的许可必须撤销，避免凭队列内部状态误认目标操作已开始。
+                        // Permissions that have not been delivered to the backend must be revoked, to prevent misidentification of ongoing operations based on the queue’s internal state.
                         self.abort_unacknowledged_commit_item(id).await;
                     } else if request_kind == 1 && succeeded {
                         commit_started = true;
@@ -2104,7 +2112,7 @@ impl TransferService {
                     }
                     return match result {
                         Ok(result) if result.skipped && !result.unchanged && !commit_started && !no_changes_finalized => AttemptOutcome::Completed(result),
-                        // 域的无变更屏障已验证零回执与无活动提交；尝试过但明确确认无副作用的项不应阻止合法终态。
+                        // The domain's unchangeable barriers have been verified to be zero, with no acknowledgments or active submissions occurring. Items that have been attempted but confirmed to have no side effects should not prevent reaching a legitimate final state.
                         Ok(result) if result.unchanged && no_changes_finalized && !result.skipped => AttemptOutcome::Completed(result),
                         Ok(result) if commit_finalized && !result.skipped && !result.unchanged => AttemptOutcome::Completed(result),
                         Ok(_) => AttemptOutcome::Failed(TransferExecutionFailure::new(
@@ -2154,7 +2162,7 @@ impl TransferService {
         }
     }
 
-    /// 暂存创建前持久登记完整 owner；确认释放时同步撤销失去归属的断点。
+    /// Surrender the complete ownership of the entity before creation. When release is confirmed, any lost ownership of the breakpoint will be reclaimed.
     ///
     /// @author kongweiguang
     async fn apply_staging_ownership(
@@ -2235,8 +2243,10 @@ impl TransferService {
         Ok(())
     }
 
-    /// 进度快照只更新正在传输任务的展示投影；状态迁移由控制消息负责。
-    /// 断点须延续已登记的源与暂存证据，避免合并或延迟的进度覆盖可信记录。
+    /// The snapshot only updates the display of tasks that are currently being transferred; state
+    /// migration is handled by control messages. Breakpoints must continue from the registered
+    /// source and temporary evidence, to avoid merging or delayed progress overwriting reliable
+    /// records.
     ///
     /// @author kongweiguang
     async fn apply_progress(
@@ -2269,7 +2279,7 @@ impl TransferService {
                     .record_progress(update.confirmed_bytes, update.total_bytes)
                     .map_err(|_| AppError::conflict("传输确认字节不连续"))?;
                 update_progress_telemetry(record, previous_bytes, update.confirmed_bytes);
-                // 真实提交边界只由可靠控制消息确认；watch 中的 Committing 不能提前发布。
+                // The actual commit boundaries are only confirmed by messages from reliable sources; the “Committing” actions in the watch phase cannot be released prematurely.
                 if update.phase != TransferPhase::Committing {
                     record.phase = Some(update.phase);
                 }
@@ -2292,7 +2302,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 用可靠最终字节计数和单一提交许可确定线性化点；单文件断点必须已有完整摘要。
+    /// Determine the linearization point using a reliable count of final bytes and a single commit license. The single file’s breakpoints must already have complete summaries.
     ///
     /// @author kongweiguang
     async fn apply_commit_barrier(
@@ -2347,7 +2357,7 @@ impl TransferService {
             .begin_commit(destination)
             .map_err(|_| AppError::conflict("提交阶段转换无效"))?;
         if let Err(error) = self.persist_recovery_record(record).await {
-            // 没有授予后端许可，因此可撤销当前项；存储结果未知仍保留磁盘材料而不执行目标写入。
+            // No permission has been granted for working with the backend resources, so the current operation can be revoked. The storage results are unknown, and the disk data remains intact, preventing any actual write operations from being performed.
             let _ = record.task.abort_unacknowledged_commit_item();
             return Err(error);
         }
@@ -2356,7 +2366,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 只在 backend 报告远端或本机原子操作成功后计数，并在延迟取消时关闭后续目标写入。
+    /// It only counts after the atomic operation on the remote or local machine is successful in the backend, and stops subsequent target writes when cancellation is delayed.
     ///
     /// @author kongweiguang
     async fn apply_record_committed_entry(
@@ -2382,7 +2392,7 @@ impl TransferService {
         Ok(summary)
     }
 
-    /// 仅接受 backend 明确无副作用回执，释放当前提交许可并保留之前的目标变化统计。
+    /// Only accept acknowledgments from the backend that clearly have no side effects. The current submission permission will be released, while any previous changes made will remain intact.
     ///
     /// @author kongweiguang
     async fn apply_confirm_no_change(&self, id: &TransferId) -> AppResult<TransferCommitSummary> {
@@ -2402,7 +2412,7 @@ impl TransferService {
         Ok(summary)
     }
 
-    /// 在所有回执确认且字节总量完整后发布成功；最终屏障和迟到取消由记录锁线性化。
+    /// The release is successful after all receipts are confirmed and the total byte count is complete. The final barrier and late cancellations are handled in a linear manner by the record lock.
     ///
     /// @author kongweiguang
     async fn apply_finish_commit(&self, id: &TransferId) -> AppResult<TransferCommitSummary> {
@@ -2439,7 +2449,7 @@ impl TransferService {
         Ok(summary)
     }
 
-    /// 以记录锁作为线性化点发布无变更终态，确保迟到取消不会覆盖完整目录结果。
+    /// Use the record lock as a linearization point to publish an unchanged final state, ensuring that late cancellations do not overwrite the complete directory results.
     ///
     /// @author kongweiguang
     async fn apply_finish_no_changes(&self, id: &TransferId) -> AppResult<TransferCommitSummary> {
@@ -2465,7 +2475,7 @@ impl TransferService {
         Ok(summary)
     }
 
-    /// 仅接受同一任务的待清理资源，终态投影和历史修剪都必须看见 owner。
+    /// It only accepts resources that are related to the same task. Both final state projections and historical pruning processes require the identification of the “owner” of those resources.
     async fn apply_retain_cleanup_owner(
         &self,
         id: &TransferId,
@@ -2490,7 +2500,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 只在队列仍登记相同 owner 时释放记录；陈旧回执不能移除后来登记的资源。
+    /// The record is only released when the queue still has resources with the same owner registered. Old acknowledgments cannot be used to remove resources that were registered later.
     async fn apply_release_cleanup_owner(
         &self,
         id: &TransferId,
@@ -2520,7 +2530,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 控制通道证明 backend 未收到许可时撤销这一项，保留之前已确认的目录项统计。
+    /// When the control channel proves that the backend has not received permission, this item will be revoked. The statistics of the directories that have been confirmed previously will remain intact.
     ///
     /// @author kongweiguang
     async fn abort_unacknowledged_commit_item(&self, id: &TransferId) {
@@ -2537,7 +2547,7 @@ impl TransferService {
         }
     }
 
-    /// 从 Connecting 进入 Transferring 由 backend 明确请求并等待确认，包括空文件传输。
+    /// To proceed from “Connecting” to “Transferring”, a request must be made by the backend, followed by waiting for confirmation. This includes the transfer of empty files as well.
     ///
     /// @author kongweiguang
     async fn apply_begin_transfer(
@@ -2567,7 +2577,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// worker 获得资源后进入 Connecting；被取消的排队任务不再被错误地重启。
+    /// After obtaining resources, the worker enters the Connecting state; canceled queued tasks will no longer be restarted incorrectly.
     ///
     /// @author kongweiguang
     async fn transition_connecting(&self, id: &TransferId) -> AppResult<()> {
@@ -2587,7 +2597,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// 空闲取消可同步出比最后进度帧更新的断点；源摘要只允许在完成后单向补全。
+    /// The cancel of an idle state can synchronize the generation of breakpoints that are updated after the last progress frame. The source summary can only be completed in one way after it is finished.
     ///
     /// @author kongweiguang
     async fn apply_idle_checkpoint(
@@ -2649,7 +2659,7 @@ impl TransferService {
         Ok(())
     }
 
-    /// idle timeout 只恢复已登记暂存所有权的可信检查点，提交阶段统一转为 commitUnknown。
+    /// The idle timeout only restores valid checkpoints that have been registered for temporary ownership. All submissions during the submission phase are converted into “commitUnknown”.
     ///
     /// @author kongweiguang
     async fn handle_idle(&self, id: &TransferId) -> IdleAction {
@@ -2720,7 +2730,7 @@ impl TransferService {
         IdleAction::Finished
     }
 
-    /// 成功结果必须越过字节传输和正式提交状态，且已知总字节必须全部确认。
+    /// The successful result must go through both byte transmission and official submission stages. It is also necessary for all total bytes to be confirmed.
     ///
     /// @author kongweiguang
     async fn finish_success(&self, id: &TransferId, result: super::TransferExecutionResult) {
@@ -2730,7 +2740,7 @@ impl TransferService {
         };
         record.phase = None;
         if record.commit_finalized {
-            // finish_commit 已在线性化点发布成功；backend 返回只负责结束执行与资源 owner。
+            // Finish_commit has been successfully released at the linearization point. The backend is responsible for terminating the execution and managing resources accordingly.
             if record.task.status() != TransferStatus::Succeeded
                 || record.task.actual_destination() != Some(&result.actual_destination)
             {
@@ -2803,11 +2813,11 @@ impl TransferService {
             publish(&self.inner.events);
             return;
         }
-        // 成功状态已由有完整逐项回执的 finish_commit 控制消息发布。
+        // The success status is indicated by the `finish_commit` control message, which indicates that all required receipts have been received.
         record.external_target_lease.take();
     }
 
-    /// 后端失败按稳定类别进入领域状态；明确撤销断点的回执不能沿用旧续传资格。
+    /// Backend failures are categorized based on their stability levels, and then assigned to specific domains. Instances where the cancellation of breakpoints is confirmed cannot use the same previous retry mechanisms.
     ///
     /// @author kongweiguang
     async fn finish_failure(&self, id: &TransferId, failure: TransferExecutionFailure) {
@@ -2893,7 +2903,7 @@ impl TransferService {
         );
     }
 
-    /// 后端确认资源释放后才确认取消；取消回执必须延续已登记的断点证据。
+    /// The cancelation will only be confirmed after the backend confirms that the resources have been released. The cancelation receipt must continue to retain the evidence of the registered breakpoints.
     ///
     /// @author kongweiguang
     async fn finish_cancelled(
@@ -2956,7 +2966,7 @@ impl TransferService {
         );
     }
 
-    /// worker 异常按提交边界落入安全终态；记录锁等待服从同一个退出 deadline。
+    /// When workers encounter exceptions, they will reach a safe state based on the submitted boundaries. The waiting time for locks is also synchronized with the same exit deadline.
     ///
     /// @author kongweiguang
     async fn record_worker_join_failure_until(
@@ -2995,14 +3005,14 @@ impl TransferService {
     }
 }
 
-/// 变化广播只负责唤醒订阅者；权威摘要始终由 list 读取，避免高频事件复制完整投影。
+/// The change broadcast is only responsible for waking up subscribers. The authoritative digest is always read by the list component, thereby avoiding the need to replicate complete projections for frequently occurring events.
 ///
 /// @author kongweiguang
 fn publish(sender: &broadcast::Sender<TransferQueueEvent>) {
     let _ = sender.send(TransferQueueEvent::Changed);
 }
 
-/// 可靠控制请求仅把明确取消分类成协作停止，其它拒绝属于协议错误。
+/// Reliable control requests only categorize explicit cancellations as cooperative stops; all other rejections are considered protocol errors.
 fn is_cancelled_result<T>(result: &AppResult<T>) -> bool {
     matches!(
         result,
@@ -3010,7 +3020,7 @@ fn is_cancelled_result<T>(result: &AppResult<T>) -> bool {
     )
 }
 
-/// 判断一个任务状态是否已经终结，以便容量计算和有界历史清理一致使用。
+/// It determines whether a task has completed its execution, enabling consistent use of capacity calculations and bounded historical data cleanup processes.
 fn is_terminal(status: TransferStatus) -> bool {
     matches!(
         status,
@@ -3022,7 +3032,7 @@ fn is_terminal(status: TransferStatus) -> bool {
     )
 }
 
-/// 目录来自本次唯一暂存 owner，只匹配其直接子项，不依据名字猜测任务用途。
+/// The directory belongs to the only temporary owner involved in this operation. It only matches those items that are directly under this owner. The purpose of the task is not determined based on the name of the directory itself.
 ///
 /// @author kongweiguang
 fn is_drag_record_in_directory(record: &TransferRecord, directory: &Path) -> bool {
@@ -3030,7 +3040,7 @@ fn is_drag_record_in_directory(record: &TransferRecord, directory: &Path) -> boo
         && matches!(&record.task.request().destination, kerminal_domain::files::FileEndpoint::Local { path } if path.parent() == Some(directory))
 }
 
-/// 统一判定可移除历史；失去暂存归属的旧断点不再阻止清理。
+/// All obsolete checkpoint records will be removed from the system. Old checkpoints that have lost their temporary status will no longer prevent the cleanup process from proceeding.
 ///
 /// @author kongweiguang
 fn is_removable_history_record(record: &TransferRecord) -> bool {
@@ -3042,7 +3052,7 @@ fn is_removable_history_record(record: &TransferRecord) -> bool {
         && record.task.failure_kind() != Some(TransferFailureKind::CommitUnknown)
 }
 
-/// 在等待队列锁或 worker 时响应取消，保留共享容器中的句柄以便下一次清理接续。
+/// Respond to cancellations while waiting for queue locks or workers, and retain the handle in the shared container for subsequent cleanup.
 ///
 /// @author kongweiguang
 async fn cancellable_clear<T>(
@@ -3056,7 +3066,7 @@ async fn cancellable_clear<T>(
     }
 }
 
-/// 提取请求引用的唯一临时目标，拒绝把两个一次性 profile 藏进单个 lease。
+/// Extract the unique temporary target referenced in the request. It is not possible to hide both one-time profiles within a single lease.
 ///
 /// @author kongweiguang
 fn external_host_for_request(request: &TransferRequest) -> AppResult<Option<HostId>> {
@@ -3079,12 +3089,12 @@ fn external_host_for_request(request: &TransferRequest) -> AppResult<Option<Host
     Ok(external_host)
 }
 
-/// 仅接受传输阶段推进或确认字节增长作为 idle 计时活动，避免纯 UI 心跳掩盖卡住的数据流。
+/// Only those events related to progress or confirmation of transmission phase are accepted as part of the idle timing mechanism. This helps prevent pure UI-related activities from obscuring any stuck data flows.
 fn has_activity(previous: &TransferProgressUpdate, next: &TransferProgressUpdate) -> bool {
     next.activity_sequence != previous.activity_sequence
 }
 
-/// 只在任务确认字节严格增长时更新速度与时间，排除恢复偏移、重复帧和控制阶段心跳。
+/// The speed and duration of updates are adjusted only when there is a significant increase in the number of bytes involved in the task. This approach eliminates the need to consider factors such as recovery offsets, duplicate frames, and heartbeat messages during the control phase.
 ///
 /// @author kongweiguang
 fn update_progress_telemetry(
@@ -3116,12 +3126,12 @@ fn update_progress_telemetry(
         .map(|elapsed| elapsed.as_millis().min(u128::from(u64::MAX)) as u64);
 }
 
-/// checkpoint 摘要必须是固定长度十六进制，畸形摘要不能被写入可信恢复状态。
+/// The checkpoint summary must be a fixed-length hexadecimal string. Abnormal or corrupted summaries cannot be used to maintain a trusted recovery state.
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// 未读到 EOF 的断点可以没有完整摘要；一旦存在摘要必须合法且与完整前缀一致。
+/// Breakpoints that do not reach the end of the input can have incomplete summaries. However, any summaries that exist must be valid and consistent with the complete prefix.
 ///
 /// @author kongweiguang
 fn valid_checkpoint(
@@ -3158,7 +3168,7 @@ fn valid_checkpoint(
             .is_none_or(|destination| destination == &checkpoint.actual_destination)
 }
 
-/// 所有入口共享单调门禁；元数据和暂存身份不可变化，完整摘要只能在 EOF 后补全一次。
+/// All entrances share a unified gate system; metadata and temporary identities cannot be changed. A complete summary can only be completed once after EOF.
 ///
 /// @author kongweiguang
 fn checkpoint_can_advance(
@@ -3206,7 +3216,7 @@ fn checkpoint_can_advance(
         }
 }
 
-/// 自动续传只接受本任务已持久登记的暂存身份，不能凭结构合法的路径取得所有权。
+/// Automatic renewal only accepts identities that have been permanently registered for this task. It is not possible to obtain ownership based on a seemingly valid path.
 ///
 /// @author kongweiguang
 fn checkpoint_matches_staging(record: &TransferRecord, checkpoint: &TransferCheckpoint) -> bool {
@@ -3218,7 +3228,7 @@ fn checkpoint_matches_staging(record: &TransferRecord, checkpoint: &TransferChec
     })
 }
 
-/// 暂存 marker token 必须是固定长度的小写十六进制 nonce，避免检查点携带路径或任意文本。
+/// The temporary storage marker token must be a fixed-length lowercase hexadecimal string. It should avoid containing any path information or other text elements.
 fn valid_staging_token(value: &str) -> bool {
     value.len() == 32
         && value
@@ -3226,7 +3236,7 @@ fn valid_staging_token(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// 比较 endpoint 父路径时按本机语义用 Path、远端语义用纯 POSIX RemotePath。
+/// When comparing the parent paths of endpoints, use “Path” for local semantics, and “Pure POSIX RemotePath” for remote semantics.
 ///
 /// @author kongweiguang
 fn same_parent_directory(
@@ -3271,9 +3281,12 @@ fn same_parent_directory(
     }
 }
 
-/// 仅裁剪普通终态历史；未知提交、待清理 owner 和临时目标租约必须留在队列供恢复或核对。
-/// 删除记录时同步释放拖出标记并推进代次；额外唤醒保证已有变更通知先于裁剪时仍可观察。
-/// 调用方始终先持 records 锁再取标记锁。
+/// Only the history of ordinary final states is clipped; unknown submissions, owners to be cleaned
+/// up, and temporary target leases must remain in the queue for recovery or verification. When
+/// deleting records, the drag-out marker is released simultaneously, and the generation is advanced
+/// accordingly. Additional waking-up ensures that any change notifications can still be observed
+/// before clipping occurs. The caller always holds the records lock first, followed by the marker
+/// lock.
 ///
 /// @author kongweiguang
 fn prune_history(

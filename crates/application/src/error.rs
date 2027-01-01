@@ -1,4 +1,4 @@
-//! 应用用例对外返回的稳定错误码与安全文案。
+//! The stable error codes and security messages returned by the application use cases.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use std::{
 
 use kerminal_domain::DomainError;
 
-/// 桌面与 MCP 共用的稳定错误类别；序列化端只应输出此枚举和 `public_message`。
+/// It refers to the stable error categories that are shared between the desktop and MCP. The serialization layer should only output this enumeration and `public_message`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PublicErrorCode {
     Invalid,
@@ -28,7 +28,7 @@ pub enum PublicErrorCode {
 }
 
 impl PublicErrorCode {
-    /// 返回协议稳定的英文机器码，便于桌面和外部 MCP host 做分支处理。
+    /// Returns a stable English-language machine code, which facilitates branch processing by desktop systems and external MCP hosts.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Invalid => "invalid",
@@ -47,7 +47,7 @@ impl PublicErrorCode {
     }
 }
 
-/// 应用层错误保留可审计的错误源，同时让 Display/Debug 只输出安全业务文案。
+/// Application layer errors retain detailed information about the sources of the errors. Additionally, the Display/Debug module is configured to only display relevant security-related information.
 #[derive(Clone)]
 pub enum AppError {
     Invalid {
@@ -72,16 +72,18 @@ pub enum AppError {
         context: &'static str,
         source: Option<Arc<dyn Error + Send + Sync>>,
     },
-    /// 基础设施失败并附带受控的动态诊断后缀（如系统错误 kind/errno）。
+    /// Infrastructure failure, accompanied by controlled dynamic diagnostic messages (such as system error codes/errno values).
     ///
-    /// 公开文案仍只使用固定 `context`；`detail` 只供内部清理步骤名与 CI 定位，不进入
-    /// Display/Debug，避免把路径、命令或凭据带出系统错误码之外。
+    /// The public documentation still uses only the fixed `context`; `detail` is used only for
+    /// internal cleanup steps and CI identification purposes. It does not get involved in
+    /// display/debug operations. This ensures that paths, commands, or credentials are not included
+    /// in the system error messages.
     InfrastructureDetail {
         context: &'static str,
         detail: String,
         source: Option<Arc<dyn Error + Send + Sync>>,
     },
-    /// 远端已建立的交互连接意外断开；只有具备此显式类型的错误可触发会话重连。
+    /// The interactive connection established remotely disconnected unexpectedly. Only errors of this explicit type can trigger a reconnection of the session.
     RetryableRemoteDisconnect {
         source: Arc<dyn Error + Send + Sync>,
     },
@@ -95,14 +97,14 @@ pub enum AppError {
         source: Arc<dyn Error + Send + Sync>,
     },
     AuthenticationFailed,
-    /// 认证失败附带脱敏诊断（拒绝类别与服务端公布方法名），不改变稳定错误码。
+    /// Authentication failed, accompanied by masking-related errors (rejection reasons and methods reported by the server). The stable error code remains unchanged.
     AuthenticationFailedWithDetail {
         detail: AuthenticationFailureDetail,
     },
     Timeout {
         operation: &'static str,
     },
-    /// 超时操作名需要携带动态清理步骤细节（如 errno）时使用；分类与公开文案保持 Timeout。
+    /// The timeout operation name should be used when details of dynamic cleanup steps (such as errno) need to be included. The classification and public description remain unchanged: Timeout.
     TimeoutDetail {
         operation: String,
     },
@@ -114,18 +116,18 @@ pub enum AppError {
     },
 }
 
-/// 认证失败的可公开脱敏原因；只分类拒绝语义，不携带用户名、密码或底层文本。
+/// The reasons for authentication failures are publicly available for disclosure. Only the category of rejection is indicated, without including any information about the username, password, or underlying text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuthenticationFailureReason {
-    /// 密码、私钥或 Agent 凭据被拒绝。
+    /// The password, private key, or agent credentials were rejected.
     Rejected,
-    /// 显式无认证登录被拒绝（服务器公布 password 时已包含一次空密码尝试）。
+    /// Explicit authentication-based login was rejected. The server has already recorded one attempt with an empty password.
     NoAuthRejected,
-    /// 服务端表示当前认证部分成功，仍要求继续完成额外认证。
+    /// The server indicates that the authentication process is successful. However, additional authentication steps are still required.
     AdditionalAuthenticationRequired,
 }
 
-/// 认证失败诊断只保存稳定原因和服务端公布的方法名，确保可直接展示或审计而不泄露秘密。
+/// The authentication failure diagnosis only stores the reasons for the failure and the method names announced by the server. This ensures that the information can be displayed or analyzed without revealing any secrets.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AuthenticationFailureDetail {
     pub reason: AuthenticationFailureReason,
@@ -133,7 +135,7 @@ pub struct AuthenticationFailureDetail {
 }
 
 impl AuthenticationFailureDetail {
-    /// 集中构造脱敏诊断，空方法列表保持为空，不推断“服务器不支持任何方式”。
+    /// The system employs a centralized approach to masking diagnoses. The list of empty methods remains empty, thereby avoiding any assumptions that the server does not support any methods at all.
     pub fn new(reason: AuthenticationFailureReason, remaining_methods: Vec<String>) -> Self {
         Self {
             reason,
@@ -142,43 +144,43 @@ impl AuthenticationFailureDetail {
     }
 }
 
-/// 用例服务共享的错误返回类型。
+/// The error return type for use case service sharing.
 pub type AppResult<T> = Result<T, AppError>;
 
 impl AppError {
-    /// 固定文案只能来自源码常量，避免调用方把主机名、路径或凭据拼进公开错误。
+    /// Fixed strings must come from constants in the source code. This helps prevent callers from incorporating arbitrary host names, paths, or credentials into the error messages.
     pub fn invalid(context: &'static str) -> Self {
         Self::Invalid { context }
     }
 
-    /// 保留稳定的“未找到”类别，并要求公开文案使用不含输入值的固定说明。
+    /// It’s important to keep a stable “not found” category, and ensure that all public documentation uses fixed descriptions without any input values.
     pub fn not_found(context: &'static str) -> Self {
         Self::NotFound { context }
     }
 
-    /// 对不支持的业务意图给出明确分类，供 UI 展示能力边界。
+    /// Clear classifications should be provided for those business intentions that are not supported, afin to define the boundaries of the UI’s functionality.
     pub fn unsupported(context: &'static str) -> Self {
         Self::Unsupported { context }
     }
 
-    /// 表示当前协议能力不足；能力名是固定协议术语，不包含用户输入。
+    /// Indicates insufficient current protocol capabilities. The capability name is a fixed protocol term and does not include any user-inputted values.
     pub fn capability_not_supported(capability: &'static str) -> Self {
         Self::CapabilityNotSupported {
             capability: capability.to_owned(),
         }
     }
 
-    /// 表示状态冲突，调用方可按用例决定刷新、重试或人工处理。
+    /// It indicates a state conflict. The caller can decide to refresh, retry, or handle the issue manually based on the use case.
     pub fn conflict(context: &'static str) -> Self {
         Self::Conflict { context }
     }
 
-    /// 把用户主动取消与传输故障区分开，避免取消误报为失败。
+    /// Separate user-initiated cancellations from transmission failures to avoid false cancellations being mistaken for actual failures.
     pub fn cancelled(context: &'static str) -> Self {
         Self::Cancelled { context }
     }
 
-    /// 记录固定的业务失败上下文；动态底层原因应使用带 source 的构造器。
+    /// Record fixed causes of business failures. For dynamic underlying reasons, use the constructor with the `source` parameter.
     pub fn infrastructure(context: &'static str) -> Self {
         Self::Infrastructure {
             context,
@@ -186,7 +188,7 @@ impl AppError {
         }
     }
 
-    /// 保留底层错误链供内部诊断，同时让 Display 与 Debug 不展开可能敏感的源内容。
+    /// The underlying error chain is retained for internal diagnosis purposes. At the same time, sensitive source content is not displayed or logged in the debug mode.
     pub fn infrastructure_with_source<E>(context: &'static str, source: E) -> Self
     where
         E: Error + Send + Sync + 'static,
@@ -197,10 +199,12 @@ impl AppError {
         }
     }
 
-    /// 记录固定业务上下文并附带受控的系统诊断后缀；后缀不进入公开文案。
+    /// The record includes details about the fixed business context, along with a controlled system diagnostic suffix. This suffix is not included in the public documentation.
     ///
-    /// 目前只用于把错误 kind 与 errno 带进清理步骤名，让 CI 失败直接看到系统错误码，
-    /// 同时避免路径、命令或凭据进入消息。
+    /// Currently, it is used only to include error codes related to the “kind” and “errno” fields
+    /// in the cleanup steps. This ensures that the CI process fails with a system error code
+    /// instead of just an error message. Additionally, it helps prevent paths, commands, or
+    /// credentials from being included in the error messages.
     ///
     /// @author kongweiguang
     pub fn infrastructure_with_detail<E>(context: &'static str, detail: String, source: E) -> Self
@@ -214,10 +218,11 @@ impl AppError {
         }
     }
 
-    /// 用专用错误分支标记远端交互会话断线，同时保留脱敏之外的 typed 诊断 source。
+    /// Use a dedicated error branch to mark the disconnection of remote interactive sessions, while retaining the typed diagnostic source beyond masking.
     ///
-    /// 该分类只服务于允许自动恢复的前台会话；调用方不能通过通用 infrastructure 错误或
-    /// `with_source` 推导可重连性。
+    /// This category only serves for front-end sessions that allow automatic reconnection; the
+    /// caller cannot determine the possibility of reconnection through general infrastructure
+    /// errors or `with_source`.
     ///
     /// @author kongweiguang
     pub fn retryable_remote_disconnect<E>(source: E) -> Self
@@ -229,14 +234,14 @@ impl AppError {
         }
     }
 
-    /// 只匹配专用断线 variant，避免 Manager 把认证、超时、取消和普通 I/O 错误误当成重连信号。
+    /// Only matches the dedicated disconnection variant, to avoid the Manager misinterpreting authentication, timeout, cancel, and ordinary I/O errors as reconnection signals.
     ///
     /// @author kongweiguang
     pub fn is_retryable_remote_disconnect(&self) -> bool {
         matches!(self, Self::RetryableRemoteDisconnect { .. })
     }
 
-    /// 提交动作已到达系统边界但回读前无法证明结果，调用方必须保留待确认引用与恢复材料。
+    /// The submission action has reached the system boundary, but the result cannot be confirmed before reading-back. The caller must retain the reference materials and recovery materials for further confirmation.
     pub fn outcome_unknown(context: &'static str) -> Self {
         Self::OutcomeUnknown {
             context,
@@ -244,7 +249,7 @@ impl AppError {
         }
     }
 
-    /// 保留未知提交结果的底层原因，确保外围编排不会误当作可安全回滚的确定失败。
+    /// Retain the underlying reasons for the unknown commit results, ensuring that the external orchestration does not mistakenly consider it a confirmed failure that can be safely rolled back.
     pub fn outcome_unknown_with_source<E>(context: &'static str, source: E) -> Self
     where
         E: Error + Send + Sync + 'static,
@@ -255,7 +260,7 @@ impl AppError {
         }
     }
 
-    /// 给任意稳定业务分类附带脱敏诊断原因，避免校验或恢复错误丢失内部 cause。
+    /// For any stable business categories, masking of diagnostic reasons is performed to prevent loss of internal causes during verification or recovery processes.
     pub fn with_source<E>(self, source: E) -> Self
     where
         E: Error + Send + Sync + 'static,
@@ -269,17 +274,17 @@ impl AppError {
         }
     }
 
-    /// 认证失败为单独稳定类别，避免 UI 或 MCP 根据底层 SSH 文案猜测。
+    /// Authentication failures are categorized separately to prevent issues caused by the UI or MCP attempting to guess the underlying SSH credentials.
     pub fn authentication_failed() -> Self {
         Self::AuthenticationFailed
     }
 
-    /// 保留稳定认证失败分类，同时附带脱敏原因和服务端公布方法名供界面差异化提示。
+    /// The “Stable Authentication Failure” category is retained, along with details on the reasons for the failure and the method used by the server to handle such situations, afin that users can get clearer instructions during the interface navigation.
     pub fn authentication_failed_with_detail(detail: AuthenticationFailureDetail) -> Self {
         Self::AuthenticationFailedWithDetail { detail }
     }
 
-    /// 返回认证失败脱敏诊断；通用认证失败或经 `with_source` 包装后返回 None。
+    /// Returned masking diagnosis due to authentication failure. General authentication fails, or the result is None after being packaged using `with_source`.
     pub fn authentication_failure_detail(&self) -> Option<&AuthenticationFailureDetail> {
         match self {
             Self::AuthenticationFailedWithDetail { detail } => Some(detail),
@@ -287,23 +292,25 @@ impl AppError {
         }
     }
 
-    /// 区分操作超时和一般网络故障，便于界面提供重试语义。
+    /// It is necessary to distinguish between timeout issues and general network failures, so that the interface can provide retry functionality.
     pub fn timeout(operation: &'static str) -> Self {
         Self::Timeout { operation }
     }
 
-    /// 超时操作名需要携带动态清理步骤细节时使用；分类与公开文案与固定 `timeout` 一致。
+    /// The timeout operation name is used when details of dynamic cleanup steps need to be included. The category and public description are consistent with `timeout`.
     ///
     /// @author kongweiguang
     pub fn timeout_owned(operation: String) -> Self {
         Self::TimeoutDetail { operation }
     }
 
-    /// 返回超时错误记录的操作名，供清理诊断区分具体失败步骤。
+    /// The operation name of the timeout error record, used to identify specific failed steps for cleanup and diagnosis.
     ///
-    /// `public_message` 对所有超时统一返回“操作超时”，仅凭公开文案无法判断是命令预算
-    /// 还是某个清理步骤耗尽；操作名本身是源码常量或受控步骤名，可安全用于内部诊断和
-    /// CI 断言。
+    /// `public_message` returns "Operation timed out" for all timeouts. It is impossible to
+    /// determine whether the issue is due to command budget issues or a depletion of some cleanup
+    /// steps based solely on the public documentation. The operation name itself is a source code
+    /// constant or a controlled step name, and can be safely used for internal diagnostics and CI
+    /// assertions.
     ///
     /// @author kongweiguang
     pub fn timeout_operation(&self) -> Option<&str> {
@@ -314,10 +321,11 @@ impl AppError {
         }
     }
 
-    /// 返回基础设施错误的受控动态诊断后缀，供内部清理步骤名和 CI 定位系统错误码。
+    /// Returns the controlled dynamic diagnostic suffix for infrastructure errors, which is used in internal cleanup processes and to identify system error codes.
     ///
-    /// 该细节不进入 `public_message`/Display/Debug，避免把系统错误码之外的动态文本暴露
-    /// 给 UI 或 MCP；只有明确需要诊断的内部路径读取它。
+    /// This detail does not go into `public_message`/Display/Debug, to prevent any dynamic text
+    /// other than system error codes from being displayed to the UI or MCP. It can only be accessed
+    /// when there is a clear need for diagnosing certain internal paths.
     ///
     /// @author kongweiguang
     pub fn diagnostic_detail(&self) -> Option<&str> {
@@ -327,17 +335,17 @@ impl AppError {
         }
     }
 
-    /// 保留远端退出状态供命令结果使用，避免把非零退出误判成连接故障。
+    /// Retain the remote exit status for use in reporting command results, afin to avoid misinterpreting non-zero exit codes as connection failures.
     pub fn remote_exit(status: Option<i32>) -> Self {
         Self::RemoteExit { status }
     }
 
-    /// 配置损坏使用单独错误码，允许应用进入只读恢复态而非覆盖原文件。
+    /// The configuration is damaged, and a separate error code is used for reporting the issue. This allows the application to enter a read-only recovery state, rather than overwriting the original files.
     pub fn configuration_corrupt(area: &'static str) -> Self {
         Self::ConfigurationCorrupt { area }
     }
 
-    /// 返回不含动态上下文或底层错误文本的稳定机器码。
+    /// Returns a stable machine code that contains no dynamic context or underlying error messages.
     ///
     /// @author kongweiguang
     pub const fn public_code(&self) -> PublicErrorCode {
@@ -362,7 +370,7 @@ impl AppError {
         }
     }
 
-    /// 返回可直接给用户看的安全文案；只采用受控源码常量，不展示路径、命令或 source。
+    /// Return a safe version of the text that can be displayed directly to users. Only controlled source code constants are used; paths, commands, or the original source code are not displayed.
     ///
     /// @author kongweiguang
     pub const fn public_message(&self) -> &'static str {
@@ -389,14 +397,14 @@ impl AppError {
 }
 
 impl From<DomainError> for AppError {
-    /// 转换领域校验错误时不保留未经验证的 ID 内容。
+    /// When there are validation errors during the conversion process, the unverified ID information will not be retained.
     fn from(_error: DomainError) -> Self {
         Self::invalid("领域标识无效")
     }
 }
 
 impl Debug for AppError {
-    /// Debug 输出稳定码和安全文案，底层 source 由调用方显式审计时再访问。
+    /// The debug output includes stable code and security-related information. The underlying source code will only be accessed when explicitly audited by the caller.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("AppError")
@@ -407,14 +415,14 @@ impl Debug for AppError {
 }
 
 impl Display for AppError {
-    /// Display 常被 IPC/MCP 直接回传，因此只输出面向用户的脱敏文案。
+    /// The data is often returned directly by the IPC/MCP layer. Therefore, only the masking text intended for users is displayed.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.public_message())
     }
 }
 
 impl Error for AppError {
-    /// 底层 source 只在内部错误链中可见，不参与 Display/Debug 或协议序列化。
+    /// The underlying source code is only visible within internal error logs. It does not participate in any display/debugging operations, nor is it involved in protocol serialization processes.
     ///
     /// @author kongweiguang
     fn source(&self) -> Option<&(dyn Error + 'static)> {

@@ -1,20 +1,20 @@
-//! 可见 SSH 分屏的传输投影和用户操作。
+//! It can be seen that the transmission and user operations of the SSH split pane are displayed.
 //!
 //! @author kongweiguang
 
 use std::path::PathBuf;
 
-/// 同一错误上下文供会话门禁和 UI 使用，只有自动焦点报告可以静默丢弃。
+/// The same error context can be used for both session gate and UI purposes. Only automatic focus reports can be discarded silently.
 pub const ZMODEM_INPUT_BUSY: &str = "当前终端正在进行 ZMODEM 传输";
 
-/// 方向以用户的本机为基准，与远端命令接收或发送的方向相反。
+/// The direction is determined based on the user’s local machine, which is opposite to the direction in which commands are received or sent from a remote location.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ZmodemDirection {
     Upload,
     Download,
 }
 
-/// 将收尾和需要重连区分开，只有确认协议让出字节流才恢复终端输入。
+/// Separate the cleanup from the need for reconnection. Only when the protocol confirms that the byte stream is released can the terminal input be restored.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ZmodemPhase {
     WaitingForSelection,
@@ -26,7 +26,7 @@ pub enum ZmodemPhase {
     NeedsReconnect,
 }
 
-/// UI 只读取不可变投影，确认和取消仍由会话 runtime 串行处理。
+/// The UI only reads immutable projections, while confirmation and cancellation are still processed serially by the session runtime.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ZmodemStatus {
     pub id: u64,
@@ -40,7 +40,7 @@ pub struct ZmodemStatus {
     pub save_directory: Option<PathBuf>,
 }
 
-/// 文件授权仅来自对应分屏选择器，协议文字本身不能授予本地路径访问权。
+/// File permissions only come from the corresponding split pane selector. The protocol text itself cannot be used to grant access rights to local paths.
 #[derive(Debug)]
 pub enum ZmodemDecision {
     Upload(Vec<PathBuf>),

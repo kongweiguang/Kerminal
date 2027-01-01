@@ -1,4 +1,4 @@
-//! 外部浏览器链接的统一安全策略校验；应用层与基础设施适配器共用同一规则，避免校验漂移。
+//! There is a unified security policy for verifying external browser links. The same rules are applied to both application layer and infrastructure adapters, ensuring consistent validation without any drift in verification results.
 //!
 //! @author kongweiguang
 
@@ -8,13 +8,13 @@ use url::Host;
 
 use crate::{AppError, AppResult};
 
-/// 限制外部链接最大字节数，防止超长 payload 传入系统启动器或命令参数。
+/// Limit the maximum size of external links to prevent overly long payloads from being transmitted as command parameters or used in system initialization processes.
 pub const MAX_EXTERNAL_URL_BYTES: usize = 8192;
 
-/// 严格校验 `shell.openExternal` 目标 URL：
-/// - 允许 `https://`（不含内嵌凭据、控制字符、0.0.0.0/:: 及链路本地地址）；
-/// - 允许 `http://` 仅当主机为 loopback（`127.0.0.0/8`、`::1`、`localhost`）或 RFC1918 内网 IP（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`）；
-/// - 明确拒绝 `169.254.0.0/16`、未指定地址 `0.0.0.0`/`::`、宿主 MCP HTTP 监听端口、userinfo (`user:pass@`)、控制字符及其他协议。
+/// The `shell.openExternal` target URL has been rigorously verified.
+/// - Allow `https://` (excluding embedded credentials, control characters, 0.0.0.0/::, and local link addresses);
+/// - Allowing `http://` is only applicable when the host is a loopback address (`127.0.0.0/8`, `::1`, `localhost`) or belongs to a RFC1918 private network IP address (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`).
+/// - Clearly reject `169.254.0.0/16`, unspecified addresses `0.0.0.0`/`::`, host's MCP HTTP listening port, userinfo (`user:pass@`), control characters, and other protocols.
 ///
 /// @author kongweiguang
 pub fn validate_external_browser_url(
@@ -64,7 +64,7 @@ pub fn validate_external_browser_url(
     Ok(parsed)
 }
 
-/// 从 MCP 运行态 endpoint（如 `http://127.0.0.1:43123/mcp`）提取监听端口供 URL 拦截比对。
+/// The listening port is extracted from the MCP running state endpoint (such as `http://127.0.0.1:43123/mcp`), and used for URL filtering and comparison purposes.
 ///
 /// @author kongweiguang
 pub fn parse_endpoint_port(endpoint: &str) -> Option<u16> {
@@ -73,7 +73,7 @@ pub fn parse_endpoint_port(endpoint: &str) -> Option<u16> {
         .and_then(|url| url.port_or_known_default())
 }
 
-/// 在 `url::Url::parse` 之前检查 authority 段中是否出现 `@`，拦截空 userinfo（如 `https://@host`）。
+/// Check whether `@` appears in the authority segment before `url::Url::parse` occurs. Intercept any empty userinfo values (such as `https://@host`).
 ///
 /// @author kongweiguang
 fn authority_contains_at(raw: &str) -> bool {
@@ -82,7 +82,7 @@ fn authority_contains_at(raw: &str) -> bool {
         .is_some_and(|authority| authority.contains('@'))
 }
 
-/// 拒绝云元数据/链路本地（`169.254.0.0/16`、`fe80::/10`）、未指定地址（`0.0.0.0/8`、`::`）及多播/广播地址。
+/// Reject cloud metadata/local addresses (`169.254.0.0/16`, `fe80::/10`), unspecified addresses (`0.0.0.0/8`, `::`), as well as multicast/broadcast addresses.
 ///
 /// @author kongweiguang
 fn is_forbidden_host(host: &Host<&str>) -> bool {
@@ -93,7 +93,7 @@ fn is_forbidden_host(host: &Host<&str>) -> bool {
     }
 }
 
-/// 检查 IPv4 是否属于未指定网络、链路本地或非单播受限地址。
+/// Check whether the IPv4 address is an unassigned network address, a local link address, or a non-unicast restricted address.
 ///
 /// @author kongweiguang
 fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
@@ -104,7 +104,7 @@ fn is_forbidden_ipv4(ip: Ipv4Addr) -> bool {
         || ip.is_broadcast()
 }
 
-/// 检查 IPv6 是否属于未指定地址、链路本地（`fe80::/10`）或内嵌受限 IPv4 映射地址。
+/// Check whether the IPv6 address is a null address, a link-local address (`fe80::/10`), or an embedded restricted IPv4 address.
 ///
 /// @author kongweiguang
 fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
@@ -114,7 +114,7 @@ fn is_forbidden_ipv6(ip: Ipv6Addr) -> bool {
         || ip.to_ipv4_mapped().is_some_and(is_forbidden_ipv4)
 }
 
-/// 判断主机是否属于允许使用 `http://` 的本地回环或 RFC1918 私有内网地址。
+/// Determine whether the host belongs to the local loopback address or RFC1918 private network address that allows the use of `http://`.
 ///
 /// @author kongweiguang
 fn is_allowed_http_host(host: &Host<&str>) -> bool {

@@ -1,4 +1,4 @@
-//! Agent 外置文档生成策略的回归测试。
+//! Regression tests for Agent external document generation policy.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use super::{
     compose_workspace_documents,
 };
 
-/// 测试复用生产模板入口，不在 src 暴露 test-only 包装。
+/// Tests reuse the production template entry instead of exposing test-only wrappers in src.
 ///
 /// @author kongweiguang
 fn agent_instructions(session: &AgentSession, endpoint: &str) -> String {
@@ -39,12 +39,12 @@ struct CodexConfigRepository {
 
 #[async_trait]
 impl AgentWorkspaceRepository for CodexConfigRepository {
-    /// 测试仓储只提供 Codex 文档的固定读取快照，不构造文件系统状态。
+    /// The test repository only provides fixed read snapshots of Codex documents, without constructing filesystem state.
     fn workspace_root(&self) -> String {
         "C:/test/kerminal".to_owned()
     }
 
-    /// 未使用的创建端口必须显式失败，避免测试 fake 静默伪造持久化成功。
+    /// Unused creation ports must fail explicitly, preventing the test fake from silently forging persistence success.
     async fn create_session_root(
         &self,
         _agent_session_id: AgentSessionId,
@@ -53,7 +53,7 @@ impl AgentWorkspaceRepository for CodexConfigRepository {
         Err(AppError::unsupported("测试仓储不支持创建会话目录"))
     }
 
-    /// 未使用的回滚端口显式失败，保持 fake 的能力边界可见。
+    /// Unused rollback ports fail explicitly, keeping the fake capability boundary visible.
     async fn rollback_created_session_root(
         &self,
         _agent_session_id: AgentSessionId,
@@ -61,7 +61,7 @@ impl AgentWorkspaceRepository for CodexConfigRepository {
         Err(AppError::unsupported("测试仓储不支持回滚会话目录"))
     }
 
-    /// 聚合读取不属于本测试输入，避免 fake 提供虚构会话元数据。
+    /// Aggregated reads are not part of this test input, preventing the fake from providing fictitious session metadata.
     async fn read_session(
         &self,
         _agent_session_id: AgentSessionId,
@@ -70,7 +70,7 @@ impl AgentWorkspaceRepository for CodexConfigRepository {
         Err(AppError::unsupported("测试仓储不支持读取会话聚合"))
     }
 
-    /// 列表查询不属于本测试输入，避免 fake 误导调用方依赖空列表。
+    /// List queries are not part of this test input, preventing the fake from misleading callers into depending on empty lists.
     async fn list_sessions(
         &self,
         _cancellation: CancellationToken,
@@ -78,8 +78,8 @@ impl AgentWorkspaceRepository for CodexConfigRepository {
         Err(AppError::unsupported("测试仓储不支持列出会话"))
     }
 
-    /// Codex 配置返回固定快照；其他受管文档按首次创建返回缺失快照，
-    /// 让组合装配测试不需要文件系统即可验证实际写入的 endpoint。
+    /// Codex configuration returns a fixed snapshot; other managed documents return missing snapshots as on first creation,
+    /// so the assembly test can verify the actually written endpoint without a filesystem.
     async fn read_document(
         &self,
         agent_session_id: AgentSessionId,
@@ -101,7 +101,7 @@ impl AgentWorkspaceRepository for CodexConfigRepository {
         })
     }
 
-    /// Provider 状态不参与 Codex patch 回归，拒绝提供虚构快照。
+    /// Provider state does not participate in the Codex patch regression; refuse to provide fictitious snapshots.
     async fn read_provider_session(
         &self,
         _agent_session_id: AgentSessionId,
@@ -110,7 +110,7 @@ impl AgentWorkspaceRepository for CodexConfigRepository {
         Err(AppError::unsupported("测试仓储不支持读取 Provider 元数据"))
     }
 
-    /// Provider 写入不参与本测试，避免绕过真实 revision 验证。
+    /// Provider writes do not participate in this test, avoiding bypassing real revision validation.
     async fn write_provider_session(
         &self,
         _agent_session_id: AgentSessionId,
@@ -121,7 +121,7 @@ impl AgentWorkspaceRepository for CodexConfigRepository {
         Err(AppError::unsupported("测试仓储不支持写入 Provider 元数据"))
     }
 
-    /// 批量提交不属于纯 patch 测试；CAS 输入由生成文档携带并在断言中核对。
+    /// Batch commit is outside pure patch tests; CAS input is carried by the generated document and checked in assertions.
     async fn write_documents(
         &self,
         _agent_session_id: AgentSessionId,
@@ -132,7 +132,7 @@ impl AgentWorkspaceRepository for CodexConfigRepository {
     }
 }
 
-/// 用合法领域会话驱动生产 helper，避免测试另造 Codex 配置 patch 逻辑。
+/// Drive the production helper with a valid domain session so the test does not rebuild Codex configuration patch logic.
 fn codex_session() -> AgentSession {
     AgentSession::new(
         AgentSessionId::new(),
@@ -154,7 +154,7 @@ fn codex_session() -> AgentSession {
     .expect("测试会话应满足领域不变量")
 }
 
-/// 外部 Agent 新会话应发现实际保留的 SSH、传输和显式终端入口，不能被引导调用旧容器工具。
+/// New external Agent sessions should discover the actually retained SSH, transfer, and explicit terminal entries, and must not be guided toward legacy container tools.
 ///
 /// @author kongweiguang
 #[test]
@@ -169,8 +169,8 @@ fn agent_instructions_reference_the_retained_runtime_tools() {
     assert!(!instructions.contains("`tmux."));
 }
 
-/// 组合装配必须把已验证的全局 base 派生为 session-scoped 地址，并同时写进
-/// provider 原生配置和 endpoint context；否则 CLI 会连到全局路由，Agent 目标隔离失效。
+/// Assembly must derive the verified global base into a session-scoped address and write it into both
+/// the provider-native configuration and the endpoint context; otherwise the CLI connects to the global route and Agent target isolation fails.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -240,7 +240,7 @@ async fn composed_provider_config_and_context_share_scoped_endpoint() {
     assert_eq!(context["endpoint"].as_str(), Some(expected.as_str()));
 }
 
-/// 真实 patch 应只更新 Kerminal 管理字段，保留注释、其他 server 和未知扩展键。
+/// A real patch should only update Kerminal-managed fields, preserving comments, other servers, and unknown extension keys.
 #[tokio::test]
 async fn codex_config_patch_preserves_user_content_and_cas_revision() {
     let session = codex_session();
@@ -333,8 +333,8 @@ vendor_option = "keep-kerminal"
     );
 }
 
-/// 历史会话里的 Kerminal 回环 HTTP `[mcp_servers.kerminal]` 应迁至 `kerminal_session` 并移除旧键，
-/// 避免继续恢复时与用户全局 `~/.codex/config.toml` 的 stdio `[mcp_servers.kerminal]` 冲突。
+/// The Kerminal loopback HTTP `[mcp_servers.kerminal]` in legacy sessions should migrate to `kerminal_session` with the old key removed,
+/// avoiding conflicts with the stdio `[mcp_servers.kerminal]` of the user global `~/.codex/config.toml` when resuming.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -407,7 +407,7 @@ async fn codex_config_migrates_legacy_kerminal_http_server_without_touching_user
     );
 }
 
-/// Debug 只显示文档种类，不得展开用户正文或 CAS revision 内容。
+/// Debug output shows only the document kind; it must never expand user content or CAS revision material.
 #[test]
 fn workspace_document_debug_redacts_text_and_revision() {
     let document = AgentWorkspaceDocument {

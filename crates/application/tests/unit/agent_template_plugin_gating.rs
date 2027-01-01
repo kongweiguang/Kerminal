@@ -1,6 +1,6 @@
-//! Agent 工作区模板完整指令输出回归测试。
+//! Regression tests for the complete instruction output of the Agent workspace template.
 //!
-//! 模板是外部 Agent 的首要提示来源，确保核心运行态工具与绑定路由说明结构完整。
+//! The template is the primary prompt source for external Agents, ensuring the core runtime tools and binding routing instructions are structurally complete.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_domain::{
 
 use super::{agent_instructions_with, claude_instructions};
 
-/// 复用合法领域会话，避免模板测试自行构造不满足不变量的输入。
+/// Reuse a valid domain session so the template test does not construct inputs that violate invariants.
 ///
 /// @author kongweiguang
 fn codex_session() -> AgentSession {
@@ -35,7 +35,7 @@ fn codex_session() -> AgentSession {
     .expect("测试会话应满足领域不变量")
 }
 
-/// 模板应先解释绑定终端的路由，再推荐独立的后台 SSH，避免模型把后台当成通用入口。
+/// The template should first explain the routing of the bound terminal, then recommend the independent background SSH, so the model does not treat background execution as the generic entry point.
 ///
 /// @author kongweiguang
 #[test]

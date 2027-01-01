@@ -1,4 +1,4 @@
-//! 为 Windows 虚拟文件拖出建立有界、可复核的目录清单。
+//! Builds bounded, re-verifiable directory manifests for Windows virtual-file drag-out.
 //!
 //! @author kongweiguang
 
@@ -15,20 +15,20 @@ use crate::{
     files::{FileService, drag_out::DragOutSource},
 };
 
-// FILEDESCRIPTORW 的 260 个 UTF-16 单元包括结尾的 NUL。
+// The 260 UTF-16 units of FILEDESCRIPTORW include the trailing NUL.
 const MAX_RELATIVE_PATH_UNITS: usize = 259;
 const MAX_COMPONENT_UNITS: usize = 255;
 const MAX_ENTRIES: usize = 10_000;
 const MAX_DEPTH: usize = 64;
 
-/// 一次拖动的完整快照；entries 的顺序即 Windows FileContents 索引。
+/// Complete snapshot of one drag operation; entries order is the Windows FileContents index.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct DragManifest {
     pub entries: Vec<DragManifestEntry>,
 }
 
-/// 记录原始来源和相对目标路径，root_index 与冻结的选择及暂存路径一一对应。
+/// Records the original source and relative target paths; root_index corresponds one-to-one with the frozen selection and staging paths.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct DragManifestEntry {
@@ -40,7 +40,7 @@ pub struct DragManifestEntry {
 }
 
 impl DragManifest {
-    /// 允许其他调用方构造清单；向系统发布前仍须经过来源和暂存校验。
+    /// Other callers may construct manifests; source and staging validation is still required before publishing to the system.
     ///
     /// @author kongweiguang
     pub fn new(entries: Vec<DragManifestEntry>) -> Self {
@@ -49,7 +49,7 @@ impl DragManifest {
 }
 
 impl DragManifestEntry {
-    /// 调用方保留源端点与根索引，避免仅凭目标字符串推断原始文件身份。
+    /// The caller retains the source endpoint and root index, avoiding inferring original file identity from target strings alone.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -69,8 +69,8 @@ impl DragManifestEntry {
     }
 }
 
-/// 从冻结的根选择递归构建清单；任何不可表达的条目都使整批失败，绝不静默省略。
-/// 返回前没有读取文件正文，目标放置后才需要启动实际传输。
+/// Build the manifest recursively from the frozen root selection; any inexpressible entry fails the whole batch — nothing is silently omitted.
+/// No file contents are read before returning; actual transfers start only after the drop lands.
 ///
 /// @author kongweiguang
 pub async fn build_drag_manifest(
@@ -86,10 +86,10 @@ pub async fn build_drag_manifest(
     }
 
     let mut entries = Vec::new();
-    // Unicode 大小写映射可能不是一对一；任一种投影冲突就拒绝，避免目标同名覆盖。
+    // Unicode case mapping may not be one-to-one; any projection conflict is rejected to avoid same-name target overwrites.
     let mut uppercase_targets = HashSet::new();
     let mut lowercase_targets = HashSet::new();
-    // 同一远端父目录只读取一次，并按端点索引，避免多选时重复请求和线性扫描。
+    // Each remote parent directory is read once and indexed per endpoint, avoiding repeated requests and linear scans for multi-selection.
     let mut parent_listings: HashMap<FileEndpoint, HashMap<FileEndpoint, FileEntry>> =
         HashMap::new();
     for (root_index, root) in roots.into_iter().enumerate() {
@@ -184,8 +184,8 @@ pub async fn build_drag_manifest(
     Ok(DragManifest::new(entries))
 }
 
-/// 再次枚举已完成的本机暂存树，防止发布清单后来源增加、减少或大小改变造成目标漏文件。
-/// 仅比较来源可提供的文件大小；未知大小不凭空猜测，正文仍由传输用例校验。
+/// Re-enumerate the completed local staging tree, preventing missing files at the target when sources are added, removed, or resized after the manifest was published.
+/// Compare only file sizes the source can provide; unknown sizes are never guessed, and content is still validated by the transfer use case.
 ///
 /// @author kongweiguang
 pub async fn validate_prepared_drag_manifest(
@@ -245,7 +245,7 @@ pub async fn validate_prepared_drag_manifest(
     Ok(())
 }
 
-/// 调用 provider 前后都检查取消，迟到的成功回执不能继续扩展清单。
+/// Check cancellation before and after calling the provider; late success receipts must not keep extending the manifest.
 ///
 /// @author kongweiguang
 async fn read_verified_directory(
@@ -264,7 +264,7 @@ async fn read_verified_directory(
     Ok(listing.entries)
 }
 
-/// 仅普通文件和目录可映射到 Windows 文件描述符；链接不能悄悄解引用。
+/// Only regular files and directories map to Windows file descriptors; links must never be silently dereferenced.
 ///
 /// @author kongweiguang
 fn entry_kind(entry: &FileEntry) -> AppResult<TransferKind> {
@@ -277,7 +277,7 @@ fn entry_kind(entry: &FileEntry) -> AppResult<TransferKind> {
     }
 }
 
-/// 按 Windows 文件命名约束检查单层名称，避免设备名、数据流或路径穿越改变目标语义。
+/// Validate single-level names against Windows file naming constraints, so device names, data streams, or path traversal cannot alter target semantics.
 ///
 /// @author kongweiguang
 fn validate_component(name: &str) -> AppResult<()> {
@@ -319,7 +319,7 @@ fn validate_component(name: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 来源父目录必须保留同一主机、容器和路径语义，不能依赖宿主机解析远端路径。
+/// Source parent directories must retain the same host, container, and path semantics; remote paths must not be resolved through the host machine.
 ///
 /// @author kongweiguang
 fn parent_endpoint(endpoint: &FileEndpoint) -> AppResult<FileEndpoint> {
@@ -357,7 +357,7 @@ fn parent_endpoint(endpoint: &FileEndpoint) -> AppResult<FileEndpoint> {
     }
 }
 
-/// 仅构造直接子项并与 provider 返回值逐项比较，阻止同一树下跨层或跨目标替换。
+/// Construct only direct children and compare them item-by-item against provider results, blocking cross-level or cross-target substitution within the same tree.
 ///
 /// @author kongweiguang
 fn child_endpoint(parent: &FileEndpoint, name: &str) -> AppResult<FileEndpoint> {
@@ -388,7 +388,7 @@ fn child_endpoint(parent: &FileEndpoint, name: &str) -> AppResult<FileEndpoint> 
     }
 }
 
-/// 边界统一使用业务取消错误，避免取消被误报成来源丢失。
+/// Boundaries uniformly use the business cancellation error, so cancellation is never misreported as source loss.
 ///
 /// @author kongweiguang
 fn ensure_active(cancellation: &CancellationToken) -> AppResult<()> {

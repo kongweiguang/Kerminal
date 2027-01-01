@@ -1,9 +1,9 @@
-//! 开发模式的定向资源换代；正式运行不会调用本入口或重新冻结注册器。
+//! The development mode involves a targeted replacement of resources. During official operation, this entry will not be called, and the registrar will not be frozen again.
 //! @author kongweiguang
 
 use super::*;
 
-/// 仅覆盖已注册插件的资源正文；声明与权限继续使用不可变启动目录。
+/// It only covers the resources of those plugins that have been registered. The statement and permissions still refer to the immutable startup directory.
 #[derive(Default)]
 pub(super) struct DevRuntimeState {
     prepared: Mutex<BTreeMap<PluginId, Arc<PreparedPlugin>>>,
@@ -11,7 +11,7 @@ pub(super) struct DevRuntimeState {
     pub(super) gate: tokio::sync::Mutex<()>,
 }
 
-/// 正常恢复监听必须让开发重载独占重开，避免同一 ready 帧产生两个 view.open。
+/// To restore listening normally, it is necessary to re-enable the exclusive mode for development purposes. This prevents the occurrence of two instances of view.open during the same ready frame.
 pub(super) fn reloading(shared: &Shared, plugin: &PluginId) -> bool {
     shared
         .dev
@@ -20,7 +20,7 @@ pub(super) fn reloading(shared: &Shared, plugin: &PluginId) -> bool {
         .map_or(true, |active| active.as_ref() == Some(plugin))
 }
 
-/// 所有资源读取共用此内存入口，未来新开的视图也能取得最后一次确认的开发资源。
+/// All resources share this memory entry for accessing data. In the future, any new views will also be able to obtain the development resources confirmed last time.
 pub(super) fn prepared_plugin(
     shared: &Shared,
     plugin: &PluginId,
@@ -40,13 +40,13 @@ pub(super) fn prepared_plugin(
         .ok_or_else(|| AppError::not_found("插件"))
 }
 
-/// RAII 只释放协调标记，已提交的进程 owner 仍由监督器持有并等待真实回收。
+/// RAII only releases the coordination marker. The owner of the submitted process is still held by the supervisor, waiting for actual reclaiming.
 struct ReloadLease {
     shared: Arc<Shared>,
 }
 
 impl Drop for ReloadLease {
-    /// 失败和取消均撤销重开独占，下一次显式重载或用户重试能够继续恢复。
+    /// Both failures and cancellations will result in a restart of the exclusive process. The next explicit reload or user retry will allow continued recovery.
     fn drop(&mut self) {
         self.shared
             .dev
@@ -58,7 +58,7 @@ impl Drop for ReloadLease {
 }
 
 impl PluginRuntimeService {
-    /// 只有显式开发会话调用；先拒绝声明变化，再取消旧代次并等待目标实例逐一打开确认。
+    /// Only explicit session calls are allowed; first, declare changes to be canceled, then cancel the old generation and wait for the target instances to open and confirm one by one.
     pub async fn dev_reload(
         &self,
         prepared: Arc<PreparedPlugin>,
@@ -106,7 +106,7 @@ impl PluginRuntimeService {
     }
 }
 
-/// 应用层重复守住冻结边界，避免其他调用方绕过桌面端校验替换授权或配置 codec。
+/// The application layer continues to enforce the frozen boundaries, preventing other parties from bypassing the desktop-level verification processes and replacing the authorized credentials or codec settings.
 fn validate_contract(original: &PreparedPlugin, prepared: &PreparedPlugin) -> AppResult<()> {
     if original.id != prepared.id
         || original.version != prepared.version
@@ -121,7 +121,7 @@ fn validate_contract(original: &PreparedPlugin, prepared: &PreparedPlugin) -> Ap
     Ok(())
 }
 
-/// 在同步锁内撤销旧 wire，随后所有进程等待都发生在锁外；关闭可随时移除失联实例。
+/// The old wire is removed within the synchronization lock. All subsequent waiting processes occur outside of the lock. The instance can be removed at any time if it becomes disconnected.
 async fn reload(
     shared: &Arc<Shared>,
     prepared: Arc<PreparedPlugin>,
@@ -145,7 +145,7 @@ async fn reload(
         }) {
             return Err(AppError::conflict("插件视图修订号已用尽"));
         }
-        // open 也按实例锁再资源锁取初值；相同锁序避免死锁，并让资源换代与绑定失效一起提交。
+        // The "open" variable also takes its initial values based on instance locks and resource locks. The same lock order helps to avoid deadlocks, and ensures that resource replacement and binding operations are executed together.
         shared
             .dev
             .prepared
@@ -161,7 +161,7 @@ async fn reload(
             instance.process_generation = None;
             instance.needs_reopen = true;
             instance.reopening = false;
-            // 服务数据恢复到新资源的初值；已确认持久状态另传 view.open，本地未提交草稿由渲染器保留。
+            // Restore service data to the initial value of the new resource. If the persistent state has been confirmed, please provide view.open. Draft files that have not been submitted locally will be retained by the renderer.
             instance.data = prepared
                 .native_views
                 .get(&identity.view)
@@ -177,7 +177,7 @@ async fn reload(
         plugin: prepared.id.clone(),
         prepared: prepared.clone(),
     });
-    // restart 先回收旧进程树再握手新进程；其中断必须保留 supervisor owner，不能丢弃等待 future。
+    // Restart: First, reclaim the old process tree, and then engage with the new processes. The interrupted processes must retain their supervisor owners; they cannot be discarded and left waiting for a future opportunity.
     let generation = if matches!(prepared.package.manifest.runtime, RuntimeKind::None { .. }) {
         0
     } else {
@@ -207,7 +207,7 @@ async fn reload(
     }
 }
 
-/// 每个视图重开前重新核对宿主实例仍存活；关闭后不重建、迟到旧请求不能覆盖新数据。
+/// Before reopening each view, ensure that the host instance is still alive. After closing, no new data will be created to overwrite outdated requests.
 async fn reopen(
     shared: &Arc<Shared>,
     identity: PluginViewIdentity,
@@ -262,7 +262,7 @@ async fn reopen(
     };
     match result {
         Ok(()) => {
-            // 关闭可能在 RPC 等待期间完成；缺失实例只表示该视图已退出，不应复活。
+            // Closing may be completed during the RPC waiting period. The missing instances indicate that the view has been terminated; they should not be restored.
             if ensure_binding(shared, &identity, generation, &wire).is_ok() {
                 let _ = shared.events.send(PluginRuntimeEvent::ViewReopened {
                     identity,
@@ -280,10 +280,10 @@ async fn reopen(
                 .get_mut(&identity)
                 .filter(|instance| instance.wire_id == wire)
             {
-                // 同代次 view.open 失败不代表插件端未创建实例，保留绑定供关闭或重试回收。
+                // The failure of view.open in the same generation does not mean that the plugin side has not created any instances. The binding remains retained for future closure or retry operations to reclaim resources.
                 instance.needs_reopen = true;
             } else {
-                // 已关闭实例收到的取消/失效回执没有恢复对象，不阻止其他视图完成重载。
+                // The cancellation receipts received from canceled instances do not restore the objects, so other views are not prevented from completing the reload process.
                 return Ok(());
             }
             Err(error)

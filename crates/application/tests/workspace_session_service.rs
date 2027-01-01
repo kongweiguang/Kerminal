@@ -1,4 +1,4 @@
-//! 工作区 CAS 用例覆盖安全合并、并发冲突与提交结果未知。
+//! Workspace CAS use cases covering safe merge, concurrent conflicts, and unknown commit outcomes.
 //!
 //! @author kongweiguang
 
@@ -43,7 +43,7 @@ struct FakeRepository {
 }
 
 impl FakeRepository {
-    /// 保存明确的 load 快照与逐次写入回执，测试不访问磁盘或用户配置目录。
+    /// Save explicit load snapshots and per-write acknowledgements; tests never touch disk or user configuration directories.
     fn new(latest: WorkspaceSessionLoad, responses: Vec<SaveResponse>) -> Self {
         Self {
             latest,
@@ -56,7 +56,7 @@ impl FakeRepository {
 
 #[async_trait]
 impl WorkspaceSessionRepository for FakeRepository {
-    /// 返回用例预置的冲突后快照，模拟其他进程在 CAS 之间写入的数据。
+    /// Return the post-conflict snapshot preset by the use case, simulating data written by another process between CAS attempts.
     async fn load(&self, cancellation: CancellationToken) -> AppResult<WorkspaceSessionLoad> {
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("test cancelled"));
@@ -65,7 +65,7 @@ impl WorkspaceSessionRepository for FakeRepository {
         Ok(self.latest.clone())
     }
 
-    /// 记录完整候选和 CAS 基线，再按场景回传确定冲突、保存或未知结果。
+    /// Record the full candidate and CAS baseline, then return a definite conflict, save, or unknown result per scenario.
     async fn save(
         &self,
         cancellation: CancellationToken,
@@ -90,12 +90,12 @@ impl WorkspaceSessionRepository for FakeRepository {
     }
 }
 
-/// 构造正式 application document，所有测试都在内存仓储中验证 CAS 状态转换。
+/// Build formal application documents; all tests verify CAS state transitions in the in-memory repository.
 fn document(value: Value) -> WorkspaceSessionDocument {
     WorkspaceSessionDocument::try_from_value(value).expect("test document should be valid v3")
 }
 
-/// 在给定 typed 快照后追加一个本地终端，使连续保存经过真实 v3 pane codec。
+/// Append one local terminal after the given typed snapshot so consecutive saves pass through the real v3 pane codec.
 fn append_local_terminal(snapshot: &mut WorkspaceSessionSnapshot, suffix: &str, prompt: &str) {
     let pane_id = PaneId::parse(&format!("pane-{suffix}")).expect("valid pane ID");
     let tab_id = TabId::parse(&format!("tab-{suffix}")).expect("valid tab ID");
@@ -138,7 +138,7 @@ fn append_local_terminal(snapshot: &mut WorkspaceSessionSnapshot, suffix: &str, 
         .expect("fixture snapshot should be valid");
 }
 
-/// 首次创建只使用 Missing CAS；外部仅新增根扩展时，重试合并扩展并保留新 revision。
+/// First creation only uses Missing CAS; when externally only root extensions are added, retry merges extensions and keeps the new revision.
 /// @author kongweiguang
 #[tokio::test]
 async fn first_save_safely_merges_unknown_fields_after_missing_cas_conflict() {
@@ -199,7 +199,7 @@ async fn first_save_safely_merges_unknown_fields_after_missing_cas_conflict() {
     );
 }
 
-/// 最新 owned 字段变化代表真实布局冲突，应用必须保留运行态且停止在一次写入。
+/// Latest owned field changes represent a real layout conflict; the application must preserve runtime state and stop after one write.
 #[tokio::test]
 async fn owned_snapshot_change_is_reported_as_conflict_without_retry() {
     let base = WorkspaceSessionDocument::empty_v3();
@@ -239,7 +239,7 @@ async fn owned_snapshot_change_is_reported_as_conflict_without_retry() {
     assert_eq!(*repository.load_count.lock().await, 1);
 }
 
-/// 提交结果未知直接交给回读状态机，不能执行 load 后自动判定或重试。
+/// Unknown commit outcome goes directly to the readback state machine; no post-load auto-decision or retry is executed.
 #[tokio::test]
 async fn unknown_commit_is_returned_without_blind_retry() {
     let base = WorkspaceSessionDocument::empty_v3();
@@ -268,7 +268,7 @@ async fn unknown_commit_is_returned_without_blind_retry() {
     assert_eq!(*repository.load_count.lock().await, 0);
 }
 
-/// 已取消的首次创建在 repository 入口前终止，保持 no-clobber 文件状态不变。
+/// A cancelled first creation terminates before the repository entry, keeping no-clobber file state unchanged.
 #[tokio::test]
 async fn cancelled_save_does_not_call_repository() {
     let base = WorkspaceSessionDocument::empty_v3();
@@ -298,7 +298,7 @@ async fn cancelled_save_does_not_call_repository() {
     assert!(repository.saves.lock().await.is_empty());
 }
 
-/// 缺失 revision 只能配对 canonical missing baseline，不能借它覆盖已加载文档。
+/// A missing revision may only pair with the canonical missing baseline, never borrowed to overwrite a loaded document.
 #[tokio::test]
 async fn missing_revision_rejects_nonempty_baseline_before_repository_write() {
     let mut value = WorkspaceSessionDocument::empty_v3().into_value();
@@ -331,7 +331,7 @@ async fn missing_revision_rejects_nonempty_baseline_before_repository_write() {
     assert!(repository.saves.lock().await.is_empty());
 }
 
-/// 保存回执后的候选文档必须能作为下一次 CAS 的基线，包括 UI 使用的显式空 prompt。
+/// The candidate document after a save acknowledgement must serve as the baseline of the next CAS, including explicit empty prompts used by the UI.
 /// @author kongweiguang
 #[tokio::test]
 async fn saved_candidate_with_empty_prompt_can_be_reused_as_next_baseline() {
@@ -393,7 +393,7 @@ async fn saved_candidate_with_empty_prompt_can_be_reused_as_next_baseline() {
     assert_eq!(document, saves[1].document);
 }
 
-/// 自动合并后的实际文档是下一次 CAS 的唯一正确基线，根、标签和 pane 扩展都不能在第二次保存消失。
+/// The actual auto-merged document is the only correct baseline of the next CAS; root, tab, and pane extensions must never vanish on the second save.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -482,7 +482,7 @@ async fn merged_unknown_fields_survive_the_next_save_using_the_receipt_document(
     );
 }
 
-/// 当前 reader 不再替缺失/null prompt 造值，避免加载后将不完整会话误当作可保存状态。
+/// The current reader no longer fabricates values for missing/null prompts, avoiding treating incomplete sessions as saveable state after load.
 ///
 /// @author kongweiguang
 #[test]

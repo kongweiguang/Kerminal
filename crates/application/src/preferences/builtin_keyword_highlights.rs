@@ -1,8 +1,9 @@
-//! 内置关键词高亮模板库与导入规划。
+//! There is also a built-in library of highlighter templates for keywords, along with tools for importing and planning purposes.
 //!
-//! 预设在导入时一次性实例化为普通用户规则，不向设置 Schema 增加内置分组、
-//! 覆盖项或运行期合并层。导入规划保持纯函数语义，统一处理去重、顺序、容量
-//! 原子性与幂等结果；持久化与撤销继续复用现有规则事务。
+//! The rules are instantiated as ordinary users during the import process, without adding any
+//! built-in groups, override items, or merge layers during runtime. The import planning maintains
+//! pure functional semantics, handling deduplication, order, capacity, atomicity, and idempotent
+//! results uniformly. Persistence and undo operations continue to reuse existing rule transactions.
 //!
 //! @author kongweiguang
 
@@ -15,7 +16,7 @@ use super::settings::{
     TerminalKeywordHighlightStyle, TerminalKeywordTriggerAction,
 };
 
-/// 预设分组稳定标识；分组名称属于界面文案，不进入持久化配置。
+/// Preset group stability identifier; the group names are part of the interface text and do not undergo persistent configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeywordHighlightPresetGroupId {
     LogLevels,
@@ -24,7 +25,7 @@ pub enum KeywordHighlightPresetGroupId {
 }
 
 impl KeywordHighlightPresetGroupId {
-    /// 稳定小写键，供日志与跨模块标识使用，不依赖本地化名称。
+    /// Stabilizes lowercase keys, useful for logging and cross-module identification purposes. Does not depend on localized names.
     pub const fn key(self) -> &'static str {
         match self {
             Self::LogLevels => "log_levels",
@@ -34,14 +35,14 @@ impl KeywordHighlightPresetGroupId {
     }
 }
 
-/// 模板备注写入语言；用户持久化规则只保留当前语言单语说明，避免中英混排。
+/// Language used for template notes; the user's persistence rules only retain descriptions in the current language, to avoid mixing Chinese and English in the text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeywordHighlightPresetLanguage {
     ZhCn,
     EnUs,
 }
 
-/// 单条内置模板；不保存规则 ID 与运行时状态，每次导入时生成新的用户规则身份。
+/// It’s a single built-in template. The rule IDs and runtime status are not saved. Each time it’s imported, a new user-specific rule is generated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeywordHighlightPresetRule {
     pub pattern: &'static str,
@@ -53,15 +54,17 @@ pub struct KeywordHighlightPresetRule {
 }
 
 impl KeywordHighlightPresetRule {
-    /// 判断用户已有规则是否与模板语义相同：只比较模式、匹配方式和大小写。
-    /// 颜色、备注、通知动作、启用状态、ID 与顺序均保留用户既有配置，避免重复导入覆盖。
+    /// Determine whether the user’s existing rules have the same semantics as the template rules.
+    /// Only patterns, matching methods, and case sensitivity will be compared. Colors, notes,
+    /// notification actions, activation status, IDs, and order numbers will remain unchanged from
+    /// the user’s current configuration, to avoid duplicate imports and overwriting of settings.
     pub fn matches_identity(&self, rule: &TerminalKeywordHighlightRule) -> bool {
         rule.pattern == self.pattern
             && rule.match_mode == self.match_mode
             && rule.case_sensitive == self.case_sensitive
     }
 
-    /// 按指定界面语言返回单语备注；导入后即为普通规则文本，可继续由用户编辑。
+    /// Return to the multilingual notes section based on the specified interface language. After import, it will become regular rule text, which can be further edited by users.
     pub const fn note(self, language: KeywordHighlightPresetLanguage) -> &'static str {
         match language {
             KeywordHighlightPresetLanguage::ZhCn => self.note_zh,
@@ -69,7 +72,7 @@ impl KeywordHighlightPresetRule {
         }
     }
 
-    /// 将模板实例化为普通用户规则；ID 由应用层生成并避开已有身份。
+    /// Instantiate the template as a regular user rule. The ID is generated at the application layer, and must be unique and not match any existing identities.
     fn instantiate(
         self,
         used_ids: &mut HashSet<String>,
@@ -95,7 +98,7 @@ impl KeywordHighlightPresetRule {
     }
 }
 
-/// 一个可一键导入的内置分组。
+/// It’s a built-in group that can be imported with one click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeywordHighlightPresetGroup {
     pub id: KeywordHighlightPresetGroupId,
@@ -103,12 +106,12 @@ pub struct KeywordHighlightPresetGroup {
 }
 
 impl KeywordHighlightPresetGroup {
-    /// 分组内预设总条数，供菜单进度和说明使用。
+    /// There is a preset total number of items within each group, which is used for indicating the progress and providing instructions during the menu navigation.
     pub const fn rule_count(&self) -> usize {
         self.rules.len()
     }
 
-    /// 按语义三元组计算尚未存在的规则数；不生成新 ID，可用于菜单渲染。
+    /// Count the number of rules that do not exist based on semantic triples; no new IDs are generated, which can be used for menu rendering.
     pub fn missing_rule_count(&self, existing: &[TerminalKeywordHighlightRule]) -> usize {
         self.rules
             .iter()
@@ -116,12 +119,12 @@ impl KeywordHighlightPresetGroup {
             .count()
     }
 
-    /// 该组是否已全部存在于现有规则中。
+    /// Does this group actually exist in all of the existing rules?
     pub fn is_fully_applied(&self, existing: &[TerminalKeywordHighlightRule]) -> bool {
         self.missing_rule_count(existing) == 0
     }
 
-    /// 以纯函数规划导入：先去重，再按全量上限原子校验，最后按组内顺序追加。
+    /// Import using pure function-based methods: First, remove duplicates. Then, perform atomic verification based on the maximum allowed values. Finally, append the elements in order within each group.
     pub fn plan_import(
         &self,
         existing: &[TerminalKeywordHighlightRule],
@@ -132,15 +135,15 @@ impl KeywordHighlightPresetGroup {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeywordHighlightPresetImportOutcome {
-    /// 至少有一条新规则，且全部可追加到现有规则之后。
+    /// There is at least one new rule, and all of them can be appended to the existing rules.
     Imported,
-    /// 该组所有规则已按语义存在，新增 0 条，不产生写入。
+    /// All rules in this group are organized according to semantic principles. There are 0 new rules added, and no writes are required.
     AlreadyPresent,
-    /// 去重后的新增条数超过剩余容量；整批拒绝，不返回部分导入结果。
+    /// The number of unique entries after deduplication exceeds the remaining capacity. Therefore, the entire batch is rejected, and no partial import results are returned.
     CapacityExceeded { available: usize, required: usize },
 }
 
-/// 导入规划结果；`rules` 仅在 `Imported` 时是完整的新规则列表，其余情况保持现有规则不变。
+/// Imported planning results: `rules` represents a complete list of new rules, which is only applicable when `Imported` is true. In other cases, the existing rules remain unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeywordHighlightPresetImportPlan {
     pub group: KeywordHighlightPresetGroupId,
@@ -151,7 +154,7 @@ pub struct KeywordHighlightPresetImportPlan {
 }
 
 impl KeywordHighlightPresetImportPlan {
-    /// 去重后实际新增条数；容量判断与界面反馈均读取同一结果。
+    /// The actual number of new entries after deduplication; both capacity assessment and interface feedback provide the same results.
     pub fn added(&self) -> usize {
         self.added_rules.len()
     }
@@ -251,16 +254,16 @@ const HTTP_ERROR_GROUP: KeywordHighlightPresetGroup = KeywordHighlightPresetGrou
     rules: &HTTP_ERROR_RULES,
 };
 
-/// 首批 9 条低误报精选规则，全部仅高亮不触发额外动作；数组顺序是唯一展示顺序来源。
+/// The first batch of 9 rules for reducing false positives. All these rules only highlight the problematic entries, without triggering any additional actions. The order in which the rules are displayed is determined by their array sequence.
 pub const KEYWORD_HIGHLIGHT_PRESET_GROUPS: [KeywordHighlightPresetGroup; 3] =
     [LOG_LEVEL_GROUP, FAILURE_MESSAGE_GROUP, HTTP_ERROR_GROUP];
 
-/// 返回固定顺序的内置分组快照，界面直接遍历同一来源。
+/// Return snapshots of predefined groups in a fixed order. The interface directly iterates through snapshots from the same source.
 pub fn keyword_highlight_preset_groups() -> &'static [KeywordHighlightPresetGroup] {
     &KEYWORD_HIGHLIGHT_PRESET_GROUPS
 }
 
-/// 按稳定分组 ID 穷举查找内置模板，避免未知分支伪装成无写入成功。
+/// Iterate through all available built-in templates, sorting them by stable group IDs. This helps prevent unknown branches from being disguised as successfully written files.
 pub fn keyword_highlight_preset_group(
     id: KeywordHighlightPresetGroupId,
 ) -> &'static KeywordHighlightPresetGroup {
@@ -271,11 +274,14 @@ pub fn keyword_highlight_preset_group(
     }
 }
 
-/// 纯函数导入规划：保留已有规则的对象与顺序，仅将缺失预设以新 UUID 追加在末尾。
+/// Pure function import scheme: Preserves the existing rules and order of objects. Only the missing entries are added at the end, using new UUIDs for identification.
 ///
-/// 去重按 `(pattern, match_mode, case_sensitive)` 语义判定，已有同义规则时跳过，
-/// 完全保留用户样式、备注、通知动作、启用状态与位置。容量校验在去重后对整批
-/// 新增条数执行，剩余容量不足时整批拒绝并返回可用与需求条数，避免半批写入。
+/// Duplication is determined based on `(pattern, match_mode, case_sensitive)` semantics. If there
+/// are already rules governing the same data, duplication will be skipped. Users’ styles, remarks,
+/// notification actions, activation status, and location will remain intact. Capacity verification
+/// is performed after deduplication, and if the remaining capacity is insufficient, requests for
+/// that batch will be rejected, and only the necessary number of items will be accepted. This
+/// prevents the writing of half-baked data.
 pub fn plan_keyword_highlight_preset_import(
     existing: &[TerminalKeywordHighlightRule],
     group_id: KeywordHighlightPresetGroupId,
@@ -287,7 +293,7 @@ pub fn plan_keyword_highlight_preset_import(
     )
 }
 
-/// 与默认规划共用同一去重/容量逻辑，仅按调用方语言写入单语规则备注。
+/// It shares the same deduplication/capacity logic as the default plan. Note: Rules for single-language content are only written in the language of the caller.
 pub fn plan_keyword_highlight_preset_import_localized(
     existing: &[TerminalKeywordHighlightRule],
     group_id: KeywordHighlightPresetGroupId,

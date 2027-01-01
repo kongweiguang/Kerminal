@@ -1,4 +1,4 @@
-//! 外部插件的冻结资源与静态贡献声明，不承担磁盘或进程生命周期。
+//! Frozen resources and static contribution declarations of external plugins; no disk or process lifecycle responsibilities.
 //! @author kongweiguang
 
 use std::{
@@ -17,7 +17,7 @@ use crate::plugins::{
     PluginRegistryBuilder, PluginRegistryError, ToolDescriptor, ToolId,
 };
 
-/// 启动前由后台加载器冻结资源；界面打开视图时只读内存，不进行文件操作。
+/// Resources are frozen by the background loader before startup; opening views reads memory only, with no file operations.
 #[derive(Clone, Debug)]
 pub struct PreparedPlugin {
     pub id: ExternalPluginId,
@@ -29,7 +29,7 @@ pub struct PreparedPlugin {
     pub resources: BTreeMap<String, Arc<[u8]>>,
 }
 
-/// 将清单错误与注册器错误区分，调用方才能隔离具体插件并决定是否继续启动。
+/// Manifest errors are distinguished from registry errors so callers can isolate the offending plugin and decide whether to continue startup.
 #[derive(Debug, Error)]
 pub enum ExternalContributionError {
     #[error("插件身份或版本与安装记录不一致：{0}")]
@@ -46,7 +46,7 @@ pub enum ExternalContributionError {
     Registry(#[from] PluginRegistryError),
 }
 
-/// 命令身份经过全局限定；原始声明仍可用于读取快捷键及扩展字段。
+/// Command identities are globally qualified; the raw declaration remains available for reading shortcuts and extension fields.
 #[derive(Clone, Debug)]
 pub struct ExternalCommand {
     pub id: String,
@@ -54,7 +54,7 @@ pub struct ExternalCommand {
     pub declaration: kerminal_plugin_protocol::CommandContribution,
 }
 
-/// 静态注册目录之外的数据由调用方保留，避免注册器接管 UI 或命令运行时。
+/// Data beyond the static registration catalog is retained by the caller, so the registry does not take over UI or command runtimes.
 #[derive(Clone, Debug)]
 pub struct ExternalDeclarations {
     pub provider: PluginDescriptor,
@@ -66,7 +66,7 @@ pub struct ExternalDeclarations {
 }
 
 impl ExternalDeclarations {
-    /// 先构造全部可能失败的描述符，确保无效清单不会部分污染注册器。
+    /// All potentially failing descriptors are constructed up front, ensuring an invalid manifest cannot partially pollute the registry.
     pub fn prepare(
         prepared: &PreparedPlugin,
         host_api: &str,
@@ -142,7 +142,7 @@ impl ExternalDeclarations {
     }
 }
 
-/// 只解析完整翻译标记；当前语言缺失时明确回退英文，不把普通文本当表达式。
+/// Only complete translation markers are parsed; missing translations for the current language fall back to English explicitly, and plain text is never treated as an expression.
 fn localized_title(
     prepared: &PreparedPlugin,
     locale: &str,
@@ -172,7 +172,7 @@ fn localized_title(
         .ok_or_else(|| ExternalContributionError::InvalidTranslation(prepared.id.to_string()))
 }
 
-/// 全部插件先完成身份、兼容性和描述符检查，最后统一追加并由 freeze 校验跨来源冲突。
+/// All plugins complete identity, compatibility, and descriptor checks first, then are appended in one batch, with freeze validating cross-source conflicts.
 pub fn register_external_plugins<'a>(
     builder: &mut PluginRegistryBuilder,
     plugins: impl IntoIterator<Item = &'a PreparedPlugin>,

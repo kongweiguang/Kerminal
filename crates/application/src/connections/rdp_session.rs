@@ -1,4 +1,4 @@
-//! 内置 RDP 的应用端口：隔离协议实现、主机配置与短期凭据。
+//! Built-in RDP application port: supports isolated protocol implementation, host configuration, and short-term credentials.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{AppError, AppResult, plugins::PluginRegistry};
 
-/// 一次打开请求的密码只在本次连接中生效，不进入持久化配置。
+/// The password obtained from a single request is only valid for that specific connection and does not remain stored permanently.
 pub struct RdpSessionOpenRequest {
     pub host_id: HostId,
     pub override_password: Option<Zeroizing<String>>,
@@ -29,7 +29,7 @@ pub struct RdpSessionOpenRequest {
 }
 
 impl std::fmt::Debug for RdpSessionOpenRequest {
-    /// 调试日志可定位目标和尺寸，但不能展开一次性密码。
+    /// The debugging log can help determine the target and dimensions, but it cannot reveal the one-time password.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("RdpSessionOpenRequest")
@@ -45,7 +45,7 @@ impl std::fmt::Debug for RdpSessionOpenRequest {
     }
 }
 
-/// 来自同一主机文档的连接快照，避免名称、共享目录与凭据引用跨版本拼接。
+/// Snapshots from the same host documentation are used to avoid conflicts between names, shared directories, and credential references across versions.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpHostSnapshot {
     pub host_id: HostId,
@@ -56,7 +56,7 @@ pub struct RdpHostSnapshot {
     pub shared_folders: Vec<RdpSharedFolder>,
 }
 
-/// 已验证的连接目标；秘密仅在协议适配器的连接阶段短暂持有。
+/// The connection target has been verified; the secret is only temporarily stored during the connection phase with the protocol adapter.
 pub struct RdpSessionTarget {
     pub host_id: HostId,
     pub host_name: String,
@@ -69,7 +69,7 @@ pub struct RdpSessionTarget {
 }
 
 impl std::fmt::Debug for RdpSessionTarget {
-    /// 显式隐藏密码，防止派发目标时的诊断日志泄露凭据。
+    /// The password is hidden explicitly, preventing the leakage of credentials during the distribution process. This helps protect diagnostic logs from being used for unauthorized purposes.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("RdpSessionTarget")
@@ -85,7 +85,7 @@ impl std::fmt::Debug for RdpSessionTarget {
     }
 }
 
-/// 会话阶段区分握手、首帧与终态，连接成功不能仅凭 TCP 建立推断。
+/// The session phase is divided into handshake, first frame, and final state. The success of a connection cannot be determined solely based on TCP establishment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpSessionPhase {
     ConnectingTcp,
@@ -98,7 +98,7 @@ pub enum RdpSessionPhase {
     Failed,
 }
 
-/// 终止原因供调用方区分重试、用户关闭和认证失败。
+/// The reason for termination can be used by the caller to distinguish between retry attempts, user termination, or authentication failures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpCloseReason {
     UserRequested,
@@ -110,7 +110,7 @@ pub enum RdpCloseReason {
     Timeout,
 }
 
-/// 单块像素按 BGRA 排列，可直接交给后续图像消费者。
+/// Each pixel is arranged according to the BGRA format, and can be directly passed on to subsequent image processing steps.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpDirtyTile {
     pub col: u16,
@@ -120,7 +120,7 @@ pub struct RdpDirtyTile {
     pub bgra_bytes: Arc<[u8]>,
 }
 
-/// 独立光标更新可表达隐藏和不同热点，而不依赖 UI 类型。
+/// Independent cursor updates can reflect changes in hidden or different hotspots, without relying on the type of UI.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpCursorUpdate {
     pub visible: bool,
@@ -131,7 +131,7 @@ pub struct RdpCursorUpdate {
     pub bgra_bytes: Option<Arc<[u8]>>,
 }
 
-/// 仅包含可展示的连接元数据，不携带密码或本地共享目录路径。
+/// It only contains the connection metadata that can be displayed, without any passwords or local sharing directory paths.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpSessionMetadata {
     pub resolution: (u16, u16),
@@ -142,7 +142,7 @@ pub struct RdpSessionMetadata {
     pub clipboard_ready: bool,
 }
 
-/// 帧代次由会话生产者递增，观察者可识别过期瓦片。
+/// The generation of frames is incremented by the session producer, allowing observers to identify expired tiles.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RdpSessionEvent {
     PhaseChanged {
@@ -172,7 +172,7 @@ pub enum RdpSessionEvent {
     },
 }
 
-/// 侧键单独表示，避免适配器把额外按键误映射成左右键。
+/// The side buttons are represented separately, to prevent the adapter from mistakenly mapping additional buttons as left or right arrow keys.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpMouseButton {
     Left,
@@ -182,7 +182,7 @@ pub enum RdpMouseButton {
     Forward,
 }
 
-/// 调用方指定远端组合键意图，由协议适配器负责完整的按下与释放序列。
+/// The caller specifies the remote combination key sequence. It is the protocol adapter that is responsible for handling the entire pressing and releasing process of the key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpSpecialKeyCombo {
     CtrlAltDel,
@@ -191,7 +191,7 @@ pub enum RdpSpecialKeyCombo {
     PrintScreen,
 }
 
-/// 区分标准、E0 和 E1 扫描码，不能丢弃 Pause 等按键的前缀。
+/// The distinguishing criteria include the E0 and E1 scan codes. It is not necessary to discard the prefixes of keys such as Pause.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RdpScancodeKind {
     Normal,
@@ -199,7 +199,7 @@ pub enum RdpScancodeKind {
     Extended1,
 }
 
-/// 输入只描述用户意图，不暴露 IronRDP 或图形框架的内部对象。
+/// Enter only descriptions of the user’s intentions, without revealing any details about the internal objects of IronRDP or the graphical framework.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RdpInputCommand {
     MouseMove {
@@ -249,7 +249,7 @@ pub enum RdpInputCommand {
     },
 }
 
-/// 剪贴板载荷只包含跨平台数据，不暴露窗口系统或协议对象。
+/// The clipboard contains only cross-platform data, and does not expose any window system or protocol-related information.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RdpClipboardContent {
     Text(String),
@@ -257,45 +257,45 @@ pub enum RdpClipboardContent {
     Files(Vec<PathBuf>),
 }
 
-/// 系统剪贴板由基础设施异步访问，避免磁盘或系统 API 阻塞调用方。
+/// The system clipboard is accessed asynchronously through the infrastructure, ensuring that disk or system APIs do not block the caller.
 #[async_trait]
 pub trait RdpSystemClipboardPort: Send + Sync {
-    /// 按文件、图片、文本的顺序选择当前可用内容。
+    /// Select the currently available content based on the order of files, images, and text.
     async fn read(&self) -> AppResult<Option<RdpClipboardContent>>;
-    /// 发布文本，并明确报告系统剪贴板错误。
+    /// Published the text, and reported any errors with the system clipboard.
     async fn write_text(&self, text: String) -> AppResult<()>;
-    /// 以 PNG 发布图片，具体平台负责提供兼容的原生格式。
+    /// Images should be published in PNG format. The specific platform responsible for providing compatible native formats will handle the conversion process.
     async fn write_image_png(&self, png_bytes: Arc<[u8]>) -> AppResult<()>;
-    /// 只发布已存在的绝对路径，避免粘贴时依赖当前目录。
+    /// Only absolute paths that already exist will be displayed. This prevents issues caused by relying on the current directory during paste operations.
     async fn write_files(&self, paths: Vec<PathBuf>) -> AppResult<()>;
 }
 
-/// 单消费者事件流；观察取消只停止本次等待，不关闭被观察的会话。
+/// Single consumer session flow; the cancellation of the observation only stops the current wait, without closing the observed session.
 #[async_trait]
 pub trait RdpSessionEventStream: Send {
-    /// 返回下一事件；流正常结束返回 None，取消或事件丢失必须显式报错。
+    /// Return to the next event; if the stream ends normally, return None. If cancellation occurs or the event is lost, an explicit error must be reported.
     async fn recv(&mut self, cancel: CancellationToken) -> AppResult<Option<RdpSessionEvent>>;
 }
 
-/// 会话句柄由基础设施持有资源；输入排队必须有界且不得阻塞 UI。
+/// The session handle is a resource held by the infrastructure; input queuing must be bounded and should not block the UI.
 pub trait RdpSessionHandle: Send + Sync {
-    /// 不透明身份只标识当前会话，不能按地址推断或替换其它会话。
+    /// An opaque identity only identifies the current session and cannot be used to infer or replace other sessions based on their addresses.
     fn session_id(&self) -> Uuid;
-    /// 队列已满或关闭时返回错误，不能静默丢弃按键释放。
+    /// When the queue is full or closed, an error is returned. Pressing the button will not result in silent disposal of the message.
     fn try_send_input(&self, command: RdpInputCommand) -> AppResult<()>;
-    /// 每次订阅得到独立观察者；具体适配器负责快照和溢出处理。
+    /// Each subscription provides an independent observer; the specific adapter is responsible for handling snapshots and overflow situations.
     fn subscribe(&self) -> Box<dyn RdpSessionEventStream>;
-    /// 使用调用方共享的绝对截止时间；超时不代表底层任务已释放。
+    /// Use the absolute deadline shared by the caller; exceeding the deadline does not mean that the underlying task has been released.
     fn close_until(
         &self,
         deadline: Instant,
     ) -> Pin<Box<dyn Future<Output = AppResult<()>> + Send + '_>>;
 }
 
-/// 工厂只消费已解析目标，不自行访问 host 配置或 Vault。
+/// The factory only consumes data from parsed targets; it does not access host configurations or the Vault independently.
 #[async_trait]
 pub trait RdpSessionFactory: Send + Sync {
-    /// 取消必须覆盖建立过程，已创建的资源仍由返回的会话 owner 管理。
+    /// The cancel operation must overwrite the creation process. The created resources will still be managed by the returned session owner.
     async fn open(
         &self,
         target: RdpSessionTarget,
@@ -303,7 +303,7 @@ pub trait RdpSessionFactory: Send + Sync {
     ) -> AppResult<Arc<dyn RdpSessionHandle>>;
 }
 
-/// 共享初始画布和远端 resize 的限制，宽度向下对齐以避免越过最大值。
+/// Shared initial canvas and remote resizing capabilities are utilized. The width is aligned downward to prevent exceeding the maximum value.
 pub fn normalize_rdp_dimensions(width: u16, height: u16, scale_percent: u16) -> (u16, u16, u16) {
     (
         width.clamp(640, 8192) & !1,
@@ -312,7 +312,7 @@ pub fn normalize_rdp_dimensions(width: u16, height: u16, scale_percent: u16) -> 
     )
 }
 
-/// 将稳定主机身份解析为一次会话目标，并在创建任何资源前检查插件和配置。
+/// Translate "session" to "session".
 pub struct RdpSessionService {
     hosts: Arc<dyn HostConnectionRepository>,
     credentials: Arc<dyn CredentialResolver>,
@@ -321,7 +321,7 @@ pub struct RdpSessionService {
 }
 
 impl RdpSessionService {
-    /// 显式注入端口，让应用层不承担磁盘、网络或协议实现。
+    /// Explicit injection of data into the ports, allowing the application layer to avoid dealing with matters related to disk storage, network communications, or protocol implementations.
     pub fn new(
         hosts: Arc<dyn HostConnectionRepository>,
         credentials: Arc<dyn CredentialResolver>,
@@ -335,13 +335,13 @@ impl RdpSessionService {
         }
     }
 
-    /// 生产组合根应提供冻结的插件状态；独立测试可沿用不注入时的既有约定。
+    /// The production configuration should provide frozen plugin states. For independent testing, the existing conventions used when no plugins are injected can be continued to be applied.
     pub fn with_plugins(mut self, plugins: Arc<PluginRegistry>) -> Self {
         self.plugins = Some(plugins);
         self
     }
 
-    /// 先验证协议、目标与共享目录，再按覆盖密码优先原则解析 Vault 并启动。
+    /// First, verify the protocol, target, and shared directory. Then, follow the principle of prioritizing password verification before proceeding with the vault’s activation.
     pub async fn open(
         &self,
         request: RdpSessionOpenRequest,

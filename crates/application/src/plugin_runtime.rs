@@ -1,4 +1,4 @@
-//! 外部插件实例、宿主能力和生命周期的统一应用用例。
+//! A unified use case for external plugin instances, host capabilities, and lifecycle.
 //! @author kongweiguang
 
 use std::{
@@ -34,13 +34,13 @@ use crate::{
     },
 };
 
-/// 冻结的已验证插件版本；启用后不再派生或校验权限集合。
+/// The verified plugin version is frozen. Once enabled, no more permissions will be derived or verified.
 #[derive(Clone)]
 pub struct PluginRuntimeDescriptor {
     pub prepared: Arc<PreparedPlugin>,
 }
 
-/// 已启用插件声明的 MCP 工具条目，供 MCP 桥接层暴露外部工具目录。
+/// The MCP tool entries with enabled plugin declarations allow the MCP bridging layer to expose external tool directories.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq)]
@@ -51,7 +51,7 @@ pub struct PluginMcpToolDeclaration {
 }
 
 impl PluginRuntimeDescriptor {
-    /// 组合根只需提供冻结清单，避免运行服务保存第二份能力状态。
+    /// The composite root only needs to provide a frozen list, thereby avoiding the need to save a second copy of the service’s status during operation.
     pub fn from_prepared(prepared: Arc<PreparedPlugin>) -> Self {
         Self { prepared }
     }
@@ -79,14 +79,14 @@ struct Shared {
     dev: dev::DevRuntimeState,
 }
 
-/// 视图状态只在宿主保存，进程重启不能覆盖界面未提交的草稿。
+/// The view state is only saved in the host. The interface drafts that have not been submitted cannot be overwritten when the process is restarted.
 #[derive(Clone)]
 pub struct PluginRuntimeService {
     shared: Arc<Shared>,
 }
 
 impl PluginRuntimeService {
-    /// 组合根只注入已验证启动快照；权限门禁已移除，弱引用注册仍需避免服务循环持有。
+    /// The combined root only injects the verified startup snapshot; the permission gate has been removed, and weak reference registration still needs to avoid service loopholding.
     pub fn new(
         plugins: Vec<PluginRuntimeDescriptor>,
         process: Arc<dyn PluginProcessPort>,
@@ -123,7 +123,7 @@ impl PluginRuntimeService {
         Ok(service)
     }
 
-    /// 当前就绪代次来自监督器；纯声明插件与 Oneshot 插件约定零代次，不创建常驻进程。
+    /// The current generation is provided by the supervisor. Pure declarative plugins and Oneshot plugins are not allowed to have zero generations, and therefore do not create persistent processes.
     ///
     /// @author kongweiguang
     pub fn process_generation(&self, plugin: &PluginId) -> AppResult<Option<u64>> {
@@ -139,22 +139,22 @@ impl PluginRuntimeService {
         })
     }
 
-    /// 主动启动与打开视图共享监督器，纯声明插件不触发进程。
+    /// Actively initiate the process of sharing the supervisor with other views. Purely declarative plugins do not trigger any processes.
     pub async fn activate_plugin(&self, plugin: PluginId, deadline: Instant) -> AppResult<u64> {
         self.activate_or_retry(plugin, deadline, false).await
     }
 
-    /// 用户明确重试才恢复失败状态，不自动重放任何业务请求。
+    /// Users must explicitly retry to restore from a failed state; no business requests will be automatically replayed.
     pub async fn retry_plugin(&self, plugin: PluginId, deadline: Instant) -> AppResult<u64> {
         let generation = self
             .activate_or_retry(plugin.clone(), deadline, true)
             .await?;
-        // 进程可能早已 Ready，但某个实例的上次恢复失败仍需要用户显式重试。
+        // The process may already be in the “Ready” state, but there might still be instances where the last attempt at recovery failed. In such cases, users need to explicitly retry the operation.
         reopen_instances(&self.shared, &plugin, generation);
         Ok(generation)
     }
 
-    /// 显式重试只重开指定实例，并等待真实 view.open 回执，不重放任何业务动作。
+    /// Explicit retries only re-open the specified instance and wait for the real `view.open` response. No business actions are performed again.
     pub async fn retry_reopen(
         &self,
         identity: PluginViewIdentity,
@@ -213,7 +213,7 @@ impl PluginRuntimeService {
         }
     }
 
-    /// 启动与重试共用绝对截止时间和共享执行器，不让 UI 拥有进程。
+    /// Both startup and retries share the same absolute deadline and executor, ensuring that the UI does not have direct control over the processes.
     async fn activate_or_retry(
         &self,
         plugin: PluginId,
@@ -246,14 +246,14 @@ impl PluginRuntimeService {
             .await
     }
 
-    /// 普通读取可只取数据；订阅恢复须使用带修订号的快照过滤已包含的事件。
+    /// For ordinary reading, only data can be retrieved; for subscription recovery, it is necessary to use snapshots with revision numbers to filter out events that have already been included.
     pub fn cached_data(&self, identity: &PluginViewIdentity) -> AppResult<Option<Value>> {
         Ok(self
             .cached_data_snapshot(identity)?
             .map(|snapshot| snapshot.data))
     }
 
-    /// 数据与事件水位在同一锁内取得，恢复时可安全丢弃不大于该水位的缓冲补丁。
+    /// Data and events are retrieved from the same lock. During recovery, it’s safe to discard any buffer patches that exceed this threshold.
     pub fn cached_data_snapshot(
         &self,
         identity: &PluginViewIdentity,
@@ -271,14 +271,14 @@ impl PluginRuntimeService {
             }))
     }
 
-    /// 列出已启用非声明式插件的 MCP 工具声明；屏蔽内部运行形态与进程代次细节。
+    /// List the statements of MCP tools that have enabled non-declarative plugins; hide details about internal operation modes and process generations.
     ///
     /// @author kongweiguang
     pub fn list_mcp_tools(&self) -> Vec<PluginMcpToolDeclaration> {
         self.list_mcp_tools_for_locale("en")
     }
 
-    /// 按指定语言解析本地化描述并列出已启用插件的 MCP 工具声明。
+    /// Parse the localized descriptions in the specified language, and list the MCP tools that have enabled certain plugins.
     ///
     /// @author kongweiguang
     pub fn list_mcp_tools_for_locale(&self, locale: &str) -> Vec<PluginMcpToolDeclaration> {
@@ -300,7 +300,7 @@ impl PluginRuntimeService {
         tools
     }
 
-    /// 调用已启用插件声明的 MCP 工具；统一覆盖 Sidecar 与 Oneshot，并在拉起进程前校验参数 schema。
+    /// Calls the MCP tool, which uses enabled plugins. It applies these settings to both Sidecar and Oneshot. Additionally, it verifies the parameter schemas before launching the process.
     ///
     /// @author kongweiguang
     pub async fn call_mcp_tool(
@@ -352,9 +352,9 @@ impl PluginRuntimeService {
         .await
     }
 
-    /// 非视图操作同样通过共享执行器和指定插件代次，不自动重放写操作。
+    /// Non-view operations are also executed through shared executors and specified plugin generations, without automatically replaying write operations.
     ///
-    /// Sidecar 激活握手期间同样受 `cancellation` 立即打断约束，避免等待已取消请求超时。
+    /// During the Sidecar activation handshake, it is also subject to the constraint that `cancellation` can interrupt immediately, to avoid waiting for the canceled request to time out.
     ///
     /// @author kongweiguang
     pub async fn call_plugin(
@@ -404,7 +404,7 @@ impl PluginRuntimeService {
             .await
     }
 
-    /// 明确通知进程视图的可见性，隐藏不会销毁实例或其草稿；纯声明与 Oneshot 插件无常驻进程可通知。
+    /// It clearly indicates the visibility of processes in the view. Processes that are hidden will not be destroyed, nor will their drafts be removed. This functionality is independent of any persistent processes that require notification.
     ///
     /// @author kongweiguang
     pub async fn visibility(
@@ -435,8 +435,10 @@ impl PluginRuntimeService {
             })
             .await
     }
-    /// 显式重试打开尚未成功登记的视图：先清除监督器失败态再完成 `view.open`，
-    /// 避免首次启动失败（如缺 DLL 或握手超时）后点击「重试」被普通 `activate` 永久拦截。
+    /// Explicitly retry opening the view that has not been successfully registered: First clear the
+    /// monitor's failed status, then complete `view.open` to avoid being permanently intercepted by
+    /// the regular `activate` after a first-time startup failure (such as a missing DLL or
+    /// handshake timeout).
     ///
     /// @author kongweiguang
     pub async fn retry_open(
@@ -451,7 +453,7 @@ impl PluginRuntimeService {
             .await
     }
 
-    /// 首次打开与显式重试打开共用同一套实例登记、开发重载门禁与取消回收逻辑，仅在进程拉起策略上区分 `retry`。
+    /// The logic for opening the gate and canceling the reclaim process is the same for both initial opening and explicit retry operations. The only difference lies in the process startup strategy, with `retry` being used to distinguish between them.
     ///
     /// @author kongweiguang
     async fn open_inner(
@@ -484,7 +486,7 @@ impl PluginRuntimeService {
         self.shared
             .executor
             .run_cancellable(cancellation, move |token| async move {
-                // 与开发重载共享门禁，确保快照之后不会登记仍绑定旧进程的新实例。
+                // Share the gate with developers during reloading, to ensure that after taking a snapshot, no new instances of the old process are registered.
                 let _gate = tokio::select! {
                     _ = token.cancelled() => return Err(AppError::cancelled("插件视图打开已取消")),
                     result = tokio::time::timeout_at(deadline.into(), shared.dev.gate.lock()) => {
@@ -597,14 +599,14 @@ impl PluginRuntimeService {
 
 #[async_trait]
 impl PluginRuntime for PluginRuntimeService {
-    /// 静态资源在启动快照中冻结，读取不会触发进程或文件 I/O。
+    /// Static resources are frozen during the snapshot creation process, and reading them does not trigger any processes or file I/O operations.
     fn prepared_plugin(&self, id: &PluginId) -> AppResult<Arc<PreparedPlugin>> {
         dev::prepared_plugin(&self.shared, id)
     }
 
-    /// 先登记独立实例，再发送带随机 wire 身份的打开请求，迟到回执无法命中重开实例。
+    /// First, register the independent instance. Then, send a request to open the instance, using a random identity. Late acknowledgments will not be able to trigger the reopening of the instance.
     ///
-    /// Sidecar 激活握手期间与 `call_plugin` 对齐受 `cancellation` 立即打断，取消时自动清理未完成的实例占位。
+    /// During the activation handshake of Sidecar, it is interrupted immediately by `cancellation` when aligned with `call_plugin`. When canceled, any unfinished instance placements will be automatically cleared.
     ///
     /// @author kongweiguang
     async fn open(
@@ -619,7 +621,7 @@ impl PluginRuntime for PluginRuntimeService {
             .await
     }
 
-    /// 动作及分页固定实例身份，调用参数不能自行替换视图或进程目标。
+    /// Actions and pagination are fixed at the instance level. The parameters used in the calls cannot be used to replace views or process targets directly.
     async fn invoke(
         &self,
         identity: &PluginViewIdentity,
@@ -676,7 +678,7 @@ impl PluginRuntime for PluginRuntimeService {
             .await
     }
 
-    /// 同步快照只返回已校验的状态，供无异步能力的视图恢复使用。
+    /// The snapshot only returns the verified state, which can be used for restoration by views without asynchronous capabilities.
     fn cached_state(
         &self,
         identity: &PluginViewIdentity,
@@ -689,7 +691,7 @@ impl PluginRuntime for PluginRuntimeService {
         Ok(instances.get(identity).ok_or_else(stale)?.state.clone())
     }
 
-    /// 回执通过身份与大小校验后才更新缓存和通知订阅者。
+    /// The receipt is updated in the cache and notified to subscribers only after being verified for identity and size compliance.
     async fn snapshot(
         &self,
         identity: &PluginViewIdentity,
@@ -731,7 +733,7 @@ impl PluginRuntime for PluginRuntimeService {
             .await
     }
 
-    /// 成功或超时都回收宿主实例；超时仍返回错误，最终状态只使用已确认缓存。
+    /// Whether it is successful or a timeout, the host instance will be reclaimed. If a timeout occurs and an error is still reported, only the confirmed cache will be used in the final state.
     async fn close(
         &self,
         identity: &PluginViewIdentity,
@@ -742,18 +744,18 @@ impl PluginRuntime for PluginRuntimeService {
         self.shared
             .executor
             .run(move |token| async move {
-                // 已失联的实例可在重载等待进程期间直接删除，避免关闭和重启互相等待。
+                // Instances that have become disconnected can be deleted directly during the reloading process, eliminating the need for both shutdown and restart operations.
                 if let Some(state) = finish_disconnected_view_close(&shared, &identity)? {
                     return Ok(state);
                 }
-                // 关闭与开发重载不能交叉替换 wire，否则关闭回执可能误判并复活视图。
+                // It is important to ensure that wires cannot be replaced with those from development phases. Otherwise, disabling the feedback mechanism may lead to incorrect judgments, potentially causing issues with the view rendering.
                 let _gate = tokio::select! {
                     _ = token.cancelled() => return Err(AppError::cancelled("插件视图关闭已取消")),
                     result = tokio::time::timeout_at(deadline.into(), shared.dev.gate.lock()) => {
                         result.map_err(|_| AppError::timeout("插件视图关闭"))?
                     }
                 };
-                // 进程崩溃后没有可发送关闭请求的代次，但仍必须释放宿主实例并保留已确认状态。
+                // After the process crashes, there are no generations available to send a close request. However, it is still necessary to release the host instance and retain the confirmed status.
                 if let Some(state) = finish_disconnected_view_close(&shared, &identity)? {
                     return Ok(state);
                 }
@@ -781,7 +783,7 @@ impl PluginRuntime for PluginRuntimeService {
                     {
                         Ok(value) => parse_state(&value)?,
                         Err(error) => {
-                            // 带动态步骤细节的超时同样属于 Timeout 分类，不能漏判为普通失败。
+                            // Timeouts with detailed dynamic steps also fall under the Timeout category and cannot be misclassified as ordinary failures.
                             let timed_out = matches!(
                                 error,
                                 AppError::Timeout { .. } | AppError::TimeoutDetail { .. }
@@ -792,12 +794,12 @@ impl PluginRuntime for PluginRuntimeService {
                             if timed_out && !process_gone {
                                 let instances = shared.instances.lock().map_err(|_| AppError::infrastructure("插件实例锁不可用"))?;
                                 if instances.get(&identity).is_some_and(|instance| instance.wire_id == wire && (instance.needs_reopen || instance.reopening)) {
-                                    // 失败 open 后插件端可能已创建实例，关闭未知时保留 owner 供再次回收。
+                                    // After the attempt fails and the plugin side has already created an instance, it is necessary to retain the owner information in case it needs to be reclaimed later.
                                     return Err(error);
                                 }
                             }
                             if timed_out || process_gone || oneshot(&shared, &identity.plugin) {
-                                // 崩溃事件或 Oneshot 无常驻进程均须清理宿主实例，避免关闭泄漏。
+                                // Both crash events and one-shot processes require cleaning up the host instance to prevent leaks from being closed.
                                 let saved = match finish_view_close(&shared, &identity, generation, &wire, None) {
                                     Ok(saved) => Some(saved),
                                     Err(_) => finish_disconnected_view_close(&shared, &identity)?,
@@ -815,7 +817,7 @@ impl PluginRuntime for PluginRuntimeService {
             .await
     }
 
-    /// 事件带完整实例身份；消费者落后时可从缓存重新读取状态。
+    /// The event includes detailed information about the instance’s identity. If the consumer falls behind, the state can be reloaded from the cache.
     fn subscribe(&self) -> broadcast::Receiver<PluginRuntimeEvent> {
         self.shared.events.subscribe()
     }
@@ -823,7 +825,7 @@ impl PluginRuntime for PluginRuntimeService {
 
 #[async_trait]
 impl PluginHostRouter for PluginRuntimeService {
-    /// 同步入口供 RPC 读取器串行提交视图补丁；不等待异步宿主能力。
+    /// Synchronize the entry for RPC readers to serially submit view patches; do not wait for asynchronous host capabilities.
     fn ordered_view_update(
         &self,
         plugin: &PluginId,
@@ -833,7 +835,7 @@ impl PluginHostRouter for PluginRuntimeService {
         route_view_update(&self.shared, plugin, generation, params)
     }
 
-    /// 所有来源先确认宿主实现该方法，再按进程和实例代次绑定具体宿主能力。
+    /// All sources first confirm that the host implements this method, and then bind specific host capabilities based on processes and instance generations.
     async fn route(
         &self,
         plugin: &PluginId,
@@ -938,7 +940,7 @@ impl PluginHostRouter for PluginRuntimeService {
     }
 }
 
-/// 视图数据同步帧须经过严格的进程代次与实例身份校验，补丁提交不得退回其他实例。
+/// The view data synchronization frame must undergo strict process generation and instance identity verification. Patches submitted cannot be returned to other instances.
 fn route_view_update(
     shared: &Shared,
     plugin: &PluginId,
@@ -988,7 +990,7 @@ fn route_view_update(
     Ok(json!({}))
 }
 
-/// 回执观察器只做同步校验与内存提交，保证同一连接后续帧不会越过视图结果。
+/// The receipt observer only performs synchronization checks and memory commits, ensuring that subsequent frames from the same connection do not override the current view of the results.
 fn view_response_observer(
     shared: Arc<Shared>,
     identity: PluginViewIdentity,
@@ -1014,7 +1016,7 @@ fn view_response_observer(
     })
 }
 
-/// 纯声明插件没有进程，但仍可显示视图并使用已实现的宿主能力。
+/// The pure declaration plugin has no processes, but it can still display views and utilize the implemented host capabilities.
 fn declarative(shared: &Shared, plugin: &PluginId) -> bool {
     shared.plugins.get(plugin).is_some_and(|descriptor| {
         matches!(
@@ -1024,7 +1026,7 @@ fn declarative(shared: &Shared, plugin: &PluginId) -> bool {
     })
 }
 
-/// Oneshot 插件按单次请求拉起并回收受控进程，不保留常驻进程代次。
+/// The OneShot plugin launches and reclaims controlled processes based on each individual request, without retaining resident process generations.
 ///
 /// @author kongweiguang
 fn oneshot(shared: &Shared, plugin: &PluginId) -> bool {
@@ -1036,7 +1038,7 @@ fn oneshot(shared: &Shared, plugin: &PluginId) -> bool {
     })
 }
 
-/// 解析 `%key%` 本地化文案，缺失目标语言时回退英文或保留字面原文。
+/// Parsing the localization text for `%key%`; if the target language is not available, revert to English or keep the literal text.
 ///
 /// @author kongweiguang
 fn resolve_l10n_text(prepared: &PreparedPlugin, locale: &str, text: &str) -> String {
@@ -1062,7 +1064,7 @@ fn resolve_l10n_text(prepared: &PreparedPlugin, locale: &str, text: &str) -> Str
     }
 }
 
-/// 在共享应用执行器登记状态监听；服务本身不会建立新的 Tokio runtime。
+/// Register status monitoring with the shared application executor. The service itself will not create a new Tokio runtime instance.
 fn ensure_listener(shared: &Arc<Shared>) {
     if shared.listening.swap(true, Ordering::AcqRel) {
         return;
@@ -1100,7 +1102,7 @@ fn ensure_listener(shared: &Arc<Shared>) {
     });
 }
 
-/// 崩溃仅撤销匹配代次的绑定，最后状态和宿主草稿仍保留。
+/// The collapse only revokes the binding of the matched generation. The final state and the host draft remain intact.
 fn mark_crashed(shared: &Shared, plugin: &PluginId, generation: u64) {
     if let Ok(mut instances) = shared.instances.lock() {
         for (identity, instance) in instances.iter_mut() {
@@ -1113,7 +1115,7 @@ fn mark_crashed(shared: &Shared, plugin: &PluginId, generation: u64) {
     }
 }
 
-/// 监听落后时读取监督器现状，发现代次变化后重开仍存活的实例（跳过纯声明与 Oneshot 插件）。
+/// When monitoring is delayed, the current status of the supervisor is read. After detecting changes in generation, instances that are still alive are re-enabled (skipping pure declarative and Oneshot plugins).
 fn reconcile(shared: &Arc<Shared>) {
     for plugin in shared.plugins.keys() {
         if declarative(shared, plugin) || oneshot(shared, plugin) {
@@ -1137,12 +1139,12 @@ fn reconcile(shared: &Arc<Shared>) {
     }
 }
 
-/// 每次进程恢复分配新 wire 身份；保留的状态用于打开，草稿继续由界面持有。
+/// Each time the process resumes execution, it is assigned a new identity. The previously retained state remains active, while the draft version is still stored in the interface.
 fn reopen_instances(shared: &Arc<Shared>, plugin: &PluginId, generation: u64) {
     reopen_matching(shared, plugin, generation, None);
 }
 
-/// 显式重试可以限定实例，自动恢复则处理所有需要重开的实例。
+/// Explicit retries can be used to target specific instances, while automatic recovery handles all instances that need to be reopened.
 fn reopen_matching(
     shared: &Arc<Shared>,
     plugin: &PluginId,
@@ -1172,7 +1174,7 @@ fn reopen_matching(
                 if !instance.needs_reopen || instance.reopening {
                     return None;
                 }
-                // 同代次的失败 open 可能已经创建插件实例；保留旧 wire 直到 close 确认。
+                // In the same generation, failures may have led to the creation of plugin instances. It is recommended to retain the old wires until they are confirmed through the close operation.
                 let previous = (instance.process_generation == Some(generation))
                     .then(|| instance.wire_id.clone());
                 let wire = uuid::Uuid::new_v4().to_string();
@@ -1200,7 +1202,7 @@ fn reopen_matching(
             let _ = executor
                 .run(move |token| async move {
                     let deadline = Instant::now() + Duration::from_secs(5);
-                    // 与 close 和开发重载共用门禁；等待期间实例可能已关闭，发送前须重新核对。
+                    // Share the gate with “close” and development overload; the instance may have been closed during the waiting period. Please recheck before sending it.
                     let result = async {
                         let _gate = tokio::select! {
                             _ = token.cancelled() => return Err(AppError::cancelled("插件视图恢复已取消")),
@@ -1257,7 +1259,7 @@ fn reopen_matching(
                                     .get_mut(&identity)
                                     .filter(|instance| (instance.wire_id == wire || previous.as_ref().is_some_and(|old| &instance.wire_id == old)) && instance.process_generation == Some(generation))
                             {
-                                // close 或 open 失败均保留仍可能存在的 wire，后续关闭或重试继续回收。
+                                // Whether the close or open operation fails, the wire still exists and can be reclaimed later. Continue the process by closing or retrying the operation.
                                 instance.needs_reopen = true;
                                 instance.reopening = false;
                                 let _ = shared.events.send(PluginRuntimeEvent::ViewReopenFailed {
@@ -1276,7 +1278,7 @@ fn reopen_matching(
     }
 }
 
-/// 只在视图确无初值时返回空对象，资源锁错误必须传给调用方。
+/// Only returns an empty object when there is no initial value in the view. Resource lock errors must be passed to the caller.
 fn initial_view_data(shared: &Shared, identity: &PluginViewIdentity) -> AppResult<Value> {
     let prepared = dev::prepared_plugin(shared, &identity.plugin)?;
     Ok(prepared
@@ -1287,7 +1289,7 @@ fn initial_view_data(shared: &Shared, identity: &PluginViewIdentity) -> AppResul
         .unwrap_or_else(|| json!({})))
 }
 
-/// 先在副本上合并并限制总量，再原子替换，拒绝超限更新不污染权威缓存。
+/// First, merge the data on the replicas and limit the total amount of data. Then, perform atomic replacements to ensure that no updates exceed the allowed limit, thereby avoiding contamination of the authoritative cache.
 fn apply_data_patch(
     shared: &Shared,
     identity: &PluginViewIdentity,
@@ -1328,7 +1330,7 @@ fn apply_data_patch(
     Ok(())
 }
 
-/// RFC 7386 的 null 删除对象键，其余非对象值替换整个目标。
+/// In RFC 7386, the null value of the object key is removed, and all other non-object values replace the entire target.
 fn merge_data_patch(target: &mut Value, patch: &Value) {
     if let Value::Object(patch) = patch {
         if !target.is_object() {
@@ -1348,7 +1350,7 @@ fn merge_data_patch(target: &mut Value, patch: &Value) {
     }
 }
 
-/// 应用层 wire 实例与公开实例分离，避免关闭后重用业务 ID 接收旧消息。
+/// The application-layer wire instances are separated from the publicly accessible instances, thereby preventing the reuse of existing business IDs to receive old messages after the system is shut down.
 fn binding(shared: &Shared, identity: &PluginViewIdentity) -> AppResult<(u64, String)> {
     let instances = shared
         .instances
@@ -1361,7 +1363,7 @@ fn binding(shared: &Shared, identity: &PluginViewIdentity) -> AppResult<(u64, St
     ))
 }
 
-/// 每次异步回执都重新检查绑定，防止关闭、重开或崩溃后更新新实例。
+/// Each asynchronous notification triggers a recheck of the bindings, to prevent issues caused by closing, reopening, or crashes during the update process.
 fn ensure_binding(
     shared: &Shared,
     identity: &PluginViewIdentity,
@@ -1375,7 +1377,7 @@ fn ensure_binding(
     Ok(())
 }
 
-/// 崩溃后实例不再绑定任何进程；在同一锁内删除可阻止并发重启重新打开已关闭的视图。
+/// After a crash, the instance becomes unbound from any processes it was connected to. Deleting objects within the same lock can prevent concurrent restarts and reopened closed views.
 fn finish_disconnected_view_close(
     shared: &Shared,
     identity: &PluginViewIdentity,
@@ -1399,7 +1401,7 @@ fn finish_disconnected_view_close(
     });
     Ok(Some(saved))
 }
-/// 关闭回执或超时后移除原实例并发布已确认状态，迟到消息无法命中重开实例。
+/// After the receipt is closed or the timeout occurs, the original instance is removed and the confirmed status is released. Late messages cannot be matched again to re-open the instance.
 fn finish_view_close(
     shared: &Shared,
     identity: &PluginViewIdentity,
@@ -1429,7 +1431,7 @@ fn finish_view_close(
     Ok(final_state)
 }
 
-/// 状态对象只在确认原始实例仍存活后替换，避免旧快照覆盖新草稿。
+/// The status object is only replaced after confirming that the original instance is still alive, to prevent old snapshots from overwriting new drafts.
 fn update_state(
     shared: &Shared,
     identity: &PluginViewIdentity,
@@ -1457,7 +1459,7 @@ fn update_state(
     Ok(())
 }
 
-/// 插件回执必须符合单一协议类型，补丁上限不能只依赖传输帧上限。
+/// The plugin response must follow a single protocol format. The maximum number of patches cannot be determined solely based on the number of transmission frames.
 fn validate_view_result(method: &str, value: &Value) -> AppResult<()> {
     let patch = match method {
         "view.open" => {
@@ -1486,7 +1488,7 @@ fn validate_view_result(method: &str, value: &Value) -> AppResult<()> {
     Ok(())
 }
 
-/// 可选状态按协议成对提供，空回复不能伪造一个新状态。
+/// The optional status information is provided in pairs according to the protocol. An empty response cannot be used to create a new status.
 fn parse_state(value: &Value) -> AppResult<Option<PluginViewSavedState>> {
     let object = value
         .as_object()
@@ -1509,7 +1511,7 @@ fn parse_state(value: &Value) -> AppResult<Option<PluginViewSavedState>> {
     }
 }
 
-/// 状态大小按协议限制，不能依赖界面层在恢复时才发现超限。
+/// The size of the state is limited by the protocol specifications. It’s not possible to rely on the interface layer to detect overflow situations only during recovery processes.
 fn validate_state(state: &PluginViewSavedState) -> AppResult<()> {
     if json_size(&state.state).is_none_or(|size| size > MAX_VIEW_STATE_BYTES) {
         return Err(AppError::invalid("插件视图状态过大"));
@@ -1517,7 +1519,7 @@ fn validate_state(state: &PluginViewSavedState) -> AppResult<()> {
     Ok(())
 }
 
-/// 状态仅发送插件定义的 JSON，版本由宿主保存并在恢复前校验。
+/// The status only includes the JSON defined by the plugin. The version is stored by the host and verified before restoration.
 fn open_params(
     identity: &PluginViewIdentity,
     wire: &str,
@@ -1531,12 +1533,12 @@ fn open_params(
     params
 }
 
-/// 序列化失败按不可信数据拒绝，不能绕过大小约束。
+/// Serialization failed. The data is rejected as being unreliable. Size constraints cannot be bypassed.
 fn json_size(value: &Value) -> Option<usize> {
     serde_json::to_vec(value).ok().map(|bytes| bytes.len())
 }
 
-/// 只返回固定协议文案，避免把宿主路径和凭据泄漏给插件。
+/// Only return fixed protocol messages to avoid disclosing the host path and credentials to plugins.
 fn host_error(code: i32, message: &'static str) -> PluginHostError {
     PluginHostError {
         code,
@@ -1544,7 +1546,7 @@ fn host_error(code: i32, message: &'static str) -> PluginHostError {
     }
 }
 
-/// 实例代次变化是显式冲突，不能退回当前活动视图。
+/// Changes in the generation of instances are explicit conflicts, and cannot be rolled back to the current active view.
 fn stale() -> AppError {
     AppError::conflict("插件视图实例已失效")
 }

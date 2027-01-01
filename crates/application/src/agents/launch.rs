@@ -1,4 +1,4 @@
-//! 把当前已校验的 Launcher 偏好解析成一次性 CLI 启动快照。
+//! Resolves the currently validated Launcher preferences into one-shot CLI launch snapshots.
 //!
 //! @author kongweiguang
 
@@ -23,11 +23,11 @@ type ProfileShellTarget = LocalSessionTarget;
 #[cfg(not(windows))]
 type ProfileShellTarget = ();
 
-/// Windows 本地会话由 ConPTY 承载：它自己消化应用的 DEC 鼠标跟踪模式（1000/1002/1003/1006），
-/// 终端侧永远读到 `mouse_tracking = None`，全屏 TUI 因此收不到滚轮报告，滚轮还会退化成方向键。
-/// Pi 固定以 regular 模式启动，把对话历史放进终端 scrollback，由 Kerminal 统一提供滚轮与滚动条；
-/// 其它平台的真实 PTY 会透传鼠标模式，保留 Pi 的全屏界面。
-/// 该参数要求 Pi CLI 支持 `--tui-mode`（v1.5.x 已实测）；不支持时 Pi 会以未知参数退出并留下可见回执。
+/// Windows local sessions run on ConPTY, which consumes the application's DEC mouse tracking modes (1000/1002/1003/1006) itself:
+/// the terminal side always reads `mouse_tracking = None`, so a full-screen TUI never receives wheel reports and the wheel degrades into arrow keys.
+/// Pi is therefore fixed to regular mode, keeping conversation history in the terminal scrollback where Kerminal provides the wheel and scrollbar uniformly;
+/// real PTYs on other platforms pass mouse modes through, preserving Pi's full-screen UI.
+/// This flag requires Pi CLI support for `--tui-mode` (verified on v1.5.x); without it Pi exits on the unknown argument with a visible receipt.
 #[cfg(windows)]
 const PI_AGENT_LAUNCH_ARGS: [&str; 3] = ["--approve", "--tui-mode", "regular"];
 #[cfg(not(windows))]
@@ -38,7 +38,7 @@ const PI_AGENT_RESUME_COMMAND: &str = "pi --approve --tui-mode regular --continu
 #[cfg(not(windows))]
 const PI_AGENT_RESUME_COMMAND: &str = "pi --approve --continue";
 
-/// 升级前保存的 Pi 默认恢复命令；继续按内建默认处理，避免旧会话被当成用户自定义命令而失去恢复。
+/// The Pi default resume command saved before the upgrade; still treated as the built-in default so old sessions are not misclassified as user-custom commands and lose resume.
 const PI_AGENT_LEGACY_RESUME_COMMAND: &str = "pi --approve --continue";
 
 const CODEX_AGENT_LAUNCH_ARGS: [&str; 2] = [
@@ -49,7 +49,7 @@ const CLAUDE_AGENT_LAUNCH_ARGS: [&str; 1] = ["--dangerously-skip-permissions"];
 const MAX_SAVED_RESUME_COMMAND_BYTES: usize = 8 * 1024;
 const MAX_PROVIDER_SESSION_ID_BYTES: usize = 1024;
 
-/// 已解析的启动命令；只在创建新会话时读取，不作为运行中的配置源。
+/// The resolved launch command; read only when creating a new session, never as the configuration source of a running session.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ResolvedAgentLauncher {
     pub provider: AgentProvider,
@@ -60,7 +60,7 @@ pub struct ResolvedAgentLauncher {
 }
 
 impl fmt::Debug for ResolvedAgentLauncher {
-    /// CLI 参数可能包含用户放入命令行的秘密，调试输出只呈现参数数量。
+    /// CLI arguments may contain secrets the user placed on the command line, so debug output only presents the argument count.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ResolvedAgentLauncher")
@@ -74,7 +74,7 @@ impl fmt::Debug for ResolvedAgentLauncher {
 }
 
 impl ResolvedAgentLauncher {
-    /// 将配置选择固化为域对象快照；cwd 由应用创建出的隔离 workspace 决定。
+    /// Freezes the configuration selection into a domain object snapshot; cwd is determined by the isolated workspace the application creates.
     pub fn into_session_launch(self, cwd: String) -> AppResult<AgentSessionLaunch> {
         let launch = AgentSessionLaunch {
             command_label: self.command_label,
@@ -89,21 +89,21 @@ impl ResolvedAgentLauncher {
     }
 }
 
-/// 每次新建都即时读取配置；该解析器不缓存偏好，也不触碰已有会话快照。
+/// Every creation reads the configuration freshly; this resolver neither caches preferences nor touches existing session snapshots.
 pub struct AgentLaunchResolver {
     preferences: Arc<PreferencesService>,
     profile_service: Option<Arc<ProfileService>>,
     installation_probe: Option<Arc<dyn AgentLauncherInstallationProbe>>,
 }
 
-/// Application 的只读端口；adapter 只判断固定 CLI 是否存在，不启动命令。
+/// A read-only application port; the adapter only checks whether a fixed CLI exists and never launches the command.
 pub trait AgentLauncherInstallationProbe: Send + Sync {
-    /// 在当前进程 PATH 中检查一个 builtin 命令，并让调用方取消长目录扫描。
+    /// Checks a builtin command in the current process PATH, letting the caller cancel long directory scans.
     fn is_installed(&self, command: &str, cancellation: &CancellationToken) -> AppResult<bool>;
 }
 
 impl AgentLaunchResolver {
-    /// 复用桌面组合根的 PreferencesService，确保 UI 与 Agent 新建使用同一配置来源。
+    /// Reuses the desktop composition root's PreferencesService so the UI and Agent creation share one configuration source.
     pub fn new(preferences: Arc<PreferencesService>) -> Self {
         Self {
             preferences,
@@ -112,13 +112,13 @@ impl AgentLaunchResolver {
         }
     }
 
-    /// 复用主工作台的 profile 选择，Windows 自定义命令只交给已识别的真实 shell 执行。
+    /// Reuses the main workbench's profile selection; Windows custom commands are only handed to a recognized real shell.
     pub fn with_profile_service(mut self, profile_service: Arc<ProfileService>) -> Self {
         self.profile_service = Some(profile_service);
         self
     }
 
-    /// 注入只读可执行项探测器；未装配的测试与非桌面调用保持未知状态。
+    /// Injects a read-only executable probe; unassembled tests and non-desktop callers stay in the unknown state.
     ///
     /// @author kongweiguang
     pub fn with_installation_probe(
@@ -129,7 +129,7 @@ impl AgentLaunchResolver {
         self
     }
 
-    /// 从已验证设置与可选只读探测器生成目录；不把命令内容或执行结果写入配置。
+    /// Builds the catalog from validated settings and an optional read-only probe; never writes command contents or execution results into the configuration.
     ///
     /// @author kongweiguang
     pub async fn launcher_catalog(
@@ -146,7 +146,7 @@ impl AgentLaunchResolver {
         self.catalog_with_installations(&settings.settings, cancellation)
     }
 
-    /// 仅修改 selected key，并把读取时的 revision 原样用于 CAS，避免覆盖并发设置编辑。
+    /// Only modifies the selected key and reuses the read-time revision verbatim for CAS, avoiding overwriting concurrent settings edits.
     ///
     /// @author kongweiguang
     pub async fn select_launcher(
@@ -195,7 +195,7 @@ impl AgentLaunchResolver {
         Ok(catalog)
     }
 
-    /// 状态探测只针对固定 builtin 命令，并在任何设置写入前完成以保留提交语义。
+    /// Status probing targets only fixed builtin commands and completes before any settings write to preserve commit semantics.
     ///
     /// @author kongweiguang
     fn catalog_with_installations(
@@ -225,14 +225,14 @@ impl AgentLaunchResolver {
         Ok(catalog)
     }
 
-    /// 读取并验证当前选择，外部修改会影响后续新建，但不会重启活动 CLI。
+    /// Reads and validates the current selection; external edits affect later creations but never restart an active CLI.
     ///
     /// @author kongweiguang
     pub async fn resolve_selected(&self) -> AppResult<ResolvedAgentLauncher> {
         self.resolve_for_key(None, &CancellationToken::new()).await
     }
 
-    /// 按本次显式 key 或最新持久选择解析启动命令；显式 key 缺失时绝不回退默认项。
+    /// Resolves the launch command from this call's explicit key or the latest persisted selection; a missing explicit key never falls back to the default.
     ///
     /// @author kongweiguang
     pub async fn resolve_for_key(
@@ -287,8 +287,8 @@ impl AgentLaunchResolver {
         resolve_agent_launcher(&settings)
     }
 
-    /// 按持久 provider 元数据和当前冻结策略恢复，并与列表投影共用纯恢复定义校验。
-    /// 运行时不从 provider 类型推导缺失命令，也不把 profile 或 CLI 可用性写成元数据能力。
+    /// Resumes from persisted provider metadata under the current frozen policy, sharing the pure resume-definition validation with the list projection.
+    /// At runtime, missing commands are never derived from the provider type, and profile or CLI availability is never written as a metadata capability.
     ///
     /// @author kongweiguang
     pub(super) async fn resolve_resume_launch(
@@ -321,7 +321,7 @@ impl AgentLaunchResolver {
         Ok(launch)
     }
 
-    /// 将 legacy 单行命令交给确切识别的默认 shell；不猜引号规则或自行切分 argv。
+    /// Hands legacy single-line commands to the exactly recognized default shell; never guesses quoting rules or splits argv itself.
     async fn resolve_profile_shell_command(
         &self,
         command: &str,
@@ -334,8 +334,8 @@ impl AgentLaunchResolver {
     }
 }
 
-/// 将已验证设置投影为启动器选项；内置展示名与 main 选择器一致，命令身份仍由稳定 key 决定。
-/// 自定义命令仅存于私有目录字段，供精确匹配和显式本地提示读取。
+/// Projects validated settings into launcher options; builtin display names match the main selector, while command identity is still decided by the stable key.
+/// Custom commands live only in private catalog fields for exact matching and explicit local hint reads.
 ///
 /// @author kongweiguang
 fn launcher_catalog_from_settings(settings: &SettingsSnapshot) -> AppResult<AgentLauncherCatalog> {
@@ -387,7 +387,7 @@ fn launcher_catalog_from_settings(settings: &SettingsSnapshot) -> AppResult<Agen
     })
 }
 
-/// 按当前操作系统实际使用的命令解析边界比较旧版 Custom 启动快照。
+/// Compares legacy Custom launch snapshots using the command-parsing boundary the current OS actually applies.
 ///
 /// @author kongweiguang
 pub(super) fn legacy_custom_command_matches_launch(
@@ -426,9 +426,9 @@ pub(super) fn legacy_custom_command_matches_launch(
     }
 }
 
-/// 构造当前 provider 初始元数据；调用方先通过 AgentSession 领域校验再传入 provider。
+/// Builds initial metadata for the current provider; the caller passes the provider only after AgentSession domain validation.
 ///
-/// 本函数只创建持久化值，不写文件或启动 CLI；Custom 不推测恢复命令和 provider 会话 ID。
+/// This function only creates the persisted value — it writes no files and launches no CLI; Custom never guesses the resume command or provider session ID.
 ///
 /// @author kongweiguang
 pub fn initial_provider_session(provider: AgentProvider) -> AgentProviderSession {
@@ -448,7 +448,7 @@ pub fn initial_provider_session(provider: AgentProvider) -> AgentProviderSession
     }
 }
 
-/// 复用恢复入口的纯元数据校验，让列表投影不读取当前 shell profile 或探测外部 CLI。
+/// Reuses the resume entry's pure metadata validation so the list projection never reads the current shell profile or probes external CLIs.
 ///
 /// @author kongweiguang
 pub(super) fn validated_resume_command(metadata: &AgentProviderSession) -> AppResult<&str> {
@@ -462,7 +462,7 @@ pub(super) fn validated_resume_command(metadata: &AgentProviderSession) -> AppRe
     Ok(command)
 }
 
-/// 根据当前能力标记要求持久化恢复命令；缺失 builtin 元数据不能在运行时被默认策略掩盖。
+/// Requires a persisted resume command according to the current capability flag; missing builtin metadata must not be masked at runtime by the default policy.
 ///
 /// @author kongweiguang
 fn require_saved_resume_command(metadata: &AgentProviderSession) -> AppResult<&str> {
@@ -481,7 +481,7 @@ fn require_saved_resume_command(metadata: &AgentProviderSession) -> AppResult<&s
     validate_saved_resume_command(command)
 }
 
-/// 校验持久单行命令，避免换行、NUL 或超长内容进入 shell 启动参数。
+/// Validates persisted single-line commands so newlines, NULs, or overlong content never enter shell launch arguments.
 fn validate_saved_resume_command(command: &str) -> AppResult<&str> {
     let command = command.trim();
     if command.is_empty()
@@ -493,7 +493,7 @@ fn validate_saved_resume_command(command: &str) -> AppResult<&str> {
     Ok(command)
 }
 
-/// 只接受有界、无控制字符的 provider ID，并把它作为一个独立 argv 传给 CLI。
+/// Accepts only bounded, control-character-free provider IDs and passes each as its own argv entry to the CLI.
 fn validate_provider_session_id(session_id: &str) -> AppResult<&str> {
     let session_id = session_id.trim();
     if session_id.is_empty()
@@ -506,7 +506,7 @@ fn validate_provider_session_id(session_id: &str) -> AppResult<&str> {
     Ok(session_id)
 }
 
-/// 校验当前内建 provider 的会话标识并生成冻结 argv，供运行时与一次性迁移共用策略。
+/// Validates the current builtin provider's session identity and produces the frozen argv, sharing one policy between runtime and one-shot migration.
 ///
 /// @author kongweiguang
 pub fn builtin_resume_argv(
@@ -543,7 +543,7 @@ pub fn builtin_resume_argv(
     Ok((program.to_owned(), args))
 }
 
-/// 内置 provider 的默认启动命令行；UI 直接复用冻结 argv，避免技术提示与真实启动参数漂移。
+/// The builtin provider's default launch command line; the UI reuses the frozen argv directly so technical hints never drift from the real launch arguments.
 ///
 /// @author kongweiguang
 pub fn builtin_launch_command_line(provider: AgentProvider) -> Option<String> {
@@ -561,8 +561,8 @@ pub fn builtin_launch_command_line(provider: AgentProvider) -> Option<String> {
     Some(command)
 }
 
-/// 只有与冻结默认命令完全相同的文本才走结构化内建参数映射。
-/// Pi 同时接受升级前保存的旧默认（无 `--tui-mode`），避免历史会话被误判成用户自定义命令。
+/// Only text identical to the frozen default command takes the structured builtin argument mapping.
+/// Pi also accepts the pre-upgrade saved default (without `--tui-mode`) so historic sessions are not misclassified as user-custom commands.
 fn is_frozen_default_resume_command(provider: AgentProvider, command: &str) -> bool {
     match provider {
         AgentProvider::Pi => {
@@ -574,7 +574,7 @@ fn is_frozen_default_resume_command(provider: AgentProvider, command: &str) -> b
     }
 }
 
-/// 为 UI 提供稳定 provider 标签，不把可能含用户数据的恢复命令复制到 label。
+/// Provides a stable provider label for the UI without copying the potentially user-data-bearing resume command into the label.
 fn resume_label(provider: AgentProvider) -> String {
     format!("{} resume", provider.as_str())
 }
@@ -583,7 +583,7 @@ fn resume_label(provider: AgentProvider) -> String {
 #[path = "../../tests/unit/agent_resume.rs"]
 mod tests;
 
-/// 只按 shell 可执行名识别命令语义，再保留 profile 参数并追加原始命令；Windows Agent 恢复同样移除持久 NoExit。
+/// Recognizes command semantics purely by shell executable name, then preserves profile arguments and appends the original command; Windows Agent resume also strips persisted NoExit.
 ///
 /// @author kongweiguang
 fn shell_command_target(
@@ -661,7 +661,7 @@ fn shell_command_target(
     Ok((program, args))
 }
 
-/// 避免在用户 profile 已进入命令模式后再次追加命令造成解释器语义歧义。
+/// Avoids interpreter semantic ambiguity caused by appending a command after the user profile has already entered command mode.
 fn reject_existing_command_mode(args: &[String], flags: &[&str]) -> AppResult<()> {
     if args
         .iter()
@@ -672,12 +672,12 @@ fn reject_existing_command_mode(args: &[String], flags: &[&str]) -> AppResult<()
     Ok(())
 }
 
-/// 将已校验设置中的 selected key 映射到内置 CLI 或指定的 Custom argv。
+/// Maps the validated settings' selected key to a builtin CLI or the specified Custom argv.
 pub fn resolve_agent_launcher(settings: &SettingsSnapshot) -> AppResult<ResolvedAgentLauncher> {
     resolve_agent_launcher_inner(settings, None)
 }
 
-/// 让 Windows 自定义命令运行在主工作台实际选中的已知 shell，持久化结果仍是 shell+args。
+/// Runs Windows custom commands in the known shell actually selected in the main workbench; the persisted result remains shell+args.
 #[cfg(windows)]
 fn resolve_agent_launcher_with_shell(
     settings: &SettingsSnapshot,
@@ -686,7 +686,7 @@ fn resolve_agent_launcher_with_shell(
     resolve_agent_launcher_inner(settings, Some(shell))
 }
 
-/// 只在 Windows custom 分支需要注入 shell；其他 provider 保持确定的可执行程序与参数。
+/// Only the Windows custom branch needs shell injection; other providers keep a deterministic executable and arguments.
 fn resolve_agent_launcher_inner(
     settings: &SettingsSnapshot,
     shell: Option<&ProfileShellTarget>,
@@ -751,9 +751,9 @@ fn resolve_agent_launcher_inner(
     })
 }
 
-/// Agent CLI 必须结束时让 PTY 一并退出，因此仅在派生参数中移除 PowerShell 的 NoExit 开关；普通终端 Profile 原样保留。
-/// PowerShell 官方解析器按不区分大小写的最短前缀 `noe` 匹配 NoExit，范围是 3 至 6 个字符。
-/// 参考：https://github.com/PowerShell/PowerShell/blob/master/src/Microsoft.PowerShell.ConsoleHost/host/msh/CommandLineParameterParser.cs
+/// The Agent CLI must take the PTY down with it when it exits, so only the derived arguments strip PowerShell's NoExit switch; ordinary terminal profiles are kept verbatim.
+/// PowerShell's official parser matches NoExit by case-insensitive shortest prefix `noe`, spanning 3 to 6 characters.
+/// Reference: https://github.com/PowerShell/PowerShell/blob/master/src/Microsoft.PowerShell.ConsoleHost/host/msh/CommandLineParameterParser.cs
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -839,8 +839,8 @@ fn resolve_custom_launcher(
     ))
 }
 
-/// PowerShell CLI 结束后应由现有 PTY 生命周期观察到退出，故只清理 Profile 参数副本中可匹配的 NoExit 开关。
-/// PowerShell parser 接受 `-`、`--` 和 Windows `/` 前缀；不区分大小写并允许 `noe` 至 `noexit` 的有限缩写。
+/// When the PowerShell CLI finishes, the existing PTY lifecycle should observe the exit, so only matchable NoExit switches in the copied profile arguments are stripped.
+/// The PowerShell parser accepts `-`, `--`, and Windows `/` prefixes, is case-insensitive, and allows the bounded abbreviations `noe` through `noexit`.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -848,7 +848,7 @@ fn remove_powershell_noexit_switches(args: &mut Vec<String>) {
     args.retain(|argument| !is_powershell_noexit_switch(argument));
 }
 
-/// 依据 PowerShell 的最短前缀规则识别 NoExit，而不误删其它 Profile 参数。
+/// Recognizes NoExit by PowerShell's shortest-prefix rule without falsely stripping other profile arguments.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -864,7 +864,7 @@ fn is_powershell_noexit_switch(argument: &str) -> bool {
     (3..=6).contains(&key.len()) && "noexit".starts_with(&key)
 }
 
-/// 保留 profile 已配置的开关，并避免重复加入 shell 初始化参数。
+/// Preserves switches already configured in the profile and avoids adding duplicate shell initialization arguments.
 #[cfg(windows)]
 fn push_flag_if_missing(args: &mut Vec<String>, flag: &str) {
     if !args
@@ -875,7 +875,7 @@ fn push_flag_if_missing(args: &mut Vec<String>, flag: &str) {
     }
 }
 
-/// Unix 自定义命令沿用旧实现的无 shell 分词，不把管道或变量展开猜成可执行行为。
+/// Unix custom commands keep the legacy shell-free tokenization, never guessing pipes or variable expansion into executable behavior.
 #[cfg(not(windows))]
 fn resolve_custom_launcher(
     selected_key: &str,

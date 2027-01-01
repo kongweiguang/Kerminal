@@ -1,4 +1,4 @@
-//! 将工作流状态机编排到带 OSC 133 结果关联的终端命令端口。
+//! Arrange the workflow state machine to connect to the terminal command port, which is associated with the OSC 133 results.
 //!
 //! @author kongweiguang
 
@@ -20,16 +20,16 @@ use super::{
 };
 use crate::sessions::{SessionFilter, ShellCommandOutcome, ShellCommandRequest, UiSessionBinding};
 
-/// 单步超时后只能保留未知结果，避免长时间等待造成窗口退出无法收敛。
+/// After a single-step timeout, only unknown results can be retained, which prevents the window from closing due to prolonged waiting times.
 const WORKFLOW_STEP_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// 用户取消工作流时通过同一个 token 中断当前终端 lease，不会杀死共享 session。
+/// When a user cancels the workflow, the current terminal lease is interrupted using the same token. This does not kill the shared session.
 #[derive(Clone)]
 pub struct WorkflowExecutionControl {
     cancellation: CancellationToken,
 }
 
-/// 同一轮执行的不可变输入快照；把定义、运行与精确目标归为一体，防止接线时交换目标参数。
+/// It is a snapshot of immutable inputs executed in the same round. It combines definition, execution, and precise targets into one, preventing the need to exchange target parameters during wiring.
 #[derive(Clone, Debug)]
 pub struct WorkflowExecutionRequest {
     pub workflow: CommandWorkflow,
@@ -38,14 +38,14 @@ pub struct WorkflowExecutionRequest {
     pub confirmed_current_step: bool,
 }
 
-/// 一轮执行返回完整聚合状态以及本轮每条命令的终端结果与历史写入结果。
+/// Each round of execution returns information on the overall aggregated state, as well as the terminal results of each command performed in that round, along with any historical write results.
 #[derive(Clone, Debug)]
 pub struct WorkflowExecution {
     pub run: WorkflowRun,
     pub steps: Vec<WorkflowStepExecution>,
 }
 
-/// 工作流进度快照始终完整描述同一轮运行，watch 单槽会合并慢 UI 未及时读取的中间更新。
+/// The snapshot of the workflow progress always fully describes the same iteration. The watch single slot will merge intermediate updates that were not read by the slow UI in time.
 #[derive(Clone, Debug)]
 pub struct WorkflowRunProgress {
     pub run_id: String,
@@ -58,18 +58,18 @@ pub struct WorkflowRunProgress {
     pub steps: Vec<WorkflowStepProgress>,
 }
 
-/// 发布器仅封装应用层的单槽进度通道；UI 不持有 Tokio 类型，也不参与真实执行结果判定。
+/// The publisher only encapsulates the single-channel progress of the application layer; the UI does not hold Tokio-type data, nor does it participate in the determination of actual execution results.
 pub struct WorkflowProgressPublisher {
     sender: watch::Sender<Option<WorkflowRunProgress>>,
 }
 
-/// 最新值订阅与执行 waiter 在同一 UI 任务中消费，丢弃 waiter 仍由共享执行器传播取消。
+/// The latest subscription and execution are consumed within the same UI task. The cancellation is still propagated by the shared executor.
 pub struct WorkflowProgressSubscription {
     receiver: watch::Receiver<Option<WorkflowRunProgress>>,
     open: bool,
 }
 
-/// 观察更新不取代最终回执；执行完成时附带末次快照，避免快速结束遗漏最后一步状态。
+/// Observation of updates does not replace the final confirmation; the last snapshot is included when the execution is completed, to avoid missing the last step of the process due to rapid termination.
 #[derive(Debug)]
 pub enum WorkflowProgressEvent {
     Progress(WorkflowRunProgress),
@@ -80,7 +80,7 @@ pub enum WorkflowProgressEvent {
 }
 
 impl WorkflowProgressPublisher {
-    /// 创建有界单槽观察端口，继续原运行时可携带前次快照以保留 revision 与步骤命令 ID。
+    /// Create a bounded single-slot observation port. During continued operation, it can carry the previous snapshot to retain the revision and step command IDs.
     /// @author kongweiguang
     pub fn channel(initial: Option<WorkflowRunProgress>) -> (Self, WorkflowProgressSubscription) {
         let (sender, receiver) = watch::channel(initial);
@@ -95,14 +95,16 @@ impl WorkflowProgressPublisher {
 }
 
 impl WorkflowProgressSubscription {
-    /// 复制当前完整投影，不暴露 watch 借用或把进度存在误判为命令成功。
+    /// Copy the current complete projection without exposing the watch. Also, avoid misinterpreting the progress as a successful command.
     /// @author kongweiguang
     pub fn snapshot(&self) -> Option<WorkflowRunProgress> {
         self.receiver.borrow().clone()
     }
 
-    /// 优先返回真实执行回执；通道关闭后只等原 waiter，避免闭流热循环或意外丢弃执行。
-    /// 不创建任务和 runtime，UI 销毁时丢弃此 future 仍会释放外层执行 waiter 的取消护栏。
+    /// Priority is given to returning the actual execution receipt. After the channel is closed,
+    /// only the original waiter needs to be waited for, avoiding loopbacks or accidental discarding
+    /// of executions. No tasks or runtimes are created. Discarding this future when the UI is
+    /// destroyed will still release the cancellation guardrails of the outer execution waiter.
     /// @author kongweiguang
     pub async fn next<F>(&mut self, mut execution: Pin<&mut F>) -> WorkflowProgressEvent
     where
@@ -138,7 +140,7 @@ impl WorkflowProgressSubscription {
     }
 }
 
-/// 当前定义步骤在完整进度快照中的只读投影，保留真实 shell 退出码与未知状态。
+/// The current definition step is a read-only projection in the complete snapshot, retaining the actual shell exit code and unknown states.
 #[derive(Clone, Debug)]
 pub struct WorkflowStepProgress {
     pub step_id: String,
@@ -150,7 +152,7 @@ pub struct WorkflowStepProgress {
     pub error_code: Option<PublicErrorCode>,
 }
 
-/// 逐步报告 shell 结果、执行前拒绝原因及可能失败的历史记录。
+/// Report the shell execution results step by step, include reasons for failure during execution, and provide any historical records of possible failures.
 #[derive(Clone, Debug)]
 pub struct WorkflowStepExecution {
     pub step_id: String,
@@ -162,46 +164,48 @@ pub struct WorkflowStepExecution {
 }
 
 impl WorkflowExecutionControl {
-    /// 创建与 UI 当前工作流绑定的取消句柄，避免对 session 或应用全局 token 发取消。
+    /// Create a cancel handle that is bound to the current UI workflow, to avoid canceling actions that affect the session or the application's global tokens.
     pub fn new() -> Self {
         Self {
             cancellation: CancellationToken::new(),
         }
     }
 
-    /// 请求停止当前工作流；正在执行的命令由 terminal lease 返回 Unknown 后再结束。
+    /// Request to stop the current workflow. The ongoing commands will be terminated after receiving an “Unknown” response from the terminal lease.
     pub fn cancel(&self) {
         self.cancellation.cancel();
     }
 
-    /// 允许 UI 在切换 session 或卸载面板前展示即时取消状态。
+    /// Allow the UI to display an immediate cancel state before switching sessions or unmounting the panel.
     pub fn is_cancelled(&self) -> bool {
         self.cancellation.is_cancelled()
     }
 }
 
 impl Default for WorkflowExecutionControl {
-    /// 每个执行句柄使用新 token，避免默认状态意外共享工作流取消范围。
+    /// Each execution handle uses a new token to avoid accidentally sharing the workflow cancel range with the default state.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl CommandsService {
-    /// 根据用户选中的不可变定义快照创建运行聚合，空流程不会进入执行器。
+    /// Create an aggregate by defining a snapshot based on the user's selection of immutable definitions. An empty process will not enter the executor.
     pub fn start_workflow_run(&self, workflow: &CommandWorkflow) -> AppResult<WorkflowRun> {
         WorkflowRun::start(uuid::Uuid::new_v4().to_string(), workflow)
             .map_err(|_| AppError::invalid("工作流没有可执行步骤"))
     }
 
-    /// 只重试明确非零退出或终端确认未注入的当前步骤；Unknown 必须人工检查后新建运行。
+    /// Only those attempts that result in a non-zero exit or confirmation from the terminal will be retried. Cases where the process fails due to unknown reasons require manual inspection before attempting to run the process again.
     pub fn retry_workflow_step(&self, run: &mut WorkflowRun) -> AppResult<()> {
         run.retry_failed_current_step()
             .map_err(|_| AppError::conflict("只有明确失败或未注入的工作流步骤可以重试"))
     }
 
-    /// 逐步执行同一 UI session 的工作流，整轮复用启动时捕获的 binding，阻止重连后转投新代。
-    /// 会话 ID 只从精确 binding 取得，避免两个独立参数表达不同执行目标。
+    /// Reconnects to the same UI session step by step, capturing the bindings captured during the
+    /// entire process. This prevents reconnection from switching to a new generation. The session
+    /// ID is obtained only from precise bindings, avoiding two independent parameters representing
+    /// different execution targets.
     /// @author kongweiguang
     pub async fn execute_workflow(
         &self,
@@ -226,7 +230,7 @@ impl CommandsService {
         .await
     }
 
-    /// 用不可变请求绑定定义、目标和原运行，单槽进度端口不参与执行结果与取消的判定。
+    /// Use immutable requests to bind definitions, targets, and original operations. The progress of a single slot does not affect the determination of execution results or cancellations.
     /// @author kongweiguang
     pub async fn execute_workflow_with_progress(
         &self,
@@ -239,7 +243,7 @@ impl CommandsService {
             .await
     }
 
-    /// 执行器只维护一份状态机；归集请求后统一校验定义、运行与目标，不把观察端口混入业务输入。
+    /// The executor maintains only one instance of the state machine. After collecting requests, all definitions, operations, and targets are verified uniformly. The observation ports are not incorporated into the business inputs.
     /// @author kongweiguang
     async fn execute_workflow_inner(
         &self,
@@ -595,7 +599,7 @@ impl CommandsService {
         }
     }
 
-    /// 尝试把已注入命令写入历史；失败只降级记录状态，不反转 shell 已报告的执行事实。
+    /// Attempt to write the executed commands into the history database. If it fails, only the status of the record will be updated; the actual execution events reported by the shell remain unchanged.
     async fn record_step_result(
         &self,
         session: &kerminal_domain::sessions::SessionInfo,
@@ -641,7 +645,7 @@ impl CommandsService {
     }
 }
 
-/// 不同 command_id 的迟到回执不能证明本步成功或未执行；按未知结果停止，禁止自动重放。
+/// Returned receipts from different command IDs do not indicate whether the step was successful or not. The system will stop based on the unknown result, and automatic replay will be prohibited.
 /// @author kongweiguang
 fn validate_workflow_receipt(
     outcome: ShellCommandOutcome,
@@ -659,7 +663,7 @@ fn validate_workflow_receipt(
     Ok(outcome)
 }
 
-/// 从运行聚合复制有界业务快照；revision 让 UI 丢弃同一 run 内迟到的较旧投影。
+/// Run snapshot of bounded business with aggregate replication; revision allows the UI to discard older projections that are late within the same run.
 /// @author kongweiguang
 fn publish_workflow_progress(
     sender: Option<&WorkflowProgressPublisher>,
@@ -708,7 +712,7 @@ fn publish_workflow_progress(
     }));
 }
 
-/// 检查工作流和每步的协议范围，命中不支持的平台时在任何命令注入前失败。
+/// Check the scope of the workflow and each step’s protocol requirements. If any platform that does not support these requirements is encountered, the process should fail before any commands are executed.
 fn validate_workflow_target(workflow: &CommandWorkflow, target: &SessionTarget) -> AppResult<()> {
     let supported_scope = match target {
         SessionTarget::Local(_) => Some(WorkflowScope::Local),
@@ -731,7 +735,7 @@ fn validate_workflow_target(workflow: &CommandWorkflow, target: &SessionTarget) 
     Ok(())
 }
 
-/// Any 工作流适用于全部终端；Local/SSH 约束在 Telnet、串口和容器终端前 fail closed。
+/// Any workflow is suitable for all types of terminals. Local/SSH restrictions will be ignored when using Telnet, serial connections, or container-based terminals.
 fn scope_matches(scope: WorkflowScope, target_scope: Option<WorkflowScope>) -> bool {
     match scope {
         WorkflowScope::Any => true,
@@ -739,12 +743,12 @@ fn scope_matches(scope: WorkflowScope, target_scope: Option<WorkflowScope>) -> b
     }
 }
 
-/// 检查两层取消令牌，保持用户停止和应用退出拥有同一安全路径。
+/// Check the two-layer cancel tokens to ensure that the user’s exit path and the application’s exit path are the same.
 fn is_cancelled(control: &WorkflowExecutionControl, cancellation: &CancellationToken) -> bool {
     control.cancellation.is_cancelled() || cancellation.is_cancelled()
 }
 
-/// 状态机只允许非终态取消；重复取消视为幂等状态读取。
+/// The state machine only allows cancelation of non-terminal states; repeated cancellations are considered idempotent state reads.
 fn cancel_active_run(run: &mut WorkflowRun) {
     if !matches!(
         run.state(),

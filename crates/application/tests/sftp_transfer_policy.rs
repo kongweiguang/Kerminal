@@ -1,4 +1,4 @@
-//! SFTP 传输策略快照与运行中预算更新回归测试。
+//! SFTP transmission policy snapshot and regression testing for running budget updates.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ mod policy;
 use policy::{SftpTransferPolicySnapshot, SftpTransferPolicyStore};
 use preferences::SftpPerformanceSettings;
 
-/// 用窄范围并发设置保持每个测试对 admission 行为的预期清晰。
+/// Use a narrow range of concurrency settings to ensure that the expected behavior of each test in terms of admission is clearly defined.
 fn settings(global_transfers: usize, host_transfers: usize) -> SftpPerformanceSettings {
     SftpPerformanceSettings {
         global_transfers,
@@ -27,7 +27,7 @@ fn settings(global_transfers: usize, host_transfers: usize) -> SftpPerformanceSe
     }
 }
 
-/// 有效策略保留网络参数，并根据 packet 与 pipeline 深度计算有界在途窗口。
+/// The effective strategy retains network parameters and calculates bounded transit windows based on the depth of packets and pipelines.
 #[test]
 fn snapshot_preserves_effective_sftp_settings() -> AppResult<()> {
     let snapshot = SftpTransferPolicySnapshot::from_settings(SftpPerformanceSettings::default())?;
@@ -40,7 +40,7 @@ fn snapshot_preserves_effective_sftp_settings() -> AppResult<()> {
     Ok(())
 }
 
-/// 策略保存边界拒绝越界值，调用方必须先归一化用户设置而不是隐藏错误。
+/// The policy allows for the rejection of values that exceed the specified boundary. Therefore, the caller must first normalize the user settings, rather than simply hiding the errors.
 /// @author kongweiguang
 #[test]
 fn policy_rejects_out_of_range_or_inconsistent_values() {
@@ -58,7 +58,7 @@ fn policy_rejects_out_of_range_or_inconsistent_values() {
     assert!(SftpTransferPolicySnapshot::from_settings(inconsistent).is_err());
 }
 
-/// 配置快照是值对象，更新只改变之后读取的策略而不改写已入队副本。
+/// The configuration of the snapshot is a value object. Updates only change the policies that are read later, without rewriting the already enqueued copies.
 #[test]
 fn updates_replace_snapshots_without_mutating_captured_values() -> AppResult<()> {
     let store = SftpTransferPolicyStore::new(settings(2, 1))?;
@@ -72,7 +72,7 @@ fn updates_replace_snapshots_without_mutating_captured_values() -> AppResult<()>
     Ok(())
 }
 
-/// 无效热更新保留先前有效快照，不让错误输入影响正在使用的配额。
+/// Invalid hot updates retain previous valid snapshots, preventing incorrect inputs from affecting the currently used quota.
 #[test]
 fn invalid_update_keeps_previous_policy() -> AppResult<()> {
     let store = SftpTransferPolicyStore::new(settings(2, 1))?;
@@ -84,7 +84,7 @@ fn invalid_update_keeps_previous_policy() -> AppResult<()> {
     Ok(())
 }
 
-/// 降低并发上限不撤销在途 permit；等旧任务全部释放后才按新上限接纳任务。
+/// The concurrent tasks will continue to be allowed to run, even after the concurrency limit is reduced. Tasks from older tasks will only be accepted again once all those in progress have been released.
 #[tokio::test]
 async fn lowering_limits_waits_for_existing_permits_to_drain() -> AppResult<()> {
     let store = SftpTransferPolicyStore::new(settings(2, 2))?;
@@ -119,7 +119,7 @@ async fn lowering_limits_waits_for_existing_permits_to_drain() -> AppResult<()> 
     Ok(())
 }
 
-/// 同主机并发可动态放宽；跨主机请求只占一次全局 permit 且主机集合自动去重。
+/// The concurrency limit for the same host can be adjusted dynamically. Cross-host requests only consume one global permit, and the list of allowed hosts is automatically deduplicated.
 #[tokio::test]
 async fn host_limits_update_live_and_host_ids_are_deduplicated() -> AppResult<()> {
     let store = SftpTransferPolicyStore::new(settings(3, 1))?;
@@ -153,7 +153,7 @@ async fn host_limits_update_live_and_host_ids_are_deduplicated() -> AppResult<()
     Ok(())
 }
 
-/// 同一主机的显式覆盖必须限制新准入，而不能只保存在主机配置中供 UI 回显。
+/// Explicit overrides for the same host must be limited to new admissions, rather than being stored only in the host configuration for UI display.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -186,7 +186,7 @@ async fn host_override_limits_same_host_admission() -> AppResult<()> {
     Ok(())
 }
 
-/// 主机覆盖缺省值应继承 settings.toml 的每主机并发，而非绕过该预算。
+/// The default values for host coverage should be inherited from settings.toml, rather than being bypassed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -223,7 +223,7 @@ async fn missing_host_override_inherits_global_host_limit() -> AppResult<()> {
     Ok(())
 }
 
-/// 单主机显式值即使高于全局限制，也不能把全局任务预算扩容。
+/// Even if the explicit value for a single host is higher than the global limit, it still cannot exceed the global task budget.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -262,7 +262,7 @@ async fn host_override_above_global_limit_remains_globally_capped() -> AppResult
     Ok(())
 }
 
-/// 一次跨主机任务须原子占用两端预算，释放后两个主机等待者都可继续。
+/// A cross-host task requires atomic occupation of both ends of the budget. After the task is completed, all hosts waiting for the task can continue their operations.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -317,7 +317,7 @@ async fn cross_host_transfer_reserves_both_host_limits() -> AppResult<()> {
     Ok(())
 }
 
-/// 同一跨端任务重复提到主机时只计一次，避免多占额度造成虚假饥饿。
+/// For the same host mentioned multiple times in different tasks, only one count will be recorded. This prevents excessive quota usage and avoids false “hunger” issues.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -342,7 +342,7 @@ async fn repeated_host_endpoint_is_counted_once_per_transfer() -> AppResult<()> 
     Ok(())
 }
 
-/// 热更新只收紧后续准入，不撤销已授予的覆盖许可或放任新任务越过新上限。
+/// Hot update only restricts subsequent admissions, without revoking already granted permissions or allowing new tasks to exceed new limits.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -377,7 +377,7 @@ async fn settings_update_preserves_existing_override_permit() -> AppResult<()> {
     Ok(())
 }
 
-/// 已入队快照的每主机上限在热更新后保持不变，新快照仍可按新上限准入。
+/// The maximum number of hosts that can be admitted for each snapshot that has been added to the queue remains unchanged after hot updating. New snapshots can still be admitted according to the new maximum limit.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -456,7 +456,7 @@ async fn queued_snapshot_preserves_host_limit_after_policy_update() -> AppResult
     Ok(())
 }
 
-/// 不同配置版本的任务共用全局活动计数，旧快照不能因更新而提前越过自身上限。
+/// Tasks with different configuration versions share the global activity count. Old snapshots cannot exceed their own limits due to updates.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -542,7 +542,7 @@ async fn queued_snapshot_shares_global_active_count_after_policy_update() -> App
     Ok(())
 }
 
-/// 等待中的任务能响应 caller cancellation，不占用全局或主机配额。
+/// Tasks that are in the waiting state can be canceled by the caller, and they do not occupy any global or host quotas.
 #[tokio::test]
 async fn waiting_admission_is_cancellable() -> AppResult<()> {
     let store = SftpTransferPolicyStore::new(settings(1, 1))?;
@@ -583,7 +583,7 @@ async fn waiting_admission_is_cancellable() -> AppResult<()> {
     Ok(())
 }
 
-/// 关闭策略入口会唤醒并拒绝等待者，避免 shutdown 时留下无主 admission future。
+/// Closing the policy entry will wake up all waiters and reject those who are still waiting. This helps prevent any unclaimed admission futures from remaining after the system shuts down.
 #[tokio::test]
 async fn close_wakes_waiters_and_rejects_new_admissions() -> AppResult<()> {
     let store = SftpTransferPolicyStore::new(settings(1, 1))?;

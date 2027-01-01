@@ -1,4 +1,4 @@
-//! 传输中断恢复只保存可核对事实，不序列化连接租约、凭据或运行时清理对象。
+//! After a transmission interruption, only verifiable facts are saved. Connections, credentials, and runtime cleanup objects are not serialized.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 use super::TransferCheckpoint;
 use crate::{AppError, AppResult};
 
-/// 核对只表达读取到的证据，Matches 不被解释为原事务成功或允许自动重试。
+/// The “Verification” step only involves reviewing the evidence that has been retrieved. “Matches” are not considered to indicate successful completion of the transaction, and automatic retries are not allowed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferRecoveryInspection {
     DestinationMatches,
@@ -24,7 +24,7 @@ pub enum TransferRecoveryInspection {
     Insufficient,
 }
 
-/// 暂存登记是创建前的清理责任，不证明对象已创建；检查只读，任何清理都必须重新验证 token。
+/// Temporary storage of registrations is a necessary step before creation. It does not indicate that the object has actually been created. Any cleanup operations require reverification of the token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferStagingOwnership {
     pub staging_destination: FileEndpoint,
@@ -33,14 +33,14 @@ pub struct TransferStagingOwnership {
     pub staging_token: String,
 }
 
-/// 恢复记录与活任务分离；重启不会创建 worker，也不恢复已失效的外部目标 lease。
+/// The recovery process now separates records from active tasks. Restarting the system will not create new workers, nor will it restore any expired external target leases.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferRecoveryRecord {
     pub id: TransferId,
-    /// 旧记录和非工作区调用保留未分配状态，不推断主机或目录归属。
+    /// Old records and non-workplace calls remain unallocated, without inferring the ownership of hosts or directories.
     pub origin: Option<super::TransferOrigin>,
     pub request: TransferRequest,
-    /// 此记录只描述拖出前的本机暂存，不能解释为系统目标已完成复制。
+    /// This record only describes the temporary storage process on the local machine before the data is transferred out. It cannot be interpreted as a confirmation that the replication operation has been successfully completed by the system.
     pub drag_staging: bool,
     pub actual_destination: Option<FileEndpoint>,
     pub checkpoint: Option<TransferCheckpoint>,
@@ -48,12 +48,12 @@ pub struct TransferRecoveryRecord {
     pub cleanup_pending: bool,
     pub commit_unknown: bool,
     pub inspection: TransferRecoveryInspection,
-    /// 人工归档不修改证据结论；未知结果与清理所有权仍可在归档历史查看。
+    /// Artificial archiving does not modify the conclusions drawn from the evidence; unknown results and ownership information can still be viewed in the archive history.
     pub archived: bool,
 }
 
 impl TransferRecoveryRecord {
-    /// 缺少活任务时仅允许收起无待办证据的记录；断点、暂存和未知提交不能凭界面清理推定已释放。
+    /// When there are no active tasks available, only those records with no pending items can be deleted. Breakpoints, temporary saves, and submissions that are unknown in nature cannot be cleared simply by interacting with the interface.
     ///
     /// @author kongweiguang
     pub fn can_dismiss_without_live_task(&self) -> bool {
@@ -66,37 +66,37 @@ impl TransferRecoveryRecord {
     }
 }
 
-/// 冷归档按仓储稳定顺序分页，不把无限历史一次载入内存，也不声称 ID 是时间顺序。
+/// Cold archives are organized in pages, with the order of pages being based on storage stability. Infinite amounts of historical data are not loaded into memory at once, and it’s not claimed that IDs follow a chronological order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferRecoveryPage {
     pub records: Vec<TransferRecoveryRecord>,
     pub next_cursor: Option<TransferId>,
 }
 
-/// 单页上限由用例和仓储共同执行，避免调用方绕过 UI 扩大历史读取预算。
+/// The upper limit of single-page usage is determined by both use cases and storage resources, thereby preventing the caller from bypassing the UI to increase historical read budgets.
 pub const MAX_TRANSFER_ARCHIVE_PAGE_SIZE: usize = 100;
 
-/// 仓储使用类型化事实快照；每次 upsert 必须完整原子提交，失败时禁止授予写操作许可。
+/// The storage uses typed snapshot data; each upsert operation must be completed atomically. If it fails, granting write permissions is prohibited.
 #[async_trait]
 pub trait TransferRecoveryRepository: Send + Sync + 'static {
-    /// 只列待恢复项；缺失文件表示首次运行，损坏文档不能回退空记录覆盖。
+    /// Only items that need to be restored are listed; missing files indicate that this is the first time the program has been run. Damaged documents cannot be restored, and empty records can be overwritten.
     async fn list(&self, cancellation: CancellationToken)
     -> AppResult<Vec<TransferRecoveryRecord>>;
 
-    /// 原子保存单个 owner 的最新事实，其他记录不得被丢失。
+    /// The atomic storage mechanism ensures that only the latest information associated with a single “owner” is retained; all other records must not be lost.
     async fn upsert(
         &self,
         record: TransferRecoveryRecord,
         cancellation: CancellationToken,
     ) -> AppResult<()>;
 
-    /// 仅在应用已取得完整终态及资源释放回执后删除恢复材料。
+    /// The recovery materials can only be deleted after the application has reached a complete final state, and all resources have been released and confirmed.
     async fn remove(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()>;
 
-    /// 先耐久保存完整归档证据再移出待恢复容量；重复调用必须幂等且不得覆写归档事实。
+    /// First, preserve the complete archived evidence with idempotence, and then remove the capacity that needs to be restored. Repeated calls must be idempotent and must not overwrite the archived facts.
     async fn archive(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()>;
 
-    /// cursor 为最后返回的原 ID，按仓储稳定顺序排他续读；归档不能重新进入传输或核对流程。
+    /// The cursor represents the original ID returned last. Reading continues in a stable order based on the storage structure. Archived items cannot be re-entered into the transmission or verification process.
     async fn list_archived(
         &self,
         cursor: Option<TransferId>,
@@ -105,7 +105,7 @@ pub trait TransferRecoveryRepository: Send + Sync + 'static {
     ) -> AppResult<TransferRecoveryPage>;
 }
 
-/// 单元测试和非持久化嵌入方使用内存仓储，正式桌面必须显式装配文件实现。
+/// Unit tests and non-persistent embedded components utilize memory repositories. For formal desktop applications, files must be explicitly assembled to achieve the desired functionality.
 #[derive(Clone, Default)]
 pub struct InMemoryTransferRecoveryRepository {
     records: Arc<Mutex<BTreeMap<TransferId, TransferRecoveryRecord>>>,
@@ -113,7 +113,7 @@ pub struct InMemoryTransferRecoveryRepository {
 
 #[async_trait]
 impl TransferRecoveryRepository for InMemoryTransferRecoveryRepository {
-    /// 只返回待恢复记录，使内存实现也不会把归档重新暴露为可核对事务。
+    /// Only those records that need to be restored are returned. This ensures that the memory implementation does not expose the archived data as valid transactions again.
     /// @author kongweiguang
     async fn list(
         &self,
@@ -130,7 +130,7 @@ impl TransferRecoveryRepository for InMemoryTransferRecoveryRepository {
             .collect())
     }
 
-    /// 归档是不可变事实，普通进度或迟到回执不能通过 upsert 将其重开或覆盖。
+    /// Archiving is an irreversible process. Regular progress reports or late notifications cannot be reissued or overwritten using upserts.
     /// @author kongweiguang
     async fn upsert(
         &self,
@@ -150,7 +150,7 @@ impl TransferRecoveryRepository for InMemoryTransferRecoveryRepository {
         Ok(())
     }
 
-    /// 删除只作用于待恢复项，不能由普通终态清理擦掉已经人工归档的证据。
+    /// Deletion only applies to items that need to be restored. Evidence that has been manually archived cannot be removed by default.
     /// @author kongweiguang
     async fn remove(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         ensure_not_cancelled(&cancellation)?;
@@ -161,7 +161,7 @@ impl TransferRecoveryRepository for InMemoryTransferRecoveryRepository {
         Ok(())
     }
 
-    /// 同一锁内只改变归档标记，保留完整证据，重复归档不会重置核对结论。
+    /// Only the archiving flag is changed within the same lock. This ensures that complete evidence remains intact. Repeated archiving will not reset the verification results.
     /// @author kongweiguang
     async fn archive(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         ensure_not_cancelled(&cancellation)?;
@@ -173,7 +173,7 @@ impl TransferRecoveryRepository for InMemoryTransferRecoveryRepository {
         Ok(())
     }
 
-    /// 内存测试也执行相同页大小和排他游标约束，防止测试替身掩盖无限读取。
+    /// The memory test also follows the same page size and exclusive cursor constraints, ensuring that the test results are not affected by infinite reading operations.
     /// @author kongweiguang
     async fn list_archived(
         &self,
@@ -205,7 +205,7 @@ impl TransferRecoveryRepository for InMemoryTransferRecoveryRepository {
     }
 }
 
-/// 上限不是展示建议；所有实现和服务调用都必须拒绝零页或超预算读取。
+/// The upper limit is not a recommended value; all implementations and service calls must avoid reading data beyond the page limit or exceeding the budget allocated for such operations.
 /// @author kongweiguang
 pub(crate) fn validate_archive_page_limit(limit: usize) -> AppResult<()> {
     if (1..=MAX_TRANSFER_ARCHIVE_PAGE_SIZE).contains(&limit) {
@@ -215,7 +215,7 @@ pub(crate) fn validate_archive_page_limit(limit: usize) -> AppResult<()> {
     }
 }
 
-/// 存储取消与任务取消分开处理，已经进入原子提交的写入由仓储回报权威结果。
+/// The cancellation of storage and the cancellation of tasks are processed separately. Write operations that have already been atomically committed will be reported by the repository with authoritative results.
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
         Err(AppError::cancelled("传输恢复记录操作已取消"))

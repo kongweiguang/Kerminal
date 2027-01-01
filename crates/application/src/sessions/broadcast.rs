@@ -1,4 +1,4 @@
-//! 交互式终端广播的目标校验用例。
+//! Use case for target verification in interactive terminal broadcasting.
 //!
 //! @author kongweiguang
 
@@ -10,10 +10,10 @@ use kerminal_domain::{
 use super::{SessionFilter, SessionService};
 use crate::{AppError, AppResult};
 
-/// 广播的目标上限与终端选择器一致，避免一个输入事件扩散到无界会话集合。
+/// The maximum number of broadcasts is consistent with the terminal selector, to prevent the spread of an input event to an unbounded set of sessions.
 pub const MAX_BROADCAST_TARGETS: usize = 64;
 
-/// 单个广播目标在校验时刻的会话状态；缺失目标保留原 ID，绝不替换为活动终端。
+/// The session status of a single broadcast target at the verification moment; targets that are missing will retain their original IDs and will never be replaced with active terminals.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BroadcastTargetAvailability {
     Ready,
@@ -21,17 +21,18 @@ pub enum BroadcastTargetAvailability {
     Missing,
 }
 
-/// 校验结果按请求顺序返回，供调用方逐目标展示失效原因。
+/// The verification results are returned in the order of the requests. This allows the caller to determine the reasons for each target’s failure.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BroadcastTargetCheck {
     pub session_id: SessionId,
     pub availability: BroadcastTargetAvailability,
 }
 
-/// 只接受用户明确选择的唯一 SessionId，并通过共享会话服务检查其当前生命周期。
+/// It only accepts the unique SessionId explicitly selected by the user and checks its current lifecycle through the shared session service.
 ///
-/// 校验只用于启用广播前的快照；后续每条输入仍由调用方使用相同 ID 写入，
-/// 每目标队列需继续处理校验后发生的断线和关闭竞态。
+/// The verification is only used for snapshots before enabling broadcasting. Subsequent inputs will
+/// still be written using the same ID by the caller. Each target queue needs to continue processing
+/// the verification after any disconnections or race conditions occur.
 pub async fn validate_broadcast_targets(
     sessions: &dyn SessionService,
     session_ids: &[SessionId],
@@ -42,7 +43,7 @@ pub async fn validate_broadcast_targets(
     Ok(project_target_checks(session_ids, &live_sessions))
 }
 
-/// 拒绝空集合、重复身份和超出交互广播预算的请求，防止边界层掩盖目标错误。
+/// Reject requests that involve empty sets, duplicate identities, or those that exceed the budget allocated for interactive broadcasting. This helps prevent the target from being obscured by these factors at the boundary layer.
 fn validate_target_ids(session_ids: &[SessionId]) -> AppResult<()> {
     if session_ids.is_empty() || session_ids.len() > MAX_BROADCAST_TARGETS {
         return Err(AppError::invalid("广播目标数量必须为 1 到 64 个"));
@@ -58,7 +59,7 @@ fn validate_target_ids(session_ids: &[SessionId]) -> AppResult<()> {
     Ok(())
 }
 
-/// 将共享 registry 快照投影为稳定状态，不读取 UI 焦点或工作区顺序。
+/// Project the shared registry snapshot into a stable state, without reading the UI focus or workspace order.
 fn classify_target(
     session_id: &SessionId,
     live_sessions: &[SessionInfo],
@@ -75,7 +76,7 @@ fn classify_target(
     }
 }
 
-/// 保持请求给定的身份与顺序，让 UI 能对原始每个目标回报状态。
+/// Maintain the identity and order specified in the request, so that the UI can receive status updates for each target individually.
 fn project_target_checks(
     session_ids: &[SessionId],
     live_sessions: &[SessionInfo],

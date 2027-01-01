@@ -1,4 +1,4 @@
-//! 通知、外部启动、传输、工具栏与 Agent Launcher 设置契约。
+//! Notify, initiate externally, transfer, configure the toolbar and Agent Launcher settings related to the contract.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::{AppError, AppResult};
 
-/// 桌面通知策略；时长字段统一以毫秒表达并在保存边界限制范围。
+/// Desktop notification policies: The duration field is expressed in milliseconds, and there are boundaries regarding how long notifications can be displayed.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DesktopNotificationSettings {
@@ -21,7 +21,7 @@ pub struct DesktopNotificationSettings {
 }
 
 impl Default for DesktopNotificationSettings {
-    /// 与旧版默认通知策略相同，避免迁移时突然打断前台操作。
+    /// Same as the default notification policy in the old version: it helps prevent any interruptions during the migration process.
     fn default() -> Self {
         Self {
             enabled: false,
@@ -34,7 +34,7 @@ impl Default for DesktopNotificationSettings {
 }
 
 impl DesktopNotificationSettings {
-    /// 将通知节流限制在旧产品支持的安全区间，避免零间隔造成通知风暴。
+    /// Limit the frequency of notifications to a safe range as supported by the old product, to avoid notification storms caused by zero intervals.
     pub(super) fn normalized(mut self) -> Self {
         self.min_duration_ms = self.min_duration_ms.clamp(1_000, 120_000);
         self.throttle_ms = self.throttle_ms.min(600_000);
@@ -42,7 +42,7 @@ impl DesktopNotificationSettings {
     }
 }
 
-/// 可在外部 SSH 启动请求中识别的兼容客户端。
+/// It can be recognized by compatible clients in external SSH startup requests.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExternalLaunchToolSetting {
@@ -55,7 +55,7 @@ pub enum ExternalLaunchToolSetting {
     KerminalNative,
 }
 
-/// 接收第三方终端参数与协议 URL 的用户级策略。
+/// Receiving user-level policies related to third-party terminal parameters and protocol URLs.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExternalLaunchSettings {
@@ -66,7 +66,7 @@ pub struct ExternalLaunchSettings {
 }
 
 impl Default for ExternalLaunchSettings {
-    /// 保持现有兼容入口可用，SFTP 自动打开仍须用户显式启用。
+    /// The existing compatible access points must remain available. However, the SFTP connection will only be enabled if the user explicitly grants permission for it to do so.
     fn default() -> Self {
         Self {
             enabled: true,
@@ -78,7 +78,7 @@ impl Default for ExternalLaunchSettings {
 }
 
 impl ExternalLaunchSettings {
-    /// 去重被禁用的来源，保存时不重排有效用户偏好。
+    /// Disables the deduplication of duplicate items. This ensures that user preferences are not rearranged during saving.
     pub(super) fn normalized(mut self) -> Self {
         let mut unique = Vec::with_capacity(self.disabled_tools.len());
         for tool in self.disabled_tools {
@@ -91,7 +91,7 @@ impl ExternalLaunchSettings {
     }
 }
 
-/// Agent Launcher 中可保存的自定义启动器。
+/// Custom launch agents that can be saved in the Agent Launcher.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomAgentDefinition {
@@ -101,7 +101,7 @@ pub struct CustomAgentDefinition {
 }
 
 impl CustomAgentDefinition {
-    /// 在应用边界生成稳定格式的自定义 Agent ID，避免 UI 自己实现身份编码。
+    /// Generate custom Agent IDs in a stable format at the application boundary, to avoid reliance on the UI for identity encoding.
     pub fn new(name: impl Into<String>, command: impl Into<String>) -> Self {
         Self {
             id: Uuid::new_v4().to_string(),
@@ -111,7 +111,7 @@ impl CustomAgentDefinition {
     }
 }
 
-/// 全局 Agent Launcher 选择状态和自定义启动命令集合。
+/// Global Agent Launcher allows selection of status and custom startup commands.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentLauncherSettings {
@@ -120,7 +120,7 @@ pub struct AgentLauncherSettings {
 }
 
 impl Default for AgentLauncherSettings {
-    /// 旧版默认选择内置 Codex，且初始不创建任何自定义命令。
+    /// In the old version, the built-in Codex is selected by default, and no custom commands are created initially.
     fn default() -> Self {
         Self {
             selected_agent_key: "builtin:codex".to_owned(),
@@ -130,7 +130,7 @@ impl Default for AgentLauncherSettings {
 }
 
 impl AgentLauncherSettings {
-    /// 在一次设置保存前校验引用闭合，避免所选 custom key 指向缺失定义。
+    /// Perform verification to ensure that references are properly closed before saving the configuration. This prevents the selected custom key from pointing to undefined locations.
     pub(super) fn validated(mut self) -> AppResult<Self> {
         if self.custom_agents.len() > 32 {
             return Err(AppError::invalid("自定义 Agent 最多保存 32 个"));
@@ -177,7 +177,7 @@ impl AgentLauncherSettings {
     }
 }
 
-/// SFTP 并发和在途窗口设置。
+/// Settings for SFTP concurrency and pending windows.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SftpPerformanceSettings {
@@ -185,12 +185,12 @@ pub struct SftpPerformanceSettings {
     pub host_transfers: usize,
     pub pipeline_depth: usize,
     pub packet_bytes: u32,
-    /// 磁盘契约使用 `idleTimeoutSeconds`；旧版本改名只由一次性数据迁移处理。
+    /// The disk contract uses `idleTimeoutSeconds`; the renaming in older versions is only handled through one-time data migration.
     pub idle_timeout_seconds: u16,
 }
 
 impl Default for SftpPerformanceSettings {
-    /// 缺字段时沿用现行并发和 2 MiB 在途数据默认边界。
+    /// In cases where certain fields are missing, the current default limits for concurrency and 2 MiB of in-transit data will be used instead.
     fn default() -> Self {
         Self {
             global_transfers: 4,
@@ -203,7 +203,7 @@ impl Default for SftpPerformanceSettings {
 }
 
 impl SftpPerformanceSettings {
-    /// 限制并发和网络窗口，且单主机任务数不能超过全局预算。
+    /// Concurrency and network resources are limited. The number of tasks that can run on a single host cannot exceed the global budget.
     pub(super) fn normalized(mut self) -> Self {
         self.global_transfers = self.global_transfers.clamp(1, 16);
         self.host_transfers = self.host_transfers.clamp(1, 8).min(self.global_transfers);
@@ -214,7 +214,7 @@ impl SftpPerformanceSettings {
     }
 }
 
-/// 全局工作台的稳定布局意图；尺寸使用逻辑像素且不含分隔槽。
+/// The stable layout intention of the global workbench; dimensions are in logical pixels and do not include any separation slots.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -222,14 +222,14 @@ impl SftpPerformanceSettings {
 pub struct WorkbenchLayoutSettings {
     pub host_sidebar_collapsed: bool,
     pub host_sidebar_width: u16,
-    /// 按稳定 ToolId 稀疏保存；缺少项继续使用对应工具的动态默认宽度。
+    /// Save with a sparse format, using the stable ToolId. For items that are missing, continue to use the dynamic default width of the corresponding tool.
     pub dock_panel_widths: BTreeMap<ToolRailToolId, u16>,
     pub top_panel_height: u16,
     pub bottom_panel_height: u16,
 }
 
 impl Default for WorkbenchLayoutSettings {
-    /// 缺字段或新配置根沿用当前工作台首次启动布局，不在读取时写出配置。
+    /// If there are missing fields or new configurations, the layout used during the first startup of the current workspace will be retained. No configurations will be written during reading.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -244,7 +244,7 @@ impl Default for WorkbenchLayoutSettings {
 }
 
 impl WorkbenchLayoutSettings {
-    /// 将持久布局限制在工作台可交互范围；响应式夹紧尺寸仍由 Root 临时投影而不写回。
+    /// Limit the persistent layout to within the interactive range of the workbench; the responsive clamping dimensions are still temporarily projected by Root without being written back.
     ///
     /// @author kongweiguang
     pub(super) fn normalized(mut self) -> Self {
@@ -257,7 +257,7 @@ impl WorkbenchLayoutSettings {
         self
     }
 }
-/// 右栏工具标识；内置名称保持原值，合法的新贡献按原字符串往返。
+/// Right rail tool identifiers; the built-in names remain unchanged, and valid new contributions are processed according to the original strings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ToolRailToolId {
     Context,
@@ -272,7 +272,7 @@ pub enum ToolRailToolId {
     Plugin(PluginToolRailId),
 }
 
-/// 外部贡献包含插件命名空间；192 字节容纳清单上限，同时保留 Copy 身份和有界存储。
+/// External contributions include plugin namespaces. A maximum of 192 bytes can be used for manifests, while copy identities and bounded storage are still supported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PluginToolRailId {
     bytes: [u8; 192],
@@ -280,7 +280,7 @@ pub struct PluginToolRailId {
 }
 
 impl ToolRailToolId {
-    /// 复用注册校验与历史映射；命名空间贡献也按完整身份保存，不截断或哈希。
+    /// Reused registration verification and historical mappings are also preserved in their entirety, without any truncation or hashing operations. Namespace contributions are also stored as complete identities, without any modifications.
     ///
     /// @author kongweiguang
     pub fn from_id(value: &str) -> Result<Self, crate::plugins::PluginRegistryError> {
@@ -306,7 +306,7 @@ impl ToolRailToolId {
         })
     }
 
-    /// 持久化与工厂查找使用同一稳定字符串，展示名称不能改变身份。
+    /// Persistence and factory lookup use the same stable string. The displayed name cannot change the identity of the object.
     ///
     /// @author kongweiguang
     pub fn as_str(&self) -> &str {
@@ -327,7 +327,7 @@ impl ToolRailToolId {
 }
 
 impl Serialize for ToolRailToolId {
-    /// TOML 表键和数组都沿用字符串编码，避免改变现有配置格式。
+    /// Both TOML table keys and arrays use string encoding, ensuring that the existing configuration format remains unchanged.
     ///
     /// @author kongweiguang
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -339,7 +339,7 @@ impl Serialize for ToolRailToolId {
 }
 
 impl<'de> Deserialize<'de> for ToolRailToolId {
-    /// 未注册但合法的工具仍保留身份，注册目录恢复后可重新使用原偏好。
+    /// Tools that are not registered yet still remain valid. After registration, these tools can be reused with their original preferences.
     ///
     /// @author kongweiguang
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -351,7 +351,7 @@ impl<'de> Deserialize<'de> for ToolRailToolId {
     }
 }
 
-/// 工具面板在工作区中的停靠方式。
+/// The docking method of the tool panel in the workspace.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -365,7 +365,7 @@ pub enum ToolRailPanelPlacement {
     Center,
 }
 
-/// 工作台内置工具栏动作标识；不对应可停靠面板槽位，避免污染工具面板类型。
+/// The workbench includes built-in toolbar icons. These icons are not intended to be placed in any dockable panels, to prevent interference with the functionality of the tool panel.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -379,7 +379,7 @@ pub enum WorkbenchActionItemId {
 }
 
 impl WorkbenchActionItemId {
-    /// 按稳定 camelCase 配置键识别内置动作，未命中时由调用方回退到工具 ID 解析。
+    /// When the stable camelCase configuration key fails to identify the built-in action, the caller will fall back to tool ID parsing.
     ///
     /// @author kongweiguang
     pub fn from_id(value: &str) -> Option<Self> {
@@ -393,7 +393,7 @@ impl WorkbenchActionItemId {
         }
     }
 
-    /// 返回与 TOML 键和序列化一致的稳定动作字符串。
+    /// Returns a stable action string that is consistent with TOML keys and serialization mechanisms.
     ///
     /// @author kongweiguang
     pub const fn as_str(self) -> &'static str {
@@ -407,7 +407,7 @@ impl WorkbenchActionItemId {
     }
 }
 
-/// 工具栏图标在工作台六个锚点分区中的归属位置。
+/// The toolbar icons are positioned within the six designated areas on the workspace.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
@@ -422,7 +422,7 @@ pub enum ToolbarZone {
     RightBottom,
 }
 
-/// 统一工具栏图标标识：组合工作台内置动作与工具入口（含插件），共享排序、分区与显隐。
+/// Unified toolbar icon design: All actions and tools within the integrated workspace are grouped together, with shared sorting mechanisms, partitioning options, and controls for showing or hiding elements.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -432,7 +432,7 @@ pub enum ToolbarItemId {
 }
 
 impl ToolbarItemId {
-    /// 先匹配五个内置动作 ID，再委托工具 ID 校验，严格沿用插件命名空间规则拒绝非法值。
+    /// First, five built-in action IDs are matched. Then, a tool-specific ID is used for verification. The system strictly adheres to the plugin namespace rules, thereby preventing the acceptance of invalid values.
     ///
     /// @author kongweiguang
     pub fn from_id(value: &str) -> Result<Self, crate::plugins::PluginRegistryError> {
@@ -442,7 +442,7 @@ impl ToolbarItemId {
         ToolRailToolId::from_id(value).map(Self::Tool)
     }
 
-    /// 返回稳定持久化字符串，供 TOML 数组项与表键复用。
+    /// Returns a stable and durable string, which can be reused as keys for TOML array items.
     ///
     /// @author kongweiguang
     pub fn as_str(&self) -> &str {
@@ -452,10 +452,12 @@ impl ToolbarItemId {
         }
     }
 
-    /// 返回新配置与缺项补齐使用的全部 13 个内置工具栏项默认全局顺序。
+    /// Returns the default global order of all 13 built-in toolbar items, including those used for configuring new settings and filling in missing items.
     ///
-    /// 顶栏右上默认依次为传输工作台与命令面板，使搜索按钮紧靠窗口控制区；
-    /// 主机侧栏底部左右分别默认承载设置与新建/导入入口。
+    /// In the top-right corner of the sidebar, there are two default elements: the transfer
+    /// interface and the command panel. The search button is located close to the window’s control
+    /// area. At the bottom of the host sidebar, there are additional buttons for setting options,
+    /// as well as links to create new files or import data.
     ///
     /// @author kongweiguang
     pub fn default_toolbar_order() -> Vec<Self> {
@@ -476,8 +478,11 @@ impl ToolbarItemId {
         ]
     }
 
-    /// 返回各工具栏项的默认分区：主机栏开关位于顶左，传输工作台与命令面板位于顶右，
-    /// 设置与新建/导入分列左底左右两侧，日志位于右底，其余工具位于右栏主区。
+    /// The default partitions for each toolbar item are as follows: The host column switch is
+    /// located at the top left, while the transfer workbench and command panel are located at the
+    /// top right. Settings and new/import operations are located on the left and bottom sides of
+    /// the interface. Logs are located at the bottom right, and other tools are located in the main
+    /// area of the right rail.
     ///
     /// @author kongweiguang
     pub fn default_zone(&self) -> ToolbarZone {
@@ -493,7 +498,7 @@ impl ToolbarItemId {
         }
     }
 
-    /// 禁止主机栏折叠开关落入主机栏底部的左右两侧分区，防止主机栏收起后无法重新展开。
+    /// The switch for disabling the folding function of the host column should be placed on either side of the bottom portion of the host column. This ensures that the column cannot be reopened after it has been folded back.
     ///
     /// @author kongweiguang
     pub fn allows_zone(&self, zone: ToolbarZone) -> bool {
@@ -508,7 +513,7 @@ impl ToolbarItemId {
 }
 
 impl From<WorkbenchActionItemId> for ToolbarItemId {
-    /// 便捷包装内置动作标识，避免调用方手写变体匹配。
+    /// The convenient packaging includes built-in action indicators, preventing the need for the caller to manually match different variants.
     ///
     /// @author kongweiguang
     fn from(action: WorkbenchActionItemId) -> Self {
@@ -517,7 +522,7 @@ impl From<WorkbenchActionItemId> for ToolbarItemId {
 }
 
 impl From<ToolRailToolId> for ToolbarItemId {
-    /// 便捷包装工具标识，避免调用方手写变体匹配。
+    /// Easy-to-use packaging tools for identifying identifiers, preventing issues caused by handwritten variations in the calling party’s input.
     ///
     /// @author kongweiguang
     fn from(tool: ToolRailToolId) -> Self {
@@ -526,7 +531,7 @@ impl From<ToolRailToolId> for ToolbarItemId {
 }
 
 impl Serialize for ToolbarItemId {
-    /// 与 ToolRailToolId 保持同一扁平字符串编码，兼容既有 settings.toml 数组与映射表。
+    /// Maintains the same flat string encoding as ToolRailToolId, ensuring compatibility with both the existing settings.toml array and mapping structure.
     ///
     /// @author kongweiguang
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -538,7 +543,7 @@ impl Serialize for ToolbarItemId {
 }
 
 impl<'de> Deserialize<'de> for ToolbarItemId {
-    /// 严格解码动作、内置工具和合法插件 ID；非法字符串进入既有校验错误链路。
+    /// The decoding process is strictly controlled, with built-in tools and valid plugin IDs being utilized. Illegal strings will trigger validation errors.
     ///
     /// @author kongweiguang
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -550,10 +555,12 @@ impl<'de> Deserialize<'de> for ToolbarItemId {
     }
 }
 
-/// 统一工具栏顺序、可见性、六区锚点归属与每工具的面板停靠位置。
+/// Unify the order, visibility of toolbars, assignment of six-area anchors, and the panel placement for each tool.
 ///
-/// 字段级默认值确保反序列化遗留配置（仅有 `bottom` 而无 `zones`）时不会用默认 `zones`
-/// 提前覆盖遗留映射；`normalized()` 之后 `zones` 成为唯一真相源并清空 `bottom`。
+/// The field-level default values ensure that when legacy configurations are deserialized (only
+/// containing `bottom`, without `zones`), the default value `zones` will not be used to override
+/// the legacy mappings. After `normalized()`, `zones` becomes the sole source of truth, and
+/// `bottom` is cleared.
 ///
 /// @author kongweiguang
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -572,7 +579,7 @@ pub struct ToolRailSettings {
 }
 
 impl Default for ToolRailSettings {
-    /// 新配置包含全部 13 个内置工具栏项、默认六区归属与 8 个工具的贴靠设置，不再写出遗留 bottom。
+    /// The new configuration includes all 13 built-in toolbar items, default settings for six regions, and 8 tools for proximity management. There’s no need to mention the remaining options here.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -587,7 +594,7 @@ impl Default for ToolRailSettings {
 }
 
 impl ToolRailSettings {
-    /// 查询工具栏项的生效分区；缺失时回退默认分区，并对禁止区域做安全兜底。
+    /// Query the effective partition for toolbar items; if it is missing, revert to the default partition, and implement security measures for prohibited areas.
     ///
     /// @author kongweiguang
     pub fn effective_zone(&self, item: ToolbarItemId) -> ToolbarZone {
@@ -603,7 +610,7 @@ impl ToolRailSettings {
         }
     }
 
-    /// 停靠位置由每个工具独立决定，旧 Context 键只作为可读配置兼容项。
+    /// The location of each tool is determined independently. The old “Context” key serves only as a readable configuration item for compatibility purposes.
     ///
     /// @author kongweiguang
     pub fn effective_panel_placement(&self, tool: ToolRailToolId) -> ToolRailPanelPlacement {
@@ -613,18 +620,22 @@ impl ToolRailSettings {
             .unwrap_or_default()
     }
 
-    /// 判断工具栏项是否被用户隐藏；允许全部工具隐藏以支持右栏自动收起。
+    /// Determine whether the toolbar items are hidden by the user; allow all tools to be hidden to support automatic hiding of the right rail.
     ///
     /// @author kongweiguang
     pub fn is_hidden(&self, item: ToolbarItemId) -> bool {
         self.hidden.contains(&item)
     }
 
-    /// 将工具栏项投放到目标项上并归入指定分区；供工作台直接拖拽与设置页复用。
+    /// The toolbar items are placed onto the target elements and assigned to the specified partitions. These items can be directly dragged into the workbench for reuse on subsequent pages.
     ///
-    /// 同区可见重排且源项原在目标项之前时，将源项插到目标项之后，避免两项同区向后拖拽
-    /// 落回原位导致无法互换；跨区投放或从隐藏区拖入时始终插到目标项之前。
-    /// 退役的 `Context` 项与违反 `allows_zone` 防自锁规则的目标分区直接拒绝。
+    /// When there are rearrangements within the same region, and the source item originally
+    /// precedes the target item. In such cases, the source item will be inserted after the target
+    /// item, thereby preventing both items from being dragged back to their original positions,
+    /// which could lead to an inability to swap them. When items are moved across regions or
+    /// dragged in from the hidden area, they should always be inserted before the target item.
+    /// Decommissioned `Context` items, as well as target partitions that violate the `allows_zone`
+    /// anti-self-locking rule, will be rejected.
     ///
     /// @author kongweiguang
     pub fn reorder_drop_onto(
@@ -676,11 +687,14 @@ impl ToolRailSettings {
         *self != before
     }
 
-    /// 将工具栏项投放到目标分区末尾；供空白分区接收与同区拖尾共用。
+    /// The toolbar items are placed at the end of the target partition. They can be used by empty partitions to share with other partitions that also need to use these items.
     ///
-    /// 若源项已在目标分区可见且本身即为该区最后一个可见项，直接返回 `false` 以避免无意义的
-    /// 全局顺序改写与配置写盘；若目标分区尚无可见项则追加到 `order` 末尾。
-    /// 退役的 `Context` 项与违反 `allows_zone` 防自锁规则的目标分区直接拒绝。
+    /// If the source item is already visible in the target partition and serves as the last visible
+    /// item in that partition, then `false` will be returned directly, to avoid any unnecessary
+    /// global reordering or configuration writing to the disk. If there are no visible items in the
+    /// target partition, the item will be appended at the end of `order`. Target partitions that
+    /// contain deprecated `Context` items, or those that violate the `allows_zone`
+    /// anti-self-locking rule, will be rejected outright.
     ///
     /// @author kongweiguang
     pub fn reorder_drop_at_zone_end(
@@ -722,11 +736,14 @@ impl ToolRailSettings {
         *self != before
     }
 
-    /// 归一化顺序、显隐、六区归属与停靠位置：将遗留 `bottom` 无损并入 `zones` 并清空 `bottom`。
+    /// Normalization order, visibility settings, region allocation, and docking locations: The remaining `bottom` elements will be seamlessly integrated into `zones`, while `bottom` will be cleared.
     ///
-    /// 当配置仅含遗留 `bottom` 而缺少 `zones` 时，`bottom` 代表用户完整的右底区列表；
-    /// 需先将默认位于右底区的内置工具回落到右栏主区再应用 `bottom`，避免把用户已移出的
-    /// 日志图标强行拉回；全新缺省配置（`zones` 与 `bottom` 均为空）保持默认归属。
+    /// When the configuration only includes legacy `bottom` and lacks `zones`, `bottom` represents
+    /// the complete right rail list of tools. It is necessary to move the built-in tools, which are
+    /// currently located in the right rail, back to the main area of the right rail before applying
+    /// `bottom`. This prevents the forced reappearance of log icons that have been removed by the
+    /// user. The default configuration (where both `zones` and `bottom` are empty) remains
+    /// unchanged.
     ///
     /// @author kongweiguang
     pub(super) fn normalized(mut self) -> Self {
@@ -799,7 +816,7 @@ impl ToolRailSettings {
     }
 }
 
-/// 生成全部 13 个内置工具栏项的默认分区映射，确保 `zones` 作为单一真相源完整覆盖。
+/// Default partition mappings for all 13 built-in toolbar items have been generated. Ensure that `zones` is used as the sole source of truth, with all necessary functions being fully covered by it.
 ///
 /// @author kongweiguang
 fn default_toolbar_zones() -> BTreeMap<ToolbarItemId, ToolbarZone> {
@@ -809,7 +826,7 @@ fn default_toolbar_zones() -> BTreeMap<ToolbarItemId, ToolbarZone> {
         .collect()
 }
 
-/// 生成当前八个内置工具的默认面板停靠映射，缺省统一贴靠右栏。
+/// Generate the default panel docking mappings for the current eight built-in tools. By default, all of them are docked to the right rail.
 ///
 /// @author kongweiguang
 fn default_panel_placements() -> BTreeMap<ToolRailToolId, ToolRailPanelPlacement> {
@@ -819,7 +836,7 @@ fn default_panel_placements() -> BTreeMap<ToolRailToolId, ToolRailPanelPlacement
         .collect()
 }
 
-/// 新安装顺序与 main 右栏一致，容器入口位于八项工具末尾。
+/// The new installation order is the same as that of the right rail. The container entrance is located at the end of the eight tools.
 ///
 /// @author kongweiguang
 fn default_tool_rail_order() -> Vec<ToolRailToolId> {

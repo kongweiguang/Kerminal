@@ -16,7 +16,7 @@ use crate::{
 };
 
 #[test]
-/// 固定安全阻断码的字段序列化，避免桌面 API 把 snake_case 泄漏成另一份契约。
+/// Pin the field serialization of safety blocking codes so the desktop API never leaks snake_case into a second contract.
 fn blocker_fields_serialize_as_camel_case() {
     let blocker = DataMigrationBlocker::UnsupportedDataFormat { data_format: 2 };
     let value = serde_json::to_value(blocker).expect("blocker DTO must serialize");
@@ -30,7 +30,7 @@ fn blocker_fields_serialize_as_camel_case() {
 }
 
 #[test]
-/// 限定受管无效提示只带受控相对路径，不序列化本机绝对根路径。
+/// Managed-invalid prompts carry only controlled relative paths; the machine absolute root path is never serialized.
 fn blocker_paths_serialize_as_camel_case() {
     let blocker = DataMigrationBlocker::ManagedDataInvalid {
         relative_path: "plugins/state.toml".to_owned(),
@@ -45,7 +45,7 @@ fn blocker_paths_serialize_as_camel_case() {
     );
 }
 
-/// 构造当前格式、无任何问题的基线预检，供各策略测试只覆盖需要验证的字段。
+/// Build a current-format, problem-free baseline precheck so each policy test only covers the fields it verifies.
 fn current_inspection() -> DataMigrationInspection {
     DataMigrationInspection {
         readiness: DataMigrationReadiness::Current,
@@ -61,7 +61,7 @@ fn current_inspection() -> DataMigrationInspection {
     }
 }
 
-/// 构造最小幂等回执，避免仓储桩重复展开字段。
+/// Build a minimal idempotent acknowledgement so repository stubs do not repeatedly expand fields.
 fn already_current_report() -> DataMigrationReport {
     DataMigrationReport {
         outcome: DataMigrationOutcome::AlreadyCurrent,
@@ -75,7 +75,7 @@ fn already_current_report() -> DataMigrationReport {
 }
 
 #[test]
-/// 新增启动评估枚举和问题 DTO 使用稳定 camelCase 形状，且可选诊断字段缺省时不膨胀。
+/// The new startup-evaluation enum and issue DTOs use stable camelCase shapes, and optional diagnostic fields do not inflate output when absent.
 fn startup_assessment_contracts_serialize_as_camel_case() {
     let issue = DataMigrationIssue {
         code: "corrupt_command_history".to_owned(),
@@ -131,7 +131,7 @@ fn startup_assessment_contracts_serialize_as_camel_case() {
 }
 
 #[test]
-/// 旧预检与迁移回执 JSON 不含新增字段时仍可解码，且空新增字段不会改写旧 JSON 形状。
+/// Legacy precheck and migration acknowledgement JSON without the new fields still decode, and empty new fields never rewrite the old JSON shape.
 fn old_inspection_and_report_json_remain_decodable() {
     let old_inspection = r#"{
         "readiness": "blocked",
@@ -163,7 +163,7 @@ fn old_inspection_and_report_json_remain_decodable() {
 }
 
 #[test]
-/// 启动分流由单一 helper 统一推导：就绪、自动维护与受保护恢复窗口互不混淆。
+/// Startup routing is derived by a single helper uniformly: ready, automatic maintenance, and protected recovery windows never mix.
 fn effective_disposition_covers_startup_paths() {
     let ready = current_inspection();
     assert_eq!(ready.effective_disposition(), StartupDisposition::Ready);
@@ -231,7 +231,7 @@ fn effective_disposition_covers_startup_paths() {
 }
 
 #[test]
-/// RootProtected 问题始终强制恢复窗口，其他问题按影响分级并可用建议动作驱动主按钮。
+/// RootProtected issues always force the recovery window; other issues are graded by impact and can drive the primary button through suggested actions.
 fn issues_escalate_disposition_and_recommend_primary_action() {
     let mut degraded = current_inspection();
     degraded.disposition = StartupDisposition::MaintenanceRequired;
@@ -260,8 +260,8 @@ fn issues_escalate_disposition_and_recommend_primary_action() {
         detail: None,
         suggested_actions: vec![RecoveryAction::Retry, RecoveryAction::OpenDataDirectory],
     });
-    // 无待执行隔离计划的局部问题只作展示，不阻断 Ready 启动；
-    // 真有待隔离项时由 adapter 显式给出 MaintenanceRequired。
+    // Local issues without a pending isolation plan are display-only and never block Ready startup;
+    // when isolation items genuinely exist, the adapter explicitly yields MaintenanceRequired.
     assert_eq!(
         config_read_only.effective_disposition(),
         StartupDisposition::Ready
@@ -306,7 +306,7 @@ fn issues_escalate_disposition_and_recommend_primary_action() {
 }
 
 #[test]
-/// 恢复摘要默认视为空，插件降级以子系统列表表达，序列化保持受控相对路径与 camelCase。
+/// Recovery summaries are empty by default; plugin degradation is expressed via the subsystem list, and serialization keeps controlled relative paths and camelCase.
 fn recovery_summary_contract_round_trips() {
     let empty = StartupRecoverySummary::default();
     assert!(empty.is_empty());
@@ -356,7 +356,7 @@ fn recovery_summary_contract_round_trips() {
     let value = serde_json::to_value(&report).expect("report with summary must serialize");
     assert!(value["recoverySummary"].get("degradedSubsystems").is_none());
 
-    // 历史回执携带已移除的 degradedSubsystems 字段时仍可安全解码。
+    // Legacy acknowledgements carrying the removed degradedSubsystems field still decode safely.
     let legacy: StartupRecoverySummary = serde_json::from_str(
         r#"{"recoveryDirRelativePath":".kerminal-recovery/a","items":[],"degradedSubsystems":["plugins"],"isolatedWorkspace":false}"#,
     )
@@ -369,7 +369,7 @@ fn recovery_summary_contract_round_trips() {
     assert!(!legacy.is_empty());
 }
 
-/// 未实现显式恢复操作的仓储用于验证默认端口返回明确 Unsupported 而不是伪成功。
+/// Repositories without explicit recovery operations verify the default port returns a clear Unsupported instead of fake success.
 struct UnsupportedRecoveryRepository;
 
 impl DataMigrationRepository for UnsupportedRecoveryRepository {
@@ -382,7 +382,7 @@ impl DataMigrationRepository for UnsupportedRecoveryRepository {
     }
 }
 
-/// 显式恢复仓储用于验证 service 原样转发结果与新报告 DTO 字段。
+/// Repositories with explicit recovery verify the service forwards results as-is along with the new report DTO fields.
 struct ExplicitRecoveryRepository;
 
 impl DataMigrationRepository for ExplicitRecoveryRepository {
@@ -410,7 +410,7 @@ impl DataMigrationRepository for ExplicitRecoveryRepository {
 }
 
 #[test]
-/// 默认恢复端口必须明确拒绝，避免尚未接线的仓储让界面误以为已完成备份或隔离启动。
+/// The default recovery port must refuse explicitly, so an unwired repository never makes the UI believe backup or isolated startup completed.
 fn repository_recovery_operations_default_to_unsupported() {
     let service = DataMigrationService::new(Arc::new(UnsupportedRecoveryRepository));
     let backup = service
@@ -430,7 +430,7 @@ fn repository_recovery_operations_default_to_unsupported() {
 }
 
 #[test]
-/// 显式恢复操作通过 service 原样转发，报告以 camelCase 携带相邻备份名和独立隔离根。
+/// Explicit recovery operations are forwarded as-is through the service, with the report carrying the adjacent backup name and independent isolation root in camelCase.
 fn service_forwards_explicit_recovery_operations() {
     let service = DataMigrationService::new(Arc::new(ExplicitRecoveryRepository));
     let backup = service

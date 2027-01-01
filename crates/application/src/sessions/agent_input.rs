@@ -1,4 +1,4 @@
-//! Agent 对指定 PTY 的单次、代次受限文本提交契约。
+//! The agent submits a contract for single-generation, limited-text submissions to the specified PTY.
 //!
 //! @author kongweiguang
 
@@ -8,12 +8,12 @@ use kerminal_domain::identity::{AgentSessionId, SessionId};
 
 use crate::{AppError, AppResult};
 
-/// 一次粘贴加 Enter 共用的正文预算；UI 可预览截断，但提交端不得静默裁剪。
+/// The text budget is shared between the one-time paste operation and the Enter key input. The UI allows for previewing the truncated version, but the submission side must not perform any silent clip operations.
 ///
 /// @author kongweiguang
 pub const MAX_AGENT_TERMINAL_SUBMISSION_BYTES: usize = 32 * 1024;
 
-/// Agent 只能提交用户确认的文本快照；runtime 最终仍需对 owner 与 generation 做原子复核。
+/// The agent can only submit text snapshots that have been confirmed by the user. Ultimately, the runtime still needs to perform atomic verification on the owner and generation parameters.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -21,12 +21,12 @@ pub struct AgentTerminalSubmissionRequest {
     pub session_id: SessionId,
     pub agent_session_id: AgentSessionId,
     pub expected_session_generation: u64,
-    /// 精确保留用户确认的 preview 内容；不会 trim 或在写入端静默改写。
+    /// The preview content confirmed by the user is retained with high accuracy. It will not be trimmed or rewritten silently during the writing process.
     pub text: String,
 }
 
 impl AgentTerminalSubmissionRequest {
-    /// 拒绝无正文、超预算或会产生额外终端控制动作的提交，换行和 Tab 作为可见正文保留。
+    /// Submissions that contain no text, exceed the budget, or require additional terminal control actions will be rejected. Spaces and tabs should be kept as part of the visible text.
     ///
     /// @author kongweiguang
     pub fn validate(&self) -> AppResult<()> {
@@ -48,7 +48,7 @@ impl AgentTerminalSubmissionRequest {
 }
 
 impl fmt::Debug for AgentTerminalSubmissionRequest {
-    /// Agent 正文可能含用户提示或凭据，只允许日志观察预算，不输出文本。
+    /// The agent's text content may include user prompts or credentials. Only log observation capabilities are allowed; no text should be displayed.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

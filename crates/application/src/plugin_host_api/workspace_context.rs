@@ -1,4 +1,4 @@
-//! 插件受控工作区只读上下文端口；仅暴露非敏感标识与摘要，严禁泄露 Vault 凭据或其它插件私有状态。
+//! The plugin-controlled workspace has a read-only context port. Only non-sensitive identifiers and summaries are exposed. It is strictly prohibited to disclose Vault credentials or other private states of plugins.
 //!
 //! @author kongweiguang
 
@@ -9,10 +9,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{AppResult, plugin_ports::PluginViewIdentity};
 
-/// 返回给插件的当前受控工作区只读上下文投影。
+/// Return the read-only context of the current controlled workspace to the plugin.
 ///
-/// 所有字段均为脱敏后的逻辑标识或工作区目录摘要，绝不包含 Vault 引用、明文密码、
-/// 私钥、环境变量或其它插件的视图状态。
+/// All fields are masked logical identifiers or summaries of workspace directories. They do not
+/// contain any references to the Vault, plaintext passwords, private keys, environment variables,
+/// or view states of other plugins.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -26,12 +27,12 @@ pub struct PluginWorkspaceContextSummary {
     pub summary: Option<String>,
 }
 
-/// 组合根或 UI 状态投影器注入的工作区上下文只读端口。
+/// The workspace context read-only port injected by the composite root or UI state projector.
 ///
 /// @author kongweiguang
 #[async_trait]
 pub trait PluginWorkspaceContextPort: Send + Sync + 'static {
-    /// 读取调用时刻的受控工作区只读上下文；取消后立即中止，不修改工作区或会话状态。
+    /// Read the read-only context of the controlled workspace at the time of the call; it will be terminated immediately after cancellation, without modifying the state of the workspace or session.
     async fn snapshot(
         &self,
         plugin: &PluginId,

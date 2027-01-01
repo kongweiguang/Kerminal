@@ -1,4 +1,4 @@
-//! 插件运行服务的身份、宿主方法与崩溃恢复回归。
+//! The identity of the plugin running services, the method used by the host, and the process of recovery from crashes during regression.
 //! @author kongweiguang
 
 use std::{
@@ -42,7 +42,7 @@ struct FakeProcess {
 }
 
 impl FakeProcess {
-    /// 模拟进程只暴露测试关心的状态，记录 wire 身份以验证隔离。
+    /// The simulated process only exposes those states that are of interest during testing. The identity of the “wire” is recorded for verification purposes related to isolation mechanisms.
     fn new() -> Self {
         let (events, _) = broadcast::channel(64);
         Self {
@@ -60,7 +60,7 @@ impl FakeProcess {
         }
     }
 
-    /// 进程事件与同步状态一起更新，和真实监督器保持相同的发布顺序。
+    /// Process events are updated together with their synchronization states, and follow the same publication order as the real supervisor.
     fn publish(&self, plugin: &PluginId, generation: u64, state: PluginRuntimeState, label: &str) {
         *self.state.lock().expect("state lock") = state;
         let _ = self.events.send(PluginProcessMessage {
@@ -71,7 +71,7 @@ impl FakeProcess {
         });
     }
 
-    /// 提取发送给指定视图的最新 wire 身份，不从公开实例 ID 猜测。
+    /// Extract the latest wire identity sent to the specified view. This method avoids guessing the identity based on publicly available instance IDs.
     fn wire(&self, view: &str) -> String {
         self.calls
             .lock()
@@ -87,16 +87,16 @@ impl FakeProcess {
 
 #[async_trait]
 impl PluginProcessPort for FakeProcess {
-    /// 记录弱引用以模拟同一个宿主路由，不延长应用服务生命周期。
+    /// Record weak references to simulate the same host routing, without extending the lifecycle of the application service.
     fn register_host_router(&self, router: Weak<dyn PluginHostRouter>) -> AppResult<()> {
         *self.router.lock().expect("router lock") = Some(router);
         Ok(())
     }
-    /// 状态由测试显式改变，避免假装进程总是就绪。
+    /// The status is changed explicitly during testing, to avoid pretending that the process is always ready.
     fn state(&self, _: &PluginId) -> AppResult<PluginRuntimeState> {
         Ok(self.state.lock().expect("state lock").clone())
     }
-    /// 测试只在 Ready 状态返回当前代次。
+    /// The test only returns the current generation when it is in the Ready state.
     async fn activate(&self, _: &PluginId, _: Instant) -> AppResult<u64> {
         self.activations.fetch_add(1, Ordering::Relaxed);
         match *self.state.lock().expect("state lock") {
@@ -104,7 +104,7 @@ impl PluginProcessPort for FakeProcess {
             _ => Err(AppError::conflict("进程不可用")),
         }
     }
-    /// 测试显式重试清除 Failed 状态并切到新代次，真实还原监督器 `Control::Activate { retry: true }` 语义。
+    /// Test the explicit retry clearing mechanism for the "Failed" state, and switch to a new generation to truly restore the semantics of the supervisor `Control::Activate { retry: true }`.
     ///
     /// @author kongweiguang
     async fn retry(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
@@ -122,7 +122,7 @@ impl PluginProcessPort for FakeProcess {
         }
         self.activate(plugin, deadline).await
     }
-    /// 通过记录参数验证服务没有把不同实例合并。
+    /// It has been confirmed that the service does not merge different instances based on the parameters recorded.
     async fn call(
         &self,
         _: &PluginId,
@@ -169,15 +169,15 @@ impl PluginProcessPort for FakeProcess {
             _ => json!({}),
         })
     }
-    /// 可见性通知不改变测试中的视图状态。
+    /// Visibility notifications do not affect the state of views during testing.
     async fn notify(&self, _: &PluginId, _: u64, _: &str, _: Value, _: Instant) -> AppResult<()> {
         Ok(())
     }
-    /// 监听者直接订阅模拟进程的状态事件。
+    /// Listeners directly subscribe to status events related to the simulated process.
     fn subscribe(&self) -> broadcast::Receiver<PluginProcessMessage> {
         self.events.subscribe()
     }
-    /// 模拟器不拥有实际系统资源。
+    /// The simulator does not possess any actual system resources.
     async fn shutdown_until(&self, _: Instant) -> AppResult<()> {
         Ok(())
     }
@@ -187,7 +187,7 @@ struct FakeHost;
 
 #[async_trait]
 impl PluginHostApi for FakeHost {
-    /// 已授权请求返回固定结果，便于区分路由拒绝和后端调用。
+    /// The authorized requests are returned with a fixed outcome, which helps to distinguish between route rejection and backend calls.
     async fn invoke(
         &self,
         _: &PluginId,
@@ -201,18 +201,18 @@ impl PluginHostApi for FakeHost {
     }
 }
 
-/// 每个用例创建隔离服务和共享执行器，不依赖桌面或用户配置。
+/// Each use case creates isolated services and shared executors, without relying on desktop or user configurations.
 fn fixture() -> (Arc<PluginRuntimeService>, Arc<FakeProcess>, PluginId) {
     fixture_with_runtime(false)
 }
 
-/// 对照纯声明插件与 Sidecar 插件，避免把进程激活错误套到全部视图。
+/// Compare the Pure Declaration plugin with the Sidecar plugin, to avoid accidentally activating processes in all views.
 fn fixture_with_runtime(
     declarative: bool,
 ) -> (Arc<PluginRuntimeService>, Arc<FakeProcess>, PluginId) {
     let plugin = PluginId::parse("acme.notes").expect("id");
     let process = Arc::new(FakeProcess::new());
-    // 清单不再声明权限，验证无授权声明时已知宿主方法仍能到达后端。
+    // The list no longer declares permissions. When verification fails due to lack of authorization declarations, the host methods can still be accessed from the backend.
     let manifest = json!({
         "schema":1,"id":"acme.notes","name":{"en":"Notes"},"description":{"en":"Notes"},
         "version":"1.0.0","api":"^1.0","publisher":"acme",
@@ -253,7 +253,7 @@ fn fixture_with_runtime(
 }
 
 #[tokio::test]
-/// 声明式插件无需进程也能打开界面，并且无权限声明仍可使用已知宿主能力。
+/// Declarative plugins can open the interface without a process, and they can still utilize the capabilities of known hosts even without permission declarations.
 async fn declarative_views_do_not_activate_a_process() {
     let (service, process, plugin) = fixture_with_runtime(true);
     let instance = identity(&plugin, "notes.editor", 1);
@@ -291,7 +291,7 @@ async fn declarative_views_do_not_activate_a_process() {
     service.close(&instance, deadline()).await.expect("close");
 }
 
-/// 构造实例时同时变化宿主代次，模拟用户关闭后重新打开同一个 Tab。
+/// When creating an instance, the generation of the host is also changed, simulating the situation where the user closes the tab and then opens it again.
 fn identity(plugin: &PluginId, view: &str, generation: u64) -> PluginViewIdentity {
     PluginViewIdentity {
         plugin: plugin.clone(),
@@ -301,13 +301,13 @@ fn identity(plugin: &PluginId, view: &str, generation: u64) -> PluginViewIdentit
     }
 }
 
-/// 绝对截止时间覆盖整个测试调用，防止失败时无限等待。
+/// The absolute deadline covers the entire testing process, ensuring that there is no infinite waiting time in case of failures.
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(3)
 }
 
 #[tokio::test]
-/// 关闭重开后旧 wire 身份必须被拒绝，即使插件与业务实例名称相同。
+/// When the application is restarted again, the old credentials must be rejected. This applies even if the plugin’s name is the same as that of the corresponding business instance.
 async fn reopened_view_rejects_old_wire_identity() {
     let (service, process, plugin) = fixture();
     let first = identity(&plugin, "notes.editor", 1);
@@ -351,7 +351,7 @@ async fn reopened_view_rejects_old_wire_identity() {
 }
 
 #[tokio::test]
-/// 崩溃后以最新已保存状态重新打开，并换用新的进程与 wire 代次。
+/// After the crash, reopen the application in the latest saved state, and switch to a new process along with the wire generation.
 async fn restart_reopens_instances_with_saved_state() {
     let (service, process, plugin) = fixture();
     let instance = identity(&plugin, "notes.editor", 1);
@@ -436,7 +436,7 @@ async fn restart_reopens_instances_with_saved_state() {
 }
 
 #[tokio::test]
-/// 权威缓存按合并补丁保存进程结果，事件始终携带原始进程代次。
+/// The authoritative cache stores the process results after patching, and events always carry the original generation of the process.
 async fn view_data_cache_applies_merge_patches_and_tracks_generation() {
     let (service, process, plugin) = fixture();
     let instance = identity(&plugin, "notes.editor", 1);
@@ -510,7 +510,7 @@ async fn view_data_cache_applies_merge_patches_and_tracks_generation() {
 }
 
 #[tokio::test]
-/// 声明式视图只回读已有恢复状态，未知状态不能伪造为有效快照。
+/// The declarative view only reads-back existing recovery states. Unknown states cannot be falsified as valid snapshots.
 async fn declarative_snapshot_and_close_preserve_saved_state() {
     let (service, process, plugin) = fixture_with_runtime(true);
     let instance = identity(&plugin, "notes.editor", 1);
@@ -543,7 +543,7 @@ async fn declarative_snapshot_and_close_preserve_saved_state() {
 }
 
 #[tokio::test]
-/// 关闭超时仍应释放宿主身份并暴露失败，迟到的插件更新不能命中关闭后的视图。
+/// Even after the timeout is disabled, the host identity should still be released, and failures should be exposed. Late plugin updates cannot be matched with the views after the timeout is disabled.
 async fn timed_out_close_reclaims_instance_without_faking_success() {
     let (service, process, plugin) = fixture();
     let instance = identity(&plugin, "notes.editor", 1);
@@ -595,7 +595,7 @@ async fn timed_out_close_reclaims_instance_without_faking_success() {
 }
 
 #[tokio::test]
-/// 崩溃后的窗口必须能释放实例并保留最后确认状态，后续重启不能复活已关闭视图。
+/// The window after crashing must be able to release the instance while retaining its last confirmed state. Any subsequent restarts will not be able to restore the closed view.
 async fn crashed_view_closes_without_reopening() {
     let (service, process, plugin) = fixture();
     let instance = identity(&plugin, "notes.editor", 1);
@@ -673,7 +673,7 @@ async fn crashed_view_closes_without_reopening() {
     assert!(service.cached_state(&instance).is_err());
 }
 #[tokio::test]
-/// 视图身份必须属于冻结清单，未知视图不得触发插件进程。
+/// The view identity must be listed in the frozen list. Plugin processes cannot be triggered for unknown views.
 async fn undeclared_view_is_rejected_before_activation() {
     let (service, process, plugin) = fixture();
     let unknown = identity(&plugin, "notes.unknown", 1);
@@ -693,7 +693,7 @@ async fn undeclared_view_is_rejected_before_activation() {
 }
 
 #[tokio::test]
-/// 快照水位覆盖已排队的旧补丁，之后的动作和更新仍保持单调顺序。
+/// The snapshot level covers the queued old patches, and subsequent actions and updates continue to follow a monotonous sequence.
 async fn snapshot_revision_filters_buffered_patches_and_preserves_later_updates() {
     let (service, process, plugin) = fixture();
     let instance = identity(&plugin, "notes.editor", 1);
@@ -758,7 +758,7 @@ async fn snapshot_revision_filters_buffered_patches_and_preserves_later_updates(
 }
 
 #[tokio::test]
-/// 恢复失败只影响对应实例，进程仍就绪时用户可显式重试并收到成功确认。
+/// If the recovery fails, it only affects the corresponding instance. As the process is still ready, users can explicitly retry the operation and will receive confirmation that the attempt was successful.
 async fn failed_reopen_can_be_explicitly_retried_with_ready_process() {
     let (service, process, plugin) = fixture();
     let instance = identity(&plugin, "notes.editor", 1);
@@ -817,7 +817,7 @@ async fn failed_reopen_can_be_explicitly_retried_with_ready_process() {
 }
 
 #[tokio::test]
-/// 恢复请求已发送时关闭需等待其结束，保证插件端不会出现无人持有的实例。
+/// Once the recovery request is sent, it will be closed until it completes. This ensures that there will be no instances left unmanaged on the plugin side.
 async fn close_waits_for_inflight_automatic_reopen() {
     let (service, process, plugin) = fixture();
     let instance = identity(&plugin, "notes.editor", 1);
@@ -870,7 +870,7 @@ async fn close_waits_for_inflight_automatic_reopen() {
 }
 
 #[tokio::test]
-/// 旧 wire 的关闭无确认时不得重开新实例；随后明确重试仍能回收并恢复。
+/// When the old instance is closed without confirmation, new instances cannot be opened again. However, if a retry is performed later, the instance can still be reclaimed and restored.
 async fn failed_reopen_retains_wire_until_cleanup_acknowledged() {
     let (service, process, plugin) = fixture();
     let instance = identity(&plugin, "notes.editor", 1);
@@ -943,7 +943,7 @@ async fn failed_reopen_retains_wire_until_cleanup_acknowledged() {
     assert_ne!(calls.last().expect("new open").1["instance"], failed_wire);
 }
 
-/// 构造 Oneshot 插件夹具，包含原生视图与 MCP 工具声明，验证无常驻进程下的生命周期与调用。
+/// Created a OneShot plugin, including native views and MCP tool declarations. Verified the lifecycle and calls under non-stationary processes.
 ///
 /// @author kongweiguang
 fn oneshot_fixture() -> (Arc<PluginRuntimeService>, Arc<FakeProcess>, PluginId) {
@@ -1022,7 +1022,7 @@ fn oneshot_fixture() -> (Arc<PluginRuntimeService>, Arc<FakeProcess>, PluginId) 
 }
 
 #[tokio::test]
-/// Oneshot 插件不预启动常驻进程，但在 view.open / view.action / view.update / MCP 调用时均可正常执行。
+/// The OneShot plugin does not initiate any persistent processes during operation. However, it still functions properly when called via methods like view.open, view.action, view.update, or MCP.
 ///
 /// @author kongweiguang
 async fn oneshot_runtime_executes_views_host_callbacks_and_mcp_without_standing_process() {
@@ -1117,7 +1117,7 @@ async fn oneshot_runtime_executes_views_host_callbacks_and_mcp_without_standing_
 }
 
 #[test]
-/// `HostOpenResult::Terminal` 校验并映射为 `PluginHostOpenIntent::Terminal`，同时拒绝不安全或含凭据载荷。
+/// `HostOpenResult::Terminal` has been verified and mapped to `PluginHostOpenIntent::Terminal`. Any data that is not secure or contains sensitive information will be rejected.
 ///
 /// @author kongweiguang
 fn host_open_terminal_intent_validates_and_maps_safe_local_target() {
@@ -1185,8 +1185,10 @@ fn host_open_terminal_intent_validates_and_maps_safe_local_target() {
 }
 
 #[tokio::test]
-/// 首次打开插件失败并进入 Failed 后，普通 `open` 仍受监督器防无限重启门禁保护，
-/// 而用户显式触发的 `retry_open` 必须经 `process.retry` 清除失败态并成功完成视图打开。
+/// When the plugin fails to open for the first time and enters the “Failed” state, the ordinary
+/// `open` remains protected by the watchdog mechanism to prevent infinite restart of the gate.
+/// However, the `retry_open` explicitly triggered by the user must be cleared from the failed state
+/// by `process.retry` before the view can be successfully opened.
 ///
 /// @author kongweiguang
 async fn retry_open_clears_failed_process_after_initial_open_failure() {

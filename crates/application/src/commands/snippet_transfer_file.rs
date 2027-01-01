@@ -1,4 +1,4 @@
-//! 用户片段 JSON 文件的受限读取与原子导出端口。
+//! Limited access to user-specific JSON files, along with the ability to export data in atomic units.
 //!
 //! @author kongweiguang
 
@@ -9,24 +9,24 @@ use tokio_util::sync::CancellationToken;
 
 use super::{AppError, AppResult, MAX_SNIPPET_TRANSFER_BYTES};
 
-/// 导出持久化方式供 UI 如实说明是否经过提交后的读回确认。
+/// The export process is done in a persistent manner, so that the UI can accurately determine whether there is any confirmation required after the data is submitted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnippetTransferFileConfirmation {
     AtomicCommit,
     ReadBackConfirmed,
 }
 
-/// 仅返回安全摘要，不把片段正文复制到文件操作回执或日志。
+/// Only the security digest is returned. The actual content of the fragment is not copied into any files or logs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SnippetTransferFileWriteReceipt {
     pub bytes_written: usize,
     pub confirmation: SnippetTransferFileConfirmation,
 }
 
-/// 文件端口只承载用户经系统选择器明确选中的导入/导出路径。
+/// The file port only supports those import/export paths that have been explicitly selected by the user through the system selector.
 #[async_trait]
 pub trait SnippetTransferFilePort: Send + Sync + 'static {
-    /// 有界读取 UTF-8 文本；结构校验仍由现有片段导入用例负责。
+    /// Bound read UTF-8 text; structural verification is still the responsibility of the existing segment import use cases.
     async fn read_import_file(
         &self,
         path: PathBuf,
@@ -34,7 +34,7 @@ pub trait SnippetTransferFilePort: Send + Sync + 'static {
         cancellation: CancellationToken,
     ) -> AppResult<String>;
 
-    /// 原子写入导出文档；未知提交须读回确认，不能在适配器中重放写入。
+    /// Atomic writes are directed to the export document. Unknown submissions must be read back for confirmation before they can be replayed in the adapter.
     async fn write_export_file(
         &self,
         path: PathBuf,
@@ -44,19 +44,19 @@ pub trait SnippetTransferFilePort: Send + Sync + 'static {
     ) -> AppResult<SnippetTransferFileWriteReceipt>;
 }
 
-/// 将系统文件选择器返回的路径交给应用用例，UI 不直接读取或写入文件。
+/// The path returned by the system file selector is passed to the application use case. The UI does not read from or write to the files directly.
 #[derive(Clone)]
 pub struct SnippetTransferFileService {
     port: Arc<dyn SnippetTransferFilePort>,
 }
 
 impl SnippetTransferFileService {
-    /// 注入桌面组合根创建的文件端口，确保 UI 与应用共享同一大小和回执契约。
+    /// Inject the file ports created by the desktop combination root, ensuring that the UI shares the same size and acknowledgment contract with the application.
     pub fn new(port: Arc<dyn SnippetTransferFilePort>) -> Self {
         Self { port }
     }
 
-    /// 读取一个经系统对话框选中的文件，并在应用边界再次执行 32 MiB 上限。
+    /// Read a file selected through the system dialog box, and perform operations within the 32 MiB limit again at the application boundary.
     pub async fn read_import_file(
         &self,
         path: PathBuf,
@@ -79,7 +79,7 @@ impl SnippetTransferFileService {
         Ok(source)
     }
 
-    /// 原子导出有界 JSON；提交结果不明时只返回未知状态，不自动覆盖或重试。
+    /// The atomic export method generates bounded JSON data. When the submission result is unknown, only the unknown status is returned. No automatic overwriting or retrying occurs.
     pub async fn write_export_file(
         &self,
         path: PathBuf,

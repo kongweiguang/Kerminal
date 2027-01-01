@@ -1,4 +1,4 @@
-//! 片段提交与受管执行：直接发送固定 UI binding，原目录计划与完成跟踪独立保留。
+//! Fragment submission and managed execution: Directly send data using fixed UI bindings. Original directory information and completion tracking are kept separately.
 //!
 //! @author kongweiguang
 
@@ -35,10 +35,10 @@ use crate::{
     },
 };
 
-/// 片段运行沿用工作流的长命令预算，避免 UI 超时后丢弃仍由终端跟踪的命令 future。
+/// The fragment operation follows the long command budget of the workflow, avoiding the loss of commands still tracked by the terminal due to UI timeout.
 const SNIPPET_RUN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// 运行目标的安全类型摘要；confirmation 不携带 cwd、环境变量、远端命令或凭据。
+/// Summary of the security type for the target instance; confirmation does not include CWD, environment variables, remote commands, or credentials.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnippetRunTargetSummary {
     Local,
@@ -48,14 +48,14 @@ pub enum SnippetRunTargetSummary {
     Serial,
 }
 
-/// 供 UI 展示执行前确认的信息；敏感变量只显示原模板，不包含展开后的值。
+/// Used to display information that needs confirmation before execution; sensitive variables are only shown in their original format, without any expanded values.
 #[derive(Clone)]
 pub struct SnippetRunConfirmationInfo {
     pub key: SnippetPreferenceKey,
     pub title: String,
-    /// 创建预览时的终端身份；展示时不应改用当前选中的 Tab 推断目标。
+    /// The terminal identity used during preview creation; it should not be changed to the currently selected target based on the tab information at the time of display.
     pub session_id: kerminal_domain::identity::SessionId,
-    /// 创建预览时的 UI owner，供 UI 将确认说明与原 Pane/Tab 对齐。
+    /// The UI owner is used during the preview creation process, enabling the UI to align the confirmation messages with the corresponding Panels/Tabs.
     pub owner: SessionOwner,
     pub risk: SnippetRisk,
     pub sensitive: bool,
@@ -65,7 +65,7 @@ pub struct SnippetRunConfirmationInfo {
 }
 
 impl fmt::Debug for SnippetRunConfirmationInfo {
-    /// 调试输出不回显命令预览，避免模板或用户输入意外进入日志。
+    /// The debugging output does not display command preview, to prevent templates or user inputs from accidentally being logged in the logs.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SnippetRunConfirmationInfo")
@@ -82,17 +82,17 @@ impl fmt::Debug for SnippetRunConfirmationInfo {
     }
 }
 
-/// UI 发起一次运行的请求；变量值只进入内存中的 plan，不进入调试输出或用量记录。
+/// The UI sends a request to execute a task. The values of the variables are only stored in memory, and do not appear in any debugging outputs or usage records.
 pub struct SnippetRunPreparation {
     pub key: SnippetPreferenceKey,
     pub binding: UiSessionBinding,
     pub variables: BTreeMap<String, String>,
-    /// 对应用户现有的命令历史偏好；敏感片段仍会在用例内强制跳过。
+    /// The application's existing command history preferences; sensitive segments will still be forced to be skipped within the use cases.
     pub record_history: bool,
 }
 
 impl fmt::Debug for SnippetRunPreparation {
-    /// 不展开变量值，尤其不输出 Secret 类型输入。
+    /// Do not display the values of variables, especially those related to Secret type inputs.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SnippetRunPreparation")
@@ -104,7 +104,7 @@ impl fmt::Debug for SnippetRunPreparation {
     }
 }
 
-/// 一次性运行计划；字段私有，调用方不能替换模板、目标、generation 或方言。
+/// One-time execution plan; Fields are private. The caller cannot replace the template, target, generation, or dialect settings.
 pub struct SnippetRunPlan {
     plan_id: Uuid,
     snapshot: SnippetExecutionCatalogSnapshot,
@@ -118,7 +118,7 @@ pub struct SnippetRunPlan {
 }
 
 impl fmt::Debug for SnippetRunPlan {
-    /// plan 的 Debug 只暴露稳定身份和安全元数据，不回显定义正文、变量或渲染命令。
+    /// The Debug version of `plan` only exposes stable identities and security metadata, without displaying the actual definitions of variables or rendering commands.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("SnippetRunPlan")
@@ -134,7 +134,7 @@ impl fmt::Debug for SnippetRunPlan {
 }
 
 impl Drop for SnippetRunPlan {
-    /// plan 结束时尽可能清除变量、展开命令和预览副本，避免延长敏感值的内存驻留。
+    /// When the plan is completed, try to clear any remaining variables, expand all commands, and preview the results. This will help prevent sensitive values from staying in memory for too long.
     fn drop(&mut self) {
         for value in self.variables.values_mut() {
             value.zeroize();
@@ -146,12 +146,12 @@ impl Drop for SnippetRunPlan {
 }
 
 impl SnippetRunPlan {
-    /// 返回创建 plan 时生成的展示快照，内容不会因后续目录或 Tab 变化而改绑。
+    /// Return the snapshot generated during the creation of the plan. The content will not change due to subsequent changes in directories or tabs.
     pub fn confirmation(&self) -> &SnippetRunConfirmationInfo {
         &self.confirmation
     }
 
-    /// 仅在 UI 明确确认当前展示信息后调用；令牌绑定到此 plan，不能用于其它执行计划。
+    /// This method is called only after the UI clearly confirms that the displayed information is correct. The token is bound to this plan, and cannot be used in any other execution plans.
     pub fn confirm(&self) -> SnippetRunConfirmation {
         SnippetRunConfirmation {
             plan_id: self.plan_id,
@@ -159,33 +159,33 @@ impl SnippetRunPlan {
     }
 }
 
-/// 填入计划只保存精确目录与提示符版本；不提供执行确认或隐式发送回车的入口。
+/// The input fields only save precise directory and prompt versions. There is no way to confirm the execution or implicitly send any output back.
 #[derive(Debug)]
 pub struct SnippetFillPlan {
     plan: SnippetRunPlan,
     context: TerminalCommandContextVersion,
 }
 
-/// 绑定到单个 plan 的显式确认令牌，禁止用通用布尔值确认另一个目录项或目标。
+/// An explicit confirmation token that is bound to a specific plan. It prevents the use of generic boolean values to confirm other directory items or targets.
 pub struct SnippetRunConfirmation {
     plan_id: Uuid,
 }
 
 impl fmt::Debug for SnippetRunConfirmation {
-    /// 不公开 plan nonce，调试日志只说明存在类型化确认凭证。
+    /// The plan’s nonce values are not publicly available. The debug logs only indicate that type-based authentication credentials are present.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("SnippetRunConfirmation([redacted])")
     }
 }
 
-/// 只有真实 OSC 133 Finished 才有 usage 结果；记录失败单独呈现，不把已执行命令改报失败。
+/// Only those real OSC 133 instances that have completed the process will have usage statistics recorded. Failed attempts are reported separately, and no false positives for successful commands are reported.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SnippetRunUsage {
     Recorded(SnippetUsageReceipt),
     NotRecorded { error_code: PublicErrorCode },
 }
 
-/// 命令历史结果独立于 shell 完成状态；策略跳过和存储失败不会把已执行命令改报失败。
+/// The results of command history are independent of the completion status of the shell. If a policy decides to skip a command or if storage fails, the executed commands will still be reported as successful.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SnippetRunHistory {
     NotRequested,
@@ -194,7 +194,7 @@ pub enum SnippetRunHistory {
     Failed { error_code: PublicErrorCode },
 }
 
-/// 已确认完成的命令可有非零退出码；Unknown 不触发 usage，也不提供隐式重试语义。
+/// Commands that are successfully completed can have non-zero exit codes. The “Unknown” status does not trigger any usage metrics, and no implicit retry mechanism is provided.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SnippetRunResult {
     Finished {
@@ -209,20 +209,23 @@ pub enum SnippetRunResult {
     },
 }
 
-/// 片段运行用例复用 Commands 的目录/转义/usage ports 和同一 SessionService 的执行边界。
+/// The fragments run use cases, reuse commands, and define the execution boundaries of the same SessionService.
 pub struct SnippetExecutionService {
     commands: Arc<CommandsService>,
     sessions: Arc<dyn SessionService>,
 }
 
 impl SnippetExecutionService {
-    /// 组合根传入共享应用服务，避免片段执行另建目录、终端或用量存储实例。
+    /// The combined root data is transmitted to the shared application service, thereby avoiding the need for separate directories, terminals, or storage instances for processing the data.
     pub fn new(commands: Arc<CommandsService>, sessions: Arc<dyn SessionService>) -> Self {
         Self { commands, sessions }
     }
 
-    /// main 的填入仅粘贴当前预览，不依赖 Shell 集成或空闲提示符；writer 原子核对 binding，避免切目标后改投。
-    /// 与 main 一样先去除首尾空白，再拒绝正文换行；保留行内 Tab，未知回执不能自动重放。
+    /// For the "main" component, only the current preview is used for filling in; it does not rely
+    /// on any shell integration or idle prompts. The "writer" component ensures that bindings are
+    /// properly handled, preventing changes after the target is changed. Similar to "main", leading
+    /// and trailing spaces are removed first, and line breaks are also prevented. Indentations
+    /// within lines are retained, and unknown responses cannot be replayed automatically.
     ///
     /// @author kongweiguang
     pub async fn fill_direct(
@@ -265,10 +268,13 @@ impl SnippetExecutionService {
             .await
     }
 
-    /// 直接发送用户当前点击的定义，不读取 catalog、平台、scope、shell 或 prompt 状态。
+    /// Sends the value defined by the user at the current moment, without reading any information from the catalog, platform, scope, shell, or prompt settings.
     ///
-    /// 会话 owner 与 Running 前态用于拒绝陈旧目标；最终 owner/generation 仍由 session writer 在 Paste+Enter 的同一事务中 CAS。
-    /// writer 错误不重放；取消只在开始写入前生效，避免中断一个回执未知的终端写入。
+    /// The session owner and the state before running are used to reject outdated targets.
+    /// Ultimately, the owner/generation is still determined by the session writer during the same
+    /// transaction as Paste+Enter. The writer’s errors are not replayed; the cancel operation only
+    /// takes effect before writing begins, thereby avoiding interrupting a write operation on a
+    /// terminal whose receipt status is unknown.
     ///
     /// @author kongweiguang
     pub async fn send_direct(
@@ -344,7 +350,7 @@ impl SnippetExecutionService {
         Ok(history)
     }
 
-    /// 将当前精确目录项、UI binding、generation 与可信 shell 方言冻结成一次运行计划。
+    /// Freeze the current precise directory item, UI binding, generation settings, and trusted shell dialect into a single execution plan.
     pub async fn prepare_run(&self, request: SnippetRunPreparation) -> AppResult<SnippetRunPlan> {
         if !matches!(&request.binding.owner, SessionOwner::Ui { .. }) {
             return Err(AppError::conflict("命令片段只能运行在明确绑定的可见终端中"));
@@ -405,7 +411,7 @@ impl SnippetExecutionService {
         Ok(plan)
     }
 
-    /// 填入沿用可信模板解析，但必须与 UI 已展示的定义和版本一致，且只接受不会提交命令的单行文本。
+    /// Enter the configuration using a trusted template. This configuration must be consistent with the definitions and versions displayed in the UI. Only plain text that does not involve the submission of commands is allowed.
     /// @author kongweiguang
     pub async fn prepare_fill(
         &self,
@@ -438,7 +444,7 @@ impl SnippetExecutionService {
         })
     }
 
-    /// 写入前再次核对目录、目标、方言及提示符版本；底层 writer 原子核对 context，只发送 Paste，不重放未知结果。
+    /// Before writing, ensure that the directory, target, dialect, and prompt version are correctly set. The underlying writer component checks the context before performing any operations; only “Paste” actions are performed, and unknown results are not replayed.
     /// @author kongweiguang
     pub async fn fill(
         &self,
@@ -488,7 +494,7 @@ impl SnippetExecutionService {
             .await
     }
 
-    /// 运行前重新核对目录 revision、目标、generation、方言与 plan-bound 确认，再提交一次受管 shell 命令。
+    /// Before running, please recheck the values for directory revision, target, generation, dialect, and plan-bound. Then, submit the managed shell command once again.
     pub async fn run(
         &self,
         plan: SnippetRunPlan,
@@ -542,7 +548,7 @@ impl SnippetExecutionService {
             command: plan.command.clone(),
             timeout: SNIPPET_RUN_TIMEOUT,
         };
-        // 不能在外层 select 中 drop 执行 future；SessionService 负责把取消映射成可证明结果。
+        // It is not possible to execute the `future` in the outer `select` clause. The `SessionService` is responsible for converting cancellations into provable results.
         let outcome = self
             .sessions
             .execute_shell_command(request, cancellation)
@@ -593,7 +599,7 @@ impl SnippetExecutionService {
         }
     }
 
-    /// 仅在命令回执匹配且已 Finished 后写普通历史；敏感命令正文绝不传给仓储。
+    /// Only writes to the regular history when the command receipt matches expectations and the process has completed successfully. The content of sensitive commands will never be stored in the repository.
     /// @author kongweiguang
     async fn record_finished_history(
         &self,
@@ -630,8 +636,10 @@ impl SnippetExecutionService {
         }
     }
 
-    /// 分别核实 UI owner、会话代次和提示符可用性，避免把未知输入状态误报为目标漂移。
-    /// 对无法证明的终端输入保持 fail-closed，并提供与具体不可用原因相符的恢复提示。
+    /// It is necessary to verify the UI owner, session generation, and prompt availability
+    /// separately, to avoid falsely reporting unknown input states as target drift. Terminals that
+    /// cannot be verified should be kept in a fail-closed state, and recovery prompts should be
+    /// provided based on the specific reasons for their unavailability.
     ///
     /// @author kongweiguang
     async fn resolve_ui_binding(
@@ -712,12 +720,12 @@ impl SnippetExecutionService {
     }
 }
 
-/// 只有只读、非敏感片段免确认；任何修改风险或秘密输入都要求 plan-bound 明确确认。
+/// Only read-only files or non-sensitive segments do not require confirmation. Any modifications or sensitive data input requires explicit approval through a planned approach.
 fn requires_confirmation(risk: SnippetRisk, sensitive: bool) -> bool {
     sensitive || risk != SnippetRisk::Inspect
 }
 
-/// 比较快照的来源、revision 和完整定义，避免依赖列表顺序、标题或模板局部相等。
+/// Compare the sources, revisions, and full definitions of snapshots to avoid relying on the order of the list, titles, or local equality of templates.
 fn same_catalog_snapshot(
     expected: &SnippetExecutionCatalogSnapshot,
     actual: &SnippetExecutionCatalogSnapshot,
@@ -729,7 +737,7 @@ fn same_catalog_snapshot(
         && expected.shells == actual.shells
 }
 
-/// 在准备和提交边界复用同一领域规则，只阻止有可信证据的内置 shell 家族冲突。
+/// When preparing and submitting rules for boundary reuse, it’s important to only prevent conflicts within the same domain. Only those cases with credible evidence should be considered for intervention.
 fn ensure_snippet_applicability(
     snapshot: &SnippetExecutionCatalogSnapshot,
     shell_dialect: Option<kerminal_domain::connections::RemoteShellDialect>,
@@ -748,7 +756,7 @@ fn ensure_snippet_applicability(
     Ok(())
 }
 
-/// 把目标映射成不含路径、环境或远端命令的安全摘要。
+/// Map the target to a secure digest that contains no path information, environment details, or remote commands.
 fn target_summary(target: &SessionTarget) -> SnippetRunTargetSummary {
     match target {
         SessionTarget::Local(_) => SnippetRunTargetSummary::Local,
@@ -759,7 +767,7 @@ fn target_summary(target: &SessionTarget) -> SnippetRunTargetSummary {
     }
 }
 
-/// 校验确认令牌与执行计划完全对应，未确认或跨 plan 复用均在终端边界前拒绝。
+/// It has been verified that the verification token corresponds precisely to the execution plan. Any unauthorized use or reuse across different plans will be rejected at the terminal boundary.
 fn validate_confirmation(
     plan: &SnippetRunPlan,
     confirmation: Option<&SnippetRunConfirmation>,

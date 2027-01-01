@@ -1,4 +1,4 @@
-//! 扩展标签的状态与未知原文不依赖提供者是否在当前进程注册。
+//! Extended tab state and unknown payloads do not depend on whether the provider is registered in the current process.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_application::workspace::{
 };
 use serde_json::{Value, json};
 
-/// 构造只有非终端标签的合法会话，避免引入与插件无关的 pane 依赖。
+/// Build a valid session with only non-terminal tabs, avoiding pane dependencies unrelated to plugins.
 /// @author kongweiguang
 fn document_with_tab(tab: Value) -> WorkspaceSessionDocument {
     WorkspaceSessionDocument::try_from_value(json!({
@@ -22,7 +22,7 @@ fn document_with_tab(tab: Value) -> WorkspaceSessionDocument {
     .expect("extension fixture must be a valid session")
 }
 
-/// 提供者缺席时仍可读写其他工作区字段，扩展的状态、额外字段和显式 null 不受损。
+/// Other workspace fields stay readable and writable when the provider is absent; extension state, extra fields, and explicit nulls are preserved.
 /// @author kongweiguang
 #[test]
 fn extension_state_and_unknown_fields_survive_session_roundtrip() {
@@ -64,7 +64,7 @@ fn extension_state_and_unknown_fields_survive_session_roundtrip() {
     assert_eq!(document.workspace_snapshot().unwrap(), snapshot);
 }
 
-/// 损坏或未来格式只能作为不可用原文保留，不能伪造状态或阻止整个会话加载。
+/// Corrupted or future formats may only be retained as unusable payloads; they must never fabricate state or block loading the whole session.
 /// @author kongweiguang
 #[test]
 fn malformed_extension_is_preserved_as_unavailable() {
@@ -86,7 +86,7 @@ fn malformed_extension_is_preserved_as_unavailable() {
     assert_eq!(document.as_value()["terminalTabs"][0], original);
 }
 
-/// 分组自定义 `#rrggbb` 颜色统一小写往返持久化；非十六进制未来字面值仍按 `Unsupported` 无损保留。
+/// Group custom `#rrggbb` colors round-trip persisted in lowercase; non-hex future literals are still losslessly retained as `Unsupported`.
 ///
 /// @author kongweiguang
 #[test]

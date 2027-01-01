@@ -1,4 +1,4 @@
-//! 设置应用投影、字段定义与领域校验；磁盘编解码由 Infrastructure 负责。
+//! Application projection, field definitions, and domain validation settings can be configured. Disk encoding/decoding is handled by the Infrastructure component.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ pub use terminal::{
     TerminalKeywordHighlightRule, TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle,
     TerminalKeywordTriggerAction, TerminalRightClickBehavior, TerminalSettings,
 };
-/// 设置用例使用的稳定应用投影；它不直接描述任何 TOML 表层级。
+/// Set the stable application projection used in the use case; it does not directly describe any TOML table hierarchy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SettingsSnapshot {
     pub theme_mode: ThemeMode,
@@ -52,14 +52,16 @@ pub struct SettingsSnapshot {
     pub external_launch: ExternalLaunchSettings,
     #[serde(default)]
     pub mcp: McpSettings,
-    /// 是否在启动后及运行期间每 24 小时后台静默检查应用更新；默认开启。
+    /// Whether to perform silent updates every 24 hours after startup and during operation. This option is enabled by default.
     #[serde(default = "default_auto_check_updates")]
     pub auto_check_updates: bool,
-    /// 插件目录地址；空串表示官方默认，非空时必须是合法 HTTP(S) 地址。
+    /// Plugin directory address. An empty string indicates the official default value. Any non-empty value must be a valid HTTP(S) address.
     ///
-    /// 保存前统一在这里校验，避免界面、组合根和基础设施各自解释空值与 URL 规则。
-    /// 自定义来源允许局域网、回环和非默认端口，因此复用插件资产 URL 契约而不是
-    /// 另建白名单。
+    /// It is advisable to perform verification here before saving, to avoid discrepancies between
+    /// the interface, combination roots, and infrastructure when dealing with empty values and URL
+    /// rules. Custom sources can include local area networks, loop addresses, and non-default
+    /// ports. Therefore, it is better to reuse the contract for plugin assets rather than creating
+    /// a separate allowlist.
     #[serde(default)]
     pub plugin_catalog_url: String,
     pub agent_launcher: AgentLauncherSettings,
@@ -69,7 +71,7 @@ pub struct SettingsSnapshot {
 }
 
 impl Default for SettingsSnapshot {
-    /// 提供新安装和缺失设置文档的产品缺省值，不在首次启动时写出文件。
+    /// Products that provide default values for newly installed systems and those with missing configuration documents will not generate these files during the initial startup.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -100,7 +102,7 @@ impl Default for SettingsSnapshot {
 }
 
 impl SettingsSnapshot {
-    /// 校验可编辑范围并保留用户选定的动作集合，避免日常读取重新启用已移除动作。
+    /// Verify the editable range and retain the actions selected by users. This helps prevent the re-enabling of previously removed actions during regular operations.
     ///
     /// @author kongweiguang
     pub fn validated(mut self) -> AppResult<Self> {
@@ -127,8 +129,10 @@ impl SettingsSnapshot {
         self.desktop_notifications = self.desktop_notifications.normalized();
         self.external_launch = self.external_launch.normalized();
         self.mcp = self.mcp.validated()?;
-        // 空串是官方默认来源的显式表示；非空地址必须符合共享 HTTP(S) 契约，
-        // 否则保存成功后再切运行态才失败，会把设置页与真实来源分开。
+        // An empty string is an explicit representation of the official default source. Non-empty
+        // addresses must comply with the shared HTTP(S) contract. Otherwise, the save operation
+        // will succeed, but the runtime operation will fail. In this case, the settings page will
+        // be separated from the actual source.
         self.plugin_catalog_url = self.plugin_catalog_url.trim().to_owned();
         if self.plugin_catalog_url.len() > 2048 {
             return Err(AppError::invalid("插件目录地址不能超过 2048 个字符"));
@@ -160,12 +164,12 @@ impl SettingsSnapshot {
     }
 }
 
-/// 缺失自动检查字段的旧配置与新安装统一默认启用后台静默更新检测。
+/// In the old configuration, automatic verification of missing fields was not available. However, with the new installation, background silent updates are now enabled by default.
 const fn default_auto_check_updates() -> bool {
     true
 }
 
-/// 深浅色主题策略；值沿用磁盘 TOML 的现行枚举拼写。
+/// Depth-based theme strategy; the value follows the current enumeration spelling used in disk TOML files.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ThemeMode {
@@ -175,7 +179,7 @@ pub enum ThemeMode {
     System,
 }
 
-/// 应用界面的内置色板；终端 ANSI 与光标颜色由独立设置控制。
+/// The application interface uses a built-in color palette; the terminal’s ANSI format and cursor colors are controlled independently.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AppColorScheme {
@@ -191,7 +195,7 @@ pub enum AppColorScheme {
 }
 
 impl AppColorScheme {
-    /// 内置选项顺序作为设置界面的稳定顺序，避免显示与持久化各自维护列表。
+    /// The order of built-in options is determined as a stable sequence for the configuration interface, thereby avoiding the need to maintain separate lists for display and persistence.
     pub const ALL: [Self; 6] = [
         Self::Kerminal,
         Self::JetBrains,
@@ -201,7 +205,7 @@ impl AppColorScheme {
         Self::VsCode,
     ];
 
-    /// 返回与 TOML 序列化一致的稳定标识，避免用本地化标签作为配置值。
+    /// Returns a stable format that is consistent with TOML serialization, thereby avoiding the use of localized tags as configuration values.
     ///
     /// @author kongweiguang
     pub const fn as_str(self) -> &'static str {
@@ -216,7 +220,7 @@ impl AppColorScheme {
     }
 }
 
-/// 设置界面语言策略；System 表示沿用当前应用语言选择。
+/// Set the interface language policy. “System” means continuing to use the current language setting of the application.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InterfaceLanguage {
@@ -226,7 +230,7 @@ pub enum InterfaceLanguage {
     EnUs,
 }
 
-/// 工作台界面密度，与旧版 TOML 枚举保持一致。
+/// The density of the dashboard interface remains consistent with that of the older TOML enumeration format.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InterfaceDensity {
@@ -236,7 +240,7 @@ pub enum InterfaceDensity {
     Spacious,
 }
 
-/// 背景图铺放方式。
+/// Method for applying the background image.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BackgroundFit {
@@ -246,18 +250,18 @@ pub enum BackgroundFit {
     Tile,
 }
 
-/// 窗口透明时的系统背景合成方式；仅在 `window_opacity < 100` 时生效，不透明窗口始终使用原生不透明表面。
+/// The method used to combine the system background when the window is transparent. This option only applies under `window_opacity < 100`. For opaque windows, the native opaque surface method is always used.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WindowBackdrop {
-    /// 透出桌面并叠加平台背景模糊（Windows Acrylic、macOS NSVisualEffectView、Linux Wayland 模糊）。
+    /// It appears beneath the desktop and overlays the platform background with a blurred effect (for Windows Acrylic, macOS NSVisualEffectView, and Linux Wayland).
     #[default]
     Blurred,
-    /// 纯 Alpha 透出桌面与下层窗口，不叠加模糊。
+    /// The pure Alpha color blends seamlessly with the desktop and lower-level windows, without any overlapping or blurring effects.
     Transparent,
 }
 
-/// 一次加载结果中的 UI 设置与原始文件 revision；缺失文件以 None 表示尚未持久化。
+/// The UI settings in the one-time loading results correspond to the original file revision. Files that are missing are indicated as “None”, meaning they have not been persisted yet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VersionedSettings {
     pub settings: SettingsSnapshot,

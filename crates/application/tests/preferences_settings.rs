@@ -1,4 +1,4 @@
-//! 设置用例只处理 typed 投影、业务校验和仓储 CAS 结果。
+//! The setup of use cases only handles typed projections, business validation, and storage CAS results.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_application::{
     },
 };
 
-/// 应用色板在快照中的稳定编码与缺省值独立于终端设置，旧快照缺字段仍可恢复。
+/// The stable encoding and default values of the color palette in snapshots are independent of terminal settings. Old snapshots with missing fields can still be restored.
 ///
 /// @author kongweiguang
 #[test]
@@ -44,7 +44,7 @@ fn app_color_scheme_snapshot_defaults_and_wire_values_are_stable() {
     assert!(serde_json::from_str::<AppColorScheme>("\"future-palette\"").is_err());
 }
 
-/// 旧双主题只按首次有效外观归并一次，后续外观变化不能改变所选主题。
+/// The old dual-theme configuration is merged only once, based on the first valid appearance. Any subsequent changes to the appearance will not affect the selected theme.
 ///
 /// @author kongweiguang
 #[test]
@@ -75,7 +75,7 @@ use kerminal_domain::preferences::{
     ConfigurationRecoveryState,
 };
 
-/// 错误与警告通过同一诊断记录入口保留定位字段并维护各自计数。
+/// Errors and warnings are stored in the same diagnostic record entry, with separate counters maintained for each.
 ///
 /// @author kongweiguang
 #[test]
@@ -111,7 +111,7 @@ fn validation_report_records_typed_error_and_warning_fields() {
     assert_eq!(report.diagnostics, vec![error, warning]);
 }
 
-/// 所有工具遵循五方向独立停靠设置；读取旧配置保留原值，未配置的工具仍默认贴靠右栏。
+/// All tools follow the five-direction independent docking setting. The original values from the old configuration will be retained. Tools that are not configured will still default to docking to the right rail.
 ///
 /// @author kongweiguang
 #[test]
@@ -163,7 +163,7 @@ fn effective_tool_rail_placement_preserves_each_tools_stored_choice() {
     );
 }
 
-/// 未安装的合法工具身份与动作标识必须跨 TOML 和设置校验保留，重新安装后才能恢复用户偏好。
+/// The identities and actions of any unauthorized tools must be stored across TOML and system settings. Only after reinstallation can user preferences be restored.
 ///
 /// @author kongweiguang
 #[test]
@@ -229,7 +229,7 @@ fn unknown_tool_ids_survive_toml_round_trip_and_settings_validation() -> AppResu
     Ok(())
 }
 
-/// 默认 13 项顺序、六区归属及旧配置补齐稳定；支持动作项与历史 Context 无损往返。
+/// By default, 13 items are arranged in a specific order, with six regions assigned to each item. The old configuration is also retained to ensure stability. It supports lossless transmission between different actions and historical contexts.
 ///
 /// @author kongweiguang
 #[test]
@@ -368,7 +368,7 @@ fn tool_rail_default_order_and_legacy_completion_are_stable() -> AppResult<()> {
     Ok(())
 }
 
-/// 主机栏开关禁止放入左底左右两区以防自锁，归一化与查询入口都会自动纠正回顶左区；全部隐藏被允许。
+/// The host button should not be placed in the left or right areas at the bottom, to avoid self-locking. Both the normalization and search interfaces will automatically reset to the left area. All hidden elements are allowed to be displayed.
 ///
 /// @author kongweiguang
 #[test]
@@ -413,7 +413,7 @@ fn tool_rail_enforces_toggle_sidebar_zone_guard_and_allows_hiding_all_items() ->
     Ok(())
 }
 
-/// 共享 `reorder_drop_onto` 支持同区向前/向后互换、跨区投放、隐藏项恢复与防自锁拒绝。
+/// The `reorder_drop_onto` feature allows for mutual swapping of items within the same region, cross-regional placement, restoration of hidden items, and prevention of self-locking errors.
 ///
 /// @author kongweiguang
 #[test]
@@ -445,21 +445,21 @@ fn tool_rail_reorder_drop_onto_supports_same_zone_swap_and_cross_zone_drop() {
         vec![sftp_wb, palette]
     );
 
-    // 1. 同区两项向后拖（0 -> 1）：插到目标之后实现稳定互换。
+    // 1. In the same region, both values can be shifted backward by 0 to 1 units. This allows for a stable transition after being inserted behind the target object.
     assert!(rail.reorder_drop_onto(sftp_wb, palette, ToolbarZone::TopRight));
     assert_eq!(
         zone_items(&rail, ToolbarZone::TopRight),
         vec![palette, sftp_wb]
     );
 
-    // 2. 同区向前拖（1 -> 0）：插到目标之前还原位置。
+    // 2. Move forward in the same area (1 -> 0): Revert to the original position before reaching the target.
     assert!(rail.reorder_drop_onto(sftp_wb, palette, ToolbarZone::TopRight));
     assert_eq!(
         zone_items(&rail, ToolbarZone::TopRight),
         vec![sftp_wb, palette]
     );
 
-    // 3. 同区多项向后拖（Sftp -> Tmux）：Sftp 应落到 Tmux 之后。
+    // 3. Multiple transfers in the same region should be processed sequentially (Sftp -> Tmux). Sftp should be executed after Tmux has completed its operations.
     assert!(rail.reorder_drop_onto(sftp, tmux, ToolbarZone::RightMain));
     let right_main = zone_items(&rail, ToolbarZone::RightMain);
     let snippets_pos = right_main
@@ -476,7 +476,7 @@ fn tool_rail_reorder_drop_onto_supports_same_zone_swap_and_cross_zone_drop() {
         .expect("sftp visible");
     assert!(snippets_pos < tmux_pos && tmux_pos < sftp_pos);
 
-    // 4. 跨区投放（源项在全局 order 中位于目标之后）：落到目标之前并切换分区。
+    // 4. Cross-regional placement (where the source item is located after the target item in the global order): The item is placed before the target item, while switching between different partitions.
     assert!(rail.reorder_drop_onto(settings_btn, palette, ToolbarZone::TopRight));
     assert_eq!(rail.effective_zone(settings_btn), ToolbarZone::TopRight);
     assert_eq!(
@@ -484,7 +484,7 @@ fn tool_rail_reorder_drop_onto_supports_same_zone_swap_and_cross_zone_drop() {
         vec![sftp_wb, settings_btn, palette]
     );
 
-    // 5. 跨区投放（源项在全局 order 中位于目标之前）：仍插到目标之前。
+    // 5. Cross-regional placement (where the source item appears before the target item in the global order): The item will still be placed before the target item.
     assert!(rail.reorder_drop_onto(sftp_wb, create_host, ToolbarZone::LeftBottomRight));
     assert_eq!(rail.effective_zone(sftp_wb), ToolbarZone::LeftBottomRight);
     assert_eq!(
@@ -492,7 +492,7 @@ fn tool_rail_reorder_drop_onto_supports_same_zone_swap_and_cross_zone_drop() {
         vec![sftp_wb, create_host]
     );
 
-    // 6. 隐藏项拖放到目标上：取消隐藏并插到目标之前。
+    // 6. Hide items and drag them onto the target: Cancel the hiding process and insert the items into the target before proceeding.
     rail.hidden.push(settings_btn);
     assert!(rail.is_hidden(settings_btn));
     assert!(rail.reorder_drop_onto(settings_btn, palette, ToolbarZone::TopRight));
@@ -502,14 +502,14 @@ fn tool_rail_reorder_drop_onto_supports_same_zone_swap_and_cross_zone_drop() {
         vec![settings_btn, palette]
     );
 
-    // 7. 尚未进入 order 的插件项拖放到目标上时会自动补入并归入目标区。
+    // 7. For plugins that have not yet been added to an order, dragging and dropping them onto the target location will automatically add them there and assign them to the corresponding areas.
     assert!(rail.reorder_drop_onto(plugin, create_host, ToolbarZone::LeftBottomRight));
     assert_eq!(
         zone_items(&rail, ToolbarZone::LeftBottomRight),
         vec![sftp_wb, plugin, create_host]
     );
 
-    // 8. 非法投放（自身、退役 Context、主机栏开关落入左底双区）全部拒绝且不改状态。
+    // 8. All attempts to illegally deploy entities (including those that have been retired from use) will be rejected, and no changes can be made to their status.
     let snapshot = rail.clone();
     assert!(!rail.reorder_drop_onto(palette, palette, ToolbarZone::TopRight));
     assert!(!rail.reorder_drop_onto(context, palette, ToolbarZone::TopRight));
@@ -518,7 +518,7 @@ fn tool_rail_reorder_drop_onto_supports_same_zone_swap_and_cross_zone_drop() {
     assert_eq!(rail, snapshot);
 }
 
-/// 共享 `reorder_drop_at_zone_end` 支持非空区尾插、空区追加、幂等无变更判断与防自锁拒绝。
+/// Sharing `reorder_drop_at_zone_end` supports non-empty area tail insertion, empty area addition, idempotent operations without change detection, and anti-self-locking rejection.
 ///
 /// @author kongweiguang
 #[test]
@@ -541,20 +541,20 @@ fn tool_rail_reorder_drop_at_zone_end_appends_to_empty_and_non_empty_zones() {
 
     let mut rail = ToolRailSettings::default();
 
-    // 1. 非空区同区前项拖到末尾：移至当前末项之后。
+    // 1. Move the non-empty area to the end of the list: Place it after the current last item.
     assert!(rail.reorder_drop_at_zone_end(sftp_wb, ToolbarZone::TopRight));
     assert_eq!(
         zone_items(&rail, ToolbarZone::TopRight),
         vec![palette, sftp_wb]
     );
 
-    // 2. 已是目标区最后可见项再拖到同区末尾：无变更返回 false。
+    // 2. The last visible item in the target area is also dragged to the end of that area. There are no changes made; return false.
     let before_noop = rail.clone();
     assert!(!rail.reorder_drop_at_zone_end(sftp_wb, ToolbarZone::TopRight));
     assert!(!rail.reorder_drop_at_zone_end(toggle, ToolbarZone::TopLeft));
     assert_eq!(rail, before_noop);
 
-    // 3. 跨区拖入非空区末尾：插到该区最后一个可见项之后。
+    // 3. Drag across from one region to the end of an empty region: Insert at the last visible item in that region.
     assert!(rail.reorder_drop_at_zone_end(logs, ToolbarZone::LeftBottomRight));
     assert_eq!(rail.effective_zone(logs), ToolbarZone::LeftBottomRight);
     assert_eq!(
@@ -562,20 +562,20 @@ fn tool_rail_reorder_drop_at_zone_end_appends_to_empty_and_non_empty_zones() {
         vec![create_host, logs]
     );
 
-    // 4. 拖入空区末尾（RightBottom 此时为空）：追加到 order 末尾并归入目标区。
+    // 4. Dragged to the end of the empty area (RightBottom is currently empty): The element is added at the end of the ordered list and placed in the designated area.
     assert!(zone_items(&rail, ToolbarZone::RightBottom).is_empty());
     assert!(rail.reorder_drop_at_zone_end(ports, ToolbarZone::RightBottom));
     assert_eq!(rail.effective_zone(ports), ToolbarZone::RightBottom);
     assert_eq!(zone_items(&rail, ToolbarZone::RightBottom), vec![ports]);
     assert_eq!(rail.order.last(), Some(&ports));
 
-    // 5. 隐藏项拖到末尾：取消隐藏并落入目标区。
+    // 5. Hide items and drag them to the end: Unhide them and place them in the target area.
     rail.hidden.push(ports);
     assert!(rail.reorder_drop_at_zone_end(ports, ToolbarZone::RightBottom));
     assert!(!rail.is_hidden(ports));
     assert_eq!(zone_items(&rail, ToolbarZone::RightBottom), vec![ports]);
 
-    // 6. 拒绝 Context 与主机栏开关落入左底双区。
+    // 6. The “Context” and “Host” tabs have been moved to the lower left corner of the interface.
     let snapshot = rail.clone();
     assert!(!rail.reorder_drop_at_zone_end(context, ToolbarZone::RightMain));
     assert!(!rail.reorder_drop_at_zone_end(toggle, ToolbarZone::LeftBottom));
@@ -583,7 +583,7 @@ fn tool_rail_reorder_drop_at_zone_end_appends_to_empty_and_non_empty_zones() {
     assert_eq!(rail, snapshot);
 }
 
-/// 遗留 TOML 中的 `bottom = ["ports"]` 在缺少显式 `zones` 时完整接管右底区并清空 `bottom`。
+/// The `bottom = ["ports"]` field in the TOML configuration will take over the right-bottom section when `zones` is not specified, and will also clear the `bottom` field.
 ///
 /// @author kongweiguang
 #[test]
@@ -625,7 +625,7 @@ fn legacy_tool_rail_bottom_maps_into_zones_and_clears_bottom_field() -> AppResul
     Ok(())
 }
 
-/// 仅有 `bottom = ["sftp"]`（无 `zones`）的旧配置不会把 `logs` 强行拉回右底区；全新缺省配置保持 `logs` 默认在右底区。
+/// The old configuration with only `bottom = ["sftp"]` (no `zones`) will not force `logs` to reappear in the right-bottom section. The new default configuration maintains `logs` in the right-bottom section.
 ///
 /// @author kongweiguang
 #[test]
@@ -695,7 +695,7 @@ struct MemoryConfigurationRepository {
     state: Arc<Mutex<SettingsState>>,
 }
 
-/// 快速打开、退出和终端搜索默认键位保留正确作用范围及平台修饰键。
+/// The default key mappings for opening, exiting, and searching the terminal remain unchanged, ensuring that their functions are still effective on various platforms.
 ///
 /// @author kongweiguang
 #[test]
@@ -759,7 +759,7 @@ fn defaults_include_quick_open_and_command_palette_bindings() {
     assert_eq!(terminal_paste.scope, KeybindingScope::Terminal);
 }
 
-/// 正常校验保留缺失动作和显式空列表，避免把用户移除动作误当成旧数据。
+/// During normal validation, actions related to missing values and explicit empty lists are retained. This helps prevent the mistake of removing users based on outdated data.
 ///
 /// @author kongweiguang
 #[test]
@@ -788,7 +788,7 @@ fn validated_settings_preserves_missing_actions_and_empty_keybindings() {
     );
 }
 
-/// 用户已显式配置的 paste 行优先于升级默认值，包括逐平台禁用状态。
+/// The explicitly configured “paste row” setting takes precedence over the default upgrade settings, including any platform-specific disables.
 ///
 /// @author kongweiguang
 #[test]
@@ -817,7 +817,7 @@ fn validated_settings_preserves_explicitly_disabled_paste_bindings() {
     assert!(paste.mac_binding.is_empty());
 }
 
-/// 新字段仍遵守既有输入长度上限，防止设置投影保存无法解析的超长绑定。
+/// The new field still adheres to the existing maximum input length limit, thereby preventing the creation of overly long bindings that cannot be parsed by the projection mechanism.
 ///
 /// @author kongweiguang
 #[test]
@@ -832,7 +832,7 @@ fn optional_platform_bindings_obey_the_existing_length_limit() {
     assert!(settings.validated().is_err());
 }
 
-/// 布局尺寸只钳制用户持久意图，不将窗口响应式尺寸带入设置快照。
+/// The layout size only restricts the user's persistent intentions, and does not incorporate responsive window sizes into the snapshot settings.
 ///
 /// @author kongweiguang
 #[test]
@@ -868,7 +868,7 @@ fn validated_workbench_layout_bounds_logical_content_dimensions() {
 }
 
 impl MemoryConfigurationRepository {
-    /// 初始化纯 typed 内存端口，避免应用测试维护第二份 TOML 编解码器。
+    /// Initialize the pure-type memory port to avoid the need for additional TOML encoder/decoder tests during application maintenance.
     fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(SettingsState {
@@ -880,7 +880,7 @@ impl MemoryConfigurationRepository {
         }
     }
 
-    /// 模拟外部应用已经提交新 revision，供用例验证 stale CAS 不会覆盖它。
+    /// Simulate that the external application has submitted a new revision for verification. It should be ensured that stale CASs will not overwrite it.
     fn replace_externally(&self, settings: SettingsSnapshot) {
         let mut state = self.state.lock().expect("settings state is not poisoned");
         state.settings = settings;
@@ -890,7 +890,7 @@ impl MemoryConfigurationRepository {
 
 #[async_trait]
 impl SettingsRepository for MemoryConfigurationRepository {
-    /// 返回当前内存投影及其 revision，不通过序列化模拟磁盘读写。
+    /// Returns the current memory projection and its revision, without simulating disk I/O through serialization.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         let state = self.state.lock().expect("settings state is not poisoned");
         Ok(VersionedSettings {
@@ -899,7 +899,7 @@ impl SettingsRepository for MemoryConfigurationRepository {
         })
     }
 
-    /// 仅在 revision 匹配时替换内存快照，使应用层保留仓储冲突语义。
+    /// The memory snapshot is only replaced when the revision matches, ensuring that the application layer retains the semantics of storage conflicts.
     async fn save_settings(
         &self,
         settings: SettingsSnapshot,
@@ -924,7 +924,7 @@ impl SettingsRepository for MemoryConfigurationRepository {
 
 #[async_trait]
 impl ConfigurationRepository for MemoryConfigurationRepository {
-    /// 测试配置恒为可写状态，隔离启动恢复逻辑以专测应用用例。
+    /// The test configuration remains in a writable state, and the isolation startup recovery logic is used to test application use cases separately.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationRecoveryState {
             mode: ConfigurationMode::ReadWrite,
@@ -932,12 +932,12 @@ impl ConfigurationRepository for MemoryConfigurationRepository {
         }
     }
 
-    /// 设置专用 fake 不承接原文编辑，避免测试重新引入 TOML parsing 路径。
+    /// Set up a dedicated fake version of the application. Avoid using the original editing method, as it may cause issues during testing and lead to the need for re-introduction of the TOML parsing mechanism.
     async fn read(&self, _path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         Err(AppError::unsupported("设置用例测试只允许 typed 仓储访问"))
     }
 
-    /// 设置专用 fake 不模拟原始文件写入，CAS 由 typed 端口直接验证。
+    /// The dedicated fake mechanism does not simulate the actual file writing process. Instead, CAS relies on the typed port for verification.
     async fn write(
         &self,
         _path: ConfigDocumentPath,
@@ -947,13 +947,13 @@ impl ConfigurationRepository for MemoryConfigurationRepository {
         Err(AppError::unsupported("设置用例测试只允许 typed 仓储访问"))
     }
 
-    /// 测试仓储不播种应用指南，沿用当前版本状态。
+    /// Test guidelines for storage-based applications without seeding. These guidelines remain consistent with the current version of the system.
     fn configuration_guide_status(&self) -> ConfigurationGuideStatus {
         ConfigurationGuideStatus::Current
     }
 }
 
-/// 成功保存只在应用验证后转发 typed 快照，并返回仓储发出的新 revision。
+/// The snapshot is only forwarded after verification by the application, and a new revision is returned from the repository.
 #[tokio::test]
 async fn settings_use_case_saves_typed_projection_with_revision() {
     let repository = MemoryConfigurationRepository::new();
@@ -979,7 +979,7 @@ async fn settings_use_case_saves_typed_projection_with_revision() {
     assert!(saved.revision.is_some());
 }
 
-/// 非法快照在 application 边界拒绝，仓储写入次数与当前值均保持不变。
+/// Illegal snapshots are rejected at the application boundary. The number of writes to the storage and the current value remain unchanged.
 #[tokio::test]
 async fn invalid_settings_are_rejected_before_repository_write() {
     let repository = MemoryConfigurationRepository::new();
@@ -1007,7 +1007,7 @@ async fn invalid_settings_are_rejected_before_repository_write() {
     );
 }
 
-/// 外部 revision 替換後保存返回衝突，原快照不被舊頁面內容覆蓋。
+/// After the replacement of the external revision, a conflict occurs when saving the snapshot. The original snapshot is not covered by the content of the old page.
 #[tokio::test]
 async fn stale_settings_revision_is_returned_without_overwriting_external_change() {
     let repository = MemoryConfigurationRepository::new();
@@ -1034,9 +1034,9 @@ async fn stale_settings_revision_is_returned_without_overwriting_external_change
     );
 }
 
-/// Agent 终端命令路由默认可见执行，旧设置缺少字段时仍保持既有交互。
+/// Agent’s terminal command routing is executed as default. If there are any missing fields in the old settings, the existing interactions will still be maintained.
 ///
-/// 该开关由 MCP 在每次请求时读取已提交值，因此序列化字段名也是外部配置契约的一部分。
+/// This switch allows the MCP to read the committed value each time a request is made. Therefore, the serialized field names are also part of the external configuration contract.
 ///
 /// @author kongweiguang
 #[test]

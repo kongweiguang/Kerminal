@@ -1,4 +1,4 @@
-//! 扩展页手动放入插件、内置条目枚举与生命周期校验的契约。
+//! The contract for manually inserting plugins on the extended page, enumerating built-in entries, and verifying their lifecycle.
 //!
 //! @author kongweiguang
 
@@ -21,12 +21,12 @@ use kerminal_domain::plugins::{PluginId, PluginInstallStatus, PluginStoreState, 
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-/// 目录端口不参与本组用例；显式失败避免测试误以为刷新过真实目录。
+/// The directory ports are not included in this group of use cases. Explicit failures prevent tests from mistakenly assuming that the real directory has been refreshed.
 struct UnavailableCatalog;
 
 #[async_trait]
 impl CatalogSource for UnavailableCatalog {
-    /// 测试目录没有远程资源，避免无关请求影响用例。
+    /// The test directory does not contain any remote resources, to avoid irrelevant requests affecting the use cases.
     async fn icon(
         &self,
         _id: &PluginId,
@@ -35,12 +35,12 @@ impl CatalogSource for UnavailableCatalog {
         Ok(None)
     }
 
-    /// 测试替身没有可切换的运行态来源，回显官方默认地址保持类型语义完整。
+    /// The test dummy has no available sources from which it can switch between different states. The official default address is used for rendering, maintaining the semantic integrity of the data.
     fn source_url(&self) -> String {
         DEFAULT_PLUGIN_CATALOG_URL.to_owned()
     }
 
-    /// 显式失败而不是静默接受，避免服务层把未实现的切源当成已应用。
+    /// Instead of silently accepting failures, we should explicitly report them. This prevents the service layer from treating unimplemented changes as if they were already applied.
     fn set_source_url(&self, _source_url: &str) -> AppResult<()> {
         Err(AppError::unsupported("测试未配置插件目录"))
     }
@@ -62,7 +62,7 @@ impl CatalogSource for UnavailableCatalog {
     }
 }
 
-/// 记录服务层实际转发的意图。
+/// Records the intentions actually transmitted by the service layer.
 #[derive(Default)]
 struct FakePackages {
     inspections: Vec<DropInInspection>,
@@ -73,7 +73,7 @@ struct FakePackages {
 
 #[async_trait]
 impl PluginPackageStore for FakePackages {
-    /// 替身没有安装包，图标读取按缺失资源处理。
+    /// The substitute character isn’t installed properly. The icon is displayed, but it seems that some resources are missing.
     async fn icon(
         &self,
         _id: &PluginId,
@@ -153,17 +153,17 @@ impl PluginPackageStore for FakePackages {
     }
 }
 
-/// 服务与测试共用同一份假仓储，断言转发而不是复制业务逻辑。
+/// The service and testing share the same fake storage. The assertion is forwarded, rather than the business logic being copied.
 fn service(packages: &Arc<FakePackages>) -> ExtensionsService {
     ExtensionsService::new(Arc::new(UnavailableCatalog), packages.clone())
 }
 
-/// 目录指纹只需满足展示契约，应用层不解析其内容；使用固定 v1 形状便于断言。
+/// The directory fingerprint only needs to satisfy the requirements of the contract. The application layer does not parse its content; using a fixed v1 format makes it easier to make assertions.
 fn fingerprint() -> String {
     format!("v1:{}", "ab".repeat(32))
 }
 
-/// 观察结果覆盖已发现但未确认的常规项；具体目录规则由基础设施测试覆盖。
+/// The observed results cover all the regular items that have been identified, but not yet confirmed. The specific directory rules are covered by infrastructure testing.
 fn inspection(id: &str) -> DropInInspection {
     DropInInspection {
         id: PluginId::parse(id).unwrap(),
@@ -176,7 +176,7 @@ fn inspection(id: &str) -> DropInInspection {
     }
 }
 
-/// 检查与确认必须原样转发指纹，存储端才能在锁内复核同一份目录内容。
+/// It is necessary to forward the fingerprints exactly as they are, so that the storage side can verify the same directory content within the lock.
 #[tokio::test]
 async fn drop_in_inspection_and_confirmation_are_delegated() {
     let packages = Arc::new(FakePackages {
@@ -206,7 +206,7 @@ async fn drop_in_inspection_and_confirmation_are_delegated() {
     );
 }
 
-/// 删除缺失记录是普通 CAS 意图，服务层不额外确认，也不触碰数据目录。
+/// Deleting missing records is a standard CAS operation. The service layer does not perform any additional verifications, nor do they touch the data directory during this process.
 #[tokio::test]
 async fn missing_record_removal_is_forwarded() {
     let packages = Arc::new(FakePackages::default());
@@ -223,7 +223,7 @@ async fn missing_record_removal_is_forwarded() {
     );
 }
 
-/// 外部插件启停意图按原样转发给存储端。
+/// The intention to start or stop external plugins is forwarded to the storage side as originally specified.
 #[tokio::test]
 async fn non_builtin_disable_is_still_forwarded() {
     let packages = Arc::new(FakePackages::default());
@@ -237,7 +237,7 @@ async fn non_builtin_disable_is_still_forwarded() {
     assert!(matches!(changes.as_slice(), [ExtensionChange::Disable(changed)] if changed == &id));
 }
 
-/// 数据删除未确认时拒绝，确认后必须原样转发给存储端口。
+/// Rejection occurs if the deletion is not confirmed. After confirmation, the data must be forwarded to the storage port in its original form.
 #[tokio::test]
 async fn delete_data_requires_confirmation_and_delegates() {
     let packages = Arc::new(FakePackages::default());

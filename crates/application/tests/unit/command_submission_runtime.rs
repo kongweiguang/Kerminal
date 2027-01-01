@@ -1,4 +1,4 @@
-//! UI 与 MCP 终端提交测试调用真实 CommandsService 用例。
+//! UI and MCP terminal submission tests call the real CommandsService use cases.
 //!
 //! @author kongweiguang
 
@@ -46,7 +46,7 @@ use std::sync::{
 use tokio::sync::{Mutex as AsyncMutex, watch};
 use tokio_util::sync::CancellationToken;
 
-/// 用稳定内存仓储观察真实 CommandsService 是否提交了历史草稿。
+/// Observe with a stable in-memory repository whether the real CommandsService submitted the history draft.
 #[derive(Default)]
 struct CapturingHistoryRepository {
     drafts: Mutex<Vec<CommandHistoryDraft>>,
@@ -54,7 +54,7 @@ struct CapturingHistoryRepository {
 }
 
 impl CapturingHistoryRepository {
-    /// 返回测试期间捕获的历史 draft 副本，避免暴露内部锁。
+    /// Return a copy of the history draft captured during the test, avoiding exposing internal locks.
     fn drafts(&self) -> Vec<CommandHistoryDraft> {
         self.drafts
             .lock()
@@ -65,12 +65,12 @@ impl CapturingHistoryRepository {
 
 #[async_trait]
 impl CommandHistoryRepository for CapturingHistoryRepository {
-    /// 测试仓储始终可用，避免把 SQLite 启动状态混入提交判定。
+    /// The test repository is always available, keeping SQLite startup state out of submission judgement.
     fn availability(&self) -> CommandHistoryAvailability {
         CommandHistoryAvailability::Available
     }
 
-    /// 本组场景不查询历史，意外调用时返回空集合。
+    /// These scenarios never query history; unexpected calls return an empty set.
     async fn list(
         &self,
         _request: CommandHistoryListRequest,
@@ -78,7 +78,7 @@ impl CommandHistoryRepository for CapturingHistoryRepository {
         Ok(Vec::new())
     }
 
-    /// 可注入的写入错误在成功场景仍为空；正常时记录 draft 以验证用例到达唯一历史写口。
+    /// Injectable write errors stay empty in success scenarios; normally drafts are recorded to verify the use case reaches the single history write port.
     ///
     /// @author kongweiguang
     async fn append(&self, draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
@@ -110,23 +110,23 @@ impl CommandHistoryRepository for CapturingHistoryRepository {
         })
     }
 
-    /// 本组场景不删除历史，返回未命中。
+    /// These scenarios never delete history; return a miss.
     async fn delete(&self, _entry_id: String) -> AppResult<bool> {
         Ok(false)
     }
 
-    /// 本组场景不清理历史，返回零删除数。
+    /// These scenarios never clean history; return zero deletions.
     async fn clear(&self, _request: CommandHistoryClearRequest) -> AppResult<u64> {
         Ok(0)
     }
 }
 
-/// 其它命令依赖均显式拒绝未参与的调用，保持测试只覆盖提交与历史边界。
+/// Other command dependencies explicitly refuse non-participating calls, keeping the test scoped to submission and history boundaries.
 struct UnusedSnippetRepository;
 
 #[async_trait]
 impl SnippetRepository for UnusedSnippetRepository {
-    /// 此测试不读取片段目录。
+    /// This test never reads the snippet catalog.
     async fn list(
         &self,
         _request: SnippetCatalogListRequest,
@@ -134,7 +134,7 @@ impl SnippetRepository for UnusedSnippetRepository {
         unused_endpoint()
     }
 
-    /// 本组场景不验证片段目录身份。
+    /// These scenarios never verify snippet catalog identity.
     async fn catalog_identity_exists(
         &self,
         _origin: SnippetCatalogOrigin,
@@ -143,7 +143,7 @@ impl SnippetRepository for UnusedSnippetRepository {
         unused_endpoint()
     }
 
-    /// 本组场景不提交片段导入批次。
+    /// These scenarios never commit snippet import batches.
     async fn commit_import_batch(
         &self,
         _request: SnippetImportBatchRequest,
@@ -151,27 +151,27 @@ impl SnippetRepository for UnusedSnippetRepository {
         unused_endpoint()
     }
 
-    /// 本组场景不读取片段导入回执。
+    /// These scenarios never read snippet import receipts.
     async fn import_batch_status(&self, _batch_id: String) -> AppResult<SnippetImportBatchState> {
         unused_endpoint()
     }
 
-    /// 此测试不读取用户片段。
+    /// This test never reads user snippets.
     async fn get_user(&self, _snippet_id: String) -> AppResult<Option<SnippetDefinition>> {
         unused_endpoint()
     }
 
-    /// 此测试不保存用户片段。
+    /// This test never saves user snippets.
     async fn save_user(&self, _definition: SnippetDefinition) -> AppResult<SnippetDefinition> {
         unused_endpoint()
     }
 
-    /// 此测试不删除用户片段。
+    /// This test never deletes user snippets.
     async fn delete_user(&self, _snippet_id: String) -> AppResult<bool> {
         unused_endpoint()
     }
 
-    /// 此测试不读取带版本的用户片段。
+    /// This test never reads versioned user snippets.
     async fn get_user_versioned(
         &self,
         _snippet_id: String,
@@ -179,7 +179,7 @@ impl SnippetRepository for UnusedSnippetRepository {
         unused_endpoint()
     }
 
-    /// 此测试不保存带版本的用户片段。
+    /// This test never saves versioned user snippets.
     async fn save_user_versioned(
         &self,
         _definition: SnippetDefinition,
@@ -188,7 +188,7 @@ impl SnippetRepository for UnusedSnippetRepository {
         unused_endpoint()
     }
 
-    /// 此测试不删除带版本的用户片段。
+    /// This test never deletes versioned user snippets.
     async fn delete_user_versioned(
         &self,
         _snippet_id: String,
@@ -198,32 +198,32 @@ impl SnippetRepository for UnusedSnippetRepository {
     }
 }
 
-/// 工作流依赖未参与 MCP terminal.write 测试，所有意外调用均失败闭合。
+/// Workflow dependencies do not participate in the MCP terminal.write test; all unexpected calls fail closed.
 struct UnusedWorkflowRepository;
 
 #[async_trait]
 impl WorkflowRepository for UnusedWorkflowRepository {
-    /// 此测试不查询工作流目录。
+    /// This test never queries the workflow catalog.
     async fn list(&self, _request: WorkflowListRequest) -> AppResult<Vec<CommandWorkflow>> {
         unused_endpoint()
     }
 
-    /// 此测试不读取工作流。
+    /// This test never reads workflows.
     async fn get(&self, _workflow_id: String) -> AppResult<Option<CommandWorkflow>> {
         unused_endpoint()
     }
 
-    /// 此测试不保存工作流。
+    /// This test never saves workflows.
     async fn save(&self, _workflow: CommandWorkflow) -> AppResult<CommandWorkflow> {
         unused_endpoint()
     }
 
-    /// 此测试不删除工作流。
+    /// This test never deletes workflows.
     async fn delete(&self, _workflow_id: String) -> AppResult<bool> {
         unused_endpoint()
     }
 
-    /// 此测试不读取带版本的工作流。
+    /// This test never reads versioned workflows.
     async fn get_versioned(
         &self,
         _workflow_id: String,
@@ -231,7 +231,7 @@ impl WorkflowRepository for UnusedWorkflowRepository {
         unused_endpoint()
     }
 
-    /// 此测试不保存带版本的工作流。
+    /// This test never saves versioned workflows.
     async fn save_versioned(
         &self,
         _workflow: CommandWorkflow,
@@ -240,7 +240,7 @@ impl WorkflowRepository for UnusedWorkflowRepository {
         unused_endpoint()
     }
 
-    /// 此测试不删除带版本的工作流。
+    /// This test never deletes versioned workflows.
     async fn delete_versioned(
         &self,
         _workflow_id: String,
@@ -250,17 +250,17 @@ impl WorkflowRepository for UnusedWorkflowRepository {
     }
 }
 
-/// 建议源不参与历史提交；非空候选也不应改变 MCP write 的来源或目标。
+/// Suggestion sources do not participate in history submission; non-empty candidates must not change MCP write source or target either.
 struct UnusedSuggestionProvider;
 
 #[async_trait]
 impl CommandSuggestionProvider for UnusedSuggestionProvider {
-    /// 不声明 provider，确保测试不会触发建议查询。
+    /// No provider is declared, ensuring the test never triggers suggestion queries.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         Vec::new()
     }
 
-    /// 此测试不生成命令建议。
+    /// This test never generates command suggestions.
     async fn suggest(
         &self,
         _request: CommandSuggestionRequest,
@@ -270,7 +270,7 @@ impl CommandSuggestionProvider for UnusedSuggestionProvider {
     }
 }
 
-/// 假终端记录 raw bytes，并可在完整 ACK 返回前推进 prompt 或结束 session。
+/// The fake terminal records raw bytes and can advance the prompt or end the session before the full ACK returns.
 struct ReceiptSessionService {
     session: AsyncMutex<SessionInfo>,
     command_context: AsyncMutex<TerminalCommandContext>,
@@ -293,7 +293,7 @@ struct ReceiptSessionService {
 }
 
 impl ReceiptSessionService {
-    /// 固定输入前状态及 writer 回执，允许测试模拟 ACK 前出现的快速状态变化。
+    /// Pin pre-input state and writer receipts, letting tests simulate rapid state changes occurring before the ACK.
     ///
     /// @author kongweiguang
     fn new(
@@ -329,14 +329,14 @@ impl ReceiptSessionService {
         }
     }
 
-    /// 为代理恢复用例排入确定的真实 shell 回执，避免 fake 在队列耗尽时伪报成功。
+    /// Queue definite real shell receipts for proxy-recovery use cases, so the fake never fakes success when the queue is exhausted.
     ///
     /// @author kongweiguang
     async fn queue_shell_results(&self, results: impl IntoIterator<Item = TestShellCommandResult>) {
         *self.shell_results.lock().await = results.into_iter().collect();
     }
 
-    /// 用 watch 模拟 D 与 B 分开到达，测试不依赖真实终端或睡眠轮询。
+    /// Use watch to simulate D and B arriving separately; the test depends on neither real terminals nor sleep polling.
     ///
     /// @author kongweiguang
     async fn set_prompt_ready(&self, ready: bool, advance_input: bool) {
@@ -357,7 +357,7 @@ impl ReceiptSessionService {
         self.changes.send_modify(|change| change.revision += 1);
     }
 
-    /// 仅返回 fake 实际收到的脚本副本，用于证明核对不会重放 apply 或 restore。
+    /// Only return copies of scripts the fake actually received, proving verification never replays apply or restore.
     ///
     /// @author kongweiguang
     fn shell_commands(&self) -> Vec<String> {
@@ -367,7 +367,7 @@ impl ReceiptSessionService {
             .clone()
     }
 
-    /// 返回每条受管命令携带的 binding，证明 stop 后恢复仍指向原 owner 与 generation。
+    /// Return the binding carried by each managed command, proving post-stop recovery still points to the original owner and generation.
     ///
     /// @author kongweiguang
     fn shell_bindings(&self) -> Vec<Option<UiSessionBinding>> {
@@ -377,7 +377,7 @@ impl ReceiptSessionService {
             .clone()
     }
 
-    /// 返回测试收到的原始输入副本，验证跳过历史不会改变已发送字节。
+    /// Return copies of raw input the test received, verifying skipped history never alters sent bytes.
     fn writes(&self) -> Vec<Vec<u8>> {
         self.writes
             .lock()
@@ -385,7 +385,7 @@ impl ReceiptSessionService {
             .clone()
     }
 
-    /// 返回单次 command-line 请求副本，用来确认用例不会把正文和 Enter 拆成两次写入。
+    /// Return copies of single command-line requests, confirming the use case never splits body and Enter into two writes.
     ///
     /// @author kongweiguang
     fn ui_command_submissions(&self) -> Vec<UiCommandLineRequest> {
@@ -395,7 +395,7 @@ impl ReceiptSessionService {
             .clone()
     }
 
-    /// 返回一次性 UI 输入命令尝试，区分确切 writer ACK、失败和未知结果且不暴露内部锁。
+    /// Return one-shot UI input command attempts, distinguishing exact writer ACK, failure, and unknown outcomes without exposing internal locks.
     ///
     /// @author kongweiguang
     fn ui_input_command_submissions(&self) -> Vec<UiTerminalCommandSubmissionRequest> {
@@ -405,7 +405,7 @@ impl ReceiptSessionService {
             .clone()
     }
 
-    /// 模拟 production gate 的精确版本资格，同时仍回显普通输入 ACK 以验证 fail-closed 历史边界。
+    /// Simulate the production gate exact-generation eligibility while still echoing plain input ACKs, verifying fail-closed history boundaries.
     ///
     /// @author kongweiguang
     async fn apply_ui_command_submission(
@@ -463,14 +463,14 @@ impl ReceiptSessionService {
     }
 }
 
-/// 用退出码或未知回执模拟受管命令的唯一真实结果，不在核对流程中合成成功。
+/// Simulate the single real outcome of managed commands with exit codes or unknown receipts, never synthesizing success in verification flows.
 #[derive(Clone, Copy)]
 enum TestShellCommandResult {
     Finished(i32),
     Unknown(crate::sessions::ShellCommandUnknownReason),
 }
 
-/// 端口转发 fake 只保留实际绑定与故障订阅，停机走生产应用服务的资源回收路径。
+/// The port-forwarding fake only keeps actual bindings and fault subscriptions; shutdown follows the production application-service resource reclamation path.
 struct RecoveryPortForwardRuntime;
 
 struct RecoveryPortForwardHandle {
@@ -481,7 +481,7 @@ struct RecoveryPortForwardHandle {
 
 #[async_trait]
 impl PortForwardRuntime for RecoveryPortForwardRuntime {
-    /// 复用请求端点建立 fake handle；测试只验证 owner 的启停，不绑定真实 socket。
+    /// Reuse requested endpoints to build fake handles; the test only verifies owner start/stop without binding real sockets.
     async fn start(
         &self,
         _id: String,
@@ -499,17 +499,17 @@ impl PortForwardRuntime for RecoveryPortForwardRuntime {
 
 #[async_trait]
 impl PortForwardRuntimeHandle for RecoveryPortForwardHandle {
-    /// 返回 fake adapter 接受的绑定端点，避免测试引入平台网络资源。
+    /// Return the binding endpoints accepted by the fake adapter, keeping tests free of platform network resources.
     fn actual_bind(&self) -> ForwardEndpoint {
         self.endpoint.clone()
     }
 
-    /// 维持无故障活动态，stop 测试仍由真实 service 取消该监控任务。
+    /// Maintain a fault-free active state; the stop test still has the real service cancel this monitoring task.
     fn subscribe_failure(&self) -> watch::Receiver<Option<PublicErrorCode>> {
         self.failures.clone()
     }
 
-    /// fake handle 没有外部资源，接受生产 stop 请求以覆盖 owner 清理和策略取消。
+    /// The fake handle holds no external resources and accepts production stop requests to cover owner cleanup and policy cancellation.
     async fn close_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
@@ -517,12 +517,12 @@ impl PortForwardRuntimeHandle for RecoveryPortForwardHandle {
 
 #[async_trait]
 impl SessionService for ReceiptSessionService {
-    /// 本测试只绑定已有 session，不创建终端。
+    /// This test only binds existing sessions and never creates terminals.
     async fn create(&self, _request: CreateSessionRequest) -> AppResult<SessionInfo> {
         unused_endpoint()
     }
 
-    /// 本测试只绑定已有 session，不创建终端。
+    /// This test only binds existing sessions and never creates terminals.
     async fn create_cancellable(
         &self,
         _request: CreateSessionRequest,
@@ -531,18 +531,18 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 提交用例只需要按显式 session ID 读取目标元数据。
+    /// The submission use case only needs target metadata read by explicit session ID.
     async fn list(&self, _filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
         self.list_calls.fetch_add(1, Ordering::SeqCst);
         Ok(vec![self.session.lock().await.clone()])
     }
 
-    /// 测试拒绝 MCP 写入用运行态 metadata 旁路重建资格。
+    /// The test refuses MCP writes that rebuild eligibility via runtime metadata bypass.
     async fn runtime_metadata(&self, _session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
         unused_endpoint()
     }
 
-    /// 统计该接口调用数，确认 MCP 历史不依赖 writer ACK 后的新 prompt 快照。
+    /// Count calls of this interface, confirming MCP history never depends on a fresh prompt snapshot after the writer ACK.
     async fn terminal_command_context(
         &self,
         _session_id: SessionId,
@@ -551,7 +551,7 @@ impl SessionService for ReceiptSessionService {
         Ok(self.command_context.lock().await.clone())
     }
 
-    /// 所有测试输入都通过下方带 receipt 的 writer 路径发送。
+    /// All test input is sent through the receipt-carrying writer path below.
     async fn write(&self, _session_id: SessionId, bytes: Vec<u8>) -> AppResult<()> {
         self.writes
             .lock()
@@ -560,7 +560,7 @@ impl SessionService for ReceiptSessionService {
         Ok(())
     }
 
-    /// 先保留原始 bytes，再返回 ack；后态可在返回前变成下一 prompt 或 Exited。
+    /// Keep raw bytes first, then return the ack; the post-state may become the next prompt or Exited before returning.
     async fn write_with_receipt(
         &self,
         session_id: SessionId,
@@ -580,7 +580,7 @@ impl SessionService for ReceiptSessionService {
             .unwrap_or_else(|| Err(AppError::unsupported("test writer has no receipt")))
     }
 
-    /// 本测试不发按键或 paste 事件。
+    /// This test sends no key or paste events.
     async fn write_input(
         &self,
         _session_id: SessionId,
@@ -589,7 +589,7 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// fake 在入口复核 session、UI owner 与 generation，验证应用用例传递精确目标身份。
+    /// The fake re-verifies session, UI owner, and generation at the entry, verifying the application use case passes exact target identity.
     ///
     /// @author kongweiguang
     async fn submit_ui_command_line(
@@ -616,7 +616,7 @@ impl SessionService for ReceiptSessionService {
         Ok(context.clone())
     }
 
-    /// 在同一 fake writer gate 复核固定 binding/context，并捕获正文与 Enter 的单次 atomic submission。
+    /// Re-verify pinned binding/context at the same fake writer gate and capture the single atomic submission of body and Enter.
     ///
     /// @author kongweiguang
     async fn write_ui_command_submission(
@@ -628,7 +628,7 @@ impl SessionService for ReceiptSessionService {
             .map(|receipt| receipt.context)
     }
 
-    /// 只把测试 fake 自己验证的同代 input 资格作为可信命令关联回执交给 application。
+    /// Hand application only same-generation input eligibility verified by the test fake itself as trusted command-association receipts.
     ///
     /// @author kongweiguang
     async fn write_ui_command_submission_with_receipt(
@@ -638,12 +638,12 @@ impl SessionService for ReceiptSessionService {
         self.apply_ui_command_submission(request).await
     }
 
-    /// 本测试不调整终端网格。
+    /// This test never resizes the terminal grid.
     async fn resize(&self, _session_id: SessionId, _size: TerminalSize) -> AppResult<()> {
         unused_endpoint()
     }
 
-    /// 本测试不生成 GPU 渲染快照。
+    /// This test never generates GPU render snapshots.
     async fn render_snapshot(
         &self,
         _session_id: SessionId,
@@ -652,7 +652,7 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 本测试不改终端调色板。
+    /// This test never changes the terminal palette.
     async fn set_palette(
         &self,
         _session_id: SessionId,
@@ -661,7 +661,7 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 本测试不改 scrollback 限额。
+    /// This test never changes scrollback limits.
     async fn set_scrollback_limit(
         &self,
         _session_id: SessionId,
@@ -670,7 +670,7 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 本测试不读取终端文本快照。
+    /// This test never reads terminal text snapshots.
     async fn plaintext_snapshot(
         &self,
         _session_id: SessionId,
@@ -679,7 +679,7 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 本测试不滚动终端视口。
+    /// This test never scrolls the terminal viewport.
     async fn scroll(
         &self,
         _session_id: SessionId,
@@ -688,7 +688,7 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 该 fake 只验证命令提交，不维护 session 绑定的渲染视口。
+    /// This fake only verifies command submission and maintains no session-bound render viewport.
     ///
     /// @author kongweiguang
     async fn scroll_ui(
@@ -699,7 +699,7 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 本测试不变更终端选择。
+    /// This test never changes terminal selection.
     async fn set_selection(
         &self,
         _session_id: SessionId,
@@ -708,12 +708,12 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 本测试不读取选择文本。
+    /// This test never reads selection text.
     async fn selected_text(&self, _session_id: SessionId) -> AppResult<Option<String>> {
         unused_endpoint()
     }
 
-    /// 本测试不搜索 scrollback。
+    /// This test never searches scrollback.
     async fn search(
         &self,
         _session_id: SessionId,
@@ -722,7 +722,7 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 本测试不创建远程重连。
+    /// This test never creates remote reconnects.
     async fn reconnect_cancellable(
         &self,
         _session_id: SessionId,
@@ -731,12 +731,12 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 本测试不关闭运行时会话。
+    /// This test never closes runtime sessions.
     async fn close(&self, _session_id: SessionId) -> AppResult<()> {
         unused_endpoint()
     }
 
-    /// 本测试不等待关闭 deadline。
+    /// This test never waits for close deadlines.
     async fn close_until(
         &self,
         _session_id: SessionId,
@@ -745,17 +745,17 @@ impl SessionService for ReceiptSessionService {
         unused_endpoint()
     }
 
-    /// 本测试不关闭应用会话集合。
+    /// This test never closes application session sets.
     async fn close_all(&self) -> AppResult<()> {
         unused_endpoint()
     }
 
-    /// 复用可控 watch，确保提示符先于订阅到达时仍能从当前快照恢复。
+    /// Reuse the controllable watch, ensuring recovery from the current snapshot still works when the prompt arrives before subscription.
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         Ok(SessionSubscription::from_receiver(self.changes.subscribe()))
     }
 
-    /// 用预设结果驱动受管 shell 调用，并可使指定探针的 D 与 B 分离。
+    /// Drive managed shell calls with preset results, optionally separating D and B for specified probes.
     ///
     /// @author kongweiguang
     async fn execute_shell_command(
@@ -798,7 +798,7 @@ impl SessionService for ReceiptSessionService {
     }
 }
 
-/// 把实际提交用例装配到内存 ports，未涉及的服务依赖采用失败闭合测试 adapter。
+/// Assemble the actual submission use case onto in-memory ports; uninvolved service dependencies use fail-closed test adapters.
 fn commands_service(
     history: Arc<CapturingHistoryRepository>,
     sessions: Arc<ReceiptSessionService>,
@@ -812,7 +812,7 @@ fn commands_service(
     )
 }
 
-/// 为代理恢复场景装配唯一 UI SSH binding、真实应用服务与隔离的转发 adapter。
+/// Assemble the unique UI SSH binding, real application services, and isolated forwarding adapter for proxy-recovery scenarios.
 ///
 /// @author kongweiguang
 struct ProxyRecoveryFixture {
@@ -823,7 +823,7 @@ struct ProxyRecoveryFixture {
     forward_id: String,
 }
 
-/// 创建无网络副作用的 remote-dynamic 转发，测试只验证生产应用层的 owner 生命周期。
+/// Create remote-dynamic forwarding without network side effects; the test only verifies production application-layer owner lifecycle.
 ///
 /// @author kongweiguang
 async fn proxy_recovery_fixture() -> ProxyRecoveryFixture {
@@ -897,7 +897,7 @@ async fn proxy_recovery_fixture() -> ProxyRecoveryFixture {
     }
 }
 
-/// 先取得真实 Applied 回执，再经生产 stop 清理转发，以覆盖隧道停止后的恢复边界。
+/// First obtain the real Applied receipt, then clean the forwarding through production stop, covering recovery boundaries after tunnel stop.
 ///
 /// @author kongweiguang
 async fn stop_after_confirmed_proxy_apply(fixture: &ProxyRecoveryFixture) {
@@ -932,7 +932,7 @@ async fn stop_after_confirmed_proxy_apply(fixture: &ProxyRecoveryFixture) {
     );
 }
 
-/// 停止原转发后仍能核对并恢复同一 UI session generation，不依赖活动 forward 列表。
+/// After stopping the original forward, verification and recovery of the same UI session generation still work without depending on the active forward list.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -992,7 +992,7 @@ async fn stopped_forward_keeps_same_binding_recovery_available() {
     );
 }
 
-/// 代理回读等待 D 之后的 B，且每个探针结束后都重新等待同一会话的下一提示符。
+/// Proxy readback waits for B after D, and after each probe finishes waits again for the next prompt of the same session.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1044,7 +1044,7 @@ async fn proxy_recovery_waits_for_each_prompt_after_command_completion() {
     assert_eq!(fixture.sessions.shell_commands().len(), 7);
 }
 
-/// 最后一个探针完成后仍要等 B，避免调用方收到 Applied 时终端尚未回到可操作状态。
+/// After the final probe completes, still wait for B so callers never receive Applied before the terminal returns to an operable state.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1087,7 +1087,7 @@ async fn proxy_recovery_waits_for_prompt_after_final_probe() {
     assert!(fixture.sessions.command_context.lock().await.prompt_ready);
 }
 
-/// active 探针完成后的等待中一旦有新输入，整条回读链立即停止，不向新提示符发送 backups 探针。
+/// Once new input appears while waiting after the active probe finishes, the whole readback chain stops immediately without sending backups probes to the new prompt.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1131,7 +1131,7 @@ async fn proxy_recovery_stops_after_input_changes_during_active_probe() {
     assert_eq!(fixture.sessions.shell_commands().len(), 4);
 }
 
-/// active 探针回执未知时保留原事务，不把后续只读命令发到可能已变化的 shell。
+/// When the active probe receipt is unknown, keep the original transaction; never send subsequent read-only commands to a possibly changed shell.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1164,7 +1164,7 @@ async fn proxy_recovery_stops_after_unknown_active_probe() {
     assert_eq!(fixture.sessions.shell_commands().len(), 4);
 }
 
-/// 用户在等待下一提示符期间输入后，旧回读不得向变化过的终端注入探针。
+/// After the user types while waiting for the next prompt, the stale readback must never inject probes into the changed terminal.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1195,7 +1195,7 @@ async fn proxy_recovery_does_not_probe_after_input_changes_while_waiting() {
     assert_eq!(fixture.sessions.shell_commands().len(), 1);
 }
 
-/// 等待提示符时取消不会提交探针，未知事务仍保留供之后核对。
+/// Cancellation while waiting for the prompt never submits probes; unknown transactions remain for later verification.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1265,7 +1265,7 @@ async fn proxy_recovery_refuses_a_different_session_generation_without_shell_wri
     assert_eq!(fixture.sessions.shell_commands().len(), 1);
 }
 
-/// Unknown 回执只运行一次原事务 probe；不得自动重放 apply 或 restore shell 脚本。
+/// Unknown receipts run the original transaction probe only once; apply or restore shell scripts must never be auto-replayed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1302,14 +1302,14 @@ async fn unknown_proxy_recovery_probes_original_transaction_without_replay() {
     );
 }
 
-/// 生成缺席路径对应的清晰错误，防止测试 stub 静默伪造业务成功。
+/// Generate clear errors for absent paths, preventing test stubs from silently forging business success.
 fn unused_endpoint<T>() -> AppResult<T> {
     Err(AppError::unsupported(
         "unused command submission test endpoint",
     ))
 }
 
-/// 为 UI 历史回归测试构造与缓存 context 一致的绑定和显式 Enter 事件。
+/// Build bindings consistent with the cached context plus explicit Enter events for the UI history regression test.
 ///
 /// @author kongweiguang
 fn ui_input(
@@ -1329,7 +1329,7 @@ fn ui_input(
     }
 }
 
-/// 只有同一 UI binding/context 的完整 writer ACK 才写入 User 历史。
+/// Only complete writer ACKs of the same UI binding/context are written into User history.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1407,7 +1407,7 @@ async fn ui_typed_submission_history_requires_proven_writer_ack() {
     assert_eq!(submissions[0].input.expected_context, Some(expected));
 }
 
-/// Shell integration 不可用时命令仍可发送，但正文没有足够证据写入历史。
+/// Commands can still be sent when shell integration is unavailable, but the body lacks sufficient evidence for history.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1457,7 +1457,7 @@ async fn ui_typed_submission_history_skips_untrusted_shell_context() {
     assert_eq!(sessions.ui_input_command_submissions().len(), 1);
 }
 
-/// prompt epoch 在排队期间变化但 input generation 未变时，writer 可发输入却不能证明旧正文关联。
+/// When the prompt epoch changes during queueing but the input generation does not, the writer may send input yet cannot prove old-body association.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1513,7 +1513,7 @@ async fn ui_typed_submission_history_skips_stale_prompt_projection() {
     assert_eq!(sessions.ui_input_command_submissions().len(), 1);
 }
 
-/// 关闭历史记录策略只跳过辅助记录，不改变单次结构化终端提交。
+/// A disabled history policy only skips auxiliary recording, never altering the single structured terminal submission.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1561,7 +1561,7 @@ async fn ui_typed_submission_history_respects_record_opt_out() {
     assert_eq!(sessions.ui_input_command_submissions().len(), 1);
 }
 
-/// 历史仓储失败只进入独立回执，不会改写已成功的终端 writer ACK。
+/// History repository failure only enters its own receipt and never rewrites an already successful terminal writer ACK.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1621,7 +1621,7 @@ async fn ui_typed_submission_history_failure_is_separate_from_writer_success() {
     assert_eq!(sessions.ui_input_command_submissions().len(), 1);
 }
 
-/// writer 返回未知结果时不追加历史，也不由 application 进行重试或重放。
+/// When the writer returns unknown outcome, no history is appended and application neither retries nor replays.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1673,7 +1673,7 @@ async fn ui_typed_submission_history_skips_unknown_writer_outcome() {
     assert_eq!(sessions.ui_input_command_submissions().len(), 1);
 }
 
-/// writer 已完成 ACK 但调用被取消时保留单次发送结果，不触碰历史仓储或重放输入。
+/// When the writer already ACKed but the call is cancelled, keep the single-send result without touching the history repository or replaying input.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1730,7 +1730,7 @@ async fn ui_typed_submission_history_skips_when_cancelled_after_writer_ack() {
     assert_eq!(sessions.ui_input_command_submissions().len(), 1);
 }
 
-/// 安全正文过滤继续由既有 record_history 执行，不把凭据样式命令送进仓储。
+/// Safe-body filtering continues through the existing record_history, never sending credential-styled commands into the repository.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1783,7 +1783,7 @@ async fn ui_typed_submission_history_keeps_sensitive_filter() {
     assert_eq!(sessions.ui_input_command_submissions().len(), 1);
 }
 
-/// 快命令在 writer ACK 前已切到新 prompt 并退出，历史仍使用输入时的 receipt 与目标。
+/// Fast commands that already switched to a new prompt and exited before the writer ACK still use the input-time receipt and target for history.
 #[tokio::test]
 async fn mcp_write_records_original_admission_after_fast_prompt_and_exit() {
     let session_id = super::session_id();
@@ -1843,7 +1843,7 @@ async fn mcp_write_records_original_admission_after_fast_prompt_and_exit() {
     assert_eq!(session_service.writes(), vec![payload.as_bytes().to_vec()]);
 }
 
-/// default adapter 无 trusted admission 时仍发送原文，但不能生成 Tool 历史。
+/// The default adapter still sends original text without trusted admission, but cannot generate Tool history.
 #[tokio::test]
 async fn mcp_write_preserves_bytes_without_admission_and_skips_history() {
     let session_id = super::session_id();
@@ -1885,7 +1885,7 @@ async fn mcp_write_preserves_bytes_without_admission_and_skips_history() {
     assert_eq!(session_service.writes(), vec![payload.as_bytes().to_vec()]);
 }
 
-/// 部分写入或 flush 结果未知时保留 writer 的 OutcomeUnknown，绝不追加历史。
+/// On partial writes or unknown flush results, keep the writer OutcomeUnknown and never append history.
 #[tokio::test]
 async fn mcp_write_does_not_record_an_unknown_writer_outcome() {
     let session_id = super::session_id();
@@ -1927,7 +1927,7 @@ async fn mcp_write_does_not_record_an_unknown_writer_outcome() {
     assert_eq!(session_service.writes(), vec![payload.as_bytes().to_vec()]);
 }
 
-/// session 与 admission 的 owner 不符时保留已完成原文写入，但跳过错误归属的历史。
+/// When session and admission owners mismatch, keep the completed original-text write but skip the misattributed history.
 #[tokio::test]
 async fn mcp_write_rejects_metadata_with_a_different_admission_owner() {
     let session_id = super::session_id();
@@ -1968,7 +1968,7 @@ async fn mcp_write_rejects_metadata_with_a_different_admission_owner() {
     assert_eq!(session_service.writes(), vec![payload.as_bytes().to_vec()]);
 }
 
-/// 普通命令无需推断 prompt 状态，但必须把正文与 Enter 交给一次绑定代次的 writer 请求。
+/// Plain commands need no prompt-state inference, but must hand body and Enter to one writer request of the bound generation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2032,7 +2032,7 @@ async fn ui_command_submission_uses_one_generation_bound_writer_request() {
     );
 }
 
-/// 代次变化由原子 writer gate 拒绝后，不记录历史也不回退到无绑定的 raw write。
+/// Once generation change is rejected by the atomic writer gate, record no history and never fall back to unbound raw writes.
 ///
 /// @author kongweiguang
 #[tokio::test]

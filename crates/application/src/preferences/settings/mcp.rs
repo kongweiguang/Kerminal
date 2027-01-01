@@ -1,4 +1,4 @@
-//! MCP 监听设置及无秘密的持久化契约。
+//! MCP listening settings and a non-secret, persistent contract.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AppError, AppResult};
 
-/// 控制实际监听范围；本机 Agent 始终通过回环地址访问同一服务。
+/// Controls the actual listening range; the local agent always accesses the same service via the loopback address.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum McpBindMode {
@@ -15,20 +15,20 @@ pub enum McpBindMode {
     Lan,
 }
 
-/// 仅保留 Vault 引用，不把局域网令牌正文放入普通设置文件。
+/// Only the Vault references should be retained. The local network token information should not be included in the regular configuration files.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct McpSettings {
     pub bind_mode: McpBindMode,
     pub port: u16,
     pub token_ref: Option<String>,
-    /// 用户手动启动/停止时固化的下次启动意图；Agent 按需启动不修改它。
+    /// The next startup intention that is determined based on user manual activation/deactivation actions. Agents start up when needed, without modifying this intention.
     #[serde(default)]
     pub auto_start: bool,
 }
 
 impl Default for McpSettings {
-    /// 旧文件缺少本节时保持既有本机入口，不在读取时创建令牌。
+    /// When old files are missing certain sections, the existing local entries remain intact. Tokens are not generated during the reading process.
     fn default() -> Self {
         Self {
             bind_mode: McpBindMode::Loopback,
@@ -40,7 +40,7 @@ impl Default for McpSettings {
 }
 
 impl McpSettings {
-    /// 用户输入端口必须是确定的监听端口；零仅用于内部临时测试 listener。
+    /// The user-defined port must be a valid listening port. The value zero is only used for internal temporary testing purposes.
     pub fn validated(self) -> AppResult<Self> {
         if self.port == 0 {
             return Err(AppError::invalid("MCP 端口需要在 1 到 65535 之间"));

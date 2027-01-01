@@ -1,4 +1,4 @@
-//! 应用错误码与脱敏边界契约。
+//! Application error codes and masking boundary contracts.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::{error::Error, io};
 
 use kerminal_application::{AppError, PublicErrorCode};
 
-/// 底层诊断 cause 保留供内部审计，但 Display/Debug 不回传原始错误文本。
+/// The underlying diagnostic causes are retained for internal audits purposes. However, no original error messages are returned during display/debug operations.
 #[test]
 fn infrastructure_error_retains_source_without_displaying_it() {
     let error = AppError::infrastructure_with_source(
@@ -20,7 +20,7 @@ fn infrastructure_error_retains_source_without_displaying_it() {
     assert!(error.source().is_some());
 }
 
-/// 配置损坏错误不冒充宿主当前恢复状态，状态需由 recovery result 单独表达。
+/// The configuration corruption error does not represent the current recovery status of the host. The status should be expressed separately by `recovery result`.
 #[test]
 fn corrupt_configuration_message_does_not_claim_recovery_state() {
     let error = AppError::configuration_corrupt("settings");
@@ -29,7 +29,7 @@ fn corrupt_configuration_message_does_not_claim_recovery_state() {
     assert_eq!(error.public_message(), "配置文件损坏，需要恢复");
 }
 
-/// 未知提交结果必须有独立稳定码，避免调用方将其误当成可安全回滚的确定失败。
+/// The unknown commit result must have a unique and stable code. This helps to prevent the caller from mistakenly assuming that the operation can be safely rolled back, leading to an incorrect determination of failure.
 #[test]
 fn unknown_commit_result_has_stable_code_and_retains_source() {
     let error = AppError::outcome_unknown_with_source(
@@ -44,7 +44,7 @@ fn unknown_commit_result_has_stable_code_and_retains_source() {
     assert!(!format!("{error:?}").contains("private staging detail"));
 }
 
-/// 专用远端断线分类保留 source，但外部错误码维持兼容且不泄露底层连接文案。
+/// For dedicated remote connection failures, the source information is retained. However, the external error codes remain unchanged to ensure compatibility and prevent disclosure of underlying connection details.
 ///
 /// @author kongweiguang
 #[test]
@@ -63,7 +63,7 @@ fn retryable_remote_disconnect_is_typed_and_redacted() {
     );
 }
 
-/// 通用错误、显式取消和包装后的诊断错误都不能冒充专用重连信号。
+/// General errors, explicit cancellations, and packaged diagnostic errors cannot impersonate the dedicated reconnect signal.
 ///
 /// @author kongweiguang
 #[test]

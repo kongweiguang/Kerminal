@@ -1,4 +1,4 @@
-//! Agent Launcher 选择解析和配置刷新契约。
+//! The Agent Launcher selects to parse and refresh the contract.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-// Windows 分支的显式 shell 契约只在 Windows 用例中构造；按平台导入避免其它平台告警。
+// The explicit shell contract for the Windows branch is only constructed in the Windows use case; importing by platform prevents alerts on other platforms.
 use kerminal_application::{
     AppError, AppResult, PreferencesService,
     agents::{
@@ -34,7 +34,7 @@ use kerminal_domain::{
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 
-/// 测试设置及其 revision 共用一把锁，模拟应用层 CAS 而不接触正式配置根。
+/// The test settings and their revisions share the same lock mechanism. This simulates the CAS mechanism at the application layer, without affecting the official configuration at the root level.
 #[derive(Default)]
 struct MemorySettingsState {
     settings: Option<SettingsSnapshot>,
@@ -43,14 +43,14 @@ struct MemorySettingsState {
     conflicting_settings: Option<SettingsSnapshot>,
 }
 
-/// 用内存配置仓储模拟桌面进程中的共享设置服务，保证测试不会读写正式数据根。
+/// The storage system uses memory configurations to simulate sharing settings in desktop processes, ensuring that tests do not read or write actual data.
 #[derive(Default)]
 struct MemoryConfigurationRepository {
     settings: RwLock<MemorySettingsState>,
 }
 
 impl MemoryConfigurationRepository {
-    /// 替换测试配置源并推进 revision，以模拟外部文件编辑后的新设置快照。
+    /// Replace the test configuration source and advance the revision, to simulate the new settings snapshot after editing the external file.
     async fn replace_settings(&self, settings: &SettingsSnapshot) {
         let mut state = self.settings.write().await;
         state.settings = Some(settings.clone());
@@ -58,12 +58,12 @@ impl MemoryConfigurationRepository {
         state.revision = Some(test_revision(state.generation));
     }
 
-    /// 在下一次保存前提交一份并发设置，验证 CAS 不会覆盖刚刚完成的用户修改。
+    /// Please submit the concurrency settings before the next save operation. This will ensure that the CAS mechanism does not override any changes made by the user so far.
     async fn conflict_next_save_with(&self, settings: &SettingsSnapshot) {
         self.settings.write().await.conflicting_settings = Some(settings.clone());
     }
 
-    /// 读取测试保存后的完整设置，确认选择用例没有覆盖其他用户字段。
+    /// Read the complete settings saved during testing, and ensure that the selected use cases do not cover other user fields.
     async fn saved_settings(&self) -> Option<SettingsSnapshot> {
         self.settings.read().await.settings.clone()
     }
@@ -71,7 +71,7 @@ impl MemoryConfigurationRepository {
 
 #[async_trait]
 impl SettingsRepository for MemoryConfigurationRepository {
-    /// 返回直接注入的应用投影，测试不再借助 TOML 模拟持久化边界。
+    /// Return to the application projection that was directly injected into the system. The testing now avoids using TOML to simulate persistence boundaries.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         let state = self.settings.read().await;
         Ok(VersionedSettings {
@@ -80,7 +80,7 @@ impl SettingsRepository for MemoryConfigurationRepository {
         })
     }
 
-    /// 使用读取时的 revision 保存完整 typed 快照，模拟设置仓储的原子 CAS 边界。
+    /// Use the revision during reading to save a complete typed snapshot, simulating the atomic CAS boundary of the storage setting.
     async fn save_settings(
         &self,
         settings: SettingsSnapshot,
@@ -106,7 +106,7 @@ impl SettingsRepository for MemoryConfigurationRepository {
     }
 }
 
-/// 测试 revision 只用于比较先后，不模拟磁盘摘要或真实配置内容。
+/// The testing of revisions is solely used for comparing different versions of files, and does not simulate actual disk contents or real-world configuration settings.
 /// @author kongweiguang
 fn test_revision(generation: u64) -> ConfigRevision {
     ConfigRevision::from_sha256(format!("agent-launcher-test-{generation}"))
@@ -114,7 +114,7 @@ fn test_revision(generation: u64) -> ConfigRevision {
 
 #[async_trait]
 impl ConfigurationRepository for MemoryConfigurationRepository {
-    /// 测试配置始终可写，且不涉及正式配置目录或凭据恢复状态。
+    /// The test configuration can be modified at any time, and it does not involve any formal configuration files or credential restoration processes.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationRecoveryState {
             mode: ConfigurationMode::ReadWrite,
@@ -122,7 +122,7 @@ impl ConfigurationRepository for MemoryConfigurationRepository {
         }
     }
 
-    /// 原文配置编辑不属于 launcher 测试范围，设置读取统一走 typed settings port。
+    /// The editing of original configurations is not part of the launcher testing process. All configuration settings are transmitted via the typed settings port.
     async fn read(&self, path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         let _ = path;
         Err(AppError::unsupported(
@@ -130,7 +130,7 @@ impl ConfigurationRepository for MemoryConfigurationRepository {
         ))
     }
 
-    /// 测试不会通过 PreferencesService 写配置；返回明确错误，避免假装持久化成功。
+    /// The test will not succeed when configuring PreferencesService; a clear error message will be returned to avoid pretending that the persistence process was successful.
     async fn write(
         &self,
         _path: ConfigDocumentPath,
@@ -142,7 +142,7 @@ impl ConfigurationRepository for MemoryConfigurationRepository {
         ))
     }
 
-    /// 测试仓储无配置指南播种行为，只用于满足可见恢复状态契约。
+    /// Test the seeding behavior in an unconfigured storage environment, solely to ensure compliance with the contract regarding visible recovery status.
     fn configuration_guide_status(&self) -> ConfigurationGuideStatus {
         ConfigurationGuideStatus::Current
     }
@@ -150,22 +150,22 @@ impl ConfigurationRepository for MemoryConfigurationRepository {
 
 #[async_trait]
 impl ProfileRepository for MemoryConfigurationRepository {
-    /// 测试仓储无显式 profile，让 shell 解析走单独注入的确定性平台 provider。
+    /// The testing warehouse does not have an explicit profile. Instead, the shell parsing is handled by a separately injected deterministic platform provider.
     async fn list_profiles(&self) -> AppResult<Vec<TerminalProfile>> {
         Ok(Vec::new())
     }
 
-    /// Launcher 测试不编辑 profile，返回空 CAS 列表。
+    /// During the Launcher testing process, no profile settings are modified. As a result, an empty CAS list is returned.
     async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
         Ok(Vec::new())
     }
 
-    /// Launcher 测试没有持久化 profile，按普通缺失处理。
+    /// The Launcher test does not involve persisting any profiles. It is treated as a normal failure situation.
     async fn get_profile(&self, _id: &str) -> AppResult<Option<VersionedProfile>> {
         Ok(None)
     }
 
-    /// 测试中的配置来源是只读设置快照，不伪造 profile 保存成功。
+    /// The configuration used in the test comes from a read-only snapshot. No profile was forged during the save process.
     async fn save_profile(
         &self,
         _draft: ProfileDraft,
@@ -176,7 +176,7 @@ impl ProfileRepository for MemoryConfigurationRepository {
         ))
     }
 
-    /// Launcher 测试不删除 profile。
+    /// The Launcher test does not delete the profile.
     async fn delete_profile(
         &self,
         _id: &str,
@@ -187,7 +187,7 @@ impl ProfileRepository for MemoryConfigurationRepository {
         ))
     }
 
-    /// Launcher 测试不切换默认 profile。
+    /// The Launcher test does not involve switching between different default profiles.
     async fn set_default_profile(
         &self,
         _id: &str,
@@ -207,7 +207,7 @@ struct TestShellProvider {
 
 #[cfg(windows)]
 impl TestShellProvider {
-    /// 把 Profile argv 固定在 fake 中，验证 Agent 仅变换启动副本而不修改普通终端配置。
+    /// Fixed the Profile argv value in the fake configuration. This ensures that the Agent only modifies the startup parameters, without altering the normal terminal settings.
     ///
     /// @author kongweiguang
     fn new(program: &'static str, args: &[&str]) -> Self {
@@ -220,7 +220,7 @@ impl TestShellProvider {
 
 #[cfg(windows)]
 impl DefaultLocalShellProvider for TestShellProvider {
-    /// 为 Windows 分支提供显式 shell 名称，避免测试探测或依赖机器安装状态。
+    /// Provide an explicit shell name for the Windows branch, to avoid issues related to test detections or dependencies on machine installation status.
     ///
     /// @author kongweiguang
     fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
@@ -233,7 +233,7 @@ impl DefaultLocalShellProvider for TestShellProvider {
     }
 }
 
-/// 构造包含一个已选择自定义定义的有效设置快照。
+/// Construct a snapshot that includes the valid settings defined by the selected custom definition.
 /// @author kongweiguang
 fn selected_custom(id: &str, name: &str, command: &str) -> SettingsSnapshot {
     SettingsSnapshot {
@@ -249,8 +249,10 @@ fn selected_custom(id: &str, name: &str, command: &str) -> SettingsSnapshot {
     }
 }
 
-/// 保留各 CLI 的启动语义：Codex/Claude 使用完整权限参数，Pi 信任受管 session 的项目配置，
-/// Windows 上另以 regular TUI 模式启动，避免 ConPTY 吞掉鼠标模式后滚轮退化成方向键。
+/// The startup semantics of each CLI are preserved as follows: Codex/Claude uses full permission
+/// parameters: Pi trusts the project configuration of managed sessions. On Windows, it operates in
+/// regular TUI mode, preventing ConPTY from causing the mouse wheel to become ineffective as a
+/// direction indicator.
 #[test]
 fn builtin_launcher_preserves_provider_permission_modes() {
     let mut settings = SettingsSnapshot::default();
@@ -276,14 +278,14 @@ fn builtin_launcher_preserves_provider_permission_modes() {
 
     settings.agent_launcher.selected_agent_key = "builtin:pi".to_owned();
     let pi = resolve_agent_launcher(&settings).expect("Pi launcher resolves");
-    // Windows 的 ConPTY 不转发 DEC 鼠标跟踪模式，Pi 必须用 regular 模式把历史交给终端 scrollback。
+    // Windows’ ConPTY does not forward DEC mouse tracking data. Therefore, Pi must use the regular mode to send the historical data to the terminal’s scrollback mechanism.
     #[cfg(windows)]
     assert_eq!(pi.args, ["--approve", "--tui-mode", "regular"]);
     #[cfg(not(windows))]
     assert_eq!(pi.args, ["--approve"]);
 }
 
-/// 技术提示复用冻结 argv：菜单显示的参数必须与实际启动一致，避免两处各自维护造成漂移。
+/// Technical tip: It is important to ensure that the parameters displayed in the menu are consistent with those used during actual execution. This helps prevent discrepancies caused by separate maintenance efforts in different places.
 #[test]
 fn builtin_command_lines_match_launch_argv() {
     assert_eq!(
@@ -305,7 +307,7 @@ fn builtin_command_lines_match_launch_argv() {
     assert_eq!(builtin_launch_command_line(AgentProvider::Custom), None);
 }
 
-/// Custom 命令只做安全 argv 分词，命令替换语法作为普通参数原样保留。
+/// The Custom command only performs security-related processing on the argv data. The syntax for command replacement is retained as a regular parameter.
 #[cfg(not(windows))]
 #[test]
 fn custom_launcher_parses_arguments_without_shell_evaluation() {
@@ -330,7 +332,7 @@ fn custom_launcher_parses_arguments_without_shell_evaluation() {
     );
 }
 
-/// 坏引号和 NUL 必须显式失败，不能回退到 Codex 或另一个定义。
+/// Bad quotation marks and NULs must fail explicitly; they cannot be reverted to Codex or another definition.
 #[cfg(not(windows))]
 #[test]
 fn invalid_custom_command_does_not_fallback() {
@@ -349,7 +351,7 @@ fn invalid_custom_command_does_not_fallback() {
     assert!(resolve_agent_launcher(&nul).is_err());
 }
 
-/// Agent PowerShell 派生 argv 会移除所有真实可匹配的 NoExit 缩写，同时保留普通 profile 开关和原始脚本文本。
+/// The PowerShell agent-derived argv removes any actual matches for the “NoExit” abbreviation, while retaining all normal profile settings and the original script text.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -411,7 +413,7 @@ async fn windows_custom_launcher_exits_after_command_and_preserves_profile() {
     );
 }
 
-/// cmd 的受管 Agent 命令使用 /c，让 CLI 退出时连同承载它的 shell 一起结束。
+/// The managed Agent commands using the CMD protocol use the /c parameter. This ensures that when the CLI exits, the shell in which it runs also terminates along with it.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -448,7 +450,7 @@ async fn windows_custom_cmd_uses_exit_after_command() {
     );
 }
 
-/// 不认识的 Windows shell 不猜测通用命令开关或注入未经确认的执行方言。
+/// Do not use the Windows shell if you don’t know it well. Avoid using generic command switches, and refrain from injecting unverified execution commands.
 #[cfg(windows)]
 #[tokio::test]
 async fn windows_custom_launcher_rejects_unknown_profile_shell() {
@@ -470,7 +472,7 @@ async fn windows_custom_launcher_rejects_unknown_profile_shell() {
     assert!(resolver.resolve_selected().await.is_err());
 }
 
-/// 每次新建都重新读取偏好，使配置文件外部修改只影响后续会话。
+/// Each time a new session is created, the preferences are read again. Therefore, modifications made outside of the configuration file only affect subsequent sessions.
 #[cfg(not(windows))]
 #[tokio::test]
 async fn launch_resolver_observes_latest_settings_without_caching() {
@@ -506,7 +508,7 @@ async fn launch_resolver_observes_latest_settings_without_caching() {
     assert_eq!(second.args, ["--two"]);
 }
 
-/// 普通选项和 Debug 不带自定义命令；只有本地展示读取器按精确 key 返回原文。
+/// For the regular options and Debug mode, no custom commands are required. The reader only displays the original text when a specific key is pressed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -582,14 +584,14 @@ async fn launcher_catalog_contains_safe_configured_options() {
     ));
 }
 
-/// 记录固定 builtin 的探测调用，确认目录快照不会为 Custom 伪造安装状态。
+/// Record the fixed built-in detection calls to ensure that the directory snapshot does not falsify the installation status for Custom purposes.
 #[derive(Default)]
 struct RecordingLauncherInstallationProbe {
     checked_commands: Mutex<Vec<String>>,
 }
 
 impl AgentLauncherInstallationProbe for RecordingLauncherInstallationProbe {
-    /// 测试探测器只回报预设存在的 Codex 命令，不启动任何外部进程。
+    /// The test detector only reports the presence of Codex commands that are predefined. It does not initiate any external processes.
     fn is_installed(&self, command: &str, _cancellation: &CancellationToken) -> AppResult<bool> {
         self.checked_commands
             .lock()
@@ -599,7 +601,7 @@ impl AgentLauncherInstallationProbe for RecordingLauncherInstallationProbe {
     }
 }
 
-/// 安装快照映射固定 builtin 结果，且 Custom 始终没有可推断的安装状态。
+/// The snapshot mapping is installed and fixed as a builtin result. Additionally, the "Custom" option never results in an inferred installation state.
 #[tokio::test]
 async fn launcher_catalog_reports_builtin_installation_only() {
     let repository = Arc::new(MemoryConfigurationRepository::default());
@@ -637,7 +639,7 @@ async fn launcher_catalog_reports_builtin_installation_only() {
     );
 }
 
-/// 保存 Launcher 选择时只改一个字段，并将已读取的设置 revision 用作 CAS token。
+/// When saving the Launcher configuration, only one field needs to be modified. The previously read setting revision will be used as the CAS token.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -663,7 +665,7 @@ async fn launcher_selection_cas_preserves_other_settings() {
     assert_eq!(catalog.selected_key.as_str(), "builtin:claude");
 }
 
-/// CAS 冲突不覆盖外部编辑，也不把失败的选择报告成已保存。
+/// CAS conflicts do not override any external edits, and the failed choices are not reported as having been saved.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -689,7 +691,7 @@ async fn launcher_selection_conflict_preserves_saved_settings() {
     assert_eq!(repository.saved_settings().await, Some(concurrent));
 }
 
-/// 显式 key 覆盖本次新建选择；若 Custom 已从最新配置删除，则必须失败而不回退。
+/// The explicit key will override the newly selected option. If the "Custom" option has been removed from the latest configuration, it must fail without falling back to the previous state.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]

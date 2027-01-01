@@ -1,4 +1,4 @@
-//! 文件化片段与工作流的 revision-aware 用例。
+//! Document the use cases that are revision-aware for both fragments and workflows.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_domain::{
 
 use super::{AppError, AppResult, CommandsService, apply_workflow_update, validate_catalog_id};
 
-/// 文件化定义与原始内容 revision 绑定，外部编辑后旧界面草稿必须冲突。
+/// The documented definitions are linked to the original content’s revisions. Any changes made by external users must result in conflicts with the old interface drafts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VersionedCommandDefinition<T> {
     pub definition: T,
@@ -20,7 +20,7 @@ pub struct VersionedCommandDefinition<T> {
 }
 
 impl CommandsService {
-    /// 打开片段时把原始内容 revision 一并交给界面，用于后续 CAS 写入。
+    /// When the segment is opened, the original content along with its version number are sent to the interface, for subsequent writing by CAS.
     pub async fn get_user_snippet_versioned(
         &self,
         snippet_id: String,
@@ -29,7 +29,7 @@ impl CommandsService {
         self.snippets.get_user_versioned(snippet_id).await
     }
 
-    /// 按打开时 revision 保存片段，外部编辑已变更文件时保留新文件并提示重载。
+    /// When the button is clicked, the revised version of the file will be saved. If the external editor makes changes to the file, a new version of the file will be retained, and a prompt will appear to reload the updated file.
     pub async fn save_snippet_versioned(
         &self,
         definition: SnippetDefinition,
@@ -44,7 +44,7 @@ impl CommandsService {
             .await
     }
 
-    /// 使用打开时的 revision 删除片段，陈旧界面不会移除编辑器刚更新的文件。
+    /// Using the revision in which the segment was opened for deletion means that outdated segments will still remain, and the editor will not remove the files that have just been updated.
     pub async fn delete_snippet_versioned(
         &self,
         snippet_id: String,
@@ -56,7 +56,7 @@ impl CommandsService {
             .await
     }
 
-    /// 编辑工作流时返回文件 revision，保存时可检测 TOML 编辑器的并发更新。
+    /// When editing workflow, the file’s revision number is returned. This allows for detection of concurrent updates by the TOML editor during the saving process.
     pub async fn get_workflow_versioned(
         &self,
         workflow_id: String,
@@ -65,7 +65,7 @@ impl CommandsService {
         self.workflows.get_versioned(workflow_id).await
     }
 
-    /// 校验完整定义后按期望 revision 创建或替换工作流文件。
+    /// After completing the definition, create or replace the workflow files using the desired revision.
     pub async fn save_workflow_versioned(
         &self,
         workflow: CommandWorkflow,
@@ -78,7 +78,7 @@ impl CommandsService {
             .await
     }
 
-    /// 更新工作流时验证步骤仍属于打开时的定义，并在写入时再次执行内容 CAS。
+    /// When updating the workflow, the verification steps remain unchanged from their initial definition. The actual execution of these steps occurs during the writing process.
     pub async fn update_workflow_versioned(
         &self,
         request: WorkflowUpdateRequest,
@@ -116,7 +116,7 @@ impl CommandsService {
             .await
     }
 
-    /// 只有具备同一内容 revision 的 UI 草稿可以删除现有工作流。
+    /// Only UI drafts with the same revision can be deleted from the existing workflow.
     pub async fn delete_workflow_versioned(
         &self,
         workflow_id: String,
@@ -129,7 +129,7 @@ impl CommandsService {
     }
 }
 
-/// 将同一领域工作流校验用于有版本保存入口，避免 UI 与旧保存入口形成不同规则。
+/// Apply workflow validation for tasks in the same domain, with versioning support for saved entries. This ensures that the UI rules are consistent with those of the old saving interface.
 fn validate_workflow_definition(workflow: &CommandWorkflow) -> AppResult<()> {
     let steps = workflow
         .steps

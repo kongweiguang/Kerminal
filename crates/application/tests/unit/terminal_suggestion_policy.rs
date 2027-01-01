@@ -10,7 +10,7 @@ use kerminal_domain::{
     identity::{PaneId, SessionId, TabId},
 };
 
-/// 使用固定 UI binding 构造查询，避免把候选规则测试与真实终端生命周期耦合。
+/// Build queries with a fixed UI binding so candidate-rule tests stay decoupled from the real terminal lifecycle.
 fn query(input: &str, mode: SuggestionQueryMode) -> TerminalSuggestionQuery {
     TerminalSuggestionQuery {
         binding: UiSessionBinding {
@@ -33,7 +33,7 @@ fn query(input: &str, mode: SuggestionQueryMode) -> TerminalSuggestionQuery {
     }
 }
 
-/// 不信任 provider 给出的后缀，测试用错误值确认终端根据替换文本独立计算。
+/// Do not trust the suffix given by the provider; the test uses wrong values to confirm the terminal computes independently from the replacement text.
 fn candidate(id: &str, replacement: &str, start: usize, end: usize) -> CommandSuggestionCandidate {
     CommandSuggestionCandidate {
         id: id.to_owned(),
@@ -57,7 +57,7 @@ fn candidate(id: &str, replacement: &str, start: usize, end: usize) -> CommandSu
     }
 }
 
-/// 两种范围产生同一后缀时只展示一次，错误大小写和控制字符不得变成终端输入。
+/// When both scopes produce the same suffix it is shown only once; wrong casing and control characters must never become terminal input.
 #[test]
 fn terminal_only_retains_unique_strict_appendable_candidates() {
     let query = query("git che", SuggestionQueryMode::Inline);
@@ -78,7 +78,7 @@ fn terminal_only_retains_unique_strict_appendable_candidates() {
     assert_eq!(values[0].merged_source_explanations, ["line"]);
 }
 
-/// 可见候选必须能通过真实 writer 的字节与整行上限，避免用户接受后才发现确定无法追加。
+/// Visible candidates must pass the real writer byte and full-line limits, so users never accept one that provably cannot be appended.
 #[test]
 fn terminal_candidates_obey_shell_append_size_limits() {
     for (input, suffix, expected) in [
@@ -102,7 +102,7 @@ fn terminal_candidates_obey_shell_append_size_limits() {
     }
 }
 
-/// 行中光标不接收插入候选，而片段动作只在显式片段菜单内保留。
+/// A mid-line cursor accepts no insertion candidates, while snippet actions are only kept inside the explicit snippet menu.
 #[test]
 fn terminal_rejects_middle_of_line_and_preserves_explicit_snippets() {
     let mut middle = query("git che", SuggestionQueryMode::Menu);
@@ -119,7 +119,7 @@ fn terminal_rejects_middle_of_line_and_preserves_explicit_snippets() {
     assert!(terminal_candidates(&unrelated, vec![snippet]).is_empty());
 }
 
-/// 避免旧 prompt、旧输入和未知投影被误当成当前可信上下文。
+/// Prevent stale prompts, stale input, and unknown projections from being mistaken for the current trusted context.
 #[test]
 fn terminal_context_rejects_stale_versions_and_unavailable_projection() {
     use crate::sessions::{TerminalCommandContext, TerminalCommandUnavailableReason};
@@ -154,7 +154,7 @@ fn terminal_context_rejects_stale_versions_and_unavailable_projection() {
     assert!(!context_matches(&query, &runtime));
 }
 
-/// 预览快照更新后下一次来源选择立即采用最新设置，不依赖磁盘保存或 watcher 延迟。
+/// After the preview snapshot updates, the next source selection uses the latest settings immediately, without depending on disk save or watcher latency.
 #[test]
 fn terminal_suggestion_provider_selection_uses_latest_preview() {
     let preview = SuggestionSettingsPreview::default();
@@ -186,7 +186,7 @@ fn terminal_suggestion_provider_selection_uses_latest_preview() {
     );
 }
 
-/// 配置进入只读恢复态后，即使预览打开远端来源也只保留本地查询能力。
+/// Once configuration enters read-only recovery, even with preview open only local query capability remains for remote sources.
 #[test]
 fn read_only_recovery_blocks_preview_selected_remote_providers() {
     let settings = TerminalInlineSuggestionSettings::default();

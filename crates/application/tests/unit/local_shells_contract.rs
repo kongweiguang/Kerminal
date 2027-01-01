@@ -1,4 +1,4 @@
-//! 本地 Shell 候选应用契约测试。
+//! Contract tests for local shell candidate applications.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use super::*;
 
-/// 候选只能携带稳定身份和绝对程序路径，防止 UI 意外接受相对工作目录可变的命令。
+/// Candidates may only carry a stable identity and absolute program path, preventing the UI from accidentally accepting commands whose relative working directory can change.
 /// @author kongweiguang
 #[test]
 fn local_shell_candidate_requires_stable_id_and_absolute_program() {

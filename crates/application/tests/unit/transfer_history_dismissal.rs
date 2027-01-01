@@ -1,4 +1,4 @@
-//! 面板清理的耐久归档、来源隔离及部分取消回归。
+//! Regression tests for panel cleanup: durable archiving, source isolation, and partial cancellation.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use crate::transfers::{
     TransferRecoveryRepository,
 };
 
-/// 原暂停任务产生后继后应成为普通历史，不能留下既无法继续又始终不能清理的旧卡片。
+/// Once a paused task gains a successor it should become plain history, never leaving an old card that can neither continue nor ever be cleaned up.
 ///
 /// @author kongweiguang
 #[test]
@@ -21,7 +21,7 @@ fn retry_successor_releases_predecessor_pause_attention() {
     assert!(super::super::is_removable_history_record(&record));
 }
 
-/// 已结束的活任务可保留证据归档；孤儿只有无待办证据才可收起，未知提交与暂停继续可见。
+/// Finished live tasks may keep evidence archived; orphans may only be dismissed without pending evidence, while unknown commits and pauses stay visible.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -141,7 +141,7 @@ struct CancelAfterArchive {
 
 #[async_trait]
 impl TransferRecoveryRepository for CancelAfterArchive {
-    /// 复用真实内存仓储语义，仅在归档确认后注入取消。
+    /// Reuse real in-memory repository semantics, injecting cancellation only after archive confirmation.
     /// @author kongweiguang
     async fn list(
         &self,
@@ -150,7 +150,7 @@ impl TransferRecoveryRepository for CancelAfterArchive {
         self.inner.list(cancellation).await
     }
 
-    /// 不更改保存行为，避免测试替身掩盖不可变归档约束。
+    /// Do not alter save behavior, so the test double cannot mask immutable archive constraints.
     /// @author kongweiguang
     async fn upsert(
         &self,
@@ -160,13 +160,13 @@ impl TransferRecoveryRepository for CancelAfterArchive {
         self.inner.upsert(record, cancellation).await
     }
 
-    /// 删除仍服从仓储的取消门禁。
+    /// Deletion still obeys the repository cancellation gate.
     /// @author kongweiguang
     async fn remove(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         self.inner.remove(id, cancellation).await
     }
 
-    /// 固定成功写入后的取消或未知回执，覆盖冷档已写但活动文件收敛失败的边界。
+    /// Pin cancellation or unknown acknowledgement after a successful write, covering the boundary where the cold archive was written but active-file convergence failed.
     /// @author kongweiguang
     async fn archive(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         self.inner.archive(id, cancellation.clone()).await?;
@@ -179,7 +179,7 @@ impl TransferRecoveryRepository for CancelAfterArchive {
         Ok(())
     }
 
-    /// 测试通过正式冷档投影核实证据保存。
+    /// The test verifies evidence persistence through the formal cold-archive projection.
     /// @author kongweiguang
     async fn list_archived(
         &self,
@@ -191,7 +191,7 @@ impl TransferRecoveryRepository for CancelAfterArchive {
     }
 }
 
-/// 第一项归档确认便移除活卡片；中途取消保留未归档任务，下一次可接续且不重开冷档。
+/// The first archive confirmation removes the live card; mid-way cancellation keeps unarchived tasks continuable without reopening the cold archive.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -253,7 +253,7 @@ async fn dismissal_cancellation_keeps_only_uncommitted_live_records() {
     );
 }
 
-/// 归档提交后丢失回执不得再续传旧 ID；原材料保留，普通重试改用新 ID 避开不可变冷档。
+/// A lost acknowledgement after archive commit must not resume the old ID; the original material is kept, and plain retry uses a new ID to avoid the immutable cold archive.
 ///
 /// @author kongweiguang
 #[tokio::test]

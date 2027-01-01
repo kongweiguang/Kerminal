@@ -1,4 +1,4 @@
-//! 桌面更新用例与基础设施端口；应用层只处理版本候选和可观察进度。
+//! Desktop update use cases are related to infrastructure ports; the application layer only handles version candidates and observable progress.
 //!
 //! @author kongweiguang
 
@@ -11,71 +11,71 @@ use uuid::Uuid;
 
 use crate::{AppError, AppResult};
 
-/// 用不同类型隔离远端候选，防止下载阶段误把已验证安装包 ID 当作输入。
+/// Use different types of isolation methods to prevent errors during the download process, ensuring that only properly verified installation packages are used as inputs.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct UpdateCandidateId(Uuid);
 
 impl UpdateCandidateId {
-    /// 由适配器在一次检查结果进入运行态目录时分配，避免复用发布版本作为身份。
+    /// It is allocated by the adapter when checking the results and entering the running state directory. This prevents the reuse of published versions as identities.
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
 }
 
 impl Default for UpdateCandidateId {
-    /// 默认只创建新的不透明身份，不隐含网络检查或任何更新副作用。
+    /// By default, only new opaque identities are created, without any network-related checks or other associated side effects.
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// 下载成功并经 updater 签名验证后生成的独立身份。
+/// An independent identity generated after successful download and verification by the updater’s signature.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct DownloadedUpdateId(Uuid);
 
 impl DownloadedUpdateId {
-    /// 只有 infra 完成传输和签名校验后才创建可安装身份。
+    /// Only after the transmission and signature verification are completed by the infra component, can an installable identity be created.
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
 }
 
 impl Default for DownloadedUpdateId {
-    /// 默认只创建不透明身份，不代表更新包已经下载或通过验签。
+    /// By default, only opaque identities are created. This does not mean that the update package has been downloaded or that the signature has been verified.
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// 跨进程更新恢复记录的独立身份，不能误传为可安装的下载句柄。
+/// The independent identity for cross-process update and recovery records should not be mistakenly interpreted as an installable download handle.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct UpdateRecoveryId(Uuid);
 
 impl UpdateRecoveryId {
-    /// 由基础设施在写入恢复记录时创建，UI 只能用它确认或清理恢复材料。
+    /// It is created by the infrastructure during the writing of recovery records. The UI can only use it to confirm or clean up the recovery materials.
     pub fn new() -> Self {
         Self(Uuid::new_v4())
     }
 
-    /// 从恢复目录中的 UUID 重建类型化身份，不表示包已验签或允许安装。
+    /// Recreating a standardized identity from the UUID in the recovery directory does not mean that the package has been verified or allowed for installation.
     pub fn from_uuid(value: Uuid) -> Self {
         Self(value)
     }
 
-    /// 将不透明恢复身份序列化进受限 receipt 文件名与正文。
+    /// The opaque identity information is serialized along with the restricted receipt file name and body of the message.
     pub fn as_uuid(self) -> Uuid {
         self.0
     }
 }
 
 impl Default for UpdateRecoveryId {
-    /// 默认只分配不透明恢复身份，不触发更新副作用。
+    /// By default, only opaque recovery identities are assigned. This does not trigger any side effects related to updates.
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// 启动时展示的恢复状态；任何状态都不能被 UI 当作自动安装授权。
+/// The recovery status displayed during startup; no state can be considered as valid for automatic installation authorization by the UI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateRecoveryState {
     PendingConfirmation,
@@ -83,7 +83,7 @@ pub enum UpdateRecoveryState {
     VersionMatchedAwaitingConfirmation,
 }
 
-/// 供设置界面呈现的最小恢复信息，不含更新 URL、签名、公钥或安装参数。
+/// This is the minimum amount of recovery information that should be displayed on the setup interface. This information does not include any update URLs, signatures, public keys, or installation parameters.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdateRecoveryRecord {
     pub id: UpdateRecoveryId,
@@ -94,14 +94,14 @@ pub struct UpdateRecoveryRecord {
     pub recovery_path: PathBuf,
 }
 
-/// 更新源配置与运行平台能力的合并状态；无源时仍保留恢复记录读取能力。
+/// Status of merging source configuration with platform capabilities; retains the ability to read recovery records in case of no source available.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateAvailability {
     Configured,
     Unavailable { reason: &'static str },
 }
 
-/// 更新候选仅包含可展示的发布信息，不包含下载 URL、公钥或签名原文。
+/// The update candidates only include the information that can be displayed, and do not contain download URLs, public keys, or the original signature text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UpdateCandidate {
     pub id: UpdateCandidateId,
@@ -110,26 +110,26 @@ pub struct UpdateCandidate {
     pub published_at: Option<String>,
 }
 
-/// 进度采用 watch 最新值语义，终端高频下载回调不会堆积 UI 事件队列。
+/// The progress is updated using the “watch latest value” mechanism. This ensures that frequent downloads by the terminal do not cause delays in the UI event queue.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct UpdateProgress {
     pub received_bytes: u64,
     pub total_bytes: Option<u64>,
 }
 
-/// 应用层持有的下载进度发送端；UI 不接触 Tokio watch 类型或通道细节。
+/// The download progress is sent by the application layer; the UI does not have access to details related to Tokio watch or channels.
 pub struct UpdateProgressReporter {
     sender: watch::Sender<UpdateProgress>,
 }
 
-/// 共享的最新值订阅；锁只用于序列化多个异步读取者，不在等待期间阻塞线程。
+/// Subscribe to the latest available values. The lock is used only when multiple asynchronous readers need to be synchronized with each other; it does not block threads during waiting periods.
 #[derive(Clone)]
 pub struct UpdateProgressSubscription {
     receiver: Arc<Mutex<watch::Receiver<UpdateProgress>>>,
 }
 
 impl UpdateProgressSubscription {
-    /// 等待下一份最新快照或协作取消，把 watch 通道和 Tokio 细节留在 application。
+    /// Wait for the next latest snapshot or cancel the collaboration. Keep the watch channel and Tokio details in the application.
     pub async fn next(&self, cancellation: CancellationToken) -> Option<UpdateProgress> {
         let mut receiver = self.receiver.lock().await;
         tokio::select! {
@@ -142,20 +142,20 @@ impl UpdateProgressSubscription {
     }
 }
 
-/// 下载成功的更新包句柄；其 ID 仅能由 infra 对应运行态目录解释。
+/// The handle of the successfully downloaded update package; its ID can only be interpreted by the infra corresponding to the running state directory.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DownloadedUpdate {
     pub id: DownloadedUpdateId,
     pub version: String,
 }
 
-/// macOS/Linux 安装器已替换磁盘文件后，调用方负责结束旧进程并重新启动。
+/// After the macOS/Linux installer replaces the disk file, the caller must terminate the old process and restart it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UpdateInstallDisposition {
     RestartRequired,
 }
 
-/// 安装端口用确定性结果区分可安全重试与必须人工确认的提交状态。
+/// The installation process uses deterministic results to determine whether the submission can be retried safely, or requires manual confirmation.
 #[derive(Clone, Debug)]
 pub enum UpdateInstallResult {
     Installed(UpdateInstallDisposition),
@@ -165,24 +165,24 @@ pub enum UpdateInstallResult {
 }
 
 impl UpdateInstallResult {
-    /// 只有能证明安装器尚未启动或目标未改变的失败才允许复用同一已验签句柄。
+    /// Only failures that can prove that the installer has not been started or that the target has not changed are allowed to reuse the same verified handle.
     pub fn can_retry(&self) -> bool {
         matches!(self, Self::NotStarted(_) | Self::FailedNoEffect(_))
     }
 }
 
-/// 更新端口隔离 blocking updater API、下载缓存与平台安装动作。
+/// Updated the blocking updater API for port isolation, as well as downloaded cache and platform installation processes.
 #[async_trait]
 pub trait UpdatePort: Send + Sync + 'static {
-    /// 返回静态能力状态，供 UI 在发起网络请求前明确呈现不可用原因。
+    /// Returns the static status of the capability, enabling the UI to clearly indicate why a network request is not possible before initiating it.
     fn availability(&self) -> UpdateAvailability {
         UpdateAvailability::Configured
     }
 
-    /// 检查当前构建目标；取消和网络错误都必须与“无更新”区分。
+    /// Check the current build target; both cancel and network errors must be distinguished from “no updates”.
     async fn check(&self, cancel: CancellationToken) -> AppResult<Option<UpdateCandidate>>;
 
-    /// 下载并验签一个确切候选；实现方必须拒绝重复下载和已失效 ID。
+    /// Download and verify the signature of the selected candidate. The implementation team must ensure that duplicate downloads and invalid IDs are avoided.
     async fn download(
         &self,
         candidate_id: UpdateCandidateId,
@@ -190,41 +190,41 @@ pub trait UpdatePort: Send + Sync + 'static {
         progress: watch::Sender<UpdateProgress>,
     ) -> AppResult<DownloadedUpdate>;
 
-    /// 安装此前已通过签名校验的包；仅确定无副作用的结果可复用原句柄重试。
+    /// Install packages that have already passed the signature verification. Only those results with no side effects can be reused, and the original handle can be reused for retries.
     async fn install(&self, update_id: DownloadedUpdateId) -> UpdateInstallResult;
 
-    /// 用户在安装前取消时释放暂存包，避免占用内存和磁盘。
+    /// When the user cancels before installation, the temporary storage package is released, preventing it from occupying memory and disk space.
     async fn discard(&self, update_id: DownloadedUpdateId) -> AppResult<()>;
 
-    /// 返回启动时需人工核实的恢复条目；默认无记录，避免非更新适配器伪造状态。
+    /// Returns the entries that require manual verification during startup. By default, there are no such entries, to prevent unauthorized entities from manipulating the status of the system.
     async fn recoveries(&self) -> AppResult<Vec<UpdateRecoveryRecord>> {
         Ok(Vec::new())
     }
 
-    /// 仅在用户已人工核实后清理指定恢复材料，绝不重放 SDK 安装。
+    /// Only the specified recovery materials will be removed after being verified by the user. Never replay the SDK installation process itself.
     async fn acknowledge_recovery(&self, _recovery_id: UpdateRecoveryId) -> AppResult<()> {
         Err(AppError::unsupported("当前更新器不支持恢复材料确认"))
     }
 }
 
-/// 应用用例门面预检取消并将版本检查、下载和安装交给唯一端口实现。
+/// The use case interface performs pre-checking of cancellations and delegates version checking, downloading, and installation to a single port.
 #[derive(Clone)]
 pub struct UpdateService {
     port: Arc<dyn UpdatePort>,
 }
 
 impl UpdateService {
-    /// 由 composition root 注入单一 updater adapter，避免 UI 自行装配更新器。
+    /// A single updater adapter is injected by the composition root, preventing the UI from having to handle update operations on its own.
     pub fn new(port: Arc<dyn UpdatePort>) -> Self {
         Self { port }
     }
 
-    /// 查询同一更新适配器的当前能力；它不访问网络且不影响恢复材料。
+    /// Query the current capabilities of the same update adapter. It does not access the network, and does not affect the recovery process.
     pub fn availability(&self) -> UpdateAvailability {
         self.port.availability()
     }
 
-    /// 创建一个类型化进度通道；只有 application 能把 reporter 交给更新端口。
+    /// Create a typed progress channel; only the application can pass the reporter to the update port.
     pub fn progress_channel() -> (UpdateProgressReporter, UpdateProgressSubscription) {
         let (sender, receiver) = watch::channel(UpdateProgress::default());
         (
@@ -235,13 +235,13 @@ impl UpdateService {
         )
     }
 
-    /// 用户已取消时不触发请求；错误由 adapter 保留脱敏 source 后回传。
+    /// If the user cancels, the request will not be triggered. Any errors will be retained by the adapter, and then sent back.
     pub async fn check(&self, cancel: CancellationToken) -> AppResult<Option<UpdateCandidate>> {
         self.check_with_cancellation(cancel, CancellationToken::new())
             .await
     }
 
-    /// 将用户取消与应用关闭合并，并等待端口任务完成收尾后再返回。
+    /// Combine the cancellation of users with the closure of applications, and wait for the port tasks to complete the cleanup before returning.
     pub async fn check_with_cancellation(
         &self,
         user_cancel: CancellationToken,
@@ -259,7 +259,7 @@ impl UpdateService {
         .await
     }
 
-    /// 在下载前检查取消状态，阻止已取消的更新继续进入阻塞网络 API。
+    /// Check the cancel status before downloading to prevent canceled updates from continuing to block the network API.
     pub async fn download(
         &self,
         candidate_id: UpdateCandidateId,
@@ -272,7 +272,7 @@ impl UpdateService {
         self.port.download(candidate_id, cancel, progress).await
     }
 
-    /// 通过 application-owned reporter 下载，并在取消后等待适配器释放网络和暂存资源。
+    /// Download through the application-owned reporter, and wait for the adapter to release the network and temporary storage resources after canceling.
     pub async fn download_with_cancellation(
         &self,
         candidate_id: UpdateCandidateId,
@@ -292,28 +292,28 @@ impl UpdateService {
         .await
     }
 
-    /// 只接受类型化已验签句柄，并把适配器对安装提交结果的确定性分类原样交给宿主。
+    /// It only accepts type-verified handle, and leaves the deterministic classification of the installation submission results to the host.
     pub async fn install(&self, update_id: DownloadedUpdateId) -> UpdateInstallResult {
         self.port.install(update_id).await
     }
 
-    /// 用户在安装提交前明确放弃时释放暂存包；适配器拒绝删除结果未知的恢复材料。
+    /// The temporary storage package is released when the user explicitly decides to abandon the installation process before submitting it. The reason for the adapter’s refusal to delete these recovery files remains unknown.
     pub async fn discard(&self, update_id: DownloadedUpdateId) -> AppResult<()> {
         self.port.discard(update_id).await
     }
 
-    /// 查询持久化恢复条目供 UI 明确展示，调用本身不重试、安装或删除任何材料。
+    /// querying persistent recovery entries for clear display in the UI; the call itself does not retry, nor does it involve any installation or deletion of any materials.
     pub async fn recoveries(&self) -> AppResult<Vec<UpdateRecoveryRecord>> {
         self.port.recoveries().await
     }
 
-    /// 将用户对恢复结果的人工核实转给基础设施，只清理指定记录而不调用安装器。
+    /// Send the user's manual verification of the recovery results to the infrastructure. Only the specified records need to be cleared, without invoking the installer.
     pub async fn acknowledge_recovery(&self, recovery_id: UpdateRecoveryId) -> AppResult<()> {
         self.port.acknowledge_recovery(recovery_id).await
     }
 }
 
-/// 将可取消端口调用置于受管 Tokio task 中；取消只先通知端口，再 join 其清理结果。
+/// The callable ports can be placed under the managed Tokio tasks. Cancelation involves notifying the ports first, and then joining their cleanup results.
 async fn run_cancellable<T, Build, Fut>(
     task_error_context: &'static str,
     user_cancel_context: &'static str,

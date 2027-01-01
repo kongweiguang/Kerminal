@@ -1,4 +1,4 @@
-//! 插件设置 schema 中秘密字段的受限投影。
+//! The plugin allows for restricting the projection of secret fields in the schema.
 //! @author kongweiguang
 
 use crate::{AppError, AppResult};
@@ -7,12 +7,12 @@ use serde_json::Value;
 use std::collections::{BTreeSet, HashSet};
 use zeroize::Zeroize;
 
-/// JSON Pointer 保留斜杠和波浪号转义，避免不同字段映射到同一个 Vault 槽。
+/// JSON pointers retain the slash and wildcard characters, which helps ensure that different fields are not mapped to the same vault slot.
 fn pointer_child(parent: &str, child: &str) -> String {
     format!("{parent}/{}", child.replace('~', "~0").replace('/', "~1"))
 }
 
-/// 本地锚点也可能来自动态引用；保守检查所有同名目标，避免漏标秘密。
+/// Local anchors can also originate from dynamic references. It’s important to perform thorough checks on all targets with the same name, to avoid missing any critical targets.
 fn local_targets<'a>(root: &'a Value, reference: &str) -> AppResult<Vec<&'a Value>> {
     let fragment = reference
         .strip_prefix('#')
@@ -50,7 +50,7 @@ fn local_targets<'a>(root: &'a Value, reference: &str) -> AppResult<Vec<&'a Valu
     Ok(matches)
 }
 
-/// 正则语义由协议同一个 JSON Schema 校验器决定，不能换成不同方言。
+/// Regular expressions and their semantics are determined by the same JSON Schema validators used in the protocol. They cannot be replaced with different validators.
 fn pattern_matches(pattern: &str, name: &str) -> AppResult<bool> {
     let source = serde_json::to_vec(&serde_json::json!({"type":"string","pattern":pattern}))
         .map_err(|_| AppError::invalid("插件设置 schema 模式无效"))?;
@@ -59,7 +59,7 @@ fn pattern_matches(pattern: &str, name: &str) -> AppResult<bool> {
     Ok(schema.validate(&Value::String(name.to_owned())).is_ok())
 }
 
-/// 只识别 schema 在当前实例上可能应用的秘密注解，遇到无法解析的引用时拒绝写入。
+/// It only recognizes the secret annotations that may be applied to the schema in the current instance. It will refuse to write data when encountering references that cannot be resolved.
 pub(crate) fn secret_paths(
     schema: &ConfigurationSchema,
     value: &Value,
@@ -81,7 +81,7 @@ pub(crate) fn secret_paths(
     Ok(paths)
 }
 
-/// 合并组合 schema 的秘密注解，保守处理所有分支以防隐藏字段落盘为明文。
+/// Persist to disk the secret annotations of the combined schema, and handle all branches carefully to prevent hidden fields from being stored as plaintext.
 fn visit_schema<'a>(
     root: &'a Value,
     schema: &'a Value,
@@ -201,7 +201,7 @@ fn visit_schema<'a>(
     Ok(())
 }
 
-/// 原字段必须存在，避免错误路径在保存时创建未声明的对象。
+/// The original field must exist; otherwise, unexpected objects may be created during the saving process due to incorrect paths.
 pub(crate) fn set_pointer(value: &mut Value, pointer: &str, replacement: Value) -> AppResult<()> {
     let target = value
         .pointer_mut(pointer)
@@ -210,7 +210,7 @@ pub(crate) fn set_pointer(value: &mut Value, pointer: &str, replacement: Value) 
     Ok(())
 }
 
-/// 删除只支持对象字段；数组中删除会改变后续槽身份，必须先整体编辑数组。
+/// Deletion is only supported for object fields. Deleting elements from an array will change the status of subsequent slots; therefore, it’s necessary to edit the entire array first.
 pub(crate) fn remove_pointer(value: &mut Value, pointer: &str) -> AppResult<()> {
     let (parent, leaf) = pointer
         .rsplit_once('/')
@@ -224,7 +224,7 @@ pub(crate) fn remove_pointer(value: &mut Value, pointer: &str) -> AppResult<()> 
     Ok(())
 }
 
-/// 显式清零临时 JSON 中的明文，避免校验后草稿继续持有原字符串。
+/// Explicitly clear the plaintext data in the temporary JSON file, to prevent the draft state from retaining the original strings after verification.
 pub(crate) fn clear_secret_values(value: &mut Value, paths: &BTreeSet<String>) {
     for path in paths {
         if let Some(target) = value.pointer_mut(path) {

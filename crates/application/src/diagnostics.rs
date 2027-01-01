@@ -1,10 +1,10 @@
-//! 本机 GPU 探针与服务器资源监控共用的数据契约。
+//! The data contract shared between the local GPU probe and server resource monitoring.
 //!
 //! @author kongweiguang
 
 use serde::{Deserialize, Serialize};
 
-/// 采集源缺失或读取失败时使用的固定分类，不携带底层路径和错误文本。
+/// A fixed classification used when the collection source is missing or when reading fails. This classification does not include any information about the underlying path or error messages.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DiagnosticUnavailableReason {
@@ -15,7 +15,7 @@ pub enum DiagnosticUnavailableReason {
     CollectionFailed,
 }
 
-/// 已识别显卡的可用计量；不支持的指标保持 None，不以零代替未知。
+/// Available metrics for the identified graphics card; indicators that are not supported remain set to “None”. Unknown values are not represented by zero.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeGpuHealth {

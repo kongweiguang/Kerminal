@@ -1,4 +1,4 @@
-//! RDP 启动状态订阅契约测试。
+//! RDP startup status subscription contract testing.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_application::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-/// 默认启动身份不能是 nil UUID，且每次构造都必须分配独立 v4 身份。
+/// The default identity used for startup cannot be a nil UUID. Instead, a unique V4 identity must be assigned for each instance.
 /// @author kongweiguang
 #[test]
 fn default_launch_ids_are_fresh_v4_values() {
@@ -23,7 +23,7 @@ fn default_launch_ids_are_fresh_v4_values() {
     assert_eq!(second.as_uuid().get_version_num(), 4);
 }
 
-/// 首次读取必须立即给当前快照，避免 UI 订阅晚于启动状态变更时漏掉结果。
+/// The first read must be immediately applied to the current snapshot, to avoid missing results when the UI subscription lags behind the change in startup status.
 #[tokio::test]
 async fn first_receive_returns_current_status_without_waiting_for_change() {
     let launch_id = RdpLaunchId::new();
@@ -46,7 +46,7 @@ async fn first_receive_returns_current_status_without_waiting_for_change() {
     assert_eq!(received, initial);
 }
 
-/// watch 只保留最新状态，晚到订阅者不应消费过期中间值或丢失终态。
+/// The watch only retains the latest state. Subscribers who arrive later should not be able to consume any outdated data or lose information related to the final state.
 #[tokio::test]
 async fn receive_returns_latest_terminal_status() {
     let launch_id = RdpLaunchId::new();
@@ -77,7 +77,7 @@ async fn receive_returns_latest_terminal_status() {
     );
 }
 
-/// 取消一个 UI watcher 只能结束观察，不能悄悄转成成功或修改启动状态。
+/// Canceling a UI watcher only ends the observation, but cannot quietly convert it to a successful or modified status.
 #[tokio::test]
 async fn cancellation_ends_waiting_subscription_with_cancelled_code() {
     let initial = RdpLaunchStatusMessage {

@@ -1,4 +1,4 @@
-//! 本地主机快照和加密环境的应用用例。
+//! Use cases for snapshots and encrypted environments on local hosts.
 //!
 //! @author kongweiguang
 
@@ -34,21 +34,21 @@ const LOCAL_ENVIRONMENT_KIND: &str = "local-host";
 const LOCAL_ENVIRONMENT_SCOPE: &str = "environment-";
 
 impl HostManagementService {
-    /// 只读取本地主机元数据（已按稳定顺序预排序、零克隆），vault 不可用时侧栏仍可显示配置。
+    /// Only local host metadata is read (pre-sorted in a stable order, with zero clones involved). As long as the vault is unavailable, the configuration details will still be displayed in the sidebar.
     ///
     /// @author kongweiguang
     pub async fn list_local_hosts(&self) -> AppResult<Arc<[ManagedLocalHost]>> {
         self.repository.list_local_hosts().await
     }
 
-    /// 按本地主机身份读取最新快照，缺失或远程主机不能被解释成模板。
+    /// Read the latest snapshot based on the local host identity. If the remote host is missing or cannot be interpreted as a template, then...
     ///
     /// @author kongweiguang
     pub async fn load_local_host(&self, host_id: &HostId) -> AppResult<Option<ManagedLocalHost>> {
         self.repository.load_local_host(host_id).await
     }
 
-    /// 仅在编辑或启动时解密环境，并验证引用所属主机与材料类别。
+    /// Decrypt the environment only during editing or startup processes, and verify that the referenced hosts and materials belong to the correct categories.
     ///
     /// @author kongweiguang
     pub async fn read_local_environment(
@@ -72,7 +72,7 @@ impl HostManagementService {
         self.read_local_environment_unlocked(&current, cancel).await
     }
 
-    /// 由持有本地主机单飞锁的调用方解密，避免并发保存提前清理正在使用的引用。
+    /// It is decrypted by the caller who holds the local host’s single-threaded lock. This prevents concurrent saves from clearing any currently in-use references.
     ///
     /// @author kongweiguang
     async fn read_local_environment_unlocked(
@@ -101,7 +101,7 @@ impl HostManagementService {
         Ok(environment)
     }
 
-    /// 按当前主机快照解析启动目标；环境无法解密时不得改用其他主机或默认模板。
+    /// Start the target based on the current host snapshot. If the environment cannot be decrypted, do not use another host or default template instead.
     ///
     /// @author kongweiguang
     pub async fn local_session_target(
@@ -129,7 +129,7 @@ impl HostManagementService {
         }))
     }
 
-    /// 先以唯一引用密封完整环境，再按 host revision 保存；未知结果交给调用方读回。
+    /// First, create a sealed complete environment using a unique reference. Then, save the configuration based on the host revision. For unknown results, they should be returned to the caller for further processing.
     ///
     /// @author kongweiguang
     pub async fn save_local_host_recoverable(
@@ -336,7 +336,7 @@ impl HostManagementService {
         }
     }
 
-    /// 只有真实读回确认引用归属后才删除本次未被使用的密文。
+    /// Only after confirming the ownership of the reference through a real read-back operation, will the unused ciphertext be deleted.
     ///
     /// @author kongweiguang
     pub async fn recover_unknown_local_host_save(
@@ -348,7 +348,7 @@ impl HostManagementService {
         self.recover_local_host_save_unlocked(recovery).await
     }
 
-    /// 在单飞锁内核对磁盘并清理候选，避免恢复与尚在运行的保存互相删除密文。
+    /// Within the single-flight lock mechanism, the disk is checked for any candidates that could cause conflicts during restoration processes. This helps prevent situations where restored data conflicts with currently running savepoints, thereby avoiding the deletion of encrypted data.
     ///
     /// @author kongweiguang
     async fn recover_local_host_save_unlocked(
@@ -399,7 +399,7 @@ impl HostManagementService {
         Ok(cleanup)
     }
 
-    /// 重启后读取持久事务并核对真实主机引用；未完成清理继续保留日志供重试。
+    /// After restarting, read the persistent transactions and verify the references to the actual hosts. If the cleanup is not completed, keep the logs for retry purposes.
     ///
     /// @author kongweiguang
     pub async fn recover_pending_local_host_save(&self) -> AppResult<CredentialCleanupStatus> {
@@ -411,7 +411,7 @@ impl HostManagementService {
         }
     }
 
-    /// 确认 host CAS 删除后再清理环境密文；清理延迟不能把已删除主机伪装成失败。
+    /// After confirming that the host CAS has been deleted, proceed to clean up the encrypted environment settings. Note that any delays in this process must ensure that the deleted hosts are not misrepresented as having failed.
     ///
     /// @author kongweiguang
     pub async fn delete_local_host(
@@ -475,7 +475,7 @@ impl HostManagementService {
         Ok(HostDeletionReceipt { credential_cleanup })
     }
 
-    /// 已证明仍被引用的候选交由其当前使用方保留；覆盖或删除不确定时保留恢复记录。
+    /// It has been confirmed that the candidate entries that are still being referenced will remain with their current users. If there is any uncertainty regarding whether these entries should be overwritten or deleted, records will be kept for potential recovery purposes.
     ///
     /// @author kongweiguang
     async fn cleanup_local_environment(
@@ -501,7 +501,7 @@ impl HostManagementService {
     }
 }
 
-/// 本地环境引用必须绑定所属主机和独立作用域，不能借用 SSH 密码或其他主机密文。
+/// Local environment references must be bound to the host and have a separate scope. They cannot borrow SSH passwords or other host ciphertext.
 ///
 /// @author kongweiguang
 pub fn validate_local_environment_reference(
@@ -526,7 +526,7 @@ pub fn validate_local_environment_reference(
     Ok(())
 }
 
-/// 本地启动字段沿用 Profile 的有限输入边界，不允许无意义命令或畸形环境键。
+/// The "Local Startup" field follows the same limited input restrictions as those in the Profile. Meaningless commands or invalid parameter names are not allowed.
 ///
 /// @author kongweiguang
 fn validate_local_host_draft(draft: &LocalHostDraft) -> AppResult<()> {
@@ -550,7 +550,7 @@ fn validate_local_host_draft(draft: &LocalHostDraft) -> AppResult<()> {
     validate_local_environment(&draft.env)
 }
 
-/// 解密读回与新草稿共用同一边界，损坏密文不得成为启动环境。
+/// Decryption operations and reading back data share the same boundary. Damaged ciphertext should not be used to initialize the environment.
 ///
 /// @author kongweiguang
 fn validate_local_environment(environment: &BTreeMap<String, String>) -> AppResult<()> {

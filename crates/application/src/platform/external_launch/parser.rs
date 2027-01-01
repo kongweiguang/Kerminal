@@ -1,6 +1,6 @@
-//! 外部终端与文件客户端参数的严格白名单解析。
+//! Strict allowlist parsing for parameters of external terminals and file clients.
 //!
-//! 此模块只把可信范围内的参数转成连接意图，不连接网络、不解析私有会话文件，也不接收密码。
+//! This module only converts parameters within the trusted range into connection intentions. It does not connect to the network, parse private session files, or receive passwords.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use kerminal_domain::connections::RemoteProtocol;
 
 const DEFAULT_SSH_PORT: u16 = 22;
 
-/// JSON 入口只接收公开的连接身份，未知字段（包括认证秘密）一律拒绝。
+/// The JSON interface only accepts connections with publicly available credentials. Any unknown fields (including authentication secrets) will be rejected.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExternalSshJson {
@@ -30,7 +30,7 @@ struct ExternalSshJson {
     username: Option<String>,
 }
 
-/// 只按显式协议前缀或可验证客户端名预识别来源，供应用在完整解析前执行用户禁用策略。
+/// The source is identified based on the explicit protocol prefix or verifiable client name. This allows applications to execute user-defined policies before full parsing occurs.
 pub(super) fn source_hint(activation: &ExternalActivation) -> Option<ExternalLaunchSource> {
     let arguments = &activation.arguments;
     if arguments.iter().any(|argument| {
@@ -44,7 +44,7 @@ pub(super) fn source_hint(activation: &ExternalActivation) -> Option<ExternalLau
     }
 }
 
-/// 单一 Kerminal 链接与命令参数分别解析，避免额外参数被悄然忽略。
+/// The single Kerminal connection and command parameters are parsed separately, ensuring that any additional parameters are not inadvertently ignored.
 ///
 /// @author kongweiguang
 pub(super) fn parse_activation(
@@ -89,7 +89,7 @@ pub(super) fn parse_activation(
     }
 }
 
-/// 按稳定的来源优先级识别启动参数；未知程序参数不猜测，避免接管其他应用的请求。
+/// Identify startup parameters based on their stability and priority. Unknown parameters should not be guessed to prevent interference with other applications’ requests.
 ///
 /// @author kongweiguang
 fn identify_source(arguments: &[String]) -> Option<ExternalLaunchSource> {
@@ -122,7 +122,7 @@ fn identify_source(arguments: &[String]) -> Option<ExternalLaunchSource> {
         Some("securecrt" | "securecrt.exe") => {
             return Some(ExternalLaunchSource::SecureCrt);
         }
-        // 自身可执行文件接收的是外部客户端参数，需要继续检查参数签名。
+        // The executable file itself receives parameters from external clients. It’s necessary to continue verifying the signature of these parameters.
         Some("kerminal" | "kerminal.exe") => {}
         Some("winscp" | "winscp.exe" | "filezilla" | "filezilla.exe" | "flashfxp") => {
             return Some(ExternalLaunchSource::SftpClient);
@@ -166,7 +166,7 @@ fn identify_source(arguments: &[String]) -> Option<ExternalLaunchSource> {
     }
 }
 
-/// 解析 Kerminal 自有 ssh/sftp URL；SSH 的 SFTP 选项只登记后续动作，避免破坏协议匹配。
+/// The Kerminal provides its own SSH/SFTP URLs. The SFTP option in SSH only specifies subsequent actions, thereby avoiding any potential violations of the protocol rules.
 ///
 /// @author kongweiguang
 fn parse_kerminal_url(raw_url: &str, _argument_index: usize) -> AppResult<ExternalLaunchRequest> {
@@ -234,7 +234,7 @@ fn parse_kerminal_url(raw_url: &str, _argument_index: usize) -> AppResult<Extern
     }
 }
 
-/// JSON 按单一参数解码并复用普通主机校验，拒绝混合选项或未经声明的秘密字段。
+/// JSON is decoded based on a single parameter, and standard host validation mechanisms are used. Mixed options or secret fields that are not explicitly declared are rejected.
 ///
 /// @author kongweiguang
 fn parse_kerminal_json(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
@@ -277,7 +277,7 @@ fn parse_kerminal_json(arguments: &[String]) -> AppResult<ExternalLaunchRequest>
     ))
 }
 
-/// 按选项解析游标消费参数，避免紧邻主机名的选项被二次跳过。
+/// Parse cursor consumption parameters based on options, ensuring that options that are directly adjacent to the hostname are not skipped twice.
 ///
 /// @author kongweiguang
 fn parse_kerminal_cli(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
@@ -343,7 +343,7 @@ fn parse_kerminal_cli(arguments: &[String]) -> AppResult<ExternalLaunchRequest> 
                 )?)?);
                 continue;
             }
-            // 旧调用方仍可能携带已移除的 pin；兼容消费并可忽略其值，避免整次外部启动失败。
+            // The old caller may still carry the removed PIN value. This situation is compatible with consumption processes, and the value can be ignored, thereby preventing failure during the entire external startup process.
             "--host-key" | "--hostkey" => {
                 ignore_removed_host_key_pin(arguments, &mut index, inline, name);
                 continue;
@@ -382,7 +382,7 @@ fn parse_kerminal_cli(arguments: &[String]) -> AppResult<ExternalLaunchRequest> 
     ))
 }
 
-/// 解析 OpenSSH 受支持的连接字段并保留远端命令 argv 边界。
+/// Parses OpenSSH-supported connection fields and preserves the argv boundaries of remote commands.
 fn parse_openssh(
     arguments: &[String],
     source: ExternalLaunchSource,
@@ -475,7 +475,7 @@ fn parse_openssh(
     ))
 }
 
-/// 解析 PuTTY/Plink 的公开连接参数；密码参数和已保存会话不被读取或转存。
+/// Parse the public connection parameters of PuTTY/Plink; password parameters and saved sessions are not read or transferred.
 fn parse_putty(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     let mut host = None;
     let mut port = DEFAULT_SSH_PORT;
@@ -550,7 +550,7 @@ fn parse_putty(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     ))
 }
 
-/// 解析 SecureCRT 的 /SSH2 直连参数；不加载 profile 或 Windows Credential Manager 项。
+/// Parsing the /SSH2 direct connection parameters of SecureCRT; does not load any profiles or Windows Credential Manager entries.
 fn parse_securecrt(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     let mut host = None;
     let mut port = DEFAULT_SSH_PORT;
@@ -606,7 +606,7 @@ fn parse_securecrt(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     ))
 }
 
-/// 只接受 MobaXterm 直接携带的 OpenSSH 命令，私有 .moba profile 不被解密或猜测。
+/// Only OpenSSH commands carried directly by MobaXterm are accepted. Private.moba profiles are not decrypted or guessed at all.
 fn parse_mobaxterm(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     let marker = arguments
         .iter()
@@ -644,7 +644,7 @@ fn parse_mobaxterm(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     parse_openssh(&argv, ExternalLaunchSource::MobaXterm)
 }
 
-/// 解析 Xshell -url 中的标准 SSH URL；厂商私有 BHost 和 Base64 信封明确拒绝。
+/// Parsed standard SSH URLs from Xshell -url; vendor-specific BHost and Base64 envelopes are completely rejected.
 fn parse_xshell(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     let mut raw_url = None;
     let mut index = 1;
@@ -679,7 +679,7 @@ fn parse_xshell(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     parse_remote_url(raw_url, RemoteProtocol::Ssh, ExternalLaunchSource::Xshell)
 }
 
-/// 解析 SFTP URL 和有限安全选项；私有站点存储、密码文件与内联认证材料不读取。
+/// Parses SFTP URLs and identifies limited security options. Private site storage, password files, and integrated authentication mechanisms are not considered during processing.
 fn parse_sftp_client(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     let mut raw_url = None;
     let mut identity_file = None;
@@ -710,8 +710,10 @@ fn parse_sftp_client(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
             || lower.starts_with("--host-key=")
             || lower.starts_with("--hostkey=")
         {
-            // 兼容旧 SFTP 脚本中的 pin；当前实现对每个 peer 自动信任并尽力记录 known_hosts。
-            // 日志只允许记录规范化选项名，绝不把 pin 原值写入日志。
+            // It is compatible with the pin mechanism used in older SFTP scripts. Currently, it
+            // automatically trusts each peer and attempts to record the known_hosts information.
+            // Only standardized option names are allowed to be recorded in the logs; the original
+            // pin values are never written to the logs.
             let option_name = if lower.starts_with("/hostkey") {
                 "/hostkey"
             } else if lower.starts_with("--host-key") {
@@ -749,7 +751,7 @@ fn parse_sftp_client(arguments: &[String]) -> AppResult<ExternalLaunchRequest> {
     Ok(request)
 }
 
-/// 从标准 URL 读取目标与路径，同时保留原始主机文本避免 URL 库的域名改写进入连接匹配。
+/// Reads the target and path from the standard URL, while retaining the original host name. This prevents any domain name changes in the URL database from affecting the connection matching process.
 fn parse_remote_url(
     raw_url: &str,
     protocol: RemoteProtocol,
@@ -807,7 +809,7 @@ fn parse_remote_url(
     ))
 }
 
-/// 把原始 authority 拆成用户、主机和端口，避免把密码悄然归一化后丢失。
+/// Break down the original authorization into components such as user, host, and port. This helps prevent the loss of passwords after they are temporarily merged together.
 fn raw_url_authority(raw_url: &str, default_port: u16) -> AppResult<(Option<&str>, String, u16)> {
     let (_, remainder) = raw_url
         .split_once("://")
@@ -849,7 +851,7 @@ fn raw_url_authority(raw_url: &str, default_port: u16) -> AppResult<(Option<&str
     Ok((userinfo, validated_host(&host)?, port))
 }
 
-/// 解码 URL path 的百分号字节；路径保持远端路径语义，不参与本地文件解析。
+/// Decodes the percent-encoded bytes in the URL path. The path retains its remote path semantics and is not involved in local file parsing.
 fn raw_url_path(raw_url: &str) -> AppResult<String> {
     let (_, remainder) = raw_url
         .split_once("://")
@@ -862,7 +864,7 @@ fn raw_url_path(raw_url: &str) -> AppResult<String> {
     strict_percent_decode(path, "外部 URL 路径编码无效")
 }
 
-/// 拒绝重复 query 字段并以严格 UTF-8 解码，避免不同解析层对链接产生不同解释。
+/// Reject repeated queries for the same fields, and ensure that all links are decoded using strict UTF-8 encoding. This helps prevent different interpretations of the same link due to variations in parsing processes.
 fn strict_query_pairs(url: &Url) -> AppResult<Vec<(String, String)>> {
     let Some(query) = url.query() else {
         return Ok(Vec::new());
@@ -883,12 +885,12 @@ fn strict_query_pairs(url: &Url) -> AppResult<Vec<(String, String)>> {
     Ok(pairs)
 }
 
-/// 表单 query 的加号表示空格；严格检查百分号编码和 UTF-8。
+/// The plus sign used in form queries represents a space character. Both percent encoding and UTF-8 formats are strictly validated.
 fn strict_query_component(value: &str) -> AppResult<String> {
     strict_percent_decode(&value.replace('+', " "), "外部链接查询参数编码无效")
 }
 
-/// 解码一个百分号编码字段，拒绝无效字节而不是用替代字符掩盖输入错误。
+/// Decodes a field encoded in percent notation. Invalid bytes are rejected, and input errors are corrected using alternative characters instead of masking them.
 fn strict_percent_decode(value: &str, error: &'static str) -> AppResult<String> {
     percent_decode_str(value)
         .decode_utf8()
@@ -896,7 +898,7 @@ fn strict_percent_decode(value: &str, error: &'static str) -> AppResult<String> 
         .map_err(|_| AppError::invalid(error))
 }
 
-/// 提取唯一 query 值；重复项已在 strict_query_pairs 中被拒绝。
+/// Unique query values have been extracted; any duplicate entries have been rejected in strict_query_pairs.
 fn query_value(pairs: &[(String, String)], key: &str) -> Option<String> {
     pairs
         .iter()
@@ -904,7 +906,7 @@ fn query_value(pairs: &[(String, String)], key: &str) -> Option<String> {
         .map(|(_, value)| value.clone())
 }
 
-/// 把 Kerminal URL 的必填字段转换为目标草稿，用户缺省时保留认证提示流程。
+/// Convert the required fields of the Kerminal URL into target drafts. By default, the system retains the authentication prompt process during this process.
 fn query_target(
     pairs: &[(String, String)],
     protocol: RemoteProtocol,
@@ -930,7 +932,7 @@ fn query_target(
     })
 }
 
-/// 对查询字段实施逐 action 白名单，防止未实现的认证和本地路径参数被忽略。
+/// Implement an allowlist for each query field to prevent ignored authentication and local path parameters that are not implemented.
 fn ensure_allowed_keys(pairs: &[(String, String)], allowed: &[&str]) -> AppResult<()> {
     if pairs
         .iter()
@@ -942,7 +944,7 @@ fn ensure_allowed_keys(pairs: &[(String, String)], allowed: &[&str]) -> AppResul
     }
 }
 
-/// 从 OpenSSH、PuTTY 与 SFTP URL 支持一致的 host[:port] 和 user@host 写法。
+/// It supports the same syntax as OpenSSH and PuTTY, namely host[:port] and user@host.
 fn parse_user_host_port(value: &str) -> AppResult<(Option<String>, String, Option<u16>)> {
     let (username, hostport) = value
         .rsplit_once('@')
@@ -977,7 +979,7 @@ fn parse_user_host_port(value: &str) -> AppResult<(Option<String>, String, Optio
     Ok((username, validated_host(host)?, port))
 }
 
-/// 将 OpenSSH -J 中按顺序列出的跳板解析为应用层有序身份链。
+/// Interpret the jump servers listed in OpenSSH-J as an ordered identity chain at the application layer.
 fn parse_jump_chain(value: &str) -> AppResult<Vec<ExternalJumpHostDraft>> {
     let mut jumps = Vec::new();
     for item in value.split(',') {
@@ -997,7 +999,7 @@ fn parse_jump_chain(value: &str) -> AppResult<Vec<ExternalJumpHostDraft>> {
     Ok(jumps)
 }
 
-/// 验证远端路径为绝对路径且没有控制字符，避免客户端把相对路径解释成执行参数。
+/// Verify that the remote path is an absolute path and contains no control characters. This ensures that the client does not misinterpret relative paths as actual command parameters.
 fn validate_remote_path(path: &str) -> AppResult<()> {
     if !path.starts_with('/') || path.chars().any(char::is_control) {
         return Err(AppError::invalid("SFTP 远端路径必须是无控制字符的绝对路径"));
@@ -1005,7 +1007,7 @@ fn validate_remote_path(path: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 排除内联秘密与密钥信封；普通 SSH JSON 由独立的白名单解析器检查字段。
+/// Exclude inline secrets and key envelopes; regular SSH JSON fields are checked by a separate allowlist parser.
 ///
 /// @author kongweiguang
 fn reject_secret_arguments(arguments: &[String]) -> AppResult<()> {
@@ -1040,7 +1042,7 @@ fn reject_secret_arguments(arguments: &[String]) -> AppResult<()> {
     Ok(())
 }
 
-/// 按参数名匹配选项时忽略大小写，但不把值误当成选项。
+/// When matching options based on parameter names, case sensitivity is ignored. However, values are not mistaken for actual options.
 fn has_named_option(arguments: &[String], options: &[&str]) -> bool {
     arguments.iter().any(|argument| {
         let name = argument
@@ -1052,10 +1054,14 @@ fn has_named_option(arguments: &[String], options: &[&str]) -> bool {
     })
 }
 
-/// host key pin 已退出连接准入；旧脚本仍可能传值。消费可选的下一项并告警，
-/// 但不校验、不保存，也不因缺失值中断启动，让连接继续使用统一自动信任策略。
-/// 下一项只按“独立值”候选消费：空串、以 `-`/`/` 开头以及 `sftp://`/`ssh://` URL
-/// 都属于后续选项或目标，不能误吞。日志只记录选项名和是否有值，绝不复制 pin 原值。
+/// The host key pin has been exited from the connection admission process; the old script may still
+/// transmit values. The system will consume the next available option and issue an alarm, but it
+/// will not verify, save, or interrupt the process due to missing values. The connection will
+/// continue to use the unified automatic trust policy. The next option is only considered as a
+/// “separate value” candidate: empty strings, URLs starting with `-`/`/`, and those ending with
+/// `sftp://`/`ssh://` are all considered subsequent options or targets and should not be confused
+/// with other options. The log only records the name of the option and whether there is a value,
+/// and never copies the original pin value.
 ///
 /// @author kongweiguang
 fn ignore_removed_host_key_pin(
@@ -1069,7 +1075,7 @@ fn ignore_removed_host_key_pin(
         !value.trim().is_empty()
     } else {
         match arguments.get(*index + 1) {
-            // 空串按缺失处理，但要跨过去，避免后续循环把它当成非法位置参数。
+            // An empty string is treated as a missing value. However, it needs to be accounted for in the loop logic, so that it doesn’t cause issues when used as an illegal positional parameter.
             Some(value) if value.is_empty() => {
                 *index += 2;
                 false
@@ -1098,7 +1104,7 @@ fn ignore_removed_host_key_pin(
     }
 }
 
-/// 独立 pin 值必须不是选项、路径前缀或下一个连接 URL；pin 值本身不需要继续解释。
+/// The independent PIN value must not be a path prefix, option name, or next connection URL. The PIN value itself does not require further explanation.
 ///
 /// @author kongweiguang
 fn is_removed_host_key_value_candidate(value: &str) -> bool {
@@ -1109,7 +1115,7 @@ fn is_removed_host_key_value_candidate(value: &str) -> bool {
         && !starts_with_scheme(value, "ssh://")
 }
 
-/// 取下一项位置的可选参数，支持 --name=value 并拒绝空值。
+/// Remove an optional parameter from a position. The `--name=value` format is supported, and empty values are not allowed.
 fn take_option_value(
     arguments: &[String],
     index: &mut usize,
@@ -1128,7 +1134,7 @@ fn take_option_value(
     Ok(value)
 }
 
-/// 取得短选项值，参数在当前元素中连接时不额外消费下一项。
+/// Obtain the short-form value of the parameter. When parameters are concatenated within the same element, no additional resources will be consumed.
 fn next_option_value(
     arguments: &[String],
     index: &mut usize,
@@ -1147,7 +1153,7 @@ fn next_option_value(
     Ok(value)
 }
 
-/// 获取下一个参数并前移游标；不接受缺失值或把另一个选项当作值。
+/// Get the next parameter and move the cursor forward. Missing values are not allowed, and no other options can be used as values.
 fn plain_next_value(arguments: &[String], index: &mut usize, option: &str) -> AppResult<String> {
     let value = arguments
         .get(*index + 1)
@@ -1161,7 +1167,7 @@ fn plain_next_value(arguments: &[String], index: &mut usize, option: &str) -> Ap
     Ok(value)
 }
 
-/// 将端口限制在非零 u16，避免默认端口补值与连接端口分歧。
+/// Limit the port to a value other than 0. This prevents any conflicts with the default port value and ensures that the connection port is properly configured.
 fn parse_port(value: &str) -> AppResult<u16> {
     let port = value
         .parse::<u16>()
@@ -1172,7 +1178,7 @@ fn parse_port(value: &str) -> AppResult<u16> {
     Ok(port)
 }
 
-/// 拒绝空白、控制字符和 URI 分隔符主机，保留合法 IPv6 原始文本供身份规范化。
+/// Hosts containing blank characters, control characters, or URI delimiters are rejected. Only valid IPv6 addresses are allowed for use in identity normalization purposes.
 fn validated_host(host: &str) -> AppResult<String> {
     let host = host.trim();
     if host.is_empty()
@@ -1188,7 +1194,7 @@ fn validated_host(host: &str) -> AppResult<String> {
     Ok(host.to_owned())
 }
 
-/// 保留用户名大小写并拒绝空值与控制字符，以便 exact saved lookup 复刻旧身份语义。
+/// The username should retain its case sensitivity, and empty values as well as characters that could cause conflicts with other characters should be rejected. This ensures that the “exact saved lookup” mechanism can accurately replicate the semantics of previous identities.
 fn validated_username(username: &str) -> AppResult<String> {
     let username = username.trim();
     if username.is_empty() || username.chars().any(char::is_control) {
@@ -1197,7 +1203,7 @@ fn validated_username(username: &str) -> AppResult<String> {
     Ok(username.to_owned())
 }
 
-/// 显示名是外部输入，限制长度并拒绝控制字符以免污染窗口标题和系统通知。
+/// The display name is an external input. The length is limited, and special characters are not allowed to prevent any potential contamination of the window title or system notifications.
 fn validated_display_name(value: &str) -> AppResult<String> {
     if value.len() > 160 || value.chars().any(char::is_control) {
         return Err(AppError::invalid("外部连接显示名无效"));
@@ -1205,7 +1211,7 @@ fn validated_display_name(value: &str) -> AppResult<String> {
     Ok(value.to_owned())
 }
 
-/// 私钥路径只保留在本次运行请求，不展开、不写配置，也不会进入 Debug 输出。
+/// The private key path is only retained for this specific execution request. It isn’t expanded, written into any configurations, nor displayed in the debug output.
 fn nonempty_path(value: &str) -> AppResult<PathBuf> {
     if value.trim().is_empty() || value.chars().any(char::is_control) {
         return Err(AppError::invalid("外部私钥路径无效"));
@@ -1213,7 +1219,7 @@ fn nonempty_path(value: &str) -> AppResult<PathBuf> {
     Ok(PathBuf::from(value))
 }
 
-/// 仅提取命令可执行文件名，兼容 Windows 路径而不依赖当前操作系统路径语义。
+/// Only the executable file name of the command is extracted. This method is compatible with Windows paths, and does not depend on the path semantics of the current operating system.
 fn executable_name(value: &str) -> String {
     value
         .rsplit(['\\', '/'])
@@ -1222,21 +1228,21 @@ fn executable_name(value: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// 识别一个 scheme 前缀时忽略大小写，避免 URL 大小写令来源推断与安全校验分叉。
+/// When identifying a scheme prefix, case-insensitivity is used to avoid discrepancies in URL formatting that could lead to confusion in source identification or security verification processes.
 fn starts_with_scheme(value: &str, scheme: &str) -> bool {
     value
         .get(..scheme.len())
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
 }
 
-/// 拆出 `--option=value`，普通选项值仍由调用方按游标消费。
+/// The `--option=value` has been removed. The values of regular options will still be consumed by the caller using the cursor.
 fn split_long_option(value: &str) -> (&str, Option<&str>) {
     value
         .split_once('=')
         .map_or((value, None), |(name, value)| (name, Some(value)))
 }
 
-/// 拆出 OpenSSH 风格 `-p22` 等紧凑选项，未知长选项不会被截断后误接受。
+/// Compact options like `-p22` in OpenSSH style have been separated out. Unknown long options will not be truncated, ensuring that they can still be properly recognized.
 fn split_short_option(value: &str) -> (&str, Option<&str>) {
     if value.starts_with("--") || value.len() <= 2 {
         (value, None)
@@ -1248,7 +1254,7 @@ fn split_short_option(value: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// 识别 query boolean 的有限真值，其他值一律视为关闭而不触发隐式功能。
+/// Identify the finite true values of the query Boolean expressions. All other values are considered “off”, and thus do not trigger any implicit functions.
 fn truthy(value: &str) -> bool {
     matches!(
         value.to_ascii_lowercase().as_str(),
@@ -1256,7 +1262,7 @@ fn truthy(value: &str) -> bool {
     )
 }
 
-/// 默认不附加 SFTP；只有显式 URL 字段或已保存偏好能开启后续动作。
+/// By default, SFTP is not enabled. Only when there is an explicit URL field or saved preferences, can subsequent actions be enabled.
 ///
 /// @author kongweiguang
 fn request(

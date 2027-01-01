@@ -1,4 +1,4 @@
-//! 当前/后续终端代理用例的独立测试。
+//! Independent tests for the current/next terminal proxy use cases.
 //!
 //! @author kongweiguang
 
@@ -17,17 +17,17 @@ use crate::operations::terminal_proxy::{
 };
 use crate::sessions::ShellCommandUnknownReason;
 
-/// 测试使用稳定的非空标识，避免把随机 ID 生成行为混入策略断言。
+/// Tests use stable non-empty identifiers, avoiding mixing random ID generation behavior into policy assertions.
 fn host_id(value: &str) -> HostId {
     HostId::parse(value).expect("测试主机标识有效")
 }
 
-/// 测试使用稳定的非空标识，避免把随机 ID 生成行为混入策略断言。
+/// Tests use stable non-empty identifiers, avoiding mixing random ID generation behavior into policy assertions.
 fn session_id(value: &str) -> SessionId {
     SessionId::parse(value).expect("测试会话标识有效")
 }
 
-/// 为重试状态测试创建策略已启用且尚未开始的唯一尝试。
+/// Create the unique attempt whose policy is enabled and not yet started, for retry-state tests.
 fn retryable_attempt(
     store: &FutureProxyPolicyStore,
     host: &HostId,
@@ -52,7 +52,7 @@ fn retryable_attempt(
     key
 }
 
-/// 将 typed 代理结论包装成分类测试所需的最小结果。
+/// Wrap typed proxy conclusions into the minimal result needed by classification tests.
 fn apply_result(outcome: TerminalProxyApplyOutcome) -> TerminalProxyApplyResult {
     TerminalProxyApplyResult {
         forward_id: "forward-a".to_owned(),
@@ -65,7 +65,7 @@ fn apply_result(outcome: TerminalProxyApplyOutcome) -> TerminalProxyApplyResult 
     }
 }
 
-/// 创建带稳定 owner 和 generation 的提示符快照，测试只覆盖领域边界映射。
+/// Create prompt snapshots with stable owner and generation; tests only cover domain boundary mapping.
 fn clean_context() -> TerminalCommandContext {
     TerminalCommandContext {
         session_id: session_id("session-a"),
@@ -86,7 +86,7 @@ fn clean_context() -> TerminalCommandContext {
 }
 
 #[test]
-/// 策略更新采用 revision CAS，避免旧 UI 面板覆盖最新选择。
+/// Policy updates use revision CAS so stale UI panels never overwrite the latest selection.
 fn future_policy_uses_revision_compare_and_swap() {
     let store = FutureProxyPolicyStore::new();
     let host = host_id("host-a");
@@ -126,7 +126,7 @@ fn future_policy_uses_revision_compare_and_swap() {
 }
 
 #[test]
-/// 转发停止应清除同 forward 的策略并取消运行中的等待任务。
+/// Forward stop should clear the same-forward policy and cancel running wait tasks.
 fn stopping_forward_cancels_only_its_policy_attempts() {
     let store = FutureProxyPolicyStore::new();
     let host_a = host_id("host-a");
@@ -168,7 +168,7 @@ fn stopping_forward_cancels_only_its_policy_attempts() {
 }
 
 #[test]
-/// 同一会话代次与策略版本的重放保持拒绝，新的 revision 才能领取新尝试。
+/// Replays of the same session generation and policy version stay rejected; only a new revision can claim a new attempt.
 fn repeated_ready_event_cannot_claim_the_same_attempt_twice() {
     let store = FutureProxyPolicyStore::new();
     let host = host_id("host-a");
@@ -196,7 +196,7 @@ fn repeated_ready_event_cannot_claim_the_same_attempt_twice() {
 }
 
 #[test]
-/// 只让 typed 提示符瞬态结果获得重试授权，未知、失败和其它未应用原因均不开放重放。
+/// Only typed prompt transient outcomes gain retry authorization; unknown, failure, and other unapplied reasons never open replay.
 fn future_retry_is_limited_to_typed_prompt_transient_results() {
     for reason in [
         TerminalProxyUnavailableReason::PromptNotReady,
@@ -235,7 +235,7 @@ fn future_retry_is_limited_to_typed_prompt_transient_results() {
 }
 
 #[test]
-/// 一次性能力只能消费一次，重试后仅新的 typed 瞬态结论可签发下一枚能力。
+/// A one-shot capability can only be consumed once; after retry only a new typed transient conclusion may issue the next capability.
 fn future_retry_capability_is_one_shot_and_renewed_after_safe_result() {
     let store = FutureProxyPolicyStore::new();
     let host = host_id("host-a");
@@ -278,7 +278,7 @@ fn future_retry_capability_is_one_shot_and_renewed_after_safe_result() {
 }
 
 #[test]
-/// 策略 revision 改变后，旧 pane 的 intent 必须失效且不会重绑定到新策略。
+/// After the policy revision changes, the old pane intent must be invalidated and never rebound to the new policy.
 fn future_retry_capability_is_rejected_after_policy_change() {
     let store = FutureProxyPolicyStore::new();
     let host = host_id("host-a");
@@ -306,7 +306,7 @@ fn future_retry_capability_is_rejected_after_policy_change() {
 }
 
 #[test]
-/// 非允许的终态或调用方取消不能签发可重试能力。
+/// Disallowed terminal states or caller cancellation must never issue retryable capabilities.
 fn future_retry_capability_requires_uncancelled_safe_not_applied_result() {
     let store = FutureProxyPolicyStore::new();
     let host = host_id("host-a");
@@ -340,7 +340,7 @@ fn future_retry_capability_requires_uncancelled_safe_not_applied_result() {
 }
 
 #[test]
-/// 只允许已观测、空行且不在备用屏幕中的可信 shell 提示符接收脚本。
+/// Only trusted shell prompts that are observed, on an empty line, and not in the alternate screen may receive scripts.
 fn proxy_injection_requires_an_available_empty_prompt() {
     let mut context = clean_context();
     assert_eq!(super::clean_prompt_reason(&context), None);
@@ -369,7 +369,7 @@ fn proxy_injection_requires_an_available_empty_prompt() {
 }
 
 #[test]
-/// 所有受支持 shell 都保留原环境到 shell 私有变量，并用值比较保护后续用户修改。
+/// All supported shells preserve the original environment into shell-private variables, using value comparison to guard later user modifications.
 fn scripts_are_reversible_without_embedding_previous_environment_values() {
     let proxy_url = "socks5h://127.0.0.1:1080";
     let sentinel = "DO_NOT_EMBED_OLD_ENV_VALUE";
@@ -402,7 +402,7 @@ fn scripts_are_reversible_without_embedding_previous_environment_values() {
     }
 }
 
-/// 回读脚本只比较私有 token 和布尔状态，不把保存的旧环境值写入探针命令。
+/// The readback script only compares private tokens and boolean state, never writing saved old environment values into probe commands.
 #[test]
 fn reconciliation_probes_hide_environment_values_and_clear_all_private_markers() {
     let sentinel = "DO_NOT_EMBED_OLD_ENV_VALUE";
@@ -442,7 +442,7 @@ fn reconciliation_probes_hide_environment_values_and_clear_all_private_markers()
     }
 }
 
-/// Dynamic 的回环端点只供本机脚本审阅，远端 SSH 自动注入要求远端监听。
+/// Dynamic loopback endpoints only serve local script review; remote SSH auto-injection requires remote listening.
 #[test]
 fn proxy_script_context_distinguishes_local_and_remote_dynamic_forwards() {
     assert_eq!(
@@ -460,7 +460,7 @@ fn proxy_script_context_distinguishes_local_and_remote_dynamic_forwards() {
 }
 
 #[test]
-/// 方言未确认时不生成脚本，长度超限时也不截断或部分构造。
+/// No script is generated while the dialect is unconfirmed, and over-length output is neither truncated nor partially constructed.
 fn unsupported_or_oversized_script_input_is_rejected() {
     assert!(matches!(
         scripts::build_scripts(

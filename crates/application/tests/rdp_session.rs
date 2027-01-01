@@ -1,4 +1,4 @@
-//! 验证 RDP 会话用例的配置快照、凭据与取消边界。
+//! Verify the configuration snapshot, credentials, and cancel boundaries of the RDP session use case.
 //!
 //! @author kongweiguang
 
@@ -43,12 +43,12 @@ struct Hosts {
 
 #[async_trait]
 impl HostConnectionRepository for Hosts {
-    /// 避免测试误走只包含连接字段的旧 profile 路径。
+    /// Avoid testing on old profile paths that only contain connection-related fields.
     async fn load(&self, _host_id: &HostId) -> AppResult<HostConnectionProfile> {
         Err(AppError::capability_not_supported("test profile"))
     }
 
-    /// 可暂停读取以检查取消后不会继续解密凭据或创建会话。
+    /// It can be paused for inspection to ensure that credentials are not decrypted or sessions are not created after cancellation.
     async fn load_rdp_host(&self, _host_id: &HostId) -> AppResult<RdpHostSnapshot> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.started.notify_one();
@@ -66,7 +66,7 @@ struct Credentials {
 
 #[async_trait]
 impl CredentialResolver for Credentials {
-    /// 记录读取次数以证明一次性密码不会触碰 Vault。
+    /// The number of reads recorded serves as proof that the one-time password does not exceed the limit set by the vault.
     async fn resolve(
         &self,
         _reference: &CredentialRef,
@@ -93,7 +93,7 @@ struct EmptyStream;
 
 #[async_trait]
 impl RdpSessionEventStream for EmptyStream {
-    /// 空流用于隔离服务用例与协议事件实现。
+    /// Empty flow is used to isolate service use cases from protocol event implementations.
     async fn recv(
         &mut self,
         _cancel: CancellationToken,
@@ -103,19 +103,19 @@ impl RdpSessionEventStream for EmptyStream {
 }
 
 impl RdpSessionHandle for Handle {
-    /// 测试只需要一个可识别的会话身份。
+    /// Testing requires only a recognizable session identity.
     fn session_id(&self) -> Uuid {
         Uuid::nil()
     }
-    /// 输入行为由实际工厂负责，此处不依赖输入路径。
+    /// The actual processing of inputs is handled by the respective factories. There is no need to rely on the input path here.
     fn try_send_input(&self, _command: RdpInputCommand) -> AppResult<()> {
         Ok(())
     }
-    /// 返回独立观察者以满足端口约束。
+    /// Returning an independent observer to meet the port constraints.
     fn subscribe(&self) -> Box<dyn RdpSessionEventStream> {
         Box::new(EmptyStream)
     }
-    /// 测试句柄不持有外部资源，关闭可立即完成。
+    /// The test handle does not hold any external resources, and can be closed immediately.
     fn close_until(
         &self,
         _deadline: Instant,
@@ -126,7 +126,7 @@ impl RdpSessionHandle for Handle {
 
 #[async_trait]
 impl RdpSessionFactory for Factory {
-    /// 保存实际目标，验证服务传递的是同一快照和短期密码。
+    /// Save the actual target and verify that the service delivers the same snapshot and short-term password.
     async fn open(
         &self,
         target: RdpSessionTarget,
@@ -137,7 +137,7 @@ impl RdpSessionFactory for Factory {
     }
 }
 
-/// 使用独立主机身份和本机绝对路径，避免测试依赖用户配置。
+/// Use independent host identities and absolute paths to avoid relying on user-configured settings during testing.
 fn fixture(protocol: RemoteProtocol) -> (Arc<Hosts>, Arc<Credentials>, Arc<Factory>) {
     let host_id = HostId::new();
     let hosts = Arc::new(Hosts {
@@ -173,7 +173,7 @@ fn fixture(protocol: RemoteProtocol) -> (Arc<Hosts>, Arc<Credentials>, Arc<Facto
     )
 }
 
-/// 用边界外尺寸验证对齐与夹紧由服务而非工厂负责。
+/// The verification of alignment and clamping processes is the responsibility of the service provider, not the factory. The dimensions used for validation should be those applicable to areas located outside the boundary.
 fn request(host_id: HostId) -> RdpSessionOpenRequest {
     RdpSessionOpenRequest {
         host_id,
@@ -184,7 +184,7 @@ fn request(host_id: HostId) -> RdpSessionOpenRequest {
     }
 }
 
-/// 非 RDP 协议必须在访问密码及工厂前拒绝。
+/// Protocols that are not based on the RDP protocol must be rejected before access is granted, including those related to factory settings.
 #[tokio::test]
 async fn rdp_session_protocol_gate_precedes_side_effects() {
     let (hosts, credentials, factory) = fixture(RemoteProtocol::Ssh);
@@ -205,7 +205,7 @@ async fn rdp_session_protocol_gate_precedes_side_effects() {
     assert!(factory.targets.lock().expect("mutex").is_empty());
 }
 
-/// Vault 与覆盖密码两条路径都验证目标、范围及日志脱敏。
+/// Both the Vault and overlay password methods involve verifying the target, scope, and log data for masking purposes.
 #[tokio::test]
 async fn rdp_session_password_precedence_and_dimensions() {
     let (hosts, credentials, factory) = fixture(RemoteProtocol::Rdp);
@@ -259,7 +259,7 @@ async fn rdp_session_password_precedence_and_dimensions() {
     assert!(!format!("{:?}", targets[1]).contains("override-secret"));
 }
 
-/// 错误凭据类型与非法共享目录均不能启动网络资源。
+/// Both incorrect credential types and illegal shared directories cannot be used to launch network resources.
 #[tokio::test]
 async fn rdp_session_invalid_folder_and_credential_are_rejected() {
     let (mut hosts, _, factory) = fixture(RemoteProtocol::Rdp);
@@ -298,14 +298,14 @@ async fn rdp_session_invalid_folder_and_credential_are_rejected() {
     assert!(factory.targets.lock().expect("mutex").is_empty());
 }
 
-/// 工厂负责握手阶段的取消；测试观察同一个令牌，避免应用层丢弃取消信号。
+/// The factory is responsible for canceling the handshake phase; testing ensures that the same token is used to avoid the application layer from discarding the cancellation signal.
 struct WaitingFactory {
     started: Notify,
 }
 
 #[async_trait]
 impl RdpSessionFactory for WaitingFactory {
-    /// 在收到取消前不返回句柄，模拟仍在建立的协议资源。
+    /// The handle will not be returned until the cancel is received, simulating a protocol resource that is still being established.
     async fn open(
         &self,
         _target: RdpSessionTarget,
@@ -317,7 +317,7 @@ impl RdpSessionFactory for WaitingFactory {
     }
 }
 
-/// 即使取消发生在工厂开始之后，也必须传递给原连接尝试。
+/// Even if the cancel occurs after the factory starts, it must still be transmitted to the original connection attempt.
 #[tokio::test]
 async fn rdp_session_cancellation_reaches_the_factory() {
     let (hosts, credentials, _) = fixture(RemoteProtocol::Rdp);
@@ -343,7 +343,7 @@ async fn rdp_session_cancellation_reaches_the_factory() {
     ));
 }
 
-/// 在仓储等待中取消也必须结束调用，不允许迟到结果继续进入工厂。
+/// Canceling during the waiting period in the warehouse must also be terminated, and it is not allowed for late results to continue entering the factory.
 #[tokio::test]
 async fn rdp_session_cancellation_before_and_during_host_load() {
     let (mut hosts, credentials, factory) = fixture(RemoteProtocol::Rdp);

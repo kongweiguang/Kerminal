@@ -1,4 +1,4 @@
-//! 命令块投影只接受有界、单行且未命中现有敏感命令过滤规则的 UI 文本。
+//! The command block projection only accepts bounded, single-line UI texts that do not match any existing sensitive command filters.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use kerminal_terminal::input::{
     TerminalKeyEvent,
 };
 
-/// 用真实领域历史过滤器固定安全正文与未知正文的边界，避免 UI 层重复实现过滤逻辑。
+/// Use the Real Domain History filter to define a clear boundary between safe and unknown content, thereby avoiding the need for duplicate filtering logic at the UI level.
 ///
 /// @author kongweiguang
 #[test]
@@ -43,7 +43,7 @@ fn command_text_is_bounded_and_uses_history_sensitive_filter() {
     );
 }
 
-/// 只有明确且无修饰的 Enter 可关联 UI 命令正文，paste/快捷键不得冒充提交。
+/// Only a straightforward and unadorned “Enter” key can be used to trigger UI commands. Do not use paste functions or shortcut keys to submit commands.
 ///
 /// @author kongweiguang
 #[test]
@@ -85,7 +85,7 @@ fn plain_enter_predicate_rejects_ambiguous_input_events() {
     }));
 }
 
-/// Debug 格式化不应把可信候选或 UI 输入事件复制到日志与诊断文本。
+/// The debug format should not copy any trusted candidate data or UI input events into the log or diagnostic text.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,14 +1,14 @@
-//! 不执行 shell 的命令字符串分词，供需要保留旧命令格式的应用用例复用。
+//! Do not perform tokenization of shell command strings, allowing use cases that require maintaining the original command format to reuse these strings.
 //!
 //! @author kongweiguang
 
-/// 命令分词失败类型保持窄化，调用方按自己的业务上下文映射安全错误文案。
+/// The types of errors encountered during word segmentation are kept limited. The caller can use their own business context to interpret the error messages appropriately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CommandLineParseError {
     UnclosedQuote,
 }
 
-/// 按引号边界生成 argv；不展开变量、不执行命令替换，也不调用系统 shell。
+/// Generate the argv according to the quotation marks. Do not expand variables, do not perform command substitution, and do not call the system shell.
 pub(crate) fn split_command_line(command: &str) -> Result<Vec<String>, CommandLineParseError> {
     let mut tokens = Vec::new();
     let mut current = String::new();

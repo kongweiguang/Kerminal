@@ -1,4 +1,4 @@
-//! 基于本地历史和用户片段构建安全、目标相关的建议候选。
+//! Based on local history and user preferences, secure and relevant recommendations are generated.
 //!
 //! @author kongweiguang
 
@@ -29,19 +29,19 @@ use super::{
     CommandSuggestionProvider, SnippetRepository,
 };
 
-/// 单条反馈得分调整权重：正向最多 +0.50、负向最多 -0.25，避免陈旧偏好淹没前缀匹配。
+/// The weight of individual feedback scores can be adjusted as follows: positive feedback can increase by up to 0.50, while negative feedback can decrease by up to 0.25. This helps prevent outdated preferences from overriding more accurate prefix matching results.
 const FEEDBACK_SCORE_STEP: f64 = 0.05;
 const FEEDBACK_SCORE_MIN: i64 = -5;
 const FEEDBACK_SCORE_MAX: i64 = 10;
 
-/// 聚合各独立建议来源，并在同一请求里统一校验、反馈加权排序、去重和裁剪。
+/// Clip together various independent suggestion sources and perform unified verification, weighted sorting, deduplication, and clipping within the same request.
 pub struct CompositeCommandSuggestionProvider {
     providers: Vec<Arc<dyn CommandSuggestionProvider>>,
     feedback: Option<Arc<dyn CommandSuggestionFeedbackRepository>>,
 }
 
 impl CompositeCommandSuggestionProvider {
-    /// 检查 provider kind 唯一归属，避免同一来源由两个 adapter 重复输出或竞争排序。
+    /// Check the uniqueness of the provider type, to prevent the same data being output twice by different adapters or causing conflicts in sorting.
     pub fn new(providers: Vec<Arc<dyn CommandSuggestionProvider>>) -> AppResult<Self> {
         let mut seen = HashSet::new();
         for provider in &providers {
@@ -58,7 +58,7 @@ impl CompositeCommandSuggestionProvider {
         })
     }
 
-    /// 注入建议反馈仓储以闭环调整排序权重；查询失败时 fail-open，绝不阻断建议展示。
+    /// Inject feedback into the end-to-end system to adjust the ranking weights; in case of query failures, it should be handled by failing open, without blocking the display of suggestions at all.
     ///
     /// @author kongweiguang
     pub fn with_feedback(mut self, feedback: Arc<dyn CommandSuggestionFeedbackRepository>) -> Self {
@@ -66,7 +66,7 @@ impl CompositeCommandSuggestionProvider {
         self
     }
 
-    /// 在有界超时内读取当前目标的候选净反馈得分；取消、失败或超时均静默回退为空映射。
+    /// Read the current target's candidate net feedback score within the bounded timeout; if cancel, failure, or timeout occurs, silently fall back to an empty mapping.
     ///
     /// @author kongweiguang
     async fn load_feedback_scores(
@@ -103,7 +103,7 @@ impl CompositeCommandSuggestionProvider {
         }
     }
 
-    /// 每个来源独立运行并先推送已就绪快照；超时先协作取消，再有界等待资源回收。
+    /// Each source runs independently and pushes the ready snapshot first. If there is a timeout, they will cancel each other and then wait for the resources to be reclaimed within a bounded time frame.
     async fn collect(
         &self,
         request: CommandSuggestionRequest,
@@ -217,7 +217,7 @@ impl CompositeCommandSuggestionProvider {
 
 #[async_trait]
 impl CommandSuggestionProvider for CompositeCommandSuggestionProvider {
-    /// 按确定性来源顺序返回注册能力，便于 composition root 校验实际启用的五类 provider。
+    /// The registered capabilities are returned in a deterministic order, which facilitates verification by the composition root as to which of the five types of providers are actually enabled.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         self.providers
             .iter()
@@ -225,7 +225,7 @@ impl CommandSuggestionProvider for CompositeCommandSuggestionProvider {
             .collect()
     }
 
-    /// 旧调用方仍接收单批候选；全部来源失败时保留可见错误而不伪装成空结果。
+    /// The old caller still receives a single batch of candidates. If all sources fail, the errors will be retained as visible issues, rather than being disguised as empty results.
     async fn suggest(
         &self,
         request: CommandSuggestionRequest,
@@ -243,7 +243,7 @@ impl CommandSuggestionProvider for CompositeCommandSuggestionProvider {
         Ok(result.candidates)
     }
 
-    /// 增量快照不包含底层错误正文，调用方通过来源状态提示部分失败。
+    /// The incremental snapshot does not include detailed information about underlying errors. The caller can only get hints based on the source status to determine the nature of the failure.
     async fn suggest_with_progress(
         &self,
         request: CommandSuggestionRequest,
@@ -254,14 +254,14 @@ impl CommandSuggestionProvider for CompositeCommandSuggestionProvider {
     }
 }
 
-/// 只使用注入的本地仓储生成建议，不访问网络、当前 Tab 或终端进程。
+/// Only local storage that has been injected into the system is used to generate recommendations. No network requests, current tab information, or terminal processes are involved in this process.
 pub struct HistoryCommandSuggestionProvider {
     history: Arc<dyn CommandHistoryRepository>,
     snippets: Arc<dyn SnippetRepository>,
 }
 
 impl HistoryCommandSuggestionProvider {
-    /// 共享 command history 与文件化片段仓储，使 UI 与 MCP 查询结果来自同一数据源。
+    /// By sharing the command history and storing processed results in a file-based repository, the UI can access the same data sources as the MCP queries.
     pub fn new(
         history: Arc<dyn CommandHistoryRepository>,
         snippets: Arc<dyn SnippetRepository>,
@@ -269,7 +269,7 @@ impl HistoryCommandSuggestionProvider {
         Self { history, snippets }
     }
 
-    /// 兼容组合根装配链；Commands 为核心固有能力，始终启用。
+    /// Compatible with combined root assembly chains. Commands are the core capability, always enabled.
     ///
     /// @author kongweiguang
     pub fn with_plugins(self, _plugins: Arc<PluginRegistry>) -> Self {
@@ -279,7 +279,7 @@ impl HistoryCommandSuggestionProvider {
 
 #[async_trait]
 impl CommandSuggestionProvider for HistoryCommandSuggestionProvider {
-    /// 合并历史前缀与显式片段面板候选，长查询与片段读取均响应同一取消 token。
+    /// Combine the historical prefix with the explicit segment panel candidates. Both long queries and segment reads should respond to the same cancel token.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         vec![
             SuggestionProviderKind::History,
@@ -287,7 +287,7 @@ impl CommandSuggestionProvider for HistoryCommandSuggestionProvider {
         ]
     }
 
-    /// 合并历史前缀与显式片段面板候选，并按候选策略过滤敏感和危险展示位。
+    /// Merge the historical prefixes with the candidates from the explicit segment panel, and filter out those sensitive or dangerous elements based on the selected strategy.
     async fn suggest(
         &self,
         request: CommandSuggestionRequest,
@@ -325,7 +325,7 @@ impl CommandSuggestionProvider for HistoryCommandSuggestionProvider {
 }
 
 impl HistoryCommandSuggestionProvider {
-    /// 本地按环境召回、SSH 严格按主机召回；会话和目录只影响排序而不阻断新会话复用。
+    /// Local recall is based on the environment, while SSH recall is strictly based on the host. Session and directory information only affect sorting, without blocking the reuse of new sessions.
     async fn history_candidates(
         &self,
         request: &CommandSuggestionRequest,
@@ -460,7 +460,7 @@ impl HistoryCommandSuggestionProvider {
         Ok(candidates)
     }
 
-    /// 只在用户显式输入 `::` 前缀时建议片段，避免把模板变量误当成可直接执行命令。
+    /// It is recommended to use this fragment only when the user explicitly enters the `::` prefix. This prevents template variables from being misinterpreted as actual executable commands.
     async fn snippet_candidates(
         &self,
         request: &CommandSuggestionRequest,
@@ -529,7 +529,7 @@ impl HistoryCommandSuggestionProvider {
     }
 }
 
-/// 按净反馈得分对候选做有界加权，使被接受候选排前、被忽略候选排后，同时保持分数有限。
+/// Candidates are ranked based on their net feedback scores, with those who are accepted being placed at the top of the list, while those who are rejected are placed at the bottom. At the same time, the total number of candidates remains limited.
 ///
 /// @author kongweiguang
 fn apply_feedback_scores(
@@ -543,7 +543,7 @@ fn apply_feedback_scores(
         if !candidate.score.is_finite() {
             continue;
         }
-        // SQLite 对片段反馈以脱敏键 `@snippet:<id>` 存储，需与历史/命令行候选分开匹配。
+        // SQLite stores fragment feedback in a masked format, using the `@snippet:<id>` key. This information needs to be matched separately from historical/command-line candidates.
         let net = if candidate.provider == SuggestionProviderKind::Snippet {
             let snippet_key = format!("@snippet:{}", candidate.replacement_text);
             scores
@@ -561,7 +561,7 @@ fn apply_feedback_scores(
     }
 }
 
-/// 只保留当前展示模式允许、范围有效且属于本次上下文的候选，再稳定排序和合并重复项。
+/// Only those candidates that are currently enabled in the display mode, have valid ranges, and belong to this context will be retained. Duplicate entries will then be merged together during the sorting process.
 /// @author kongweiguang
 fn filter_rank_and_deduplicate(
     request: &CommandSuggestionRequest,
@@ -620,7 +620,7 @@ fn filter_rank_and_deduplicate(
     *candidates = deduplicated;
 }
 
-/// 使用固定产品顺序解除同分候选平局，避免 provider 注册次序影响键盘接受结果。
+/// Use a fixed order for selecting products to avoid ties in the voting process. This ensures that the order in which providers register doesn’t affect the final results.
 fn provider_order(provider: SuggestionProviderKind) -> u8 {
     match provider {
         SuggestionProviderKind::History => 0,
@@ -643,7 +643,7 @@ fn provider_requested(
         .is_none_or(|providers| providers.contains(&provider))
 }
 
-/// 把外部字符串 ID 转换为类型化标识，拒绝损坏的上下文而不改投其它终端。
+/// Convert the external string ID into a typed identifier. Reject any corrupted contexts, without attempting to reassign them to other terminals.
 fn parse_optional_id<T>(
     value: Option<&str>,
     parse: impl FnOnce(&str) -> Result<T, kerminal_domain::DomainError>,

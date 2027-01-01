@@ -1,4 +1,4 @@
-//! Agent 启动入口的历史会话匹配。
+//! Historic session matching for Agent launch entries.
 //!
 //! @author kongweiguang
 
@@ -10,10 +10,10 @@ use kerminal_domain::sessions::SessionLifecycle;
 
 use super::{AgentResumeCapability, AgentSessionView};
 
-/// 依次选择 main 的精确运行会话、可恢复历史，再按安全方向回退旧权限历史。
+/// Selects in order: main's exact running session, resumable history, then falls back toward older permission history in the safe direction.
 ///
-/// 未核对的恢复事务优先于可恢复历史，避免调用方把待核对记录当作普通历史继续。
-/// 该函数保留为 application 的会话匹配契约，不参与右栏“进入”的新建语义。
+/// Unverified resume transactions take precedence over resumable history, so callers never continue a pending-verification record as ordinary history.
+/// This function remains the application's session-matching contract and takes no part in the right rail's "enter" creation semantics.
 ///
 /// @author kongweiguang
 pub fn find_reusable_agent_session<'a>(
@@ -59,7 +59,7 @@ pub fn find_reusable_agent_session<'a>(
     })
 }
 
-/// 在同一语义优先级内返回最近更新的候选。
+/// Within the same semantic priority, returns the most recently updated candidate.
 ///
 /// @author kongweiguang
 fn newest_matching<'a>(
@@ -73,7 +73,7 @@ fn newest_matching<'a>(
         .max_by(|left, right| left.session.updated_at.cmp(&right.session.updated_at))
 }
 
-/// 只有实际运行的 PTY 才算运行会话；退出或重启中的 Active 记录按历史处理。
+/// Only an actually running PTY counts as a running session; Active records that are exiting or restarting are treated as history.
 ///
 /// @author kongweiguang
 fn is_running(view: &AgentSessionView) -> bool {
@@ -85,7 +85,7 @@ fn is_running(view: &AgentSessionView) -> bool {
             .is_some_and(|terminal| terminal.lifecycle == SessionLifecycle::Running)
 }
 
-/// 仅允许继续恢复能力已确认且旧终端已退出的会话。
+/// Only sessions with confirmed resume capability whose old terminal has exited may be continued.
 ///
 /// @author kongweiguang
 fn is_restorable(view: &AgentSessionView) -> bool {
@@ -100,7 +100,7 @@ fn is_restorable(view: &AgentSessionView) -> bool {
         })
 }
 
-/// 显式 key 始终优先；仅旧记录缺 key 时才按启动快照做兼容匹配。
+/// Explicit keys always win; only legacy records missing a key fall back to compatibility matching by launch snapshot.
 ///
 /// @author kongweiguang
 fn session_matches_launcher(

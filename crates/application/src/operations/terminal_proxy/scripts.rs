@@ -1,4 +1,4 @@
-//! 生成当前交互 shell 可执行且可条件恢复的代理环境脚本。
+//! Generates an executable script for the proxy environment, which can be restored under certain conditions during the current interaction.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ const PROXY_VARIABLES: [(&str, &str); 4] = [
     ("no_proxy", "NO_PROXY_LOWER"),
 ];
 
-/// 校验生成边界并按已探测的 shell 方言构造可撤销脚本。
+/// Verify the generated boundaries, and create a reversible script based on the detected shell dialects.
 pub(super) fn build_scripts(
     proxy_url: &str,
     dialect: RemoteShellDialect,
@@ -46,7 +46,7 @@ pub(super) fn build_scripts(
     })
 }
 
-/// POSIX 脚本在当前 shell scope 中保存原值，只在变量仍等于本次值时恢复。
+/// POSIX scripts retain their original values within the current shell scope. Variables are only restored to their previous state when they are still equal to their current values.
 fn build_posix(proxy_url: &str, token: &str) -> (String, String) {
     let prefix = format!("__KERMINAL_PROXY_{token}");
     let quoted_proxy = posix_quote(proxy_url);
@@ -91,7 +91,7 @@ fn build_posix(proxy_url: &str, token: &str) -> (String, String) {
     (apply, restore)
 }
 
-/// Fish 使用原生 set/test 语法，避免将 POSIX parameter expansion 当作 Fish 语法。
+/// Fish uses the native set/test syntax, avoiding the use of POSIX parameter expansion as part of Fish’s syntax.
 fn build_fish(proxy_url: &str, token: &str) -> (String, String) {
     let prefix = format!("__KERMINAL_PROXY_{token}");
     let quoted_proxy = fish_quote(proxy_url);
@@ -140,7 +140,7 @@ fn build_fish(proxy_url: &str, token: &str) -> (String, String) {
     (apply, restore)
 }
 
-/// PowerShell 同时覆盖 Windows 的大小写折叠环境变量和 Unix 的区分大小写环境变量。
+/// PowerShell supports both case-sensitive and case-insensitive environment variables in Windows, as well as in Unix environments.
 fn build_powershell(proxy_url: &str, token: &str) -> (String, String) {
     let prefix = format!("__KERMINAL_PROXY_{token}");
     let quoted_proxy = powershell_quote(proxy_url);
@@ -203,17 +203,17 @@ fn build_powershell(proxy_url: &str, token: &str) -> (String, String) {
     (apply, restore)
 }
 
-/// POSIX 单引号转义确保代理 URL 内容不会成为额外 shell 语法。
+/// The POSIX single quote character is used as a escape character, ensuring that the proxy URL content does not become part of the additional shell syntax.
 fn posix_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// Fish 单引号规则保留反斜线和引号作为字面值。
+/// The Fish single-quote rule allows backslashes and quotes to be used as literal values.
 fn fish_quote(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
-/// PowerShell 单引号通过成对单引号编码，拒绝 URL 参与表达式解析。
+/// In PowerShell, single quotes are denoted by a pair of single quotes. URLs are excluded from being parsed as part of an expression.
 fn powershell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }

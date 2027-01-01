@@ -1,4 +1,4 @@
-//! 同记录续传的准入、worker 所有权和写前持久化。
+//! Continued transmission of admission, worker ownership, and pre-write persistence.
 //!
 //! @author kongweiguang
 
@@ -16,14 +16,14 @@ use super::{
 use crate::{AppError, AppResult, platform::external_launch::ExternalTargetLease};
 
 impl TransferService {
-    /// 以原记录恢复可信断点，避免暂停和继续产生新的历史项目。
+    /// Restores the trusted breakpoint from the original record, preventing further creation of new historical items during the pause and continuation processes.
     ///
     /// @author kongweiguang
     pub async fn resume(&self, id: &TransferId) -> AppResult<TransferSummary> {
         self.resume_inner(id, None).await
     }
 
-    /// 临时主机必须由当前调用方重新提供同一 scope，不能借用已失效的目标。
+    /// The temporary host must be re-provided with the same scope by the current caller; it is not allowed to borrow an invalid target.
     ///
     /// @author kongweiguang
     pub async fn resume_with_external_target(
@@ -34,7 +34,7 @@ impl TransferService {
         self.resume_inner(id, Some(lease)).await
     }
 
-    /// 等待原 worker 真正退出后再持久化和启动；共享句柄容器跨调用取消保留所有权。
+    /// Wait for the original worker to truly exit before persisting and starting up; the shared handle container retains ownership across calls.
     ///
     /// @author kongweiguang
     async fn resume_inner(
@@ -191,7 +191,7 @@ impl TransferService {
     }
 }
 
-/// 先校验目标身份再检查活动状态，防止调用方用另一个临时主机查询或启动续传。
+/// First, verify the target’s identity, and then check its activity status. This helps prevent the caller from using another temporary host to query or resume the process.
 ///
 /// @author kongweiguang
 fn validate_resume_target(
@@ -208,7 +208,7 @@ fn validate_resume_target(
     }
 }
 
-/// 只接受与已登记暂存 owner 完全一致的断点，防止用不可信路径或提交未知状态覆盖目标。
+/// Only breakpoints that exactly match the registered temporary storage owner are accepted. This prevents the use of unreliable paths or submitting objects in an unknown state, thereby avoiding overwriting the target object.
 ///
 /// @author kongweiguang
 fn validate_resume_record(record: &TransferRecord) -> AppResult<()> {
@@ -246,7 +246,7 @@ fn validate_resume_record(record: &TransferRecord) -> AppResult<()> {
     Ok(())
 }
 
-/// 同一个 ID 在共享容器中只能拥有一个待回收 worker。
+/// The same ID can only have one reclaimable worker in the shared container.
 ///
 /// @author kongweiguang
 fn worker_owner_id(owner: &ShutdownWorkerOwner) -> &TransferId {

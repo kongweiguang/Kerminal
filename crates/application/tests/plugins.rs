@@ -1,4 +1,4 @@
-//! 插件目录的纯数据契约；运行时及原生视图由各自的测试覆盖。
+//! The pure data contract of the plugin directory; runtime and native views are covered by their respective tests.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::plugins::{
     PluginSource, ToolDescriptor, ToolId,
 };
 
-/// 使用同一测试插件构造三类贡献，避免共享产品实现或启用生产测试入口。
+/// Use the same testing plugin to generate three types of contributions. Avoid sharing common product implementations or using shared testing environments during production testing.
 ///
 /// @author kongweiguang
 fn fixture() -> (
@@ -43,7 +43,7 @@ fn fixture() -> (
     (provider, host, content, tool)
 }
 
-/// 贡献可先于提供方声明，冻结后按稳定身份查询三类引用。
+/// Contributions can be declared by the contributor itself. After freezing, they can be queried based on their stable identity, and three types of references can be identified.
 ///
 /// @author kongweiguang
 #[test]
@@ -79,7 +79,7 @@ fn freezes_cross_contribution_test_plugin() {
     );
 }
 
-/// 身份在所有贡献类型和提供方之间全局唯一，避免跨目录歧义。
+/// The identity is unique across all types of contributions and providers, eliminating any potential for ambiguity when referring to different directories.
 ///
 /// @author kongweiguang
 #[test]
@@ -95,7 +95,7 @@ fn rejects_duplicate_ids_across_contribution_types() {
     );
 }
 
-/// 提供方与贡献共用同一身份空间，防止来源身份与视图身份发生歧义。
+/// The provider and the contributor share the same identity space, thereby avoiding any confusion between the source identity and the view identity.
 ///
 /// @author kongweiguang
 #[test]
@@ -110,7 +110,7 @@ fn rejects_provider_id_reused_by_contribution() {
     );
 }
 
-/// 即便贡献 ID 不同，两个主机也不能覆盖同一个磁盘配置类型。
+/// Even if the contribution IDs are different, two hosts cannot cover the same disk configuration type.
 ///
 /// @author kongweiguang
 #[test]
@@ -128,7 +128,7 @@ fn rejects_duplicate_host_configuration_types() {
     );
 }
 
-/// 冻结前集中检查来源，避免孤立贡献进入配置扫描或界面装配。
+/// Conduct thorough checks on sources before freezing them, to prevent isolated contributions from being included in configuration scans or interface assemblies.
 ///
 /// @author kongweiguang
 #[test]
@@ -142,7 +142,7 @@ fn rejects_missing_provider() {
     );
 }
 
-/// 不存在的内容引用必须显式失败，不能把主机或工具替换为其它内容。
+/// References to non-existent contents must be explicitly rejected. No host or tools can be used to replace those references.
 ///
 /// @author kongweiguang
 #[test]
@@ -156,7 +156,7 @@ fn rejects_missing_content_reference() {
     );
 }
 
-/// 拒绝不能稳定作为持久键的身份，保证所有类型采用一致校验。
+/// Rejection cannot stabilize the identity of a persistent key; it is necessary to ensure that all types use consistent validation mechanisms.
 ///
 /// @author kongweiguang
 #[test]
@@ -194,7 +194,7 @@ fn rejects_invalid_ids_and_empty_names() {
     );
 }
 
-/// 生产内置目录保留唯一 `kerminal` 提供方及核心内容/主机/工具静态注册，空目录适用于无插件的测试构造。
+/// The built-in directory for production purposes retains a unique `kerminal` identifier for the provider, along with static registration of core components/hosts/tools. Empty directories are used for testing scenarios where no plugins are required.
 ///
 /// @author kongweiguang
 #[test]

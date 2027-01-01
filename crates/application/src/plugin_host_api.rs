@@ -1,4 +1,4 @@
-//! 插件已授权调用的宿主应用适配；窗口能力、终端、远程运维与事件发布均由此统一门禁协调。
+//! The plugin has been authorized to be called by the host application. Window capabilities, terminals, remote operations, and event publishing are all coordinated through this unified gate.
 //! @author kongweiguang
 
 use std::{
@@ -61,7 +61,7 @@ pub use sessions::{
 };
 pub use workspace_context::{PluginWorkspaceContextPort, PluginWorkspaceContextSummary};
 
-/// 宿主 API 支持的完整方法白名单；与 `PluginHostApiService::invoke` 路由严格一一对应。
+/// The complete list of methods supported by the host API; each method is strictly corresponding to the `PluginHostApiService::invoke` route.
 pub const SUPPORTED_HOST_METHODS: &[&str] = &[
     "settings.get",
     "state.get",
@@ -95,17 +95,17 @@ pub const SUPPORTED_HOST_METHODS: &[&str] = &[
     "shell.openExternal",
 ];
 
-/// 判断宿主 API 方法名是否在已实现并受控放行的白名单内。
+/// Determine whether the host API method name is listed in the allowlist, where such methods are implemented and controlled to be executed.
 ///
 /// @author kongweiguang
 pub fn host_api_method_supported(method: &str) -> bool {
     SUPPORTED_HOST_METHODS.contains(&method)
 }
 
-/// 窗口操作必须使用已解析的实例身份，不能从原始参数或当前活动 Tab 推断目标。
+/// Window operations must use the resolved instance identity. It is not possible to infer the target from the original parameters or the currently active tab.
 #[async_trait]
 pub trait PluginUiPort: Send + Sync + 'static {
-    /// 具体实现负责窗口线程调度、交互取消和终端目标的用户确认。
+    /// The specific implementation is responsible for window thread scheduling, interaction cancellation, and user confirmation of terminal targets.
     async fn invoke(
         &self,
         plugin: &PluginId,
@@ -116,7 +116,7 @@ pub trait PluginUiPort: Send + Sync + 'static {
     ) -> Result<Value, PluginHostError>;
 }
 
-/// 主机目录只暴露确定安全的字段，新增目录字段不会自动进入插件契约。
+/// The host directory only exposes fields that are considered safe. Newly added directory fields will not automatically be included in the plugin contract.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PluginHostSummary {
     pub id: String,
@@ -125,16 +125,16 @@ pub struct PluginHostSummary {
     pub group_id: Option<String>,
 }
 
-/// 端口返回白名单投影，不能直接返回主机配置或凭据引用。
+/// The port return allowlist is displayed; it cannot directly return host configurations or credential references.
 #[async_trait]
 pub trait PluginHostsPort: Send + Sync + 'static {
-    /// 调用者的取消令牌只控制当前读取，不改变主机目录。
+    /// The cancel token of the caller only controls the current read operation and does not affect the host directory.
     async fn list(&self, cancellation: CancellationToken) -> AppResult<Vec<PluginHostSummary>>;
 }
 
 #[async_trait]
 impl PluginHostsPort for HostManagementService {
-    /// 三类主机都投影为相同的只读摘要，绝不序列化完整配置。
+    /// All three types of hosts are represented as identical read-only summaries; no attempt is made to serialize the complete configuration details.
     async fn list(&self, cancellation: CancellationToken) -> AppResult<Vec<PluginHostSummary>> {
         ensure_active(&cancellation)?;
         let mut summaries = Vec::new();
@@ -176,7 +176,7 @@ impl PluginHostsPort for HostManagementService {
     }
 }
 
-/// 启动时冻结插件及设置 schema；所有持久化与运行态能力均复用既有应用服务的命名空间与事务边界。
+/// During startup, plugins and settings are frozen. All persistent and runtime functionalities utilize the same namespace and transaction boundaries as existing application services.
 pub struct PluginHostApiService {
     schemas: BTreeMap<PluginId, Option<ConfigurationSchema>>,
     runtimes: BTreeMap<PluginId, RuntimeKind>,
@@ -201,7 +201,7 @@ pub struct PluginHostApiService {
 }
 
 impl Drop for PluginHostApiService {
-    /// 宿主 API 服务销毁时通知所有生命周期监听任务停止，防止后台订阅悬空。
+    /// When the host API service is terminated, all lifecycle monitoring tasks should be stopped to prevent backend subscriptions from remaining pending.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -210,7 +210,7 @@ impl Drop for PluginHostApiService {
 }
 
 impl PluginHostApiService {
-    /// 接受已验证的启动快照；身份或设置 schema 不一致时禁止产生部分可用服务。
+    /// Accept the verified startup snapshot; partial availability of services is prohibited when the identity or schema settings are inconsistent.
     pub fn new(
         plugins: impl IntoIterator<Item = Arc<PreparedPlugin>>,
         settings: PluginSettingsService,
@@ -271,7 +271,7 @@ impl PluginHostApiService {
         })
     }
 
-    /// 注入受控工作区只读上下文端口，供 `workspace.context` 返回安全摘要。
+    /// Inject a controlled read-only context port into the workspace, for `workspace.context` to return a security summary.
     ///
     /// @author kongweiguang
     pub fn with_workspace_context(
@@ -282,7 +282,7 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入唯一 `SessionService` 端口，用于插件后台终端能力及 `SessionOwner::Service` 级联回收。
+    /// Reclaim the unique `SessionService` port, which is used for the plugin backend terminal capabilities and `SessionOwner::Service` cascading reclaim.
     ///
     /// @author kongweiguang
     pub fn with_sessions(mut self, sessions: Arc<dyn SessionService>) -> Self {
@@ -290,7 +290,7 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入本地默认 shell 配置服务，使 `terminal.create` 缺省本地目标时沿用受管 Profile。
+    /// The local default shell configuration is applied, ensuring that when `terminal.create` is used as the local target, the managed profile is still utilized.
     ///
     /// @author kongweiguang
     pub fn with_profiles(mut self, profiles: ProfileService) -> Self {
@@ -298,7 +298,7 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入 SSH 连接服务，供 `ssh.exec` 在独立 exec channel 上执行受控单条命令。
+    /// Injected into the SSH connection service, allowing `ssh.exec` to execute controlled individual commands via the independent exec channel.
     ///
     /// @author kongweiguang
     pub fn with_remote_connections(
@@ -309,7 +309,7 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入应用层文件系统服务，供 `sftp.list` / `sftp.read` / `sftp.write` 复用同一 SFTP 适配与并发策略。
+    /// The application-layer file system service is integrated into the system, enabling `sftp.list` / `sftp.read` / `sftp.write` to use the same SFTP adaptation and concurrency strategies.
     ///
     /// @author kongweiguang
     pub fn with_files(mut self, files: FileService) -> Self {
@@ -317,7 +317,7 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入端口转发应用服务，供 `port_forward.list` / `port_forward.start` / `port_forward.stop` 复用。
+    /// The injection port is used for forwarding services, allowing `port_forward.list` / `port_forward.start` / `port_forward.stop` to reuse this resource.
     ///
     /// @author kongweiguang
     pub fn with_port_forwards(mut self, port_forwards: PortForwardService) -> Self {
@@ -325,7 +325,7 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入系统外部浏览器打开端口，使 `shell.openExternal` 不再假设存在窗口上下文。
+    /// By opening the port in a browser outside of the system, `shell.openExternal` no longer relies on the existence of a window context.
     ///
     /// @author kongweiguang
     pub fn with_external_browser(mut self, external_browser: Arc<dyn ExternalBrowserPort>) -> Self {
@@ -333,7 +333,7 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入静态 MCP HTTP 监听端口，用于 `shell.openExternal` 拦截指向宿主 MCP 端点的链接。
+    /// Inject the static MCP HTTP listening port, which is used for `shell.openExternal` to intercept links directed to the host MCP endpoint.
     ///
     /// @author kongweiguang
     pub fn with_mcp_listen_port(mut self, port: u16) -> Self {
@@ -341,7 +341,7 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入运行时 MCP 控制器，用于动态比对当前已绑定的 MCP HTTP 监听端口。
+    /// Injects the runtime MCP controller, used for dynamically comparing the currently bound MCP HTTP listening ports.
     ///
     /// @author kongweiguang
     pub fn with_mcp_runtime(mut self, mcp_runtime: Arc<dyn McpRuntimeControl>) -> Self {
@@ -349,9 +349,9 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入受监督进程端口以核对运行代次并订阅进程崩溃/停止事件做会话级联清理。
+    /// Injects into the supervised process port to check the running generation and subscribe to process crash/stop events for session-level cascading cleanup.
     ///
-    /// 同时把进程端口绑定到共享的 `PluginSettingsService`，使显式删除插件数据时能够拦截仍在运行中的 Sidecar/Oneshot。
+    /// At the same time, bind the process port to the shared `PluginSettingsService` parameter. This ensures that when the plugin data is explicitly deleted, any still-running instances of Sidecar/Oneshot can be intercepted.
     ///
     /// @author kongweiguang
     pub fn with_process_port(mut self, process: Arc<dyn PluginProcessPort>) -> Self {
@@ -360,7 +360,7 @@ impl PluginHostApiService {
         self
     }
 
-    /// 注入共享应用任务执行器，供进程级联清理监听任务接入宿主退出收尾生命周期。
+    /// Inject the shared application executor to allow the process-level cleanup tasks to be connected to the host’s exit cleanup lifecycle.
     ///
     /// @author kongweiguang
     pub fn with_executor(mut self, executor: ApplicationTaskExecutor) -> Self {
@@ -368,30 +368,36 @@ impl PluginHostApiService {
         self
     }
 
-    /// 返回当前支持的宿主 API 方法白名单，供协议或运行路由检查。
+    /// Returns the allowlist of currently supported host APIs, which can be used for protocol or runtime routing checks.
     ///
     /// @author kongweiguang
     pub fn supported_methods() -> &'static [&'static str] {
         SUPPORTED_HOST_METHODS
     }
 
-    /// 主动停止后台进程状态清理监听及已派生的后台清理与会话生命周期任务。
+    /// Proactively stops the monitoring of background process cleanup, as well as the derived background cleanup and session lifecycle tasks.
     ///
-    /// 桌面与无头停服必须先于 `process.shutdown_until(deadline)` 调用此方法，
-    /// 防止进程停止广播触发独立的 5 秒后台清理协程与停服共享 `deadline` 产生竞态。
+    /// The desktop and headless service must call this method before
+    /// `process.shutdown_until(deadline)`, to prevent the process from stopping the broadcast,
+    /// which could trigger an independent 5-second background cleanup coroutine. This can lead to
+    /// race conditions when sharing `deadline` with the service.
     ///
     /// @author kongweiguang
     pub fn cancel_process_cleanup_monitor(&self) {
         self.lifecycle_cancel.cancel();
     }
 
-    /// 启动进程状态监听后台任务，在插件崩溃、停止或卸载时非阻塞派发代次级联回收。
+    /// The process listens for background tasks at startup. When the plugin crashes, stops, or is unmounted, it can still reclaim resources in a non-blocking manner.
     ///
-    /// - 收到 `$/process-state` 时取出事件 `generation`，通过 `executor` 非阻塞派发单插件清理任务，
-    ///   避免单插件 5 秒关闭超时阻塞其他插件事件（消除队头阻塞）；
-    /// - 收到 `Lagged` 时对所有受监控 Sidecar 执行代次补偿清理：若处于 `Ready { generation }` 且
-    ///   `generation > 0` 则仅清理 `<= generation - 1` 的旧资源；若非 `Ready` 则执行全量清理；
-    /// - 该入口幂等，并响应 `cancel_process_cleanup_monitor` 与 `executor` 关闭信号。
+    /// - When receiving `$/process-state`, retrieve the event `generation`. Use `executor` to
+    ///   non-blockingly dispatch tasks to clean up tasks. This prevents other plugins from being
+    ///   blocked due to the single plugin closing after 5 seconds (eliminating head-of-line
+    ///   blocking).
+    /// - When receiving `Lagged`, perform generation-level compensation cleanup on all monitored
+    ///   Sidecars. If the status is `Ready { generation }` and `generation > 0`, only the old
+    ///   resources of `<= generation - 1` will be cleaned up. If it is not `Ready`, a full cleanup
+    ///   will be performed.
+    /// - This entry is idempotent, and responds to the `cancel_process_cleanup_monitor` and `executor` shutdown signals.
     ///
     /// @author kongweiguang
     pub fn start_process_cleanup_monitor(&self) {
@@ -476,7 +482,7 @@ impl PluginHostApiService {
         });
     }
 
-    /// 显式处理插件进程状态变更或卸载通知（全量清理该插件资源），在给定绝对截止时间内级联回收。
+    /// Explicitly handle changes in the plugin process status or unmount notifications (fully clean up the plugin resources). Cascade reclaims will occur within a given absolute deadline.
     ///
     /// @author kongweiguang
     pub async fn handle_process_state_event(
@@ -489,7 +495,7 @@ impl PluginHostApiService {
             .await
     }
 
-    /// 显式处理携带进程代次的插件状态变更或卸载通知；`max_generation = Some(gen)` 时仅清理 `<= gen` 的旧资源。
+    /// Explicitly handle changes in plugin states or unmount notifications that carry the generation information; when `max_generation = Some(gen)`, only clean up the old resources associated with `<= gen`.
     ///
     /// @author kongweiguang
     pub async fn handle_process_state_event_for_generation(
@@ -509,10 +515,10 @@ impl PluginHostApiService {
             .await
     }
 
-    /// 级联关闭指定插件名下符合代次上限的 `SessionOwner::Service` 会话与自有端口转发。
+    /// Cascadingly disable all `SessionOwner::Service` sessions that exceed the generation limit under the specified plugin, and forward them to the own port.
     ///
-    /// - `max_generation = Some(gen)` 时仅清理代次 `<= gen` 的旧资源，绝不误杀快重启后的 `gen + 1` 新资源；
-    /// - `max_generation = None` 时清理该插件全部资源。
+    /// - When `max_generation = Some(gen)` is reached, only the old resources of the generation `<= gen` are cleaned up. The new resources of the generation `gen + 1` that are about to be restarted will never be accidentally destroyed.
+    /// - When `max_generation = None`, all resources related to this plugin are cleared.
     ///
     /// @author kongweiguang
     pub async fn cleanup_plugin_resources_until(
@@ -531,7 +537,7 @@ impl PluginHostApiService {
         .await
     }
 
-    /// 级联关闭指定插件名下全部 `SessionOwner::Service` 会话与自有端口转发（用于插件停止、开发重载或卸载）。
+    /// Unmount all `SessionOwner::Service` sessions under the specified plugin and disable port forwarding for self-owned ports (used when the plugin is stopped, reloaded during development, or unmounted).
     ///
     /// @author kongweiguang
     pub async fn cleanup_plugin_sessions_until(
@@ -543,7 +549,7 @@ impl PluginHostApiService {
             .await
     }
 
-    /// 级联关闭宿主内全部插件名下 `SessionOwner::Service` 会话与自有端口转发（用于桌面/无头退出收尾）。
+    /// Cascadingly disabling all plugins under the host `SessionOwner::Service` session and forwarding them to the own port (used for desktop/hostless exit cleanup).
     ///
     /// @author kongweiguang
     pub async fn cleanup_all_plugin_sessions_until(
@@ -559,7 +565,7 @@ impl PluginHostApiService {
         .await
     }
 
-    /// 向已订阅 `"session.lifecycle"` 的插件广播脱敏会话生命周期变更。
+    /// Broadcast the change in the masking session lifecycle to plugins that have subscribed to `"session.lifecycle"`.
     ///
     /// @author kongweiguang
     pub async fn publish_session_lifecycle(
@@ -578,7 +584,7 @@ impl PluginHostApiService {
             .await
     }
 
-    /// 读取当前生效的宿主 MCP HTTP 监听端口，优先采用动态运行时绑定端口，缺省回退静态端口，供 `shell.openExternal` 安全策略对比拦截。
+    /// Read the currently effective host MCP HTTP listening port. Prefer using the dynamic runtime-bound port; if no such port is available, use the static port as a fallback option. This port is used for comparison and interception by the `shell.openExternal` security policy.
     ///
     /// @author kongweiguang
     fn blocked_mcp_port(&self) -> Option<u16> {
@@ -594,7 +600,7 @@ impl PluginHostApiService {
             .or(self.mcp_listen_port)
     }
 
-    /// 核对调用插件的当前运行代次与身份绑定，防止已停止或重启前代次的迟到请求越权执行。
+    /// Check the current generation of the plugin being called, and ensure it is bound to the correct identity. This prevents unauthorized execution of requests from previous generations that have been stopped or restarted.
     ///
     /// @author kongweiguang
     fn verify_caller_generation(
@@ -627,7 +633,7 @@ impl PluginHostApiService {
 
 #[async_trait]
 impl PluginHostApi for PluginHostApiService {
-    /// 权限和进程代次由运行路由验证；此处独立核对插件、代次、实例、参数和取消状态。
+    /// Permissions and generation levels are verified by the running route; here, the plugin, generation level, instance, parameters, and cancel status are checked independently.
     async fn invoke(
         &self,
         plugin: &PluginId,
@@ -721,7 +727,7 @@ impl PluginHostApi for PluginHostApiService {
                 })).collect::<Vec<_>>() }))
             }
             "workspace.context" => {
-                // 无头 MCP 等无工作台场景不注册 workspace_context，返回 METHOD_NOT_FOUND 与 HeadlessPluginUiPort 对齐。
+                // For scenarios where there is no workbench, such as in the case of headless MCP, the workspace_context should not be registered. In such cases, METHOD_NOT_FOUND will be returned, which is consistent with the behavior of HeadlessPluginUiPort.
                 let context_port = self
                     .workspace_context
                     .as_ref()
@@ -733,7 +739,7 @@ impl PluginHostApi for PluginHostApiService {
                 serde_json::to_value(summary).map_err(|_| host_error(error_code::INTERNAL_ERROR))
             }
             "terminal.create" => {
-                // Oneshot 为单次往返即回收的短生命周期进程，不具备常驻代次与退出回收监听，禁止创建跨调用持久 PTY。
+                // One-shot processes are short-lived processes that are reclaimed after a single trip. They do not have permanent generations or mechanisms for exiting and reclaiming resources. Creating persistent PTYs across calls is prohibited.
                 if self.oneshot_plugins.contains(plugin) {
                     return Err(host_error(error_code::METHOD_NOT_FOUND));
                 }
@@ -819,7 +825,7 @@ impl PluginHostApi for PluginHostApiService {
                     .await
             }
             "port_forward.start" => {
-                // Oneshot 为单次往返即回收的短生命周期进程，禁止创建跨调用持久化端口转发以免泄漏监听端口。
+                // One-shot processes are short-lived processes that are reclaimed after a single trip. It is prohibited to create persistent port forwarding across calls to avoid leaking listening ports.
                 if self.oneshot_plugins.contains(plugin) {
                     return Err(host_error(error_code::METHOD_NOT_FOUND));
                 }
@@ -919,9 +925,9 @@ impl PluginHostApi for PluginHostApiService {
     }
 }
 
-/// 通过共享执行器非阻塞派发单插件清理任务，避免某个插件 5 秒关闭超时造成监控循环队头阻塞。
+/// By using the shared executor's non-blocking method to distribute tasks, it is possible to avoid blocking the monitoring loop due to a certain plugin closing after 5 seconds.
 ///
-/// 任务受 `cancel` 与 `executor` 停服令牌双重协作取消，确保宿主退出时不再与统一步骤竞态。
+/// The task is canceled by the cancellation of both `cancel` and `executor` service tokens, ensuring that the host no longer encounters race conditions when exiting the process.
 ///
 /// @author kongweiguang
 fn spawn_plugin_cleanup_task(
@@ -961,7 +967,7 @@ fn spawn_plugin_cleanup_task(
     });
 }
 
-/// 并发级联回收指定插件符合代次上限的后台会话与自有端口转发；两者共享同一截止时间且互不跳过清理。
+/// The concurrent cascading reclaim process reclaims background sessions that meet the generation limit and forwards them through the own ports. Both processes share the same deadline, and neither process skips the cleanup process.
 ///
 /// @author kongweiguang
 async fn cleanup_plugin_resources_until(
@@ -985,7 +991,7 @@ async fn cleanup_plugin_resources_until(
     merge_cleanup_results(sessions_result, forwards_result)
 }
 
-/// 并发级联回收全部插件持有的后台会话与自有端口转发，不影响 UI 或其他宿主组件持有的资源。
+/// The concurrent reclaim process will take care of reclaiming all the backend sessions held by the plugins and the own port forwarding, without affecting the resources held by the UI or other host components.
 ///
 /// @author kongweiguang
 async fn cleanup_all_plugin_resources_until(
@@ -1005,7 +1011,7 @@ async fn cleanup_all_plugin_resources_until(
     merge_cleanup_results(sessions_result, forwards_result)
 }
 
-/// 合并会话与端口转发两条并行清理结果，累加已释放计数并保留首个错误。
+/// Combine the results of session merging and port forwarding, accumulate the counts of released resources, and retain the first error encountered.
 ///
 /// @author kongweiguang
 fn merge_cleanup_results(
@@ -1030,7 +1036,7 @@ fn merge_cleanup_results(
     }
 }
 
-/// 长度与字符约束与 Vault 槽一致，避免参数错误落入底层后暴露输入值。
+/// The length and character constraints are consistent with those of the Vault slots. This ensures that incorrect parameters are not exposed during the underlying processing steps.
 fn secret_slot(object: &serde_json::Map<String, Value>) -> Result<&str, PluginHostError> {
     object
         .get("slot")
@@ -1039,7 +1045,7 @@ fn secret_slot(object: &serde_json::Map<String, Value>) -> Result<&str, PluginHo
         .ok_or_else(|| host_error(error_code::INVALID_PARAMS))
 }
 
-/// 仅读取前检查取消；已完成的副作用必须如实返回，不能伪装成未提交。
+/// Only the previous checks are canceled; completed side effects must be returned as they are, and cannot be disguised as not submitted.
 fn ensure_active(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
         Err(AppError::cancelled("插件操作已取消"))
@@ -1048,7 +1054,7 @@ fn ensure_active(cancellation: &CancellationToken) -> AppResult<()> {
     }
 }
 
-/// 宿主内部错误只映射稳定分类，绝不跨协议回显路径、秘密或底层错误源。
+/// Host internal errors only map to stable categories; they never reflect paths across protocols, secrets, or underlying error sources.
 ///
 /// @author kongweiguang
 fn map_app_error(error: AppError) -> PluginHostError {
@@ -1066,7 +1072,7 @@ fn map_app_error(error: AppError) -> PluginHostError {
     host_error(code)
 }
 
-/// UI 端口同样不能把动态异常或第三方文本作为宿主协议错误返回。
+/// The UI port should also not return dynamic errors or third-party text as host protocol errors.
 fn sanitize_host_error(error: PluginHostError) -> PluginHostError {
     let code = match error.code {
         error_code::INVALID_PARAMS
@@ -1081,7 +1087,7 @@ fn sanitize_host_error(error: PluginHostError) -> PluginHostError {
     host_error(code)
 }
 
-/// 协议文案固定，避免插件利用错误响应探测宿主内部数据。
+/// The protocol text is fixed, preventing plugins from using incorrect responses to detect host internal data.
 fn host_error(code: i32) -> PluginHostError {
     let message = match code {
         error_code::INVALID_PARAMS => "invalid params",

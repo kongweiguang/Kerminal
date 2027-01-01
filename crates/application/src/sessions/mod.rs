@@ -1,6 +1,6 @@
-//! 应用层终端会话用例与端口。
+//! Application layer terminal session use cases and ports.
 //!
-//! UI、MCP、Agent 与运维功能共享本服务；所有操作都显式使用 SessionId，避免隐式切换 Tab。
+//! UI, MCP, Agent, and operation-related functions all utilize this service. All operations explicitly use SessionId, thereby avoiding implicit switching between tabs.
 //!
 //! @author kongweiguang
 
@@ -57,7 +57,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{AppError, AppResult};
 
-/// 已确认的串口显示和线路状态；未知线路保留 None，不能推断设备物理状态。
+/// The serial port status and circuit conditions have been confirmed; for unknown circuits, the value “None” is used, as it’s not possible to determine the physical state of the device.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SerialDebugSnapshot {
     pub display: kerminal_domain::sessions::SerialDisplayOptions,
@@ -65,28 +65,28 @@ pub struct SerialDebugSnapshot {
     pub rts: Option<bool>,
 }
 
-/// 一个具体串口 transport 的调试能力；句柄失效后所有写操作必须拒绝。
+/// The debugging capabilities of a specific serial port transport; all write operations must be rejected after the handle becomes invalid.
 #[async_trait]
 pub trait SerialDebugControl: Send + Sync {
-    /// 返回设备 actor 最近确认的状态，不用配置草稿伪造线路回执。
+    /// Returns the last confirmed status of the device actor. There is no need to configure any fake routing acknowledgments using temporary connections.
     fn snapshot(&self) -> AppResult<SerialDebugSnapshot>;
-    /// 显示选项更新作用于同一设备实例，而不是同名串口的后继连接。
+    /// The displayed options are applicable to the same device instance, and do not affect subsequent connections to serial ports with the same name.
     fn update_display(
         &self,
         options: kerminal_domain::sessions::SerialDisplayOptions,
     ) -> AppResult<()>;
-    /// 等待实际写入回执，避免把入队当成设备已接收。
+    /// Wait for the actual write operation to complete before considering the packet as successfully received. This prevents misinterpreting packets as being processed by the device.
     async fn send_hex(&self, text: &str) -> AppResult<usize>;
-    /// 返回已确认线路状态，部分失败由实现保留真实结果。
+    /// Returned confirmed line status; some failures are retained as true results.
     async fn set_line_control(
         &self,
         control: kerminal_domain::sessions::SerialLineControl,
     ) -> AppResult<SerialDebugSnapshot>;
 }
 
-/// 从 session ID 和应用会话代次取得唯一 transport 句柄；不能按设备名猜测目标。
+/// Obtain a unique transport handle from the session ID and the application session generation; it is not possible to guess the target based on the device name.
 pub trait SerialDebugRegistry: Send + Sync {
-    /// 关闭或重连后旧代次必须返回 None，已取出的旧句柄也必须拒绝新写入。
+    /// After closing or reconnecting, the old generation must return to None, and any previously retrieved handles must also be refused for new writes.
     fn for_session(
         &self,
         session_id: &SessionId,
@@ -94,32 +94,32 @@ pub trait SerialDebugRegistry: Send + Sync {
     ) -> Option<Arc<dyn SerialDebugControl>>;
 }
 
-/// 默认 session 关闭预算；桌面批量关闭应据此只生成一个共享绝对 deadline。
+/// By default, sessions are not allowed to have budgets. For desktop scenarios involving batch shutdown operations, only one shared deadline should be generated.
 ///
 /// @author kongweiguang
 pub const DEFAULT_SESSION_CLOSE_BUDGET: Duration = Duration::from_secs(5);
 
-/// 会话创建请求；owner 决定显示策略，target 独立决定实际 transport。
+/// Session creation request; the owner decides on the display strategy, while the target independently determines the actual transport method.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateSessionRequest {
     pub target: SessionTarget,
     pub owner: SessionOwner,
     pub size: TerminalSize,
-    /// 可选的首帧色盘；PTY 输出 reader 启动前应用，避免程序启动时的 OSC 颜色查询读到默认色。
+    /// Optional first-frame color profile. This setting is applied before the PTY output reader starts up, preventing issues where the OSC color queries during program initialization result in default colors being displayed.
     pub initial_palette: Option<TerminalPalette>,
 }
 
-/// 已建立 transport 接入唯一 runtime registry 时使用的请求。
+/// The request used to access the runtime registry through the transport mechanism has been established.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AttachTransportRequest {
     pub target: SessionTarget,
     pub owner: SessionOwner,
     pub size: TerminalSize,
-    /// 创建路径保留的首帧色盘；engine 在 reader 启动前应用，供绘制和 OSC 查询共享。
+    /// Creates the first frame of the color palette that is reserved for use in certain scenarios. This data is applied by the engine before the reader starts running, and is used for rendering purposes as well as in OSC queries.
     pub initial_palette: Option<TerminalPalette>,
 }
 
-/// 清理失败时 manager 仍持有资源 owner，并会在后续 shutdown 中继续回收。
+/// When the cleanup fails, the manager still holds the resources, and they will continue to be reclaimed during subsequent shutdowns.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -129,7 +129,7 @@ pub struct SessionCleanupPending {
 }
 
 impl std::fmt::Display for SessionCleanupPending {
-    /// 只暴露稳定错误类别，底层主机、命令或路径仍留在受控诊断 source 链中。
+    /// Only the stable error categories are exposed; the underlying hosts, commands, or paths remain within the controlled diagnostic process.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -144,14 +144,14 @@ impl std::fmt::Display for SessionCleanupPending {
 
 impl std::error::Error for SessionCleanupPending {}
 
-/// 会话列表筛选条件；未指定的字段不推断当前 UI 目标。
+/// Session list filtering conditions; Fields not specified will not be inferred as the current UI target.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SessionFilter {
     pub owner: Option<SessionOwner>,
     pub target: Option<SessionTarget>,
 }
 
-/// 终端解析出的宿主信号使用有界广播分发，消费者自行处理滞后和配置策略。
+/// The host signal parsed by the terminal is distributed using bounded broadcasts. Consumers can handle any delays and configure their own strategies accordingly.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -181,7 +181,7 @@ pub enum TerminalHostSignal {
 }
 
 impl TerminalHostSignal {
-    /// 同一身份用于所有宿主副作用，消费端须核验当前会话代次后再处理。
+    /// The same identity is used for all hosts' side effects. The consumer must verify the current session generation before processing the request.
     ///
     /// @author kongweiguang
     pub fn session_identity(&self) -> (&SessionId, u64) {
@@ -209,7 +209,7 @@ impl TerminalHostSignal {
         }
     }
 
-    /// 校验完整会话身份，避免错用其他会话快照或同 SessionId 重连前的信号。
+    /// Verify the identity of the complete session to avoid using incorrect snapshots from other sessions or reconnecting with signals from the same SessionId.
     ///
     /// @author kongweiguang
     pub fn matches_session_context(&self, context: &TerminalCommandContext) -> bool {
@@ -218,27 +218,27 @@ impl TerminalHostSignal {
     }
 }
 
-/// 终端输出、生命周期或几何变化；watch 只保留最新状态，不堆积无界 UI 通知。
+/// Terminal outputs, lifecycle events, or geometric changes—Watch only retains the latest state, without accumulating notifications for unbounded UI situations.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionChange {
     pub revision: u64,
     pub kind: SessionChangeKind,
 }
 
-/// 为 UI、MCP 与 Agent 提供取消友好的变化订阅，不把 Tokio watch receiver 暴露到消费循环。
+/// Provide cancel-friendly changes for UI, MCP, and agents, without exposing the Tokio watch receiver to the consumption loop.
 pub struct SessionSubscription {
     receiver: watch::Receiver<SessionChange>,
 }
 
 impl SessionSubscription {
-    /// 将唯一 runtime 的合并状态流封装为应用端口，消费者只通过 `recv` 等待变化。
+    /// The merged state stream of the unique runtime is encapsulated as an application port. Consumers can only wait for changes through `recv`.
     ///
     /// @author kongweiguang
     pub fn from_receiver(receiver: watch::Receiver<SessionChange>) -> Self {
         Self { receiver }
     }
 
-    /// 等待一个新 revision、显式取消或 sender 关闭；消费 revision 后不会重复返回旧值。
+    /// Wait for a new revision, explicitly cancel it, or have the sender close it. After consuming the revision, the old value will not be returned again.
     ///
     /// @author kongweiguang
     pub async fn recv(
@@ -256,27 +256,27 @@ impl SessionSubscription {
     }
 }
 
-/// 会话自动重连的实时运行态投影；用于 UI 稳定展示重连进度、失败原因与取消入口。
+/// The real-time operation state projection of the automatic reconnection of sessions; used for providing a stable UI display of reconnection progress, reasons for failures, and cancellation options.
 ///
-/// `active` 在整个自动重连退避与建连周期内持续为 `true`，避免退避等待期间状态在
-/// `未连接` 与 `重连中` 之间反复闪烁。
+/// `active` stays `true` throughout the automatic reconnect backoff and connect cycle, preventing the status from
+/// flickering between disconnected and reconnecting while waiting on backoff.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SessionReconnectStatus {
-    /// 是否正在进行后台自动重连（含退避等待与建连阶段）。
+    /// Is it currently undergoing automatic reconnection in the background? This includes stages such as backoff waiting and establishing a connection.
     pub active: bool,
-    /// 当前或最近一次自动重连的尝试序号（从 1 开始；未开始为 0）。
+    /// The serial number of the current or most recent attempt at reconnection (starting from 1; 0 indicates no attempt has been made).
     pub attempt: u8,
-    /// 本轮自动重连允许的最大尝试次数。
+    /// The maximum number of attempts allowed for automatic reconnection in this round.
     pub max_attempts: u8,
-    /// 最近一次断线或重连失败的脱敏原因；会话恢复运行后清空。
+    /// The reason for the masking that occurred due to the most recent disconnection or reconnect failure; it will be cleared once the session resumes running.
     pub last_error: Option<String>,
 }
 
-/// 仅包含 transport 和 OSC 133 tracker 能直接确认的运行态元数据。
+/// It only includes those metadata that can be directly confirmed to be operational, as determined by the transport and OSC 133 trackers.
 ///
-/// PID 对远端 transport 留空；prompt_ready 只在真实 shell integration marker 到达后为真。
+/// The PID field for the remote transport is left empty. The prompt_ready field is only true when the actual shell integration marker is reached.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionRuntimeMetadata {
     pub process_id: Option<u32>,
@@ -286,20 +286,20 @@ pub struct SessionRuntimeMetadata {
     pub prompt_ready: bool,
 }
 
-/// 将可见终端视图的 UI 或 Agent owner 与同一 SessionId 的 runtime generation 绑定。
+/// Bind the UI or Agent Owner that can be viewed in the terminal view to the runtime generation with the same SessionId.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UiSessionBinding {
-    /// 此可见终端 view 实际绑定的稳定终端会话。
+    /// This shows the stable terminal sessions actually bound to this terminal view.
     pub session_id: SessionId,
-    /// 必须精确匹配该会话的 Ui 或 Agent owner；后台、MCP 与 service owner 不可借此写入。
+    /// It must exactly match the Ui or Agent owner of that session. Backend, MCP, and service owners cannot be used for this purpose.
     pub owner: SessionOwner,
-    /// 取自最新 context；重连代次变化后旧 view 请求必须刷新绑定，避免写入新 runtime。
+    /// Taken from the latest context; after the reconnect of generations, the old view requests must be refreshed and re-bound to avoid writing to the new runtime.
     pub session_generation: u64,
 }
 
-/// 命令建议请求期间需要保持不变的会话、prompt 与输入版本。
+/// During the command suggestion request process, it is necessary to maintain the same session, prompt, and input versions.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -309,18 +309,18 @@ pub struct TerminalCommandContextVersion {
     pub input_generation: u64,
 }
 
-/// UI 是否能按本次输入事件准确维护自己的 transient command-line projection。
+/// Can the UI accurately maintain its transient command-line projection based on this input event?
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UiInputProjection {
-    /// 调用方已按同一事件更新 UI 私有输入 buffer；该 buffer 不进入 SessionService。
+    /// The caller has updated the UI private input buffer based on the same event. This buffer does not enter the SessionService.
     Tracked,
-    /// 事件带有未知编辑副作用，当前 prompt 的建议上下文要等下一个 OSC 133 A 才恢复。
+    /// This event has unknown editing effects. The recommended context for handling this prompt will only be available again after the next OSC 133 A occurs.
     Invalidates,
 }
 
-/// 提示符状态足够可信时才允许展示 inline suggestions；正文始终由 UI 的显式输入状态维护。
+/// Inline suggestions are only displayed when the prompt status is considered reliable. The main text is always maintained through explicit user input via the UI.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -329,7 +329,7 @@ pub enum TerminalCommandAvailability {
     Unavailable(TerminalCommandUnavailableReason),
 }
 
-/// 无法证明当前处于受支持 shell prompt 时的原因；不读取屏幕文本或推测 password 状态。
+/// Unable to determine the reason for being in a supported shell prompt state; no screen text is read, nor can the password status be determined.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -338,7 +338,7 @@ pub enum TerminalCommandUnavailableReason {
     SessionNotRunning,
     ShellIntegrationDisabled,
     ShellIntegrationNotObserved,
-    /// 包括 shell 尚未发出 A/B、正在运行命令、密码提示或其它交互式程序。
+    /// This includes processes where the shell has not yet issued any A/B commands, is currently executing commands, displaying password prompts, or performing any other interactive operations.
     PromptNotReady,
     AlternateScreen,
     UnsupportedShellDialect,
@@ -348,34 +348,34 @@ pub enum TerminalCommandUnavailableReason {
     ManagedCommandActive,
 }
 
-/// 终端命令建议只投影 shell tracker、owner 与 generations，不含推断或缓存的命令行 buffer。
+/// It is recommended to only display the shell tracker, owner, and generations information in the terminal commands. Command line buffers that contain inferred or cached data should be omitted.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalCommandContext {
     pub session_id: SessionId,
     pub owner: SessionOwner,
-    /// 每次同 SessionId 重连后递增，隔离旧 transport 的异步结果。
+    /// It increments each time reconnects to the same SessionId, isolating the asynchronous results of the old transport.
     pub session_generation: u64,
-    /// 每次真实 OSC 133 A prompt-start 递增。
+    /// Every time the real OSC 133 A prompt-start value increases.
     pub prompt_epoch: u64,
-    /// 所有已送入 transport 的终端输入共享递增；用于丢弃过期 suggestion。
+    /// All terminals that have been sent to the transport phase share a common increment in their input values. This value is used to discard outdated suggestions.
     pub input_generation: u64,
     pub shell_dialect: RemoteShellDialect,
-    /// OSC 133 A/B tracker 状态；availability 还会考虑提交中和交互式上下文。
+    /// OSC 133 A/B tracker status; availability also takes into consideration the submitted and interactive context.
     pub prompt_ready: bool,
-    /// 只有自 OSC 133 A 后 runtime 未接受输入字节时为 true；不读取 readline buffer。
+    /// It is true only when the runtime does not receive any input bytes after OSC 133 A. In this case, the readline buffer is not read from.
     pub prompt_line_empty: bool,
     pub alternate_screen: bool,
-    /// 与屏幕模式同锁读取的屏幕代次；普通输出不变，备用屏切换、快速往返与 RIS 复位递增。
+    /// The screen generation is locked together with the screen mode. The normal output remains unchanged, while the standby screen switching and rapid round-trip operations increase with the RIS reset.
     pub screen_epoch: u64,
-    /// 命令建议只能在 Available 时显示或接受。
+    /// Commands can only be displayed or accepted when they are available.
     pub availability: TerminalCommandAvailability,
 }
 
-/// 同一次 UI command writer ACK；关联位只由 writer gate 在精确输入版本上提交候选后置为 true。
+/// In the same UI command writer context, the associated bit is only set to true by the writer gate during the precise input phase.
 ///
-/// 该回执不代表 shell 已执行或完成命令；false 表示输入仍可能已发送，但正文不可作为可信历史使用。
+/// This receipt does not indicate that the command has been executed or completed by the shell. A value of “false” means that the input may still have been sent, but the text cannot be used as reliable historical data.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -384,7 +384,7 @@ pub struct UiTerminalCommandSubmissionReceipt {
     pub command_associated: bool,
 }
 
-/// 单次 raw write 被 runtime 接受时的可信前态与 generation 回执，不保存命令正文。
+/// The trusted state before the single raw write operation is accepted by the runtime, along with the generation confirmation message. The actual command text is not saved.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -404,9 +404,9 @@ pub struct TerminalWriteAdmission {
     pub alternate_screen: bool,
 }
 
-/// writer 完整 ack 的字节数，以及仅由可信 runtime 实现提供的输入准入快照。
+/// The number of bytes for the complete ack, as well as the input admission snapshot that is only provided by trusted runtimes.
 ///
-/// `admission == None` 表示 adapter 只确认写入成功，不能用于推断 shell 命令历史。
+/// `admission == None` indicates that the adapter only confirms the success of writes. This parameter cannot be used to infer the history of shell commands.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -416,7 +416,7 @@ pub struct TerminalWriteReceipt {
 }
 
 impl TerminalCommandContext {
-    /// 返回请求 inline suggestion 前后用于防止旧结果覆盖当前输入的 generation 三元组。
+    /// The return request includes an inline suggestion mechanism, which helps to prevent older results from overwriting the currently entered generation triples.
     ///
     /// @author kongweiguang
     pub const fn version(&self) -> TerminalCommandContextVersion {
@@ -428,7 +428,7 @@ impl TerminalCommandContext {
     }
 }
 
-/// 用户从可见终端 view 输入；Agent owner 可写但其 projection 会失效，只有 UI 同步维护状态时才能标为 Tracked。
+/// Users can input data from the visible terminals. The agent owner can write data, but their projections will become invalid once the system enters a synchronized state. Only when the UI maintains the correct state can the data be marked as “Tracked”.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -439,7 +439,7 @@ pub struct UiTerminalInputRequest {
     pub event: TerminalInputEvent,
 }
 
-/// 从可见工作台发起的普通命令行提交；绑定在请求内固定，供服务端原子复核 writer 所有权。
+/// It is a regular command line submission initiated from the visible workbench. The authorization is tied to the request itself, allowing the server to verify the ownership of the writer accurately.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -448,7 +448,7 @@ pub struct UiCommandLineRequest {
     pub command: String,
 }
 
-/// 从可见片段入口直接提交模板文本；其多行编码允许沿用普通终端 Paste 语义。
+/// You can directly submit the template text from the visible section interface. The multi-line coding format supports the same semantics as when using the “Paste” function in standard terminals.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -457,7 +457,7 @@ pub struct UiSnippetCommandLineRequest {
     pub command: String,
 }
 
-/// UI 更新原因；终端字节仍在有界输出路径中完整消费。
+/// Reason for UI update: Terminal bytes are still being fully consumed in the bounded output path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionChangeKind {
     Output,
@@ -467,13 +467,13 @@ pub enum SessionChangeKind {
     Closed,
 }
 
-/// 显式滚动命令；正值向 scrollback 前方移动，负值回到较新的内容。
+/// Explicit scrolling commands: A positive value indicates moving towards the beginning of the scrollback, while a negative value indicates returning to the newer content.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ScrollRequest {
     pub lines: i32,
 }
 
-/// UI 搜索视口策略；输入预览保留视口，显式导航可给浮层预留顶部安全行。
+/// UI search viewport policy: Preserve the preview viewport. Explicit navigation will allocate at least one safe row at the top of the overlay.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -482,7 +482,7 @@ pub enum UiTerminalSearchViewport {
     Reveal { safe_top_rows: u16 },
 }
 
-/// 搜索导航的同步一次性提交门；取消与滚动提交竞争时，先完成 CAS 的一方拥有终态。
+/// The synchronization one-time submission mechanism for search navigation; when canceling the competition with scroll submission, the party that completes CAS first will have the final status.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -495,7 +495,7 @@ impl UiTerminalSearchCommitGate {
     const CANCELLED: u8 = 1;
     const COMMITTED: u8 = 2;
 
-    /// 创建未提交的导航门；调用方必须在请求替换、关闭或失效时同步调用 `cancel`。
+    /// Create a navigation entry that has not been submitted yet. The caller must call `cancel` when the request is replaced, closed, or becomes invalid.
     ///
     /// @author kongweiguang
     pub fn new() -> Self {
@@ -504,7 +504,7 @@ impl UiTerminalSearchCommitGate {
         }
     }
 
-    /// 仅允许 pending 转为 cancelled；false 表示请求已进入 cancelled 或 committed 终态。
+    /// Only pending requests can be converted to cancelled status. False indicates that the request has already reached the cancelled or committed state.
     ///
     /// @author kongweiguang
     pub fn cancel(&self) -> bool {
@@ -518,7 +518,7 @@ impl UiTerminalSearchCommitGate {
             .is_ok()
     }
 
-    /// 仅允许 pending 转为 committed；服务必须在持有 engine 锁时提交后才能改变 viewport。
+    /// Only pending operations are allowed to be converted into committed state. Services must submit their requests after holding the engine lock, otherwise the viewport cannot be changed.
     ///
     /// @author kongweiguang
     pub fn try_commit(&self) -> bool {
@@ -532,7 +532,7 @@ impl UiTerminalSearchCommitGate {
             .is_ok()
     }
 
-    /// 查询取消是否先赢得终态，用于在进入扫描或定位前快速拒绝失效请求。
+    /// Check whether canceling will first result in a final state, to quickly reject invalid requests before entering scanning or positioning.
     ///
     /// @author kongweiguang
     pub fn is_cancelled(&self) -> bool {
@@ -541,7 +541,7 @@ impl UiTerminalSearchCommitGate {
 }
 
 impl Default for UiTerminalSearchCommitGate {
-    /// 默认构造一个 pending 门，保持普通 fixture 构造直观。
+    /// By default, a “pending” door is created, maintaining the simplicity of using ordinary fixtures.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -549,7 +549,7 @@ impl Default for UiTerminalSearchCommitGate {
     }
 }
 
-/// UI 搜索请求；`selected_match` 是针对本次新结果的目标索引，None 表示无选中命中。
+/// UI search request; `selected_match` refers to the target index for these new results. “None” indicates that no matches were found.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -560,31 +560,31 @@ pub struct UiTerminalSearchRequest {
     pub commit_gate: UiTerminalSearchCommitGate,
 }
 
-/// UI 搜索命中与定位完成后的 engine revision，供绘制层拒绝过期坐标。
+/// The engine revision after UI search completion and positioning is used by the rendering layer to determine whether the coordinates are valid or not.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UiTerminalSearchResult {
     pub result: TerminalSearchResult,
     pub revision: OutputRevision,
-    /// Reveal 时指示命中当前已处于浮层安全行下方；无历史可避让时为 false。
+    /// When Reveal is called, it indicates that the hit occurs below the currently protected floating row. If there are no historical obstacles to avoid, this value will be false.
     pub reveal_safe_margin_reached: Option<bool>,
 }
 
-/// 仅在当前 shell integration 已就绪且输入行为空时注入的一条应用命令。
+/// It is an application command that is only injected when the current shell integration is ready and the input is empty.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ShellCommandRequest {
     pub session_id: SessionId,
-    /// UI proxy 提交时固定的 pane/session generation；后台与 MCP 调用保持 `None`。
+    /// When the UI proxy is used to submit data, the pane/session configuration is fixed. The communication between the backend and MCP remains consistent, following the `None` protocol.
     pub expected_ui_binding: Option<UiSessionBinding>,
     pub command_id: String,
     pub command: String,
     pub timeout: Duration,
 }
 
-/// OSC 133 命令结果；缺少真实 C/D 时使用 Unknown，禁止用 write 成功伪造退出码。
+/// OSC 133 command results; use “Unknown” when the actual C/D value is missing. It is not allowed to forge exit codes using the “write” command.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -599,7 +599,7 @@ pub enum ShellCommandOutcome {
     },
 }
 
-/// 终端 shell 执行结果不可证明时的稳定原因枚举。
+/// An enumeration of the reasons why the execution results of terminal shells cannot be proven to be reliable.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -613,12 +613,12 @@ pub enum ShellCommandUnknownReason {
     EventLagged,
 }
 
-/// 唯一终端会话服务端口，供桌面、Agent、MCP 与运维功能共享。
+/// The unique terminal session service port is shared by desktop, agent, MCP, and operation and maintenance functions.
 ///
 /// @author kongweiguang
 #[async_trait]
 pub trait SessionService: Send + Sync {
-    /// 旧 adapter 默认返回已关闭的有界流；真实 runtime 覆盖并广播宿主信号。
+    /// The old adapter defaults to returning a closed bounded flow; the actual runtime overrides and broadcasts the host signal.
     ///
     /// @author kongweiguang
     fn subscribe_host_signals(&self) -> tokio::sync::broadcast::Receiver<TerminalHostSignal> {
@@ -627,17 +627,18 @@ pub trait SessionService: Send + Sync {
         receiver
     }
 
-    /// 清理共享引擎的屏幕与历史；未实现的 adapter 明确返回不支持。
+    /// Cleaned up the shared engine’s screens and historical data. Adapters that aren’t implemented properly are explicitly marked as unsupported.
     ///
     /// @author kongweiguang
     async fn clear_scrollback(&self, _session_id: SessionId) -> AppResult<()> {
         Err(AppError::unsupported("当前会话服务不支持清理终端历史"))
     }
 
-    /// 按同一可见终端绑定原子核验 owner/generation 后清理屏幕与历史，消除重连窗口的 TOCTOU 竞态。
+    /// Reconnect the atomic nucleus verification owner/generation to the same visible terminal. Then clear the screen and history, eliminating the race condition caused by the reconnect window's TOCTOU.
     ///
-    /// 适配器必须在验证 owner/generation 与清理 engine 的同一 session 锁期间执行；
-    /// 已失效绑定不得落到其它会话。默认拒绝未实现该原子能力的独立 adapter。
+    /// The adapter must perform the verification of owner/generation during the same session lock
+    /// as the cleanup engine. Invalid bindings cannot be assigned to other sessions. By default,
+    /// independent adapters that do not implement this atomic capability will be rejected.
     ///
     /// @author kongweiguang
     async fn clear_scrollback_ui(&self, _binding: UiSessionBinding) -> AppResult<()> {
@@ -646,7 +647,7 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 在同一引擎中查找并跳转 prompt，避免调用方使用过期的网格坐标。
+    /// Search within the same engine for relevant results, and redirect to those results. This helps prevent the caller from using outdated grid coordinates.
     ///
     /// @author kongweiguang
     async fn jump_prompt(
@@ -657,7 +658,7 @@ pub trait SessionService: Send + Sync {
         Err(AppError::unsupported("当前会话服务不支持终端提示符跳转"))
     }
 
-    /// 读取最近完整命令的有界转录；旧 adapter 不伪造空输出。
+    /// Reading the bounded transcription of the most recent complete command; the old adapter does not generate empty outputs.
     ///
     /// @author kongweiguang
     async fn last_command_output(
@@ -668,12 +669,12 @@ pub trait SessionService: Send + Sync {
         Err(AppError::unsupported("当前会话服务不支持命令输出转录"))
     }
 
-    /// 通过注入的 transport factory 为 Local、SSH 或其它已配置目标建立唯一 runtime 会话。
+    /// By injecting the transport factory, a unique runtime session is created for Local, SSH, or other configured targets.
     ///
     /// @author kongweiguang
     async fn create(&self, request: CreateSessionRequest) -> AppResult<SessionInfo>;
 
-    /// 创建终端时必须传播 UI 或 MCP 的取消信号；实现方负责等待 provider 清理未发布资源。
+    /// When creating a terminal, it is necessary to propagate the cancel signal for the UI or MCP. The implementing party is responsible for waiting for the provider to clean up any unpublished resources.
     ///
     /// @author kongweiguang
     async fn create_cancellable(
@@ -682,7 +683,7 @@ pub trait SessionService: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<SessionInfo>;
 
-    /// 为内部恢复事务预分配稳定 SessionId；默认拒绝不具备 registry 原子预留能力的 adapter。
+    /// Stable SessionIds are allocated in advance for internal recovery purposes. By default, adapters without atomic reservation capabilities are denied access.
     ///
     /// @author kongweiguang
     async fn create_with_session_id(
@@ -696,9 +697,9 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 在容量 permit 归 manager 所有后才打开一次性 transport，避免预建通道无法纳入关闭回收。
+    /// Only after the capacity is reclaimed and owned by the manager can a one-time transport be initiated. This prevents pre-established channels from being included in the closed reclaim process.
     ///
-    /// 默认拒绝未实现该 ownership 契约的 adapter；静态 factory 必须在 manager 路径内调用。
+    /// By default, adapters that do not implement this ownership contract will be rejected. The static factory must be called within the manager path.
     ///
     /// @author kongweiguang
     async fn create_with_transport_factory(
@@ -712,17 +713,17 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 按明确筛选条件列出会话，不读取或猜测当前 Tab。
+    /// List sessions based on clear filtering criteria, without reading or guessing the current tab.
     ///
     /// @author kongweiguang
     async fn list(&self, filter: SessionFilter) -> AppResult<Vec<SessionInfo>>;
 
-    /// 返回 transport PID、已确认 shell dialect 与实际观察到的 OSC 133 状态，不推断启动脚本路径。
+    /// Returns the transport PID, the confirmed shell dialect, and the actual status of OSC 133. The path to the startup script is not determined automatically.
     ///
     /// @author kongweiguang
     async fn runtime_metadata(&self, session_id: SessionId) -> AppResult<SessionRuntimeMetadata>;
 
-    /// 返回真实 OSC 133 prompt 状态与 generation；后台 owner、password/交互提示及未知 shell 为 Unavailable。
+    /// Returning the actual OSC 133 prompt status and generation information; the backend owner, password, and interactive prompts are unavailable. Unknown shells are also marked as “Unavailable”.
     ///
     /// @author kongweiguang
     async fn terminal_command_context(
@@ -734,7 +735,7 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 工作台用同一份观测决定安装可写或只读绑定，避免把旧生命周期配给新代次。
+    /// The workbench uses the same observation criteria to determine whether to install writeable or read-only components, thereby avoiding the issue of transferring old lifecycle settings to new generations.
     ///
     /// @author kongweiguang
     async fn terminal_view_context(
@@ -764,7 +765,7 @@ pub trait SessionService: Send + Sync {
         Ok(Some((info.lifecycle, context)))
     }
 
-    /// 查询独立的 Shell 编辑快照能力；旧 adapter 默认明确降级，不改变普通终端输入。
+    /// Query the ability of independent Shells to edit snapshots; the old adapter is explicitly downgraded by default, without affecting the input in regular terminals.
     ///
     /// @author kongweiguang
     async fn shell_editing_availability(
@@ -776,7 +777,7 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 请求 Shell 实际编辑缓冲；取消或会话版本变化后不得返回旧快照。
+    /// The request to edit the buffer through Shell; after canceling or changing the session version, the old snapshot cannot be returned.
     ///
     /// @author kongweiguang
     async fn request_shell_editing_snapshot(
@@ -787,9 +788,9 @@ pub trait SessionService: Send + Sync {
         Err(AppError::unsupported("当前会话不支持 Shell 编辑快照"))
     }
 
-    /// 在原 binding 和输入版本上仅追加后缀，并以 Shell 的实际回读确认结果。
+    /// Only a suffix is added to the original binding and input version, and the actual read-back result of Shell is used for confirmation.
     ///
-    /// 部分写入、取消或回读不明确时不得自动重放；成功也不表示命令已执行。
+    /// When the partial writing, cancel, or read-back actions are not clear, automatic playback should not be allowed; even if it is successful, it does not mean that the command has been executed.
     ///
     /// @author kongweiguang
     async fn append_shell_editing_suffix(
@@ -803,14 +804,14 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 读取当前分屏的传输投影。默认 adapter 没有桌面传输能力，返回空投影。
+    /// Read the transmission projection of the current split pane. By default, the adapter does not have the ability to transmit data on the desktop, so an empty projection is returned.
     ///
     /// @author kongweiguang
     async fn zmodem_status(&self, _binding: UiSessionBinding) -> AppResult<Option<ZmodemStatus>> {
         Ok(None)
     }
 
-    /// 选择器结果和取消操作必须与原分屏和握手一一对应，防止旧回调写入新连接。
+    /// The results of the selector and the cancel operation must be matched with the original split pane and handshake operations, to prevent old callbacks from being written to the new connection.
     ///
     /// @author kongweiguang
     async fn respond_zmodem(
@@ -822,12 +823,12 @@ pub trait SessionService: Send + Sync {
         Err(AppError::unsupported("当前终端不支持 ZMODEM 传输"))
     }
 
-    /// 向显式会话写入协议字节；调用方应把输入编码交给 terminal engine。
+    /// Write protocol bytes to the explicit session; the caller should pass the input encoding to the terminal engine.
     ///
     /// @author kongweiguang
     async fn write(&self, session_id: SessionId, bytes: Vec<u8>) -> AppResult<()>;
 
-    /// 写入 raw bytes 并返回 admission 证据；默认仅回报写入 ack，不伪造 prompt 状态。
+    /// Write the raw bytes and return the admission credentials. By default, only the write acknowledgment is provided; the prompt state is not manipulated.
     ///
     /// @author kongweiguang
     async fn write_with_receipt(
@@ -843,9 +844,9 @@ pub trait SessionService: Send + Sync {
         })
     }
 
-    /// 接收已加载的实时偏好值，使关闭 autoReconnect 能立即取消等待中的重试。
+    /// Receive the loaded real-time preference values, allowing the cancellation of waiting retries immediately after disabling autoReconnect.
     ///
-    /// 默认实现明确拒绝不消费该偏好的 adapter，避免 UI 误以为已应用设置。
+    /// By default, adapters that explicitly reject consuming this preference are not allowed to be used. This prevents the UI from mistakenly assuming that the settings have been applied.
     ///
     /// @author kongweiguang
     async fn set_auto_reconnect_enabled(&self, _enabled: bool) -> AppResult<()> {
@@ -854,14 +855,14 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 把后台或未跟踪输入按当前 terminal mode 编码后写入，并使当前 UI prompt projection 失效。
+    /// Encode any backend-generated or untraced inputs according to the current terminal mode, then write them down. Also, disable the current UI prompt display.
     ///
     /// @author kongweiguang
     async fn write_input(&self, session_id: SessionId, event: TerminalInputEvent) -> AppResult<()>;
 
-    /// 以可见 UI/Agent owner 与 generation 写入终端；仅 UI 可携带有效的 ghost-text context。
+    /// Data is written to the terminal using the visible UI/Agent owner and generation information; only the UI can carry valid ghost-text context.
     ///
-    /// Agent view 的输入必须使建议投影失效，且不会改变其 NonUiOwner 能力状态。
+    /// The inputs in the Agent View must render the suggested projections ineffective, and should not change their NonUiOwner status.
     ///
     /// @author kongweiguang
     async fn write_ui_input(
@@ -873,9 +874,9 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 以一次受 writer gate 保护的粘贴加 Enter 提交可见 UI 命令，避免检查与写入之间的 owner 竞态。
+    /// Use a UI command that is protected by the writer's gate, and submit it using Enter, to avoid race conditions between checking and writing.
     ///
-    /// 该能力不要求 shell prompt marker；调用方仅可在完整 writer ack 后记录发送成功，错误不得自动重放。
+    /// This capability does not require the use of any shell prompt markers. The caller can only report success in sending the message after receiving a complete writer acknowledgment. Errors must not be replayed automatically.
     ///
     /// @author kongweiguang
     async fn submit_ui_command_line(
@@ -883,10 +884,12 @@ pub trait SessionService: Send + Sync {
         request: UiCommandLineRequest,
     ) -> AppResult<TerminalCommandContext>;
 
-    /// 直接发送已由用户点击选择的片段；保留精确 UI owner/generation CAS，不要求 prompt 或 shell marker。
+    /// Directly send the segment that has been selected by the user. It’s important to maintain accurate information about the UI owner and generation details. There is no need for prompts or shell markers.
     ///
-    /// 该窄能力沿用 Paste+Enter 的单次 writer 事务，并允许普通粘贴模式下的多行片段；旧命令入口仍执行其安全门禁。
-    /// 未覆盖此能力的 adapter 不得假装片段已发送。
+    /// This narrow capability continues to use the Paste+Enter single-write transaction mechanism,
+    /// and allows multiple lines of text to be pasted in normal paste mode. The old command entry
+    /// still follows its security rules. Adapters that do not support this capability must not
+    /// pretend that the segments have been sent.
     ///
     /// @author kongweiguang
     async fn submit_ui_snippet_command_line(
@@ -898,9 +901,9 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 为可见 UI 的单次提交附带输入投影；正文只有经绑定、版本与完整 writer ACK 后才能关联 OSC C。
+    /// Each submission for the visible UI requires the input of certain parameters. The text content can only be associated with the OSC C after it has been bound to the correct version and includes all necessary writer acknowledgments.
     ///
-    /// 若正文未跟踪、疑似敏感或提交事件不明确，仍按原 UI 输入路径发送事件，命令块保留未知正文。
+    /// If the text content cannot be properly tracked, appears to be sensitive, or its nature is unclear, please still send the event using the original UI interface. In such cases, any unknown information in the text will be retained in the command string.
     ///
     /// @author kongweiguang
     async fn write_ui_command_submission(
@@ -912,7 +915,7 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 返回同一次 writer 事务中的正文关联证明；未实现此窄回执的 adapter 必须 fail closed。
+    /// Returns the proof of the text associated with the same writer transaction. Adapters that do not support this feature must implement a fail-close mechanism.
     ///
     /// @author kongweiguang
     async fn write_ui_command_submission_with_receipt(
@@ -926,10 +929,12 @@ pub trait SessionService: Send + Sync {
         })
     }
 
-    /// 以 AgentId、SessionId 和 runtime generation 做 writer 准入 CAS，再以一次 paste+Enter 提交。
+    /// Use AgentId, SessionId, and runtime generation as the writer for admission to the CAS. Then, submit the request with a single paste+Enter operation.
     ///
-    /// adapter 必须在任何字节进入 writer 前复核精确 Agent owner、Running 状态与 generation；
-    /// 开始写后若取消、部分写入或 flush 结果不明，只能返回未知结果，调用方不得自动重放。
+    /// The adapter must verify the precise agent owner, running status, and generation before any
+    /// bytes are written to the writer. If the writing process is canceled, partially completed, or
+    /// flushed without clear results, only an unknown result can be returned. The caller should not
+    /// attempt to replay the process automatically.
     ///
     /// @author kongweiguang
     async fn write_agent_submission(
@@ -942,7 +947,7 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 查询显式 session 的最新有界 OSC 133 命令块；订阅流仅作失效提示。
+    /// Query the latest bounded OSC 133 command blocks for the explicit session; the subscription stream serves only as a warning when the session becomes invalid.
     ///
     /// @author kongweiguang
     async fn command_block_snapshot(
@@ -955,7 +960,7 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 按真实 OSC C/D 建立的 capture 关联查询有限命令输出，不从当前网格或 scrollback 反推。
+    /// The query results derived from the capture associations established based on the actual OSC C/D format are limited. These results cannot be inferred from the current grid or scrollback data.
     ///
     /// @author kongweiguang
     async fn command_block_output(
@@ -970,21 +975,21 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 调整终端网格与 transport 尺寸；无效的零行列会被领域层拒绝。
+    /// Adjust the dimensions of the terminal grid and transport components. Invalid zero rows and columns will be rejected by the domain layer.
     ///
     /// @author kongweiguang
     async fn resize(&self, session_id: SessionId, size: TerminalSize) -> AppResult<()>;
 
-    /// 按可见终端绑定调整尺寸；默认兼容旧 adapter，生产 runtime 应原子校验 owner/generation。
+    /// Adjust the size based on the visible terminals. By default, this method is compatible with older adapters. During production, atomic verification of owner/generation should be performed.
     ///
-    /// Exited/Failed 会话仍可重排保留的历史网格；adapter 不应为已结束的 transport 发送 resize。
+    /// The ended/failed sessions can still be rearranged and retained in the historical grid. The adapter should not send resizing notifications for already ended transports.
     ///
     /// @author kongweiguang
     async fn resize_ui_view(&self, binding: UiSessionBinding, size: TerminalSize) -> AppResult<()> {
         self.resize(binding.session_id, size).await
     }
 
-    /// 返回只含请求视口和已分组 style runs 的 UI 渲染快照。
+    /// Returns a snapshot of the UI rendering that contains only the requested viewport and grouped style runs.
     ///
     /// @author kongweiguang
     async fn render_snapshot(
@@ -1006,17 +1011,17 @@ pub trait SessionService: Send + Sync {
         self.render_snapshot(binding.session_id, request).await
     }
 
-    /// 以一个调色板同时更新既有快照绘制和 OSC 颜色响应，避免 UI 自行改写终端颜色语义。
+    /// Update both the existing snapshot drawing and the OSC color response using a single palette at the same time, to avoid the UI from manually modifying the terminal color semantics.
     ///
     /// @author kongweiguang
     async fn set_palette(&self, session_id: SessionId, palette: TerminalPalette) -> AppResult<()>;
 
-    /// 将用户 scrollback 偏好应用到同一引擎，返回受网格容量上限裁剪后的实际行数。
+    /// Apply the user’s scrollback preferences to the same engine, and return the actual number of rows after clipping due to grid capacity limits.
     ///
     /// @author kongweiguang
     async fn set_scrollback_limit(&self, session_id: SessionId, lines: usize) -> AppResult<usize>;
 
-    /// 返回独立的纯文本快照与截断元数据，禁止 MCP 从渲染行重建文本。
+    /// Return a separate plain-text snapshot along with truncated metadata. It is prohibited for the MCP to reconstruct the text from the render row.
     ///
     /// @author kongweiguang
     async fn plaintext_snapshot(
@@ -1025,22 +1030,24 @@ pub trait SessionService: Send + Sync {
         request: PlainTextSnapshotRequest,
     ) -> AppResult<PlainTextSnapshot>;
 
-    /// 在当前 session 的 scrollback 视口中滚动，终端进程与连接保持不变。
+    /// Scroll in the scrollback viewport of the current session. The terminal process and connection remain unchanged.
     ///
     /// @author kongweiguang
     async fn scroll(&self, session_id: SessionId, request: ScrollRequest) -> AppResult<()>;
 
-    /// 按可见 UI/Agent owner 与 runtime generation 原子滚动；Exited/Failed 仍可查看保留历史。
+    /// Scroll through the list by category: visible UI elements, Agent owner, and runtime generation. For instances that have exited or failed, historical data can still be viewed.
     ///
-    /// 视口滚动只读终端引擎，不向进程写入；Starting、Closing 与 Closed 会话拒绝此操作。
+    /// The viewport scrolls the read-only terminal engine, but no data is written to the process. Starting, Closing, and Closed sessions reject this operation.
     ///
     /// @author kongweiguang
     async fn scroll_ui(&self, binding: UiSessionBinding, request: ScrollRequest) -> AppResult<()>;
 
-    /// 按绝对历史 offset 跳转可见终端；默认拒绝不具备该原子绑定能力的 adapter。
+    /// Jump to the visible terminals based on the absolute historical offset. By default, adapters without the necessary atomic binding capabilities will be rejected.
     ///
-    /// UI 快照只读取 engine viewport，只有经过 owner/generation 校验的显式命令能改变它；
-    /// 保留默认实现可让尚未支持跳转的独立 SessionService adapter 继续编译并安全失败。
+    /// The snapshot only reads the engine viewport. Only explicit commands that have been verified
+    /// by the owner/generation mechanism can modify it. Keeping the default implementation allows
+    /// independent SessionService adapters that are not yet supported to continue compiling and
+    /// fail safely.
     ///
     /// @author kongweiguang
     async fn scroll_ui_to_offset(
@@ -1053,7 +1060,7 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 设置显式网格选择；调用方共享同一个 session 时看到同一选择状态。
+    /// Enable explicit grid selection. When the caller and the other party share the same session, they will see the same selection state.
     ///
     /// @author kongweiguang
     async fn set_selection(
@@ -1062,10 +1069,12 @@ pub trait SessionService: Send + Sync {
         selection: Option<TerminalSelection>,
     ) -> AppResult<()>;
 
-    /// 将同一次 UI 拖选按 gesture id 更新，避免每个 pointer move 重置 Alacritty anchor。
+    /// Use the same UI gesture to update the gesture ID, thereby avoiding the need to reset the Alacritty anchors with each movement of the pointer.
     ///
-    /// 默认委托兼容旧 adapter；具备终端引擎访问权的实现应在验证 binding/generation 后调用
-    /// `TerminalEngine::update_selection_gesture`，并将已被 scrollback 裁掉的选择作为失效返回。
+    /// Default delegation is compatible with older adapters. Implementations that have access to
+    /// the terminal engine should call `TerminalEngine::update_selection_gesture` after verifying
+    /// the binding/generation process. Additionally, choices that have been discarded due to
+    /// scrollbacks should be returned as invalid choices.
     ///
     /// @author kongweiguang
     async fn set_ui_selection(
@@ -1078,10 +1087,12 @@ pub trait SessionService: Send + Sync {
         self.set_selection(binding.session_id, selection).await
     }
 
-    /// 允许调用方取消等待中的 pointer move，adapter 必须在 binding 锁定后再次检查取消状态。
+    /// It is allowed for the caller to cancel the pending pointer movement. The adapter must check the cancellation status again after the binding lock is released.
     ///
-    /// 默认先拒绝已取消请求，再委托兼容旧 selection adapter 的绑定入口；有并发重连的实现应覆写并
-    /// 在 owner/generation 锁保持期间检查 token，防止等待锁的旧拖选事件覆盖新选择。
+    /// By default, canceled requests are rejected first, and then bindings compatible with the old
+    /// selection adapter are used. If there is a mechanism for reconnection in concurrency, it
+    /// should be overridden. During the period when the owner/generation lock is held, the token
+    /// should be checked to prevent old selection events from overwriting new selections.
     ///
     /// @author kongweiguang
     async fn set_ui_selection_cancellable(
@@ -1097,11 +1108,13 @@ pub trait SessionService: Send + Sync {
         self.set_ui_selection(binding, selection, gesture_id).await
     }
 
-    /// 为新拖选起点绑定读取快照的 revision，避免异步等待期间输出推进后按旧坐标锚定。
+    /// Bind the revision of the read snapshot to the newly dragged starting point, to avoid anchoring at old coordinates after output is completed during asynchronous waiting periods.
     ///
-    /// 默认适配器保留现有行为；直接持有 terminal engine 的实现应在相同会话锁内执行 revision CAS，
-    /// 并将过期的手势 token 记为 tombstone，防止迟到的 Move 绕过拒绝结果。
-    /// 同一活动手势的 Move 应传 None，使输出后的端点更新继续沿用原 anchor。
+    /// The default adapter retains the existing behavior. Directly holding the implementation of
+    /// the terminal engine should execute the revision CAS within the same session lock, and mark
+    /// the expired gesture token as a tombstone to prevent late Move operations from bypassing the
+    /// rejection result. For Move operations involving the same active gesture, it should be set to
+    /// None, ensuring that the updated endpoint continues to use the original anchor.
     ///
     /// @author kongweiguang
     async fn set_ui_selection_cancellable_with_revision(
@@ -1120,10 +1133,12 @@ pub trait SessionService: Send + Sync {
             .await
     }
 
-    /// 用产生坐标的 viewport 解释新手势，使持续输出时的快照行可映射到当前网格。
+    /// Use the viewport that generates coordinates to interpret gestures for novice users, so that the snapshots during continuous output can be mapped to the current grid.
     ///
-    /// 默认适配器沿用旧绑定选择契约；拥有 terminal engine 的 runtime 应在同一 state 锁内使用 viewport
-    /// 的 scroll origin、网格 epoch 和端点行 witness 验证坐标。普通全屏输出可重基准原内容，裁剪或改写拒绝猜测。
+    /// The default adapter continues to use the old binding for the contract; runtimes with a
+    /// terminal engine should use the viewport's scroll origin, grid epoch, and endpoint row
+    /// witness to verify coordinates within the same state lock. Normal full-screen output can
+    /// re-reference the original content, while clips or overrides will reject any guesses.
     ///
     /// @author kongweiguang
     async fn set_ui_selection_cancellable_in_viewport(
@@ -1142,10 +1157,11 @@ pub trait SessionService: Send + Sync {
             .await
     }
 
-    /// 按同一可见终端绑定选中当前活动网格，避免快照边界与写入选择之间出现输出竞态。
+    /// Bind the currently active grid to the same visible terminal to avoid race conditions between the snapshot boundary and the write operations.
     ///
-    /// 适配器必须在验证 owner/generation 与更新 selection 的同一 session 锁期间操作；
-    /// 已失效绑定不能改选到其它会话。默认拒绝未实现该原子能力的独立 adapter。
+    /// The adapter must operate during the same session lock when verifying the owner/generation
+    /// and updating the selection. Invalidated bindings cannot be reassigned to other sessions. By
+    /// default, independent adapters that do not implement this atomic capability will be rejected.
     ///
     /// @author kongweiguang
     async fn select_all_ui(&self, _binding: UiSessionBinding) -> AppResult<()> {
@@ -1154,21 +1170,21 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 将当前选择按终端 wrap 与宽字符规则提取为文本。
+    /// Extract the selected text according to the terminal wrapping and wide-character rules.
     ///
     /// @author kongweiguang
     async fn selected_text(&self, session_id: SessionId) -> AppResult<Option<String>>;
 
-    /// 用可见 view binding 读取选择，防止迟到 UI 复制请求跨 session generation 读到新选择。
+    /// Use visible view binding to read the selected items, thereby preventing late-generated UI copies from affecting the selection across sessions.
     ///
-    /// 默认 adapter 保留既有实现兼容；生产 manager 必须覆盖并原子校验 owner/generation/lifecycle。
+    /// By default, the adapter maintains compatibility with existing implementations. However, the production manager must override these fields, ensuring that they are validated properly for correctness.
     ///
     /// @author kongweiguang
     async fn selected_text_ui(&self, binding: UiSessionBinding) -> AppResult<Option<String>> {
         self.selected_text(binding.session_id).await
     }
 
-    /// 按可见 view binding 只读导出当前终端屏幕与 scrollback 文本，不改动用户选区。
+    /// By using the visible view binding function, the current terminal screen and the scrollback text can be exported in a read-only mode. The user selection remains unchanged during this process.
     ///
     /// @author kongweiguang
     async fn export_terminal_text_ui(
@@ -1181,7 +1197,7 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 在 scrollback 与当前屏幕内执行显式请求的搜索。
+    /// Perform explicit searches within the current screen, including those related to scrollbacks.
     ///
     /// @author kongweiguang
     async fn search(
@@ -1190,9 +1206,9 @@ pub trait SessionService: Send + Sync {
         request: TerminalSearchRequest,
     ) -> AppResult<TerminalSearchResult>;
 
-    /// 允许调用方取消全历史搜索；默认适配器只能可靠拒绝已取消请求，生产实现可覆盖扫描中取消。
+    /// Allow the caller to cancel all historical searches. By default, the adapter can only reliably reject canceled requests. However, in production implementations, canceling during scanning can be supported.
     ///
-    /// 保留旧 `search` 端口供未迁移调用方使用，避免把取消支持变成所有独立 adapter 的破坏性要求。
+    /// Keep the old `search` port available for non-migrated callers, to avoid making cancel support a destructive requirement for all independent adapters.
     ///
     /// @author kongweiguang
     async fn search_cancellable(
@@ -1207,10 +1223,12 @@ pub trait SessionService: Send + Sync {
         self.search(session_id, request).await
     }
 
-    /// 按当前可见终端绑定重搜并定位命中，返回与 viewport scroll 原子关联的 revision。
+    /// Bind to the currently visible terminal, perform a new search, and locate the target. Return the revision associated with the viewport scroll atom.
     ///
-    /// 普通 `search` adapter 无法保证 owner/generation 校验、重搜与滚动处于同一 engine 锁内，
-    /// 因此默认拒绝；具备该原子能力的 runtime 应覆写，避免 UI 绘制旧坐标。
+    /// The regular `search` adapter cannot ensure that operations such as validation, re-search,
+    /// and scrolling occur within the same engine lock. Therefore, these operations are denied by
+    /// default. Runtimes with this functionality should override this behavior to prevent the UI
+    /// from displaying incorrect coordinates.
     ///
     /// @author kongweiguang
     async fn search_ui_cancellable(
@@ -1227,7 +1245,7 @@ pub trait SessionService: Send + Sync {
         ))
     }
 
-    /// 对已有远程 session 执行显式重连；失效目标应返回错误，不换成其他会话。
+    /// Perform an explicit reconnection for existing remote sessions; invalid targets should return an error, and no other sessions should be used instead.
     ///
     /// @author kongweiguang
     async fn reconnect(&self, session_id: SessionId) -> AppResult<SessionInfo> {
@@ -1235,7 +1253,7 @@ pub trait SessionService: Send + Sync {
             .await
     }
 
-    /// 允许 UI 与 MCP 取消远程重连；实现方须清理取消前已建立的 transport/channel。
+    /// Allow the UI to cancel remote reconnection with MCP; the implementing party must clean up the transport/channels that were established before cancellation.
     ///
     /// @author kongweiguang
     async fn reconnect_cancellable(
@@ -1244,9 +1262,9 @@ pub trait SessionService: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<SessionInfo>;
 
-    /// 显式重启当前 session 时保留其身份与目标；默认拒绝未实现该生命周期操作的适配器。
+    /// When explicitly restarting the current session, the user identity of the session remains intact. Adapters that do not implement this lifecycle mechanism will be denied access by default.
     ///
-    /// 单独提供入口可让 UI 重启运行中的会话，同时不扩大 MCP reconnect 的状态契约。
+    /// Providing an individual entry point allows the UI to restart the currently running session, without expanding the state contract of MCP reconnect.
     ///
     /// @author kongweiguang
     async fn restart_cancellable(
@@ -1257,41 +1275,41 @@ pub trait SessionService: Send + Sync {
         Err(AppError::unsupported("终端服务不支持显式重启会话"))
     }
 
-    /// 查询当前 session 的自动重连运行态与最近断线原因；默认适配器返回空闲状态。
+    /// Query the automatic reconnection status of the current session and the reason for the last disconnection; by default, the adapter returns the idle state.
     ///
     /// @author kongweiguang
     async fn reconnect_status(&self, _session_id: SessionId) -> AppResult<SessionReconnectStatus> {
         Ok(SessionReconnectStatus::default())
     }
 
-    /// 显式取消正在退避或建连中的后台自动重连；不会关闭会话或清理历史内容。
+    /// Explicitly cancels the background automatic reconnection that is being postponed or initiated; does not close the session or clear the historical content.
     ///
     /// @author kongweiguang
     async fn cancel_auto_reconnect(&self, _session_id: SessionId) -> AppResult<()> {
         Ok(())
     }
 
-    /// 取消、关闭 transport 并等待子进程或远端 channel 清理完成。
+    /// Cancel or close the transport, and wait for the sub-process or remote channel to complete cleanup.
     ///
     /// @author kongweiguang
     async fn close(&self, session_id: SessionId) -> AppResult<()>;
 
-    /// 在调用方提供的绝对 deadline 内关闭会话，避免外层 timeout 丢弃正在执行的资源收尾 future。
+    /// Close the session within the absolute deadline provided by the caller, to avoid discarding the ongoing resource cleanup tasks due to external timeouts.
     ///
     /// @author kongweiguang
     async fn close_until(&self, session_id: SessionId, deadline: SessionDeadline) -> AppResult<()>;
 
-    /// 关闭应用退出时仍由该 runtime 持有的全部会话。
+    /// All sessions that are still held by the runtime when the application is closed and exits.
     ///
     /// @author kongweiguang
     async fn close_all(&self) -> AppResult<()>;
 
-    /// 订阅合并后的最新变化，用于安排重绘而不缓存无限 UI 事件。
+    /// Subscribe to the latest updates from the merged data, so that repainting can be scheduled without caching excessive UI events.
     ///
     /// @author kongweiguang
     async fn subscribe(&self, session_id: SessionId) -> AppResult<SessionSubscription>;
 
-    /// 串行化单条 shell 命令并将真实 OSC 133 C/D 关联到 request ID；有 UI binding 时在注入前复验 generation。
+    /// Serialize each shell command and associate the actual OSC 133 C/D with the request ID. If there is a UI binding, verify the generation again before injection.
     ///
     /// @author kongweiguang
     async fn execute_shell_command(

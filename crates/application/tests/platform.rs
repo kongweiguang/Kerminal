@@ -1,4 +1,4 @@
-//! 桌面平台策略的独立契约测试，不需要创建原生窗口或访问操作系统设置。  
+//! The independent testing of desktop platform policies does not require the creation of native windows or access to operating system settings.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ struct FakeNotificationPort {
 
 #[async_trait]
 impl NotificationPort for FakeNotificationPort {
-    /// 测试 adapter 捕获最终文案以校验策略与脱敏，不依赖 Windows toast 或 Linux D-Bus。
+    /// The testing phase involves capturing the final text processed by the adapter, in order to verify that the masking and other processing steps are carried out correctly. This process does not rely on Windows Toast or Linux D-Bus mechanisms.
     async fn send(&self, payload: NotificationPayload) -> kerminal_application::AppResult<()> {
         let mut fail_once = self.fail_once.lock().expect("fake notification lock");
         if *fail_once {
@@ -51,7 +51,7 @@ struct FakeExternalProtocolPort {
 }
 
 impl FakeExternalProtocolPort {
-    /// 隔离测试中的协议关联状态，不接触真实用户注册表或系统设置。
+    /// The protocol connection status during isolation testing is not affected by real-user registry or system settings.
     ///
     /// @author kongweiguang
     fn new() -> Self {
@@ -69,7 +69,7 @@ impl FakeExternalProtocolPort {
 }
 
 impl ExternalProtocolPort for FakeExternalProtocolPort {
-    /// 返回 fake 当前状态并支持注入 worker panic，用于验证 JoinError 的 typed 映射。
+    /// Returns a fake current state and supports injection of worker panics, which is used to verify the typed mapping of JoinError.
     ///
     /// @author kongweiguang
     fn status(&self) -> kerminal_application::AppResult<ExternalProtocolStatus> {
@@ -79,7 +79,7 @@ impl ExternalProtocolPort for FakeExternalProtocolPort {
         Ok(*self.status.lock().expect("fake protocol status lock"))
     }
 
-    /// 模拟显式注册、冲突和写入后 worker panic，确保未知结果可由独立状态读回确认。
+    /// Simulate explicit registration, conflicts, and worker panics after writing data. This ensures that unknown results can be confirmed through independent state readings.
     ///
     /// @author kongweiguang
     fn register_for_current_user(&self) -> kerminal_application::AppResult<ExternalProtocolStatus> {
@@ -111,7 +111,7 @@ impl ExternalProtocolPort for FakeExternalProtocolPort {
         Ok(receipt)
     }
 
-    /// 注销只更新 fake 状态，确保测试不会调用平台注册表适配器。
+    /// Logging out only updates the device’s status to “fake” mode, ensuring that no calls are made to the platform’s registry adapter during testing.
     ///
     /// @author kongweiguang
     fn unregister_for_current_user(
@@ -123,7 +123,7 @@ impl ExternalProtocolPort for FakeExternalProtocolPort {
     }
 }
 
-/// 单实例 IPC 负载接受合理参数并拒绝超长或 NUL 注入数据。
+/// Single-instance IPC loads accept valid parameters, and reject any data that exceeds the allowed limit or contains NUL characters.
 #[test]
 fn external_activation_is_bounded_and_redacted_in_debug() {
     let activation = ExternalActivation {
@@ -147,7 +147,7 @@ fn external_activation_is_bounded_and_redacted_in_debug() {
     assert!(nul_argument.validate().is_err());
 }
 
-/// typed service 的注册与注销回执来自 fake 状态回读，不访问操作系统协议设置。
+/// The registration and cancellation receipts for typed services are obtained from read-back of fake status data, without accessing the operating system protocol settings.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -178,7 +178,7 @@ async fn external_protocol_service_returns_read_back_state() {
     );
 }
 
-/// fake 外部 handler 的冲突必须保留原状态并作为明确 typed error 返回。
+/// Conflicts involving fake external handlers must be preserved in their original state and reported as clearly defined type-related errors.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -204,7 +204,7 @@ async fn external_protocol_service_preserves_conflicting_handler() {
     );
 }
 
-/// 未知回执不伪装成成功；后续状态读取只表示当前状态，不改写原回执类别。
+/// Unknown reply messages are not disguised as successful responses. The subsequent status information only indicates the current state, and does not modify the original category of the reply message.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -230,7 +230,7 @@ async fn external_protocol_service_preserves_unknown_operation_result() {
     );
 }
 
-/// 状态 worker 崩溃返回基础设施错误，注册 worker 写入后崩溃则必须返回未知结果并支持回读。
+/// When the worker crashes and returns an infrastructure error, if the registered worker crashes after writing data, it must return an unknown result and support read-back.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -266,7 +266,7 @@ async fn external_protocol_service_classifies_blocking_worker_panics() {
     );
 }
 
-/// 通知默认关闭，开启后应用窗口前台可按设置过滤短任务和低重要性事件。
+/// Notification functions are disabled by default. Once enabled, short tasks and events of low importance can be filtered out in the application window.
 /// @author kongweiguang
 #[tokio::test]
 async fn desktop_notification_policy_respects_settings_and_visibility() {
@@ -322,7 +322,7 @@ async fn desktop_notification_policy_respects_settings_and_visibility() {
     );
 }
 
-/// 高优先级错误可绕过前台耗时抑制；相同事件发送成功后按用户节流值去重。
+/// High-priority errors can bypass the front-end time suppression mechanism; after the same event is successfully sent, it will be rechecked according to the user-defined throttle value.
 #[tokio::test]
 async fn desktop_notification_policy_keeps_urgent_failures_and_throttles() {
     let adapter = Arc::new(FakeNotificationPort::default());
@@ -359,7 +359,7 @@ async fn desktop_notification_policy_keeps_urgent_failures_and_throttles() {
     );
 }
 
-/// 通知失败后释放节流占位，并在文案中隐藏令牌、口令和本机用户目录。
+/// After the notification fails, the throttle placeholder is released. The token, password, and local user directory are hidden in the message.
 #[tokio::test]
 async fn notification_failure_can_retry_and_payload_is_sanitized() {
     let adapter = Arc::new(FakeNotificationPort {
@@ -405,7 +405,7 @@ async fn notification_failure_can_retry_and_payload_is_sanitized() {
     assert!(sent[0].body.len() <= 180);
 }
 
-/// 同一通知服务在偏好保存后改用新策略，而无需重新装配平台端口。
+/// The same notification service can switch to the new policy after preferences are saved, without the need to reconfigure the platform ports.
 #[tokio::test]
 async fn desktop_notification_uses_updated_runtime_settings() {
     let adapter = Arc::new(FakeNotificationPort::default());

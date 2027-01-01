@@ -1,4 +1,4 @@
-//! 插件宿主应用适配的身份、脱敏、取消与事件回归。
+//! The identity adaptation, masking, cancellation, and regression of the plugin host application.
 //! @author kongweiguang
 
 use std::{
@@ -77,7 +77,7 @@ struct MemoryStore {
 
 #[async_trait]
 impl PluginSettingsRepository for MemoryStore {
-    /// 配置快照按插件独立取出，便于验证 schema 与身份配对。
+    /// Configure snapshots to be extracted independently for each plugin, which facilitates verifying the pairing between schemas and identities.
     async fn load(
         &self,
         plugin: &PluginId,
@@ -88,7 +88,7 @@ impl PluginSettingsRepository for MemoryStore {
             revision: None,
         })
     }
-    /// 本用例只覆盖运行时读取，拒绝意外写入而非伪造提交。
+    /// This use case only covers reading during runtime, and rejects accidental writes as well as forged commits.
     async fn save(
         &self,
         _: &PluginId,
@@ -98,7 +98,7 @@ impl PluginSettingsRepository for MemoryStore {
     ) -> AppResult<ConfigRevision> {
         Err(AppError::unsupported("测试不支持设置写入"))
     }
-    /// 本用例不触发删除设置，防止遗漏的调用被误当作成功。
+    /// This use case does not trigger any deletion operations, to prevent missed calls from being mistakenly considered as successful.
     async fn delete(
         &self,
         _: &PluginId,
@@ -111,16 +111,16 @@ impl PluginSettingsRepository for MemoryStore {
 
 #[async_trait]
 impl PluginStateRepository for MemoryStore {
-    /// 不存在的状态保持缺失，避免测试依赖伪造默认值。
+    /// The absence of certain states leads to inconsistencies, which can cause tests to rely on fabricated default values.
     async fn get(&self, plugin: &PluginId, _: CancellationToken) -> AppResult<Option<Value>> {
         Ok(self.states.lock().unwrap().get(plugin).cloned())
     }
-    /// 状态只按已验证插件身份写入，不接收外部路径。
+    /// States are only written when the plugin identity is verified; external paths are not accepted.
     async fn set(&self, plugin: &PluginId, state: Value, _: CancellationToken) -> AppResult<()> {
         self.states.lock().unwrap().insert(plugin.clone(), state);
         Ok(())
     }
-    /// 清理仅删除测试目标的命名空间。
+    /// Cleaning up simply involves deleting the namespaces of the test targets.
     async fn delete_data(&self, plugin: &PluginId, _: CancellationToken) -> AppResult<()> {
         self.states.lock().unwrap().remove(plugin);
         Ok(())
@@ -129,7 +129,7 @@ impl PluginStateRepository for MemoryStore {
 
 #[async_trait]
 impl PluginSecretRepository for MemoryStore {
-    /// 设置保存不在这些运行时用例中，不能静默模拟 Vault 写入。
+    /// The settings are not included in these runtime use cases, so it is not possible to simulate Vault write operations silently.
     async fn create_setting(
         &self,
         _: &PluginId,
@@ -139,7 +139,7 @@ impl PluginSecretRepository for MemoryStore {
     ) -> AppResult<String> {
         Err(AppError::unsupported("测试不支持设置写入"))
     }
-    /// 测试引用必须匹配插件和字段，确保脱敏检查使用真实服务的解密分支。
+    /// The test references must match the plugins and fields involved. Make sure that the masking process uses the decryption branch of the actual service.
     async fn read_setting(
         &self,
         plugin: &PluginId,
@@ -152,7 +152,7 @@ impl PluginSecretRepository for MemoryStore {
         }
         Ok(Zeroizing::new("fixture-private-secret".into()))
     }
-    /// 槽位按插件和键一起查找，模拟 Vault 的命名空间约束。
+    /// Slots are identified based on the plugin and key together, simulating the namespace constraints of Vault.
     async fn get(
         &self,
         plugin: &PluginId,
@@ -167,7 +167,7 @@ impl PluginSecretRepository for MemoryStore {
             .cloned()
             .map(Zeroizing::new))
     }
-    /// 独立保存同名槽，避免测试仅验证不同槽的隔离。
+    /// Save slots with the same name separately to ensure that tests only verify the isolation between different slots.
     async fn set(
         &self,
         plugin: &PluginId,
@@ -181,7 +181,7 @@ impl PluginSecretRepository for MemoryStore {
             .insert((plugin.clone(), slot.into()), value.to_string());
         Ok(())
     }
-    /// 幂等删除只作用于指定插件。
+    /// Idempotent deletion only applies to the specified plugin.
     async fn delete(&self, plugin: &PluginId, slot: &str, _: CancellationToken) -> AppResult<bool> {
         Ok(self
             .secrets
@@ -190,7 +190,7 @@ impl PluginSecretRepository for MemoryStore {
             .remove(&(plugin.clone(), slot.into()))
             .is_some())
     }
-    /// 数据清理在测试中保留其他插件的槽。
+    /// Data cleaning involves retaining spaces for other plugins during testing.
     async fn delete_all(&self, plugin: &PluginId, _: CancellationToken) -> AppResult<()> {
         self.secrets
             .lock()
@@ -203,7 +203,7 @@ impl PluginSecretRepository for MemoryStore {
 struct Hosts;
 #[async_trait]
 impl PluginHostsPort for Hosts {
-    /// 模拟端口只能提供类型化白名单，不暴露整个主机配置。
+    /// The simulated port can only provide a typed allowlist, without revealing the entire host configuration.
     async fn list(&self, _: CancellationToken) -> AppResult<Vec<PluginHostSummary>> {
         Ok(vec![PluginHostSummary {
             id: "host-1".into(),
@@ -220,7 +220,7 @@ struct Ui {
 }
 #[async_trait]
 impl PluginUiPort for Ui {
-    /// 记录可信实例与实际参数；错误注入验证动态信息不会回传插件。
+    /// Record the trusted instances and actual parameters. Errors encountered during injection validation will not be sent back to the plugin.
     async fn invoke(
         &self,
         _: &PluginId,
@@ -252,7 +252,7 @@ struct Process {
     last_wire: Mutex<Option<String>>,
 }
 impl Process {
-    /// 模拟监督器的代次状态，与事件发送记录共用同一实例。
+    /// The generation status of the simulation supervisor is shared with the event sending records, using the same instance.
     fn new(ids: &[PluginId]) -> Self {
         let (changes, _) = broadcast::channel(8);
         Self {
@@ -272,11 +272,11 @@ impl Process {
 }
 #[async_trait]
 impl PluginProcessPort for Process {
-    /// 本测试只覆盖事件通知，不建立反向路由。
+    /// This test only covers event notifications, and no reverse routes are established.
     fn register_host_router(&self, _: Weak<dyn PluginHostRouter>) -> AppResult<()> {
         Ok(())
     }
-    /// 按插件读取实际模拟状态，以覆盖进程重启和插件隔离。
+    /// Read the actual simulation state based on the plugins, afin to compensate for process restarts and plugin isolation issues.
     fn state(&self, plugin: &PluginId) -> AppResult<PluginRuntimeState> {
         self.states
             .lock()
@@ -285,14 +285,14 @@ impl PluginProcessPort for Process {
             .cloned()
             .ok_or_else(|| AppError::not_found("进程不存在"))
     }
-    /// 激活只返回模拟进程的就绪代次，使真实运行路由可固定视图身份。
+    /// Activating only returns the readiness generation of the simulated process, allowing the actual running route to maintain a fixed view identity.
     async fn activate(&self, plugin: &PluginId, _: Instant) -> AppResult<u64> {
         match self.state(plugin)? {
             PluginRuntimeState::Ready { generation } => Ok(generation),
             _ => Err(AppError::conflict("进程未就绪")),
         }
     }
-    /// 仅模拟打开视图，其他调用显式失败，避免把意外动作误作成功。
+    /// Only the opening of the view is simulated; all other operations fail explicitly, to avoid misinterpreting unexpected actions as successful.
     async fn call(
         &self,
         plugin: &PluginId,
@@ -314,7 +314,7 @@ impl PluginProcessPort for Process {
             .map(str::to_owned);
         Ok(json!({"data":{}}))
     }
-    /// 验证通知固定在指定代次；可冻结指定接收方，检查取消是否真的停止在途广播。
+    /// The verification notification is fixed at the specified generation. You can freeze the specified recipient to check whether the cancellation actually stops in-transit broadcasts.
     async fn notify(
         &self,
         plugin: &PluginId,
@@ -337,17 +337,17 @@ impl PluginProcessPort for Process {
             .push((plugin.clone(), generation, method.into(), params));
         Ok(())
     }
-    /// 模拟进程事件流保留真实端口的订阅语义。
+    /// The simulated process event stream preserves the subscription semantics of actual ports.
     fn subscribe(&self) -> broadcast::Receiver<PluginProcessMessage> {
         self.changes.subscribe()
     }
-    /// 模拟进程不持有操作系统资源。
+    /// The simulation process does not occupy any resources from the operating system.
     async fn shutdown_until(&self, _: Instant) -> AppResult<()> {
         Ok(())
     }
 }
 
-/// 测试包冻结独立 schema，并通过与生产相同的清单解析器校验身份。
+/// The test package freezes the independent schema and is verified using the same inventory parser as those used in production.
 fn prepared(id: &str) -> Arc<PreparedPlugin> {
     let manifest = json!({
         "schema": 1, "id": id, "name": {"en":"Example"}, "description": {"en":"Example"},
@@ -392,7 +392,7 @@ struct Fixture {
     first: PluginId,
     second: PluginId,
 }
-/// 同一个共享服务模拟两个已安装插件，捕获跨插件泄漏和代次混用。
+/// The same shared service simulates the presence of two installed plugins, capturing leaks across plugins and mixed use of different generations.
 fn fixture() -> Fixture {
     let first = PluginId::parse("acme.notes").unwrap();
     let second = PluginId::parse("acme.other").unwrap();
@@ -419,7 +419,7 @@ fn fixture() -> Fixture {
         second,
     }
 }
-/// 所有普通请求使用新令牌，只有取消测试才共享特殊令牌。
+/// All regular requests use new tokens, while only cancel tests share special tokens.
 async fn invoke(
     api: &PluginHostApiService,
     plugin: &PluginId,
@@ -439,7 +439,7 @@ async fn invoke(
 }
 
 #[tokio::test]
-/// 设置返回通过冻结 schema 验证的脱敏快照，既不泄漏明文也不泄漏 Vault 引用。
+/// Set to return a masking snapshot that has been verified through the frozen schema. This approach ensures that neither plaintext nor Vault references are leaked.
 async fn settings_read_uses_plugin_schema_and_redacts_secrets() {
     let f = fixture();
     f.store.settings.lock().unwrap().insert(
@@ -459,7 +459,7 @@ async fn settings_read_uses_plugin_schema_and_redacts_secrets() {
 }
 
 #[tokio::test]
-/// 状态和同名秘密槽均按插件隔离，超限和已取消写入不能改变仓储。
+/// Both the status and secret slots with the same name are isolated by plugin. Overlimits and canceled writes cannot alter the storage structure.
 async fn state_and_secrets_are_isolated_and_bounded() {
     let f = fixture();
     invoke(
@@ -561,7 +561,7 @@ async fn state_and_secrets_are_isolated_and_bounded() {
 }
 
 #[tokio::test]
-/// 窗口操作固定调用实例，非法 HTTPS 与跨插件身份不能抵达 UI。
+/// Window operations always involve calling specific instances. Illegal HTTPS connections and cross-plugin interactions cannot be processed by the UI.
 async fn ui_delegation_fails_closed_for_wrong_identity_and_url() {
     let f = fixture();
     let identity = PluginViewIdentity {
@@ -641,7 +641,7 @@ async fn ui_delegation_fails_closed_for_wrong_identity_and_url() {
 }
 
 #[tokio::test]
-/// 事件只投递订阅名称和原进程代次，重启或令牌取消后不会自动继承。
+/// The event only delivers the subscription name and the original process generation. It will not be automatically inherited after restarting or canceling the token.
 async fn events_are_bound_to_generation_and_subscription_lifetime() {
     let f = fixture();
     let token = CancellationToken::new();
@@ -728,7 +728,7 @@ async fn events_are_bound_to_generation_and_subscription_lifetime() {
 }
 
 #[tokio::test]
-/// 视图订阅固定路由器提供的原代次，旧请求不能覆盖或取消新进程的订阅。
+/// View subscriptions are fixed to the original generation provided by the router. Old requests cannot overwrite or cancel the subscriptions of new processes.
 async fn view_subscription_uses_trusted_generation_after_process_restart() {
     let f = fixture();
     let identity = PluginViewIdentity {
@@ -807,7 +807,7 @@ async fn view_subscription_uses_trusted_generation_after_process_restart() {
         vec![1, 2]
     );
 }
-/// 构造包含原生视图的运行服务，验证无权限声明时已知宿主方法仍经主路由直达后端。
+/// Construct a running service that includes the native view. Verify that when there are no permission declarations, the known host methods still reach the backend directly through the main route.
 fn native_runtime(f: &Fixture, declarative: bool) -> Arc<PluginRuntimeService> {
     let mut prepared_plugin = (*prepared(f.first.as_str())).clone();
     let manifest = &mut Arc::make_mut(&mut prepared_plugin.package).manifest;
@@ -850,7 +850,7 @@ fn native_runtime(f: &Fixture, declarative: bool) -> Arc<PluginRuntimeService> {
 }
 
 #[tokio::test]
-/// 插件启用后不再检查权限声明：所有已实现宿主方法都进入业务分支，未知方法仍无路由。
+/// After the plugin is enabled, permission declarations will no longer be checked: all implemented host methods will be routed to the business branch, while unknown methods will still not have any routes.
 async fn known_host_methods_reach_backends_without_permission_declarations() {
     let f = fixture();
     let runtime = native_runtime(&f, false);
@@ -914,7 +914,7 @@ async fn known_host_methods_reach_backends_without_permission_declarations() {
 }
 
 #[tokio::test]
-/// 主机返回值限定为目录摘要，未知插件和未知方法不能绕过主路由。
+/// The return value of the host must be a directory summary. Unknown plugins and methods cannot bypass the main routing mechanism.
 async fn host_projection_and_invalid_calls_are_explicit() {
     let f = fixture();
     let hosts = invoke(&f.api, &f.first, None, "hosts.list", json!({}))
@@ -957,11 +957,11 @@ struct CredentialHosts;
 
 #[async_trait]
 impl connections::management::HostManagementRepository for CredentialHosts {
-    /// 本测试严格只读，不允许误把目录查询升级为写入。
+    /// This test is strictly read-only. It is not allowed to convert directory queries into write operations by mistake.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         Err(AppError::unsupported("只读仓储"))
     }
-    /// 真实主机对象包含凭据引用和其他敏感字段，用于检验白名单投影。
+    /// The real host object contains credentials references and other sensitive fields, which are used to verify the allowlist projection.
     async fn list_hosts(&self) -> AppResult<Arc<[connections::management::ManagedHost]>> {
         use connections::management::{HostAuthenticationMode, HostRouteSettings, ManagedHost};
         use kerminal_domain::connections::{
@@ -997,7 +997,7 @@ impl connections::management::HostManagementRepository for CredentialHosts {
             revision: ConfigRevision::from_sha256("r1".into()),
         }]))
     }
-    /// 本地环境引用、参数和目录不得跟随主机列表对外输出。
+    /// Local environment references, parameters, and directories cannot be exposed alongside the host list.
     async fn list_local_hosts(
         &self,
     ) -> AppResult<Arc<[connections::management::ManagedLocalHost]>> {
@@ -1019,7 +1019,7 @@ impl connections::management::HostManagementRepository for CredentialHosts {
             migration_origin: None,
         }]))
     }
-    /// 插件配置是任意数据，不能因为字段未被宿主认识就直接序列化。
+    /// The plugin configuration is arbitrary data, and it cannot be serialized simply because the field is not recognized by the host.
     async fn list_plugin_hosts(&self) -> AppResult<Arc<[connections::host_types::PluginHost]>> {
         Ok(Arc::from([connections::host_types::PluginHost {
             id: kerminal_domain::identity::HostId::parse("custom").unwrap(),
@@ -1034,14 +1034,14 @@ impl connections::management::HostManagementRepository for CredentialHosts {
             revision: ConfigRevision::from_sha256("r3".into()),
         }]))
     }
-    /// 其他仓储方法不应在只读列表路径上调用。
+    /// Other storage methods should not be called from the read-only list path.
     async fn load_host(
         &self,
         _: &kerminal_domain::identity::HostId,
     ) -> AppResult<Option<connections::management::ManagedHost>> {
         Err(AppError::unsupported("只读仓储"))
     }
-    /// 测试仓储拒绝保存，避免误认一个模拟写入成功。
+    /// The testing storage refused to save the data, to prevent any mistaken assumption that a simulated write operation was successful.
     async fn save_host(
         &self,
         _: kerminal_domain::identity::HostId,
@@ -1050,7 +1050,7 @@ impl connections::management::HostManagementRepository for CredentialHosts {
     ) -> AppResult<connections::management::ManagedHost> {
         Err(AppError::unsupported("只读仓储"))
     }
-    /// 测试仓储拒绝删除，保持列表夹具不可变。
+    /// The testing warehouse refuses to be deleted, ensuring that the list remains unchanged.
     async fn delete_host(
         &self,
         _: &kerminal_domain::identity::HostId,
@@ -1058,11 +1058,11 @@ impl connections::management::HostManagementRepository for CredentialHosts {
     ) -> AppResult<connections::management::ManagedHost> {
         Err(AppError::unsupported("只读仓储"))
     }
-    /// 主机投影不需要读取分组内容。
+    /// Host projection does not require reading the group's content.
     async fn load_groups(&self) -> AppResult<connections::management::HostGroupSnapshot> {
         Err(AppError::unsupported("只读仓储"))
     }
-    /// 分组写入不属于此测试。
+    /// Group-based writing methods are not part of this test.
     async fn save_group(
         &self,
         _: connections::management::HostGroupDraft,
@@ -1070,7 +1070,7 @@ impl connections::management::HostManagementRepository for CredentialHosts {
     ) -> AppResult<connections::management::HostGroupSnapshot> {
         Err(AppError::unsupported("只读仓储"))
     }
-    /// 分组删除不属于此测试。
+    /// Group-based deletion does not apply to this test.
     async fn delete_group_and_reassign(
         &self,
         _: String,
@@ -1083,7 +1083,7 @@ impl connections::management::HostManagementRepository for CredentialHosts {
 }
 
 #[tokio::test]
-/// 真实管理服务将远程、本地和插件主机全部投影为白名单，任何配置正文都不能进入插件响应。
+/// The real-time management service projects all remote, local, and plugin hosts to the allowlist. No configuration text can enter the plugin response area.
 async fn actual_host_management_projection_excludes_credentials_and_configuration() {
     let f = fixture();
     let hosts = Arc::new(connections::management::HostManagementService::new(
@@ -1108,14 +1108,14 @@ async fn actual_host_management_projection_excludes_credentials_and_configuratio
     assert_eq!(result["hosts"][2]["kind"], "example.custom");
 }
 
-/// 只推进到真实 await 的 Pending，不靠睡眠推测是否已经进入阻塞投递。
+/// It only progresses to the “Pending” state, which corresponds to actual await operations. It doesn’t rely on sleep intervals to determine whether the operation has entered a blocked state.
 async fn event_delivery_is_pending<T>(future: std::pin::Pin<&mut impl Future<Output = T>>) -> bool {
     let mut future = future;
     std::future::poll_fn(|cx| std::task::Poll::Ready(future.as_mut().poll(cx).is_pending())).await
 }
 
 #[tokio::test]
-/// 首个进程通知卡住后取消，必须立即结束广播且不能启动第二个进程的通知。
+/// The first process is canceled after getting stuck. The broadcasting must be terminated immediately, and the notification that the second process can not be started must be sent.
 async fn cancelling_blocked_process_event_stops_later_subscribers() {
     let f = fixture();
     *f.process.blocked_notify.lock().unwrap() = Some(f.first.clone());
@@ -1156,7 +1156,7 @@ async fn cancelling_blocked_process_event_stops_later_subscribers() {
     assert!(f.process.sent.lock().unwrap().is_empty());
 }
 
-/// 构造 Oneshot 插件测试包，验证生命周期代次为 0 与永久订阅拒绝策略。
+/// Create a OneShot plugin test package to verify that the lifecycle generation is set to 0 and the permanent subscription rejection policy is applied.
 ///
 /// @author kongweiguang
 fn prepared_oneshot(id: &str) -> Arc<PreparedPlugin> {
@@ -1201,7 +1201,7 @@ struct StubWorkspaceContextPort {
 
 #[async_trait]
 impl PluginWorkspaceContextPort for StubWorkspaceContextPort {
-    /// 返回只读工作区上下文，若令牌已取消立即返回 Cancelled。
+    /// Return to the read-only workspace context. If the token has been canceled, immediately return to Cancelled.
     ///
     /// @author kongweiguang
     async fn snapshot(
@@ -1224,7 +1224,7 @@ struct RecordingExternalBrowser {
 
 #[async_trait]
 impl ExternalBrowserPort for RecordingExternalBrowser {
-    /// 记录经过策略放行后送入系统浏览器的 URL。
+    /// The URL that has been filtered by the policy and then sent to the system’s browser for viewing is recorded.
     ///
     /// @author kongweiguang
     async fn open_external(&self, url: &str, cancellation: CancellationToken) -> AppResult<()> {
@@ -1242,7 +1242,7 @@ struct StaticMcpRuntime {
 
 #[async_trait]
 impl McpRuntimeControl for StaticMcpRuntime {
-    /// 只返回静态 endpoint 快照，用于验证宿主 MCP 监听端口拦截。
+    /// Only returns the snapshot of the static endpoint, used to verify whether the host’s MCP listening port is blocked.
     ///
     /// @author kongweiguang
     fn snapshot(&self) -> McpRuntimeSnapshot {
@@ -1256,31 +1256,31 @@ impl McpRuntimeControl for StaticMcpRuntime {
             failure_reason: None,
         }
     }
-    /// 测试桩不启动监听。
+    /// Test stub does not start listening.
     async fn start(&self, _: CancellationToken) -> AppResult<McpRuntimeSnapshot> {
         Ok(self.snapshot())
     }
-    /// 测试桩不停止监听。
+    /// Test stub does not stop listening.
     async fn stop_until(
         &self,
         _: kerminal_application::mcp_runtime::Instant,
     ) -> AppResult<McpRuntimeSnapshot> {
         Ok(self.snapshot())
     }
-    /// 测试桩不手动启动监听。
+    /// Test stub does not manually start listening.
     async fn start_manually(&self, _: CancellationToken) -> AppResult<McpRuntimeSnapshot> {
         Ok(self.snapshot())
     }
-    /// 测试桩不手动停止监听。
+    /// Test stub does not manually stop listening.
     async fn stop_manually_until(
         &self,
         _: kerminal_application::mcp_runtime::Instant,
     ) -> AppResult<McpRuntimeSnapshot> {
         Ok(self.snapshot())
     }
-    /// 测试桩无收尾状态。
+    /// The test pile does not have a cleanup state.
     fn begin_shutdown(&self) {}
-    /// 测试桩立即完成退出。
+    /// The test pile has now been successfully terminated.
     async fn shutdown_until(&self, _: kerminal_application::mcp_runtime::Instant) -> AppResult<()> {
         Ok(())
     }
@@ -1296,7 +1296,7 @@ struct MemoryPluginSessions {
 }
 
 impl MemoryPluginSessions {
-    /// 预先登记一个非插件所属会话，用于校验跨 owner 隔离和级联清理边界。
+    /// Pre-register a session that does not belong to any plugin, to verify the boundaries of cross-owner isolation and cascading cleanup.
     ///
     /// @author kongweiguang
     fn insert_existing(&self, info: SessionInfo) {
@@ -1306,7 +1306,7 @@ impl MemoryPluginSessions {
             .insert(info.session_id.clone(), info);
     }
 
-    /// 推送会话生命周期变更，驱动 `session.lifecycle` 转发任务。
+    /// Push the changes in the session lifecycle, triggering the `session.lifecycle` forwarding task.
     ///
     /// @author kongweiguang
     fn emit_lifecycle(&self, session_id: &SessionId, lifecycle: SessionLifecycle, revision: u64) {
@@ -1324,7 +1324,7 @@ impl MemoryPluginSessions {
 
 #[async_trait]
 impl SessionService for MemoryPluginSessions {
-    /// 与 `create_cancellable` 共用内存会话登记逻辑。
+    /// Shares in-memory session registration logic with `create_cancellable`.
     ///
     /// @author kongweiguang
     async fn create(&self, request: CreateSessionRequest) -> AppResult<SessionInfo> {
@@ -1332,7 +1332,7 @@ impl SessionService for MemoryPluginSessions {
             .await
     }
 
-    /// 登记内存会话并保留 `SessionChange` 监视发送端。
+    /// Register the memory session and keep `SessionChange` to monitor the sender.
     ///
     /// @author kongweiguang
     async fn create_cancellable(
@@ -1364,7 +1364,7 @@ impl SessionService for MemoryPluginSessions {
         Ok(info)
     }
 
-    /// 按筛选器过滤内存会话，复现真实服务列表语义。
+    /// Filter memory sessions based on filters to reproduce the semantics of the actual service list.
     ///
     /// @author kongweiguang
     async fn list(&self, filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
@@ -1381,12 +1381,12 @@ impl SessionService for MemoryPluginSessions {
             .collect())
     }
 
-    /// 测试桩不查询进程元数据。
+    /// Test stub does not query process metadata.
     async fn runtime_metadata(&self, _: SessionId) -> AppResult<SessionRuntimeMetadata> {
         Err(AppError::unsupported("测试会话服务不支持 runtime_metadata"))
     }
 
-    /// 记录写入字节以供断言。
+    /// Record the bytes written for the assertion.
     ///
     /// @author kongweiguang
     async fn write(&self, session_id: SessionId, bytes: Vec<u8>) -> AppResult<()> {
@@ -1394,12 +1394,12 @@ impl SessionService for MemoryPluginSessions {
         Ok(())
     }
 
-    /// 测试桩不发送原始输入事件。
+    /// Test stub does not send raw input events.
     async fn write_input(&self, _: SessionId, _: TerminalInputEvent) -> AppResult<()> {
         Err(AppError::unsupported("测试会话服务不支持 write_input"))
     }
 
-    /// 测试桩不执行 UI 命令行提交。
+    /// The test stubs do not execute any UI command-line submissions.
     async fn submit_ui_command_line(
         &self,
         _: UiCommandLineRequest,
@@ -1409,7 +1409,7 @@ impl SessionService for MemoryPluginSessions {
         ))
     }
 
-    /// 记录终端窗口尺寸调整。
+    /// Record the adjustment of the terminal window size.
     ///
     /// @author kongweiguang
     async fn resize(&self, session_id: SessionId, size: TerminalSize) -> AppResult<()> {
@@ -1423,7 +1423,7 @@ impl SessionService for MemoryPluginSessions {
         Ok(())
     }
 
-    /// 测试桩不生成 GPU 渲染快照。
+    /// Test stub does not generate GPU render snapshots.
     async fn render_snapshot(
         &self,
         _: SessionId,
@@ -1432,17 +1432,17 @@ impl SessionService for MemoryPluginSessions {
         Err(AppError::unsupported("测试会话服务不支持 render_snapshot"))
     }
 
-    /// 测试桩不修改调色板。
+    /// The test stubs do not modify the palette.
     async fn set_palette(&self, _: SessionId, _: TerminalPalette) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试桩不调整回滚上限。
+    /// The test stump does not adjust the rollback limit.
     async fn set_scrollback_limit(&self, _: SessionId, lines: usize) -> AppResult<usize> {
         Ok(lines)
     }
 
-    /// 返回固定纯文本快照供 `terminal.snapshot` 校验。
+    /// Return a fixed plain-text snapshot for `terminal.snapshot` verification.
     ///
     /// @author kongweiguang
     async fn plaintext_snapshot(
@@ -1460,27 +1460,27 @@ impl SessionService for MemoryPluginSessions {
         })
     }
 
-    /// 测试桩不滚动视口。
+    /// The test pile does not scroll in the viewport.
     async fn scroll(&self, _: SessionId, _: ScrollRequest) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试桩不滚动 UI 绑定视口。
+    /// The test pile does not scroll along with the UI. The UI is bound to a specific viewport.
     async fn scroll_ui(&self, _: UiSessionBinding, _: ScrollRequest) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试桩不修改选区。
+    /// The test pile does not modify the selected area.
     async fn set_selection(&self, _: SessionId, _: Option<TerminalSelection>) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试桩无选区文本。
+    /// The test pile does not contain any selection text.
     async fn selected_text(&self, _: SessionId) -> AppResult<Option<String>> {
         Ok(None)
     }
 
-    /// 测试桩不支持全文检索。
+    /// The test piles do not support full-text retrieval capabilities.
     async fn search(
         &self,
         _: SessionId,
@@ -1489,7 +1489,7 @@ impl SessionService for MemoryPluginSessions {
         Err(AppError::unsupported("测试会话服务不支持 search"))
     }
 
-    /// 测试桩不支持重连。
+    /// Test stub does not support reconnect.
     async fn reconnect_cancellable(
         &self,
         _: SessionId,
@@ -1498,7 +1498,7 @@ impl SessionService for MemoryPluginSessions {
         Err(AppError::unsupported("测试会话服务不支持重连"))
     }
 
-    /// 立即标记关闭并记录已关闭 ID。
+    /// Mark it as closed immediately, and record the ID of the closed instance.
     ///
     /// @author kongweiguang
     async fn close(&self, session_id: SessionId) -> AppResult<()> {
@@ -1509,7 +1509,7 @@ impl SessionService for MemoryPluginSessions {
         .await
     }
 
-    /// 标记关闭、通知监视器并记录关闭 ID。
+    /// Mark it as closed, notify the monitor, and record the closing ID.
     ///
     /// @author kongweiguang
     async fn close_until(
@@ -1530,7 +1530,7 @@ impl SessionService for MemoryPluginSessions {
         Ok(())
     }
 
-    /// 关闭内存登记的全部会话。
+    /// Close all sessions that are registered in memory.
     ///
     /// @author kongweiguang
     async fn close_all(&self) -> AppResult<()> {
@@ -1541,7 +1541,7 @@ impl SessionService for MemoryPluginSessions {
         Ok(())
     }
 
-    /// 返回绑定到同一 `SessionId` 的 `SessionSubscription`。
+    /// Returns the `SessionSubscription` that is bound to the same `SessionId`.
     ///
     /// @author kongweiguang
     async fn subscribe(&self, session_id: SessionId) -> AppResult<SessionSubscription> {
@@ -1552,7 +1552,7 @@ impl SessionService for MemoryPluginSessions {
         Ok(SessionSubscription::from_receiver(sender.subscribe()))
     }
 
-    /// 测试桩不执行托管 shell 命令。
+    /// The test stubs do not execute any managed shell commands.
     async fn execute_shell_command(
         &self,
         _: ShellCommandRequest,
@@ -1567,11 +1567,11 @@ impl SessionService for MemoryPluginSessions {
 struct StubCommandInput;
 #[async_trait]
 impl connections::RemoteCommandInput for StubCommandInput {
-    /// 丢弃测试 stdin。
+    /// Discard the test results from stdin.
     async fn write_stdin(&self, _: Vec<u8>) -> AppResult<()> {
         Ok(())
     }
-    /// 幂等关闭测试 stdin。
+    /// Idempotent test for closing stdin.
     async fn close_stdin(&self) -> AppResult<()> {
         Ok(())
     }
@@ -1585,7 +1585,7 @@ struct StubCommandStream {
 
 #[async_trait]
 impl connections::RemoteCommandStream for StubCommandStream {
-    /// 依次吐出测试命令事件；`stall` 模式持续 pending 以检验取消和超时回收。
+    /// Repeatedly execute test command events; the `stall` mode remains pending to check for cancellations and timeout reclamation.
     ///
     /// @author kongweiguang
     async fn next_event(&mut self) -> AppResult<Option<connections::CommandEvent>> {
@@ -1598,12 +1598,12 @@ impl connections::RemoteCommandStream for StubCommandStream {
         Ok(None)
     }
 
-    /// 返回测试 stdin 句柄。
+    /// Return the test stdin handle.
     fn input_handle(&self) -> connections::CommandInputHandle {
         connections::CommandInputHandle::new(Arc::new(StubCommandInput))
     }
 
-    /// 记录独立 exec channel 已被显式关闭。
+    /// Recorded that the independent exec channel has been explicitly closed.
     ///
     /// @author kongweiguang
     async fn close_until(&mut self, _: tokio::time::Instant) -> AppResult<()> {
@@ -1723,7 +1723,7 @@ struct StubRemoteConnections {
 
 #[async_trait]
 impl connections::RemoteConnectionService for StubRemoteConnections {
-    /// 只签发具备 `ConnectionIntent::Exec` 的独立测试租约。
+    /// Only lease agreements that meet the requirements of `ConnectionIntent::Exec` are issued.
     ///
     /// @author kongweiguang
     async fn connect(
@@ -1756,7 +1756,7 @@ struct StubRemoteFiles {
 }
 
 impl StubRemoteFiles {
-    /// 构造默认初始文本与版本的内存 SFTP 桩。
+    /// Construct the memory-based SFTP stub for generating default initial text and version information.
     ///
     /// @author kongweiguang
     fn new(initial: &str) -> Self {
@@ -1943,7 +1943,7 @@ struct StubForwardRuntime {
 
 #[async_trait]
 impl PortForwardRuntime for StubForwardRuntime {
-    /// 启动确定性绑定端口的转发句柄，并在 stop 时设置 `closed` 标记。
+    /// Start the forwarding handle for the deterministic binding port, and set the `closed` marker when stopping it.
     ///
     /// @author kongweiguang
     async fn start(
@@ -1965,7 +1965,7 @@ impl PortForwardRuntime for StubForwardRuntime {
 }
 
 #[tokio::test]
-/// `workspace.context` 仅暴露受控工作区只读标识与目录摘要，且响应取消信号。
+/// `workspace.context` only exposes the read-only status of controlled workpaces and directory summaries, and responds to cancel signals.
 ///
 /// @author kongweiguang
 async fn workspace_context_returns_readonly_summary_and_honors_cancellation() {
@@ -2002,7 +2002,7 @@ async fn workspace_context_returns_readonly_summary_and_honors_cancellation() {
 }
 
 #[tokio::test]
-/// `terminal.*` 创建 `SessionOwner::Service` 会话并隔离他方插件访问；崩溃或停止时自动级联回收且发送 `session.lifecycle`。
+/// `terminal.*` creates a `SessionOwner::Service` session and isolates other plugins from access; automatically reclaims resources in case of crashes or stops, and sends data to `session.lifecycle`.
 ///
 /// @author kongweiguang
 async fn terminal_lifecycle_service_owner_isolation_and_cascade_cleanup() {
@@ -2065,7 +2065,7 @@ async fn terminal_lifecycle_service_owner_isolation_and_cascade_cleanup() {
         .unwrap();
     assert_eq!(stored.owner, plugin_session_owner(&f.first, 1));
 
-    // 另一插件不得写入、读取、缩放或关闭归属第一插件的后台会话
+    // Another plugin shall not write to, read from, scale, or close the background session of the first plugin.
     for (method, params) in [
         (
             "terminal.write",
@@ -2116,7 +2116,7 @@ async fn terminal_lifecycle_service_owner_isolation_and_cascade_cleanup() {
     .await
     .unwrap();
 
-    // 触发插件崩溃/停止事件，验证仅级联关闭归属该插件的会话，不误伤 UI 会话
+    // Trigger the plugin to crash/stop, and verify that only the sessions belonging to this plugin are closed in a cascading manner. Avoid damaging UI sessions accidentally.
     let closed_count = api
         .handle_process_state_event(
             &f.first,
@@ -2130,7 +2130,7 @@ async fn terminal_lifecycle_service_owner_isolation_and_cascade_cleanup() {
     assert!(closed_ids.contains(&parsed_id));
     assert!(!closed_ids.contains(&ui_session_id));
 
-    // 让生命周期 watcher 消费闭合事件并验证插件收到了脱敏后的 session.lifecycle 通知
+    // Let the Lifecycle Watcher process these closed events and verify that the plugin has received notifications related to the masked session.lifecycle data.
     sessions.emit_lifecycle(&parsed_id, SessionLifecycle::Exited, 5);
     tokio::time::sleep(Duration::from_millis(50)).await;
     let sent = f.process.sent.lock().unwrap();
@@ -2144,7 +2144,7 @@ async fn terminal_lifecycle_service_owner_isolation_and_cascade_cleanup() {
 }
 
 #[tokio::test]
-/// `PluginRuntime::Oneshot` 插件请求永久订阅 `events.subscribe` 时必须立即返回不支持错误，且调用代次固定为 0。
+/// When requesting a permanent subscription for `PluginRuntime::Oneshot` plugins, it is necessary to immediately return an error indicating that the request is not supported. The calling generation must be fixed at 0.
 ///
 /// @author kongweiguang
 async fn oneshot_plugin_rejects_persistent_event_subscription() {
@@ -2176,7 +2176,7 @@ async fn oneshot_plugin_rejects_persistent_event_subscription() {
         .unwrap_err();
     assert_eq!(err.code, error_code::METHOD_NOT_FOUND);
 
-    // Oneshot 短生命周期进程禁止创建跨调用持久 PTY 与端口转发，无工作台上下文时亦返回 METHOD_NOT_FOUND。
+    // One-shot short-lived processes are prohibited from creating persistent PTY connections or port forwarding mechanisms. If there is no working environment available, the method METHOD_NOT_FOUND will be returned.
     for (method, params) in [
         ("terminal.create", json!({})),
         ("port_forward.start", json!({})),
@@ -2216,7 +2216,7 @@ async fn oneshot_plugin_rejects_persistent_event_subscription() {
 }
 
 #[tokio::test]
-/// `ssh.exec` 正常执行、取消与超时均在截止时间内回收独立 stream 与 SSH lease，不泄露凭据。
+/// `ssh.exec` Executes normally. Cancel and timeout actions will reclaim the independent stream and SSH lease within the deadline, without leaking credentials.
 ///
 /// @author kongweiguang
 async fn ssh_exec_covers_success_cancellation_timeout_and_cleanup() {
@@ -2295,7 +2295,7 @@ async fn ssh_exec_covers_success_cancellation_timeout_and_cleanup() {
 }
 
 #[tokio::test]
-/// `sftp.*` 与 `port_forward.*` 复用应用服务端口并保留乐观并发冲突与资源停止回收契约。
+/// `sftp.*` and `port_forward.*` reuse the application service port while maintaining the optimistic concurrency control mechanism and resource recycling contract.
 ///
 /// @author kongweiguang
 async fn sftp_and_port_forward_delegate_to_application_services() {
@@ -2351,7 +2351,7 @@ async fn sftp_and_port_forward_delegate_to_application_services() {
     .unwrap();
     assert_eq!(wrote["bytesWritten"], 8);
 
-    // 使用过期修订写入必须触发冲突拒绝
+    // Using expired revisions for writing will inevitably lead to conflict resolutions.
     let stale_err = invoke(
         &api,
         &f.first,
@@ -2406,7 +2406,7 @@ async fn sftp_and_port_forward_delegate_to_application_services() {
 }
 
 #[tokio::test]
-/// `shell.openExternal` 安全策略仅放行 `https://` 与本地/RFC1918 `http://`，并拒绝云元数据、通配地址、宿主 MCP 端口、userinfo 与危险协议。
+/// `shell.openExternal` The security policy only allows `https://` and local/RFC1918 `http://`, while denying cloud metadata, wildcard addresses, host MCP ports, userinfo, and dangerous protocols.
 ///
 /// @author kongweiguang
 async fn shell_open_external_enforces_url_security_policy() {
@@ -2479,7 +2479,7 @@ async fn shell_open_external_enforces_url_security_policy() {
 }
 
 #[tokio::test]
-/// `port_forward.*` 严格隔离插件与 UI 转发所有权：禁止跨插件/跨 UI 停用，崩溃清理与宿主退出仅级联回收各自名下转发。
+/// `port_forward.*` Strictly separates the ownership of plugins and UI forwarding: It is prohibited to disable them across plugins or UI components. Crash cleanup and host exit only cascade the reclaiming of the forwarding resources under their respective names.
 ///
 /// @author kongweiguang
 async fn port_forward_ownership_prevents_cross_plugin_stop_and_cascades_cleanup() {
@@ -2489,7 +2489,7 @@ async fn port_forward_ownership_prevents_cross_plugin_stop_and_cascades_cleanup(
         closed: shared_closed,
     }));
 
-    // 模拟 UI 直接启动的一条端口转发，插件无权停用且插件级联回收不得误停它
+    // The simulated UI directly initiates a port forwarding process. The plugin has no right to disable it, and the plugin-level recycling cannot be stopped accidentally.
     let ui_forward = port_forwards
         .start(
             kerminal_domain::operations::PortForwardConfig {
@@ -2544,7 +2544,7 @@ async fn port_forward_ownership_prevents_cross_plugin_stop_and_cascades_cleanup(
     .unwrap();
     let second_id = second_started["id"].as_str().unwrap().to_owned();
 
-    // 跨插件或对 UI 转发调用 port_forward.stop 一律返回 PERMISSION_DENIED
+    // Calling port_forward.stop during plugin interactions or UI forwarding operations will always result in a PERMISSION_DENIED error message.
     let cross_plugin_err = invoke(
         &api,
         &f.second,
@@ -2568,7 +2568,7 @@ async fn port_forward_ownership_prevents_cross_plugin_stop_and_cascades_cleanup(
     assert_eq!(cross_ui_err.code, error_code::PERMISSION_DENIED);
     assert_eq!(port_forwards.list().await.len(), 3);
 
-    // 仅清理 first 插件名下转发，second 与 UI 转发必须继续保持活跃
+    // Only the forwarding actions related to the “first” plugin need to be cleaned up. The forwarding actions related to the “second” plugin and the UI-related forwarding actions must remain active.
     let cleaned_first = api
         .handle_process_state_event(
             &f.first,
@@ -2588,7 +2588,7 @@ async fn port_forward_ownership_prevents_cross_plugin_stop_and_cascades_cleanup(
     assert!(remaining_ids.contains(&second_id));
     assert!(remaining_ids.contains(&ui_forward.forward.id));
 
-    // 全部插件级联清理仅关闭 second，仍不得误停 UI 转发
+    // All plugin-related cleanup processes are being performed. Only “second” phase needs to be disabled. Do not mistakenly stop the UI forwarding mechanism.
     let cleaned_all = api
         .cleanup_all_plugin_sessions_until(tokio::time::Instant::now() + Duration::from_secs(2))
         .await
@@ -2645,7 +2645,7 @@ impl PluginProcessPort for StalledActivateProcess {
 }
 
 #[tokio::test]
-/// `PluginRuntimeService::call_plugin` 在 Sidecar 激活握手阻塞期间也必须立即响应 `cancellation`。
+/// `PluginRuntimeService::call_plugin` must also respond immediately during the handshake phase when Sidecar is activated. `cancellation` deserves similar immediate attention.
 ///
 /// @author kongweiguang
 async fn call_plugin_cancels_immediately_during_sidecar_handshake() {
@@ -2700,25 +2700,25 @@ struct MemoryForwardDefinitions {
 
 #[async_trait]
 impl PortForwardDefinitionRepository for MemoryForwardDefinitions {
-    /// 返回测试预置的持久化端口转发定义清单。
+    /// Returns the list of persistent port forwarding definitions defined during testing.
     ///
     /// @author kongweiguang
     async fn list(&self) -> AppResult<Vec<PortForwardDefinition>> {
         Ok(self.items.lock().unwrap().clone())
     }
-    /// 本测试仅预置定义并验证运行期归属切换，拒绝意外写入。
+    /// This test only focuses on verifying the switching during runtime. Any unexpected writes will be rejected.
     ///
     /// @author kongweiguang
     async fn create(&self, _: PortForwardDefinition) -> AppResult<()> {
         Err(AppError::unsupported("测试不支持新增定义"))
     }
-    /// 本测试不修改定义，拒绝意外更新。
+    /// This test does not modify any definitions. Any unexpected updates are rejected.
     ///
     /// @author kongweiguang
     async fn update(&self, _: PortForwardDefinition, _: PortForwardDefinition) -> AppResult<()> {
         Err(AppError::unsupported("测试不支持更新定义"))
     }
-    /// 本测试不删除定义，拒绝意外删除。
+    /// This test does not delete any defined elements. Any accidental deletion will be prevented.
     ///
     /// @author kongweiguang
     async fn delete(&self, _: PortForwardDefinition) -> AppResult<bool> {
@@ -2727,8 +2727,10 @@ impl PortForwardDefinitionRepository for MemoryForwardDefinitions {
 }
 
 #[tokio::test]
-/// 插件启动 `def-1` -> UI 停止 `def-1` -> UI 重启 `def-1` 后，`def-1` 归属为 `User`：
-/// 插件无权 `port_forward.stop` 且插件崩溃/停服级联清理绝不得误杀 UI 的 `def-1`。
+/// After the plugin is started at `def-1` -> the UI stops at `def-1` -> the UI restarts at `def-1`,
+/// and finally becomes under control of `def-1` with status `User`. If the plugin has no rights to
+/// perform `port_forward.stop` actions, or if the plugin crashes/dies during this process, any
+/// subsequent cleanups should never lead to the destruction of the UI’s `def-1`.
 ///
 /// @author kongweiguang
 async fn port_forward_definition_restarted_by_ui_cannot_be_stopped_or_killed_by_plugin() {
@@ -2757,7 +2759,7 @@ async fn port_forward_definition_restarted_by_ui_cannot_be_stopped_or_killed_by_
         .with_port_forwards(port_forwards.clone())
         .with_process_port(f.process.clone());
 
-    // 1. 插件先按 definitionId 启动 def-1
+    // 1. The plugin is initialized using definitionId, specifically def-1.
     let started = invoke(
         &api,
         &f.first,
@@ -2769,7 +2771,7 @@ async fn port_forward_definition_restarted_by_ui_cannot_be_stopped_or_killed_by_
     .unwrap();
     assert_eq!(started["id"], "def-1");
 
-    // 2. UI 停止 def-1 并重新以 User 身份启动 def-1
+    // 2. The UI has stopped running def-1, and now def-1 is being restarted as a User account.
     port_forwards.stop("def-1").await.unwrap();
     assert!(port_forwards.get("def-1").await.is_none());
     let restarted = port_forwards
@@ -2778,7 +2780,7 @@ async fn port_forward_definition_restarted_by_ui_cannot_be_stopped_or_killed_by_
         .unwrap();
     assert_eq!(restarted.forward.id, "def-1");
 
-    // 3. 插件不得再越权停用已被 UI 接管的 def-1
+    // 3. Plugins cannot bypass the system’s controls to disable def-1, which is already under UI management.
     let stop_err = invoke(
         &api,
         &f.first,
@@ -2791,7 +2793,7 @@ async fn port_forward_definition_restarted_by_ui_cannot_be_stopped_or_killed_by_
     assert_eq!(stop_err.code, error_code::PERMISSION_DENIED);
     assert!(port_forwards.get("def-1").await.is_some());
 
-    // 4. 插件崩溃清理与全插件停服清理均不得误杀 UI 重启后的 def-1
+    // 4. Both plugin cleanup processes—cleanup after plugin failures, and full cleanup when all plugins are disabled—should not accidentally remove relevant data. After the UI restarts, there should be no issues with def-1.
     let crashed_cleaned = api
         .handle_process_state_event_for_generation(
             &f.first,
@@ -2815,8 +2817,9 @@ async fn port_forward_definition_restarted_by_ui_cannot_be_stopped_or_killed_by_
 }
 
 #[tokio::test]
-/// 代次 1 崩溃后的延迟清理（`max_generation = Some(1)`）仅回收代次 1 的会话与转发，
-/// 绝不误杀快重启后代次 2 新创建的后台终端与端口转发。
+/// After the failure of generation 1, only the sessions and forwarding of generation 1 are
+/// reclaimed. Generation 2, which is about to be restarted, will not be accidentally killed. Newly
+/// created background terminals and port forwarding are also not affected.
 ///
 /// @author kongweiguang
 async fn delayed_generation_one_cleanup_does_not_kill_generation_two_sessions_or_forwards() {
@@ -2843,7 +2846,7 @@ async fn delayed_generation_one_cleanup_does_not_kill_generation_two_sessions_or
         .with_port_forwards(port_forwards.clone())
         .with_process_port(f.process.clone());
 
-    // 代次 1 创建会话 s1 与端口转发 f1
+    // Generation 1 creates a session s1 and port forwarding f1
     let s1 = api
         .invoke(
             &f.first,
@@ -2876,7 +2879,7 @@ async fn delayed_generation_one_cleanup_does_not_kill_generation_two_sessions_or
         .unwrap();
     let f1_id = f1["id"].as_str().unwrap().to_owned();
 
-    // 模拟插件快速重启到代次 2，并创建新会话 s2 与新转发 f2
+    // Simulate the plugin to restart to generation 2, and create a new session s2 along with a new forwarding f2.
     f.process
         .states
         .lock()
@@ -2914,7 +2917,7 @@ async fn delayed_generation_one_cleanup_does_not_kill_generation_two_sessions_or
         .unwrap();
     let f2_id = f2["id"].as_str().unwrap().to_owned();
 
-    // 代次 2 不能操作代次 1 遗留会话
+    // Generation 2 cannot operate on legacy sessions from Generation 1.
     let cross_gen_err = api
         .invoke(
             &f.first,
@@ -2928,7 +2931,7 @@ async fn delayed_generation_one_cleanup_does_not_kill_generation_two_sessions_or
         .unwrap_err();
     assert_eq!(cross_gen_err.code, error_code::STALE);
 
-    // 迟到的代次 1 崩溃清理必须仅回收 s1 与 f1，保留代次 2 的 s2 与 f2
+    // The delayed generation 1 needs to be reclaimed, with only s1 and f1 being reclaimed. Generation 2’s s2 and f2 should be retained.
     let cleaned = api
         .handle_process_state_event_for_generation(
             &f.first,
@@ -2946,7 +2949,7 @@ async fn delayed_generation_one_cleanup_does_not_kill_generation_two_sessions_or
     assert!(port_forwards.get(&f1_id).await.is_none());
     assert!(port_forwards.get(&f2_id).await.is_some());
 
-    // 清理剩余代次 2 资源
+    // Clean up remaining generation 2 resources
     let final_cleaned = api
         .cleanup_all_plugin_sessions_until(tokio::time::Instant::now() + Duration::from_secs(2))
         .await
@@ -2955,7 +2958,7 @@ async fn delayed_generation_one_cleanup_does_not_kill_generation_two_sessions_or
 }
 
 #[tokio::test]
-/// `PluginRuntimeService::open` 在 Sidecar 激活握手阻塞期间同样立即响应 `cancellation` 并清理未完成实例占位。
+/// `PluginRuntimeService::open` will also respond immediately during the Sidecar activation handshake process, and clear any placeholder instances that are not completed.
 ///
 /// @author kongweiguang
 async fn open_view_cancels_immediately_during_sidecar_handshake() {

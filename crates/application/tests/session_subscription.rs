@@ -1,4 +1,4 @@
-//! 验证终端变化订阅可取消、可观察 sender 关闭且不会重复交付 watch revision。
+//! The subscription to terminal changes can be canceled, and the sender can be observed. It will not be delivered repeatedly.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_application::sessions::{SessionChange, SessionChangeKind, SessionSu
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-/// 把新变化作为单次事件交付，并确认消费后不会立即重复唤醒。
+/// The new changes are delivered as a one-time event, and it is confirmed that they will not be awakened again after being consumed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -43,7 +43,7 @@ async fn subscription_consumes_each_revision_once() {
     );
 }
 
-/// 取消正在等待的订阅必须立即结束，不要求发送新的 watch 变化。
+/// The subscriptions that are currently waiting to be canceled must be terminated immediately, without the need to send any new watch changes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -62,7 +62,7 @@ async fn cancellation_interrupts_idle_subscription() {
     ));
 }
 
-/// sender 退出后以 `None` 表示订阅结束，区别于调用方主动取消。
+/// After the sender exits, it will be indicated as `None` to indicate the end of the subscription, which is different from the case where the caller actively cancels it.
 ///
 /// @author kongweiguang
 #[tokio::test]

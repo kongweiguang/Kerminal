@@ -1,4 +1,4 @@
-//! SFTP 入队预算快照与共享 admission gate；活跃任务持 permit，更新只影响新任务快照。
+//! SFTP queue budget snapshot and shared admission gate; active tasks require permits, and updates only affect new task snapshots.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ const MAX_PACKET_BYTES: u32 = 256 * 1024;
 const MIN_IDLE_TIMEOUT_SECONDS: u16 = 30;
 const MAX_IDLE_TIMEOUT_SECONDS: u16 = 3_600;
 
-/// 入队时复制的不可变 SFTP 参数；包括准入上限，后续配置更新不改写已有任务。
+/// Immutable SFTP parameters copied during team membership acquisition; includes admission limits, and subsequent configuration updates do not affect existing tasks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SftpTransferPolicySnapshot {
     global_transfers: usize,
@@ -36,7 +36,7 @@ pub struct SftpTransferPolicySnapshot {
 }
 
 impl SftpTransferPolicySnapshot {
-    /// 严格验证持久化设置，避免将越界配置静默夹取后误报为用户实际选择。
+    /// Perform rigorous validation on persistent settings to prevent errors caused by silently accepting out-of-bounds configurations. This ensures that the actual choices made by users are not misinterpreted.
     pub fn from_settings(settings: SftpPerformanceSettings) -> AppResult<Self> {
         if !(MIN_GLOBAL_TRANSFERS..=MAX_GLOBAL_TRANSFERS).contains(&settings.global_transfers)
             || !(MIN_HOST_TRANSFERS..=MAX_HOST_TRANSFERS).contains(&settings.host_transfers)
@@ -58,38 +58,38 @@ impl SftpTransferPolicySnapshot {
         })
     }
 
-    /// 返回该任务入队时捕获的全局并发上限。
+    /// Returns the global concurrency limit that was set when this task was enqueued.
     pub const fn global_transfers(self) -> usize {
         self.global_transfers
     }
 
-    /// 返回该任务入队时捕获的每主机并发上限，跨主机传输会同时占用两端预算。
+    /// Returns the maximum concurrency per host that can be achieved when the task is enqueued. Transfers between hosts will utilize resources from both ends simultaneously.
     pub const fn host_transfers(self) -> usize {
         self.host_transfers
     }
 
-    /// 返回单次 SFTP 写入流水线允许的请求数。
+    /// Returns the maximum number of requests allowed per SFTP write operation in the pipeline.
     pub const fn pipeline_depth(self) -> usize {
         self.pipeline_depth
     }
 
-    /// 返回协议 packet 上限；实际读写仍受文件余量及对端能力限制。
+    /// Return the maximum number of protocol packets that can be sent/received. Actual read/write operations are still subject to limitations due to the remaining space in the file and the capabilities of the counterpart party.
     pub const fn packet_bytes(self) -> u32 {
         self.packet_bytes
     }
 
-    /// 返回连续无确认进度阈值，不把它解释为整次任务的总时长。
+    /// Return the continuous confirmation-free threshold. Do not interpret this as the total duration of the entire task.
     pub const fn idle_timeout(self) -> Duration {
         Duration::from_secs(self.idle_timeout_seconds as u64)
     }
 
-    /// 计算单任务最大在途窗口，输入范围保证乘法不会溢出。
+    /// Calculate the maximum ongoing window for single tasks. The input range must be such that multiplication operations will not result in overflows.
     pub const fn pipeline_window_bytes(self) -> u64 {
         self.pipeline_depth as u64 * self.packet_bytes as u64
     }
 }
 
-/// 一个应用共享的可变策略入口；配置快照可各自冻结，但所有 SFTP 任务共用活动计数。
+/// A shared variable policy entry for an application; snapshots can be frozen individually, but all SFTP tasks share the active count.
 #[derive(Clone)]
 pub struct SftpTransferPolicyStore {
     inner: Arc<PolicyStoreInner>,
@@ -107,14 +107,14 @@ struct PolicyStoreState {
     closed: bool,
 }
 
-/// 有效传输持有的 RAII 预算；Drop 只更新进程内计数，不执行异步 I/O。
+/// Efficiently manages the allocated RAII budget; the Drop operation only updates the internal counter within the process, without performing any asynchronous I/O operations.
 pub struct SftpTransferPermit {
     inner: Arc<PolicyStoreInner>,
     hosts: Vec<HostId>,
 }
 
 impl SftpTransferPolicyStore {
-    /// 初始设置在建服务时验证一次，避免以默认值掩盖损坏或未来版本配置。
+    /// The initial settings are verified during the service creation process, thereby preventing any damaged or outdated configurations from being used in future versions.
     pub fn new(settings: SftpPerformanceSettings) -> AppResult<Self> {
         let snapshot = SftpTransferPolicySnapshot::from_settings(settings)?;
         Ok(Self {
@@ -130,12 +130,12 @@ impl SftpTransferPolicyStore {
         })
     }
 
-    /// 原子读取当前参数，调用方可把副本绑定到新入队任务。
+    /// The atom reads the current parameters, allowing the caller to bind copies to new tasks that are added to the queue.
     pub fn snapshot(&self) -> SftpTransferPolicySnapshot {
         lock_state(&self.inner).snapshot
     }
 
-    /// 一次性替换新任务默认策略；已有任务的快照和 permit 保留，唤醒等待者重查各自门槛。
+    /// The default policy for replacing new tasks in one go; snapshots and permits of existing tasks are retained. Waiters need to recheck their respective thresholds when they are awakened.
     pub fn update(
         &self,
         settings: SftpPerformanceSettings,
@@ -152,7 +152,7 @@ impl SftpTransferPolicyStore {
         Ok(snapshot)
     }
 
-    /// 用当前策略等待全局及主机预算同时可用，保留 store 级动态准入能力。
+    /// Use the current policy to wait for both global and host budgets to be available simultaneously, while retaining the store-level dynamic admission capability.
     pub async fn acquire(
         &self,
         hosts: impl IntoIterator<Item = HostId>,
@@ -162,7 +162,7 @@ impl SftpTransferPolicyStore {
             .await
     }
 
-    /// 用当前策略原子准入所有主机；队列 worker 应使用其入队快照版本。
+    /// Use the current policy to atomically admit all hosts; the queue worker should use the snapshot version of its entry.
     pub async fn acquire_with_host_limits(
         &self,
         hosts: impl IntoIterator<Item = (HostId, Option<usize>)>,
@@ -172,7 +172,7 @@ impl SftpTransferPolicyStore {
             .await
     }
 
-    /// 排队任务始终用入队快照判断准入，设置更新只改变之后入队任务的限额。
+    /// The queuing tasks always use the enqueue snapshot to determine admission. The update only changes the limit for tasks that are enqueued later.
     ///
     /// @author kongweiguang
     pub(crate) async fn acquire_with_host_limits_at_snapshot(
@@ -185,7 +185,7 @@ impl SftpTransferPolicyStore {
             .await
     }
 
-    /// 同步门闩始终使用共享计数；可选快照只改变此 worker 的阈值，避免按配置版本分裂配额。
+    /// The synchronization mechanism always uses shared counts. Optional snapshots only change the threshold of this worker, preventing quota splitting based on the configured version.
     ///
     /// @author kongweiguang
     async fn acquire_with_host_limits_inner(
@@ -254,7 +254,7 @@ impl SftpTransferPolicyStore {
         }
     }
 
-    /// 停止新传输并唤醒所有等候者；已有传输仍由 permit owner 正常释放。
+    /// Stop any new transmissions and wake up all those waiting for their turn to be processed. Transmissions that have already begun will continue to be released by the respective owners of the resources.
     pub fn close(&self) {
         lock_state(&self.inner).closed = true;
         self.inner.changed.notify_waiters();
@@ -262,14 +262,14 @@ impl SftpTransferPolicyStore {
 }
 
 impl SftpTransferPermit {
-    /// 返回该 permit 一并占用的去重主机集合，便于诊断而不暴露凭据。
+    /// Returns the set of deduplicated hosts that are occupied by this permit. This information is useful for diagnosis purposes, without exposing any secrets.
     pub fn hosts(&self) -> &[HostId] {
         &self.hosts
     }
 }
 
 impl Drop for SftpTransferPermit {
-    /// 释放全局与主机计数并唤醒候选任务；计数在同一锁中回收以保持配额一致。
+    /// Reclaim the global and host counts, and awaken the candidate tasks. The counts are reclaimed within the same lock to maintain quota consistency.
     fn drop(&mut self) {
         let mut state = lock_state(&self.inner);
         state.active_transfers = state.active_transfers.saturating_sub(1);
@@ -289,7 +289,7 @@ impl Drop for SftpTransferPermit {
     }
 }
 
-/// 同步临界区不跨 await；Mutex poison 时 fail closed，避免损坏计数继续准入新任务。
+/// The synchronization critical section does not span across await operations; if Mutex poison occurs, the process will be closed, preventing damage to the counter and allowing new tasks to continue to be admitted.
 fn lock_state(inner: &PolicyStoreInner) -> MutexGuard<'_, PolicyStoreState> {
     match inner.state.lock() {
         Ok(state) => state,

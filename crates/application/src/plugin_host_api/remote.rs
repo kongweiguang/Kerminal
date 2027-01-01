@@ -1,6 +1,6 @@
-//! 插件远程运维能力（`ssh.exec`、`sftp.*`、`port_forward.*`）到既有应用服务端口的安全桥接。
+//! Plugins have remote operation and maintenance capabilities (`ssh.exec`, `sftp.*`, `port_forward.*`). These capabilities allow for secure bridging to the existing application services’ ports.
 //!
-//! 所有请求均受取消令牌、绝对截止时间和参数上限保护，绝不绕过应用层直接访问磁盘、Socket 或 Vault 明文。
+//! All requests are protected by cancel tokens, absolute deadlines, and parameter limits. It is strictly forbidden to bypass the application layer and directly access disks, Sockets, or Vaults in plaintext.
 //!
 //! @author kongweiguang
 
@@ -62,7 +62,7 @@ struct StreamCapture {
 }
 
 impl StreamCapture {
-    /// 只缓存上限以内的输出，同时继续计数和排空远端流，避免背压阻塞 SSH channel。
+    /// Only those outputs that are within the maximum cache size will be stored. Meanwhile, the system continues to count and discard remote streams, thereby avoiding backpressure issues that could block the SSH channel.
     ///
     /// @author kongweiguang
     fn new(limit: usize) -> Self {
@@ -73,7 +73,7 @@ impl StreamCapture {
         }
     }
 
-    /// 记录观察到的总字节数，并仅保留安全上限内的片段。
+    /// Record the total number of bytes observed, and only keep those segments that fall within the allowed upper limit.
     ///
     /// @author kongweiguang
     fn push(&mut self, bytes: &[u8]) {
@@ -83,14 +83,14 @@ impl StreamCapture {
         self.bytes.extend_from_slice(&bytes[..visible]);
     }
 
-    /// 返回实际截取内容是否发生过截断。
+    /// Returns information on whether the intercepted content was actually truncated.
     ///
     /// @author kongweiguang
     fn truncated(&self) -> bool {
         self.received > self.bytes.len()
     }
 
-    /// 仅在最终返回边界执行有损 UTF-8 解码。
+    /// Lossy UTF-8 decoding is only performed on the final output boundary.
     ///
     /// @author kongweiguang
     fn text(&self) -> String {
@@ -98,7 +98,7 @@ impl StreamCapture {
     }
 }
 
-/// 在受控截止时间与取消保护下通过 SSH 非交互通道执行单条受控命令。
+/// Execute a single controlled command via an non-interactive SSH channel under controlled timing and cancel protection.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_ssh_exec(
@@ -225,7 +225,7 @@ pub(super) async fn handle_ssh_exec(
     Ok(output)
 }
 
-/// 通过应用层 `FileService` 列举单层远端 SFTP 目录内容。
+/// List the contents of the remote SFTP directory at the application layer using `FileService`.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_sftp_list(
@@ -290,7 +290,7 @@ pub(super) async fn handle_sftp_list(
     }))
 }
 
-/// 通过应用层 `FileService` 读取有界远端 SFTP 文本文件及修订信息。
+/// By using the `FileService` layer, it is possible to read the bounded remote SFTP text files along with their revision history.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_sftp_read(
@@ -322,7 +322,7 @@ pub(super) async fn handle_sftp_read(
     }))
 }
 
-/// 通过应用层 `FileService` 写入远端 SFTP 文本文件，强制显式并发策略（新建/比较修订/显式覆盖）。
+/// Write the remote SFTP text file using the `FileService` layer. This will enforce an explicit concurrency strategy (create new files, compare existing files, or explicitly overwrite them).
 ///
 /// @author kongweiguang
 pub(super) async fn handle_sftp_write(
@@ -363,7 +363,7 @@ pub(super) async fn handle_sftp_write(
     }))
 }
 
-/// 列出当前由 `PortForwardService` 持有的端口转发实例快照。
+/// List the snapshots of port forwarding instances currently held by `PortForwardService`.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_port_forward_list(
@@ -386,9 +386,9 @@ pub(super) async fn handle_port_forward_list(
     Ok(json!({ "items": items }))
 }
 
-/// 启动受控端口转发（支持按已保存 `definitionId` 或结构化配置启动），并在写入运行目录时原子绑定插件与代次归属。
+/// Start the controlled port forwarding mechanism (supporting activation based on saved `definitionId` or structured configurations). Also, ensure that the plugin is atomically bound to the corresponding generation when the running directory is written.
 ///
-/// 所有权直接沉入 `PortForwardRecord`，无需外挂影子表；取消竞态与 UI/MCP 同 ID 重建均由单一真相源隔离。
+/// The ownership is directly set to `PortForwardRecord` without the need for an external shadow table. The race condition and UI/MCP with the same ID are recreated by a single truth source.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_port_forward_start(
@@ -461,8 +461,10 @@ pub(super) async fn handle_port_forward_start(
     encode_port_forward_snapshot(snapshot)
 }
 
-/// 停止指定 `forwardId` 的端口转发实例；由 `PortForwardService::stop_for_owner_until` 原子校验归属与代次，
-/// 防止越权停用 UI、他方插件或重启后新代次的转发实例，并复用宿主统一截止时间。
+/// Stop forwarding instances for the specified `forwardId` port. The
+/// `PortForwardService::stop_for_owner_until` component will verify ownership and generation to
+/// prevent unauthorized disabling of the UI, other plugins, or restarting of new generations'
+/// forwarding instances. Additionally, reuse the unified deadline set by the host.
 ///
 /// @author kongweiguang
 pub(super) async fn handle_port_forward_stop(
@@ -497,7 +499,7 @@ pub(super) async fn handle_port_forward_stop(
     }
 }
 
-/// 在绝对截止时间内级联停止指定插件名下符合代次上限的自有端口转发，不影响 UI 或其他插件/新代次的转发实例。
+/// Cascade stops forwarding of own ports that meet the generation limit under the specified plugin within the absolute deadline. This does not affect the forwarding instances of the UI or other plugins/new generations.
 ///
 /// @author kongweiguang
 pub(super) async fn cleanup_plugin_port_forwards_until(
@@ -514,7 +516,7 @@ pub(super) async fn cleanup_plugin_port_forwards_until(
         .await
 }
 
-/// 在宿主退出或批量清理时按绝对截止时间停止所有插件持有的端口转发实例，不影响 UI/MCP 转发。
+/// When the host exits or performs batch cleanup, stop all port forwarding instances held by plugins at the absolute deadline. This will not affect the UI/MCP forwarding.
 ///
 /// @author kongweiguang
 pub(super) async fn cleanup_all_plugin_port_forwards_until(
@@ -527,7 +529,7 @@ pub(super) async fn cleanup_all_plugin_port_forwards_until(
     service.cleanup_all_plugin_forwards_until(deadline).await
 }
 
-/// 消费 SSH exec 输出流直至真实退出事件，防止输出截断或半关闭时阻塞远端通道。
+/// Consume the SSH exec output stream until a real exit event occurs, to prevent blocking of the remote channel during output truncation or half-closure.
 ///
 /// @author kongweiguang
 async fn collect_ssh_output(
@@ -564,7 +566,7 @@ async fn collect_ssh_output(
     }
 }
 
-/// 用同一绝对关闭期限回收 exec channel 与独立 SSH lease。
+/// Reclaim both the exec channel and independent SSH leases using the same absolute expiration period.
 ///
 /// @author kongweiguang
 async fn close_stream_and_lease(
@@ -581,7 +583,7 @@ async fn close_stream_and_lease(
     }
 }
 
-/// 在未能打开 exec channel 的失败路径上关闭独立 SSH lease。
+/// Close the independent SSH lease at the failure point where the exec channel could not be opened.
 ///
 /// @author kongweiguang
 async fn close_lease(lease: &RemoteConnectionLease, reason: &'static str) {
@@ -591,7 +593,7 @@ async fn close_lease(lease: &RemoteConnectionLease, reason: &'static str) {
     }
 }
 
-/// 将单引号转义后的工作目录应用到远程 shell 命令前缀。
+/// Apply the escaped working directory marked with single quotes as the prefix of remote shell commands.
 ///
 /// @author kongweiguang
 fn apply_working_directory(script: String, cwd: Option<&str>) -> AppResult<String> {
@@ -602,7 +604,7 @@ fn apply_working_directory(script: String, cwd: Option<&str>) -> AppResult<Strin
     Ok(format!("cd -- '{escaped}' && {script}"))
 }
 
-/// 构造 `FileEndpoint::Remote`；拒绝空路径或包含控制字符的非法路径。
+/// Constructed `FileEndpoint::Remote`; reject invalid paths that contain empty strings or characters that serve as control characters.
 ///
 /// @author kongweiguang
 fn remote_endpoint(host_id: &HostId, raw_path: &str) -> Result<FileEndpoint, PluginHostError> {
@@ -615,7 +617,7 @@ fn remote_endpoint(host_id: &HostId, raw_path: &str) -> Result<FileEndpoint, Plu
     })
 }
 
-/// 提取各类 `FileEndpoint` 的规范路径文本用于响应投影。
+/// Extract the standard path texts of various `FileEndpoint` elements, which will be used in the response.
 ///
 /// @author kongweiguang
 fn endpoint_path_str(endpoint: &FileEndpoint) -> String {
@@ -627,7 +629,7 @@ fn endpoint_path_str(endpoint: &FileEndpoint) -> String {
     }
 }
 
-/// 将 `FileRevision` 投影为标准 camelCase JSON。
+/// Project `FileRevision` as a standard CamelCase JSON format.
 ///
 /// @author kongweiguang
 fn encode_revision(revision: &FileRevision) -> Value {
@@ -639,7 +641,7 @@ fn encode_revision(revision: &FileRevision) -> Value {
     })
 }
 
-/// 解析 SFTP 写入并发策略，禁止同时传入互相冲突的策略字段。
+/// The concurrency strategy for SFTP writes has been optimized. It is now ensured that conflicting policy fields are not allowed to be submitted simultaneously.
 ///
 /// @author kongweiguang
 fn parse_write_strategy(object: &Map<String, Value>) -> Result<WriteTextStrategy, PluginHostError> {
@@ -695,7 +697,7 @@ fn parse_write_strategy(object: &Map<String, Value>) -> Result<WriteTextStrategy
     }
 }
 
-/// 从 JSON 对象构造并校验 `PortForwardConfig`。
+/// Construct and verify `PortForwardConfig` from the JSON object.
 ///
 /// @author kongweiguang
 fn parse_port_forward_config(
@@ -801,7 +803,7 @@ fn parse_port_forward_config(
     Ok(config)
 }
 
-/// 将 `PortForwardSnapshot` 编码为脱敏的协议 JSON。
+/// Encode `PortForwardSnapshot` into a masked protocol JSON format.
 ///
 /// @author kongweiguang
 fn encode_port_forward_snapshot(snapshot: PortForwardSnapshot) -> Result<Value, PluginHostError> {
@@ -817,7 +819,7 @@ fn encode_port_forward_snapshot(snapshot: PortForwardSnapshot) -> Result<Value, 
     }))
 }
 
-/// 解析必填 `hostId` 参数并按领域规则校验。
+/// Parse the required parameter `hostId` and verify it according to domain rules.
 ///
 /// @author kongweiguang
 fn parse_host_id(object: &Map<String, Value>) -> Result<HostId, PluginHostError> {
@@ -828,7 +830,7 @@ fn parse_host_id(object: &Map<String, Value>) -> Result<HostId, PluginHostError>
     HostId::parse(raw).map_err(|_| host_error(error_code::INVALID_PARAMS))
 }
 
-/// 读取必填的非空无控制字符字符串字段。
+/// Read the required field, which must be a non-empty string and free of any control characters.
 ///
 /// @author kongweiguang
 fn required_clean_string(
@@ -838,7 +840,7 @@ fn required_clean_string(
     optional_clean_string(object, key)?.ok_or_else(|| host_error(error_code::INVALID_PARAMS))
 }
 
-/// 读取可选非空无控制字符字符串字段。
+/// Read the optional string field that does not contain any control characters.
 ///
 /// @author kongweiguang
 fn optional_clean_string(
@@ -855,7 +857,7 @@ fn optional_clean_string(
     }
 }
 
-/// 读取可选 shell 命令脚本（允许换行但拒绝 NUL 与空串）。
+/// Read the specified shell command script. Newlines are allowed, but NUL characters and empty strings are not permitted.
 ///
 /// @author kongweiguang
 fn optional_script(
@@ -885,7 +887,7 @@ fn optional_script(
     }
 }
 
-/// 读取可选纯字符串参数数组（拒绝控制字符）。
+/// Read an optional array of pure string parameters (parameters that do not contain control characters).
 ///
 /// @author kongweiguang
 fn optional_string_array(
@@ -909,7 +911,7 @@ fn optional_string_array(
     }
 }
 
-/// 读取可选无符号 64 位整数。
+/// Reads a optional 64-bit unsigned integer.
 ///
 /// @author kongweiguang
 fn optional_u64(object: &Map<String, Value>, key: &str) -> Result<Option<u64>, PluginHostError> {
@@ -922,7 +924,7 @@ fn optional_u64(object: &Map<String, Value>, key: &str) -> Result<Option<u64>, P
     }
 }
 
-/// 读取可选 `usize` 数值。
+/// Read the optional `usize` value.
 ///
 /// @author kongweiguang
 fn optional_usize(

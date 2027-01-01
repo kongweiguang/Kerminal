@@ -1,4 +1,4 @@
-//! 片段目录精确解析、分页与运行快照。
+//! Precise parsing of segment directories, pagination, and execution of snapshots.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use crate::sessions::{SessionFilter, UiSessionBinding};
 const MAX_CATALOG_PAGE_SIZE: usize = 100;
 const MAX_PREFERENCE_BATCH: usize = 500;
 
-/// Commands 面板的三个目录视图；非空关键词由完整目录搜索覆盖选中视图。
+/// The Commands panel features three directory views. Any non-empty keywords will be covered by the full directory search, thereby selecting the corresponding views.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetCatalogSection {
@@ -31,7 +31,7 @@ pub enum SnippetCatalogSection {
     Library,
 }
 
-/// 请求一页片段目录；cursor 是上次结果的不透明 continuation，过滤条件变化时应回到第一页。
+/// Requesting a list of pages. The “cursor” refers to the opaque continuation from the previous result. When the filtering conditions change, it’s necessary to return to the first page.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetCatalogPageRequest {
@@ -42,7 +42,7 @@ pub struct SnippetCatalogPageRequest {
     pub cursor: Option<SnippetCatalogCursor>,
 }
 
-/// continuation 绑定完整目录、偏好快照及所有筛选参数，私有字段防止调用方拼造偏移。
+/// The continuation binds the entire directory, preferences, and all filtering parameters. Private fields prevent the caller from manipulating offsets.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetCatalogCursor {
@@ -50,7 +50,7 @@ pub struct SnippetCatalogCursor {
     fingerprint: u64,
 }
 
-/// 一页目录保留准确过滤总数，`next_cursor` 为空代表已读到当前快照末尾。
+/// The snapshot retains an accurate total number of filtered items. If `next_cursor` is empty, it indicates that the end of the current snapshot has been reached.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetCatalogPage {
@@ -59,7 +59,7 @@ pub struct SnippetCatalogPage {
     pub next_cursor: Option<SnippetCatalogCursor>,
 }
 
-/// 陈旧 continuation 是可恢复的领域结果，UI 可清空 cursor 后从第一页重读。
+/// The outdated continuation is a recoverable domain result. The UI can clear the cursor and read the content from the first page again.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetCatalogPageOutcome {
@@ -67,7 +67,7 @@ pub enum SnippetCatalogPageOutcome {
     StaleCursor,
 }
 
-/// 运行快照的 revision 区分可 CAS 的用户文件和只读内置资源内容。
+/// The revision of the snapshot distinguishes between user files that can be accessed via CAS and read-only built-in resources.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum SnippetCatalogRevision {
@@ -78,19 +78,19 @@ pub enum SnippetCatalogRevision {
     },
 }
 
-/// 执行前后比较精确来源、模板定义和 revision，避免重名目录项或文件外改写误用旧内容。
+/// Compare the exact source, template definitions, and revisions before and after execution. This helps prevent misuse of old content due to confusion over identical directory entries or files.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetExecutionCatalogSnapshot {
     pub key: SnippetPreferenceKey,
     pub definition: SnippetDefinition,
-    /// 内置目录的适用性声明参与 revision；用户定义始终为空，不继承来源模板限制。
+    /// Declarations regarding the applicability of built-in directories are included in the revisions. User-defined declarations always remain empty; they do not inherit any restrictions from the source template.
     pub platforms: Vec<String>,
     pub shells: Vec<String>,
     pub revision: SnippetCatalogRevision,
 }
 
-/// 目录详情的只读适用性投影，UI 可展示原声明而不从宿主操作系统或目标类型推断。
+/// The details of the directory are read-only projections. The UI can display the original declaration without inferring from the host operating system or target type.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetApplicabilityProjection {
@@ -100,7 +100,7 @@ pub struct SnippetApplicabilityProjection {
 }
 
 impl CommandsService {
-    /// 直接按来源与 ID 解目录项，再附加单条偏好；详情读取不依赖列表截断或同名回退。
+    /// Directly define directory items based on source and ID, and then add individual preferences. Details can be retrieved without relying on list truncation or fallback for names with the same prefix.
     pub async fn get_snippet_catalog_item(
         &self,
         key: SnippetPreferenceKey,
@@ -117,7 +117,7 @@ impl CommandsService {
         Ok(decorated.pop())
     }
 
-    /// 为执行侧提供精确领域定义；内置指纹同时覆盖可执行定义和适用性声明。
+    /// Provides precise domain definitions for execution-side purposes; built-in fingerprints cover both executable definitions and applicability statements.
     pub async fn get_snippet_execution_snapshot(
         &self,
         key: SnippetPreferenceKey,
@@ -170,7 +170,7 @@ impl CommandsService {
         }
     }
 
-    /// 为详情页返回目录原声明与当前可信会话方言的只读评估；过期 binding 只会得到 Unknown。
+    /// Return the original declaration on the details page along with a read-only evaluation of the current trusted session dialect. If the binding expires, only “Unknown” will be returned.
     pub async fn snippet_applicability(
         &self,
         key: SnippetPreferenceKey,
@@ -198,7 +198,7 @@ impl CommandsService {
         }))
     }
 
-    /// 只读取与 binding 同代、同 owner 的 live dialect；没有可靠目标时不从 UI 或主机环境猜测。
+    /// Only those live dialects that are of the same generation and owned by the same owner as the binding are read. When no reliable targets are available, no attempts are made to infer them from the UI or host environment.
     async fn bound_shell_dialect(
         &self,
         binding: &UiSessionBinding,
@@ -231,7 +231,7 @@ impl CommandsService {
         Ok(Some(context.shell_dialect))
     }
 
-    /// 每次读取完整目录快照后再筛选和切页，保证 total 正确且 continuation 能检测目录或偏好变化。
+    /// After reading the entire directory snapshot each time, filtering and paginating are performed to ensure that the total value is correct, and changes in directories or preferences can be detected.
     pub async fn list_snippet_page(
         &self,
         request: SnippetCatalogPageRequest,
@@ -256,7 +256,7 @@ impl CommandsService {
     }
 }
 
-/// 从单次目录和偏好快照构造一页，隔离纯筛选规则以便验证 total 与 cursor 边界。
+/// Construct a page from a single directory and preference snapshot, isolate the pure filtering rules for verification of the boundaries between total and cursor.
 fn build_catalog_page(
     all_items: Vec<SnippetCatalogItem>,
     request: &SnippetCatalogPageRequest,
@@ -298,7 +298,7 @@ fn build_catalog_page(
             .filter(|(_, item)| item.favorite || item.use_count > 0)
             .collect::<Vec<_>>();
         if common.is_empty() {
-            // fallback 只使用内置 core 原顺序，不依赖用户片段或其它 pack 的偏好状态。
+            // The fallback mechanism only uses the original order defined in the core, and does not rely on the preference settings of user segments or other packs.
             matching = fallback;
         } else {
             common.sort_by(|(left_index, left), (right_index, right)| {
@@ -337,7 +337,7 @@ fn build_catalog_page(
     })
 }
 
-/// 偏好仓储硬性接受 500 个 key；目录超出时分块访问，既不缩减结果也不缓存数据库快照。
+/// It prefers to accept 500 keys as a snapshot. When the directory exceeds the limit, access is performed in blocks, neither reducing the results nor caching database snapshots.
 pub(super) async fn decorate_catalog_preferences(
     service: &CommandsService,
     items: Vec<SnippetCatalogItem>,
@@ -345,7 +345,7 @@ pub(super) async fn decorate_catalog_preferences(
     decorate_with_repository(service.snippet_preferences.as_deref(), items).await
 }
 
-/// 接收最小 preference port 以复用 500-key 分块逻辑，而不引入数据库缓存或额外状态。
+/// Receiving the minimum possible preference port allows for the reuse of the 500-key partitioning mechanism, without the need for database caching or additional state management.
 async fn decorate_with_repository(
     repository: Option<&dyn super::SnippetPreferenceRepository>,
     mut items: Vec<SnippetCatalogItem>,
@@ -370,7 +370,7 @@ async fn decorate_with_repository(
     Ok(items)
 }
 
-/// 仅覆盖仓储明确返回的偏好行，未建行的目录项继续使用默认状态。
+/// Only those preference rows explicitly returned by the storage system are covered by this setting. Catalog items that haven’t been configured yet will remain in their default state.
 fn apply_preferences(items: &mut [SnippetCatalogItem], preferences: Vec<SnippetPreference>) {
     for item in items {
         let preference = preferences.iter().find(|preference| {
@@ -384,7 +384,7 @@ fn apply_preferences(items: &mut [SnippetCatalogItem], preferences: Vec<SnippetP
     }
 }
 
-/// 关键词始终跨目录搜索；空关键词时才依照选中的 Mine 或 Library 分类过滤。
+/// Keywords are always searched across all directories. Only when the keyword is empty will the search be filtered according to the selected “Mine” or “Library” category.
 fn select_catalog_items(
     items: Vec<SnippetCatalogItem>,
     request: &SnippetCatalogPageRequest,
@@ -407,7 +407,7 @@ fn select_catalog_items(
         .collect()
 }
 
-/// 目录搜索字段与用户可见条目保持一致，并接受稳定 ID 以便精确定位已知项。
+/// The search criteria in the directory are consistent with what users can see. Stable IDs are also accepted to facilitate precise identification of known items.
 fn matches_query(item: &SnippetCatalogItem, query: &str) -> bool {
     item.id.to_lowercase().contains(query)
         || item.title.to_lowercase().contains(query)
@@ -425,7 +425,7 @@ fn matches_query(item: &SnippetCatalogItem, query: &str) -> bool {
             .any(|capability| capability.to_lowercase().contains(query))
 }
 
-/// continuation 的签名覆盖过滤条件和整个已装饰目录，目录或任一偏好改变都会触发陈旧结果。
+/// The signature of “continuation” covers both filtering criteria and the entire decorated directory. Any changes to the directory or preferences will trigger the generation of outdated results.
 fn page_fingerprint(
     items: &[SnippetCatalogItem],
     request: &SnippetCatalogPageRequest,
@@ -445,40 +445,43 @@ fn page_fingerprint(
     hasher.finish()
 }
 
-/// 运行时 cursor 不落盘，使用固定 FNV-1a 使同一进程的过滤和快照签名可重复计算。
+/// During runtime, the cursor does not persist to disk. Instead, a fixed FNV-1a algorithm is used to ensure that the filtering and snapshot signatures of the same process can be recalculated.
 fn stable_fingerprint(value: &str) -> u64 {
     let mut hasher = FingerprintHasher::default();
     hasher.write(value.as_bytes());
     hasher.finish()
 }
 
-/// 小型无依赖指纹用于 opaque cursor 与静态 builtin revision，不参与凭据或安全校验。
+/// The small-sized, dependency-free fingerprint is used for opaque cursors and static built-in revisions. It does not participate in credential or security verification processes.
 #[derive(Debug)]
 struct FingerprintHasher(u64);
 
 impl Default for FingerprintHasher {
-    /// 固定初始值，使 opaque continuation 在请求间可重复验证。
+    /// Fixed initial values ensure that the opaque continuation can be verified repeatedly between different requests.
     fn default() -> Self {
         Self(0xcbf29ce484222325)
     }
 }
 
 impl FingerprintHasher {
-    /// 按字节推进固定 FNV 状态，不将指纹用于认证或持久化安全决策。
+    /// Advance the fixed FNV state by byte. Do not use fingerprints for authentication or to make secure decisions that require persistence.
     fn write(&mut self, bytes: &[u8]) {
         for byte in bytes {
             self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
         }
     }
 
-    /// 返回当前快照指纹供 cursor 比较。
+    /// Returns the current snapshot fingerprint for comparison with the cursor.
     fn finish(&self) -> u64 {
         self.0
     }
 }
 
-/// 目录投影回转为执行定义时显式复制运行字段，展示统计和来源元数据不会进入命令模板。
-/// 让目录发送与详情页共享同一领域定义映射，避免两条模板渲染路径对变量和来源各自解释。
+/// The directory rendering is converted back to an execution definition, which explicitly copies
+/// the running fields. The displayed statistics and source metadata will not be included in the
+/// command template. This ensures that the directory sends the same domain definition mapping as
+/// the details page, preventing two different template rendering paths from interpreting variables
+/// and sources differently.
 ///
 /// @author kongweiguang
 pub(super) fn definition_from_catalog_item(item: &SnippetCatalogItem) -> SnippetDefinition {

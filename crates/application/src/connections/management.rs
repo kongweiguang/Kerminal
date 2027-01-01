@@ -1,4 +1,4 @@
-//! 主机目录管理用例；只暴露类型化连接元数据与 vault 引用。
+//! Host directory management use case; only exposes typed connection metadata and vault references.
 //!
 //! @author kongweiguang
 
@@ -38,17 +38,17 @@ use crate::{
 mod local_hosts;
 pub use local_hosts::validate_local_environment_reference;
 
-/// 主机备注采用字符数而非 UTF-8 字节数限制，便于中文文本与多行备注保持直观边界。
+/// The limit for host remarks is based on the number of characters, rather than the number of UTF-8 bytes. This makes it easier to maintain an intuitive boundary between Chinese texts and multi-line remarks.
 pub const HOST_NOTE_MAX_CHARS: usize = 4096;
 
-/// 仅将无业务内容的备注折叠为 None，避免保留空白字段；有内容时逐字保留用户换行。
+/// Only notes without any content should be set to “None” to avoid keeping empty fields. If there is some content, the user’s line breaks should be preserved exactly as they are.
 ///
 /// @author kongweiguang
 pub fn normalize_host_note(note: Option<String>) -> Option<String> {
     note.filter(|value| !value.trim().is_empty())
 }
 
-/// 备注支持常见文本换行和制表符，但拒绝其它控制字符以避免终端和诊断输出异常。
+/// Notes support common text formatting techniques such as line breaks and tabs. However, other control characters are not allowed to prevent issues with terminal outputs and diagnostic reports.
 ///
 /// @author kongweiguang
 pub fn host_note_is_valid(note: &str) -> bool {
@@ -58,7 +58,7 @@ pub fn host_note_is_valid(note: &str) -> bool {
             .all(|character| !character.is_control() || matches!(character, '\n' | '\r' | '\t'))
 }
 
-/// 连接目录中可编辑的 SSH 跳板字段；口令和私钥正文只能通过 vault 引用表达。
+/// The SSH bootstrap fields in the directory can be edited; passwords and private key contents can only be specified using references to the vault.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ManagedJumpHost {
     pub name: String,
@@ -67,14 +67,14 @@ pub struct ManagedJumpHost {
     pub authentication_mode: HostAuthenticationMode,
 }
 
-/// SSH/SFTP 的可编辑路由；终端与传输默认值独立建模，不与跳板凭据所有权混合。
+/// Easily configurable routes for SSH/SFTP connections. Terminal and transmission settings are modeled independently, without any mixing of credentials ownership with those of the jump server.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostRouteSettings {
     pub proxy: Option<ProxyProfile>,
     pub jump_hosts: Vec<ManagedJumpHost>,
 }
 
-/// SSH 交互终端的主机默认值；显式启动请求仍优先，空值让 provider 保持平台默认。
+/// Default host for SSH interactive terminals. Explicit startup requests still take precedence. Setting this value to empty allows the provider to use the platform’s default settings.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostTerminalOptions {
     pub term: Option<String>,
@@ -83,7 +83,7 @@ pub struct HostTerminalOptions {
     pub host_key_policy: SshHostKeyPolicy,
 }
 
-/// 单份主机 SFTP 设置供首次文件工作区和队列策略共用，避免 UI 与执行器各自缓存配置。
+/// The single host SFTP settings are shared between the initial file workspace and queue policies, preventing the UI and executor from caching configurations separately.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostSftpOptions {
     pub enabled: bool,
@@ -95,7 +95,7 @@ pub struct HostSftpOptions {
 }
 
 impl Default for HostSftpOptions {
-    /// 新主机保留既有 SFTP 能力和修改时间语义；可选并发由全局策略决定。
+    /// The new host retains the existing SFTP capabilities and supports modification of time semantics. The number of concurrent connections can be determined by global policies.
     fn default() -> Self {
         Self {
             enabled: true,
@@ -109,7 +109,7 @@ impl Default for HostSftpOptions {
 }
 
 impl HostSftpOptions {
-    /// SFTP-only 主机无条件具备文件能力；该开关只控制 SSH 上的可选子系统。
+    /// A SFTP-only host provides unlimited file access capabilities. This option only affects the optional subsystems under SSH connection.
     /// @author kongweiguang
     pub const fn enabled_for(protocol: RemoteProtocol, configured: bool) -> bool {
         match protocol {
@@ -120,7 +120,7 @@ impl HostSftpOptions {
     }
 }
 
-/// 旧配置缺省使用外部客户端；新建表单可独立选择内置模式。
+/// The old configuration defaults to using external clients. For new forms, you can choose to use the built-in mode instead.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum RdpClientMode {
     Embedded,
@@ -128,7 +128,7 @@ pub enum RdpClientMode {
     External,
 }
 
-/// 本地共享目录只保存配置，不暗示目录已授权或远端能够访问。
+/// The local shared directory only stores configurations, and does not indicate that the directory is authorized or accessible from outside.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpSharedFolder {
     pub name: String,
@@ -136,7 +136,7 @@ pub struct RdpSharedFolder {
     pub read_only: bool,
 }
 
-/// RDP 显示与客户端选项共用配置快照，避免不同入口猜测用户选择。
+/// The RDP displays configuration snapshots shared with client options, preventing different entrances from guessing users' choices.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RdpDisplayOptions {
     pub client_mode: RdpClientMode,
@@ -147,7 +147,7 @@ pub struct RdpDisplayOptions {
 }
 
 impl Default for RdpDisplayOptions {
-    /// 旧主机缺省为外部全屏客户端；新建表单可单独选择内置模式。
+    /// The old hosts are automatically configured to function as external full-screen clients. For new forms, you can choose to use the built-in mode instead.
     fn default() -> Self {
         Self {
             client_mode: RdpClientMode::External,
@@ -160,14 +160,14 @@ impl Default for RdpDisplayOptions {
 }
 
 impl RdpDisplayOptions {
-    /// 尺寸和共享目录采用统一规则，供保存、文件校验与客户端入口复用。
+    /// Both the dimensions and the shared directories follow unified rules, which facilitate efficient storage, file verification, and reuse of client interfaces.
     /// @author kongweiguang
     pub fn validate(&self) -> AppResult<()> {
         self.validate_dimensions()?;
         Self::validate_shared_folders(&self.shared_folders)
     }
 
-    /// 全屏隐藏尺寸时可单独检查并清理尺寸，不能误把共享目录错误当成尺寸错误。
+    /// When the application is hidden in full screen mode, the dimensions can be checked and corrected individually. It’s important to avoid mistaking shared directories for incorrect dimension values.
     /// @author kongweiguang
     pub fn validate_dimensions(&self) -> AppResult<()> {
         if self.width.is_some() != self.height.is_some()
@@ -183,7 +183,7 @@ impl RdpDisplayOptions {
         Ok(())
     }
 
-    /// 共享名按去除首尾空白后的大小写无关形式去重，路径必须可无损写入 TOML。
+    /// The shared name is deduplicated in a way that ignores case differences, based on the text after removing any leading or trailing spaces. The path must be able to be written to TOML without any loss of data.
     /// @author kongweiguang
     pub fn validate_shared_folders(folders: &[RdpSharedFolder]) -> AppResult<()> {
         if folders.len() > 16 {
@@ -214,13 +214,13 @@ impl RdpDisplayOptions {
     }
 }
 
-/// 主机目录条目；连接配置与 UI 状态共用同一份 revision，避免旧表单覆盖外部编辑。
+/// Host directory entries; connection configurations and UI states share the same revision, ensuring that old forms do not overwrite changes made by others.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ManagedHost {
     pub id: HostId,
     pub group_id: Option<String>,
     pub name: String,
-    /// 用户维护的多行说明，不参与连接目标或凭据解析。
+    /// Multiple lines of instructions provided by the user. These instructions do not involve any connection management or credential resolution processes.
     pub note: Option<String>,
     pub protocol: RemoteProtocol,
     pub endpoint: HostEndpoint,
@@ -241,7 +241,7 @@ pub struct ManagedHost {
     pub revision: ConfigRevision,
 }
 
-/// 本地主机独立于终端模板保存；列表不解密环境变量，避免目录读取依赖可用密钥。
+/// The local host is stored independently of the terminal template. The list does not decrypt environment variables, ensuring that directory access does not depend on available keys.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -260,7 +260,7 @@ pub struct ManagedLocalHost {
     pub migration_origin: Option<String>,
 }
 
-/// 预排序、不可变的零克隆主机目录快照，由仓储索引构造时一次性排序并缓存。
+/// Pre-sorted, immutable zero-clone host directory snapshots, which are sorted and cached once during the construction of the warehouse index.
 ///
 /// @author kongweiguang
 #[derive(Clone, Default)]
@@ -271,7 +271,7 @@ pub struct HostCatalogSnapshot {
 }
 
 impl HostCatalogSnapshot {
-    /// 构造时一次性完成三类主机稳定排序并冻结为共享切片，读路径实现零克隆与零重排。
+    /// During the construction process, all three types of hosts are sorted and frozen into shared slices in one go. This ensures that there is no need for cloning or rearrangement during read operations.
     ///
     /// @author kongweiguang
     pub fn from_parts(
@@ -289,7 +289,7 @@ impl HostCatalogSnapshot {
         }
     }
 
-    /// 判断目录中是否没有任何远程、扩展或本地主机。
+    /// Determine whether there is any remote, extended, or local host in the directory.
     ///
     /// @author kongweiguang
     pub fn is_empty(&self) -> bool {
@@ -297,10 +297,10 @@ impl HostCatalogSnapshot {
     }
 }
 
-/// 保留旧名称别名，方便过渡期渐进切换而不再维护两套结构。
+/// It’s better to keep the old aliases for ease of transition during the phased migration process, thereby avoiding the need to maintain two separate systems.
 pub type HostCatalog = HostCatalogSnapshot;
 
-/// 编辑器提交完整环境快照；调试输出不泄露环境变量或其内容。
+/// The editor submits a complete environment snapshot; debugging output does not disclose environment variables or their contents.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -316,7 +316,7 @@ pub struct LocalHostDraft {
 }
 
 impl std::fmt::Debug for LocalHostDraft {
-    /// 环境可能含敏感值，日志只记录字段存在性而不复制变量名或内容。
+    /// The environment may contain sensitive values. Logs only record the presence of certain fields, without copying the names of variables or their contents.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -334,7 +334,7 @@ impl std::fmt::Debug for LocalHostDraft {
     }
 }
 
-/// 保存结果未知时保留本次新旧密文身份，供确认主机快照后安全清理。
+/// When the saved result is unknown, retain the old and new encrypted credentials for confirmation after the host snapshot is cleared.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -347,7 +347,7 @@ pub struct LocalHostSaveRecoveryToken {
 }
 
 impl LocalHostSaveRecoveryToken {
-    /// 只接受本地主机专属引用，确保恢复日志不能用于清理其他凭据。
+    /// It only accepts references that are exclusive to the local host. Make sure that the recovery logs cannot be used to clean other credentials.
     ///
     /// @author kongweiguang
     pub fn from_parts(
@@ -382,35 +382,35 @@ impl LocalHostSaveRecoveryToken {
         })
     }
 
-    /// 持久化日志以随机操作 ID 区分不同保存，避免清理迟到的旧事务。
+    /// Persistent logs are stored separately using random operation IDs, thereby avoiding the need to clean up outdated transactions.
     ///
     /// @author kongweiguang
     pub fn operation_id(&self) -> &str {
         &self.operation_id
     }
 
-    /// 将恢复动作绑定到原主机，避免迟到读回处理其他编辑器。
+    /// Bind the recovery actions to the original host, thereby avoiding delays in reading data from other editors.
     ///
     /// @author kongweiguang
     pub fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// 保留原 CAS 基线，供编辑器区分提交前状态与更新后的第三方内容。
+    /// The original CAS baseline is retained, so that the editor can distinguish between the state before submission and the updated third-party content.
     ///
     /// @author kongweiguang
     pub fn baseline_revision(&self) -> Option<&ConfigRevision> {
         self.baseline_revision.as_ref()
     }
 
-    /// 只供仓储持久化 opaque 引用，不提供环境变量明文。
+    /// It is used only for persistent storage purposes, and does not contain any sensitive information in the form of environment variables.
     ///
     /// @author kongweiguang
     pub fn old_reference(&self) -> Option<&CredentialRef> {
         self.old_reference.as_ref()
     }
 
-    /// 保存候选引用以便崩溃后判断是否需要清理。
+    /// Save the candidate references so that we can decide whether to clean them up after a crash occurs.
     ///
     /// @author kongweiguang
     pub fn new_reference(&self) -> Option<&CredentialRef> {
@@ -419,7 +419,7 @@ impl LocalHostSaveRecoveryToken {
 }
 
 impl std::fmt::Debug for LocalHostSaveRecoveryToken {
-    /// 恢复材料不应进入日志，避免暴露 vault 引用或本地主机身份。
+    /// Recovery materials should not be logged, to avoid revealing information about the vault or the identity of the local host.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -427,7 +427,7 @@ impl std::fmt::Debug for LocalHostSaveRecoveryToken {
     }
 }
 
-/// 区分确认提交与未知结果，避免调用方对可能已提交的写入盲目重试。
+/// It is necessary to distinguish between confirmed submissions and unknown results, afin to prevent the caller from blindly retrying potentially already submitted writes.
 ///
 /// @author kongweiguang
 pub enum RecoverableLocalHostSaveOutcome {
@@ -441,13 +441,13 @@ pub enum RecoverableLocalHostSaveOutcome {
     },
 }
 
-/// 主机编辑草稿；不含明文凭据，也不承担磁盘 revision 的生成责任。
+/// The host is used for editing drafts. It does not contain any sensitive information, and is also not responsible for generating any disk revisions.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostDraft {
     pub id: Option<HostId>,
     pub group_id: Option<String>,
     pub name: String,
-    /// 保存前以空白折叠为 None；非空内容及其换行按原样持久化。
+    /// Before saving, any empty sections or lines of text will be preserved as is. Only non-empty content will be processed during persistence.
     pub note: Option<String>,
     pub protocol: RemoteProtocol,
     pub endpoint: HostEndpoint,
@@ -465,18 +465,18 @@ pub struct HostDraft {
     pub rdp_display: RdpDisplayOptions,
 }
 
-/// 当前 host 文档 auth_type 的显式编辑状态；密码缺失时仍需保留用户选择的认证模式。
+/// It indicates the explicit editing status of the auth_type field in the current host documentation. Even when the password is missing, the authentication mode selected by the user should still be retained.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum HostAuthenticationMode {
     #[default]
     Agent,
     Password,
     PrivateKey,
-    /// 显式无认证模式；草稿只能为 None 或 Some(NoAuth)，不接受任何凭据槽位。
+    /// Explicit no-authentication mode; the “draft” option can only be set to None or Some(NoAuth). No credentials slots are allowed.
     NoAuth,
 }
 
-/// 一次凭据保存对应的字段位置；scope 每次更新都会唯一化以保证 host CAS 失败不覆盖旧密钥。
+/// The field location where credentials are stored at one time. The scope is made unique with each update, ensuring that old keys are not overwritten in case of host CAS failures.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum HostCredentialSlot {
     TargetPassword,
@@ -489,7 +489,7 @@ pub enum HostCredentialSlot {
     JumpKeyPassphrase(usize),
 }
 
-/// 明确表达替换/清除；未列出的槽位沿用草稿中已有的 vault 引用。
+/// It is necessary to clearly indicate whether the slot will be replaced/cleared. For slots not listed in this section, use the existing vault references from the draft version.
 pub enum HostCredentialChange {
     Replace {
         slot: HostCredentialSlot,
@@ -500,10 +500,11 @@ pub enum HostCredentialChange {
     },
 }
 
-/// 编辑已有主机时从 Vault 解密出的已保存凭据快照；Debug 脱敏，释放时自动清零。
+/// When editing an existing host, the saved credential snapshot is decrypted from the vault. The masking during debugging is disabled, and the data is automatically cleared upon release.
 ///
-/// 仅用于编辑表单回显密码与私钥正文，避免表单保存空值或依赖额外的清除按钮；
-/// 目录列表、广播与日志仍只持有 opaque 引用。
+/// It is used only for editing the form’s password and private key fields. This helps prevent the
+/// form from saving empty values or relying on additional cleanup buttons. The directory list,
+/// broadcasts, and logs still only contain opaque references.
 ///
 /// @author kongweiguang
 #[derive(Default, Eq, PartialEq)]
@@ -518,7 +519,7 @@ pub struct EditableHostCredentials {
 }
 
 impl std::fmt::Debug for EditableHostCredentials {
-    /// 只报告各槽位是否存在，防止编辑凭据明文意外进入调试输出或日志。
+    /// Only reporting whether each slot is available or not, to prevent accidental editing of sensitive information in debug outputs or logs.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -535,14 +536,14 @@ impl std::fmt::Debug for EditableHostCredentials {
     }
 }
 
-/// 组合保存回执：新 refs 与 host 快照来自同一已确认提交，清理失败会显式保留状态。
+/// Combined save receipts: The new refs and host snapshots come from the same confirmed commit. If the cleanup fails, the status will be explicitly retained.
 pub struct HostSaveReceipt {
     pub host: ManagedHost,
     pub credentials: Vec<HostCredentialReceipt>,
     pub cleanup: CredentialCleanupStatus,
 }
 
-/// Host CAS 结果未知时供显式读回恢复使用；引用仅在进程内保留且不进入格式化输出。
+/// When the result of the host CAS operation is unknown, it can be read back explicitly for recovery purposes. The reference is only retained within the process and does not appear in any formatted output.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -554,7 +555,7 @@ pub struct HostSaveRecoveryToken {
 }
 
 impl std::fmt::Debug for HostSaveRecoveryToken {
-    /// 仅显示恢复定位与候选数量，避免 opaque vault 引用意外进入日志或诊断。
+    /// Only the number of recovered locations and candidates are displayed. This prevents the opaque vault from accidentally referencing logs or diagnostic data.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -569,14 +570,14 @@ impl std::fmt::Debug for HostSaveRecoveryToken {
 }
 
 impl HostSaveRecoveryToken {
-    /// 返回恢复所属主机，供 UI 将令牌绑定到同一 HostId 的定向读回。
+    /// Return to the host from which the restoration was performed, so that the UI can bind the token to the directed read-back operation for the same HostId.
     ///
     /// @author kongweiguang
     pub fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// 返回本次 CAS 的基线 revision，供 UI 区分未提交、已提交和第三种内容。
+    /// Returns the baseline revision of this CAS, allowing the UI to distinguish between unsubmitted, submitted, and third types of content.
     ///
     /// @author kongweiguang
     pub fn baseline_revision(&self) -> Option<&ConfigRevision> {
@@ -584,7 +585,7 @@ impl HostSaveRecoveryToken {
     }
 }
 
-/// 保留 host 写入结果未知的区别，并将仅含 opaque refs 的恢复令牌交给上层状态机。
+/// It retains the distinction regarding the host’s write results, and passes the recovery token containing only opaque references to the higher-level state machine.
 ///
 /// @author kongweiguang
 #[must_use = "host 写入结果未知时，调用方需保留恢复令牌并完成读回核对"]
@@ -596,14 +597,14 @@ pub enum RecoverableHostSaveOutcome {
     },
 }
 
-/// 返回给调用方的已密封引用；它只在上层需要写 host metadata 时短暂暴露。
+/// It returns a sealed reference to the caller. This reference is only exposed briefly, when it’s necessary to write host metadata at the upper level.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostCredentialReceipt {
     pub slot: HostCredentialSlot,
     pub reference: CredentialRef,
 }
 
-/// 删除候选 ref 失败或无法证明无引用时保留条目，并报告需重试的数量。
+/// If the deletion of the candidate reference fails, or it cannot be proven to have no references, the entry will be retained. The number of retries required will also be reported.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -612,7 +613,7 @@ pub enum CredentialCleanupStatus {
     Deferred { remaining: usize },
 }
 
-/// 汇总无法清理的候选，避免格式错误的引用被已有清理结果掩盖。
+/// Summarize all the candidates that cannot be cleaned up, to prevent incorrect references from being masked by already cleaned-up entries.
 ///
 /// @author kongweiguang
 fn add_deferred(status: CredentialCleanupStatus, additional: usize) -> CredentialCleanupStatus {
@@ -627,7 +628,7 @@ fn add_deferred(status: CredentialCleanupStatus, additional: usize) -> Credentia
     }
 }
 
-/// 已引用候选的处理取决于调用方是否还需保留恢复材料。
+/// The decision regarding which candidates will be referenced depends on whether the caller still needs to keep the recovery materials.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -636,12 +637,12 @@ pub enum ReferencedCredentialBehavior {
     Defer,
 }
 
-/// 同一存储事务内判断主机引用并清理凭据，避免扫描后并发发布新引用。
+/// Identify and clean up credentials associated with hosts within the same storage transaction. This prevents the need for additional scans after new references are added.
 ///
 /// @author kongweiguang
 #[async_trait]
 pub trait HostCredentialCleanup: Send + Sync + 'static {
-    /// 未能证明全部引用或删除结果未知时返回待清理状态，不能报告伪成功。
+    /// If it cannot prove that all references have been removed or that the results of the deletion are unknown, then it will remain in a state that requires cleanup. In this case, false successes cannot be reported.
     ///
     /// @author kongweiguang
     async fn cleanup(
@@ -651,7 +652,7 @@ pub trait HostCredentialCleanup: Send + Sync + 'static {
     ) -> AppResult<CredentialCleanupStatus>;
 }
 
-/// 主机分组摘要；revision 属于 groups.toml 整份文件，而不是单个分组。
+/// Host group summary; “revision” refers to the entire `groups.toml` file, not individual groups.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostGroup {
     pub id: String,
@@ -661,14 +662,14 @@ pub struct HostGroup {
     pub updated_at: String,
 }
 
-/// 当前分组集合及其 CAS revision；缺失文件代表用户尚未创建自定义分组。
+/// Current group collection and its CAS revision; files that are missing indicate that the user has not created any custom groups yet.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct HostGroupSnapshot {
     pub groups: Vec<HostGroup>,
     pub revision: Option<ConfigRevision>,
 }
 
-/// 新建或编辑分组时传入的最小字段。
+/// The minimum number of fields required when creating or editing a group.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostGroupDraft {
     pub id: Option<String>,
@@ -676,21 +677,21 @@ pub struct HostGroupDraft {
     pub sort_order: i64,
 }
 
-/// 分组删除前读取的主机 revision；事务用完整集合发现并发新增、删除和编辑。
+/// The revision of the host is read before deletion. Transactions use the complete set of data to detect concurrent additions, deletions, and modifications.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostDocumentRevision {
     pub host_id: HostId,
     pub revision: ConfigRevision,
 }
 
-/// 分组删除的确认回执；迁移计数来自原子提交的完整 host 快照。
+/// Confirmation receipt for group deletion; migration count comes from the complete host snapshot submitted by the atomic commit.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostGroupDeletionReceipt {
     pub groups: HostGroupSnapshot,
     pub reassigned_hosts: usize,
 }
 
-/// 仓储级联删除分组与组内主机后回传的快照；凭据引用用于事务确认后的安全清理。
+/// The snapshot returned after the cascading deletion of groups and hosts within the storage system; credentials are used for security cleanup after transaction confirmation.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -701,7 +702,7 @@ pub struct DeletedHostGroupSnapshot {
     pub has_unproven_plugin_credentials: bool,
 }
 
-/// 分组及组内主机级联删除的确认回执；凭据清理延迟不回滚已确认的配置删除。
+/// Confirmation receipt for the cascading deletion of groups and hosts within a group; credentials cleanup delays do not trigger the rollback of confirmed configurations.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -711,13 +712,13 @@ pub struct HostGroupCascadeDeletionReceipt {
     pub credential_cleanup: CredentialCleanupStatus,
 }
 
-/// Host 文件已确认删除后的回执；vault 清理失败不回滚主机删除。
+/// A receipt confirming the deletion of the host file has been generated. If the vault cleanup fails, the host will not be deleted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HostDeletionReceipt {
     pub credential_cleanup: CredentialCleanupStatus,
 }
 
-/// 只有仓储确认全部主机类型的引用均可解释时，调用方才能清理候选凭据。
+/// Only when the storage system confirms that all references to the specified host types are valid, can the caller delete the candidate credentials.
 ///
 /// @author kongweiguang
 pub enum HostCredentialReferenceCoverage {
@@ -729,7 +730,7 @@ pub enum HostCredentialReferenceCoverage {
 }
 
 impl HostCredentialReferenceCoverage {
-    /// 保留引用类型边界，仅在完整覆盖时回答候选是否仍被任一主机使用。
+    /// Retain the reference type boundaries. Only respond to whether the candidate is still in use by any host when there is a full coverage.
     ///
     /// @author kongweiguang
     pub fn contains_reference(&self, reference: &CredentialRef) -> Option<bool> {
@@ -747,7 +748,7 @@ impl HostCredentialReferenceCoverage {
         }
     }
 
-    /// 统一合并内置路由、本地环境和插件引用，避免清理路径遗漏某类主机。
+    /// Unifies and merges built-in routes, local environments, and plugin references, ensuring that no type of hosts are overlooked during cleanup processes.
     ///
     /// @author kongweiguang
     fn into_reference_set(self) -> Option<std::collections::HashSet<String>> {
@@ -772,24 +773,24 @@ impl HostCredentialReferenceCoverage {
     }
 }
 
-/// 连接配置仓储端口；实现层负责 schema v3 校验、未知字段保留与原子 CAS。
+/// Connect to the configuration storage port; the implementation layer is responsible for verifying the schema V3, handling unknown fields, and performing atomic CAS operations.
 #[async_trait]
 pub trait HostManagementRepository: Send + Sync + 'static {
-    /// 在副作用前查询主机配置专用写门禁；最终 CAS 仍必须再次由适配器原子校验。
+    /// Query the host configuration before applying the special write gate; ultimately, the CAS value still needs to be verified by the adapter atomically.
     async fn ensure_host_writable(&self) -> AppResult<()>;
 
-    /// 列出受支持的 schema v3 主机（已按稳定顺序预排序）；任一损坏主机必须显式失败。
+    /// List the supported schema v3 hosts (pre-sorted in a stable order); any damaged hosts must be explicitly marked as failed.
     async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>>;
 
-    /// 按稳定主机 ID 读取配置；缺失以 None 表达，不创建默认主机。
+    /// Read configurations based on the stable host ID. Values marked as “None” indicate that no configuration exists; in such cases, no default host will be created.
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>>;
 
-    /// 独立投影扩展主机，缺少提供方的记录仍需进入目录而不能伪装成内置协议。
+    /// The independent projection expansion host lacks relevant records from the provider. It must still be listed in the directory, and cannot be disguised as part of a built-in protocol.
     async fn list_plugin_hosts(&self) -> AppResult<Arc<[PluginHost]>> {
         Ok(Arc::from([]))
     }
 
-    /// 默认实现仅在不存在插件主机时证明覆盖；支持插件的仓储须覆盖并解释所有类型。
+    /// The default implementation only ensures coverage when no plugin hosts exist. The storage for plugins must cover and explain all types of plugins.
     ///
     /// @author kongweiguang
     async fn credential_reference_coverage(&self) -> AppResult<HostCredentialReferenceCoverage> {
@@ -809,12 +810,12 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         })
     }
 
-    /// 按稳定身份重读扩展主机，避免打开动作使用过期草稿。
+    /// Reboot the extended host with a stable identity, to avoid using expired drafts during initialization processes.
     async fn load_plugin_host(&self, _host_id: &HostId) -> AppResult<Option<PluginHost>> {
         Ok(None)
     }
 
-    /// 仓储负责 codec、原始 TOML 保留与最终 revision CAS。
+    /// The storage department is responsible for handling the codec files, original TOML files, and final revision versions of the CAS files.
     async fn save_plugin_host(
         &self,
         _host_id: HostId,
@@ -824,17 +825,19 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         Err(AppError::unsupported("插件主机保存不可用"))
     }
 
-    /// 本地变体与远程主机共用目录；旧测试仓储未实现时保持无本地主机。
+    /// Local variants share directories with remote hosts; keep no local host if the old testing repository is not implemented.
     ///
     /// @author kongweiguang
     async fn list_local_hosts(&self) -> AppResult<Arc<[ManagedLocalHost]>> {
         Ok(Arc::from([]))
     }
 
-    /// 一次取得侧栏需要的三类主机预排序零克隆快照。
+    /// To obtain the three types of host pre-sorted zero-clone snapshots required for the sidebar, one needs to do so at once.
     ///
-    /// 默认实现沿用原三次列表调用并一次性排序封装为 `Arc<HostCatalogSnapshot>`；
-    /// 生产仓储覆盖为单次 `ArcSwapOption` 原子加载，实现零 IO、零克隆、零重排。
+    /// By default, the implementation follows the original three-step process, with all operations
+    /// being sorted and encapsulated into `Arc<HostCatalogSnapshot>`. In production scenarios, the
+    /// operation is performed as a single atomic load operation, resulting in zero I/O operations,
+    /// zero cloning, and zero rearrangement of data.
     ///
     /// @author kongweiguang
     async fn list_catalog(&self) -> AppResult<Arc<HostCatalogSnapshot>> {
@@ -845,14 +848,14 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         )))
     }
 
-    /// 不把本地主机解释成远程 endpoint，缺失以 None 表示。
+    /// If the local host is not considered a remote endpoint, it will be represented as None.
     ///
     /// @author kongweiguang
     async fn load_local_host(&self, _host_id: &HostId) -> AppResult<Option<ManagedLocalHost>> {
         Ok(None)
     }
 
-    /// 仓储只持有已密封环境引用，不能从草稿把环境明文写入 host TOML。
+    /// The repository only holds sealed environment references. It is not possible to write plain-text environment configurations from the draft version into the host TOML file.
     ///
     /// @author kongweiguang
     async fn save_local_host(
@@ -865,7 +868,7 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         Err(AppError::unsupported("本地主机保存不可用"))
     }
 
-    /// 删除使用同一 host CAS，调用方在结果确认后才清理环境密文。
+    /// Deletes the environment using the same host CAS. The caller only clears the encrypted data after confirming the results.
     ///
     /// @author kongweiguang
     async fn delete_local_host(
@@ -876,14 +879,14 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         Err(AppError::unsupported("本地主机删除不可用"))
     }
 
-    /// 租约覆盖整个异步操作，真实仓储用独立 OS 锁阻止其他进程抢先恢复。
+    /// The lease covers all asynchronous operations. The real storage is protected by independent OS locks to prevent other processes from preempting the recovery process.
     ///
     /// @author kongweiguang
     async fn acquire_local_host_operation(&self) -> AppResult<Box<dyn Send>> {
         Ok(Box::new(()))
     }
 
-    /// 保存密文前登记恢复意图；真实仓储必须持久化，测试替身可保持内存行为。
+    /// Register the intention to restore the encrypted data before saving it. The actual storage location must be persistent, and the test dummy should be able to maintain memory behavior accordingly.
     ///
     /// @author kongweiguang
     async fn begin_local_host_recovery(
@@ -893,14 +896,14 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         Ok(())
     }
 
-    /// 读取上次未结束的本地主机意图，缺失表示没有待恢复操作。
+    /// Reading the last unfinished local host intentions. If there is no entry, it means there are no operations to be recovered.
     ///
     /// @author kongweiguang
     async fn pending_local_host_recovery(&self) -> AppResult<Option<LocalHostSaveRecoveryToken>> {
         Ok(None)
     }
 
-    /// 删除前验证操作身份；重复清理缺失日志按幂等成功处理。
+    /// Verify the identity of the operation before deletion; duplicate cleaning of missing logs will be processed as idempotent successes.
     ///
     /// @author kongweiguang
     async fn finish_local_host_recovery(
@@ -910,7 +913,7 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         Ok(())
     }
 
-    /// 按已读取 revision 保存主机；创建只允许 revision 缺失的文件路径。
+    /// Save the host based on the read revisions; create file paths that allow only missing revisions to exist.
     async fn save_host(
         &self,
         host_id: HostId,
@@ -918,7 +921,7 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         expected_revision: Option<ConfigRevision>,
     ) -> AppResult<ManagedHost>;
 
-    /// 仅修改既有主机的分组归属；不经过草稿、凭据或本地环境明文。
+    /// Only the group assignment of existing hosts is modified. No changes are made to the draft version, credentials, or the local environment.
     ///
     /// @author kongweiguang
     async fn move_host_to_group(
@@ -930,24 +933,24 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         Err(AppError::unsupported("主机分组移动不可用"))
     }
 
-    /// 以已确认 revision 删除单份 host 文件；未知提交结果必须作为 OutcomeUnknown 返回。
+    /// The selected revision is used to delete the single host file. If there is no submission result, it should be reported as “OutcomeUnknown”.
     async fn delete_host(
         &self,
         host_id: &HostId,
         expected_revision: &ConfigRevision,
     ) -> AppResult<ManagedHost>;
 
-    /// 读取 groups.toml；缺失文档返回空集合和 None revision。
+    /// Reading groups.toml; for missing files, an empty collection and None revision are returned.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot>;
 
-    /// 创建或编辑一个分组，以整份文件 revision 保护并发修改。
+    /// Create or edit a group, so that the entire file can be protected by versioning and accessed for concurrent modification.
     async fn save_group(
         &self,
         draft: HostGroupDraft,
         expected_revision: Option<ConfigRevision>,
     ) -> AppResult<HostGroupSnapshot>;
 
-    /// 在一个 host-group journal 事务中迁移引用并删除组，防止崩溃后留下悬空 group_id。
+    /// In a host-group journal transaction, migrate and delete referenced groups to prevent any empty group IDs from remaining after a crash.
     async fn delete_group_and_reassign(
         &self,
         group_id: String,
@@ -956,7 +959,7 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         expected_hosts: Vec<HostDocumentRevision>,
     ) -> AppResult<HostGroupDeletionReceipt>;
 
-    /// 在一个 host-group journal 事务中删除组内全部主机并移除该分组，返回待核对的凭据引用集合。
+    /// In a host-group journal transaction, all hosts within a group are removed, and the group itself is discarded. The system then returns a collection of credential references that need to be verified.
     ///
     /// @author kongweiguang
     async fn delete_group_and_hosts(
@@ -969,7 +972,7 @@ pub trait HostManagementRepository: Send + Sync + 'static {
     }
 }
 
-/// UI 共用的 host/group 管理用例；数据访问和 TOML 语法均留在 infrastructure。
+/// Use cases for shared host/group management; data access and TOML syntax are still handled by the infrastructure.
 #[derive(Clone)]
 pub struct HostManagementService {
     repository: Arc<dyn HostManagementRepository>,
@@ -977,11 +980,11 @@ pub struct HostManagementService {
     credential_cleanup: Option<Arc<dyn HostCredentialCleanup>>,
     local_environment_resolver: Option<Arc<dyn CredentialResolver>>,
     local_host_gate: Arc<tokio::sync::Mutex<()>>,
-    /// 冻结后的插件启用视图，只用于连接门禁；缺省表示测试/离线工具视为全部可用。
+    /// The plugin view is enabled after freezing, and it is only used for connecting to the gate. By default, it is assumed that all functions of the test/offline tools are available.
     plugins: Option<Arc<PluginRegistry>>,
 }
 
-/// 主机列表统一排序规则，供 `HostCatalogSnapshot::from_parts` 与内存索引构造共用。
+/// A unified sorting rule for the host list, used together with `HostCatalogSnapshot::from_parts` and memory indexing mechanisms.
 ///
 /// @author kongweiguang
 pub fn sort_managed_hosts(hosts: &mut [ManagedHost]) {
@@ -993,7 +996,7 @@ pub fn sort_managed_hosts(hosts: &mut [ManagedHost]) {
     });
 }
 
-/// 扩展主机与远程主机保持同一可见排序，未知提供方仍参与稳定排序。
+/// The extended host maintains the same visibility ranking as the remote host. Unknown providers continue to contribute to the stable ranking.
 ///
 /// @author kongweiguang
 pub fn sort_plugin_hosts(hosts: &mut [PluginHost]) {
@@ -1005,7 +1008,7 @@ pub fn sort_plugin_hosts(hosts: &mut [PluginHost]) {
     });
 }
 
-/// 本地主机不因新增批量入口改变原排序规则。
+/// The sorting order of the local host remains unchanged despite the addition of new batch entries.
 ///
 /// @author kongweiguang
 pub fn sort_local_hosts(hosts: &mut [ManagedLocalHost]) {
@@ -1018,7 +1021,7 @@ pub fn sort_local_hosts(hosts: &mut [ManagedLocalHost]) {
 }
 
 impl HostManagementService {
-    /// 只读用例不默认装配凭据写入，避免测试或只读场景触碰 Vault。
+    /// Read-only use cases do not automatically include credential writing, to prevent testing or read-only scenarios from accessing the Vault.
     ///
     /// @author kongweiguang
     pub fn new(repository: Arc<dyn HostManagementRepository>) -> Self {
@@ -1032,7 +1035,7 @@ impl HostManagementService {
         }
     }
 
-    /// 默认保留可注入 Vault 的测试路径；生产组合根另行注入原子清理端口。
+    /// By default, test paths that can be injected into the Vault are retained. Production configuration files, on the other hand, contain separate ports for atomic cleanup purposes.
     ///
     /// @author kongweiguang
     pub fn with_credentials(
@@ -1049,10 +1052,12 @@ impl HostManagementService {
         }
     }
 
-    /// 组合根注入冻结启用视图，使主机和协议门禁共享同一份插件启停快照。
+    /// The combined root injection freeze feature enables shared snapshots between the host and the protocol gate. This allows both the host and the protocol gate to use the same plugin startup/shutdown snapshot.
     ///
-    /// 缺省不注入时查询一律放行，保证大量测试构造点和离线工具无需装配插件系统；
-    /// 但生产组合根必须注入，否则禁用 SSH/SFTP 等插件后仍能新建连接。
+    /// By default, queries are allowed even when no data is injected, ensuring that a large number
+    /// of test scenarios and offline tools can be executed without the need for any plugin systems.
+    /// However, in production environments, certain values must be injected explicitly; otherwise,
+    /// even after disabling plugins like SSH/SFTP, new connections can still be established.
     ///
     /// @author kongweiguang
     pub fn with_plugins(mut self, plugins: Arc<PluginRegistry>) -> Self {
@@ -1060,10 +1065,12 @@ impl HostManagementService {
         self
     }
 
-    /// 将连接协议映射到主机配置类型后查询冻结启用视图。
+    /// After mapping the connection protocols to the host configuration types, query the frozen/enabled views.
     ///
-    /// 禁用只影响新建连接：已有主机配置和运行中的会话继续保留，避免把启停状态
-    /// 误当成数据删除；未注入 registry 时保持原行为返回 true。
+    /// Disabling only affects newly established connections: Existing host configurations and
+    /// ongoing sessions will continue to be retained, avoiding the misconception that the status
+    /// change is due to data deletion. If no changes are made to the registry, the original
+    /// behavior is maintained, returning true.
     ///
     /// @author kongweiguang
     pub fn protocol_enabled(&self, protocol: RemoteProtocol) -> bool {
@@ -1080,10 +1087,12 @@ impl HostManagementService {
         plugins.host_type_enabled(configuration_type)
     }
 
-    /// 按配置中保存的 provider 与类型定位主机贡献，再查询归属单元是否启用。
+    /// Determine the host contributions based on the provided provider and type information. Then, check whether the associated unit is enabled.
     ///
-    /// 同时比较 provider 和 type，避免外部插件复用内置类型键时被错误放行；
-    /// 未注入 registry 时视为可用，供测试和离线工具保持轻量装配。
+    /// It also compares the `provider` and `type` values to prevent incorrect activation when
+    /// external plugins reuse built-in type keys. If no value is injected into the registry, it is
+    /// still considered available, allowing for lightweight configuration in testing and offline
+    /// scenarios.
     ///
     /// @author kongweiguang
     pub fn plugin_host_enabled(&self, host: &PluginHost) -> bool {
@@ -1093,7 +1102,7 @@ impl HostManagementService {
         }
     }
 
-    /// 生产仓储和 Vault 必须共享同一锁域，避免配置引用与密文删除交错。
+    /// Production storage systems and Vault must share the same lock domain, to avoid conflicts between configuration updates and ciphertext deletion operations.
     ///
     /// @author kongweiguang
     pub fn with_credential_cleanup(mut self, cleanup: Arc<dyn HostCredentialCleanup>) -> Self {
@@ -1101,7 +1110,7 @@ impl HostManagementService {
         self
     }
 
-    /// 本地环境与主机编辑凭据共享同一个 Vault 解析器，目录读取仍无需接触秘密。
+    /// The local environment and the host use the same vault resolver for sharing credentials. This means that directory access still doesn’t require any contact with secrets.
     ///
     /// @author kongweiguang
     pub fn with_local_environment_resolver(
@@ -1112,17 +1121,18 @@ impl HostManagementService {
         self
     }
 
-    /// 判断当前服务是否已装配 Vault 解析器，供 UI 区分生产解密与无 Vault 测试夹具。
+    /// Determine whether the current service is equipped with a Vault parser, afin that the UI can distinguish between production decryption scenarios and those that do not require the use of a Vault.
     ///
     /// @author kongweiguang
     pub fn can_resolve_credentials(&self) -> bool {
         self.local_environment_resolver.is_some()
     }
 
-    /// 编辑已有主机时按主机当前快照解密已保存的密码、私钥正文与口令供表单回显。
+    /// When editing an existing host, decrypt the saved password, private key text, and password based on the current snapshot of the host for form display purposes.
     ///
-    /// 没有任何凭据引用的主机直接返回空快照，不触碰 Vault；所有明文均包装在
-    /// `Zeroizing` 中，由调用方在表单关闭或替换时立即清除。
+    /// Hosts that have no credentials associated with them will directly return an empty snapshot,
+    /// without touching the Vault. All plaintext data is encapsulated within `Zeroizing`, and is
+    /// immediately cleared by the caller when the form is closed or replaced.
     ///
     /// @author kongweiguang
     pub async fn load_editable_credentials(
@@ -1226,38 +1236,38 @@ impl HostManagementService {
         Ok(credentials)
     }
 
-    /// 返回主机目录的稳定预排序零克隆视图；目录损坏会回到调用方显示错误，而非部分成功。
+    /// Return a stable, pre-sorted view of the host directory, with no clones involved. If the directory is damaged, an error will be reported by the caller, rather than only some operations being successful.
     ///
     /// @author kongweiguang
     pub async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
         self.repository.list_hosts().await
     }
 
-    /// 一次取得侧栏所需的远程、扩展和本地主机预排序零克隆快照。
+    /// Obtain the required remote, extended, and local host pre-sorted zero-clone snapshots for the sidebar at once.
     ///
     /// @author kongweiguang
     pub async fn list_catalog(&self) -> AppResult<Arc<HostCatalogSnapshot>> {
         self.repository.list_catalog().await
     }
 
-    /// 在编辑前按稳定 ID 刷新单条主机，供外部文件变更后的安全重载使用。
+    /// Before editing, refresh each host by using its stable ID. This ensures that the host is updated safely after any changes are made to the external files.
     pub async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
         self.repository.load_host(host_id).await
     }
 
-    /// 扩展主机按现有目录预排序零克隆视图返回，包括保留原文的不可用提供方。
+    /// The extended host list is sorted based on the existing directories. The “Zero Clones” view also returns results, including those unavailable providers that retain their original status.
     ///
     /// @author kongweiguang
     pub async fn list_plugin_hosts(&self) -> AppResult<Arc<[PluginHost]>> {
         self.repository.list_plugin_hosts().await
     }
 
-    /// 执行前重读同一主机，确保外部配置变更不会被旧视图覆盖。
+    /// Reread the instructions before execution to ensure that any changes to external configurations are not overwritten by previous settings.
     pub async fn load_plugin_host(&self, host_id: &HostId) -> AppResult<Option<PluginHost>> {
         self.repository.load_plugin_host(host_id).await
     }
 
-    /// 公共字段和分组先在用例层核对，配置 codec 与最终 CAS 由仓储负责。
+    /// Public fields and groups are first checked at the use case level. The configuration of codec and the final CAS are handled by the storage system.
     pub async fn save_plugin_host(
         &self,
         mut draft: PluginHostDraft,
@@ -1292,7 +1302,7 @@ impl HostManagementService {
             .await
     }
 
-    /// 安全复制只重用非秘密连接与显示选项，同时复制有效主机默认值以免意外改变操作习惯。
+    /// Secure replication only reuses non-secret connections and display options. It also copies the default values of valid hosts to prevent any unexpected changes in operating habits.
     ///
     /// @author kongweiguang
     pub async fn draft_for_copy(&self, source_id: &HostId, name: String) -> AppResult<HostDraft> {
@@ -1330,7 +1340,7 @@ impl HostManagementService {
         })
     }
 
-    /// 只有 host 文件删除结果已确认后才检查并清理引用；未知结果绝不触碰 vault。
+    /// Only after the deletion of the host files is confirmed can we check and clean up any references to those files. In cases where the results are uncertain, the vault should never be touched at all.
     pub async fn delete_host(
         &self,
         host_id: &HostId,
@@ -1357,7 +1367,7 @@ impl HostManagementService {
         })
     }
 
-    /// 先归一化备注与协议能力，再校验并执行 host CAS，保持 SFTP-only 配置与运行语义一致。
+    /// First, normalize the remarks and protocol specifications. Then, verify and execute the host CAS process. Ensure that the SFTP-only configuration is consistent with the actual operating conditions.
     ///
     /// @author kongweiguang
     pub async fn save_host(
@@ -1368,7 +1378,7 @@ impl HostManagementService {
         draft.note = normalize_host_note(draft.note);
         normalize_protocol_host_options(&mut draft);
         validate_host_draft(&draft)?;
-        // 新建表单允许先分配稳定 ID，以便先把秘密写入以该 ID 派生的 vault 引用。
+        // Creating a new form allows for the assignment of stable IDs in advance, enabling the secret to be stored in the vault referenced by that ID.
         let host_id = draft.id.take().unwrap_or_default();
         if kerminal_domain::preferences::ConfigDocumentPath::Host(host_id.as_str().to_owned())
             .relative_path()
@@ -1390,7 +1400,7 @@ impl HostManagementService {
             .await
     }
 
-    /// 只把已存在的远端或本地主机移到指定分组；None 表示未分组，最终 CAS 由仓储保证。
+    /// Only those existing remote or local hosts that are part of a specified group will be moved there. “None” indicates that no group is assigned to these hosts, and the final CAS value will be determined by the storage system.
     ///
     /// @author kongweiguang
     pub async fn move_host_to_group(
@@ -1404,7 +1414,7 @@ impl HostManagementService {
             .await
     }
 
-    /// 兼容旧调用方的错误返回；未知结果仍以 OutcomeUnknown 返回，但旧接口不提供恢复令牌。
+    /// Supports returning errors in a way that is compatible with older callers. Unknown results will still be returned as “OutcomeUnknown”. However, older APIs do not provide a mechanism for retrieving recovery tokens.
     ///
     /// @author kongweiguang
     pub async fn save_host_with_credentials(
@@ -1423,7 +1433,7 @@ impl HostManagementService {
         }
     }
 
-    /// 归一化备注与协议能力后复核写门禁并执行凭据 CAS；未知结果保留显式读回材料。
+    /// After normalizing the remarks and protocol capabilities, recheck and write the gate information, and execute the credentials CAS; for unknown results, retain the explicit read-back materials.
     ///
     /// @author kongweiguang
     pub async fn save_host_with_credentials_recoverable(
@@ -1499,7 +1509,7 @@ impl HostManagementService {
             .map(|change| credential_components(&draft, change.slot()))
             .collect::<AppResult<Vec<_>>>()?;
 
-        // 先拒绝已知只读恢复态，避免无谓密封凭据；随后保存仍由 host CAS 最终裁决。
+        // First, reject any known read-only recovery states to avoid unnecessary sealing of credentials. Finally, the decision remains up to the host CAS for final approval.
         self.repository.ensure_host_writable().await?;
 
         let baseline_revision = expected_revision.clone();
@@ -1628,7 +1638,7 @@ impl HostManagementService {
         )))
     }
 
-    /// 只在调用方完成同一 HostId 的显式读回后调用；本用例再读一次并扫描全量引用后清理候选。
+    /// It is called only after the caller completes the explicit read-back of the same HostId. In this use case, it reads again and scans all references before clearing the candidates.
     ///
     /// @author kongweiguang
     pub async fn recover_unknown_host_save(
@@ -1653,7 +1663,7 @@ impl HostManagementService {
             .await)
     }
 
-    /// 在已知未发布的失败路径中尽力清理本次 ref；未知结果必须改走保留令牌的显式恢复用例。
+    /// Try to clean up the current ref among the known unpublished failed paths. For unknown results, it is necessary to proceed with the explicit recovery use case that involves retaining tokens.
     ///
     /// @author kongweiguang
     async fn remove_unpublished(
@@ -1673,7 +1683,7 @@ impl HostManagementService {
             .await
     }
 
-    /// 先全量读取 host 引用，再只删除本次主机创建或替换的候选；读取或删除不确定时报告 Deferred。
+    /// First, read all the candidates referenced by the host. Then, only those candidates created or replaced during this process will be removed. If it’s uncertain whether a candidate should be read or removed, then report it as “Deferred”.
     ///
     /// @author kongweiguang
     async fn cleanup_unreferenced_references(
@@ -1712,7 +1722,7 @@ impl HostManagementService {
         add_deferred(cleanup, remaining)
     }
 
-    /// CAS 已提交后确认所有主机引用均有覆盖，未知插件或读取失败时保留旧凭据。
+    /// After the CAS submission is completed, it is confirmed that all host references have been covered. In case of any failures due to unknown plugins or read operations, old credentials will be retained.
     ///
     /// @author kongweiguang
     async fn cleanup_old(
@@ -1744,7 +1754,7 @@ impl HostManagementService {
         add_deferred(cleanup, remaining)
     }
 
-    /// 生产使用原子端口；内存及故障注入仓储保留独立 Vault 路径以验证失败传播。
+    /// Atomic ports are used for production purposes; memory and fault injection resources are stored under separate vault paths, allowing verification of failure propagation.
     ///
     /// @author kongweiguang
     async fn cleanup_credential_candidates(
@@ -1785,12 +1795,12 @@ impl HostManagementService {
         add_deferred(CredentialCleanupStatus::Complete, remaining)
     }
 
-    /// 返回分组与整文件 revision，供分组弹窗按 CAS 保存。
+    /// Returns the revisions for both individual groups and entire files, allowing the group windows to be saved using CAS.
     pub async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         self.repository.load_groups().await
     }
 
-    /// 创建或重命名一个分组；删除由原子迁移用例单独处理。
+    /// Create or rename a group; delete those that are handled separately by individual migration use cases.
     pub async fn save_group(
         &self,
         mut draft: HostGroupDraft,
@@ -1812,7 +1822,7 @@ impl HostManagementService {
         self.repository.save_group(draft, expected_revision).await
     }
 
-    /// 固定本地和远程主机的完整 revision 集合，避免分组事务漏掉并发编辑。
+    /// It maintains a complete collection of revisions for both local and remote hosts, ensuring that group transactions are not affected by simultaneous edits.
     ///
     /// @author kongweiguang
     pub async fn delete_group(
@@ -1889,8 +1899,9 @@ impl HostManagementService {
             .await
     }
 
-    /// 固定全部主机 revision 后在一个 journal 事务中删除分组及组内所有主机，
-    /// 仅在配置事务确认完成后再清理已无引用的 vault 凭据。
+    /// After fixing all host revisions, delete the group and all hosts within the group from one
+    /// journal transaction. Only after the configuration transaction is confirmed can the vault
+    /// credentials that are no longer referenced be cleared.
     ///
     /// @author kongweiguang
     pub async fn delete_group_and_hosts(
@@ -1971,7 +1982,7 @@ impl HostManagementService {
     }
 }
 
-/// 从 Vault 解析密码类凭据并核对材料类型，避免把私钥字节当作密码回显。
+/// Parses password-type credentials from the Vault and verifies the type of data involved, to prevent private keys from being displayed as part of the password input.
 ///
 /// @author kongweiguang
 async fn resolve_password_secret(
@@ -1985,7 +1996,7 @@ async fn resolve_password_secret(
     }
 }
 
-/// 从 Vault 解析私钥口令并核对材料类型，确保口令槽位与 Vault 条目一致。
+/// Parses the private key password from the Vault, and verifies the type of material involved. Ensures that the password corresponds accurately to the entries stored in the Vault.
 ///
 /// @author kongweiguang
 async fn resolve_passphrase_secret(
@@ -1999,7 +2010,7 @@ async fn resolve_passphrase_secret(
     }
 }
 
-/// 将 Vault 中的私钥字节按 UTF-8 转为零化文本供多行输入框回显，编码失败时立即清零原始字节。
+/// The private key bytes in the Vault are converted to encoded text in UTF-8 format, so that they can be displayed in multi-line input fields. If the encoding fails, the original bytes will be reset immediately.
 ///
 /// @author kongweiguang
 async fn resolve_private_key_secret(
@@ -2020,7 +2031,7 @@ async fn resolve_private_key_secret(
     }
 }
 
-/// 复制认证时保留用户选择的模式和密钥路径，但不泄漏任何源 host 的 vault 引用。
+/// When performing replication authentication, the mode and key path selected by the user are retained. However, any references to the source hosts are not disclosed.
 fn authentication_without_credentials(
     authentication: Option<SshAuthentication>,
 ) -> Option<SshAuthentication> {
@@ -2037,8 +2048,10 @@ fn authentication_without_credentials(
     }
 }
 
-/// 隐藏选项保留有效历史值；失效草稿投影为规范默认，避免保存不可重读的配置。
-/// SFTP-only 的旧 enabled=false 仅在显式保存时归一化，RDP 全屏尺寸不参与窗口校验。
+/// The “Hide” option retains the valid historical values. Inactive drafts are set to the default
+/// value as specified by the rules, to avoid saving configurations that cannot be redone. The
+/// “SFTP-only” option’s state is set to “disabled” unless explicitly specified. The full-screen
+/// size of RDP connections is not considered during window validation.
 /// @author kongweiguang
 fn normalize_protocol_host_options(draft: &mut HostDraft) {
     if draft.protocol == RemoteProtocol::Sftp {
@@ -2067,7 +2080,7 @@ fn normalize_protocol_host_options(draft: &mut HostDraft) {
     }
 }
 
-/// 只校验 SFTP 的持久字段形状；关闭 SSH 文件能力时可用它判断是否沿用旧值。
+/// Only the shape of the persistent fields in SFTP is verified. When the SSH file functionality is disabled, this method can be used to determine whether to use the old values or not.
 /// @author kongweiguang
 fn sftp_options_are_valid(options: &HostSftpOptions) -> bool {
     options.local_start_directory.as_ref().is_none_or(|path| {
@@ -2083,7 +2096,7 @@ fn sftp_options_are_valid(options: &HostSftpOptions) -> bool {
             .is_none_or(|concurrency| (1..=8).contains(&concurrency))
 }
 
-/// SSH 专属终端值只在 SSH 主机启用，其他协议无效的隐藏值投影为空配置。
+/// The SSH-specific terminal value is only available on SSH-enabled hosts. For hosts using other protocols, this field will be set to empty.
 /// @author kongweiguang
 fn terminal_options_are_valid(options: &HostTerminalOptions) -> bool {
     options.term.as_ref().is_none_or(|term| {
@@ -2101,7 +2114,7 @@ fn terminal_options_are_valid(options: &HostTerminalOptions) -> bool {
         })
 }
 
-/// 校验认证枚举变体是否与声明的认证模式一致，供目标主机与跳板配置共用同一规则。
+/// Verifies that the authenticated enumeration variants match the declared authentication mode. This ensures that the same rules are applied both to the target host and the jump server configurations.
 ///
 /// @author kongweiguang
 fn authentication_matches_mode(
@@ -2126,7 +2139,7 @@ fn authentication_matches_mode(
     )
 }
 
-/// 在私钥认证槽位上原地替换私钥或口令引用，统一目标主机与跳板机的模式一致性检查。
+/// Replace the private key or password reference in the private key authentication slot. Ensure that the configuration on the target host matches that of the jump server.
 ///
 /// @author kongweiguang
 fn apply_private_key_slot(
@@ -2161,7 +2174,7 @@ fn apply_private_key_slot(
     Ok(())
 }
 
-/// 校验连接与协议专属高级选项，避免保存后由不同平台以不一致的默认值解释配置。
+/// This is a specialized advanced option for verifying connections and protocols. It helps prevent issues where configurations are saved on one platform, but interpreted differently on another platform due to inconsistent default values.
 ///
 /// @author kongweiguang
 fn validate_host_draft(draft: &HostDraft) -> AppResult<()> {
@@ -2305,7 +2318,7 @@ fn validate_host_draft(draft: &HostDraft) -> AppResult<()> {
     Ok(())
 }
 
-/// 只接受绝对 POSIX 目录并拒绝父目录跳转，确保默认路径不会被解释为另一目标。
+/// It only accepts absolute POSIX directories, and rejects any attempts to navigate through parent directories. This ensures that the default path never becomes another target.
 ///
 /// @author kongweiguang
 pub(super) fn valid_remote_start_directory(path: &str) -> bool {
@@ -2315,7 +2328,7 @@ pub(super) fn valid_remote_start_directory(path: &str) -> bool {
         && path.split('/').all(|segment| segment != "..")
 }
 
-/// 判断主机输入标签是否占用串口保留键，供用例和基础设施适配器共享同一规则。
+/// Determine whether the host input tag occupies the serial port reserved key, so that use cases and infrastructure adapters can share the same rules.
 ///
 /// @author kongweiguang
 pub fn is_reserved_serial_host_tag(tag: &str) -> bool {
@@ -2333,7 +2346,7 @@ pub fn is_reserved_serial_host_tag(tag: &str) -> bool {
     .any(|reserved| key.eq_ignore_ascii_case(reserved))
 }
 
-/// 仅对最终提交状态要求已保存代理密码带用户名，允许先清除旧的无效引用。
+/// Only for the final submission state, it is required that the saved proxy password includes both the username. It is also allowed to remove any outdated or invalid references first.
 fn validate_proxy_credential_association(draft: &HostDraft) -> AppResult<()> {
     if draft
         .route
@@ -2346,7 +2359,7 @@ fn validate_proxy_credential_association(draft: &HostDraft) -> AppResult<()> {
     Ok(())
 }
 
-/// 限制分组文件中的稳定 ID 字符集，避免 UI 创建后无法安全映射 TOML 结构。
+/// Limit the set of stable ID characters used in group files, to prevent issues where the UI cannot safely map the TOML structure after creation.
 fn is_safe_group_id(value: &str) -> bool {
     !value.is_empty()
         && value != "."
@@ -2357,7 +2370,7 @@ fn is_safe_group_id(value: &str) -> bool {
 }
 
 impl HostCredentialChange {
-    /// 暴露本次变更的槽位，使组合用例在写入 vault 之前完成唯一性和协议校验。
+    /// Expose the slot where this change occurred, ensuring that the combination of use cases completes uniqueness and protocol verification before writing to the vault.
     fn slot(&self) -> HostCredentialSlot {
         match self {
             Self::Replace { slot, .. } | Self::Clear { slot } => *slot,
@@ -2365,7 +2378,7 @@ impl HostCredentialChange {
     }
 }
 
-/// 按协议、认证模式和路由位置解析兼容 ref 组件，代理密码使用独立 host 级 scope。
+/// The compatibility of the ref component is determined based on the agreement, authentication mode, and routing location. The proxy password is managed at the host-level scope.
 fn credential_components(
     draft: &HostDraft,
     slot: HostCredentialSlot,
@@ -2443,7 +2456,7 @@ fn credential_components(
     Ok((kind, material, base_scope))
 }
 
-/// 读取目标跳板的认证模式并绑定 jump-N scope，避免 UI 顺序调整时写错凭据。
+/// Read the authentication information for the target jump server, and bind it to the jump-N scope. This helps prevent errors in credentials during UI sequence adjustments.
 fn jump_credential_components(
     draft: &HostDraft,
     index: usize,
@@ -2467,13 +2480,13 @@ fn jump_credential_components(
     ))
 }
 
-/// 每次替换生成兼容格式的唯一 scope，避免 CAS 失败覆盖现有引用指向的密文。
+/// Each time there is a replacement, it’s necessary to generate a unique scope that is compatible with the existing format. This ensures that any CAS failures won’t cause the existing ciphertext references to be overwritten.
 fn unique_scope(base_scope: &str) -> AppResult<CredentialScope> {
     CredentialScope::parse(&format!("{base_scope}-{}", Uuid::new_v4().simple()))
         .map_err(|_| AppError::invalid("无法生成凭据引用作用域"))
 }
 
-/// 把新 ref 或清除操作应用到目标、代理或跳板草稿；未修改的 key path/passphrase 保持不变。
+/// Apply the new reference or cleanup operations to the target, proxy, or jumpbox drafts. The unmodified key paths/passphrases remain unchanged.
 fn apply_credential_reference(
     draft: &mut HostDraft,
     slot: HostCredentialSlot,
@@ -2490,7 +2503,7 @@ fn apply_credential_reference(
             proxy.password = reference;
         }
         HostCredentialSlot::TargetPassword => {
-            // 目标凭据槽位必须与当前认证模式一致，避免 NoAuth/Agent 被写入密码引用。
+            // The target credential slot must match the current authentication mode. This ensures that NoAuth/Agent modes are not used to store passwords.
             if draft.authentication_mode != HostAuthenticationMode::Password {
                 return Err(AppError::invalid("凭据字段与认证模式不匹配"));
             }
@@ -2514,7 +2527,7 @@ fn apply_credential_reference(
                 .get_mut(index)
                 .ok_or_else(|| AppError::not_found("凭据所属跳板不存在"))?;
             if slot == HostCredentialSlot::JumpPassword(index) {
-                // 跳板密码同样只允许写入 Password 模式，防止 NoAuth 保留旧凭据引用。
+                // The jumpstart password also only allows writing in the Password format. This prevents NoAuth from retaining references to old credentials.
                 if jump.authentication_mode != HostAuthenticationMode::Password {
                     return Err(AppError::invalid("凭据字段与认证模式不匹配"));
                 }
@@ -2534,7 +2547,7 @@ fn apply_credential_reference(
     Ok(())
 }
 
-/// 公开收集单台已解析远端主机的所有 vault 引用，供基础设施在级联删除分组后复用同一引用提取口径。
+/// Publicly collect all vault references associated with each parsed remote host. This allows the infrastructure to reuse the same references after cascading deletions.
 ///
 /// @author kongweiguang
 pub fn collect_managed_host_credential_references(host: &ManagedHost) -> Vec<CredentialRef> {
@@ -2544,7 +2557,7 @@ pub fn collect_managed_host_credential_references(host: &ManagedHost) -> Vec<Cre
         .collect()
 }
 
-/// 收集 host 与路由内的所有 vault ref，清理时使用完整目录扫描防止删去共享引用。
+/// Collect all vault references related to hosts and routes. During cleanup, use full directory scanning to ensure that no shared references are lost.
 fn collect_host_references(host: &ManagedHost) -> std::collections::HashSet<String> {
     let mut references = std::collections::HashSet::new();
     add_authentication_references(&mut references, &host.authentication);
@@ -2565,7 +2578,7 @@ fn collect_host_references(host: &ManagedHost) -> std::collections::HashSet<Stri
     references
 }
 
-/// 将单个认证值中的 opaque vault ref 追加到集合，避免闭包长期占用可变借用。
+/// Add the opaque vault ref from a single authentication value to the collection, to prevent closures from occupying variable borrows for too long.
 fn add_authentication_references(
     references: &mut std::collections::HashSet<String>,
     authentication: &Option<SshAuthentication>,

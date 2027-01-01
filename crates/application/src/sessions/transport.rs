@@ -1,4 +1,4 @@
-//! 由本地 PTY、SSH channel 或容器 exec 提供的已拥有异步 I/O。
+//! It utilizes asynchronous I/O capabilities provided by local PTYs, SSH channels, or container exec commands.
 //!
 //! @author kongweiguang
 
@@ -17,23 +17,25 @@ use tokio_util::sync::CancellationToken;
 use crate::{AppError, AppResult};
 use kerminal_domain::sessions::SessionTarget;
 
-/// 未能交付 session transport 时仍需由 SessionManager 回收的资源 owner。
+/// When the session transport cannot be delivered, the resource owner still needs to be reclaimed by the SessionManager.
 ///
 /// @author kongweiguang
 #[async_trait]
 pub trait SessionOpenCleanupOwner: Send + Sync {
-    /// 在共享绝对 deadline 内关闭本次 open 已取得的资源，超时后必须继续持有句柄供后续重试。
+    /// Close the resources obtained from this open within the shared absolute deadline. If the timeout occurs, it is necessary to continue holding the handle for subsequent retries.
     ///
-    /// owner 仅关闭资源，不提供会话退出状态；重复调用必须安全，且不得关闭 provider 共享连接。
+    /// The owner only closes the resource, without providing a session exit status. Repeated calls must be handled securely, and the shared connections of the provider should not be closed.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: Instant) -> AppResult<()>;
 }
 
-/// SessionTransportFactory 在资源回收失败时返回主错误和可重试 cleanup owner。
+/// The SessionTransportFactory returns the main error and allows for retrial of the cleanup process when the resource reclaiming fails.
 ///
-/// cleanup 为 None 表示没有取得需要保留的资源，或 provider 已完成清理；Some 表示 manager
-/// 必须接管 owner，直到 `close_until` 成功后才能释放同一 session slot。
+/// If “cleanup” is set to None, it means that no resources need to be retained, or the provider has
+/// already completed its cleanup tasks. If it is set to Some, it indicates that the manager must
+/// take over as the owner until `close_until` is successful. Only then can the session slot be
+/// released.
 ///
 /// @author kongweiguang
 #[must_use = "open cleanup owners must be retained by SessionManager"]
@@ -43,7 +45,7 @@ pub struct SessionTransportOpenError {
 }
 
 impl SessionTransportOpenError {
-    /// 构造没有待回收资源的失败，例如目标校验失败或 provider 已同步完成 rollback。
+    /// Failed to construct resources that need to be reclaimed. For example, target verification failed or the provider has completed the rollback process.
     ///
     /// @author kongweiguang
     pub fn new(error: AppError) -> Self {
@@ -53,7 +55,7 @@ impl SessionTransportOpenError {
         }
     }
 
-    /// 返回 primary error 并交付唯一 cleanup owner，避免把活动资源藏进错误 source 后丢失句柄。
+    /// Return the primary error and assign it to a unique cleanup owner, to prevent losing the handle after hiding active resources in the error source.
     ///
     /// @author kongweiguang
     pub fn with_cleanup(error: AppError, cleanup: Arc<dyn SessionOpenCleanupOwner>) -> Self {
@@ -63,7 +65,7 @@ impl SessionTransportOpenError {
         }
     }
 
-    /// 把主错误与可选 owner 一起交给 SessionManager，由同一 session ID 登记和重试回收。
+    /// Hand over the primary error and the optional owner to SessionManager. They will be registered and reattempted for reclaiming through the same session ID.
     ///
     /// @author kongweiguang
     pub fn into_parts(self) -> (AppError, Option<Arc<dyn SessionOpenCleanupOwner>>) {
@@ -72,7 +74,7 @@ impl SessionTransportOpenError {
 }
 
 impl From<AppError> for SessionTransportOpenError {
-    /// 让未取得资源的早退仍可直接使用 `?`，同时保持错误类别不变。
+    /// Those who have not obtained the necessary resources can still use `?` to exit the system. At the same time, the error category remains unchanged.
     ///
     /// @author kongweiguang
     fn from(error: AppError) -> Self {
@@ -81,7 +83,7 @@ impl From<AppError> for SessionTransportOpenError {
 }
 
 impl std::fmt::Debug for SessionTransportOpenError {
-    /// 记录稳定主错误和 owner 是否存在，不格式化 owner 内部句柄或连接数据。
+    /// Record whether the stable master error exists and whether the owner is present. Do not format the internal handle or connection data of the owner.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -94,7 +96,7 @@ impl std::fmt::Debug for SessionTransportOpenError {
 }
 
 impl std::fmt::Display for SessionTransportOpenError {
-    /// 保留 primary AppError 的稳定公开文案，不对调用方暴露底层 endpoint 或资源 owner。
+    /// It is recommended to keep the stable and public documentation related to the primary AppError, without revealing the underlying endpoint or resource owner to the caller.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -103,7 +105,7 @@ impl std::fmt::Display for SessionTransportOpenError {
 }
 
 impl std::error::Error for SessionTransportOpenError {
-    /// 保留主错误根因；cleanup owner 由 `into_parts` 显式交给 manager，不藏入错误链。
+    /// The primary cause of the error remains intact. The cleanup task is explicitly handed over to the manager by `into_parts`; no errors are hidden within the error chain.
     ///
     /// @author kongweiguang
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
@@ -111,26 +113,26 @@ impl std::error::Error for SessionTransportOpenError {
     }
 }
 
-/// 已拆分的 owned stream 与 transport 生命周期控制。
+/// The lifecycle management of both “owned streams” and “transports” that have been split apart.
 ///
 /// @author kongweiguang
-/// reader/writer 的所有权转给唯一 SessionService，避免 SSH/UI/MCP 分别维护读写循环。
+/// The ownership of the reader/writer is now managed by SessionService, thereby eliminating the need for separate maintenance of read/write operations by SSH, UI, or MCP.
 pub struct SessionTransport {
     pub reader: Pin<Box<dyn AsyncRead + Send + 'static>>,
     pub writer: Pin<Box<dyn AsyncWrite + Send + 'static>>,
     pub control: Arc<dyn SessionTransportControl>,
-    /// Provider 已从显式目标或已验证连接配置确认的 shell 方言；未知时不允许拼接受管命令。
+    /// The provider has identified a shell dialect that meets the requirements of explicit targets or verified connection configurations. In cases where such dialects are unknown, the execution of related commands is not allowed.
     pub shell_dialect: RemoteShellDialect,
-    /// PTY adapter 可观察的本机 child PID；远端 channel 或不暴露进程号的 provider 留空。
+    /// PTY adapter: The local child PID that can be observed. For remote channels or providers whose process IDs are not exposed, leave the field empty.
     pub process_id: Option<u32>,
-    /// Provider 确认 hook 已准备或已注入；不代表 PTY 已送达首次 prompt marker。
+    /// The provider has confirmed that the hook is ready to be invoked, and has been injected into the system. However, this does not mean that the PTY has been successfully delivered, and the initial prompt markers have been generated.
     pub shell_integration_enabled: bool,
-    /// 仅与本次 bootstrap 配对的编辑协议 nonce；未经预先绑定的消息不具备能力证明。
+    /// It is a nonce associated with this bootstrap process. Messages that aren’t pre-bound to this nonce cannot provide proof of capability.
     pub shell_editing_nonce: Option<String>,
 }
 
 impl SessionTransport {
-    /// 从拆分后的异步 stream 组装 transport，统一 ownership 与关闭入口。
+    /// Assemble the transport from the split asynchronous streams, and establish unified ownership along with proper closures for the entry points.
     ///
     /// @author kongweiguang
     pub fn new<R, W, C>(reader: R, writer: W, control: C) -> Self
@@ -150,7 +152,7 @@ impl SessionTransport {
         }
     }
 
-    /// 标记 provider 已确认的 shell 语法，避免 workflow 调用方猜测远端默认 shell。
+    /// Mark the shell syntax that has been confirmed by the provider, to prevent the workflow caller from using the default remote shell.
     ///
     /// @author kongweiguang
     pub fn with_shell_dialect(mut self, shell_dialect: RemoteShellDialect) -> Self {
@@ -158,7 +160,7 @@ impl SessionTransport {
         self
     }
 
-    /// 附加 provider 实际取得的本机进程号，避免应用层按 shell 命令猜 PID。
+    /// The local process ID actually obtained by the additional provider. This prevents the application layer from attempting to guess the PID based on shell commands.
     ///
     /// @author kongweiguang
     pub fn with_process_id(mut self, process_id: Option<u32>) -> Self {
@@ -166,7 +168,7 @@ impl SessionTransport {
         self
     }
 
-    /// 记录 provider 已完成 shell hook bootstrap，供 runtime 状态区分未启用与尚未观测。
+    /// Recorded that the provider has completed the shell hook initialization process. This allows for clear distinction between cases where the feature is not enabled and those where it has not been observed yet.
     ///
     /// @author kongweiguang
     pub fn with_shell_integration_enabled(mut self, enabled: bool) -> Self {
@@ -174,7 +176,7 @@ impl SessionTransport {
         self
     }
 
-    /// 保留启动时独立生成的 nonce，以便 reader 拒绝旧连接或无关 Shell 的私有消息。
+    /// Retain the nonce generated during startup, so that the reader can reject old connections or private messages from unrelated shells.
     ///
     /// @author kongweiguang
     pub fn with_shell_editing_nonce(mut self, nonce: Option<String>) -> Self {
@@ -183,24 +185,24 @@ impl SessionTransport {
     }
 }
 
-/// transport 可声明的本地终端 resize 能力；应用端口不依赖 terminal 实现细节。
+/// The transport mechanism allows for the resizing of local terminals. The application port does not rely on any specific implementation details related to the terminal itself.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TerminalResizeCapability {
-    /// SSH、Unix PTY 及未声明能力的 transport 保持默认 Alacritty 策略。
+    /// SSH, Unix PTY, and transports that do not declare their capabilities follow Alacritty's default policies.
     #[default]
     Generic,
-    /// transport 确认使用 Windows 本地 ConPTY 的 viewport-growth 语义。
+    /// The transport system has confirmed that it uses Viewport-Growth semantic technology for local Windows environments.
     WindowsConPty,
 }
 
-/// PTY/channel 的 resize、退出等待和关闭能力。
+/// The ability to resize PTY/channels, handle exit situations, and close them properly.
 ///
 /// @author kongweiguang
 #[async_trait]
 pub trait SessionTransportControl: Send + Sync {
-    /// 资源正式发布时绑定应用会话身份；默认无操作，串口实现用它建立精确调试路由。
+    /// When the resource is officially released, it is bound to the application session identity. By default, no action is taken. The serial port is used to establish a precise debugging route.
     ///
     /// @author kongweiguang
     fn bind_session(
@@ -210,32 +212,36 @@ pub trait SessionTransportControl: Send + Sync {
     ) {
     }
 
-    /// 返回由实际 PTY 后端证明的 resize 能力；默认 generic 保护所有既有 adapter。
+    /// Returns the resize capability verified by the actual PTY backend. By default, the “generic” protection is applied to all existing adapters.
     ///
     /// @author kongweiguang
     fn terminal_resize_capability(&self) -> TerminalResizeCapability {
         TerminalResizeCapability::Generic
     }
 
-    /// 更新实际 transport 的窗口大小，保证 TUI 收到与网格一致的尺寸。
+    /// Update the window size of the actual transport interface, ensuring that the TUI receives dimensions that are consistent with those of the grid.
     async fn resize(&self, size: TerminalSize) -> AppResult<()>;
 
-    /// 独立观察本地 child 的退出，不等待 PTY 输出 EOF 或 I/O worker 回收。
+    /// Independently observe the exit of the local child process. Do not wait for PTY to output EOF or for the I/O worker to reclaim resources.
     ///
-    /// `Some` 只确认原生 child 状态；调用方仍须 drain 输出并通过 `wait_exit` 完成资源回收。
-    /// 默认 `None` 表示该协议没有独立 child 退出信号，应继续以 reader EOF 为准，避免远端
-    /// channel 的关闭语义被误套成本地进程语义。
+    /// `Some` only confirms the status of native children; the caller still needs to drain the
+    /// output and complete resource reclaiming through `wait_exit`. By default, `None` indicates
+    /// that this protocol does not have an independent child exit signal. Therefore, the reader EOF
+    /// should continue to be used as a criterion, to avoid misinterpretation of the remote
+    /// channel’s closing semantics as being equivalent to the local process’ semantics.
     ///
     /// @author kongweiguang
     async fn observe_child_exit(&self) -> AppResult<Option<SessionExitStatus>> {
         Ok(None)
     }
 
-    /// Native child 已退出后，只释放 PTY master/HPCON 并保留输出 reader drain。
+    /// After the Native Child exits, only the PTY master/HPCON is released; the output reader drain remains intact.
     ///
-    /// 该路径不能复用 `close_until`：用户主动关闭会终止进程树并允许结束态丢弃队列，
-    /// 而自然退出必须保留已确认后代输出。默认明确拒绝，避免实现了 child 观察却静默漏掉
-    /// 必需的 PTY 生命周期收口。
+    /// This path cannot be reused for `close_until`. If the user actively closes it, the process
+    /// tree will be terminated, and the queue of pending tasks will be discarded. In such cases,
+    /// it’s necessary to retain the output of confirmed child processes. By default, such requests
+    /// are explicitly rejected, to avoid situations where necessary PTY lifecycle operations are
+    /// overlooked, despite the child processes being actively monitored.
     ///
     /// @author kongweiguang
     async fn release_after_child_exit_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -244,12 +250,12 @@ pub trait SessionTransportControl: Send + Sync {
         ))
     }
 
-    /// 按调用方共享的绝对 deadline 关闭当前 PTY/channel，适配器负责保留超时后的清理所有权。
+    /// Close the current PTY/channel according to the absolute deadline set by the caller. The adapter is responsible for maintaining ownership of any cleanup actions that occur after the timeout.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: Instant) -> AppResult<()>;
 
-    /// 为普通单会话关闭提供有限默认预算；全局 shutdown 应直接传递其统一 deadline。
+    /// A limited default budget is provided for disabling regular single sessions; global shutdowns should directly pass along their unified deadline.
     ///
     /// @author kongweiguang
     async fn close(&self) -> AppResult<()> {
@@ -257,21 +263,23 @@ pub trait SessionTransportControl: Send + Sync {
             .await
     }
 
-    /// 等待 child/channel 最终退出状态，供 SessionInfo 和关闭流程确认回收。
+    /// Wait for the child/channel to exit completely, so that the SessionInfo and closing process can confirm the reclaim.
     async fn wait_exit(&self) -> AppResult<SessionExitStatus>;
 }
 
-/// 按显式目标建立一个 owned 终端通道的应用端口。
+/// Create an application port for a owned terminal channel based on the explicit target.
 ///
 /// @author kongweiguang
-/// 多协议 provider 在 desktop composition root 组合；该端口让 UI、MCP 和 Agent 共用同一创建路径。
+/// The multi-protocol provider is located within the desktop composition root directory. This port allows the UI, MCP, and Agent to share the same creation path.
 #[async_trait]
 pub trait SessionTransportFactory: Send + Sync {
-    /// 建立目标 transport；取消只释放本次新开的通道，不应关闭 provider 共享的连接。
+    /// Establish the target transport; cancel only the newly opened channels, and do not close the shared connections of the provider.
     ///
-    /// SessionManager 会保留此 future，直到其返回结果，不能因调用方取消而 drop 它。
-    /// Provider 返回错误前必须回收尚未交付的 PTY/channel；返回成功后 transport 的关闭所有权
-    /// 转交给 manager，即使创建请求已取消，manager 也会关闭迟到的成功结果。
+    /// SessionManager will retain this “future” until it returns a result. It cannot be dropped due
+    /// to the caller’s cancellation. The Provider must reclaim any undelivered PTY/channels before
+    /// returning an error. After a successful return, the ownership of the transport is transferred
+    /// to the manager. Even if the creation request is canceled, the manager will still close any
+    /// late-successful results.
     ///
     /// @author kongweiguang
     async fn open(
@@ -282,7 +290,7 @@ pub trait SessionTransportFactory: Send + Sync {
     ) -> Result<SessionTransport, SessionTransportOpenError>;
 }
 
-/// 把通用 transport 错误提升为应用边界统一可读的错误。
+/// Raised general transport errors as errors that are easily understandable across all application boundaries.
 ///
 /// @author kongweiguang
 pub fn io_transport_error(error: io::Error) -> crate::AppError {

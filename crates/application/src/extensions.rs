@@ -1,4 +1,4 @@
-//! 扩展页用例与目录、安装存储之间的边界。
+//! Boundary between the Extensions page use cases and the catalog/install store.
 //! @author kongweiguang
 
 use std::{
@@ -16,17 +16,17 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{AppError, AppResult};
 
-/// 官方目录地址是产品缺省值；设置留空时组合根也归一化为该地址。
+/// The official catalog URL is a product default; the composition root normalizes empty settings to this address.
 ///
-/// 放在应用层是为了让设置校验、组合根和界面共用同一个稳定常量，避免各层各自
-/// 复制字符串后出现“空值到底代表哪个源”的分歧。自定义源只需要替换运行期地址，
-/// 不改变目录 JSON 结构或安装记录格式。
+/// It lives in the application layer so settings validation, the composition root, and the UI share one stable constant,
+/// avoiding divergence over what an empty value means. Custom sources only replace the runtime address,
+/// without changing the catalog JSON structure or the install record format.
 ///
 /// @author kongweiguang
 pub const DEFAULT_PLUGIN_CATALOG_URL: &str =
     "https://github.com/kongweiguang/Kerminal-Plugins/releases/download/catalog-v1/catalog.json";
 
-/// 目录是宿主加载并校验后的只读投影；来源由当前配置的目录地址决定，不由条目声明。
+/// The catalog is a read-only projection loaded and validated by the host; its source is the configured catalog URL, not entry declarations.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginCatalog {
@@ -36,7 +36,7 @@ pub struct PluginCatalog {
     pub plugins: Vec<CatalogPlugin>,
 }
 
-/// 本地化文案保留目录原文，界面可按当前语言选择。
+/// Localized copy keeps the catalog original text; the UI picks by current language.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogPlugin {
@@ -52,7 +52,7 @@ pub struct CatalogPlugin {
     pub versions: Vec<CatalogVersion>,
 }
 
-/// 版本与资产绑定在同一份目录中，不能从界面拼接 URL。
+/// Versions and assets are bound in the same catalog; the UI must not assemble URLs itself.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogVersion {
@@ -64,7 +64,7 @@ pub struct CatalogVersion {
 }
 
 impl CatalogVersion {
-    /// 与清单校验共享 npm 范围语义，避免可安装版本被界面错误过滤。
+    /// Shares npm semver semantics with manifest validation so installable versions are not mis-filtered by the UI.
     pub fn compatible_with(&self, host_api: &str) -> AppResult<bool> {
         let requirement = node_semver::Range::parse(&self.api)
             .map_err(|_| AppError::invalid("插件目录 API 范围无效"))?;
@@ -73,7 +73,7 @@ impl CatalogVersion {
         Ok(requirement.satisfies(&version))
     }
 
-    /// 平台资产对应 Sidecar 包；完全访问只用于界面展示，不再限制运行能力。
+    /// Platform assets map to sidecar packages; full access is display-only and no longer gates runtime capability.
     pub fn requires_full_access(&self) -> bool {
         self.assets
             .iter()
@@ -81,7 +81,7 @@ impl CatalogVersion {
     }
 }
 
-/// 安装进度按阶段报告，完成状态由操作回执而非进度事件证明。
+/// Install progress is reported per phase; completion is proven by the operation receipt, not progress events.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InstallProgress {
     Preparing,
@@ -89,7 +89,7 @@ pub enum InstallProgress {
     Verifying,
     Publishing,
 }
-/// 由应用层创建进度通道，界面无需直接依赖运行时实现。
+/// The progress channel is created by the application layer so the UI does not depend on the runtime implementation.
 pub fn install_progress_channel() -> (
     watch::Sender<InstallProgress>,
     watch::Receiver<InstallProgress>,
@@ -97,7 +97,7 @@ pub fn install_progress_channel() -> (
     watch::channel(InstallProgress::Preparing)
 }
 
-/// 摘要和大小来自目录声明；目录不再验签，因此下载后仍必须按原始字节核对完整性。
+/// Digest and size come from catalog declarations; since catalogs are no longer signed, downloaded bytes must still be integrity-checked.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogAsset {
@@ -107,13 +107,13 @@ pub struct CatalogAsset {
     pub size: u64,
 }
 
-/// 目录身份锚点：来源地址、目录来源标识、序列与原始字节摘要共同证明用户看到的是哪一份目录。
+/// Catalog identity anchor: source URL, catalog origin, sequence, and raw-byte digest jointly prove which catalog the user saw.
 ///
-/// 摘要必须基于加载时的原始字节，而不是重新序列化后的结构体：字段顺序、空白等
-/// 排版差异都属于用户实际看到的同一份原文，重新序列化会把这些差异抹平，使
-/// “确认后目录已变化”无法被识别。`source_url` 额外绑定当前配置的目录地址，
-/// 防止两个来源恰好提供相同原文时，旧确认被拿到另一来源继续安装。
-/// 应用层只承载身份，摘要计算留在基础设施。
+/// The digest must be computed over the original bytes as loaded, not a re-serialized struct: field order and whitespace
+/// differences are part of the same document the user actually saw, and re-serialization would erase them so a
+/// post-confirmation catalog change goes undetected. `source_url` additionally binds the configured catalog URL,
+/// preventing a stale confirmation from being reused against a different source that happens to serve identical bytes.
+/// The application layer only carries identity; digest computation stays in infrastructure.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -121,15 +121,15 @@ pub struct CatalogIdentity {
     pub source_id: String,
     pub sequence: u64,
     pub raw_sha256: String,
-    /// 当前生效的目录地址；由基础设施在构造身份时写入，界面只做透传。
+    /// The currently effective catalog URL; written by infrastructure when constructing the identity, the UI only passes it through.
     pub source_url: String,
 }
 
 impl CatalogIdentity {
-    /// 由加载结果构造身份；调用方必须传入同一次加载的原文摘要，不能事后重新计算。
+    /// Construct the identity from a load result; the caller must pass the digest of the same load's original bytes, never recompute later.
     ///
-    /// 保留三参数构造是为了让不关心来源地址的测试替身继续可用；生产路径必须再调用
-    /// `with_source_url` 绑定实际地址，否则安装器会拒绝跨来源确认。
+    /// The three-parameter constructor is kept so test doubles that do not care about the source URL remain usable; production paths
+    /// must additionally call `with_source_url` to bind the actual address, otherwise the installer rejects cross-source confirmations.
     ///
     /// @author kongweiguang
     pub fn new(source_id: impl Into<String>, sequence: u64, raw_sha256: impl Into<String>) -> Self {
@@ -141,7 +141,7 @@ impl CatalogIdentity {
         }
     }
 
-    /// 绑定当前目录地址；地址是确认与安装之间的来源边界，不能由界面单独替换。
+    /// Bind the current catalog URL; the address is the source boundary between confirmation and install and cannot be replaced by the UI alone.
     ///
     /// @author kongweiguang
     pub fn with_source_url(mut self, source_url: impl Into<String>) -> Self {
@@ -150,10 +150,10 @@ impl CatalogIdentity {
     }
 }
 
-/// 刷新失败时可显示已加载缓存，并明确提示目录未更新。
+/// When refresh fails, the previously loaded cache may be shown with a clear notice that the catalog was not updated.
 ///
-/// 快照与身份一起传递，界面选择安装目标时才能把“用户看到的目录”冻结到确认动作；
-/// 只带结构体会让刷新竞态在确认期间静默换包。
+/// Snapshot and identity travel together so the UI can freeze "the catalog the user saw" into the confirmation when picking an install target;
+/// carrying only the struct would let a refresh race silently swap the package during confirmation.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -164,11 +164,11 @@ pub struct CatalogSnapshot {
     pub fetched_at: u64,
 }
 
-/// 安装目标只包含可验证身份，目录来源和下载地址由基础设施决定。
+/// Install targets carry verifiable identity only; catalog source and download URL are decided by infrastructure.
 ///
-/// `identity` 冻结确认时看到的目录；安装器在解析资产前必须按它重新读取当前来源
-/// 缓存，来源地址、目录已刷新到另一序列或另一份原文时返回冲突，要求用户重新确认
-/// 而不是静默换包。
+/// `identity` freezes the catalog seen at confirmation time; the installer must re-read the current source cache against it
+/// before resolving assets, returning a conflict when the source URL changed, the catalog refreshed to another sequence,
+/// or the original bytes differ — forcing the user to re-confirm instead of silently swapping packages.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -179,18 +179,18 @@ pub struct CatalogSelection {
     pub identity: CatalogIdentity,
 }
 
-/// 扩展页可安全消费的图标来源。
+/// Icon sources the Extensions page can safely consume.
 ///
-/// 应用层不依赖 GPUI，因此只区分“内置图标名”和“已验证 SVG 字节”两种事实；
-/// 图标名映射到具体 Kit 图标、SVG 如何着色和缩放都留给 UI。包内字节由基础
-/// 设施按已安装记录和包校验读取，界面线程不会直接访问插件目录。
+/// The application layer does not depend on GPUI, so it only distinguishes "built-in icon name" from "verified SVG bytes";
+/// mapping names to concrete Kit icons and coloring/scaling SVGs is left to the UI. In-package bytes are read by infrastructure
+/// against installed records with package validation; the UI thread never touches plugin directories directly.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExtensionIcon {
     Builtin(String),
     Svg(Arc<[u8]>),
 }
 
-/// 不同操作只表达用户意图，状态迁移由存储端核对当前权威快照或 `.pending/` 标记。
+/// Distinct operations express user intent only; state transitions are verified by the store against the authoritative snapshot or `.pending/` markers.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -198,11 +198,11 @@ pub enum ExtensionChange {
     Enable(PluginId),
     Disable(PluginId),
     Uninstall(PluginId),
-    /// 目录缺失的登记项只移除记录，不触碰 `data/` 与磁盘材料。
+    /// Registered entries whose directory is missing only have their record removed; `data/` and on-disk material are untouched.
     RemoveMissingRecord(PluginId),
 }
 
-/// 扩展页与验收入口消费的已安装插件只读投影，由 `plugins/*/`、`dev_links` 与 `state.toml` 联合推导。
+/// Read-only projection of installed plugins for the Extensions page and acceptance entry, derived jointly from `plugins/*/`, `dev_links`, and `state.toml`.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -213,7 +213,7 @@ pub struct InstalledPluginView {
     pub status: PluginInstallStatus,
 }
 
-/// 磁盘 `.pending/` 目录中等待下次启动收敛的操作投影。
+/// Projection of operations waiting in the on-disk `.pending/` directory for reconciliation at next startup.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -223,7 +223,7 @@ pub enum PendingPluginOperation {
     Remove,
 }
 
-/// 扩展页与验收入口的权威只读快照：同时提供 v3 `state.toml`、已安装插件、`.pending/` 变更与孤儿数据目录。
+/// Authoritative read-only snapshot for the Extensions page and acceptance entry: combines v3 `state.toml`, installed plugins, `.pending/` changes, and orphan data directories.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -234,77 +234,77 @@ pub struct ExtensionsOverview {
     pub orphan_data: BTreeSet<PluginId>,
 }
 
-/// 手动放入插件的只读观察结果；确认时用指纹绑定用户实际看到的目录内容。
+/// Read-only observation of manually dropped-in plugins; confirmation is bound by fingerprint to the directory content the user actually saw.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
 pub struct DropInInspection {
     pub id: PluginId,
     pub version: PluginVersion,
-    /// 名称按语言保留原文，界面自行选择；目录损坏或清单不可读时为空。
+    /// Names keep per-language original text for the UI to choose; empty when the directory is corrupt or the manifest unreadable.
     pub name: BTreeMap<String, String>,
-    /// 权限仅作描述；Sidecar 隐含的完全访问由基础设施追加。
+    /// Permissions are descriptive only; full access implied by sidecar is appended by infrastructure.
     pub permissions: Vec<String>,
-    /// 检查时目录的内容摘要；目录缺失或无法安全读取时为空，界面不能据此确认。
+    /// Content digest of the directory at inspection time; empty when the directory is missing or unreadable, in which case the UI must not confirm.
     pub fingerprint: Option<String>,
     pub enabled: bool,
-    /// 如实报告磁盘证据，不把损坏、缺失或旧运行时伪造成已就绪。
+    /// Report on-disk evidence faithfully; never fake corrupt, missing, or stale runtimes as ready.
     pub status: PluginInstallStatus,
 }
 
-/// 预检结果绑定待确认的文件摘要；权限字段仅用于界面展示，安装时不再校验授权。
+/// Preflight results bind the file digest pending confirmation; permission fields are for display only and are not re-authorized at install time.
 #[derive(Clone, Debug)]
 pub struct LocalPackageInspection {
     pub id: PluginId,
     pub version: PluginVersion,
     pub name: BTreeMap<String, String>,
-    /// 清单声明原样保留；Sidecar 追加 "full-access" 仅作展示。
+    /// Manifest declarations are kept verbatim; sidecar appends "full-access" for display only.
     pub permissions: Vec<String>,
     pub size: u64,
     pub sha256: String,
 }
 
-/// 实际提交后的操作回执；安装/更新/卸载/启停均需重启后生效。
+/// Operation receipt after actual commit; install/update/uninstall/enable-disable all take effect only after restart.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
 pub struct ExtensionReceipt {
     pub restart_required: bool,
-    /// 状态已提交但危险残留未删除；调用方仍须回读状态并明确展示清理问题。
+    /// State committed but dangerous residue not deleted; the caller must still re-read state and surface the cleanup problem explicitly.
     pub cleanup_warning: Option<AppError>,
 }
 
 #[async_trait]
 pub trait CatalogSource: Send + Sync + 'static {
-    /// 当前生效的目录地址；始终返回规范化后的实际 URL。
+    /// The currently effective catalog URL; always returns the normalized actual URL.
     ///
-    /// 空配置在构造时已经折叠为官方默认地址，因此这里不会返回空串：界面与安装身份
-    /// 都拿同一个实际地址比较，避免“空串=默认”的隐式规则在跨层传递中丢失。
+    /// Empty configuration is already folded into the official default at construction, so this never returns an empty string: the UI and install identity
+    /// compare against the same actual address, avoiding the implicit "empty means default" rule getting lost across layers.
     ///
     /// @author kongweiguang
     fn source_url(&self) -> String;
 
-    /// 切换目录地址；先按统一 URL 规则验证，成功才原子替换，失败保留旧来源。
+    /// Switch the catalog URL; validate with the unified URL rules first, replace atomically on success, keep the old source on failure.
     ///
-    /// 不提供静默 no-op 默认实现：不支持切源的实现必须显式报错，否则界面会把
-    /// “未切换”当成“已保存并应用”。空串表示回到官方默认地址。
+    /// No silent no-op default implementation: implementations that cannot switch sources must fail explicitly, otherwise the UI would treat
+    /// "not switched" as "saved and applied". An empty string means returning to the official default URL.
     ///
     /// @author kongweiguang
     fn set_source_url(&self, source_url: &str) -> AppResult<()>;
 
-    /// 读取当前来源上次加载成功的目录，缺失时返回 None。
+    /// Read the last successfully loaded catalog of the current source; returns None when missing.
     async fn cached(&self) -> AppResult<Option<CatalogSnapshot>>;
-    /// 只读取当前目录中指定的 README 地址，正文由调用方按不可信文本处理。
+    /// Read only README addresses present in the current catalog; the body must be treated as untrusted text by the caller.
     async fn readme(
         &self,
         id: &PluginId,
         cancellation: CancellationToken,
     ) -> AppResult<Option<String>>;
-    /// 按当前目录条目的 `icon_url` 获取并缓存图标字节。
+    /// Fetch and cache icon bytes by the `icon_url` of entries in the current catalog.
     ///
-    /// 只接受当前已加载目录提供的地址，界面不能传入任意 URL；实现必须限制
-    /// 响应大小、沿用共享 URL 契约并明确校验 SVG 字节，失败返回空而不是把
-    /// 不可渲染内容交给 UI。
+    /// Only accepts addresses provided by the currently loaded catalog — the UI cannot pass arbitrary URLs; implementations must bound
+    /// response size, follow the shared URL contract, and explicitly validate SVG bytes, returning empty on failure instead of handing
+    /// unrenderable content to the UI.
     ///
     /// @author kongweiguang
     async fn icon(
@@ -312,32 +312,32 @@ pub trait CatalogSource: Send + Sync + 'static {
         id: &PluginId,
         cancellation: CancellationToken,
     ) -> AppResult<Option<Arc<[u8]>>>;
-    /// 刷新失败不得覆盖缓存；支持取消网络读取。
+    /// Refresh failure must not overwrite the cache; network reads support cancellation.
     async fn refresh(&self, cancellation: CancellationToken) -> AppResult<CatalogSnapshot>;
 }
 
 #[async_trait]
 pub trait PluginPackageStore: Send + Sync + 'static {
-    /// 读取唯一权威状态，损坏或未知提交不能伪装为空状态。
+    /// Read the single authoritative state; corrupt or unknown commits must not masquerade as empty state.
     async fn state(&self) -> AppResult<PluginStoreState>;
-    /// 读取权威 v3 状态与磁盘已安装/待重启投影，供扩展页与验收入口消费。
+    /// Read the authoritative v3 state plus on-disk installed/pending-restart projection for the Extensions page and acceptance entry.
     ///
     /// @author kongweiguang
     async fn overview(&self) -> AppResult<ExtensionsOverview>;
-    /// 自行从受信目录重新解析选择，不能采纳界面给出的 URL 或摘要。
+    /// Re-resolve the selection from the trusted directory itself; never adopt URLs or digests supplied by the UI.
     async fn install_catalog(
         &self,
         selection: CatalogSelection,
         progress: watch::Sender<InstallProgress>,
         cancellation: CancellationToken,
     ) -> AppResult<ExtensionReceipt>;
-    /// 展示确认界面前先安全解包并校验，不能从文件名推测权限。
+    /// Safely unpack and validate before showing the confirmation UI; permissions must not be inferred from file names.
     async fn inspect_file(
         &self,
         path: PathBuf,
         cancellation: CancellationToken,
     ) -> AppResult<LocalPackageInspection>;
-    /// 确认后的本地文件仍需完整包校验，来源固定为 local。
+    /// A confirmed local file still undergoes full package validation, with the source fixed to local.
     async fn install_file(
         &self,
         path: PathBuf,
@@ -345,14 +345,14 @@ pub trait PluginPackageStore: Send + Sync + 'static {
         progress: watch::Sender<InstallProgress>,
         cancellation: CancellationToken,
     ) -> AppResult<ExtensionReceipt>;
-    /// 每个意图基于当前状态执行 CAS，不重放未知结果。
+    /// Each intent executes CAS against the current state; unknown results are never replayed.
     async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt>;
-    /// 只读列出手动放入的插件；目录缺失、损坏或旧运行时也必须如实报告，不能修改状态。
+    /// Read-only listing of manually dropped-in plugins; missing, corrupt, or stale-runtime directories must be reported faithfully without mutating state.
     async fn inspect_drop_ins(
         &self,
         cancellation: CancellationToken,
     ) -> AppResult<Vec<DropInInspection>>;
-    /// 确认必须绑定检查时的指纹；成功后更新 `state.enabled`，运行态在重启后生效。
+    /// Confirmation must bind the fingerprint captured at inspection time; on success `state.enabled` is updated and the runtime takes effect after restart.
     ///
     /// @author kongweiguang
     async fn confirm_drop_in(
@@ -360,13 +360,13 @@ pub trait PluginPackageStore: Send + Sync + 'static {
         id: PluginId,
         expected_fingerprint: String,
     ) -> AppResult<ExtensionReceipt>;
-    /// 数据删除是独立的显式操作，仓储核对插件生命周期与路径安全。
+    /// Data deletion is a separate explicit operation; the repository verifies plugin lifecycle and path safety.
     async fn delete_data(&self, id: PluginId) -> AppResult<()>;
-    /// 读取已安装插件的受验图标。
+    /// Read the verified icon of an installed plugin.
     ///
-    /// 仅在图标请求到达时按当前安装记录重新核对目录指纹与清单，不缓存跨版本
-    /// 结果，避免更新后继续显示旧图标；内置名直接返回名称，包内 SVG 受 UI
-    /// 资源大小上限约束。读取失败应返回错误或空，不能把任意文件当图标。
+    /// On each icon request, re-verify the directory fingerprint and manifest against current install records without caching cross-version
+    /// results, so updates do not keep showing stale icons; built-in names return the name directly, in-package SVGs are bounded by UI
+    /// resource size limits. Read failures must return an error or empty — arbitrary files must never be treated as icons.
     ///
     /// @author kongweiguang
     async fn icon(
@@ -376,7 +376,7 @@ pub trait PluginPackageStore: Send + Sync + 'static {
     ) -> AppResult<Option<ExtensionIcon>>;
 }
 
-/// 本次运行的模式独立于磁盘上的插件启用偏好；显式安全模式会随受管重启保留。
+/// The mode of this run is independent of on-disk plugin enablement preferences; explicit safe mode persists across managed restarts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExternalPluginStartupMode {
     Normal,
@@ -384,7 +384,7 @@ pub enum ExternalPluginStartupMode {
     ExplicitSafeMode,
 }
 
-/// 应用层只编排受信端口；网络、磁盘和重启均由组合根提供。
+/// The application layer only orchestrates trusted ports; network, disk, and restart are all provided by the composition root.
 pub struct ExtensionsService {
     catalog: Arc<dyn CatalogSource>,
     packages: Arc<dyn PluginPackageStore>,
@@ -392,7 +392,7 @@ pub struct ExtensionsService {
 }
 
 impl ExtensionsService {
-    /// 注入共享仓储和目录，避免界面构造另一套信任配置。未注入启动模式的调用方按普通启动处理。
+    /// Inject the shared repository and catalog so the UI does not construct a separate trust configuration. Callers without an injected startup mode are treated as normal startups.
     pub fn new(catalog: Arc<dyn CatalogSource>, packages: Arc<dyn PluginPackageStore>) -> Self {
         Self {
             catalog,
@@ -401,41 +401,41 @@ impl ExtensionsService {
         }
     }
 
-    /// 构建时接收冻结的实际启动模式，扩展页无需根据可变安装状态猜测运行许可。
+    /// The frozen actual startup mode is received at construction, so the Extensions page never guesses runtime permission from mutable install state.
     pub fn with_startup_mode(mut self, startup_mode: ExternalPluginStartupMode) -> Self {
         self.startup_mode = startup_mode;
         self
     }
 
-    /// 返回整个进程保持不变的加载模式，让刷新、筛选和网络失败都不会清除恢复提示。
+    /// Returns the load mode constant for the whole process, so refresh, filtering, and network failures never clear the recovery notice.
     pub fn startup_mode(&self) -> ExternalPluginStartupMode {
         self.startup_mode
     }
 
-    /// 回显当前实际目录地址；官方默认来源也返回完整 URL，界面据此展示当前来源。
+    /// Echo the current actual catalog URL; the official default source also returns the full URL so the UI can display the current source.
     ///
     /// @author kongweiguang
     pub fn source_url(&self) -> String {
         self.catalog.source_url()
     }
 
-    /// 设置保存成功并回读后切换到新目录来源。
+    /// Switch to the new catalog source after settings are saved and read back.
     ///
-    /// 只切换运行态端口，不在这里写设置：写入失败时来源必须保持原值，
-    /// 否则界面会显示一份并未落盘的配置。切换失败原样上抛，由界面提示并保留旧来源；
-    /// 切换后旧来源的刷新结果由端口按来源快照丢弃，不会写进新来源缓存。
+    /// Switch only the runtime port — settings are not written here: on write failure the source must stay unchanged,
+    /// otherwise the UI would display a configuration that never landed on disk. Switch failure propagates as-is for the UI to surface while keeping the old source;
+    /// after switching, refresh results from the old source are discarded by the port via source snapshot and never enter the new source's cache.
     ///
     /// @author kongweiguang
     pub fn set_source_url(&self, source_url: &str) -> AppResult<()> {
         self.catalog.set_source_url(source_url)
     }
 
-    /// 缓存和刷新分开，页面可以先显示已有内容再异步更新。
+    /// Cache and refresh are separate so the page can show existing content first and update asynchronously.
     pub async fn cached_catalog(&self) -> AppResult<Option<CatalogSnapshot>> {
         self.catalog.cached().await
     }
 
-    /// 取消由调用方持有，端口负责停止下载并保留可信缓存。
+    /// Cancellation is held by the caller; the port stops the download and keeps the trusted cache.
     pub async fn refresh_catalog(
         &self,
         cancellation: CancellationToken,
@@ -443,7 +443,7 @@ impl ExtensionsService {
         self.catalog.refresh(cancellation).await
     }
 
-    /// 日常刷新以缓存时间为界；系统时钟倒退时保守刷新而非延长缓存寿命。
+    /// Routine refresh is bounded by cache age; when the system clock jumps backwards, refresh conservatively instead of extending cache lifetime.
     pub async fn refresh_if_due(
         &self,
         cancellation: CancellationToken,
@@ -459,7 +459,7 @@ impl ExtensionsService {
         }
         self.catalog.refresh(cancellation).await
     }
-    /// README 的链接只能来自当前已加载目录，界面不能传入任意 URL。
+    /// README links may only come from the currently loaded catalog; the UI cannot pass arbitrary URLs.
     pub async fn readme(
         &self,
         id: &PluginId,
@@ -468,7 +468,7 @@ impl ExtensionsService {
         self.catalog.readme(id, cancellation).await
     }
 
-    /// 读取市场条目的图标；地址始终来自当前目录快照，界面只传稳定身份。
+    /// Read a marketplace entry's icon; the address always comes from the current catalog snapshot and the UI passes only stable identity.
     ///
     /// @author kongweiguang
     pub async fn catalog_icon(
@@ -479,7 +479,7 @@ impl ExtensionsService {
         self.catalog.icon(id, cancellation).await
     }
 
-    /// 读取已安装外部插件的图标；不存在的记录由实现返回空。
+    /// Read the icon of an installed external plugin; missing records yield empty from the implementation.
     ///
     /// @author kongweiguang
     pub async fn installed_icon(
@@ -489,7 +489,7 @@ impl ExtensionsService {
     ) -> AppResult<Option<ExtensionIcon>> {
         self.packages.icon(id, cancellation).await
     }
-    /// 查询在当前已加载快照上执行，分类与文本筛选不会改变目录或触发网络。
+    /// Queries execute against the currently loaded snapshot; category and text filtering never mutate the catalog or trigger network access.
     pub fn search<'a>(
         &self,
         catalog: &'a PluginCatalog,
@@ -515,22 +515,22 @@ impl ExtensionsService {
             })
             .collect()
     }
-    /// 展示始终以权威状态为准，不能以请求已受理推断已经生效。
+    /// Display always follows authoritative state; request acceptance must not be taken as the effect having been applied.
     pub async fn state(&self) -> AppResult<PluginStoreState> {
         self.packages.state().await
     }
 
-    /// 读取由 `state.toml`、`plugins/*/`、`dev_links` 与 `.pending/` 联合投影的扩展总览。
+    /// Read the extensions overview projected jointly from `state.toml`, `plugins/*/`, `dev_links`, and `.pending/`.
     ///
     /// @author kongweiguang
     pub async fn overview(&self) -> AppResult<ExtensionsOverview> {
         self.packages.overview().await
     }
 
-    /// 目录资产只通过稳定身份选择，防止页面把界面显示的内容替换成另一份目录。
+    /// Catalog assets are selected only through stable identity, preventing the page from replacing what the user saw with another catalog.
     ///
-    /// 目录不再验签，因此身份里绑定来源地址和原始字节摘要；安装器据此拒绝
-    /// 已切换来源或已刷新目录的过期确认。
+    /// Since catalogs are no longer signed, identity binds the source URL and raw-byte digest; the installer uses it to reject
+    /// stale confirmations after the source switched or the catalog refreshed.
     ///
     /// @author kongweiguang
     pub async fn install(
@@ -544,7 +544,7 @@ impl ExtensionsService {
             .await
     }
 
-    /// 在展示权限前校验实际包，预检不会安排安装或更改权威状态。
+    /// Validate the actual package before displaying permissions; preflight neither schedules installs nor mutates authoritative state.
     pub async fn inspect_file(
         &self,
         path: PathBuf,
@@ -553,7 +553,7 @@ impl ExtensionsService {
         self.packages.inspect_file(path, cancellation).await
     }
 
-    /// 本地包必须先经用户确认，调用方不能把未审核文件伪装成官方包。
+    /// Local packages require explicit user confirmation first; callers cannot disguise unreviewed files as official packages.
     pub async fn install_file(
         &self,
         path: PathBuf,
@@ -570,14 +570,14 @@ impl ExtensionsService {
             .await
     }
 
-    /// 生命周期操作只写待重启状态或 `.pending/` 标记，不热替换运行中的贡献。
+    /// Lifecycle operations only write pending-restart state or `.pending/` markers; running contributions are never hot-swapped.
     ///
     /// @author kongweiguang
     pub async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt> {
         self.packages.change(change).await
     }
 
-    /// 手动放入插件默认停用；这里只转发只读观察，是否可确认由目录证据决定。
+    /// Manually dropped-in plugins are disabled by default; this only forwards read-only observation — confirmability is decided by directory evidence.
     pub async fn inspect_drop_ins(
         &self,
         cancellation: CancellationToken,
@@ -585,7 +585,7 @@ impl ExtensionsService {
         self.packages.inspect_drop_ins(cancellation).await
     }
 
-    /// 指纹来自用户看过的检查结果；存储端在锁内重算后再提交启用。
+    /// The fingerprint comes from the inspection result the user saw; the store recomputes it under lock before committing enablement.
     ///
     /// @author kongweiguang
     pub async fn confirm_drop_in(
@@ -598,7 +598,7 @@ impl ExtensionsService {
             .await
     }
 
-    /// 删除数据需要界面传入明确确认，卸载不会隐式触碰数据。
+    /// Data deletion requires explicit confirmation from the UI; uninstall never touches data implicitly.
     pub async fn delete_data(&self, id: PluginId, confirmed: bool) -> AppResult<()> {
         if !confirmed {
             return Err(AppError::invalid("删除插件数据尚未确认"));

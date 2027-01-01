@@ -1,4 +1,4 @@
-//! 本地 Shell 候选发现的应用端口与稳定候选描述。
+//! Application port and stable candidate descriptions for local shell discovery.
 //!
 //! @author kongweiguang
 
@@ -15,10 +15,10 @@ use crate::{AppError, AppResult};
 const MAX_CANDIDATE_ID_CHARS: usize = 128;
 const MAX_DISPLAY_NAME_CHARS: usize = 160;
 const MAX_CANDIDATE_ARGUMENTS: usize = 16;
-/// 限制 discovery port 的返回体大小，避免异常 adapter 将无界列表传入表单。
+/// Bounds the discovery port's return size so a misbehaving adapter cannot feed an unbounded list into the form.
 pub const MAX_LOCAL_SHELL_CANDIDATES: usize = 32;
 
-/// 一个可由本地主机 Profile 选择的已安装 shell；身份不依赖本机安装路径。
+/// An installed shell selectable by local host profiles; identity does not depend on the local install path.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct LocalShellCandidate {
@@ -29,7 +29,7 @@ pub struct LocalShellCandidate {
 }
 
 impl LocalShellCandidate {
-    /// 在跨层暴露前约束候选身份、文案和 argv 数量，避免 UI 承接不受控目录扫描结果。
+    /// Constrain candidate identity, copy, and argv counts before cross-layer exposure, so the UI never absorbs uncontrolled directory scan results.
     pub fn new(
         id: impl Into<String>,
         display_name: impl Into<String>,
@@ -64,12 +64,12 @@ impl LocalShellCandidate {
         })
     }
 
-    /// 以稳定标识匹配 UI 当前选择，避免安装路径变化导致候选项身份漂移。
+    /// Match the UI's current selection by stable identifier, so install path changes do not drift candidate identity.
     pub fn id(&self) -> &str {
         &self.id
     }
 
-    /// 首次初始化与重新扫描共用持久化 ID；安装路径变化或用户改名都不会另建一份模板。
+    /// First initialization and rescan share persistent IDs; install path changes or user renames never create duplicate templates.
     /// @author kongweiguang
     pub fn standard_profile_id(&self) -> String {
         let mut id = String::from("standard-");
@@ -80,25 +80,25 @@ impl LocalShellCandidate {
         id
     }
 
-    /// 返回适合列表展示的本地化候选名称，不把 executable 路径当作标题。
+    /// Return localized candidate names suitable for list display; the executable path is never used as the title.
     pub fn display_name(&self) -> &str {
         &self.display_name
     }
 
-    /// 返回无损系统路径供 Profile 草稿回填；UI 负责在无法表示为文本时保留手动输入入口。
+    /// Return lossless system paths for profile draft backfill; the UI keeps a manual input entry for values inexpressible as text.
     pub fn program(&self) -> &OsStr {
         &self.program
     }
 
-    /// 返回 shell 自身需要的参数，调用方不得把它们拼接成命令字符串。
+    /// Return the arguments the shell itself needs; callers must not concatenate them into a command string.
     pub fn args(&self) -> &[OsString] {
         &self.args
     }
 }
 
-/// 只检查安装元数据并尊重取消；适配器不得为发现候选而启动 shell 或用户启动脚本。
+/// Only inspect installation metadata and honor cancellation; adapters must not start shells or user startup scripts just to discover candidates.
 pub trait LocalShellDiscovery: Send + Sync + 'static {
-    /// 返回稳定、有界的候选列表；扫描路径时需在每批文件检查之间读取取消 token。
+    /// Return a stable, bounded candidate list; the cancellation token is read between batches of file checks while scanning paths.
     fn discover(&self, cancellation: &CancellationToken) -> AppResult<Vec<LocalShellCandidate>>;
 }
 

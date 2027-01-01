@@ -1,4 +1,4 @@
-//! 片段渲染在拼接命令前执行变量校验和目标 shell 转义。
+//! Fragment rendering performs variable validation and target shell escaping before the splicing command.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use kerminal_domain::commands::{
 };
 use kerminal_domain::connections::RemoteShellDialect;
 
-/// POSIX 路径值始终作为一个参数引用，空格不会变成命令分隔符。
+/// POSIX pathnames are always referred to as parameters, and spaces are not used as command separators.
 #[test]
 fn render_quotes_shell_argument() {
     let definition = snippet(SnippetVariableRenderStrategy::ShellArg);
@@ -28,7 +28,7 @@ fn render_quotes_shell_argument() {
     assert!(!result.sensitive);
 }
 
-/// `ValidatedRaw` 拒绝命令分隔符，即使定义遗漏了额外的正则规则也不会执行注入文本。
+/// `ValidatedRaw` Rejects command delimiters. Even if additional regular expression rules are defined, the injection text will not be executed.
 #[test]
 fn validated_raw_rejects_shell_metacharacters() {
     let definition = snippet(SnippetVariableRenderStrategy::ValidatedRaw);
@@ -37,7 +37,7 @@ fn validated_raw_rejects_shell_metacharacters() {
     assert!(render_snippet_definition(&definition, &values, SnippetRenderDialect::Posix).is_err());
 }
 
-/// 必填变量缺失时拒绝生成可执行命令，避免把模板占位符留给 shell 展开。
+/// If the required variables are missing, the generation of executable commands will be rejected to prevent template placeholders from being expanded by the shell.
 #[test]
 fn render_rejects_missing_required_variable() {
     let definition = snippet(SnippetVariableRenderStrategy::ShellArg);
@@ -48,7 +48,7 @@ fn render_rejects_missing_required_variable() {
     );
 }
 
-/// Fish 单引号中的反斜杠和单引号按方言引用，命令替换语法仍保持字面值。
+/// In the Fish syntax, the backslash and single quotes are treated according to the local dialect. The command substitution syntax remains literal as before.
 ///
 /// @author kongweiguang
 #[test]
@@ -62,7 +62,7 @@ fn fish_argument_quotes_backslash_quote_and_substitution() {
     assert_eq!(rendered.command, r"echo '目录\\子项\'$(touch marker)'");
 }
 
-/// Path 是值类型而 ShellArg 是渲染策略；两者都不放宽旧契约对行分隔和 NUL 的拒绝。
+/// Path is a value type, while ShellArg is a rendering strategy. Neither of them relaxes the old contract's restrictions on line separators and NUL characters.
 ///
 /// @author kongweiguang
 #[test]
@@ -80,7 +80,7 @@ fn shell_argument_path_rejects_line_and_nul_controls() {
     }
 }
 
-/// 未确认的 shell 方言不能回退到 POSIX quoting，避免错误转义形成可执行注入。
+/// Unconfirmed shell dialects cannot be returned to POSIX quoting, to prevent erroneous escape sequences from becoming executable exploits.
 ///
 /// @author kongweiguang
 #[test]
@@ -88,7 +88,7 @@ fn unknown_shell_dialect_is_rejected() {
     assert!(SnippetRenderDialect::from_trusted_shell(RemoteShellDialect::Unknown).is_err());
 }
 
-/// 直接发送保留缺失占位符，并跳过 scope、context、变量类型和 regex 检查。
+/// Directly send the remaining placeholders, and skip checks for scope, context, variable types, and regex.
 ///
 /// @author kongweiguang
 #[test]
@@ -113,7 +113,7 @@ fn direct_render_sends_unknown_shell_and_unvalidated_values() {
     assert!(!rendered.sensitive);
 }
 
-/// 内置目录使用带空白占位符；复用 main 的名称归一化，同时确保替换值不会被第二次解释。
+/// The built-in directory uses placeholder blanks; the name of the main file is reused for normalization, ensuring that the replacement values are not interpreted a second time.
 ///
 /// @author kongweiguang
 #[test]
@@ -132,7 +132,7 @@ fn direct_render_accepts_spaced_placeholders_without_recursive_expansion() {
     assert!(rendered.sensitive);
 }
 
-/// 目录项平台与 shell 声明只用于展示；目录敏感标记仍阻止历史记录。
+/// Directory item descriptions and shell statements are only for display purposes. Directory sensitivity markers still prevent certain actions from being performed.
 ///
 /// @author kongweiguang
 #[test]
@@ -182,7 +182,7 @@ fn direct_catalog_render_ignores_platform_shell_metadata_and_preserves_sensitive
     assert!(rendered.sensitive);
 }
 
-/// 构造带一个路径参数的最小合法片段，固定测试目标只需改变渲染策略。
+/// Construct the smallest valid segment with a path parameter. The test target only needs to change the render strategy to achieve the desired results.
 fn snippet(render_strategy: SnippetVariableRenderStrategy) -> SnippetDefinition {
     SnippetDefinition {
         id: "echo-path".to_owned(),

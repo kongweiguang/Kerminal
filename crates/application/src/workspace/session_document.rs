@@ -1,4 +1,4 @@
-//! 工作区 session v3 的强类型 codec；更新时只改已知工作区字段并保留原始扩展。
+//! The strongly typed codec for the workspace session v3; during updates, only the known workspace fields are modified, while the original extensions remain unchanged.
 //!
 //! @author kongweiguang
 
@@ -15,12 +15,12 @@ use super::WorkspaceSessionInvalidReason;
 mod file_workspace;
 pub use file_workspace::{FileWorkspaceItem, FileWorkspaceState};
 
-/// 标签组 ID 在冻结的 v3 中是对象键；应用层 newtype 防止误与 tab/pane 身份互换。
+/// The tag group ID serves as the object key in the frozen v3 context. The newtype mechanism at the application layer prevents any confusion between tags and panes.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct WorkspaceTabGroupId(String);
 
 impl WorkspaceTabGroupId {
-    /// 读取 v3 组键时只拒绝空值和控制字符，保留既有非 UUID 标识。
+    /// When reading v3 group keys, only empty values and control characters are rejected. All other identifiers remain unchanged.
     pub fn parse(value: &str) -> Result<Self, WorkspaceSessionInvalidReason> {
         if value.is_empty() || value.chars().any(char::is_control) {
             return Err(WorkspaceSessionInvalidReason::InvalidSchema);
@@ -28,13 +28,13 @@ impl WorkspaceTabGroupId {
         Ok(Self(value.to_owned()))
     }
 
-    /// 返回 JSON 对象键原文，调用方不得将其解释为文件路径。
+    /// The original keys of the JSON object should be returned. The caller must not interpret these keys as file path identifiers.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// 冻结 v3 的显式标签组；颜色保留未知字符串，未来主题值不会被写成默认色。
+/// Frozen explicit tag groups for v3; colors are represented as unknown strings, and future theme values will not use the default colors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceTabGroup {
     pub title: String,
@@ -42,7 +42,7 @@ pub struct WorkspaceTabGroup {
     pub collapsed: bool,
 }
 
-/// 颜色集合对应 v3 已知预设与标准 `#rrggbb` 自定义色；Unsupported 用于无损往返未来颜色值。
+/// The color collection includes predefined preset colors and standard `#rrggbb` custom colors. Unsupported colors are used for transmitting future color values without any loss.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,20 +55,20 @@ pub enum WorkspaceTabGroupColor {
     Teal,
     Orange,
     Gray,
-    /// 用户自定义的 6 位十六进制颜色（统一规范为小写 `#rrggbb`）。
+    /// User-defined 6-digit hexadecimal colors (formatted in lowercase: `#rrggbb`).
     Custom(String),
     Unsupported(String),
 }
 
 impl WorkspaceTabGroupColor {
-    /// 解析并规范化标准 `#rrggbb` 自定义颜色，拒绝非法格式以保证序列化与渲染稳定。
+    /// Parse and normalize the standard `#rrggbb` custom colors. Reject invalid formats to ensure stable serialization and rendering.
     ///
     /// @author kongweiguang
     pub fn parse_custom_hex(raw: &str) -> Option<Self> {
         normalize_custom_group_hex(raw).map(Self::Custom)
     }
 
-    /// 按 RGB 字节返回当前自定义颜色，便于 UI 映射为原生色值；预设与未知色返回 `None`。
+    /// Returns the current custom color as RGB bytes for native UI mapping; presets and unknown colors return `None`.
     ///
     /// @author kongweiguang
     pub fn custom_rgb(&self) -> Option<u32> {
@@ -80,7 +80,7 @@ impl WorkspaceTabGroupColor {
     }
 }
 
-/// 仅接受标准 6 位十六进制 `#rrggbb`，统一小写避免等价字面值触发重复持久化。
+/// Only standard 6-digit hexadecimal values are accepted. It is recommended to use lowercase letters to avoid conflicts with equivalent literal values that could lead to duplicate persistence of data. `#rrggbb` is the acceptable value.
 ///
 /// @author kongweiguang
 fn normalize_custom_group_hex(raw: &str) -> Option<String> {
@@ -92,8 +92,10 @@ fn normalize_custom_group_hex(raw: &str) -> Option<String> {
     Some(format!("#{}", hex.to_ascii_lowercase()))
 }
 
-/// 冻结 v3 目标形状；Unavailable 保留原 JSON 并阻止 Root 猜测替代目标。
-/// `PluginHost` 仅持久化 `host_id`，冷启动恢复时必须重新调用插件 `host.open`，绝不落盘任何凭据或环境变量。
+/// Persist to disk the target shape; Unavailable. Retain the original JSON and prevent the Root
+/// from guessing the target. `PluginHost` Persists only `host_id`. During cold start recovery, the
+/// plugin must be called again `host.open`. No credentials or environment variables will be
+/// persisted to disk.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkspaceTargetRef {
     Local {
@@ -125,14 +127,14 @@ pub enum WorkspaceTargetRef {
     },
 }
 
-/// 容器运行时沿用 v3 的 docker/podman 字符串，不在恢复时探测并替换运行时。
+/// Container runtime continues to use the Docker/Podman interface from version 3. It does not attempt to detect or replace the runtime during recovery processes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceContainerRuntime {
     Docker,
     Podman,
 }
 
-/// 目标无法安全启动时给 UI 和 Root 的固定原因，不泄露配置正文。
+/// The target cannot be started safely. This is a serious issue that affects both the UI and the root environment. The configuration details should not be disclosed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceTargetUnavailableReason {
     Malformed,
@@ -142,7 +144,7 @@ pub enum WorkspaceTargetUnavailableReason {
     UnknownRuntime,
 }
 
-/// 旧终端 pane 的持久化模式；preview/container 仍是 pane mode，不等同于 target kind。
+/// The persistence mode for the old terminal pane; preview/container is still in pane mode, and does not equate to target kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspacePaneMode {
     Local,
@@ -153,7 +155,7 @@ pub enum WorkspacePaneMode {
     Preview,
 }
 
-/// 只保留 v3 持久化的连接状态；恢复状态由 Root 的真实资源结果重新投影。
+/// Only the connection states that have been persisted in v3 version are retained. The restored state is re-established based on the actual resource results provided by the Root entity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceMachineStatus {
     Online,
@@ -161,14 +163,14 @@ pub enum WorkspaceMachineStatus {
     Warning,
 }
 
-/// 本地终端来源仍区分侧栏 profile 与工作区默认 shell。
+/// The source of the local terminal still distinguishes between the sidebar profile and the workspace default shell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceLocalMachineScope {
     Sidebar,
     Workspace,
 }
 
-/// v3 pane 的连接和启动字段；SessionId 不属于持久化快照。
+/// The connection and startup fields of the v3 pane; SessionId does not belong to the persistent snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceSessionPane {
     pub id: PaneId,
@@ -193,7 +195,7 @@ pub struct WorkspaceSessionPane {
     pub output_history: Option<String>,
 }
 
-/// tmux 绑定是持久化 pane 元数据；该快照不拥有正在运行的 tmux 连接。
+/// The tmux binding is a persistent pane metadata; this snapshot does not have a running tmux connection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceTmuxBinding {
     pub target_ref: String,
@@ -204,7 +206,7 @@ pub struct WorkspaceTmuxBinding {
     pub socket_path: Option<String>,
 }
 
-/// SFTP transfer 和 workspace file 同样属于有序工作区 tab，但不伪造终端 layout。
+/// SFTP transfer and workspace files also belong to the ordered workspace tab, but they do not create a fake terminal layout.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WorkspaceSessionTab {
     Terminal {
@@ -223,12 +225,12 @@ pub enum WorkspaceSessionTab {
         locked_left_host_id: Option<HostId>,
         right_host_id: Option<HostId>,
         external_launch_id: Option<String>,
-        /// 左端点起始路径；缺省时继续使用工作区原有的默认目录。
+        /// The starting path at the left endpoint; by default, it continues to use the default directory of the workspace.
         initial_left_path: Option<String>,
         initial_right_path: Option<String>,
         initial_right_selection: Option<String>,
     },
-    /// 同一文件系统的唯一持久 owner；WorkspaceFile 仅保留为内部描述和迁移输入。
+    /// It represents the unique, persistent owner of the same file system. The WorkspaceFile is only used for internal descriptions and migration purposes.
     FileWorkspace {
         id: TabId,
         tab_group_id: Option<WorkspaceTabGroupId>,
@@ -248,7 +250,7 @@ pub enum WorkspaceSessionTab {
         access: WorkspaceFileAccess,
         source: WorkspaceFileSource,
     },
-    /// 内容身份由注册工厂解析；状态及未知字段必须在提供者缺席时继续保留。
+    /// The content identity is determined by the registered factory. Status and unknown fields must be retained even when the provider is absent.
     Extension {
         id: TabId,
         tab_group_id: Option<WorkspaceTabGroupId>,
@@ -268,7 +270,7 @@ pub enum WorkspaceSessionTab {
 }
 
 impl WorkspaceSessionTab {
-    /// 让 controller 在不解构每种 tab 私有字段时统一处理顺序、选中和分组。
+    /// Let the controller handle the ordering, selection, and grouping of each tab’s private fields uniformly, without having to deconstruct them individually.
     /// @author kongweiguang
     pub fn id(&self) -> &TabId {
         match self {
@@ -281,7 +283,7 @@ impl WorkspaceSessionTab {
         }
     }
 
-    /// 标签栏标题来自保存快照，空标题在 codec 入口直接拒绝。
+    /// The title of the tag bar comes from saving the snapshot. An empty title will directly result in a rejection at the codec entry point.
     /// @author kongweiguang
     pub fn title(&self) -> &str {
         match self {
@@ -294,7 +296,7 @@ impl WorkspaceSessionTab {
         }
     }
 
-    /// 未知 tab 仍保留已有组关联，Root 不会通过类型 fallback 改变其排序。
+    /// The Unknown tab still retains the associated groups. The Root will not change its sorting order through type fallback mechanisms.
     /// @author kongweiguang
     pub fn tab_group_id(&self) -> Option<&WorkspaceTabGroupId> {
         match self {
@@ -307,7 +309,7 @@ impl WorkspaceSessionTab {
         }
     }
 
-    /// 只有 terminal tab 才有可渲染的 pane tree；文件类 tab 不制造空终端。
+    /// Only in the terminal tab can a rendered pane tree be displayed; file-type tabs do not create empty terminals.
     pub fn terminal_layout(&self) -> Option<&TerminalLayoutNode> {
         match self {
             Self::Terminal { layout, .. } => Some(layout),
@@ -316,14 +318,14 @@ impl WorkspaceSessionTab {
     }
 }
 
-/// 文件 tab 的只读/可编辑策略来自旧版 v3，未知权限值不得扩大写权限。
+/// The read-only/editable policy for the File tab comes from the older version of v3. It’s unknown what the current permission values are, so no changes should be made to these permissions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceFileAccess {
     Readonly,
     Editable,
 }
 
-/// 文件来源是已冻结的 v3 枚举；容器和 compose YAML 保留独立资源语义。
+/// The source of the file is the frozen v3 enumeration data. The container and compose YAML files maintain their independent resource semantics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkspaceFileSource {
     Sftp,
@@ -334,7 +336,7 @@ pub enum WorkspaceFileSource {
 }
 
 impl WorkspaceFileSource {
-    /// 明确协议来源必须与文件系统目标一致；语义入口不限定协议，不可用目标仍保留原有恢复错误。
+    /// It is necessary for the source of the protocol to be consistent with that of the file system. The semantic entry does not restrict the protocol used; it is still possible to use the original target, thereby maintaining the ability to recover from errors.
     /// @author kongweiguang
     fn validate_target(
         self,
@@ -356,10 +358,10 @@ impl WorkspaceFileSource {
     }
 }
 
-/// 完整终端工作区的 typed 投影；shell/sidebar 等其他上下文仍留在原 JSON。
+/// The typed projection of the complete terminal workspace; other contexts such as shell/sidebar remain in their original JSON format.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceSessionSnapshot {
-    /// 只接管可识别的固定容器；其它 sidebarMachines 行及扩展字段由文档原样保留。
+    /// Only those fixed containers that can be identified will be taken over; all other elements related to sidebar Machines and extended fields remain unchanged as specified in the original document.
     pub pinned_containers: Vec<WorkspacePinnedContainer>,
     pub active_tab_id: Option<TabId>,
     pub focused_pane_id: Option<PaneId>,
@@ -369,7 +371,7 @@ pub struct WorkspaceSessionSnapshot {
     pub tab_groups: BTreeMap<WorkspaceTabGroupId, WorkspaceTabGroup>,
 }
 
-/// 侧栏容器只保存可重新解析的宿主与运行时身份，绝不保存连接凭据或一次性命令。
+/// The sidebar container only stores the host and runtime identity that can be re-parse. It never stores connection credentials or one-time commands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspacePinnedContainer {
     pub target: kerminal_domain::operations::ContainerTarget,
@@ -379,7 +381,7 @@ pub struct WorkspacePinnedContainer {
 }
 
 impl WorkspacePinnedContainer {
-    /// 与 main targetStableId 一致，同一目标重复固定只更新展示信息。
+    /// It matches the value of `main_targetStableId`. If the same target is encountered again, only the display information will be updated.
     /// @author kongweiguang
     pub fn stable_id(&self) -> String {
         format!(
@@ -395,7 +397,7 @@ impl WorkspacePinnedContainer {
 }
 
 impl WorkspaceSessionSnapshot {
-    /// 统一验证运行态和持久态的结构，临时资源经投影剔除前仍可携带运行态占位目标。
+    /// Unify the structure of verification in both running and persistent states. Temporary resources can still carry placeholder targets during projection elimination.
     /// @author kongweiguang
     pub fn validate(&self) -> Result<(), WorkspaceSessionInvalidReason> {
         let mut pinned_container_ids = BTreeSet::new();
@@ -459,7 +461,7 @@ impl WorkspaceSessionSnapshot {
                     }
                 }
                 for source_id in &state.source_tab_ids {
-                    // 来源别名只能属于一个 owner，且不能冒用另一项仍存活的顶层身份。
+                    // A source alias can only belong to one owner. It is not allowed to use another existing top-level identity for this purpose.
                     if !file_source_ids.insert(source_id.clone())
                         || (source_id != id && tab_ids.contains(source_id))
                     {
@@ -516,7 +518,7 @@ impl WorkspaceSessionSnapshot {
         Ok(())
     }
 
-    /// codec 读写和迁移共用持久目标门禁；临时容器的运行态占位目标不参与此校验。
+    /// The codec uses a persistent target for reading, writing, and migration; the placeholder of the temporary container's running state is not involved in this verification.
     /// @author kongweiguang
     fn validate_persistent_file_sources(&self) -> Result<(), WorkspaceSessionInvalidReason> {
         for tab in &self.terminal_tabs {
@@ -538,14 +540,14 @@ impl WorkspaceSessionSnapshot {
     }
 }
 
-/// v3 document 保留原始 JSON；已知工作区字段通过 typed snapshot 读写。
+/// The v3 document retains the original JSON format; known workspace fields can be read and written using typed snapshots.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkspaceSessionDocument {
     value: Value,
 }
 
 impl WorkspaceSessionDocument {
-    /// 为首次创建提供与冻结 v3 同形的空基线，防止缺失状态伪装成旧 revision。
+    /// A blank baseline is provided for the first creation, identical to the frozen v3 version. This prevents missing files from being misidentified as old revisions.
     pub fn empty_v3() -> Self {
         Self {
             value: json!({
@@ -561,7 +563,7 @@ impl WorkspaceSessionDocument {
         }
     }
 
-    /// 严格检查根版本和关键数组；密钥正文与损坏布局不能被包装成可覆盖快照。
+    /// Strictly check the root version and key arrays; the key text and corrupted layout cannot be packaged into a snapshot that can be overwritten.
     pub fn try_from_value(value: Value) -> Result<Self, WorkspaceSessionInvalidReason> {
         let object = value
             .as_object()
@@ -582,25 +584,27 @@ impl WorkspaceSessionDocument {
         Ok(document)
     }
 
-    /// 暴露只读原文给仓储和诊断测试，UI 必须消费 typed snapshot。
+    /// The original text should be exposed for storage and diagnostic purposes. The UI must consume the typed snapshots.
     pub fn as_value(&self) -> &Value {
         &self.value
     }
 
-    /// 将原文交给原子存储适配器，未被 codec 所有的根字段保持原样。
+    /// Submit the original text to the Atom Storage Adapter. The root fields that were not captured by the codec will remain unchanged.
     pub fn into_value(self) -> Value {
         self.value
     }
 
-    /// 解码全部 v3 tab、pane、target、组、活动项与布局，不静默丢弃损坏行。
+    /// Decode all v3 tabs, panes, targets, groups, active items, and layouts. Do not silently discard any corrupted rows.
     pub fn workspace_snapshot(
         &self,
     ) -> Result<WorkspaceSessionSnapshot, WorkspaceSessionInvalidReason> {
         decode_workspace_snapshot(&self.value)
     }
 
-    /// 更新 typed 所有字段并按稳定 ID 合并原行，从而保留行内和递归布局未知字段。
-    /// 固定容器沿用主机侧栏身份和移除标记，重排时始终紧随父 SSH 主机且保持同宿主顺序。
+    /// Update all fields of typed and merge the original lines based on stable IDs, thereby
+    /// preserving unknown fields within the line and in recursive layouts. Fixed containers
+    /// continue to use the host sidebar identity and remove markers. During rearrangement, they
+    /// always remain closely following the parent SSH host and maintain the same order as the host.
     ///
     /// @author kongweiguang
     pub fn update_known_fields(
@@ -671,7 +675,7 @@ impl WorkspaceSessionDocument {
         Ok(())
     }
 
-    /// 兼容布局用例只返回 terminal tabs；文件和传输 tab 不生成伪布局。
+    /// The compatible layout use cases only return terminal tabs; the files and transmission tab do not generate pseudo-layouts.
     pub fn terminal_layouts(
         &self,
     ) -> Result<Vec<(TabId, TerminalLayoutNode)>, WorkspaceSessionInvalidReason> {
@@ -687,7 +691,7 @@ impl WorkspaceSessionDocument {
     }
 }
 
-/// 解码根部已知工作区字段并校验跨表引用；其他 v3 根字段保持完全不透明。
+/// Decode the known workspace fields at the root and verify cross-table references; other v3 root fields remain completely opaque.
 ///
 /// @author kongweiguang
 fn decode_workspace_snapshot(
@@ -737,7 +741,7 @@ fn decode_workspace_snapshot(
     Ok(snapshot)
 }
 
-/// 合并固定容器侧栏并维护旧 schema 的移除标记；未知行原样保留，缺失父行时也不丢弃 pin。
+/// Merge the sidebars of fixed containers and maintain the markers indicating the removal of old schemas. Unknown rows are left intact; parent rows that are missing are still marked as “pinned”.
 ///
 /// @author kongweiguang
 fn update_pinned_sidebar(
@@ -848,7 +852,7 @@ fn update_pinned_sidebar(
     Ok(())
 }
 
-/// 保留未识别侧栏行，同时严格拒绝损坏的已知容器行，避免静默丢失用户配置。
+/// Unrecognized sidebar rows are retained. At the same time, any known corrupted container rows are strictly rejected to prevent user configurations from being lost silently.
 ///
 /// @author kongweiguang
 fn decode_pinned_container(
@@ -908,7 +912,7 @@ fn decode_pinned_container(
     }))
 }
 
-/// 解码组 definitions；缺省 v3 字段视为空映射，非对象结构则拒绝保存。
+/// Decodes the group definitions. The default v3 field is treated as an empty mapping. Any data that does not conform to the object structure will be rejected from being saved.
 fn decode_groups(
     value: Option<&Value>,
 ) -> Result<BTreeMap<WorkspaceTabGroupId, WorkspaceTabGroup>, WorkspaceSessionInvalidReason> {
@@ -940,7 +944,7 @@ fn decode_groups(
         .collect()
 }
 
-/// 已知预设与标准 `#rrggbb` 解析为类型化变体；其余未知字符串原样保留以兼容未来扩展。
+/// It is known that the preset value corresponds to a typed variant of `#rrggbb`; the remaining unknown strings remain unchanged to ensure compatibility with future extensions.
 ///
 /// @author kongweiguang
 fn decode_group_color(
@@ -963,7 +967,7 @@ fn decode_group_color(
     })
 }
 
-/// 解码全部 pane 连接字段；当前读取不再补旧缺省，避免掩盖损坏，显式空 prompt 仍须保真。
+/// Decoded all pane-related fields. No default values will be applied for the currently read data, to avoid masking any corrupted information. The empty prompts should still be preserved accurately.
 fn decode_pane(value: &Value) -> Result<WorkspaceSessionPane, WorkspaceSessionInvalidReason> {
     let object = value
         .as_object()
@@ -1020,7 +1024,7 @@ fn decode_pane(value: &Value) -> Result<WorkspaceSessionPane, WorkspaceSessionIn
     })
 }
 
-/// 解码 frozen v3 的五种 target kind；未知/失效目标保留原文但不可恢复启动。
+/// Decoded five types of targets in the “frozen v3” format. Targets that are unknown or no longer functional will remain as they are, but cannot be restored to operation.
 fn decode_target(value: &Value) -> Result<WorkspaceTargetRef, WorkspaceSessionInvalidReason> {
     let Some(object) = value.as_object() else {
         return Ok(unavailable_target(
@@ -1117,13 +1121,13 @@ fn decode_target(value: &Value) -> Result<WorkspaceTargetRef, WorkspaceSessionIn
     }
 }
 
-/// 校验插件托管目标仅允许包含 `kind` 与 `hostId`，禁止夹带环境或运行参数等敏感字段。
+/// The verification plugin’s hosting target must contain only `kind` and `hostId`. It is forbidden to include sensitive fields such as environment settings or runtime parameters in the target.
 /// @author kongweiguang
 fn plugin_host_target_has_forbidden_fields(object: &Map<String, Value>) -> bool {
     object.keys().any(|key| key != "kind" && key != "hostId")
 }
 
-/// 校验已解码的工作区目标引用是否满足持久化和冷启动恢复约束。
+/// Verify whether the decoded workspace target references meet the requirements for persistence and cold start recovery.
 /// @author kongweiguang
 fn validate_target(target: &WorkspaceTargetRef) -> Result<(), WorkspaceSessionInvalidReason> {
     match target {
@@ -1141,7 +1145,7 @@ fn validate_target(target: &WorkspaceTargetRef) -> Result<(), WorkspaceSessionIn
     }
 }
 
-/// 把不可用 target 的原始 JSON 留给显式修复流程，禁止按 pane mode 猜测目标。
+/// Leave the original JSON data of the unavailable targets for explicit repair processes. It is prohibited to make guesses about the target’s state using the pane mode.
 fn unavailable_target(
     value: &Value,
     reason: WorkspaceTargetUnavailableReason,
@@ -1152,7 +1156,7 @@ fn unavailable_target(
     }
 }
 
-/// 已知内容保留插件状态，损坏的扩展描述符退回 opaque，避免启动时覆盖原文。
+/// The plugin retains the status of known elements. Damaged extension descriptors are marked as “opaque” to prevent them from being overwritten during startup.
 /// @author kongweiguang
 fn decode_tab(value: &Value) -> Result<WorkspaceSessionTab, WorkspaceSessionInvalidReason> {
     let object = value
@@ -1287,7 +1291,7 @@ fn decode_tab(value: &Value) -> Result<WorkspaceSessionTab, WorkspaceSessionInva
     }
 }
 
-/// 未知 tab 关联的分组也须满足稳定 ID 约束，避免拖拽组件接收空身份。
+/// The groups associated with the unknown tab also need to meet the requirements of stable IDs, to prevent any components from receiving empty identities during drag-and-drop operations.
 fn parse_group_id_value(
     value: &Value,
 ) -> Result<WorkspaceTabGroupId, WorkspaceSessionInvalidReason> {
@@ -1341,7 +1345,7 @@ const CONTAINER_RUNTIMES: &[(&str, WorkspaceContainerRuntime)] = &[
     ("podman", WorkspaceContainerRuntime::Podman),
 ];
 
-/// 按单一声明式表解码 wire token，避免 decode 与 encode 各自维护枚举分支产生漂移。
+/// Decode wire tokens based on a single declarative table. This avoids issues caused by separate maintenance of enumeration branches during decode and encode processes.
 ///
 /// @author kongweiguang
 fn decode_token<T: Copy>(
@@ -1357,7 +1361,7 @@ fn decode_token<T: Copy>(
         .ok_or(WorkspaceSessionInvalidReason::InvalidSchema)
 }
 
-/// 按同一声明式表反向编码领域枚举为稳定协议字符串。
+/// According to the same declarative rules, the domain enumeration is encoded in a reverse manner, resulting in a stable protocol string.
 ///
 /// @author kongweiguang
 fn encode_token<T: Copy + PartialEq>(table: &[(&'static str, T)], value: T) -> &'static str {
@@ -1367,35 +1371,35 @@ fn encode_token<T: Copy + PartialEq>(table: &[(&'static str, T)], value: T) -> &
         .unwrap_or("")
 }
 
-/// 严格读取 pane mode，避免把不明协议默认为本地 shell。
+/// Enforce a strict mode for reading data, to prevent the default interpretation of unknown protocols as local shells.
 fn decode_pane_mode(
     value: Option<&Value>,
 ) -> Result<WorkspacePaneMode, WorkspaceSessionInvalidReason> {
     decode_token(PANE_MODES, value)
 }
 
-/// v3 access 只允许只读或编辑两种明确状态。
+/// V3 access allows only two explicit states: read-only or edit mode.
 fn decode_file_access(
     value: Option<&Value>,
 ) -> Result<WorkspaceFileAccess, WorkspaceSessionInvalidReason> {
     decode_token(FILE_ACCESS_MODES, value)
 }
 
-/// v3 文件来源白名单防止未知来源被错误路由到可写 adapter。
+/// The v3 file allowlist prevents unknown sources from being incorrectly routed to writable adapters.
 fn decode_file_source(
     value: Option<&Value>,
 ) -> Result<WorkspaceFileSource, WorkspaceSessionInvalidReason> {
     decode_token(FILE_SOURCES, value)
 }
 
-/// 当前 v3 必须显式声明已知状态；旧缺省值只由一次性迁移负责补齐。
+/// In the current version of v3, it is necessary to explicitly declare known states. The old default values can only be filled in through one-time migrations.
 fn decode_status(
     value: Option<&Value>,
 ) -> Result<WorkspaceMachineStatus, WorkspaceSessionInvalidReason> {
     decode_token(MACHINE_STATUSES, value)
 }
 
-/// localMachineScope 缺失/null 表示当前可选语义，未知值不能伪装成 sidebar 权限。
+/// If the `localMachineScope` parameter is missing or set to null, it indicates that the current semantics are not available. Unknown values cannot be disguised as sidebar permissions.
 fn decode_local_scope(
     value: Option<&Value>,
 ) -> Result<Option<WorkspaceLocalMachineScope>, WorkspaceSessionInvalidReason> {
@@ -1405,7 +1409,7 @@ fn decode_local_scope(
     }
 }
 
-/// tmux 缺少完整绑定时不启动半绑定资源，v3 原行仍可由 codec 保留其额外 JSON。
+/// tmux lacks the functionality to prevent the activation of semi-bound resources during full binding. The original line in v3 still allows codec to retain any additional JSON data.
 fn decode_tmux_binding(
     value: &Value,
 ) -> Result<WorkspaceTmuxBinding, WorkspaceSessionInvalidReason> {
@@ -1422,7 +1426,7 @@ fn decode_tmux_binding(
     })
 }
 
-/// 泛型解析 v3 的强类型 opaque ID，统一拒绝空值和控制字符。
+/// In the generic parsing v3 version, strong-type opaque IDs are used. Null values and control characters are strictly prohibited.
 fn parse_identity<T>(
     value: Option<&Value>,
     parse: impl FnOnce(&str) -> Result<T, kerminal_domain::DomainError>,
@@ -1433,17 +1437,17 @@ fn parse_identity<T>(
     parse(raw).map_err(|_| WorkspaceSessionInvalidReason::InvalidSchema)
 }
 
-/// Tab ID 使用独立领域类型，不能与 PaneId 或 HostId 互换。
+/// The Tab ID uses a unique domain-specific identifier. It cannot be used interchangeably with PaneId or HostId.
 fn parse_tab_id(value: Option<&Value>) -> Result<TabId, WorkspaceSessionInvalidReason> {
     parse_identity(value, TabId::parse)
 }
 
-/// Pane ID 使用独立领域类型，避免布局引用误指向任意字符串。
+/// The Pane ID uses a separate domain type to prevent the layout reference from mistakenly pointing to any string.
 fn parse_pane_id(value: Option<&Value>) -> Result<PaneId, WorkspaceSessionInvalidReason> {
     parse_identity(value, PaneId::parse)
 }
 
-/// Host ID 与 tab/pane ID 分离，连接目标只接受可持久化 host identity。
+/// The Host ID is separated from the tab/pane ID. Connections to targets only accept persistent host identities.
 fn optional_host_id(
     value: Option<&Value>,
 ) -> Result<Option<HostId>, WorkspaceSessionInvalidReason> {
@@ -1453,7 +1457,7 @@ fn optional_host_id(
         .transpose()
 }
 
-/// 空字符串与缺省字段都表示未选择；非空值必须是有效领域 ID。
+/// Empty strings and default fields indicate that no selection has been made. Any non-empty value must represent a valid domain ID.
 fn decode_optional_identity<T>(
     value: Option<&Value>,
     parse: impl FnOnce(&str) -> Result<T, kerminal_domain::DomainError>,
@@ -1473,7 +1477,7 @@ fn decode_optional_identity<T>(
         .map_err(|_| WorkspaceSessionInvalidReason::InvalidSchema)
 }
 
-/// 非空业务字符串需要有效 UTF-8 且不能是空白占位。
+/// The placeholder should contain valid UTF-8 characters and cannot be a blank placeholder.
 fn required_string(value: Option<&Value>) -> Result<String, WorkspaceSessionInvalidReason> {
     value
         .and_then(Value::as_str)
@@ -1482,7 +1486,7 @@ fn required_string(value: Option<&Value>) -> Result<String, WorkspaceSessionInva
         .ok_or(WorkspaceSessionInvalidReason::InvalidSchema)
 }
 
-/// 可选字符串只接受字符串或 null，避免损坏类型被编码为空字符串覆盖。
+/// The optional string field can only contain strings or null values. This ensures that damaged types are not overwritten by empty strings during encoding.
 fn optional_string(value: Option<&Value>) -> Result<Option<String>, WorkspaceSessionInvalidReason> {
     match value {
         None | Some(Value::Null) => Ok(None),
@@ -1492,7 +1496,7 @@ fn optional_string(value: Option<&Value>) -> Result<Option<String>, WorkspaceSes
     }
 }
 
-/// 当前 v3 必须显式提供字符串；空字符串仍是合法状态，旧缺省值只由一次性迁移补入。
+/// In the current version of v3, it is necessary to provide a string explicitly. An empty string is still valid. The old default value will only be restored during one-time migrations.
 fn decode_prompt(value: Option<&Value>) -> Result<String, WorkspaceSessionInvalidReason> {
     match value {
         Some(Value::String(prompt)) => Ok(prompt.clone()),
@@ -1500,7 +1504,7 @@ fn decode_prompt(value: Option<&Value>) -> Result<String, WorkspaceSessionInvali
     }
 }
 
-/// 可选 bool 供旧版缺省 collapsed 使用，其余错误类型不能伪装成 false。
+/// Optional boolean value used as the default state for older versions. Other types of errors cannot be represented as “false”.
 fn optional_bool(value: Option<&Value>) -> Result<Option<bool>, WorkspaceSessionInvalidReason> {
     match value {
         None | Some(Value::Null) => Ok(None),
@@ -1509,7 +1513,7 @@ fn optional_bool(value: Option<&Value>) -> Result<Option<bool>, WorkspaceSession
     }
 }
 
-/// 仅接受有限的 layout/终端时延数值，拒绝 NaN 与 Infinity。
+/// Only a limited range of layout/terminal latency values is allowed. Values of NaN and Infinity are rejected.
 fn optional_f64(value: Option<&Value>) -> Result<Option<f64>, WorkspaceSessionInvalidReason> {
     match value {
         None | Some(Value::Null) => Ok(None),
@@ -1522,7 +1526,7 @@ fn optional_f64(value: Option<&Value>) -> Result<Option<f64>, WorkspaceSessionIn
     }
 }
 
-/// v3 args 必须是纯字符串数组，防止命令参数被静默重排或丢弃。
+/// The v3 args must be an array of pure strings, to prevent command parameters from being rearranged or discarded in some way.
 fn optional_string_array(
     value: Option<&Value>,
 ) -> Result<Option<Vec<String>>, WorkspaceSessionInvalidReason> {
@@ -1541,7 +1545,7 @@ fn optional_string_array(
     }
 }
 
-/// 环境变量只接受 string->string，避免执行 shell 时将结构化 JSON 转成隐式文本。
+/// Environment variables only accept string->string format. This prevents the shell from converting structured JSON data into implicit text during execution.
 fn optional_string_map(
     value: Option<&Value>,
 ) -> Result<Option<BTreeMap<String, String>>, WorkspaceSessionInvalidReason> {
@@ -1563,7 +1567,7 @@ fn optional_string_map(
         .map(Some)
 }
 
-/// 建立 ID 到原始 JSON 行的索引，后续 merge 才能保留未知行内字段。
+/// Create an index based on the ID and the original JSON row. Only then can unknown fields within the rows be retained during subsequent merges.
 fn index_rows(
     value: Option<&Value>,
 ) -> Result<BTreeMap<String, Value>, WorkspaceSessionInvalidReason> {
@@ -1584,7 +1588,7 @@ fn index_rows(
     Ok(indexed)
 }
 
-/// 按稳定 ID 合并宿主已知字段，插件未识别的状态和额外字段保留原样。
+/// Merge the fields known to the host based on the stable ID. The states not recognized by the plugin and additional fields remain unchanged.
 /// @author kongweiguang
 fn merge_tab(
     existing: Option<&Value>,
@@ -1743,7 +1747,7 @@ fn merge_tab(
     Ok(row)
 }
 
-/// 同一公共更新点写入 ID/title/group，成员顺序仍由 terminalTabs 数组负责。
+/// The ID/title/group fields are written at the same public update point. The order of members is still determined by the terminalTabs array.
 fn set_common_tab_fields(
     object: &mut Map<String, Value>,
     id: &TabId,
@@ -1757,7 +1761,7 @@ fn set_common_tab_fields(
     set_optional_string(object, "machineId", machine_id.map(String::as_str));
 }
 
-/// 合并递归 layout 节点时按 paneId/splitId 匹配，保留其未知扩展字段。
+/// When merging recursive layout nodes, matching is done based on paneId/splitId. Any unknown extension fields of these nodes will be retained.
 fn merge_layout(existing: Option<&Value>, layout: &TerminalLayoutNode) -> Value {
     let mut node = existing
         .filter(|value| value.is_object())
@@ -1821,7 +1825,7 @@ fn merge_layout(existing: Option<&Value>, layout: &TerminalLayoutNode) -> Value 
     node
 }
 
-/// split 的 sizes 键使用直接 child 的稳定 ID，不按数组下标重建比例。
+/// For the `split` operation, the size of each segment is determined directly based on the stable ID of the child node. The proportion between segments is not calculated using array indices.
 fn layout_node_key(value: &Value) -> Option<String> {
     let object = value.as_object()?;
     match object.get("type")?.as_str()? {
@@ -1834,7 +1838,7 @@ fn layout_node_key(value: &Value) -> Option<String> {
     }
 }
 
-/// typed layout 的匹配键与旧 JSON 节点键保持同一前缀约定。
+/// The matching keys for typed layouts follow the same prefix convention as those used for old JSON nodes.
 fn terminal_layout_key(node: &TerminalLayoutNode) -> String {
     match node {
         TerminalLayoutNode::Pane { pane_id } => format!("pane:{}", pane_id.as_str()),
@@ -1842,7 +1846,7 @@ fn terminal_layout_key(node: &TerminalLayoutNode) -> String {
     }
 }
 
-/// 按 groupId 保留原定义的未知字段，只更新标题、颜色和折叠状态。
+/// Keep the unknown fields as defined originally, only updating the title, color, and collapse state.
 fn merge_group(existing: Option<&Value>, group: &WorkspaceTabGroup) -> Value {
     let mut value = existing
         .filter(|value| value.is_object())
@@ -1864,7 +1868,7 @@ fn merge_group(existing: Option<&Value>, group: &WorkspaceTabGroup) -> Value {
     value
 }
 
-/// Pane 行按 ID 原位 merge，未被 UI 修改的老输出/扩展字段不被重建丢弃。
+/// Rows with IDs are merged in place. Outputs and extended fields that haven’t been modified by the UI will not be recreated or discarded.
 fn merge_pane(
     existing: Option<&Value>,
     pane: &WorkspaceSessionPane,
@@ -1930,7 +1934,7 @@ fn merge_pane(
     Ok(row)
 }
 
-/// 已知 target 在原对象上修改有限字段，保留第三方扩展；Unavailable 原文完全不动。
+/// It is known that the `target` has modified only certain fields within the original object. Any third-party extensions remain intact. The `Unavailable` state remains unchanged throughout the process.
 fn merge_target(existing: Option<&Value>, target: &WorkspaceTargetRef) -> Value {
     if let WorkspaceTargetRef::Unavailable { raw, .. } = target {
         return raw.clone();
@@ -2000,7 +2004,7 @@ fn merge_target(existing: Option<&Value>, target: &WorkspaceTargetRef) -> Value 
     value
 }
 
-/// 新旧 pane 使用同一完整字段集，lines 留给旧 raw 行，避免把输出历史复制进 UI state。
+/// The new and old panes use the same set of fields. The “lines” section is reserved for the old raw data, thereby avoiding the need to copy historical output data into the UI state.
 fn encode_new_pane(pane: &WorkspaceSessionPane) -> Value {
     let mut object = Map::new();
     object.insert("id".to_owned(), Value::String(pane.id.as_str().to_owned()));
@@ -2049,7 +2053,7 @@ fn encode_new_pane(pane: &WorkspaceSessionPane) -> Value {
     Value::Object(object)
 }
 
-/// 保存 tmux binding 时合并原对象以保留后续 v3 扩展字段。
+/// When saving the tmux binding, the original object is merged to ensure that future v3 extensions can be retained.
 fn set_tmux_binding(object: &mut Map<String, Value>, binding: Option<&WorkspaceTmuxBinding>) {
     let Some(binding) = binding else {
         object.remove("tmuxBinding");
@@ -2084,7 +2088,7 @@ fn set_tmux_binding(object: &mut Map<String, Value>, binding: Option<&WorkspaceT
     object.insert("tmuxBinding".to_owned(), value);
 }
 
-/// 保存 tab group 时写回预设名或规范化 `#rrggbb` 自定义色，未知字面值原样持有。
+/// When saving the tab group, use the preset name or standardize it to `#rrggbb` for custom colors. Unknown values will be kept as they are.
 ///
 /// @author kongweiguang
 fn group_color_str(color: &WorkspaceTabGroupColor) -> &str {
@@ -2101,42 +2105,42 @@ fn group_color_str(color: &WorkspaceTabGroupColor) -> &str {
     }
 }
 
-/// 将稳定 v3 文件 tab 权限写回协议字符串。
+/// Write the permissions for the stable v3 file tab back into the protocol string.
 fn file_access_str(access: WorkspaceFileAccess) -> &'static str {
     encode_token(FILE_ACCESS_MODES, access)
 }
 
-/// 将 stable source 枚举写回原始 camelCase 命名。
+/// Write the enumeration of stable sources back to their original CamelCase naming convention.
 fn file_source_str(source: WorkspaceFileSource) -> &'static str {
     encode_token(FILE_SOURCES, source)
 }
 
-/// 文件布局方向序列化沿用旧 v3 的小写英文 token。
+/// The serialization of the file layout direction continues to use the lowercase English tokens from the old v3 version.
 fn split_direction_str(direction: SplitDirection) -> &'static str {
     encode_token(SPLIT_DIRECTIONS, direction)
 }
 
-/// pane mode 写回与冻结 TS 的值完全一致。
+/// Pane mode for writing back results in exactly the same behavior as freezing the TS values.
 fn pane_mode_str(mode: WorkspacePaneMode) -> &'static str {
     encode_token(PANE_MODES, mode)
 }
 
-/// status 仅表示保存时状态，Root 恢复后仍以实际 Session 结果覆盖显示。
+/// The “status” field only indicates the state during storage. After the Root is restored, it will still be displayed based on the actual session results.
 fn status_str(status: WorkspaceMachineStatus) -> &'static str {
     encode_token(MACHINE_STATUSES, status)
 }
 
-/// 本地 shell scope 写回旧 session 的稳定枚举值。
+/// The local shell scope writes back the stable enumeration values from the old session.
 fn local_scope_str(scope: WorkspaceLocalMachineScope) -> &'static str {
     encode_token(LOCAL_SCOPES, scope)
 }
 
-/// container runtime 严格映射回原始 target DTO。
+/// The container runtime is strictly mapped back to the original target DTO.
 fn container_runtime_str(runtime: WorkspaceContainerRuntime) -> &'static str {
     encode_token(CONTAINER_RUNTIMES, runtime)
 }
 
-/// 使用同一可选字符串策略删除缺省字段，确保 JSON 不积累空占位。
+/// Use the same optional string policy to delete default fields, ensuring that no empty placeholders are accumulated in the JSON data.
 fn set_optional_string(object: &mut Map<String, Value>, name: &str, value: Option<&str>) {
     if let Some(value) = value {
         object.insert(name.to_owned(), Value::String(value.to_owned()));
@@ -2145,7 +2149,7 @@ fn set_optional_string(object: &mut Map<String, Value>, name: &str, value: Optio
     }
 }
 
-/// argv 以数组写入，不通过 shell join 产生转义或参数边界变化。
+/// Arguments are written as an array, without using shell joins to handle escaping or boundary issues between parameters.
 fn set_optional_string_array(
     object: &mut Map<String, Value>,
     name: &str,
@@ -2161,7 +2165,7 @@ fn set_optional_string_array(
     }
 }
 
-/// 环境变量 map 的顺序不表达含义，序列化仍按稳定 key 顺序输出。
+/// The order of environment variables in the “map” structure does not carry any meaning; serialization continues to be performed according to the stable key order.
 fn set_optional_string_map(
     object: &mut Map<String, Value>,
     name: &str,
@@ -2182,7 +2186,7 @@ fn set_optional_string_map(
     }
 }
 
-/// 递归拒绝 workspace session 中的凭据正文，同时允许 vault 引用字段。
+/// Recursively rejects the credentials text in the workspace session, while allowing the vault to reference those fields.
 fn contains_credential_material(value: &Value) -> bool {
     match value {
         Value::Array(items) => items.iter().any(contains_credential_material),

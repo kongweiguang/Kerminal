@@ -1,4 +1,4 @@
-//! OSC 133 command-block 的安全应用投影；正文仅接受带上下文的 UI 写入确认。
+//! The OSC 133 command-block supports secure projection of applications. Only those UI updates that include context information are accepted as valid.
 //!
 //! @author kongweiguang
 
@@ -11,22 +11,22 @@ use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyAlternates,
 };
 
-/// 每条运行中 session 仅保留最新的有限命令块，避免长会话无界增长。
+/// Each running session only retains the latest limited set of commands, preventing long sessions from growing indefinitely.
 ///
 /// @author kongweiguang
 pub const COMMAND_BLOCK_RETENTION_LIMIT: usize = 128;
 
-/// 保留正文只供短暂关联 UI 已确认输入；字节上限也防止异常 projection 长期占用 session 内存。
+/// The text remains intact, intended only for temporary use in connecting with the UI. The maximum byte limit also prevents any abnormal projections from occupying the session memory for an extended period.
 ///
 /// @author kongweiguang
 pub const MAX_COMMAND_BLOCK_TEXT_BYTES: usize = 32 * 1024;
 
-/// 单次输出查询的上限与 terminal engine 每块保留预算对齐，避免 UI 请求扩大常驻内存。
+/// The maximum number of queries that can be processed at once is aligned with the budget allocated to each terminal engine. This ensures that UI-related requests do not consume excessive memory resources.
 ///
 /// @author kongweiguang
 pub const MAX_COMMAND_BLOCK_OUTPUT_BYTES: usize = 256 * 1024;
 
-/// 单个命令块在同一 session 重连代次内的稳定身份。
+/// A single command block maintains its stable identity within the same generation of reconnects.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -36,7 +36,7 @@ pub struct CommandBlockId {
     pub ordinal: u64,
 }
 
-/// 命令正文的可见状态；未被可信 UI 写入确认时明确保持未知。
+/// The visibility status of the command text; remains unknown until confirmed by a trusted UI.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -46,7 +46,7 @@ pub enum CommandBlockText {
 }
 
 impl fmt::Debug for CommandBlockText {
-    /// Debug 输出不复制命令正文，避免调用方误把它写入诊断日志。
+    /// The debug output does not copy the actual command text, thereby preventing the caller from accidentally writing it into the diagnostic logs.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -57,7 +57,7 @@ impl fmt::Debug for CommandBlockText {
     }
 }
 
-/// 正文不能安全展示或无法证明时的稳定原因。
+/// Stable reasons for when the main text cannot be displayed safely, or cannot be proven to be accurate.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,7 +67,7 @@ pub enum CommandBlockTextUnknownReason {
     WriteNotAcknowledged,
 }
 
-/// 命令块的执行状态，只由真实 OSC 133 C/D 和 session 生命周期推进。
+/// The execution status of a command block is determined solely by the real OSC 133 C/D and the session lifecycle.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,7 +77,7 @@ pub enum CommandBlockState {
     Unknown(CommandBlockUnknownReason),
 }
 
-/// 命令未观察到对应 D 或其 session 被打断时的稳定状态原因。
+/// No stable states were observed when the command was executed, or during any interruptions to the corresponding D or session.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -90,7 +90,7 @@ pub enum CommandBlockUnknownReason {
     Reconnected,
 }
 
-/// 只含真实命令边界、可选的安全 UI 正文及退出码，不缓存终端输出或 prompt。
+/// It only includes the actual command boundaries, optional security UI text, and exit code. Terminal output or prompts are not cached.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -100,7 +100,7 @@ pub struct CommandBlock {
     pub state: CommandBlockState,
 }
 
-/// 单条 SessionService 的权威有界快照；订阅事件只负责提醒重新读取此快照。
+/// A authoritative bounded snapshot of a single SessionService; subscription events are only responsible for reminding the system to re-read this snapshot.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -111,7 +111,7 @@ pub struct CommandBlockSnapshot {
     pub blocks: Vec<CommandBlock>,
 }
 
-/// Transcript 查询只允许在一次命令块创建的边界内返回文本，不使用终端当前滚动缓冲区补猜。
+/// The Transcript query only allows retrieval of texts within the boundaries defined by a single command block. It does not utilize the current terminal buffer to attempt further processing.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -122,7 +122,7 @@ pub enum CommandBlockOutputIncompleteReason {
     Reconnected,
 }
 
-/// 输出快照状态与 OSC 133 生命周期对齐；未捕获和容量驱逐均有显式结果。
+/// The snapshot status is aligned with the OSC 133 lifecycle; both uncaptured and capacity eviction scenarios have explicit consequences.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -134,21 +134,21 @@ pub enum CommandBlockOutputState {
     Evicted,
 }
 
-/// 短期运行态 transcript 正文；只通过显式 accessor 给 UI 使用，格式化始终脱敏。
+/// Short-term operation state transcript text; only available through explicit accessors for UI use. The text is always formatted in a masked manner.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
 pub struct CommandBlockOutputText(Arc<str>);
 
 impl CommandBlockOutputText {
-    /// 只包装 terminal engine 已限制长度的转录片段，供 infrastructure adapter 原样投影。
+    /// Only those transcription segments that are shorter than the allowed limit are packaged for use by the infrastructure adapter.
     ///
     /// @author kongweiguang
     pub fn from_capture(text: Arc<str>) -> Self {
         Self(text)
     }
 
-    /// 将受字节预算约束的文本借给显式展示/复制调用方，不额外复制正文。
+    /// Texts that are subject to byte budget restrictions can be shared with parties who explicitly request them by copying the text directly, without any additional copies being created.
     ///
     /// @author kongweiguang
     pub fn as_str(&self) -> &str {
@@ -157,7 +157,7 @@ impl CommandBlockOutputText {
 }
 
 impl fmt::Debug for CommandBlockOutputText {
-    /// Transcript 可能含命令输出中的凭据，Debug 仅公开其存在性与字节数。
+    /// The transcript may contain credentials from command output. Debug only indicates the existence of these credentials along with their byte size.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -169,7 +169,7 @@ impl fmt::Debug for CommandBlockOutputText {
     }
 }
 
-/// 按命令块身份查询的有限 transcript；内容不落盘，超预算截断与驱逐可见。
+/// The limited transcript queried by the command block identity; the content is not persisted to disk, and any exceeding the budget will result in truncation and expulsion.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -185,7 +185,7 @@ pub struct CommandBlockOutputSnapshot {
 }
 
 impl fmt::Debug for CommandBlockOutputSnapshot {
-    /// 身份和预算可供诊断，transcript 字段不进入日志或错误格式化。
+    /// Identity and budget information can be used for diagnosis. The Transcript field is not included in the log records, nor is it formatted correctly.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -203,9 +203,9 @@ impl fmt::Debug for CommandBlockOutputSnapshot {
     }
 }
 
-/// 供可见 UI 在提交事件时附带自己维护的精确命令行投影。
+/// The visible UI should include the exact command line parameters that were used during the submission process, along with those parameters managed by the user.
 ///
-/// 该正文仅在内存中短暂等待 writer ACK 与 OSC 133 C 关联；确认后只进入有界运行态快照，不落盘或写日志。
+/// This process only waits briefly in memory for the writer ACK to be associated with OSC 133 C. After confirmation, it enters a bounded runtime snapshot state, without persisting data or writing logs.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -215,7 +215,7 @@ pub struct UiTerminalCommandSubmissionRequest {
 }
 
 impl fmt::Debug for UiTerminalCommandSubmissionRequest {
-    /// 输入事件和命令正文都可能含敏感文本，Debug 只保留类型标记。
+    /// Both the input event text and command text may contain sensitive information. Debug only retains the type identifiers.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -227,7 +227,7 @@ impl fmt::Debug for UiTerminalCommandSubmissionRequest {
     }
 }
 
-/// 将 UI 提交正文限制为单行、有限长度并沿用历史命令的凭据过滤规则。
+/// The UI allows the submission of text in a single line, with a limited length. Additionally, the existing credential filtering rules are still applied.
 ///
 /// @author kongweiguang
 pub fn classify_command_block_text(command: &str) -> CommandBlockText {
@@ -243,7 +243,7 @@ pub fn classify_command_block_text(command: &str) -> CommandBlockText {
     CommandBlockText::Known(normalized.command)
 }
 
-/// 仅把没有修饰键副作用的 Enter 识别为正文候选提交，不从 paste 或屏幕内容猜测。
+/// Only those cases where there are no side effects from modifier keys will be recognized as potential text candidates for submission. No guesses are made based on pasted text or screen content.
 ///
 /// @author kongweiguang
 pub fn is_plain_command_enter(event: &TerminalInputEvent) -> bool {

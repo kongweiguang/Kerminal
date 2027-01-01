@@ -13,7 +13,7 @@ use super::{
     require_saved_resume_command, shell_command_target, validated_resume_command,
 };
 
-/// 固定恢复元数据与新建 provider 能力保持兼容，Custom 不从配置猜测可恢复性。
+/// Pin recovery metadata compatible with fresh provider capabilities; Custom never guesses resumability from configuration.
 #[test]
 fn initial_provider_metadata_uses_frozen_resume_defaults() {
     let codex = initial_provider_session(AgentProvider::Codex);
@@ -33,7 +33,7 @@ fn initial_provider_metadata_uses_frozen_resume_defaults() {
     assert_eq!(custom.resume_command, None);
 }
 
-/// Provider 自己保存的 ID 作为单个 argv 优先于默认的 last/continue 恢复模式。
+/// The provider-saved ID as a single argv takes precedence over the default last/continue resume modes.
 #[test]
 fn provider_identity_maps_to_one_argument() {
     assert_eq!(
@@ -54,13 +54,13 @@ fn provider_identity_maps_to_one_argument() {
     );
 }
 
-/// 未有冻结 Pi ID 语义时明确拒绝，不把 ID 拼入不支持的命令。
+/// Refuse explicitly while no frozen Pi ID semantics exist, instead of splicing the ID into unsupported commands.
 #[test]
 fn pi_identity_is_not_guessed() {
     assert!(builtin_resume_argv(AgentProvider::Pi, Some("session-42")).is_err());
 }
 
-/// 旧版 shell 命令保持为一个原始参数，避免重新分词改变引号、变量和中文文本。
+/// Legacy shell commands stay a single raw argument so re-tokenization cannot change quoting, variables, or Chinese text.
 #[test]
 fn saved_shell_command_is_passed_as_one_argument() {
     let target = local_target("bash", &["--norc"]);
@@ -75,7 +75,7 @@ fn saved_shell_command_is_passed_as_one_argument() {
     );
 }
 
-/// Windows 恢复 shell 命令沿用受管 Agent 的退出规范，只清理参数副本中的 NoExit。
+/// Windows resume shell commands follow the managed Agent exit convention, cleaning NoExit only from the argument copy.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -123,7 +123,7 @@ fn saved_powershell_resume_removes_noexit_without_mutating_profile() {
     );
 }
 
-/// 已进入命令模式的 profile 或未知 shell 必须失败，不能嵌套或猜测解释器语义。
+/// Profiles already in command mode or unknown shells must fail; never nest or guess interpreter semantics.
 #[test]
 fn saved_shell_command_rejects_ambiguous_profiles() {
     let command_mode = local_target("bash", &["-c", "echo existing"]);
@@ -133,7 +133,7 @@ fn saved_shell_command_rejects_ambiguous_profiles() {
     assert!(shell_command_target(&unknown, "echo resume").is_err());
 }
 
-/// Runtime 不得从 provider 默认策略补出缺失的 builtin 命令；Custom 仍以 Unsupported 明确拒绝。
+/// Runtime must not fill a missing builtin command from provider default policy; Custom still fails explicitly with Unsupported.
 ///
 /// @author kongweiguang
 #[test]
@@ -150,7 +150,7 @@ fn resume_requires_persisted_command_for_supported_providers() {
     assert_eq!(unsupported.public_code(), PublicErrorCode::Unsupported);
 }
 
-/// 升级前保存的 Pi 默认恢复命令仍按内建映射处理；否则带 provider ID 的旧会话会被误当自定义命令。
+/// Pi default resume commands saved before the upgrade still follow the builtin mapping; otherwise old sessions with a provider ID would be mistaken for custom commands.
 #[test]
 fn legacy_pi_resume_default_stays_frozen() {
     let mut pi = initial_provider_session(AgentProvider::Pi);
@@ -161,12 +161,12 @@ fn legacy_pi_resume_default_stays_frozen() {
         "pi --approve --continue"
     );
 
-    // 冻结映射会显式拒绝尚未定义语义的 Pi provider 会话 ID，可作为“仍被识别为内建默认”的判据。
+    // The frozen mapping explicitly rejects Pi provider session IDs whose semantics are not yet defined, which serves as evidence of "still recognized as a builtin default".
     pi.provider_session_id = Some("pi-session-42".to_owned());
     assert!(validated_resume_command(&pi).is_err());
 }
 
-/// 构造只包含测试输入的 profile，不读取用户 shell 或机器配置。
+/// Build a profile containing only test inputs, without reading the user shell or machine configuration.
 fn local_target(program: &str, args: &[&str]) -> LocalSessionTarget {
     LocalSessionTarget {
         program: OsString::from(program),

@@ -1,4 +1,4 @@
-//! 来源集合只改变查询投影，不改变队列创建来源或恢复证据。
+//! The source collection only changes the query projections, while neither the queue creation source nor the evidence retrieval is affected.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use crate::{
 };
 
 impl TransferService {
-    /// All 复用权威全局快照；集合在同一记录锁内投影，保留全局序号排序及 ID 唯一性。
+    /// All reused authoritative global snapshots are projected within the same record lock, maintaining global sequence sorting and unique IDs.
     ///
     /// @author kongweiguang
     pub async fn list_for_scope(&self, scope: &TransferQueryScope) -> Vec<TransferSummary> {
@@ -30,7 +30,7 @@ impl TransferService {
         ordered.into_iter().map(|record| record.summary()).collect()
     }
 
-    /// 单项动作只授权当前活记录；All 保留全局列表的拖出标记清理，但不排序或读取孤儿恢复材料。
+    /// Only the current active records are authorized for this single action. The “All” option retains the ability to drag and drop items from the global list, but no sorting or processing is performed on those items.
     ///
     /// @author kongweiguang
     pub async fn get_for_scope(
@@ -40,7 +40,7 @@ impl TransferService {
     ) -> AppResult<TransferSummary> {
         let records = self.inner.records.lock().await;
         if matches!(scope, TransferQueryScope::All) {
-            // 保持与 list 相同的加锁顺序和清理时机，避免遗留标记阻止后续任务操作。
+            // Maintain the same locking order and cleanup mechanisms as used for the list. This helps prevent any remaining markers from interfering with subsequent task operations.
             self.inner
                 .drag_staging_ids
                 .lock()
@@ -54,7 +54,7 @@ impl TransferService {
             .ok_or_else(|| AppError::not_found("传输任务不属于当前查询范围"))
     }
 
-    /// 只筛选既有恢复查询认可的证据并按 ID 去重，不能因聚合别名复活 live 记录或丢弃旧未绑定项。
+    /// Only those records with evidence of successful recovery queries will be selected for processing. Records with duplicate IDs will be removed. No attempt will be made to revive live records using aggregated aliases, nor will old, unbound items be discarded.
     ///
     /// @author kongweiguang
     pub async fn list_recovery_for_scope(
@@ -65,7 +65,7 @@ impl TransferService {
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("传输恢复范围查询已取消"));
         }
-        // 只读查询可以撤销等待；取消不能被仓储晚到成功或队列锁等待掩盖。
+        // Read-only queries can be canceled; cancellations cannot be masked by successful storage delays or queue lock waits.
         let mut records = tokio::select! {
             biased;
             _ = cancellation.cancelled() => {

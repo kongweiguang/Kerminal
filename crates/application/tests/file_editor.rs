@@ -1,4 +1,4 @@
-//! 文件编辑应用用例与现有文件端口的端到端契约测试。
+//! Testing the end-to-end contract between the file editing application and existing file ports.
 //!
 //! @author kongweiguang
 
@@ -20,13 +20,13 @@ use kerminal_domain::files::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 仅支持本机端点的内存文件端口记录应用用例实际提交的写入策略。
+/// It only supports the application of write policies submitted through the memory file port records of local endpoints.
 struct MemoryFileProvider {
     endpoint: FileEndpoint,
     state: Mutex<MemoryFileState>,
 }
 
-/// 内存文件同时保存正文、revision 和最近一次写入策略供契约断言。
+/// The memory file stores the text, revisions, and the most recent write policy for each contract assertion.
 struct MemoryFileState {
     content: String,
     revision: FileRevision,
@@ -38,7 +38,7 @@ struct MemoryFileState {
 }
 
 impl MemoryFileProvider {
-    /// 创建不触碰磁盘的文件夹具，revision 可通过测试显式推进模拟并发修改。
+    /// Create folders that do not touch the disk. The “revision” parameter can be explicitly adjusted during testing to simulate concurrent modifications.
     fn new(content: &str) -> Self {
         Self {
             endpoint: local_endpoint(),
@@ -54,7 +54,7 @@ impl MemoryFileProvider {
         }
     }
 
-    /// 模拟另一个进程在编辑器保存前更新同一路径，并保留该变化作为真实冲突基线。
+    /// Simulate another process updating the same path before saving in the editor. This allows us to keep this change as a reference point for potential conflicts.
     fn external_write(&self, content: &str) {
         let mut state = self.state.lock().expect("memory file mutex is available");
         state.content = content.to_owned();
@@ -62,7 +62,7 @@ impl MemoryFileProvider {
         state.revision = revision(content, state.version);
     }
 
-    /// 读取内存端口的最终状态，验证文件用例实际写入而不是只构造命令。
+    /// Read the final state of the memory port, and verify that the file is actually written rather than just creating commands.
     fn snapshot(&self) -> (String, FileRevision, Option<WriteTextStrategy>) {
         let state = self.state.lock().expect("memory file mutex is available");
         (
@@ -72,7 +72,7 @@ impl MemoryFileProvider {
         )
     }
 
-    /// 返回被真实 FileService 调用的读取次数，确认预取消请求没有进入适配器。
+    /// Return the number of times the actual FileService calls for reading, ensuring that the pre-cancel request does not reach the adapter.
     fn read_count(&self) -> usize {
         self.state
             .lock()
@@ -80,7 +80,7 @@ impl MemoryFileProvider {
             .read_count
     }
 
-    /// 下一次写入先真实提交再报告未知结果，模拟远端确认响应丢失。
+    /// The next write operation will be performed by actually submitting the data first, followed by reporting any unknown results. This simulates a situation where the remote confirmation response is lost.
     fn mark_next_write_unknown(&self) {
         self.state
             .lock()
@@ -88,7 +88,7 @@ impl MemoryFileProvider {
             .unknown_after_next_write = true;
     }
 
-    /// 返回写调用数，确认未知结果没有触发应用层隐式重试。
+    /// Return the number of write calls. Ensure that unknown results do not trigger implicit retries at the application level.
     fn write_count(&self) -> usize {
         self.state
             .lock()
@@ -99,12 +99,12 @@ impl MemoryFileProvider {
 
 #[async_trait]
 impl FileAccessProvider for MemoryFileProvider {
-    /// 只接收本测试的稳定本机 endpoint，避免误处理其它协议类型。
+    /// Only accepts requests from stable local endpoints within this test domain. This prevents incorrect processing of requests from other protocol types.
     fn supports(&self, endpoint: &FileEndpoint) -> bool {
         endpoint == &self.endpoint
     }
 
-    /// 目录操作不属于编辑契约，显式返回不支持以避免构造无关目录数据。
+    /// Directory operations do not belong to contract editing. Explicit returns are not supported to avoid constructing irrelevant directory data.
     async fn list_directory(
         &self,
         _: CancellationToken,
@@ -113,7 +113,7 @@ impl FileAccessProvider for MemoryFileProvider {
         Err(AppError::unsupported("测试文件端口不支持目录列表"))
     }
 
-    /// 预览操作不属于编辑契约，显式返回不支持以保持夹具职责单一。
+    /// The preview operation does not belong to contract editing. Explicit returns are not supported to maintain the simplicity of the fixture responsibilities.
     async fn preview_file(
         &self,
         _: CancellationToken,
@@ -123,7 +123,7 @@ impl FileAccessProvider for MemoryFileProvider {
         Err(AppError::unsupported("测试文件端口不支持预览"))
     }
 
-    /// 返回带当前 revision 的文本文档，供真实 FileEditorService 建立领域会话。
+    /// Return the text document with the current revision, for the real FileEditorService to establish domain sessions.
     async fn read_text_file(
         &self,
         _: CancellationToken,
@@ -142,7 +142,7 @@ impl FileAccessProvider for MemoryFileProvider {
         })
     }
 
-    /// 执行 revision 比较或明确覆盖，并返回新 revision 供领域基线推进。
+    /// Execute the revision comparison or clearly overwrite the existing version, and return a new revision for further integration into the domain baseline.
     async fn write_text_file(
         &self,
         _: CancellationToken,
@@ -176,12 +176,12 @@ impl FileAccessProvider for MemoryFileProvider {
         Ok(result)
     }
 
-    /// 创建目录不属于文本编辑端口能力。
+    /// Creating directories is not within the capabilities of the text editing interface.
     async fn create_directory(&self, _: CancellationToken, _: FileEndpoint) -> AppResult<()> {
         Err(AppError::unsupported("测试文件端口不支持创建目录"))
     }
 
-    /// 重命名不属于文本编辑端口能力。
+    /// Rename is not a feature available within the text editing interface.
     async fn rename(
         &self,
         _: CancellationToken,
@@ -191,12 +191,12 @@ impl FileAccessProvider for MemoryFileProvider {
         Err(AppError::unsupported("测试文件端口不支持重命名"))
     }
 
-    /// 权限修改不属于文本编辑端口能力。
+    /// Permission modification is not within the capabilities of the text editing interface.
     async fn chmod(&self, _: CancellationToken, _: FileEndpoint, _: u32) -> AppResult<()> {
         Err(AppError::unsupported("测试文件端口不支持权限修改"))
     }
 
-    /// 删除不属于文本编辑端口能力。
+    /// Deleting items that do not belong to the text editing category is not supported.
     async fn delete(
         &self,
         _: CancellationToken,
@@ -207,17 +207,17 @@ impl FileAccessProvider for MemoryFileProvider {
     }
 }
 
-/// 书签端口在这些文件编辑测试中不使用，返回空集合只满足 FileService 装配契约。
+/// The bookmark ports are not used in the testing of these files. Returning an empty collection only satisfies the requirements of the FileService contract.
 struct EmptyBookmarkRepository;
 
 #[async_trait]
 impl FileBookmarkRepository for EmptyBookmarkRepository {
-    /// 返回空书签，确认编辑流程不会隐式依赖路径收藏。
+    /// Returning an empty bookmark ensures that the editing process does not implicitly rely on path-based favorites.
     async fn list(&self, _: CancellationToken, _: BookmarkTarget) -> AppResult<Vec<FileBookmark>> {
         Ok(Vec::new())
     }
 
-    /// 不创建书签数据，编辑用例不应调用此端口。
+    /// If no bookmark data is created, the use case should not call this port during editing.
     async fn set(
         &self,
         _: CancellationToken,
@@ -228,7 +228,7 @@ impl FileBookmarkRepository for EmptyBookmarkRepository {
     }
 }
 
-/// 组装现有 FileService 与编辑用例，确保集成路径不绕过正式端口。
+/// Assemble the existing FileService and editing use cases, ensuring that the integration path does not bypass the official ports.
 fn editor_service(provider: Arc<MemoryFileProvider>) -> FileEditorService {
     let provider_port: Arc<dyn FileAccessProvider> = provider;
     let files = FileService::new(vec![provider_port], Arc::new(EmptyBookmarkRepository))
@@ -236,14 +236,14 @@ fn editor_service(provider: Arc<MemoryFileProvider>) -> FileEditorService {
     FileEditorService::new(files)
 }
 
-/// 返回固定的本机文件身份，测试端口不访问该路径。
+/// Return to the fixed local file identity. It is recommended to avoid accessing this path through the test port.
 fn local_endpoint() -> FileEndpoint {
     FileEndpoint::Local {
         path: PathBuf::from("editor-flow-contract.txt"),
     }
 }
 
-/// 为每个模拟写入生成可供 FileService 接受的 revision digest。
+/// Generate a revision digest that can be accepted by FileService for each simulated file.
 fn revision(content: &str, version: u64) -> FileRevision {
     FileRevision {
         size: content.len() as u64,
@@ -253,7 +253,7 @@ fn revision(content: &str, version: u64) -> FileRevision {
     }
 }
 
-/// 从 fixture 正文推导行尾，令 application 契约测试模拟真实文件适配器。
+/// Derive the lines at the end of the fixture text from the main text, so that the application contract testing can simulate real file adapters.
 fn detected_line_ending(content: &str) -> LineEnding {
     let crlf_count = content.matches("\r\n").count();
     let newline_count = content.matches('\n').count();
@@ -265,7 +265,7 @@ fn detected_line_ending(content: &str) -> LineEnding {
     }
 }
 
-/// 编辑打开、revision 保存和外部并发修改经 FileService 完整走通并要求显式覆盖。
+/// It has been successfully tested for editing, saving revisions, and concurrent modifications from external sources through FileService. However, such operations require explicit overwriting of existing data.
 #[tokio::test]
 async fn open_save_conflict_and_explicit_overwrite_use_file_service() {
     let provider = Arc::new(MemoryFileProvider::new("before"));
@@ -337,7 +337,7 @@ async fn open_save_conflict_and_explicit_overwrite_use_file_service() {
     );
 }
 
-/// 应用服务原样透传领域转换后的正文，确保 CRLF 与 UTF-8 BOM 落到实际写入端口。
+/// Pass through the transformed text of the application service, ensuring that CRLF and UTF-8 BOM are properly written to the actual output port.
 #[tokio::test]
 async fn file_editor_service_preserves_crlf_and_bom_when_saving() {
     let initial = "\u{feff}first\r\nsecond";
@@ -369,7 +369,7 @@ async fn file_editor_service_preserves_crlf_and_bom_when_saving() {
     assert!(!session.is_dirty(edited));
 }
 
-/// 已取消的读取不调用 adapter，供应用关闭时安全清理异步打开任务。
+/// Canceled reads will not trigger the adapter, allowing for safe cleanup of asynchronously opened tasks when the application is closed.
 #[tokio::test]
 async fn cancelled_open_returns_cancelled_error() {
     let provider = Arc::new(MemoryFileProvider::new("content"));
@@ -388,7 +388,7 @@ async fn cancelled_open_returns_cancelled_error() {
     assert_eq!(provider.read_count(), 0);
 }
 
-/// 未知提交结果必须由显式读回解决，编辑服务不得自动重试造成二次写入。
+/// The results of unknown submissions must be retrieved explicitly. Editing services should not attempt to retry the operation, as this could lead to duplicate writes.
 #[tokio::test]
 async fn unknown_save_result_requires_readback_and_is_not_retried() {
     let provider = Arc::new(MemoryFileProvider::new("before"));

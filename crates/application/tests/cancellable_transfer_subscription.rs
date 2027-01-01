@@ -1,4 +1,4 @@
-//! 队列唤醒订阅的取消、lag 与 channel 关闭语义回归测试。
+//! Conducted regression testing on the semantics of cancelation, lag, and channel closure in relation to queue wake-up subscriptions.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ mod transfers {
 #[path = "../src/transfers/subscription.rs"]
 mod subscription;
 
-/// 单个变更事件仅作为一次唤醒交付。
+/// A single change event will only trigger one activation.
 #[tokio::test]
 async fn event_wakes_subscription() {
     let (sender, mut receiver) = broadcast::channel(2);
@@ -29,7 +29,7 @@ async fn event_wakes_subscription() {
     }
 }
 
-/// 广播 lag 仍然唤醒读者，由其重新查询权威任务快照。
+/// The broadcast lag still wakes up readers, prompting them to re-question the authoritative task snapshot.
 #[tokio::test]
 async fn lagged_receiver_is_prompted_to_reload_snapshot() {
     let (sender, mut receiver) = broadcast::channel(1);
@@ -48,7 +48,7 @@ async fn lagged_receiver_is_prompted_to_reload_snapshot() {
     );
 }
 
-/// 清理与丢帧必须区别于普通唤醒，UI 才能补偿已从队列移除的提交项。
+/// Cleanup and frame loss must be distinguished from normal wake-ups, so that the UI can compensate for items that have been removed from the queue.
 #[tokio::test]
 async fn event_subscription_preserves_clear_and_reports_lag() {
     let (sender, mut receiver) = broadcast::channel(1);
@@ -75,7 +75,7 @@ async fn event_subscription_preserves_clear_and_reports_lag() {
     );
 }
 
-/// receiver 关闭时返回 None，与有事件或 lag 的唤醒区分。
+/// When the receiver is closed, it returns None. This differentiates it from situations where there are events or delays that cause the receiver to remain active.
 #[tokio::test]
 async fn closed_sender_ends_subscription() {
     let (sender, mut receiver) = broadcast::channel(1);
@@ -89,7 +89,7 @@ async fn closed_sender_ends_subscription() {
     );
 }
 
-/// 取消优先于已排队事件，保证 panel 退出时不继续消费旧唤醒。
+/// Cancel should take precedence over queued events, ensuring that the panel does not continue consuming old wake-ups when it exits.
 #[tokio::test]
 async fn cancellation_wins_over_queued_event() {
     let (sender, mut receiver) = broadcast::channel(1);
@@ -107,7 +107,7 @@ async fn cancellation_wins_over_queued_event() {
     );
 }
 
-/// waiter 只持克隆令牌，保留测试侧的原令牌在等待启动后发出取消信号。
+/// The waiter only holds the cloned token. The original token on the test side remains intact until a cancel signal is sent after the startup process is completed.
 #[tokio::test]
 async fn cancellation_interrupts_idle_subscription() {
     let (_sender, mut receiver) = broadcast::channel::<TransferQueueEvent>(1);

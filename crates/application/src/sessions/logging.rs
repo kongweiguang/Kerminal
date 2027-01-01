@@ -1,4 +1,4 @@
-//! 终端原始输出日志的用例端口与脱敏状态。
+//! The use case port of the terminal's original output logs and its masking status.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 
 use crate::{AppResult, sessions::SessionService};
 
-/// 用一套旧版兼容规则处理 MCP 快照和文件日志，避免两条输出路径出现脱敏差异。
+/// Use a set of legacy-compatible rules to handle MCP snapshots and file logs, ensuring that there are no masking differences between the two output paths.
 pub fn redact_terminal_text(input: &str) -> (Zeroizing<String>, bool) {
     let assigned = Zeroizing::new(
         secret_assignment_regex()
@@ -41,7 +41,7 @@ pub fn redact_terminal_text(input: &str) -> (Zeroizing<String>, bool) {
     (redacted, changed)
 }
 
-/// 缓存旧版凭据赋值模式，保证共享脱敏热路径不重复编译固定正则。
+/// Uses a cached version of the credentials configuration, ensuring that the shared masked hot paths are not recompiled with the same regular expressions.
 fn secret_assignment_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
@@ -50,7 +50,7 @@ fn secret_assignment_regex() -> &'static Regex {
     })
 }
 
-/// 缓存旧版 Bearer token 模式，保持 MCP 与日志的兼容行为完全一致。
+/// Cache the old version of the Bearer token mechanism, ensuring that its behavior is completely compatible with MCP and logging mechanisms.
 fn bearer_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
@@ -59,7 +59,7 @@ fn bearer_regex() -> &'static Regex {
     })
 }
 
-/// 缓存旧版 sk- key 模式并保留分隔符，避免相邻终端文本被意外改写。
+/// Cache the old version of the sk-key format, and retain the separators between characters. This helps prevent accidental modification of text on adjacent terminals.
 fn api_key_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
@@ -68,7 +68,7 @@ fn api_key_regex() -> &'static Regex {
     })
 }
 
-/// 录制格式默认沿用纯文本，避免已有调用方无意改变文件与状态契约。
+/// The recording format defaults to plain text, to prevent existing callers from inadvertently changing the file and contract status.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionLogFormat {
@@ -77,11 +77,11 @@ pub enum SessionLogFormat {
     AsciicastV2,
 }
 
-/// 创建日志时使用会话自身稳定元数据，不把旧 scrollback 当成新输出回放。
+/// When creating logs, the session's own stable metadata is used, and old scrollbacks are not considered as new output for replay.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionLogStartRequest {
     pub session_id: SessionId,
-    /// 可选的可读终端/主机标题（例如 `172.16.40.21 (root)` 或 `PowerShell 7`），写入脱敏头部供列表辨识。
+    /// Optional readable terminal/host headers (e.g., `172.16.40.21 (root)` or `PowerShell 7`). These headers are used to add anonymization information for easier identification in lists.
     pub title: Option<String>,
     pub shell: String,
     pub cwd: Option<String>,
@@ -89,7 +89,7 @@ pub struct SessionLogStartRequest {
     pub initial_size: Option<TerminalSize>,
 }
 
-/// 回放只暴露 v2 标准头部所需的元数据，避免依赖写入侧内部状态。
+/// The replay only exposes the metadata required for the v2 standard header, avoiding reliance on internal state at the writing side.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AsciicastHeader {
     pub version: u8,
@@ -101,14 +101,14 @@ pub struct AsciicastHeader {
     pub title: Option<String>,
 }
 
-/// 输出帧保留相对时间和文本，供只读回放使用。
+/// The output frames retain their relative timing and text content, allowing for read-only playback.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AsciicastEvent {
     pub elapsed_seconds: f64,
     pub text: String,
 }
 
-/// 有界读取的结果显式标识截断，调用方不能将部分回放误认为完整录制。
+/// The results of bounded reading explicitly indicate any truncations that may have occurred. Therefore, the caller cannot misinterpret some of the played content as being part of a complete recording.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AsciicastRecording {
     pub header: AsciicastHeader,
@@ -116,7 +116,7 @@ pub struct AsciicastRecording {
     pub truncated: bool,
 }
 
-/// 对齐 legacy terminal.log 状态字段，并显式暴露写入失败造成的截断。
+/// Align the status fields in the legacy terminal.log file, and clearly indicate any truncations caused by write failures.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionLogState {
@@ -134,7 +134,7 @@ pub struct SessionLogState {
     pub failure_reason: Option<SessionLogFailureReason>,
 }
 
-/// 记录管道失败原因只使用稳定枚举，不把 OS 错误、文件路径或输出正文带入 MCP。
+/// When recording the reasons for pipeline failures, only stable enum values are used. OS errors, file paths, and other relevant information are not included in the MCP report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionLogFailureReason {
@@ -146,7 +146,7 @@ pub enum SessionLogFailureReason {
     RedactionSafetyLimit,
 }
 
-/// PTY reader 在不等待磁盘的情况下获知某次原始输出是否已进入受控队列。
+/// The PTY reader can determine whether a particular original output has been placed in the controlled queue, without waiting for disk operations to complete.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OutputRecordResult {
     Ignored,
@@ -157,32 +157,32 @@ pub enum OutputRecordResult {
     },
 }
 
-/// 持久化或录制中的终端日志/回放文件元数据；正文只在用户显式打开时读取。
+/// Persistent storage of terminal logs or recording metadata. The data is only accessed when the user explicitly selects to view it.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionLogRecord {
-    /// 目录内唯一文件名（单段名，不含路径分隔符，防止路径穿越）。
+    /// The unique file name within the directory (without the path separator, to prevent any potential path traversal issues).
     pub file_name: String,
-    /// 从文件头读取的可读终端/主机标题（例如 `172.16.40.21 (root)` 或 `PowerShell 7`），旧文件可能为空。
+    /// The readable terminal/host name read from the file header (e.g., `172.16.40.21 (root)` or `PowerShell 7`). In some cases, the old file may contain empty values.
     pub title: Option<String>,
-    /// 供内置编辑器打开、复制路径使用的绝对文件路径。
+    /// It represents the absolute file path that can be used by the built-in editor for copying paths.
     pub path: String,
-    /// 文件格式（`.log` 或 `.cast`）。
+    /// File format (`.log` or `.cast`).
     pub format: SessionLogFormat,
-    /// true 表示由当前终端输出快照导出（`export-`），false 表示实时会话录制（`session-`）。
+    /// “true” indicates that the snapshot is exported by the current terminal (`export-`), while “false” indicates real-time session recording (`session-`).
     pub exported: bool,
-    /// true 表示当前有活动 writer 正在持续写入该文件。
+    /// `true` indicates an active writer is currently appending to this file.
     pub active: bool,
-    /// 活动录制所属会话 ID，用于在列表中直接停止。
+    /// The session ID of the active recording, used to directly stop the recording in the list.
     pub active_session_id: Option<SessionId>,
-    /// 文件当前字节数。
+    /// The number of bytes of the file currently being processed.
     pub bytes: u64,
-    /// 最近修改 Unix 时间戳（秒），用于倒序排序与展示。
+    /// The Unix timestamp has been recently updated to be in seconds, allowing for sorting and display in reverse order.
     pub modified_unix_secs: u64,
 }
 
-/// 导出当前终端完整缓冲区为脱敏纯文本文件的请求。
+/// This command allows you to export the entire buffer content of the current terminal into a masked plain-text file.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -194,31 +194,31 @@ pub struct SessionLogExportRequest {
     pub content: String,
 }
 
-/// 文件日志持久化端口；业务调用始终显式给出 SessionId。
+/// The file log is stored on this port. When making business calls, it’s essential to explicitly provide the SessionId.
 #[async_trait]
 pub trait SessionLogRepository: Send + Sync + 'static {
-    /// 幂等启动当前 session 的日志；重复 start 返回已有状态。
+    /// Idempotent to start the current session's logs; repeated starts will return the existing state.
     async fn start(
         &self,
         cancellation: CancellationToken,
         request: SessionLogStartRequest,
     ) -> AppResult<SessionLogState>;
 
-    /// 排空有序输出队列、刷新文件并结束录制。
+    /// Empty the ordered output queue, refresh the files, and terminate the recording.
     async fn stop(
         &self,
         cancellation: CancellationToken,
         session_id: SessionId,
     ) -> AppResult<SessionLogState>;
 
-    /// 只查询状态；未启用日志时返回与旧版一致的 inactive 状态。
+    /// Only the status is queried; when logging is not enabled, it returns the same “inactive” status as in earlier versions.
     async fn state(
         &self,
         cancellation: CancellationToken,
         session_id: SessionId,
     ) -> AppResult<SessionLogState>;
 
-    /// 列出录制目录中的全部 `.log` / `.cast` 文件并合并当前活动录制状态。
+    /// List all `.log` / `.cast` files in the recording directory, and merge the current active recording status.
     ///
     /// @author kongweiguang
     async fn list_records(
@@ -230,7 +230,7 @@ pub trait SessionLogRepository: Send + Sync + 'static {
         ))
     }
 
-    /// 删除单条已结束的录制或导出文件；活动中的录制必须先停止再删。
+    /// Delete a single completed recording or exported file. Recordings that are still in progress must be stopped before deletion can occur.
     ///
     /// @author kongweiguang
     async fn delete_record(
@@ -243,7 +243,7 @@ pub trait SessionLogRepository: Send + Sync + 'static {
         ))
     }
 
-    /// 将当前终端脱敏文本快照一次性导出到同一录制目录，便于统一查看与管理。
+    /// Export the current terminal’s masked text snapshot to the same recording directory at once, for easier unified viewing and management.
     ///
     /// @author kongweiguang
     async fn export_snapshot(
@@ -257,10 +257,10 @@ pub trait SessionLogRepository: Send + Sync + 'static {
     }
 }
 
-/// 原始 PTY reader 的轻量同步接口；实现必须有界、nonblocking，不能反压终端消费。
+/// It’s a lightweight synchronization interface for the original PTY reader. The implementation must be bounded and nonblocking in nature; no backpressure should be applied during terminal consumption.
 #[async_trait]
 pub trait SessionOutputRecorder: Send + Sync + 'static {
-    /// 按 reader sequence 排队刚读取的原始字节，不从 UI 或终端 snapshot 重建数据。
+    /// Queues the original bytes just read based on the reader sequence. Data is not reconstructed from UI or terminal snapshots.
     fn try_record_output(
         &self,
         session_id: &SessionId,
@@ -268,25 +268,25 @@ pub trait SessionOutputRecorder: Send + Sync + 'static {
         bytes: &[u8],
     ) -> OutputRecordResult;
 
-    /// 在 session close 前排空并 join writer；超时由调用方传入绝对 deadline。
+    /// Empty and join the writer before session close; the timeout value is provided by the caller as an absolute deadline.
     async fn finish_session(
         &self,
         session_id: &SessionId,
         deadline: Instant,
     ) -> AppResult<SessionLogState>;
 
-    /// 应用关闭时停止全部 writer，且不让超出 deadline 的关闭挂住桌面退出。
+    /// When the application closes, all writers should be stopped. Additionally, applications that fail to close within the specified deadline should not be allowed to exit the system.
     async fn shutdown_until(&self, deadline: Instant) -> AppResult<()>;
 }
 
-/// 提供 MCP 与 UI 共用的日志 start/stop/state 用例，不暴露基础设施路径拼接。
+/// Provide use cases for logging start/stop/state that can be shared between MCP and UI, without exposing the infrastructure path concatenation.
 #[derive(Clone)]
 pub struct SessionLogService {
     repository: Arc<dyn SessionLogRepository>,
 }
 
 impl SessionLogState {
-    /// 构造旧契约中的未启用状态，保证 stop/state 不会伪报活动文件。
+    /// Construct the unenabled state in the old contract to ensure that the stop/state does not falsely report active files.
     pub const fn inactive() -> Self {
         Self {
             active: false,
@@ -301,23 +301,23 @@ impl SessionLogState {
     }
 }
 
-/// 默认格式省略于旧状态 JSON，新录制格式则显式告知调用方。
+/// The default format is omitted in the old JSON format. The new recording format explicitly indicates the required format to the caller.
 fn is_plain_text(format: &SessionLogFormat) -> bool {
     *format == SessionLogFormat::PlainText
 }
 
-/// false 值保持旧 MCP 状态对象的四字段形状，只在实际发生截断时公开诊断扩展字段。
+/// The false value retains the four-field structure of the old MCP state object. These fields are only made available for diagnostic purposes during actual truncation events.
 fn is_false(value: &bool) -> bool {
     !value
 }
 
 impl SessionLogService {
-    /// 注入实际会话目录适配器，避免用例直接创建文件或推测用户日志根路径。
+    /// Inject the actual session directory adapter to avoid creating files directly by use cases or speculating the user’s log root path.
     pub fn new(repository: Arc<dyn SessionLogRepository>) -> Self {
         Self { repository }
     }
 
-    /// 启动会话日志；调用层需先确认该 SessionId 属于当前明确操作范围。
+    /// Start the session log; the calling layer must first confirm that this SessionId falls within the scope of the current operation.
     pub async fn start(
         &self,
         cancellation: CancellationToken,
@@ -326,7 +326,7 @@ impl SessionLogService {
         self.repository.start(cancellation, request).await
     }
 
-    /// 停止后要求 adapter flush 已排队的原始输出，再返回最终状态。
+    /// After stopping, it is required that the adapter flushes any queued raw outputs before returning to its final state.
     pub async fn stop(
         &self,
         cancellation: CancellationToken,
@@ -335,7 +335,7 @@ impl SessionLogService {
         self.repository.stop(cancellation, session_id).await
     }
 
-    /// 查询状态本身不创建日志文件，也不读取或输出滚动缓冲数据。
+    /// The query operation itself does not create log files, nor does it read from or write to the rolling buffer.
     pub async fn state(
         &self,
         cancellation: CancellationToken,
@@ -344,7 +344,7 @@ impl SessionLogService {
         self.repository.state(cancellation, session_id).await
     }
 
-    /// 列出历史录制与导出记录，按活动录制置顶、最新时间倒序排列。
+    /// The list shows historical recording and export records. Recordings are sorted in chronological order, with the most recent ones placed at the top.
     ///
     /// @author kongweiguang
     pub async fn list_records(
@@ -354,7 +354,7 @@ impl SessionLogService {
         self.repository.list_records(cancellation).await
     }
 
-    /// 安全删除单条历史录制或导出文件，拒绝路径穿越和删除正在录制中的文件。
+    /// It allows safe deletion of individual historical recordings or exported files. Path traversal is prohibited, and files that are currently being recorded cannot be deleted.
     ///
     /// @author kongweiguang
     pub async fn delete_record(
@@ -365,7 +365,7 @@ impl SessionLogService {
         self.repository.delete_record(cancellation, file_name).await
     }
 
-    /// 导出当前终端内容到同一录制目录，返回新文件记录以便立即打开或定位。
+    /// Export the content of the current terminal to the same recording directory. This will generate new file records that can be opened or accessed immediately.
     ///
     /// @author kongweiguang
     pub async fn export_snapshot(
@@ -376,7 +376,7 @@ impl SessionLogService {
         self.repository.export_snapshot(cancellation, request).await
     }
 
-    /// 用共享 SessionService 检查日志目标仍处于 runtime registry。
+    /// It can be seen that the log targets using the shared SessionService are still listed in the runtime registry.
     pub async fn ensure_session_exists(
         sessions: &dyn SessionService,
         session_id: &SessionId,

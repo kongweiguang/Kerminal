@@ -1,4 +1,4 @@
-//! 内置关键词高亮模板库的校验、去重、容量原子性与幂等回归。
+//! Regression tests for the builtin keyword highlight template library: validation, dedup, capacity atomicity, and idempotency.
 //!
 //! @author kongweiguang
 
@@ -12,14 +12,14 @@ use crate::preferences::{
     TerminalKeywordHighlightSettings,
 };
 
-/// 生成一条与模板语义无关的填充规则，用于构造容量边界。
+/// Generate a filler rule unrelated to template semantics for constructing capacity boundaries.
 ///
 /// @author kongweiguang
 fn filler_rule(index: usize) -> TerminalKeywordHighlightRule {
     TerminalKeywordHighlightRule::new(format!("existing-{index}"), "existing")
 }
 
-/// 通过公开设置校验入口验证关键词规则，保持持久化契约与界面/应用边界一致。
+/// Validate keyword rules through the public settings validation entry, keeping the persistence contract consistent with the UI/application boundary.
 ///
 /// @author kongweiguang
 fn validate_highlights(
@@ -33,7 +33,7 @@ fn validate_highlights(
         .expect("builtin preset rules must pass settings validation")
 }
 
-/// 首批三组共九条模板满足数量、触发动作和完整设置校验契约。
+/// The first batch of three groups with nine templates satisfies the count, trigger action, and full settings validation contract.
 #[test]
 fn builtin_presets_validate_as_settings_rules() {
     assert_eq!(keyword_highlight_preset_groups().len(), 3);
@@ -83,7 +83,7 @@ fn builtin_presets_validate_as_settings_rules() {
     );
 }
 
-/// 空列表按预设顺序追加，且重复导入幂等返回已全部存在且不产生新增规则。
+/// Append in preset order to an empty list; repeated imports idempotently report all-already-present and produce no new rules.
 #[test]
 fn import_is_ordered_and_idempotent() {
     let first = plan_keyword_highlight_preset_import(&[], KeywordHighlightPresetGroupId::LogLevels);
@@ -124,7 +124,7 @@ fn import_is_ordered_and_idempotent() {
     assert_eq!(second.rules, first.rules);
 }
 
-/// 模板备注按当前语言写入单语清晰说明，不把中英混排写进用户持久化配置。
+/// Template remarks are written as clear single-language text in the current language, never mixed Chinese-English in user-persisted configuration.
 #[test]
 fn import_notes_follow_selected_single_language() {
     let zh = plan_keyword_highlight_preset_import_localized(
@@ -145,7 +145,7 @@ fn import_notes_follow_selected_single_language() {
     assert!(en.rules.iter().all(|rule| rule.note.is_ascii()));
 }
 
-/// 用户修改过样式、备注、动作或启用状态的同义规则必须跳过，缺失规则追加在末尾。
+/// Synonymous rules the user modified in style, remark, action, or enabled state must be skipped; missing rules are appended at the end.
 #[test]
 fn import_preserves_user_customized_duplicate_and_appends_after_existing() {
     let existing = vec![
@@ -183,7 +183,7 @@ fn import_preserves_user_customized_duplicate_and_appends_after_existing() {
     }));
 }
 
-/// 语义重复同时区分匹配模式与大小写，不能用不同语义误跳过。
+/// Semantic duplication distinguishes match mode and case sensitivity; different semantics must not be mistakenly skipped.
 #[test]
 fn import_identity_includes_match_mode_and_case_sensitivity() {
     let existing = vec![TerminalKeywordHighlightRule {
@@ -209,7 +209,7 @@ fn import_identity_includes_match_mode_and_case_sensitivity() {
     );
 }
 
-/// 剩余容量不足时按去重后的实际新增条数整批拒绝，并准确报告可用与需求。
+/// When remaining capacity is insufficient, reject the whole batch by the deduped actual new count and accurately report available versus required.
 #[test]
 fn import_rejects_entire_group_when_capacity_is_insufficient() {
     let existing = (0..MAX_KEYWORD_HIGHLIGHT_RULES - 2)
@@ -232,7 +232,7 @@ fn import_rejects_entire_group_when_capacity_is_insufficient() {
     assert_eq!(plan.rules, existing);
 }
 
-/// 已存在一条时只需新增两条，剩余两格刚好满足并可成功追加。
+/// With one already present only two are needed; exactly two slots remain so the append succeeds.
 #[test]
 fn import_dedup_count_is_used_for_capacity_boundary() {
     let mut existing = (0..MAX_KEYWORD_HIGHLIGHT_RULES - 3)
@@ -260,7 +260,7 @@ fn import_dedup_count_is_used_for_capacity_boundary() {
     validate_highlights(plan.rules, true);
 }
 
-/// 导入规划只操作规则，保留用户关闭的全局总开关状态。
+/// Import planning only touches rules, preserving the user-disabled global master switch state.
 #[test]
 fn import_plan_does_not_enable_global_switch() {
     let plan = plan_keyword_highlight_preset_import(&[], KeywordHighlightPresetGroupId::HttpErrors);

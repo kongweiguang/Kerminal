@@ -1,4 +1,4 @@
-//! 范围查询与关闭门禁回归；仅注入内存事实，不连接真实主机或访问用户配置。
+//! Scoped query and close-guard regression; only in-memory facts are injected, never connecting real hosts or reading user configuration.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use crate::transfers::{
     TransferRecoveryRepository,
 };
 
-/// 将规范化与直接构造都纳入契约，避免调用方把空集合或重复别名误解成全局。
+/// Cover both normalization and direct construction in the contract, preventing callers from misreading empty sets or duplicate aliases as global.
 ///
 /// @author kongweiguang
 #[test]
@@ -28,7 +28,7 @@ fn scope_normalization_preserves_exact_identity_and_empty_semantics() {
     assert!(TransferQueryScope::All.matches_origin(None));
 }
 
-/// 全局必须保留未绑定历史；集合仍按全局序号排序，且不能因同 TabId 的不同来源种类而串入。
+/// Global must keep unbound history; sets are still ordered by global sequence and must never mix across different source kinds of the same TabId.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -87,7 +87,7 @@ async fn live_scopes_include_unbound_history_without_reassigning_origins() {
     }
 }
 
-/// 单 ID 查询必须与列表使用相同的来源边界，并且不能把孤儿恢复证据当作活任务授权。
+/// Single-ID queries must use the same source boundary as lists, and orphan recovery evidence must never act as live-task authorization.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -147,7 +147,7 @@ async fn single_id_query_matches_live_scopes_without_authorizing_recovery() {
     }
 }
 
-/// 全局单项查询沿用原列表清理时机，精确来源查询不能产生额外的全局清理副作用。
+/// Global single-item queries follow the original list cleanup timing; exact-source queries must not produce extra global cleanup side effects.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -194,7 +194,7 @@ async fn single_id_query_preserves_scope_specific_drag_marker_cleanup() {
     assert!(markers.contains_key(&live_id));
 }
 
-/// 单项查询只是快照；后续动作仍以真实状态、提交回执和活记录存在性为准。
+/// A single-item query is only a snapshot; subsequent actions still depend on real state, commit receipts, and live-record existence.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -285,7 +285,7 @@ async fn single_id_snapshot_does_not_bypass_state_or_removal_guards() {
     );
 }
 
-/// 读取之后新出现的清理 owner 仍由原重试门禁持有，旧摘要不能授予重放资格。
+/// A cleanup owner appearing after the read is still held by the original retry gate; the old summary grants no replay eligibility.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -335,7 +335,7 @@ async fn single_id_snapshot_cannot_bypass_new_cleanup_owner() {
     assert_eq!(owner.attempts.load(Ordering::Acquire), 0);
 }
 
-/// 恢复投影必须复用 live 去重规则；旧未绑定和已退役文件来源仍能从 All 访问。
+/// Recovery projection must reuse live dedup rules; legacy unbound and retired file sources remain accessible from All.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -407,7 +407,7 @@ async fn recovery_scopes_keep_legacy_unbound_and_authoritative_live_filtering() 
     }
 }
 
-/// 第一来源只有普通历史时，后续别名的 worker/join/cleanup/未知提交/拖出仍必须阻止整组关闭。
+/// When the first source has only plain history, worker/join/cleanup/unknown-commit/drag-out of a later alias must still block closing the whole group.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -504,7 +504,7 @@ async fn scope_guard_checks_every_origin_and_real_lifecycle_owners() {
     }
 }
 
-/// 未绑定的孤儿不得隐式归给任何主机，但全局关闭核对不能漏掉它；空集合也不会提升到 All。
+/// Unbound orphans must not be implicitly assigned to any host, but the global close check must not miss them; empty sets are never promoted to All.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -532,7 +532,7 @@ async fn scope_guard_keeps_unbound_recovery_and_empty_scope_distinct() {
     }
 }
 
-/// 注入不可靠读取而非真实磁盘故障，固定范围聚合的去重、错误和晚到取消边界。
+/// Inject unreliable reads instead of real disk failures, pinning dedup, error, and late-cancel boundaries of scoped aggregation.
 struct QueryRepository {
     records: Vec<TransferRecoveryRecord>,
     fail: bool,
@@ -541,7 +541,7 @@ struct QueryRepository {
 
 #[async_trait]
 impl TransferRecoveryRepository for QueryRepository {
-    /// 仓储可能返回重复项或晚到结果，服务不得把这些结果解释成重复任务或取消成功。
+    /// Repositories may return duplicates or late results; the service must not interpret these as duplicate tasks or successful cancellation.
     /// @author kongweiguang
     async fn list(&self, token: CancellationToken) -> AppResult<Vec<TransferRecoveryRecord>> {
         if self.fail {
@@ -553,25 +553,25 @@ impl TransferRecoveryRepository for QueryRepository {
         Ok(self.records.clone())
     }
 
-    /// 只读替身禁止写入，测试不能通过伪写成功隐藏副作用。
+    /// The read-only double forbids writes; tests must not hide side effects behind fake write success.
     /// @author kongweiguang
     async fn upsert(&self, _: TransferRecoveryRecord, _: CancellationToken) -> AppResult<()> {
         Err(AppError::unsupported("只读范围查询替身"))
     }
 
-    /// 只读替身不承诺已删除任何证据。
+    /// The read-only double never claims to have deleted any evidence.
     /// @author kongweiguang
     async fn remove(&self, _: &TransferId, _: CancellationToken) -> AppResult<()> {
         Err(AppError::unsupported("只读范围查询替身"))
     }
 
-    /// 只读替身不承诺已归档任何证据。
+    /// The read-only double never claims to have archived any evidence.
     /// @author kongweiguang
     async fn archive(&self, _: &TransferId, _: CancellationToken) -> AppResult<()> {
         Err(AppError::unsupported("只读范围查询替身"))
     }
 
-    /// 不测试冷档分页，显式拒绝该能力以防范围查询误接归档入口。
+    /// Cold-archive paging is not tested; explicitly refuse that capability so scoped queries never wire into archive entries.
     /// @author kongweiguang
     async fn list_archived(
         &self,
@@ -583,7 +583,7 @@ impl TransferRecoveryRepository for QueryRepository {
     }
 }
 
-/// 在共享测试 runtime 中替换仓储，不创建 worker 或第二套运行时。
+/// Replace the repository in the shared test runtime without creating workers or a second runtime.
 ///
 /// @author kongweiguang
 fn query_service(repository: QueryRepository) -> TransferService {
@@ -599,7 +599,7 @@ fn query_service(repository: QueryRepository) -> TransferService {
     .unwrap()
 }
 
-/// 重复来源与重复恢复 ID 都只投影一次，不能变更保留下来的原始来源。
+/// Duplicate sources and duplicate recovery IDs are each projected only once, never altering the preserved original sources.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -635,7 +635,7 @@ async fn recovery_scope_deduplicates_by_transfer_id() {
     }
 }
 
-/// 队列锁被其它只读或收尾持有时仍响应取消，关闭不能无限等待后把撤销查询当成空集合。
+/// Cancellation still responds while the queue lock is held by other readers or wind-down; closing must not wait indefinitely and then treat revoked queries as empty sets.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -673,7 +673,7 @@ async fn scope_queries_cancel_while_waiting_for_records_lock() {
     }
 }
 
-/// 即使范围为空，读取失败和前后取消都不能返回“没有 blocker”的伪成功。
+/// Even with an empty scope, read failures and pre/post cancellation must never return the fake success of "no blockers".
 ///
 /// @author kongweiguang
 #[tokio::test]
