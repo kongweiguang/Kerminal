@@ -1,8 +1,9 @@
 # @author kongweiguang
 name: GPUI Windows install acceptance
 
-# 只读验收：候选来源用 actions:read 下载，Release 来源用 contents:read 读取；
-# 不申请 write 权限、不接触签名私钥、不创建或修改 Release。
+# Read-only acceptance: candidate assets are downloaded with actions:read and release assets read
+# with contents:read; no write permission is requested, no signing private key is touched, and no
+# Release is created or modified.
 on:
   workflow_dispatch:
     inputs:
@@ -45,7 +46,7 @@ concurrency:
 jobs:
   windows-install-acceptance:
     name: Hosted Windows install and upgrade acceptance
-    # 真实安装只在一次性托管 Windows runner 上执行；脚本自身也会拒绝非 github-hosted 环境。
+    # The real install runs only on a disposable hosted Windows runner; the script itself also rejects non-github-hosted environments.
     runs-on: windows-latest
     timeout-minutes: 60
     steps:

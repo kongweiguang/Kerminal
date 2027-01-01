@@ -21,8 +21,8 @@ jobs:
   native:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    # macOS 全量构建与测试耗时明显长于其他平台：150 分钟窗口
-    # 仍会在测试接近完成时被取消，GitHub 的 Intel runner 尤其慢，因此放宽到 300 分钟。
+    # Full macOS builds and tests take noticeably longer than other platforms: the 150-minute
+    # window was still cancelled near the end of the test run — GitHub Intel runners are especially slow — so it is raised to 300 minutes.
     timeout-minutes: 300
     strategy:
       fail-fast: false
@@ -46,9 +46,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # GitHub 托管的 ubuntu-22.04 镜像预装了 .NET、Android、GHC、CodeQL 等大量与本项目
-      # 无关的 SDK，占用十余 GB 根盘空间。cargo xtask ci 的全量构建与测试会写满 runner，
-      # 触发 "No space left on device"；这些目录在 Linux 任务中不会被用到，先删除腾出空间。
+      # GitHub-hosted ubuntu-22.04 images preinstall many SDKs unrelated to this project (.NET,
+      # Android, GHC, CodeQL, ...) occupying over ten GB of root disk. The full `cargo xtask ci` build
+      # and test run fills the runner and triggers "No space left on device"; these directories are unused in Linux jobs, so delete them first to free space.
       - name: Free disk space on Linux runner
         if: runner.os == 'Linux'
         shell: bash
@@ -95,8 +95,9 @@ jobs:
 
       - name: Verify architecture, format, lint, and tests
         env:
-          # CI 不复用增量编译目录；Linux 关闭 debuginfo、其余平台用 line-tables-only，
-          # 彻底消除 Linux Runner 根盘写满（No space left on device）并加快测试链接。
+          # CI does not reuse incremental compilation; disable debuginfo on Linux and use
+          # line-tables-only elsewhere, fully eliminating Linux runner root disk exhaustion
+          # (No space left on device) and speeding up test linking.
           CARGO_INCREMENTAL: "0"
           CARGO_PROFILE_DEV_DEBUG: ${{ runner.os == 'Linux' && '0' || 'line-tables-only' }}
         run: cargo xtask ci
@@ -129,8 +130,9 @@ jobs:
             project="sdk/examples/$example"
             output="$evidence/$example"
             mkdir -p "$output"
-            # macOS 自带 bash 3.2 在 set -u 下展开空数组会报 unbound variable（bash 4.4 才修复），
-            # 因此用 ${arr[@]+"${arr[@]}"} 只在数组非空时展开，acme-notes 的空 official 才不中断。
+            # macOS ships bash 3.2, which reports unbound variable when expanding an empty array under
+            # `set -u` (fixed only in bash 4.4), so use ${arr[@]+"${arr[@]}"} to expand only when non-empty;
+            # otherwise acme-notes' empty `official` array would abort the run.
             official=()
             if [[ "$example" != acme-notes ]]; then official=(--official); fi
             "$cli" build --project "$project" --platform "$platform" ${official[@]+"${official[@]}"} 2>&1 | tee "$output/build.log"

@@ -2,7 +2,8 @@
 name: GPUI release
 
 on:
-  # Git 推送 tag 和 REST API 创建 tag ref 都会触发 create；push 只作为后续兼容入口。
+  # Both Git-pushed tags and tag refs created via the REST API trigger `create`;
+  # `push` is kept only as a backward-compatible entry point.
   create:
   push:
     tags:
@@ -20,17 +21,17 @@ on:
 
 concurrency:
   group: gpui-beta-${{ inputs.tag || github.ref_name }}
-  # Git tag 推送可能同时产生 create 和 push 事件；保留后启动的运行，避免重复发布。
+  # Pushing a Git tag can emit both `create` and `push` events; keep the later-started run to avoid duplicate publishing.
   cancel-in-progress: true
 
-# 构建矩阵只读；发布作业单独申请 contents: write。
+# The build matrix is read-only; publishing jobs request `contents: write` individually.
 permissions:
   contents: read
 
 jobs:
   preflight:
     name: GPUI release preflight
-    # create 也会在创建分支时触发，这里只接受 tag 引用。
+    # `create` also fires when branches are created; only tag refs are accepted here.
     if: github.event_name != 'create' || github.ref_type == 'tag'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -227,8 +228,9 @@ jobs:
           set -euo pipefail
           cargo --locked build --release --package kerminal-desktop --package kerminal-plugin-cli --target "$PACKAGE_TARGET"
           if [[ "$PACKAGE_TARGET" == "x86_64-unknown-linux-gnu" ]]; then
-            # cargo-packager 0.11.8 下载 AppRun 时设为 0764（经 umask 0022 变成 0744），
-            # 新版 appimagetool 强制要求 AppRun 具备 0755 可执行权限；提前就位 0755 缓存即可根治。
+            # cargo-packager 0.11.8 downloads AppRun with mode 0764 (which becomes 0744 through
+            # umask 0022), while newer appimagetool requires AppRun to have 0755 executable
+            # permission; pre-seeding the cache with 0755 fixes this for good.
             APPIMAGE_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
             mkdir -p "$APPIMAGE_CACHE"
             if [[ ! -f "$APPIMAGE_CACHE/AppRun-x86_64" ]]; then
@@ -242,7 +244,7 @@ jobs:
       - name: Upload beta candidate
         uses: actions/upload-artifact@v7
         with:
-          # 按 run_id 命名并允许覆盖，支持 rerun --failed 跨 attempt 汇总四平台测试版产物。
+          # Named by run_id with overwrite allowed, so `rerun --failed` can aggregate the four-platform beta artifacts across attempts.
           name: gpui-beta-candidate-${{ matrix.target }}-${{ github.run_id }}
           path: target/package-candidates/
           if-no-files-found: error
@@ -268,7 +270,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: ${{ needs.preflight.outputs.release_tag }}
-          # 发布说明要按上一个发布 tag 计算提交区间，因此需要完整历史和 tags。
+          # Release notes compute the commit range from the previous release tag, so full history and tags are required.
           fetch-depth: 0
           fetch-tags: true
 
@@ -321,7 +323,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # 发布说明按上一个发布 tag 到当前 tag 的真实提交生成新功能/改进/修复分节。
+          # Release notes build the new features / improvements / fixes sections from the real commits between the previous release tag and the current tag.
           python packaging/release_notes.py \
             --tag "${RELEASE_TAG}" \
             --version "${RELEASE_VERSION}" \
@@ -363,7 +365,8 @@ jobs:
     name: Verify signed candidate and create stable draft
     needs: preflight
     if: needs.preflight.outputs.release_class == 'stable'
-    # 草稿复验与候选验签共用 Noble 的官方 Minisign 包，不改变安装包的构建环境。
+    # Draft reverification and candidate signature verification share Noble's official Minisign
+    # package; this does not change the installer build environment.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
