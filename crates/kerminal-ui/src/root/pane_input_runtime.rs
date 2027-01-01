@@ -632,6 +632,7 @@ impl RootView {
         self.terminal_tools_runtime.cancel_session(session_id);
         self.session_commands.cancel_pending(session_id);
         self.terminal_view_bindings.remove(session_id);
+        self.terminal_pane_views.remove(session_id);
         self.visual_bells.remove(session_id);
         self.failed_session_resizes.remove(session_id);
         self.pane_input_binding_requests.remove(session_id);

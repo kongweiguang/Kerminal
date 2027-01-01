@@ -1,0 +1,416 @@
+//! 命令/日志面板活动目标解析与上下文链接打开路由模块。
+//!
+//! @author kongweiguang
+
+use super::*;
+
+impl RootView {
+    /// 从 controller 的 active tab 与 focused pane 解析 session，避免依赖旧标签列表。
+    pub(super) fn active_session_id(&self) -> Option<SessionId> {
+        let controller = self.workspace_controller.as_ref()?;
+        let snapshot = controller.snapshot();
+        let tab_id = snapshot.active_tab_id.as_ref()?;
+        let tab = snapshot
+            .terminal_tabs
+            .iter()
+            .find(|tab| tab.id() == tab_id)?;
+        let layout = tab.terminal_layout()?;
+        let pane_id = snapshot
+            .focused_pane_id
+            .as_ref()
+            .filter(|pane_id| layout.contains_pane(pane_id))
+            .cloned()
+            .or_else(|| layout.pane_ids().into_iter().next())?;
+        self.workspace_runtime.session_for_pane(&pane_id).cloned()
+    }
+
+    /// 键盘只发往明确获得焦点的 Agent 或中央 workspace，切换面板不会隐式换目标。
+    pub(super) fn focused_terminal_session_id(&self) -> Option<SessionId> {
+        if self.focused_agent_terminal {
+            return self.agent_terminal_session_id.clone();
+        }
+        (self.center_panel == CenterPanel::Terminal)
+            .then(|| self.active_session_id())
+            .flatten()
+    }
+
+    /// 只把活动 Ready pane 已安装的完整 UI binding 暴露给命令面板，并附上同代展示名。
+    ///
+    /// 活动 pane 尚未 Ready、已断开或尚无通过 terminal context 校验的 input handler 时，清空目标；
+    /// 不从侧栏或 Agent 目标推测 session；标签换挂前不刷新旧草稿，同标签内继续跟踪 binding 和名称。
+    ///
+    /// @author kongweiguang
+    pub(super) fn refresh_commands_session(&mut self, cx: &mut Context<Self>) {
+        // Controller 先切换、Render 后换挂；过渡期间不得把新目标写进旧标签的草稿实体。
+        if !self.tab_tool_contents_are_current() {
+            return;
+        }
+        let (binding, presentation) = self.current_commands_target(cx);
+        let session_id = binding.as_ref().map(|binding| binding.session_id.clone());
+        if let Some(commands) = self.commands_view.as_ref() {
+            commands.update(cx, |view, cx| {
+                view.set_session(session_id, cx);
+                view.set_session_binding(binding, cx);
+                view.set_target_presentation(presentation, cx);
+            });
+        }
+    }
+
+    /// 工作区 tab 改名只重算同标签实体的名称，切换过渡帧不污染尚未换挂的旧草稿。
+    ///
+    /// @author kongweiguang
+    pub(super) fn refresh_commands_target_presentation(&self, cx: &mut Context<Self>) {
+        if !self.tab_tool_contents_are_current() {
+            return;
+        }
+        let (_, presentation) = self.current_commands_target(cx);
+        if let Some(commands) = self.commands_view.as_ref() {
+            commands.update(cx, |view, cx| {
+                view.set_target_presentation(presentation, cx);
+            });
+        }
+    }
+
+    /// 一次快照同时解析活动 binding 与展示标签，避免标签和真实 session 来自不同 pane。
+    ///
+    /// @author kongweiguang
+    pub(super) fn current_commands_target(
+        &self,
+        cx: &Context<Self>,
+    ) -> (
+        Option<UiSessionBinding>,
+        Option<crate::features::commands::CommandsTargetPresentation>,
+    ) {
+        let Some(controller) = self.workspace_controller.as_ref() else {
+            return (None, None);
+        };
+        let snapshot = controller.snapshot();
+        let binding = Self::resolve_active_commands_binding(
+            snapshot,
+            &self.workspace_runtime,
+            |session_id| {
+                self.pane_input_handlers
+                    .get(session_id)
+                    .map(|registration| &registration.binding)
+            },
+        );
+        let presentation = binding.as_ref().and_then(|binding| {
+            Self::resolve_commands_target_presentation(binding, snapshot, |pane_id| {
+                self.workspace_pane_title(pane_id, cx).to_string()
+            })
+        });
+        (binding, presentation)
+    }
+
+    /// 按活动工作区快照解析唯一可用的 UI pane；handler binding 是 generation 的权威来源。
+    ///
+    /// 复用命令日志对 pane/tab/owner 的匹配约束，但不读取目标主机或焦点组件状态，
+    /// 使工具面板打开、窗口焦点移动等 UI 行为不会隐式切换会话。
+    ///
+    /// @author kongweiguang
+    pub(super) fn resolve_active_commands_binding<'a>(
+        snapshot: &kerminal_application::workspace::WorkspaceSessionSnapshot,
+        runtime: &WorkspaceRuntime,
+        mut binding_for_session: impl FnMut(&SessionId) -> Option<&'a UiSessionBinding>,
+    ) -> Option<UiSessionBinding> {
+        let tab_id = snapshot.active_tab_id.as_ref()?;
+        let tab = snapshot
+            .terminal_tabs
+            .iter()
+            .find(|tab| tab.id() == tab_id)?;
+        let layout = tab.terminal_layout()?;
+        let pane_id = snapshot
+            .focused_pane_id
+            .as_ref()
+            .filter(|pane_id| layout.contains_pane(pane_id))
+            .cloned()
+            .or_else(|| layout.pane_ids().into_iter().next())?;
+        let pane = runtime.pane(&pane_id)?;
+        if pane.tab_id != *tab_id || pane.phase != RuntimePanePhase::Ready {
+            return None;
+        }
+        let session_id = pane.session_id.as_ref()?;
+        let binding = binding_for_session(session_id)?;
+        if binding.session_id != *session_id
+            || binding.owner
+                != (SessionOwner::Ui {
+                    tab_id: tab_id.clone(),
+                    pane_id,
+                })
+        {
+            return None;
+        }
+        Some(binding.clone())
+    }
+
+    /// 目标标签从同一 tab、pane 的可信 UI 投影派生；缺少任何一项时不编造身份。
+    ///
+    /// @author kongweiguang
+    pub(super) fn resolve_commands_target_presentation(
+        binding: &UiSessionBinding,
+        snapshot: &WorkspaceSessionSnapshot,
+        mut pane_label_for: impl FnMut(&PaneId) -> String,
+    ) -> Option<crate::features::commands::CommandsTargetPresentation> {
+        let SessionOwner::Ui { tab_id, pane_id } = &binding.owner else {
+            return None;
+        };
+        if snapshot.active_tab_id.as_ref() != Some(tab_id) {
+            return None;
+        }
+        let tab = snapshot
+            .terminal_tabs
+            .iter()
+            .find(|tab| tab.id() == tab_id)?;
+        if !tab
+            .terminal_layout()
+            .is_some_and(|layout| layout.contains_pane(pane_id))
+        {
+            return None;
+        }
+        let label = merge_commands_target_labels(tab.title(), &pane_label_for(pane_id))?;
+        Some(crate::features::commands::CommandsTargetPresentation {
+            binding: binding.clone(),
+            label,
+        })
+    }
+
+    /// 历史仅投影当前明确聚焦 pane 的已验证 binding；失去焦点目标时显示空态，不能猜首个 pane 或侧栏主机。
+    ///
+    /// @author kongweiguang
+    pub(super) fn current_logs_target(
+        &self,
+        _cx: &Context<Self>,
+    ) -> Option<crate::features::commands::LogsTarget> {
+        let controller = self.workspace_controller.as_ref()?;
+        let snapshot = controller.snapshot();
+        let tab_id = snapshot.active_tab_id.as_ref()?;
+        let tab = snapshot
+            .terminal_tabs
+            .iter()
+            .find(|tab| tab.id() == tab_id)?;
+        let layout = tab.terminal_layout()?;
+        let pane_id = snapshot
+            .focused_pane_id
+            .as_ref()
+            .filter(|pane_id| layout.contains_pane(pane_id))?;
+        let pane = self.workspace_runtime.pane(pane_id)?;
+        if pane.tab_id != *tab_id || pane.phase != RuntimePanePhase::Ready {
+            return None;
+        }
+        let session_id = pane.session_id.as_ref()?;
+        let registration = self.pane_input_handlers.get(session_id)?;
+        let binding = registration.binding.clone();
+        if binding.session_id != *session_id
+            || binding.owner
+                != (SessionOwner::Ui {
+                    tab_id: tab_id.clone(),
+                    pane_id: pane_id.clone(),
+                })
+        {
+            return None;
+        }
+        let target = pane.target.as_ref()?;
+        let trusted_host = match (target, pane.persisted.target.as_ref()) {
+            (SessionTarget::Ssh(ssh), Some(WorkspaceTargetRef::Ssh { host_id }))
+                if host_id == &ssh.host_id
+                    && pane
+                        .persisted
+                        .remote_host_id
+                        .as_ref()
+                        .is_none_or(|persisted_host| persisted_host == host_id) =>
+            {
+                None
+            }
+            (SessionTarget::Telnet(_), Some(WorkspaceTargetRef::Telnet { host_id }))
+                if pane
+                    .persisted
+                    .remote_host_id
+                    .as_ref()
+                    .is_none_or(|persisted_host| persisted_host == host_id) =>
+            {
+                Some(host_id.clone())
+            }
+            (SessionTarget::Serial(_), Some(WorkspaceTargetRef::Serial { host_id }))
+                if pane
+                    .persisted
+                    .remote_host_id
+                    .as_ref()
+                    .is_none_or(|persisted_host| persisted_host == host_id) =>
+            {
+                Some(host_id.clone())
+            }
+            (SessionTarget::Local(_), Some(WorkspaceTargetRef::Local { .. }))
+            | (SessionTarget::Container(_), Some(WorkspaceTargetRef::DockerContainer { .. })) => {
+                None
+            }
+            _ => return None,
+        };
+        crate::features::commands::LogsTarget::from_ui_target(binding, target, trusted_host)
+    }
+
+    /// Context 导航使用既有业务入口；链接点击另行复核 pane、代次、视口与安全 URL，拒绝过期目标。
+    pub(super) fn handle_context_panel_event(
+        &mut self,
+        event: crate::features::context::ContextPanelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::features::context::{ContextNavigationTarget, ContextPanelEvent};
+
+        match event {
+            ContextPanelEvent::OpenLink {
+                identity,
+                candidate_id,
+            } => self.open_context_terminal_link(&identity, candidate_id, cx),
+            ContextPanelEvent::Navigate(target) => match target {
+                ContextNavigationTarget::Host(host_id) => {
+                    self.reveal_host_in_navigation(&host_id, cx);
+                    self.refresh_context_panel_projection(cx);
+                }
+                ContextNavigationTarget::Tab(tab_id) => {
+                    self.activate_workspace_tab(&tab_id, window, cx);
+                }
+                ContextNavigationTarget::Pane(pane_id) => {
+                    let Some(tab_id) = self
+                        .workspace_runtime
+                        .pane(&pane_id)
+                        .map(|pane| pane.tab_id.clone())
+                    else {
+                        return;
+                    };
+                    self.activate_workspace_tab(&tab_id, window, cx);
+                    self.focus_workspace_pane(tab_id, pane_id, window, cx);
+                }
+                ContextNavigationTarget::Agent(agent_session_id) => {
+                    if let Some(panel) = self.agents_panel.clone() {
+                        panel.update(cx, |panel, cx| {
+                            let _ = panel.select_existing_agent(agent_session_id, cx);
+                        });
+                    } else {
+                        self.status = Some(crate::locale::text(
+                            "Agent 面板当前不可用，无法打开此会话。",
+                            "The Agent panel is unavailable, so this session cannot be opened.",
+                        ));
+                        cx.notify();
+                    }
+                }
+            },
+        }
+    }
+
+    /// 只在终端中心仍活动时打开当前 pane 的缓存候选；中心切换后的迟到事件直接失效。
+    ///
+    /// @author kongweiguang
+    pub(super) fn open_context_terminal_link(
+        &self,
+        identity: &TerminalLinkSnapshotIdentity,
+        candidate_id: TerminalLinkCandidateId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.center_panel != CenterPanel::Terminal {
+            return;
+        }
+        let Some(controller) = self.workspace_controller.as_ref() else {
+            return;
+        };
+        let controller_snapshot = controller.snapshot();
+        let Some(tab_id) = controller_snapshot.active_tab_id.as_ref() else {
+            return;
+        };
+        let Some(tab) = controller_snapshot
+            .terminal_tabs
+            .iter()
+            .find(|tab| tab.id() == tab_id)
+        else {
+            return;
+        };
+        let Some(layout) = tab.terminal_layout() else {
+            return;
+        };
+        let Some(pane_id) = controller_snapshot
+            .focused_pane_id
+            .as_ref()
+            .filter(|focused| layout.contains_pane(focused))
+            .cloned()
+            .or_else(|| layout.pane_ids().into_iter().next())
+        else {
+            return;
+        };
+        let expected_owner = SessionOwner::Ui {
+            tab_id: tab_id.clone(),
+            pane_id: pane_id.clone(),
+        };
+        if identity.binding.owner != expected_owner {
+            return;
+        }
+
+        let Some(runtime_pane) = self.workspace_runtime.pane(&pane_id) else {
+            return;
+        };
+        let Some(runtime_snapshot) = runtime_pane.snapshot.as_ref() else {
+            return;
+        };
+        if runtime_pane.tab_id != *tab_id
+            || runtime_pane.phase != RuntimePanePhase::Ready
+            || runtime_pane.session_id.as_ref() != Some(&identity.binding.session_id)
+            || runtime_snapshot.session_id != identity.binding.session_id
+        {
+            return;
+        }
+        let Some(registration) = self.pane_input_handlers.get(&identity.binding.session_id) else {
+            return;
+        };
+        if registration.binding != identity.binding {
+            return;
+        }
+        let current_identity = TerminalLinkSnapshotIdentity {
+            binding: registration.binding.clone(),
+            revision: runtime_snapshot.revision,
+            scrollback_offset: runtime_snapshot.scrollback_offset,
+            size: runtime_snapshot.size,
+        };
+        if &current_identity != identity {
+            return;
+        }
+        let Some(raw_link) = self
+            .terminal_link_discovery_caches
+            .get(&pane_id)
+            .and_then(|cache| cache.resolve(identity, candidate_id))
+        else {
+            return;
+        };
+        let Ok(link) = crate::features::terminal_tools::validate_terminal_link(raw_link.as_str())
+        else {
+            return;
+        };
+        cx.open_url(link.as_str());
+    }
+
+    /// 允许 Context 展示最近一次扫描结果，即使它已 stale；点击时仍必须重新经过完整身份校验。
+    ///
+    /// @author kongweiguang
+    pub(super) fn terminal_link_snapshot_for_context(
+        &self,
+        pane_id: &PaneId,
+    ) -> Option<Arc<TerminalLinkSnapshot>> {
+        self.terminal_link_discovery_caches
+            .get(pane_id)?
+            .snapshot()
+            .cloned()
+    }
+}
+
+/// 优先保留两级真实名称；仅完全相同的标签合并，避免右侧目标行重复显示同一名称。
+///
+/// @author kongweiguang
+fn merge_commands_target_labels(tab_title: &str, pane_title: &str) -> Option<String> {
+    let tab_title = tab_title.trim();
+    let pane_title = pane_title.trim();
+    match (tab_title.is_empty(), pane_title.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(pane_title.to_owned()),
+        (false, true) => Some(tab_title.to_owned()),
+        (false, false) if tab_title == pane_title => Some(tab_title.to_owned()),
+        (false, false) => Some(format!("{tab_title} · {pane_title}")),
+    }
+}

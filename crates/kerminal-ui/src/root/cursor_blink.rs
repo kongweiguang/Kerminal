@@ -46,7 +46,10 @@ impl RootView {
                             };
                             if root.cursor_blink_phase_visible != next_visible {
                                 root.cursor_blink_phase_visible = next_visible;
-                                cx.notify();
+                                let blink_visible = !root.cursor_blink_enabled || next_visible;
+                                if !root.notify_terminal_pane_views_blink(blink_visible, cx) {
+                                    cx.notify();
+                                }
                             }
                             true
                         })

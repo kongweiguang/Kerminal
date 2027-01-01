@@ -175,14 +175,18 @@ impl RootView {
         self.visual_bell_generation = self.visual_bell_generation.wrapping_add(1).max(1);
         let generation = self.visual_bell_generation;
         self.visual_bells.insert(session_id.clone(), generation);
-        cx.notify();
+        if !self.notify_terminal_pane_view_visual_bell(&session_id, true, cx) {
+            cx.notify();
+        }
         cx.spawn_in(window, async move |root, cx| {
             cx.background_executor()
                 .timer(crate::theme::UI_TRANSITION_DURATION)
                 .await;
             let _ = cx.update(|_, app| {
                 root.update(app, |root, cx| {
-                    if expire_visual_bell(&mut root.visual_bells, &session_id, generation) {
+                    if expire_visual_bell(&mut root.visual_bells, &session_id, generation)
+                        && !root.notify_terminal_pane_view_visual_bell(&session_id, false, cx)
+                    {
                         cx.notify();
                     }
                 })
