@@ -2090,6 +2090,66 @@ fn terminal_options_are_valid(options: &HostTerminalOptions) -> bool {
         })
 }
 
+/// 校验认证枚举变体是否与声明的认证模式一致，供目标主机与跳板配置共用同一规则。
+///
+/// @author kongweiguang
+fn authentication_matches_mode(
+    mode: HostAuthenticationMode,
+    authentication: Option<&SshAuthentication>,
+) -> bool {
+    matches!(
+        (mode, authentication),
+        (
+            HostAuthenticationMode::Agent,
+            None | Some(SshAuthentication::Agent)
+        ) | (
+            HostAuthenticationMode::Password,
+            None | Some(SshAuthentication::Password { .. })
+        ) | (
+            HostAuthenticationMode::PrivateKey,
+            None | Some(SshAuthentication::PrivateKey { .. })
+        ) | (
+            HostAuthenticationMode::NoAuth,
+            None | Some(SshAuthentication::NoAuth)
+        )
+    )
+}
+
+/// 在私钥认证槽位上原地替换私钥或口令引用，统一目标主机与跳板机的模式一致性检查。
+///
+/// @author kongweiguang
+fn apply_private_key_slot(
+    mode: HostAuthenticationMode,
+    target: &mut Option<SshAuthentication>,
+    replace_key: bool,
+    reference: Option<CredentialRef>,
+    mismatch_message: &'static str,
+) -> AppResult<()> {
+    if mode != HostAuthenticationMode::PrivateKey {
+        return Err(AppError::invalid("凭据字段与认证模式不匹配"));
+    }
+    let (path, secret, passphrase) = match target.take() {
+        Some(SshAuthentication::PrivateKey {
+            path,
+            secret,
+            passphrase,
+        }) => (path, secret, passphrase),
+        None => (None, None, None),
+        _ => return Err(AppError::invalid(mismatch_message)),
+    };
+    let (secret, passphrase) = if replace_key {
+        (reference, passphrase)
+    } else {
+        (secret, reference)
+    };
+    *target = Some(SshAuthentication::PrivateKey {
+        path,
+        secret,
+        passphrase,
+    });
+    Ok(())
+}
+
 /// 校验连接与协议专属高级选项，避免保存后由不同平台以不一致的默认值解释配置。
 ///
 /// @author kongweiguang
@@ -2153,20 +2213,13 @@ fn validate_host_draft(draft: &HostDraft) -> AppResult<()> {
         {
             return Err(AppError::invalid("串口波特率必须大于零"));
         }
-        RemoteProtocol::Ssh | RemoteProtocol::Sftp => {
-            match (draft.authentication_mode, draft.authentication.as_ref()) {
-                (HostAuthenticationMode::Agent, None | Some(SshAuthentication::Agent))
-                | (
-                    HostAuthenticationMode::Password,
-                    None | Some(SshAuthentication::Password { .. }),
-                )
-                | (
-                    HostAuthenticationMode::PrivateKey,
-                    None | Some(SshAuthentication::PrivateKey { .. }),
-                )
-                | (HostAuthenticationMode::NoAuth, None | Some(SshAuthentication::NoAuth)) => {}
-                _ => return Err(AppError::invalid("主机认证模式与凭据字段不匹配")),
-            }
+        RemoteProtocol::Ssh | RemoteProtocol::Sftp
+            if !authentication_matches_mode(
+                draft.authentication_mode,
+                draft.authentication.as_ref(),
+            ) =>
+        {
+            return Err(AppError::invalid("主机认证模式与凭据字段不匹配"));
         }
         RemoteProtocol::Rdp if draft.authentication.is_some() => {
             return Err(AppError::invalid("RDP 认证不能使用 SSH 凭据字段"));
@@ -2218,22 +2271,7 @@ fn validate_host_draft(draft: &HostDraft) -> AppResult<()> {
             || jump.endpoint.host.trim().is_empty()
             || jump.endpoint.username.trim().is_empty()
             || jump.endpoint.port == 0
-            || !matches!(
-                (jump.authentication_mode, jump.authentication.as_ref()),
-                (
-                    HostAuthenticationMode::Agent,
-                    None | Some(SshAuthentication::Agent)
-                ) | (
-                    HostAuthenticationMode::Password,
-                    None | Some(SshAuthentication::Password { .. })
-                ) | (
-                    HostAuthenticationMode::PrivateKey,
-                    None | Some(SshAuthentication::PrivateKey { .. })
-                ) | (
-                    HostAuthenticationMode::NoAuth,
-                    None | Some(SshAuthentication::NoAuth)
-                )
-            )
+            || !authentication_matches_mode(jump.authentication_mode, jump.authentication.as_ref())
     }) {
         return Err(AppError::invalid("跳板名称、认证模式或连接地址无效"));
     }
@@ -2448,29 +2486,13 @@ fn apply_credential_reference(
             draft.authentication = reference.map(|secret| SshAuthentication::Password { secret });
         }
         HostCredentialSlot::TargetPrivateKey | HostCredentialSlot::TargetKeyPassphrase => {
-            if draft.authentication_mode != HostAuthenticationMode::PrivateKey {
-                return Err(AppError::invalid("凭据字段与认证模式不匹配"));
-            }
-            let auth = draft.authentication.take();
-            let (path, secret, passphrase) = match auth {
-                Some(SshAuthentication::PrivateKey {
-                    path,
-                    secret,
-                    passphrase,
-                }) => (path, secret, passphrase),
-                None => (None, None, None),
-                _ => return Err(AppError::invalid("私钥凭据字段与认证模式不匹配")),
-            };
-            let (secret, passphrase) = match slot {
-                HostCredentialSlot::TargetPrivateKey => (reference, passphrase),
-                HostCredentialSlot::TargetKeyPassphrase => (secret, reference),
-                _ => (secret, passphrase),
-            };
-            draft.authentication = Some(SshAuthentication::PrivateKey {
-                path,
-                secret,
-                passphrase,
-            });
+            apply_private_key_slot(
+                draft.authentication_mode,
+                &mut draft.authentication,
+                slot == HostCredentialSlot::TargetPrivateKey,
+                reference,
+                "私钥凭据字段与认证模式不匹配",
+            )?;
         }
         HostCredentialSlot::JumpPassword(index)
         | HostCredentialSlot::JumpPrivateKey(index)
@@ -2488,29 +2510,13 @@ fn apply_credential_reference(
                 jump.authentication =
                     reference.map(|secret| SshAuthentication::Password { secret });
             } else {
-                if jump.authentication_mode != HostAuthenticationMode::PrivateKey {
-                    return Err(AppError::invalid("凭据字段与认证模式不匹配"));
-                }
-                let auth = jump.authentication.take();
-                let (path, secret, passphrase) = match auth {
-                    Some(SshAuthentication::PrivateKey {
-                        path,
-                        secret,
-                        passphrase,
-                    }) => (path, secret, passphrase),
-                    None => (None, None, None),
-                    _ => return Err(AppError::invalid("跳板私钥凭据字段与认证模式不匹配")),
-                };
-                let (secret, passphrase) = match slot {
-                    HostCredentialSlot::JumpPrivateKey(_) => (reference, passphrase),
-                    HostCredentialSlot::JumpKeyPassphrase(_) => (secret, reference),
-                    _ => (secret, passphrase),
-                };
-                jump.authentication = Some(SshAuthentication::PrivateKey {
-                    path,
-                    secret,
-                    passphrase,
-                });
+                apply_private_key_slot(
+                    jump.authentication_mode,
+                    &mut jump.authentication,
+                    slot == HostCredentialSlot::JumpPrivateKey(index),
+                    reference,
+                    "跳板私钥凭据字段与认证模式不匹配",
+                )?;
             }
         }
     }

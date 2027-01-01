@@ -312,6 +312,55 @@ impl TransferService {
         self.enqueue_inner(request, None, false, None).await
     }
 
+    /// 校验请求是否使用了临时外部目标以及其租约归属是否严格一致。
+    ///
+    /// 在多个入队入口之间复用同一校验，防止兼容入口遗漏外部目标匹配检查。
+    ///
+    /// @author kongweiguang
+    fn validate_external_target_lease(
+        request: &TransferRequest,
+        lease: Option<&ExternalTargetLease>,
+    ) -> AppResult<()> {
+        let request_external_host = external_host_for_request(request)?;
+        match (&request_external_host, lease) {
+            (Some(_), None) => Err(AppError::conflict(
+                "临时外部目标需要由当前文件工作区持有 lease 后入队",
+            )),
+            (Some(host_id), Some(lease)) if host_id != lease.host_id() => {
+                Err(AppError::invalid("临时外部目标与传输端点不匹配"))
+            }
+            (None, Some(_)) => Err(AppError::invalid("传输请求没有使用临时外部目标")),
+            _ => Ok(()),
+        }
+    }
+
+    /// 按固定锁序（`shutdown_lock` -> `intake_lock`）获取恢复操作门禁并校验原任务已收尾。
+    ///
+    /// @author kongweiguang
+    async fn acquire_recovery_gates(
+        &self,
+        id: &TransferId,
+        cancellation: &CancellationToken,
+        cancelled_message: &'static str,
+    ) -> AppResult<(
+        tokio::sync::MutexGuard<'_, ()>,
+        tokio::sync::MutexGuard<'_, ()>,
+    )> {
+        let shutdown = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Err(AppError::cancelled(cancelled_message)),
+            guard = self.inner.shutdown_lock.lock() => guard,
+        };
+        let intake = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => return Err(AppError::cancelled(cancelled_message)),
+            guard = self.inner.intake_lock.lock() => guard,
+        };
+        self.ensure_open()?;
+        self.ensure_recovery_idle(id).await?;
+        Ok((shutdown, intake))
+    }
+
     /// 为一次性外部连接显式保留活动传输 scope，普通 MCP/保存主机请求不能冒用该入口。
     ///
     /// @author kongweiguang
@@ -320,11 +369,7 @@ impl TransferService {
         request: TransferRequest,
         lease: &ExternalTargetLease,
     ) -> AppResult<TransferSummary> {
-        let external_host = external_host_for_request(&request)?
-            .ok_or_else(|| AppError::invalid("传输请求没有使用临时外部目标"))?;
-        if &external_host != lease.host_id() {
-            return Err(AppError::invalid("临时外部目标与传输端点不匹配"));
-        }
+        Self::validate_external_target_lease(&request, Some(lease))?;
         let retained_lease = lease.retain()?;
         self.enqueue_inner(request, Some(retained_lease), false, None)
             .await
@@ -385,11 +430,7 @@ impl TransferService {
         }
         let retained = match lease {
             Some(lease) => {
-                let host = external_host_for_request(&request)?
-                    .ok_or_else(|| AppError::invalid("传输请求没有使用临时外部目标"))?;
-                if &host != lease.host_id() {
-                    return Err(AppError::invalid("临时外部目标与传输端点不匹配"));
-                }
+                Self::validate_external_target_lease(&request, Some(lease))?;
                 Some(lease.retain()?)
             }
             None => None,
@@ -434,21 +475,7 @@ impl TransferService {
     ) -> AppResult<TransferSummary> {
         let _intake = self.inner.intake_lock.lock().await;
         self.ensure_open()?;
-        let request_external_host = external_host_for_request(&request)?;
-        match (&request_external_host, &external_target_lease) {
-            (Some(_), None) => {
-                return Err(AppError::conflict(
-                    "临时外部目标需要由当前文件工作区持有 lease 后入队",
-                ));
-            }
-            (Some(host_id), Some(lease)) if host_id != lease.host_id() => {
-                return Err(AppError::invalid("临时外部目标与传输端点不匹配"));
-            }
-            (None, Some(_)) => {
-                return Err(AppError::invalid("传输请求没有使用临时外部目标"));
-            }
-            _ => {}
-        }
+        Self::validate_external_target_lease(&request, external_target_lease.as_ref())?;
         if request
             .idle_timeout_seconds
             .is_some_and(|seconds| !(30..=3_600).contains(&seconds))
@@ -626,18 +653,9 @@ impl TransferService {
         id: &TransferId,
         cancellation: CancellationToken,
     ) -> AppResult<TransferRecoveryRecord> {
-        let _shutdown = tokio::select! {
-            biased;
-            _ = cancellation.cancelled() => return Err(AppError::cancelled("传输恢复核对已取消")),
-            guard = self.inner.shutdown_lock.lock() => guard,
-        };
-        let _intake = tokio::select! {
-            biased;
-            _ = cancellation.cancelled() => return Err(AppError::cancelled("传输恢复核对已取消")),
-            guard = self.inner.intake_lock.lock() => guard,
-        };
-        self.ensure_open()?;
-        self.ensure_recovery_idle(id).await?;
+        let (_shutdown, _intake) = self
+            .acquire_recovery_gates(id, &cancellation, "传输恢复核对已取消")
+            .await?;
         let mut record = self
             .inner
             .recovery_repository
@@ -675,37 +693,20 @@ impl TransferService {
         id: &TransferId,
         cancellation: CancellationToken,
     ) -> AppResult<()> {
-        let _shutdown = tokio::select! {
-            biased;
-            _ = cancellation.cancelled() => return Err(AppError::cancelled("传输恢复归档已取消")),
-            guard = self.inner.shutdown_lock.lock() => guard,
-        };
-        let _intake = tokio::select! {
-            biased;
-            _ = cancellation.cancelled() => return Err(AppError::cancelled("传输恢复归档已取消")),
-            guard = self.inner.intake_lock.lock() => guard,
-        };
-        self.ensure_open()?;
-        self.ensure_recovery_idle(id).await?;
-        if self
-            .inner
-            .records
-            .lock()
-            .await
-            .get(id)
-            .is_some_and(|live| live.cleanup_owner.is_some())
+        let (_shutdown, _intake) = self
+            .acquire_recovery_gates(id, &cancellation, "传输恢复归档已取消")
+            .await?;
+        // 单次加锁原子核对清理 owner 与拖出证据状态，避免连续两次争用 records 锁。
         {
-            return Err(AppError::conflict("原传输仍有资源 owner，请先重试清理"));
-        }
-        if self
-            .inner
-            .records
-            .lock()
-            .await
-            .get(id)
-            .is_some_and(|live| live.drag_evidence_pending)
-        {
-            return Err(AppError::conflict("拖出仍在使用准备副本，暂不能归档"));
+            let records = self.inner.records.lock().await;
+            if let Some(live) = records.get(id) {
+                if live.cleanup_owner.is_some() {
+                    return Err(AppError::conflict("原传输仍有资源 owner，请先重试清理"));
+                }
+                if live.drag_evidence_pending {
+                    return Err(AppError::conflict("拖出仍在使用准备副本，暂不能归档"));
+                }
+            }
         }
         self.inner
             .recovery_repository

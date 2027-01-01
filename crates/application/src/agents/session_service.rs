@@ -3167,38 +3167,34 @@ fn parse_loopback_mcp_endpoint(endpoint: &str) -> AppResult<url::Url> {
     Ok(parsed)
 }
 
-/// 优先选运行中的 owner，再选仍在启动或关闭的 owner，避免历史记录遮挡清理所有权。
+/// 单次遍历按优先级（Running > Starting/Closing > 任意历史）定位 Agent owner 会话，
+/// 避免三次重复扫描整个会话列表，并防止历史记录遮挡活跃清理所有权。
 ///
 /// @author kongweiguang
 pub(super) fn find_agent_terminal(
     sessions: &[SessionInfo],
     id: &AgentSessionId,
 ) -> Option<SessionInfo> {
-    sessions
-        .iter()
-        .find(|session| {
-            matches!(
-                &session.owner,
-                SessionOwner::Agent { agent_session_id } if agent_session_id == id
-            ) && session.lifecycle == SessionLifecycle::Running
-        })
-        .or_else(|| {
-            sessions.iter().find(|session| {
-                matches!(
-                    &session.owner,
-                    SessionOwner::Agent { agent_session_id } if agent_session_id == id
-                ) && terminal_has_live_owner(session)
-            })
-        })
-        .or_else(|| {
-            sessions.iter().find(|session| {
-                matches!(
-                    &session.owner,
-                    SessionOwner::Agent { agent_session_id } if agent_session_id == id
-                )
-            })
-        })
-        .cloned()
+    let mut best_live: Option<&SessionInfo> = None;
+    let mut best_any: Option<&SessionInfo> = None;
+    for session in sessions {
+        let matches_owner = matches!(
+            &session.owner,
+            SessionOwner::Agent { agent_session_id } if agent_session_id == id
+        );
+        if !matches_owner {
+            continue;
+        }
+        if session.lifecycle == SessionLifecycle::Running {
+            return Some(session.clone());
+        }
+        if best_live.is_none() && terminal_has_live_owner(session) {
+            best_live = Some(session);
+        } else if best_any.is_none() {
+            best_any = Some(session);
+        }
+    }
+    best_live.or(best_any).cloned()
 }
 
 /// Starting/Closing 仍可能拥有进程、管道和清理责任，只有终态允许后续启动新的 CLI。
@@ -3300,31 +3296,22 @@ pub(super) fn project_resume_capability_result(
 }
 
 /// 运行时只接受迁移后的当前 provider 文件；缺失、损坏、未来 schema 和错配都显式失败。
+///
+/// @author kongweiguang
 fn provider_session_for_resume(
     status: &AgentProviderSessionStatus,
     expected_provider: AgentProvider,
 ) -> AppResult<AgentProviderSession> {
-    let provider = match status {
-        AgentProviderSessionStatus::Available(provider)
-            if provider.provider == expected_provider =>
-        {
-            provider.clone()
-        }
-        AgentProviderSessionStatus::Available(_) | AgentProviderSessionStatus::ProviderMismatch => {
-            return Err(AppError::configuration_corrupt("Agent provider metadata"));
-        }
-        AgentProviderSessionStatus::Missing => {
-            return Err(AppError::configuration_corrupt("Agent provider metadata"));
-        }
-        AgentProviderSessionStatus::Malformed
-        | AgentProviderSessionStatus::UnsupportedSchemaVersion(_) => {
-            return Err(AppError::configuration_corrupt("Agent provider metadata"));
-        }
+    let AgentProviderSessionStatus::Available(provider) = status else {
+        return Err(AppError::configuration_corrupt("Agent provider metadata"));
     };
+    if provider.provider != expected_provider {
+        return Err(AppError::configuration_corrupt("Agent provider metadata"));
+    }
     provider.validate().map_err(|error| {
         AppError::configuration_corrupt("Agent provider metadata").with_source(error)
     })?;
-    Ok(provider)
+    Ok(provider.clone())
 }
 
 /// 将确定 CAS 冲突与未知提交结果分开，供 UI/MCP 显示“待确认”或“结果未知”。
