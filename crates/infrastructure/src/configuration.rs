@@ -45,6 +45,7 @@ mod validation;
 
 pub(crate) use host_types::ensure_builtin_types;
 pub use host_types::host_configuration_catalog;
+pub use index::HostCatalogSnapshot;
 pub(crate) use index::{CachedHostCatalog, WatcherRegistration};
 
 pub(crate) const CONFIG_GUIDE_MARKER_PREFIX: &str =

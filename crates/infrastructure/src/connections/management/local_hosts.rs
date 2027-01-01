@@ -93,7 +93,7 @@ impl HostConfigurationRepository {
     /// @author kongweiguang
     pub(super) async fn list_local_host_records(&self) -> AppResult<Vec<ManagedLocalHost>> {
         let cached = self.cached_host_catalog().await?;
-        Ok(cached.local_hosts.clone())
+        Ok(cached.snapshot.local_hosts().to_vec())
     }
 
     /// 按主机 ID 分流本地和远程文档，远程条目不能被本地启动路径误用。

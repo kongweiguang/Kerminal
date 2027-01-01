@@ -152,6 +152,46 @@ fn report(scale: usize, label: &str, samples: &[Duration]) {
     );
 }
 
+/// 零克隆目录快照基准：衡量 `Arc<HostCatalogSnapshot>` 在 10–5,000 主机规模下的原子加载耗时。
+async fn measure_catalog_arc(
+    repository: &HostConfigurationRepository,
+    expected: usize,
+    iterations: usize,
+) -> Vec<Duration> {
+    let mut samples = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let started = Instant::now();
+        let catalog = repository.list_catalog_arc().await.expect("零克隆读取目录");
+        assert_eq!(catalog.hosts().len(), expected, "远程列表条数必须保持完整");
+        assert!(
+            catalog.plugin_hosts().is_empty(),
+            "SSH 主机不能混入扩展列表"
+        );
+        assert!(catalog.local_hosts().is_empty(), "SSH 主机不能混入本地列表");
+        timed(&mut samples, started);
+    }
+    samples
+}
+
+/// 零克隆单列表切片基准：衡量 `list_hosts_arc` / `list_local_hosts_arc` / `list_plugin_hosts_arc`。
+async fn measure_remote_arc(
+    repository: &HostConfigurationRepository,
+    expected: usize,
+    iterations: usize,
+) -> Vec<Duration> {
+    let mut samples = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let started = Instant::now();
+        let hosts = repository
+            .list_hosts_arc()
+            .await
+            .expect("零克隆读取远程主机列表");
+        assert_eq!(hosts.len(), expected, "远程列表条数必须保持完整");
+        timed(&mut samples, started);
+    }
+    samples
+}
+
 /// 单独计时分组读取，验证内存索引同样覆盖 `load_groups`。
 async fn measure_groups(
     repository: &HostConfigurationRepository,
@@ -228,6 +268,10 @@ async fn main() {
         report(scale, "serial_remote_plugin_local", &chain);
         let catalog = measure_catalog(&service, scale, ITERATIONS).await;
         report(scale, "catalog", &catalog);
+        let catalog_arc = measure_catalog_arc(&repository, scale, ITERATIONS).await;
+        report(scale, "catalog_arc", &catalog_arc);
+        let remote_arc = measure_remote_arc(&repository, scale, ITERATIONS).await;
+        report(scale, "remote_arc", &remote_arc);
         let groups = measure_groups(&repository, ITERATIONS).await;
         report(scale, "groups", &groups);
         let profiles = measure_profiles(&store, ITERATIONS).await;

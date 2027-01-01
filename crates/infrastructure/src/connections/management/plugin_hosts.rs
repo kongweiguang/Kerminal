@@ -188,7 +188,7 @@ impl HostConfigurationRepository {
     /// @author kongweiguang
     pub(super) async fn list_plugin_host_records(&self) -> AppResult<Vec<PluginHost>> {
         let cached = self.cached_host_catalog().await?;
-        Ok(cached.plugin_hosts.clone())
+        Ok(cached.snapshot.plugin_hosts().to_vec())
     }
 
     /// 以主机 ID 精确回读，其他类型不会被解释为扩展主机。

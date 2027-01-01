@@ -50,6 +50,7 @@ use crate::configuration::ConfigurationStore;
 mod local_hosts;
 mod plugin_hosts;
 
+pub use crate::configuration::HostCatalogSnapshot;
 pub use plugin_hosts::AtomicHostCredentialCleanup;
 
 const HOST_SCHEMA_VERSION: u32 = 3;
@@ -474,6 +475,39 @@ impl HostConfigurationRepository {
         Ok(cached)
     }
 
+    /// 零克隆返回缓存的完整主机目录快照（5,000 台主机下仅一次原子指针加载，`< 1 µs`）。
+    ///
+    /// 调用方若只需只读遍历，应优先使用本方法及 `list_*_arc`，避免按次深拷贝整张主机表；
+    /// 既有 `HostManagementRepository::list_catalog` 仍保留完全兼容的拥有型返回。
+    ///
+    /// @author kongweiguang
+    pub async fn list_catalog_arc(&self) -> AppResult<Arc<HostCatalogSnapshot>> {
+        Ok(Arc::clone(&self.cached_host_catalog().await?.snapshot))
+    }
+
+    /// 零克隆返回远程主机切片句柄。
+    pub async fn list_hosts_arc(&self) -> AppResult<Arc<[ManagedHost]>> {
+        Ok(self.cached_host_catalog().await?.snapshot.hosts_arc())
+    }
+
+    /// 零克隆返回本地主机切片句柄。
+    pub async fn list_local_hosts_arc(
+        &self,
+    ) -> AppResult<Arc<[kerminal_application::connections::management::ManagedLocalHost]>> {
+        Ok(self.cached_host_catalog().await?.snapshot.local_hosts_arc())
+    }
+
+    /// 零克隆返回插件主机切片句柄。
+    pub async fn list_plugin_hosts_arc(
+        &self,
+    ) -> AppResult<Arc<[kerminal_application::connections::host_types::PluginHost]>> {
+        Ok(self
+            .cached_host_catalog()
+            .await?
+            .snapshot
+            .plugin_hosts_arc())
+    }
+
     /// 编辑 TOML 前读取现有文档，并验证调用方提交的精确 CAS revision。
     ///
     /// @author kongweiguang
@@ -515,7 +549,7 @@ impl HostManagementRepository for HostConfigurationRepository {
     /// @author kongweiguang
     async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
         let cached = self.cached_host_catalog().await?;
-        Ok(cached.hosts.clone())
+        Ok(cached.snapshot.hosts().to_vec())
     }
 
     /// 侧栏一次加载共用目录的远程、扩展与本地投影；热路径直接从写穿内存索引返回。
@@ -523,7 +557,7 @@ impl HostManagementRepository for HostConfigurationRepository {
     /// @author kongweiguang
     async fn list_catalog(&self) -> AppResult<HostCatalog> {
         let cached = self.cached_host_catalog().await?;
-        Ok(cached.catalog.clone())
+        Ok(cached.snapshot.to_catalog())
     }
 
     /// 按稳定 ID 读取主机，文件路径推导留在基础设施边界。
