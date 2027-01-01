@@ -1,4 +1,4 @@
-//! 按参数、环境、测量和报告组织验收支撑逻辑。
+//! Organizes acceptance support logic by arguments, environment, measurement and report.
 //!
 //! @author kongweiguang
 

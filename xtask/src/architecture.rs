@@ -1,4 +1,4 @@
-//! 工作区依赖方向检查，避免模块化单体逐步退化为相互引用的服务层。
+//! Workspace dependency direction checks, preventing the modular monolith from degrading into mutually referencing service layers.
 //!
 //! @author kongweiguang
 
@@ -90,7 +90,7 @@ const LEGACY_WEB_FILENAMES: &[&str] = &[
     "yarn.lock",
 ];
 
-/// 读取 Cargo 元数据并验证固定的 DDD 包边界和工具链契约。
+/// Reads Cargo metadata and verifies the fixed DDD package boundaries and toolchain contract.
 pub fn check(root: &Path) -> CheckResult<()> {
     let output = Command::new("cargo")
         .current_dir(root)
@@ -120,7 +120,7 @@ pub fn check(root: &Path) -> CheckResult<()> {
     }
 }
 
-/// 将 Cargo 元数据转成按包名索引的视图，后续边界规则不依赖包数组顺序。
+/// Converts Cargo metadata into a view indexed by package name, so later boundary rules do not depend on package array order.
 fn index_packages(metadata: &Value) -> CheckResult<BTreeMap<String, Value>> {
     let packages = metadata
         .get("packages")
@@ -137,7 +137,7 @@ fn index_packages(metadata: &Value) -> CheckResult<BTreeMap<String, Value>> {
     Ok(indexed)
 }
 
-/// 以精确 workspace 集合固定分层边界，避免新增包绕过既有依赖规则。
+/// Pins layering boundaries with an exact workspace set, avoiding new packages bypassing existing dependency rules.
 fn validate_packages(root: &Path, packages: &BTreeMap<String, Value>) -> Vec<String> {
     let mut violations = Vec::new();
     let package_names = packages.keys().cloned().collect::<BTreeSet<_>>();
@@ -186,8 +186,8 @@ const UI_FORBIDDEN_WEBVIEW_WINDOW_DEPENDENCIES: &[&str] = &[
     "windows-sys",
 ];
 
-/// GPUI 原生界面不再内嵌 WebView，禁止 `kerminal-ui` 直接引入跨平台 WebView 或原生子窗口 API；
-/// Windows 拖放仍依赖 `futures` 的本地执行器特性，保留纯异步工具依赖放行。
+/// The GPUI native UI no longer embeds a WebView; forbid `kerminal-ui` from directly pulling in cross-platform WebView or native child window APIs;
+/// Windows drag-and-drop still relies on futures' local executor feature, so pure async utility dependencies stay allowed.
 fn validate_ui_webview_and_window_dependencies(package: &Value, violations: &mut Vec<String>) {
     for dependency in package
         .get("dependencies")
@@ -215,7 +215,7 @@ fn validate_ui_webview_and_window_dependencies(package: &Value, violations: &mut
     }
 }
 
-/// 产品集合保持固定；SDK 按阶段加入，但只能使用已评审的独立工具包名。
+/// The product set stays fixed; the SDK joins by stage but may only use reviewed standalone utility package names.
 fn validate_workspace_package_set(names: &BTreeSet<String>, violations: &mut Vec<String>) {
     let expected = EXPECTED_WORKSPACE_PACKAGES
         .iter()
@@ -231,7 +231,7 @@ fn validate_workspace_package_set(names: &BTreeSet<String>, violations: &mut Vec
     }
 }
 
-/// 扫描产品输入，拒绝任何遗留 Tauri/React 或旧 Web 前端构建入口回流。
+/// Scans product inputs, rejecting any legacy Tauri/React or old web frontend build entry from flowing back.
 fn validate_legacy_web_inputs(root: &Path, violations: &mut Vec<String>) {
     for legacy_path in [
         "src",
@@ -259,14 +259,14 @@ fn validate_legacy_web_inputs(root: &Path, violations: &mut Vec<String>) {
     }
 }
 
-/// 旧 Web 前端仍禁止回流；独立 SDK 的脚本与网页属于进程外插件资源。
+/// Legacy web frontends remain forbidden from flowing back; standalone SDK scripts and pages are out-of-process plugin resources.
 fn collect_legacy_web_inputs(directory: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
     const EXCLUDED_DIRECTORIES: &[&str] = &[
         ".agents",
         ".codegraph",
         ".git",
-        // `.local` 被 .gitignore 的 `*.local` 忽略，是本地临时目录，CI 检出中不存在；
-        // 扫描器只应检查会进入仓库的产品输入。
+        // .local is ignored by .gitignore's *.local and is a local temp directory absent from CI checkouts;
+        // the scanner should only check product inputs that enter the repository.
         ".local",
         ".updeng",
         ".next",
@@ -311,7 +311,7 @@ fn collect_legacy_web_inputs(directory: &Path, found: &mut Vec<PathBuf>) -> std:
     Ok(())
 }
 
-/// 使用明确的旧前端入口名与语言扩展名，避免依赖脆弱的仓库全文词语搜索。
+/// Uses explicit legacy frontend entry names and language extensions, avoiding fragile whole-repository word searches.
 fn is_legacy_web_input(path: &Path) -> bool {
     let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
         return false;
@@ -338,7 +338,7 @@ fn is_legacy_web_input(path: &Path) -> bool {
         })
 }
 
-/// 检查源码只引用 crate 外置测试文件，避免测试实现进入产品模块树。
+/// Checks that sources only reference crate external test files, avoiding test implementations entering product module trees.
 fn validate_external_tests(name: &str, package: &Value, violations: &mut Vec<String>) {
     let Some(manifest) = package.get("manifest_path").and_then(Value::as_str) else {
         return;
@@ -367,8 +367,8 @@ fn validate_external_tests(name: &str, package: &Value, violations: &mut Vec<Str
     }
 }
 
-/// 以语法锚定的属性检查区分外置测试的导入与实现；受限重导出同样不携带测试行为。
-/// 同时验证 path 确实落在 tests/，不因导入可见性放宽测试函数和状态的边界。
+/// Uses syntax-anchored attribute checks to distinguish imports from implementations of external tests; restricted re-exports likewise carry no test behavior.
+/// Also verifies path really falls under tests/, without relaxing test function and state boundaries for import visibility.
 fn validate_source_test_policy(
     package_name: &str,
     package_root: &Path,
@@ -417,7 +417,7 @@ fn validate_source_test_policy(
             continue;
         }
 
-        // cfg(test) 的 use 仅准备外置测试编译环境，不包含测试行为或产品状态。
+        // cfg(test) use only prepares the external test build environment and contains no test behavior or product state.
         if next_attribute_item(&lines, index).is_some_and(|item| import_declaration.is_match(item))
         {
             continue;
@@ -431,13 +431,13 @@ fn validate_source_test_policy(
     }
 }
 
-/// 只拒绝在 `test = false` 时不可能启用的项，避免误报跨平台生产解析器的测试构建。
+/// Rejects only items that cannot be enabled when `test = false`, avoiding false positives for test builds of cross-platform production parsers.
 fn cfg_expression_is_test_only(expression: &str) -> bool {
     cfg_expression_without_test(expression) == Some(false)
 }
 
-/// 将 `test` 固定为 false，并保留其它 cfg 条件的未知性以判断是否仍有生产构建路径。
-/// 解析不完整时返回 `None`，让扫描器按可能存在生产路径处理而不产生误判。
+/// Pins `test` to false and keeps other cfg conditions unknown to decide whether a production build path remains.
+/// Returns `None` on incomplete parsing, letting the scanner treat it as possibly having a production path without misjudgment.
 ///
 /// @author kongweiguang
 fn cfg_expression_without_test(expression: &str) -> Option<bool> {
@@ -463,12 +463,12 @@ fn cfg_expression_without_test(expression: &str) -> Option<bool> {
         "any" if values.iter().all(|value| *value == Some(false)) => Some(false),
         "any" => None,
         "not" if values.len() == 1 => values[0].map(|value| !value),
-        // 未知组合按可能含生产路径处理，防止扫描器把内容误判为测试专属实现。
+        // Unknown combinations are treated as possibly containing production paths, preventing the scanner from misjudging content as test-only implementation.
         _ => None,
     }
 }
 
-/// 拆分 Rust cfg 表达式的顶层参数，仅供识别 test 谓词，不解释其它平台条件。
+/// Splits the top-level arguments of a Rust cfg expression, only to recognize the test predicate, without interpreting other platform conditions.
 fn split_cfg_arguments(expression: &str) -> Vec<&str> {
     let mut arguments = Vec::new();
     let mut depth = 0_u32;
@@ -491,7 +491,7 @@ fn split_cfg_arguments(expression: &str) -> Vec<&str> {
     arguments
 }
 
-/// 读取 cfg(test) 后紧邻的外置模块声明及其 path；无字面 path 的默认 src 子模块不合规。
+/// Reads the external module declaration and its path immediately following cfg(test); a default src submodule without a literal path is non-compliant.
 fn next_test_module_path(
     lines: &[&str],
     cfg_index: usize,
@@ -515,7 +515,7 @@ fn next_test_module_path(
     None
 }
 
-/// 解析外置测试路径并要求文件真实存在于当前 crate 的 tests/ 子树内。
+/// Parses the external test path and requires the file to really exist inside the current crate's tests/ subtree.
 fn is_external_test_path(package_root: &Path, source: &Path, relative_path: &str) -> bool {
     let Some(tests_root) = package_root.join("tests").canonicalize().ok() else {
         return false;
@@ -530,7 +530,7 @@ fn is_external_test_path(package_root: &Path, source: &Path, relative_path: &str
     target.is_file() && target.starts_with(tests_root)
 }
 
-/// 找到下一项用于判断 cfg(test) 是纯导入还是实际测试专用实现。
+/// Finds the next item to judge whether cfg(test) is a pure import or actual test-only implementation.
 fn next_attribute_item<'a>(lines: &'a [&'a str], cfg_index: usize) -> Option<&'a str> {
     lines.iter().skip(cfg_index + 1).find_map(|line| {
         let item = line.trim();
@@ -538,7 +538,7 @@ fn next_attribute_item<'a>(lines: &'a [&'a str], cfg_index: usize) -> Option<&'a
     })
 }
 
-/// 收集 crate 的 Rust 源文件，递归处理按业务职责拆分的模块目录。
+/// Collects the crate's Rust source files, recursively handling module directories split by business responsibility.
 fn collect_rust_sources(directory: &Path, sources: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
@@ -553,7 +553,7 @@ fn collect_rust_sources(directory: &Path, sources: &mut Vec<PathBuf>) -> std::io
     Ok(())
 }
 
-/// UI 通过 application 接口取资源；框架窗口、焦点、剪贴板和纯地址值仍由 UI 正常使用。
+/// UI obtains resources through application interfaces; framework window, focus, clipboard and plain address values are still used normally by UI.
 fn validate_ui_resource_sources(package: &Value, violations: &mut Vec<String>) {
     let Some(manifest) = package.get("manifest_path").and_then(Value::as_str) else {
         return;
@@ -642,7 +642,7 @@ fn validate_ui_resource_sources(package: &Value, violations: &mut Vec<String>) {
     }
 }
 
-/// 同时记录 Cargo 实际 package 名与依赖 key，避免 package rename 躲过层级禁用规则。
+/// Records both the Cargo actual package name and dependency key, avoiding package rename bypassing layering bans.
 fn dependency_names(package: &Value) -> BTreeSet<String> {
     package
         .get("dependencies")
@@ -665,7 +665,7 @@ fn dependency_names(package: &Value) -> BTreeSet<String> {
         .collect()
 }
 
-/// 同时识别仓库当前的别名与 Cargo metadata 中的真实第三方 package 名。
+/// Recognizes both the repository's current alias and the real third-party package names in Cargo metadata.
 fn contains_forbidden_dependency(deps: &BTreeSet<String>, dependency: &str) -> bool {
     match dependency {
         "russh_sftp" => deps.contains("russh_sftp") || deps.contains("bssh-russh-sftp"),
@@ -675,13 +675,13 @@ fn contains_forbidden_dependency(deps: &BTreeSet<String>, dependency: &str) -> b
     }
 }
 
-/// 只为桌面组合根保留启动 GPUI 前的致命错误对话框依赖，不放宽 UI 资源边界。
+/// Keeps the fatal error dialog dependency before launching GPUI only for the desktop composition root, without relaxing UI resource boundaries.
 fn is_explicit_composition_root_dependency_allowed(package: &str, dependency: &str) -> bool {
     COMPOSITION_ROOT_ALLOWED_DEPENDENCIES.contains(&(package, dependency))
 }
 
-/// SDK 与产品只共享协议契约，防止工具实现反向耦合宿主服务或 UI。
-/// 原有 DDD 边界继续覆盖产品依赖，SDK 不能通过改名绕过产品包名检查。
+/// SDK and products share only protocol contracts, preventing tool implementations from coupling back into host services or UI.
+/// Existing DDD boundaries still cover product dependencies; the SDK cannot bypass product package-name checks by renaming.
 fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut Vec<String>) {
     if SDK_WORKSPACE_PACKAGES.contains(&name) {
         for dependency in EXPECTED_WORKSPACE_PACKAGES {
@@ -864,7 +864,7 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
     }
 }
 
-/// 按 Cargo.lock 的实际解析结果拒绝退役运行栈并固定兼容的 GPUI 发布线。
+/// Rejects retired runtimes and pins a compatible GPUI release line per actual Cargo.lock resolution.
 fn validate_lock_graph(root: &Path, violations: &mut Vec<String>) {
     let path = root.join("Cargo.lock");
     let contents = match fs::read_to_string(&path) {
@@ -918,7 +918,7 @@ fn validate_lock_graph(root: &Path, violations: &mut Vec<String>) {
     }
 }
 
-/// 拒绝旧桌面/Web运行栈的解析产物，但保留独立的 Windows 通知后端 crate。
+/// Rejects resolved artifacts of the old desktop/Web runtime stack, while keeping the standalone Windows notification backend crate.
 fn validate_forbidden_lock_packages(packages: &[toml::Value], violations: &mut Vec<String>) {
     for package in packages {
         let Some(name) = package.get("name").and_then(toml::Value::as_str) else {
@@ -930,7 +930,7 @@ fn validate_forbidden_lock_packages(packages: &[toml::Value], violations: &mut V
     }
 }
 
-/// 只匹配旧运行时本体及其组件；notify-rust 使用的 winrt 通知 crate 与 Tauri 本体无关。
+/// Matches only the old runtime itself and its components; the winrt notification crate used by notify-rust is unrelated to Tauri itself.
 fn is_legacy_runtime_package(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     let is_tauri = (name == "tauri" || name.starts_with("tauri-") || name.starts_with("tauri_"))
@@ -946,7 +946,7 @@ fn is_legacy_runtime_package(name: &str) -> bool {
         || name.starts_with("monaco-editor-")
 }
 
-/// 每个 GPUI crate 必须只出现一次且版本精确匹配，排除 lockfile 中的并行快照。
+/// Each GPUI crate must appear exactly once with an exactly matching version, excluding parallel snapshots in the lockfile.
 fn validate_locked_version(
     packages: &[toml::Value],
     name: &str,
@@ -972,7 +972,7 @@ fn validate_locked_version(
 #[path = "../tests/unit/architecture.rs"]
 mod tests;
 
-/// GPUI Kit 和配对官方 GPUI 0.3.0 发布线必须精确锁定，防止小版本漂移。
+/// The GPUI Kit and paired official GPUI 0.3.0 release line must be pinned exactly, preventing minor version drift.
 fn validate_version_pins(name: &str, package: &Value, violations: &mut Vec<String>) {
     if name == "kerminal-ui" || name == "kerminal-desktop" {
         check_requirement(package, "gpui-kit", "=1.2.0", name, violations);
@@ -980,7 +980,7 @@ fn validate_version_pins(name: &str, package: &Value, violations: &mut Vec<Strin
     }
 }
 
-/// 校验 workspace 继承后的依赖版本要求，防止小版本漂移混入第二套 GPUI。
+/// Validates workspace-inherited dependency version requirements, preventing minor version drift from mixing in a second GPUI.
 fn check_requirement(
     package: &Value,
     dependency_name: &str,

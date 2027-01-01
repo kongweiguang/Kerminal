@@ -1,4 +1,4 @@
-//! 创建真实 PTY 会话并测量 shell 响应与原始输出。
+//! Creates real PTY sessions and measures shell response and raw output.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::support::measurements::RawOutputCounter;
 const SNAPSHOT_LIMIT_BYTES: usize = 1024 * 1024;
 const SNAPSHOT_LIMIT_LINES: usize = 2000;
 const OUTPUT_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
-/// 对真实 PTY 发送由 shell 拼接生成的唯一标记，避免输入行回显伪造响应。
+/// Sends a unique marker built by shell concatenation to the real PTY, avoiding input-line echo faking the response.
 pub(super) async fn run_echo_probe(
     service: &Arc<dyn SessionService>,
     output_counter: &RawOutputCounter,
@@ -46,7 +46,7 @@ pub(super) async fn run_echo_probe(
     ))
 }
 
-/// 发送多行 shell 输出，以服务 reader 实收字节数除以 marker 完成时间计算吞吐。
+/// Sends multi-line shell output and computes throughput as bytes actually received by the service reader divided by the marker completion time.
 pub(super) async fn run_throughput_probe(
     service: &Arc<dyn SessionService>,
     output_counter: &RawOutputCounter,
@@ -70,7 +70,7 @@ pub(super) async fn run_throughput_probe(
     ))
 }
 
-/// 按实际平台生成简短 shell 命令，输出完整标记由两段字符串拼接而成。
+/// Builds a short shell command per actual platform; the full marker output is assembled from two string segments.
 fn echo_command(nonce: &str) -> String {
     #[cfg(windows)]
     {
@@ -82,7 +82,7 @@ fn echo_command(nonce: &str) -> String {
     }
 }
 
-/// 生成有限行输出负载，且结束标记只在 shell 执行后拼成连续文本。
+/// Generates a bounded-line output load, with the end marker only joined into contiguous text after the shell executes.
 fn throughput_command(nonce: &str, lines: usize) -> String {
     #[cfg(windows)]
     {
@@ -98,7 +98,7 @@ fn throughput_command(nonce: &str, lines: usize) -> String {
     }
 }
 
-/// 在有界快照中轮询 shell 输出，超时保留失败而不以 write 成功推断完成。
+/// Polls shell output in a bounded snapshot, keeping failures on timeout rather than inferring completion from a successful write.
 async fn wait_for_text(
     service: &Arc<dyn SessionService>,
     session_id: &SessionId,
@@ -128,7 +128,7 @@ async fn wait_for_text(
     }
 }
 
-/// 使用本次运行的 HOME、临时目录与配置根创建实际 PTY；无界面验收沿用默认色盘。
+/// Creates the real PTY with this run's HOME, temp directory and config root; headless acceptance keeps the default palette.
 pub(super) async fn create_session(
     service: &Arc<dyn SessionService>,
     options: &Options,
@@ -151,7 +151,7 @@ pub(super) async fn create_session(
         .map_err(|error| format!("创建真实 local PTY session 失败：{error}"))
 }
 
-/// 构造平台 shell target；隔离 home 与配置路径，并显式关闭 PowerShell profile。
+/// Builds the platform shell target; isolates home and config paths and explicitly disables the PowerShell profile.
 fn local_target(
     options: &Options,
     temp_root: &Path,

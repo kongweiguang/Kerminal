@@ -37,7 +37,7 @@ $script:DisclosureDefinitions = @(
 )
 
 function ConvertTo-HtmlText {
-    # 所有来自 JSON、参数或文件名的可见文本统一编码，保留原始值用于检查但不允许注入标记。
+    # Encode all visible text from JSON, arguments or file names uniformly, keeping raw values for checks but disallowing marker injection.
     # @author kongweiguang
     param([AllowNull()][object]$Value)
 
@@ -48,7 +48,7 @@ function ConvertTo-HtmlText {
 }
 
 function Get-JsonProperty {
-    # 以属性枚举读取 JSON 字段，缺字段时返回 null，避免旧 schema 或失败报告触发严格模式异常。
+    # Read JSON fields by property enumeration, returning null when missing, avoiding strict-mode exceptions from old schemas or failure reports.
     # @author kongweiguang
     param(
         [AllowNull()][object]$InputObject,
@@ -66,7 +66,7 @@ function Get-JsonProperty {
 }
 
 function Test-PositiveJsonNumber {
-    # 以 invariant culture 验证 JSON 数值字段，异常类型或溢出值只会判失败，不中断索引生成。
+    # Validate JSON numeric fields with invariant culture; exception types or overflow only fail the check without interrupting index generation.
     # @author kongweiguang
     param([AllowNull()][object]$Value)
 
@@ -84,7 +84,7 @@ function Test-PositiveJsonNumber {
 }
 
 function Add-CheckRow {
-    # 收集脚本能够从结构化证据直接确认的状态，不将截图存在等同于功能验收通过。
+    # Collect the states the script can confirm directly from structured evidence; screenshot existence is not equated with functional acceptance pass.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][Collections.Generic.List[object]]$Rows,
@@ -101,7 +101,7 @@ function Add-CheckRow {
 }
 
 function Get-StatusLabel {
-    # 状态文案由受控枚举映射，避免从报告中读取任意 CSS class 或 UI 标签。
+    # Status wording comes from a controlled enum mapping, avoiding reading arbitrary CSS classes or UI labels from the report.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][ValidateSet('pass', 'fail', 'unknown')][string]$State)
 
@@ -113,7 +113,7 @@ function Get-StatusLabel {
 }
 
 function Get-SafePngInfo {
-    # 仅接受指定目录下的普通 PNG 文件并核对 PNG 签名；拒绝路径穿越、重解析文件和伪装扩展名。
+    # Accept only regular PNG files under the specified directory and verify the PNG signature; reject path traversal, reparse files and disguised extensions.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$Directory,
@@ -175,7 +175,7 @@ function Get-SafePngInfo {
 }
 
 function Find-ReportRecord {
-    # 只按已知标识匹配对象数组，缺失项由调用方显示为失败或未验证。
+    # Match the object array only by known identifiers; missing entries are shown as failed or unverified by the caller.
     # @author kongweiguang
     param(
         [AllowNull()][object]$Records,
@@ -192,7 +192,7 @@ function Find-ReportRecord {
 }
 
 function Add-CaptureCard {
-    # 按预期文件名展示截图；没有结构化记录时可作为原始证据浏览，但明确不标成通过。
+    # Display screenshots by expected file name; without a structured record they can be browsed as raw evidence but are explicitly not marked as passing.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][Text.StringBuilder]$Builder,
@@ -240,7 +240,7 @@ function Add-CaptureCard {
 }
 
 function Add-ReferenceCard {
-    # 参考图只能从用户明确指定的目录加载；并排展示不代表已证明 DPI、字体或像素环境一致。
+    # Reference images can only be loaded from a directory explicitly specified by the user; side-by-side display does not prove matching DPI, fonts or pixel environment.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][Text.StringBuilder]$Builder,
@@ -268,7 +268,7 @@ function Add-ReferenceCard {
 }
 
 function Add-ReportCheckTable {
-    # 状态汇总只输出白名单检查字段，不序列化或复制完整 report/config 内容。
+    # The status summary outputs only whitelisted check fields, without serializing or copying the full report/config content.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][Text.StringBuilder]$Builder,
@@ -291,7 +291,7 @@ function Add-ReportCheckTable {
 }
 
 function Add-PageGallery {
-    # 每页固定展示三个主题的首屏和底部，以稳定文件命名组织而不从报告自定义路径生成链接。
+    # Each page always shows the first screen and bottom for three themes, organized by stable file names rather than generating links from custom report paths.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][Text.StringBuilder]$Builder,
@@ -344,7 +344,7 @@ function Add-PageGallery {
 }
 
 function Add-ExpandedGallery {
-    # 展开态由固定 disclosure 清单驱动，缺报告记录的截图即使存在也只作为未验证证据。
+    # Expanded state is driven by a fixed disclosure list; screenshots missing a report record are only unverified evidence even if present.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][Text.StringBuilder]$Builder,
@@ -370,7 +370,7 @@ function Add-ExpandedGallery {
 }
 
 function Add-ColorGallery {
-    # 颜色编辑和拾色器截图按专用文件名成组展示，报告清单之外的同名文件不能冒充已检查截图。
+    # Color editing and color picker screenshots are grouped by dedicated file names; same-named files outside the report list cannot pose as checked screenshots.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][Text.StringBuilder]$Builder,
@@ -395,8 +395,8 @@ function Add-ColorGallery {
 }
 
 function Add-InteractionGallery {
-    # schema 4 的同步截图保留成功、失败及恢复，旧 schema 不伪造缺失证据。
-    # 补充展示语言下拉、弹框开关和密度检查截图，完整保留报告中与实际交互有关的额外画面。
+    # schema 4 sync screenshots keep success, failure and recovery; old schemas do not forge missing evidence.
+    # Additionally show the language dropdown, dialog toggle and density check screenshots, fully keeping extra frames related to real interaction from the report.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][Text.StringBuilder]$Builder,
@@ -450,9 +450,9 @@ function Add-InteractionGallery {
 }
 
 function Add-ReportChecks {
-    # Git 断言从原生回执读取，不能仅按同步按钮或页面存在判为闭环。
-    # 保留 JSON 数组的原始形状供逐条核对；结果只取结构化验收证据，不读取 stdout、stderr 或配置文件。
-    # Get-JsonProperty 已保留数组，不能再用 @() 包成嵌套数组，否则检查数量与身份都会失真。
+    # Git assertions are read from native receipts, never judged closed merely by the sync button or page existence.
+    # Keep the original shape of JSON arrays for item-by-item checks; results take only structured acceptance evidence, not stdout, stderr or config files.
+    # Get-JsonProperty already preserves arrays; wrapping with @() would make nested arrays and distort counts and identity.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][AllowEmptyCollection()][Collections.Generic.List[object]]$Rows,
@@ -681,7 +681,7 @@ function Add-ReportChecks {
 }
 
 function Write-SettingsReport {
-    # 允许失败 run 生成可审阅索引；index.html 只覆盖自身，不改动原始 JSON、截图或配置目录。
+    # Allow failed runs to generate a reviewable index; index.html only overwrites itself and does not change original JSON, screenshots or config directories.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$RunRoot,
@@ -780,7 +780,7 @@ if (Test-Path -LiteralPath $processPath -PathType Leaf) {
     }
 }
 
-# 旧报告仍使用终端渲染折叠项；Profile 页按其真实记录决定是否存在。
+# Old reports still use the terminal renderer disclosure item; the Profile page decides existence by its real records.
 # @author kongweiguang
 if ($reportLoaded) {
     $loadedSchemaVersion = 0

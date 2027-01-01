@@ -12,13 +12,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-/// 每项用例都使用独立 Git 仓库，验证真实 Git 路径枚举和工作树内容，而不是复制摘要算法。
+/// Each case uses an independent Git repository, verifying real Git path enumeration and worktree content rather than copying the digest algorithm.
 struct TemporaryGitRepository {
     root: PathBuf,
 }
 
 impl TemporaryGitRepository {
-    /// 初始化带基线提交的临时仓库，并固定忽略规则以覆盖生产常用路径。
+    /// Initializes a temp repository with a baseline commit and pins ignore rules to cover common production paths.
     fn create() -> Self {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -48,7 +48,7 @@ impl TemporaryGitRepository {
         repository
     }
 
-    /// 在临时仓库执行 Git 命令并让失败直接定位到具体参数。
+    /// Runs Git commands in the temp repository and makes failures locate the specific arguments directly.
     fn git(&self, arguments: &[&str]) {
         let output = Command::new("git")
             .current_dir(&self.root)
@@ -64,13 +64,13 @@ impl TemporaryGitRepository {
 }
 
 impl Drop for TemporaryGitRepository {
-    /// 只清理由当前测试创建的唯一临时仓库，避免触碰工作区或其它测试目录。
+    /// Cleans only the unique temp repository created by this test, avoiding touching the workspace or other test directories.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.root);
     }
 }
 
-/// 指纹应随 tracked 内容、Cargo.lock 和非忽略 untracked 内容分别变化。
+/// The fingerprint should change separately with tracked content, Cargo.lock and non-ignored untracked content.
 #[test]
 fn source_fingerprint_tracks_source_lockfile_and_untracked_files() {
     let repository = TemporaryGitRepository::create();
@@ -97,7 +97,7 @@ fn source_fingerprint_tracks_source_lockfile_and_untracked_files() {
     assert_ne!(baseline, untracked_changed);
 }
 
-/// index 中仅暂存、尚未进入 HEAD 的新增路径也属于当前待构建源码快照。
+/// Added paths only staged in the index, not yet in HEAD, also belong to the current source snapshot to build.
 #[test]
 fn source_fingerprint_includes_staged_additions_and_missing_index_paths() {
     let repository = TemporaryGitRepository::create();
@@ -115,7 +115,7 @@ fn source_fingerprint_includes_staged_additions_and_missing_index_paths() {
     assert_ne!(staged, missing);
 }
 
-/// Git 忽略规则和 target 防线应排除 ignored、缓存及被强制跟踪的 target 内容。
+/// Git ignore rules and the target guard should exclude ignored, cached and force-tracked target content.
 #[test]
 fn ignored_private_files_and_target_contents_are_not_fingerprinted() {
     let repository = TemporaryGitRepository::create();
@@ -142,7 +142,7 @@ fn ignored_private_files_and_target_contents_are_not_fingerprinted() {
     );
 }
 
-/// 根 target 是构建输出，但嵌套 src/target 仍是合法源码并必须影响快照。
+/// Root target is build output, but nested src/target is still legitimate source and must affect the snapshot.
 #[test]
 fn nested_target_source_is_fingerprinted_but_root_target_is_excluded() {
     let repository = TemporaryGitRepository::create();
@@ -175,7 +175,7 @@ fn nested_target_source_is_fingerprinted_but_root_target_is_excluded() {
     );
 }
 
-/// 即使删除已 stage，HEAD 中仍存在的路径也必须以 tombstone 区分于原文件内容。
+/// Even when deletion is staged, paths still present in HEAD must be distinguished by a tombstone from original file content.
 #[test]
 fn missing_tracked_file_is_a_stable_tombstone_after_staged_delete() {
     let repository = TemporaryGitRepository::create();
@@ -192,7 +192,7 @@ fn missing_tracked_file_is_a_stable_tombstone_after_staged_delete() {
     );
 }
 
-/// 快照只读取普通文件；符号链接必须被拒绝，不能跟随到其目标内容。
+/// The snapshot reads only regular files; symlinks must be rejected and never followed to their target content.
 #[cfg(unix)]
 #[test]
 fn source_fingerprint_rejects_symlink_paths() {
@@ -211,10 +211,10 @@ fn source_fingerprint_rejects_symlink_paths() {
     assert!(error.to_string().contains("symbolic link"));
 }
 
-/// 非 UTF-8 Git 路径无法跨平台规范化时应失败关闭，而非用有损路径摘要。
+/// Non-UTF-8 Git paths that cannot be normalized cross-platform should fail closed, not use a lossy path digest.
 ///
-/// macOS 的 APFS/HFS+ 要求文件名是合法 UTF-8，`fs::write` 会直接返回 EILSEQ，
-/// 无法构造该夹具；拒绝逻辑仍由 Linux 覆盖，因此仅在非 macOS 的 Unix 上运行。
+/// macOS APFS/HFS+ requires file names to be valid UTF-8, and `fs::write` returns EILSEQ directly,
+/// so this fixture cannot be built there; the rejection logic is still covered by Linux, so it runs only on non-macOS Unix.
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn source_fingerprint_rejects_non_utf8_paths() {
@@ -229,7 +229,7 @@ fn source_fingerprint_rejects_non_utf8_paths() {
     assert!(error.to_string().contains("non-UTF-8 source path"));
 }
 
-/// 同一文件集合在不同创建顺序下必须生成相同摘要，证明路径集合按稳定顺序编码。
+/// The same file set must produce the same digest regardless of creation order, proving the path set is encoded in stable order.
 #[test]
 fn source_fingerprint_is_independent_of_untracked_creation_order() {
     let first = TemporaryGitRepository::create();
@@ -247,7 +247,7 @@ fn source_fingerprint_is_independent_of_untracked_creation_order() {
     );
 }
 
-/// NUL 分隔的 Git 路径必须保留 Windows 也允许的空格、引号和 Unicode 文件名。
+/// NUL-separated Git paths must keep spaces, quotes and Unicode file names that Windows also allows.
 #[test]
 fn source_fingerprint_accepts_nul_delimited_cross_platform_paths() {
     let repository = TemporaryGitRepository::create();
@@ -260,7 +260,7 @@ fn source_fingerprint_accepts_nul_delimited_cross_platform_paths() {
     assert_eq!(fingerprint.digest.len(), 64);
 }
 
-/// Unix 文件系统允许文件名包含换行；单独覆盖 NUL 分隔解析，避免 Windows 非法路径。
+/// Unix filesystems allow newlines in file names; cover NUL-separated parsing separately, avoiding invalid Windows paths.
 #[cfg(unix)]
 #[test]
 fn source_fingerprint_accepts_newline_in_unix_paths() {
@@ -274,7 +274,7 @@ fn source_fingerprint_accepts_newline_in_unix_paths() {
     assert_eq!(fingerprint.digest.len(), 64);
 }
 
-/// 输出清单保留 schema v1 的 revision/dirty，并额外写入当前源码指纹与真实包体摘要。
+/// The output manifest keeps schema v1 revision/dirty and additionally writes the current source fingerprint and real package digests.
 #[test]
 fn artifact_manifest_adds_source_fingerprint_without_changing_schema_version() {
     let repository = TemporaryGitRepository::create();
@@ -320,7 +320,7 @@ fn artifact_manifest_adds_source_fingerprint_without_changing_schema_version() {
     );
 }
 
-/// 独立命令输出紧凑 JSON，供 release 调用方比较前后快照而不解析人类说明。
+/// The standalone command outputs compact JSON for release callers to compare pre/post snapshots without parsing human text.
 #[test]
 fn source_fingerprint_cli_payload_is_machine_readable() {
     let repository = TemporaryGitRepository::create();

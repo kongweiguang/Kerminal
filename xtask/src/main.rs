@@ -1,4 +1,4 @@
-//! 开发、质量门禁与本地交付命令入口。
+//! Development, quality gate and local delivery command entry.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ mod command;
 
 use std::{env, error::Error, path::PathBuf};
 
-/// 将 CLI 参数映射到少量稳定的工作流，避免 CI 和本地开发各自维护命令顺序。
+/// Maps CLI arguments to a small set of stable workflows, avoiding CI and local dev maintaining separate command orders.
 fn main() {
     if let Err(error) = dispatch(env::args().skip(1).collect()) {
         eprintln!("xtask failed: {error}");
@@ -16,7 +16,7 @@ fn main() {
     }
 }
 
-/// 运行统一任务入口；所有子命令都从工作区根执行并继承调用者的工具链环境。
+/// Runs the unified task entry; all subcommands run from the workspace root and inherit the caller's toolchain environment.
 fn dispatch(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     let root = command::workspace_root()?;
     let Some(task) = arguments.first().map(String::as_str) else {
@@ -91,7 +91,7 @@ fn dispatch(arguments: Vec<String>) -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// 要求打包调用显式传入 Rust target triple，使 Mac 双架构和 CI 矩阵使用同一选择依据。
+/// Requires packaging calls to pass an explicit Rust target triple, so Mac dual-architecture and CI matrices use the same selection basis.
 fn parse_package_target(arguments: &[String]) -> Result<&str, Box<dyn Error>> {
     match (arguments.get(1).map(String::as_str), arguments.get(2)) {
         (Some("--target"), Some(target)) if arguments.len() == 3 => Ok(target),

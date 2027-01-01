@@ -1,4 +1,4 @@
-//! 真实 session runtime 验收编排入口。
+//! Orchestration entry for the real session runtime acceptance.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ use support::measurements::{
 };
 use support::report::{AcceptanceReport, OptionRecord, write_artifacts};
 
-/// 建立隔离运行目录、执行真实负载，并在退出前关闭所有 runner 会话。
+/// Creates the isolated run directory, executes real workloads and closes all runner sessions before exit.
 ///
 /// @author kongweiguang
 pub(super) async fn run() {

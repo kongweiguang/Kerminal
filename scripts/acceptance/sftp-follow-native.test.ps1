@@ -1,17 +1,17 @@
 # @author kongweiguang
-# 仅以 PowerShell AST 和进程内替身验证 fixture；不启动 WSL、SSH、原生程序或桌面。
+# Verifies the fixture using only PowerShell AST and in-process stand-ins; starts no WSL, SSH, native program or desktop.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Assert-True {
-    # 单测失败必须立即中止，避免后续清理回执掩盖先前断言。
+    # Unit test failure must abort immediately, avoiding later cleanup receipts masking earlier assertions.
     # @author kongweiguang
     param([bool]$Condition, [string]$Message)
     if (-not $Condition) { throw $Message }
 }
 
 function Assert-Throws {
-    # 检查错误类型对应的消息，避免把无关解析错误误判为预期失败。
+    # Check the message corresponding to the error type, avoiding mistaking unrelated parse errors for expected failures.
     # @author kongweiguang
     param([scriptblock]$Action, [string]$ExpectedMessage)
     $failure = $null
@@ -21,7 +21,7 @@ function Assert-Throws {
 }
 
 function Stop-OwnedNativeProcess {
-    # 替身只修改内存状态，确保 cleanup 单测不会访问任何真实进程。
+    # The stand-in only changes in-memory state, ensuring cleanup unit tests touch no real process.
     # @author kongweiguang
     param($NativeProcess)
     $NativeProcess.Stopped = $true
@@ -29,7 +29,7 @@ function Stop-OwnedNativeProcess {
 }
 
 function New-FakeNativeProcess {
-    # 模拟仍在运行的私有桌面句柄，以检查终止和释放的先后关系。
+    # Simulate a still-running private desktop handle to check the order of termination and release.
     # @author kongweiguang
     $process = [pscustomobject]@{ Running = $true; Stopped = $false; Disposed = $false; DesktopClosed = $false }
     $process | Add-Member ScriptMethod WaitForExit { param($milliseconds) return -not $this.Running }
@@ -38,7 +38,7 @@ function New-FakeNativeProcess {
 }
 
 function New-FakeFixtureProcess {
-    # 通过可控等待结果覆盖 listener 回收成功与超时，绝不创建真实 SSH 服务。
+    # Cover listener reclamation success and timeout via controllable wait results, never creating a real SSH service.
     # @author kongweiguang
     param([bool]$ShouldExit)
     $process = [pscustomobject]@{ ShouldExit = $ShouldExit; Waited = $false; ExitCode = 0 }
@@ -162,7 +162,7 @@ try {
         'sftp-workspace-drag-directory', 'sftp-workspace-tab-persist')) {
         Assert-True (@($expected | Where-Object { $_ -ceq $required }).Count -eq 1) "Required transfer operation is missing: $required"
     }
-    # 仅构造内存中的校验输入，不生成、修改或伪造任何原生验收报告。
+    # Only build in-memory validation input, generating, modifying or forging no native acceptance report.
     $expected = @('fixture-operation')
     $report = [pscustomobject]@{ functional = @([pscustomobject]@{ operation = 'fixture-operation' }) }
     . $reportCheck
@@ -201,7 +201,7 @@ try {
         Assert-True ($cleanupFailures.Count -eq 0) "Unexpected cleanup failure: $($cleanupFailures -join '; ')"
     }
 
-    # 注入源主机文件未写入，验证启动前明确失败后仍停止 fixture 并删除密钥。
+    # Inject a source host file write failure, verifying the fixture is still stopped and keys deleted after an explicit pre-launch failure.
     $config = Join-Path $testRoot 'config-missing-source'
     [void][IO.Directory]::CreateDirectory((Join-Path $config 'hosts'))
     $fixtureRoot = Join-Path $testRoot 'cleanup-missing-source'
@@ -234,7 +234,7 @@ try {
             $restored[$name].Value -ceq $previousEnvironment[$name].Value) "Fixture failure did not restore $name"
     }
 
-    # 进程已退出也不能代替远端目录删除回执，密钥清理仍需继续。
+    # Process exit cannot substitute for the remote directory deletion receipt; key cleanup must still continue.
     $fixtureRoot = Join-Path $testRoot 'cleanup-unconfirmed'
     [void][IO.Directory]::CreateDirectory($fixtureRoot)
     [IO.File]::WriteAllText((Join-Path $fixtureRoot 'closed.json'), '{"listenerClosed":true,"remoteDirectoryRemoved":false}')
@@ -247,7 +247,7 @@ try {
     Assert-True ($cleanupFailures.Count -eq 1 -and $cleanupFailures[0].Contains('cleanup was not confirmed')) 'Unconfirmed remote cleanup was treated as success.'
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $fixtureRoot 'client-key'))) 'Key survived unconfirmed remote cleanup.'
 
-    # 环境恢复和 listener 等待各自失败时仍尝试其余资源，不把未知回收结果当作成功。
+    # When environment restoration and listener wait each fail, the remaining resources are still attempted, and unknown reclamation results are not treated as success.
     $fixtureRoot = Join-Path $testRoot 'cleanup-errors'
     [void][IO.Directory]::CreateDirectory($fixtureRoot)
     [IO.File]::WriteAllText((Join-Path $fixtureRoot 'client-key'), 'fixture-key')

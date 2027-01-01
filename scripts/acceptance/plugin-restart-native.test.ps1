@@ -1,17 +1,17 @@
 # @author kongweiguang
-# 仅解析脚本并使用内存合成回执；不运行打包、窗口、插件或用户进程。
+# Only parses the script and uses in-memory synthetic receipts; runs no packaging, window, plugin or user process.
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 function Assert-True {
-    # 保留首个断言失败的定位，避免后续合成样本掩盖原因。
+    # Keep the location of the first failed assertion so later synthetic samples do not mask the cause.
     # @author kongweiguang
     param([bool]$Condition,[string]$Message)
     if(-not $Condition){throw $Message}
 }
 
 function Assert-Failure {
-    # 校验目标拒绝原因，不能用缺少函数、语法错误或其他异常冒充回归通过。
+    # Check the target rejection reason; missing functions, syntax errors or other exceptions cannot pose as a passing regression.
     # @author kongweiguang
     param([scriptblock]$Action,[string]$Expected,[string]$Case)
     $failure=$null
@@ -20,42 +20,42 @@ function Assert-Failure {
 }
 
 function New-SyntheticButton {
-    # 合成完整语义形状，使每一项缺失都可以独立触发失败门禁。
+    # Synthesize the full semantic shape so each omission can independently trigger a failure gate.
     # @author kongweiguang
     param([string]$Selector,[string]$Name)
     return [pscustomobject]@{selector=$Selector;isButton=$true;accessibleName=$Name;layoutVisible=$true;supportsClick=$true;accessibilityDisabled=$null;bounds=[pscustomobject]@{x=10;y=20;width=90;height=28}}
 }
 
 function New-SyntheticTabControl {
-    # 标签控件与真实 Role::Tab 同形，但仅用于内存断言。
+    # Tab controls are shaped like real Role::Tab but only used for in-memory assertions.
     # @author kongweiguang
     param([string]$TabId)
     return [pscustomobject]@{selector=('workspace-tab-label-'+$TabId);isTab=$true;role='Tab';accessibleName='Workspace Notes';layoutVisible=$true;supportsClick=$true;accessibilityDisabled=$null;bounds=[pscustomobject]@{x=10;y=20;width=140;height=32}}
 }
 
 function New-SyntheticPersistedTab {
-    # 每个标签独立携带草稿、viewId 和实例身份。
+    # Each tab independently carries draft, viewId and instance identity.
     # @author kongweiguang
     param([string]$TabId,[string]$Draft,[string]$ViewId,[string]$Instance)
     return [pscustomobject]@{tabId=$TabId;contentId='acme.notes/notes-editor';draft=$Draft;viewId=$ViewId;renderer=[pscustomobject]@{status='Ready';error=$null;plugin='acme.notes';view='notes.editor';instance=$Instance;instanceGeneration=1;processGeneration=4}}
 }
 
 function New-SyntheticActivation {
-    # 点击记录绑定标签 selector、活动身份和未重建 viewId。
+    # Click records bind the tab selector, active identity and un-rebuilt viewId.
     # @author kongweiguang
     param([string]$TabId,[string]$Draft,[string]$ViewId)
     return [pscustomobject]@{tabId=$TabId;selector=('workspace-tab-label-'+$TabId);action='gpui-pointer-dispatch';activeTabId=$TabId;draft=$Draft;viewId=$ViewId;tabControl=(New-SyntheticTabControl $TabId)}
 }
 
 function New-SyntheticSaveAction {
-    # 保存样本包含旧状态、输入、控件和独立回读。
+    # Save samples include old state, input, controls and independent readback.
     # @author kongweiguang
     param([string]$TabId,[string]$Text,[string]$Before)
     return [pscustomobject]@{status='confirmed';version='1.0.0';tabId=$TabId;input=$Text;beforeText=$Before;beforeReadback=$null;observedText=$Text;readback='plugin-settings-service.state_get';controlBeforeClick=(New-SyntheticButton 'external-button-root.2.0' 'Save');controlAfterClick=(New-SyntheticButton 'external-button-root.2.0' 'Save');instance=('instance-'+$TabId);instanceGeneration=1;processGeneration=4}
 }
 
 function New-SyntheticPersistence {
-    # 三代阶段使用不同动作集合；phase 1 保存两个标签，phase 2 只改变首标签草稿。
+    # The three generations use different action sets; phase 1 saves two tabs, phase 2 only changes the first tab's draft.
     # @author kongweiguang
     param([ValidateRange(1,2)][int]$Phase)
     $afterA=$(if($Phase -eq 1){'seed alpha'}else{'count alpha'})
@@ -77,7 +77,7 @@ function New-SyntheticPersistence {
 }
 
 function New-SyntheticPersistenceObserved {
-    # 只把持久化样本与 Count 目标/最终输入包成 observed 形状，便于独立测试阶段门禁。
+    # Wrap only the persisted sample with Count targets/final input into the observed shape, for testing the stage gate independently.
     # @author kongweiguang
     param($Persistence)
     $behavior=[pscustomobject]@{tabId='tab-a'}
@@ -88,7 +88,7 @@ function New-SyntheticPersistenceObserved {
 }
 
 function New-SyntheticReceipt {
-    # 只构造内存契约样本；它们不能作为实际 GPUI 或插件运行证据。
+    # Only build in-memory contract samples; they cannot serve as real GPUI or plugin run evidence.
     # @author kongweiguang
     param([ValidateRange(0,2)][int]$Phase)
     $versions=@($null,'1.0.0','1.1.0')
@@ -129,7 +129,7 @@ function New-SyntheticReceipt {
         $data | Add-Member NoteProperty text $input2
         $data | Add-Member NoteProperty codePointCount 17
     }
-    # 回执实际由 ConvertFrom-Json 解析，先往返以覆盖其整数和数组类型。
+    # The receipt is actually parsed by ConvertFrom-Json; round-trip first to cover its integer and array types.
     return ($receipt | ConvertTo-Json -Depth 20 -Compress | ConvertFrom-Json)
 }
 
@@ -464,7 +464,7 @@ try {
 } finally {Remove-Item -LiteralPath $completionRoot -Recurse -Force}
 
 function New-SyntheticFinalOwner {
-    # 用内存对象分别控制 Job 活跃/总数、退出等待和退出码，不启动任何进程。
+    # Use in-memory objects to control Job active/total counts, exit wait and exit code separately, starting no process.
     # @author kongweiguang
     param([int]$Active,[int]$Total,[int]$ExitCode,[bool]$Wait)
     $owner=[pscustomobject]@{Active=$Active;Total=$Total;ExitCode=$ExitCode;Wait=$Wait}
@@ -497,7 +497,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $failureRoot 'failure-late.json'),'{"status":"failed"}')
     Assert-Failure {Assert-NoRestartFailure -RunRoot $failureRoot} 'failed' 'final-only late failure receipt'
     Assert-Failure {Assert-NoRestartFailure -RunRoot (Join-Path $failureRoot 'missing')} 'missing or not a directory' 'missing run root'
-    # 用局部命令覆盖模拟目录枚举拒绝，不依赖修改真实目录 ACL。
+    # Override a local command to simulate directory enumeration rejection, without modifying real directory ACLs.
     Assert-Failure {
         & {
             function Get-ChildItem { throw [UnauthorizedAccessException]::new('synthetic enumeration denied') }
@@ -508,7 +508,7 @@ try {
 } finally {Remove-Item -LiteralPath $failureRoot -Recurse -Force}
 
 function New-CleanupThrows([string]$Message,[string]$Method){
-    # 用内存对象模拟每个清理步骤独立失败，验证后续资源和原异常不被吞掉。
+    # Use in-memory objects to simulate each cleanup step failing independently, verifying later resources and the original exception are not swallowed.
     # @author kongweiguang
     $object=[pscustomobject]@{Disposed=$false;Message=$Message;Method=$Method}
     $object | Add-Member ScriptMethod GetJobSnapshot {[pscustomobject]@{ActiveProcesses=1}}
@@ -531,7 +531,7 @@ $original=[InvalidOperationException]::new('original acceptance failure')
 $aggregate=[AggregateException]::new([Exception[]]@($original,$caught.Exception.Flatten().InnerExceptions[0],$caught.Exception.Flatten().InnerExceptions[1]))
 Assert-True ($aggregate.Flatten().InnerExceptions.Count -eq 3 -and $aggregate.Flatten().InnerExceptions[0].Message -ceq 'original acceptance failure') 'Original failure is not preserved before cleanup failures.'
 
-# 用假打包器让业务失败与 Dispose 失败同时发生，验证 Invoke-RestartPackage 不会让清理异常掩盖首个错误。
+# Use a fake packager to make a business failure and a Dispose failure coincide, verifying Invoke-RestartPackage does not let cleanup exceptions mask the first error.
 if($null -eq ('Kerminal.PluginRestartAcceptance.NativeDesktopLauncher' -as [type])){
     Add-Type -TypeDefinition @'
 namespace Kerminal.PluginRestartAcceptance {
@@ -557,7 +557,7 @@ try {
     Assert-True ($inner.Count -eq 2 -and $inner[0].Message.Contains('CLI packaging failed') -and $inner[1].Message.Contains('synthetic cleanup dispose')) ("Packaging failure is masked or its cleanup failure is lost: "+(($inner | ForEach-Object Message) -join ' | '))
 } finally {Remove-Item -LiteralPath $packageRoot -Recurse -Force}
 
-# 两代夹具共用同一 Rust 截断实现；直接编译并执行其单元测试，避免另写一份 JS 逻辑。
+# Both fixture generations share the same Rust truncation implementation; compile and run its unit tests directly, avoiding a second JS implementation.
 $fixtureSource = Join-Path $PSScriptRoot '../../tests/support/sidecars/note_text.rs'
 Assert-True ([IO.File]::ReadAllText($fixtureSource).Contains('chars().take(MAX_NOTE_TEXT)')) 'Restart fixture does not use code-point-safe noteText truncation.'
 $fixtureTestRoot = Join-Path ([IO.Path]::GetTempPath()) ('kerminal-note-text-test-' + [Guid]::NewGuid().ToString('N'))

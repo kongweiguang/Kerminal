@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""right-rail-split-linux-native.py 的纯单元测试（同目录专用）。
+"""Pure unit tests for right-rail-split-linux-native.py (same-directory only).
 
-只测纯函数与静态守卫，不运行 --run、--inner、GUI、Xvfb，也不触碰任何真实
-数据；全部临时文件都放在 tempfile 提供的独立目录，测试结束后删除。真实
-bwrap 只在 Linux 主机的 --check 中执行，不属于纯单测范围；但探针"实际会被
-执行的内嵌 Python 代码常量"必须用 ast.parse 直接解析——历史版本把 try/except
-写成分号行导致探针必然 SyntaxError，而 mock _run 的单测完全发现不了，因此
-这里把"解析被执行的代码"作为回归。回环自连逻辑额外在本机 127.0.0.1 上用
-真实 socket 执行一次（不依赖 bwrap、不触达外部网络）。
+Tests only pure functions and static guards; never runs --run, --inner, GUI or Xvfb, and touches no real
+data; all temp files live in a dedicated directory from tempfile and are deleted after tests. Real
+bwrap only runs in --check on a Linux host, outside pure unit test scope; but the embedded Python
+code constant actually executed by the probe must be parsed directly with ast.parse -- a historical version wrote try/except
+as a semicolon line making the probe always SyntaxError, which mocked _run unit tests never caught, so
+parsing the executed code is a regression here. The loopback self-connect logic also runs once on the local 127.0.0.1
+with a real socket (no bwrap dependency, no external network).
 
-运行：
+Run:
     python3 right-rail-split-linux-native.test.py
 
 @author kongweiguang
@@ -38,7 +38,7 @@ checks = 0
 
 
 def check(condition: bool, message: str) -> None:
-    """记录断言结果；失败继续执行，最后统一汇总，方便一次看到全部问题。"""
+    """Record assertion results; continue after failures and summarize at the end, so all problems are visible at once."""
     global checks
     checks += 1
     if not condition:
@@ -46,9 +46,9 @@ def check(condition: bool, message: str) -> None:
 
 
 def load_script():
-    """以独立模块加载脚本；脚本在非 Linux 平台也能导入是纯单测的前提。
+    """Load the script as an independent module; being importable on non-Linux platforms is a prerequisite for pure unit tests.
 
-    dataclass 解析要求模块已注册进 sys.modules，因此先注册再执行。
+    dataclass resolution requires the module to be registered in sys.modules, so register before executing.
     """
     spec = importlib.util.spec_from_file_location("rr_split_script", SCRIPT)
     if spec is None or spec.loader is None:
@@ -68,15 +68,15 @@ def make_png(
     trns: bytes | None = None,
     palette: bytes | None = None,
 ) -> bytes:
-    """构造 8-bit 非交错 PNG；color_type 2=RGB、3=调色板、6=RGBA。
+    """Build an 8-bit non-interlaced PNG; color_type 2=RGB, 3=palette, 6=RGBA.
 
-    trns/palette 允许构造带透明度的真实 PNG 字节，用于验证 tRNS 语义而不是
-    伪造的内存对象；pixel_fn(x, y) 返回该格式的原始字节序列。
+    trns/palette allow building real PNG bytes with transparency, to verify tRNS semantics instead of
+    forged in-memory objects; pixel_fn(x, y) returns the raw byte sequence for that format.
     """
     bpp = {2: 3, 3: 1, 6: 4}[color_type]
     raw = bytearray()
     for y in range(height):
-        raw.append(0)  # filter type 0（None），已知数据可直接还原
+        raw.append(0)  # filter type 0 (None), known data can be restored directly
         for x in range(width):
             raw.extend(pixel_fn(x, y))
     compressed = zlib.compress(bytes(raw))
@@ -101,11 +101,11 @@ def make_png(
 
 
 def test_probe_program_is_real_code(module) -> None:
-    """回归：ast.parse 必须能解析"实际会被执行的"探针代码常量。
+    """Regression: ast.parse must parse the probe code constant that is actually executed.
 
-    历史缺陷是内嵌代码以分号拼接 try/except，运行时必然 SyntaxError，而旧
-    单测 mock 了 _run，从不执行这段文本，因此缺陷逃逸。这里直接解析常量本身，
-    而不是解析整份脚本源码。
+    The historical defect was embedded code joining try/except with semicolons, inevitably SyntaxError at runtime, while old
+    unit tests mocked _run and never executed that text, so the defect escaped. Here the constant itself is parsed directly,
+    not the whole script source.
     """
     try:
         ast.parse(module.SANDBOX_PROBE_PROGRAM)
@@ -113,7 +113,7 @@ def test_probe_program_is_real_code(module) -> None:
         check(False, f"SANDBOX_PROBE_PROGRAM must be executable Python: {error}")
     else:
         check(True, "probe program parses")
-    # 程序必须真的包含回环自连的关键调用，防止未来退化成只 bind 的弱探针。
+    # The program must really contain the key loopback self-connect calls, preventing degradation into a weak bind-only probe.
     program = module.SANDBOX_PROBE_PROGRAM
     for required in (
         "socket.socket(",
@@ -127,8 +127,8 @@ def test_probe_program_is_real_code(module) -> None:
             required in program,
             f"probe program must actually self-connect on loopback (missing {required!r})",
         )
-    # userns 判定必须是命名空间身份测量，不得退回 uid_map 形状猜测（历史缺陷：
-    # uid_map 每行 3 字段，旧逻辑按 split 后 4 字段判定恒假，userns 恒为真）。
+    # userns determination must be a namespace identity measurement, never falling back to uid_map shape guessing (historical defect:
+    # uid_map has 3 fields per line, and old logic checked 4 fields after split, always false, making userns always true).
     check(
         "ns/user" in program and "st_ino" in program,
         "probe must report its /proc/self/ns/user identity, not guess from uid_map",
@@ -137,7 +137,7 @@ def test_probe_program_is_real_code(module) -> None:
         "uid_map" not in program,
         "probe must not use uid_map shape guessing for the userns verdict",
     )
-    # 整份脚本源码也必须保持可解析，这是 --check/--run 能启动的第一前提。
+    # The whole script source must also remain parseable, the first prerequisite for --check/--run to start.
     try:
         ast.parse(SCRIPT.read_text(encoding="utf-8"))
     except SyntaxError as error:
@@ -145,10 +145,10 @@ def test_probe_program_is_real_code(module) -> None:
 
 
 def test_probe_parses_probe_output(module) -> None:
-    """探针输出解析：合法标记、损坏 JSON、缺标记与 sandboxOk=False 都要失败关闭。
+    """Probe output parsing: valid marker, corrupt JSON, missing marker and sandboxOk=False must all fail closed.
 
-    usernsIdentity 为 [dev, ino] 列表时解析成二元组；缺失、畸形或布尔值按
-    未测（None）处理并保留细节，由上层与宿主身份比较后判定。
+    A usernsIdentity list [dev, ino] parses into a 2-tuple; missing, malformed or boolean is treated as
+    untested (None) with details kept, for the upper layer to compare with the host identity.
     """
     ok_line = "SANDBOX_PROBE "
     ok_line += json.dumps(
@@ -181,7 +181,7 @@ def test_probe_parses_probe_output(module) -> None:
     done, _, usable, detail = module._parse_sandbox_probe_output(fail_line)
     check(done and usable is False and "unavailable:101" in detail,
           "loopback failure must be reported as not usable, not dropped")
-    # 身份缺失/畸形必须解析为 None（未测），不得猜测或当成通过。
+    # Missing/malformed identity must parse as None (untested), never guessed or treated as passing.
     for label, payload in (
         ("missing identity", {"sandboxOk": True, "loopback": "usable"}),
         (
@@ -206,11 +206,11 @@ def test_probe_parses_probe_output(module) -> None:
 
 
 def test_sandbox_probe_no_go_semantics(module) -> None:
-    """--check 的 NO-GO 语义：身份不同才通过；相同/未测/畸形/缺标记全部阻塞。
+    """--check NO-GO semantics: pass only when identities differ; equal/untested/malformed/missing marker all block.
 
-    宿主身份由 _read_userns_identity 打桩注入，覆盖等身份/不同身份/宿主或探针
-    侧缺失四种判定；回环不可用仍单独阻塞。userNamespaceMeasured 语义为
-    "判明不同"才 True，未测为 None。
+    The host identity is injected by stubbing _read_userns_identity, covering equal identity, different identity, host or probe
+    side missing four cases; unavailable loopback still blocks separately. userNamespaceMeasured is True only when
+    determined different, and None when untested.
     """
     probe_identity = [37, 4026532718]
     host_identity = (37, 4026532718)
@@ -230,7 +230,7 @@ def test_sandbox_probe_no_go_semantics(module) -> None:
     original_run = module._run
     original_identity_reader = module._read_userns_identity
     try:
-        # 场景 A：探针身份与宿主不同 → 不阻塞，Measured=True，身份进报告。
+        # Scenario A: probe identity differs from host -> no block, Measured=True, identity enters the report.
         report = module.DependencyReport()
         module._run = lambda argv, **kwargs: FakeResult(payload(probe_identity))
         module._read_userns_identity = lambda: host_other
@@ -241,7 +241,7 @@ def test_sandbox_probe_no_go_semantics(module) -> None:
             and report.sandbox.get("userNamespaceIdentity", {}).get("probe") == probe_identity,
             f"different identities must pass and record both sides: {report.sandbox.get('userNamespaceMeasured')} / {report.blockers}",
         )
-        # 场景 B：身份相同（bwrap 没建新 userns）→ 必须阻塞且 Measured=False。
+        # Scenario B: equal identity (bwrap did not create a new userns) -> must block with Measured=False.
         report_same = module.DependencyReport()
         module._run = lambda argv, **kwargs: FakeResult(payload(probe_identity))
         module._read_userns_identity = lambda: host_identity
@@ -255,7 +255,7 @@ def test_sandbox_probe_no_go_semantics(module) -> None:
             any("did not create a new user namespace" in blocker for blocker in report_same.blockers),
             f"equal identity must name the namespace failure: {report_same.blockers}",
         )
-        # 场景 C：宿主侧身份读不到 → 未测必须失败关闭，不得从映射形状猜。
+        # Scenario C: host-side identity unreadable -> untested must fail closed, not guess from mapping shape.
         report_nohost = module.DependencyReport()
         module._run = lambda argv, **kwargs: FakeResult(payload(probe_identity))
         module._read_userns_identity = lambda: None
@@ -265,7 +265,7 @@ def test_sandbox_probe_no_go_semantics(module) -> None:
             and report_nohost.sandbox.get("userNamespaceMeasured") is None,
             "unreadable host identity must fail closed as unmeasured (None)",
         )
-        # 场景 D：探针身份缺失/畸形 → 未测必须失败关闭。
+        # Scenario D: probe identity missing/malformed -> untested must fail closed.
         for label, bad in (
             ("missing", None),
             ("malformed", "4026532718"),
@@ -280,7 +280,7 @@ def test_sandbox_probe_no_go_semantics(module) -> None:
                 and report_bad.sandbox.get("userNamespaceMeasured") is None,
                 f"probe identity {label} must fail closed as unmeasured",
             )
-        # 回环不可用（身份不同）仍必须单独 NO-GO。
+        # Unavailable loopback (with differing identities) must still NO-GO separately.
         fail_payload = "SANDBOX_PROBE " + json.dumps(
             {"sandboxOk": True, "usernsIdentity": probe_identity,
              "loopback": "unavailable:101", "loopbackDetail": "Network is unreachable"},
@@ -302,7 +302,7 @@ def test_sandbox_probe_no_go_semantics(module) -> None:
             report_loop.sandbox.get("networkExercised") == "loopback-only self-connect inside the probe namespace",
             "sandbox report must state the probe only exercised loopback self-connect",
         )
-        # 探针 argv 必须真的把内嵌程序传给 python3 -c（而不是遗留的损坏拼接）。
+        # The probe argv must really pass the embedded program to python3 -c (not a legacy broken concatenation).
         report_argv = module.DependencyReport()
         module._run = lambda argv, **kwargs: FakeResult(payload(probe_identity))
         module._sandbox_probe("/usr/bin/bwrap", report_argv)
@@ -311,7 +311,7 @@ def test_sandbox_probe_no_go_semantics(module) -> None:
             ok_argv[-4:] == ["/usr/bin/python3", "-I", "-c", module.SANDBOX_PROBE_PROGRAM],
             "probe argv must execute the SANDBOX_PROBE_PROGRAM constant",
         )
-        # 输出缺标记（如探针崩溃）也必须失败关闭。
+        # Missing marker in output (e.g. probe crash) must also fail closed.
         report_broken = module.DependencyReport()
         module._run = lambda argv, **kwargs: FakeResult("Traceback (most recent call last)")
         module._sandbox_probe("/usr/bin/bwrap", report_broken)
@@ -326,11 +326,11 @@ def test_sandbox_probe_no_go_semantics(module) -> None:
 
 
 def test_loopback_self_connect_real_socket(module) -> None:
-    """在本机回环上真实执行探针的连接语义（不依赖 bwrap、不触外部网络）。
+    """Actually run the probe's connection semantics on the local loopback (no bwrap dependency, no external network).
 
-    探针程序本体依赖沙箱内的断言（/home 不可见等），无法在宿主直接执行；
-    因此这里用等价的 socket 序列验证"bind+listen+connect+accept+echo 全链路
-    成功才判 usable"的逻辑，并验证 accept 限时存在。
+    The probe program itself depends on in-sandbox assertions (/home invisible etc.) and cannot run directly on the host;
+    so an equivalent socket sequence verifies that bind+listen+connect+accept+echo must all succeed
+    before usable is judged, and that accept has a timeout.
     """
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     client = None
@@ -364,11 +364,11 @@ def test_loopback_self_connect_real_socket(module) -> None:
 
 
 def test_pixel_gates(module) -> None:
-    """像素门禁的正反例：全黑、纯色、均匀、透明与真实内容帧。"""
+    """Positive and negative pixel gate cases: all-black, solid, uniform, transparent and real content frames."""
     size = (64, 48)
     solid_black = make_png(*size, lambda x, y: (0, 0, 0))
     solid_gray = make_png(*size, lambda x, y: (128, 128, 128))
-    # 水平渐变：RGB 种类多但亮度跨度小，验证亮度门禁独立于颜色门禁生效。
+    # Horizontal gradient: many distinct RGB but small luminance span, verifying the luminance gate works independently of color.
     gradient = make_png(*size, lambda x, y: (100 + x % 5, 100, 100))
     content = make_png(
         *size, lambda x, y: (x * 4 % 256, y * 5 % 256, (x + y) * 3 % 256)
@@ -406,7 +406,7 @@ PIXEL_MIN = "distinct RGB"
 
 
 def test_transparent_rgba_frame_rejected(module) -> None:
-    """透明帧门禁：RGBA 大面积 alpha=0 必须被拒绝（scrot 可能产出 RGBA）。"""
+    """Transparent frame gate: RGBA frames with large alpha=0 areas must be rejected (scrot may produce RGBA)."""
     width, height = 32, 32
     data = make_png(
         width,
@@ -425,9 +425,9 @@ def test_transparent_rgba_frame_rejected(module) -> None:
 
 
 def test_semitransparent_frame_rejected(module) -> None:
-    """半透明帧门禁：alpha=1..254 的像素不算不透明，"几乎不可见"的内容层必须拒绝。"""
+    """Semi-transparent frame gate: pixels with alpha=1..254 do not count as opaque; nearly invisible content layers must be rejected."""
     width, height = 32, 32
-    # 整帧 alpha=3、RGB 花样繁多：若残色被计入颜色/亮度证据，门禁就会被绕过。
+    # Whole frame alpha=3 with varied RGB: if residual color counted as color/luminance evidence, the gate would be bypassed.
     data = make_png(
         width,
         height,
@@ -450,10 +450,10 @@ def test_semitransparent_frame_rejected(module) -> None:
 
 
 def test_palette_trns_transparency(module) -> None:
-    """调色板 tRNS：全透明调色板帧不得按不透明绕过门禁；不透明调色板可正常统计。"""
+    """Palette tRNS: a fully transparent palette frame must not bypass the gate as opaque; opaque palettes count normally."""
     width, height = 32, 32
-    # 8 个全部不同的调色板条目（RGB 多样性足以通过颜色门禁），但 tRNS 全为 0：
-    # 若解码把透明条目当不透明，这帧会伪造出足够的颜色/亮度跨度。
+    # 8 distinct palette entries (RGB diversity enough to pass the color gate), but tRNS all 0:
+    # if decoding treated transparent entries as opaque, this frame would forge enough color/luminance span.
     palette = bytes(bytearray(
         channel
         for index in range(8)
@@ -476,8 +476,8 @@ def test_palette_trns_transparency(module) -> None:
         check("transparent" in str(error), f"expected transparency rejection, got: {error}")
     else:
         check(False, "fully transparent palette frame must fail the gate")
-    # 对照组：同一调色板不透明（无 tRNS）应通过透明门禁并保留全部颜色。
-    # 索引按 (x+y) 变化保证 8 个条目都会出现在画面里。
+    # Control: the same palette opaque (no tRNS) should pass the transparency gate and keep all colors.
+    # The index varies with (x+y) so all 8 entries appear in the frame.
     opaque = make_png(
         width,
         height,
@@ -492,7 +492,7 @@ def test_palette_trns_transparency(module) -> None:
 
 
 def test_truecolor_trns_rejected(module) -> None:
-    """真彩 tRNS 是颜色键透明不是逐像素 alpha，无法安全近似，必须明确拒绝。"""
+    """Truecolor tRNS is color-key transparency, not per-pixel alpha; it cannot be approximated safely and must be rejected explicitly."""
     width, height = 16, 16
     data = make_png(width, height, lambda x, y: (1, 2, 3), trns=b"\x00\x01\x02")
     try:
@@ -504,11 +504,11 @@ def test_truecolor_trns_rejected(module) -> None:
 
 
 def test_malformed_png_fail_closed(module) -> None:
-    """畸形 PNG 必须失败关闭：截断扫描线、伪造块长度、超预算解压都不得伪成功。"""
+    """Malformed PNGs must fail closed: truncated scanlines, forged chunk lengths, over-budget decompression must not falsely succeed."""
     good = make_png(8, 8, lambda x, y: (1, 2, 3))
-    # 在 IDAT 数据中间截断：块声明的长度大于剩余字节，解码必须报错。
+    # Truncate in the middle of IDAT data: the chunk-declared length exceeds remaining bytes, decoding must error.
     idat_index = good.find(b"IDAT")
-    truncated = good[: idat_index + 4 + 4]  # 只留 IDAT 前 4 字节实际数据
+    truncated = good[: idat_index + 4 + 4]  # keep only the first 4 bytes of actual IDAT data
     try:
         module._decode_png_pixels(truncated)
     except module.AcceptanceError:
@@ -517,7 +517,7 @@ def test_malformed_png_fail_closed(module) -> None:
         check(False, f"truncated PNG must raise AcceptanceError, got {type(error).__name__}")
     else:
         check(False, "truncated PNG must not decode")
-    # 伪造超大块长度：不能按伪造长度切片或撑大内存。
+    # Forged oversized chunk length: must not slice or inflate memory by the forged length.
     forged = bytearray(make_png(8, 8, lambda x, y: (1, 2, 3)))
     forged[8:12] = struct.pack(">I", 0xFFFFFFF0)
     try:
@@ -527,7 +527,7 @@ def test_malformed_png_fail_closed(module) -> None:
               f"forged chunk length must be rejected: {error}")
     else:
         check(False, "forged chunk length must not decode")
-    # 声称超大数据的炸弹：高压缩比 IDAT 解压超预算必须拒绝。
+    # A bomb claiming huge data: high-compression IDAT exceeding the decompression budget must be rejected.
     bomb_payload = zlib.compress(b"\x00" * (module.PNG_MAX_RAW_BYTES + 4096))
     bomb = bytearray(make_png(module.PNG_MAX_DIMENSION, 4, lambda x, y: (1, 2, 3)))
     idat_index = bomb.find(b"IDAT")
@@ -545,7 +545,7 @@ def test_malformed_png_fail_closed(module) -> None:
 
 
 def test_region_fraction(module) -> None:
-    """右栏假定区域分数必须落在窗口内，且区域统计按几何切分。"""
+    """The assumed right-rail region fraction must fall inside the window, and region stats split by geometry."""
     width, height = 160, 100
     pixels = [
         [(x, y, 60, 255) for x in range(width)] for y in range(height)
@@ -565,7 +565,7 @@ def test_region_fraction(module) -> None:
 
 
 def test_verify_history_pure(module) -> None:
-    """身份核对纯函数：同 tab 不同 pane/session 通过；缺失或相等必须失败。"""
+    """Identity check pure function: same tab with different pane/session passes; missing or equal must fail."""
     base = {
         "command": "a",
         "source": "user",
@@ -595,10 +595,10 @@ def test_verify_history_pure(module) -> None:
 
 
 def test_sandbox_identity_parsing(module) -> None:
-    """--inner 身份解析：pid-1 bwrap + run id 通过；单层 NSpid 不再是错误。
+    """--inner identity parsing: pid-1 bwrap + run id passes; single-level NSpid is no longer an error.
 
-    procfs 由最内层 PID namespace 挂载时 NSpid 只显示单层（已在 Linux 5.15 +
-    bwrap 0.6.1 实测），因此合法沙箱形态"NSpid: 2"必须通过而不是被拒绝。
+    When procfs is mounted by the innermost PID namespace NSpid shows only a single level (measured on Linux 5.15 +
+    bwrap 0.6.1), so the legitimate sandbox shape NSpid: 2 must pass rather than be rejected.
     """
     pid1_comm = "bwrap\n"
     pid1_cmdline = (
@@ -616,7 +616,7 @@ def test_sandbox_identity_parsing(module) -> None:
         identity.get("runIdMatchedOnPid1Cmdline") is True,
         "run id on pid-1 cmdline must be recorded as proven",
     )
-    # 宿主形态：pid 1 不是 bwrap，必须失败关闭。
+    # Host shape: pid 1 is not bwrap and must fail closed.
     for label, args in (
         ("host pid-1", ("systemd\n", pid1_cmdline, status_single, "cafe1234")),
         ("missing unshare", ("bwrap\n", "bwrap\0--die-with-parent\0--setenv\0KERMINAL_LINUX_ACCEPTANCE_RUN_ID\0cafe1234\0", status_single, "cafe1234")),
@@ -635,7 +635,7 @@ def test_sandbox_identity_parsing(module) -> None:
 
 
 def test_screenshot_remap_pure(module) -> None:
-    """宿主截图路径映射：改写沙箱前缀、标记存在性、保留异常条目、阻止逃逸。"""
+    """Host screenshot path mapping: rewrite the sandbox prefix, mark existence, keep abnormal entries, block escapes."""
     with tempfile.TemporaryDirectory(prefix="rr-test-remap-") as temp:
         host_root = pathlib.Path(temp)
         (host_root / "evidence").mkdir()
@@ -679,7 +679,7 @@ def test_screenshot_remap_pure(module) -> None:
             and "fileHost" not in remapped[5],
             "escaping path must be an error without an openable host path",
         )
-        # 非列表整体也必须显式报错而不是返回空列表假装成功。
+        # Non-list input must also error explicitly instead of returning an empty list pretending success.
         non_list = module._remap_screenshot_paths({"nope": True}, host_root)
         check(
             len(non_list) == 1 and non_list[0]["remapStatus"] == "error",
@@ -688,7 +688,7 @@ def test_screenshot_remap_pure(module) -> None:
 
 
 def test_no_auto_delete_path(module) -> None:
-    """证据保留：脚本不得包含 run root 删除入口，--remove-run-root 必须消失。"""
+    """Evidence retention: the script must contain no run root deletion entry; --remove-run-root must be gone."""
     source = SCRIPT.read_text(encoding="utf-8")
     check(
         "remove-run-root" not in source,
@@ -707,7 +707,7 @@ def test_no_auto_delete_path(module) -> None:
 
 
 def test_plan_contract(module) -> None:
-    """计划契约：无副作用、如实声明 --check 的沙箱探针副作用与证据保留。"""
+    """Plan contract: no side effects, honestly declare --check's sandbox probe side effects and evidence retention."""
     plan = module._plan()
     check(plan["executionRequiresApproval"] is True, "plan must require approval")
     cleanup_text = json.dumps(plan["cleanup"], ensure_ascii=False)
@@ -742,14 +742,14 @@ def test_plan_contract(module) -> None:
 
 
 def test_screenshot_call_sites_bind_arguments_correctly(module) -> None:
-    """回归：run_inner 的六个截图调用不得把 SANDBOX_ROOT 与文件名成对交换。
+    """Regression: run_inner's six screenshot calls must not swap SANDBOX_ROOT and the file name in pairs.
 
-    历史缺陷：_screenshot 曾有第四个 sandbox_root 形参，run_inner 的调用写成
-    _screenshot(display, paths, SANDBOX_ROOT, "01-....png")，名字与根目录互换。
-    pathlib 对绝对路径分量会整体重置，paths.evidence / "/kerminal-run" 实际指向
-    /kerminal-run，截图证据落到错误位置。这里按 AST 绑定实际调用参数（而不是
-    只测 _screenshot 函数本身），并要求第三参是文件名字面量、形参列表不含
-    sandbox_root——修复前的代码在两组断言上都会失败。
+    Historical defect: _screenshot had a fourth sandbox_root parameter, and run_inner called
+    _screenshot(display, paths, SANDBOX_ROOT, "01-....png"), swapping name and root.
+    pathlib resets entirely on an absolute path component, so paths.evidence / /kerminal-run actually points to
+    /kerminal-run, placing screenshot evidence in the wrong location. Here actual call arguments are bound by AST (not
+    only testing _screenshot itself), requiring the third argument to be a file name literal and the parameter list to exclude
+    sandbox_root -- pre-fix code fails both assertions.
     """
     source = SCRIPT.read_text(encoding="utf-8")
     tree = ast.parse(source)
@@ -805,8 +805,8 @@ def test_screenshot_call_sites_bind_arguments_correctly(module) -> None:
         if "def _screenshot" in source else False,
         "_screenshot body must not reference SANDBOX_ROOT",
     )
-    # 行为层兜底：真实调用路径上，路径必须落在 evidence 目录而不是被绝对路径
-    # 重置到沙箱根。用假 PNG 触发 PNG 门禁失败，但失败前 scrot 目标已被记录。
+    # Behavioral fallback: on the real call path, the path must land in the evidence directory instead of being reset to the
+    # sandbox root by an absolute path. A fake PNG triggers the PNG gate failure, but the scrot target was recorded before failing.
     with tempfile.TemporaryDirectory(prefix="rr-test-shot-") as temp:
         root = pathlib.Path(temp)
         evidence = root / "evidence"
@@ -859,11 +859,11 @@ def test_screenshot_call_sites_bind_arguments_correctly(module) -> None:
 
 
 def test_short_ihdr_chunk_fails_typed(module) -> None:
-    """回归：长度不足 13 字节的 IHDR 必须抛 AcceptanceError 而不是裸 IndexError。"""
+    """Regression: an IHDR shorter than 13 bytes must raise AcceptanceError, not a bare IndexError."""
     good = make_png(8, 8, lambda x, y: (1, 2, 3))
-    # 正常 IHDR 块长是 13；把长度字段改成 8 后该块只剩 width+height，
-    # 解码器在 chunk[9]/chunk[12] 处本会越界，现在必须被长度校验拦下。
-    # 文件总长保持合法（>= 57 字节），确保触发的是 IHDR 分支而不是入口长度门。
+    # A normal IHDR chunk length is 13; setting the length field to 8 leaves only width+height,
+    # so the decoder would have gone out of bounds at chunk[9]/chunk[12], now it must be caught by the length check.
+    # The total file length stays valid (>= 57 bytes), ensuring the IHDR branch is hit rather than the entry length gate.
     forged = bytearray(good)
     forged[8:12] = struct.pack(">I", 8)
     try:
@@ -880,13 +880,13 @@ def test_short_ihdr_chunk_fails_typed(module) -> None:
 
 
 def test_run_inner_fails_closed_without_run_root(module) -> None:
-    """回归：SANDBOX_ROOT 不存在时 run_inner 必须干净退出 1，不得裸 traceback。
+    """Regression: when SANDBOX_ROOT is absent run_inner must exit cleanly with 1, without a bare traceback.
 
-    _prepare_existing_paths 在主 try 之前执行，失败曾是未捕获的 CleanupError；
-    修复后控制器打印原因并以退出码 1 结束，宿主按"sandbox 无报告退出"失败关闭。
-    沙箱根指向本测试私有 TemporaryDirectory 下一个刻意未创建的子目录：目录由
-    测试独占创建，不引用全局固定路径，避免他人恰好建了同名可用目录时读到他人
-    内容甚至写报告。
+    _prepare_existing_paths runs before the main try, and its failure was previously an uncaught CleanupError;
+    after the fix the controller prints the reason and ends with exit code 1, and the host fails closed on sandbox exited with no report.
+    The sandbox root points at a deliberately uncreated subdirectory under this test's private TemporaryDirectory: the directory is
+    created exclusively by the test, not referencing a global fixed path, avoiding reading another's content or even writing a report
+    if someone happens to have created a same-named usable directory.
     """
     original_root = module.SANDBOX_ROOT
     original_env = os.environ.get(module.RUN_ID_ENV)
@@ -900,7 +900,7 @@ def test_run_inner_fails_closed_without_run_root(module) -> None:
             os.environ[module.RUN_ID_ENV] = "test-run-id"
             code = module.run_inner()
     finally:
-        # 环境与模块状态必须在异常路径下也恢复，否则污染后续用例。
+        # Environment and module state must be restored even on exception paths, otherwise later cases are polluted.
         module.SANDBOX_ROOT = original_root
         if original_env is None:
             os.environ.pop(module.RUN_ID_ENV, None)
@@ -910,14 +910,14 @@ def test_run_inner_fails_closed_without_run_root(module) -> None:
 
 
 def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
-    """回归：主体成功但清理失败时，退出码必须与失败报告一致降级为 1。
+    """Regression: when the body succeeds but cleanup fails, the exit code must be downgraded to 1 matching the failure report.
 
-    历史缺陷：finally 中 cleanup 失败把 report.status 改成 failed 却保留
-    status=0，内层返回 0 同时携带失败报告，证据自相矛盾（宿主按报告失败关闭，
-    但内层退出码不保真）。用隔离注入驱动真实 run_inner 控制流：沙箱身份与
-    /proc 读取打桩、Xvfb/app/X11 打桩为成功路径，X11 close 注入异常模拟清理
-    失败，验证返回 1、报告 status=failed、stage=cleanup；对照组验证成功路径
-    返回 0 且无 cleanup 错误，以及先前主体失败时报告保真不被 cleanup 覆盖。
+    Historical defect: cleanup failure in finally set report.status to failed but kept
+    status=0, so the inner layer returned 0 while carrying a failure report, self-contradictory evidence (the host failed closed on the report,
+    but the inner exit code was unfaithful). Isolated injection drives the real run_inner control flow: sandbox identity and
+    /proc reads stubbed, Xvfb/app/X11 stubbed to the success path, X11 close injected with an exception to simulate cleanup
+    failure, verifying return 1, report status=failed, stage=cleanup; control verifies the success path
+    returns 0 with no cleanup error, and that an earlier body failure's report is preserved and not overwritten by cleanup.
     """
     with tempfile.TemporaryDirectory(prefix="rr-inner-cleanup-") as temp:
         root = pathlib.Path(temp)
@@ -939,7 +939,7 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
         )
 
         class FakeXvfb:
-            """最小 Xvfb 替身：start 返回固定 display，stop 可注入清理异常。"""
+            """Minimal Xvfb stand-in: start returns a fixed display, stop can inject a cleanup exception."""
 
             def __init__(self, stop_error: Exception | None = None) -> None:
                 self.screen = 0
@@ -954,7 +954,7 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
                 return {"pid": 1}
 
         class FakeSession:
-            """最小 X11 会话替身；close 可注入异常模拟清理失败。"""
+            """Minimal X11 session stand-in; close can inject an exception to simulate cleanup failure."""
 
             def __init__(self, close_error: Exception | None = None) -> None:
                 self.close_error = close_error
@@ -989,20 +989,20 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
         def run_with(
             capture_report, session_factory, xvfb_factory
         ) -> tuple[int, dict[str, object]]:
-            """打桩后执行真实 run_inner，经 capture_report 读回最终报告。
+            """After stubbing, run the real run_inner and read back the final report via capture_report.
 
-            打桩范围只覆盖 run_inner 引用的模块级名字：Xvfb/X11 替身、沙箱身份
-            与 /proc 探测、截图与 marker 等待、以及应用启动（subprocess.Popen）
-            和全部 settle 等待（time.sleep），既避免启动真实进程，也让主体在
-            毫秒级走完成功路径。app_process 替身提供 wait/poll/returncode/kill
-            语义，使 quit 与 finally 清理分支按真实代码执行。
+            The stubbed scope covers only module-level names referenced by run_inner: Xvfb/X11 stand-ins, sandbox identity
+            and /proc probing, screenshot and marker waiting, app launch (subprocess.Popen)
+            and all settle waits (time.sleep), avoiding real processes while letting the body traverse the success path in
+            milliseconds. The app_process stand-in provides wait/poll/returncode/kill
+            semantics so quit and finally cleanup branches run the real code.
             """
             class FakeAppProcess:
-                """最小应用进程替身：模拟运行中进程，供 wait 与清理分支使用。
+                """Minimal app process stand-in: simulates a running process for wait and cleanup branches.
 
-                poll 在 wait 之前返回 None（仍在运行）以通过启动检查；wait 返回
-                0 并记录 returncode，使 finally 清理按"已优雅退出"跳过信号路径；
-                kill 吞掉调用，避免触达真实进程语义。
+                poll returns None (still running) before wait to pass the startup check; wait returns
+                0 and records returncode, so finally cleanup skips the signal path as already exited gracefully;
+                kill swallows the call, avoiding real process semantics.
                 """
 
                 pid = 4242
@@ -1039,8 +1039,8 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
             }
 
             class StubSubprocess:
-                """subprocess 替身：透传异常类型，只替换 Popen；setxkbmap
-                探测的 CompletedProcess 由 stub_run 假成功返回。"""
+                """subprocess stand-in: passes exception types through, only replacing Popen; setxkbmap
+                probe's CompletedProcess is returned as fake success by stub_run."""
 
                 DEVNULL = -3
                 TimeoutExpired = originals["subprocess"].TimeoutExpired
@@ -1057,7 +1057,7 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
                     return originals["subprocess"].CompletedProcess(argv, 0, "")
 
             class StubTime:
-                """time 替身：sleep 短路；monotonic/strftime 透传真实实现。"""
+                """time stand-in: sleep short-circuits; monotonic/strftime pass through to the real implementation."""
 
                 @staticmethod
                 def sleep(seconds):
@@ -1072,8 +1072,8 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
                     return originals["time"].strftime(fmt)
 
             class StubOs:
-                """os 替身：killpg 在 Windows 上不存在，替身为记录调用的空操作；
-                environ 透传真实实现，保证 RUN_ID_ENV 读写仍走真实环境。"""
+                """os stand-in: killpg does not exist on Windows, the stand-in is a no-op that records calls;
+                environ passes through to the real implementation, ensuring RUN_ID_ENV reads/writes still use the real environment."""
 
                 killpg_calls: list[object] = []
                 environ = os.environ
@@ -1091,11 +1091,11 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
                 module._verify_sandbox_identity = lambda run_id: {"pid": 1}
                 module._sandbox_environment = lambda run_id: {}
                 module._app_environment = lambda display, p: {}
-                # 截图哈希按文件名区分，通过 A/B 与 Alt+7 前后的变化断言。
+                # Screenshot hashes differ by file name, asserted via the change around A/B and Alt+7.
                 module._screenshot = lambda display, p, name: {"sha256": name}
-                # 持久化历史读回：按传入 marker 命中，schema 版本固定 3。
-                # marker 内容决定身份字段，使 A/B 产生不同 pane/session 且 A 先于 B，
-                # 通过 _verify_history 的全部身份断言。
+                # Persisted history readback: hit by the passed marker, schema version fixed at 3.
+                # Marker content decides identity fields, making A/B produce different pane/session with A before B,
+                # passing all identity assertions in _verify_history.
                 def stub_history_row(command: str) -> dict[str, str]:
                     ordinal = 1 if "rr_split_a_" in command else 2
                     return {
@@ -1130,7 +1130,7 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
                 os.environ.pop(module.RUN_ID_ENV, None)
 
         class ReportCapture:
-            """记录 run_inner 最后一次写报告的载体，供断言读取最终状态。"""
+            """Record the carrier of run_inner's last report write, for assertions to read the final state."""
 
             def __init__(self) -> None:
                 self.last_report: dict[str, object] = {}
@@ -1139,7 +1139,7 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
                 self.last_report = report
                 return path
 
-        # 场景 1：主体成功 + X11 close 抛错 → 退出码 1、报告 failed、stage=cleanup。
+        # Scenario 1: body succeeds + X11 close throws -> exit code 1, report failed, stage=cleanup.
         capture1 = ReportCapture()
         code, report = run_with(
             capture1,
@@ -1157,7 +1157,7 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
             and report.get("failure", {}).get("stage") == "cleanup",
             f"cleanup failure must produce failed report with cleanup stage, got: {report.get('status')} / {report.get('failure')}",
         )
-        # 场景 2：主体成功 + 全部清理成功 → 退出码 0、报告达到 mechanical-pass。
+        # Scenario 2: body succeeds + all cleanup succeeds -> exit code 0, report reaches mechanical-pass.
         capture2 = ReportCapture()
         code_ok, report_ok = run_with(
             capture2,
@@ -1173,9 +1173,9 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
             and "cleanupErrors" not in report_ok,
             f"success path must reach mechanical-pass without cleanup errors, got: {report_ok.get('status')} / {report_ok.get('cleanupErrors')}",
         )
-        # 场景 3：主体失败 + 清理也失败 → 报告必须保留主体阶段错误，不被覆盖。
+        # Scenario 3: body fails + cleanup also fails -> the report must keep the body stage error, not be overwritten.
         class FailingSession(FakeSession):
-            """prepare_window 抛错模拟主体失败；close 也失败模拟清理叠加。"""
+            """prepare_window throwing simulates body failure; close failing also simulates cleanup stacking."""
 
             def prepare_window(self) -> object:
                 raise module.AcceptanceError("body stage failure")
@@ -1200,9 +1200,9 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
             report_fail.get("cleanupErrors"),
             f"cleanup errors must still be recorded alongside body failure: {report_fail.get('cleanupErrors')}",
         )
-        # 场景 4：主体成功但证据报告写不出（OSError）→ 退出码必须降级为 1。
-        # 内层报告只落盘不打印，写失败即全部证据缺失，退出码 0 会伪成功。
-        # sink 抛错时 run_inner 无报告可读，断言只看退出码。
+        # Scenario 4: body succeeds but the evidence report cannot be written (OSError) -> exit code must downgrade to 1.
+        # The inner report is only written to disk, not printed, so write failure means all evidence missing and exit code 0 would fake success.
+        # When sink throws, run_inner has no report to read, so assertions only check the exit code.
         def failing_report_sink(path, report) -> object:
             raise OSError("disk full")
 
@@ -1215,7 +1215,7 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
             code_no_report == 1,
             f"successful body with unwritable evidence report must exit 1, got: {code_no_report}",
         )
-        # 场景 5：主体失败 + 报告也写不出 → 退出码保持 1，不被"成功"掩盖。
+        # Scenario 5: body fails + report also unwritable -> exit code stays 1, not masked by success.
         code_fail_no_report, _ = run_with(
             FailingReportSink(),
             lambda x11, xtst, display: FailingSession(),
@@ -1228,12 +1228,12 @@ def test_run_inner_exit_code_matches_cleanup_report(module) -> None:
 
 
 def test_launch_native_report_write_failure_degrades_exit(module) -> None:
-    """回归：宿主报告写不出时 launch_native 必须降级退出码并如实打印。
+    """Regression: when the host report cannot be written launch_native must downgrade the exit code and report honestly.
 
-    与内层不同，宿主报告同时是 main 的 stdout 主输出（调用方仍能读到内容），
-    但落盘证据缺失必须体现在退出码上：沙箱判定成功（status==0）时写报告
-    OSError 要把退出码改为 1；先前已失败时保持 1。打桩到最小依赖集合，不
-    启动沙箱、不触碰文件系统之外的资源。
+    Unlike the inner layer, the host report is also main's primary stdout output (callers can still read the content),
+    but missing on-disk evidence must show in the exit code: when the sandbox judged success (status==0), a report
+    write OSError must change the exit code to 1; if already failed, keep 1. Stubbed to the minimal dependency set, not
+    starting the sandbox or touching resources outside the filesystem.
     """
     with tempfile.TemporaryDirectory(prefix="rr-launch-report-") as temp:
         root = pathlib.Path(temp)
@@ -1254,7 +1254,7 @@ def test_launch_native_report_write_failure_degrades_exit(module) -> None:
         )
 
         class FakeSandboxProcess:
-            """沙箱进程替身：立即以给定退出码结束，供 wait 与清理分支使用。"""
+            """Sandbox process stand-in: ends immediately with the given exit code, for wait and cleanup branches."""
 
             pid = 777
             returncode = 0
@@ -1269,13 +1269,13 @@ def test_launch_native_report_write_failure_degrades_exit(module) -> None:
                 return None
 
         class FailingReportSink:
-            """_write_report 替身：抛 OSError 模拟写入失败。"""
+            """_write_report stand-in: throws OSError to simulate write failure."""
 
             def __call__(self, path, report) -> object:
                 raise OSError("disk full")
 
-        # inner 报告文件不存在 → 宿主走"sandbox 无失败报告"分支，status 本为 1；
-        # 再叠加写报告失败，验证保持 1 而不是被改写为 0。
+        # inner report file missing -> host takes the sandbox-has-no-failure-report branch, status is already 1;
+        # adding a report write failure verifies it stays 1 instead of being rewritten to 0.
         originals = {
             name: getattr(module, name)
             for name in (
@@ -1293,7 +1293,7 @@ def test_launch_native_report_write_failure_degrades_exit(module) -> None:
         }
 
         class StubSubprocess:
-            """subprocess 替身：Popen 返回立即退出的沙箱进程替身。"""
+            """subprocess stand-in: Popen returns a sandbox process stand-in that exits immediately."""
 
             DEVNULL = -3
             TimeoutExpired = originals["subprocess"].TimeoutExpired
@@ -1306,7 +1306,7 @@ def test_launch_native_report_write_failure_degrades_exit(module) -> None:
                 return process
 
         class StubTime:
-            """time 替身：sleep 短路；wait 超时路径不触发。"""
+            """time stand-in: sleep short-circuits; the wait timeout path is not triggered."""
 
             @staticmethod
             def sleep(seconds):
@@ -1346,7 +1346,7 @@ def test_launch_native_report_write_failure_degrades_exit(module) -> None:
                 f"missing inner report must produce failed host report, got: {report.get('status')}",
             )
 
-            # 让 inner 报告存在且成功，验证宿主本应成功时写报告失败会降级退出码。
+            # Make the inner report exist and succeed, verifying the host downgrades the exit code when a report write fails on an otherwise successful run.
             paths.inner_report_file.parent.mkdir(parents=True, exist_ok=True)
             paths.inner_report_file.write_text(
                 json.dumps({"status": "mechanical-pass-human-visual-review-required"}),
@@ -1369,7 +1369,7 @@ def test_launch_native_report_write_failure_degrades_exit(module) -> None:
 
 
 def main() -> int:
-    """运行全部纯单测；不产生任何持久副作用，失败时列出全部断言消息。"""
+    """Run all pure unit tests; produce no persistent side effects, list all assertion messages on failure."""
     module = load_script()
     test_probe_program_is_real_code(module)
     test_probe_parses_probe_output(module)

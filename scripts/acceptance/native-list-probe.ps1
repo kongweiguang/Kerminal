@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Get-NativeListDesktopLauncherSource {
-    # 复用已审查的私有桌面和进程句柄管理；只替换固定入口及隔离配置根。
+    # Reuse the reviewed private desktop and process handle management; only replace the fixed entry and isolated config root.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$SettingsParityPath)
     $tokens = $null
@@ -64,7 +64,7 @@ function Get-NativeListDesktopLauncherSource {
 }
 
 function Stop-OwnedNativeListProbe {
-    # 超时时仅结束本次持有的进程树；精确句柄仍负责等待和最后兜底。
+    # On timeout only end the process tree held by this run; the exact handle still handles waiting and final fallback.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)]$NativeProcess)
     if ($NativeProcess.WaitForExit(0)) { return }
@@ -73,7 +73,7 @@ function Stop-OwnedNativeListProbe {
         try { $process = [Diagnostics.Process]::GetProcessById($NativeProcess.ProcessId) }
         catch [ArgumentException] { $process = $null }
         if ($null -ne $process) {
-            # 先取得进程句柄，再确认原始句柄仍存活，防止 PID 被复用后误终止其他进程。
+            # Take the process handle first, then confirm the original handle is still alive, preventing killing other processes after PID reuse.
             [void]$process.Handle
             if (-not $NativeProcess.WaitForExit(0) -and -not $process.HasExited) {
                 $process.Kill($true)
@@ -106,7 +106,7 @@ try {
         $launcherSource = Get-NativeListDesktopLauncherSource -SettingsParityPath (Join-Path $PSScriptRoot 'settings-parity.ps1')
         Add-Type -TypeDefinition $launcherSource -Language CSharp
     }
-    # 宽高是现有 launcher 签名的兼容参数；探针报告记录窗口实际尺寸与 DPI。
+    # Width/height are compatibility parameters of the existing launcher signature; the probe report records the actual window size and DPI.
     $nativeProcess = [Kerminal.NativeListProbe.NativeDesktopLauncher]::Start(
         $executable, $repositoryRoot, $output, $stdoutPath, $stderrPath,
         $desktopName, [uint32]1000, [uint32]720)

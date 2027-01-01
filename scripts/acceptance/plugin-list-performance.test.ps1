@@ -1,18 +1,18 @@
-﻿# 只验证列表验收的纯证据门禁，不启动候选进程或写入用户目录。
+# Only verifies the list acceptance's pure evidence gates, starting no candidate process and writing no user directory.
 # @author kongweiguang
 #Requires -Version 7.0
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Assert-True {
-    # 使用显式布尔断言，避免空值或错误类型被当作成功。
+    # Use explicit boolean assertions, avoiding nulls or wrong types counting as success.
     # @author kongweiguang
     param([bool]$Value, [string]$Message)
     if (!$Value) { throw $Message }
 }
 
 function Assert-Throws {
-    # 同时核对失败原因，防止其他异常意外覆盖目标门禁。
+    # Also check the failure reason, preventing other exceptions from accidentally covering the target gate.
     # @author kongweiguang
     param([scriptblock]$Action, [string]$Expected)
     $failure = $null
@@ -21,7 +21,7 @@ function Assert-Throws {
 }
 
 class FailingCleanupProcess {
-    # 模拟 Job 查询、等待和 Dispose 全部失败，验证清理继续执行并聚合后续错误。
+    # Simulate Job query, wait and Dispose all failing, verifying cleanup continues and aggregates subsequent errors.
     # @author kongweiguang
     [int] $SnapshotCalls = 0
     [int] $DisposeAttempts = 0
@@ -52,7 +52,7 @@ foreach ($name in @('Get-RequiredNumber', 'Get-RequiredBoolean', 'Get-RequiredFi
     . ([scriptblock]::Create($matches[0].Extent.Text))
 }
 
-# 合成进程树需要真实文件来验证映像路径与 SHA，只创建临时文件，不启动进程。
+# Synthetic process trees need real files to verify image paths and SHA; only temp files are created, no processes started.
 $script:CandidateRoot = Join-Path ([IO.Path]::GetTempPath()) ('kerminal-list-process-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($script:CandidateRoot)
 $script:CandidatePath = Join-Path $script:CandidateRoot 'kerminal-desktop.exe'
@@ -77,7 +77,7 @@ $script:Source = [pscustomobject]@{
 }
 
 function New-ListCollection {
-    # 集合错误字段必须存在且为 null；缺失由门禁按失败关闭处理。
+    # The collection error field must exist and be null; missing is handled as fail-closed by the gate.
     # @author kongweiguang
     param($Total, $Start, $End, $Rows, $Requests = 2, $Successes = 1, $Errors = 0)
     return [pscustomobject]@{
@@ -87,7 +87,7 @@ function New-ListCollection {
 }
 
 function New-ListSnapshot {
-    # 每份列表快照携带固定外部插件来源与可覆盖的 renderer 错误，便于正反用例共享形状。
+    # Each list snapshot carries a fixed external plugin source and an overridable renderer error, so positive and negative cases share a shape.
     # @author kongweiguang
     param($Collection, $ErrorMessage = $null)
     return [pscustomobject]@{
@@ -98,7 +98,7 @@ function New-ListSnapshot {
 }
 
 function New-ListProcessTree {
-    # 默认样本包含候选桌面与本轮插件副本中的 Sidecar；反向用例可去掉进程或替换副本内路径/摘要。
+    # The default sample includes the candidate desktop and the Sidecar in this run's plugin copy; negative cases can drop the process or replace the copy path/digest.
     # @author kongweiguang
     param([bool]$IncludeSidecar = $true, [string]$SidecarPath = $script:SidecarPath, [string]$SidecarSha256 = $script:SidecarSha256, [int]$RootProcessId = 100)
     $processes = @([pscustomobject]@{ pid = $RootProcessId; parentPid = 1; name = 'kerminal-desktop.exe'; executablePath = $script:CandidatePath; imageSha256 = $script:CandidateSha256; created = $null })
@@ -109,7 +109,7 @@ function New-ListProcessTree {
 }
 
 function New-ListFixture {
-    # 构造与Rust观测同形的合成数据；只覆盖纯门禁，不声称真实窗口或性能结果。
+    # Build synthetic data shaped like the Rust observations; only pure gates are covered, with no claim of real windows or performance results.
     # @author kongweiguang
     $firstList = New-ListSnapshot (New-ListCollection 100000 0 40 @([pscustomobject]@{ index = 0; key = 'record-0' }))
     $firstScreen = [pscustomobject]@{ workspaceReady = $true; settingsReady = $true; list = $firstList }
@@ -215,7 +215,7 @@ function New-ListFixture {
 }
 
 function Assert-ListFixture {
-    # 统一提供本轮主题、桌面、候选路径和摘要，反向用例只需改夹具字段。
+    # Provide this run's theme, desktop, candidate path and digest uniformly; negative cases only change fixture fields.
     # @author kongweiguang
     param($Fixture, [string]$Theme = $script:TestTheme)
     return Assert-PluginListEvidence $Fixture.Report $Fixture.Observations $Fixture.Frames $Fixture.Samples $Fixture.ProcessTree $Theme $script:DesktopName $script:CandidatePath $script:CandidateSha256 $script:ExpectedSidecarSha256 $script:PluginCopyPath $script:PluginId
@@ -323,7 +323,7 @@ $fixture = New-ListFixture
 $fixture.Report.schemaVersion = 1
 Assert-Throws { Assert-ListFixture $fixture } 'schema is invalid'
 
-# 首屏必须是真正从 0 行开始的可视范围，content visible 也不能省略。
+# The first screen must be a real visible range starting at row 0, and content visible cannot be omitted.
 $fixture = New-ListFixture
 $fixture.Report.firstScreen.list.collection.visible_start = 1
 Assert-Throws { Assert-ListFixture $fixture } 'first screen visible range does not anchor row 0'
@@ -335,7 +335,7 @@ $fixture = New-ListFixture
 $fixture.Report.firstScreen.list.visible = $false
 Assert-Throws { Assert-ListFixture $fixture } 'not ready and visible: first screen'
 
-# 预暖不再只是目标数组：必须逐条真实观测并接入同一条范围链，首条锚定首屏范围。
+# Prewarm is no longer just a target array: each item must be a real observation and join the same range chain, with the first anchoring the first-screen range.
 $fixture = New-ListFixture
 $fixture.Report.warmupObservations[0].baselineVisibleEnd = 41
 Assert-Throws { Assert-ListFixture $fixture } 'warmup baseline is not the visible range observed by the previous step'
@@ -352,7 +352,7 @@ $fixture = New-ListFixture
 $fixture.Report.warmupObservations = 'not-an-array'
 Assert-Throws { Assert-ListFixture $fixture } 'Invalid array field'
 
-# 每步 baseline 必须等于上一观测的 visible；任何跳步或缺失都以专用诊断失败。
+# Each step's baseline must equal the previous observation's visible; any skipped step or missing value fails with a dedicated diagnostic.
 $fixture = New-ListFixture
 $fixture.Observations[10].baselineVisibleStart = $fixture.Observations[10].baselineVisibleStart + 1
 Assert-Throws { Assert-ListFixture $fixture } 'baseline is not the visible range observed by the previous step'
@@ -360,12 +360,12 @@ $fixture = New-ListFixture
 $fixture.Observations[10].PSObject.Properties.Remove('baselineVisibleEnd')
 Assert-Throws { Assert-ListFixture $fixture } 'Missing numeric field'
 
-# renderer 的 Failed(...) 诊断必须按前缀识别并保留内容，不能被当成普通未就绪。
+# The renderer's Failed(...) diagnostic must be recognized by prefix and keep its content, not be treated as plain not-ready.
 $fixture = New-ListFixture
 $fixture.Observations[10].list.status = 'Failed("rpc timeout")'
 Assert-Throws { Assert-ListFixture $fixture } 'Failed("rpc timeout")'
 
-# 嵌套对象只接受 PSCustomObject；字符串、数组和哈希表不能冒充报告对象。
+# Nested objects only accept PSCustomObject; strings, arrays and hashtables cannot pose as report objects.
 $fixture = New-ListFixture
 $fixture.Report.metadata = 'not-an-object'
 Assert-Throws { Assert-ListFixture $fixture } 'Invalid object field'
@@ -376,7 +376,7 @@ $fixture = New-ListFixture
 $fixture.Report.warmupTargets = 50000
 Assert-Throws { Assert-ListFixture $fixture } 'Invalid array field'
 
-# 集合或 renderer 上的异步错误必须立即失败并保留原文，不能因状态仍为 Ready 而继续采样。
+# Async errors on the collection or renderer must fail immediately and keep the original text, not continue sampling because the state is still Ready.
 $fixture = New-ListFixture
 $fixture.Observations[10].list.collection.error = 'rpc timeout'
 Assert-Throws { Assert-ListFixture $fixture } 'rpc timeout'
@@ -387,7 +387,7 @@ $fixture = New-ListFixture
 $fixture.Report.warmupObservations[0].list.collection.error = 'warmup rpc timeout'
 Assert-Throws { Assert-ListFixture $fixture } 'warmup rpc timeout'
 
-# 来源伪造：宿主列表 fixture、其它插件、错误活动标签和错误运行时都必须被拒绝。
+# Source forgery: host list fixture, other plugins, wrong active tab and wrong runtime must all be rejected.
 $fixture = New-ListFixture
 $fixture.Report.source.contentId = 'acceptance.host-list'
 $fixture.Report.source.plugin = 'fixture.host-list'
@@ -403,7 +403,7 @@ $fixture = New-ListFixture
 $fixture.Observations[10].list.runtime = 'none'
 Assert-Throws { Assert-ListFixture $fixture } 'source identity'
 
-# 每条观测的 step 与 inputMode 必须和阶段/生产滚动通道一致。
+# Each observation's step and inputMode must match the stage/production scroll channel.
 $fixture = New-ListFixture
 $fixture.Observations[10].step = 99
 Assert-Throws { Assert-ListFixture $fixture } 'observation step'
@@ -414,8 +414,8 @@ $fixture = New-ListFixture
 $fixture.Report.warmupObservations[0].inputMode = 'synthetic scroll'
 Assert-Throws { Assert-ListFixture $fixture } 'warmup input mode'
 
-# 连续阶段必须真实前向：回退到请求前范围或跨度漂移都必须失败。
-# 目标行可落在新视口起点之后，真实虚拟列表不要求目标靠近起点；该过严规则已移除。
+# The continuous stage must be real forward movement: falling back to the pre-request range or span drift must fail.
+# The target row may fall after the new viewport start; a real virtual list does not require the target near the start, and that overly strict rule has been removed.
 $fixture = New-ListFixture
 $fixture.Observations[10].visibleStart = $fixture.Observations[10].baselineVisibleStart
 $fixture.Observations[10].visibleEnd = $fixture.Observations[10].index + 10
@@ -429,7 +429,7 @@ $fixture.Observations[10].list.collection.visible_start = $fixture.Observations[
 $fixture.Observations[10].list.collection.visible_end = $fixture.Observations[10].visibleEnd
 Assert-Throws { Assert-ListFixture $fixture } 'span drifted'
 
-# 私有桌面、主题、构建模式、平台和几何必须与本轮实际环境一致。
+# Private desktop, theme, build mode, platform and geometry must match this run's actual environment.
 $fixture = New-ListFixture
 $fixture.Report.metadata.nativeIsolation.platformSupported = $false
 Assert-Throws { Assert-ListFixture $fixture } 'platform is not supported'
@@ -457,18 +457,18 @@ Assert-Throws { Assert-ListFixture $fixture } 'smaller than 800x600'
 $fixture = New-ListFixture
 $fixture.Report.metadata.activeScope = 'window remained focused for the whole run'
 Assert-Throws { Assert-ListFixture $fixture } 'active scope'
-# active 只记录采样起点，不要求为 true；私有桌面中的后台窗口可以为 false。
+# active only records the sampling start and is not required to be true; a background window in a private desktop may be false.
 $fixture = New-ListFixture
 $fixture.Report.metadata.active = $false
 $summary = Assert-ListFixture $fixture
 Assert-True (!$summary.ActiveAtSamplingStart) 'Active state must be recorded without being forced true.'
 
-# 帧必须落在采样时间窗内，不能把窗外的旧样本算进本轮。
+# Frames must fall inside the sampling time window; stale samples outside it must not count for this run.
 $fixture = New-ListFixture
 $fixture.Frames[0].endNs = ($fixture.Report.samplingElapsedMs + 2) * 1000000
 Assert-Throws { Assert-ListFixture $fixture } 'outside the sampling window'
 
-# Sidecar 身份：缺失进程、副本外路径、摘要不符或候选映像路径被替换都必须失败。
+# Sidecar identity: missing process, path outside the copy, digest mismatch or replaced candidate image path must all fail.
 $fixture = New-ListFixture
 $fixture.ProcessTree = New-ListProcessTree -IncludeSidecar $false
 Assert-Throws { Assert-ListFixture $fixture } 'Plugin sidecar process was not observed'
@@ -486,7 +486,7 @@ $fixture = New-ListFixture
 $fixture.ProcessTree[0].processes[0].executablePath = $script:SidecarPath
 Assert-Throws { Assert-ListFixture $fixture } 'Candidate desktop image path does not match'
 
-# 插件摘要必须由 PS 按共享规则从实际目录独立重算；与 Rust 单元测试共用同一已知向量。
+# The plugin digest must be independently recomputed by PS from the real directory per shared rules, sharing the same known vector with Rust unit tests.
 $digestRoot = Join-Path ([IO.Path]::GetTempPath()) ('kerminal-plugin-digest-' + [Guid]::NewGuid().ToString('N'))
 try {
     [void][IO.Directory]::CreateDirectory((Join-Path $digestRoot 'views'))
@@ -501,14 +501,14 @@ try {
     Remove-Item -LiteralPath $digestRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# 清理函数必须继续执行所有步骤并聚合错误，而不是在首次失败处中断或覆盖原始错误。
+# The cleanup function must still run all steps and aggregate errors, instead of stopping at the first failure or overwriting the original error.
 $failing = [FailingCleanupProcess]::new()
 $cleanupErrors = Complete-OwnedProcessCleanup $failing
 $cleanupText = $cleanupErrors -join '; '
 Assert-True ($cleanupErrors.Count -eq 4 -and $failing.Terminated -and $failing.DisposeAttempts -eq 1 -and $failing.SnapshotCalls -eq 2) 'Cleanup must attempt every step after failures.'
 Assert-True ($cleanupText.Contains('GetJobSnapshot failed') -and $cleanupText.Contains('WaitForExit failed') -and $cleanupText.Contains('Dispose failed')) 'Cleanup must aggregate later failures.'
 
-# 首个采样错误必须保留，并附带后续清理诊断；没有主错误时才单独报告清理失败。
+# The first sampling error must be kept with subsequent cleanup diagnostics attached; only without a primary error is a cleanup failure reported separately.
 $primary = $null
 try { throw 'primary sampling failed' } catch { $primary = $_ }
 $combined = Get-CleanupFailureMessage $primary @('GetJobSnapshot failed: snapshot unavailable', 'Dispose failed: dispose unavailable')
@@ -519,7 +519,7 @@ $cleanupOnly = Get-CleanupFailureMessage $null @('Dispose failed: dispose unavai
 Assert-True ($cleanupOnly -ceq 'Owned process cleanup failed: Dispose failed: dispose unavailable') 'Cleanup-only failure must keep its diagnostic.'
 Assert-True ($null -eq (Get-CleanupFailureMessage $null @())) 'Successful cleanup must not produce an error.'
 
-# 驱动实现必须保留动态步距、请求前后范围、预暖观测、摘要规则和同一实例/代次契约，脚本门禁不能独立漂移。
+# The driver implementation must keep dynamic step, pre/post-request ranges, prewarm observations, digest rules and same instance/generation contracts; script gates must not drift independently.
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $acceptance = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/tests/acceptance/plugin_list_performance_acceptance.rs')
 Assert-True ($acceptance.Contains('const CONTINUOUS_TARGETS: usize = 500') -and $acceptance.Contains('const ROUNDTRIP_TARGETS: [usize; 15]')) 'Acceptance driver must declare the counted target stages.'
@@ -530,11 +530,11 @@ Assert-True ($acceptance.Contains('inspect_source') -and $acceptance.Contains('v
 Assert-True ($acceptance.Contains('copy_plugin_tree') -and $acceptance.Contains('pluginCopyPath') -and $acceptance.Contains('pluginCopyStable') -and $acceptance.Contains('INPUT_MODE')) 'Acceptance driver must execute the output-root copy and record source/input evidence.'
 Assert-True ($acceptance.Contains('mark_copy_read_only') -and $acceptance.Contains('immutableMode') -and $acceptance.Contains('fetchWindow') -and $acceptance.Contains('minimum_observed_span') -and $acceptance.Contains('darkMode')) 'Acceptance driver must enforce immutable copy, fetch counters, span floor and observed theme.'
 
-# 生产门禁必须与驱动同源声明；脚本不能只校验列表形状而漏掉副本摘要、进程树和平台门禁。
+# Production gates must be declared from the same source as the driver; the script must not check only list shape and miss copy digest, process tree and platform gates.
 $gateScript = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'plugin-list-performance.ps1')
 Assert-True ($gateScript.Contains('#Requires -Version 7.0') -and $gateScript.Contains('pluginCopyPath') -and $gateScript.Contains('pluginCopyStable') -and $gateScript.Contains('Assert-PluginListProcessTree') -and $gateScript.Contains('Assert-PluginListPluginCopy') -and $gateScript.Contains('ExpectedSidecarSha256') -and $gateScript.Contains('Get-ListTargetArch')) 'Acceptance runner must enforce the copy, process-tree and platform gates.'
 
-# Sidecar 期望摘要由候选构建 receipt 提供，采样与文件摘要都必须等于它，不能只自洽。
+# The Sidecar expected digest is provided by the candidate build receipt; both sampling and file digest must equal it, not merely be self-consistent.
 $savedExpectedSidecarSha = $script:ExpectedSidecarSha256
 $fixture = New-ListFixture
 $script:ExpectedSidecarSha256 = [string]::new([char]'0', 64)
@@ -544,12 +544,12 @@ $fixture = New-ListFixture
 $fixture.ProcessTree = New-ListProcessTree -IncludeSidecar $false
 Assert-Throws { Assert-ListFixture $fixture } 'Plugin sidecar process was not observed'
 
-# 帧必须覆盖采样窗前后两半，集中在一半的帧不能证明整窗活动。
+# Frames must cover both halves of the sampling window; frames concentrated in one half cannot prove whole-window activity.
 $fixture = New-ListFixture
 $fixture.Frames = @($fixture.Frames | Where-Object { $_.startNs -lt 34500000000 })
 Assert-Throws { Assert-ListFixture $fixture } 'missing from one half of the sampling window'
 
-# 实际暗色值与请求主题一致；system 只要求记录，不强制具体明暗。
+# The actual dark value matches the requested theme; system only requires recording, without forcing a specific lightness.
 $fixture = New-ListFixture
 $fixture.Report.metadata.darkMode = $true
 Assert-Throws { Assert-ListFixture $fixture } 'light theme run observed dark UI'
@@ -563,7 +563,7 @@ $fixture.Report.theme = 'dark'
 $fixture.Report.metadata.darkMode = $false
 Assert-Throws { Assert-ListFixture $fixture 'dark' } 'dark theme run observed light UI'
 
-# 两行残片不能通过完整视口跨度下限。
+# A two-row fragment cannot pass the full viewport span lower bound.
 $fixture = New-ListFixture
 $fixture.Observations[10].visibleStart = $fixture.Observations[10].index
 $fixture.Observations[10].visibleEnd = $fixture.Observations[10].index + 2
@@ -571,7 +571,7 @@ $fixture.Observations[10].list.collection.visible_start = $fixture.Observations[
 $fixture.Observations[10].list.collection.visible_end = $fixture.Observations[10].visibleEnd
 Assert-Throws { Assert-ListFixture $fixture } 'smaller than the viewport-derived minimum'
 
-# 分页计数：成功必须净增长、累计错误必须为零、成功不能超过请求。
+# Pagination counts: successes must grow net, accumulated errors must be zero, and successes must not exceed requests.
 $fixture = New-ListFixture
 $fixture.Report.fetchWindow.start.errors = 1
 Assert-Throws { Assert-ListFixture $fixture } 'pagination errors during sampling'
@@ -589,7 +589,7 @@ $fixture = New-ListFixture
 $fixture.Report.minimumObservedSpan = 8
 Assert-Throws { Assert-ListFixture $fixture } 'minimum observed span does not match'
 
-# 副本必须位于输出根、保持只读，并从同一路径重算全文件摘要；同尺寸换入必须失败。
+# The copy must live inside the output root, stay read-only and be digested whole-file from the same path; a same-size swap must fail.
 $script:CopyOutput = Join-Path ([IO.Path]::GetTempPath()) ('kerminal-list-copy-' + [Guid]::NewGuid().ToString('N'))
 $copyPlugin = Join-Path $script:CopyOutput 'plugin'
 [void][IO.Directory]::CreateDirectory((Join-Path $copyPlugin 'views'))
@@ -607,7 +607,7 @@ $mainFile = Join-Path $copyPlugin 'main.js'
 $mainFileInfo = [IO.FileInfo]::new($mainFile)
 $mainFileInfo.IsReadOnly = $false
 Assert-Throws { Assert-PluginListPluginCopy $copyReport $script:CopyOutput $script:CandidateRoot } 'is writable'
-# 同尺寸替换后恢复只读位，摘要仍必须失败。
+# After a same-size replacement restores the read-only bit, the digest must still fail.
 [IO.File]::WriteAllText($mainFile, 'render[]')
 Set-ItemProperty -LiteralPath $mainFile -Name IsReadOnly -Value $true
 Assert-True ((Get-Item -LiteralPath $mainFile).IsReadOnly) 'Synthetic same-size replacement must be restored to read-only.'
@@ -620,7 +620,7 @@ $copyReport.pluginCopyPath = $copyPlugin
 $copyReport.immutableMode = 'writable'
 Assert-Throws { Assert-PluginListPluginCopy $copyReport $script:CopyOutput $script:CandidateRoot } 'immutable mode'
 
-# 清理合成进程树文件；门禁结论已在上方完成，清理失败不影响断言结果。
+# Clean up the synthetic process tree files; gate conclusions are already made above, and cleanup failure does not affect assertion results.
 Remove-Item -LiteralPath $script:CandidateRoot -Recurse -Force -ErrorAction SilentlyContinue
 if ($null -ne $script:OutsideRoot) { Remove-Item -LiteralPath $script:OutsideRoot -Recurse -Force -ErrorAction SilentlyContinue }
 if ($null -ne $script:CopyOutput) {

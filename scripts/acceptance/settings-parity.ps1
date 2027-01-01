@@ -35,8 +35,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Assert-NoReparseComponent {
-    # 清理本轮生成的目录前，从目标一路走到受控根，拒绝任何 reparse point；
-    # 只看目标自身不够，父目录被替换成 junction 时递归删除会越界。
+    # Before cleaning directories created in this run, walk from the target all the way to the controlled root, rejecting any reparse point;
+    # checking only the target itself is not enough, since a parent replaced by a junction lets recursive deletion escape.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$Path,
@@ -72,8 +72,8 @@ function Assert-NoReparseComponent {
 }
 
 function Assert-NoReparseTree {
-    # 递归删除前逐项检查 reparse point；只检查路径自身不足以防子项被替换成 junction。
-    # 调用方必须先证明路径属于本轮诊断根，这里再做一次所有权与树内检查。
+    # Check reparse points item by item before recursive deletion; checking only the path itself cannot prevent children being replaced by junctions.
+    # The caller must first prove the path belongs to this run's diagnostics root; here ownership and in-tree checks are done again.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$Path,
@@ -93,8 +93,8 @@ function Assert-NoReparseTree {
 }
 
 function Assert-NoReparseAncestors {
-    # run root 创建前逐级检查已存在的父目录；只检查目标自身会漏掉被替换成 junction 的
-    # 上级目录，后续创建与强制中止清理都可能越过诊断根。
+    # Check existing parent directories level by level before creating the run root; checking only the target would miss upper directories
+    # replaced by junctions, and later creation plus forced-abort cleanup could cross the diagnostics root.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$Path,
@@ -118,9 +118,9 @@ function Assert-NoReparseAncestors {
 }
 
 function Assert-RightRailOuterIsolation {
-    # Add-Type 和 cmdlet 自动加载发生在当前进程；右栏必须由一个已用受控 HOME/APPDATA/TEMP
-    # 和可信 PSHOME\Modules 启动的 pwsh 7 承载。这里核对实际环境值而不是信任标记，
-    # 直接运行 settings-parity.ps1 时因缺少受控外层环境而失败关闭，其他 scope 不受影响。
+    # Add-Type and cmdlet auto-loading happen in the current process; the right rail must be hosted by a pwsh 7 already started with a controlled HOME/APPDATA/TEMP
+    # and trusted PSHOME\Modules. Here actual environment values are checked rather than trusting markers,
+    # so running settings-parity.ps1 directly fails closed for lacking the controlled outer environment, without affecting other scopes.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$ScriptRoot
@@ -144,8 +144,8 @@ function Assert-RightRailOuterIsolation {
         throw 'The right-rail outer isolation root escaped the diagnostics root.'
     }
     Assert-NoReparseComponent -Path $outerRoot -Root $diagnosticsRoot -Label 'Right-rail outer isolation root'
-    # 不能用 $psHome 命名：它与常量自动变量 $PSHOME 大小写不敏感冲突，赋值会抛
-    # “无法覆盖变量 PSHOME”。探针回读侧同样以 ProbeHome 命名避开。
+    # Do not name it $psHome: it conflicts case-insensitively with the automatic constant $PSHOME, and assignment throws
+    # cannot overwrite variable PSHOME. The probe readback side likewise uses ProbeHome to avoid this.
     $runningPsHome = [IO.Path]::GetFullPath($PSHOME)
     $expectedModules = [IO.Path]::GetFullPath([IO.Path]::Combine($runningPsHome, 'Modules'))
     if (-not $trustedModules.Equals($expectedModules, [StringComparison]::OrdinalIgnoreCase)) {
@@ -156,17 +156,17 @@ function Assert-RightRailOuterIsolation {
             throw "The trusted PowerShell module directory is missing $module."
         }
     }
-    # pwsh 启动时会把缺失的默认路径补齐为“受控用户;系统;PSHOME”三段并逐字保留预设
-    # 完整序列（外层已实测），因此外层环境必然是三段而不是单一目录。这里对实际序列
-    # 做精确白名单：用户段必须等于受控 HOME 派生目录、系统段必须等于已知文件夹的
-    # Program Files 派生目录、末段必须等于可信 PSHOME\Modules，条目数与顺序都固定，
-    # 真实用户模块路径或任何额外条目都会失败关闭。系统段来自 pwsh 内部推导，与
-    # GetFolderPath(ProgramFiles) 同源；MSI 安装同样按该已知文件夹推导。
+    # At startup pwsh pads missing default paths into three segments (controlled user; system; PSHOME) and keeps the preset
+    # full sequence verbatim (measured in the outer layer), so the outer environment is inevitably three segments, not a single directory. Here the actual sequence
+    # is checked against an exact whitelist: the user segment must equal the controlled HOME-derived directory, the system segment must equal the known folder's
+    # Program Files-derived directory, and the last segment must equal the trusted PSHOME\Modules; entry count and order are fixed,
+    # and real user module paths or any extra entry fail closed. The system segment comes from pwsh's internal derivation, the same source as
+    # GetFolderPath(ProgramFiles); MSI installs also derive from that known folder.
     $actualModuleEntries = @([Environment]::GetEnvironmentVariable('PSModulePath') -split ';' |
         ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-    # 受控 HOME 派生的用户模块段在下方环境断言前就要参与白名单，这里先定义一次，
-    # 后面的环境断言复用同一变量；不能用 $home 命名（只读自动变量 $HOME 大小写
-    # 不敏感冲突）。
+    # The controlled HOME-derived user module segment must join the whitelist before the environment assertions below, so it is defined once here
+    # and later environment assertions reuse the same variable; do not name it $home (read-only automatic variable $HOME conflicts case-
+    # insensitively).
     $isolationHome = [IO.Path]::Combine($outerRoot, 'home')
     $controlledUserModules = [IO.Path]::GetFullPath([IO.Path]::Combine($isolationHome, 'Documents', 'PowerShell', 'Modules'))
     $systemModulesRoot = [IO.Path]::GetFullPath(
@@ -179,10 +179,10 @@ function Assert-RightRailOuterIsolation {
     if ($actualModuleEntries.Count -ne 3) {
         throw "The right-rail outer PSModulePath must contain exactly the controlled user, system, and PSHOME module entries; found $($actualModuleEntries.Count)."
     }
-    # OrderedDictionary 没有按 key 查下标的方法；键数组与条目数组顺序同源，用数组
-    # IndexOf 保持 user/system/trusted 三段与 PSModulePath 实际顺序一一对应。
-    # 只断言路径相等不要求目录存在：系统段在 MSIX 安装机器上可能不存在，而 pwsh
-    # 仍会把它作为默认段写入；隔离的安全属性是“没有真实用户路径”，由相等性承担。
+    # OrderedDictionary has no index-by-key method; the key array and entry array share the same order, so use array
+    # IndexOf to keep user/system/trusted aligned one-to-one with the actual PSModulePath order.
+    # Asserting path equality does not require the directory to exist: the system segment may not exist on MSIX-installed machines while pwsh
+    # still writes it as a default segment; the security property of isolation is no real user paths, carried by equality.
     $sequenceKeys = @($expectedModuleSequence.Keys)
     for ($entryIndex = 0; $entryIndex -lt $sequenceKeys.Count; $entryIndex++) {
         $entryName = [string]$sequenceKeys[$entryIndex]
@@ -192,8 +192,8 @@ function Assert-RightRailOuterIsolation {
             throw "The right-rail outer PSModulePath $entryName module entry is not the expected path: $($actualModuleEntries[$entryIndex])"
         }
     }
-    # 不能用 $home 命名：它与只读自动变量 $HOME 大小写不敏感冲突，函数作用域内
-    # 赋值必败；统一用 IsolationHome 表达受控 HOME 派生路径。
+    # Do not name it $home: it conflicts case-insensitively with the read-only automatic variable $HOME, and assignment in function scope
+    # inevitably fails; use IsolationHome uniformly for the controlled HOME-derived path.
     $expected = [ordered]@{
         USERPROFILE = $isolationHome
         HOME = $isolationHome
@@ -244,8 +244,8 @@ if ($WorkbenchMotion -and (-not $WorkbenchOnly -or $BuildProfile -cne 'release')
 if ($RightRailSplitSwitch -and (-not $WorkbenchOnly -or $WorkbenchMotion)) {
     throw '-RightRailSplitSwitch requires -WorkbenchOnly and cannot be combined with -WorkbenchMotion.'
 }
-# 右栏专项依赖只在 debug_assertions 下编译的 GPUI debug selector；release 在启动后
-# 只能以“找不到选择器”失败，因此前置拒绝并把原因写清楚，避免把构建模式误当成功能失败。
+# The right-rail suite depends on the GPUI debug selector compiled only under debug_assertions; a release build can only
+# fail after startup with selector-not-found, so reject up front and state the reason clearly, avoiding mistaking the build mode for a feature failure.
 if ($RightRailSplitSwitch -and $BuildProfile -cne 'debug') {
     throw '-RightRailSplitSwitch requires -BuildProfile debug because its production-control selectors are compiled only in debug builds.'
 }
@@ -264,13 +264,13 @@ if ($WorkbenchOnly) {
     }
 }
 
-# 右栏必须在任何 cmdlet 自动加载或 Add-Type 之前确认进程环境已经由外层隔离启动器重建；
-# 直接运行本脚本时标记缺失，立即失败关闭，其他 scope 不受影响。
+# The right rail must confirm before any cmdlet auto-loading or Add-Type that the process environment was rebuilt by the outer isolated launcher;
+# running this script directly leaves the marker missing and fails closed immediately, without affecting other scopes.
 if ($RightRailSplitSwitch) {
     Assert-RightRailOuterIsolation -ScriptRoot $PSScriptRoot
 }
 
-# 右栏专项只使用 pwsh 7；不改变执行策略，也不回退到 Windows PowerShell 5.1 的会话语义。
+# The right-rail suite only uses pwsh 7; it does not change execution policy or fall back to Windows PowerShell 5.1 session semantics.
 $resolvedRightRailPowerShell = $null
 if ($RightRailSplitSwitch) {
     $requestedShell = if ([string]::IsNullOrWhiteSpace($RightRailPowerShell)) { 'pwsh.exe' } else { $RightRailPowerShell }
@@ -283,8 +283,8 @@ if ($RightRailSplitSwitch) {
     if (-not (Test-Path -LiteralPath $resolvedRightRailPowerShell -PathType Leaf)) {
         throw "Right-rail split PowerShell executable was not found: $resolvedRightRailPowerShell"
     }
-    # 这里只解析可执行文件路径；版本探测必须等隔离根就绪后、在清空父环境的最小环境中执行，
-    # 不能在父用户环境中启动 pwsh 并读取其模块/配置。
+    # Only the executable path is resolved here; version probing must wait until the isolated root is ready and run in a minimal environment with the parent environment cleared,
+    # and must not start pwsh in the parent user environment and read its modules/config.
 }
 
 $script:RepositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
@@ -376,7 +376,7 @@ namespace Kerminal.SettingsParity
         private bool _disposed;
 
         public int ProcessId { get; private set; }
-        // FILETIME 来自创建时保留的进程句柄；超时回收前用它排除 PID 已被无关进程复用。
+        // FILETIME comes from the process handle kept at creation; used before timeout reclamation to exclude PIDs reused by unrelated processes.
         public long CreationTimeUtcTicks { get; private set; }
         public string DesktopName { get; private set; }
         public bool DesktopClosed { get; private set; }
@@ -438,7 +438,7 @@ namespace Kerminal.SettingsParity
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "Terminating the isolated acceptance process failed.");
         }
 
-        // 父进程退出后给正常关闭一个短窗口；只有计数仍未归零才强制结束整个 Job。
+        // Give normal shutdown a short window after the parent process exits; force-end the whole Job only when the count is still non-zero.
         public bool WaitForJobEmpty(uint timeoutMilliseconds)
         {
             if (_disposed || _jobHandle == IntPtr.Zero)
@@ -459,8 +459,8 @@ namespace Kerminal.SettingsParity
             }
         }
 
-        // 通过创建时绑定的 Job Object 结束整棵树，并在关闭句柄前轮询 active process 计数归零。
-        // 只有计数确认为 0 才设置 verified；不能只看父进程退出就声称子孙已回收。
+        // End the whole tree via the Job Object bound at creation, and poll the active process count to zero before closing the handle.
+        // Set verified only when the count is confirmed 0; the parent exiting alone cannot claim descendants were reclaimed.
         public void TerminateJobAndWait(uint exitCode, uint timeoutMilliseconds)
         {
             if (_disposed || _jobHandle == IntPtr.Zero)
@@ -745,19 +745,19 @@ namespace Kerminal.SettingsParity
         [DllImport("kernel32.dll", SetLastError = true)]
         internal static extern bool CloseHandle(IntPtr handle);
 
-        // 恢复 HEAD 版八参数入口：plugin/sftp-follow 等派生消费者仍按八参数调用各自从本脚本
-        // 提取的 launcher 副本，缺此重载会在 Add-Type 编译后按“无匹配重载”失败。这里显式委托九参数并
-        // 传 useJobObject=false，逐字保持原实现的“无 Job Object”语义；不能默认 true，否则会改变这些
-        // 消费者原本的后代回收边界，把兼容修复变成行为变更。
-        // 方法头刻意保持单行且不插入换行，因为 plugin-restart-native.ps1 与 plugin-host-form-native.ps1 以
-        // 这行旧八参数签名的精确文本作为替换锚点；拆行会让它们的唯一替换点检查失败。
+        // Restore the HEAD eight-parameter entry: derived consumers such as plugin/sftp-follow still call their launcher copies extracted from this script
+        // with eight parameters, and without this overload they fail with no matching overload after Add-Type compiles. Here it explicitly delegates to the nine-parameter
+        // form with useJobObject=false, preserving the original no-Job-Object semantics verbatim; defaulting to true would change these
+        // consumers' original descendant reclamation boundary, turning a compatibility fix into a behavior change.
+        // The method header is deliberately kept on one line without line breaks, because plugin-restart-native.ps1 and plugin-host-form-native.ps1 use
+        // this exact old eight-parameter signature line as a replacement anchor; splitting it would fail their unique replacement point check.
         public static NativeDesktopProcess Start(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, uint width, uint height)
         {
             return Start(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, width, height, false);
         }
 
-        // 保留原 9 参数入口供 settings 与 agent-continuity 共享：命令串是 agent wrapper 的替换锚点，
-        // 参数顺序也不变；真正的启动体移到 StartCore，便于探针复用同一 Job/句柄白名单而不复制安全逻辑。
+        // Keep the original 9-parameter entry shared by settings and agent-continuity: the command string is the agent wrapper's replacement anchor,
+        // and parameter order is unchanged; the real launch body moves to StartCore so the probe can reuse the same Job/handle whitelist without copying security logic.
         public static NativeDesktopProcess Start(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, uint width, uint height, bool useJobObject)
         {
             string command = QuoteArgument(executable)
@@ -767,8 +767,8 @@ namespace Kerminal.SettingsParity
             return StartCore(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, useJobObject, command, false);
         }
 
-        // 版本探针只运行受控 pwsh 脚本；显式逐参数引用避免 shell 拼接，并继承调用者已经验证过的
-        // 外层隔离环境，不在这里重复重建 HOME/APPDATA，防止检查对象与真实运行环境不一致。
+        // The version probe only runs a controlled pwsh script; explicit per-argument quoting avoids shell concatenation, and it inherits the caller's already verified
+        // outer isolated environment, without rebuilding HOME/APPDATA here, preventing the checked object from differing from the real runtime environment.
         public static NativeDesktopProcess StartProbe(string executable, string[] arguments, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, bool useJobObject)
         {
             if (arguments == null)
@@ -779,8 +779,8 @@ namespace Kerminal.SettingsParity
             return StartCore(executable, workingDirectory, outputDirectory, stdoutPath, stderrPath, desktopName, useJobObject, command.ToString(), true);
         }
 
-        // 统一进程创建路径：普通验收和探针都必须先 suspended 绑定 Job 再恢复，并共享句柄白名单
-        // 与私有桌面，避免两套实现产生不同的进程树回收语义。
+        // Unified process creation path: normal acceptance and probes must both create suspended, bind the Job, then resume, sharing the handle whitelist
+        // and private desktop, avoiding two implementations with different process tree reclamation semantics.
         private static NativeDesktopProcess StartCore(string executable, string workingDirectory, string outputDirectory, string stdoutPath, string stderrPath, string desktopName, bool useJobObject, string command, bool inheritEnvironment)
         {
             if (String.IsNullOrWhiteSpace(desktopName) || !desktopName.StartsWith("KerminalRail-settings-", StringComparison.Ordinal))
@@ -807,8 +807,8 @@ namespace Kerminal.SettingsParity
             {
                 if (useJobObject)
                 {
-                    // 进程以 suspended 状态创建，先绑定到不允许 breakaway 的 Job 再恢复，
-                    // 避免子进程在绑定前创建 descendant 而逃出回收范围。
+                    // The process is created suspended, bound to a non-breakaway Job first, then resumed,
+                    // preventing children from creating descendants before binding and escaping the reclamation scope.
                     job = CreateJobObject(IntPtr.Zero, null);
                     if (job == IntPtr.Zero)
                         throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateJobObjectW failed.");
@@ -910,14 +910,14 @@ namespace Kerminal.SettingsParity
             }
         }
 
-        // 隔离 Git 与建议/右栏专项的 Shell 历史到子进程；正常用户配置和历史不得收到夹具命令。
-        // 右栏专项不复制父用户环境，而是用固定白名单重建；KnownFolder API 仍可能绕过环境变量，
-        // 因此只声称环境变量与路径隔离，不声称全局系统元数据完全隔离。
+        // Isolate Git and the suggestion/right-rail suite's shell history from child processes; normal user config and history must not receive fixture commands.
+        // The right-rail suite does not copy the parent user environment but rebuilds it from a fixed whitelist; the KnownFolder API may still bypass environment variables,
+        // so only environment variable and path isolation is claimed, not full isolation of global system metadata.
         private static IntPtr CreateIsolatedGitEnvironment(string outputDirectory)
         {
             string scope = Environment.GetEnvironmentVariable("KERMINAL_SETTINGS_ACCEPTANCE_SCOPE");
-            // 只有右栏专项进入严格白名单；agent-continuity 会清空 scope，继续走原有
-            // 继承环境 + Git 隔离分支，不能把右栏策略误套到共享 launcher 的其他调用方。
+            // Only the right-rail suite enters the strict whitelist; agent-continuity clears the scope and continues on the original
+            // inherited environment + Git isolation branch, and the right-rail policy must not be misapplied to other shared launcher callers.
             if (scope == "right-rail-split")
                 return CreateRightRailIsolatedEnvironment(outputDirectory);
             var variables = new System.Collections.Generic.SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -942,8 +942,8 @@ namespace Kerminal.SettingsParity
             return CreateEnvironmentBlock(variables);
         }
 
-        // 右栏子进程只接收系统运行所需变量和 run root 内的模拟用户/KnownFolder 路径；
-        // 认证代理、用户模块、真实 HOME/APPDATA 和 KERMINAL_CONFIG_ROOT 都不会被继承。
+        // The right-rail child process only receives variables needed for system operation and simulated user/KnownFolder paths inside the run root;
+        // authentication proxies, user modules, real HOME/APPDATA and KERMINAL_CONFIG_ROOT are never inherited.
         private static IntPtr CreateRightRailIsolatedEnvironment(string outputDirectory)
         {
             var variables = new System.Collections.Generic.SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -959,8 +959,8 @@ namespace Kerminal.SettingsParity
             variables["WINDIR"] = windowsDir;
             variables["ComSpec"] = System.IO.Path.Combine(systemRoot, "System32", "cmd.exe");
             variables["PATHEXT"] = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
-            // PATH 不加入 WindowsPowerShell\v1.0：右栏只允许显式 pwsh 7，
-            // 避免任何组件按名字回退到 5.1。
+            // PATH does not include WindowsPowerShell\v1.0: the right rail only allows explicit pwsh 7,
+            // preventing any component from falling back to 5.1 by name.
             variables["PATH"] = String.Join(";", new[]
             {
                 System.IO.Path.Combine(systemRoot, "System32"),
@@ -981,8 +981,8 @@ namespace Kerminal.SettingsParity
             string appData = System.IO.Path.Combine(home, "AppData", "Roaming");
             string localAppData = System.IO.Path.Combine(home, "AppData", "Local");
             string tempRoot = System.IO.Path.Combine(outputDirectory, "temp");
-            // 只使用本次显式 pwsh 可执行文件自带的 Modules；父进程用户模块路径绝不继承。
-            // 该值由外层隔离启动和版本探针实际验证后写入，缺失或未验证时在此失败关闭。
+            // Only use the Modules shipped with this run's explicit pwsh executable; parent process user module paths are never inherited.
+            // This value is written by the outer isolated launcher and version probe after actual verification; missing or unverified fails closed here.
             string trustedModules = Environment.GetEnvironmentVariable("KERMINAL_RIGHT_RAIL_TRUSTED_MODULES");
             string probeHistoryPath = Environment.GetEnvironmentVariable("KERMINAL_RIGHT_RAIL_PSREADLINE_HISTORY");
             string moduleProbeVerified = Environment.GetEnvironmentVariable("KERMINAL_RIGHT_RAIL_MODULE_PROBE_VERIFIED");
@@ -1002,8 +1002,8 @@ namespace Kerminal.SettingsParity
                 if (!System.IO.Directory.Exists(System.IO.Path.Combine(trustedModules, module)))
                     throw new InvalidOperationException("The right-rail trusted PowerShell module root is incomplete: " + module);
             }
-            // 探针在 outer APPDATA 中已证明 PSReadLine 的历史路径；子进程使用 run root 的
-            // 对应 APPDATA，必须把同一个相对历史文件映射过去，不能把 outer 绝对路径带进 run root。
+            // The probe already proved PSReadLine's history path under the outer APPDATA; the child process uses the run root's
+            // corresponding APPDATA, so the same relative history file must be mapped over, not the outer absolute path carried into the run root.
             string probeHistoryRoot = System.IO.Path.GetFullPath(System.IO.Path.Combine(probeAppData, "Microsoft", "Windows", "PowerShell", "PSReadLine"));
             if (!probeHistoryPath.StartsWith(probeHistoryRoot + System.IO.Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
                 !String.Equals(System.IO.Path.GetFileName(probeHistoryPath), "ConsoleHost_history.txt", StringComparison.OrdinalIgnoreCase))
@@ -1012,8 +1012,8 @@ namespace Kerminal.SettingsParity
             string programData = System.IO.Path.Combine(outputDirectory, "program-data");
             string publicRoot = System.IO.Path.Combine(outputDirectory, "public");
             string configRoot = System.IO.Path.Combine(outputDirectory, "config");
-            // 这里不能预建 run root：kerminal 的 --output-dir 入口要求末级目录不存在。
-            // 目录由子进程在创建 output root 后、DesktopComposition/PTY 之前建立并逐项校验。
+            // The run root cannot be pre-created here: kerminal's --output-dir entry requires the final directory not to exist.
+            // The directory is created by the child process after creating the output root and before DesktopComposition/PTY, and checked item by item.
             string homeRoot = System.IO.Path.GetPathRoot(home);
             if (String.IsNullOrWhiteSpace(homeRoot))
                 throw new InvalidOperationException("The isolated HOME has no drive root.");
@@ -1048,7 +1048,7 @@ namespace Kerminal.SettingsParity
             return CreateEnvironmentBlock(variables);
         }
 
-        // 只序列化白名单字典，末尾保留 CreateProcessW 要求的双 NUL。
+        // Serialize only the whitelist dictionary, keeping the trailing double NUL required by CreateProcessW.
         private static IntPtr CreateEnvironmentBlock(System.Collections.Generic.SortedDictionary<string, string> variables)
         {
             var block = new StringBuilder();
@@ -1131,7 +1131,7 @@ function Assert-PathWithinRoot {
 }
 
 function Assert-CaptureRecord {
-    # 截图必须与本轮 native 元数据一致；调用方可额外固定物理视口，防止 1×1 帧通过。
+    # Screenshots must match this run's native metadata; callers may additionally pin the physical viewport to prevent a 1x1 frame from passing.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Capture,
@@ -1180,7 +1180,7 @@ function Assert-CaptureRecord {
 }
 
 function Assert-WorkbenchNativeEvidence {
-    # 工作台专项共用隔离桌面、窗口尺寸和配置根的验收边界，不依赖报告自称处于后台。
+    # The workbench suite shares the acceptance boundary of isolated desktop, window size and config root, without relying on the report claiming to be in the background.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Report,
@@ -1217,7 +1217,7 @@ function Assert-WorkbenchNativeEvidence {
 }
 
 function Assert-WorkbenchMotionReport {
-    # 只接受有真实平台 present 差分和足够动画样本的报告；屏幕扫描与硬件呈现仍不在此测量口径。
+    # Only accept reports with real platform present diffs and enough animation samples; screen scanning and hardware presentation are still outside this measurement scope.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Report,
@@ -1259,7 +1259,7 @@ function Assert-WorkbenchMotionReport {
 }
 
 function Assert-WorkbenchAcceptanceReport {
-    # 工作台和设置报告是不同范围；逐项回读真实菜单、焦点、拖拽与会话证据，不能仅凭进程退出判通过。
+    # The workbench and settings reports are different scopes; re-read real menus, focus, drag and session evidence item by item, never judging pass from process exit alone.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Report,
@@ -1369,7 +1369,7 @@ function Assert-WorkbenchAcceptanceReport {
 }
 
 function Assert-RightRailRegions {
-    # 固定区域只比较真实稳定的导航、标题栏和工具栏几何；目标文字内容不在此处冒充固定证据。
+    # Fixed regions compare only real stable navigation, title bar and toolbar geometry; target text content does not pose as fixed evidence here.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Regions,
@@ -1407,7 +1407,7 @@ function Assert-RightRailRegions {
 }
 
 function Get-RightRailRegion {
-    # 按稳定 key 取唯一区域，避免依赖数组下标把导航、标题栏和日志列表的证据互换。
+    # Take the unique region by stable key, avoiding swapping navigation, title bar and log list evidence via array indices.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Frame,
@@ -1422,8 +1422,8 @@ function Get-RightRailRegion {
 }
 
 function Assert-RightRailFrame {
-    # requestedFocusPaneId 只是请求记录，不能当真实焦点；activePaneId 才是渲染时的实际活动 pane。
-    # 固定区域几何和截图必须与物理视口一致。
+    # requestedFocusPaneId is only a request record and cannot be treated as real focus; activePaneId is the actual active pane at render time.
+    # Fixed region geometry and screenshots must match the physical viewport.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Frame,
@@ -1481,8 +1481,8 @@ function Assert-RightRailFrame {
         [bool]$Frame.bMarkerRowPresentInCurrentPage -ne ($ExpectedBRowPresent -ceq 'true')) {
         throw "Right-rail pane B current-page history presence is invalid: $Label"
     }
-    # 纯黑、全透明或均匀空白截图也会产生稳定哈希；逐帧核对整帧与日志列表的
-    # 颜色数量和亮度跨度，避免把无内容渲染当成目标数据有效采样。
+    # Pure black, fully transparent or uniformly blank screenshots also produce stable hashes; verify per frame the whole frame's and log list's
+    # color count and luminance span, avoiding treating content-free rendering as valid sampling of target data.
     # @author kongweiguang
     if ($null -eq $Frame.PSObject.Properties['pixelContent']) {
         throw "Right-rail frame pixel-content evidence is missing: $Label"
@@ -1524,8 +1524,8 @@ function Assert-RightRailFrame {
 }
 
 function Assert-RightRailTransition {
-    # 首张采样只证明点击后的即时绘制，允许活动 pane 尚未切换；过渡帧和稳定帧才要求
-    # 目标焦点、目标数据以及至少一张不同于首张和稳定帧的中间态图像。
+    # The first sample only proves immediate drawing after the click, allowing the active pane to have not switched yet; transition and stable frames require
+    # target focus, target data and at least one intermediate image different from the first and stable frames.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Transition,
@@ -1555,8 +1555,8 @@ function Assert-RightRailTransition {
         -not [bool]$Transition.targetHashChanged) {
         throw "Right-rail transition metadata is invalid: $Label"
     }
-    # 毫秒来自 as_millis()，真实耗时不足 1ms 时会截断为 0，不能拿 >=1 当作“确实测到”。
-    # 以微秒字段的存在、顺序和与总耗时的相等关系为证，并记录计时起点与精度。
+    # Milliseconds come from as_millis(), and real durations under 1ms truncate to 0, so >=1 cannot be used as proof of really measured.
+    # Use the presence and order of microsecond fields and their equality relation to total duration as proof, and record the timing origin and precision.
     $expectedTimingOrigin = 'Instant::now immediately before synthetic click dispatch, after pre-click selector lookup and viewport validation; first-sample duration includes click dispatch, one explicit draw/clear, render_to_image, region hashing, PNG save, and row checks; transition/settled durations use the same click origin and include each frame''s settle wait, capture work, and final copy'
     if ($null -eq $Transition.PSObject.Properties['elapsedMicros'] -or
         $null -eq $Transition.elapsedMicros -or
@@ -1631,8 +1631,8 @@ function Assert-RightRailTransition {
         $previousTransitionElapsedMicros = $frameElapsedMicros
     }
 
-    # 首张采样发生在 click 派发后的同一次 update 内，active pane 可能仍是来源 pane；
-    # 因此只要求焦点已指向目标，数据判断全部留给稳定帧。
+    # The first sample happens in the same update right after click dispatch, and the active pane may still be the source pane;
+    # so only require focus already pointing at the target, leaving all data judgment to the stable frame.
     Assert-RightRailFrame -Frame $firstSample -RunRoot $RunRoot -Label "$Label/first-sample" `
         -FocusPane $ToPane -ExpectedActivePane 'either' -FromPane $FromPane -ToPane $ToPane `
         -ReferenceRegions $ReferenceRegions -ExpectedWidth $ExpectedWidth `
@@ -1659,8 +1659,8 @@ function Assert-RightRailTransition {
     if ($sourceListHash -ceq $settledListHash) {
         throw "Right-rail transition did not change the logs list: $Label"
     }
-    # 端点不同仍可能只是空白加载态或布局变化；中间帧必须同时证明活动目标 pane、
-    # 新目标行可见/存在、旧目标行不可见/不存在，且图像不同于首张和稳定帧。
+    # Differing endpoints may still be just a blank loading state or layout change; the intermediate frame must also prove the active target pane,
+    # the new target row visible/present, the old target row invisible/absent, and an image different from the first and stable frames.
     $observedIntermediateCount = 0
     $observedFirstIntermediateElapsedMicros = $null
     foreach ($frame in $transitionFrames) {
@@ -1709,8 +1709,8 @@ function Assert-RightRailTransition {
         [uint64]$Transition.firstIntermediateElapsedMicros -ne $observedFirstIntermediateElapsedMicros) {
         throw "Right-rail intermediate target-data evidence is incomplete or claims an unproven fade: $Label"
     }
-    # 只把跨切换仍然固定的导航栏和来源工具栏做像素级比较；工作区标签栏会反映活动 pane，
-    # 其几何仍按固定区域核对，但不把合法的活动态高亮当成布局漂移。
+    # Only compare pixel-wise the navigation bar and source toolbar that stay fixed across the switch; the workspace tab bar reflects the active pane,
+    # and its geometry is still checked as a fixed region, but legitimate active-state highlighting is not treated as layout drift.
     foreach ($key in @('navigationRail', 'rightRailToolbar')) {
         $sourceHash = [string](Get-RightRailRegion -Frame $SourceFrame -Key $key).pixelSha256
         $settledHash = [string](Get-RightRailRegion -Frame $settledFrame -Key $key).pixelSha256
@@ -1721,9 +1721,9 @@ function Assert-RightRailTransition {
 }
 
 function Assert-RightRailSplitCleanup {
-    # 右栏验收不逐个显式关闭 pane，只能依赖组合根 shutdown；回执必须证明关闭前后
-    # 会话表从 A/B 两条变为空，并记录 explicitSessionClose=false，避免把 shutdown 冒充显式回收。
-    # 成功运行还核对精确会话 ID，确保回收的是本轮的 A/B，而不是碰巧清空其他会话。
+    # Right-rail acceptance does not close panes one by one and can only rely on composition root shutdown; the receipt must prove that before and after closing
+    # the session table goes from two entries A/B to empty, and record explicitSessionClose=false, avoiding passing shutdown off as explicit reclamation.
+    # A successful run also checks exact session IDs, ensuring this run's A/B are reclaimed rather than coincidentally clearing other sessions.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$RunRoot,
@@ -1783,8 +1783,8 @@ function Assert-RightRailSplitCleanup {
 }
 
 function Assert-RightRailSplitSwitchReport {
-    # 右栏分屏切换必须由私有桌面隐藏窗口证明，逐主题核对 A/B 目标数据、固定区域几何和双方向切换。
-    # 目标文字与悬停允许变化，A 的历史条目和动作不能出现在 B 的稳定结果中。
+    # Right-rail split switching must be proven by a hidden window on a private desktop, checking A/B target data, fixed region geometry and both switch directions per theme.
+    # Target text and hover may change; A's history entries and actions must not appear in B's stable result.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Report,
@@ -1834,8 +1834,8 @@ function Assert-RightRailSplitSwitchReport {
         -not $observedTempDirectory.Equals($expectedTempDirectory, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'The right-rail split config or TEMP/TMP directory escaped the exclusive run root.'
     }
-    # 隐藏窗口在已证明的私有桌面上仍可能被报告为 active；这里不把 active 当成
-    # 正常窗口 present，只要求报告显式声明隐藏、手动 draw 和未验证 present。
+    # A hidden window on a proven private desktop may still be reported as active; here active is not treated as
+    # normal window present, only requiring the report to declare hidden, manual draw and unverified present explicitly.
     # @author kongweiguang
     $expectedStatusScope = 'right-rail-target-data-switch-and-environment; not-animation-not-window-present-not-file-sandbox'
     $expectedObservationBoundary = 'hidden-window; window is hidden and may be OS-inactive; acceptance-active override enabled; manual draw_acceptance_frame/window.draw+clear; window active state is reported separately and is not a normal-window present proof; target-data intermediate samples only; normal-window present, opacity, running state, and 140ms fade are not proven; KnownFolder paths are not redirected and the process is not a file sandbox'
@@ -1850,8 +1850,8 @@ function Assert-RightRailSplitSwitchReport {
     }
     $expectedTargetDataClaim = 'target-data-visible-old-data-absent-intermediate-sample-not-animation'
     $expectedTargetDataBoundary = 'hidden-window-manual-draw; window is hidden and may be OS-inactive; its active state is reported separately and is not a normal-window present proof; intermediate target-data samples only; normal-window present, opacity, running state, and 140ms fade are not instrumented or proven; hash difference is not an animation measurement'
-    # 报告状态已经是 passed，因此限制文案必须是“观察到中间态”的版本；出现
-    # no-intermediate 文案说明方向计数与限制自相矛盾。
+    # The report status is already passed, so the limitation wording must be the observed-intermediate-state version; the
+    # no-intermediate wording would mean the direction counts contradict the limitation.
     $expectedTargetDataLimitation = 'target-data intermediate samples only; normal-window present, opacity, running state, and 140ms fade duration are not instrumented or proven; hash difference is not an animation measurement'
     if ($null -eq $Report.PSObject.Properties['targetDataObservation'] -or
         -not [bool]$Report.targetDataObservation.observed -or
@@ -1869,7 +1869,7 @@ function Assert-RightRailSplitSwitchReport {
     $trustedModules = [IO.Path]::GetFullPath((Join-Path $PSHOME 'Modules'))
     $expectedHistoryRoot = [IO.Path]::GetFullPath((Join-Path $expectedHome 'AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine'))
     $expectedEnvironment = [ordered]@{
-        # 原生应用子进程是严格白名单；外层 pwsh 只重写受控值，其余继承变量未清除。
+        # The native app child process is strictly whitelisted; the outer pwsh only rewrites controlled values, other inherited variables are not cleared.
         scope = 'native-child-process-environment-whitelist; outer-pwsh-rewrites-controlled-values-but-does-not-scrub-inherited-variables; known-folder-api-not-covered'
         home = $expectedHome
         appdata = Join-Path $expectedHome 'AppData\Roaming'
@@ -1900,8 +1900,8 @@ function Assert-RightRailSplitSwitchReport {
             throw "The right-rail split isolated environment path is invalid: $name"
         }
     }
-    # PSReadLine 历史路径只是外层探针加 run-root 环境映射的期望值；子 shell 实际路径
-    # 没有回读，因此只核对它落在隔离 APPDATA 下，并把“子进程已实测”固定为 false。
+    # The PSReadLine history path is only the expectation from the outer probe plus the run-root environment mapping; the child shell's actual path
+    # is not read back, so only check that it falls under the isolated APPDATA and pin child-process measured as false.
     $reportedHistory = [IO.Path]::GetFullPath([string]$environment.psreadlineHistoryExpectedPath).TrimEnd('\', '/')
     $historyPrefix = $expectedHistoryRoot.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
     if (-not $reportedHistory.StartsWith($historyPrefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -1979,7 +1979,7 @@ function Assert-RightRailSplitSwitchReport {
         [string]$profileA.cwd -ceq [string]$profileB.cwd) {
         throw 'The right-rail split panes, sessions, history entries, or working directories are not distinct.'
     }
-    # B 的启动目录是隔离配置根内的专属目录；回读到它才能排除静默回退到默认 Profile。
+    # B's startup directory is a dedicated directory inside the isolated config root; reading it back rules out a silent fallback to the default Profile.
     $expectedProfileBCwd = [IO.Path]::GetFullPath((Join-Path $RunRoot 'config\right-rail-split-b-cwd')).TrimEnd('\', '/')
     $observedProfileBCwd = [IO.Path]::GetFullPath([string]$profileB.cwd).TrimEnd('\', '/')
     if (-not $observedProfileBCwd.Equals(
@@ -2036,18 +2036,18 @@ function Assert-RightRailSplitSwitchReport {
             -SourceFrame $theme.aToB.settledFrame -ExpectedWidth $physicalWidth `
             -ExpectedHeight $physicalHeight -CaptureNames $captureNames
     }
-    # 三个主题各需基线、两个方向的首张采样与稳定帧，以及至少一张过渡采样；少于 21 张
-    # 说明某个方向的中间态或数据证据被合并/省略。
+    # Each of the three themes needs a baseline, first samples and stable frames for both directions, and at least one transition sample; fewer than 21 screenshots
+    # means some direction's intermediate state or data evidence was merged or omitted.
     if ($captureNames.Count -lt 21) {
         throw 'The right-rail split report has too few independent frame captures.'
     }
 }
 
 function Assert-SettingsParityReport {
-    # 命令提示专项同时核对交互、原生截图和真实采样延迟，避免功能通过掩盖性能目标未达成。
-    # 同步验收必须有本地 bare 仓库的成功、失败保留和恢复回读，页面截图不替代写入证据。
-    # 核对页面、操作回读、截图清单及请求视口，避免默认尺寸掩盖窄窗验收未生效。
-    # 密集规则的确认框截图属于焦点流程的固定证据，必须登记并保留严格的完整清单校验。
+    # The command suggestion suite also checks interactivity, native screenshots and real sampling latency, avoiding functional pass masking unmet performance targets.
+    # Sync acceptance must have success, failure retention and recovery readback on the local bare repository; page screenshots do not replace write evidence.
+    # Check pages, operation readbacks, screenshot list and requested viewport, avoiding default size masking that narrow-window acceptance did not take effect.
+    # The dense-rule confirmation dialog screenshots are fixed evidence for the focus flow and must be registered, keeping strict full-list validation.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Report,
@@ -2085,7 +2085,7 @@ function Assert-SettingsParityReport {
         throw "The native viewport dimensions are invalid; expected ${ExpectedWidth}x${ExpectedHeight}."
     }
     if ($SuggestionsOnly) {
-        # 终端专项没有打开设置弹窗；仍严格检查所有操作、主题和本轮截图。
+        # The terminal suite does not open the settings dialog; still strictly check all operations, themes and this run's screenshots.
         $expectedChecks = @('history-recorded', 'simulated-ime-chinese-commit-once-and-cancel',
             'ghost-at-cursor', 'native-tab-recovers', 'cursor-move-recovers', 'right-append-same-prompt',
             'menu-inside-pane', 'enter-append-same-prompt', 'escape-suppresses',
@@ -2144,7 +2144,7 @@ function Assert-SettingsParityReport {
         throw 'The settings modal lifecycle is invalid.'
     }
     if ($McpOnly) {
-        # 专项仍核对相同的隐藏桌面与尺寸证据，不能用局部截图冒充完整设置验收。
+        # The suite still checks the same hidden desktop and size evidence; partial screenshots cannot pose as full settings acceptance.
         if ($Report.scope -cne 'mcp' -or $Report.themes.Count -ne 3 -or
             ($Report.themes -join ',') -cne 'light,dark,system' -or
             $Report.mcpChecks.Count -ne $script:ExpectedMcpActions.Count -or
@@ -2306,7 +2306,7 @@ function Assert-SettingsParityReport {
         }
     }
 
-    # 真实终端配置、PTy 色盘和输入控件均需有本次运行的截图与持久化回读。
+    # Real terminal config, PTY color palette and input controls all need screenshots from this run and persisted readback.
     $terminalChecks = $Report.PSObject.Properties['terminalChecks']
     if ($null -eq $terminalChecks -or @($terminalChecks.Value).Count -ne $script:ExpectedTerminalChecks.Count) {
         throw 'The report does not contain the complete terminal settings checks.'
@@ -2324,7 +2324,7 @@ function Assert-SettingsParityReport {
         Assert-CaptureRecord -Capture $check.capture -RunRoot $RunRoot
     }
 
-    # 快捷键回执同时验证录制取消和应用后新旧键的不同结果。
+    # The shortcut receipt also verifies that recording cancel and apply produce different old/new key results.
     $shortcutChecks = $Report.PSObject.Properties['shortcutChecks']
     if ($null -eq $shortcutChecks -or @($shortcutChecks.Value).Count -ne $script:ExpectedShortcutChecks.Count) {
         throw 'The report does not contain the complete shortcut capture checks.'
@@ -2342,7 +2342,7 @@ function Assert-SettingsParityReport {
         Assert-CaptureRecord -Capture $check.capture -RunRoot $RunRoot
     }
 
-    # 每项都必须同时有操作结果和属于当前运行的原生截图，缺任何一项都不能计为通过。
+    # Each item must have both an operation result and a native screenshot belonging to this run; missing any item cannot count as pass.
     $keywordAdjustments = $Report.PSObject.Properties['keywordAdjustmentChecks']
     if ($null -eq $keywordAdjustments -or @($keywordAdjustments.Value).Count -ne $script:ExpectedKeywordAdjustmentChecks.Count) {
         throw 'The report does not contain the complete keyword layout and draft checks.'
@@ -2377,7 +2377,7 @@ function Assert-SettingsParityReport {
         Assert-CaptureRecord -Capture $check.capture -RunRoot $RunRoot
     }
 
-    # 真实 listener 与原生按钮必须共同到达终态，不能只凭生成的截图宣称恢复成功。
+    # The real listener and native buttons must both reach the terminal state; generated screenshots alone cannot claim recovery succeeded.
     $mcpChecks = $Report.PSObject.Properties['mcpChecks']
     if ($null -eq $mcpChecks -or @($mcpChecks.Value).Count -ne $script:ExpectedMcpActions.Count) {
         throw 'The report does not contain the complete MCP lifecycle.'
@@ -2406,7 +2406,7 @@ function Assert-SettingsParityReport {
         }
     }
 
-    # 模板和本地主机的独立身份、快照与删除都必须有本轮回执，关键界面另保留截图。
+    # Independent identity, snapshots and deletion of templates and local hosts all need this run's receipt, with extra screenshots for key UI.
     $profileHostChecks = $Report.PSObject.Properties['profileHostChecks']
     if ($null -eq $profileHostChecks -or @($profileHostChecks.Value).Count -ne $script:ExpectedProfileHostChecks.Count) {
         throw 'The report does not contain the complete Profile-to-local-host lifecycle.'
@@ -2466,7 +2466,7 @@ function Assert-SettingsParityReport {
     }
 }
 
-# 将请求逻辑尺寸传给隔离的 native child，同时保留原生退出状态以便准确识别崩溃。
+# Pass the requested logical size to the isolated native child, keeping the native exit status to accurately detect crashes.
 # @author kongweiguang
 function Invoke-HiddenAcceptanceProcess {
     # Creates one private WinSta0 desktop and carries the requested viewport into the owned child without switching input desktops.
@@ -2542,9 +2542,9 @@ function Invoke-HiddenAcceptanceProcess {
 }
 
 function Stop-OwnedAcceptanceProcessTree {
-    # 超时回收优先使用创建时绑定的 Job Object，并验证 active process 计数归零。
-    # 只有在没有 Job 的旧范围才保留按 PID 的清理；右栏若 Job 缺失则退回创建时间核对，
-    # 绝不因父进程恰好退出就把“未证明子孙回收”当成成功。
+    # Timeout reclamation prefers the Job Object bound at creation and verifies the active process count reaches zero.
+    # Only legacy scopes without a Job keep PID-based cleanup; if the right rail lacks a Job it falls back to creation time checks,
+    # never treating unproven descendant reclamation as success just because the parent happened to exit.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$NativeProcess,
@@ -2554,8 +2554,8 @@ function Stop-OwnedAcceptanceProcessTree {
     $process = $null
     $treeCleanupError = $null
     if ([bool]$NativeProcess.JobAssigned) {
-        # Job 在进程恢复前绑定；超时回收不再按 PID 枚举，避免父进程已退出后误杀复用的 PID。
-        # TerminateJobObject 必须让 active process 计数归零才返回，否则这里 fail-closed。
+        # The Job is bound before the process resumes; timeout reclamation no longer enumerates by PID, avoiding killing a reused PID after the parent exited.
+        # TerminateJobObject must drive the active process count to zero before returning, otherwise fail closed here.
         try {
             $NativeProcess.TerminateJobAndWait(1, 10000)
         } catch {
@@ -2575,8 +2575,8 @@ function Stop-OwnedAcceptanceProcessTree {
         try {
             if (-not $process.HasExited) {
                 if ($VerifyOwnedProcessIdentity) {
-                    # Process 对象在 GetProcessById 时已持有该 PID 对应的进程句柄；创建时间
-                    # 匹配后 Kill 作用于这个已绑定的对象，不会重新解析到后续复用的 PID。
+                    # The Process object already holds the process handle for that PID from GetProcessById; after the creation time
+                    # matches, Kill acts on this bound object and does not re-resolve to a later reused PID.
                     $expectedCreationTicks = [long]$NativeProcess.CreationTimeUtcTicks
                     $actualCreationTicks = $process.StartTime.ToUniversalTime().Ticks
                     if ($expectedCreationTicks -le 0 -or $actualCreationTicks -ne $expectedCreationTicks) {
@@ -2616,8 +2616,8 @@ function Stop-OwnedAcceptanceProcessTree {
 }
 
 function Remove-RightRailIsolatedEnvironment {
-    # 右栏子进程会在 run root 内建立 home/temp/program-data/public。删除前必须确认
-    # 目标仍在本次 run root 下，且路径及其所有子项都不是 reparse point，避免递归删除越界。
+    # The right-rail child process creates home/temp/program-data/public inside the run root. Before deleting, confirm
+    # the target is still under this run root and neither the path nor any child is a reparse point, avoiding out-of-bounds recursive deletion.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$RunRoot
@@ -2705,9 +2705,9 @@ function Move-AcceptanceLogs {
 }
 
 function Assert-RightRailPowerShellVersionInIsolation {
-    # 探针必须在已经由外层隔离启动器重建的环境中运行；不复制父用户环境，也不在用户
-    # APPDATA 或用户模块目录中启动。探针通过共享 launcher 的 Job Object 有界回收，
-    # 只有 active process 计数归零才继续；模块、历史和命令解析都从探针实际输出回读。
+    # The probe must run in an environment already rebuilt by the outer isolated launcher; it does not copy the parent user environment, nor start in the user
+    # APPDATA or user module directory. The probe is reclaimed within a bound via the shared launcher's Job Object,
+    # continuing only after the active process count reaches zero; modules, history and command resolution are all read back from the probe's actual output.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$Executable,
@@ -2726,9 +2726,9 @@ function Assert-RightRailPowerShellVersionInIsolation {
         throw 'The right-rail PowerShell probe requires the isolated outer root marker.'
     }
     $outerRoot = [IO.Path]::GetFullPath($outerRoot)
-    # 探针的 PSModulePath 白名单需要受控 HOME 派生的用户模块段；它与外层启动器写入
-    # 的是同一路径，这里从隔离根重新推导而不是新造路径，防止两处各自演化。
-    # 变量名不能占用 $probeHome：函数后半段用同名变量承载探针回读的 PSHOME 并做校验。
+    # The probe's PSModulePath whitelist needs the controlled HOME-derived user module segment; it is the same path written by the outer launcher,
+    # so it is re-derived here from the isolated root rather than invented, preventing the two places from drifting.
+    # The variable name must not take $probeHome: the latter half of the function uses a same-named variable for the probe-read PSHOME and validates it.
     $probeIsolatedHome = [IO.Path]::Combine($outerRoot, 'home')
     $appData = [Environment]::GetEnvironmentVariable('APPDATA')
     if ([string]::IsNullOrWhiteSpace($appData)) {
@@ -2740,8 +2740,8 @@ function Assert-RightRailPowerShellVersionInIsolation {
     if (-not $historyRoot.StartsWith($outerPrefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'The right-rail PowerShell probe APPDATA escaped the isolated outer root.'
     }
-    # 探针目录由内层创建，创建前先确认目标仍在诊断根下且父链没有 reparse point；
-    # 探针本身也会启动子进程，清理路径不可信时不能继续。
+    # The probe directory is created by the inner layer; before creation confirm the target is still under the diagnostics root and the parent chain has no reparse points;
+    # the probe itself also starts child processes, so cleanup must not continue when the path is untrustworthy.
     Assert-PathWithinRoot -Path $ProbeRoot -Root $script:DiagnosticsRoot -Label 'Right-rail PowerShell probe root'
     Assert-NoReparseAncestors -Path $ProbeRoot -Label 'Right-rail PowerShell probe root'
     [void][IO.Directory]::CreateDirectory($ProbeRoot)
@@ -2749,8 +2749,8 @@ function Assert-RightRailPowerShellVersionInIsolation {
     $stdoutPath = Join-Path $ProbeRoot 'stdout.log'
     $stderrPath = Join-Path $ProbeRoot 'stderr.log'
 
-    # 这里只输出可校验的键值，不执行 profile；PSReadLine 的 HistorySavePath 必须来自
-    # 实际加载的模块，命令解析也必须指向本次 pwsh 自带的 Modules。
+    # Only verifiable key-value pairs are printed here, without running a profile; PSReadLine's HistorySavePath must come from
+    # the actually loaded module, and command resolution must also point at this pwsh's own Modules.
     $probeScript = @'
 $ErrorActionPreference = 'Stop'
 $psReadLine = Get-Module -ListAvailable -Name PSReadLine | Select-Object -First 1
@@ -2796,8 +2796,8 @@ $optionCommand = Get-Command -Name Get-PSReadLineOption -ErrorAction Stop
         $exitCode = $nativeProcess.GetExitCode()
         $jobCleanupVerified = $nativeProcess.WaitForJobEmpty(5000)
         if (-not $jobCleanupVerified) {
-            # 探针本身不应创建子进程；如果 Job 仍有活动进程，终止整棵树并失败关闭，
-            # 不把“父进程已退出”当成进程树已经回收。
+            # The probe itself should not create child processes; if the Job still has active processes, terminate the whole tree and fail closed,
+            # not treating parent process exited as process tree reclaimed.
             $nativeProcess.TerminateJobAndWait(1, 10000)
             throw 'The isolated PowerShell probe left descendant processes in its owned job.'
         }
@@ -2853,15 +2853,15 @@ $optionCommand = Get-Command -Name Get-PSReadLineOption -ErrorAction Stop
         }
         $moduleEntries = @([string]$values['psModulePath'] -split ';' |
             ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
-        # 探针与外层共享同一进程环境，pwsh 对预设完整序列逐字保留；断言实际探测值与
-        # 外层白名单完全一致，而不是重新假设单条目。真实用户模块路径不在白名单内，
-        # 出现即失败关闭；受控用户段与系统段的目录存在性在下方一并核对。
+        # The probe shares the same process environment with the outer layer, and pwsh keeps the preset full sequence verbatim; assert the actually probed value
+        # matches the outer whitelist exactly, rather than assuming a single entry again. Real user module paths are not in the whitelist,
+        # and fail closed when present; directory existence of the controlled user and system segments is checked below as well.
         $controlledUserModules = [IO.Path]::GetFullPath([IO.Path]::Combine($probeIsolatedHome, 'Documents', 'PowerShell', 'Modules'))
         $systemModulesRoot = [IO.Path]::GetFullPath(
             [IO.Path]::Combine([Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles), 'PowerShell', 'Modules'))
         $expectedProbeSequence = @($controlledUserModules, $systemModulesRoot, $trustedModules)
-        # 只断言路径相等不要求目录存在：系统段在 MSIX 安装机器上可能不存在，pwsh 仍会
-        # 把它写入默认序列；受信任段的真实存在性由 PSHOME\Modules 白名单检查承担。
+        # Asserting path equality does not require the directory to exist: the system segment may not exist on MSIX-installed machines while pwsh
+        # still writes it into the default sequence; real existence of the trusted segment is covered by the PSHOME\Modules whitelist check.
         if ($moduleEntries.Count -ne $expectedProbeSequence.Count) {
             throw "The isolated PowerShell probe PSModulePath must match the controlled user/system/PSHOME sequence; found $($moduleEntries.Count) entries."
         }
@@ -2889,8 +2889,8 @@ $optionCommand = Get-Command -Name Get-PSReadLineOption -ErrorAction Stop
             PsVersionMajor = $major
             PsEdition = [string]$values['edition']
             PsHome = $probeHome
-            # PsModulePath 语义是“受信任的单一 PSHOME\Modules”；探针实际序列是三段，
-            # 其他两段只用于启动隔离白名单，向下传递的必须是末段可信目录。
+            # The PsModulePath semantics are a single trusted PSHOME\Modules; the probe's actual sequence has three segments,
+            # the other two only serve the startup isolation whitelist, and what is passed down must be the last trusted directory.
             PsModulePath = $trustedModules
             PsReadLineHistoryPath = $history
             PsReadLineModulePath = [string]$values['psreadlineModule']
@@ -2912,7 +2912,7 @@ $optionCommand = Get-Command -Name Get-PSReadLineOption -ErrorAction Stop
             }
             $nativeProcess.Dispose()
         }
-        # 只删除本轮创建、且从诊断根到目标都没有 reparse point 的探针目录。
+        # Delete only probe directories created in this run with no reparse points from the diagnostics root to the target.
         if (Test-Path -LiteralPath $ProbeRoot) {
             Assert-NoReparseTree -Path $ProbeRoot -Root $script:DiagnosticsRoot -Label 'Right-rail PowerShell probe root'
             [IO.Directory]::Delete($ProbeRoot, $true)
@@ -2961,8 +2961,8 @@ if ($WorkbenchMotion) {
 }
 
 [void][IO.Directory]::CreateDirectory($script:DiagnosticsRoot)
-# 右栏外层 wrapper 需要在强制中止时清理本轮的临时环境，因此由它生成 run 名并通过
-# 环境变量传入；内层只接受严格格式，避免外部值把 run root 指向诊断根之外。
+# The right-rail outer wrapper needs to clean this run's temp environment on forced abort, so it generates the run name and passes it via
+# an environment variable; the inner layer accepts only a strict format, preventing external values from pointing the run root outside the diagnostics root.
 $outerRunName = if ($RightRailSplitSwitch) {
     [Environment]::GetEnvironmentVariable('KERMINAL_RIGHT_RAIL_RUN_NAME', 'Process')
 } else {
@@ -2991,8 +2991,8 @@ if (Test-Path -LiteralPath $runnerLogDirectory) {
 Assert-PathWithinRoot -Path $runnerLogDirectory -Root $script:DiagnosticsRoot -Label 'Runner log directory'
 Assert-PathWithinRoot -Path $runRoot -Root $script:DiagnosticsRoot -Label 'Run root'
 if ($RightRailSplitSwitch) {
-    # run root 尚未创建，不能对它做树检查；先确认诊断根到盘符之间没有已存在的 reparse
-    # 组件，否则后续创建和强制中止清理都可能落到用户目录。
+    # The run root does not exist yet, so no tree check is possible; first confirm no existing reparse
+    # component lies between the diagnostics root and the drive root, otherwise later creation and forced-abort cleanup could land in user directories.
     Assert-NoReparseAncestors -Path $script:DiagnosticsRoot -Label 'Right-rail diagnostics root'
 }
 
@@ -3033,8 +3033,8 @@ try {
         $rightRailProbeEvidence = Assert-RightRailPowerShellVersionInIsolation `
             -Executable $resolvedRightRailPowerShell `
             -ProbeRoot (Join-Path $runnerLogDirectory 'pwsh-probe')
-        # 探针已经证明这些路径来自本次 pwsh 的可信 Modules 和隔离 APPDATA；子进程白名单
-        # 只复制验证结果，不再使用 output/modules 之类的空目录假装隔离。
+        # The probe already proved these paths come from this pwsh's trusted Modules and the isolated APPDATA; the child whitelist
+        # only copies verification results, no longer using empty directories like output/modules to pretend isolation.
         [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_TRUSTED_MODULES', $rightRailProbeEvidence.PsModulePath, 'Process')
         [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_PSREADLINE_HISTORY', $rightRailProbeEvidence.PsReadLineHistoryPath, 'Process')
         [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_MODULE_PROBE_VERIFIED', '1', 'Process')
@@ -3055,8 +3055,8 @@ try {
         [void][IO.Directory]::CreateDirectory($runRoot)
     }
     if ($RightRailSplitSwitch) {
-        # 子进程退出后、写入任何证据前确认本轮 run root 树没有 reparse point；
-        # 后续清理和证据回读都依赖这个所有权前提。
+        # After the child exits and before writing any evidence, confirm this run's run root tree has no reparse points;
+        # later cleanup and evidence readback both depend on this ownership premise.
         Assert-NoReparseTree -Path $runRoot -Root $script:DiagnosticsRoot -Label 'Right-rail run root'
     }
     Assert-PathWithinRoot -Path $processEvidencePath -Root $runRoot -Label 'Process evidence'
@@ -3096,8 +3096,8 @@ try {
         rightRailProbe = if ($RightRailSplitSwitch -and $null -ne $rightRailProbeEvidence) {
             [ordered]@{
                 file = 'pwsh-probe'
-                # 探针在独立 Job 中运行，只证明外层 pwsh 的版本、模块与历史路径；
-                # 内层子 shell 是否读到同一历史文件没有回读，报告不得把它说成已验证。
+                # The probe runs in an independent Job and only proves the outer pwsh's version, modules and history path;
+                # whether the inner child shell reads the same history file is not read back, and the report must not claim it as verified.
                 scope = 'outer-isolated-pwsh-probe-only; child shell history path is inferred from run-root environment mapping, not probed'
                 psVersionMajor = $rightRailProbeEvidence.PsVersionMajor
                 psEdition = $rightRailProbeEvidence.PsEdition
@@ -3121,8 +3121,8 @@ try {
         [Text.UTF8Encoding]::new($false)
     )
     if ($RightRailSplitSwitch) {
-        # 父进程退出不等于子孙回收；只有 Job active process 计数归零才算证明。
-        # 正常退出时若仍需强制结束 Job，说明 graceful cleanup 未完成，不能当作通过。
+        # Parent exit does not mean descendant reclamation; only the Job active process count reaching zero is proof.
+        # If the Job still needs force-ending on normal exit, graceful cleanup did not finish and cannot count as pass.
         if (-not [bool]$result.JobAssigned -or
             -not [bool]$result.JobCleanupVerified -or
             [uint32]$result.JobActiveProcessesAtExit -ne 0) {
@@ -3239,7 +3239,7 @@ try {
     [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_TRUSTED_MODULES', $previousRightRailTrustedModules, 'Process')
     [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_PSREADLINE_HISTORY', $previousRightRailPsReadLineHistory, 'Process')
     [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_MODULE_PROBE_VERIFIED', $previousRightRailModuleProbeVerified, 'Process')
-    # run 名属于外层 wrapper 的本轮身份；恢复原值，避免同一进程里后续 scope 误用旧名。
+    # The run name is this run's identity owned by the outer wrapper; restore the original value so later scopes in the same process do not misuse the old name.
     [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_RUN_NAME', $previousRightRailRunName, 'Process')
     try {
         if (Test-Path -LiteralPath $runRoot) {
@@ -3255,7 +3255,7 @@ try {
     }
     if ($RightRailSplitSwitch) {
         if (-not (Test-Path -LiteralPath $runRoot)) {
-            # run root 未建立时没有本轮环境目录需要删除；后续仍会因缺少报告/证据失败。
+            # When the run root was not created there is no this-run environment directory to delete; later steps still fail for missing report/evidence.
             $rightRailEnvironmentRemoved = $true
         } else {
             try {
@@ -3348,7 +3348,7 @@ Write-Output "$(if ($WorkbenchMotion) { 'Workbench motion' } elseif ($RightRailS
 Write-Output "Evidence: $runRoot"
 if ($RightRailSplitSwitch) {
     Write-Output 'Theme note: system mode is mode-only; following the operating-system appearance was not verified.'
-    # 这里只声明目标数据的中间采样事实；哈希差异不能当作动画、正常窗口 present 或
-    # 140ms 淡入的测量结果。
+    # This only declares the target data's intermediate sampling facts; hash differences cannot stand for animation, normal window present or
+    # a measurement of the 140ms fade-in.
     Write-Output 'Target-data note: all six directions required a hidden-window intermediate sample with the active target pane, new row visible/present, and old row absent; normal-window present, opacity, running state, and the 140ms fade remain unproven.'
 }

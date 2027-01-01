@@ -1,5 +1,5 @@
 # @author kongweiguang
-# Tauri 旧版 NSIS 安装身份：Kerminal、github 制造商、current-user、kerminal.exe。
+# Tauri legacy NSIS install identity: Kerminal, github manufacturer, current-user, kerminal.exe.
 product-name = "Kerminal"
 identifier = "io.github.kongweiguang.kerminal"
 out-dir = "../target/package-output"
@@ -15,25 +15,25 @@ resources = [
 ]
 
 [[binaries]]
-# 显式固定旧快捷方式和更新器所依赖的主程序名，目标目录由 xtask 按平台注入。
+# Explicitly pin the main binary name relied on by old shortcuts and the updater; the target directory is injected by xtask per platform.
 path = "kerminal"
 main = true
 
-# 插件作者工具与主程序同目录，运行时不从 PATH 选择。
+# The plugin authoring tool sits next to the main binary and is not resolved from PATH at runtime.
 [[binaries]]
 path = "kerminal-plugin"
 main = false
 
-# 无窗口本地 stdio MCP 入口，与主程序同目录分发。
+# Windowless local stdio MCP entry, distributed next to the main binary.
 [[binaries]]
 path = "kerminal-mcp"
 main = false
 
 [nsis]
-# 旧版只安装到当前用户；固定该模式以沿用 HKCU 注册表和本地用户目录。
+# The legacy version installs for the current user only; pin this mode to keep the HKCU registry and local user directories.
 installMode = "currentUser"
 
-# 应用自有链接由安装器注册，卸载时由 packager 清理；不接管系统 ssh/sftp 关联。
+# The app's own links are registered by the installer and cleaned up by the packager on uninstall; system ssh/sftp associations are not taken over.
 [[deep-link-protocols]]
 schemes = ["kerminal"]
 role = "viewer"

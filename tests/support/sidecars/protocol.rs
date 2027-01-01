@@ -1,8 +1,8 @@
-// 验收 Sidecar 共用的 JSON-RPC v1 主循环与双向请求骨架。
+// Shared JSON-RPC v1 main loop and bidirectional request skeleton for acceptance Sidecars.
 // @author kongweiguang
 //
-// 测试夹具需要真实进程边界，但不应各自复制协议细节；这里只保留宿主使用的
-// 握手、取消、回执和退出语义，具体业务由各夹具定义 `dispatch` 与通知入口。
+// Test fixtures need real process boundaries but should not each copy protocol details; here only the handshake,
+// cancellation, receipt and exit semantics used by the host are kept, with concrete business defined by each fixture's `dispatch` and notification entry.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -35,7 +35,7 @@ struct Shared {
     cancelled: Mutex<HashSet<String>>,
 }
 
-/// 每个业务回调携带自身请求身份，宿主的取消只影响对应动作而不是整个插件。
+/// Each business callback carries its own request identity; host cancellation only affects the corresponding action, not the whole plugin.
 #[derive(Clone)]
 struct Ctx {
     shared: Arc<Shared>,
@@ -43,7 +43,7 @@ struct Ctx {
 }
 
 impl Ctx {
-    /// 宿主调用必须等到回执才能更新计数；等待期间持续检查取消，避免关闭后继续写视图。
+    /// Host calls must wait for the receipt before updating counts; keep checking cancellation while waiting, avoiding writing views after close.
     fn call(&self, method: &str, params: Value) -> RpcResult {
         let id = format!("p:{}", self.shared.next.fetch_add(1, Ordering::Relaxed));
         let (sender, receiver) = mpsc::channel();
@@ -77,7 +77,7 @@ impl Ctx {
         }
     }
 
-    /// 取消状态按请求 ID 保存，同一进程中的其他视图不受影响。
+    /// Cancellation state is kept per request ID; other views in the same process are unaffected.
     fn cancelled(&self) -> bool {
         !self.request.is_empty()
             && self
@@ -88,7 +88,7 @@ impl Ctx {
                 .unwrap_or(true)
     }
 
-    /// 夹具文案与宿主界面语言保持同源，非中文统一回退英文。
+    /// Fixture copy shares the host UI language; non-Chinese falls back to English uniformly.
     fn chinese(&self) -> bool {
         self.shared
             .locale
@@ -98,7 +98,7 @@ impl Ctx {
     }
 }
 
-/// 协议错误只写标准错误，标准输出始终只承载完整 NDJSON 帧。
+/// Protocol errors go only to stderr, and stdout always carries only complete NDJSON frames.
 fn main() {
     if let Err(error) = run() {
         eprintln!("{}: {error}", plugin::PLUGIN_ID);
@@ -163,7 +163,7 @@ fn run() -> Result<(), String> {
             continue;
         }
         let Some(id) = frame.get("id").and_then(Value::as_str).map(str::to_owned) else {
-            // 设置变更等通知不占用请求槽；失败只留在标准错误，不能伪造成功回执。
+            // Notifications such as setting changes do not occupy request slots; failures stay on stderr and must not fake success receipts.
             if initialized {
                 let ctx = Ctx {
                     shared: Arc::clone(&shared),
@@ -271,7 +271,7 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// 身份回显必须与编译期清单身份一致，不能把任意可执行文件挂到宿主声明的插件上。
+/// Identity echo must match the compile-time manifest identity; arbitrary executables cannot be attached to a host-declared plugin.
 fn valid_identity(params: &Value) -> bool {
     params
         .get("plugin")
@@ -282,7 +282,7 @@ fn valid_identity(params: &Value) -> bool {
         && params.get("protocol").and_then(Value::as_u64) == Some(PROTOCOL_VERSION)
 }
 
-/// 所有输出共用一个锁和完整行，工作线程不会把两条 JSON 帧拼接。
+/// All output shares one lock and complete lines, so worker threads never splice two JSON frames.
 fn emit(shared: &Shared, frame: &Value) -> Result<(), RpcError> {
     let mut bytes = serde_json::to_vec(frame).map_err(|_| internal("encode failed"))?;
     if bytes.len() + 1 > MAX_FRAME {
@@ -310,7 +310,7 @@ fn emit_error(shared: &Shared, id: &str, code: i32, message: &str) -> Result<(),
     )
 }
 
-/// 宿主回执只结算对应请求；迟到或未知 ID 不会影响其他视图。
+/// Host receipts settle only the corresponding request; late or unknown IDs do not affect other views.
 fn handle_response(shared: &Shared, frame: &Value) {
     let Some(id) = frame.get("id").and_then(Value::as_str) else {
         return;
@@ -340,7 +340,7 @@ fn handle_response(shared: &Shared, frame: &Value) {
     let _ = sender.send(result);
 }
 
-/// 关闭与 EOF 都先取消全部请求，再等待线程回收，避免进程提前退出留下在途动作。
+/// Close and EOF both cancel all requests first, then wait for thread reclamation, avoiding leftover in-flight actions when the process exits early.
 fn cancel_all(shared: &Shared) {
     if let Ok(mut cancelled) = shared.cancelled.lock()
         && let Ok(active) = shared.active.lock()
@@ -349,7 +349,7 @@ fn cancel_all(shared: &Shared) {
     }
 }
 
-/// 已结束线程及时回收，避免长期运行持续累积句柄。
+/// Finished threads are reclaimed promptly, avoiding handle accumulation in long runs.
 fn reap(jobs: &mut Vec<JoinHandle<()>>) {
     let mut index = 0;
     while index < jobs.len() {
@@ -372,7 +372,7 @@ fn internal(message: &str) -> RpcError {
     (-32100, message.into())
 }
 
-/// 字符串参数缺失时返回类型化协议错误，避免把空实例当成合法身份。
+/// Missing string arguments return typed protocol errors, avoiding treating empty instances as valid identity.
 fn string_param(params: &Value, name: &str) -> Result<String, RpcError> {
     params
         .get(name)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""组合隔离 MCP 回读与既有 SessionService PTY 稳定性 runner。
+"""Combines isolated MCP readback with the existing SessionService PTY stability runner.
 
 @author kongweiguang
 """
@@ -37,7 +37,7 @@ MAX_OUTPUT_LINES = 1_500
 WINDOWS_MCP_SHELL = Path("target/diagnostics/terminal-production-20261020/bin/pwsh.exe")
 
 def collect_host_environment(root: Path) -> dict[str, Any]:
-    """记录可复现的主机和源码身份，不泄漏环境变量、用户名或命令行。"""
+    """Record reproducible host and source identity, without leaking environment variables, usernames or command lines."""
 
     facts: dict[str, Any] = {
         "os": platform.platform(),
@@ -55,7 +55,7 @@ def collect_host_environment(root: Path) -> dict[str, Any]:
 
 
 def git_text(root: Path, arguments: list[str]) -> str | None:
-    """读取 Git 的单个身份值，不将工作区文件列表或源码内容写入报告。"""
+    """Read a single Git identity value, without writing the workspace file list or source content into the report."""
 
     try:
         result = subprocess.run(
@@ -73,17 +73,17 @@ def git_text(root: Path, arguments: list[str]) -> str | None:
 
 
 def git_dirty(root: Path) -> bool | None:
-    """只记录 worktree 是否有差异，不把其他执行者路径或差异明细复制进报告。"""
+    """Record only whether the worktree has differences, without copying other executors' paths or diff details into the report."""
 
     status = git_text(root, ["status", "--porcelain", "--untracked-files=normal"])
     return None if status is None else bool(status)
 
 
 def _parse_cargo_dep_info(dep_text: str) -> tuple[list[str], list[str]]:
-    """按 Makefile 规则解析 Cargo dep-info，保留 Windows 路径分隔符并解码转义空格。
+    """Parse Cargo dep-info per Makefile rules, keeping Windows path separators and decoding escaped spaces.
 
-    Cargo 的 Windows dep-info 使用反斜杠作为路径分隔符，同时用反斜杠转义空白；
-    因此不能全局替换反斜杠或按原始文本做子串匹配。未知转义和残缺规则 fail closed。
+    Cargo's Windows dep-info uses backslash as the path separator and also escapes whitespace with backslash;
+    so backslashes cannot be replaced globally or substring-matched on raw text. Unknown escapes and incomplete rules fail closed.
 
     @author kongweiguang
     """
@@ -92,7 +92,7 @@ def _parse_cargo_dep_info(dep_text: str) -> tuple[list[str], list[str]]:
     dependencies: list[str] = []
 
     def find_separator(line: str) -> int | None:
-        """只识别规则分隔冒号，不把 Windows drive colon 当成规则边界。
+        """Recognize only the rule-separating colon, not the Windows drive colon as a rule boundary.
 
         @author kongweiguang
         """
@@ -110,7 +110,7 @@ def _parse_cargo_dep_info(dep_text: str) -> tuple[list[str], list[str]]:
         return None
 
     def tokenize(segment: str) -> list[str]:
-        """解码 Makefile 转义空白与注释符，普通反斜杠保持为路径分隔符。
+        """Decode Makefile escaped whitespace and comment characters, keeping ordinary backslashes as path separators.
 
         @author kongweiguang
         """
@@ -163,10 +163,10 @@ def _parse_cargo_dep_info(dep_text: str) -> tuple[list[str], list[str]]:
 
 
 def _canonical_dep_info_path(path_text: str, workspace: Path) -> Path | None:
-    """将 dep-info 路径按当前平台规则解析为真实路径，拒绝靠文本相似度认领源码。
+    """Resolve dep-info paths to real paths per current platform rules, refusing to claim source by text similarity.
 
-    相对路径只相对 worktree 根解析；严格解析会跟随 junction/symlink，使逃逸 checkout
-    即使使用等价的 `..` 文本也无法伪装成本 worktree 源码。
+    Relative paths resolve only against the worktree root; strict resolution follows junctions/symlinks so an escaping checkout
+    cannot pose as this worktree's source even with equivalent .. text.
 
     @author kongweiguang
     """
@@ -180,7 +180,7 @@ def _canonical_dep_info_path(path_text: str, workspace: Path) -> Path | None:
 
 
 def _has_path_component(path_text: str, component: str) -> bool:
-    """跨 Windows 与 POSIX 分隔符检查完整路径段，避免把 baseline 子串漏过。
+    """Check full path segments across Windows and POSIX separators, avoiding a baseline substring slipping through.
 
     @author kongweiguang
     """
@@ -190,10 +190,10 @@ def _has_path_component(path_text: str, component: str) -> bool:
 
 
 def verify_runner_provenance(root: Path, runner_executable: Path) -> dict[str, Any]:
-    """只接受精确解析到本 worktree 源文件的 runner，阻止 Cargo 跨 checkout 复用缓存。
+    """Accept only a runner that resolves exactly to this worktree's source file, blocking Cargo reusing cache across checkouts.
 
-    dep-info 的转义文本不能作为路径证据；必须逐依赖项规范化并与期望源码绝对路径
-    精确比较。遇到 baseline 或同名异路径依赖立即拒绝，以保持来源门禁 fail closed。
+    dep-info escaped text cannot serve as path evidence; each dependency must be normalized and compared exactly with the expected source absolute path.
+    Reject immediately on baseline or same-name different-path dependencies, keeping the source gate fail closed.
 
     @author kongweiguang
     """
@@ -263,7 +263,7 @@ def verify_runner_provenance(root: Path, runner_executable: Path) -> dict[str, A
 def validate_options(
     args: argparse.Namespace,
 ) -> tuple[list[int], str, str | None]:
-    """先校验规模与平台 shell 边界；MCP 用 NoProfile shim，PTY runner 单独用真实解释器。"""
+    """Check scale and platform shell boundaries first; MCP uses a NoProfile shim, the PTY runner uses the real interpreter separately."""
 
     try:
         counts = [int(part.strip()) for part in args.session_counts.split(",")]
@@ -334,7 +334,7 @@ def validate_options(
 
 
 def parse_arguments() -> argparse.Namespace:
-    """提供可配置时长与 shell 参数，同时将默认值设为完整两小时验收。"""
+    """Provide configurable durations and shell arguments, with defaults set to the full two-hour acceptance."""
 
     parser = argparse.ArgumentParser(
         description="运行隔离 Kerminal GPUI 后台终端 production acceptance harness。"
@@ -357,7 +357,7 @@ def parse_arguments() -> argparse.Namespace:
 
 
 def default_output_dir(root: Path, run_id: str) -> Path:
-    """将报告置于仓库忽略的 acceptance 证据目录并按 run id 隔离。"""
+    """Place the report in the repository-ignored acceptance evidence directory, isolated by run id."""
 
     return root / "target" / "acceptance" / "terminal-production" / run_id
 
@@ -370,7 +370,7 @@ def run_session_runtime(
     args: argparse.Namespace,
     runtime_shell: str,
 ) -> dict[str, Any]:
-    """直接运行预构建 PTY example，避免 cargo 子进程及运行时隐式编译。"""
+    """Run the prebuilt PTY example directly, avoiding cargo subprocesses and implicit runtime compilation."""
 
     runner_name = "session-acceptance.exe" if os.name == "nt" else "session-acceptance"
     runner_executable = root / "target" / "release" / "examples" / runner_name
@@ -472,7 +472,7 @@ def run_session_runtime(
 
 
 def main() -> int:
-    """以 fail-closed 顺序执行身份检查、MCP smoke 和现有长稳 runner 并保存总报告。"""
+    """Run identity checks, MCP smoke and the existing soak runner in fail-closed order and save the combined report."""
 
     args = parse_arguments()
     root = repository_root()
@@ -599,7 +599,7 @@ def main() -> int:
     finally:
         if client is not None and record is not None:
             try:
-                # 读取收尾状态；未知 close 不会重发，前序阶段已对已知 session 做 close。
+                # Read the final status; unknown close is not resent, earlier stages already closed known sessions.
                 final_identity = verify_instance(record)
                 if final_identity["executableSha256"] != report["instance"]["executableSha256"]:
                     raise AcceptanceFailure("隔离 app 二进制摘要在运行期间发生变化")

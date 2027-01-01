@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""校验隔离实例记录，并核对 MCP loopback 端口的真实进程 owner。
+"""Validate the isolated instance record and verify the real process owner of the MCP loopback port.
 
 @author kongweiguang
 """
@@ -32,12 +32,12 @@ LINUX_RUN_ROOT_PATTERN = re.compile(
 
 
 class AcceptanceFailure(RuntimeError):
-    """报告不含请求正文和进程命令行的稳定验收错误。"""
+    """Stable acceptance error whose report contains no request body or process command line."""
 
 
 @dataclass(frozen=True)
 class InstanceRecord:
-    """由启动协调器提供的隔离实例身份声明。"""
+    """Isolated instance identity declaration provided by the launch coordinator."""
 
     pid: int
     executable_path: Path
@@ -50,19 +50,19 @@ class InstanceRecord:
 
 
 def repository_root() -> Path:
-    """从固定脚本位置取仓库根，避免依赖调用者当前目录或猜测工作区。"""
+    """Take the repository root from the fixed script location, avoiding dependence on the caller's current directory or workspace guessing."""
 
     return Path(__file__).resolve().parents[3]
 
 
 def utc_now() -> str:
-    """统一用带 UTC 时区的 ISO 时间标记报告和逐项事件。"""
+    """Timestamp reports and per-item events uniformly with ISO times carrying a UTC timezone."""
 
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="milliseconds")
 
 
 def sha256_file(path: Path) -> str:
-    """分块计算可执行文件摘要，避免将大型桌面二进制整体读入内存。"""
+    """Compute the executable digest in chunks, avoiding reading the large desktop binary into memory whole."""
 
     digest = hashlib.sha256()
     with path.open("rb") as stream:
@@ -72,10 +72,10 @@ def sha256_file(path: Path) -> str:
 
 
 def read_instance_record(path: Path) -> InstanceRecord:
-    """按平台验证隔离根，Linux 仅放行本任务记录绑定的 WSL ext4 runRoot。
+    """Validate the isolated root per platform; Linux only allows the WSL ext4 runRoot bound by this task's record.
 
-    Windows 继续限制在 worktree diagnostics；Linux 例外同时要求固定运行目录、
-    launch.json 位置和私有目录权限，避免把任意缓存目录或正式配置当作验收目标。
+    Windows stays restricted to worktree diagnostics; the Linux exception also requires a fixed run directory,
+    launch.json location and private directory permissions, avoiding using arbitrary cache directories or production config as acceptance targets.
 
     @author kongweiguang
     """
@@ -167,10 +167,10 @@ def validate_linux_run_layout(
     executable: Path,
     config_root: Path,
 ) -> None:
-    """只接受 launcher 记录绑定的唯一 ext4 runRoot，并验证 owner 与写权限边界。
+    """Accept only the unique ext4 runRoot bound by the launcher record, and verify owner and write permission boundaries.
 
-    固定 home/.cache 前缀、随机 run 名、worktree launch.json 位置和 config/bin
-    相对关系共同构成允许条件；父目录可读但不可被组或其他用户写，运行子树仅 owner 可访问。
+    The fixed home/.cache prefix, random run name, worktree launch.json location and config/bin
+    relative relations together form the allowance; parent directories are readable but not group/other writable, and the run subtree is accessible only by its owner.
 
     @author kongweiguang
     """
@@ -232,10 +232,10 @@ def _require_linux_path_security(
     directory: bool,
     private: bool,
 ) -> None:
-    """拒绝符号链接、跨 owner 路径和可被其他用户改写的 Linux 隔离节点。
+    """Reject symlinks, cross-owner paths and Linux isolated nodes writable by other users.
 
-    launcher 的 ext4 runRoot/config/bin 使用 0700；home/cache 可按常见权限读取，
-    但所有节点都必须由当前用户持有且禁止组或其他用户写入。
+    The launcher's ext4 runRoot/config/bin use 0700; home/cache may be readable with common permissions,
+    but every node must be owned by the current user with group/other write forbidden.
 
     @author kongweiguang
     """
@@ -255,7 +255,7 @@ def _require_linux_path_security(
 
 
 def is_same_or_child(path: Path, root: Path) -> bool:
-    """比较规范化路径边界，避免前缀相似路径绕过正式配置根保护。"""
+    """Compare normalized path boundaries, preventing similar-prefix paths from bypassing production config root protection."""
 
     try:
         path.relative_to(root)
@@ -265,10 +265,10 @@ def is_same_or_child(path: Path, root: Path) -> bool:
 
 
 def parse_iso_utc(value: str) -> dt.datetime:
-    """解析带时区时间并统一成 UTC，裁去 Python 无法表示的亚微秒尾数。
+    """Parse timezone-aware time and normalize to UTC, trimming sub-microsecond tails Python cannot represent.
 
-    PowerShell round-trip 格式可带 7 位 100ns 小数，而 datetime 的精度为微秒；
-    截断多余尾数保留可表示的创建时间，避免 Unicode 回退路径在解析阶段失败。
+    The PowerShell round-trip format may carry 7 fractional 100ns digits, while datetime precision is microseconds;
+    truncate excess tails to keep a representable creation time, avoiding the Unicode fallback path failing at parse time.
 
     @author kongweiguang
     """
@@ -287,7 +287,7 @@ def parse_iso_utc(value: str) -> dt.datetime:
 
 
 def process_identity(pid: int, port: int) -> dict[str, Any]:
-    """只读取监听 PID、可执行路径和创建时间，不采集进程命令行或环境变量。"""
+    """Read only the listening PID, executable path and creation time; no process command line or environment variables."""
 
     if os.name == "nt":
         return windows_process_identity(pid, port)
@@ -295,11 +295,11 @@ def process_identity(pid: int, port: int) -> dict[str, Any]:
 
 
 def windows_process_identity(pid: int, port: int) -> dict[str, Any]:
-    """优先用可选 psutil 读取身份，能力不足时保留既有 PowerShell 查询。
+    """Prefer the optional psutil for identity, keeping the existing PowerShell query when capability is insufficient.
 
-    矩阵重复核验会频繁检查同一类 loopback listener；psutil 避免每次启动 PowerShell，
-    但只有能确认唯一 owner 且两次新 Process 读取到相同创建时间时才采用快路径。
-    缺依赖、权限受限或信息不完整时回退到保留 ASCII envelope 的 PowerShell 实现。
+    The matrix repeatedly verifies the same kind of loopback listener; psutil avoids starting PowerShell each time,
+    but the fast path is used only when a unique owner can be confirmed and two fresh Process reads return the same creation time.
+    Missing dependency, restricted permissions or incomplete information fall back to the PowerShell implementation keeping the ASCII envelope.
 
     @author kongweiguang
     """
@@ -320,10 +320,10 @@ def _windows_process_identity_psutil(
     port: int,
     psutil_module: Any,
 ) -> dict[str, Any] | None:
-    """只在可完整证明 loopback owner 与 PID 代次稳定时返回 psutil 结果。
+    """Return the psutil result only when the loopback owner and PID generation can be fully proven stable.
 
-    系统连接表中无法归属 PID 的匹配 socket 会触发慢速权威回退；已观察到其他
-    owner 或同 PID 创建时间变化则是确定冲突，直接拒绝而不能让回退掩盖竞态。
+    Matching sockets in the system connection table that cannot be attributed to a PID trigger the slow authoritative fallback; an observed other
+    owner or a changed creation time for the same PID is a definite conflict and is rejected directly, without letting fallback mask the race.
 
     @author kongweiguang
     """
@@ -405,11 +405,11 @@ def _windows_process_identity_psutil(
 
 
 def _windows_process_identity_powershell(pid: int, port: int) -> dict[str, Any]:
-    """用 PowerShell 取得完整 TCP owner，并以 ASCII envelope 保持 Unicode 路径准确。
+    """Obtain the full TCP owner via PowerShell, keeping Unicode paths accurate with an ASCII envelope.
 
-    Python 在 Windows 上可能采用系统 ANSI 编码解码子进程文本；在 PowerShell 中先将
-    JSON 编为 UTF-8 Base64，stdout 仅含 ASCII。该查询也是 psutil 缺失或数据不完整时的
-    既有权威后备路径。
+    Python on Windows may decode child process text with the system ANSI code page; in PowerShell first encode
+    JSON as UTF-8 Base64 so stdout contains only ASCII. This query is also the
+    existing authoritative fallback path when psutil is missing or data is incomplete.
 
     @author kongweiguang
     """
@@ -417,7 +417,7 @@ def _windows_process_identity_powershell(pid: int, port: int) -> dict[str, Any]:
     powershell = shutil.which("pwsh") or shutil.which("powershell.exe")
     if not powershell:
         raise AcceptanceFailure("需要 PowerShell 7 或 Windows PowerShell 5.1 读取 TCP owner")
-    # PID 与端口均已严格转成整数；固定脚本不拼接任何路径、命令行或用户输入。
+    # PID and port are already strictly converted to integers; the fixed script splices no path, command line or user input.
     command = (
         "$ErrorActionPreference='Stop'; "
         f"$pidValue={pid}; $portValue={port}; "
@@ -462,7 +462,7 @@ def _windows_process_identity_powershell(pid: int, port: int) -> dict[str, Any]:
 
 
 def linux_process_identity(pid: int, port: int) -> dict[str, Any]:
-    """从 procfs 将 loopback 监听 inode 映射到唯一 PID，并读出 exe 与启动 tick。"""
+    """Map the loopback listening inode to a unique PID from procfs and read exe and start ticks."""
 
     proc_root = Path("/proc")
     stat_path = proc_root / str(pid) / "stat"
@@ -524,11 +524,11 @@ def linux_process_identity(pid: int, port: int) -> dict[str, Any]:
 
 
 def verify_instance(record: InstanceRecord, hash_binary: bool = True) -> dict[str, Any]:
-    """核对 live TCP owner、PID 代次和可执行路径，并保留 UTC 差值供诊断。
+    """Verify the live TCP owner, PID generation and executable path, and keep the UTC difference for diagnostics.
 
-    Linux 的 `/proc` startTicks 是 PID 生存代次的精确身份；boot-time 推导的 UTC
-    会受系统校时影响，因此 ticks 一致时仅跳过 UTC 拒绝阈值，仍把差值写入报告。
-    Windows 或记录缺少 ticks 时继续使用原五秒时间保护。
+    Linux's /proc startTicks is the precise identity of a PID's lifetime generation; UTC derived from boot time
+    is affected by system clock adjustments, so with matching ticks only the UTC rejection threshold is skipped, while the difference is still written to the report.
+    Windows or records lacking ticks keep the original five-second time guard.
 
     @author kongweiguang
     """

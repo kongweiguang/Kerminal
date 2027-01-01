@@ -13,7 +13,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Get-ExternalPluginDesktopLauncherSource {
-    # 只复用已验证的私有桌面生命周期；唯一入口替换失败时停止，防止误跑其它验收。
+    # Reuse only the verified private desktop lifecycle; stop if the single entry replacement fails, preventing running a different acceptance.
     # @author kongweiguang
     $tokens = $null
     $errors = $null
@@ -47,7 +47,7 @@ function Get-ExternalPluginDesktopLauncherSource {
 }
 
 function Stop-OwnedExternalPluginProcess {
-    # 优先沿进程树回收脚本子进程，最终只终止本轮持有的句柄，避免影响用户实例。
+    # Prefer cleaning up script child processes along the process tree, and finally terminate only handles held by this run, avoiding affecting user instances.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)]$NativeProcess)
     $process = $null
@@ -64,7 +64,7 @@ function Stop-OwnedExternalPluginProcess {
 }
 
 function Assert-ExternalPluginCaptureSize {
-    # 从 PNG IHDR 回读实际像素，避免仅报告逻辑尺寸而截图仍为错误窗口。
+    # Read actual pixels from the PNG IHDR, avoiding reporting only logical dimensions while the screenshot shows the wrong window.
     # @author kongweiguang
     param([string]$Path, [uint32]$ExpectedWidth, [uint32]$ExpectedHeight)
     $bytes = [IO.File]::ReadAllBytes($Path)
@@ -86,7 +86,7 @@ if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw "Executabl
 if (-not (Test-Path -LiteralPath (Join-Path $plugin 'kerminal-plugin.json') -PathType Leaf)) {
     throw "Plugin manifest not found: $plugin"
 }
-# 源码目录不能直接交给宿主：桌面验收要求清单声明的平台二进制已经存在。
+# The source directory cannot be handed to the host directly: desktop acceptance requires the platform binaries declared in the manifest to exist.
 if (Test-Path -LiteralPath (Join-Path $plugin 'Cargo.toml') -PathType Leaf) {
     $pluginCli = Join-Path (Split-Path $executable) 'kerminal-plugin.exe'
     if (-not (Test-Path -LiteralPath $pluginCli -PathType Leaf)) { throw "Plugin CLI not found for source fixture build: $pluginCli" }

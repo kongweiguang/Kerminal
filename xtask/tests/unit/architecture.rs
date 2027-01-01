@@ -20,8 +20,8 @@ use super::{
 
 static NEXT_FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
 
-/// 彻底移除 WebView 后，`kerminal-ui` 不得直接依赖跨平台 WebView 或原生子窗口 API，
-/// 同时保留 Windows 拖放所需的 `futures` 执行器工具依赖。
+/// After completely removing WebView, `kerminal-ui` must not directly depend on cross-platform WebView or native child window APIs,
+/// while keeping the `futures` executor utility dependency needed for Windows drag-and-drop.
 #[test]
 fn ui_rejects_webview_and_native_window_dependencies_but_allows_windows_futures() {
     let allowed = json!({
@@ -51,7 +51,7 @@ fn ui_rejects_webview_and_native_window_dependencies_but_allows_windows_futures(
     assert_eq!(violations.len(), 9);
 }
 
-/// 插件协议与开发工具不得链接产品实现，宿主也只能消费独立协议。
+/// Plugin protocols and dev tools must not link product implementations, and the host may only consume standalone protocols.
 #[test]
 fn plugin_sdk_and_product_dependency_directions_remain_separate() {
     for sdk in [
@@ -83,7 +83,7 @@ fn plugin_sdk_and_product_dependency_directions_remain_separate() {
     assert!(violations.is_empty());
 }
 
-/// 为文件系统架构规则创建并行安全的临时样本目录，不依赖额外测试 crate。
+/// Creates a parallel-safe temp sample directory for filesystem architecture rules, without extra test crates.
 fn fixture_root(label: &str) -> PathBuf {
     let id = NEXT_FIXTURE_ID.fetch_add(1, Ordering::Relaxed);
     let path = std::env::temp_dir().join(format!(
@@ -95,7 +95,7 @@ fn fixture_root(label: &str) -> PathBuf {
     path
 }
 
-/// 创建真实文件供路径归属和递归扫描规则验证，避免只测试字符串判定。
+/// Creates real files for path ownership and recursive scanning rule verification, avoiding testing string decisions only.
 fn write_fixture(root: &Path, relative: &str, contents: &str) -> PathBuf {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().expect("fixture path should have a parent"))
@@ -128,7 +128,7 @@ fn dependency_names_include_package_and_rename_but_skip_dev_dependencies() {
     );
 }
 
-/// 验证包集合门禁同时拒绝缺失包与未经划分的新增包。
+/// Verifies the package set gate rejects both missing packages and new unclassified packages.
 #[test]
 fn workspace_package_set_rejects_missing_and_unexpected_crates() {
     let exact = EXPECTED_WORKSPACE_PACKAGES
@@ -190,7 +190,7 @@ fn ui_rejects_actual_sftp_telnet_and_serial_package_names() {
     assert_eq!(violations.len(), 3);
 }
 
-/// 验证 GPUI 工具依赖可用，同时阻止 UI 直接引入资源 SDK。
+/// Verifies GPUI utility dependencies are allowed while blocking UI from directly pulling in resource SDKs.
 #[test]
 fn ui_rejects_direct_resource_sdks_but_keeps_gpui_and_pure_utilities() {
     let allowed = BTreeSet::from([
@@ -212,7 +212,7 @@ fn ui_rejects_direct_resource_sdks_but_keeps_gpui_and_pure_utilities() {
     assert_eq!(violations.len(), forbidden.len());
 }
 
-/// 验证仅桌面组合根可使用启动早期致命错误对话框，UI 的资源 SDK 禁令保持有效。
+/// Verifies only the desktop composition root may use the early-startup fatal error dialog, keeping the UI resource SDK ban effective.
 #[test]
 fn desktop_allows_only_the_startup_fatal_dialog_dependency() {
     let mut violations = Vec::new();
@@ -245,7 +245,7 @@ fn desktop_allows_only_the_startup_fatal_dialog_dependency() {
     );
 }
 
-/// 验证资源 API 被拒绝，GPUI 剪贴板和纯地址类型仍可正常使用。
+/// Verifies resource APIs are rejected while GPUI clipboard and plain address types still work normally.
 #[test]
 fn ui_source_gate_rejects_resource_apis_and_allows_framework_calls() {
     let root = fixture_root("ui-api");
@@ -280,7 +280,7 @@ fn ui_source_gate_rejects_resource_apis_and_allows_framework_calls() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// 验证 Cargo.lock 不再包含旧运行栈，同时保留独立 Windows 通知后端。
+/// Verifies Cargo.lock no longer contains the old runtime stack while keeping the standalone Windows notification backend.
 #[test]
 fn legacy_runtime_lock_packages_are_rejected_with_one_platform_exception() {
     let lock: toml::Value = toml::from_str(
@@ -324,7 +324,7 @@ version = "0.50.0"
     assert!(is_legacy_runtime_package("tauri-plugin-dialog"));
 }
 
-/// 验证递归产品扫描能发现嵌套入口并排除样例、供应链与文档资源。
+/// Verifies the recursive product scan finds nested entries and excludes samples, supply chain and documentation resources.
 #[test]
 fn legacy_web_scan_is_recursive_and_keeps_non_product_assets() {
     let root = fixture_root("legacy-web");
@@ -344,7 +344,7 @@ fn legacy_web_scan_is_recursive_and_keeps_non_product_assets() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// 移除旧版回读豁免后，脚本目录中的 `.mjs` 文件均须被旧 Web 入口检查拒绝。
+/// After removing the legacy readback exemption, `.mjs` files in script directories must all be rejected by the legacy web entry check.
 #[test]
 fn legacy_web_scan_rejects_script_mjs_files() {
     let root = fixture_root("legacy-readback-decoder");
@@ -377,7 +377,7 @@ fn legacy_web_scan_rejects_script_mjs_files() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// 验证外置测试的普通导入和受限重导出可用，函数及平台门控的测试宏仍被拒绝。
+/// Verifies plain imports and restricted re-exports of external tests work, while function and platform-gated test macros are still rejected.
 #[test]
 fn source_test_gate_rejects_inline_helpers_and_tokio_tests() {
     let root = fixture_root("test-policy");
@@ -416,7 +416,7 @@ fn source_test_gate_rejects_inline_helpers_and_tokio_tests() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// 区分测试专属项与仍可用于目标平台生产构建的跨平台解析器。
+/// Distinguishes test-only items from cross-platform parsers still usable for target platform production builds.
 #[test]
 fn source_test_gate_allows_platform_items_also_built_for_tests() {
     let root = fixture_root("test-platform-cfg");
@@ -430,7 +430,7 @@ fn source_test_gate_allows_platform_items_also_built_for_tests() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// 继续拒绝组合属性中所有只可能在 test 构建启用的实现项。
+/// Continues rejecting implementation items in composite attributes that can only be enabled in test builds.
 #[test]
 fn source_test_gate_rejects_nested_test_only_cfg_items() {
     let root = fixture_root("test-nested-cfg");
@@ -449,7 +449,7 @@ fn source_test_gate_rejects_nested_test_only_cfg_items() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// 验证外置模块路径必须真实落在当前 crate 的 tests 子树。
+/// Verifies external module paths must really fall inside the current crate's tests subtree.
 #[test]
 fn source_test_gate_rejects_external_module_paths_outside_tests() {
     let root = fixture_root("test-path");

@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Get-PluginDesktopLauncherSource {
-    # 复用已审查的私有桌面进程管理，仅替换应用入口和类型命名空间。
+    # Reuse the reviewed private desktop process management, replacing only the app entry and type namespace.
     # @author kongweiguang
     $tokens = $null
     $errors = $null
@@ -37,7 +37,7 @@ function Get-PluginDesktopLauncherSource {
 }
 
 function Stop-OwnedPluginProcess {
-    # 仅终止本轮持有的进程，并等待私有桌面资源归还。
+    # Terminate only the process held by this run, and wait for the private desktop resources to be returned.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)]$NativeProcess)
     $process = $null
@@ -54,7 +54,7 @@ function Stop-OwnedPluginProcess {
 }
 
 function Assert-PluginCaptureSize {
-    # 逐张核对 PNG 的实际像素尺寸，避免逻辑报告正确而截图仍来自启动最大化窗口。
+    # Check each PNG's actual pixel size, avoiding a correct logical report while the screenshot still shows the startup maximized window.
     # @author kongweiguang
     param([string]$Path, [uint32]$ExpectedWidth, [uint32]$ExpectedHeight)
     $bytes = [IO.File]::ReadAllBytes($Path)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为 Windows 隐藏窗口验收提供一次性 loopback SSH Bash 服务。
+"""Provide a one-shot loopback SSH Bash service for Windows hidden-window acceptance.
 
 @author kongweiguang
 """
@@ -17,7 +17,7 @@ import time
 
 
 def load_fixture_class():
-    """复用协议验收的 sshd 约束和关闭校验，避免另造连接实现。"""
+    """Reuse the protocol acceptance's sshd constraints and shutdown checks, avoiding a separate connection implementation."""
     source = Path(__file__).with_name("command-suggestions-linux.py")
     spec = importlib.util.spec_from_file_location("suggestions_linux_fixture", source)
     if spec is None or spec.loader is None:
@@ -28,7 +28,7 @@ def load_fixture_class():
 
 
 def write_json(path: Path, payload: dict) -> None:
-    """先完整写入本轮临时文件再发布，防止 Windows 进程读取半份就绪凭据。"""
+    """Write this run's temp file completely before publishing, preventing Windows processes from reading half-ready credentials."""
     temporary = path.with_suffix(".tmp")
     with temporary.open("x", encoding="utf-8") as stream:
         json.dump(payload, stream)
@@ -36,7 +36,7 @@ def write_json(path: Path, payload: dict) -> None:
 
 
 def run(root: Path, timeout: int) -> None:
-    """仅写入本轮目录；关闭 listener 后保留不含私钥的认证日志，再释放 Linux 密钥目录。"""
+    """Write only inside this run's directory; after closing the listener keep the authentication log without private keys, then release the Linux key directory."""
     allowed = (Path(__file__).resolve().parents[2] /
                "target/diagnostics/command-suggestions-ssh-fixtures").resolve(strict=True)
     root = root.resolve(strict=True)
@@ -47,7 +47,7 @@ def run(root: Path, timeout: int) -> None:
         if any(item.name not in {"stdout.log", "stderr.log"} for item in root.iterdir()):
             raise RuntimeError("fixture directory is not empty")
     fixture_class = load_fixture_class()
-    # StrictModes 会检查 authorized_keys 的父目录；使用 root 拥有的 /run，不放宽认证检查。
+    # StrictModes checks the parent directory of authorized_keys; use root-owned /run without relaxing authentication checks.
     with tempfile.TemporaryDirectory(prefix="kerminal-suggestions-native-ssh-", dir="/run") as temporary:
         server = fixture_class(Path(temporary) / "ssh")
         closed = False

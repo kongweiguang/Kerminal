@@ -1,5 +1,5 @@
 # @author kongweiguang
-# Linux 发布只生成既有支持的 AppImage 与 DEB，不启用 packager 默认的 Pacman。
+# Linux releases only produce the already supported AppImage and DEB, without enabling the packager default Pacman.
 product-name = "Kerminal"
 identifier = "io.github.kongweiguang.kerminal"
 out-dir = "../target/package-output"
@@ -26,21 +26,21 @@ resources = [
 depends = ["libc6 (>= 2.35)", "libegl1", "libgcc-s1", "libudev1", "libvulkan1", "libwayland-client0", "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0"]
 
 [[binaries]]
-# 显式固定旧快捷方式和更新器所依赖的主程序名，目标目录由 xtask 按平台注入。
+# Explicitly pin the main binary name relied on by old shortcuts and the updater; the target directory is injected by xtask per platform.
 path = "kerminal"
 main = true
 
-# 插件作者工具与主程序同目录，运行时不从 PATH 选择。
+# The plugin authoring tool sits next to the main binary and is not resolved from PATH at runtime.
 [[binaries]]
 path = "kerminal-plugin"
 main = false
 
-# 无窗口本地 stdio MCP 入口，与主程序同目录分发。
+# Windowless local stdio MCP entry, distributed next to the main binary.
 [[binaries]]
 path = "kerminal-mcp"
 main = false
 
-# 桌面入口只声明应用自有 scheme；ssh/sftp 仍由应用解析，不改系统通用处理程序。
+# The desktop entry only declares the app's own scheme; ssh/sftp are still resolved by the app and do not change system-wide handlers.
 [[deep-link-protocols]]
 schemes = ["kerminal"]
 role = "viewer"

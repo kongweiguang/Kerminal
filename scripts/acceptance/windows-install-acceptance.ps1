@@ -2,32 +2,32 @@
 # @author kongweiguang
 <#
 .SYNOPSIS
-在一次性 GitHub-hosted Windows runner 上执行真实 NSIS 全新安装、覆盖升级、passive 锁定文件回归和首次启动验收。
+Runs real NSIS fresh install, in-place upgrade, passive locked-file regression and first-start acceptance on a one-shot GitHub-hosted Windows runner.
 
 .DESCRIPTION
-使用已暂存并校验摘要的安装器运行 /S 和 /P；既有全新安装、卸载和 /S 覆盖升级断言保持不变，
-/P 另验证运行中主程序、独占锁及 FILE_SHARE_DELETE 共享删除锁，并读取真实 HKCU 卸载项和协议键。
-先做新版全新安装并卸载，再在 legacy/blocked 数据根夹具上验证安装器不中止也不改写用户数据，
-随后安装 v0.3.48 并执行 passive 回归与新版覆盖升级。完整应用验收只启动新版，旧版仅在短隔离目录中
-用于运行中锁定场景；最后检查格式标记、迁移备份、设置读回、首帧和暂存清理，再回收所有资源。
+Runs /S and /P with the staged, digest-verified installers; existing fresh-install, uninstall and /S upgrade assertions stay unchanged,
+/P additionally verifies the running main binary, exclusive locks and FILE_SHARE_DELETE shared delete locks, and reads real HKCU uninstall entries and protocol keys.
+First fresh-install and uninstall the new version, then verify on legacy/blocked data root fixtures that the installer neither aborts nor rewrites user data,
+then install v0.3.48 and run passive regression and a new-version in-place upgrade. Full app acceptance only starts the new version; the old version is used only in a short isolated directory
+for the running-lock scenarios; finally check format markers, migration backups, settings readback, first frame and staging cleanup, then reclaim all resources.
 
-脚本硬性拒绝在 GitHub-hosted 之外执行，避免在本机安装或覆盖真实用户数据。下载内容不进入
-可信 harness 检出；安装器必须位于检出之外的独立暂存目录。
+The script hard-refuses to run outside GitHub-hosted, avoiding installing over or overwriting real user data on this machine. Downloaded content never enters the
+trusted harness checkout; installers must live in a separate staging directory outside the checkout.
 
 .PARAMETER NewInstaller
-已校验摘要的新版 NSIS 安装器，位于暂存目录。
+The digest-verified new-version NSIS installer, in the staging directory.
 
 .PARAMETER OldInstaller
-已校验摘要的旧版 v0.3.48 NSIS 安装器，位于暂存目录。
+The digest-verified legacy v0.3.48 NSIS installer, in the staging directory.
 
 .PARAMETER WorkRoot
-本次 harness 专用的空工作目录；不得与安装器暂存目录混用。
+An empty working directory dedicated to this harness run; must not be shared with the installer staging directory.
 
 .PARAMETER EvidenceRoot
-证据根；脚本写入 install/ 子目录和 summary.md，不覆盖 provenance 记录。
+Evidence root; the script writes the install/ subdirectory and summary.md without overwriting provenance records.
 
 .PARAMETER FixtureSettings
-受信任检出的 v0.3.45 settings fixture，用于构造合成 0.3 数据根。
+The trusted checkout's v0.3.45 settings fixture, used to build a synthetic 0.3 data root.
 #>
 [CmdletBinding()]
 param(
@@ -67,7 +67,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-# 真实安装会写 HKCU 和用户目录，只能发生在一次性托管 runner；本机执行可能覆盖真实安装。
+# A real install writes HKCU and user directories, which may only happen on a one-shot hosted runner; local execution could overwrite a real installation.
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
     throw '此 harness 会执行真实 NSIS 安装，只允许在一次性 GitHub-hosted Windows runner 上运行。'
 }
@@ -93,14 +93,14 @@ $script:AppProcess = $null
 $script:InstalledDirs = [Collections.Generic.List[string]]::new()
 $script:CleanupErrors = [Collections.Generic.List[string]]::new()
 $script:SavedConfigRoot = [Environment]::GetEnvironmentVariable('KERMINAL_CONFIG_ROOT', 'Process')
-# 空字符串与缺失不同：把它当成“未设置”才能避免 finally 再次写回无效覆盖。
+# An empty string differs from missing: treating it as unset avoids finally writing back an invalid override.
 if ([string]::IsNullOrEmpty($script:SavedConfigRoot)) { $script:SavedConfigRoot = $null }
 $script:FormalRootFixtureOwned = $false
 $script:Failure = $null
 
 function Write-JsonFile {
     <#
-    JSON 统一无 BOM UTF-8；避免 Windows 默认编码破坏后续工具和人工复核。
+    JSON is uniformly UTF-8 without BOM, avoiding the Windows default encoding breaking downstream tools and manual review.
     @author kongweiguang
     #>
     param(
@@ -108,14 +108,14 @@ function Write-JsonFile {
         [Parameter(Mandatory = $true)][object]$Value
     )
 
-    # InputObject 保证空数组也写成 []，失败证据里不会留下无法解析的空 JSON 文件。
+    # InputObject ensures empty arrays are written as [], so failure evidence leaves no unparseable empty JSON file.
     $json = ConvertTo-Json -InputObject $Value -Depth 30
     [IO.File]::WriteAllText($Path, $json + "`n", [Text.UTF8Encoding]::new($false))
 }
 
 function Assert-True {
     <#
-    把验收条件写成显式失败；任何不满足都立即停止并交给统一清理，不能继续安装或启动。
+    Write acceptance conditions as explicit failures; any unmet condition stops immediately and goes to unified cleanup, never continuing to install or start.
     @author kongweiguang
     #>
     param(
@@ -130,7 +130,7 @@ function Assert-True {
 
 function Assert-NoCleanupErrors {
     <#
-    清理错误不能吞掉；显式步骤用它把残留注册表、进程或目录升级为失败。
+    Cleanup errors must not be swallowed; explicit steps use this to escalate leftover registry entries, processes or directories into a failure.
     @author kongweiguang
     #>
     if ($script:CleanupErrors.Count -gt 0) {
@@ -140,7 +140,7 @@ function Assert-NoCleanupErrors {
 
 function New-Directory {
     <#
-    只创建缺失目录；已存在时保留内容，让调用方决定是否允许复用证据目录。
+    Only create missing directories; keep contents when they already exist, letting the caller decide whether reusing the evidence directory is allowed.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -152,7 +152,7 @@ function New-Directory {
 
 function New-EmptyDirectory {
     <#
-    下载、暂存和 harness 工作目录必须来自本次运行；非空目录拒绝复用，避免旧文件混入。
+    Download, staging and the harness working directory must come from this run; non-empty directories refuse reuse, avoiding old files mixing in.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -169,7 +169,7 @@ function New-EmptyDirectory {
 
 function Test-PathUnder {
     <#
-    用规范化绝对路径判断嵌套关系，保证安装器不来自可信检出或 harness 工作目录。
+    Use normalized absolute paths to judge nesting, ensuring installers do not come from the trusted checkout or harness working directory.
     @author kongweiguang
     #>
     param(
@@ -188,7 +188,7 @@ function Test-PathUnder {
 
 function Test-PathEqual {
     <#
-    Windows 路径按大小写不敏感比较；先规范化再比较，避免相对/绝对或尾部分隔符造成假失败。
+    Windows paths compare case-insensitively; normalize before comparing, avoiding false failures from relative/absolute or trailing separators.
     @author kongweiguang
     #>
     param([string]$Path, [string]$Expected)
@@ -208,7 +208,7 @@ function Test-PathEqual {
 
 function Get-Sha256Hex {
     <#
-    只按文件字节判断主程序和安装器身份，不信任文件名或界面版本。
+    Judge main binary and installer identity only by file bytes, not by file name or displayed version.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -218,8 +218,8 @@ function Get-Sha256Hex {
 
 function Get-StaleMainBinaryFiles {
     <#
-    统一枚举主程序暂存文件，避免三个 passive 场景和首次启动清理验证各自使用不同通配符。
-    目录不存在时返回空数组；目录存在但枚举失败则直接暴露错误，不能伪装成清理成功。
+    Enumerate main binary staging files uniformly, avoiding different wildcards across the three passive scenarios and the first-start cleanup check.
+    Return an empty array when the directory does not exist; if it exists but enumeration fails, expose the error directly rather than faking cleanup success.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$InstallDir)
@@ -231,7 +231,7 @@ function Get-StaleMainBinaryFiles {
 
 function Limit-Text {
     <#
-    安装器日志只保留有界前缀，避免失败证据被无界输出撑爆 artifact。
+    Keep only a bounded prefix of installer logs, avoiding unbounded output overflowing the failure evidence artifact.
     @author kongweiguang
     #>
     param([string]$Text, [int]$MaxLength = 65536)
@@ -243,7 +243,7 @@ function Limit-Text {
 
 function Get-CompletedText {
     <#
-    进程退出后读取异步管道；只用于已结束或已终止的进程，避免同步读死锁。
+    Read the async pipe after process exit; used only for exited or terminated processes, avoiding synchronous-read deadlocks.
     @author kongweiguang
     #>
     param($Task)
@@ -254,7 +254,7 @@ function Get-CompletedText {
 
 function Get-PropertyString {
     <#
-    StrictMode 下缺失属性直接访问会抛错；统一返回 null 让调用方按业务含义分类。
+    Under StrictMode accessing a missing property throws; returning null uniformly lets the caller classify by business meaning.
     @author kongweiguang
     #>
     param($Object, [string]$Name)
@@ -267,7 +267,7 @@ function Get-PropertyString {
 
 function ConvertFrom-QuotedValue {
     <#
-    NSIS 把 InstallLocation 写成带引号字符串；只去掉最外层引号，保留路径内部字符。
+    NSIS writes InstallLocation as a quoted string; strip only the outermost quotes, keeping characters inside the path.
     @author kongweiguang
     #>
     param([string]$Value)
@@ -282,7 +282,7 @@ function ConvertFrom-QuotedValue {
 
 function Get-ExecutablePathFromCommand {
     <#
-    注册表命令可能带引号、参数或图标索引；只取真实可执行文件路径用于归属判断。
+    Registry commands may carry quotes, arguments or icon indices; take only the real executable path for ownership checks.
     @author kongweiguang
     #>
     param([string]$Command)
@@ -299,7 +299,7 @@ function Get-ExecutablePathFromCommand {
 
 function Get-DefaultRegistryValue {
     <#
-    读取真实注册表默认值；不存在时返回 null，不能用空字符串冒充已写入。
+    Read the real registry default value; return null when absent, never using an empty string to fake a written value.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -313,7 +313,7 @@ function Get-DefaultRegistryValue {
 
 function Get-RegistryValueNames {
     <#
-    空字符串值仍可能是已存在的值项；取值名列表判断 URL Protocol 是否真的注册。
+    An empty string value may still be an existing value entry; judge by the value-name list whether URL Protocol is really registered.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -325,7 +325,7 @@ function Get-RegistryValueNames {
 
 function Get-InstalledKerminal {
     <#
-    只按 DisplayName=Kerminal 从真实 HKCU/HKLM 枚举卸载项；不假设旧版和新版使用同一个键名。
+    Enumerate uninstall entries from real HKCU/HKLM only by DisplayName=Kerminal; do not assume legacy and new versions share the same key name.
     @author kongweiguang
     #>
     param([ValidateSet('HKCU', 'HKLM')][string]$Hive = 'HKCU')
@@ -362,7 +362,7 @@ function Get-InstalledKerminal {
 
 function Get-KerminalProcessesForPath {
     <#
-    只按安装目录归属查找主程序和插件子进程，避免误杀其他安装或其他用户会话中的 Kerminal。
+    Find main and plugin child processes only by install directory ownership, avoiding killing Kerminal in other installations or user sessions.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$ExecutablePath)
@@ -394,7 +394,7 @@ function Get-KerminalProcessesForPath {
 
 function Stop-KerminalProcessesForPath {
     <#
-    安装器和卸载器都要求应用退出；只终止本安装目录下的进程，并等待句柄释放后再动文件。
+    Both installer and uninstaller require the app to exit; terminate only processes under this install directory, and wait for handles to be released before touching files.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$ExecutablePath)
@@ -403,7 +403,7 @@ function Stop-KerminalProcessesForPath {
     foreach ($process in @(Get-KerminalProcessesForPath -ExecutablePath $ExecutablePath)) {
         $processId = if ($null -ne $process.PSObject.Properties['ProcessId']) { [int]$process.ProcessId } else { [int]$process.Id }
         try {
-            # 枚举到终止之间进程可能已自行退出；已不存在时不算回收失败。
+            # A process may have exited on its own between enumeration and termination; no longer existing is not a reclamation failure.
             if ($null -eq (Get-Process -Id $processId -ErrorAction SilentlyContinue)) { continue }
             Stop-Process -Id $processId -Force -ErrorAction Stop
             Wait-Process -Id $processId -Timeout 10 -ErrorAction SilentlyContinue
@@ -417,7 +417,7 @@ function Stop-KerminalProcessesForPath {
 
 function Wait-For {
     <#
-    注册表写入、首帧和迁移提交都是异步可观测状态；统一短轮询并在超时报告最后错误。
+    Registry writes, first frame and migration commit are asynchronously observable states; poll uniformly and report the last error on timeout.
     @author kongweiguang
     #>
     param(
@@ -442,7 +442,7 @@ function Wait-For {
 
 function Assert-InstallerFileVersion {
     <#
-    NSIS 版本资源是安装器身份的一部分；摘要之外再核对 ProductVersion/FileVersion。
+    NSIS version resources are part of installer identity; besides the digest, check ProductVersion/FileVersion.
     @author kongweiguang
     #>
     param(
@@ -459,10 +459,10 @@ function Assert-InstallerFileVersion {
 
 function Invoke-Installer {
     <#
-    默认仍只用 /S（NSIS 静默）和当前用户默认安装模式；不传 /D，以实际走默认路径和真实 HKCU 注册表。
-    passive 回归可显式传入 /P。AllowNonZeroExit 返回包含退出码、超时状态和耗时的结构化结果，
-    但超时仍然抛错；仅该开关调用产生返回值，既有默认调用的无输出契约保持不变。
-    安装器从独立暂存目录运行，工作目录也固定在暂存目录，绝不从下载目录启动。
+    By default only /S (NSIS silent) and the current-user default install mode are used; no /D, to actually take the default path and real HKCU registry.
+    Passive regression may explicitly pass /P. AllowNonZeroExit returns a structured result with exit code, timeout state and duration,
+    but timeout still throws; only this switch call produces a return value, keeping the default call's no-output contract unchanged.
+    The installer runs from the separate staging directory, with working directory also fixed there, never launching from the download directory.
     @author kongweiguang
     #>
     param(
@@ -480,7 +480,7 @@ function Invoke-Installer {
     $startInfo = [Diagnostics.ProcessStartInfo]::new()
     $startInfo.FileName = $Path
     $startInfo.Arguments = $Arguments -join ' '
-    # 安装器固定从暂存目录启动；卸载器改在 TEMP 运行，避免卸载器自身的工作目录锁住待删除的安装目录。
+    # The installer always launches from the staging directory; the uninstaller runs in TEMP instead, avoiding its own working directory locking the install directory to be deleted.
     $startInfo.WorkingDirectory = if (-not [string]::IsNullOrWhiteSpace($WorkingDirectory)) {
         $WorkingDirectory
     } else {
@@ -533,10 +533,10 @@ function Invoke-Installer {
 
 function Assert-ProtocolRegistration {
     <#
-    协议必须指向本次安装目录的 kerminal.exe，且保留 URL Protocol 和 %1 参数；
-    只比较真实 HKCU 值，避免把仅存在键名当成已注册。
-    上游 NSIS 模板把描述写成字面量 `URL:${BUNDLEID} protocol`，这是文案缺陷而不是指向错误；
-    这里只要求描述非空并把实际值交给报告，功能指向仍严格校验。
+    The protocol must point at this install directory's kerminal.exe and keep URL Protocol and the %1 argument;
+    compare only real HKCU values, avoiding treating mere key existence as registered.
+    The upstream NSIS template writes the description as the literal `URL:${BUNDLEID} protocol`, which is a copy defect rather than a wrong target;
+    here only require a non-empty description and hand the actual value to the report, while the functional target is still strictly checked.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$InstallDir)
@@ -569,7 +569,7 @@ function Assert-ProtocolRegistration {
 
 function Assert-Installation {
     <#
-    统一核对真实 HKCU 版本/路径/卸载器、主程序版本和协议；新版额外核对随包许可证资源与厂商路径键。
+    Uniformly check real HKCU version/path/uninstaller, main binary version and protocol; the new version additionally checks bundled license resources and manufacturer path key.
     @author kongweiguang
     #>
     param(
@@ -590,8 +590,8 @@ function Assert-Installation {
     $installDir = [IO.Path]::GetFullPath($ExpectedPath)
     $exe = Join-Path $installDir $script:ExeName
     Assert-True (Test-Path -LiteralPath $exe -PathType Leaf) "主程序不存在：$exe"
-    # Rust 主程序只嵌入图标资源、没有 VERSIONINFO，空版本是当前产品的正常状态；
-    # 只有存在版本资源时才对版本号加锁，版本身份主要由已验摘要的安装器和 HKCU DisplayVersion 证明。
+    # The Rust main binary only embeds icon resources and has no VERSIONINFO; an empty version is the current product's normal state;
+    # lock the version number only when a version resource exists, as version identity is mainly proven by the digest-verified installer and HKCU DisplayVersion.
     $info = (Get-Item -LiteralPath $exe).VersionInfo
     $productVersion = [string]$info.ProductVersion
     $fileVersion = [string]$info.FileVersion
@@ -618,7 +618,7 @@ function Assert-Installation {
 
     if ($RequireProtocol) {
         $protocol = Assert-ProtocolRegistration -InstallDir $installDir
-        # 把实际协议文案和命令保留在报告里；描述受上游模板字面量影响，不能只凭 summary 的“已验证”概括。
+        # Keep the actual protocol text and command in the report; the description is affected by the upstream template literal, so a summary verified cannot cover it.
         Add-Member -InputObject $entry -NotePropertyName ProtocolDescription -NotePropertyValue $protocol.description -Force
         Add-Member -InputObject $entry -NotePropertyName ProtocolCommand -NotePropertyValue $protocol.command -Force
     }
@@ -629,7 +629,7 @@ function Assert-Installation {
     }
 
     $machineEntries = @(Get-InstalledKerminal -Hive HKLM)
-    # 严格模式下不能对空数组做成员枚举；正常的 currentUser 安装没有 HKLM 卸载项。
+    # Strict mode cannot enumerate members on an empty array; a normal currentUser install has no HKLM uninstall entries.
     Assert-True ($machineEntries.Count -eq 0) "currentUser 安装不应写 HKLM 卸载项：$(($machineEntries | ForEach-Object { $_.KeyPath }) -join ', ')"
 
     return $entry
@@ -637,15 +637,15 @@ function Assert-Installation {
 
 function Assert-CleanRunner {
     <#
-    全新安装和卸载后都要求真实 HKCU/HKLM、默认目录、协议、固定快捷方式和正式数据根保持干净；
-    正式数据根存在时拒绝继续，保证验收只在干净 runner 上执行且隔离启动有可比较基线。
+    After fresh install and uninstall, real HKCU/HKLM, default directory, protocol, fixed shortcuts and production data root must stay clean;
+    refuse to continue when the production data root exists, ensuring acceptance runs only on a clean runner with a comparable isolation baseline.
     @author kongweiguang
     #>
     param([switch]$RequireFormalRootAbsent)
 
     foreach ($hive in @('HKCU', 'HKLM')) {
         $entries = @(Get-InstalledKerminal -Hive $hive)
-        # 空列表正是预检成功条件；只在失败时构建属性诊断，避免严格模式拒绝空列表。
+        # An empty list is exactly the preflight success condition; build property diagnostics only on failure, avoiding strict mode rejecting an empty list.
         if ($entries.Count -gt 0) {
             throw "${hive} 仍有 Kerminal 卸载项：$($entries.KeyPath -join ', ')"
         }
@@ -653,7 +653,7 @@ function Assert-CleanRunner {
     Assert-True (-not (Test-Path -LiteralPath $script:DefaultInstallDir)) "默认安装目录仍存在：$script:DefaultInstallDir"
     Assert-True (-not (Test-Path -LiteralPath $script:ProtocolKey)) "协议键仍存在：$script:ProtocolKey"
     Assert-True (-not (Test-Path -LiteralPath $script:ManufacturerKey)) "厂商键仍存在：$script:ManufacturerKey"
-    # 一个干净 runner 不应预置这三个固定快捷方式；安装/卸载后也必须回到不存在状态。
+    # A clean runner should not preset these three fixed shortcuts; after install/uninstall they must also return to absent.
     foreach ($shortcut in @(Get-KerminalShortcutPaths)) {
         Assert-True (-not (Test-Path -LiteralPath $shortcut)) "快捷方式仍存在：$shortcut"
     }
@@ -667,7 +667,7 @@ function Assert-CleanRunner {
 
 function Remove-DirectoryWithRetry {
     <#
-    Windows 进程退出后句柄可能短暂滞留；有限重试避免把正常的回收延迟当成残留。
+    Windows process handles may linger briefly after exit; limited retries avoid treating normal reclamation delay as residue.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$Path, [int]$Attempts = 8)
@@ -686,7 +686,7 @@ function Remove-DirectoryWithRetry {
 
 function Get-DirectorySnapshot {
     <#
-    记录数据根内相对路径、类型和文件摘要；安装前后逐项比较，证明安装器不读取也不改写用户数据。
+    Record relative paths, types and file digests inside the data root; compare item by item before and after install, proving the installer neither reads nor rewrites user data.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -705,7 +705,7 @@ function Get-DirectorySnapshot {
 
 function Format-DirectorySnapshot {
     <#
-    用稳定文本序列化快照，避免只比较对象引用或属性枚举顺序造成假通过。
+    Serialize snapshots with stable text, avoiding false passes from comparing object references or property enumeration order.
     @author kongweiguang
     #>
     param([object[]]$Snapshot)
@@ -722,7 +722,7 @@ function Format-DirectorySnapshot {
 
 function Assert-DirectorySnapshotUnchanged {
     <#
-    安装器不得因用户数据状态中止，也不得在安装阶段改写数据根；前后完整快照一致才放行。
+    The installer must not abort due to user data state nor rewrite the data root during installation; only identical full snapshots before and after pass.
     @author kongweiguang
     #>
     param(
@@ -739,7 +739,7 @@ function Assert-DirectorySnapshotUnchanged {
 
 function Seed-FormalRootData {
     <#
-    只在干净 runner 的正式数据根放置 legacy 或 blocked 夹具，验证安装器完全不因用户数据状态中止或改写。
+    Place legacy or blocked fixtures in the production data root only on a clean runner, verifying the installer neither aborts nor rewrites because of user data state.
     @author kongweiguang
     #>
     param(
@@ -753,7 +753,7 @@ function Seed-FormalRootData {
     if ($Kind -eq 'legacy') {
         Copy-Item -LiteralPath $FixtureSettings -Destination (Join-Path $root 'settings.toml') -Force
     } else {
-        # 未来格式标记必须真实触发 RecoveryRequired/blocked；外国 sentinel 同时证明 dry-run 和安装器都不会改写它。
+        # The future format marker must really trigger RecoveryRequired/blocked; the foreign sentinel also proves neither dry-run nor the installer rewrites it.
         $marker = Join-Path $root '.kerminal-format.toml'
         [IO.File]::WriteAllText($marker, "data_format = 5`nmigration_contract = 6`n", [Text.UTF8Encoding]::new($false))
         $sentinel = Join-Path $root 'sentinel.txt'
@@ -765,7 +765,7 @@ function Seed-FormalRootData {
 
 function Remove-FormalRootDataFixture {
     <#
-    只清理本次验收创建的正式数据根夹具；清理失败进入统一错误列表，避免残留正式数据。
+    Only clean the production data root fixture created by this acceptance; cleanup failures go into the unified error list, avoiding leftover production data.
     @author kongweiguang
     #>
     if (-not $script:FormalRootFixtureOwned) { return }
@@ -780,7 +780,7 @@ function Remove-FormalRootDataFixture {
 
 function Get-KerminalShortcutPaths {
     <#
-    安装器固定写桌面和开始菜单三处快捷方式；预检、清理和回读共用一张表，避免路径漂移。
+    The installer always writes three fixed shortcuts (desktop and Start menu); preflight, cleanup and readback share one table, avoiding path drift.
     @author kongweiguang
     #>
     $programs = [Environment]::GetFolderPath('Programs')
@@ -793,7 +793,7 @@ function Get-KerminalShortcutPaths {
 
 function Get-ShortcutTargetPath {
     <#
-    只读取 .lnk 的真实目标用于归属判断；缺失、损坏或无法解析时返回 null，绝不凭文件名删除。
+    Read only the .lnk's real target for ownership checks; return null when missing, corrupt or unparseable, never deleting by file name.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -814,8 +814,8 @@ function Get-ShortcutTargetPath {
 
 function Remove-Installation {
     <#
-    卸载器之外再做按归属的防御性清理：只有注册表值仍指向本次安装目录时才删除；
-    同时回收进程、快捷方式和残留目录，确保下一次场景从干净 HKCU 开始。
+    Besides the uninstaller, do ownership-based defensive cleanup: delete only when registry values still point at this install directory;
+    also reclaim processes, shortcuts and leftover directories, ensuring the next scenario starts from a clean HKCU.
     @author kongweiguang
     #>
     param(
@@ -874,7 +874,7 @@ function Remove-Installation {
     foreach ($shortcut in @(Get-KerminalShortcutPaths)) {
         if (-not (Test-Path -LiteralPath $shortcut)) { continue }
         $target = Get-ShortcutTargetPath -Path $shortcut
-        # 只删除指向本次安装目录的快捷方式；clean runner 预检已保证同名项不是用户已有环境。
+        # Delete only shortcuts pointing at this install directory; the clean runner preflight already ensured same-named items are not pre-existing user environment.
         if ([string]::IsNullOrWhiteSpace($target) -or -not (Test-PathUnder -Path $target -Root $installDirFull)) {
             $script:CleanupErrors.Add("$Label 快捷方式目标不属于安装目录，未删除：$shortcut -> $target")
             continue
@@ -885,7 +885,7 @@ function Remove-Installation {
             $script:CleanupErrors.Add("$Label 删除快捷方式失败：$($_.Exception.Message)")
             continue
         }
-        # 删除后回读；只要文件仍在就说明删除未生效，不能用目标归属掩盖残留。
+        # Read back after deletion; if the file still exists deletion did not take effect, and target ownership cannot mask the residue.
         if (Test-Path -LiteralPath $shortcut) {
             $remainingTarget = Get-ShortcutTargetPath -Path $shortcut
             $script:CleanupErrors.Add("$Label 快捷方式删除后仍存在：$shortcut -> $remainingTarget")
@@ -912,7 +912,7 @@ function Remove-Installation {
 
 function Find-MigrationBackupSettings {
     <#
-    迁移备份目录名是 UUID；只按受控相对路径 before/managed/settings.toml 查找，不猜测其他结构。
+    The migration backup directory name is a UUID; look it up only by the controlled relative path before/managed/settings.toml, without guessing other structures.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$DataRoot)
@@ -928,7 +928,7 @@ function Find-MigrationBackupSettings {
 
 function Test-FormatMarker {
     <#
-    迁移标记是事务最后提交项，必须匹配当前数据格式和迁移契约，不能把旧契约当作升级成功。
+    The migration marker is the transaction's last commit item and must match the current data format and migration contract; an old contract cannot count as upgrade success.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$DataRoot)
@@ -944,7 +944,7 @@ function Test-FormatMarker {
 
 function Test-MigrationBackup {
     <#
-    同时核对 active.json 已提交、settings.toml 的 before 摘要和真实备份字节；三者一致才证明可恢复。
+    Also check active.json is committed, the settings.toml before digest and the real backup bytes; all three agreeing proves recoverability.
     @author kongweiguang
     #>
     param(
@@ -971,7 +971,7 @@ function Test-MigrationBackup {
 
 function Test-SettingsReadback {
     <#
-    迁移后设置仍保留用户可区分的非默认值，才说明读取的是合成旧配置而不是重置为默认。
+    Settings after migration still keep user-distinguishable non-default values, showing the synthetic legacy config was read rather than reset to defaults.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$DataRoot)
@@ -993,7 +993,7 @@ function Test-SettingsReadback {
 
 function Test-FirstFrame {
     <#
-    从隔离根内独立的启动标记核对首帧和启动身份，不能用插件配置存在或进程存活代替首帧。
+    Check the first frame and startup identity from an independent startup marker inside the isolated root; plugin config presence or process liveness cannot substitute for the first frame.
     @author kongweiguang
     #>
     param([Parameter(Mandatory = $true)][string]$DataRoot)
@@ -1009,7 +1009,7 @@ function Test-FirstFrame {
 
 function Copy-EvidenceFile {
     <#
-    证据只复制存在的小文件；失败路径也不因为缺少某个文件而掩盖原始错误。
+    Copy only small files that exist as evidence; failure paths also do not mask the original error for a missing file.
     @author kongweiguang
     #>
     param([string]$Source, [string]$Destination)
@@ -1021,7 +1021,7 @@ function Copy-EvidenceFile {
 
 function Copy-AppEvidence {
     <#
-    在删除隔离根前保存 marker、迁移 journal、备份、设置、日志和首帧状态；同时覆盖成功和失败路径。
+    Save marker, migration journal, backup, settings, logs and first-frame state before deleting the isolated root; cover both success and failure paths.
     @author kongweiguang
     #>
     param(
@@ -1074,8 +1074,8 @@ function Copy-AppEvidence {
 
 function Start-AcceptanceApp {
     <#
-    只启动新版：用 LOCALAPPDATA 下的短隔离根和合成 0.3 settings，验证 marker、真实备份、
-    设置读回和首帧；关闭或强制回收后确认没有同目录子进程，并删除隔离根。
+    Only start the new version: use a short isolated root under LOCALAPPDATA with synthetic 0.3 settings to verify the marker, real backup,
+    settings readback and first frame; after closing or force reclaiming, confirm no same-directory child processes and delete the isolated root.
     @author kongweiguang
     #>
     param(
@@ -1143,7 +1143,7 @@ function Start-AcceptanceApp {
             foreach ($name in $saved.Keys) {
                 $value = $saved[$name]
                 if ($null -eq $value) {
-                    # 恢复缺失变量时必须删除；$null 赋值在 Windows 上会留下空字符串并继续传给子进程。
+                    # Restoring a missing variable requires deletion; assigning $null on Windows leaves an empty string passed on to child processes.
                     Remove-Item "Env:$name" -ErrorAction SilentlyContinue
                 } else {
                     [Environment]::SetEnvironmentVariable($name, $value, 'Process')
@@ -1173,7 +1173,7 @@ function Start-AcceptanceApp {
             throw "等待新版启动/迁移超时：marker=$markerValid backup=$backupValid settings=$settingsValid firstFrame=$firstFrame lastError=$lastError"
         }
 
-        # 首帧后保留短暂宽限期：应用自行提前退出说明启动验证没有稳定完成，即使退出码为 0 也据实失败。
+        # Keep a short grace period after the first frame: an app exiting early on its own means startup validation did not stably complete, and even exit code 0 fails honestly.
         Start-Sleep -Milliseconds 1000
         if ($process.HasExited) {
             throw "Kerminal 首帧后自行提前退出（exit=$($process.ExitCode)），不能判定为正常启动。stderr: $(Get-CompletedText $stderrTask)"
@@ -1186,7 +1186,7 @@ function Start-AcceptanceApp {
             if ($process.WaitForExit(20000)) { $exitMode = 'close-message' }
         }
         if (-not $process.HasExited) {
-            # 关闭消息超时或没有主窗口时才强制回收；显式标记 forced-timeout，绝不冒充正常关闭。
+            # Force reclaim only when the close message times out or there is no main window; mark forced-timeout explicitly, never posing as normal close.
             $forced = $true
             $exitMode = 'forced-timeout'
             try { $process.Kill($true) } catch { }
@@ -1195,10 +1195,10 @@ function Start-AcceptanceApp {
         if (-not $process.HasExited) { throw "Kerminal 进程未能回收：PID $($process.Id)" }
         if ($exitMode -eq 'running') {
             if (-not $closed) {
-                # 没有可用的关闭通道就自行退出，仍属自发退出，不能按正常关闭记录。
+                # Without a usable close channel the app exited on its own, still a self-initiated exit and cannot be recorded as normal close.
                 throw "Kerminal 在关闭请求前后自行退出（exit=$($process.ExitCode)），不能判定为正常启动。stderr: $(Get-CompletedText $stderrTask)"
             }
-            # 关闭请求已送达，进程在等待边界后完成退出；同样属于关闭消息路径。
+            # The close request was delivered and the process finished exiting after the wait boundary; this also belongs to the close-message path.
             $exitMode = 'close-message'
         }
         $exitCode = $process.ExitCode
@@ -1242,7 +1242,7 @@ function Start-AcceptanceApp {
         $script:CaseRoot = $null
         return $result
     } catch {
-        # Process.Start 可能在建进程前失败，此时 HasExited 本身不可用；按可查询状态安全回收。
+        # Process.Start may fail before creating the process, when HasExited is unavailable; reclaim safely by queryable state.
         if ($null -ne $process) {
             try {
                 if (-not $process.HasExited) {
@@ -1261,7 +1261,7 @@ function Start-AcceptanceApp {
 
 function Invoke-Step {
     <#
-    每个安装/启动场景独立记录耗时和失败原因，顶层仍统一清理；报告不依赖控制台文本。
+    Each install/start scenario records its own duration and failure reason; the top level still cleans up uniformly, and the report does not depend on console text.
     @author kongweiguang
     #>
     param(
@@ -1291,7 +1291,7 @@ function Invoke-Step {
 
 function Save-Report {
     <#
-    报告和摘要最后写，确保即使失败也留下安装路径、注册表、隔离根和清理错误。
+    Write the report and summary last, ensuring even failures leave install path, registry, isolated root and cleanup errors.
     @author kongweiguang
     #>
     $script:Report.endedAt = (Get-Date).ToUniversalTime().ToString('o')
@@ -1310,7 +1310,7 @@ function Save-Report {
     $lines.Add("- Old installer: $($script:Report.installers.old.version) SHA-256 ``$($script:Report.installers.old.sha256)``")
     if ($null -ne $script:Report.scenarios.fresh) {
         $lines.Add("- Fresh install: ``$($script:Report.scenarios.fresh.InstallLocation)`` version $($script:Report.scenarios.fresh.DisplayVersion); protocol and HKCU verified")
-        # 描述文案由安装器模板决定；原样展示便于区分功能指向通过和上游文案缺陷。
+        # The description text is decided by the installer template; showing it verbatim distinguishes functional target pass from the upstream copy defect.
         if ($null -ne $script:Report.scenarios.fresh.PSObject.Properties['ProtocolDescription']) {
             $lines.Add("- Protocol description: ``$($script:Report.scenarios.fresh.ProtocolDescription)``")
         }
@@ -1336,7 +1336,7 @@ function Save-Report {
         if ($app.Contains('staleCleanupVerified')) {
             $lines.Add("- Passive stale cleanup: first startup removed $($app.stagedFilesBeforeLaunch.Count) staged main binary file(s)")
         }
-        # 明确区分关闭消息正常退出与超时强制回收，避免把强杀记录成正常关闭。
+        # Clearly distinguish normal exit via close message from timeout forced reclamation, avoiding recording a forced kill as normal close.
         $lines.Add("- New app shutdown: mode=$($app.exitMode) exit=$($app.exitCode) forced=$($app.forcedTermination)")
         $lines.Add("- Migrated settings SHA-256: ``$($app.migratedSettingsSha256)``; original ``$($app.originalSettingsSha256)``")
     }
@@ -1355,7 +1355,7 @@ function Save-Report {
     }
 }
 
-# 安装器只能来自已验摘要的独立暂存目录；可信 harness 检出和 harness 工作目录都不再混入下载内容。
+# Installers may only come from the digest-verified separate staging directory; neither the trusted harness checkout nor the harness working directory mixes in downloaded content.
 $workRoot = New-EmptyDirectory -Path $WorkRoot
 New-Directory -Path $script:EvidenceRoot
 $script:InstallEvidence = New-EmptyDirectory -Path $script:InstallEvidence
@@ -1413,12 +1413,12 @@ $script:Report = [ordered]@{
 }
 
 try {
-    # 安装器已与用户数据预检解耦，不再读取 KERMINAL_CONFIG_ROOT；仍真正移除变量，避免后续子进程继承外部数据根。
+    # The installer is already decoupled from user data preflight and no longer reads KERMINAL_CONFIG_ROOT; still really remove the variable, avoiding later child processes inheriting an external data root.
     Remove-Item Env:KERMINAL_CONFIG_ROOT -ErrorAction SilentlyContinue
 
     Invoke-Step -Name 'preflight' -Action {
         Assert-CleanRunner -RequireFormalRootAbsent
-        # 空字符串也会进入子进程环境；确认变量确实不存在，保持验收环境与默认数据根一致。
+        # An empty string also enters the child process environment; confirm the variable truly does not exist, keeping the acceptance environment aligned with the default data root.
         Assert-True ($null -eq [Environment]::GetEnvironmentVariable('KERMINAL_CONFIG_ROOT', 'Process')) 'KERMINAL_CONFIG_ROOT 必须真正移除，避免继承外部数据根'
         [ordered]@{ clean = $true; defaultInstallDir = $script:DefaultInstallDir }
     } | Out-Null
@@ -1477,8 +1477,8 @@ try {
         Assert-True (-not [string]::IsNullOrWhiteSpace($oldPath)) '旧版安装器未写 InstallLocation'
         Assert-True (Test-PathEqual -Path $oldPath -Expected $script:DefaultInstallDir) "旧版安装路径 $oldPath 与当前用户默认路径 $script:DefaultInstallDir 不一致"
         $entry = Assert-Installation -ExpectedVersion $ExpectedOldVersion -ExpectedPath $oldPath -RequireProtocol:$false -RequireShippedResources:$false -VerifyManufacturerKey:$false
-        # old-install 自身不启动旧版应用；若旧安装器仍自动拉起，只终止本安装目录的进程。
-        # 后续运行中锁定场景才会在独立隔离根下短暂启动旧版，不执行旧版完整应用验收。
+        # old-install itself does not start the legacy app; if the old installer still auto-launches it, terminate only processes under this install directory.
+        # Only the later running-lock scenario briefly starts the legacy version under an isolated root, without running legacy full app acceptance.
         $stoppedCount = [int](Stop-KerminalProcessesForPath -ExecutablePath (Join-Path $oldPath $script:ExeName))
         return [ordered]@{
             path             = $oldPath
@@ -1500,7 +1500,7 @@ try {
         $process = $null
         $stepResult = $null
         try {
-            # 只有旧版子进程继承隔离根；Start-Process 返回后立即恢复，避免安装器或后续步骤继承该目录。
+            # Only the legacy child process inherits the isolated root; restore immediately after Start-Process returns, avoiding the installer or later steps inheriting that directory.
             try {
                 [Environment]::SetEnvironmentVariable('KERMINAL_CONFIG_ROOT', $dataRoot, 'Process')
                 $process = Start-Process -FilePath $exePath -WorkingDirectory $oldPath -PassThru
@@ -1516,7 +1516,7 @@ try {
             Wait-For -Description '旧版主程序进入运行状态' -TimeoutSeconds 15 -Condition {
                 return (-not $process.HasExited -and $null -ne (Get-Process -Id $process.Id -ErrorAction SilentlyContinue))
             }
-            # Windows Server 上给旧版主窗口和镜像句柄留出稳定化时间，确认它没有启动后立即退出。
+            # On Windows Server give the legacy main window and image handles time to stabilize, confirming it does not exit immediately after launch.
             Start-Sleep -Seconds 2
             Assert-True (-not $process.HasExited) "旧版主程序在 passive 安装前已退出：PID $($process.Id)"
             $oldExeHash = Get-Sha256Hex -Path $exePath
@@ -1560,7 +1560,7 @@ try {
             return (@(Get-KerminalProcessesForPath -ExecutablePath $exePath).Count -eq 0)
         }
 
-        # 只共享读取，拒绝后续写入和删除；finally 确保任何断言失败都不会留下句柄。
+        # Share only read, denying later writes and deletes; finally ensures no assertion failure leaves a handle open.
         $handle = [IO.File]::Open($exePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
         $stepResult = $null
         try {
@@ -1620,8 +1620,8 @@ try {
         $oldPath = [string]$script:Report.scenarios.old.path
         $exePath = Join-Path $oldPath $script:ExeName
 
-        # 已有的 /S 升级断言保持不变；这里清理并重装旧版，让 C 仍是真实的 old -> new /P 升级，
-        # 且紧邻首次启动验证，中间没有其他安装器提前清走 .stale 证据。
+        # Existing /S upgrade assertions stay unchanged; here clean up and reinstall the legacy version so C is a real old -> new /P upgrade,
+        # adjacent to first-start validation with no other installer clearing .stale evidence in between.
         Remove-Installation -InstallDir $oldPath -Label 'passive-share-delete-old-reset'
         Assert-NoCleanupErrors
         Assert-CleanRunner -RequireFormalRootAbsent
@@ -1636,13 +1636,13 @@ try {
             return (@(Get-KerminalProcessesForPath -ExecutablePath $exePath).Count -eq 0)
         }
 
-        # 共享读取和删除、但不共享写入，模拟 AV/Defender 或内核 SEC_IMAGE 读句柄。
+        # Share read and delete but not write, simulating AV/Defender or a kernel SEC_IMAGE read handle.
         $handle = [IO.File]::Open($exePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
         $stepResult = $null
         try {
             $oldExeHash = Get-Sha256Hex -Path $exePath
             Assert-True ($oldExeHash -eq [string]$script:Report.scenarios.old.exeSha256) 'passive 场景重装的旧版主程序摘要与 old-install 不一致'
-            # 同样捕获结构化结果以便记录耗时，但此处立即要求退出码 0，没有放宽成功判定。
+            # Also capture the structured result to record duration, but immediately require exit code 0 here, without relaxing the success criterion.
             $installer = Invoke-Installer -Path $NewInstaller -Arguments @('/P') -AllowNonZeroExit -Label 'passive-share-delete-lock-stages-and-upgrades' -TimeoutSeconds 120
             Assert-True ($installer.exitCode -eq 0) "共享删除锁应允许暂存并完成升级，实际退出码：$($installer.exitCode)；stderr: $($installer.stderr)"
             Assert-True ($installer.timedOut -eq $false) '共享删除锁升级不能因模态对话框而超时'

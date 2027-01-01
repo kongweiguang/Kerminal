@@ -1,34 +1,33 @@
 #!/usr/bin/env python3
-"""Kerminal 右栏同 Tab 分屏切换的 Linux 原生外部验收（最小可行版）。
+"""Linux-native external acceptance for switching the Kerminal right-rail same-Tab split view (minimal viable version).
 
-整个控制器、Xvfb 和被测应用运行在同一个 bubblewrap --unshare-all 命名空间内：
-/tmp 是私有 tmpfs，X socket 不落到宿主文件系统；私有 PID 命名空间随控制器退出
-回收全部后代。控制器用外部 XTest 发送真实鼠标/键盘事件，在两个 pane 键入无敏感
-marker，再用只读 command.sqlite 证明同一 Tab 的不同 pane/session。截图在签名与
-尺寸之外还做逐像素内容门禁（拒绝纯黑/纯色/均匀/透明帧）；右栏内容本身不由
-整屏哈希或区域裁剪证明，只作为人工判断材料，不把 sqlite、进程内事件或截图
-哈希任一单项说成视觉通过。
+The whole controller, Xvfb and the app under test run in the same bubblewrap --unshare-all namespace:
+/tmp is a private tmpfs and the X socket never lands on the host filesystem; the private PID namespace reclaims all descendants
+when the controller exits. The controller sends real mouse/keyboard events via external XTest, types non-sensitive markers in two panes,
+then uses read-only command.sqlite to prove the same Tab has different pane/session. Screenshots, besides signature and
+size, also pass a per-pixel content gate (rejecting pure black/solid/uniform/transparent frames); the right-rail content itself is not proven
+by whole-screen hashes or region crops, only provided as manual review material, and no single item (sqlite, in-process events or screenshot
+hash) is claimed as visual pass.
 
-模式与副作用（如实口径）：
-    --plan  纯 JSON 计划打印，无副作用。
-    --check 静态依赖检查，并真实执行一次 bubblewrap --unshare-all 命名空间探针
-            （内部运行 /usr/bin/python3 -I）；不启动 GUI、不启动应用、不建 run root。
-            探针实测：pid-1 是本脚本启动的 bwrap、能力已清零、/home 与 /mnt 不可见、
-            /tmp 为私有挂载、用户命名空间已建立，并真实执行一次 127.0.0.1 回环
-            TCP 自连（bind/listen/connect/accept/echo，逐级限时、逐项关闭）。
-            bind 成功不等于回环可用——新网络命名空间里 lo 默认 DOWN，必须完整
-            自连成功；任一项未被证明即 NO-GO，不弱化网络隔离、不假装已验证。
-    --run   完整实现，但被同一套前置门禁约束；任何门禁不可证明即失败关闭。
-    --inner 仅供宿主启动器调用；控制器先用 /proc 证据证明自己运行在本脚本
-            启动的 bwrap 命名空间里（pid-1 即 bwrap 且带 --unshare-all、cmdline
-            携带本轮唯一 run id、CapEff 为零、/tmp 私有、/home 与 /mnt 不可见），
-            证明不了就拒绝启动 Xvfb 或应用（在宿主直接执行 --inner 必然失败关闭）。
-            注意 procfs 由最内层 PID namespace 挂载时 NSpid 只显示单层，这属于
-            正常形态（已在 Linux 5.15 + bwrap 0.6.1 实测），不作为门禁依据。
+Modes and side effects (stated honestly):
+    --plan  Print a pure JSON plan, with no side effects.
+    --check Static dependency check, plus one real bubblewrap --unshare-all namespace probe
+            (runs /usr/bin/python3 -I inside); starts no GUI, no app, and creates no run root.
+            Probe measurements: pid-1 is the bwrap launched by this script, capabilities are cleared, /home and /mnt are invisible,
+            /tmp is a private mount, a user namespace is established, and one real 127.0.0.1 loopback
+            TCP self-connect runs (bind/listen/connect/accept/echo, each stage timed and each closed item by item).
+            bind success does not mean loopback works -- lo defaults to DOWN in a new network namespace, so a full
+            self-connect must succeed; any unproven item is NO-GO, without weakening network isolation or pretending it was verified.
+    --run   Full implementation, constrained by the same precondition gates; any unprovable gate fails closed.
+    --inner Only called by the host launcher; the controller first uses /proc evidence to prove it runs in the bwrap namespace
+            launched by this script (pid-1 is bwrap with --unshare-all, cmdline carries this run's unique run id,
+            CapEff is zero, /tmp is private, /home and /mnt are invisible); if unprovable, refuse to start Xvfb or the app (running --inner directly on the host always fails closed).
+            Note: when procfs is mounted by the innermost PID namespace, NSpid shows only a single level, which is a
+            normal shape (measured on Linux 5.15 + bwrap 0.6.1), not used as a gate basis.
 
-run root（含全部截图证据）始终保留供人工复核；不提供自动删除。
+The run root (including all screenshot evidence) is always kept for manual review; no automatic deletion is provided.
 
-用法：
+Usage:
     python3 right-rail-split-linux-native.py --plan
     python3 right-rail-split-linux-native.py --check [--app /abs/path/kerminal-desktop]
     python3 right-rail-split-linux-native.py --run --app /abs/path/kerminal-desktop
@@ -59,10 +58,10 @@ from dataclasses import dataclass, field
 from typing import Iterable, Optional
 from urllib.parse import quote
 
-# pwd 只在 Linux 存在；--plan 与纯单测必须能在任意平台运行，因此延迟导入。
+# pwd exists only on Linux; --plan and pure unit tests must run on any platform, so import lazily.
 try:
     import pwd as pwd_module
-except ImportError:  # pragma: no cover - Windows 无 pwd，属预期
+except ImportError:  # pragma: no cover - no pwd on Windows, as expected
     pwd_module = None
 
 SCHEMA_VERSION = 1
@@ -79,10 +78,10 @@ QUIT_TIMEOUT_SECONDS = 15.0
 SANDBOX_TIMEOUT_SECONDS = 300.0
 PROCESS_TERM_TIMEOUT_SECONDS = 5.0
 PROCESS_KILL_TIMEOUT_SECONDS = 2.0
-# 像素内容门禁阈值与 crates/kerminal-desktop/tests/acceptance/settings_acceptance/
-# workbench_right_rail_split_switch.rs 的 PixelContentEvidence 同源：
-# 全黑帧、纯色帧、均匀渐变帧的 distinct RGB 或亮度跨度都低于阈值，据此拒绝。
-# 阈值是防伪门禁而不是"看到目标"的证据；右栏内容仍需人工复核截图。
+# Pixel content gate thresholds share the same source as crates/kerminal-desktop/tests/acceptance/settings_acceptance/
+# workbench_right_rail_split_switch.rs's PixelContentEvidence:
+# all-black, solid-color and uniform-gradient frames have distinct RGB or luminance span below the thresholds and are rejected accordingly.
+# Thresholds are an anti-forgery gate, not evidence of seeing the target; right-rail content still needs manual screenshot review.
 PIXEL_MIN_DISTINCT_RGB = 8
 PIXEL_MIN_LUMA_RANGE = 8
 CURRENT_TIME = 0
@@ -93,7 +92,7 @@ KEY_CTRL = 0xFFE3
 KEY_ALT = 0xFFE9
 KEY_SHIFT = 0xFFE1
 
-# 只键入验收 marker 需要的字符；无法用当前 XKB 两级映射表示的字符直接失败关闭。
+# Type only the characters the acceptance marker needs; characters not representable by the current XKB two-level mapping fail closed directly.
 CHAR_KEYSYMS = {
     " ": "space",
     "_": "underscore",
@@ -103,7 +102,7 @@ CHAR_KEYSYMS = {
     ":": "colon",
 }
 
-# 同时兼容左右和上下分屏：A 偏左上、B 偏右下，两种方向都会落在不同 pane。
+# Support both left-right and top-bottom splits: A sits upper-left, B sits lower-right, so both directions land in different panes.
 PANE_A_POINT = (0.30, 0.35)
 PANE_B_POINT = (0.62, 0.65)
 
@@ -117,20 +116,20 @@ BASE_ENVIRONMENT = {
 
 
 class AcceptanceError(RuntimeError):
-    """只携带固定阶段信息，不把路径、命令正文或环境值拼进外部错误。"""
+    """Carry only fixed stage information; never splice paths, command text or environment values into external errors."""
 
 
 class PreflightError(AcceptanceError):
-    """静态前置条件不满足；此时不创建 display、不启动应用、不读取用户数据。"""
+    """A static precondition is unmet; no display is created, no app started, no user data read."""
 
 
 class CleanupError(AcceptanceError):
-    """清理没有完全证明结束；保留原始错误并报告残余对象。"""
+    """Cleanup was not fully proven complete; keep the original error and report residual objects."""
 
 
 @dataclass
 class PixelStats:
-    """PNG 像素统计结果：不透明样本、不同 RGB 数与亮度跨度，用于防伪门禁。"""
+    """PNG pixel statistics: opaque samples, distinct RGB count and luminance span, used for the anti-forgery gate."""
 
     opaque_samples: int
     total_samples: int
@@ -140,7 +139,7 @@ class PixelStats:
 
 @dataclass
 class ScreenshotRecord:
-    """截图证据记录；regionStats 携带右栏假定区域的门禁统计。"""
+    """Screenshot evidence record; regionStats carries the gate statistics for the assumed right-rail region."""
 
     file_host: str
     sha256: str
@@ -152,7 +151,7 @@ class ScreenshotRecord:
 
 @dataclass
 class DependencyReport:
-    """只读依赖探测结果，供静态检查和最终报告复用。"""
+    """Read-only dependency probe result, reused by the static check and the final report."""
 
     ready: bool = False
     blockers: list[str] = field(default_factory=list)
@@ -167,14 +166,14 @@ class DependencyReport:
     sqlite_version: str = ""
 
     def blocker(self, message: str) -> None:
-        """阻塞项去重，避免同一缺失依赖重复出现。"""
+        """Deduplicate blockers so the same missing dependency does not repeat."""
         if message not in self.blockers:
             self.blockers.append(message)
 
 
 @dataclass
 class RunPaths:
-    """所有可写路径都锚定在本次独占 run root 内，便于清理时逐项核验。"""
+    """All writable paths are anchored inside this run's exclusive run root, for item-by-item verification during cleanup."""
 
     root: pathlib.Path
     home: pathlib.Path
@@ -193,7 +192,7 @@ class RunPaths:
 
 @dataclass
 class WindowInfo:
-    """真实 X11 顶层窗口身份和尺寸；后续点击都以该几何为基准。"""
+    """Real X11 top-level window identity and size; later clicks are based on this geometry."""
 
     window_id: int
     title: str
@@ -204,7 +203,7 @@ class WindowInfo:
 
 
 class XWindowAttributes(ctypes.Structure):
-    """Xlib 的 XWindowAttributes 布局；只需要 map_state 与客户端尺寸。"""
+    """Xlib XWindowAttributes layout; only map_state and client size are needed."""
 
     _fields_ = [
         ("x", ctypes.c_int),
@@ -240,7 +239,7 @@ def _run(
     timeout: float = 15.0,
     cwd: Optional[pathlib.Path] = None,
 ) -> subprocess.CompletedProcess[str]:
-    """只执行有界、无 shell 的 argv；超时由调用方转换成固定错误。"""
+    """Run only bounded, shell-free argv; timeouts are converted into a fixed error by the caller."""
     return subprocess.run(
         argv,
         env=env,
@@ -255,28 +254,28 @@ def _run(
 
 
 def _which(tool: str) -> str:
-    """返回工具绝对路径；PATH 只用于静态定位，运行沙箱会重建环境。"""
+    """Return the tool's absolute path; PATH is only used for static location, the runtime sandbox rebuilds the environment."""
     found = shutil.which(tool)
     return os.path.abspath(found) if found else ""
 
 
-# PNG 门禁的输入上限：scrot 只产出 1600x1000 的截图，留出余量后拒绝畸形大图，
-# 防止伪造 PNG 声称的尺寸或巨量 IDAT 在解码阶段消耗无界内存。
+# Input upper bound for the PNG gate: scrot only produces 1600x1000 screenshots, with headroom to reject malformed large images,
+# preventing forged PNG-claimed dimensions or huge IDAT from consuming unbounded memory during decoding.
 PNG_MAX_INPUT_BYTES = 16 * 1024 * 1024
 PNG_MAX_DIMENSION = 4096
-# 解压输出预算 = 完整原始扫描线数据（每行 1 字节 filter），任何超出都是炸弹。
+# Decompressed output budget = full raw scanline data (1 filter byte per row); anything beyond is a bomb.
 PNG_MAX_RAW_BYTES = PNG_MAX_DIMENSION * (PNG_MAX_DIMENSION * 4 + 1)
 
 
 def _decode_png_pixels(data: bytes) -> tuple[int, int, list[list[tuple[int, ...]]]]:
-    """用纯标准库解码 8-bit 非交错 RGB(A)/调色板 PNG，返回尺寸与逐像素 RGBA。
+    """Decode 8-bit non-interlaced RGB(A)/palette PNG with only the standard library, returning size and per-pixel RGBA.
 
-    只接受 scrot 实际产出的格式组合（color type 2/3/6、bit depth 8、无隔行）；
-    其他组合直接失败关闭，绝不把解码不了的截图当作已验证证据。透明度必须被
-    正确解析而不是当成不透明：调色板读取 tRNS 逐项 alpha（缺失按 255），真彩
-    tRNS 与 16-bit 只拒绝该帧，不猜测近似值。半透明像素保留真实 alpha，由
-    _pixel_stats 只把 alpha==255 计入不透明样本。输入与解压输出都有硬上限，
-    畸形 PNG 在解码阶段就被拒绝，不会消耗无界内存。
+    Only accept the format combinations scrot actually produces (color type 2/3/6, bit depth 8, no interlacing);
+    other combinations fail closed directly, never treating an undecodable screenshot as verified evidence. Transparency must be
+    parsed correctly rather than treated as opaque: palette reads tRNS for per-entry alpha (255 when missing), truecolor
+    tRNS and 16-bit only reject that frame, without guessing approximations. Semi-transparent pixels keep real alpha, and
+    _pixel_stats only counts alpha==255 as opaque samples. Both input and decompressed output have hard limits, so
+    malformed PNGs are rejected at the decoding stage without consuming unbounded memory.
     """
     if len(data) > PNG_MAX_INPUT_BYTES:
         raise AcceptanceError(f"PNG input too large: {len(data)} bytes")
@@ -291,13 +290,13 @@ def _decode_png_pixels(data: bytes) -> tuple[int, int, list[list[tuple[int, ...]
     while position + 8 <= len(data):
         length = int.from_bytes(data[position : position + 4], "big")
         chunk_type = data[position + 4 : position + 8]
-        # 长度本身就在输入里，先拒绝超界长度再切片，避免按伪造长度撑大内存。
+        # The length itself is in the input; reject out-of-range lengths before slicing, avoiding inflated memory from forged lengths.
         if length > len(data) - position - 8:
             raise AcceptanceError("PNG chunk length exceeds input")
         chunk = data[position + 8 : position + 8 + length]
         if chunk_type == b"IHDR":
-            # IHDR 固定 13 字节；长度不足说明是伪造块，直接索引会抛裸 IndexError
-            # 逃出类型化错误边界，所以先校验长度再取字段。
+            # IHDR is fixed at 13 bytes; a shorter length means a forged chunk, and direct indexing would throw a bare IndexError
+            # escaping the typed error boundary, so check the length before reading fields.
             if length < 13:
                 raise AcceptanceError("PNG IHDR chunk is shorter than 13 bytes")
             width = int.from_bytes(chunk[0:4], "big")
@@ -315,15 +314,15 @@ def _decode_png_pixels(data: bytes) -> tuple[int, int, list[list[tuple[int, ...]
         elif chunk_type == b"tRNS":
             trns_seen = True
             if color_type == 3:
-                # 调色板 tRNS：逐项 alpha，短于调色板的尾部条目保持不透明。
+                # Palette tRNS: per-entry alpha; trailing entries shorter than the palette stay opaque.
                 if len(chunk) > len(palette):
                     raise AcceptanceError("PNG tRNS longer than palette")
                 for index, alpha in enumerate(chunk):
                     entry = palette[index]
                     palette[index] = (entry[0], entry[1], entry[2], alpha)
             elif color_type in (2, 6):
-                # 真彩 tRNS 只定义"颜色键"透明，不是逐像素 alpha；门禁不能把它
-                # 当成逐像素透明度，也无法安全近似，遇到就明确拒绝该帧。
+                # Truecolor tRNS only defines color-key transparency, not per-pixel alpha; the gate cannot treat it
+                # as per-pixel transparency and cannot approximate it safely, so reject that frame explicitly.
                 raise AcceptanceError(
                     "truecolor tRNS chroma-key transparency is not supported"
                 )
@@ -347,8 +346,8 @@ def _decode_png_pixels(data: bytes) -> tuple[int, int, list[list[tuple[int, ...]
     try:
         import zlib as zlib_module
 
-        # decompressobj + 显式输出上限：畸形超长数据在预算处失败，而不是把
-        # 解压结果全部驻留内存后再判断。
+        # decompressobj + explicit output limit: malformed oversized data fails at the budget instead of holding
+        # the whole decompressed result in memory before judging.
         decompressor = zlib_module.decompressobj()
         raw = decompressor.decompress(bytes(idat), PNG_MAX_RAW_BYTES + 1)
         if decompressor.unconsumed_tail or len(raw) > PNG_MAX_RAW_BYTES:
@@ -366,11 +365,11 @@ def _decode_png_pixels(data: bytes) -> tuple[int, int, list[list[tuple[int, ...]
     if len(raw) < expected_raw:
         raise AcceptanceError("PNG scanline data is truncated")
     if color_type == 3 and trns_seen is False:
-        pass  # 无 tRNS 的调色板整体不透明，palette 已经按 255 初始化。
+        pass  # A palette without tRNS is fully opaque; palette is already initialized to 255.
     pixels: list[list[tuple[int, ...]]] = []
     previous = [0] * stride
     offset = 0
-    # 每行前置 1 字节 filter；PNG filter 是可逆的，这里逐行还原再取原始通道值。
+    # Each row is prefixed by 1 filter byte; PNG filters are reversible, so restore row by row before taking raw channel values.
     for _ in range(height):
         filter_type = raw[offset]
         line = list(raw[offset + 1 : offset + 1 + stride])
@@ -430,11 +429,11 @@ def _pixel_stats(
     x1: int,
     y1: int,
 ) -> PixelStats:
-    """统计区域内完全不透明样本数、不同 RGB 数与亮度跨度。
+    """Count fully opaque samples, distinct RGB count and luminance span in the region.
 
-    只有 alpha==255 才算不透明：半透明像素的 RGB 是与背景混合前的残留值，
-    按"完全不透明"计入会伪造颜色与亮度跨度（透明门禁的绕过路径）。与
-    Windows 侧 PixelContentEvidence 的 alpha==0 跳过口径对齐并更严格。
+    Only alpha==255 counts as opaque: semi-transparent pixels' RGB are leftover values before blending with the background,
+    and counting them as fully opaque would forge color and luminance span (a bypass path for the transparency gate). Aligns with
+    the Windows-side PixelContentEvidence convention of skipping alpha==0, and is stricter.
     """
     colors: set[tuple[int, ...]] = set()
     opaque = 0
@@ -446,13 +445,13 @@ def _pixel_stats(
         for x in range(max(0, x0), min(len(row), x1)):
             sample = row[x]
             total += 1
-            # 像素统一为 RGBA 四元组；alpha 不足 255 一律不算不透明样本。
+            # Pixels are uniformly RGBA quadruples; alpha below 255 never counts as an opaque sample.
             if len(sample) < 4 or sample[3] != 255:
                 continue
             opaque += 1
             colors.add(sample[:3])
             r, g, b = sample[0], sample[1], sample[2]
-            # 整数亮度近似，避免引入依赖；只用于均匀性判断，不做色彩学声明。
+            # Integer luminance approximation to avoid dependencies; used only for uniformity judgment, not colorimetry claims.
             luma = (r * 299 + g * 587 + b * 114) // 1000
             luma_min = min(luma_min, luma)
             luma_max = max(luma_max, luma)
@@ -465,11 +464,11 @@ def _pixel_stats(
 
 
 def _gate_pixel_stats(stats: PixelStats, label: str) -> None:
-    """拒绝透明、半透明为主、纯黑、纯色与均匀帧；这是防伪门禁，不证明看到了右栏目标。"""
+    """Reject transparent, mostly semi-transparent, pure black, solid-color and uniform frames; an anti-forgery gate that does not prove the right-rail target was seen."""
     if stats.total_samples <= 0:
         raise AcceptanceError(f"screenshot {label} has no pixels in the gated region")
-    # 半透明为主（不透明样本不足一半）直接拒绝：alpha 1..254 的像素不参与
-    # 颜色/亮度统计，避免"几乎不可见的一层内容"被当成真实画面。
+    # Mostly semi-transparent (opaque samples under half) is rejected directly: pixels with alpha 1..254 do not take part in
+    # color/luminance statistics, avoiding a barely visible layer being counted as a real frame.
     if stats.opaque_samples * 2 < stats.total_samples:
         raise AcceptanceError(
             f"screenshot {label} is mostly transparent "
@@ -488,7 +487,7 @@ def _gate_pixel_stats(stats: PixelStats, label: str) -> None:
 
 
 def _real_home() -> pathlib.Path:
-    """从系统账户读取真实 HOME，仅用于拒绝把 run root 放进去，不读取内容。"""
+    """Read the real HOME from the system account, only used to reject placing the run root inside it, without reading content."""
     if pwd_module is not None:
         try:
             return pathlib.Path(pwd_module.getpwuid(os.getuid()).pw_dir).resolve()
@@ -498,7 +497,7 @@ def _real_home() -> pathlib.Path:
 
 
 def _is_within(child: pathlib.Path, parent: pathlib.Path) -> bool:
-    """路径包含判断先 resolve，避免符号链接或 `..` 把写入带回用户目录。"""
+    """Resolve before path containment checks, avoiding symlinks or .. bringing writes back into the user directory."""
     try:
         child.resolve().relative_to(parent.resolve())
         return True
@@ -507,7 +506,7 @@ def _is_within(child: pathlib.Path, parent: pathlib.Path) -> bool:
 
 
 def _repo_root() -> Optional[pathlib.Path]:
-    """脚本被复制到仓库外时返回 None，不把父目录索引失败当成验收失败。"""
+    """Return None when the script is copied outside the repository, without treating a parent-directory index failure as acceptance failure."""
     try:
         return pathlib.Path(__file__).resolve().parents[2]
     except IndexError:
@@ -515,7 +514,7 @@ def _repo_root() -> Optional[pathlib.Path]:
 
 
 def _sha256_file(path: pathlib.Path) -> str:
-    """只读取本次候选二进制并计算指纹，不使用缓存或猜测构建身份。"""
+    """Read only this run's candidate binary and compute its fingerprint, without using caches or guessing the build identity."""
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
@@ -526,7 +525,7 @@ def _sha256_file(path: pathlib.Path) -> str:
 def _load_xlibs(
     report: DependencyReport,
 ) -> tuple[Optional[ctypes.CDLL], Optional[ctypes.CDLL]]:
-    """加载系统 X11/XTest 并显式声明函数签名，避免 ctypes 指针截断。"""
+    """Load system X11/XTest and declare function signatures explicitly, avoiding ctypes pointer truncation."""
     x11_name = ctypes.util.find_library("X11")
     xtst_name = ctypes.util.find_library("Xtst")
     if not x11_name:
@@ -656,10 +655,10 @@ def _load_xlibs(
 
 
 def _sandbox_prefix(bwrap: str, run_root: Optional[pathlib.Path]) -> list[str]:
-    """构造唯一的沙箱挂载形状，让检查和真实运行使用同一套隔离参数。
+    """Build the unique sandbox mount shape so checks and real runs use the same isolation parameters.
 
-    /tmp 是私有 tmpfs，X socket 不会落到宿主；--unshare-all 的 PID 命名空间
-    在控制器退出时由内核回收全部后代。run_root 为 None 时只做只读探针。
+    /tmp is a private tmpfs and the X socket never lands on the host; --unshare-all's PID namespace
+    reclaims all descendants in the kernel when the controller exits. run_root None only does a read-only probe.
     """
     argv = [
         bwrap,
@@ -706,10 +705,10 @@ def _sandbox_prefix(bwrap: str, run_root: Optional[pathlib.Path]) -> list[str]:
     return argv
 
 
-# 沙箱探针注入的内嵌 Python 程序。必须是完整可解析的源码而不是分号拼接的
-# 语句串——历史版本曾把 try/except 写成分号行导致 --check 一启动就 SyntaxError，
-# 纯单测只 mock 了 _run 没有执行这段代码，因此把程序提为常量并用 ast.parse
-# 在单测里直接解析"实际被执行"的这份数据，防止再次出现不可执行探针。
+# Embedded Python program injected by the sandbox probe. It must be complete parsable source, not semicolon-joined
+# statements -- a historical version wrote try/except as a semicolon line, causing --check to fail with SyntaxError on start,
+# and pure unit tests only mocked _run without executing this code, so the program is lifted to a constant and ast.parse
+# parses this actual data directly in unit tests, preventing another non-executable probe.
 SANDBOX_PROBE_PROGRAM = '''\
 import ctypes.util
 import json
@@ -727,7 +726,7 @@ result = {
     "loopbackDetail": "",
 }
 
-# 隔离前提逐项断言；任何一项不成立都直接失败关闭，输出也不会声称 sandbox-ok。
+# Assert each isolation precondition item by item; any unmet item fails closed directly, and output never claims sandbox-ok.
 assert not os.path.exists("/home"), "/home must be hidden"
 assert not os.path.exists("/mnt"), "/mnt must be hidden"
 assert os.access("/tmp", os.W_OK), "/tmp must be writable"
@@ -738,12 +737,12 @@ assert os.path.isfile(
     "/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
 ), "lavapipe ICD must be visible"
 
-# 用户命名空间判定：不做 uid_map 形状猜测（每行恒为 3 字段，旧逻辑按全文
-# split 后的 4 字段判定，条件恒假导致 userns 恒为真），改为输出本进程
-# /proc/self/ns/user 的命名空间身份 (st_dev, st_ino)，由宿主在启动 bwrap 前
-# 读取自身身份并比较：不同即证明新建了用户命名空间，相同即证明没有隔离，
-# 任一侧读不到都按未知失败关闭。宿主本身已在容器或用户命名空间内时同样
-# 成立，因为比较的是命名空间身份而不是映射形状。
+# User namespace determination: no uid_map shape guessing (each line always has 3 fields; the old logic split the full text
+# into 4 fields, making the condition always false and userns always true), instead output this process's
+# /proc/self/ns/user namespace identity (st_dev, st_ino), read by the host before starting bwrap
+# and compared with its own identity: different proves a new user namespace, equal proves no isolation,
+# unreadable on either side fails closed as unknown. Holds even when the host is itself inside a container or user namespace,
+# because it compares namespace identity, not mapping shape.
 try:
     ns_info = os.stat("/proc/self/ns/user")
     result["usernsIdentity"] = [ns_info.st_dev, ns_info.st_ino]
@@ -751,9 +750,9 @@ except OSError as error:
     result["usernsIdentity"] = None
     result["usernsIdentityDetail"] = str(error)
 
-# 回环必须完整走一次 TCP 自连：新 netns 里 lo 默认 DOWN，bind/listen 都可能
-# 在接口未启用时"成功"，只有 connect+accept 成功才能证明 127.0.0.1 启动路径
-# 可用。每一步限时，任何一步失败都记录阶段与 errno，绝不把部分成功报成可用。
+# Loopback must complete one full TCP self-connect: lo defaults to DOWN in a new netns, and bind/listen may both
+# succeed while the interface is down; only connect+accept success proves the 127.0.0.1 startup path
+# works. Each step is timed, and any step failure records the stage and errno, never reporting partial success as available.
 listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 client = None
 accepted = None
@@ -778,7 +777,7 @@ except OSError as error:
     result["loopback"] = f"unavailable:{error.errno}"
     result["loopbackDetail"] = str(error)
 finally:
-    # 逐项关闭并吞掉关闭期错误；清理失败不影响已经测量到的结论。
+    # Close each item and swallow close-time errors; cleanup failures do not affect the measured conclusion.
     for resource in (accepted, client):
         if resource is not None:
             try:
@@ -790,25 +789,25 @@ finally:
     except OSError:
         pass
 
-# 只输出一行 JSON 标记，宿主解析失败即证据缺失，按失败关闭处理。
+# Output only a single-line JSON marker; a host parse failure means missing evidence and fails closed.
 print("SANDBOX_PROBE " + json.dumps(result, sort_keys=True))
 '''
 
-# 探针输出前缀；解析不到该前缀或 JSON 不合法都视为探针未完成。
+# Probe output prefix; missing prefix or invalid JSON means the probe did not complete.
 SANDBOX_PROBE_MARKER = "SANDBOX_PROBE "
 
-# 回环自连的端到端预算；超过即认为回环不可用，NO-GO 而不是等待更久。
+# End-to-end budget for the loopback self-connect; exceeding it means loopback is unusable, NO-GO rather than waiting longer.
 SANDBOX_PROBE_TIMEOUT_SECONDS = 30.0
 
 
 def _read_userns_identity() -> Optional[tuple[int, int]]:
-    """读取调用进程的 /proc/self/ns/user 身份 (st_dev, st_ino)。
+    """Read the calling process's /proc/self/ns/user identity (st_dev, st_ino).
 
-    比较命名空间身份而不是 uid_map 映射形状：宿主本身已在容器或用户命名空间
-    内时映射形状不可预期，但"探针的 userns 是否等于宿主启动器所在的 userns"
-    始终可判。读不到（非 Linux、procfs 不可用）返回 None 表示未测，调用方
-    必须失败关闭而不是猜测。inode 号在 nsfs 中按命名空间类型全局分配，
-    用于区分不同用户命名空间是可靠的。
+    Compare namespace identity rather than uid_map mapping shape: when the host is already inside a container or user namespace
+    the mapping shape is unpredictable, but whether the probe's userns equals the host launcher's userns
+    is always decidable. Unreadable (non-Linux, procfs unavailable) returns None meaning untested, and the caller
+    must fail closed instead of guessing. Inode numbers are allocated globally per namespace type in nsfs,
+    so using them to distinguish user namespaces is reliable.
     """
     try:
         info = os.stat("/proc/self/ns/user")
@@ -820,11 +819,11 @@ def _read_userns_identity() -> Optional[tuple[int, int]]:
 def _parse_sandbox_probe_output(
     output: str,
 ) -> tuple[bool, Optional[tuple[int, int]], Optional[bool], str]:
-    """解析探针一行 JSON 标记；返回 (探针是否完成, userns 身份, 回环可用, 细节)。
+    """Parse the probe's single-line JSON marker; return (probe completed, userns identity, loopback available, details).
 
-    解析不到标记、JSON 损坏或字段缺失都按未完成处理——证据缺失时必须失败
-    关闭，不能把"没看到"当成"通过"。usernsIdentity 缺失或畸形返回 None
-    （未测），由调用方与宿主身份比较后决定是否阻塞。纯函数供单测覆盖。
+    Missing marker, corrupt JSON or missing fields all count as incomplete -- missing evidence must fail
+    closed, never treating not-seen as passed. Missing or malformed usernsIdentity returns None
+    (untested), and the caller compares with the host identity to decide whether to block. Pure function for unit test coverage.
     """
     for line in reversed(output.splitlines()):
         stripped = line.strip()
@@ -860,18 +859,18 @@ def _parse_sandbox_probe_output(
 
 
 def _sandbox_probe(bwrap: str, report: DependencyReport) -> None:
-    """用真实挂载形状做只读探针，证明隔离前提而不是假设它们成立。
+    """Run a read-only probe with the real mount shape, proving isolation preconditions instead of assuming them.
 
-    检查项：/home 与 /mnt 不可见、私有 /tmp 可写、X11/XTest 依赖可见、lavapipe
-    ICD 可见；并实测 (a) 用户命名空间是否真的建立——在启动 bwrap 前读取宿主
-    自身 /proc/self/ns/user 身份，与探针报告的自身身份比较（不同才证明新建，
-    相同即未隔离，任一侧读不到即未测），(b) 新网络命名空间里 127.0.0.1 回环
-    TCP 能否完整自连（bind/listen/connect/accept/echo）。
-    bind 成功不算数：lo 未启用时 bind 也会成功，只有端到端回环可用才证明应用的
-    127.0.0.1 启动路径成立；不可用就 NO-GO，不弱化网络命名空间、不假装已验证。
+    Checks: /home and /mnt invisible, private /tmp writable, X11/XTest dependencies visible, lavapipe
+    ICD visible; and measure (a) whether the user namespace is really established -- read the host's own
+    /proc/self/ns/user identity before starting bwrap and compare with the probe's reported identity (different proves new,
+    equal means not isolated, unreadable on either side means untested), (b) whether the 127.0.0.1 loopback
+    TCP can fully self-connect in the new network namespace (bind/listen/connect/accept/echo).
+    bind success does not count: bind also succeeds while lo is down, and only end-to-end loopback availability proves the app's
+    127.0.0.1 startup path holds; if unavailable it is NO-GO, without weakening the network namespace or pretending it was verified.
     """
-    # 必须在启动 bwrap 前取样宿主身份：这是"探针的 userns 是否不同于宿主"
-    # 判定的比较基准，宿主本身在容器/userns 内时依然成立。
+    # The host identity must be sampled before starting bwrap: this is the comparison baseline for
+    # whether the probe's userns differs from the host, and still holds when the host is inside a container/userns.
     host_identity = _read_userns_identity()
     probe = _sandbox_prefix(bwrap, None)
     probe.extend(["--setenv", "PATH", "/usr/bin:/bin"])
@@ -882,12 +881,12 @@ def _sandbox_probe(bwrap: str, report: DependencyReport) -> None:
         report.blocker(f"bubblewrap sandbox probe failed: {error}")
         return
     output = result.stdout.strip()
-    # 逐项解析探测输出；解析不到就是证据缺失，按失败关闭而不是默认通过。
+    # Parse the probe output item by item; unparseable means missing evidence, fail closed rather than defaulting to pass.
     probe_completed, probe_identity, loopback_usable, probe_detail = (
         _parse_sandbox_probe_output(output)
     )
     userns_measured = host_identity is not None and probe_identity is not None
-    # 只有两侧身份都测到且不同，才证明 bwrap 真的新建了用户命名空间。
+    # Only when both identities are measured and differ is it proven that bwrap really created a new user namespace.
     userns_proven = userns_measured and host_identity != probe_identity
     sandbox_checks_ok = probe_completed and userns_proven
     checks_text = (
@@ -905,7 +904,7 @@ def _sandbox_probe(bwrap: str, report: DependencyReport) -> None:
         "probeCompleted": probe_completed,
         "namespaceUnshareAccepted": sandbox_checks_ok,
         "privateTmpfs": sandbox_checks_ok,
-        # 语义：仅当判明"探针 userns 与宿主不同"才为 True；未测为 None，相等为 False。
+        # Semantics: True only when the probe userns differs from the host; untested is None, equal is False.
         "userNamespaceMeasured": userns_proven if userns_measured else None,
         "userNamespaceIdentity": {
             "host": list(host_identity) if host_identity is not None else None,
@@ -913,7 +912,7 @@ def _sandbox_probe(bwrap: str, report: DependencyReport) -> None:
         },
         "loopbackMeasured": probe_completed,
         "loopbackUsable": bool(loopback_usable) if probe_completed else False,
-        # 探针只使用 127.0.0.1 自连（无特权端口回环收发），从不触达外部网络。
+        # The probe only uses 127.0.0.1 self-connect (unprivileged loopback send/receive), never reaching external networks.
         "networkExercised": "loopback-only self-connect inside the probe namespace",
     }
     if not sandbox_checks_ok:
@@ -934,7 +933,7 @@ def _sandbox_probe(bwrap: str, report: DependencyReport) -> None:
                 f"({probe_identity}); bwrap did not create a new user namespace"
             )
         return
-    # 回环是应用 127.0.0.1 启动路径的硬前提；测不出可用就 NO-GO。
+    # Loopback is a hard precondition for the app's 127.0.0.1 startup path; unmeasurable availability is NO-GO.
     if not loopback_usable:
         report.blocker(
             "loopback TCP is not proven usable inside the unshared network namespace "
@@ -944,7 +943,7 @@ def _sandbox_probe(bwrap: str, report: DependencyReport) -> None:
 
 
 def check_dependencies(*, need_app: Optional[pathlib.Path] = None) -> DependencyReport:
-    """静态检查全部运行前置，不启动 Xvfb、不启动应用、不创建 run root。"""
+    """Static check of all run preconditions; starts no Xvfb, no app, creates no run root."""
     report = DependencyReport()
     if not sys.platform.startswith("linux"):
         report.blocker("native check must run on Linux (WSL2 Ubuntu-22.04)")
@@ -983,7 +982,7 @@ def check_dependencies(*, need_app: Optional[pathlib.Path] = None) -> Dependency
         import sqlite3 as sqlite_module
 
         report.sqlite_version = sqlite_module.sqlite_version
-    except Exception as error:  # pragma: no cover - 环境特定
+    except Exception as error:  # pragma: no cover - environment specific
         report.blocker(f"Python sqlite3 is unavailable: {error}")
 
     report.parent_display_present = bool(os.environ.get("DISPLAY"))
@@ -1004,12 +1003,12 @@ def check_dependencies(*, need_app: Optional[pathlib.Path] = None) -> Dependency
 
 
 def _print_json(value: object) -> None:
-    """统一输出 UTF-8 JSON，便于主 agent 直接读取和保存证据。"""
+    """Emit UTF-8 JSON uniformly, so the main agent can read and store evidence directly."""
     print(json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True))
 
 
 def _plan() -> dict[str, object]:
-    """打印执行计划与失败边界，供审查阶段核对而不触发任何原生副作用。"""
+    """Print the execution plan and failure boundaries for review without triggering any native side effects."""
     return {
         "schemaVersion": SCHEMA_VERSION,
         "scope": "linux-native-right-rail-same-tab-split-switch",
@@ -1125,7 +1124,7 @@ def _plan() -> dict[str, object]:
 
 
 class PrivateXvfb:
-    """只拥有本进程启动的 Xvfb；display 号、PID 和日志都限定在私有 /tmp。"""
+    """Owns only the Xvfb started by this process; display number, PID and log are confined to private /tmp."""
 
     def __init__(self, paths: RunPaths):
         self.paths = paths
@@ -1135,7 +1134,7 @@ class PrivateXvfb:
         self.log_handle = None
 
     def _pick_display(self) -> int:
-        """随机起点加顺序探测，避免同一命名空间里的第二次启动相撞。"""
+        """Random start plus sequential probing, avoiding collisions with a second start in the same namespace."""
         start = random.SystemRandom().randint(120, 220)
         for offset in range(0, 80):
             number = 120 + ((start - 120 + offset) % 80)
@@ -1146,7 +1145,7 @@ class PrivateXvfb:
         raise PreflightError("no free private Xvfb display number in 120..199")
 
     def start(self) -> str:
-        """启动私有 Xvfb 并等 xdpyinfo 成功；失败时不复用半启动进程。"""
+        """Start a private Xvfb and wait for xdpyinfo success; on failure do not reuse a half-started process."""
         socket_dir = pathlib.Path("/tmp/.X11-unix")
         socket_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         os.chmod(socket_dir, 0o700)
@@ -1224,7 +1223,7 @@ class PrivateXvfb:
         raise PreflightError("private Xvfb did not answer xdpyinfo before timeout")
 
     def stop(self) -> dict[str, object]:
-        """只终止本实例 PID，并报告它自己未清理的 lock/socket 残余。"""
+        """Terminate only this instance's PID and report its own uncleaned lock/socket remnants."""
         record: dict[str, object] = {"pid": self.process.pid if self.process else None}
         if self.process is not None and self.process.poll() is None:
             try:
@@ -1256,7 +1255,7 @@ class PrivateXvfb:
 
 
 class X11Session:
-    """外部 X11/XTest 操作；不依赖应用内部 selector 或 render_to_image。"""
+    """External X11/XTest operations; independent of app-internal selectors or render_to_image."""
 
     def __init__(self, x11: ctypes.CDLL, xtst: ctypes.CDLL, display: str):
         self.x11 = x11
@@ -1271,13 +1270,13 @@ class X11Session:
         self.window: Optional[int] = None
 
     def close(self) -> None:
-        """关闭本实例唯一 display 连接，避免迟到事件落到下一轮。"""
+        """Close this instance's single display connection, avoiding late events landing in the next round."""
         if self.dpy:
             self.x11.XCloseDisplay(self.dpy)
             self.dpy = None
 
     def _children(self, window: int) -> list[int]:
-        """读取并立即释放 XQueryTree 分配的 child 数组。"""
+        """Read and immediately free the child array allocated by XQueryTree."""
         root_return = ctypes.c_ulong()
         parent_return = ctypes.c_ulong()
         children = ctypes.POINTER(ctypes.c_ulong)()
@@ -1298,7 +1297,7 @@ class X11Session:
                 self.x11.XFree(children)
 
     def _title(self, window: int) -> str:
-        """优先读取 UTF-8 _NET_WM_NAME，退回 WM_NAME；空标题不参与匹配。"""
+        """Prefer UTF-8 _NET_WM_NAME, fall back to WM_NAME; empty titles do not take part in matching."""
         actual_type = ctypes.c_ulong()
         actual_format = ctypes.c_int()
         nitems = ctypes.c_ulong()
@@ -1332,14 +1331,14 @@ class X11Session:
         return ""
 
     def _attributes(self, window: int) -> Optional[XWindowAttributes]:
-        """读取窗口可见性与几何；失败窗口直接忽略。"""
+        """Read window visibility and geometry; failed windows are simply ignored."""
         attributes = XWindowAttributes()
         if not self.x11.XGetWindowAttributes(self.dpy, window, ctypes.byref(attributes)):
             return None
         return attributes
 
     def find_window(self, timeout: float = 60.0) -> WindowInfo:
-        """在 root 子树上等待真实可见的 Kerminal 顶层窗口，并按面积选最大者。"""
+        """Wait for a real visible Kerminal top-level window on the root subtree, choosing the largest by area."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             candidates: list[WindowInfo] = []
@@ -1372,7 +1371,7 @@ class X11Session:
         raise PreflightError("Kerminal X11 window was not observed before timeout")
 
     def prepare_window(self) -> WindowInfo:
-        """把窗口放到固定 root 几何并夺取 X 输入焦点，使 XTest 事件可归因于本轮窗口。"""
+        """Place the window at the fixed root geometry and grab X input focus so XTest events are attributable to this round's window."""
         if self.window is None:
             raise PreflightError("window must be discovered before prepare_window")
         self.x11.XMoveResizeWindow(
@@ -1401,7 +1400,7 @@ class X11Session:
         )
 
     def focus_window(self) -> None:
-        """每个输入阶段前重新确认顶层 X 焦点，避免无 WM 环境下焦点漂到 root。"""
+        """Re-confirm top-level X focus before each input stage, avoiding focus drifting to root in a WM-less environment."""
         if self.window is None:
             raise PreflightError("window is not prepared")
         self.x11.XSetInputFocus(self.dpy, self.window, REVERT_TO_PARENT, CURRENT_TIME)
@@ -1415,7 +1414,7 @@ class X11Session:
             )
 
     def click_fraction(self, x_fraction: float, y_fraction: float) -> None:
-        """按窗口比例点击 terminal 画布；不依赖内部 selector 或标题文本。"""
+        """Click the terminal canvas proportionally to the window; independent of internal selectors or title text."""
         if not 0.0 < x_fraction < 1.0 or not 0.0 < y_fraction < 1.0:
             raise AcceptanceError("pane click fraction is outside the window")
         x = int(WINDOW_WIDTH * x_fraction)
@@ -1427,14 +1426,14 @@ class X11Session:
         time.sleep(0.25)
 
     def _keycode(self, keysym: int) -> int:
-        """keysym 必须能映射到当前 XKB 键盘，否则键入会变成不可归因的静默失败。"""
+        """The keysym must map to the current XKB keyboard, otherwise typing becomes an unattributable silent failure."""
         keycode = self.x11.XKeysymToKeycode(self.dpy, keysym)
         if not keycode:
             raise AcceptanceError("keysym has no keycode on the private XKB map")
         return int(keycode)
 
     def _tap(self, keycode: int, shift: bool = False) -> None:
-        """按下/释放单个键；Shift 只包裹字符键，不和组合键修饰符混用。"""
+        """Press/release a single key; Shift only wraps character keys and is not mixed with combo modifiers."""
         shift_code = self._keycode(KEY_SHIFT) if shift else 0
         if shift:
             self.xtst.XTestFakeKeyEvent(self.dpy, shift_code, 1, 0)
@@ -1446,7 +1445,7 @@ class X11Session:
         time.sleep(0.012)
 
     def type_text(self, text: str) -> None:
-        """逐字符查 XKB 两级映射；要求 Shift 或无法表示时失败关闭而不是猜布局。"""
+        """Look up the XKB two-level mapping per character; require Shift or fail closed when unrepresentable instead of guessing the layout."""
         for character in text:
             name = CHAR_KEYSYMS.get(character, character)
             keysym = int(self.x11.XStringToKeysym(name.encode("utf-8")))
@@ -1466,12 +1465,12 @@ class X11Session:
             self._tap(keycode, shift=shift)
 
     def press_enter(self) -> None:
-        """使用独立 Enter 键码提交命令行，让 UI 的历史捕获路径看到明确提交流程。"""
+        """Use a separate Enter keycode to submit the command line, so the UI history capture path sees an explicit submission flow."""
         keysym = int(self.x11.XStringToKeysym(b"Return"))
         self._tap(self._keycode(keysym))
 
     def chord(self, modifiers: Iterable[int], key_name: str) -> None:
-        """按修饰符顺序按下、点击主键、逆序释放，模拟真实组合键而非直接注入文本。"""
+        """Press modifiers in order, click the primary button, release in reverse order, simulating real key combos instead of injecting text."""
         modifier_codes = [self._keycode(keysym) for keysym in modifiers]
         key_keysym = int(self.x11.XStringToKeysym(key_name.encode("utf-8")))
         if not key_keysym:
@@ -1487,24 +1486,24 @@ class X11Session:
         time.sleep(0.12)
 
 
-# 右栏假定区域：GPUI 客户端装饰、无 WM 的 Xvfb root 上窗口即全屏，右栏按宽度
-# 从右侧切出（右边 28%、全高、留边）。这是几何假设而不是 selector 证明，报告
-# 中必须保持 "assumed-region" 口径；窗口几何已在 prepare_window 强制为固定值。
+# Assumed right-rail region: with GPUI client decorations and no WM, the window is full-screen on the Xvfb root, so the right rail is cut
+# from the right by width (rightmost 28%, full height, with margin). This is a geometric assumption, not selector proof, and the report
+# must keep the assumed-region wording; window geometry is forced to fixed values in prepare_window.
 RIGHT_RAIL_REGION_FRACTION = (0.72, 0.02, 0.98, 0.98)
 
 
 def _screenshot(
     display: str, paths: RunPaths, name: str
 ) -> dict[str, object]:
-    """用私有 DISPLAY 的 scrot 抓取 root 画面并做签名、尺寸与像素内容门禁。
+    """Capture the root frame with scrot on the private DISPLAY and apply signature, size and pixel content gates.
 
-    历史版本曾带第四个 sandbox_root 形参，六个调用点把沙箱根路径常量与截图
-    文件名成对交换，导致 scrot 目标路径落到沙箱根而不是 evidence 目录；该形参
-    在函数体内从未被使用，直接删除，让"目录来自 paths、文件名是唯一可变项"
-    成为不可能再交换的单一来源。
-    整帧与右栏假定区域分别统计 distinct RGB / 亮度跨度，拒绝纯黑、纯色、均匀
-    和透明帧；这不是右栏内容证明，只是让后续哈希比较至少发生在真实画面上。
-    file 记录沙箱内路径，fileHost 记录宿主侧可打开的对应路径，供人工复核。
+    A historical version had a fourth sandbox_root parameter, and six call sites swapped the sandbox root path constant with the
+    screenshot file name in pairs, causing the scrot target path to land in the sandbox root instead of the evidence directory; that parameter
+    was never used in the function body and was deleted, making directory from paths and file name the only variable a
+    single source that cannot be swapped again.
+    The whole frame and the assumed right-rail region are separately measured for distinct RGB / luminance span, rejecting pure black, solid, uniform
+    and transparent frames; this is not proof of right-rail content, only ensures later hash comparisons happen on a real frame.
+    file records the in-sandbox path, fileHost records the corresponding host-openable path for manual review.
     """
     path = paths.evidence / name
     env = {
@@ -1542,8 +1541,8 @@ def _screenshot(
         int(height * fy1),
     )
     _gate_pixel_stats(region_stats, f"{name} right-rail region")
-    # 沙箱内路径与宿主 run root 的映射由宿主启动器统一改写（见 launch_native），
-    # 控制器不知道宿主路径，也不应该知道。
+    # The mapping between in-sandbox paths and the host run root is rewritten uniformly by the host launcher (see launch_native),
+    # the controller does not know host paths and should not.
     return {
         "file": str(path),
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -1568,7 +1567,7 @@ def _screenshot(
 
 
 def _prepare_run_root(base: pathlib.Path) -> RunPaths:
-    """建立独占目录树并逐项核验仍在 run root 内，任何符号链接逃逸都直接失败。"""
+    """Build the exclusive directory tree and verify each item stays inside the run root; any symlink escape fails directly."""
     if not base.is_absolute() or not base.is_dir():
         raise PreflightError("run base must be an existing absolute directory")
     if _is_within(base, _real_home()):
@@ -1621,14 +1620,14 @@ def _prepare_run_root(base: pathlib.Path) -> RunPaths:
             raise PreflightError(f"run directory escaped the run root: {directory}")
     paths.xauthority.write_bytes(b"")
     os.chmod(paths.xauthority, 0o600)
-    # 只改变 SHELL 的可见取值，不复制系统 shell；wrapper 让应用把 pty 参数原样交给 /bin/bash。
+    # Only change the visible SHELL value, without copying the system shell; the wrapper lets the app pass pty args to /bin/bash verbatim.
     paths.shell.write_text('#!/bin/sh\nexec /bin/bash "$@"\n', encoding="utf-8")
     os.chmod(paths.shell, 0o700)
     return paths
 
 
 def _prepare_existing_paths(root: pathlib.Path) -> RunPaths:
-    """为已存在的 run root 重建路径视图，不创建目录；用于沙箱内控制器和显式删除。"""
+    """Rebuild the path view for an existing run root without creating directories; used by the in-sandbox controller and explicit deletion."""
     if root.is_symlink() or not root.is_dir():
         raise CleanupError(f"run root is not a verified directory: {root}")
     return RunPaths(
@@ -1649,7 +1648,7 @@ def _prepare_existing_paths(root: pathlib.Path) -> RunPaths:
 
 
 def _stage_app(source: pathlib.Path, paths: RunPaths) -> dict[str, str]:
-    """把候选二进制复制到 run root 再执行，避免在 /mnt 上直接执行并只暴露该文件。"""
+    """Copy the candidate binary into the run root before executing, avoiding direct execution on /mnt and exposing only that file."""
     source = source.resolve()
     if not source.is_file() or not os.access(source, os.X_OK):
         raise PreflightError("app binary is missing or not executable")
@@ -1668,14 +1667,14 @@ def _stage_app(source: pathlib.Path, paths: RunPaths) -> dict[str, str]:
 
 
 def _stage_controller(paths: RunPaths) -> str:
-    """把本脚本复制进 run root，使沙箱内控制器只读取本轮受控文件。"""
+    """Copy this script into the run root so the in-sandbox controller only reads controlled files from this run."""
     shutil.copy2(pathlib.Path(__file__).resolve(), paths.controller)
     os.chmod(paths.controller, 0o700)
     return _sha256_file(paths.controller)
 
 
 def _app_environment(display: str, paths: RunPaths) -> dict[str, str]:
-    """为应用构造白名单环境；不继承宿主 DISPLAY、DBUS、SSH 或用户 XDG 路径。"""
+    """Build the whitelisted environment for the app; inherits no host DISPLAY, DBUS, SSH or user XDG paths."""
     return {
         "DISPLAY": display,
         "HOME": str(paths.home),
@@ -1704,7 +1703,7 @@ def _app_environment(display: str, paths: RunPaths) -> dict[str, str]:
 
 
 def _sandbox_environment(run_id: str) -> dict[str, str]:
-    """控制器只需要解释器与隔离路径；root 使用沙箱内固定路径，不携带宿主环境。"""
+    """The controller needs only the interpreter and isolated paths; root uses fixed in-sandbox paths and carries no host environment."""
     return {
         "HOME": f"{SANDBOX_ROOT}/home",
         "TMPDIR": f"{SANDBOX_ROOT}/home/tmp",
@@ -1720,13 +1719,13 @@ def _sandbox_environment(run_id: str) -> dict[str, str]:
 def _read_db_rows(
     database: pathlib.Path, commands: tuple[str, str]
 ) -> tuple[int, list[dict[str, str]]]:
-    """以只读 URI 打开本轮 command.sqlite；绝不创建、迁移或清理历史库。
+    """Open this run's command.sqlite via a read-only URI; never creates, migrates or cleans the history database.
 
-    只读口径的实测限制：数据库为 WAL 模式时，mode=ro 连接仍会在库旁创建
-    -shm/-wal sidecar 文件（SQLite 需要共享内存索引才能读取 WAL 内容），
-    这不是本函数的写操作；本函数不使用 immutable=1，因为该选项会忽略未
-    checkpoint 的 WAL 数据、在 marker 刚写入时静默读到旧快照，等待失真。
-    sidecar 由 SQLite 在连接关闭后自动清理。
+    Measured limit of the read-only wording: when the database is in WAL mode, a mode=ro connection still creates
+    -shm/-wal sidecar files next to the database (SQLite needs a shared-memory index to read WAL content),
+    which is not a write by this function; this function does not use immutable=1 because that option ignores un-checkpointed
+    WAL data and silently reads an old snapshot just after the marker is written, distorting the wait.
+    The sidecars are cleaned up automatically by SQLite after the connection closes.
     """
     if not database.is_file():
         raise FileNotFoundError(str(database))
@@ -1751,7 +1750,7 @@ def _read_db_rows(
 def _wait_marker(
     database: pathlib.Path, marker: str, *, timeout: float
 ) -> dict[str, str]:
-    """等待精确 marker 的唯一 user/local 行；重复行立即失败，避免用最近一条假装唯一。"""
+    """Wait for the unique user/local row for the exact marker; duplicate rows fail immediately, avoiding passing off the latest one as unique."""
     deadline = time.monotonic() + timeout
     last_error = ""
     while time.monotonic() < deadline:
@@ -1782,7 +1781,7 @@ def _wait_marker(
 
 
 def _verify_history(a: dict[str, str], b: dict[str, str]) -> dict[str, bool]:
-    """只核对可机械证明的身份关系；不把 tab_id 相等夸大成视觉或动画通过。"""
+    """Check only mechanically provable identity relations; do not exaggerate equal tab_id into visual or animation pass."""
     return {
         "commandsDistinct": a.get("command") != b.get("command"),
         "sourceAndTarget": a.get("source") == b.get("source") == "user"
@@ -1810,7 +1809,7 @@ def _verify_history(a: dict[str, str], b: dict[str, str]) -> dict[str, bool]:
 
 
 def _write_report(path: pathlib.Path, report: dict[str, object]) -> pathlib.Path:
-    """报告始终写入本轮 evidence；失败路径也保留同一文件，便于主 agent 复核。"""
+    """The report is always written to this run's evidence; failure paths keep the same file for main agent review."""
     payload = json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True).encode(
         "utf-8"
     )
@@ -1824,7 +1823,7 @@ def _write_report(path: pathlib.Path, report: dict[str, object]) -> pathlib.Path
 def _focus_and_click(
     session: X11Session, point: tuple[float, float]
 ) -> None:
-    """把焦点确认和 pane 中心点击固定为一个外部手势，便于失败日志定位阶段。"""
+    """Pin focus confirmation and the pane-center click into one external gesture, making failure logs locate the stage."""
     session.focus_window()
     session.click_fraction(*point)
 
@@ -1832,15 +1831,15 @@ def _focus_and_click(
 def _parse_sandbox_identity(
     pid1_comm: str, pid1_cmdline: str, status_text: str, run_id: str
 ) -> dict[str, object]:
-    """从 pid-1 的 comm/cmdline 与 /proc/self/status 提取沙箱身份证据（纯函数）。
+    """Extract sandbox identity evidence from pid-1's comm/cmdline and /proc/self/status (pure function).
 
-    设计原因：bwrap --unshare-all 的新 PID namespace 里 pid 1 就是 bwrap 本身，
-    /proc/1/comm 与 /proc/1/cmdline 是内核维护的事实，宿主上 pid 1 是 init 不可能
-    满足；cmdline 还携带宿主启动器注入的本轮唯一 run id，把"处于某种隔离"收紧为
-    "处于本脚本启动器发起的这次 bwrap"。注意 NSpid 门禁被明确放弃：procfs 由最
-    内层 PID namespace 挂载（bwrap --proc /proc 正是如此）时 NSpid 只显示单层，
-    已在 Linux 5.15 + bwrap 0.6.1 实测，按多级判定会错误拒绝合法沙箱运行。
-    CapEff 必须实际存在且为零，缺失即失败关闭，绝不默认为 0。
+    Rationale: in bwrap --unshare-all's new PID namespace pid 1 is bwrap itself, and
+    /proc/1/comm and /proc/1/cmdline are kernel-maintained facts; on the host pid 1 is init and cannot
+    match; cmdline also carries this run's unique run id injected by the host launcher, tightening in-some-isolation to
+    in this bwrap launched by this script's launcher. Note the NSpid gate is explicitly abandoned: when procfs is mounted by the
+    innermost PID namespace (as bwrap --proc /proc does), NSpid shows only a single level,
+    measured on Linux 5.15 + bwrap 0.6.1, and a multi-level check would wrongly reject legitimate sandbox runs.
+    CapEff must actually exist and be zero; missing fails closed and is never defaulted to 0.
     """
     identity: dict[str, object] = {}
     comm = pid1_comm.strip()
@@ -1875,7 +1874,7 @@ def _parse_sandbox_identity(
     for line in status_text.splitlines():
         key, _, value = line.partition(":")
         fields[key.strip()] = value.strip()
-    # CapEff 缺失或不可解析都失败关闭：默认 0 会把"读不到能力"当成"能力已清零"。
+    # Missing or unparseable CapEff fails closed: defaulting to 0 would treat unreadable capabilities as cleared capabilities.
     cap_eff = fields.get("CapEff")
     if not cap_eff:
         raise PreflightError(
@@ -1890,20 +1889,20 @@ def _parse_sandbox_identity(
             "sandbox identity unproven: capabilities were not dropped (CapEff != 0)"
         )
     identity["capEffZero"] = True
-    # NSpid 只记录观测值用于报告，不做门禁：内层 procfs 视角下单层是正常形态。
+    # NSpid is only recorded as an observation for the report, not a gate: a single level from inner procfs is normal.
     nspid = fields.get("NSpid", "")
     identity["nspidObserved"] = nspid
     return identity
 
 
 def _verify_sandbox_identity(run_id: str) -> dict[str, object]:
-    """用 /proc 内核证据证明当前进程运行在本脚本启动器发起的 bwrap 命名空间里。
+    """Prove with /proc kernel evidence that the current process runs in the bwrap namespace launched by this script's launcher.
 
-    读取而不是假设：pid 1 必须是带 --unshare-all 且携带本轮 run id 的 bwrap、
-    CapEff 必须存在且为零、/tmp 必须是独立挂载、/home 与 /mnt 不可见。任何一项
-    读不到或不成立都抛 PreflightError——这保证在宿主直接执行 --inner 时先失败
-    关闭，不会在宿主 /kerminal-run 恰好存在时启动 Xvfb 或应用。已实测限制：procfs
-    由最内层 PID namespace 挂载时 NSpid 只有单层，所以不按 NSpid 深度判定。
+    Read rather than assume: pid 1 must be bwrap with --unshare-all carrying this run's run id,
+    CapEff must exist and be zero, /tmp must be a separate mount, /home and /mnt invisible. Any item
+    unreadable or unmet raises PreflightError -- ensuring running --inner directly on the host fails closed first
+    and does not start Xvfb or the app just because /kerminal-run happens to exist on the host. Measured limit: when procfs
+    is mounted by the innermost PID namespace NSpid has only one level, so no NSpid depth check is made.
     """
     pid = os.getpid()
     identity: dict[str, object] = {"pid": pid}
@@ -1935,19 +1934,19 @@ def _verify_sandbox_identity(run_id: str) -> dict[str, object]:
 
 
 def run_inner() -> int:
-    """沙箱内控制器：启动 Xvfb 与应用，执行外部输入流程并写出报告。
+    """In-sandbox controller: starts Xvfb and the app, runs the external input flow and writes the report.
 
-    它运行在宿主启动的唯一 bubblewrap 命名空间里，因此 /tmp 是私有 tmpfs，
-    X socket 不落到宿主；私有 PID 命名空间保证控制器退出后无残留后代。
+    It runs in the single bubblewrap namespace started by the host, so /tmp is a private tmpfs and
+    the X socket never lands on the host; the private PID namespace guarantees no surviving descendants after the controller exits.
     """
     run_id = os.environ.get(RUN_ID_ENV, "")
     if not run_id:
         print("run id is missing from the sandbox environment", file=sys.stderr)
         return 1
-    # run root 路径准备显式接住类型化失败：它发生在主 try 之前，而主 try 的
-    # except/finally 都依赖 paths 变量写报告，把准备挪进去会在失败时变成
-    # NameError；此前直接调用则让 CleanupError 以裸 traceback 逃出控制器，
-    # 沙箱内既无证据报告也没有可归因的退出信息。
+    # Run root path preparation explicitly catches typed failures: it happens before the main try, while the main try's
+    # except/finally depend on the paths variable to write the report, so moving it inside would turn into
+    # NameError on failure; previously calling it directly let CleanupError escape the controller as a bare traceback,
+    # leaving neither an evidence report nor attributable exit information in the sandbox.
     try:
         paths = _prepare_existing_paths(pathlib.Path(SANDBOX_ROOT))
     except AcceptanceError as error:
@@ -2188,7 +2187,7 @@ def run_inner() -> int:
             "review each screenshot's fileHost path on the host; screenshots have passed only an anti-blank pixel gate",
         ]
         status = 0
-    except BaseException as error:  # 保留原始阶段错误，清理失败只追加证据
+    except BaseException as error:  # keep the original stage error, append cleanup failures as evidence only
         original_error = error
         report["status"] = "failed"
         report["failure"] = {
@@ -2253,39 +2252,39 @@ def run_inner() -> int:
                     "type": "CleanupError",
                     "message": "; ".join(cleanup_errors),
                 }
-            # 清理失败时退出码必须与失败报告一致：此前只把报告改成 failed 而
-            # 保留 status=0，内层成功返回 0 却携带失败报告，形成自相矛盾的证据；
-            # 宿主虽按报告失败关闭，但返回值本身必须同样保真。
+            # On cleanup failure the exit code must agree with the failure report: previously the report was set to failed
+            # while status=0 was kept, so the inner layer returned 0 with a failure report, self-contradictory evidence;
+            # the host fails closed on the report anyway, but the return value itself must be equally faithful.
             status = 1
-        # 证据报告写不出来属于证据缺失：退出码必须如实反映（报告是宿主失败
-        # 关闭与人工复核的唯一机器可读载体），否则内层返回"成功"却没有任何
-        # 可读证据，与主体失败同样不可接受。这里不能简单与主体失败合并改写
-        # status——主体失败时退出码已是 1；只有主体成功（status==0）而报告
-        # 没写出来时才需要降级，避免覆盖更具体的失败信息。
+        # Failing to write the evidence report is missing evidence: the exit code must reflect it (the report is the host's
+        # only machine-readable carrier for fail-closed and manual review), otherwise the inner layer returns success with no
+        # readable evidence, as unacceptable as a body failure. It cannot simply be merged with the body failure to rewrite
+        # status -- on body failure the exit code is already 1; only when the body succeeded (status==0) and the report
+        # was not written does it need downgrading, avoiding overwriting more specific failure information.
         try:
             report["reportPath"] = str(_write_report(paths.inner_report_file, report))
         except OSError as error:
             print(f"failed to write evidence report: {error}", file=sys.stderr)
             if status == 0:
                 status = 1
-    # 退出码在 finally 之后统一决定：主体失败为 1，主体成功但清理失败降级为 1，
-    # 任何情况下都与写入报告的 status 一致，避免内层返回值与失败报告互相矛盾。
+    # The exit code is decided uniformly after finally: 1 on body failure, downgraded to 1 when the body succeeded but cleanup failed,
+    # always consistent with the status written into the report, avoiding inner return values contradicting a failure report.
     return status
 
 
 def _remap_screenshot_paths(
     screenshots: object, host_root: pathlib.Path
 ) -> list[dict[str, object]]:
-    """把 inner 报告里的沙箱截图路径改写为宿主可打开的 run root 路径。
+    """Rewrite sandbox screenshot paths in the inner report into host-openable run root paths.
 
-    每个条目都必须出现在返回值里：结构异常的条目保留原样并标记
-    remapStatus=malformed-entry，绝不静默丢弃；沙箱路径改写时校验映射结果
-    仍在宿主 run root 内，出现逃逸按 remapStatus=error 标记而不产出可打开的
-    越界路径；宿主文件缺失标记 fileHostExists=false。人工复核因此总能看到
-    沙箱内原始 file 路径，也能一眼区分成功映射与可疑条目。
+    Every entry must appear in the return value: structurally abnormal entries are kept as-is and marked
+    remapStatus=malformed-entry, never silently dropped; when rewriting sandbox paths the mapped result is checked
+    to still be inside the host run root, and escapes are marked remapStatus=error without producing an openable
+    out-of-bounds path; missing host files are marked fileHostExists=false. Manual review can therefore always see
+    the original in-sandbox file path and tell successful mapping from suspicious entries at a glance.
     """
     if not isinstance(screenshots, list):
-        # 非列表结构整体异常：返回带状态说明的空结果，不假装映射成功。
+        # Non-list structure is abnormal as a whole: return an empty result with a status note, without pretending mapping succeeded.
         return [
             {
                 "remapStatus": "error",
@@ -2323,7 +2322,7 @@ def _remap_screenshot_paths(
             remapped.append(record)
             continue
         if resolved != host_root_resolved and not _is_within(resolved, host_root_resolved):
-            # 映射结果逃出 run root 属于证据异常：标记错误而不是给出可打开路径。
+            # A mapped result escaping the run root is an evidence anomaly: mark an error instead of giving an openable path.
             record["remapStatus"] = "error"
             record["error"] = "mapped path escapes the run root"
             remapped.append(record)
@@ -2338,10 +2337,10 @@ def _remap_screenshot_paths(
 def launch_native(
     app_source: pathlib.Path, run_base: pathlib.Path
 ) -> tuple[int, dict[str, object]]:
-    """宿主侧启动器：只创建 run root、启动唯一沙箱、读取沙箱报告并处理清理。
+    """Host-side launcher: only creates the run root, starts the single sandbox, reads the sandbox report and handles cleanup.
 
-    宿主不直接启动 Xvfb 或应用，因此不会碰到用户 DISPLAY、桌面或用户配置；
-    接触 UI 的进程全部在私有挂载/PID/网络命名空间内。
+    The host does not start Xvfb or the app directly, so it never touches the user's DISPLAY, desktop or user config;
+    every process touching the UI is inside the private mount/PID/network namespace.
     """
     report: dict[str, object] = {
         "schemaVersion": SCHEMA_VERSION,
@@ -2462,7 +2461,7 @@ def launch_native(
             ):
                 if key in inner:
                     report[key] = inner[key]
-            # 截图 file 是沙箱内路径；宿主报告必须给出人可打开的 run root 路径。
+            # The screenshot file is an in-sandbox path; the host report must give a human-openable run root path.
             if "screenshots" in report:
                 report["screenshots"] = _remap_screenshot_paths(
                     report["screenshots"], paths.root
@@ -2525,11 +2524,11 @@ def launch_native(
                 status = 1
         report["finishedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         if paths is not None:
-            # 与 run_inner 的证据报告同理：宿主最终报告写不出来属于证据缺失，
-            # 即使沙箱判定成功也必须以退出码 1 交付，如实体现证据不可持久化；
-            # 报告对象本身仍打印到 stdout，供调用方留存（行为与内层不同：宿主
-            # 报告是主输出，内层报告只落盘，所以宿主不必合并失败细节，只降级
-            # 退出码并保留 stderr 提示）。
+            # Same as run_inner's evidence report: failing to write the host's final report is missing evidence,
+            # and must be delivered with exit code 1 even if the sandbox judged success, honestly reflecting that evidence cannot be persisted;
+            # the report object itself is still printed to stdout for the caller to keep (different from the inner layer: the host
+            # report is the main output while the inner report is only written to disk, so the host need not merge failure details, only downgrade
+            # the exit code and keep the stderr notice).
             try:
                 _write_report(paths.report_file, report)
             except OSError as error:
@@ -2540,7 +2539,7 @@ def launch_native(
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    """解析四种模式：计划、静态检查、宿主启动器、沙箱内控制器。"""
+    """Parse the four modes: plan, static check, host launcher, in-sandbox controller."""
     parser = argparse.ArgumentParser(
         description="Linux native acceptance for the right-rail same-tab split switch"
     )
@@ -2595,8 +2594,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         parser.error("--run requires --app with a prebuilt kerminal-desktop binary")
     status, report = launch_native(args.app, args.run_base)
     _print_json(report)
-    # run root（含全部截图证据）一律保留供人工复核；删除须人工在文件系统层面进行，
-    # 脚本不提供任何自动或半自动删除路径。
+    # The run root (including all screenshot evidence) is always kept for manual review; deletion must be done manually at the filesystem level,
+    # and the script provides no automatic or semi-automatic deletion path.
     return status
 
 

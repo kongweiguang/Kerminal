@@ -1,4 +1,4 @@
-//! 工作区笔记 Sidecar 入口；业务与另一代共用，版本由构建清单注入。
+//! Workspace notes Sidecar entry; business logic is shared with the other generation, version injected from the build manifest.
 //! @author kongweiguang
 
 include!("../../../../../support/sidecars/protocol.rs");

@@ -1,4 +1,4 @@
-"""只向隔离验收进程提供一次性 HTTP 目录与真实压缩包。"""
+"""Serves a one-shot HTTP catalog and real archives only to the isolated acceptance process."""
 # @author kongweiguang
 
 import argparse
@@ -11,7 +11,7 @@ import tarfile
 
 
 def package(plugin_id: str) -> bytes:
-    """使用完整格式的最小包，让后续下载仍经过生产解包、清单和摘要检查。"""
+    """Use minimal packages in full format so later downloads still go through production unpacking, manifest and digest checks."""
     manifest = json.dumps({
         "schema": 1, "id": plugin_id, "name": {"en": plugin_id},
         "description": {"en": "Isolated marketplace fixture"},
@@ -28,17 +28,17 @@ def package(plugin_id: str) -> bytes:
 
 
 def main() -> None:
-    """监听随机 loopback 端口并发布 ready 收据；父脚本独占此进程的结束与回读。"""
+    """Listen on a random loopback port and publish a ready receipt; the parent script exclusively owns terminating and reading back this process."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--ready", type=Path, required=True)
     args = parser.parse_args()
     routes: dict[str, bytes] = {}
 
     class Handler(BaseHTTPRequestHandler):
-        """只提供预先构造的路径，禁止目录映射与任意文件读取。"""
+        """Serve only pre-built paths, forbidding directory mapping and arbitrary file reads."""
 
         def do_GET(self) -> None:
-            """每次响应都明确大小和关闭边界，未知地址保留真实 404。"""
+            """Every response states explicit size and close boundaries; unknown paths keep a real 404."""
             body = routes.get(self.path)
             self.send_response(200 if body is not None else 404)
             self.send_header("Content-Length", str(len(body) if body else 0))
@@ -48,7 +48,7 @@ def main() -> None:
                 self.wfile.write(body)
 
         def log_message(self, _format: str, *_args: object) -> None:
-            """夹具没有凭据，仍仅输出状态码与固定资源路径，避免默认反向DNS行为。"""
+            """The fixture has no credentials and still logs only status codes and fixed resource paths, avoiding default reverse DNS behavior."""
             print(f"fixture GET {self.path}", flush=True)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -69,7 +69,7 @@ def main() -> None:
                               "size": len(body), "sha256": hashlib.sha256(body).hexdigest(),
                           }]}],
         })
-    # 自定义来源标识证明目录不再绑定固定轨道；只发布 JSON，不提供签名文件。
+    # A custom source identifier proves the catalog is no longer bound to a fixed channel; only JSON is published, with no signature files.
     raw = json.dumps({"schema": 1, "source_id": "fixture", "sequence": 1,
                       "plugins": plugins}, separators=(",", ":")).encode()
     routes["/catalog.json"] = raw

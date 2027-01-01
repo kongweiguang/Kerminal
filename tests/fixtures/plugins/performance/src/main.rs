@@ -1,4 +1,4 @@
-//! 插件性能洪泛夹具的 Sidecar 入口。
+//! Sidecar entry for the plugin performance flood fixture.
 //! @author kongweiguang
 
 include!("../../../../support/sidecars/protocol.rs");

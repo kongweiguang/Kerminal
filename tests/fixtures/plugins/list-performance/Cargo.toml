@@ -13,5 +13,5 @@ path = "src/main.rs"
 [dependencies]
 serde_json = "1"
 
-# 夹具独立构建，不能误并入仓库工作区或继承宿主的依赖解析。
+# Fixtures build independently and must not be accidentally included in the workspace or inherit the host's dependency resolution.
 [workspace]

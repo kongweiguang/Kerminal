@@ -3,9 +3,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Get-NativeDesktopLauncherSource {
-    # 按语法树读取既有私有桌面启动器，并校验每个替换点唯一，避免不匹配时误启动普通用户桌面。
-    # 现行 settings-parity 启动器已内建 Job、挂起创建和句柄回收；这里只保留通用桌面验收
-    # 必需的命令锚点、隔离目录和命名空间差异，保留私有桌面创建，不能重复注入第二套 Job 逻辑。
+    # Read the existing private desktop launcher by syntax tree and verify each replacement point is unique, avoiding launching the normal user desktop on a mismatch.
+    # The current settings-parity launcher already has Job, suspended creation and handle cleanup built in; here only the command anchors,
+    # isolated directories and namespace differences required by general desktop acceptance are kept, preserving private desktop creation without injecting a second Job layer.
     # @author kongweiguang
     $tokens = $null
     $errors = $null
@@ -13,7 +13,7 @@ function Get-NativeDesktopLauncherSource {
     if ($errors.Count) { throw '无法解析私有桌面启动器' }
     $matches = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -ceq '$script:NativeDesktopLauncherSource' }, $true))
     if ($matches.Count -ne 1 -or $matches[0].Right.Expression -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) { throw '私有桌面启动器不唯一' }
-    # 统一换行后再做整段方法体匹配，避免 CRLF 与 LF 的差异把结构锚点拆成两个。
+    # Normalize newlines before matching the whole method body, so CRLF vs LF differences do not split a structural anchor in two.
     $source = $matches[0].Right.Expression.Value.Replace("`r`n", "`n")
     $defaultCommand = '+ " --native-acceptance --output-dir " + QuoteArgument(outputDirectory) + " --theme " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_ACCEPTANCE_THEME") ?? "system")'
     $replacements = @{
@@ -27,9 +27,9 @@ function Get-NativeDesktopLauncherSource {
         if ($first -lt 0 -or $source.IndexOf($entry.Key, $first + $entry.Key.Length, [StringComparison]::Ordinal) -ge 0) { throw "启动器替换点发生变化：$($entry.Key)" }
         $source = $source.Replace($entry.Key, $entry.Value)
     }
-    # 现行启动器把命令放在九参数入口、实现放在 StartCore；派生消费者仍以八参数入口作为
-    # 命令和 Job 的注入锚点。先把九参数入口改成委托，再把命令移到八参数入口，并给实现
-    # 改名，避免 plugin-restart 的既有变换把八参数体重命名为 StartCore 后递归调用自身。
+    # The current launcher puts the command in the nine-parameter entry and the implementation in StartCore; derived consumers still use the eight-parameter entry as the
+    # injection anchor for command and Job. First turn the nine-parameter entry into a delegate, then move the command to the eight-parameter entry and rename the
+    # implementation, avoiding plugin-restart's existing transform renaming the eight-parameter body to StartCore and making it recurse into itself.
     $nineParameterBody = @'
         {
             string command = QuoteArgument(executable)
@@ -64,7 +64,7 @@ function Get-NativeDesktopLauncherSource {
 }
 
 function Replace-NativeDesktopLauncherPart {
-    # 设置启动器来自另一脚本，必须在结构完全匹配时才注入作业约束。
+    # The settings launcher comes from another script; inject job constraints only when the structure matches exactly.
     # @author kongweiguang
     param([string]$Source, [string]$Old, [string]$New)
     $first = $Source.IndexOf($Old, [StringComparison]::Ordinal)
@@ -73,7 +73,7 @@ function Replace-NativeDesktopLauncherPart {
 }
 
 function Stop-OwnedDesktopProbe {
-    # Job 在候选首线程恢复前绑定，只终止本轮继承的进程；避免 PID 复用和按名称误杀。
+    # The Job is bound before the candidate's first thread resumes and only terminates processes inherited by this run; avoids PID reuse and killing by name.
     # @author kongweiguang
     param([Parameter(Mandatory)]$Process)
     $snapshot = $Process.GetJobSnapshot()
@@ -98,7 +98,7 @@ namespace Kerminal.NativeDesktopAcceptance {
         }
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, SetLastError=true)]
         private static extern System.IntPtr CreateJobObjectW(System.IntPtr attributes, string name);
-        // Windows 的指针对齐必须与 JOBOBJECT_EXTENDED_LIMIT_INFORMATION 一致，避免仅设置了表面标志。
+        // Windows pointer alignment must match JOBOBJECT_EXTENDED_LIMIT_INFORMATION, avoiding setting only surface flags.
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         private struct BasicLimits {
             public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
@@ -130,7 +130,7 @@ namespace Kerminal.NativeDesktopAcceptance {
         [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
         private static extern bool CloseHandle(System.IntPtr handle);
 
-        // Job 不可继承；创建子进程前设置关闭即终止，配置失败时必须关闭句柄并拒绝启动。
+        // The Job is not inheritable; set kill-on-close before creating the child process, and on configuration failure close the handle and refuse to start.
         internal static System.IntPtr Create() {
             var job=CreateJobObjectW(System.IntPtr.Zero,null);
             if(job==System.IntPtr.Zero) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"创建验收 Job 失败");
@@ -146,7 +146,7 @@ namespace Kerminal.NativeDesktopAcceptance {
                 throw;
             }
         }
-        // 使用 Job 内核计数而不是重新打开 PID，能够检查已退出父进程留下的后代。
+        // Using the Job kernel count instead of reopening a PID can check descendants left by an exited parent.
         internal static JobSnapshot Query(System.IntPtr job) {
             if(job==System.IntPtr.Zero) throw new System.ObjectDisposedException("acceptance job");
             Accounting stats; uint written;
@@ -154,11 +154,11 @@ namespace Kerminal.NativeDesktopAcceptance {
                 throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"读取验收 Job 状态失败");
             return new JobSnapshot { TotalProcesses=stats.TotalProcesses, ActiveProcesses=stats.ActiveProcesses, TerminatedProcesses=stats.TerminatedProcesses };
         }
-        // 只作用于此次独占 Job；关闭前仍须回读活动计数。
+        // Only applies to this exclusive Job; the active count must still be read back before closing.
         internal static void Terminate(System.IntPtr job,uint code) {
             if(!TerminateJobObject(job,code)) throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"终止验收 Job 失败");
         }
-        // 两步必须独立尝试并保留各自错误；关闭失败也不能遮蔽此前的启动异常。
+        // Both steps must be attempted independently and keep their own errors; a close failure must not mask the earlier startup exception.
         internal static void Abort(System.IntPtr job,System.Collections.Generic.List<System.Exception> errors) {
             try {
                 if(!TerminateJobObject(job,1)) errors.Add(new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),"终止启动失败的验收 Job 失败"));
@@ -173,11 +173,11 @@ namespace Kerminal.NativeDesktopAcceptance {
 
 if (-not ('Kerminal.NativeDesktopAcceptance.NativeDesktopLauncher' -as [type])) {
     $source = Get-NativeDesktopLauncherSource
-    # 现行启动器已内建 Job；这里只补充消费者共用的查询与终止方法，不再复制创建和清理逻辑。
+    # The current launcher already has Job built in; here only the query and terminate methods shared by consumers are added, without copying creation and cleanup logic.
     $jobMethods = @'
-        // Job 句柄只归启动器所有，返回的计数不会受 PID 重用影响。
+        // The Job handle belongs only to the launcher; the returned count is unaffected by PID reuse.
         public JobSnapshot GetJobSnapshot() { return ProbeJob.Query(_jobHandle); }
-        // 只终止与候选首线程一起绑定的进程集合。
+        // Terminate only the process set bound together with the candidate's first thread.
         public void TerminateJob(uint code) { ProbeJob.Terminate(_jobHandle, code); }
 '@
     $source = Replace-NativeDesktopLauncherPart $source '        public void Dispose()' ($jobMethods + "`n" + '        public void Dispose()')

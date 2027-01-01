@@ -1,5 +1,5 @@
 # @author kongweiguang
-# 当前格式样本：串口设备仅保存在 serial 表中。
+# Current format sample: serial devices are stored only in the serial table.
 schema_version = 3
 protocol = "serial"
 id = "serial-current"

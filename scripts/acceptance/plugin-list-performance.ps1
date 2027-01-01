@@ -13,7 +13,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 function Initialize-PluginListLauncher {
-    # 只抽取既有后台启动器的声明与完整Job装配块，不执行旧探针或自行拼装平台生命周期。
+    # Extract only the existing background launcher's declarations and full Job assembly block; do not run the old probe or assemble the platform lifecycle by hand.
     # @author kongweiguang
     $tokens=$null; $errors=$null
     $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'native-desktop-launcher.ps1'),[ref]$tokens,[ref]$errors)
@@ -29,7 +29,7 @@ function Initialize-PluginListLauncher {
     if ($jobs.Count -ne 1 -or $launch.Count -ne 1) { throw 'The complete Job launcher cannot be identified.' }
     $parts.Add($jobs[0].Extent.Text); $parts.Add($launch[0].Extent.Text)
     $source=$parts -join "`n"
-    # 动态脚本块没有来源文件，先固定被抽取函数的依赖目录，避免其 PSScriptRoot 变为空。
+    # Dynamic scriptblocks have no source file; pin the extracted function's dependency directory first so its PSScriptRoot does not become empty.
     $source=$source.Replace('$PSScriptRoot',("'"+$PSScriptRoot.Replace("'","''")+"'"))
     $old='--native-acceptance --output-dir '
     $new='--plugin-list-performance-acceptance --dev-plugin " + QuoteArgument(Environment.GetEnvironmentVariable("KERMINAL_PLUGIN_LIST_DEV_PLUGIN")) + " --output-dir '
@@ -40,7 +40,7 @@ function Initialize-PluginListLauncher {
 
 
 function Get-ListHardwareMetadata {
-    # 硬件清单不等于实际GPU后端，后者保留unknown，避免软件渲染被标成硬件通过。
+    # A hardware inventory is not the actual GPU backend; the latter stays unknown, avoiding marking software rendering as hardware pass.
     # @author kongweiguang
     try {
         [pscustomobject]@{
@@ -54,7 +54,7 @@ function Get-ListHardwareMetadata {
 }
 
 function Get-ListProcessSample {
-    # PID 可能在内核退出句柄发信号前已从进程表消失；缺失采样不代表成功，退出码与报告仍由原句柄校验。
+    # The PID may leave the process table before the kernel exit handle signals; a missing sample does not mean success, and the exit code and report are still checked via the original handle.
     # @author kongweiguang
     param([int]$OwnedProcessId, [long]$ElapsedMilliseconds)
     $owned=$null
@@ -71,8 +71,8 @@ function Get-ListProcessSample {
 }
 
 function Get-ListProcessTreeSample {
-    # 只沿当前候选 PID 的父子关系采集，并保存映像路径与文件 SHA256；短命退出竞态可能
-    # 让个别行缺少路径，因此采样阶段保留完整行、门禁只接受带路径且归属副本的真实 Sidecar 进程。
+    # Collect only along the current candidate PID's parent-child relations and save the image path and file SHA256; short-lived exit races may
+    # leave individual rows without a path, so the sampling stage keeps complete rows and the gate accepts only real Sidecar processes with a path belonging to the copy.
     # @author kongweiguang
     param([int]$RootProcessId, [long]$ElapsedMilliseconds, [hashtable]$ImageHashes)
     $rows = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine, CreationDate)
@@ -96,7 +96,7 @@ function Get-ListProcessTreeSample {
             }
             $imageSha256 = $ImageHashes[$imagePath]
         }
-        # 内存样本与 JSON 回读都按属性访问；OrderedDictionary 不把键暴露成属性会让证据门禁误判缺失。
+        # Memory samples and JSON readbacks both use property access; an OrderedDictionary that does not expose keys as properties would make the evidence gate misjudge them as missing.
         [pscustomobject][ordered]@{
             pid = [int]$_.ProcessId
             parentPid = [int]$_.ParentProcessId
@@ -115,8 +115,8 @@ function Get-ListProcessTreeSample {
 }
 
 function Assert-PluginListProcessTree {
-    # Sidecar 进程必须来自候选桌面进程树，映像位于本轮只读插件副本，采样与文件 SHA
-    # 必须一致；可选期望摘要再绑定候选构建 receipt，只凭进程名不能通过。
+    # The Sidecar process must come from the candidate desktop process tree, with its image inside this run's read-only plugin copy, and the sample and file SHA
+    # must agree; the optional expected digest additionally binds the candidate build receipt, so a process name alone cannot pass.
     # @author kongweiguang
     param($Samples, [string]$CandidatePath, [string]$CandidateSha256, [int]$RootProcessId, [string]$ExpectedSidecarSha256, [string]$PluginCopyPath, [string]$PluginId)
     if ($null -eq $Samples -or @($Samples).Count -lt 1) { throw 'Plugin list process tree samples are missing.' }
@@ -133,8 +133,8 @@ function Assert-PluginListProcessTree {
             $line = "$processId`t$name`t$imageSha"
             $null = $treeLines.Add($line)
             if ($processId -eq $RootProcessId) { $root = $process }
-            # Sidecar 由插件包内的独立二进制启动；用映像路径归属本轮只读副本，
-            # 进程名只用于缩小候选，不能单独证明执行的是本插件的二进制。
+            # The Sidecar is launched from a standalone binary inside the plugin package; use the image path to attribute it to this run's read-only copy,
+            # and the process name only narrows candidates and cannot alone prove this plugin's binary is what runs.
             if ($name -ieq 'sidecar.exe' -or $name -ieq 'sidecar') {
                 $hostPath = ConvertTo-NormalListPath (Get-RequiredString $process 'executablePath')
                 $hostSha = Get-RequiredString $process 'imageSha256'
@@ -177,7 +177,7 @@ function Assert-PluginListProcessTree {
 }
 
 function ConvertTo-NormalListPath {
-    # Rust canonicalize 在 Windows 返回 \\?\ 前缀；门禁只比较同一实际路径，不因前缀差异误报。
+    # Rust canonicalize returns a \\?\ prefix on Windows; the gate only compares the same real path, so prefix differences do not cause false failures.
     # @author kongweiguang
     param([string]$Path)
     $full = [IO.Path]::GetFullPath($Path)
@@ -187,7 +187,7 @@ function ConvertTo-NormalListPath {
 }
 
 function Get-ListTargetOs {
-    # 与 Rust 的 std::env::consts::OS 对齐；其它平台显式返回 non-windows。
+    # Align with Rust's std::env::consts::OS; other platforms explicitly return non-windows.
     # @author kongweiguang
     if ($IsWindows) { return 'windows' }
     if ($IsLinux) { return 'linux' }
@@ -196,7 +196,7 @@ function Get-ListTargetOs {
 }
 
 function Get-ListTargetArch {
-    # PowerShell 使用 x64/arm64 名称，而 Rust 使用 x86_64/aarch64；门禁必须比较同一语义。
+    # PowerShell uses x64/arm64 names while Rust uses x86_64/aarch64; the gate must compare the same semantics.
     # @author kongweiguang
     $architecture = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
     if ($architecture -ieq 'x64') { return 'x86_64' }
@@ -206,15 +206,15 @@ function Get-ListTargetArch {
 }
 
 function Complete-OwnedProcessCleanup {
-    # finally 清理必须保留首个原始错误并继续后续步骤；查询 Job 或 Dispose 抛出的新异常
-    # 只能作为附加诊断聚合，不能覆盖采样本身或首个清理失败。
+    # finally cleanup must keep the first original error and continue the remaining steps; new exceptions from querying the Job or Dispose
+    # are only aggregated as additional diagnostics and must not overwrite the sampling failure itself or the first cleanup failure.
     # @author kongweiguang
     param($Process, [int]$WaitMilliseconds = 10000)
     $errors = [Collections.Generic.List[string]]::new()
     if ($null -eq $Process) { return ,$errors }
     $active = $null
     try { $active = $Process.GetJobSnapshot().ActiveProcesses } catch { $errors.Add("GetJobSnapshot failed: $($_.Exception.Message)") }
-    # 快照失败时仍尝试终止，避免只因诊断查询失败就留下仍在运行的候选 Job。
+    # On snapshot failure still attempt termination, avoiding leaving a running candidate Job just because a diagnostic query failed.
     if ($null -eq $active -or $active -gt 0) {
         try { $Process.TerminateJob(1) } catch { $errors.Add("TerminateJob failed: $($_.Exception.Message)") }
     }
@@ -229,14 +229,14 @@ function Complete-OwnedProcessCleanup {
             Start-Sleep -Milliseconds 100
         }
     } catch { $errors.Add("GetJobSnapshot failed: $($_.Exception.Message)") }
-    # Dispose 放在最后且独立捕获，确保之前所有清理动作都至少尝试过一次。
+    # Dispose goes last and is caught independently, ensuring every earlier cleanup action was attempted at least once.
     try { $Process.Dispose() } catch { $errors.Add("Dispose failed: $($_.Exception.Message)") }
     return ,$errors
 }
 
 function Get-CleanupFailureMessage {
-    # 首个失败是主诊断，清理错误只追加在后；只有没有主失败时才把清理失败作为最终错误。
-    # 这样 Dispose 或二次 Job 查询失败不会把真正的采样失败覆盖掉。
+    # The first failure is the primary diagnostic, cleanup errors are only appended after; cleanup failures become the final error only when there is no primary failure.
+    # This way a Dispose or second Job query failure does not overwrite the real sampling failure.
     # @author kongweiguang
     param($PrimaryFailure, $CleanupErrors)
     $cleanupCount = @($CleanupErrors).Count
@@ -249,7 +249,7 @@ function Get-CleanupFailureMessage {
 }
 
 function Get-RequiredNumber {
-    # 拒绝缺失、字符串、非有限数及非整数，避免PowerShell把空值或布尔转换成合法零。
+    # Reject missing, strings, non-finite and non-integer values, preventing PowerShell from turning nulls or booleans into valid zeros.
     # @author kongweiguang
     param($Object, [string]$Name, [bool]$AllowNegative = $false)
     if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name]) { throw "Missing numeric field: $Name" }
@@ -261,7 +261,7 @@ function Get-RequiredNumber {
 }
 
 function Get-RequiredBoolean {
-    # StrictMode 下缺失属性和字符串 "true" 都不能冒充真实布尔证据。
+    # Under StrictMode, neither missing properties nor the string "true" can pose as real boolean evidence.
     # @author kongweiguang
     param($Object, [string]$Name)
     if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name] -or $Object.PSObject.Properties[$Name].Value -isnot [bool]) { throw "Boolean field '$Name' is missing or invalid." }
@@ -269,7 +269,7 @@ function Get-RequiredBoolean {
 }
 
 function Get-RequiredFiniteNumber {
-    # 几何字段允许DPI小数，但仍拒绝缺失、字符串、布尔、NaN和非正值。
+    # Geometry fields allow DPI fractions but still reject missing, strings, booleans, NaN and non-positive values.
     # @author kongweiguang
     param($Object, [string]$Name)
     if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name]) { throw "Missing numeric field: $Name" }
@@ -281,7 +281,7 @@ function Get-RequiredFiniteNumber {
 }
 
 function Get-RequiredString {
-    # 只接受非空字符串；数字或空实例不能作为阶段、身份或业务键证据。
+    # Accept only non-empty strings; numbers or empty instances cannot serve as stage, identity or business key evidence.
     # @author kongweiguang
     param($Object, [string]$Name)
     if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name]) { throw "Missing string field: $Name" }
@@ -291,7 +291,7 @@ function Get-RequiredString {
 }
 
 function Get-RequiredObject {
-    # 只接受 PSCustomObject；字符串、数组、哈希表和 .NET 实例都不能冒充嵌套报告对象。
+    # Accept only PSCustomObject; strings, arrays, hashtables and .NET instances cannot pose as nested report objects.
     # @author kongweiguang
     param($Object, [string]$Name)
     if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name]) { throw "Missing object field: $Name" }
@@ -302,7 +302,7 @@ function Get-RequiredObject {
 }
 
 function Get-RequiredArray {
-    # 数组字段必须保持真实数组；标量或对象即使能被 @() 包装，也不能冒充逐条证据集合。
+    # Array fields must remain real arrays; scalars or objects cannot pose as per-item evidence collections even if @() can wrap them.
     # @author kongweiguang
     param($Object, [string]$Name)
     if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name]) { throw "Missing array field: $Name" }
@@ -312,13 +312,13 @@ function Get-RequiredArray {
 }
 
 function Get-PluginDigestRule {
-    # 规则文本同时写入 Rust 报告并在此逐字校验，跨语言重算不能各自选择不同的排序或拼接方式。
+    # Rule text is written into the Rust report and verified verbatim here; cross-language recomputation must not choose different sort or join orders.
     # @author kongweiguang
     return 'sha256 over all regular files under plugin root, sorted by ordinal UTF-8 path bytes, each file contributing uint64-le path length, path bytes, uint64-le content length, content bytes'
 }
 
 function ConvertTo-UInt64LittleEndian {
-    # 显式生成小端字节，不依赖运行时 BitConverter 的端序假设。
+    # Generate little-endian bytes explicitly, without relying on runtime BitConverter endianness assumptions.
     # @author kongweiguang
     param([long]$Value)
     if ($Value -lt 0) { throw 'Length must not be negative.' }
@@ -335,8 +335,8 @@ function ConvertTo-UInt64LittleEndian {
 }
 
 function Compare-Utf8Ordinal {
-    # Rust 的 String 顺序按 UTF-8 字节比较；.NET 序数比较按 UTF-16 码元，
-    # 对非 BMP 字符会不同，因此这里显式比较 UTF-8 字节序列。
+    # Rust's String ordering compares UTF-8 bytes; .NET ordinal comparison uses UTF-16 code units,
+    # which differ for non-BMP characters, so UTF-8 byte sequences are compared explicitly here.
     # @author kongweiguang
     param([string]$Left, [string]$Right)
     $leftBytes = [Text.Encoding]::UTF8.GetBytes($Left)
@@ -349,14 +349,14 @@ function Compare-Utf8Ordinal {
 }
 
 function Get-PluginContentDigest {
-    # 独立枚举插件目录的实际普通文件并按共享规则重算摘要；清单、Sidecar 二进制与 views
-    # 都会进入摘要，任何二进制或视图字节变化都会与 Rust 报告不一致。
+    # Independently enumerate the plugin directory's actual regular files and recompute the digest per shared rules; manifest, Sidecar binaries and views
+    # all enter the digest, and any change to binary or view bytes will disagree with the Rust report.
     # @author kongweiguang
     param([string]$PluginPath)
     $root = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $PluginPath).Path)
     $paths = [Collections.Generic.List[string]]::new()
     foreach ($file in @(Get-ChildItem -LiteralPath $root -Recurse -File -Force -ErrorAction Stop)) {
-        # 符号链接和目录连接会指向插件根之外，不能按普通文件字节进入摘要；硬链接仍是同一普通文件。
+        # Symlinks and directory junctions point outside the plugin root and must not enter the digest as regular file bytes; hard links are still the same regular file.
         $linkType = $file.PSObject.Properties['LinkType']
         if ($null -ne $linkType -and $null -ne $linkType.Value -and $linkType.Value -notin @('HardLink')) { throw "Plugin package contains a link: $($file.FullName)" }
         $relative = $file.FullName.Substring($root.Length).TrimStart([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar).Replace('\', '/')
@@ -382,8 +382,8 @@ function Get-PluginContentDigest {
 }
 
 function Assert-PluginListPluginCopy {
-    # 报告必须指向输出根内本轮实际执行的副本；副本全部文件只读，且 PS 从同一路径
-    # 重算的全文件摘要与报告一致，因此原 fixture 摘要或同尺寸换入都不能冒充执行字节。
+    # The report must point at the copy actually executed in this run inside the output root; all copy files are read-only, and PS
+    # recomputes the whole-file digest from the same path to match the report, so the original fixture digest or a same-size swap cannot pose as executed bytes.
     # @author kongweiguang
     param($Report, [string]$OutputDirectory, [string]$SourcePlugin)
     $copyPath = [IO.Path]::GetFullPath((Join-Path $OutputDirectory 'plugin'))
@@ -405,7 +405,7 @@ function Assert-PluginListPluginCopy {
 }
 
 function Get-RequiredElementNumber {
-    # 数组元素也必须保持数值类型；字符串或布尔不能被强制转换后冒充目标索引。
+    # Array elements must also keep numeric types; strings or booleans cannot pose as target indices after coercion.
     # @author kongweiguang
     param($Array, [int]$Index, [string]$Name)
     if ($null -eq $Array -or $Index -lt 0 -or $Index -ge @($Array).Count) { throw "Missing numeric element: $Name" }
@@ -417,9 +417,9 @@ function Get-RequiredElementNumber {
 }
 
 function Assert-PluginListEvidence {
-    # 独立核对阶段、动态步距、请求前后范围、真实构造行、同一实例与代次；
-    # 缺失、旧帧、原地目标和错误类型都必须失败关闭，不能用滚动请求冒充可视结果。
-    # 同时绑定来源、私有桌面、主题、平台、进程树和采样时间窗，避免只凭列表形状通过。
+    # Independently check stage, dynamic step, pre/post-request ranges, real constructed rows, same instance and generation;
+    # missing, stale frames, in-place targets and wrong types must all fail closed, and scrolling requests cannot pose as visible results.
+    # Also bind source, private desktop, theme, platform, process tree and sampling time window, avoiding passing on list shape alone.
     # @author kongweiguang
     param($Report, $Observations, $Frames, $Samples, $ProcessTree, [string]$CurrentTheme, [string]$ExpectedDesktop, [string]$CandidatePath, [string]$CandidateSha256, [string]$ExpectedSidecarSha256, [string]$PluginCopyPath, [string]$PluginId)
 
@@ -435,8 +435,8 @@ function Assert-PluginListEvidence {
     $inputMode = Get-RequiredString $Report 'inputMode'
     if ($inputMode -cne 'production VirtualListScrollHandle.scroll_to_item') { throw 'Plugin list input mode is invalid.' }
 
-    # 来源必须绑定本轮活动外部内容标签和正式 RPC 插件；宿主列表 fixture、其它插件或
-    # 活动标签变化都不能靠相同快照形状冒充。
+    # The source must bind this run's active external content tab and the real RPC plugin; host list fixture, other plugins or
+    # active tab changes cannot pose as the same snapshot shape.
     $source = Get-RequiredObject $Report 'source'
     $contentId = Get-RequiredString $source 'contentId'
     $sourcePlugin = Get-RequiredString $source 'plugin'
@@ -448,19 +448,19 @@ function Assert-PluginListEvidence {
     $sourceTabId = Get-RequiredString $source 'tabId'
     if ((Get-RequiredString $source 'activeTabId') -cne $sourceTabId) { throw 'Plugin list source active tab is not the opened content tab.' }
 
-    # 隔离和几何证据必须来自实际运行，不把硬件清单当作GPU通过。
+    # Isolation and geometry evidence must come from actual runs; a hardware inventory is not a GPU pass.
     $metadata = Get-RequiredObject $Report 'metadata'
     $nativeIsolation = Get-RequiredObject $metadata 'nativeIsolation'
     if (!(Get-RequiredBoolean $nativeIsolation 'platformSupported')) { throw 'Plugin list native isolation platform is not supported.' }
     if (!(Get-RequiredBoolean $nativeIsolation 'isolationProven')) { throw 'Plugin list native isolation is not proven.' }
-    # 私有桌面名称必须正好是本轮创建的名称，输入桌面不能仍是同一桌面。
+    # The private desktop name must be exactly the name created in this run; the input desktop must no longer be the same desktop.
     if ((Get-RequiredString $nativeIsolation 'uiThreadDesktopName') -ine $ExpectedDesktop) { throw 'Plugin list UI thread is not on this run private desktop.' }
     if ((Get-RequiredString $nativeIsolation 'inputDesktopName') -ieq $ExpectedDesktop) { throw 'Plugin list private desktop is still the input desktop.' }
     if ((Get-RequiredNumber $nativeIsolation 'processId') -ne (Get-RequiredNumber $Report 'processId')) { throw 'Plugin list native isolation process does not match the report process.' }
-    # OS 窗口可见性只代表采样起点的物理窗口状态；列表 content 的 visible 在每条观测里单独核对。
+    # OS window visibility only represents the physical window state at sampling start; list content visible is checked separately in each observation.
     if (!(Get-RequiredBoolean $metadata 'visible')) { throw 'Plugin list window is not visible at sampling start.' }
     if ((Get-RequiredString $metadata 'visibleScope') -cne 'OS window visibility sampled once at sampling start; list.visible is renderer content visibility, not OS window visibility' -or (Get-RequiredString $metadata 'visibleSampledAt') -cne 'sampling-start') { throw 'Plugin list window visibility scope is not explicit.' }
-    # active 只记录采样起点的窗口状态，不要求为 true，也不能据此宣称整个采样窗持续有焦点。
+    # active only records the window state at sampling start, not required to be true, and cannot claim the whole sampling window stayed focused.
     [void](Get-RequiredBoolean $metadata 'active')
     if ((Get-RequiredString $metadata 'activeScope') -cne 'OS window active state sampled once at sampling start in a private desktop; not proof the window remained focused or received user input') { throw 'Plugin list window active scope is not explicit.' }
     if ((Get-RequiredBoolean $metadata 'debugAssertions')) { throw 'Plugin list sampling must not run with debug assertions.' }
@@ -474,8 +474,8 @@ function Assert-PluginListEvidence {
     }
     if ([double]$viewport[0] -lt 800 -or [double]$viewport[1] -lt 600) { throw 'Plugin list viewport is smaller than 800x600.' }
     if ((Get-RequiredFiniteNumber $metadata 'scaleFactor') -le 0 -or (Get-RequiredFiniteNumber $metadata 'fontSize') -le 0) { throw 'Plugin list DPI or font size metadata is invalid.' }
-    # 实际 UI 暗色值来自运行时 Theme；light/dark 必须与请求一致，system 只记录实际值，
-    # 因为跟随系统时宿主无法在不读取系统外观的情况下保证某一具体明暗。
+    # The actual UI dark value comes from the runtime Theme; light/dark must match the request, system only records the actual value,
+    # because with system-following the host cannot guarantee a specific lightness without reading system appearance.
     $darkMode = Get-RequiredBoolean $metadata 'darkMode'
     if ((Get-RequiredString $metadata 'themeScope') -cne 'darkMode read from the live GPUI Theme at sampling start; system mode is not forced to a specific appearance') { throw 'Plugin list theme scope is not explicit.' }
     if ($CurrentTheme -ceq 'light' -and $darkMode) { throw 'Plugin list light theme run observed dark UI.' }
@@ -483,14 +483,14 @@ function Assert-PluginListEvidence {
     $fontSizeValue = Get-RequiredFiniteNumber $metadata 'fontSize'
     $minimumObservedSpan = [int][math]::Max(8, [math]::Floor(([double]$viewport[1] / ($fontSizeValue * 2.5)) / 2))
 
-    # 墙钟与单调时钟长度只作采样窗完整性交叉核对，不推导物理显示时刻或帧率。
+    # Wall-clock and monotonic clock lengths only cross-check sampling window completeness; they do not derive physical display times or frame rate.
     $started = Get-RequiredNumber $Report 'samplingStartedUnixMs'
     $finished = Get-RequiredNumber $Report 'samplingFinishedUnixMs'
     $elapsed = Get-RequiredNumber $Report 'samplingElapsedMs'
     if ($finished -le $started -or [math]::Abs(($finished - $started) - $elapsed) -gt 10) { throw 'Plugin list sampling interval is invalid.' }
     if ((Get-RequiredNumber $Report 'minimumObservedSpan') -ne $minimumObservedSpan) { throw 'Plugin list minimum observed span does not match viewport and font metadata.' }
 
-    # 分页计数证明目标行来自本轮新成功页；成功页清除错误文本也不能抹掉累计错误。
+    # Pagination counts prove target rows come from this run's new successful pages; clearing error text on success must not erase accumulated errors.
     $fetchWindow = Get-RequiredObject $Report 'fetchWindow'
     $fetchStart = Get-RequiredObject $fetchWindow 'start'
     $fetchEnd = Get-RequiredObject $fetchWindow 'end'
@@ -501,8 +501,8 @@ function Assert-PluginListEvidence {
     if ((Get-RequiredNumber $fetchEnd 'requests') -lt $endSuccesses -or (Get-RequiredNumber $fetchStart 'requests') -lt $startSuccesses) { throw 'Plugin list fetch counters are inconsistent.' }
 
     $assertReady = {
-        # 真实失败状态带 Failed(...) 诊断，必须按前缀识别并原样保留；普通未就绪单独报。
-        # 即使状态为 Ready，renderer 或集合上的异步错误也必须立即失败并保留原文。
+        # Real failure states carry a Failed(...) diagnostic, which must be recognized by prefix and kept verbatim; plain not-ready is reported separately.
+        # Even when the state is Ready, async errors on the renderer or collection must fail immediately and keep the original text.
         # @author kongweiguang
         param($List, [string]$Context)
         $status = Get-RequiredString $List 'status'
@@ -520,8 +520,8 @@ function Assert-PluginListEvidence {
     }
 
     $assertCollectionError = {
-        # 分页错误进入快照门禁；字段缺失、非字符串或空字符串都不能当作无错误。
-        # 累计错误计数即使被成功页清除可见文本也必须保持为零，并保证成功数不超过请求数。
+        # Pagination errors enter the snapshot gate; missing fields, non-strings or empty strings must not count as error-free.
+        # The accumulated error count must stay zero even if a successful page cleared the visible text, and successes must not exceed requests.
         # @author kongweiguang
         param($Collection, [string]$Context)
         if ($null -eq $Collection.PSObject.Properties['error']) { throw "Plugin list collection error field is missing for $Context." }
@@ -536,7 +536,7 @@ function Assert-PluginListEvidence {
         throw "Plugin list collection error for $Context`: $collectionError"
     }
 
-    # 首屏范围是整条观测链的锚点：必须从真实第0行范围开始，且不能是空范围。
+    # The first-screen range anchors the whole observation chain: it must start from the real row-0 range and must not be an empty range.
     $first = Get-RequiredObject $Report 'firstScreen'
     $firstList = Get-RequiredObject $first 'list'
     & $assertReady $firstList 'first screen'
@@ -551,7 +551,7 @@ function Assert-PluginListEvidence {
     $instance = Get-RequiredString $firstList 'instance'
     $generation = Get-RequiredNumber $firstList 'generation'
 
-    # 预暖必须是逐条真实观测，而不是报告里的口头目标声明；每条也参与范围链。
+    # Prewarm must be item-by-item real observations, not verbal target claims in the report; each also joins the range chain.
     $warmup = Get-RequiredArray $Report 'warmupTargets'
     if ($warmup.Count -ne 2 -or (Get-RequiredElementNumber $warmup 0 'warmupTargets[0]') -ne 50000 -or (Get-RequiredElementNumber $warmup 1 'warmupTargets[1]') -ne 20000) { throw 'Plugin list warmup targets are invalid.' }
     $warmupObservations = Get-RequiredArray $Report 'warmupObservations'
@@ -603,11 +603,11 @@ function Assert-PluginListEvidence {
         $index = Get-RequiredNumber $observation 'index'
         $baselineStart = Get-RequiredNumber $observation 'baselineVisibleStart'
         $baselineEnd = Get-RequiredNumber $observation 'baselineVisibleEnd'
-        # 第 i 步请求前范围必须等于第 i-1 步实际观测范围；首步继承预暖末范围，首屏是整链锚点。
+        # The pre-request range of step i must equal the actually observed range of step i-1; the first step inherits the prewarm end range, and the first screen anchors the whole chain.
         if ($baselineStart -ne $previousStart -or $baselineEnd -ne $previousEnd) { throw 'Plugin list observation baseline is not the visible range observed by the previous step.' }
         if ($baselineEnd -le $baselineStart -or $baselineEnd -gt 100000) { throw 'Plugin list baseline visible range is invalid.' }
         if ($i -lt 500) {
-            # 连续阶段的可解释动态步距：目标 = 请求前可视末尾 + 当前可视跨度，至少领先一整页。
+            # Explainable dynamic step for the continuous stage: target = visible end before request + current visible span, at least one full page ahead.
             $span = $baselineEnd - $baselineStart
             $expected = $baselineEnd + $span
             if ($index -ne $expected -or $index -le $previousTarget -or $index -ge 100000) { throw 'Plugin list continuous target does not follow the declared one-page forward step.' }
@@ -630,15 +630,15 @@ function Assert-PluginListEvidence {
         if ($visibleEnd -le $visibleStart -or $visibleEnd -gt 100000) { throw 'Plugin list observed visible range is invalid.' }
         if ((Get-RequiredNumber $observation 'visibleStart') -ne $visibleStart -or (Get-RequiredNumber $observation 'visibleEnd') -ne $visibleEnd) { throw 'Plugin list recorded range does not match the renderer snapshot.' }
         if ($visibleStart -eq $baselineStart -and $visibleEnd -eq $baselineEnd) { throw 'Plugin list target was observed without a new visible range after the scroll request.' }
-        # 连续和往返阶段都要求完整视口跨度；两行残片不能证明目标页。
+        # Both continuous and round-trip stages require a full viewport span; a two-row fragment cannot prove the target page.
         $observedSpan = $visibleEnd - $visibleStart
         if ($observedSpan -lt $minimumObservedSpan) { throw 'Plugin list observation span is smaller than the viewport-derived minimum.' }
         if ($i -lt 500) {
-            # 连续阶段只接受真实前向：回到请求前范围或第0行、落后目标超过两行、
-            # 跨度差超过两行都不是同一页前进，即使目标行偶然落在新范围内也必须失败。
+            # The continuous stage only accepts real forward movement: returning to the pre-request range or row 0, lagging the target by more than two rows,
+            # or a span difference over two rows are not the same page advance, even if the target row happens to fall in the new range.
             $baselineSpan = $baselineEnd - $baselineStart
             if ($visibleStart -lt $baselineEnd) { throw 'Plugin list continuous observation did not advance past the baseline range.' }
-            # 目标可以落在新视口起点之后一页内；只要求起点越过请求前范围且目标在新范围内。
+            # The target may fall within one page after the new viewport start; only require the start to pass the pre-request range and the target to be in the new range.
             if ([math]::Abs($observedSpan - $baselineSpan) -gt 2) { throw 'Plugin list continuous observation span drifted from the baseline range.' }
         }
         if ($index -lt $visibleStart -or $index -ge $visibleEnd) { throw 'Plugin list observed visible range does not contain the target row.' }
@@ -649,7 +649,7 @@ function Assert-PluginListEvidence {
         $previousTarget = $index
     }
 
-    # 原始帧只证明真实draw/present样本存在，不据此宣称固定帧数、系统合成或物理显示通过。
+    # Raw frames only prove real draw/present samples exist; they do not claim fixed frame counts, system composition or physical display pass.
     $frameRows = @($Frames)
     if ($frameRows.Count -lt 1) { throw 'Plugin list raw frames are missing.' }
     $draw = 0
@@ -665,11 +665,11 @@ function Assert-PluginListEvidence {
         $firstHalf = $frameStart -lt $halfLimit
         if ($kind -ceq 'draw') { $draw++; if ($firstHalf) { $drawFirst++ } else { $drawSecond++ } } elseif ($kind -ceq 'present') { $present++; if ($firstHalf) { $presentFirst++ } else { $presentSecond++ } } else { throw 'Plugin list raw frame kind is invalid.' }
     }
-    # 与 Rust 驱动的 MIN_FRAME_SAMPLES=100 对齐；前后两半各需 50 个 draw/present 样本。
+    # Align with the Rust-driven MIN_FRAME_SAMPLES=100; each of the two halves needs 50 draw/present samples.
     if ($draw -lt 100 -or $present -lt 100) { throw 'Plugin list has fewer than one hundred real draw and present samples.' }
     if ($drawFirst -lt 50 -or $drawSecond -lt 50 -or $presentFirst -lt 50 -or $presentSecond -lt 50) { throw 'Plugin list draw or present samples are missing from one half of the sampling window.' }
     if ($null -eq $Samples -or @($Samples).Count -lt 2) { throw 'Plugin list process samples are incomplete.' }
-    # 进程树证据绑定真实桌面与本轮 Sidecar；缺失进程、映像不在只读副本或文件摘要不符都不能通过。
+    # Process tree evidence binds the real desktop and this run's Sidecar; missing processes, images outside the read-only copy or digest mismatches cannot pass.
     if ([string]::IsNullOrWhiteSpace($CandidatePath) -or [string]::IsNullOrWhiteSpace($CandidateSha256)) { throw 'Plugin list candidate identity is missing.' }
     $processEvidence = Assert-PluginListProcessTree $ProcessTree $CandidatePath $CandidateSha256 ([int](Get-RequiredNumber $Report 'processId')) $ExpectedSidecarSha256 $PluginCopyPath $PluginId
 
@@ -706,7 +706,7 @@ if(-not $PluginPath){$PluginPath=Join-Path $repositoryRoot 'tests/fixtures/plugi
 $plugin=(Resolve-Path -LiteralPath $PluginPath).Path
 if(-not $PluginCliPath){$PluginCliPath=Join-Path (Split-Path $executable) 'kerminal-plugin.exe'}
 if(Test-Path -LiteralPath (Join-Path $plugin 'Cargo.toml') -PathType Leaf){
-    # 源码夹具必须先用同一 CLI 构建；宿主只加载已验证包，不能直接运行 main.rs。
+    # The source fixture must first be built with the same CLI; the host only loads verified packages and cannot run main.rs directly.
     $cli=(Resolve-Path -LiteralPath $PluginCliPath).Path
     & $cli build --project $plugin --platform windows-x86_64
     if($LASTEXITCODE -ne 0){throw 'Plugin list fixture build failed.'}
@@ -736,7 +736,7 @@ try {
         $desktop='KerminalRail-settings-'+[Guid]::NewGuid().ToString('N')
         $process=[Kerminal.PluginListPerformance.NativeDesktopLauncher]::Start($executable,$repositoryRoot,$output,(Join-Path $base "$currentTheme.stdout.log"),(Join-Path $base "$currentTheme.stderr.log"),$desktop,1024,720)
         $samples=[Collections.Generic.List[object]]::new()
-        # 进程树采样独立于内存采样并降低频率；宿主的短命重启仍会被任一有效样本捕获。
+        # Process tree sampling is independent of memory sampling and runs at a lower rate; the host's short-lived restarts are still caught by any valid sample.
         $treeSamples=[Collections.Generic.List[object]]::new()
         $imageHashes=@{}
         $nextTreeAt=0
@@ -762,9 +762,9 @@ try {
         $report=Get-Content -LiteralPath (Join-Path $output 'report.json') -Raw | ConvertFrom-Json
         $frames=@(Get-Content -LiteralPath (Join-Path $output 'raw-frames.json') -Raw | ConvertFrom-Json)
         $rows=@(Get-Content -LiteralPath (Join-Path $output 'row-observations.json') -Raw | ConvertFrom-Json)
-        # 先在候选仍可回收时完成全部证据核对；任何歧义都进入finally统一清理。
+        # Complete all evidence checks while the candidate can still be reclaimed; any ambiguity goes to the unified cleanup in finally.
         $copyPath=[IO.Path]::GetFullPath((Join-Path $output 'plugin'))
-        # 宿主实际读取的是输出根内只读副本；摘要与路径都由同一函数从该副本重算。
+        # The host actually reads the read-only copy inside the output root; both digest and path are recomputed by the same function from that copy.
         $summary=Assert-PluginListEvidence $report $rows $frames $samples $treeSamples $currentTheme $desktop $executable $candidate $ExpectedSidecarSha256 $copyPath 'test.list-performance'
         $copyEvidence=Assert-PluginListPluginCopy $report $output $plugin
         $copyDigest=$copyEvidence.Digest
@@ -774,7 +774,7 @@ try {
         $job=$process.GetJobSnapshot()
         if($job.ActiveProcesses -ne 0){throw 'Native list sampling left running descendants.'}
         $processId=$process.ProcessId
-        # Dispose 失败时保留 $process 供 finally 继续回收；成功则先清空引用，避免 finally 对已释放句柄二次查询。
+        # On Dispose failure keep $process so finally can keep reclaiming; on success clear the reference first, avoiding a second query on a released handle in finally.
         $owned=$process
         $owned.Dispose()
         $process=$null
@@ -784,10 +784,10 @@ try {
     if((Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant() -cne $candidate){throw 'Candidate changed during sampling.'}
     [pscustomobject]@{SchemaVersion=3;CandidateSha256=$candidate;PluginSha256=$copyDigest;PluginDigestRule=(Get-PluginDigestRule);Runs=$receipts;Mode='private-desktop-native-list';PhysicalInputTested=$false;DisplayLatencyMeasured=$false;FrameCountClaimed=$false;PhysicalDisplayMeasured=$false;EvidenceScope='production native renderer row construction and visible-range changes; active state sampled once at start; not system compositing, physical display, focus continuity or input-to-display latency';MemoryScope='candidate desktop process; excludes child process memory';Hardware='hardware.json';PluginCopyScope='each run executes the immutable copy under its output root and the runner recomputes the same full-file digest'}| ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $base 'acceptance-report.json') -Encoding utf8
 } catch {
-    # 原始失败必须先保存；finally 里的清理诊断不能把它覆盖成"清理失败"。
+    # The original failure must be saved first; cleanup diagnostics in finally must not overwrite it as a cleanup failure.
     $primaryFailure=$_
 } finally {
-    # 清理失败只聚合为附加诊断，并继续尝试后续步骤；环境变量恢复始终执行。
+    # Cleanup failures are only aggregated as additional diagnostics and later steps still run; environment variable restoration always executes.
     $cleanupErrors=Complete-OwnedProcessCleanup $process
     try { [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_LIST_DEV_PLUGIN',$previous,'Process') } catch { $cleanupErrors.Add("Restore KERMINAL_PLUGIN_LIST_DEV_PLUGIN failed: $($_.Exception.Message)") }
     try { [Environment]::SetEnvironmentVariable('KERMINAL_ACCEPTANCE_THEME',$previousTheme,'Process') } catch { $cleanupErrors.Add("Restore KERMINAL_ACCEPTANCE_THEME failed: $($_.Exception.Message)") }

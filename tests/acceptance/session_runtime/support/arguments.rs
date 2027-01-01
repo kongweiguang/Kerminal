@@ -1,11 +1,11 @@
-//! 压测参数解析与边界校验。
+//! Load-test argument parsing and boundary validation.
 //!
 //! @author kongweiguang
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
-/// 命令行参数；所有压力上限都在进入 SessionService 前完成校验。
+/// Command-line arguments; all load limits are validated before entering SessionService.
 pub(in crate::acceptance) struct Options {
     pub(in crate::acceptance) session_counts: Vec<usize>,
     pub(in crate::acceptance) churn_cycles: usize,
@@ -18,7 +18,7 @@ pub(in crate::acceptance) struct Options {
     pub(in crate::acceptance) shell_program: Option<OsString>,
 }
 
-/// 在启动异步 runtime 前解析参数，避免压力任务运行中途发现无效配置。
+/// Parses arguments before starting the async runtime, avoiding invalid config discovered mid-run by stress tasks.
 pub(in crate::acceptance) fn parse_options() -> Result<Options, String> {
     let mut options = Options {
         session_counts: vec![1, 10, 50],
@@ -104,19 +104,19 @@ pub(in crate::acceptance) fn parse_options() -> Result<Options, String> {
     Ok(options)
 }
 
-/// 生成 CLI 帮助，使 xtask 和本 example 共享同一可读参数约定。
+/// Generates CLI help so xtask and this example share one readable argument contract.
 fn print_help() {
     println!(
         "session-acceptance [--session-counts 1,10,50] [--churn-cycles 100] [--echo-samples 10] [--mixed-duration-secs 7200] [--mixed-sessions 10] [--sample-interval-ms 1000] [--throughput-lines 128] [--output-dir PATH] [--shell-program PATH]"
     );
 }
 
-/// 读取必填的下一项参数，并将选项名保留在错误消息中。
+/// Reads the required next argument value and keeps the option name in the error message.
 fn next_value(args: &mut impl Iterator<Item = OsString>, name: &str) -> Result<OsString, String> {
     args.next().ok_or_else(|| format!("{name} 缺少参数值"))
 }
 
-/// 解析无符号整数参数，并拒绝负数、空值和溢出。
+/// Parses an unsigned integer argument, rejecting negatives, empty values and overflow.
 fn parse_u64(args: &mut impl Iterator<Item = OsString>, name: &str) -> Result<u64, String> {
     let value = next_value(args, name)?;
     value
@@ -125,12 +125,12 @@ fn parse_u64(args: &mut impl Iterator<Item = OsString>, name: &str) -> Result<u6
         .map_err(|_| format!("{name} 必须是非负整数"))
 }
 
-/// 将整数参数收窄为 usize，同时保留平台溢出错误。
+/// Narrows an integer argument to usize while preserving platform overflow errors.
 fn parse_usize(args: &mut impl Iterator<Item = OsString>, name: &str) -> Result<usize, String> {
     usize::try_from(parse_u64(args, name)?).map_err(|_| format!("{name} 超出当前平台范围"))
 }
 
-/// 解析逗号分隔的会话规模，保留传入顺序并拒绝重复项。
+/// Parses comma-separated session counts, keeping input order and rejecting duplicates.
 fn parse_counts(value: &str) -> Result<Vec<usize>, String> {
     let mut counts = Vec::new();
     for part in value.split(',') {

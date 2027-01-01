@@ -1,4 +1,4 @@
-//! 十万行列表夹具的 Sidecar 入口。
+//! Sidecar entry for the hundred-thousand-row list fixture.
 //! @author kongweiguang
 
 include!("../../../../support/sidecars/protocol.rs");

@@ -1,18 +1,18 @@
 # @author kongweiguang
-# 右栏外层入口与内层隔离断言的纯内存回归；不启动应用、真实窗口或仓库外进程，
-# pwsh 子进程只在受控临时 HOME 下验证 PSModulePath 序列行为后立即退出。
+# Pure in-memory regression for the right-rail outer entry and inner isolation assertions; starts no app, real window or out-of-repo process,
+# and the pwsh child process verifies PSModulePath sequence behavior under a controlled temp HOME and then exits immediately.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Assert-True {
-    # 保留首个断言失败的定位，避免后续合成样本掩盖原因。
+    # Keep the location of the first failed assertion so later synthetic samples do not mask the cause.
     # @author kongweiguang
     param([bool]$Condition, [string]$Message)
     if (-not $Condition) { throw $Message }
 }
 
 function Assert-Failure {
-    # 校验目标拒绝原因，不能用缺少函数、语法错误或其他异常冒充回归通过。
+    # Check the target rejection reason; missing functions, syntax errors or other exceptions cannot pose as a passing regression.
     # @author kongweiguang
     param([scriptblock]$Action, [string]$Expected, [string]$Case)
     $failure = $null
@@ -21,9 +21,9 @@ function Assert-Failure {
 }
 
 function Restore-ProcessEnvironment {
-    # [Environment]::SetEnvironmentVariable 的 [string] 形参把 $null 绑成空串，会把“原本未设置”
-    # 还原成“已设置但为空”，两者在 GetEnvironmentVariable 下分别返回 $null 与 ''。要真正恢复
-    # 进入前的进程环境，未设置项必须用 Remove-Item 删除；已设置项才写回原值。
+    # [Environment]::SetEnvironmentVariable's [string] parameter binds $null as an empty string, turning originally-unset
+    # into set-but-empty; under GetEnvironmentVariable the two return $null and '' respectively. To truly restore
+    # the pre-entry process environment, unset items must be deleted with Remove-Item; only set items get their original value written back.
     # @author kongweiguang
     param([hashtable]$Snapshot)
 
@@ -37,7 +37,7 @@ function Restore-ProcessEnvironment {
 }
 
 function Get-IsolationFunctions {
-    # 从仓库脚本按 AST 提取待测函数，避免执行脚本主体；任何锚点漂移都直接失败。
+    # Extract the function under test from the repo script by AST, avoiding executing the script body; any anchor drift fails directly.
     # @author kongweiguang
     param([string]$Path, [string[]]$Names)
     $tokens = $null; $errors = $null
@@ -57,9 +57,9 @@ $innerPath = Join-Path $PSScriptRoot 'settings-parity.ps1'
 Assert-True ([IO.File]::Exists($wrapperPath)) 'Right-rail wrapper is missing.'
 Assert-True ([IO.File]::Exists($innerPath)) 'Shared settings-parity script is missing.'
 
-# ── 1. wrapper 参数绑定主路径：Assert-RightRailHost 不再是 Mandatory string ──
-# -File 下省略的可选 [string] 绑定为空字符串；Mandatory string 会拒绝空串并让
-# 文档承诺的“省略 -RightRailPowerShell”入口必败（P1-1）。
+# ── 1. Wrapper parameter binding main path: Assert-RightRailHost is no longer Mandatory string ──
+# With -File an omitted optional [string] binds as an empty string; Mandatory string would reject the empty string and make the
+# documented entry of omitting -RightRailPowerShell inevitably fail (P1-1).
 $wrapperFunctions = Get-IsolationFunctions -Path $wrapperPath -Names @('Assert-RightRailHost', 'Assert-RightRailLaunchArguments')
 . ([scriptblock]::Create($wrapperFunctions))
 $hostAst = [System.Management.Automation.Language.Parser]::ParseInput(
@@ -74,12 +74,12 @@ $trusted = Assert-RightRailHost -RequestedPowerShell ''
 Assert-True ($trusted.Equals([IO.Path]::GetFullPath([Environment]::ProcessPath), [StringComparison]::OrdinalIgnoreCase)) 'Omitted -RightRailPowerShell must fall back to the current pwsh executable.'
 Assert-Failure { Assert-RightRailHost -RequestedPowerShell 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' } 'cannot prove the requested PowerShell version' 'different explicit pwsh is rejected'
 
-# ── 2. 启动参数守卫：按宿主实测开关表分类，只作用于第一个 -File 之前 ──
-# 宿主（7.6.9 实测）用显式开关表解析：-c/-co/-com/-comm/-comma 被接受为 Command，
-# -fi/-f、-nop、-noni 同样被识别，而 -n/-no/-commandw/-set/-m 被宿主以用法错误拒绝；
-# 因此守卫必须枚举“宿主实测可接受的缩写”，不能用 startsWith 推导（推导会把 -c 判成
-# 歧义放行，而宿主真的执行了 Command）。冒号形式被宿主整体拒绝（退出码 64），无需守卫；
-# -File 之后是脚本实参，不参与开关分类，否则会误拒合法启动。
+# ── 2. Startup argument guard: classify by the host-measured switch table, only before the first -File ──
+# The host (measured on 7.6.9) parses with an explicit switch table: -c/-co/-com/-comm/-comma are accepted as Command,
+# -fi/-f, -nop, -noni are likewise recognized, while -n/-no/-commandw/-set/-m are rejected by the host as usage errors;
+# so the guard must enumerate host-measured acceptable abbreviations, not derive with startsWith (derivation would judge -c
+# as ambiguous and allow it, while the host really executed Command). Colon forms are rejected wholesale by the host (exit code 64) and need no guard;
+# after -File are script arguments that do not take part in switch classification, otherwise valid launches would be wrongly rejected.
 $launchGuardSource = Get-IsolationFunctions -Path $wrapperPath -Names @('Assert-RightRailLaunchArguments')
 Assert-True ($launchGuardSource.Contains('ToLowerInvariant()')) 'Launch-argument guard must compare case-insensitively; uppercase variants would bypass the reject list.'
 Assert-True ($launchGuardSource.Contains("'-comm' = 'command'") -and $launchGuardSource.Contains("'-c' = 'command'")) 'Launch-argument guard must map the host-accepted -comm/-c abbreviations to Command.'
@@ -90,14 +90,14 @@ Assert-True ($launchGuardSource.Contains("'-fi' = 'file'")) 'Launch-argument gua
 Assert-True ($launchGuardSource.Contains("'-nop' = 'noprofile'")) 'Launch-argument guard must map the host-accepted -nop abbreviation to NoProfile.'
 Assert-True ($launchGuardSource.Contains("'-noe' = 'noexit'")) 'Launch-argument guard must map the host-accepted -noe abbreviation to NoExit.'
 Assert-True ($launchGuardSource.Contains("'-commandw' = 'commandwithargs'")) 'Launch-argument guard must map the host-accepted -commandw abbreviation to CommandWithArgs.'
-# -ExecutionPolicy/-WorkingDirectory 等会吃掉下一个 token；守卫必须先跳过值再分类，
-# 否则值恰好叫 "-Interactive" 时会被误判（虽然宿主会拒绝该值，但守卫不应依赖宿主报错）。
+# -ExecutionPolicy/-WorkingDirectory etc. eat the next token; the guard must skip values before classifying,
+# otherwise a value named -Interactive would be misjudged (though the host rejects that value, the guard should not rely on host errors).
 Assert-True ($launchGuardSource.Contains('$skipValueIndex') -and $launchGuardSource.Contains('$valueParameters')) 'Launch-argument guard must skip value tokens of value-taking parameters before classifying switches.'
 
-# ── 2b. 守卫真实启动行为：真实 pwsh 启动只含守卫函数的沙盒副本 ──
-# 沙盒脚本 = 从 wrapper 按 AST 提取的守卫函数 + 用自身 $PSCommandPath 调用守卫，
-# 不包含环境重建与内层启动，因此不会启动应用或真实窗口。沙盒里 -File 目标就是
-# 沙盒自身，无需修改任何守卫逻辑，真实命令行语义完整保留。
+# ── 2b. Guard real launch behavior: a real pwsh starts a sandbox copy containing only the guard function ──
+# Sandbox script = guard function extracted from the wrapper by AST + calling the guard with its own $PSCommandPath,
+# without environment rebuild or inner launch, so no app or real window starts. The -File target in the sandbox is
+# the sandbox itself, requiring no guard logic changes and preserving real command-line semantics fully.
 $guardSandbox = Join-Path ([IO.Path]::GetTempPath()) ('kerminal-right-rail-guard-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($guardSandbox)
 try {
@@ -110,10 +110,10 @@ Write-Output 'GUARD-PASSED'
 "@
     [IO.File]::WriteAllText($sandboxWrapper, $sandboxSource, [Text.UTF8Encoding]::new($false))
     function Invoke-GuardCase {
-        # 以完整参数行真实启动沙盒 wrapper，返回 (exitCode, 输出, 是否超时)。标准输入重定向
-        # 并设超时，避免任何交互等待挂起测试进程；输出用异步读取而不是事件处理器，
-        # 因为事件处理脚本块在线程池线程上没有 runspace。超时后先杀进程树，管道随之关闭，
-        # 已写出的守卫消息仍能读到——这正是 -NoExit 形态要保留的证据。
+        # Launch the sandbox wrapper for real with a full argument line, returning (exitCode, output, timedOut). Stdin is redirected
+        # with a timeout to avoid any interactive wait hanging the test process; output is read asynchronously rather than with event handlers,
+        # because event handler scriptblocks have no runspace on thread pool threads. On timeout kill the process tree first, the pipe closes accordingly,
+        # and guard messages already written can still be read -- exactly the evidence the -NoExit form should keep.
         # @author kongweiguang
         param([string]$Label, [string]$Arguments, [int]$TimeoutMs = 60000)
         $psi = [Diagnostics.ProcessStartInfo]::new()
@@ -134,7 +134,7 @@ Write-Output 'GUARD-PASSED'
             $p.Kill($true)
             [void]$p.WaitForExit(10000)
         }
-        # 进程退出或被杀后管道关闭，读取任务必然完成；有界等待防止异常残留。
+        # After the process exits or is killed the pipe closes and the read task must complete; a bounded wait prevents abnormal leftovers.
         [void][Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask), 10000)
         $exitCode = if ($timedOut) { $null } else { $p.ExitCode }
         $output = ($stdoutTask.Result + $stderrTask.Result)
@@ -142,7 +142,7 @@ Write-Output 'GUARD-PASSED'
         return [pscustomobject]@{ Label = $Label; ExitCode = $exitCode; TimedOut = $timedOut; Output = $output }
     }
     $sandboxTarget = '-File "' + $sandboxWrapper + '"'
-    # 安全合法入口：完整名、缩写、大小写变体都必须通过。
+    # Safe valid entries: full names, abbreviations and case variants must all pass.
     $pass = Invoke-GuardCase 'full-form' ('-NoProfile -NonInteractive ' + $sandboxTarget)
     Assert-True ($pass.ExitCode -eq 0 -and $pass.Output.Contains('GUARD-PASSED')) "Safe full-form launch must pass the guard: $($pass.Output)"
     $passAbbrev = Invoke-GuardCase 'abbrev-form' ('-NoPro -NonI -fi "' + $sandboxWrapper + '"')
@@ -151,58 +151,58 @@ Write-Output 'GUARD-PASSED'
     Assert-True ($passCase.ExitCode -eq 0 -and $passCase.Output.Contains('GUARD-PASSED')) "Uppercase launch must pass the guard: $($passCase.Output)"
     $passArgs = Invoke-GuardCase 'script-args' ('-NoProfile -NonInteractive ' + $sandboxTarget + ' -Interactive -ec x -WorkbenchOnly')
     Assert-True ($passArgs.ExitCode -eq 0 -and $passArgs.Output.Contains('GUARD-PASSED')) "Arguments after -File are script parameters and must not be classified as switches: $($passArgs.Output)"
-    # -EncodedCommand 与 -File 同时出现时 -File 覆盖前者（宿主实测脚本正常执行），
-    # 守卫必须放行而不是把它当成内联执行拒绝，否则会误拒合法启动。
+    # When -EncodedCommand and -File are both present, -File overrides the former (measured: the host runs the script normally),
+    # so the guard must allow it rather than rejecting it as inline execution, otherwise valid launches would be wrongly rejected.
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Write-Output INLINE'))
     $passEncoded = Invoke-GuardCase 'encoded-then-file' ('-NoProfile -NonInteractive -EncodedCommand ' + $encoded + ' ' + $sandboxTarget)
     Assert-True ($passEncoded.ExitCode -eq 0 -and $passEncoded.Output.Contains('GUARD-PASSED') -and -not $passEncoded.Output.Contains('INLINE')) "-EncodedCommand followed by -File must reach the script (host gives -File precedence): $($passEncoded.Output)"
-    # 真实守卫拒绝：这些形态下脚本确实会运行，守卫消息必须出现且退出码非零。
+    # Real guard rejection: in these forms the script really runs, so the guard message must appear and the exit code must be non-zero.
     $rejectInteractiveBeforeFile = Invoke-GuardCase 'interactive-before-file' ('-NoProfile -NonInteractive -i ' + $sandboxTarget)
     Assert-True ($rejectInteractiveBeforeFile.ExitCode -ne 0 -and $rejectInteractiveBeforeFile.Output.Contains('must not be launched interactively')) "-i before -File must be rejected: $($rejectInteractiveBeforeFile.Output)"
     $rejectInteractiveCase = Invoke-GuardCase 'interactive-uppercase' ('-NoProfile -NonInteractive -INTERACTIVE ' + $sandboxTarget)
     Assert-True ($rejectInteractiveCase.ExitCode -ne 0 -and $rejectInteractiveCase.Output.Contains('must not be launched interactively')) "Uppercase -INTERACTIVE must be rejected: $($rejectInteractiveCase.Output)"
     $rejectEp = Invoke-GuardCase 'abbrev-executionpolicy' ('-NoProfile -NonInteractive -ep Bypass ' + $sandboxTarget)
     Assert-True ($rejectEp.ExitCode -ne 0 -and $rejectEp.Output.Contains('execution policy')) "Abbreviated -ep must be rejected: $($rejectEp.Output)"
-    # -NoExit 让宿主在脚本（和守卫）结束后继续存活，所以判据是“守卫消息已写出且进程没有
-    # 自行退出”，而不是普通非零退出；这正是外层 StartProbe 会被挂死、必须拒绝的形态。
+    # -NoExit keeps the host alive after the script (and guard) ends, so the criterion is the guard message was written and the process did not
+    # exit on its own, not an ordinary non-zero exit; this is exactly the form that hangs the outer StartProbe and must be rejected.
     $rejectNoExit = Invoke-GuardCase 'noexit' ('-NoProfile -NonInteractive -NoExit ' + $sandboxTarget) 20000
     Assert-True ($rejectNoExit.TimedOut -and $rejectNoExit.Output.Contains('must exit after -File')) "-NoExit must be rejected before the host stays alive: timedOut=$($rejectNoExit.TimedOut) out=$($rejectNoExit.Output)"
     $rejectNoExitAbbrev = Invoke-GuardCase 'noexit-abbrev' ('-NoProfile -NonInteractive -noe ' + $sandboxTarget) 20000
     Assert-True ($rejectNoExitAbbrev.TimedOut -and $rejectNoExitAbbrev.Output.Contains('must exit after -File')) "-noe must be rejected before the host stays alive: timedOut=$($rejectNoExitAbbrev.TimedOut) out=$($rejectNoExitAbbrev.Output)"
-    # 文档主入口是 `pwsh -NoProfile -File ...`（见业务文档），而内层脚本由 wrapper
-    # 显式以 -NonInteractive 启动，外层交互性不影响隔离；守卫因此只强制 -NoProfile，
-    # 缺 -NonInteractive 必须放行，显式 -Interactive 仍然拒绝。
+    # The documented main entry is pwsh -NoProfile -File ... (see business docs), while the inner script is started explicitly
+    # with -NonInteractive by the wrapper, so outer interactivity does not affect isolation; the guard therefore only forces -NoProfile,
+    # missing -NonInteractive must be allowed, and explicit -Interactive is still rejected.
     $passNoNonInteractive = Invoke-GuardCase 'documented-entry' ('-NoProfile ' + $sandboxTarget)
     Assert-True ($passNoNonInteractive.ExitCode -eq 0 -and $passNoNonInteractive.Output.Contains('GUARD-PASSED')) "Documented entry `pwsh -NoProfile -File` must pass the guard: $($passNoNonInteractive.Output)"
     $rejectNoProfile = Invoke-GuardCase 'missing-noprofile' ('-NonInteractive ' + $sandboxTarget)
     Assert-True ($rejectNoProfile.ExitCode -ne 0 -and $rejectNoProfile.Output.Contains('-NoProfile before -File')) "Missing -NoProfile must be rejected: $($rejectNoProfile.Output)"
-    # 冒号形式由宿主整体拒绝（用法错误，退出码 64），脚本根本不会启动；因此守卫不需要
-    # 分类它们，这里固定宿主事实，避免把“守卫放行”误读成“冒号形式安全”。
+    # Colon forms are rejected wholesale by the host (usage error, exit code 64) and the script never starts; so the guard need not
+    # classify them; this pins the host fact, avoiding reading guard-allows as colon forms are safe.
     $colonForm = Invoke-GuardCase 'colon-form-host-rejected' ('-NoProfile -NonInteractive -command:x ' + $sandboxTarget)
     Assert-True ($colonForm.ExitCode -eq 64 -and -not $colonForm.Output.Contains('GUARD-PASSED')) "Colon forms must be rejected by the host before the script runs (exit 64): $($colonForm.Output)"
-    # 宿主在进入脚本前就执行了 -Command，脚本内守卫不可达；这里只固定“内联代码执行、
-    # 脚本未运行”这一宿主事实，不声称守卫阻止了它。
+    # The host executes -Command before entering the script, so the in-script guard is unreachable; this only pins the host fact inline code ran,
+    # script did not run, not claiming the guard prevented it.
     $inlineCommand = Invoke-GuardCase 'inline-command-limitation' ('-NoProfile -NonInteractive -comm "Write-Output INLINE" ' + $sandboxTarget)
     Assert-True ($inlineCommand.Output.Contains('INLINE') -and -not $inlineCommand.Output.Contains('GUARD-PASSED')) "-Command runs inline code before the script; the in-script guard cannot observe it: $($inlineCommand.Output)"
 } finally {
     Remove-Item -LiteralPath $guardSandbox -Recurse -Force
 }
 
-# ── 2c. 守卫静态边界：冒号形式不参与分类（宿主已拒绝）、-File 目标校验仍存在 ──
+# ── 2c. Guard static boundary: colon forms do not take part in classification (host already rejected), -File target validation still exists ──
 Assert-True ($launchGuardSource.Contains("Contains(':')")) 'Colon forms are rejected by the host itself; the guard must not classify them as normal switches.'
 Assert-True ($launchGuardSource.Contains('unexpected -File target')) 'The -File target identity check must remain.'
 
-# ── 2d. 成功路径日志保留：只移动本轮归属路径，失败不改判成功 ──
-# wrapper 成功后删除 outer root；若不同时把 outer stdout/stderr 移入 run root 证据目录，
-# 内层控制台原始输出会随目录一起消失。该函数只处理已通过归属与 reparse 核对的路径，
-# 移动失败返回原因而不抛异常——证据补录失败不能把验收改判为成功或失败。
+# ── 2d. Success-path log retention: move only paths owned by this run, failure does not flip the verdict to success ──
+# The wrapper deletes the outer root on success; without also moving outer stdout/stderr into the run root evidence directory,
+# the inner console raw output disappears with the directory. That function only handles paths already checked for ownership and reparse,
+# and move failure returns the reason without throwing -- failing to append evidence cannot flip acceptance to success or failure.
 $logMoveSource = Get-IsolationFunctions -Path $wrapperPath -Names @('Assert-OwnedRunRootPath', 'Move-RightRailOuterLogs')
 . ([scriptblock]::Create($logMoveSource))
 $wrapperText = [IO.File]::ReadAllText($wrapperPath)
 Assert-True ($wrapperText.Contains('Move-RightRailOuterLogs -RunRoot $runRoot')) 'The wrapper finally block must preserve outer logs into the owned run root on the success path.'
-# 失败/强制中止路径的证据策略不变：内层 .runner- 目录与 stderr 打印是诊断依据，外层
-# 只删除自己的 outer root。移动必须显式受 -not $forcedAbort 约束，否则将来改动会在
-# 失败路径上把日志搬走，破坏既有策略。
+# The failure/forced-abort evidence policy is unchanged: the inner .runner- directory and stderr printing are diagnostic basis, and the outer layer
+# only deletes its own outer root. The move must be explicitly constrained by -not $forcedAbort, otherwise future changes would move logs on
+# failure paths and break the existing policy.
 Assert-True ($wrapperText.Contains('if (-not $forcedAbort -and [IO.Directory]::Exists($runRoot)) {')) 'Outer log preservation must stay gated on the success path (-not $forcedAbort).'
 $logProbeRoot = Join-Path ([IO.Path]::GetTempPath()) ('kerminal-right-rail-logs-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($logProbeRoot)
@@ -225,7 +225,7 @@ try {
     Assert-True ([IO.File]::ReadAllText($movedStderr).Contains('stderr-payload')) 'Moved stderr must keep its original content.'
     Assert-True (-not [IO.File]::Exists($stdoutPath) -and -not [IO.File]::Exists($stderrPath)) 'Originals must be gone after a successful move.'
 
-    # 清理/移动失败：目标已存在时拒绝覆盖，源文件保留，失败被如实返回而不是抛出。
+    # Cleanup/move failure: refuse to overwrite when the target exists, keep the source file, and return the failure honestly instead of throwing.
     [IO.File]::WriteAllText($stdoutPath, "second-stdout`n", [Text.UTF8Encoding]::new($false))
     [IO.File]::WriteAllText($stderrPath, "second-stderr`n", [Text.UTF8Encoding]::new($false))
     $collision = Move-RightRailOuterLogs -RunRoot $runRoot -DiagnosticsRoot $diagRoot -StdoutPath $stdoutPath -StderrPath $stderrPath
@@ -233,14 +233,14 @@ try {
     Assert-True ([IO.File]::Exists($stdoutPath) -and [IO.File]::Exists($stderrPath)) 'Failed move must keep the source logs for diagnosis.'
     Assert-True ([IO.File]::ReadAllText($movedStdout).Contains('stdout-payload')) 'Failed move must not modify the existing evidence file.'
 
-    # 归属校验失败：目标 run root 在诊断根之外时不得移动任何文件。
+    # Ownership check failure: no file may be moved when the target run root is outside the diagnostics root.
     $escapedRunRoot = Join-Path $logProbeRoot 'escaped-run'
     [void][IO.Directory]::CreateDirectory($escapedRunRoot)
     $escaped = Move-RightRailOuterLogs -RunRoot $escapedRunRoot -DiagnosticsRoot $diagRoot -StdoutPath $stdoutPath -StderrPath $stderrPath
     Assert-True ($null -ne $escaped.failure -and $escaped.failure.Contains('escaped the owned diagnostics root')) "Run root outside the diagnostics root must be refused: $($escaped.failure)"
     Assert-True ([IO.File]::Exists($stdoutPath) -and [IO.File]::Exists($stderrPath)) 'Refused move must leave the source logs untouched.'
 
-    # 源文件缺失：不是失败，也不应创建空文件。
+    # Missing source file: not a failure, and no empty file should be created.
     $emptyRoot = Join-Path $diagRoot 'run-empty'
     [void][IO.Directory]::CreateDirectory($emptyRoot)
     $empty = Move-RightRailOuterLogs -RunRoot $emptyRoot -DiagnosticsRoot $diagRoot -StdoutPath (Join-Path $outerRoot 'absent-stdout.log') -StderrPath (Join-Path $outerRoot 'absent-stderr.log')
@@ -250,16 +250,16 @@ try {
     if (Test-Path -LiteralPath $logProbeRoot) { Remove-Item -LiteralPath $logProbeRoot -Recurse -Force }
 }
 
-# ── 3. 内层隔离断言的三段 PSModulePath 白名单（P1-2）──
-# pwsh 子进程把缺失默认路径补齐为“受控用户;系统;PSHOME”三段并逐字保留预设完整序列；
-# 单条目断言永远失败。内层断言改为精确三段白名单，真实用户路径不在白名单内。
+# ── 3. Three-segment PSModulePath whitelist for inner isolation assertions (P1-2) ──
+# The pwsh child process pads missing default paths into three segments (controlled user; system; PSHOME) and keeps the preset full sequence verbatim;
+# a single-entry assertion always fails. The inner assertion is changed to an exact three-segment whitelist, with real user paths outside it.
 $innerFunctions = Get-IsolationFunctions -Path $innerPath -Names @('Assert-NoReparseComponent', 'Assert-RightRailOuterIsolation')
 Assert-True ($innerFunctions.Contains('actualModuleEntries.Count -ne 3')) 'Outer isolation must assert exactly the controlled user/system/PSHOME module sequence.'
 Assert-True (-not $innerFunctions.Contains('$psHome =')) 'Do not assign $psHome; it collides with the constant automatic variable $PSHOME.'
 Assert-True (-not $innerFunctions.Contains('$home =')) 'Do not assign $home; it collides with the read-only automatic variable $HOME.'
 Assert-True ($innerFunctions.Contains('$runningPsHome =')) 'Running PSHOME must be captured under a non-colliding name.'
 
-# ── 4. 受控 HOME 下真实执行内层断言：三段序列通过，真实用户路径与多段被拒绝 ──
+# ── 4. Run inner assertions for real under a controlled HOME: three-segment sequence passes, real user paths and extra segments are rejected ──
 $probeRoot = Join-Path ([IO.Path]::GetTempPath()) ('kerminal-right-rail-parity-' + [Guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($probeRoot)
 try {
@@ -288,7 +288,7 @@ try {
             'USERPROFILE', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'TMPDIR', 'ProgramData', 'PUBLIC')) {
         $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
     }
-    # 点源加载函数后设置受控环境再执行断言；finally 恢复全部进程环境变量。
+    # Dot-source the functions, set the controlled environment, then run assertions; finally restores all process environment variables.
     . ([scriptblock]::Create($innerFunctions))
     try {
         [Environment]::SetEnvironmentVariable('KERMINAL_RIGHT_RAIL_OUTER_ROOT', $outerRoot, 'Process')
@@ -306,7 +306,7 @@ try {
         [Environment]::SetEnvironmentVariable('ProgramData', (Join-Path $outerRoot 'program-data'), 'Process')
         [Environment]::SetEnvironmentVariable('PUBLIC', (Join-Path $outerRoot 'public'), 'Process')
         Assert-RightRailOuterIsolation -ScriptRoot (Join-Path $probeRoot 'scripts\acceptance')
-        # 负向：真实用户模块路径、额外条目与顺序颠倒都必须失败关闭。
+        # Negative: real user module paths, extra entries and reversed order must all fail closed.
         $realUserModules = [IO.Path]::GetFullPath(
             [IO.Path]::Combine([Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments), 'PowerShell', 'Modules'))
         [Environment]::SetEnvironmentVariable('PSModulePath', "$realUserModules;$trustedModules", 'Process')
@@ -322,14 +322,14 @@ try {
         Restore-ProcessEnvironment -Snapshot $previous
     }
 
-    # ── 5. pwsh 子进程对三段序列的保留行为：受控 HOME 下真实启动一次 ──
-    # 该行为是白名单设计的实证前提；系统段目录可能不存在（MSIX 安装），断言只看路径。
-    # 环境重写发生在独立 try/finally 内：无论断言成功、失败或抛异常，进程级
-    # USERPROFILE/HOME/PSModulePath 都必须恢复到本测试进入前的值，当前用户 shell
-    # 不被残留的受控路径污染。
+    # ── 5. pwsh child process retention of the three-segment sequence: one real launch under a controlled HOME ──
+    # This behavior is the measured premise of the whitelist design; the system segment directory may not exist (MSIX install), assertions only check the path.
+    # The environment rewrite happens inside a separate try/finally: whether assertions succeed, fail or throw, process-level
+    # USERPROFILE/HOME/PSModulePath must be restored to the values before this test entered, so the current user shell
+    # is not polluted by leftover controlled paths.
     $childEnvironment = $null
-    # 子进程要真正执行内层隔离断言，必须同时拿到外层标记；第 4 节的 finally 已把它们
-    # 还原，这里重新设置并在 finally 一并恢复，避免受控环境泄漏到当前用户 shell。
+    # For the child process to really run the inner isolation assertions it must also receive the outer markers; section 4's finally already
+    # restored them, so they are set again here and restored together in finally, avoiding leaking the controlled environment into the current user shell.
     $childPrevious = @{}
     foreach ($name in @('KERMINAL_RIGHT_RAIL_OUTER_ROOT', 'KERMINAL_RIGHT_RAIL_TRUSTED_MODULES',
             'USERPROFILE', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP',
@@ -351,9 +351,9 @@ try {
         $env:PSModulePath = $sequence
         $env:KERMINAL_RIGHT_RAIL_OUTER_ROOT = $outerRoot
         $env:KERMINAL_RIGHT_RAIL_TRUSTED_MODULES = $trustedModules
-        # 点源场景放在受控子进程执行：本进程已经加载了被测函数与断言基础设施，
-        # 改写 HOME 后再点源会话级代码属于“当前用户 shell 内运行受控外代码”，
-        # 改在无 profile 的子 pwsh 里完成同样的加载与断言，结果一致且完全隔离。
+        # The dot-source scenario runs in a controlled child process: this process has already loaded the functions under test and assertion infrastructure,
+        # and rewriting HOME then dot-sourcing session-level code is running controlled foreign code in the current user shell;
+        # doing the same loading and assertions in a profile-less child pwsh gives identical results with full isolation.
         $dotSourceScript = Join-Path $probeRoot 'dot-source-probe.ps1'
         $dotSourceBody = @'
 $ErrorActionPreference = 'Stop'
@@ -379,7 +379,7 @@ Assert-RightRailOuterIsolation -ScriptRoot $args[1]
         Assert-True ($childText.Contains('dot-source-probe-ok')) 'Controlled child dot-source probe did not report success.'
         $childEnvironment = & pwsh -NoLogo -NoProfile -NonInteractive -Command { $env:PSModulePath }
     } finally {
-        # 恢复顺序无关紧要：全部写回进入前的进程级值；原本未设置的项必须删除而不是写成空串。
+        # Restore order does not matter: all are written back to pre-entry process-level values; originally unset items must be deleted rather than written as empty strings.
         Restore-ProcessEnvironment -Snapshot $childPrevious
     }
     $childEntries = @([string]$childEnvironment -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
@@ -388,9 +388,9 @@ Assert-RightRailOuterIsolation -ScriptRoot $args[1]
         [IO.Path]::Combine([Environment]::GetFolderPath([Environment+SpecialFolder]::MyDocuments), 'PowerShell', 'Modules'))
     Assert-True (-not ([string]$childEnvironment).Contains($realUserModules)) 'pwsh child must not surface the real user module path under a controlled HOME.'
     Assert-True ($childEntries[2].Equals($trustedModules, [StringComparison]::OrdinalIgnoreCase)) 'pwsh child sequence must keep PSHOME\Modules last.'
-    # 三段序列的隔离语义边界（机器级第二段实证）：第二段上的模块同样会被自动加载命中，
-    # 它是机器管理员位置而非用户可写目录；本测试只断言序列形状与真实用户路径缺席，
-    # 不声称“只有 PSHOME 能命中”。
+    # Isolation semantics boundary of the three-segment sequence (measured machine-level second segment): modules in the second segment are also hit by auto-loading,
+    # it is a machine-admin location rather than a user-writable directory; this test only asserts the sequence shape and absence of real user paths,
+    # not claiming only PSHOME can be hit.
     Assert-True ($childEntries[1].Equals($systemModulesRoot, [StringComparison]::OrdinalIgnoreCase)) 'pwsh child sequence must keep the machine-level module segment second.'
 } finally {
     if (Test-Path -LiteralPath $probeRoot) { Remove-Item -LiteralPath $probeRoot -Recurse -Force }

@@ -1,10 +1,10 @@
 # @author kongweiguang
-# 仅启动 Agent-only 原生验收：复用现有私有桌面 launcher，但把入口收紧到
-# --agent-continuity-only，并把用户目录、模块搜索路径和临时目录全部指向本轮隔离根。
-# 该脚本不构建、不读取用户历史、不按 PID 结束进程；后代回收依赖 launcher 的 Job Object，
-# 只有 active process 计数归零并关闭私有桌面后才报告成功，超时或计数未归零直接失败。
-# 必须用 pwsh.exe -NoProfile -NonInteractive -File 启动；启动参数在入口处核对并 fail-closed，
-# 因为包装进程一旦加载用户 profile 或进入交互模式，就会写入用户历史并污染隔离结论。
+# Starts only the Agent-only native acceptance: reuses the existing private desktop launcher, but narrows the entry to
+# --agent-continuity-only and points the user directory, module search path and temp directory all at this run's isolated root.
+# This script does not build, read user history, or kill processes by PID; descendant cleanup relies on the launcher's Job Object,
+# and success is reported only after the active process count reaches zero and the private desktop is closed; timeout or a non-zero count fails immediately.
+# Must be started with pwsh.exe -NoProfile -NonInteractive -File; startup arguments are checked at the entry and fail closed,
+# because once the wrapper process loads the user profile or enters interactive mode it writes user history and pollutes the isolation conclusion.
 [CmdletBinding()]
 param(
     [string]$ExecutablePath = '',
@@ -25,14 +25,14 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Assert-True {
-    # 验收前置条件失败必须立即中止，避免后面用默认值或旧回执掩盖错误。
+    # A failed acceptance precondition must abort immediately, avoiding later masking of the error by defaults or stale receipts.
     # @author kongweiguang
     param([bool]$Condition, [string]$Message)
     if (-not $Condition) { throw $Message }
 }
 
 function Get-ProcessEnvironmentSnapshot {
-    # 只复制变量是否存在和值，用于 finally 精确恢复，不修改父进程的持久环境。
+    # Copy only variable presence and values for exact restoration in finally, without modifying the parent process's persistent environment.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string[]]$Names)
     $environment = [Environment]::GetEnvironmentVariables('Process')
@@ -44,8 +44,8 @@ function Get-ProcessEnvironmentSnapshot {
 }
 
 function Set-ProcessEnvironmentValue {
-    # PowerShell 会把传给 .NET string 参数的 $null 绑定成空串；必须显式 NullString 才能删除变量，
-    # 否则恢复“原本不存在”的变量时会留下空值并改变子进程的存在性判断。
+    # PowerShell binds $null passed to .NET string parameters as an empty string; NullString is required to delete a variable,
+    # otherwise restoring a variable that did not originally exist leaves an empty value and changes child process presence checks.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Name, [AllowNull()][object]$Value)
     if ($null -eq $Value) {
@@ -56,14 +56,14 @@ function Set-ProcessEnvironmentValue {
 }
 
 function Write-Utf8 {
-    # 回执使用无 BOM UTF-8，避免 JSON 读取方因 BOM 解析失败。
+    # Receipts use UTF-8 without BOM, so JSON readers do not fail parsing on a BOM.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Content)
     [IO.File]::WriteAllText($Path, $Content, [Text.UTF8Encoding]::new($false))
 }
 
 function Test-PathWithinRoot {
-    # 只按完整路径边界比较，防止 C:\run 误匹配 C:\run-other 或依赖当前目录。
+    # Compare by full path boundary only, preventing C:\run from matching C:\run-other or depending on the current directory.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Root)
     $pathValue = [IO.Path]::GetFullPath($Path).TrimEnd('\')
@@ -73,8 +73,8 @@ function Test-PathWithinRoot {
 }
 
 function Assert-RunDirectoryText {
-    # 触发文件路径会被嵌入 PowerShell 单引号字面量；智能单引号会提前闭合字面量，
-    # 必须在启动前拒绝，而不是依赖生产引用 helper 只转义 ASCII 单引号。
+    # The trigger file path is embedded into a PowerShell single-quoted literal; smart single quotes would close the literal early,
+    # so they must be rejected before launch instead of relying on the production quoting helper that only escapes ASCII single quotes.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Text)
     if ([string]::IsNullOrWhiteSpace($Text)) { throw 'Agent continuity run directory is empty.' }
@@ -87,7 +87,7 @@ function Assert-RunDirectoryText {
 }
 
 function Assert-NoReparsePoint {
-    # 验收目录必须落在真实目录上；junction/symlink 可能把输出或清理边界引到用户目录。
+    # The acceptance directory must be a real directory; junctions/symlinks could redirect output or cleanup boundaries into the user directory.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Path)
     $current = [IO.Path]::GetFullPath($Path)
@@ -105,8 +105,8 @@ function Assert-NoReparsePoint {
 }
 
 function Get-InheritedKerminalEnvironmentNames {
-    # 除本轮即将设置的配置根外，所有继承的 KERMINAL_* 开关都必须清除并纳入恢复快照；
-    # 未枚举的并行验收或用户 shell 变量不能改变 Agent-only 的隔离结论。
+    # Except for the config root about to be set in this run, all inherited KERMINAL_* switches must be cleared and captured in the restore snapshot;
+    # unenumerated parallel acceptance or user shell variables must not change the Agent-only isolation conclusion.
     # @author kongweiguang
     @(
         [Environment]::GetEnvironmentVariables('Process').Keys |
@@ -117,7 +117,7 @@ function Get-InheritedKerminalEnvironmentNames {
 }
 
 function Assert-PathOutsideUserConfiguration {
-    # 输出不能位于真实用户配置/主目录下；这里只比较路径身份，不读取用户内容。
+    # Output must not live under the real user config/home directory; only path identity is compared here, without reading user content.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Path)
     $userProfile = [Environment]::GetFolderPath('UserProfile')
@@ -137,8 +137,8 @@ function Assert-PathOutsideUserConfiguration {
 }
 
 function Test-Pwsh7VersionText {
-    # 只接受首个非空行且整行等于 7；FileVersionInfo 对 AppExecLink 不可靠，
-    # 版本判定必须来自真实进程输出，且不把版本串或 stderr 带入报告。
+    # Accept only the first non-empty line, and only when the whole line equals 7; FileVersionInfo is unreliable for AppExecLink,
+    # so the version verdict must come from real process output, and neither the version string nor stderr may enter the report.
     # @author kongweiguang
     param([AllowNull()][string]$Text)
     if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
@@ -148,9 +148,9 @@ function Test-Pwsh7VersionText {
 }
 
 function Invoke-Pwsh7VersionProbe {
-    # 在独立受限子进程中实际执行固定版本查询；必须同时满足启动成功、未超时、exit 0 和
-    # 输出 7。Runner/ProcessFactory 仅用于静态测试注入，生产路径始终启动真实进程；
-    # 超时只结束该探针自己创建的进程，并在有界期限内确认退出，不枚举或停止其它进程。
+    # Actually run the fixed version query in a separate restricted child process; startup success, no timeout, exit 0 and
+    # output 7 must all hold. Runner/ProcessFactory exist only for static test injection; the production path always starts a real process;
+    # timeout only ends the process created by this probe itself and confirms exit within a bounded period, never enumerating or stopping other processes.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$Path,
@@ -177,7 +177,7 @@ function Invoke-Pwsh7VersionProbe {
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
     $startInfo.CreateNoWindow = $true
-    # 探针在隔离目录建立前运行，显式关闭遥测/更新检查，减少对真实用户环境的一次性写入。
+    # The probe runs before the isolated directory is created, explicitly disabling telemetry/update checks to minimize one-off writes to the real user environment.
     $startInfo.Environment['POWERSHELL_TELEMETRY_OPTOUT'] = '1'
     $startInfo.Environment['POWERSHELL_UPDATECHECK'] = 'Off'
     $startInfo.Environment['DOTNET_CLI_TELEMETRY_OPTOUT'] = '1'
@@ -198,7 +198,7 @@ function Invoke-Pwsh7VersionProbe {
             } catch {
                 return [pscustomobject]@{ Ok = $false; Text = ''; Reason = 'kill-error' }
             }
-            # Kill 后必须有界确认退出；未确认不能把回收失败吞成普通 timeout。
+            # After Kill, exit must be confirmed within a bound; an unconfirmed exit must not be swallowed as an ordinary timeout.
             if (-not $process.WaitForExit(5000)) {
                 return [pscustomobject]@{ Ok = $false; Text = ''; Reason = 'kill-timeout' }
             }
@@ -220,8 +220,8 @@ function Invoke-Pwsh7VersionProbe {
 }
 
 function Select-Pwsh7Candidate {
-    # 纯选择：按传入顺序返回第一个 probe 通过的候选；不执行进程，便于静态测试覆盖
-    # alias 优先、alias 失败回退 real/普通 exe 以及全部失败返回 null。
+    # Pure selection: return the first candidate whose probe passes, in the given order; no processes are run, making it easy for static tests to cover
+    # alias preference, fallback from a failing alias to a real/plain exe, and returning null when all fail.
     # @author kongweiguang
     param(
         [AllowEmptyCollection()][string[]]$Candidates = @(),
@@ -238,10 +238,10 @@ function Select-Pwsh7Candidate {
 }
 
 function Resolve-Pwsh7 {
-    # 启动前固定并验证一个可运行的 pwsh 7。Store 的 AppExecLink 用 FileVersionInfo 读不到版本，
-    # 因此每个候选都在独立受限子进程中实际查询 $PSVersionTable；验证成功的 alias 优先作为
-    # 入口，真实 PSHOME 只提供 Modules，PATH 首位放选中入口目录，避免裸 pwsh 又解析到
-    # 无法启动的真实包路径。没有 alias 时仍可使用普通非 Store exe。
+    # Pin and verify a runnable pwsh 7 before launch. Store's AppExecLink cannot report a version via FileVersionInfo,
+    # so each candidate actually queries $PSVersionTable in its own restricted child process; a verified alias is preferred as the
+    # entry, the real PSHOME only supplies Modules, and the selected entry directory goes first on PATH so a bare pwsh does not resolve
+    # back to the real package path that cannot start. Without an alias, a plain non-Store exe is still usable.
     # @author kongweiguang
     $commands = @(Get-Command -Name 'pwsh.exe' -CommandType Application -ErrorAction SilentlyContinue)
     $pathCandidates = [Collections.Generic.List[string]]::new()
@@ -252,8 +252,8 @@ function Resolve-Pwsh7 {
     }
     $realPath = Join-Path $PSHOME 'pwsh.exe'
     if (-not (Test-Path -LiteralPath $realPath -PathType Leaf)) { $realPath = $null }
-    # alias 只认标准 WindowsApps 入口；Get-Command 返回的其它路径仍作为普通 PATH 候选，
-    # 不能把任意非 PSHOME 路径都当成 App Execution Alias。
+    # An alias only counts at the standard WindowsApps entry; other paths returned by Get-Command remain plain PATH candidates,
+    # so arbitrary non-PSHOME paths are not treated as App Execution Aliases.
     $aliasPath = $null
     $localAppData = [Environment]::GetFolderPath('LocalApplicationData')
     if (-not [string]::IsNullOrWhiteSpace($localAppData)) {
@@ -275,7 +275,7 @@ function Resolve-Pwsh7 {
     if ($null -eq $selected) {
         throw 'Agent continuity requires a runnable pwsh 7; no candidate passed the restricted version probe.'
     }
-    # 真实安装目录只作为 modules 来源；选中 alias 时 Home 仍指向真实 PSHOME。
+    # The real install directory only serves as the Modules source; when an alias is selected, Home still points at the real PSHOME.
     $realHome = if ($null -ne $realPath) { Split-Path -Parent $realPath } else { $null }
     $modulesHome = if (-not [string]::IsNullOrWhiteSpace($realHome) -and (Test-Path -LiteralPath (Join-Path $realHome 'Modules') -PathType Container)) {
         $realHome
@@ -300,8 +300,8 @@ function Resolve-Pwsh7 {
 }
 
 function Get-AgentContinuityPtyProbeLine {
-    # 只接受整行严格白名单（固定 stage 四值 + 有符号数字/unknown）；同前缀携带额外字段或
-    # 敏感尾巴的行必须跳过，避免把命令/路径/环境带入报告。
+    # Accept only strict whole-line whitelists (four fixed stage values + signed numbers/unknown); lines with extra fields or
+    # sensitive tails after the same prefix must be skipped, so commands/paths/environment never enter the report.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$StderrPath)
     if (-not (Test-Path -LiteralPath $StderrPath -PathType Leaf)) { return $null }
@@ -314,9 +314,9 @@ function Get-AgentContinuityPtyProbeLine {
 }
 
 function Get-AgentContinuityPtyMatrix {
-    # 只接受整行严格白名单：固定 shell 标签、固定结果枚举、可选 UUID session 和固定 close 结果。
-    # 探针行按出现顺序关联到最近的 start shell 标签；同前缀携带额外字段的行一律跳过，
-    # 避免命令、路径或环境进入报告。
+    # Accept only strict whole-line whitelists: fixed shell label, fixed result enum, optional UUID session and fixed close result.
+    # Probe lines are associated in order with the nearest start shell label; lines with extra fields after the same prefix are always skipped,
+    # preventing commands, paths or environment from entering the report.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$StderrPath)
     if (-not (Test-Path -LiteralPath $StderrPath -PathType Leaf)) {
@@ -334,7 +334,7 @@ function Get-AgentContinuityPtyMatrix {
             if ($text -cmatch '^KERMINAL_ACCEPTANCE_PTY_MATRIX shell=(cmd|powershell|pwsh_real|pwsh_alias) result=start$') {
                 $currentShell = $Matches[1]
             } elseif ($text -cmatch '^KERMINAL_ACCEPTANCE_PTY_MATRIX shell=(cmd|powershell|pwsh_real|pwsh_alias) (result=(failed|timeout|cancelled|skipped)|close=(ok|failed))$') {
-                # 子项结束后清空标签；后续探针来自矩阵之外的生产流程，不能继续冒充上一个 shell。
+                # Clear the label when a sub-item ends; later probes come from production flows outside the matrix and must not keep posing as the previous shell.
                 $currentShell = $null
             }
             continue
@@ -350,8 +350,8 @@ function Get-AgentContinuityPtyMatrix {
 }
 
 function Get-AcceptanceExecutableHash {
-    # 包装只记录本轮实际启动的构建产物身份；feature 缺失由主程序的 exit(2) 和
-    # 专属报告缺失分别暴露，不再扫描二进制字符串或依赖外部构建回执。
+    # The wrapper only records the identity of the build artifact actually launched in this run; a missing feature is exposed by the main program's exit(2) and
+    # the missing dedicated report separately, without scanning binary strings or relying on an external build receipt.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
@@ -361,8 +361,8 @@ function Get-AcceptanceExecutableHash {
 }
 
 function Assert-OuterShellArguments {
-    # 静态测试用 scriptblock 点源函数时 $PSScriptRoot 为空，所以源根与宿主参数都显式传入，
-    # 脚本入口与测试才共用同一判定；任何缺项都必须在创建目录前失败关闭。
+    # Static tests dot-source the functions with a scriptblock so $PSScriptRoot is empty; therefore the source root and host parameters are both passed explicitly,
+    # and the script entry and tests share the same decision; any missing item must fail closed before creating directories.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$SourceRoot,
@@ -376,7 +376,7 @@ function Assert-OuterShellArguments {
         $value = [string]$Arguments[$index]
         if ($value -ieq '-NoProfile') { $hasNoProfile = $true; continue }
         if ($value -ieq '-NonInteractive') { $hasNonInteractive = $true; continue }
-        # -NoLogo 只是关闭启动横幅，不改变 profile 或交互语义，允许保留常见启动写法。
+        # -NoLogo only suppresses the startup banner and does not change profile or interactive semantics, so common startup forms are allowed.
         if ($value -ieq '-NoLogo') { continue }
         if ($value -ieq '-File') {
             $fileIndex = $index
@@ -384,8 +384,8 @@ function Assert-OuterShellArguments {
         }
         $missing.Add($value)
     }
-    # 允许用 -File 启动，但必须显式指向本包装脚本；否则外层执行的是别的脚本，
-    # 本文件里的隔离和清理门禁根本没有运行。
+    # -File is allowed, but it must explicitly point at this wrapper script; otherwise a different script runs outside,
+    # and the isolation and cleanup gates in this file never execute.
     $fileIsOwned = $false
     if ($fileIndex -ge 0 -and $fileIndex + 1 -lt $Arguments.Count) {
         $candidate = [IO.Path]::GetFullPath([string]$Arguments[$fileIndex + 1])
@@ -407,9 +407,9 @@ function Assert-OuterShellArguments {
 }
 
 function Get-StartOverloadSignatures {
-    # 共享 launcher 现在同时保留八参数兼容重载和九参数 Job 入口，旧的“Start 必须唯一”断言
-    # 会把兼容重载误判成歧义。这里按括号配对收集每个 Start 的参数表，而不是用 IndexOf(')')
-    # 截断，参数里出现默认值或泛型时也不会错位。
+    # The shared launcher now keeps both an eight-parameter compatibility overload and a nine-parameter Job entry; the old "Start must be unique" assertion
+    # would misjudge the compatibility overload as ambiguous. Collect each Start parameter list by matching parentheses instead of truncating with IndexOf(')'),
+    # so default values or generics in parameters do not shift the result.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Source)
 
@@ -443,8 +443,8 @@ function Get-StartOverloadSignatures {
 }
 
 function Get-CSharpMethodBody {
-    # 取方法体时按花括号配对并跳过字符串字面量，避免字符串中的花括号提前结束扫描；
-    # 只用于核对 Start 重载，不承担通用 C# 解析。
+    # When taking a method body, match braces and skip string literals so braces inside strings do not end the scan early;
+    # this is only used to check the Start overloads, not as a general C# parser.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$Source,
@@ -479,11 +479,11 @@ function Get-CSharpMethodBody {
 }
 
 function Assert-AgentContinuityStartContract {
-    # Agent-only 运行必须走带 Job 的九参数入口；共享 launcher 为旧消费者恢复了八参数兼容重载，
-    # 因此这里不再要求 Start 唯一，而是精确接受“八参数兼容 + 九参数 Job”两个形态：八参数只能
-    # 以 false 委托九参数（保持旧消费者的无 Job 行为），九参数末位必须仍是 bool useJobObject。
-    # 缺失、重复、三重重载、末位不是 bool、参数类型被换或八参数直接调用 StartCore 都失败关闭，
-    # 防止用错误重载绕过 Job 回收。
+    # Agent-only runs must go through the nine-parameter Job entry; the shared launcher restored the eight-parameter compatibility overload for old consumers,
+    # so Start is no longer required to be unique; instead exactly two forms are accepted: eight-parameter compatibility + nine-parameter Job. The eight-parameter form may only
+    # delegate to the nine-parameter form with false (preserving old consumers' no-Job behavior), and the nine-parameter form's last parameter must still be bool useJobObject.
+    # Missing, duplicate, triple overloads, a non-bool last parameter, swapped parameter types or the eight-parameter form calling StartCore directly all fail closed,
+    # preventing the wrong overload from bypassing Job cleanup.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Source)
 
@@ -516,8 +516,8 @@ function Assert-AgentContinuityStartContract {
     if ($nine[0].Parameters[8] -cnotmatch '^bool\s+useJobObject$') {
         throw 'The ninth Start parameter must remain the bool job-object switch.'
     }
-    # 八参数重载只能转交九参数并显式传 false；如果它直接调用 StartCore、传 true 或另建
-    # 启动路径，旧消费者会被静默升级为 Job 语义或绕过九参数入口的共享校验。
+    # The eight-parameter overload may only forward to the nine-parameter form with an explicit false; if it calls StartCore directly, passes true, or builds
+    # its own startup path, old consumers are silently upgraded to Job semantics or bypass the shared validation in the nine-parameter entry.
     $eightBody = Get-CSharpMethodBody -Source $Source -CloseParenIndex $eight[0].Close
     $delegations = [regex]::Matches($eightBody, '\bStart\s*\(')
     if ($delegations.Count -ne 1 -or
@@ -527,7 +527,7 @@ function Assert-AgentContinuityStartContract {
         $eightBody.Contains('CreateProcess')) {
         throw 'The 8-parameter Start overload must delegate to the 9-parameter overload with useJobObject=false.'
     }
-    # 九参数重载必须把 useJobObject 透传给 StartCore，不能自行改成固定值。
+    # The nine-parameter overload must pass useJobObject through to StartCore and must not hard-code a fixed value.
     $nineBody = Get-CSharpMethodBody -Source $Source -CloseParenIndex $nine[0].Close
     if ([regex]::Matches($nineBody, '\bStartCore\s*\(').Count -ne 1 -or
         $nineBody -notmatch '(?s)\bStartCore\s*\([^)]*useJobObject') {
@@ -536,8 +536,8 @@ function Assert-AgentContinuityStartContract {
 }
 
 function Get-AgentContinuityDesktopLauncherSource {
-    # 复用既有 launcher 的私有桌面、句柄白名单和流重定向；只替换唯一入口命令，
-    # 不复制 Win32 细节，也不修改共享脚本本身。
+    # Reuse the existing launcher's private desktop, handle whitelist and stream redirection; only replace the single entry command,
+    # without copying Win32 details or modifying the shared script itself.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$SourceRoot)
     $tokens = $null
@@ -565,9 +565,9 @@ function Get-AgentContinuityDesktopLauncherSource {
         'namespace Kerminal.SettingsParity',
         'namespace Kerminal.AgentContinuityAcceptance'
     )
-    # 共享脚本仍在返工，不能把“字符串里出现过这些词”当成可调用契约。这里提取出的正文是
-    # C#，不能交给 PowerShell 解析器；用锚定正则核对八参数兼容重载和九参数 Job 重载的
-    # 精确形态与委托关系，再逐项核对私有桌面、Job 与代理回读属性，避免旧静态检查冒充最终兼容证明。
+    # The shared script is still being reworked, so these words appearing in the string is not a callable contract. The extracted body here is
+    # C# and cannot be handed to the PowerShell parser; anchored regexes verify the exact shape and delegation of the eight-parameter compatibility overload and nine-parameter Job overload,
+    # then check private desktop, Job and agent readback properties item by item, so old static checks do not pose as final compatibility proof.
     Assert-AgentContinuityStartContract -Source $result
     $startCoreHeaders = [regex]::Matches(
         $result,
@@ -611,9 +611,9 @@ function Get-AgentContinuityDesktopLauncherSource {
 }
 
 function Assert-AgentContinuityCapture {
-    # 只接受本轮输出目录内的 PNG 证据，并核对文件名、PNG 签名和 IHDR 尺寸，防止报告指向
-    # 目录外路径、空文件或尺寸不符的占位物。这里不解码像素，因此它证明的是“证据文件存在且
-    # 尺寸一致”，可见画面本身仍由 Rust 侧稳定帧采样和全透明拒绝负责，不能据此宣称视觉通过。
+    # Accept only PNG evidence inside this run's output directory, checking file name, PNG signature and IHDR dimensions, preventing the report from pointing
+    # outside the directory, to empty files, or to mismatched placeholder artifacts. Pixels are not decoded here, so this proves the evidence file exists with
+    # matching dimensions; the visible frame itself is still covered by Rust-side stable frame sampling and full-transparency rejection, and cannot be claimed as visual pass.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Capture,
@@ -645,17 +645,17 @@ function Assert-AgentContinuityCapture {
     if ($pngWidth -ne [uint64]$Capture.width -or $pngHeight -ne [uint64]$Capture.height) {
         throw "Functional evidence dimensions differ from the report: $fileName"
     }
-    # pixelSha256 是 renderer 原始像素摘要，不是 PNG 文件摘要；这里不重算或比较文件哈希，
-    # 只要求报告字段格式合法，避免把“文件像 PNG”冒充成可见画面证据。真实渲染结论仍依赖
-    # Rust 侧 save_frame 的全透明拒绝、IHDR 尺寸和稳定帧等待，以及下方 checkpoint 唯一性。
+    # pixelSha256 is the renderer's raw pixel digest, not the PNG file digest; it is not recomputed or compared against the file hash here,
+    # only the report field format is checked, avoiding passing a file that looks like a PNG off as visible frame evidence. Real rendering conclusions still rely on
+    # the Rust-side save_frame full-transparency rejection, IHDR dimensions and stable-frame wait, plus the checkpoint uniqueness below.
     if ([string]$Capture.pixelSha256 -cnotmatch '^[0-9a-f]{64}$') {
         throw "Functional evidence pixel digest is invalid: $fileName"
     }
 }
 
 function Assert-AgentContinuityReport {
-    # 运行后仍以报告和真实证据闭环：模式、隔离、配置根、进程身份、12 个检查点
-    # 以及空的远程采集列表必须同时成立，不能只凭进程退出码声称验收完成。
+    # After the run, closure still comes from the report and real evidence: mode, isolation, config root, process identity, 12 checkpoints
+    # and an empty remote collection list must all hold at once; a process exit code alone cannot claim acceptance is complete.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)]$Report,
@@ -731,8 +731,8 @@ function Assert-AgentContinuityReport {
 }
 
 function Assert-AgentContinuityDirectories {
-    # 成功路径必须留下全新本地 profile、报告和证据，同时不得出现 host、known_hosts、
-    # vault/key 或未清理的 agent-continuity 运行目录。
+    # The success path must leave a brand-new local profile, report and evidence, and must not leave host, known_hosts,
+    # vault/key or uncleaned agent-continuity run directories.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$RunDirectory,
@@ -764,8 +764,8 @@ function Assert-AgentContinuityDirectories {
     if (Test-Path -LiteralPath (Join-Path $ConfigDirectory 'hosts')) {
         throw 'Agent continuity config unexpectedly contains hosts.'
     }
-    # 隔离配置会生成自己的 vault-key.toml；只允许这一条预期路径，仍拒绝其它
-    # vault/known_hosts/key 文件，避免把用户凭据或主机密钥复制进验收目录。
+    # The isolated config generates its own vault-key.toml; only this single expected path is allowed, and other
+    # vault/known_hosts/key files are still rejected, avoiding copying user credentials or host keys into the acceptance directory.
     $expectedVaultKey = Join-Path $ConfigDirectory 'secrets\vault-key.toml'
     $forbidden = @(Get-ChildItem -LiteralPath $ConfigDirectory -Recurse -Force -File -ErrorAction Stop | Where-Object {
         $_.FullName -ine $expectedVaultKey -and
@@ -783,9 +783,9 @@ function Assert-AgentContinuityDirectories {
 }
 
 function Assert-NoResidualProcess {
-    # Job Object 的 active-process 计数是回收主证据；这里再用只读 CIM 交叉核对命令行引用与后代，
-    # 排除当前进程及其祖先，避免启动包装时把 run directory 写进父 shell 命令行而误判。
-    # 只读快照、不按 PID 结束任何进程；短暂轮询给正常关闭留出收敛窗口，超时仍失败关闭。
+    # The Job Object active-process count is the primary cleanup evidence; read-only CIM cross-checks command lines referencing and descendants,
+    # excluding the current process and its ancestors, so launching the wrapper does not misjudge because the run directory appears in the parent shell command line.
+    # Read-only snapshots, no processes killed by PID; brief polling leaves a convergence window for normal shutdown, and timeout still fails closed.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$RunDirectory,
@@ -828,7 +828,7 @@ function Assert-NoResidualProcess {
             foreach ($child in $byParent[$parentId]) {
                 $childId = [int]$child.ProcessId
                 if ($childId -le 0 -or -not $visited.Add($childId) -or $excluded.Contains($childId)) { continue }
-                # 父 PID 可能被复用；若启动进程的创建时间可用，则只把不早于它的记录当作后代。
+                # The parent PID may be reused; if the starting process's creation time is available, only records no earlier than it count as descendants.
                 $createdTicks = 0L
                 if ($null -ne $child.CreationDate) {
                     try { $createdTicks = ([datetime]$child.CreationDate).ToUniversalTime().Ticks } catch { $createdTicks = 0L }
@@ -863,15 +863,15 @@ if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion.Major -lt
 if ([Environment]::OSVersion.Platform -ne [System.PlatformID]::Win32NT) {
     throw 'agent-continuity-native.ps1 only supports Windows private desktops.'
 }
-# 包装进程自身的宿主参数属于隔离边界：用户 profile、交互式历史或未知启动开关都不能被静默接受。
-# 在创建任何目录或修改环境之前 fail-closed，避免不满足隔离前提时仍留下部分运行现场。
+# The wrapper process's own host arguments are part of the isolation boundary: user profile, interactive history or unknown startup switches must not be silently accepted.
+# Fail closed before creating any directory or modifying the environment, so an unmet isolation precondition leaves no partial run state.
 Assert-OuterShellArguments -SourceRoot $PSScriptRoot -Arguments @(
     [Environment]::GetCommandLineArgs() | Select-Object -Skip 1
 )
 
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $pwsh = Resolve-Pwsh7
-# 只报告有效路径种类与实际验证的 major，不输出候选路径或用户环境。
+# Report only the effective path kind and the actually verified major version, without outputting candidate paths or the user environment.
 Write-Host "pwsh 7 probe: pathKind=$($pwsh.PathKind) major=$($pwsh.VersionMajor)"
 $executable = if ([string]::IsNullOrWhiteSpace($ExecutablePath)) {
     Join-Path $repositoryRoot "target\$BuildProfile\kerminal.exe"
@@ -932,8 +932,8 @@ $runFailure = $null
 $cleanupFailures = [Collections.Generic.List[string]]::new()
 $desktopClosed = $false
 $jobAssigned = $false
-# 只有清除继承开关的循环完整执行后才置真；回执不能固定写 true，否则清理中途失败时
-# 会把“没来得及清完”报成已隔离。
+# Only set to true after the loop clearing inherited switches has run completely; the receipt cannot be hard-coded true, otherwise a mid-loop cleanup failure
+# would report incomplete clearing as isolated.
 $otherKerminalEnvironmentCleared = $false
 $jobCleanupVerified = $false
 $jobCleanupForced = $false
@@ -999,20 +999,20 @@ try {
     Set-ProcessEnvironmentValue -Name 'DOTNET_CLI_HOME' -Value (Join-Path $profileRoot '.dotnet')
     Set-ProcessEnvironmentValue -Name 'NUGET_PACKAGES' -Value (Join-Path $profileRoot '.nuget\packages')
     foreach ($name in $inheritedKerminalNames) {
-        # 已纳入 $environmentNames 的旧值会在 finally 恢复；这里先移除，避免子进程继承任意开关。
+        # Old values captured in $environmentNames are restored in finally; remove them here first so child processes inherit no arbitrary switches.
         Set-ProcessEnvironmentValue -Name $name -Value $null
     }
     $otherKerminalEnvironmentCleared = $true
     Set-ProcessEnvironmentValue -Name 'KERMINAL_CONFIG_ROOT' -Value $environmentConfig
-    # 已验证的绝对 pwsh 路径交给验收 profile 构造，避免子进程按 PATH 搜索到 alias 或 shim；
-    # 该值在应用创建 profile 前读取，随后由应用自身的 KERMINAL_* 清理移除。
+    # The verified absolute pwsh path is passed to the acceptance profile builder, avoiding child processes resolving an alias or shim via PATH;
+    # this value is read before the app creates the profile and is then removed by the app's own KERMINAL_* cleanup.
     Set-ProcessEnvironmentValue -Name 'KERMINAL_ACCEPTANCE_PWSH' -Value $pwsh.Path
-    # 本地 PTY spawn 探针只接受显式 1；应用 boot 在 clear 前捕获并仅 Agent-only 本轮重设。
+    # The local PTY spawn probe only accepts an explicit 1; the app boot captures it before clearing and resets it only for Agent-only runs.
     Set-ProcessEnvironmentValue -Name 'KERMINAL_ACCEPTANCE_PTY_PROBE' -Value '1'
-    # 矩阵需要真实安装与 alias 两个绝对路径；缺失时传 null，由应用输出 skipped 而不是成功。
+    # The matrix needs two absolute paths for the real install and the alias; pass null when missing so the app reports skipped instead of success.
     Set-ProcessEnvironmentValue -Name 'KERMINAL_ACCEPTANCE_PWSH_REAL' -Value $pwsh.RealPath
     Set-ProcessEnvironmentValue -Name 'KERMINAL_ACCEPTANCE_PWSH_ALIAS' -Value $pwsh.AliasPath
-    # 窗口内 UI rem/字体放大；报告会标明这不是系统 DPI 模拟。
+    # In-window UI rem/font scaling; the report notes this is not system DPI emulation.
     Set-ProcessEnvironmentValue -Name 'KERMINAL_ACCEPTANCE_UI_SCALE' -Value $UiScale.ToString([Globalization.CultureInfo]::InvariantCulture)
     Set-ProcessEnvironmentValue -Name 'KERMINAL_RIGHT_RAIL_FIXTURE_MANIFEST' -Value $null
     Set-ProcessEnvironmentValue -Name 'KERMINAL_SFTP_FOLLOW_MANIFEST' -Value $null
@@ -1034,8 +1034,8 @@ try {
         [uint32]$Height,
         $true
     )
-    # 句柄身份在启动后立即固定：即使随后超时，失败回执仍能指向本轮精确进程，
-    # 后续只通过该句柄或所属 Job Object 终止，不按可能复用的 PID 查找或结束进程。
+    # Handle identity is pinned right after launch: even if it later times out, the failure receipt still points at this run's exact process,
+    # and termination later only uses that handle or its Job Object, never looking up or killing a process by a reusable PID.
     $processId = [int]$nativeProcess.ProcessId
     $processCreationTimeUtcTicks = [long]$nativeProcess.CreationTimeUtcTicks
     $jobAssigned = [bool]$nativeProcess.JobAssigned
@@ -1089,8 +1089,8 @@ finally {
                 $cleanupFailures.Add("Private desktop/job cleanup failed: $($_.Exception.Message)")
             }
             finally {
-                # Dispose 会在关闭句柄前核对 Job active process 计数；即使在关闭其它句柄时抛错，
-                # 这些身份与计数仍要写入回执，避免把“句柄关闭失败”误读成没有后代证据。
+                # Dispose checks the Job active process count before closing the handle; even if closing other handles throws,
+                # these identities and counts must still be written to the receipt, avoiding reading handle close failure as no descendant evidence.
                 $desktopClosed = [bool]$nativeProcess.DesktopClosed
                 $jobAssigned = [bool]$nativeProcess.JobAssigned
                 $jobCleanupVerified = [bool]$nativeProcess.JobCleanupVerified
@@ -1121,7 +1121,7 @@ finally {
     }
 }
 
-# 证明门禁必须计入 cleanupFailures，确保失败回执也落盘；不能只在成功分支抛错而丢掉句柄/Job 回读。
+# The proof gate must include cleanupFailures so failure receipts are also persisted; errors must not be thrown only on the success branch and lose handle/Job readback.
 if ($null -ne $nativeProcess) {
     if (-not $desktopClosed) {
         $cleanupFailures.Add('The private desktop handle did not report a confirmed close; refusing to report success.')
@@ -1129,7 +1129,7 @@ if ($null -ne $nativeProcess) {
     if (-not $jobAssigned) {
         $cleanupFailures.Add('The launcher did not expose an owned job object, so descendant cleanup is unproven.')
     } elseif ($jobCleanupForced) {
-        # 强制终止只能证明 Job 被清空，不能证明后代自然退出；成功回执必须拒绝这种冒充。
+        # Forced termination only proves the Job was emptied, not that descendants exited naturally; a success receipt must reject such pretense.
         $cleanupFailures.Add('The owned job object required forced termination; natural descendant reclamation was not proven.')
     } elseif (-not $jobCleanupVerified) {
         $cleanupFailures.Add("The owned job object did not verify an empty process set at exit (active=$jobActiveProcessesAtExit).")
@@ -1139,7 +1139,7 @@ if ($null -ne $nativeProcess) {
 $failureMessages = [Collections.Generic.List[string]]::new()
 if ($null -ne $runFailure) { $failureMessages.Add([string]$runFailure.Exception.Message) }
 foreach ($message in $cleanupFailures) { $failureMessages.Add($message) }
-# 成功与失败回执都保留同一份严格过滤的矩阵证据；探针行按顺序关联到 shell 标签。
+# Success and failure receipts keep the same strictly filtered matrix evidence; probe lines are associated with shell labels in order.
 $ptyProbeLine = Get-AgentContinuityPtyProbeLine -StderrPath $stderrPath
 $ptyMatrix = Get-AgentContinuityPtyMatrix -StderrPath $stderrPath
 if ($failureMessages.Count -ne 0) {

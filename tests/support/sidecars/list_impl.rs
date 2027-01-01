@@ -1,8 +1,8 @@
-// 十万行原生列表夹具的 Sidecar 业务实现。
+// Sidecar business implementation of the hundred-thousand-row native list fixture.
 // @author kongweiguang
 //
-// 分页始终按宿主请求范围即时生成，不预分配整表；这样验收看到的是正式 RPC
-// 往返成本，而不是夹具提前持有十万行掩盖了列表加载路径。
+// Pages are always generated on demand for the host-requested range without pre-allocating the whole table; this way acceptance sees the real RPC
+// round-trip cost rather than the fixture pre-holding 100k rows masking the list loading path.
 
 use std::{
     collections::HashSet,
@@ -21,7 +21,7 @@ const MAX_RANGE: usize = 500;
 
 static INSTANCES: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
-/// 只接受协议声明的方法；未知方法明确失败，避免静态视图与宿主参数被静默忽略。
+/// Accepts only protocol-declared methods; unknown methods fail explicitly, avoiding static views and host parameters being silently ignored.
 pub(super) fn dispatch(_ctx: &Ctx, method: &str, params: Value) -> RpcResult {
     match method {
         "view.open" => open(&params),
@@ -32,15 +32,15 @@ pub(super) fn dispatch(_ctx: &Ctx, method: &str, params: Value) -> RpcResult {
     }
 }
 
-/// 列表夹具不响应通知；保留入口使通用协议无需特殊分支。
+/// The list fixture does not respond to notifications; keeping the entry avoids special branches in the generic protocol.
 pub(super) fn on_notification(_ctx: &Ctx, _method: &str, _params: Value) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// 列表夹具没有后台线程，退出时无需额外回收。
+/// The list fixture has no background threads, so nothing extra to reclaim on exit.
 pub(super) fn on_shutdown(_shared: &Shared) {}
 
-/// 打开只为真实实例登记身份，初始数据保持空对象由 renderer 自行请求分页。
+/// Open only registers identity for the real instance; initial data stays an empty object for the renderer to request pages itself.
 fn open(params: &Value) -> RpcResult {
     let instance = string_param(params, "instance")?;
     instances()
@@ -50,7 +50,7 @@ fn open(params: &Value) -> RpcResult {
     Ok(json!({"data":{}}))
 }
 
-/// 分页严格匹配正式 `view.fetch` 范围，单次最多五百行并截断到总行数。
+/// Paging strictly matches the production `view.fetch` range, at most five hundred rows per call, truncated to the total row count.
 fn fetch(params: &Value) -> RpcResult {
     let instance = string_param(params, "instance")?;
     if !instances()
@@ -88,7 +88,7 @@ fn fetch(params: &Value) -> RpcResult {
     Ok(json!({"total":TOTAL_ROWS,"rows":rows}))
 }
 
-/// 快照只保存固定夹具版本；分页缓存归正式 renderer 管理，插件不持有滚动状态。
+/// The snapshot stores only a fixed fixture version; the page cache belongs to the real renderer, and the plugin holds no scroll state.
 fn snapshot(params: &Value) -> RpcResult {
     let instance = string_param(params, "instance")?;
     if !instances()
@@ -101,7 +101,7 @@ fn snapshot(params: &Value) -> RpcResult {
     Ok(json!({"state_version":1,"state":{}}))
 }
 
-/// 关闭沿正式协议撤销实例；重复关闭返回 stale 而不是伪成功。
+/// Close revokes the instance per the production protocol; repeated close returns stale instead of faking success.
 fn close(params: &Value) -> RpcResult {
     let state = snapshot(params)?;
     let instance = string_param(params, "instance")?;

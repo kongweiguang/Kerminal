@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # @author kongweiguang
-"""按约定式提交生成 GPUI 发布说明的新功能、改进、修复分节。
+"""Generate GPUI release notes sections (new features, improvements, fixes) from conventional commits.
 
-发布说明正文由代码生成而不是在 workflow 里手写固定文本，原因是每个 beta 的实际变更
-来自上一个发布 tag 到当前 tag 之间的提交，手写正文容易和真实产出脱节。分类只依赖提交
-标题，避免额外维护一份与 git 历史重复的变更清单文件。
+The release notes body is generated from code rather than hand-written fixed text in the workflow, because each beta's actual changes
+come from commits between the previous release tag and the current tag, and hand-written text easily drifts from the real output. Classification relies only on commit
+titles, avoiding an extra change list file duplicating git history.
 """
 
 from __future__ import annotations
@@ -15,11 +15,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-# 分节顺序同时决定发布说明的展示顺序，保持“新功能、改进、修复”的阅读顺序。
+# Section order also determines the display order of the release notes, keeping the "new features, improvements, fixes" reading order.
 SECTION_ORDER = ("新功能", "改进", "修复")
 
-# 约定式提交类型到分节的映射。chore 只记录版本号提升和仓库杂务，读者关心的变更都在
-# 其他类型里；其余非 fix 类型代表行为、质量或工程改善，统一归入“改进”。
+# Mapping from conventional commit types to sections. chore only records version bumps and repository chores; the changes readers care about are in
+# other types; remaining non-fix types represent behavior, quality or engineering improvements, all grouped under "improvements".
 CATEGORY_BY_TYPE = {
     "feat": "新功能",
     "fix": "修复",
@@ -33,10 +33,10 @@ CATEGORY_BY_TYPE = {
     "revert": "改进",
 }
 
-# 匹配 "type(scope)!: summary"。scope 和破坏性标记对发布说明读者没有价值，只保留摘要。
+# Matches "type(scope)!: summary". Scope and breaking markers add no value for release notes readers, so only the summary is kept.
 SUBJECT_PATTERN = re.compile(r"^(?P<type>[a-z]+)(?:\([^)]*\))?!?:\s*(?P<summary>\S.*)$")
 
-# 未按约定式提交书写的标题无法判断类型，按“改进”收录，避免真实变更被静默丢弃。
+# Titles not written as conventional commits cannot be typed, so they are collected under "improvements" to avoid silently dropping real changes.
 FALLBACK_SECTION = "改进"
 
 DOWNLOAD_SECTION = (
@@ -67,10 +67,10 @@ STABLE_NOTICE_SECTION = (
 
 
 def classify(subject: str) -> tuple[str, str] | None:
-    """把单条提交标题映射为（分节，说明）；返回 None 表示该提交不进入发布说明。
+    """Map a single commit title to (section, description); returning None means the commit is omitted from the release notes.
 
-    只读取标题而不读取正文，因为提交正文里常带内部排查细节，不适合直接公开；
-    返回说明时去掉类型与 scope 前缀，让分节里的条目读起来是一句完整的中文说明。
+    Only the title is read, not the body, because commit bodies often contain internal debugging details unsuitable for publication;
+    when returning a description, strip the type and scope prefix so each entry in a section reads as one complete sentence.
     """
     subject = subject.strip()
     if not subject:
@@ -85,10 +85,10 @@ def classify(subject: str) -> tuple[str, str] | None:
 
 
 def collect_sections(subjects: list[str]) -> dict[str, list[str]]:
-    """按分节聚合提交摘要，保持提交顺序并去掉重复条目。
+    """Aggregate commit summaries by section, preserving commit order and dropping duplicates.
 
-    发布 tag 的重建可能与首次发布取到同一批提交，重复条目会让说明看起来像重复发布，
-    因此按分节内首次出现的顺序去重，不排序，便于读者按时间顺序理解变更。
+    Rebuilding a release tag may pick up the same commits as the first publication, and duplicate entries would make the notes look like a repeated release,
+    so deduplicate within each section in first-appearance order without sorting, letting readers follow changes chronologically.
     """
     sections: dict[str, list[str]] = {section: [] for section in SECTION_ORDER}
     for subject in subjects:
@@ -103,10 +103,10 @@ def collect_sections(subjects: list[str]) -> dict[str, list[str]]:
 
 
 def render(version: str, sections: dict[str, list[str]], source_commit: str) -> str:
-    """渲染完整的发布说明正文；没有条目的分节直接省略，避免出现空标题。
+    """Render the full release notes body; sections without entries are omitted to avoid empty headings.
 
-    正文保持固定顺序：变更分节在前，下载与注意事项在后，即读者先看“这版改了什么”，
-    再看“怎么拿到它、有什么限制”。
+    The body keeps a fixed order: change sections first, download and caveats after, so readers first see "what changed in this release"
+    and then "how to get it and what the limits are".
     """
     beta = "-" in version
     lines = [f"**Kerminal GPUI {version}{' beta' if beta else ''}**", ""]
@@ -129,10 +129,10 @@ def render(version: str, sections: dict[str, list[str]], source_commit: str) -> 
 
 
 def _git(arguments: list[str], repository: Path) -> subprocess.CompletedProcess[str]:
-    """在指定仓库执行 git；调用方决定是否把返回码视为失败。
+    """Run git in the given repository; the caller decides whether a non-zero return code is a failure.
 
-    git 输出用于生成公开发布说明，因此固定 UTF-8 解码，避免 Windows 默认代码页把
-    中文提交标题解成乱码。
+    git output feeds public release notes, so decode as UTF-8 explicitly to avoid the Windows default code page
+    turning Chinese commit titles into mojibake.
     """
     return subprocess.run(
         ["git", *arguments],
@@ -146,10 +146,10 @@ def _git(arguments: list[str], repository: Path) -> subprocess.CompletedProcess[
 
 
 def resolve_previous_tag(tag: str, repository: Path) -> str | None:
-    """取当前 tag 之前最近的发布 tag；首个版本或浅克隆取不到时返回 None。
+    """Return the nearest release tag before the current tag; returns None for a first release or shallow clones.
 
-    `git describe` 按图距离取最近的 tag，因此 beta.N 会命中 beta.N-1，
-    首个 beta 会命中上一个正式版，无需在 workflow 里传递上一次发布的 tag。
+    `git describe` picks the nearest tag by graph distance, so beta.N hits beta.N-1 and
+    the first beta hits the previous stable release, with no need to pass the last release tag through the workflow.
     """
     result = _git(
         ["describe", "--tags", "--abbrev=0", "--match", "v*", f"{tag}^"],
@@ -161,7 +161,7 @@ def resolve_previous_tag(tag: str, repository: Path) -> str | None:
 
 
 def collect_subjects(tag: str, previous_tag: str | None, repository: Path) -> list[str]:
-    """读取发布区间内非合并提交的标题；没有上一个 tag 时取全部历史。"""
+    """Read the titles of non-merge commits in the release range; use the full history when there is no previous tag."""
     revision = f"{previous_tag}..{tag}" if previous_tag else tag
     result = _git(
         ["log", "--no-merges", "--pretty=format:%s", revision],
@@ -175,7 +175,7 @@ def collect_subjects(tag: str, previous_tag: str | None, repository: Path) -> li
 
 
 def resolve_commit(tag: str, repository: Path) -> str:
-    """取 tag 指向的完整提交号，写进发布说明方便对照源码快照。"""
+    """Take the full commit hash the tag points to, written into the release notes for cross-checking the source snapshot."""
     result = _git(["rev-parse", f"{tag}^{{commit}}"], repository)
     if result.returncode != 0:
         raise SystemExit(f"git rev-parse 失败：{tag}\n{result.stderr.strip()}")
@@ -183,7 +183,7 @@ def resolve_commit(tag: str, repository: Path) -> str:
 
 
 def build_notes(tag: str, version: str, repository: Path) -> str:
-    """根据真实提交历史生成发布说明正文，供 workflow 与手工重建共用。"""
+    """Generate the release notes body from the real commit history, shared by the workflow and manual rebuilds."""
     previous_tag = resolve_previous_tag(tag, repository)
     subjects = collect_subjects(tag, previous_tag, repository)
     sections = collect_sections(subjects)
@@ -191,7 +191,7 @@ def build_notes(tag: str, version: str, repository: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """命令行入口：写文件或输出到标准输出，便于 CI 与本地预览。"""
+    """CLI entry: write to a file or print to stdout, convenient for CI and local preview."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True, help="发布 tag，例如 v0.4.0-beta.4")
     parser.add_argument("--version", help="发布版本号，缺省去掉 tag 的 v 前缀")

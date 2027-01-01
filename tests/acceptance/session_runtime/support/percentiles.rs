@@ -1,4 +1,4 @@
-//! 从真实 SessionService 样本生成可比较的后端 p95 汇总。
+//! Generates comparable backend p95 summaries from real SessionService samples.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use super::measurements::SampleRecord;
 
-/// 描述一个场景、操作和活动会话规模下的后端指标分布。
+/// Describes backend metric distribution for one scenario, operation and active session count.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::acceptance) struct BackendP95Summary {
@@ -19,7 +19,7 @@ pub(in crate::acceptance) struct BackendP95Summary {
     pub(in crate::acceptance) metrics: BTreeMap<String, MetricP95>,
 }
 
-/// 保存某一指标真实参与计算的样本数和 nearest-rank p95 值。
+/// Stores the number of samples really contributing to a metric and the nearest-rank p95 value.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::acceptance) struct MetricP95 {
@@ -27,7 +27,7 @@ pub(in crate::acceptance) struct MetricP95 {
     pub(in crate::acceptance) p95: f64,
 }
 
-/// 按场景、操作和同时活动会话数分组，避免把不同负载规模混成一个分位值。
+/// Groups by scenario, operation and concurrently active session count, avoiding mixing different load scales into one percentile.
 pub(in crate::acceptance) fn summarize_backend_samples(
     samples: &[SampleRecord],
 ) -> Vec<BackendP95Summary> {
@@ -161,7 +161,7 @@ pub(in crate::acceptance) fn summarize_backend_samples(
         .collect()
 }
 
-/// 只汇总有限的实测值，并用 nearest-rank 选择已有样本而不插值或伪造零值。
+/// Summarizes only finite measured values and picks an existing sample by nearest-rank, without interpolation or fake zeros.
 fn insert_p95(
     metrics: &mut BTreeMap<String, MetricP95>,
     name: &str,

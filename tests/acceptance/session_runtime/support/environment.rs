@@ -1,6 +1,6 @@
-//! 采集 OS、编译器、源码版本和图形栈探针。
+//! Collects OS, compiler, source revision and graphics stack probes.
 //!
-//! 探针失败只记录为 unavailable，不阻断真实 session 场景。
+//! Probe failures are only recorded as unavailable and do not block real session scenarios.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ const DISPLAY_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(target_os = "linux")]
 const DISPLAY_PROBE_OUTPUT_LIMIT: usize = 16 * 1024;
 
-/// 按真实已编译 example 的 manifest 路径定位新 workspace 根目录。
+/// Locates the new workspace root from the real compiled example's manifest path.
 pub(in crate::acceptance) fn repository_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -32,7 +32,7 @@ pub(in crate::acceptance) fn repository_root() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."))
 }
 
-/// 环境字段区分 Vulkan 与 GLX，避免把 WSLg 的 OpenGL renderer 当成 Vulkan GPU。
+/// Environment fields distinguish Vulkan and GLX, avoiding treating WSLg's OpenGL renderer as a Vulkan GPU.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::acceptance) struct SourceEnvironment {
@@ -59,7 +59,7 @@ pub(in crate::acceptance) struct SourceEnvironment {
     pub(in crate::acceptance) vulkan_icd_override_present: bool,
 }
 
-/// 记录图形栈探针是否可执行及其受限摘要。
+/// Records whether the graphics stack probe is executable and its bounded summary.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::acceptance) struct ProbeRecord {
@@ -68,7 +68,7 @@ pub(in crate::acceptance) struct ProbeRecord {
     pub(in crate::acceptance) output: Option<String>,
 }
 
-/// 从当前主机、编译环境、Git 和独立图形栈探针采集可复现环境信息。
+/// Collects reproducible environment info from the current host, build environment, Git and independent graphics stack probes.
 pub(in crate::acceptance) fn collect_environment(root: &Path) -> SourceEnvironment {
     let system = System::new_with_specifics(
         RefreshKind::nothing()
@@ -122,7 +122,7 @@ pub(in crate::acceptance) fn collect_environment(root: &Path) -> SourceEnvironme
     }
 }
 
-/// 仅从 Cargo example 可执行文件的标准目录读取 profile，custom/unknown 不猜测优化状态。
+/// Reads the profile only from the standard directory of the Cargo example executable; custom/unknown is not guessed as optimized or not.
 fn detect_build_profile(executable: &Path) -> &'static str {
     let Some(examples_dir) = executable.parent() else {
         return "unknown";
@@ -144,12 +144,12 @@ fn detect_build_profile(executable: &Path) -> &'static str {
         _ => "custom",
     }
 }
-/// 将 sysinfo 的未采集零值表达为缺失，避免把未知硬件容量报告成真实零。
+/// Expresses sysinfo's uncollected zeros as missing, avoiding reporting unknown hardware capacity as real zero.
 fn reported_nonzero(value: u64) -> Option<u64> {
     (value > 0).then_some(value)
 }
 
-/// 在 Linux 记录 Vulkan 与 GLX 两项彼此独立的探针，其它平台如实标为不适用。
+/// On Linux records two independent probes, Vulkan and GLX; other platforms are honestly marked not applicable.
 fn display_stack_probes() -> (ProbeRecord, ProbeRecord) {
     #[cfg(target_os = "linux")]
     {
@@ -167,7 +167,7 @@ fn display_stack_probes() -> (ProbeRecord, ProbeRecord) {
     }
 }
 
-/// 在有限时间内运行图形栈探针并排空输出，避免驱动诊断卡住验收主流程。
+/// Runs graphics stack probes within a bounded time and drains output, avoiding driver diagnostics stalling the acceptance flow.
 #[cfg(target_os = "linux")]
 fn run_probe(program: &str, args: &[&str]) -> ProbeRecord {
     let command_name = format!("{program} {}", args.join(" "));
@@ -236,7 +236,7 @@ fn run_probe(program: &str, args: &[&str]) -> ProbeRecord {
     }
 }
 
-/// 将非 Linux 平台图形能力标注为本 runner 未探测，不推断其驱动状态。
+/// Marks graphics capability on non-Linux platforms as not probed by this runner, without inferring driver state.
 #[cfg(not(target_os = "linux"))]
 fn not_applicable_probe(command: &str) -> ProbeRecord {
     ProbeRecord {
@@ -246,7 +246,7 @@ fn not_applicable_probe(command: &str) -> ProbeRecord {
     }
 }
 
-/// 持续排空子进程输出并仅保留固定上限，避免环境探针产生无界内存。
+/// Continuously drains child process output and keeps only a fixed cap, avoiding unbounded memory from environment probes.
 #[cfg(target_os = "linux")]
 fn read_capped(mut reader: impl Read, limit: usize) -> io::Result<String> {
     let mut kept = Vec::with_capacity(limit.min(4096));
@@ -262,7 +262,7 @@ fn read_capped(mut reader: impl Read, limit: usize) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&kept).into_owned())
 }
 
-/// 读取不含环境变量、命令行或工作目录的工具版本字符串。
+/// Reads tool version strings that contain no environment variables, command line or working directory.
 fn command_version(program: &str, argument: &str) -> Option<String> {
     let output = Command::new(program)
         .arg(argument)
@@ -275,7 +275,7 @@ fn command_version(program: &str, argument: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// 通过 Git 只获取 revision 或简短工作区状态，报告不包含源码差异正文。
+/// Obtains only the revision or a short worktree status via Git; the report contains no source diff body.
 fn git_text(root: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
         .arg("-C")
@@ -290,7 +290,7 @@ fn git_text(root: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// 流式散列验收可执行文件或锁文件，避免将大型二进制整体载入内存。
+/// Streams a hash of the acceptance executable or lock file, avoiding loading large binaries into memory whole.
 fn sha256_file(path: &Path) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let mut hasher = Sha256::new();

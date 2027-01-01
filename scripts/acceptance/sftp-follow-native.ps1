@@ -4,7 +4,7 @@ param(
     [ValidateRange(800, 3840)][int]$Width = 1440,
     [ValidateRange(600, 2160)][int]$Height = 900,
     [ValidateRange(30, 600)][int]$TimeoutSeconds = 360,
-    # 需要工作区文件与传输闭环时显式扩大同一隔离 fixture；默认跟随专项范围不变。
+    # Explicitly widen the same isolated fixture when workspace files and transfer closure are needed; the default follow-only scope is unchanged.
     [switch]$IncludeTransferChecks,
     [switch]$ZmodemOnly
 )
@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 if ($IncludeTransferChecks -and $ZmodemOnly) { throw 'Choose either the SFTP transfer suite or the ZMODEM smoke.' }
 
 function Convert-ToWslPath {
-    # WSL 固定输出 UTF-8，不能沿用 Windows 控制台代码页，否则中文仓库路径会损坏；独立管道也避免改动调用者编码。
+    # WSL outputs fixed UTF-8 and cannot use the Windows console code page, otherwise Chinese repository paths are corrupted; a separate pipe also avoids changing the caller's encoding.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Path)
     $startInfo = [Diagnostics.ProcessStartInfo]::new('wsl.exe')
@@ -46,7 +46,7 @@ function Convert-ToWslPath {
 }
 
 function Set-ProcessEnvironmentValue {
-    # PowerShell 会把传给 .NET string 参数的 $null 绑定为空串；新运行时保留空值，必须显式 null 才能关闭按存在性判定的专项。
+    # PowerShell binds $null passed to .NET string parameters as an empty string; the new runtime keeps empty values, so an explicit null is required to turn off the presence-based follow mode.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Name, [AllowNull()][object]$Value)
     if ($null -eq $Value) {
@@ -57,7 +57,7 @@ function Set-ProcessEnvironmentValue {
 }
 
 function Get-ProcessEnvironmentSnapshot {
-    # Windows 环境变量可能不存在、为空或非空；只读值会丢失存在性，导致清理时污染调用方。
+    # Windows environment variables may be absent, empty or non-empty; reading only the value loses presence and pollutes the caller during cleanup.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string[]]$Names)
     $environment = [Environment]::GetEnvironmentVariables('Process')
@@ -69,7 +69,7 @@ function Get-ProcessEnvironmentSnapshot {
 }
 
 function Get-PrivateDesktopLauncherSource {
-    # 只读取现有 launcher 的常量源码并替换一个入口，沿用其句柄白名单和私有桌面约束。
+    # Only read the existing launcher's constant source and replace one entry, keeping its handle whitelist and private desktop constraints.
     # @author kongweiguang
     $tokens = $null
     $errors = $null
@@ -96,7 +96,7 @@ function Get-PrivateDesktopLauncherSource {
 }
 
 function Stop-OwnedNativeProcess {
-    # 只清理本次私有桌面返回的进程树，并以原始进程句柄确认退出。
+    # Only clean up the process tree returned by this run's private desktop, and confirm exit via the original process handle.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)]$NativeProcess)
     $process = $null
@@ -115,14 +115,14 @@ function Stop-OwnedNativeProcess {
 }
 
 function Write-Utf8 {
-    # 验收输入统一无 BOM，便于 Rust TOML/JSON 读取并避免依赖控制台编码。
+    # Acceptance input is uniformly BOM-free, for Rust TOML/JSON reading and to avoid depending on the console encoding.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Content)
     [IO.File]::WriteAllText($Path, $Content, [Text.UTF8Encoding]::new($false))
 }
 
 function Write-FixtureHostConfigurations {
-    # 两个不同 HostId 共用本轮独立 loopback sshd；原生用例从同一远端根向其独立子目录双向复制，不冒称两台服务器。
+    # Two different HostIds share this run's isolated loopback sshd; native cases copy both ways from the same remote root into separate subdirectories, without claiming two servers.
     # @author kongweiguang
     param(
         [Parameter(Mandatory = $true)][string]$ConfigDirectory,
@@ -244,7 +244,7 @@ try {
         }
     }
     Set-ProcessEnvironmentValue -Name 'KERMINAL_SFTP_FOLLOW_MANIFEST' -Value $manifestPath
-    # 该根与 fixture-config 和 output 为兄弟目录，既隔离继承配置，也不绕过验收程序的重叠路径 guard。
+    # This root is a sibling of fixture-config and output, isolating inherited config without bypassing the acceptance program's overlapping path guard.
     Set-ProcessEnvironmentValue -Name 'KERMINAL_CONFIG_ROOT' -Value (Join-Path $fixtureRoot 'environment-config')
 
     if (-not ('Kerminal.SftpFollowAcceptance.NativeDesktopLauncher' -as [type])) {

@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Convert-ToWslPath {
-    # wslpath 输出 UTF-8；显式解码，避免 Windows 控制台代码页损坏中文目录。
+    # wslpath outputs UTF-8; decode explicitly so the Windows console code page does not corrupt Chinese directories.
     # @author kongweiguang
     param([Parameter(Mandatory = $true)][string]$Path)
     $previousEncoding = [Console]::OutputEncoding
@@ -49,7 +49,7 @@ try {
     if ($linuxScript.Contains('"') -or $linuxRoot.Contains('"')) {
         throw 'The WSL fixture path contains an unsupported quote.'
     }
-    # 只启动本次拥有的 WSL 进程，应用窗口本身仍由 settings-parity 放入独立 Win32 desktop。
+    # Start only the WSL process owned by this run; the app window itself is still placed in a separate Win32 desktop by settings-parity.
     $arguments = @('--user', 'root', '--exec', 'python3', ('"{0}"' -f $linuxScript),
         ('"{0}"' -f $linuxRoot), [string]($TimeoutSeconds + 120))
     $fixtureProcess = Start-Process -FilePath 'wsl.exe' -ArgumentList $arguments -PassThru -WindowStyle Hidden `

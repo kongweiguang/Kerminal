@@ -1,10 +1,10 @@
-// 笔记夹具共用的 Unicode 码点截断，单独成文件便于验收测试直接编译验证。
+// Shared Unicode scalar truncation for the notes fixtures, in a separate file so acceptance tests can compile and verify it directly.
 // @author kongweiguang
 
 const MAX_NOTE_TEXT: usize = 32_000;
 
-/// 按 Unicode 标量截断而不是按 UTF-16 码元，避免把代理对切断后生成孤立代理；
-/// 夹具与宿主协议上限一致，超长内容只影响本实例草稿。
+/// Truncate by Unicode scalars rather than UTF-16 code units, avoiding cutting surrogate pairs into lone surrogates;
+/// The fixture matches the host protocol limit, and over-long content only affects this instance's draft.
 fn note_text(value: Option<&str>) -> String {
     let Some(value) = value else {
         return String::new();
@@ -20,7 +20,7 @@ fn note_text(value: Option<&str>) -> String {
 mod tests {
     use super::*;
 
-    /// 边界输入必须保留完整补充平面字符，超长输入只截断到 32000 个标量。
+    /// Boundary input must keep complete supplementary-plane characters; over-long input is truncated to 32000 scalars.
     #[test]
     fn truncates_at_unicode_scalar_boundary() {
         let exact = format!("{}🙂", "😀".repeat(MAX_NOTE_TEXT - 1));

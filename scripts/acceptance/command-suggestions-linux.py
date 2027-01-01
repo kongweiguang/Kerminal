@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""真实 Linux PTY/SSH 的 Shell 编辑快照验收，不操作当前桌面或正式数据。
+"""Real Linux PTY/SSH shell editing snapshot acceptance; does not touch the current desktop or production data.
 
 @author kongweiguang
 """
@@ -31,14 +31,14 @@ import urllib.parse
 
 
 class AcceptanceFailure(RuntimeError):
-    """只报告固定场景名，不把 Shell 缓冲正文或临时密钥写入诊断。"""
+    """Report only fixed scenario names; never write shell buffer contents or temporary keys into diagnostics."""
 
 
 class PtyProcess:
-    """每个测试拥有自己的控制终端和子进程，不借用桌面或用户终端。"""
+    """Each test owns its own controlling terminal and child processes, without borrowing the desktop or user terminal."""
 
     def __init__(self, command: list[str], environment: dict[str, str], cwd: Path):
-        """fork 后直接 exec，避免用额外命令解释层改变被测 Shell 的交互语义。"""
+        """exec directly after fork to avoid an extra command interpreter layer changing the shell's interactive semantics under test."""
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.chdir(cwd)
@@ -49,13 +49,13 @@ class PtyProcess:
         self.wait_status = None
 
     def send(self, value: bytes) -> None:
-        """只在当前 PTY 写入指定字节；短写继续同一后缀而不重放已写入部分。"""
+        """Write only the given bytes to the current PTY; a short write continues the same suffix without replaying what was already written."""
         offset = 0
         while offset < len(value):
             offset += os.write(self.fd, value[offset:])
 
     def drain(self, duration: float = 0.05) -> bytes:
-        """以有限等待读取输出，并回答编辑器必要的终端查询，避免启动等待失真。"""
+        """Read output with a bounded wait and answer the terminal queries the editor needs, avoiding distorted startup waits."""
         deadline = time.monotonic() + duration
         collected = bytearray()
         while time.monotonic() < deadline:
@@ -81,7 +81,7 @@ class PtyProcess:
         return bytes(collected)
 
     def wait_for(self, predicate, description: str, timeout: float = 5.0):
-        """只在有界时间内等真实协议状态，超时不向终端注入重试命令。"""
+        """Wait only within a bounded time for the real protocol state; on timeout, never inject retry commands into the terminal."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             result = predicate(bytes(self.buffer))
@@ -91,7 +91,7 @@ class PtyProcess:
         raise AcceptanceFailure(f"{description}: timeout")
 
     def close(self) -> bool:
-        """清理仅针对本实例尚未 reap 的子进程组，PID 在回收前不会被系统复用。"""
+        """Cleanup only targets this instance's not-yet-reaped child process group; the PID cannot be reused by the system before reaping."""
         if self.closed:
             return self.wait_status is not None
         self.closed = True
@@ -112,10 +112,10 @@ class PtyProcess:
 
 
 class PrivateSshServer:
-    """固定 loopback 地址和新密钥，所有配置及 known_hosts 均在本次临时目录。"""
+    """Fixed loopback address and fresh keys; all config and known_hosts live in this run's temp directory."""
 
     def __init__(self, root: Path):
-        """新配置不读取用户 SSH 配置；内置 SFTP 支持生产空输入路径建议，不依赖额外服务。"""
+        """Fresh config does not read user SSH config; the built-in SFTP supports production empty-input path suggestions without extra services."""
         if os.geteuid() != 0:
             raise AcceptanceFailure("隔离 sshd 验收要求当前 Linux fixture 用户为 root")
         self.root = root
@@ -148,7 +148,7 @@ class PrivateSshServer:
             "PermitTTY yes",
             "Subsystem sftp internal-sftp",
             "LogLevel VERBOSE",
-            # 固定 UTF-8 locale，避免隔离 sshd 继承 C locale 后 Readline 误解中文输入字节。
+            # Pin the UTF-8 locale so the isolated sshd does not inherit the C locale and make Readline misread Chinese input bytes.
             f"SetEnv HOME={self.home} BASH_ENV=/dev/null ENV=/dev/null HISTFILE=/dev/null LANG=C.UTF-8 LC_ALL=C.UTF-8",
             "",
         ]), encoding="utf-8")
@@ -170,7 +170,7 @@ class PrivateSshServer:
         raise AcceptanceFailure("隔离 sshd listener 启动超时")
 
     def command(self, target: list[str], environment: dict[str, str], cwd: Path) -> list[str]:
-        """远端只 exec 固定测试启动命令，引用 argv 后不读取真实 ssh config 或 known_hosts。"""
+        """The remote side only execs the fixed test launch command; after quoting argv it reads no real ssh config or known_hosts."""
         assignments = [f"{key}={value}" for key, value in environment.items()]
         remote = f"cd {shlex.quote(str(cwd))} && exec " + shlex.join(["env", "-i", *assignments, *target])
         return ["ssh", "-F", "/dev/null", "-tt", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
@@ -179,7 +179,7 @@ class PrivateSshServer:
                 "-p", str(self.port), "root@127.0.0.1", remote]
 
     def close(self) -> bool:
-        """客户端先关闭后再终止本次 listener；确认端口消失后才报告资源已释放。"""
+        """Close the client first, then stop this run's listener; report resources released only after confirming the port is gone."""
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
             try:
@@ -197,7 +197,7 @@ class PrivateSshServer:
 
 
 def isolated_environment(root: Path) -> dict[str, str]:
-    """明确构造测试子进程环境，避免 inherited config、历史和代理变量影响快照样本。"""
+    """Explicitly construct the test child process environment, preventing inherited config, history or proxy variables from affecting snapshot samples."""
     directory = root / "home"
     directory.mkdir(mode=0o700, exist_ok=True)
     return {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
@@ -207,7 +207,7 @@ def isolated_environment(root: Path) -> dict[str, str]:
 
 
 def transport_self_test(root: Path) -> dict:
-    """在实现协议测试前独立证明 PTY 与私有 SSH 能启动、往返并按所有权关闭。"""
+    """Independently prove PTY and private SSH can start, round-trip and close by ownership before implementing protocol tests."""
     environment = isolated_environment(root)
     command = ["/bin/sh", "-c", "printf 'KERMINAL-TRANSPORT-READY'; read fixture_line; printf '%s' \"$fixture_line\""]
     result = {}
@@ -243,7 +243,7 @@ FRAME = re.compile(rb"\x1b\]6977;Kerminal;([^\x07]*?)\x07")
 
 
 def editing_frames(output: bytes, kind: bytes) -> list[list[str]]:
-    """只读取指定私有帧，正文保留在测试内存而不写入最终报告。"""
+    """Read only the specified private frame; the body stays in test memory and is never written to the final report."""
     result = []
     for match in FRAME.finditer(output):
         fields = match.group(1).split(b";")
@@ -253,7 +253,7 @@ def editing_frames(output: bytes, kind: bytes) -> list[list[str]]:
 
 
 def read_snapshot(process: PtyProcess) -> dict:
-    """同时检查回调后的真实重绘边界，不能只验 S 帧而漏掉随后使上下文失效的新 A。"""
+    """Also check the real repaint boundary after the callback; checking only the S frame would miss the following new A that invalidates context."""
     process.buffer.clear()
     process.send(PROBE)
     fields = process.wait_for(lambda data: (editing_frames(data, b"S") or [None])[-1], "editing snapshot")
@@ -279,7 +279,7 @@ def read_snapshot(process: PtyProcess) -> dict:
 
 
 def read_oversized_refusal(process: PtyProcess, shell: str, version: str) -> None:
-    """认证无正文拒绝帧并约束随后重绘仍属同一 prompt，不把回显或长输入加入验收输出。"""
+    """Reject frames without body text during authentication and constrain the following repaint to the same prompt, never adding echoes or long input to acceptance output."""
     process.buffer.clear()
     process.send(PROBE)
     fields = process.wait_for(lambda data: (editing_frames(data, b"R") or [None])[-1],
@@ -295,7 +295,7 @@ def read_oversized_refusal(process: PtyProcess, shell: str, version: str) -> Non
 
 
 def paste_in_chunks(process: PtyProcess, value: str) -> None:
-    """分段喂入真实编辑器并消费回显，避免 PTY 输出堵塞造成测试假超时。"""
+    """Feed the real editor in segments and consume echoes, avoiding PTY output blocking that causes false test timeouts."""
     process.send(b"\x1b[200~")
     encoded = value.encode("utf-8")
     for offset in range(0, len(encoded), 512):
@@ -308,7 +308,7 @@ def paste_in_chunks(process: PtyProcess, value: str) -> None:
 def shell_fixture(root: Path, shell: str, conflict: bool = False,
                   bash_keymap: str = "emacs-standard", bash_installation_failure: bool = False,
                   bash_prompt: str | None = None, bash_prompt_setup: str | None = None) -> tuple[list[str], dict[str, str]]:
-    """从产品脚本准备隔离启动文件；按场景设置编辑模式与既有提示符状态，不继承用户配置。"""
+    """Prepare the isolated startup file from the product script; set edit mode and existing prompt state per scenario, without inheriting user config."""
     scripts = Path(__file__).resolve().parents[2] / "crates/infrastructure/src/shell_integration/scripts"
     source = {"bash": "bash.sh", "zsh": "zsh_hook.sh", "fish": "fish.fish"}[shell]
     content = (scripts / source).read_text(encoding="utf-8").replace("__KERMINAL_EDIT_NONCE__", NONCE)
@@ -343,7 +343,7 @@ def shell_fixture(root: Path, shell: str, conflict: bool = False,
 
 
 def verify_shell(root: Path, shell: str, server: PrivateSshServer | None, conflict: bool = False) -> dict:
-    """覆盖编辑恢复及真实提示符/退出码边界，所有命令仅作用于本次临时目录。"""
+    """Cover edit recovery and real prompt/exit code boundaries; all commands only affect this run's temp directory."""
     root.mkdir(mode=0o700)
     command, environment = shell_fixture(root, shell, conflict)
     target = command if server is None else server.command(command, environment, root)
@@ -424,7 +424,7 @@ def verify_shell(root: Path, shell: str, server: PrivateSshServer | None, confli
 
 
 def verify_prompt_lifecycle(process: PtyProcess, shell: str) -> None:
-    """区分编辑取消、执行取消与重绘，避免修复快照后误吞真正新 prompt 或改写退出码。"""
+    """Distinguish edit cancellation, execution cancellation and repaint, avoiding swallowing a genuinely new prompt or rewriting exit codes after fixing snapshots."""
     for label, keys, expected_status in (("edit cancel", b"\x03", None),
                                          ("empty enter", b"\r", None),
                                          ("failed command", b"false\r", 1)):
@@ -456,7 +456,7 @@ def verify_prompt_lifecycle(process: PtyProcess, shell: str) -> None:
 
 def verify_bash_keymap(root: Path, keymap: str, server: PrivateSshServer | None,
                       conflict: bool = False, wrapped_prompt: bool = False) -> dict:
-    """在真实 emacs/vi 编辑器中验证探测、重绘和新 prompt；冲突分支核对原用户键位仍可查询。"""
+    """Verify probing, repaint and the new prompt in real emacs/vi editors; conflict branches check that the original user keymaps are still queryable."""
     root.mkdir(mode=0o700)
     prompt = r"\[\e]133;A\a\]fixture> \[\e]133;B\a\]" if wrapped_prompt else None
     command, environment = shell_fixture(root, "bash", conflict, keymap, bash_prompt=prompt)
@@ -504,7 +504,7 @@ def verify_bash_keymap(root: Path, keymap: str, server: PrivateSshServer | None,
 
 
 def verify_long_input(root: Path, shell: str, server: PrivateSshServer | None) -> dict:
-    """验证相同 Shell 在超限响应后仍能读取缩短的正文，不执行测试输入。"""
+    """Verify the same shell can still read the shortened body after an over-limit response, without executing test input."""
     root.mkdir(mode=0o700)
     command, environment = shell_fixture(root, shell)
     target = command if server is None else server.command(command, environment, root)
@@ -540,7 +540,7 @@ def verify_long_input(root: Path, shell: str, server: PrivateSshServer | None) -
 
 
 def verify_bash_installation_failure(root: Path) -> dict:
-    """只在隔离 Shell 注入最后一个 map 的安装失败，证明前两项回滚且握手没有假报成功。"""
+    """Inject a failure installing the last map only in the isolated shell, proving the first two roll back and the handshake does not falsely report success."""
     root.mkdir(mode=0o700)
     command, environment = shell_fixture(root, "bash", bash_installation_failure=True)
     process = PtyProcess(command, environment, root)
@@ -561,7 +561,7 @@ def verify_bash_installation_failure(root: Path) -> dict:
 
 
 def verify_bash_prompt_declaration(root: Path, scenario: str) -> dict:
-    """启动前固定声明和键位，拒绝不兼容状态时验证无副作用；可变数组仍需保留并实际执行。"""
+    """Pin declarations and keymaps before startup, verifying no side effects when rejecting incompatible state; mutable arrays must still be kept and actually executed."""
     declarations = {
         "readonly-indexed": "declare -ar PROMPT_COMMAND=('true')",
         "readonly-indexed-exported": "declare -arx PROMPT_COMMAND=('true')",
@@ -624,7 +624,7 @@ done)
 
 
 def main() -> int:
-    """只在 Linux 中启动独立测试资源；报告完成前执行 finally 释放所有拥有的进程。"""
+    """Start independent test resources only on Linux; release all owned processes in finally before reporting completion."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test-transports", action="store_true")
     parser.add_argument("--shells", action="store_true")

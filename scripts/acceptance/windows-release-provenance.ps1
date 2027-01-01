@@ -2,24 +2,24 @@
 # @author kongweiguang
 <#
 .SYNOPSIS
-验证 Kerminal Windows 安装验收所需的正式资产并按固定摘要暂存。
+Verifies the production assets needed for Kerminal Windows install acceptance and stages them by fixed digest.
 
 .DESCRIPTION
-只读取 GitHub Actions 已签名候选 artifact 或既有 Release 资产，核对仓库、tag 提交、
-候选运行结论、候选 head_sha、SHA256SUMS 和安装器摘要后，把两个安装器复制到独立暂存目录。
-脚本不创建、修改、发布 Release，不读取或输出任何令牌和签名私钥。
+Reads only GitHub Actions signed candidate artifacts or existing Release assets, checking repository, tag commit,
+candidate run conclusion, candidate head_sha, SHA256SUMS and installer digests, then copies the two installers to an isolated staging directory.
+The script does not create, modify or publish a Release, and never reads or outputs any token or signing private key.
 
 .PARAMETER AssetSource
-candidate-artifact 使用 actions:read 下载签名候选；draft-release 读取既有 Release 资产。
+candidate-artifact downloads the signed candidate using actions:read; draft-release reads existing Release assets.
 
 .PARAMETER DownloadRoot
-每次运行新建的空下载目录，只存放本次网络下载内容。
+A fresh empty download directory per run, holding only this run's network downloads.
 
 .PARAMETER StagingRoot
-与下载目录分离的空暂存目录；安装器验证后复制到这里，后续 harness 只从这里运行安装器。
+An empty staging directory separate from the download directory; installers are copied here after verification, and the harness later runs installers only from here.
 
 .PARAMETER EvidenceRoot
-证据目录；写入 provenance.json、摘要和两份小型哈希清单。
+Evidence directory; provenance.json, digests and two small hash lists are written here.
 #>
 [CmdletBinding()]
 param(
@@ -58,8 +58,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-# gh 以 UTF-8 写 stdout；Windows 控制台默认 OEM 代码页会把含非 ASCII 的 JSON 解码坏。
-# 在调用任何 gh 前统一输出编码，保证 API 与 Release 描述里的中文不会破坏 JSON 解析。
+# gh writes stdout as UTF-8; the Windows console default OEM code page would corrupt JSON containing non-ASCII.
+# Set the output encoding uniformly before calling any gh, ensuring Chinese in API and Release descriptions does not break JSON parsing.
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
 
@@ -68,7 +68,7 @@ $script:OldInstallerHash = $OldInstallerSha256.ToLowerInvariant()
 
 function Write-JsonFile {
     <#
-    统一以无 BOM UTF-8 写 JSON，避免 Windows 默认编码让下游解析把 BOM 当正文。
+    Write JSON uniformly as UTF-8 without BOM, avoiding the Windows default encoding making downstream parsers treat the BOM as content.
 
     @author kongweiguang
     #>
@@ -77,14 +77,14 @@ function Write-JsonFile {
         [Parameter(Mandatory = $true)][object]$Value
     )
 
-    # InputObject 保证空数组也写成 []，而不会被管道展开成空文件。
+    # InputObject ensures empty arrays are still written as [], instead of being expanded by the pipeline into an empty file.
     $json = ConvertTo-Json -InputObject $Value -Depth 20
     [IO.File]::WriteAllText($Path, $json + "`n", [Text.UTF8Encoding]::new($false))
 }
 
 function Assert-True {
     <#
-    用类型化失败替代静默继续；安装验收的任何来源不一致都必须阻断后续安装。
+    Use typed failures instead of silently continuing; any source mismatch in install acceptance must block subsequent installation.
 
     @author kongweiguang
     #>
@@ -100,7 +100,7 @@ function Assert-True {
 
 function Invoke-GhText {
     <#
-    只通过 gh 的 argv 传参，不拼接 shell 字符串；失败时只回显参数类型，避免把令牌带进日志。
+    Pass arguments only via gh's argv, never concatenating shell strings; on failure echo only parameter types, avoiding tokens in logs.
 
     @author kongweiguang
     #>
@@ -117,7 +117,7 @@ function Invoke-GhText {
 
 function Invoke-GhJson {
     <#
-    gh JSON 输出统一在这里解析；空白输出按失败处理，避免把空对象当成有效来源。
+    gh JSON output is parsed uniformly here; blank output is treated as failure, avoiding an empty object posing as a valid source.
     @author kongweiguang
     #>
     param(
@@ -131,7 +131,7 @@ function Invoke-GhJson {
 
 function New-EmptyDirectory {
     <#
-    下载、暂存和证据必须来自本次运行；发现非空目录就拒绝复用，避免旧文件混入验收。
+    Download, staging and evidence must come from this run; refuse to reuse non-empty directories, avoiding old files mixing into acceptance.
 
     @author kongweiguang
     #>
@@ -151,7 +151,7 @@ function New-EmptyDirectory {
 
 function New-EvidenceDirectory {
     <#
-    证据目录允许工作流预先存在，但脚本自己的文件仍写入独立的证据根，不覆盖他人记录。
+    The evidence directory may pre-exist from the workflow, but the script's own files are still written to a dedicated evidence root without overwriting others' records.
 
     @author kongweiguang
     #>
@@ -168,7 +168,7 @@ function New-EvidenceDirectory {
 
 function Test-PathUnder {
     <#
-    用规范化绝对路径判断嵌套关系，防止把安装器或证据写进下载目录而混淆来源。
+    Use normalized absolute paths to judge nesting, preventing installers or evidence from being written into the download directory and confusing provenance.
 
     @author kongweiguang
     #>
@@ -188,7 +188,7 @@ function Test-PathUnder {
 
 function Assert-SeparateDirectories {
     <#
-    下载、暂存和证据不能互相嵌套；可信 harness 与下载内容分离是本次验收的硬边界。
+    Download, staging and evidence must not nest inside each other; separating the trusted harness from downloaded content is a hard acceptance boundary.
 
     @author kongweiguang
     #>
@@ -210,7 +210,7 @@ function Assert-SeparateDirectories {
 
 function Get-Sha256Hex {
     <#
-    只使用文件字节摘要判断资产身份，不信任文件名、大小或 Release 页面的文字说明。
+    Use only file byte digests to judge asset identity; do not trust file names, sizes or Release page text.
     @author kongweiguang
     #>
     param(
@@ -222,7 +222,7 @@ function Get-Sha256Hex {
 
 function Assert-FileHash {
     <#
-    下载完成后再次按本地字节验摘要，覆盖传输截断或缓存替换并为后续安装提供原件证明。
+    After download, verify the digest again against local bytes, covering transfer truncation or cache substitution and providing original proof for later installation.
     @author kongweiguang
     #>
     param(
@@ -239,7 +239,7 @@ function Assert-FileHash {
 
 function Assert-ReleaseAssetDigest {
     <#
-    Release 资产的 digest 由 GitHub 记录；先核对平台记录再下载，可发现资产被替换或指向了错误文件。
+    The Release asset digest is recorded by GitHub; check the platform record before downloading, which can reveal a replaced asset or one pointing at the wrong file.
     @author kongweiguang
     #>
     param(
@@ -256,8 +256,8 @@ function Assert-ReleaseAssetDigest {
 
 function Get-PropertyValue {
     <#
-    StrictMode 下访问不存在的属性会抛错；产物清单的 app-bundle 行没有 githubAssetName，
-    统一返回 null 才能按名称筛选而不是中断验证。
+    Under StrictMode accessing a missing property throws; app-bundle rows in the artifact manifest have no githubAssetName,
+    so returning null uniformly allows filtering by name instead of aborting validation.
     @author kongweiguang
     #>
     param($Object, [string]$Name)
@@ -270,7 +270,7 @@ function Get-PropertyValue {
 
 function Read-ReleaseChecksums {
     <#
-    SHA256SUMS.json 是发布链内部的固定摘要清单；只接受其中与安装器同名的唯一行。
+    SHA256SUMS.json is the fixed digest list inside the release chain; accept only the unique row matching the installer name.
     @author kongweiguang
     #>
     param(
@@ -293,7 +293,7 @@ function Read-ReleaseChecksums {
 
 function Read-SignedManifest {
     <#
-    签名清单绑定版本和源提交；只接受生产签名和 GitHub 平铺布局，避免拿测试候选冒充发布资产。
+    The signing manifest binds version and source commit; accept only production signing and GitHub flat layout, avoiding passing test candidates off as release assets.
     @author kongweiguang
     #>
     param(
@@ -313,7 +313,7 @@ function Read-SignedManifest {
     $rows = @($manifest.artifacts | Where-Object { (Get-PropertyValue -Object $_ -Name 'githubAssetName') -eq $AssetName })
     Assert-True ($rows.Count -eq 1) "签名清单中 $AssetName 的行数不是 1"
     Assert-True ([string]$rows[0].sha256 -ieq $ExpectedSha256) "签名清单中 $AssetName 的摘要不匹配"
-    # Windows NSIS 同时承担新更新器和旧 Tauri 契约，两个签名都必须是 verified 才说明该资产确实经过双签名校验。
+    # Windows NSIS serves both the new updater and the legacy Tauri contract; both signatures must be verified to show the asset really passed dual-signature validation.
     Assert-True ([string]$rows[0].signingStatus -eq 'verified') "签名清单中 $AssetName 的新更新器签名未验证"
     Assert-True ([string]$rows[0].legacySigningStatus -eq 'verified') "签名清单中 $AssetName 的旧 Tauri 签名未验证"
 }
@@ -441,9 +441,9 @@ if ($AssetSource -eq 'candidate-artifact') {
 $oldRelease = Invoke-GhJson -Arguments @('release', 'view', $OldReleaseTag, '--json', 'tagName,isDraft,isPrerelease,assets')
 Assert-True ([string]$oldRelease.tagName -eq $OldReleaseTag) "旧 Release tag 不匹配：$($oldRelease.tagName)"
 Assert-True ($oldRelease.isDraft -eq $false) "旧发布 $OldReleaseTag 不应是草稿"
-# 旧版安装包命名沿用过 0.3.x 的 Kerminal_<版本>_x64-setup.exe，0.4.x 起改为
-# windows-x86_64-kerminal_<版本>_x64-setup.exe；只认其中一种会把升级基线锁死在 0.3.x，
-# 因此按旧发布实际资产解析，避免脚本自身限制可验证的升级路径。
+# Legacy installer naming used Kerminal_<version>_x64-setup.exe through 0.3.x and switched to
+# windows-x86_64-kerminal_<version>_x64-setup.exe from 0.4.x; recognizing only one would lock the upgrade baseline to 0.3.x,
+# so resolve from the actual legacy release assets, avoiding the script itself limiting verifiable upgrade paths.
 $oldAssetCandidates = @(
     "windows-x86_64-kerminal_${oldVersion}_x64-setup.exe",
     "Kerminal_${oldVersion}_x64-setup.exe"

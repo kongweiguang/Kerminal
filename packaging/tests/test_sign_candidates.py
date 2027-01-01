@@ -1,5 +1,5 @@
 # @author kongweiguang
-"""验证候选签名工具的目标选择、新旧私钥进程隔离与探针分类。"""
+"""Verify target selection, new/legacy private key process isolation and probe classification of the candidate signing tools."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import sign_candidates
 
 
 def _minisign_public_text(seed: int) -> str:
-    """构造结构合法的测试公钥文本；真实验签在测试中替换，避免依赖本机 Minisign。"""
+    """Build structurally valid test public key text; real verification is patched in tests to avoid depending on host Minisign."""
     raw = b"Ed" + bytes([seed]) * 40
     return (
         f"untrusted comment: minisign public key: TEST{seed}\n"
@@ -28,15 +28,15 @@ def _minisign_public_text(seed: int) -> str:
 
 
 def _encoded_public_key(text: str) -> str:
-    """按仓库 updater 契约把两行公钥包装成 Base64，供环境变量读取路径复用。"""
+    """Wrap the two public key lines into Base64 per the repository updater contract, for reuse by the environment variable read path."""
     return base64.b64encode(text.encode("ascii")).decode("ascii")
 
 
 class CandidateSigningTests(unittest.TestCase):
-    """不使用实际签名私钥，验证唯一输出路径和敏感环境传递。"""
+    """Verify the unique output path and sensitive environment passing without using real signing private keys."""
 
     def test_separates_trust_roots_and_moves_signatures_without_overwrite(self) -> None:
-        """Windows 包需分别签名，两个子进程不能拿到对方的凭据或工具。"""
+        """Windows packages must be signed separately; the two child processes must not receive each other's credentials or tools."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             target = root / "x86_64-pc-windows-msvc"
@@ -48,7 +48,7 @@ class CandidateSigningTests(unittest.TestCase):
             commands = []
 
             def simulate_signer(command: list[str], **kwargs: object) -> SimpleNamespace:
-                """模拟官方工具输出，检查实际传入的参数和隔离环境。"""
+                """Simulate official tool output, checking the arguments actually passed and the isolated environment."""
                 commands.append(list(command))
                 environments.append(kwargs["env"])
                 signed_file = Path(command[-1])
@@ -80,7 +80,7 @@ class CandidateSigningTests(unittest.TestCase):
                 self.assertNotIn("TAURI_SIGNING_PRIVATE_KEY_PATH", environment)
             self.assertNotIn("TAURI_SIGNING_PRIVATE_KEY", environments[0])
             self.assertNotIn("CARGO_PACKAGER_SIGN_PRIVATE_KEY", environments[1])
-            # GPUI 仍走固定版 cargo-packager，旧版密钥必须交给 Tauri CLI 才能识别。
+            # GPUI still uses the pinned cargo-packager; legacy keys must go to Tauri CLI to be recognized.
             self.assertEqual(commands[0][1:4], ["signer", "-q", "sign"])
             self.assertEqual(commands[1][1:4], ["signer", "sign", str(artifact)])
             self.assertEqual(Path(commands[0][0]).name, "cargo-packager")
@@ -90,7 +90,7 @@ class CandidateSigningTests(unittest.TestCase):
             self.assertFalse(artifact.with_name(artifact.name + ".sig").exists())
 
     def test_probe_signs_and_verifies_each_trust_root_with_fixed_fixture(self) -> None:
-        """探针必须用固定小文件分别签名，并以各自公钥独立验签，不接触真实产物。"""
+        """The probe must sign separately with a fixed small file and verify with each public key, without touching real artifacts."""
         gpui_text = _minisign_public_text(1)
         legacy_text = _minisign_public_text(2)
         signer_calls = []
@@ -100,7 +100,7 @@ class CandidateSigningTests(unittest.TestCase):
         run_options = []
 
         def simulate_signer(command: list[str], **kwargs: object) -> SimpleNamespace:
-            """记录签名命令并把固定探针文件标记为已签名。"""
+            """Record signing commands and mark the fixed probe file as signed."""
             artifact = Path(command[-1])
             signer_calls.append((artifact.name, artifact.read_bytes()))
             environments.append(kwargs["env"])
@@ -110,7 +110,7 @@ class CandidateSigningTests(unittest.TestCase):
             return SimpleNamespace(returncode=0)
 
         def record_verify(root: Path, artifact: Path, sidecar: Path, public_key: str, verifier: str, *, environment: dict[str, str]) -> None:
-            """验证公钥检查没有继承任一签名私钥，不调用宿主 Minisign。"""
+            """Verify the public key check inherits neither signing private key and does not invoke host Minisign."""
             self.assertFalse(any("SIGNING_PRIVATE_KEY" in key or "SIGN_PRIVATE_KEY" in key for key in environment))
             verify_calls.append((artifact.read_bytes(), public_key, verifier))
 
@@ -164,11 +164,11 @@ class CandidateSigningTests(unittest.TestCase):
             self.assertIs(options["stderr"], subprocess.DEVNULL)
 
     def test_probe_classifies_signing_failure_by_purpose(self) -> None:
-        """签名阶段失败要能区分旧版凭据，避免再次落到笼统的候选签名失败。"""
+        """Signing-stage failures must distinguish legacy credentials so they do not fall back to a generic candidate signing failure."""
         legacy_text = _minisign_public_text(2)
 
         def fail_legacy_signing(command: list[str], **kwargs: object) -> SimpleNamespace:
-            """让 GPUI 成功、旧版失败，验证失败标签跟随具体用途。"""
+            """Make GPUI succeed and legacy fail, verifying the failure label follows the specific purpose."""
             artifact = Path(command[-1])
             if artifact.name.startswith("legacy"):
                 return SimpleNamespace(returncode=1)
@@ -194,17 +194,17 @@ class CandidateSigningTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "legacy-signing-failed")
 
     def test_probe_classifies_public_key_verification_failure_by_purpose(self) -> None:
-        """签名成功但验签失败必须归入公钥阶段，便于区分密钥配对问题与签名工具问题。"""
+        """A signing success with failed verification must be classified as the public key stage, separating key pairing issues from signing tool issues."""
         legacy_text = _minisign_public_text(2)
 
         def simulate_signer(command: list[str], **kwargs: object) -> SimpleNamespace:
-            """为两个用途生成 sidecar，让流程进入公钥验证阶段。"""
+            """Generate sidecars for both purposes so the flow reaches the public key verification stage."""
             artifact = Path(command[-1])
             artifact.with_name(artifact.name + ".sig").write_bytes(b"probe sidecar")
             return SimpleNamespace(returncode=0)
 
         def reject_gpui_verify(root: Path, artifact: Path, sidecar: Path, public_key: str, verifier: str, *, environment: dict[str, str]) -> None:
-            """只让 GPUI 验签失败，确认失败标签携带用途与阶段。"""
+            """Only make GPUI verification fail, confirming the failure label carries purpose and stage."""
             if artifact.name.startswith("gpui"):
                 raise build_manifests.ManifestError("minisign 验签失败")
 
@@ -227,7 +227,7 @@ class CandidateSigningTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "gpui-public-key-verification-failed")
 
     def test_missing_legacy_credentials_is_classified(self) -> None:
-        """旧版凭据缺失要在启动签名工具前给出独立分类，便于定位 secret 配置。"""
+        """Missing legacy credentials must yield an independent classification before launching signing tools, to locate secret configuration."""
         with patch.dict(
             os.environ,
             {"KERMINAL_GPUI_SIGNING_PRIVATE_KEY": "probe-new-key"},
@@ -238,7 +238,7 @@ class CandidateSigningTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "legacy-signing-credentials-missing")
 
     def test_missing_signer_is_classified_by_trust_root(self) -> None:
-        """两条链使用不同工具；缺失时必须指出具体用途，不能误报成凭据或密码问题。"""
+        """The two chains use different tools; a missing one must name the specific purpose instead of being misreported as a credential or password problem."""
         credentials = {
             "KERMINAL_GPUI_SIGNING_PRIVATE_KEY": "probe-new-key",
             "TAURI_SIGNING_PRIVATE_KEY": "probe-legacy-key",

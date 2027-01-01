@@ -1,4 +1,4 @@
-﻿# 插件主机类型表单的三主题私有桌面验收；真实 http-check Sidecar 插件、生产面板与结果 Tab。
+# Three-theme private desktop acceptance for the plugin host type form; real http-check Sidecar plugin, production panel and result Tab.
 # @author kongweiguang
 param(
     [Parameter(Mandatory)][string]$ExecutablePath,
@@ -11,14 +11,14 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 function Assert-PluginHostFormTrue {
-    # 每个门禁都带主题与证据路径，失败时能直接定位到具体进程产物。
+    # Every gate carries theme and evidence path, so failures can be traced directly to a specific process artifact.
     # @author kongweiguang
     param([bool]$Condition,[string]$Message)
     if(-not $Condition){throw $Message}
 }
 
 function Assert-PluginHostFormPng {
-    # 只核对真实 PNG 头与 IHDR 尺寸，空帧或截断文件不能冒充离线截图。
+    # Only check the real PNG header and IHDR dimensions; empty frames or truncated files cannot pose as offline screenshots.
     # @author kongweiguang
     param([string]$Path,[string]$Phase)
     if(-not (Test-Path -LiteralPath $Path -PathType Leaf)){throw "Missing GPUI offscreen frame: $Phase"}
@@ -29,7 +29,7 @@ function Assert-PluginHostFormPng {
     if($width -lt 100 -or $height -lt 100){throw "Empty GPUI offscreen frame: $Phase"}
 }
 function Initialize-RestartLauncher {
-    # 普通重启和有界 CLI 打包共用独占 Job；只调整参数及继任句柄，不复制生产重启逻辑。
+    # Normal restart and bounded CLI packaging share an exclusive Job; only parameters and the successor handle change, without copying production restart logic.
     # @author kongweiguang
     $tokens=$null; $errors=$null
     $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'native-desktop-launcher.ps1'),[ref]$tokens,[ref]$errors)
@@ -74,7 +74,7 @@ namespace Kerminal.PluginRestartAcceptance {
         [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr handle);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
-        // 只持有已进入本轮Job且尚未获准退出的真实进程，句柄后续始终用于等待和退出码读取。
+        // Hold only real processes that entered this run's Job and are not yet allowed to exit; the handle is later used for waiting and exit code reads.
         public static RestartHandle Open(int pid, NativeDesktopProcess owner) {
             IntPtr process=OpenProcess(0x00101000,false,checked((uint)pid));
             if(process==IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(),"Opening successor process failed");
@@ -85,20 +85,20 @@ namespace Kerminal.PluginRestartAcceptance {
                 var result=new RestartHandle{handle=process,ProcessId=pid,Executable=path.ToString()}; process=IntPtr.Zero; return result;
             } finally {if(process!=IntPtr.Zero && !CloseHandle(process)) throw new Win32Exception(Marshal.GetLastWin32Error());}
         }
-        // Job成员关系基于内核句柄，不通过父PID或进程名称猜测继承关系。
+        // Job membership is based on kernel handles, not on guessing inheritance from parent PID or process name.
         public static bool IsInJob(IntPtr process,IntPtr job) {
             bool member; if(!IsProcessInJob(process,job,out member)) throw new Win32Exception(Marshal.GetLastWin32Error()); return member;
         }
-        // Default桌面侧采样用户前台PID，私有桌面不得取代用户前台窗口。
+        // The default desktop side samples the user's foreground PID; the private desktop must not replace the user's foreground window.
         public static uint ForegroundProcessId() {uint pid; GetWindowThreadProcessId(GetForegroundWindow(),out pid); return pid;}
-        // 保留同一内核对象身份直到验收结束，已退出进程的PID复用不改变结果。
+        // Keep the same kernel object identity until acceptance ends; PID reuse of an exited process does not change the result.
         public bool WaitForExit(uint milliseconds) {
             if(handle==IntPtr.Zero) throw new ObjectDisposedException("RestartHandle");
             uint result=WaitForSingleObject(handle,milliseconds); if(result==0) return true; if(result==258) return false; throw new Win32Exception(Marshal.GetLastWin32Error());
         }
-        // 只有句柄发信号才能读取退出码，STILL_ACTIVE永远不算自然退出。
+        // Only a signaled handle allows reading the exit code; STILL_ACTIVE never counts as a natural exit.
         public uint GetExitCode() {if(!WaitForExit(0)) throw new InvalidOperationException("Process is still running"); uint code; if(!GetExitCodeProcess(handle,out code)) throw new Win32Exception(Marshal.GetLastWin32Error()); return code;}
-        // 退出与Job清理先由调用者确认，释放失败直接向上报告。
+        // Exit and Job cleanup are confirmed by the caller first; release failures are reported upward directly.
         public void Dispose() {if(handle!=IntPtr.Zero){if(!CloseHandle(handle)) throw new Win32Exception(Marshal.GetLastWin32Error()); handle=IntPtr.Zero;}}
     }
 }
@@ -108,7 +108,7 @@ namespace Kerminal.PluginRestartAcceptance {
 }
 
 function Close-OwnedRestartProcess {
-    # 停止与释放各自尝试，再把所有失败汇总；Dispose 不能抹掉等待或 Job 清理错误。
+    # Attempt stopping and releasing independently, then aggregate all failures; Dispose must not erase wait or Job cleanup errors.
     # @author kongweiguang
     param($Process,[string]$Name)
     $failures=[Collections.Generic.List[object]]::new()
@@ -144,7 +144,7 @@ try {
     [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_HOST_FORM_PLUGIN',$plugin,'Process')
     foreach($currentTheme in $(if($Theme -ceq 'all'){@('light','dark','system')}else{@($Theme)})) {
         $output=Join-Path $base $currentTheme
-        # 输出根由候选原子创建；脚本预先建目录会让“必须为新目录”的隔离门禁失败。
+        # The output root is created atomically by the candidate; pre-creating the directory in the script would fail the must-be-new-directory isolation gate.
         [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_HOST_FORM_OUTPUT',$output,'Process')
         [Environment]::SetEnvironmentVariable('KERMINAL_PLUGIN_HOST_FORM_THEME',$currentTheme,'Process')
         $desktop='KerminalRail-settings-plugin-host-form-'+[guid]::NewGuid().ToString('N')
@@ -167,7 +167,7 @@ try {
         while($process.GetJobSnapshot().ActiveProcesses -gt 0 -and $settle.ElapsedMilliseconds -lt 15000){Start-Sleep -Milliseconds 100}
         Assert-PluginHostFormTrue ($process.GetJobSnapshot().ActiveProcesses -eq 0) "Live descendants: $currentTheme"
         $processId=$process.ProcessId
-        # 桌面句柄在 Dispose 时关闭；关闭后仍读取同一对象的终态，不能提前误报。
+        # The desktop handle is closed in Dispose; the same object's final state is still read afterwards, without misreporting early.
         $process.Dispose()
         Assert-PluginHostFormTrue ($process.DesktopClosed -eq $true) "Private desktop handle not closed: $currentTheme"
         $process=$null

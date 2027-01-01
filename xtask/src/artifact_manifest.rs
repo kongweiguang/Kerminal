@@ -1,4 +1,4 @@
-//! 对实际打包文件生成可复核的 SHA-256 清单，不从预期配置推测产物。
+//! Generates a reviewable SHA-256 manifest for actually packaged files, not inferred from expected configuration.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ type ManifestResult<T> = Result<T, Box<dyn Error>>;
 const SOURCE_FINGERPRINT_FORMAT: &str = "kerminal-source-tree-v1";
 const SOURCE_FINGERPRINT_ALGORITHM: &str = "sha256";
 
-/// 扫描已存在的打包目录并原子写出产物摘要与对应时刻的源码树指纹。
+/// Scans the existing package directory and atomically writes artifact digests and the source tree fingerprint at the corresponding moment.
 pub fn write(root: &Path, bundle_dir: &Path, output: &Path) -> ManifestResult<()> {
     if !bundle_dir.is_dir() {
         return Err(format!("bundle directory does not exist: {}", bundle_dir.display()).into());
@@ -52,7 +52,7 @@ pub fn write(root: &Path, bundle_dir: &Path, output: &Path) -> ManifestResult<()
     Ok(())
 }
 
-/// 遍历包目录中的普通文件；符号链接被拒绝，避免清单意外读取包目录之外的数据。
+/// Walks regular files in the package directory; symlinks are rejected, avoiding the manifest accidentally reading data outside the package directory.
 fn collect_artifacts(root: &Path, directory: &Path, output: &mut Vec<Value>) -> ManifestResult<()> {
     for item in fs::read_dir(directory)? {
         let item = item?;
@@ -94,7 +94,7 @@ fn collect_artifacts(root: &Path, directory: &Path, output: &mut Vec<Value>) -> 
     Ok(())
 }
 
-/// 流式计算 SHA-256，避免将大型 AppImage 或安装包整体读入内存。
+/// Streams SHA-256, avoiding loading a large AppImage or installer into memory whole.
 fn hash_file(path: &Path) -> ManifestResult<(u64, String)> {
     let mut file = fs::File::open(path)?;
     let mut digest = Sha256::new();
@@ -116,7 +116,7 @@ fn hash_file(path: &Path) -> ManifestResult<(u64, String)> {
     Ok((bytes, hash))
 }
 
-/// 保留 Git revision/status 作为上下文，并计算可重复的工作树快照摘要。
+/// Keeps Git revision/status as context and computes a reproducible worktree snapshot digest.
 fn source_state(root: &Path) -> ManifestResult<(String, bool, SourceFingerprint)> {
     let revision = git_output(root, &["rev-parse", "--verify", "HEAD"])?;
     let status = git_output(root, &["status", "--porcelain"])?;
@@ -132,7 +132,7 @@ struct SourceFingerprint {
 }
 
 impl SourceFingerprint {
-    /// 以显式格式和算法标识暴露摘要，便于后续工具安全比较同一算法的结果。
+    /// Exposes the digest with an explicit format and algorithm identifier, for later tools to safely compare results of the same algorithm.
     fn as_json(&self) -> Value {
         json!({
             "format": self.format,
@@ -142,12 +142,12 @@ impl SourceFingerprint {
     }
 }
 
-/// 为 release 前后调用提供只输出稳定 JSON 的同一指纹实现，不附加 revision 或状态文案。
+/// Provides the same fingerprint implementation outputting only stable JSON for pre/post release calls, without revision or status text.
 pub(super) fn source_fingerprint_json(root: &Path) -> ManifestResult<String> {
     Ok(serde_json::to_string(&source_fingerprint(root)?.as_json())?)
 }
 
-/// 先固定 canonical workspace root，再对 HEAD、index 和非忽略未跟踪文件取并集。
+/// Pins the canonical workspace root first, then takes the union of HEAD, index and non-ignored untracked files.
 fn source_fingerprint(root: &Path) -> ManifestResult<SourceFingerprint> {
     let filesystem_root = fs::canonicalize(root)?;
     if !filesystem_root.is_dir() {
@@ -198,7 +198,7 @@ fn source_fingerprint(root: &Path) -> ManifestResult<SourceFingerprint> {
     })
 }
 
-/// 从 Git 的 NUL 分隔输出解析路径，避免换行、空格和引号改变路径边界。
+/// Parses paths from Git's NUL-separated output, avoiding newlines, spaces and quotes changing path boundaries.
 fn git_paths(root: &Path, arguments: &[&str]) -> ManifestResult<Vec<String>> {
     let output = git_output_bytes(root, arguments)?;
     output
@@ -212,12 +212,12 @@ fn git_paths(root: &Path, arguments: &[&str]) -> ManifestResult<Vec<String>> {
         .collect()
 }
 
-/// 只排除 workspace 根构建输出，保留业务源码中合法的嵌套 target 目录。
+/// Excludes only workspace-root build output, keeping legitimate nested target directories in business sources.
 fn is_target_path(relative_path: &str) -> bool {
     relative_path == "target" || relative_path.starts_with("target/")
 }
 
-/// 限制 Git 路径只能是规范的仓库相对路径，防止路径前缀逃逸或平台分隔符歧义。
+/// Restricts Git paths to canonical repository-relative paths, preventing path prefix escapes or platform separator ambiguity.
 fn validate_relative_git_path(relative_path: &str) -> ManifestResult<()> {
     let path = Path::new(relative_path);
     if relative_path.is_empty()
@@ -237,7 +237,7 @@ fn validate_relative_git_path(relative_path: &str) -> ManifestResult<()> {
     Ok(())
 }
 
-/// 不穿越父目录链接或 reparse point；已跟踪路径缺失时写入 tombstone，未跟踪竞态则失败。
+/// Does not traverse parent directory links or reparse points; missing tracked paths write a tombstone, untracked races fail.
 fn source_file_state(
     root: &Path,
     absolute_path: &Path,
@@ -282,7 +282,7 @@ fn source_file_state(
     Ok(Some((bytes, digest)))
 }
 
-/// 检查所有平台的符号链接，并在 Windows 额外拒绝可穿越目录的任意 reparse point。
+/// Checks symlinks on all platforms, and on Windows additionally rejects any reparse point that can traverse directories.
 fn is_symlink_or_reparse(metadata: &fs::Metadata) -> bool {
     let file_type = metadata.file_type();
     #[cfg(windows)]
@@ -301,19 +301,19 @@ fn is_symlink_or_reparse(metadata: &fs::Metadata) -> bool {
     }
 }
 
-/// 用固定宽度长度字段分隔路径与内容摘要，避免不同字段拼接成相同字节序列。
+/// Separates path and content digest with fixed-width length fields, avoiding different fields concatenating into the same byte sequence.
 fn update_length_prefixed(digest: &mut Sha256, value: &[u8]) {
     digest.update((value.len() as u64).to_le_bytes());
     digest.update(value);
 }
 
-/// 执行只读 git 查询并检查退出码；清单依赖本地仓库状态而非环境变量猜测。
+/// Runs read-only git queries and checks exit codes; the manifest relies on local repository state, not environment variable guessing.
 fn git_output(root: &Path, arguments: &[&str]) -> ManifestResult<String> {
     let output = git_output_bytes(root, arguments)?;
     Ok(String::from_utf8(output)?.trim().to_owned())
 }
 
-/// 运行只读 Git 查询并保留原始字节，NUL 分隔路径不能经过文本 trim 或 quoted 输出。
+/// Runs read-only Git queries keeping raw bytes; NUL-separated paths cannot go through text trim or quoted output.
 fn git_output_bytes(root: &Path, arguments: &[&str]) -> ManifestResult<Vec<u8>> {
     let output = Command::new("git")
         .current_dir(root)
@@ -330,7 +330,7 @@ fn git_output_bytes(root: &Path, arguments: &[&str]) -> ManifestResult<Vec<u8>> 
     Ok(output.stdout)
 }
 
-/// 先在目标旁写临时文件再 rename，避免中断时留下格式完整但内容截断的清单。
+/// Writes a temp file next to the target before rename, avoiding a well-formed but truncated manifest on interruption.
 fn write_atomically(output: &Path, bytes: &[u8]) -> ManifestResult<()> {
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent)?;

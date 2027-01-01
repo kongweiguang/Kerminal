@@ -17,7 +17,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Get-HostEditorDesktopLauncherSource {
-    # 复用已经用于设置与插件验收的 Win32 私有桌面进程所有权实现。
+    # Reuse the Win32 private desktop process ownership implementation already used by settings and plugin acceptance.
     # @author kongweiguang
     $tokens = $null
     $errors = $null
@@ -53,7 +53,7 @@ function Get-HostEditorDesktopLauncherSource {
 }
 
 function Stop-OwnedHostEditorProcess {
-    # 只结束 launcher 返回的本轮进程，并等它退出后再关闭私有桌面句柄。
+    # Terminate only this run's process returned by the launcher, and close the private desktop handle only after it exits.
     # @author kongweiguang
     param([Parameter(Mandatory)]$NativeProcess)
     $process = $null
@@ -70,7 +70,7 @@ function Stop-OwnedHostEditorProcess {
 }
 
 function Assert-HostEditorCapture {
-    # PNG 必须匹配物理 viewport，且实际正文/状态栏/保存按钮均须具有有效绘制边界。
+    # PNG must match the physical viewport, and the actual body/status bar/save button must all have valid draw bounds.
     # @author kongweiguang
     param(
         [Parameter(Mandatory)]$Capture,
@@ -169,7 +169,7 @@ try {
     if ((Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant() -cne $candidateHash) {
         throw '验收运行期间候选 executable 发生变化。'
     }
-    # 正常退出与私有桌面关闭是独立事实，持久化回执供后续矩阵引用；配置目录继续保留读回证据。
+    # Normal exit and private desktop closure are independent facts; persist the receipt for later matrix references, and keep the config directory as readback evidence.
     # @author kongweiguang
     $processResult = [ordered]@{
         processId = $processId

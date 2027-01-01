@@ -8,7 +8,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
-# 比较相同字母 r 的真实 PNG 墨迹；归一化消除浅深色及 ghost 颜色差异，不修改截图或使用控件边框代替字形。
+# Compares the real PNG ink of the same letter r; normalization removes light/dark and ghost color differences, without modifying screenshots or using control borders instead of glyphs.
 function Get-GlyphInk {
     param(
         [System.Drawing.Bitmap]$Bitmap,
@@ -63,7 +63,7 @@ $samples = foreach ($theme in @('light', 'dark', 'system')) {
     }
     $scale = [double]$geometry.scaleFactor
     $width = [double]$geometry.cellWidth
-    # 已输入前缀末尾 r 与后缀第 16 个字母 r 都避开光标方块；右侧完整可见是测量的前提。
+    # The r at the end of the typed prefix and the 16th letter r in the suffix both avoid the cursor block; full visibility on the right is a precondition for measurement.
     $typedX = ([double]$geometry.cursorX - $width) * $scale
     $ghostX = ([double]$geometry.cursorX + 15 * $width) * $scale
     if ($ghostX + $width * $scale -gt [double]$geometry.paneRight * $scale) {

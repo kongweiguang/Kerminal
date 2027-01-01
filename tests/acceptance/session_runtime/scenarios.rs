@@ -1,4 +1,4 @@
-//! SessionService 真实负载：并发规模、创建关闭 churn 与混合长稳场景。
+//! Real SessionService workloads: concurrency scale, create/close churn and mixed soak scenarios.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use super::support::measurements::{
     RawOutputCounter, SampleMeasure, SampleRecorder, append_sample, throughput,
 };
 
-/// 三类负载共享同一服务、CLI 参数和隔离目录，避免各场景入口漏传隔离边界。
+/// The three workloads share the same service, CLI arguments and isolated directory, avoiding missing isolation boundaries at scenario entries.
 ///
 /// @author kongweiguang
 pub(super) struct SessionScenarioInputs<'a> {
@@ -28,7 +28,7 @@ pub(super) struct SessionScenarioInputs<'a> {
     pub(super) home_root: &'a Path,
     pub(super) temp_child_root: &'a Path,
 }
-/// 创建指定数量真实 SessionService 会话，采集 PTY 与资源数据后逐一关闭。
+/// Creates the specified number of real SessionService sessions, collects PTY and resource data, then closes them one by one.
 ///
 /// @author kongweiguang
 pub(super) async fn run_count_scenario(
@@ -143,7 +143,7 @@ pub(super) async fn run_count_scenario(
     Ok(())
 }
 
-/// 循环创建和关闭真实 session，记录每次回收后的资源状态。
+/// Repeatedly creates and closes real sessions, recording resource state after each reclamation.
 ///
 /// @author kongweiguang
 pub(super) async fn run_churn_scenario(
@@ -190,7 +190,7 @@ pub(super) async fn run_churn_scenario(
     Ok(())
 }
 
-/// 用固定数量的本地 PTY 执行可配置长时回显、输出与 resize 混合负载。
+/// Runs a configurable mixed workload of long echo, output and resize over a fixed number of local PTYs.
 ///
 /// @author kongweiguang
 pub(super) async fn run_mixed_scenario(

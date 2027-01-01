@@ -11,7 +11,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 function Get-ExtensionsStrictBoolean {
-    # ConvertFrom-Json 的正常布尔值只能是 bool；字符串和数字不能经隐式转换冒充成功。
+    # A normal ConvertFrom-Json boolean can only be bool; strings and numbers must not pass through implicit conversion.
     # @author kongweiguang
     param($Value,[string]$Field)
     if($Value -isnot [bool]){throw "Invalid boolean field: $Field"}
@@ -19,7 +19,7 @@ function Get-ExtensionsStrictBoolean {
 }
 
 function Assert-ExtensionsBoolean {
-    # 期望值同样精确匹配，避免 "false" 之类的非空字符串被当成 true。
+    # Expected values are matched just as strictly, preventing non-empty strings like "false" from counting as true.
     # @author kongweiguang
     param($Value,[string]$Field,[bool]$Expected)
     $actual=Get-ExtensionsStrictBoolean -Value $Value -Field $Field
@@ -27,7 +27,7 @@ function Assert-ExtensionsBoolean {
 }
 
 function Get-ExtensionsStrictInteger {
-    # 只接受 ConvertFrom-Json 产生的 Int32/Int64；拒绝数字字符串、浮点、NaN、缺失和越界。
+    # Accept only Int32/Int64 produced by ConvertFrom-Json; reject numeric strings, floats, NaN, missing and out-of-range values.
     # @author kongweiguang
     param($Value,[string]$Field,[long]$Minimum=0,[long]$Maximum=[long]::MaxValue)
     if($Value -isnot [int] -and $Value -isnot [long]){throw "Invalid integer field: $Field"}
@@ -37,7 +37,7 @@ function Get-ExtensionsStrictInteger {
 }
 
 function Get-ExtensionsStrictNumber {
-    # 视口与缩放因子是 JSON 浮点数；仅接受真实数值类型，字符串和布尔值必须拒绝。
+    # Viewport and scale factor are JSON floats; accept only real numeric types, rejecting strings and booleans.
     # @author kongweiguang
     param($Value,[string]$Field)
     if($Value -is [bool] -or ($Value -isnot [int] -and $Value -isnot [long] -and $Value -isnot [double] -and $Value -isnot [single] -and $Value -isnot [decimal])){
@@ -49,7 +49,7 @@ function Get-ExtensionsStrictNumber {
 }
 
 function Get-ExtensionsStrictString {
-    # 身份、主题和关闭范围必须是实际非空字符串，不能让 null 或数组参与比较。
+    # Identity, theme and close scope must be actual non-empty strings; null or arrays must not take part in comparisons.
     # @author kongweiguang
     param($Value,[string]$Field)
     if($Value -isnot [string] -or [string]::IsNullOrWhiteSpace($Value)){throw "Invalid string field: $Field"}
@@ -57,7 +57,7 @@ function Get-ExtensionsStrictString {
 }
 
 function Assert-ExtensionsString {
-    # 关键枚举必须逐字匹配，避免大小写或空白别名被当成同一证据。
+    # Key enums must match literally, preventing case or whitespace aliases from counting as the same evidence.
     # @author kongweiguang
     param($Value,[string]$Field,[string]$Expected)
     $actual=Get-ExtensionsStrictString -Value $Value -Field $Field
@@ -66,7 +66,7 @@ function Assert-ExtensionsString {
 }
 
 function Assert-ExtensionsDigest {
-    # 摘要统一为小写十六进制，避免大小写差异或短字符串被当成候选身份。
+    # Digests are normalized to lowercase hex, preventing case differences or short strings from counting as candidate identity.
     # @author kongweiguang
     param($Value,[string]$Field)
     $actual=Get-ExtensionsStrictString -Value $Value -Field $Field
@@ -75,7 +75,7 @@ function Assert-ExtensionsDigest {
 }
 
 function Get-ExtensionsStringSet {
-    # JSON 数组必须是唯一字符串集合；重复项会让“数量相等”掩盖身份替换。
+    # JSON arrays must be unique string sets; duplicates would let equal counts hide identity substitution.
     # @author kongweiguang
     param($Value,[string]$Field)
     if($Value -isnot [System.Collections.IList]){throw "Invalid string array field: $Field"}
@@ -89,7 +89,7 @@ function Get-ExtensionsStringSet {
 }
 
 function Get-ExtensionsSnapshotPage {
-    # 页面状态嵌在快照的 page 字段；缺失或类型错误必须显式失败而不是静默跳过。
+    # Page state is embedded in the snapshot's page field; missing fields or wrong types must fail explicitly instead of being silently skipped.
     # @author kongweiguang
     param($Snapshot,[string]$Field)
     if($null -eq $Snapshot -or $Snapshot -isnot [pscustomobject]){throw "Missing snapshot: $Field"}
@@ -99,9 +99,9 @@ function Get-ExtensionsSnapshotPage {
 }
 
 function Get-ExtensionsProperty {
-    # 缺失字段与 null 必须区分；StrictMode 直接访问缺失属性无法把错误定位到调用方字段名。
-    # 返回值用一元逗号包一层：PowerShell 函数输出会枚举数组，空数组直接 return 会变成 $null，
-    # 使 batch_items 等合法空集合被严格类型检查误判；逗号包装同时保留单项数组、标量和 null 语义。
+    # Missing fields and null must be distinguished; under StrictMode, directly accessing a missing property cannot locate the error at the caller's field name.
+    # Wrap the return value with a unary comma: PowerShell function output enumerates arrays, so returning an empty array becomes $null,
+    # making legitimate empty collections like batch_items fail strict type checks; the comma wrapper preserves single-item array, scalar and null semantics.
     # @author kongweiguang
     param($Object,[string]$Name,[string]$Field)
     if($null -eq $Object -or $Object -isnot [pscustomobject]){throw "Invalid object field: $Field"}
@@ -111,7 +111,7 @@ function Get-ExtensionsProperty {
 }
 
 function Get-ExtensionsGroups {
-    # 统一列表的组顺序、计数和折叠事实必须来自真实快照；重复、未知或乱序组都不能通过。
+    # Group order, counts and collapse facts of the unified list must come from the real snapshot; duplicate, unknown or out-of-order groups must not pass.
     # @author kongweiguang
     param($Page,[string]$Field)
     $value=Get-ExtensionsProperty -Object $Page -Name 'groups' -Field "$Field.groups"
@@ -138,7 +138,7 @@ function Get-ExtensionsGroups {
 }
 
 function Get-ExtensionsGroup {
-    # 按稳定 kind 查找组；缺失返回 null，由调用方决定该组是否必须存在。
+    # Look up a group by stable kind; missing returns null, and the caller decides whether that group is required.
     # @author kongweiguang
     param($Groups,[string]$Kind)
     foreach($group in $Groups){
@@ -148,7 +148,7 @@ function Get-ExtensionsGroup {
 }
 
 function Assert-ExtensionsUnifiedPage {
-    # 统一列表快照必须同时证明分组去重、内置折叠事实和批量范围；不能用返回态或 pending 数量代替。
+    # The unified list snapshot must prove group deduplication, built-in collapse facts and batch scope at once; return state or pending counts cannot substitute.
     # @author kongweiguang
     param($Snapshot,[string]$Field,[bool]$BuiltinCollapsed,[bool]$BackToList=$true)
     $page=Get-ExtensionsSnapshotPage -Snapshot $Snapshot -Field $Field
@@ -182,8 +182,8 @@ function Assert-ExtensionsUnifiedPage {
 }
 
 function Assert-ExtensionsSourcePage {
-    # 来源场景的三个快照必须证明弹层真实开关、保存无错误且来源仍是夹具地址；
-    # 缺失字段不能默认当成 false/null，否则缺少 UI 证据也会假通过。
+    # The three snapshots of the source scenario must prove the popup actually toggles, saves without error and keeps the fixture address as source;
+    # missing fields must not default to false/null, otherwise missing UI evidence would falsely pass.
     # @author kongweiguang
     param($Snapshot,[string]$Field,[string]$Url,[bool]$DialogOpen,[bool]$Saving)
     $page=Get-ExtensionsSnapshotPage -Snapshot $Snapshot -Field $Field
@@ -195,7 +195,7 @@ function Assert-ExtensionsSourcePage {
 }
 
 function Get-ExtensionsJobActiveProcesses {
-    # Job 计数来自受控 C# launcher 的 uint；拒绝 null、字符串或浮点参与关闭判定。
+    # Job counts come from the controlled C# launcher's uint; reject null, strings or floats in shutdown decisions.
     # @author kongweiguang
     param([Parameter(Mandatory)]$Process,[string]$Stage)
     $snapshot=$Process.GetJobSnapshot()
@@ -205,8 +205,8 @@ function Get-ExtensionsJobActiveProcesses {
 }
 
 function Get-ExtensionsFrameDimensions {
-    # 逻辑视口由各阶段真实窗口尺寸给出；截图像素尺寸必须是该视口乘缩放因子后的实际绘制目标。
-    # 窄窗阶段不能沿用宽窗 1200x800，否则会把错误尺寸的截图当成通过。
+    # Logical viewport comes from the real window size at each stage; screenshot pixel size must be the actual draw target of that viewport times the scale factor.
+    # The narrow-window stage must not reuse the wide-window 1200x800, otherwise wrongly sized screenshots would count as passing.
     # @author kongweiguang
     param($Viewport,$Scale,[string]$Stage,[double]$ExpectedWidth=1200.0,[double]$ExpectedHeight=800.0)
     if($Viewport -isnot [System.Collections.IList] -or $Viewport.Count -ne 2){throw "Invalid viewport: $Stage"}
@@ -225,10 +225,10 @@ function Get-ExtensionsFrameDimensions {
 }
 
 function Assert-ExtensionsFrameDimensions {
-    # PNG 结构检查只证明文件与绘制尺寸；没有同帧特征像素时不得延伸为主题或系统合成证据。
+    # PNG structure checks only prove the file and draw size; without same-frame feature pixels they must not extend to theme or system composition evidence.
     # @author kongweiguang
     param($Evidence,$Expected,[string]$Phase)
-    # InspectPng 返回 C# PngEvidence；不能用 pscustomobject 类型判断把真实回执误判成缺失。
+    # InspectPng returns the C# PngEvidence; pscustomobject type checks must not misjudge a real receipt as missing.
     if($null -eq $Evidence -or $null -eq $Evidence.PSObject.Properties['Width'] -or $null -eq $Evidence.PSObject.Properties['Height'] -or $null -eq $Evidence.PSObject.Properties['IdatBytes'] -or $null -eq $Evidence.PSObject.Properties['Chunks'] -or $null -eq $Evidence.PSObject.Properties['Sha256']){throw "Missing PNG evidence: $Phase"}
     if($Evidence.Width -isnot [int] -or $Evidence.Height -isnot [int] -or ($Evidence.IdatBytes -isnot [int] -and $Evidence.IdatBytes -isnot [long]) -or $Evidence.Chunks -isnot [int]){throw "Invalid PNG evidence types: $Phase"}
     if($Evidence.Width -ne $Expected.Width -or $Evidence.Height -ne $Expected.Height){throw "Screenshot dimensions do not match the reported viewport: $Phase"}
@@ -237,7 +237,7 @@ function Assert-ExtensionsFrameDimensions {
 }
 
 function Initialize-ExtensionsNativeEvidence {
-    # PNG 解析和输入桌面读取都在本进程完成，不依赖候选自报；只读桌面句柄并始终关闭。
+    # PNG parsing and input desktop reading both happen in this process, without trusting candidate self-reports; desktop handles are read-only and always closed.
     # @author kongweiguang
     if('Kerminal.PluginExtensionsAcceptance.NativeEvidence' -as [type]){return}
     Add-Type -TypeDefinition @'
@@ -263,7 +263,7 @@ namespace Kerminal.PluginExtensionsAcceptance {
         [DllImport("user32.dll", EntryPoint="GetUserObjectInformationW", CharSet=CharSet.Unicode, SetLastError=true)]
         static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder value, uint length, out uint needed);
 
-        // 输入桌面只读取名称且立即关闭句柄，不切换桌面、不发送输入。
+        // The input desktop only reads the name and closes the handle immediately; it does not switch desktops or send input.
         public static string InputDesktop() {
             IntPtr desktop=OpenInputDesktop(0,false,0x0001);
             if(desktop==IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(),"OpenInputDesktop failed");
@@ -297,7 +297,7 @@ namespace Kerminal.PluginExtensionsAcceptance {
         static uint BigUInt32(byte[] bytes,int offset) {
             return ((uint)bytes[offset]<<24)|((uint)bytes[offset+1]<<16)|((uint)bytes[offset+2]<<8)|bytes[offset+3];
         }
-        // 逐块校验签名、CRC、IHDR 尺寸、IDAT 和 IEND，拒绝头部伪造或截断图片。
+        // Verify signature, CRC, IHDR dimensions, IDAT and IEND chunk by chunk, rejecting forged headers or truncated images.
         public static PngEvidence InspectPng(byte[] bytes) {
             if(bytes==null || bytes.Length<57) throw new InvalidDataException("PNG is too short.");
             byte[] signature=new byte[]{137,80,78,71,13,10,26,10};
@@ -348,7 +348,7 @@ namespace Kerminal.PluginExtensionsAcceptance {
 }
 
 function Read-ExtensionsPngEvidence {
-    # 只读取本轮输出目录中的普通文件；所有截图都必须经过完整 PNG 块解析。
+    # Read only regular files in this run's output directory; every screenshot must go through full PNG chunk parsing.
     # @author kongweiguang
     param([Parameter(Mandatory)][string]$Path)
     if(-not (Test-Path -LiteralPath $Path -PathType Leaf)){throw "Missing native screenshot: $Path"}
@@ -357,7 +357,7 @@ function Read-ExtensionsPngEvidence {
 }
 
 function Assert-ExtensionsAcceptanceReport {
-    # 启动器只接受原生 JSON 类型并逐项复核 UI 回执、隔离、安装集合、关闭范围和帧证据边界。
+    # The launcher accepts only native JSON types and re-verifies UI receipts, isolation, install set, close scope and frame evidence boundaries item by item.
     # @author kongweiguang
     param($Report,[int]$ProcessId,[string]$Candidate,[string]$PackageHash,[string]$Theme,[string]$Desktop,[string]$InputDesktop)
     if($null -eq $Report -or $Report -isnot [pscustomobject]){throw 'Acceptance report is missing.'}
@@ -370,7 +370,7 @@ function Assert-ExtensionsAcceptanceReport {
     Assert-ExtensionsBoolean -Value $Report.quitReceipt -Field 'report.quitReceipt' -Expected $true
     Assert-ExtensionsBoolean -Value $Report.resourcesShutdownComplete -Field 'report.resourcesShutdownComplete' -Expected $true
     Assert-ExtensionsBoolean -Value $Report.runtimeShutdownObserved -Field 'report.runtimeShutdownObserved' -Expected $false
-    # 键盘证据必须与当前候选一致：列表焦点由一次指针点击建立，随后是真实 Home/End/方向键。
+    # Keyboard evidence must match the current candidate: list focus is established by one pointer click, followed by real Home/End/arrow keys.
     [void](Assert-ExtensionsString -Value $Report.inputMode -Field 'report.inputMode' -Expected 'synthetic GPUI pointer dispatch to focus the extension list plus real Home/End/arrow keystrokes; production file-picker result entry')
 
     $reportProcess=Get-ExtensionsStrictInteger -Value $Report.processId -Field 'report.processId' -Minimum 1 -Maximum ([long][uint32]::MaxValue)
@@ -409,8 +409,8 @@ function Assert-ExtensionsAcceptanceReport {
     Assert-ExtensionsBoolean -Value $market.offline -Field 'market.offline' -Expected $false
     if($null -ne $market.error){throw 'Market page reported an error.'}
 
-    # 来源保存证据必须来自真实页头点击与设置回读：配置、运行源和启动器注入地址
-    # 三者相同，且弹层前/打开/保存后三个快照都保留正确的来源与错误状态。
+    # Source save evidence must come from a real header click and settings readback: config, runtime source and launcher-injected address
+    # are identical, and all three snapshots (before popup, open, after save) keep the correct source and error state.
     $source=$Report.source
     if($null -eq $source -or $source -isnot [pscustomobject]){throw 'Source save evidence is missing.'}
     [void](Assert-ExtensionsString -Value $source.entry -Field 'source.entry' -Expected 'real header button opens the window dialog; unchanged backfilled fixture URL is saved through the settings CAS and load_settings read-back')
@@ -458,8 +458,8 @@ function Assert-ExtensionsAcceptanceReport {
     Assert-ExtensionsBoolean -Value $installed.pending_restart -Field 'installed.pending_restart' -Expected $true
     if($null -ne $installed.error){throw 'Extensions page reported an error after installation.'}
 
-    # 统一列表证据必须来自真实分组快照：内置组默认收起、展开后为 false、再次收起为 true；
-    # 当前夹具没有已安装外部记录，因此 installed 组缺失、候选数为 0，批量更新未原生覆盖。
+    # Unified list evidence must come from real group snapshots: built-in groups start collapsed, expand to false, and collapse back to true;
+    # the current fixture has no installed external records, so the installed group is missing, candidate count is 0, and batch update is not natively covered.
     if($null -ne $Report.PSObject.Properties['installedTab']){throw 'The report still contains installedTab evidence.'}
     $unified=$Report.unifiedList
     if($null -eq $unified -or $unified -isnot [pscustomobject]){throw 'Unified list evidence is missing.'}
@@ -494,7 +494,7 @@ function Assert-ExtensionsAcceptanceReport {
     if($narrow.dpi200PercentTested -isnot [bool] -or $narrow.dpi200PercentTested){throw 'Narrow DPI claim is invalid: narrow.dpi200PercentTested'}
 
     $pendingIds=Get-ExtensionsStringSet -Value $Report.pendingPluginIds -Field 'report.pendingPluginIds'
-    # 权威状态按字典序排序；集合比较只看唯一身份，不依赖安装发生顺序。
+    # Authoritative state is sorted lexicographically; set comparison only looks at unique identity, independent of install order.
     $pendingSorted=@($pendingIds | Sort-Object -CaseSensitive)
     $expectedSorted=@(@('acme.file-search','acme.market-two') | Sort-Object -CaseSensitive)
     if($pendingIds.Count -ne 2 -or ($pendingSorted -join "`n") -cne ($expectedSorted -join "`n")){throw 'Authoritative pending plugin set is not exactly the two expected installs.'}
@@ -504,7 +504,7 @@ function Assert-ExtensionsAcceptanceReport {
 }
 
 function Stop-ExtensionsOwnedProcess {
-    # Job 查询失败仍尝试终止本轮 Job，并分别保留查询、终止、等待、桌面和句柄释放错误。
+    # On Job query failure still try to terminate this run's Job, keeping query, terminate, wait, desktop and handle release errors separately.
     # @author kongweiguang
     param([Parameter(Mandatory)]$Process)
     $errors=[Collections.Generic.List[Exception]]::new()
@@ -528,7 +528,7 @@ function Stop-ExtensionsOwnedProcess {
 }
 
 function Stop-ExtensionsFixture {
-    # 夹具不在候选 Job 内，必须独立停止、等待、回读日志和释放；所有失败都要保留。
+    # The fixture is outside the candidate Job and must be stopped, waited for, logged and released independently; all failures must be kept.
     # @author kongweiguang
     param([Parameter(Mandatory)]$Fixture,$StdoutTask,$StderrTask,[string]$Base)
     $errors=[Collections.Generic.List[Exception]]::new()
@@ -556,8 +556,8 @@ function Stop-ExtensionsFixture {
 }
 
 function Assert-ExtensionsFixtureLogs {
-    # 真实网络日志必须证明只读取 JSON 目录；任何 minisig 请求都说明客户端仍在验签，
-    # 与当前“目录只读 JSON”的契约冲突，不能把夹具流程当成通过。
+    # The real network log must prove only JSON catalog reads; any minisig request means the client is still verifying signatures,
+    # conflicting with the current contract that the catalog only serves JSON, so the fixture flow cannot count as passing.
     # @author kongweiguang
     param([Parameter(Mandatory)][string]$Base)
     $catalogRequests=0
@@ -572,7 +572,7 @@ function Assert-ExtensionsFixtureLogs {
 }
 
 function Initialize-ExtensionsLauncher {
-    # 共用已校验的后台启动器与首线程挂起Job绑定，差异仅限命令和独立类型名。
+    # Share the verified background launcher and first-thread-suspended Job binding; differences are limited to the command and the distinct type name.
     # @author kongweiguang
     $tokens=$null; $errors=$null
     $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'native-desktop-launcher.ps1'),[ref]$tokens,[ref]$errors)
@@ -638,7 +638,7 @@ try {
         $output=Join-Path $base $currentTheme
         if(Test-Path -LiteralPath $output){throw "Per-theme output already exists: $currentTheme"}
         $desktop='KerminalRail-settings-'+[Guid]::NewGuid().ToString('N')
-        # 每轮启动前重新采样输入桌面，避免用户中途切换桌面后把合法回执误判成候选隔离失败。
+        # Resample the input desktop before each launch, avoiding misjudging a legitimate receipt as candidate isolation failure if the user switches desktops midway.
         $inputDesktop=[Kerminal.PluginExtensionsAcceptance.NativeEvidence]::InputDesktop()
         if([string]::IsNullOrWhiteSpace($inputDesktop) -or $desktop.Equals($inputDesktop,[StringComparison]::OrdinalIgnoreCase)){throw 'The fresh acceptance desktop is not independent of input.'}
         [Environment]::SetEnvironmentVariable('KERMINAL_ACCEPTANCE_THEME',$currentTheme,'Process')
@@ -654,8 +654,8 @@ try {
         $report=Get-Content -LiteralPath $reportPath -Raw|ConvertFrom-Json
         $dimensions=Assert-ExtensionsAcceptanceReport -Report $report -ProcessId $process.ProcessId -Candidate $candidate -PackageHash $packageHash -Theme $currentTheme -Desktop $desktop -InputDesktop $inputDesktop
         $frames=@()
-        # 宽窗与窄窗截图分别按各自真实逻辑视口计算像素尺寸；不能用一个 1200x800
-        # 的期望值盖过所有阶段，否则窄窗证据会以错误尺寸通过。
+        # Wide and narrow window screenshots compute pixel size from their own real logical viewport; one 1200x800
+        # expected value must not cover all stages, otherwise narrow-window evidence would pass with wrong dimensions.
         $narrowDimensions=Get-ExtensionsFrameDimensions -Viewport $report.narrow.viewport -Scale $report.scaleFactor -Stage 'narrow' -ExpectedWidth 700.0 -ExpectedHeight 800.0
         $phasePlan=@(
             @{Phase='catalog';Dimensions=$dimensions},
@@ -715,7 +715,7 @@ finally {
     if($null -ne $fixture){
         try {Stop-ExtensionsFixture -Fixture $fixture -StdoutTask $fixtureOutput -StderrTask $fixtureError -Base $base} catch {$cleanupErrors.Add($_.Exception)}
     }
-    # 只有验收本身成功且夹具确实启动过时才要求网络日志；失败路径优先保留原始原因。
+    # Only require the network log when acceptance itself succeeded and the fixture actually started; failure paths keep the original cause first.
     if($null -eq $failure -and $null -ne $fixture){
         try {Assert-ExtensionsFixtureLogs -Base $base} catch {$cleanupErrors.Add($_.Exception)}
     }

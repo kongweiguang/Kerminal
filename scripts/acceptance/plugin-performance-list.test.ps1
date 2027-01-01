@@ -1,23 +1,23 @@
-﻿# 只验证共同列表回执门禁，不启动候选进程或写入验收材料。
+# Only verifies the shared list receipt gates, starting no candidate process and writing no acceptance materials.
 # @author kongweiguang
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# 生产函数通过动态作用域读取这些预算常量；必须在任何函数调用前定义。
+# Production functions read these budget constants via dynamic scope; they must be defined before any function call.
 $MaximumDurationSeconds = 120
 $FloodMinimumSendMs = 12000
 $FloodMinimumAttempts = 12000
 $ActivationReserveMs = 6000
 
 function Assert-True {
-    # 使用显式布尔断言，避免空值被当作成功。
+    # Use explicit boolean assertions, avoiding nulls counting as success.
     # @author kongweiguang
     param([bool]$Value, [string]$Message)
     if (!$Value) { throw $Message }
 }
 
 function Assert-Throws {
-    # 同时核对失败原因，防止其他异常意外覆盖目标校验。
+    # Also check the failure reason, preventing other exceptions from accidentally covering the target validation.
     # @author kongweiguang
     param([scriptblock]$Action, [string]$Expected)
     $failure = $null
@@ -26,7 +26,7 @@ function Assert-Throws {
 }
 
 function New-ListReport {
-    # 固定墙钟和单调时钟，用于验证采样窗与真实构造行门禁。
+    # Pin wall clock and monotonic clock for verifying sampling window and real constructed row gates.
     # @author kongweiguang
     $frames = @(
         [pscustomobject]@{ dirtyAtNs=5001000000; drawStartNs=5002000000; drawEndNs=5003000000; presentStartNs=5004000000; presentEndNs=5005000000; windowIdsMatch=$true },
@@ -42,7 +42,7 @@ function New-ListReport {
 }
 
 function New-HostList {
-    # 构造完整目标序列与明确的业务键，只用于内存测试而非性能证明。
+    # Build the full target sequence and explicit business keys; only for in-memory tests, not performance proof.
     # @author kongweiguang
     $expectedRoundtrip = @(0,49999,99999,49999,0,49999,0,99999,0,49999,0,99999,49999,0,49999)
     $observations = for ($i=0; $i -lt 515; $i++) {
@@ -137,7 +137,7 @@ Assert-Throws { Get-HostListSummary $list (New-ListReport) } 'not fully captured
 $report=New-ListReport; $report.framePhases.rawFrames.dropped=1
 Assert-Throws { Get-HostListSummary (New-HostList) $report } 'lost or invalid'
 
-# 运行前预算必须与桌面端同公式拒绝不足时长；正反用例都覆盖。
+# The pre-run budget must use the same formula as the desktop side to reject insufficient duration; both positive and negative cases are covered.
 Assert-PerformanceBudget 65 5
 Assert-PerformanceBudget 120 5
 Assert-Throws { Assert-PerformanceBudget 60 5 } 'do not fit'
@@ -147,7 +147,7 @@ $performanceSource = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'plu
 Assert-True ($performanceSource.Contains('$MaximumDurationSeconds = 120') -and $performanceSource.Contains('$FloodMinimumSendMs = 12000') -and $performanceSource.Contains('$FloodMinimumAttempts = 12000') -and $performanceSource.Contains('$ActivationReserveMs = 6000')) 'Acceptance constants must bind the duration cap, flood window, attempt floor and activation reserve to the shared budget.'
 
 function New-TreeSample {
-    # 进程树替身只保留门禁使用的采样时刻与进程名。
+    # The process tree stand-in keeps only the sampling instants and process names the gate uses.
     # @author kongweiguang
     param([long]$UnixMs, [int]$PluginHosts)
     $processes = @([pscustomobject]@{ name = 'kerminal-desktop.exe' })
@@ -190,11 +190,11 @@ $makeSummary = { Get-HostListSummary (New-HostList) (New-ListReport) }
 $comparison=Assert-HostListComparison (& $makeSummary) (& $makeSummary)
 Assert-True ($comparison.fixtureMatched -and $comparison.targetSequenceMatched -and $comparison.geometryMatched -and $comparison.windowStateRecorded -and $comparison.themeMatched -and $comparison.listStartOffsetDeltaMs -eq 0 -and $comparison.pacingComparable -and $comparison.samplingPlanMatched -and $comparison.maxRequestOffsetDeviationMs -eq 0 -and $comparison.p95Comparison.latency.zero -eq 4 -and $comparison.p95Comparison.latency.three -eq 4 -and $comparison.p95Comparison.latency.delta -eq 0 -and $comparison.p95Comparison.latency.ratio -eq 1 -and $comparison.p95Comparison.latency.ratioApplicable -and !$comparison.p95Comparison.budgetEvaluated -and !$comparison.physicalDisplayMeasured -and !$comparison.pluginIpcMeasured) 'Identical plan and evidence must expose same-methodology p95 values without inventing a budget.'
 Assert-True ($comparison.activationReserveMs -eq 6000 -and $comparison.activationElapsedMs[0] -eq 0 -and $comparison.activationElapsedMs[1] -eq 0 -and $comparison.activationBudgetScope.Contains('over-reserve') -and $comparison.windowVisible[0] -and $comparison.windowVisible[1] -and $comparison.windowActive[0] -and $comparison.themeScope.Contains('not a light/dark/system sweep') -and @($comparison.p95Comparison.frameCount).Count -eq 2 -and $comparison.p95Comparison.windowOffsetScope.Contains('not absolute timestamps') -and $comparison.p95Comparison.frameScope.Contains('own list interval')) 'Comparison must record activation timing, window visibility/activity, single-point theme scope and per-case p95 frame windows.'
-# 私有桌面可能报告非活动窗口；不能因此拒绝比较。
+# A private desktop may report an inactive window; comparison must not be rejected for that.
 $three=& $makeSummary; $three.metadata.windowActive=$false
 $inactiveComparison=Assert-HostListComparison (& $makeSummary) $three
 Assert-True (!$inactiveComparison.windowActive[1] -and $inactiveComparison.pacingComparable) 'An inactive private-desktop window must be recorded without blocking comparison when content and render evidence hold.'
-# 3 插件激活造成的不可避免起点差可以进入门禁；超过激活预留则明确报预算失败。
+# The unavoidable start offset caused by 3-plugin activation may enter the gate; exceeding the activation reserve explicitly reports a budget failure.
 $zero=& $makeSummary; $three=& $makeSummary
 $three.activationElapsedMs=5000; $three.startOffsetMs=$zero.startOffsetMs+5000
 $activationAdjusted=Assert-HostListComparison $zero $three
@@ -274,12 +274,12 @@ fontSize = 15
     & $writeTemplates $settings $settings $windowState
     $parity = Assert-PerformanceTemplateParity $templateEmpty $templateThree
     Assert-True ($parity.matched -and $parity.themeMode -eq 'light' -and $parity.colorScheme -eq 'kerminal' -and $parity.normalBounds -eq '10,20,1440,900' -and $parity.scope.Contains('terminal font is not compared') -and $parity.scope.Contains('background/workbench-layout keys are outside') -and $null -eq $parity.PSObject.Properties['fontFamily']) 'Matching geometry/theme/density/color scheme must pass; terminal font must stay outside the preflight and the scope must not claim full visual equality.'
-    # 终端字体不影响宿主列表的 UI theme 字体，只改 terminal 字体仍必须通过。
+    # The terminal font does not affect the host list's UI theme font; changing only the terminal font must still pass.
     $terminalOnly = $settings -replace 'fontFamily = "Cascadia Code"', 'fontFamily = "Consolas"'
     & $writeTemplates $settings $terminalOnly $windowState
     $terminalParity = Assert-PerformanceTemplateParity $templateEmpty $templateThree
     Assert-True ($terminalParity.matched) 'A terminal-font-only difference must not block the host-list comparison.'
-    # 应用默认 themeMode 是 Dark：缺失与显式 dark 等价，缺失与显式 system 不等价。
+    # The app's default themeMode is Dark: missing equals explicit dark, while missing does not equal explicit system.
     $withoutTheme = $settings -replace '(?m)^themeMode = "light"\r?\n', ''
     $dark = $settings -replace 'themeMode = "light"', 'themeMode = "dark"'
     $system = $settings -replace 'themeMode = "light"', 'themeMode = "system"'
@@ -321,18 +321,18 @@ Assert-True ($catalogs.Contains('Host list acceptance') -and $catalogs.Contains(
 Assert-True ($acceptance.Contains('KERMINAL_PLUGIN_PERFORMANCE_ISOLATION_ROOT') -and $acceptance.Contains('宿主列表滚动未完整落入实际帧采样窗') -and $acceptance.Contains('KERMINAL_PLUGIN_PERFORMANCE_EXPECTED_PLUGINS') -and $acceptance.Contains('实际外部插件数量或负载身份与验收期望不一致') -and $acceptance.Contains('wait_host_visibility') -and $acceptance.Contains('themeMode') -and $acceptance.Contains('comparisonScope') -and $acceptance.Contains('visible range that changed') -and $acceptance.Contains('fn visible_range') -and $acceptance.Contains('previous != (start, end)') -and $acceptance.Contains('verify_plugin_generations') -and $acceptance.Contains('pluginLiveness') -and -not $acceptance.Contains('acceptanceActivityOverride')) 'Acceptance driver must require an isolated root, exact plugin expectation, real visibility, new-range evidence and no constant override claim.'
 Assert-True ($uiAcceptance.Contains('struct HostListCreation') -and $uiAcceptance.Contains('creation.reserve(&identity.instance)?') -and $uiAcceptance.Contains('creation.rollback(&identity.instance, epoch)') -and $uiAcceptance.Contains('fn confirm') -and $uiAcceptance.Contains('let reopening = phase == "closed"') -and $uiAcceptance.Contains('telemetry["fetches"] = json!([])') -and $uiAcceptance.Contains('instanceEpoch') -and $uiAcceptance.Contains('fn owns_state') -and $uiAcceptance.Contains('epoch: u64')) 'Factory creation must reserve before mount, confirm success, roll back failed mounts and reset evidence when reopening after a normal close; every runtime entry must also match the shared instance epoch.'
 Assert-True ($performance.Contains("KERMINAL_PLUGIN_PERFORMANCE_ISOLATION_ROOT = `$case") -and $performance.Contains("KERMINAL_PLUGIN_PERFORMANCE_EXPECTED_PLUGINS = [string]`$Expected") -and $performance.Contains('Get-HostListSummary $workload.data.hostList $frameReport') -and $performance.Contains('Assert-HostListComparison $zero $threeResult') -and $performance.Contains('without a new visible range') -and $performance.Contains('scheduleIntervalMs') -and $performance.Contains('pacingComparable = $true') -and $performance.Contains('p95Comparison') -and $performance.Contains('ratioApplicable') -and $performance.Contains('Get-PluginProcessEvidence') -and $performance.Contains('Assert-PerformanceBudget') -and $performance.Contains('unixMs') -and $performance.Contains('loadComparable') -and $performance.Contains('startupAndMemoryComparison') -and $performance.Contains('floodComparison')) 'Performance script must pass the isolated root and plugin expectation, validate fixed schedule and process load, and expose separate plan, load, startup/memory and flood comparisons.'
-# 状态机静态门禁：验收目录必须先提交 RegistryFrozen，再构建附加宿主声明；
-# 否则窗口首帧标记会因仍处于 Starting 而永远冲突。
+# State machine static gate: the acceptance directory must commit RegistryFrozen before building additional host declarations;
+# otherwise the window first-frame marker would conflict forever while still in Starting.
 $markIndex = $acceptance.IndexOf('.mark_boot_phase(')
 $frozenIndex = $acceptance.IndexOf('PluginBootPhase::RegistryFrozen')
 $acceptanceCatalogBuildIndex = $acceptance.IndexOf('catalogs_for_plugins_inner(')
 Assert-True ($markIndex -gt 0 -and $frozenIndex -gt $markIndex -and $acceptanceCatalogBuildIndex -gt $frozenIndex) 'Acceptance catalogs must commit RegistryFrozen before building the appended host-list declarations.'
 Assert-True ($acceptance.Contains('HOST_LIST_MAX_MEASUREMENT_MS: u64 = 120_000') -and $acceptance.Contains('插件激活超预算') -and $acceptance.Contains('"windowVisible":window.is_visible()') -and $acceptance.Contains('themeScope') -and $acceptance.Contains('windowStateScope') -and $acceptance.Contains('"activation":{')) 'Acceptance driver must cap duration to raw capacity, fail over-reserve activation explicitly, and record single-point window/theme scopes with activation timing.'
-# 私有桌面可能 inactive/unfocused；可见性等待不得再要求 focused 真值。
+# A private desktop may be inactive/unfocused; the visibility wait must no longer require focused to be true.
 $visibilityGate = $acceptance.IndexOf('snapshot["phase"] == "open" && snapshot["visibility"]["visible"] == true')
 $focusedGate = $acceptance.IndexOf('snapshot["visibility"]["focused"] == true')
 Assert-True ($visibilityGate -gt 0 -and $focusedGate -lt 0) 'Host visibility waiting must require visible content, not focused or active window state.'
-# 槽 0 必须在计划锚点前读取基线，否则首次 snapshot 的耗时会被误判为迟到。
+# Slot 0 must read its baseline before the planned anchor, otherwise the first snapshot's duration would be misjudged as late.
 $pendingBaselineIndex = $acceptance.IndexOf('pending_baseline = Some(current_visible_range')
 $originIndex = $acceptance.IndexOf('let origin = Instant::now();')
 Assert-True ($pendingBaselineIndex -gt 0 -and $originIndex -gt $pendingBaselineIndex) 'Slot 0 baseline must be read before the sampling origin so the first slot gets a full scheduling interval.'

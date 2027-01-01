@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # @author kongweiguang
-# 显式手动发布入口：在重建 DMG/updater archive 前对完整 app 内外顺序签名、公证并回读。
-# 此脚本不导入证书或创建 Secret；调用者必须先准备隔离 keychain 和 notarytool profile。
+# Explicit manual release entry: sign the full app inside-out in order, notarize and read back before rebuilding the DMG/updater archive.
+# This script does not import certificates or create Secrets; callers must prepare an isolated keychain and notarytool profile first.
 set -euo pipefail
 
 if [[ $# != 1 || "$1" != *.app || ! -d "$1/Contents/MacOS" ]]; then
@@ -17,7 +17,7 @@ for name in kerminal-plugin kerminal-mcp kerminal; do
   codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$executable"
   codesign --verify --strict --verbose=2 "$executable"
 done
-# 迁移 helper 也是应用包内的 Mach-O，不依赖 --deep 签名替我们找到它。
+# The migration helper is also a Mach-O inside the app bundle; do not rely on --deep signing to find it for us.
 while IFS= read -r -d '' executable; do
   if file "$executable" | grep -q 'Mach-O'; then
     codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$executable"

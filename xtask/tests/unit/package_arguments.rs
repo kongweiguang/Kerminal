@@ -3,11 +3,11 @@
 use super::*;
 use std::{fs, path::PathBuf};
 
-/// 独占一个带随机后缀的临时工作区，避免测试创建或删除真实仓库文件。
+/// Takes an exclusive temp workspace with a random suffix, avoiding tests creating or deleting real repository files.
 struct TemporaryPackageRoot(PathBuf);
 
 impl TemporaryPackageRoot {
-    /// 使用进程号和高精度时间构造隔离目录，不改进程级环境变量。
+    /// Builds the isolated directory from the process id and high-resolution time, without modifying process-level environment variables.
     fn create() -> Self {
         let root = std::env::temp_dir().join(format!(
             "kerminal-package-config-{}-{}",
@@ -23,13 +23,13 @@ impl TemporaryPackageRoot {
 }
 
 impl Drop for TemporaryPackageRoot {
-    /// 测试退出时只清理刚才创建的唯一临时根。
+    /// On test exit cleans only the unique temp root just created.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 静态平台配置只随包分发 3 个核心二进制（kerminal / kerminal-plugin / kerminal-mcp），不再打包独立迁移脚本。
+/// Static platform configs ship only 3 core binaries (kerminal / kerminal-plugin / kerminal-mcp) with the package, no standalone migration script.
 ///
 /// @author kongweiguang
 #[test]
@@ -65,7 +65,7 @@ fn platform_configs_exclude_legacy_migration_wrappers() {
     }
 }
 
-/// Windows 包装固定到 MSVC 主机目标，避免从开发者机器架构推断包格式。
+/// Windows packaging pins the MSVC host target, avoiding inferring package format from the developer machine architecture.
 #[test]
 fn windows_target_selects_windows_configuration() {
     assert_eq!(
@@ -74,7 +74,7 @@ fn windows_target_selects_windows_configuration() {
     );
 }
 
-/// macOS 两种受支持架构共用应用格式配置，架构由显式 target 决定。
+/// Both supported macOS architectures share the app format config; architecture is decided by the explicit target.
 #[test]
 fn macos_targets_select_macos_configuration() {
     for target in ["x86_64-apple-darwin", "aarch64-apple-darwin"] {
@@ -85,13 +85,13 @@ fn macos_targets_select_macos_configuration() {
     }
 }
 
-/// 未列入交付矩阵的 triple 必须在启动 cargo-packager 前失败。
+/// A triple not in the delivery matrix must fail before launching cargo-packager.
 #[test]
 fn unsupported_targets_are_rejected() {
     assert!(command::packaging_config("x86_64-pc-windows-gnu").is_err());
 }
 
-/// 打包前必须按显式 target 构建锁定的 release stdio MCP 程序，不能遗漏或沿用旧产物。
+/// Before packaging, the pinned release stdio MCP program must be built for the explicit target, never omitted or reused stale.
 ///
 /// @author kongweiguang
 #[test]
@@ -113,7 +113,7 @@ fn mcp_helper_build_uses_selected_locked_release_binary() {
     assert!(command::mcp_helper_build_arguments("unsupported-target").is_err());
 }
 
-/// package 需要显式 triple，防止本地宿主机差异悄悄改变目标格式。
+/// package requires an explicit triple, preventing local host differences from silently changing the target format.
 #[test]
 fn package_requires_explicit_target_argument() {
     assert!(parse_package_target(&["package".into()]).is_err());
@@ -128,7 +128,7 @@ fn package_requires_explicit_target_argument() {
     );
 }
 
-/// 本地 package 命令必须把真实 target 与工作区路径传给候选收集脚本。
+/// The local package command must pass the real target and workspace path to the candidate collection script.
 #[test]
 fn package_collector_receives_explicit_action_target_and_workspace() {
     let temporary_root = TemporaryPackageRoot::create();
@@ -167,7 +167,7 @@ fn package_collector_receives_explicit_action_target_and_workspace() {
     );
 }
 
-/// 未知动作或缺失脚本在启动子进程前失败，不把遗漏候选收集误报为成功。
+/// Unknown actions or missing scripts fail before starting subprocesses, never misreporting a missed candidate collection as success.
 #[test]
 fn package_collector_rejects_missing_script_and_unknown_action() {
     let temporary_root = TemporaryPackageRoot::create();
@@ -208,7 +208,7 @@ fn dependency_report_requires_license_sections() {
     assert!(command::validate_third_party_report("<html></html>").is_err());
 }
 
-/// Windows 自定义覆盖安装模板与解耦预检段只在 Windows 目标启用，不读取用户数据。
+/// The Windows custom override install template and decoupled preflight section are enabled only for Windows targets and read no user data.
 ///
 /// @author kongweiguang
 #[test]
@@ -251,7 +251,7 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
         assert!(config.is_empty(), "{target} must not configure NSIS");
     }
 
-    // 安装段只等待主程序退出，不再执行数据预检、解析 JSON 或在数据异常时中止安装。
+    // The install section only waits for the main binary to exit, no longer running data preflight, parsing JSON or aborting on data anomalies.
     assert!(section.contains(r#"!insertmacro CheckMainAppRunning "preflight" 60"#));
     assert!(!section.contains("kerminal-migrate"));
     assert!(!section.contains("--installer-dry-run"));
@@ -262,8 +262,8 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
     assert!(!section.contains("SetErrorLevel"));
     assert!(!section.contains("MessageBox"));
     assert!(!section.contains("powershell.exe"));
-    // cargo-packager 的 unescape_newlines 会把 preinstallSection 中的 $\n 替换成真实换行符，
-    // 若在单行字符串字面量里出现 $\n 会导致 makensis 报 unterminated string。
+    // cargo-packager's unescape_newlines replaces $\n in preinstallSection with a real newline,
+    // so $\n inside a single-line string literal makes makensis report an unterminated string.
     assert!(!section.contains("$\\n"));
 
     let template_text = fs::read_to_string(&template).unwrap();
@@ -290,7 +290,7 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
         template_text.contains("EnsureProcessStopped \"${SCOPE}_plugin\" \"kerminal-plugin.exe\"")
     );
     assert!(template_text.contains("MB_RETRYCANCEL|MB_ICONEXCLAMATION"));
-    // 每个交互式失败 MessageBox 前都必须同时尊重静默与 passive (/P) 模式。
+    // Every interactive failure MessageBox must respect both silent and passive (/P) modes.
     for (silent_jump, guarded_label) in [
         ("IfSilent early_checks_abort 0", "early_checks_abort"),
         (
@@ -361,7 +361,7 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
         template_text.matches(abort_invocation).count() >= 10,
         "all section abort sites must use AbortCurrentOperation"
     );
-    // 注释中的说明不计入；可执行的 SetErrorLevel 1 只能保留在共享宏中。
+    // Notes in comments do not count; executable SetErrorLevel 1 may only remain in the shared macro.
     assert_eq!(
         template_text
             .lines()
@@ -384,7 +384,7 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
     );
     assert!(template_text.contains("!insertmacro CheckMainAppRunning \"install\" 10"));
 
-    // 进程退出判定必须失败关闭：只有 FindProcess 明确返回 1 才继续，不能把非零值都当成已退出。
+    // Process exit determination must fail closed: continue only when FindProcess explicitly returns 1, not treating any non-zero as exited.
     let ensure_start = template_text
         .find("!macro EnsureProcessStopped ")
         .expect("process-stop macro");
@@ -413,7 +413,7 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
     assert!(!template_text.contains("RollbackStagedHelper"));
     assert!(!template_text.contains("FinalizeStagedHelper"));
 
-    // 主程序先写探测、再重新确认进程；!= 1 的失败分支等价于只允许 == 1（Absent）继续。
+    // The main binary writes the probe then re-confirms the process; the != 1 failure branch is equivalent to allowing only == 1 (Absent) to continue.
     let stage_main_start = template_text
         .find("!macro StageMainBinary")
         .expect("main binary staging macro");
@@ -525,7 +525,7 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
         r#"!insertmacro StageLockedHelperBinary "plugin" "kerminal-plugin.exe" $StagedPluginOld"#
     ));
 
-    // P0-8：替换二进制先在 try 模式下落盘并检查；所有安装产物完成后才提交暂存删除。
+    // P0-8: the replacement binary is first written in try mode and checked; staged deletion commits only after all install artifacts complete.
     let install_start = template_text
         .find("Section Install")
         .expect("install section");
@@ -650,7 +650,7 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
         .expect("staged original restore");
     assert!(delete_partial < restore_original);
 
-    // P1-6：passive 卸载必须跳过确认页，不能停在模态确认对话框。
+    // P1-6: passive uninstall must skip the confirmation page and not stop at a modal confirmation dialog.
     let confirm_page = template_text
         .find("!insertmacro MUI_UNPAGE_CONFIRM")
         .expect("uninstall confirmation page");
@@ -677,7 +677,7 @@ fn windows_installer_configuration_applies_only_to_windows_targets() {
     assert!(template_text.contains(&format!("${{If}} $R7 == \"{protocol_command}\"")));
 }
 
-/// 验证同一 target 的桌面与插件程序来自同一 release 根，且任何 helper 缺失都会阻止打包。
+/// Verifies desktop and plugin programs for the same target come from the same release root, and any missing helper blocks packaging.
 ///
 /// @author kongweiguang
 #[test]
@@ -891,7 +891,7 @@ role = "viewer"
         Some("kerminal")
     );
 
-    // 稳定版与预发布 Windows 目标都必须启用自定义模板和解耦预检段。
+    // Both stable and pre-release Windows targets must enable the custom template and decoupled preflight section.
     for (version, label) in [("0.4.22", "stable"), ("0.4.23-beta.1", "prerelease")] {
         fs::write(
             root.join("Cargo.toml"),
@@ -961,8 +961,8 @@ role = "viewer"
     .expect("restore stdio mcp helper fixture");
 }
 
-/// 仅对 macOS 目标上由 hdiutil/create-dmg 引发的瞬时卷锁与挂载失败触发重试，
-/// 其余平台或真实配置/签名错误必须立即暴露，不进入重试。
+/// Retries only on transient volume lock and mount failures caused by hdiutil/create-dmg on macOS targets,
+/// other platforms or real config/signing errors must surface immediately without retry.
 ///
 /// @author kongweiguang
 #[test]
@@ -995,7 +995,7 @@ fn macos_dmg_retry_predicate_only_matches_transient_hdiutil_failures() {
     ));
 }
 
-/// 构造最小 PE32+ 文件并写入指定导入 DLL 名称列表，用于确定性验证 CRT 导入守卫。
+/// Builds a minimal PE32+ file with the specified imported DLL name list, for deterministic CRT import guard verification.
 ///
 /// @author kongweiguang
 fn build_minimal_pe64_with_imports(dll_names: &[&str]) -> Vec<u8> {
@@ -1048,7 +1048,7 @@ fn build_minimal_pe64_with_imports(dll_names: &[&str]) -> Vec<u8> {
     image
 }
 
-/// Windows 打包必须静态链接 CRT：验证 `.cargo/config.toml` 开启 `+crt-static`，且 PE 守卫精准拦截动态 VC++ 运行库。
+/// Windows packaging must statically link the CRT: verify `.cargo/config.toml` enables `+crt-static`, and the PE guard precisely blocks dynamic VC++ runtime.
 ///
 /// @author kongweiguang
 #[test]
@@ -1094,7 +1094,7 @@ fn windows_packaging_requires_static_crt_and_rejects_dynamic_vcruntime_imports()
     assert!(command::validate_windows_binary_crt_imports(&invalid_pe).is_err());
 }
 
-/// Windows 发行目录的三个可执行文件都必须通过静态 CRT 校验，任一动态依赖都必须阻止打包。
+/// All three executables in the Windows release directory must pass static CRT validation; any dynamic dependency must block packaging.
 ///
 /// @author kongweiguang
 #[test]

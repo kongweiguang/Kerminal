@@ -1,17 +1,17 @@
 # @author kongweiguang
-# 仅用 PowerShell AST、临时文件和进程内对象验证包装脚本；不启动原生程序、Cargo 或私有桌面。
+# Verifies the wrapper script using only PowerShell AST, temp files and in-process objects; starts no native programs, Cargo or private desktop.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 function Assert-True {
-    # 单测失败立即中止，避免后续清理结果掩盖先前断言。
+    # Abort immediately on unit test failure so later cleanup results do not mask earlier assertions.
     # @author kongweiguang
     param([bool]$Condition, [string]$Message)
     if (-not $Condition) { throw $Message }
 }
 
 function Assert-Throws {
-    # 只接受预期消息，防止无关语法或运行时错误被误判为成功校验。
+    # Only accept the expected message, preventing unrelated syntax or runtime errors from being mistaken for a successful check.
     # @author kongweiguang
     param([scriptblock]$Action, [string]$ExpectedMessage)
     $failure = $null
@@ -21,7 +21,7 @@ function Assert-Throws {
 }
 
 class FakePwshProbeProcess {
-    # 仅测试用进程替身：记录 Kill/Wait 次数，验证超时回收不会直接 Dispose 或吞掉 kill 失败。
+    # Test-only process stand-in: records Kill/Wait counts to verify timeout cleanup neither disposes directly nor swallows kill failures.
     [int]$ExitCode = 0
     [int]$WaitCalls = 0
     [int]$KillCalls = 0
@@ -69,12 +69,12 @@ Assert-True ($sourceText.Contains('-and -not $jobCleanupForced')) 'Descendant pr
 Assert-True ($sourceText.Contains('knownFolderApiCovered = $false')) 'Wrapper must not claim KnownFolder API isolation.'
 Assert-True ($sourceText.Contains('userTokenIsolated = $false')) 'Wrapper must not claim same-user token isolation.'
 Assert-True ($sourceText.Contains('otherKerminalEnvironmentCleared = $otherKerminalEnvironmentCleared')) 'Wrapper must report the observed inherited KERMINAL clearing state, not a fixed true.'
-# 回执不能在清理循环尚未执行时就声称已清除；标志必须初始为 false 并在循环后置真。
+# The receipt must not claim clearing before the cleanup loop has run; the flag must start false and be set true after the loop.
 Assert-True ($sourceText.Contains('$otherKerminalEnvironmentCleared = $false')) 'Wrapper must initialize the environment-clearing receipt as false.'
 Assert-True ($sourceText -match '(?s)foreach \(\$name in \$inheritedKerminalNames\).*?\$otherKerminalEnvironmentCleared = \$true') 'Wrapper must only report clearing after the inherited-switch loop completes.'
 Assert-True ($sourceText.Contains('Get-InheritedKerminalEnvironmentNames')) 'Wrapper must enumerate inherited KERMINAL switches.'
-# 外层宿主参数是隔离前提：静态检查入口必须先核对本脚本路径与 -NoProfile/-NonInteractive，
-# 否则交互式或加载 profile 的 pwsh 会在隔离目录创建前就写入用户历史。
+# Outer host arguments are the isolation precondition: static checks must first verify this script's path and -NoProfile/-NonInteractive,
+# otherwise an interactive or profile-loading pwsh writes user history before the isolated directory is created.
 Assert-True ($sourceText.Contains('Assert-OuterShellArguments -SourceRoot $PSScriptRoot')) 'Wrapper must validate its own pwsh host arguments.'
 Assert-True ($sourceText.Contains('Invoke-Pwsh7VersionProbe')) 'Wrapper must probe pwsh 7 in a real subprocess.'
 Assert-True ($sourceText.Contains('$PSVersionTable.PSVersion.Major')) 'Wrapper must read the actual pwsh major version.'
@@ -129,7 +129,7 @@ foreach ($functionName in @(
     . ([scriptblock]::Create($definitions[0].Extent.Text))
 }
 
-# pwsh 7 解析/选择回归：版本文本必须严格为 7；探针执行可注入，选择顺序 alias→real→path。
+# pwsh 7 parsing/selection regression: the version text must be strictly 7; probe execution is injectable, selection order alias→real→path.
 Assert-True (Test-Pwsh7VersionText -Text '7') 'Version parser must accept 7.'
 Assert-True (Test-Pwsh7VersionText -Text "7`r`n") 'Version parser must accept CRLF 7.'
 Assert-True (-not (Test-Pwsh7VersionText -Text '6')) 'Version parser must reject 6.'
@@ -142,7 +142,7 @@ Assert-True (-not [bool]$injectedFailure.Ok -and [string]$injectedFailure.Reason
 $injectedThrow = Invoke-Pwsh7VersionProbe -Path 'C:\fake\pwsh.exe' -Runner { param($p) throw 'boom' }
 Assert-True (-not [bool]$injectedThrow.Ok -and [string]$injectedThrow.Reason -ceq 'runner-error') 'Injected probe exception was not converted to a fixed reason.'
 
-# 超时回收：Kill 后必须有界确认退出；kill 失败或未退出都不能吞成普通 timeout。
+# Timeout cleanup: after Kill, exit must be confirmed within a bound; kill failure or non-exit must not be swallowed as an ordinary timeout.
 $fakeTimeout = [FakePwshProbeProcess]::new('7')
 $timeoutResult = Invoke-Pwsh7VersionProbe -Path 'C:\fake\pwsh.exe' -ProcessFactory { param($p) $fakeTimeout }
 Assert-True (-not [bool]$timeoutResult.Ok -and [string]$timeoutResult.Reason -ceq 'timeout') 'Timed-out probe must report timeout after confirmed kill.'
@@ -195,9 +195,9 @@ foreach ($required in @(
     Assert-True ($launcher.Contains($required)) "Launcher replacement lost: $required"
 }
 
-# 共享 launcher 的兼容重载回归：分别确认八/九参数签名与八参数到九参数的 false 委托，
-# 再构造错误形态（三重重载、八参数传 true、八参数直接调用 StartCore、九参数末位不是
-# bool）确认校验会失败关闭。全部是内存字符串检查，不编译 C#、不启动进程、不碰桌面。
+# Shared launcher compatibility overload regression: confirm the eight/nine parameter signatures and the false delegation from eight to nine,
+# then construct malformed shapes (triple overload, eight-parameter passing true, eight-parameter calling StartCore directly, nine-parameter last
+# parameter not bool) and confirm the check fails closed. All are in-memory string checks: no C# compilation, no process launch, no desktop access.
 $startSignatures = @(Get-StartOverloadSignatures -Source $launcher)
 Assert-True ($startSignatures.Count -eq 2) 'Shared launcher must expose the 8- and 9-parameter Start overloads.'
 Assert-True (@($startSignatures | Where-Object { $_.Parameters.Count -eq 8 }).Count -eq 1) 'Shared launcher must keep one 8-parameter compatibility overload.'
@@ -236,8 +236,8 @@ Assert-Throws { Assert-RunDirectoryText -Text ('C:\run' + [char]0x2018 + 'x') } 
 Assert-Throws { Assert-RunDirectoryText -Text ('C:\run' + [char]0x2019 + 'x') } 'Unicode single-quote'
 Assert-Throws { Assert-RunDirectoryText -Text ('C:\run' + [char]1 + 'x') } 'control'
 
-# 外层宿主只接受指向本脚本的 -File 加 -NoProfile/-NonInteractive；任一缺失都要在创建目录前失败，
-# 因为 profile/交互模式会改写用户状态，无法用后续隔离目录或 Job 回收来补偿。
+# The outer host only accepts -File pointing at this script plus -NoProfile/-NonInteractive; any missing item must fail before creating directories,
+# because profile/interactive mode rewrites user state and cannot be compensated by a later isolated directory or Job cleanup.
 $ownScript = Join-Path $PSScriptRoot 'agent-continuity-native.ps1'
 Assert-OuterShellArguments -SourceRoot $PSScriptRoot -Arguments @(
     '-NoProfile', '-NonInteractive', '-File', $ownScript, '-Width', '1440'
@@ -341,8 +341,8 @@ try {
     [IO.File]::Delete($probeStderr)
     [IO.File]::Delete($badProbeStderr)
 
-    # 矩阵日志只接受固定 shell/结果/UUID/close 枚举；探针行按出现顺序关联到最近的 start 标签。
-    # 同前缀带额外字段、未知 shell 或非 UUID session 都必须被丢弃，避免敏感尾巴进入报告。
+    # The matrix log only accepts fixed shell/result/UUID/close enums; probe lines are associated in order with the nearest start label.
+    # Extra fields after the same prefix, unknown shells or non-UUID sessions must all be dropped, preventing sensitive tails from entering the report.
     $matrixStderr = Join-Path $testRoot 'matrix-stderr.log'
     Write-Utf8 -Path $matrixStderr -Content (@(
         'unrelated sensitive line C:\secret\cmd.exe --token abc',
@@ -421,7 +421,7 @@ try {
     )
     $writePng = {
         param([string]$Path)
-        # 只构造验证器需要的最小 PNG 头；不解码像素，也不声称是真实渲染图。
+        # Build only the minimal PNG header the validator needs; pixels are not decoded, nor is this claimed to be a real rendered image.
         $bytes = [byte[]]::new(33)
         foreach ($pair in @(@(0, 137), @(1, 80), @(2, 78), @(3, 71), @(4, 13), @(5, 10), @(6, 26), @(7, 10))) {
             $bytes[$pair[0]] = [byte]$pair[1]

@@ -1,4 +1,4 @@
-//! 真实输出计数、PTY/进程采样和逐项测量模型。
+//! Real output counting, PTY/process sampling and per-item measurement model.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
     System,
 };
-/// 单条样本保留实际 PTY 原始输出计数，并将创建、关闭、回显和吞吐操作分开。
+/// A single sample keeps the actual PTY raw output count and separates create, close, echo and throughput operations.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::acceptance) struct SampleRecord {
@@ -44,7 +44,7 @@ pub(in crate::acceptance) struct SampleRecord {
     pub(in crate::acceptance) unavailable_process_metadata: usize,
 }
 
-/// 以稳定场景和操作标识记录失败，不把 shell 输出或用户配置写入报告。
+/// Records failures with stable scenario and operation identifiers, without writing shell output or user config into the report.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::acceptance) struct FailureRecord {
@@ -54,19 +54,19 @@ pub(in crate::acceptance) struct FailureRecord {
     pub(in crate::acceptance) error: String,
 }
 
-/// 只累计真实 PTY reader 字节，不创建日志文件或保留终端正文。
+/// Accumulates only real PTY reader bytes, creating no log files or keeping terminal content.
 #[derive(Default)]
 pub(in crate::acceptance) struct RawOutputCounter {
     sessions: Mutex<HashMap<SessionId, Arc<AtomicU64>>>,
 }
 
-/// 刷新当前进程和 SessionService 返回的 PTY 子进程资源数据。
+/// Refreshes resource data for the current process and the PTY child processes returned by SessionService.
 pub(in crate::acceptance) struct ResourceSampler {
     system: System,
     cpu_sample_ready: bool,
 }
 
-/// 每条样本中的系统资源部分；无法读取的 PID 保持为 None。
+/// System resource section of each sample; PIDs that cannot be read stay None.
 pub(in crate::acceptance) struct ResourceSnapshot {
     process_rss_bytes: Option<u64>,
     pty_children_rss_bytes: Option<u64>,
@@ -78,7 +78,7 @@ pub(in crate::acceptance) struct ResourceSnapshot {
     unavailable_process_metadata: usize,
 }
 
-/// 汇集同一轮验收的计时、资源采样器与报告，避免样本写入遗漏共享测量上下文。
+/// Gathers timing, resource sampler and report for one acceptance round, avoiding missing shared measurement context when writing samples.
 ///
 /// @author kongweiguang
 pub(in crate::acceptance) struct SampleRecorder<'a> {
@@ -89,7 +89,7 @@ pub(in crate::acceptance) struct SampleRecorder<'a> {
 }
 
 impl<'a> SampleRecorder<'a> {
-    /// 借用整轮共用的采样资源，保持场景之间 CPU 预热与计时基线连续。
+    /// Borrows the sampling resources shared by the whole round, keeping CPU warmup and timing baseline continuous across scenarios.
     ///
     /// @author kongweiguang
     pub(in crate::acceptance) fn new(
@@ -107,7 +107,7 @@ impl<'a> SampleRecorder<'a> {
     }
 }
 
-/// 将样本测量值和实际可用的进程数据组合写入 JSON/CSV 共用记录。
+/// Combines sample measurements with actually available process data into the shared JSON/CSV record.
 ///
 /// @author kongweiguang
 pub(in crate::acceptance) async fn append_sample(
@@ -142,7 +142,7 @@ pub(in crate::acceptance) async fn append_sample(
     });
 }
 
-/// 明确区分创建、关闭、PTY 响应和输出吞吐值，避免缺失样本被写为伪零。
+/// Explicitly separates create, close, PTY response and output throughput values, avoiding missing samples written as fake zeros.
 #[derive(Default)]
 pub(in crate::acceptance) struct SampleMeasure {
     pub(in crate::acceptance) create_latency_ms: Option<f64>,
@@ -153,7 +153,7 @@ pub(in crate::acceptance) struct SampleMeasure {
     pub(in crate::acceptance) pty_output_bytes_per_second: Option<f64>,
 }
 impl ResourceSampler {
-    /// 先加载有限 CPU、内存和进程字段，避免读取用户命令行或进程环境。
+    /// Loads bounded CPU, memory and process fields first, avoiding reading user command lines or process environments.
     pub(in crate::acceptance) fn new() -> Self {
         let system = System::new_with_specifics(
             RefreshKind::nothing()
@@ -167,7 +167,7 @@ impl ResourceSampler {
         }
     }
 
-    /// 仅查询 SessionService 明确返回的 PTY pid 与 runner 自身，不枚举其它进程。
+    /// Queries only the PTY pid explicitly returned by SessionService and the runner itself, without enumerating other processes.
     async fn snapshot(
         &mut self,
         service: &Arc<dyn SessionService>,
@@ -226,14 +226,14 @@ impl ResourceSampler {
     }
 }
 
-/// 将 sysinfo 的未采集零值作为不可用，保留真实零内存与缺失采样的区别。
+/// Treats sysinfo's uncollected zeros as unavailable, keeping the difference between real zero memory and missing samples.
 fn reported_nonzero(value: u64) -> Option<u64> {
     (value > 0).then_some(value)
 }
 
 #[async_trait]
 impl SessionOutputRecorder for RawOutputCounter {
-    /// 只做短锁加原子计数，不排队磁盘 I/O，也不保留任何终端正文。
+    /// Only short locks and atomic counters, no queued disk I/O, and no terminal content retained.
     fn try_record_output(
         &self,
         session_id: &SessionId,
@@ -254,7 +254,7 @@ impl SessionOutputRecorder for RawOutputCounter {
         OutputRecordResult::Ignored
     }
 
-    /// 输出计数器没有持久 writer，关闭时只返回旧契约中的 inactive 状态。
+    /// The output counter has no persistent writer; close only returns the inactive state from the old contract.
     async fn finish_session(
         &self,
         _session_id: &SessionId,
@@ -263,14 +263,14 @@ impl SessionOutputRecorder for RawOutputCounter {
         Ok(SessionLogState::inactive())
     }
 
-    /// 计数器不拥有后台任务，shutdown 无资源需要等待或释放。
+    /// The counter owns no background tasks, so shutdown has no resources to wait for or release.
     async fn shutdown_until(&self, _deadline: Instant) -> kerminal_application::AppResult<()> {
         Ok(())
     }
 }
 
 impl RawOutputCounter {
-    /// 读取当前 session 的 reader 字节总数；未输出时返回真实的零计数。
+    /// Reads the current session's total reader bytes; returns a real zero count when nothing has been output.
     pub(in crate::acceptance) fn bytes(&self, session_id: &SessionId) -> u64 {
         self.sessions
             .lock()
@@ -281,12 +281,12 @@ impl RawOutputCounter {
     }
 }
 
-/// 将实际 PTY 输出字节数和命令端到端观察时间换算为 bytes/s。
+/// Converts actual PTY output bytes and command end-to-end observation time into bytes/s.
 pub(in crate::acceptance) fn throughput(bytes: u64, elapsed_ms: f64) -> Option<f64> {
     (elapsed_ms > 0.0).then(|| bytes as f64 * 1000.0 / elapsed_ms)
 }
 
-/// 以 UTC Unix epoch 毫秒记录绝对时间，不依赖系统区域设置或本地时区。
+/// Records absolute time as UTC Unix epoch milliseconds, independent of system locale or local timezone.
 pub(in crate::acceptance) fn unix_time_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

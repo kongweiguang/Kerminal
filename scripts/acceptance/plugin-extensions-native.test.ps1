@@ -1,17 +1,17 @@
 ﻿# @author kongweiguang
-# 只解析脚本、编译内存探针并使用合成回执；不创建桌面、不启动进程、不读取用户窗口。
+# Only parses the script, compiles in-memory probes and uses synthetic receipts; creates no desktop, starts no process, reads no user windows.
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 function Assert-True {
-    # 首个失败即终止，避免后续替身断言覆盖真实原因。
+    # Stop on the first failure so later stand-in assertions do not mask the real cause.
     # @author kongweiguang
     param([bool]$Condition,[string]$Message)
     if(-not $Condition){throw $Message}
 }
 
 function Assert-Throws {
-    # 限定失败原因，避免语法错误或未定义变量冒充隔离断言。
+    # Constrain failure reasons so syntax errors or undefined variables cannot pose as isolation assertions.
     # @author kongweiguang
     param([scriptblock]$Action,[string]$Message)
     $failure=$null
@@ -21,7 +21,7 @@ function Assert-Throws {
 }
 
 function Assert-ExtensionsRejects {
-    # 严格类型反例必须失败；给出字段名时还要求拒绝原因能定位到该字段。
+    # Strict type counterexamples must fail; when a field name is given, the rejection reason must also locate that field.
     # @author kongweiguang
     param([scriptblock]$Action,[string]$Field='')
     $failure=$null
@@ -31,7 +31,7 @@ function Assert-ExtensionsRejects {
 }
 
 function New-SyntheticUnifiedPage {
-    # 与真实 acceptance_snapshot 同形的统一列表页；组顺序、折叠与批量字段由各阶段覆盖。
+    # A unified list page shaped like the real acceptance_snapshot; group order, collapse and batch fields are covered per stage.
     # @author kongweiguang
     param([bool]$BuiltinCollapsed,[bool]$BackToList=$true,[double]$ContentWidth=903.0,$Selected=$null)
     return [pscustomobject]@{page=[pscustomobject]@{
@@ -49,7 +49,7 @@ function New-SyntheticUnifiedPage {
 }
 
 function New-SyntheticExtensionsReport {
-    # 构造与候选报告同形的内存回执，便于逐一破坏每个独立证据门禁。
+    # Build an in-memory receipt shaped like the candidate report, making it easy to break each independent evidence gate one by one.
     # @author kongweiguang
     param([string]$Desktop,[string]$Candidate,[string]$PackageHash,[string]$SourceUrl)
     $narrowList=New-SyntheticUnifiedPage -BuiltinCollapsed $true -ContentWidth 640.0
@@ -124,7 +124,7 @@ foreach($name in @('Get-ExtensionsStrictBoolean','Assert-ExtensionsBoolean','Get
     Assert-True ($matches.Count -eq 1) "Missing or ambiguous function: $name"
     $definition=$matches[0].Extent.Text
     if($name -ceq 'Initialize-ExtensionsLauncher'){
-        # 动态脚本块不会继承脚本级 $PSScriptRoot；把变量节点绑定到本次真实目录，避免误读当前目录。
+        # Dynamic scriptblocks do not inherit the script-level $PSScriptRoot; bind the variable node to this run's real directory to avoid misreading the current directory.
         $definitionTokens=$null;$definitionErrors=$null
         $definitionAst=[Management.Automation.Language.Parser]::ParseInput($definition,[ref]$definitionTokens,[ref]$definitionErrors)
         Assert-True ($definitionErrors.Count -eq 0) 'The extracted launcher initializer is invalid.'
@@ -166,16 +166,16 @@ foreach($value in @(('A'*64),('a'*63),'not-a-digest',1,$null)){Assert-Extensions
 $set=Get-ExtensionsStringSet -Value @('one','two') -Field $field
 Assert-True ($set.Count -eq 2) 'A unique string array was rejected.'
 foreach($value in @('one',@('one','one'),@('one',1),@('', 'two'),$null)){Assert-ExtensionsRejects {Get-ExtensionsStringSet -Value $value -Field $field} $field}
-# 嵌套空数组经 ConvertFrom-Json 仍是零元素 IList；统一列表的批量项检查
-# 复用同一严格集合检查，非空数组和字符串由报告反例覆盖。
+# A nested empty array is still a zero-element IList after ConvertFrom-Json; the unified list's batch item check
+# reuses the same strict set check, with non-empty arrays and strings covered by report counterexamples.
 Assert-True (@(Get-ExtensionsStringSet -Value @() -Field $field).Count -eq 0) 'An empty batch item array must be accepted as empty.'
 $page=Get-ExtensionsSnapshotPage -Snapshot ([pscustomobject]@{page=[pscustomobject]@{value=1}}) -Field 'snapshot'
 Assert-True ($page.value -eq 1) 'A valid page snapshot was rejected.'
 Assert-ExtensionsRejects {Get-ExtensionsSnapshotPage -Snapshot ([pscustomobject]@{}) -Field 'snapshot'} 'Missing page snapshot'
 Assert-ExtensionsRejects {Get-ExtensionsSnapshotPage -Snapshot ([pscustomobject]@{page='invalid'}) -Field 'snapshot'} 'Missing page snapshot'
 
-# 属性访问器必须原样保留空数组、单项数组、多项数组、标量和 null；
-# PowerShell 函数输出会枚举数组，空数组若丢失会伪装成缺失值，破坏严格字段校验。
+# Property accessors must preserve empty arrays, single-item arrays, multi-item arrays, scalars and null as-is;
+# PowerShell function output enumerates arrays, so a lost empty array would masquerade as a missing value and break strict field checks.
 $propertyObject=[pscustomobject]@{empty=@();single=@('one');multi=@('one','two');scalar='value';null=$null}
 $empty=Get-ExtensionsProperty -Object $propertyObject -Name 'empty' -Field $field
 Assert-True ($empty -is [System.Collections.IList] -and $empty.Count -eq 0) 'An empty property array was not preserved.'
@@ -190,7 +190,7 @@ Assert-True ($null -eq $nullValue) 'A null property was not preserved.'
 Assert-ExtensionsRejects {Get-ExtensionsProperty -Object $propertyObject -Name 'missing' -Field $field} 'Missing field'
 Assert-ExtensionsRejects {Get-ExtensionsProperty -Object $null -Name 'empty' -Field $field} $field
 Assert-ExtensionsRejects {Get-ExtensionsProperty -Object 'text' -Name 'empty' -Field $field} $field
-# 真实 JSON 往返：ConvertFrom-Json 的嵌套空数组是零元素 IList，访问器不能把它变成 null。
+# Real JSON round-trip: nested empty arrays from ConvertFrom-Json are zero-element IList; the accessor must not turn them into null.
 $roundTrip='{"empty":[],"single":["one"],"multi":["one","two"],"scalar":"value","null":null}'|ConvertFrom-Json
 $jsonEmpty=Get-ExtensionsProperty -Object $roundTrip -Name 'empty' -Field $field
 Assert-True ($jsonEmpty -is [System.Collections.IList] -and $jsonEmpty.Count -eq 0) 'A JSON round-trip empty array was not preserved.'
@@ -202,7 +202,7 @@ $jsonScalar=Get-ExtensionsProperty -Object $roundTrip -Name 'scalar' -Field $fie
 Assert-True ($jsonScalar -ceq 'value') 'A JSON round-trip scalar was not preserved.'
 $jsonNull=Get-ExtensionsProperty -Object $roundTrip -Name 'null' -Field $field
 Assert-True ($null -eq $jsonNull) 'A JSON round-trip null was not preserved.'
-# 严格类型不放松：保留后的空数组仍必须通过字符串集合检查，非数组标量仍被拒绝。
+# Strict typing is not relaxed: a preserved empty array must still pass string set checks, and non-array scalars are still rejected.
 Assert-True (@(Get-ExtensionsStringSet -Value $jsonEmpty -Field $field).Count -eq 0) 'A preserved empty array must remain a valid empty string set.'
 Assert-ExtensionsRejects {Get-ExtensionsStringSet -Value $jsonScalar -Field $field} $field
 
@@ -344,7 +344,7 @@ foreach($case in @(
     Assert-True ($null -ne $failure) "Acceptance report accepted invalid synthetic case: $($case.Name)"
 }
 
-# 分组与折叠反例必须定位到具体字段，避免任何其他报告错误冒充分组校验。
+# Group and collapse counterexamples must locate the specific field, preventing any other report error from posing as group validation.
 $groupCases=@(
     @{Name='missing';Field='groups';Mutate={param($r) $r.unifiedList.collapsed.page.PSObject.Properties.Remove('groups')}},
     @{Name='type';Field='groups';Mutate={param($r) $r.unifiedList.collapsed.page.groups='builtin'}},
@@ -459,7 +459,7 @@ try {
     if(Test-Path -LiteralPath $fixtureRoot){Remove-Item -LiteralPath $fixtureRoot -Recurse -Force}
 }
 
-# 真实网络日志检查：只允许目录 JSON 请求；minisig、缺失目录请求和缺失日志都必须失败。
+# Real network log check: only catalog JSON requests are allowed; minisig, missing catalog requests and missing logs must all fail.
 $logRoot=Join-Path ([IO.Path]::GetTempPath()) ('kerminal-p5-logs-'+[guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($logRoot)
 try {
@@ -499,7 +499,7 @@ $cleanupError=$null
 try{& $cleanup}catch{$cleanupError=$_}
 Assert-True ($null -eq $cleanupError) 'A clean finally path returned an unexpected error.'
 
-# 初始化器只编译受控 C# 启动器；不调用 Start，因此不会创建桌面或启动候选进程。
+# The initializer only compiles the controlled C# launcher; it never calls Start, so no desktop is created and no candidate process is launched.
 if($null -eq ('Kerminal.PluginExtensionsAcceptance.NativeDesktopLauncher' -as [type])){
     Initialize-ExtensionsLauncher
 }
@@ -533,10 +533,10 @@ foreach($forbidden in @('SwitchDesktop','SendInput','SetForegroundWindow','exten
 $assertFunction=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Assert-ExtensionsAcceptanceReport'},$true))[0].Extent.Text
 Assert-True ($assertFunction.Contains('Get-ExtensionsStrictInteger') -and $assertFunction.Contains('Assert-ExtensionsBoolean') -and $assertFunction.Contains('Get-ExtensionsStringSet') -and $assertFunction.Contains('Assert-ExtensionsUnifiedPage')) 'The final report gate lost strict type checks.'
 Assert-True ($assertFunction.Contains('Assert-ExtensionsSourcePage') -and $assertFunction.Contains('configMatchesRuntime')) 'The final report gate lost source save checks.'
-# 来源页检查必须逐字段读取并拒绝缺失；单独提取该函数，避免报告门禁的字符串检查落空。
+# The source page check must read each field and reject missing ones; extract that function separately so the report gate's string check does not come up empty.
 $sourceFunction=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Assert-ExtensionsSourcePage'},$true))[0].Extent.Text
 Assert-True ($sourceFunction.Contains('source_error') -and $sourceFunction.Contains('source_dialog_open') -and $sourceFunction.Contains('source_saving')) 'The source page gate no longer rejects missing state.'
-# 批量项检查位于统一列表函数内部；单独提取该函数，避免报告门禁的字符串检查落空。
+# The batch item check lives inside the unified list function; extract that function separately so the report gate's string check does not come up empty.
 $unifiedFunction=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Assert-ExtensionsUnifiedPage'},$true))[0].Extent.Text
 Assert-True ($unifiedFunction.Contains('Get-ExtensionsStringSet') -and $unifiedFunction.Contains('batch_items')) 'The unified page gate no longer rejects non-empty batch items.'
 

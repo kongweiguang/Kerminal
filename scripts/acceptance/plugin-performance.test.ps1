@@ -1,21 +1,21 @@
 # @author kongweiguang
-# 仅解析正式脚本并使用内存替身；不创建验收报告、启动窗口或访问真实进程。
+# Only parses the real script and uses in-memory stand-ins; creates no acceptance report, starts no window or touches real processes.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# 与正式脚本同源的门禁常量；测试从内存验证短 burst 和低尝试量会被拒绝。
+# Gate constants from the same source as the real script; tests verify in memory that short bursts and low attempt counts are rejected.
 $FloodMinimumSendMs = 12000
 $FloodMinimumAttempts = 12000
 
 function Assert-True {
-    # 单测只接受明确断言，避免转换错误掩盖失败。
+    # Unit tests only accept explicit assertions, avoiding conversion errors masking failures.
     # @author kongweiguang
     param([bool]$Condition, [string]$Message)
     if (!$Condition) { throw $Message }
 }
 
 function Assert-Throws {
-    # 检查预期失败原因，避免其他异常碰巧通过回归。
+    # Check the expected failure reason, preventing other exceptions from accidentally passing the regression.
     # @author kongweiguang
     param([scriptblock]$Action, [string]$Expected)
     $failure = $null
@@ -24,7 +24,7 @@ function Assert-Throws {
 }
 
 function New-TestReport {
-    # 用确定的相对单调时间证明同帧减法，而不是合成验收材料。
+    # Use deterministic relative monotonic time to prove same-frame subtraction, rather than synthesizing acceptance materials.
     # @author kongweiguang
     $frames = @(
         [pscustomobject]@{ dirtyAtNs = 100000000; drawStartNs = 101000000; drawEndNs = 102000000; presentStartNs = 103000000; presentEndNs = 104000000; windowIdsMatch = $true },
@@ -44,7 +44,7 @@ function New-TestReport {
 }
 
 function New-TestFlood {
-    # 分开发送与确认耗时，覆盖 ACK 延迟对实际吞吐的影响。
+    # Separate send and acknowledgement durations, covering the effect of ACK delay on actual throughput.
     # @author kongweiguang
     return [pscustomobject]@{
         done = $true; completed = $true; attempted = 13000; acknowledged = 13000; failed = 0; in_flight = 0; skipped_due_to_in_flight_limit = 300; seq = 13000
@@ -54,7 +54,7 @@ function New-TestFlood {
 }
 
 function New-FakeProcess {
-    # 替身只改变内存状态，验证失败时仍尝试 Terminate 和 Dispose。
+    # The stand-in only changes in-memory state, verifying Terminate and Dispose are still attempted on failure.
     # @author kongweiguang
     param([bool]$QueryFails, [bool]$JobTerminateFails, [bool]$DisposeFails)
     $process = [pscustomobject]@{ QueryFails = $QueryFails; JobTerminateFails = $JobTerminateFails; DisposeFails = $DisposeFails; JobTerminateCalled = $false; ProcessTerminateCalled = $false; DisposeCalled = $false; DesktopClosed = $false; Exited = $false }
@@ -109,7 +109,7 @@ $data.failed = 1
 Assert-Throws { Get-FloodThroughput $data } 'did not complete'
 $data = New-TestFlood; $data.done = 'True'
 Assert-Throws { Get-FloodThroughput $data } 'completion is missing or invalid'
-# 高瞬时速率不能掩盖短 burst；发送窗和尝试次数都必须达到 fixture 的持续负载语义。
+# A high instantaneous rate cannot mask a short burst; both the send window and attempt count must meet the fixture's sustained-load semantics.
 $data = New-TestFlood
 $data.send_elapsed_ms = 5000; $data.completion_elapsed_ms = 6000
 $data.send_finished_unix_ms = $data.started_unix_ms + 5000; $data.finished_unix_ms = $data.started_unix_ms + 6000
@@ -186,7 +186,7 @@ $native = New-FakeProcess $false $false $false
 $cleanup = Close-PerformanceProcess $native $true
 Assert-True ($native.DisposeCalled -and $cleanup.reclaimed -and $cleanup.errors.Count -eq 0) 'Confirmed termination and Dispose should be reported honestly.'
 function Invoke-SyntheticAssessment {
-    # 在内存中执行正式洪泛门禁，替换写盘操作以验证失败不会生成成功结果。
+    # Execute the real flood gate in memory, replacing disk writes to verify failure produces no success result.
     # @author kongweiguang
     param([scriptblock]$Block, $FrameReport, $Flood)
     $Expected = 3
@@ -194,7 +194,7 @@ function Invoke-SyntheticAssessment {
     $result = [ordered]@{ throughput = $null; stressFrameSummary = $null; hostListSummary = [pscustomobject]@{ finishedUnixMs = 1000900 } }
     $workload = [pscustomobject]@{ data = [pscustomobject]@{ renderer = [pscustomobject]@{ data = $Flood } } }
     function Set-Content {
-        # 捕获管道结果而不触碰任何文件，专用于该内存内回归。
+        # Capture pipeline output without touching any file, dedicated to this in-memory regression.
         # @author kongweiguang
         param([string]$Encoding, [Parameter(Position = 0)][string]$Path, [Parameter(ValueFromPipeline)]$Value)
         process { }

@@ -1,8 +1,8 @@
-// 持续视图更新夹具的 Sidecar 业务实现。
+// Sidecar business implementation of the continuous view update fixture.
 // @author kongweiguang
 //
-// 洪泛必须通过真实双向 RPC 才能计入宿主确认与背压；夹具保留有界在途窗口，
-// 每个确认只更新本地计数，不能为了更快出数而伪造已确认数量。
+// Flooding must go through real bidirectional RPC to count toward host acknowledgement and backpressure; the fixture keeps a bounded in-flight window,
+// and each acknowledgement only updates local counts, never faking acknowledged counts to produce numbers faster.
 
 use std::{
     collections::HashMap,
@@ -32,7 +32,7 @@ const SETTLE_WINDOW_MS: u64 = 3000;
 static SESSIONS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
 static STOP: AtomicBool = AtomicBool::new(false);
 
-/// 分派只接受正式视图方法；未知方法返回协议错误而不是让负载静默消失。
+/// Dispatch accepts only production view methods; unknown methods return protocol errors instead of silently swallowing the load.
 pub(super) fn dispatch(ctx: &Ctx, method: &str, params: Value) -> RpcResult {
     match method {
         "view.open" => open(ctx, &params),
@@ -42,12 +42,12 @@ pub(super) fn dispatch(ctx: &Ctx, method: &str, params: Value) -> RpcResult {
     }
 }
 
-/// 夹具不响应宿主通知；保留通用入口。
+/// The fixture does not respond to host notifications; keep the generic entry.
 pub(super) fn on_notification(_ctx: &Ctx, _method: &str, _params: Value) -> Result<(), RpcError> {
     Ok(())
 }
 
-/// 退出时中止所有发送计时，避免进程关闭前继续占用宿主请求槽。
+/// On exit abort all send timers, avoiding holding host request slots before the process closes.
 pub(super) fn on_shutdown(_shared: &Shared) {
     STOP.store(true, Ordering::SeqCst);
     if let Ok(sessions) = sessions().lock() {
@@ -57,7 +57,7 @@ pub(super) fn on_shutdown(_shared: &Shared) {
     }
 }
 
-/// 打开登记实例并按配置的预热延迟启动发送线程，初始数据与正式渲染器约定一致。
+/// Open registers the instance and starts the send thread per the configured warmup delay; initial data matches the production renderer contract.
 fn open(ctx: &Ctx, params: &Value) -> RpcResult {
     let instance = string_param(params, "instance")?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -73,7 +73,7 @@ fn open(ctx: &Ctx, params: &Value) -> RpcResult {
     Ok(json!({"data":{"seq":0,"done":false,"attempted":0,"acknowledged":0,"failed":0,"elapsed_ms":0}}))
 }
 
-/// 关闭先撤销发送状态；不存在实例返回 stale，不能把已关闭负载当作成功。
+/// Close first revokes send state; a nonexistent instance returns stale, and closed load cannot be treated as success.
 fn close(params: &Value) -> RpcResult {
     let instance = string_param(params, "instance")?;
     let mut sessions = sessions()
@@ -86,7 +86,7 @@ fn close(params: &Value) -> RpcResult {
     Ok(json!({"state_version":1,"state":{}}))
 }
 
-/// 发送线程区分窗口耗时与最终确认耗时；迟到回执计入确认耗时而不是抬高发送速率。
+/// The send thread separates window time from final acknowledgement time; late receipts count toward acknowledgement time rather than inflating send rate.
 fn run_flood(ctx: Ctx, instance: String, stop: Arc<AtomicBool>) {
     thread::sleep(Duration::from_millis(start_delay_ms()));
     if stop.load(Ordering::SeqCst) || STOP.load(Ordering::SeqCst) {
@@ -112,7 +112,7 @@ fn run_flood(ctx: Ctx, instance: String, stop: Arc<AtomicBool>) {
             if stop.load(Ordering::SeqCst) || STOP.load(Ordering::SeqCst) {
                 break;
             }
-            // 与正式 Sidecar 宿主同一边界：达到 64 槽前保留一格，超限请求只计数不发送。
+            // Same boundary as the production Sidecar host: keep one slot free until 64 slots are reached; over-limit requests only count and are not sent.
             if in_flight.load(Ordering::SeqCst) >= MAX_IN_FLIGHT {
                 skipped += 1;
                 continue;
@@ -196,7 +196,7 @@ fn run_flood(ctx: Ctx, instance: String, stop: Arc<AtomicBool>) {
     }
 }
 
-/// 回执只在确认落到本地计数后释放；失败同样计入，不能用成功数掩盖宿主拒绝。
+/// Receipts are released only after the acknowledgement lands in local counts; failures count too, and success counts must not mask host rejection.
 fn drain_outcomes(
     outcomes: &std::sync::mpsc::Receiver<(bool, Instant)>,
     acknowledged: &mut usize,
@@ -213,7 +213,7 @@ fn drain_outcomes(
     }
 }
 
-/// 预热延迟由验收脚本写入包内资源，Sidecar 从自身位置读取而不依赖工作目录。
+/// The warmup delay is written into package resources by the acceptance script; the Sidecar reads from its own location rather than the working directory.
 fn start_delay_ms() -> u64 {
     let Some(root) = std::env::current_exe()
         .ok()

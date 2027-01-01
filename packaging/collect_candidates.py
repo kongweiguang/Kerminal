@@ -23,12 +23,12 @@ SUPPORTED_TARGETS = {
 
 
 class PackagingError(RuntimeError):
-    """表示候选包的路径或产物集合不满足封闭契约。"""
+    """Represents that the path or artifact set of candidate packages violates the closed contract."""
 
 
 @dataclass(frozen=True)
 class PackageLayout:
-    """描述单次目标打包所允许读取和清理的精确路径。"""
+    """Describes the exact paths a single target packaging run may read and clean."""
 
     workspace: Path
     target: str
@@ -42,7 +42,7 @@ class PackageLayout:
 
 
 def _resolve_child(base: Path, candidate: Path, label: str) -> Path:
-    """将删除/收集路径限制在已解析的父目录内，拒绝符号链接逃逸。"""
+    """Confines delete/collect paths to the resolved parent directory, rejecting symlink escapes."""
     resolved_base = base.resolve(strict=True)
     resolved_candidate = candidate.resolve(strict=False)
     if resolved_candidate == resolved_base or not resolved_candidate.is_relative_to(resolved_base):
@@ -51,7 +51,7 @@ def _resolve_child(base: Path, candidate: Path, label: str) -> Path:
 
 
 def _load_layout(workspace: Path, target: str) -> PackageLayout:
-    """按 cargo-packager 0.11.8 的配置目录解析 out-dir，并锁定仓库 target 边界。"""
+    """Resolve out-dir per cargo-packager 0.11.8 config directories and lock the repository target boundary."""
     if target not in SUPPORTED_TARGETS:
         raise PackagingError(f"unsupported packaging target: {target}")
 
@@ -150,7 +150,7 @@ def _load_layout(workspace: Path, target: str) -> PackageLayout:
 
 
 def _artifact_patterns(layout: PackageLayout) -> dict[str, str]:
-    """只匹配 cargo-packager 直接写出的安装包，不搜索依赖目录。"""
+    """Only match installers written directly by cargo-packager, without searching dependency directories."""
     prefix = f"{layout.binary_name}_{layout.version}_"
     if layout.target == "x86_64-pc-windows-msvc":
         return {"NSIS installer": f"{prefix}*-setup.exe"}
@@ -163,22 +163,22 @@ def _artifact_patterns(layout: PackageLayout) -> dict[str, str]:
 
 
 def _stale_archive_patterns(layout: PackageLayout) -> dict[str, str]:
-    """清理由旧打包流程遗留的 updater 归档，避免误将缓存当作本轮输入。"""
+    """Clean updater archives left by old packaging flows so cached files are not mistaken for this run's inputs."""
     prefix = f"{layout.binary_name}_{layout.version}_"
     if layout.target == "x86_64-unknown-linux-gnu":
         return {"AppImage updater archive": f"{prefix}*.AppImage.tar.gz"}
     if layout.target in ("x86_64-apple-darwin", "aarch64-apple-darwin"):
         return {
             "APP updater archive": f"{layout.product_name}.app.tar.gz",
-            # create-dmg 在 hdiutil 中途失败时会残留 rw.<pid>.<product>_<version>_*.dmg，
-            # 下次打包或重试前必须清理，避免残留临时镜像阻塞或污染输出目录。
+            # create-dmg leaves rw.<pid>.<product>_<version>_*.dmg behind when hdiutil fails midway;
+            # it must be cleaned before the next packaging or retry to avoid a stale temporary image blocking or polluting the output directory.
             "Temporary DMG": f"rw.*.{layout.product_name}_{layout.version}_*.dmg",
         }
     return {}
 
 
 def _clear_flat_files(directory: Path, allowed_root: Path, label: str) -> None:
-    """只移除本轮平铺输出文件；目录和链接一律拒绝，避免递归误删。"""
+    """Only remove flat output files from this run; directories and links are always rejected to avoid recursive accidental deletion."""
     if not directory.exists():
         return
     resolved_directory = _resolve_child(allowed_root, directory, label)
@@ -192,7 +192,7 @@ def _clear_flat_files(directory: Path, allowed_root: Path, label: str) -> None:
 
 
 def _remove_exact_bundle(directory: Path, allowed_root: Path, bundle_name: str, label: str) -> None:
-    """只递归清理已解析在指定 target 输出根内的唯一产品 bundle。"""
+    """Recursively clean only the unique product bundle resolved inside the given target output root."""
     bundle = directory / bundle_name
     if not bundle.exists() and not bundle.is_symlink():
         return
@@ -206,7 +206,7 @@ def _remove_exact_bundle(directory: Path, allowed_root: Path, bundle_name: str, 
 
 
 def _clear_candidate_stage(layout: PackageLayout) -> None:
-    """删除本目标候选目录中的平铺文件和已知 app bundle，拒绝未知子目录。"""
+    """Delete flat files and known app bundles in this target's candidate directory, rejecting unknown subdirectories."""
     if not layout.stage_output.exists() and not layout.stage_output.is_symlink():
         return
     resolved_stage = _resolve_child(layout.target_root, layout.stage_output, "candidate staging directory")
@@ -228,7 +228,7 @@ def _clear_candidate_stage(layout: PackageLayout) -> None:
 
 
 def _matches(directory: Path, pattern: str, label: str) -> Path:
-    """要求在 cargo-packager 的直接输出目录内唯一命中，排除嵌套框架和旧缓存。"""
+    """Require a unique match inside cargo-packager's direct output directory, excluding nested frameworks and stale caches."""
     results = [
         child
         for child in directory.iterdir()
@@ -246,7 +246,7 @@ def _matches(directory: Path, pattern: str, label: str) -> Path:
 
 
 def prepare_candidates(workspace: Path, target: str) -> Path:
-    """清除当前目标的直接旧产物，保证包命令失败时不会上传历史文件。"""
+    """Clear stale direct artifacts for the current target so a failed package command cannot upload historical files."""
     layout = _load_layout(workspace, target)
     stale_patterns = _artifact_patterns(layout) | _stale_archive_patterns(layout)
     for label, pattern in stale_patterns.items():
@@ -270,7 +270,7 @@ def prepare_candidates(workspace: Path, target: str) -> Path:
 
 
 def _validate_app_bundle(bundle: Path, allowed_root: Path) -> Path:
-    """确认 macOS bundle 完整且其相对链接不逃逸，再允许复制和 tar 打包。"""
+    """Confirm the macOS bundle is complete and its relative links do not escape before allowing copy and tar packaging."""
     resolved_bundle = _resolve_child(allowed_root, bundle, "macOS app bundle")
     if bundle.is_symlink() or not bundle.is_dir():
         raise PackagingError(f"expected top-level macOS app bundle: {bundle}")
@@ -291,7 +291,7 @@ def _validate_app_bundle(bundle: Path, allowed_root: Path) -> Path:
 
 
 def _create_updater_archive(source: Path, archive: Path, allowed_root: Path) -> Path:
-    """按 cargo-packager updater 的单顶层 tar 布局生成无签名候选归档。"""
+    """Generate an unsigned candidate archive with cargo-packager updater's single top-level tar layout."""
     resolved_source = _resolve_child(allowed_root, source, "updater archive source")
     resolved_archive = _resolve_child(allowed_root, archive, "updater archive output")
     if resolved_source != source or resolved_archive != archive or archive.exists() or archive.is_symlink():
@@ -311,7 +311,7 @@ def _create_updater_archive(source: Path, archive: Path, allowed_root: Path) -> 
 
 
 def collect_candidates(workspace: Path, target: str) -> Path:
-    """收集真实安装包并生成 cargo-packager-updater 接受的未签名 tar 载荷。"""
+    """Collect real installers and produce an unsigned tar payload accepted by cargo-packager-updater."""
     layout = _load_layout(workspace, target)
     _clear_candidate_stage(layout)
     layout.stage_output.mkdir(parents=True, exist_ok=True)
@@ -359,7 +359,7 @@ def collect_candidates(workspace: Path, target: str) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """提供 workflow 可重复调用的 prepare/collect 子命令，并将失败显式返回。"""
+    """Provide repeatable prepare/collect subcommands for workflows and surface failures explicitly."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "collect"))
     parser.add_argument("--target", required=True, choices=tuple(SUPPORTED_TARGETS))

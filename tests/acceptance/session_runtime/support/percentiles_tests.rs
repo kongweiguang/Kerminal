@@ -1,11 +1,11 @@
-//! p95 汇总的独立回归用例。
+//! Independent regression cases for the p95 summary.
 //!
 //! @author kongweiguang
 
 use super::super::measurements::SampleRecord;
 use super::summarize_backend_samples;
 
-/// 构造不含 shell 正文的纯合成测量样本供分位算法测试。
+/// Builds purely synthetic measurement samples without shell content for percentile algorithm tests.
 fn sample(
     scenario: &str,
     operation: &str,
@@ -36,7 +36,7 @@ fn sample(
     }
 }
 
-/// 验证 p95 使用 nearest-rank，并且不同活动会话规模不会相互污染。
+/// Verifies p95 uses nearest-rank and different active session counts do not pollute each other.
 #[test]
 fn p95_uses_raw_nearest_rank_samples_per_load_group() {
     let mut samples = (1..=20)
@@ -93,7 +93,7 @@ fn p95_uses_raw_nearest_rank_samples_per_load_group() {
     );
 }
 
-/// 缺失、非有限或无法确认的值不应变成零延迟、零吞吐或零 PTY 数量。
+/// Missing, non-finite or unconfirmable values must not become zero latency, zero throughput or zero PTY count.
 #[test]
 fn unavailable_metrics_do_not_create_zero_p95_values() {
     let samples = vec![sample(
@@ -118,7 +118,7 @@ fn unavailable_metrics_do_not_create_zero_p95_values() {
     );
 }
 
-/// 验证吞吐探针总时长使用独立字段，不混入 echo 的 PTY 响应延迟分位。
+/// Verifies throughput probe total duration uses an independent field, not mixed into echo's PTY response latency percentiles.
 #[test]
 fn throughput_probe_duration_is_not_reported_as_echo_latency() {
     let mut throughput_sample = sample("mixed", "pty-throughput", 10, None, Some(4096.0));

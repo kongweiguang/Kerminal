@@ -1,4 +1,4 @@
-//! 统一子进程执行边界；参数以数组传递，避免 shell 引号和路径空格歧义。
+//! Unified subprocess execution boundary; arguments pass as arrays, avoiding shell quoting and path space ambiguity.
 //!
 //! @author kongweiguang
 
@@ -15,13 +15,13 @@ use std::{
 
 const CARGO_ABOUT_VERSION: &str = "cargo-about 0.9.2";
 const THIRD_PARTY_REPORT: &str = "licenses/THIRD_PARTY_DEPENDENCIES.html";
-/// macOS runner 上 create-dmg 调用 hdiutil 偶发遭遇卷/索引占用（Resource busy），
-/// 最多尝试 3 次（含 2 次退避重试），每次重试前由 prepare 清理残留 DMG/App。
+/// create-dmg calling hdiutil on macOS runners occasionally hits volume/index busy (Resource busy),
+/// retrying at most 3 times (including 2 backoff retries), with prepare cleaning leftover DMG/App before each retry.
 const MACOS_PACKAGER_MAX_ATTEMPTS: usize = 3;
 const MACOS_PACKAGER_RETRY_BASE_DELAY_SECS: u64 = 5;
 
-/// 性能探针复用私有桌面启动器；显式候选与输出目录使原始数据对应可核对的构建。
-/// 不在此入口隐式构建或占用当前桌面，便于主任务统一排队重型工作。
+/// The performance probe reuses the private desktop launcher; explicit candidate and output directories make raw data correspond to a verifiable build.
+/// No implicit build or use of the current desktop at this entry, letting the main task queue heavy work uniformly.
 pub fn run_plugin_list_probe(root: &Path, arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let [executable_flag, executable, output_flag, output] = arguments else {
         return Err(
@@ -49,26 +49,26 @@ pub fn run_plugin_list_probe(root: &Path, arguments: &[String]) -> Result<(), Bo
     require_success("native plugin list probe", status)
 }
 
-/// 显式 `--config` 会改变 cargo-packager 的相对路径基准，因此临时配置中的输入路径必须绝对化。
+/// An explicit --config changes cargo-packager's relative path base, so input paths in the temp config must be absolutized.
 pub(super) struct TemporaryPackagerConfig {
     pub(super) path: PathBuf,
 }
 
 impl TemporaryPackagerConfig {
-    /// 正常返回时显式删除临时文件；Drop 仍负责覆盖异常退出路径。
+    /// Deletes the temp file explicitly on normal return; Drop still covers abnormal exit paths.
     fn remove(self) -> io::Result<()> {
         fs::remove_file(&self.path)
     }
 }
 
 impl Drop for TemporaryPackagerConfig {
-    /// 打包器异常或进程 panic 时尽力清理配置副本，不影响静态源配置。
+    /// Best-effort cleanup of the config copy on packager error or process panic, without affecting the static source config.
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
     }
 }
 
-/// 从 xtask crate 的 manifest 位置反推 workspace 根，避免依赖调用者当前目录。
+/// Derives the workspace root from the xtask crate's manifest location, avoiding dependence on the caller's current directory.
 pub fn workspace_root() -> Result<PathBuf, Box<dyn Error>> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -76,8 +76,8 @@ pub fn workspace_root() -> Result<PathBuf, Box<dyn Error>> {
         .ok_or_else(|| "xtask is not located under the workspace root".into())
 }
 
-/// macOS 默认软文件描述符上限仅 256，并行跑 `cargo test --workspace` 会触发 EMFILE；
-/// 在启动 cargo 子命令前按系统硬上限夹紧提升到 8192，子进程自动继承该软上限。
+/// The macOS default soft file descriptor limit is only 256, and running `cargo test --workspace` in parallel triggers EMFILE;
+/// before launching cargo subcommands raise it clamped to the system hard limit up to 8192, and child processes inherit that soft limit.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
@@ -99,7 +99,7 @@ fn ensure_macos_file_descriptor_limit() {
         rlim_cur: 0,
         rlim_max: 0,
     };
-    // SAFETY: `getrlimit`/`setrlimit` 为 POSIX 系统调用，`limit` 在调用期间有效对齐。
+    // SAFETY: `getrlimit`/`setrlimit` are POSIX syscalls, and `limit` stays validly aligned during the call.
     unsafe {
         if getrlimit(RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < TARGET_NOFILE {
             let desired = TARGET_NOFILE.min(limit.rlim_max);
@@ -111,7 +111,7 @@ fn ensure_macos_file_descriptor_limit() {
     }
 }
 
-/// 通过 cargo 子命令执行门禁，并在失败时保留原始退出码。
+/// Runs gates via cargo subcommands and keeps the original exit code on failure.
 pub fn cargo(root: &Path, arguments: &[&str]) -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "macos")]
     ensure_macos_file_descriptor_limit();
@@ -122,8 +122,8 @@ pub fn cargo(root: &Path, arguments: &[&str]) -> Result<(), Box<dyn Error>> {
     require_success("cargo", status)
 }
 
-/// 普通启动沿用桌面的用户配置根；smoke 默认隔离，并行验收仍可显式指定绝对 dev 根。
-/// 不设置覆盖时保留调用者的 KERMINAL_CONFIG_ROOT，让两种普通启动入口遵守相同规则。
+/// Normal launches follow the desktop's user config root; smoke is isolated by default, and parallel acceptance can still pass an absolute dev root.
+/// Without an override, keep the caller's KERMINAL_CONFIG_ROOT, letting both normal launch entries follow the same rule.
 ///
 /// @author kongweiguang
 pub fn run_desktop(root: &Path, smoke: bool) -> Result<(), Box<dyn Error>> {
@@ -151,7 +151,7 @@ pub fn run_desktop(root: &Path, smoke: bool) -> Result<(), Box<dyn Error>> {
     require_success("cargo run -p kerminal-desktop", status)
 }
 
-/// 在独立示例中运行真实 PTY 压测；参数以 argv 转发，不经 shell 或 UI 假会话。
+/// Runs real PTY load tests in the standalone example; arguments forward as argv, not through a shell or fake UI session.
 pub fn run_session_acceptance(root: &Path, arguments: &[String]) -> Result<(), Box<dyn Error>> {
     let mut command = Command::new("cargo");
     command
@@ -171,7 +171,7 @@ pub fn run_session_acceptance(root: &Path, arguments: &[String]) -> Result<(), B
     require_success("cargo run --example session-acceptance", status)
 }
 
-/// 从固定目标清单选择平台配置，防止调用者拼出任意路径或将另一平台产物误打包。
+/// Selects the platform config from a fixed target list, preventing callers from splicing arbitrary paths or packaging another platform's artifacts.
 pub(super) fn packaging_config(target: &str) -> Result<&'static str, Box<dyn Error>> {
     match target {
         "x86_64-pc-windows-msvc" => Ok("Packager.windows.toml"),
@@ -181,7 +181,7 @@ pub(super) fn packaging_config(target: &str) -> Result<&'static str, Box<dyn Err
     }
 }
 
-/// 插件作者工具随应用分发，但保持 SDK 自己的版本；每次打包重建，拒绝旧缓存产物。
+/// The plugin authoring tool ships with the app but keeps the SDK's own version; rebuild on every package, rejecting stale cached artifacts.
 ///
 /// @author kongweiguang
 pub(super) fn plugin_helper_build_arguments(target: &str) -> Result<Vec<&str>, Box<dyn Error>> {
@@ -198,7 +198,7 @@ pub(super) fn plugin_helper_build_arguments(target: &str) -> Result<Vec<&str>, B
     ])
 }
 
-/// 本地 stdio MCP 二进制随主程序同目录分发；打包前按目标重新构建，防止混入旧产物。
+/// The local stdio MCP binary ships next to the main binary; rebuild per target before packaging to prevent stale artifacts mixing in.
 ///
 /// @author kongweiguang
 pub(super) fn mcp_helper_build_arguments(target: &str) -> Result<Vec<&str>, Box<dyn Error>> {
@@ -216,9 +216,9 @@ pub(super) fn mcp_helper_build_arguments(target: &str) -> Result<Vec<&str>, Box<
     ])
 }
 
-/// 在 desktop crate 目录用指定平台配置打包，隔离 workspace 虚拟根的包发现行为。
-/// 先构建当前源码和 target 的插件及 stdio MCP helper（共 3 个分发二进制），再组装资源，防止打包磁盘旧文件。
-/// 许可证报告仍由锁文件生成；本地候选包不读取或传入签名私钥。
+/// Packages in the desktop crate directory with the specified platform config, isolating the workspace virtual root's package discovery.
+/// First build the plugin and stdio MCP helper for current source and target (3 distributed binaries total), then assemble resources, avoiding stale files on disk.
+/// The license report is still generated from the lockfile; local candidate packages neither read nor pass signing private keys.
 ///
 /// @author kongweiguang
 pub fn package(root: &Path, target: &str) -> Result<(), Box<dyn Error>> {
@@ -236,8 +236,8 @@ pub fn package(root: &Path, target: &str) -> Result<(), Box<dyn Error>> {
     run_package_candidate_collector(root, target, "collect")
 }
 
-/// 统一执行 cargo-packager；macOS 目标仅在命中瞬时 hdiutil/create-dmg 资源占用时退避重试，
-/// 其余平台或非瞬时错误立即失败，避免掩盖真实打包缺陷。
+/// Runs cargo-packager uniformly; macOS targets back off and retry only on transient hdiutil/create-dmg resource busy,
+/// other platforms or non-transient errors fail immediately, avoiding masking real packaging defects.
 ///
 /// @author kongweiguang
 fn run_cargo_packager(
@@ -297,14 +297,14 @@ fn run_cargo_packager(
     unreachable!("MACOS_PACKAGER_MAX_ATTEMPTS must be at least 1")
 }
 
-/// 判断目标是否为需要创建 DMG 的 macOS 交付 triple。
+/// Decides whether the target is a macOS delivery triple that needs a DMG.
 ///
 /// @author kongweiguang
 fn is_macos_target(target: &str) -> bool {
     matches!(target, "x86_64-apple-darwin" | "aarch64-apple-darwin")
 }
 
-/// 识别 macOS CI 上 create-dmg / hdiutil 常见的瞬时挂载与卷锁错误，避免无限重试或吞掉真实失败。
+/// Recognizes common transient mount and volume lock errors from create-dmg / hdiutil on macOS CI, avoiding infinite retries or swallowing real failures.
 ///
 /// @author kongweiguang
 pub(super) fn is_transient_macos_dmg_failure(target: &str, output: &str) -> bool {
@@ -326,7 +326,7 @@ pub(super) fn is_transient_macos_dmg_failure(target: &str, output: &str) -> bool
     .any(|pattern| lowered.contains(pattern))
 }
 
-/// 让本地 xtask 与手动 CI 使用同一候选收集器，避免打包后漏掉 updater tar 或旧产物。
+/// Lets local xtask and manual CI use the same candidate collector, avoiding missing the updater tar or stale artifacts after packaging.
 fn run_package_candidate_collector(
     root: &Path,
     target: &str,
@@ -337,7 +337,7 @@ fn run_package_candidate_collector(
     require_success("package candidate collector", status)
 }
 
-/// 为收集器显式传递仓库根和 target，避免依赖当前目录或宿主机平台推断。
+/// Passes repository root and target explicitly to the collector, avoiding dependence on the current directory or host platform inference.
 pub(super) fn package_candidate_collector_command(
     root: &Path,
     target: &str,
@@ -368,7 +368,7 @@ pub(super) fn package_candidate_collector_command(
     Ok(command)
 }
 
-/// 基于平台静态策略生成短命配置，补齐绝对资源路径、精确版本和目标 release 二进制目录。
+/// Generates a short-lived config from the platform static policy, filling absolute resource paths, exact version and the target release binary directory.
 fn prepare_packager_config(
     root: &Path,
     target: &str,
@@ -401,8 +401,8 @@ fn prepare_packager_config(
     prepare_packager_config_at(&workspace, target, config_name, &release_directory)
 }
 
-/// 显式写入 Cargo 包名，避免 cargo-packager 从临时配置文件路径探测包名。
-/// 迁移 helper 仅从本次 target 的 release 目录加入包资源，缺失时拒绝沿用 PATH 或旧包。
+/// Writes the Cargo package name explicitly, avoiding cargo-packager probing the package name from the temp config file path.
+/// The migration helper is added as a package resource only from this target's release directory; when missing, refuse to fall back to PATH or an old package.
 ///
 /// @author kongweiguang
 pub(super) fn prepare_packager_config_at(
@@ -484,8 +484,8 @@ pub(super) fn prepare_packager_config_at(
     Ok(temporary_config)
 }
 
-/// 所有 Windows 构建（含预发布）固定使用本仓库维护的覆盖安装模板与主程序退出检查段。
-/// 安装阶段不读取、不判定用户数据，也不携带迁移 helper 路径；首次启动由新版程序自愈迁移或进入原生恢复窗口。
+/// All Windows builds (including pre-release) always use this repository's override install template and main binary exit check section.
+/// The install stage does not read or judge user data and carries no migration helper path; the new program self-heals migration or enters the native recovery window on first start.
 ///
 /// @author kongweiguang
 pub(super) fn configure_windows_installer(
@@ -526,7 +526,7 @@ pub(super) fn configure_windows_installer(
     Ok(())
 }
 
-/// 将许可证、图标和每个打包资源的源文件转成受 workspace 根约束的绝对路径。
+/// Turns the license, icons and each packaged resource's source file into absolute paths constrained to the workspace root.
 fn absolutize_packager_input_paths(
     config: &mut toml::map::Map<String, toml::Value>,
     root: &Path,
@@ -577,7 +577,7 @@ fn absolutize_packager_input_paths(
     Ok(())
 }
 
-/// 只接受 workspace 内已存在的资源，避免 config cwd 改变后意外读取其它目录。
+/// Accepts only resources already existing inside the workspace, avoiding accidentally reading other directories after config cwd changes.
 fn resolve_workspace_file(
     root: &Path,
     config_directory: &Path,
@@ -596,7 +596,7 @@ fn resolve_workspace_file(
     Ok(path_to_utf8(&path)?.to_owned())
 }
 
-/// 检查打包资源在安装包内使用相对路径，拒绝绝对路径和越界组件。
+/// Checks packaged resources use relative paths inside the installer, rejecting absolute paths and escaping components.
 fn validate_relative_package_path(path: &str) -> Result<(), Box<dyn Error>> {
     let path = Path::new(path);
     if path.is_absolute()
@@ -612,7 +612,7 @@ fn validate_relative_package_path(path: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 固定唯一桌面入口与两个同目录插件程序，拒绝符号链接、遗漏和额外执行文件混入安装包。
+/// Pins the single desktop entry and two same-directory plugin programs, rejecting symlinks, omissions and extra executables mixing into the installer.
 ///
 /// @author kongweiguang
 fn validate_packager_binary(
@@ -678,8 +678,8 @@ fn validate_packager_binary(
     Ok(())
 }
 
-/// 校验 Windows 发行目录中的全部 3 个可执行文件均未动态链接 VC++ 运行库（如 VCRUNTIME140.dll），
-/// 防止未预装 Visual C++ Redistributable 的全新 Windows 电脑在安装或启动时直接报 0xC0000135。
+/// Verifies all 3 executables in the Windows release directory do not dynamically link the VC++ runtime (e.g. VCRUNTIME140.dll),
+/// preventing a fresh Windows machine without Visual C++ Redistributable from failing with 0xC0000135 on install or start.
 ///
 /// @author kongweiguang
 pub(super) fn validate_windows_release_binaries_crt(
@@ -691,7 +691,7 @@ pub(super) fn validate_windows_release_binaries_crt(
     Ok(())
 }
 
-/// 解析 Windows PE/PE32+ 导入表并拒绝任何动态 MSVC 运行库 DLL 依赖。
+/// Parses the Windows PE/PE32+ import table and rejects any dynamic MSVC runtime DLL dependency.
 ///
 /// @author kongweiguang
 pub(super) fn validate_windows_binary_crt_imports(executable: &Path) -> Result<(), Box<dyn Error>> {
@@ -714,7 +714,7 @@ pub(super) fn validate_windows_binary_crt_imports(executable: &Path) -> Result<(
     Ok(())
 }
 
-/// 识别全新 Windows 系统默认不自带的动态 Visual C++ / 调试 CRT DLL 前缀。
+/// Recognizes dynamic Visual C++ / debug CRT DLL prefixes that a fresh Windows system does not ship by default.
 fn is_forbidden_dynamic_vc_crt_dll(dll_name: &str) -> bool {
     let lower = dll_name.to_ascii_lowercase();
     lower.starts_with("vcruntime")
@@ -725,7 +725,7 @@ fn is_forbidden_dynamic_vc_crt_dll(dll_name: &str) -> bool {
         || lower.starts_with("ucrtbased")
 }
 
-/// 最小化标准 PE/PE32+ Import Directory 解析器，不引入额外依赖，只提取导入 DLL 名称列表。
+/// Minimal standard PE/PE32+ Import Directory parser without extra dependencies, extracting only the imported DLL name list.
 ///
 /// @author kongweiguang
 fn parse_pe_imported_dlls(data: &[u8]) -> Result<Vec<String>, &'static str> {
@@ -831,7 +831,7 @@ fn read_u32_le(data: &[u8], offset: usize) -> Result<u32, &'static str> {
     Ok(u32::from_le_bytes(slice))
 }
 
-/// 候选安装包只注册应用自有 kerminal scheme，不抢占通用 ssh 或 sftp URL。
+/// Candidate installers register only the app's own kerminal scheme, not claiming generic ssh or sftp URLs.
 fn validate_kerminal_deep_link(
     config: &toml::map::Map<String, toml::Value>,
 ) -> Result<(), Box<dyn Error>> {
@@ -850,14 +850,14 @@ fn validate_kerminal_deep_link(
     Ok(())
 }
 
-/// 把平台配置引用的路径转成 UTF-8 命令参数；不可表示时拒绝打包而非悄悄改路径。
+/// Converts paths referenced by the platform config into UTF-8 command arguments; when unrepresentable, refuse packaging rather than silently changing paths.
 fn path_to_utf8(path: &Path) -> Result<&str, Box<dyn Error>> {
     path.to_str()
         .ok_or_else(|| "packager path is not valid Unicode".into())
 }
 
-/// 仅使用仓库私有且固定版本的 cargo-about，避免全局 PATH 工具改变交付许可证集合。
-/// 失败时删除临时报告并依赖诊断日志定位原因，不保留未验证的许可证产物。
+/// Uses only the repository-private, pinned cargo-about, avoiding a global PATH tool changing the delivered license set.
+/// On failure deletes the temp report and relies on diagnostic logs to locate the cause, keeping no unverified license artifacts.
 ///
 /// @author kongweiguang
 fn generate_third_party_report(root: &Path) -> Result<(), Box<dyn Error>> {
@@ -937,7 +937,7 @@ fn generate_third_party_report(root: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// 保存 cargo-about 的原始 stdout/stderr，确保许可证失败能在本机复查且不继续打包。
+/// Saves cargo-about's raw stdout/stderr so license failures can be reviewed locally without continuing packaging.
 fn run_cargo_about_logged(
     root: &Path,
     executable: &Path,
@@ -962,7 +962,7 @@ fn run_cargo_about_logged(
     Ok(output)
 }
 
-/// 给临时报告和原始工具日志生成不易冲突的后缀，避免覆盖前次失败证据。
+/// Generates collision-resistant suffixes for the temp report and raw tool logs, avoiding overwriting previous failure evidence.
 fn log_run_id() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -970,12 +970,12 @@ fn log_run_id() -> u128 {
         .unwrap_or_default()
 }
 
-/// 固定工具精确版本，因为模板和锁文件处理方式属于打包门禁的一部分。
+/// Pins exact tool versions, because template and lockfile handling are part of the packaging gate.
 pub(super) fn is_expected_cargo_about_version(version: &str) -> bool {
     version.trim() == CARGO_ABOUT_VERSION
 }
 
-/// 在报告成为安装包资源前拒绝不完整或无关的输出。
+/// Rejects incomplete or unrelated output before the report becomes an installer resource.
 pub(super) fn validate_third_party_report(html: &str) -> Result<(), Box<dyn Error>> {
     for required in [
         "<!doctype html>",
@@ -993,7 +993,7 @@ pub(super) fn validate_third_party_report(html: &str) -> Result<(), Box<dyn Erro
     Ok(())
 }
 
-/// 将失败退出码变成带命令名的错误，防止门禁脚本吞掉子进程失败。
+/// Turns failure exit codes into errors with the command name, preventing gate scripts from swallowing child process failures.
 fn require_success(command: &str, status: ExitStatus) -> Result<(), Box<dyn Error>> {
     if status.success() {
         Ok(())

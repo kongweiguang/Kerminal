@@ -1,4 +1,4 @@
-//! JSON 与 CSV 证据序列化。
+//! JSON and CSV evidence serialization.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use super::arguments::Options;
 use super::environment::SourceEnvironment;
 use super::measurements::{FailureRecord, SampleRecord};
 use super::percentiles::{BackendP95Summary, summarize_backend_samples};
-/// 保存一次验收运行的主机、源码、参数与逐项测量结果。
+/// Stores host, source, arguments and per-item measurement results of one acceptance run.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::acceptance) struct AcceptanceReport {
@@ -32,7 +32,7 @@ pub(in crate::acceptance) struct AcceptanceReport {
     pub(in crate::acceptance) retained_temporary_directory: Option<String>,
 }
 
-/// 在原始报告上附加由样本计算的汇总和解释边界，不修改报告内的原始数据。
+/// Appends sample-computed summaries and interpretation boundaries to the raw report, without modifying raw data inside it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AcceptanceEvidence<'a> {
@@ -42,7 +42,7 @@ struct AcceptanceEvidence<'a> {
     measurement_boundary: MeasurementBoundary,
 }
 
-/// 明确统计口径，避免后端测量被误读成 UI 或 release 性能结论。
+/// States the statistics basis explicitly, avoiding backend measurements read as UI or release performance conclusions.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct MeasurementBoundary {
@@ -53,7 +53,7 @@ struct MeasurementBoundary {
 }
 
 impl Default for MeasurementBoundary {
-    /// 固定报告口径说明，使 JSON 消费者无需从源代码推断指标含义。
+    /// Fixed report basis notes, so JSON consumers need not infer metric meaning from source code.
     fn default() -> Self {
         Self {
             backend_p95_method: "nearest-rank over finite raw samples, grouped by scenario, operation, and active SessionService count; each metric reports its own sample count",
@@ -64,7 +64,7 @@ impl Default for MeasurementBoundary {
     }
 }
 
-/// 记录可复现的压力参数，输出目录不参与配置读取。
+/// Records reproducible stress arguments; the output directory does not take part in config reading.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::acceptance) struct OptionRecord {
@@ -80,7 +80,7 @@ pub(in crate::acceptance) struct OptionRecord {
 }
 
 impl OptionRecord {
-    /// 将执行参数变成不含私密环境值的稳定报告契约。
+    /// Turns execution arguments into a stable report contract without private environment values.
     pub(in crate::acceptance) fn from_options(options: &Options, output_dir: &Path) -> Self {
         Self {
             session_counts: options.session_counts.clone(),
@@ -99,7 +99,7 @@ impl OptionRecord {
         }
     }
 }
-/// 生成默认 shell 名称供环境报告说明输入编码方式。
+/// Generates the default shell name for the environment report to state the input encoding.
 fn default_shell_name() -> String {
     #[cfg(windows)]
     {
@@ -111,7 +111,7 @@ fn default_shell_name() -> String {
     }
 }
 
-/// 将报告和逐项测量写入唯一文件名，保留以前验收运行的原始证据。
+/// Writes the report and per-item measurements to unique file names, keeping raw evidence of earlier acceptance runs.
 pub(in crate::acceptance) fn write_artifacts(
     output_dir: &Path,
     run_id: &str,
@@ -133,7 +133,7 @@ pub(in crate::acceptance) fn write_artifacts(
     write_backend_p95_csv(p95_csv_path, &backend_p95)
 }
 
-/// 以标准 CSV 引号规则转义失败文本，并为 JSON 样本保留相同字段语义。
+/// Escapes failure text with standard CSV quoting rules and keeps the same field semantics for JSON samples.
 fn write_samples_csv(path: PathBuf, samples: &[SampleRecord]) -> io::Result<()> {
     let mut content = String::from(
         "scenario,operation,iteration,elapsed_ms,active_sessions,create_latency_ms,close_latency_ms,pty_response_latency_ms,pty_output_duration_ms,pty_output_bytes,pty_output_bytes_per_second,process_rss_bytes,pty_children_rss_bytes,process_cpu_percent,pty_children_cpu_percent,host_cpu_percent,total_memory_bytes,pty_process_count,unavailable_process_metadata\n",
@@ -166,7 +166,7 @@ fn write_samples_csv(path: PathBuf, samples: &[SampleRecord]) -> io::Result<()> 
     fs::write(path, content)
 }
 
-/// 将分组 p95 摊平成独立 CSV，避免把汇总值重复写进原始样本行。
+/// Flattens grouped p95 into a separate CSV, avoiding repeating summary values in raw sample rows.
 fn write_backend_p95_csv(path: PathBuf, summaries: &[BackendP95Summary]) -> io::Result<()> {
     let mut content = String::from(
         "scenario,operation,active_sessions,group_sample_count,metric,metric_sample_count,p95\n",
@@ -189,7 +189,7 @@ fn write_backend_p95_csv(path: PathBuf, summaries: &[BackendP95Summary]) -> io::
     fs::write(path, content)
 }
 
-/// 序列化带逗号、引号或换行的文本字段，避免 CSV 行错位。
+/// Serializes text fields containing commas, quotes or newlines, avoiding CSV row misalignment.
 fn csv_cell(value: &str) -> String {
     if value.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", value.replace('"', "\"\""))
@@ -198,7 +198,7 @@ fn csv_cell(value: &str) -> String {
     }
 }
 
-/// 使用空字段表达未采集值，不把不可用指标伪装成零。
+/// Uses empty fields for uncollected values, not disguising unavailable metrics as zero.
 fn csv_option<T: ToString>(value: Option<T>) -> String {
     value.map(|value| value.to_string()).unwrap_or_default()
 }

@@ -1,5 +1,5 @@
 # @author kongweiguang
-# 合成的 host-v2 迁移输入；未覆盖任何已有历史 fixture。
+# Synthetic host-v2 migration input; overwrites no existing historical fixture.
 schema_version = 2 # keep migration note
 protocol = "serial"
 id = "serial-legacy"

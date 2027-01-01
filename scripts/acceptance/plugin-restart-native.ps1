@@ -10,7 +10,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 
 function Initialize-RestartLauncher {
-    # 普通重启和有界 CLI 打包共用独占 Job；只调整参数及继任句柄，不复制生产重启逻辑。
+    # Normal restart and bounded CLI packaging share an exclusive Job; only parameters and the successor handle change, without copying production restart logic.
     # @author kongweiguang
     $tokens=$null; $errors=$null
     $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'native-desktop-launcher.ps1'),[ref]$tokens,[ref]$errors)
@@ -55,7 +55,7 @@ namespace Kerminal.PluginRestartAcceptance {
         [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr handle);
         [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
-        // 只持有已进入本轮Job且尚未获准退出的真实进程，句柄后续始终用于等待和退出码读取。
+        // Hold only real processes that entered this run's Job and are not yet allowed to exit; the handle is later used for waiting and exit code reads.
         public static RestartHandle Open(int pid, NativeDesktopProcess owner) {
             IntPtr process=OpenProcess(0x00101000,false,checked((uint)pid));
             if(process==IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(),"Opening successor process failed");
@@ -66,20 +66,20 @@ namespace Kerminal.PluginRestartAcceptance {
                 var result=new RestartHandle{handle=process,ProcessId=pid,Executable=path.ToString()}; process=IntPtr.Zero; return result;
             } finally {if(process!=IntPtr.Zero && !CloseHandle(process)) throw new Win32Exception(Marshal.GetLastWin32Error());}
         }
-        // Job成员关系基于内核句柄，不通过父PID或进程名称猜测继承关系。
+        // Job membership is based on kernel handles, not on guessing inheritance from parent PID or process name.
         public static bool IsInJob(IntPtr process,IntPtr job) {
             bool member; if(!IsProcessInJob(process,job,out member)) throw new Win32Exception(Marshal.GetLastWin32Error()); return member;
         }
-        // Default桌面侧采样用户前台PID，私有桌面不得取代用户前台窗口。
+        // The default desktop side samples the user's foreground PID; the private desktop must not replace the user's foreground window.
         public static uint ForegroundProcessId() {uint pid; GetWindowThreadProcessId(GetForegroundWindow(),out pid); return pid;}
-        // 保留同一内核对象身份直到验收结束，已退出进程的PID复用不改变结果。
+        // Keep the same kernel object identity until acceptance ends; PID reuse of an exited process does not change the result.
         public bool WaitForExit(uint milliseconds) {
             if(handle==IntPtr.Zero) throw new ObjectDisposedException("RestartHandle");
             uint result=WaitForSingleObject(handle,milliseconds); if(result==0) return true; if(result==258) return false; throw new Win32Exception(Marshal.GetLastWin32Error());
         }
-        // 只有句柄发信号才能读取退出码，STILL_ACTIVE永远不算自然退出。
+        // Only a signaled handle allows reading the exit code; STILL_ACTIVE never counts as a natural exit.
         public uint GetExitCode() {if(!WaitForExit(0)) throw new InvalidOperationException("Process is still running"); uint code; if(!GetExitCodeProcess(handle,out code)) throw new Win32Exception(Marshal.GetLastWin32Error()); return code;}
-        // 退出与Job清理先由调用者确认，释放失败直接向上报告。
+        // Exit and Job cleanup are confirmed by the caller first; release failures are reported upward directly.
         public void Dispose() {if(handle!=IntPtr.Zero){if(!CloseHandle(handle)) throw new Win32Exception(Marshal.GetLastWin32Error()); handle=IntPtr.Zero;}}
     }
 }
@@ -89,8 +89,8 @@ namespace Kerminal.PluginRestartAcceptance {
 }
 
 function Assert-NoRestartFailure {
-    # 每代内失败收据可能晚于阶段收据出现，任何已存在失败都优先拒绝后续门禁。
-    # 目录缺失、不是目录或枚举被拒绝都必须显式失败；把不可读误当成“没有失败收据”会放行后续阶段。
+    # A failure receipt within a generation may appear after the stage receipt; any existing failure rejects later gates first.
+    # Missing directory, non-directory or rejected enumeration must fail explicitly; treating unreadable as no failure receipt would let later stages pass.
     # @author kongweiguang
     param([string]$RunRoot)
     if([string]::IsNullOrWhiteSpace($RunRoot) -or -not [IO.Directory]::Exists($RunRoot)){throw "Restart run root is missing or not a directory: $RunRoot"}
@@ -103,7 +103,7 @@ function Assert-NoRestartFailure {
 }
 
 function Assert-FinalRestartEvidence {
-    # 最终必须复核三个独立退出句柄与导演Job的零存活后代；仅见成功报告不足以证明资源回收。
+    # Finally re-verify three independent exit handles and the director Job's zero surviving descendants; a success report alone does not prove resource reclamation.
     # @author kongweiguang
     param($Owner,$Handles,$ExpectedCount,[string]$RunRoot)
     $settle=[DateTime]::UtcNow.AddSeconds(15)
@@ -116,7 +116,7 @@ function Assert-FinalRestartEvidence {
 }
 
 function Close-OwnedRestartProcess {
-    # 停止与释放各自尝试，再把所有失败汇总；Dispose 不能抹掉等待或 Job 清理错误。
+    # Attempt stopping and releasing independently, then aggregate all failures; Dispose must not erase wait or Job cleanup errors.
     # @author kongweiguang
     param($Process,[string]$Name)
     $failures=[Collections.Generic.List[object]]::new()
@@ -135,7 +135,7 @@ function Close-OwnedRestartProcess {
 }
 
 function Close-RestartResources {
-    # 先尽力逐个释放句柄和桌面，再聚合所有失败；单个 Dispose 抛错不能中断剩余清理。
+    # First try to release each handle and desktop in turn, then aggregate all failures; a single Dispose throw must not interrupt the remaining cleanup.
     # @author kongweiguang
     param($Owner,$Handles)
     $errors=[Collections.Generic.List[object]]::new()
@@ -150,7 +150,7 @@ function Close-RestartResources {
 }
 
 function Wait-RestartReceipt {
-    # 只等待本轮完整发布的收据；失败收据和超时均拒绝继续授权下一阶段。
+    # Wait only for this run's complete publication receipt; failure receipts and timeouts both refuse to authorize the next stage.
     # @author kongweiguang
     param([string]$Path,[string]$RunRoot,[DateTime]$Deadline,$Owner)
     while(-not (Test-Path -LiteralPath $Path -PathType Leaf)){
@@ -159,13 +159,13 @@ function Wait-RestartReceipt {
         if($Owner.GetJobSnapshot().ActiveProcesses -eq 0){throw 'All owned processes exited before the expected receipt.'}
         Start-Sleep -Milliseconds 100
     }
-    # 收据落盘与失败收据可能交错；返回前再扫一次，后续阶段和最终门禁仍会覆盖返回后的迟到失败。
+    # Receipt writing and failure receipts may interleave; scan again before returning, and later stages and the final gate still cover late failures after return.
     Assert-NoRestartFailure -RunRoot $RunRoot
     return Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
 }
 
 function Invoke-RestartPackage {
-    # CLI 也可能产生后代或卡死；每次调用独占 Job、受限等待并在正常成功前确认后代归零。
+    # CLI invocations may also produce descendants or hang; each call gets an exclusive Job, bounded wait and confirms descendants reach zero before normal success.
     # @author kongweiguang
     param([string]$Cli,[string]$WorkingDirectory,[string]$Base,[string]$Name,[string]$InputDirectory,[int]$Timeout)
     $process=$null
@@ -187,7 +187,7 @@ function Invoke-RestartPackage {
 }
 
 function Get-RestartRequiredField {
-    # 区分字段缺失与显式 null；缺失控件证据不能被 PowerShell 的空值转换掩盖。
+    # Distinguish missing fields from explicit null; missing control evidence cannot be masked by PowerShell null conversion.
     # @author kongweiguang
     param($Object,[string]$Name)
     if($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name]){throw "Missing restart evidence field: $Name"}
@@ -195,21 +195,21 @@ function Get-RestartRequiredField {
 }
 
 function Assert-RestartString {
-    # 不允许 PowerShell 将数值或布尔值隐式转换成预期字符串。
+    # Do not let PowerShell implicitly convert numbers or booleans into expected strings.
     # @author kongweiguang
     param($Value,[string]$Expected,[string]$Field)
     if($Value -isnot [string] -or $Value -cne $Expected){throw "Invalid restart evidence: $Field"}
 }
 
 function Assert-RestartBoolean {
-    # 回执中的真假必须是 JSON 布尔值，字符串和数值不能冒充证明。
+    # True/false in the receipt must be JSON booleans; strings and numbers cannot pose as proof.
     # @author kongweiguang
     param($Value,[bool]$Expected,[string]$Field)
     if($Value -isnot [bool] -or $Value -ne $Expected){throw "Invalid restart evidence: $Field"}
 }
 
 function Assert-RestartNativeIsolation {
-    # startup 与 observed 都以已证明的私有桌面为前置；布尔值和桌面名必须是实际 JSON 类型。
+    # Both startup and observed require the proven private desktop as precondition; booleans and the desktop name must be actual JSON types.
     # @author kongweiguang
     param($Isolation,[string]$Desktop,[string]$Field)
     if($Isolation -isnot [pscustomobject]){throw "Invalid restart isolation: $Field"}
@@ -218,14 +218,14 @@ function Assert-RestartNativeIsolation {
 }
 
 function Assert-RestartOrdinaryMainArgs {
-    # 普通 main 启动只允许一个非空 argv 字符串；字符串或空数组不能借长度检查混过。
+    # A normal main launch allows only one non-empty argv string; strings or empty arrays cannot slip through a length check.
     # @author kongweiguang
     param($Argv,[string]$Field)
     if($Argv -isnot [array] -or $Argv.Count -ne 1 -or $Argv[0] -isnot [string] -or [string]::IsNullOrWhiteSpace($Argv[0])){throw "Invalid restart ordinary-main argv: $Field"}
 }
 
 function Get-RestartUInt {
-    # 严格保留 JSON 整数语义，拒绝浮点数、字符串和负数冒充代次或统计结果。
+    # Keep JSON integer semantics strictly; reject floats, strings and negative numbers posing as generations or statistics.
     # @author kongweiguang
     param($Value,[string]$Field)
     if($null -eq $Value -or ($Value -isnot [int] -and $Value -isnot [long] -and $Value -isnot [uint32] -and $Value -isnot [uint64])){throw "Invalid restart integer: $Field"}
@@ -234,7 +234,7 @@ function Get-RestartUInt {
 }
 
 function Assert-RestartControl {
-    # 控件必须对应真实选择器、名称、可见布局及可点击能力；布局不等于物理屏幕可见。
+    # Controls must correspond to a real selector, name, visible layout and clickability; layout is not physical screen visibility.
     # @author kongweiguang
     param($Control,[string]$Selector,[string[]]$Names)
     Assert-RestartString (Get-RestartRequiredField $Control 'selector') $Selector 'control selector'
@@ -253,7 +253,7 @@ function Assert-RestartControl {
 }
 
 function Assert-RestartTabControl {
-    # 标签控件必须是当前绘制中的 Role::Tab，标签名可重复但 selector 和正布局必须精确。
+    # Tab controls must be currently drawn Role::Tab; tab names may repeat, but selector and positive layout must be exact.
     # @author kongweiguang
     param($Control,[string]$Selector)
     Assert-RestartString (Get-RestartRequiredField $Control 'selector') $Selector 'tab control selector'
@@ -272,7 +272,7 @@ function Assert-RestartTabControl {
 }
 
 function Assert-RestartPersistedTab {
-    # 每个标签必须独立提供 Tab ID、草稿、viewId 和 renderer 身份，空值不能由数量补足。
+    # Each tab must independently provide Tab ID, draft, viewId and renderer identity; empty values cannot be made up by counts.
     # @author kongweiguang
     param($Tab,[string]$Field)
     Assert-RestartString (Get-RestartRequiredField $Tab 'contentId') 'acme.notes/notes-editor' "$Field contentId"
@@ -296,7 +296,7 @@ function Assert-RestartPersistedTab {
 }
 
 function Assert-RestartActivation {
-    # 点击记录必须对应工作区标签路径、点击后的同一活动 Tab 和未重建的 viewId。
+    # Click records must correspond to the workspace tab path, the same active Tab after the click and a viewId not rebuilt.
     # @author kongweiguang
     param($Activation,[hashtable]$Tabs,[string]$Field)
     $tabId=Get-RestartRequiredField $Activation 'tabId'
@@ -314,7 +314,7 @@ function Assert-RestartActivation {
 }
 
 function Assert-RestartSaveAction {
-    # 保存证据必须绑定具体标签、旧状态、精确回读和动作前后可点击控件，不能只看状态字符串。
+    # Save evidence must bind the specific tab, old state, exact readback and clickable controls before and after the action; a state string alone is not enough.
     # @author kongweiguang
     param($Action,[string]$Version,[hashtable]$Tabs,[string]$Field)
     Assert-RestartString (Get-RestartRequiredField $Action 'status') 'confirmed' "$Field save status"
@@ -333,8 +333,8 @@ function Assert-RestartSaveAction {
 }
 
 function Assert-RestartPersistence {
-    # 标签恢复必须由具体 ID/草稿/实例/点击/保存数组解释；上一代期望独立传入，不能由布尔汇总代替。
-    # processGeneration 只要求非零存在，不假设跨进程数值递增。
+    # Tab restoration must be explained by concrete ID/draft/instance/click/save arrays; previous-generation expectations are passed separately and cannot be replaced by boolean summaries.
+    # processGeneration only requires non-zero presence, without assuming numeric increments across processes.
     # @author kongweiguang
     param($Observed,[ValidateRange(0,2)][int]$Phase,$ExpectedTabs)
     $p=Get-RestartRequiredField $Observed 'persistence'
@@ -426,8 +426,8 @@ function Assert-RestartPersistence {
 }
 
 function Assert-RestartCompletion {
-    # 完成收据必须晚于 observed、绑定其精确字节摘要并确认退出请求已受理；无 failure 不等于成功。
-    # 生产 QuitReady、正常退出和关闭生命周期仍由调用方另行校验。
+    # The completion receipt must be later than observed, bind its exact byte digest and confirm the exit request was accepted; no failure does not mean success.
+    # Production QuitReady, normal exit and shutdown lifecycle are still verified separately by the caller.
     # @author kongweiguang
     param($Completion,[string]$ObservedPath,[int]$Phase,[UInt64]$ProcessId,[string]$Operation,[string]$Intent)
     if(-not [IO.File]::Exists($ObservedPath)){throw "Observed receipt is missing for completion: $ObservedPath"}
@@ -445,7 +445,7 @@ function Assert-RestartCompletion {
 }
 
 function Get-RestartScalarCount {
-    # 独立逐个读取 UTF-16 代理对并拒绝孤立代理，避免把字符串长度误当 Unicode 标量数。
+    # Read UTF-16 surrogate pairs one by one independently and reject lone surrogates, avoiding mistaking string length for Unicode scalar count.
     # @author kongweiguang
     param([string]$Text)
     $count=[uint64]0
@@ -461,7 +461,7 @@ function Get-RestartScalarCount {
 }
 
 function Get-RestartActiveRenderer {
-    # 从同一活动 Tab 找到正式 renderer，禁止重复标签、旧实例或静态版本标记充当证据。
+    # Find the real renderer from the same active Tab; duplicate tabs, stale instances or static version markers are forbidden as evidence.
     # @author kongweiguang
     param($Observed,[string]$Version)
     $snapshot=Get-RestartRequiredField $Observed 'nativeRenderer'
@@ -487,10 +487,10 @@ function Get-RestartActiveRenderer {
 }
 
 function Assert-RestartEvidence {
-    # 各代分别核对控件语义、动作数据和帧证据，不能把离屏绘制或 fixture 声明当成物理画面。
+    # Verify control semantics, action data and frame evidence per generation; offscreen drawing or fixture declarations are not physical frames.
     # @author kongweiguang
     param($Observed,[ValidateRange(0,2)][int]$Phase)
-    # 主线单版本目录固定拒绝回退，验收只保留空根、1.0 和升级后的 1.1 三代。
+    # The mainline single-version directory always rejects rollback; acceptance keeps only the empty root, 1.0 and upgraded 1.1 generations.
     $version=@($null,'1.0.0','1.1.0')[$Phase]
     $operation=@('local-file-initial-install','local-file-update','exit')[$Phase]
     $intent=if($Phase -lt 2){'RestartForExtensions'}else{'Exit'}
@@ -562,7 +562,7 @@ function Assert-RestartEvidence {
     }
     if($inputs[0] -ceq $inputs[1] -or $counts[0] -eq $counts[1]){throw 'Restart action cases must use distinct input and counts.'}
     Assert-RestartString (Get-RestartRequiredField $renderer.data 'text') $inputs[1] 'renderer final action draft'
-    # 最终 nativeRenderer 是 Count 后的快照，只能证明最终值；初始空值已由首例 countBeforeClick 单独保存。
+    # The final nativeRenderer is the snapshot after Count and can only prove the final value; the initial empty value was saved separately by the first case countBeforeClick.
     if((Get-RestartUInt (Get-RestartRequiredField $renderer.data 'codePointCount') 'final renderer count') -ne $counts[1]){throw 'Restart final renderer count does not match last Count result.'}
     if(-not [regex]::IsMatch($inputs[1],'[\uD800-\uDBFF][\uDC00-\uDFFF]') -or -not [regex]::IsMatch($inputs[1],'[^\x00-\x7F\uD800-\uDFFF]')){throw 'Restart Unicode case lacks BMP and supplementary scalars.'}
 }
@@ -576,7 +576,7 @@ if(Test-Path -LiteralPath $base){throw 'Output root must not exist.'}
 [void][IO.Directory]::CreateDirectory($base)
 $candidate=(Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
 $fixture=Join-Path $repositoryRoot 'tests/fixtures/plugins/restart'
-# 两代 Sidecar 必须先由同一 CLI 构建并校验；package 只接受已验证平台二进制目录。
+# The two Sidecar generations must first be built and verified by the same CLI; package only accepts verified platform binary directories.
 $initialProject=Join-Path $fixture 'notes-1.0'
 $updateProject=Join-Path $fixture 'notes-1.1'
 & $cli build --project $initialProject --platform windows-x86_64
@@ -616,7 +616,7 @@ try {
         $deadline=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
         $generationReceipts=@()
         $expectedTabs=$null
-        # 主线单版本目录已移除人工回退，验收只有空根、1.0 和升级后的 1.1 三代。
+        # The mainline single-version directory no longer has manual rollback; acceptance has only the empty root, 1.0 and upgraded 1.1 generations.
         foreach($phase in 0..2){
             Assert-NoRestartFailure -RunRoot $output
             $startup=Wait-RestartReceipt -Path (Join-Path $output "startup-$phase.json") -RunRoot $output -Deadline $deadline -Owner $owner
@@ -686,7 +686,7 @@ try {
         if($logs -match 'event=(HOST_(COMPOSITION|LISTENER)_STOP_FAILED|HOST_RESTART_FAILED|HOST_QUIT_FAILED)'){throw 'Production shutdown or restart reported a failure.'}
         Assert-NoRestartFailure -RunRoot $output
         $closingOwner=$owner
-        # 只有全部句柄和桌面都成功释放并确认桌面关闭后才清空 owner；失败时保留引用交给 finally 继续兜底。
+        # Clear owner only after all handles and desktops are released successfully and desktop closure is confirmed; on failure keep references for finally to keep guarding.
         Close-RestartResources -Owner $owner -Handles $handles
         if(-not $closingOwner.DesktopClosed){throw 'Owned private desktop handle did not close.'}
         $handles.Clear()
@@ -697,7 +697,7 @@ try {
     [pscustomobject]@{SchemaVersion=1;Mode='ordinary-main-production-restart';CandidateSha256=$candidate;InitialPackageSha256=$initialPackageHash;LocalUpdatePackageSha256=$packageHash;PackageSource='local-file';InitialState='empty config root; ordinary migration then formal local installer';Runs=$runs;MarketplaceInstallTested=$false;NativeImeTested=$false;DpiSwitchTested=$false;SleepResumeTested=$false}|ConvertTo-Json -Depth 10|Set-Content -LiteralPath (Join-Path $base 'acceptance-report.json') -Encoding utf8NoBOM
     } catch {$originalFailure=$_}
 } finally {
-    # 清理故障只进入汇总，不在 finally 直接抛出；否则会掩盖更早的业务失败。
+    # Cleanup faults only go into the summary and are not thrown directly in finally; otherwise earlier business failures would be masked.
     try {
         if($null -ne $owner){
             try{Close-OwnedRestartProcess -Process $owner -Name 'original candidate'} catch {$cleanupFailures.Add($_.Exception)}

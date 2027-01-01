@@ -1,4 +1,4 @@
-﻿# 在私有桌面比较真实启动和内存；不将汇总统计冒充原始帧数据。
+# Compare real startup and memory in a private desktop; summary statistics do not pose as raw frame data.
 # @author kongweiguang
 param(
     [Parameter(Mandatory)][string]$ExecutablePath,
@@ -7,32 +7,32 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$PluginCliPath,
     [ValidateRange(5, 300)][int]$WarmupSeconds = 5,
-    # 515 个固定采样槽、列表前的三插件激活、两段 warmup 和 13 秒洪泛结算必须同时落入帧窗。
-    # 上限绑定桌面端 10,000 个 raw 帧容量与 16ms 刷新节拍；120 秒约 7500 帧，
-# 加上 515 个采样槽仍留有余量，更长时长会在窗口结束前丢帧。
+    # 515 fixed sampling slots, the three-plugin activation before the list, two warmup segments and the 13-second flood settlement must all fall inside the frame window.
+    # The upper bound binds the desktop side's 10,000 raw frame capacity and the 16ms refresh tick; 120 seconds is about 7500 frames,
+# plus 515 sampling slots still leaves headroom; longer durations drop frames before the window ends.
     [ValidateRange(65, 120)][int]$DurationSeconds = 70,
-    # 桌面端自身等待为 warmup + duration + 30 秒；脚本再留出报告落盘与正式退出回收余量。
+    # The desktop side itself waits warmup + duration + 30 seconds; the script adds headroom for report writing and formal exit cleanup.
     [ValidateRange(30, 900)][int]$TimeoutSeconds = 150
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-# raw 帧容量为 10,000；按 16ms 刷新节拍 120 秒约 7500 帧，加 515 槽仍低于容量。
+# Raw frame capacity is 10,000; at the 16ms refresh tick 120 seconds is about 7500 frames, still below capacity with 515 slots.
 $MaximumDurationSeconds = 120
-# fixture Sidecar 的发送窗口与速率常量；短于该值的 burst 不能代表持续插件负载。
+# The fixture Sidecar's send window and rate constants; a burst shorter than that cannot represent sustained plugin load.
 $FloodMinimumSendMs = 12000
 $FloodMinimumAttempts = 12000
 $ActivationReserveMs = 6000
 
 function Assert-PerformanceBudget {
-    # 与桌面端同一预算公式；不足时拒绝运行，避免三插件激活或洪泛把列表挤出实际帧窗。
+    # Same budget formula as the desktop side; reject when insufficient, avoiding three-plugin activation or flooding pushing the list out of the real frame window.
     # @author kongweiguang
     param([int]$DurationSeconds, [int]$WarmupSeconds)
     if ($DurationSeconds -gt $MaximumDurationSeconds) {
-        # 时长超过 raw 容量时，帧报告会先丢样本；必须在这里拒绝，而不是运行后误报“帧丢失”。
+        # When the duration exceeds raw capacity the frame report drops samples first; reject here instead of reporting frame loss after the run.
         throw "Duration $DurationSeconds s exceeds the $MaximumDurationSeconds s cap derived from the bounded raw-frame capacity and refresh cadence."
     }
-    # 两段 warmup、列表前置 1 秒、洪泛尾巴 16 秒、激活预留 6 秒、调度余量 2 秒、515*55 毫秒。
+    # Two warmup segments, 1 second before the list, 16-second flood tail, 6-second activation reserve, 2-second scheduling headroom, 515*55 ms.
     $requiredMs = 2 * $WarmupSeconds * 1000 + 1000 + 16000 + $ActivationReserveMs + 2000 + 515 * 55
     if (($DurationSeconds * 1000) -lt $requiredMs) {
         throw "Duration $DurationSeconds s and warmup $WarmupSeconds s do not fit the 515-slot list plan, activation reserve and plugin flood inside the frame window (need $requiredMs ms)."
@@ -40,7 +40,7 @@ function Assert-PerformanceBudget {
 }
 
 function Initialize-PerformanceLauncher {
-    # 复用已验证的挂起启动与 Job 绑定块；保留私有桌面，确保成功时能核对全部后代自然退出。
+    # Reuse the verified suspended-start and Job binding block; keep the private desktop so on success all descendants can be verified to exit naturally.
     $tokens = $null; $errors = $null
     $ast = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot 'native-desktop-launcher.ps1'), [ref]$tokens, [ref]$errors)
     if ($errors.Count) { throw 'Cannot parse existing Job launcher.' }
@@ -63,7 +63,7 @@ function Initialize-PerformanceLauncher {
 }
 
 function Get-PluginState {
-    # 待应用安装不能当作已启用插件；空配置允许首次启动时自动创建状态。
+    # Pending-apply installs must not count as enabled plugins; empty config may auto-create state on first start.
     param([string]$Root, [int]$Expected)
     $path = Join-Path $Root 'plugins/state.json'
     if (!(Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -77,9 +77,9 @@ function Get-PluginState {
 }
 
 function Get-TemplateVisualState {
-    # 只提取会影响列表 viewport 的几何以及决定明暗/配色的设置。
-    # 终端字体不属于宿主列表字体：Windows 上界面主题固定使用 Segoe UI，
-    # 因此这里不解析 [terminal] 字体，也避免 TOML 转义引号造成误判。
+    # Extract only the geometry that affects the list viewport and the settings that decide light/dark and colors.
+    # Terminal fonts are not host list fonts: on Windows the UI theme is fixed to Segoe UI,
+    # so [terminal] fonts are not parsed here, also avoiding misjudgment from TOML escaped quotes.
     # @author kongweiguang
     param([string]$Root)
     $settingsPath = Join-Path $Root 'settings.toml'
@@ -101,7 +101,7 @@ function Get-TemplateVisualState {
     $bounds = $null; $maximized = $null; $fullscreen = $null
     if ($windowStatePresent) {
         try { $window = Get-Content -Raw -LiteralPath $windowStatePath | ConvertFrom-Json } catch { throw "Template window state is invalid JSON: $windowStatePath" }
-        # 与正式 reader 一样先核对 schema/revision/几何范围；损坏模板不能进入采样。
+        # Check schema/revision/geometry ranges first like the real reader; corrupted templates cannot enter sampling.
         foreach ($name in @('schema_version', 'revision')) {
             $property = $window.PSObject.Properties[$name]
             if ($null -eq $property -or $property.Value -is [bool] -or $property.Value -is [string] -or $property.Value -isnot [ValueType]) { throw "Template window state is invalid: $windowStatePath" }
@@ -128,8 +128,8 @@ function Get-TemplateVisualState {
         $fullscreen = [bool]$window.state.fullscreen
     }
     return [pscustomobject][ordered]@{
-        # 应用默认主题是 Dark；缺失字段必须按真实默认归一，否则缺失与显式 dark
-        # 会被误判为不同，而缺失与显式 system 又可能被错误放过。
+        # The app default theme is Dark; missing fields must normalize to the real default, otherwise missing vs explicit dark
+        # would be misjudged as different, while missing vs explicit system might be wrongly let through.
         themeMode = if ($null -ne $themeMode) { $themeMode } else { 'dark' }
         colorScheme = if ($null -ne $colorScheme) { $colorScheme } else { 'kerminal' }
         interfaceDensity = if ($null -ne $interfaceDensity) { $interfaceDensity } else { 'compact' }
@@ -139,11 +139,11 @@ function Get-TemplateVisualState {
 }
 
 function Assert-PerformanceTemplateParity {
-    # 比较窗口几何和会影响明暗/配色的设置；只声明这些已比较的范围，
-    # 不把背景图、工作台布局等未解析字段宣称为相同视觉状态。
+    # Compare window geometry and settings affecting light/dark and colors; declare only these compared scopes,
+    # without claiming unparsed fields like background image or workspace layout are the same visual state.
     # @author kongweiguang
     param([string]$Empty, [string]$Three)
-    # 局部变量不能叫 $three/$empty：PowerShell 变量名大小写不敏感，会覆盖同名参数。
+    # Local variables must not be named $three/$empty: PowerShell variable names are case-insensitive and would overwrite same-named parameters.
     $emptyState = Get-TemplateVisualState $Empty
     $threeState = Get-TemplateVisualState $Three
     foreach ($field in @('themeMode', 'colorScheme', 'interfaceDensity', 'windowStatePresent', 'normalBounds', 'maximized', 'fullscreen')) {
@@ -161,8 +161,8 @@ function Assert-PerformanceTemplateParity {
 }
 
 function Get-OwnedProcessTreeSample {
-    # 仅沿当前父子关系采集；同时保留 PID 与创建时间，避免把 PID 复用误当成原进程。
-    # 墙钟时间用于和宿主列表窗口对齐，证明三插件进程确实在列表帧期间存活。
+    # Collect only along current parent-child relations; keep both PID and creation time to avoid mistaking PID reuse for the original process.
+    # Wall-clock time aligns with the host list window, proving the three plugin processes were alive during list frames.
     param([int]$RootId, [double]$ElapsedMs)
     $sampledUnixMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $rows = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, CreationDate, WorkingSetSize, PrivatePageCount, Name)
@@ -177,12 +177,12 @@ function Get-OwnedProcessTreeSample {
     $members = @($rows | Where-Object { $ids.Contains([uint32]$_.ProcessId) } | ForEach-Object {
         [ordered]@{ pid = $_.ProcessId; parentPid = $_.ParentProcessId; created = $_.CreationDate; name = $_.Name; workingSetBytes = $_.WorkingSetSize; privateBytes = $_.PrivatePageCount }
     })
-    # 退出与 CIM 枚举之间允许主进程消失；最终结论由原生句柄和 Job 计数决定。
+    # The main process may disappear between exit and CIM enumeration; the final verdict comes from native handles and Job counts.
     return [ordered]@{ elapsedMs = $ElapsedMs; unixMs = $sampledUnixMs; processes = $members }
 }
 
 function Install-PerformanceFixture {
-    # 只改写本轮隔离副本里明确命名的验收插件文件；模板和真实用户目录不受影响。
+    # Only rewrite explicitly named acceptance plugin files in this run's isolated copy; templates and real user directories are untouched.
     param([string]$Config)
     $state = Get-PluginState $Config 3
     $entry = $state.plugins.PSObject.Properties['acme.notes']
@@ -194,7 +194,7 @@ function Install-PerformanceFixture {
     }
     $fixture = Join-Path $PSScriptRoot '../../tests/fixtures/plugins/performance'
     if ($null -eq $script:PerformanceFixtureBuild) {
-        # 源码夹具只构建一次；所有主题和配置副本复用同一已验证包，避免运行时读取未校验源码。
+        # The source fixture is built only once; all theme and config copies reuse the same verified package, avoiding reading unverified source at runtime.
         if (-not $PluginCliPath) { $PluginCliPath = Join-Path (Split-Path $ExecutablePath) 'kerminal-plugin.exe' }
         $cli = (Resolve-Path -LiteralPath $PluginCliPath).Path
         & $cli build --project $fixture --platform windows-x86_64
@@ -204,7 +204,7 @@ function Install-PerformanceFixture {
     $source = Get-Content -Raw -LiteralPath (Join-Path $fixture 'resources/performance.json') | ConvertFrom-Json
     if ($source.startDelayMs -ne 8000) { throw 'Performance fixture warmup marker changed.' }
     $shared = Get-Content -Raw -LiteralPath (Join-Path $fixture '../../../support/sidecars/performance_impl.rs')
-    # 洪泛门禁的 12 秒/至少 12,000 次必须与 fixture 常量同源；源码被改动时直接拒绝。
+    # The flood gate's 12 seconds / at least 12,000 attempts must share the fixture constants; reject if the source was changed.
     if (-not $shared.Contains("SEND_WINDOW_MS: u64 = $FloodMinimumSendMs") -or -not $shared.Contains('UPDATES_PER_TICK: usize = 24')) {
         throw 'Performance fixture flood constants changed; the sustained send window and update rate no longer match the acceptance gate.'
     }
@@ -212,21 +212,21 @@ function Install-PerformanceFixture {
         $destination = Join-Path $package $child.Name
         if ((Test-Path -LiteralPath $destination) -and ((Get-Item -LiteralPath $destination -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Fixture destination must not be a reparse point.' }
         if ($child.PSIsContainer) {
-            # 目录只合并内容；直接复制目录会在重复运行时生成 bin/bin 或 views/views。
+            # Directories only merge contents; copying directories directly would produce bin/bin or views/views on repeated runs.
             [void][IO.Directory]::CreateDirectory($destination)
             Copy-Item -Path (Join-Path $child.FullName '*') -Destination $destination -Recurse -Force
         } else {
             Copy-Item -LiteralPath $child.FullName -Destination $destination -Force
         }
     }
-    # 预热延迟写入副本资源，Sidecar 从自身包位置读取；不改写源码或用户模板。
+    # Warmup delays are written into the copy resources, and the Sidecar reads from its own package location; neither source nor user templates are modified.
     $configPath = Join-Path $package 'performance.json'
     $source.startDelayMs = $WarmupSeconds * 1000 + 1000
     $source | ConvertTo-Json -Compress | Set-Content -Encoding utf8 -LiteralPath $configPath
 }
 
 function Get-PerformanceProcessSample {
-    # 退出与进程表采样并不同步；缺失样本不代表成功，必须继续等待原生句柄的实际退出码。
+    # Exit and process table sampling are not synchronized; a missing sample does not mean success, so keep waiting for the native handle's real exit code.
     param([int]$OwnedId, [double]$ElapsedMs)
     $owned = $null
     try {
@@ -242,7 +242,7 @@ function Get-PerformanceProcessSample {
 }
 
 function Get-RequiredNumber {
-    # 计数/序号必须是整数；毫秒 p95 与时间戳天然带小数，用 -AllowFractional 显式放行。
+    # Counts/ordinals must be integers; millisecond p95 and timestamps naturally have fractions, explicitly allowed with -AllowFractional.
     # @author kongweiguang
     param($Object, [string]$Name, [bool]$AllowNegative = $false, [switch]$AllowFractional)
     if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name]) { throw "Missing numeric field: $Name" }
@@ -254,7 +254,7 @@ function Get-RequiredNumber {
 }
 
 function Get-RequiredBoolean {
-    # StrictMode 下缺失属性和字符串 "true" 都不能冒充真实布尔证据。
+    # Under StrictMode, neither missing properties nor the string "true" can pose as real boolean evidence.
     # @author kongweiguang
     param($Object, [string]$Name)
     if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name] -or $Object.PSObject.Properties[$Name].Value -isnot [bool]) { throw "Host list field '$Name' is missing or invalid." }
@@ -262,7 +262,7 @@ function Get-RequiredBoolean {
 }
 
 function Get-RequiredFiniteNumber {
-    # 几何字段允许 DPI 小数，但仍拒绝缺失、字符串、布尔、NaN 和非正值。
+    # Geometry fields allow DPI fractions but still reject missing, strings, booleans, NaN and non-positive values.
     # @author kongweiguang
     param($Object, [string]$Name)
     if ($null -eq $Object -or $null -eq $Object.PSObject.Properties[$Name]) { throw "Missing numeric field: $Name" }
@@ -274,7 +274,7 @@ function Get-RequiredFiniteNumber {
 }
 
 function Assert-RawFrameIntegrity {
-    # 整个采样窗和 journal 必须完整；任何丢失或异常都不能用某个交集样本掩盖。
+    # The whole sampling window and journal must be complete; no missing or abnormal sample can be masked by some intersection sample.
     # @author kongweiguang
     param($FrameReport)
     if ($null -eq $FrameReport -or $null -eq $FrameReport.PSObject.Properties['framePhases'] -or $null -eq $FrameReport.framePhases -or $null -eq $FrameReport.framePhases.PSObject.Properties['rawFrames'] -or $null -eq $FrameReport.framePhases.rawFrames) { throw 'Missing raw frame report.' }
@@ -312,7 +312,7 @@ function Assert-RawFrameIntegrity {
         if ($drawStart -gt $drawEnd -or $drawEnd -gt $presentStart -or $presentStart -gt $presentEnd -or $presentEnd -gt $endNs -or ($null -ne $previousEnd -and $presentEnd -lt $previousEnd)) { throw 'Raw frame timestamps are invalid or out of order.' }
         $previousEnd = $presentEnd
     }
-    # 墙钟可能被调整；端点不一致时拒绝，端点一致也不能证明中途没有往返跳变。
+    # Wall clock may be adjusted; reject when endpoints disagree, and agreeing endpoints still do not prove there was no round-trip jump in between.
     $driftMs = [math]::Abs(($endUnix - $origin) - $endNs / 1000000)
     $readDelayMs = ($originDelay + $endDelay) / 1000000
     if ($driftMs -gt ($readDelayMs + 2)) { throw 'Wall-clock and monotonic measurement windows disagree.' }
@@ -320,19 +320,19 @@ function Assert-RawFrameIntegrity {
 }
 
 function Get-HostListSummary {
-    # 验收源、分页、逐目标的真实构造行和实际采样窗均需一致，不能以滚动请求冒充可视结果。
+    # The acceptance source, pagination, per-target real constructed rows and actual sampling window must all agree; scrolling requests cannot pose as visible results.
     # @author kongweiguang
     param($List, $FrameReport)
     if ($null -eq $List -or $null -eq $List.fixture -or $List.fixture.fixtureId -cne 'host-list-100000-v1' -or $List.fixture.source -cne 'host-in-process' -or $List.fixture.externalPlugin -isnot [bool] -or $List.fixture.externalPlugin -or $List.fixture.pluginFactoryOrIpc -isnot [bool] -or $List.fixture.pluginFactoryOrIpc -or $List.fixture.phase -cne 'open' -or [string]::IsNullOrWhiteSpace($List.fixture.instance)) { throw 'Host list fixture identity or lifecycle is invalid.' }
     $visibilityProperty = $List.fixture.PSObject.Properties['visibility']
     $visibility = if ($null -ne $visibilityProperty) { $visibilityProperty.Value } else { $null }
-    # 私有桌面可能报告 inactive，因此 focused 可能为 false；内容可见仍必须是真实通知，
-    # 实际渲染由每个目标行的 visible range 证据单独成立。
+    # A private desktop may report inactive, so focused may be false; content visibility must still be a real notification,
+    # and actual rendering is established separately by each target row's visible range evidence.
     if ($null -eq $visibility -or !(Get-RequiredBoolean $visibility 'visible')) { throw 'Host list real visibility notification is missing or not visible.' }
     $focusedProperty = $visibility.PSObject.Properties['focused']
     $visibilityFocused = if ($null -ne $focusedProperty -and $focusedProperty.Value -is [bool]) { [bool]$focusedProperty.Value } else { $null }
     if ((Get-RequiredNumber $List 'sweepTargets') -ne 500 -or (Get-RequiredNumber $List 'roundtripTargets') -ne 15) { throw 'Host list target counts are invalid.' }
-    # 固定节奏必须由采样预算推导并显式记录；脚本不自行选择间隔，也不接受缺失的计划字段。
+    # Fixed pacing must be derived from the sampling budget and recorded explicitly; the script does not choose intervals itself and rejects missing plan fields.
     $intervalMs = Get-RequiredNumber $List 'scheduleIntervalMs'
     $lateToleranceMs = Get-RequiredNumber $List 'scheduleLateToleranceMs'
     if ($intervalMs -lt 55 -or $lateToleranceMs -gt 100 -or (Get-RequiredNumber $List 'scheduleSlots') -ne 515) { throw 'Host list sampling plan budget is invalid.' }
@@ -362,23 +362,23 @@ function Get-HostListSummary {
         $observation = $observations[$i]
         $expected = if ($i -lt 500) { ($i * 4096) % 100000 } else { $expectedRoundtrip[$i - 500] }
         $phase = if ($i -lt 500) { 'sweep' } else { 'roundtrip' }
-        # 相邻目标相同只能是原地空滚动，不能计入真实滚动次数。
+        # Identical adjacent targets can only be an in-place empty scroll and cannot count as a real scroll.
         if ($expected -eq $expectedPrevious) { throw 'Host list target sequence repeats an index without movement.' }
         $expectedPrevious = $expected
         $requested = Get-RequiredNumber $observation 'requestedNs'; $observed = Get-RequiredNumber $observation 'observedNs'
         if ((Get-RequiredNumber $observation 'index') -ne $expected -or $observation.phase -cne $phase -or $requested -lt $previous -or $observed -lt $requested -or $observed -gt ($elapsed + 1) * 1000000) { throw 'Host list scroll order or timing is invalid.' }
-        # 槽号、计划时刻和实际请求共同证明既没有跳步/重复，也没有在等待后集中补发。
+        # Slot number, planned time and actual request together prove no skipped/duplicate slots and no concentrated catch-up sends after waiting.
         if ((Get-RequiredNumber $observation 'slot') -ne $i) { throw 'Host list sampling slot was skipped, duplicated or reordered.' }
         $planned = Get-RequiredNumber $observation 'plannedNs'
         $expectedPlanned = $i * $intervalNs
         if ($planned -ne $expectedPlanned) { throw 'Host list sampling plan differs from the recorded interval.' }
         $late = $requested - $planned
         $recordedLate = Get-RequiredNumber $observation 'lateMs' -AllowFractional
-        # 单调时钟与调度器允许极小提前；明显早发仍拒绝。记录值与实测差同样受 2ms 上限。
+        # Monotonic clock and scheduler allow tiny early sends; clearly early sends are still rejected. The difference between recorded and measured values is also capped at 2ms.
         if ($late -lt -1000000 -or $late -gt ($lateToleranceNs + 1000000) -or [math]::Abs($recordedLate * 1000000 - $late) -gt 2000000) { throw 'Host list sampling request was late, early or misrecorded.' }
         if ($null -ne $previousRequested) {
             $gap = $requested - $previousRequested
-            # 容忍两端各自的抖动；零间隔或跨两槽的突发追赶都超出固定节奏范围。
+            # Tolerate jitter at both ends; zero intervals or bursts catching up across two slots both exceed the fixed pacing range.
             if ($gap -lt ($intervalNs - 2 * $lateToleranceNs - 1000000) -or $gap -gt ($intervalNs + 2 * $lateToleranceNs + 1000000)) { throw 'Host list sampling gap indicates a burst, skip or duplicate.' }
         }
         $previousRequested = $requested
@@ -405,11 +405,11 @@ function Get-HostListSummary {
     if ($null -eq $fontFamilyProperty -or [string]::IsNullOrWhiteSpace([string]$fontFamilyProperty.Value)) { throw 'Host list font family metadata is missing.' }
     $themeProperty = $metadata.PSObject.Properties['themeMode']
     if ($null -eq $themeProperty -or ($themeProperty.Value -cne 'light' -and $themeProperty.Value -cne 'dark')) { throw 'Host list theme identity is invalid.' }
-    # 私有桌面可能报告窗口非活动；这里只要求两项状态是真实布尔值并记录，
-    # 内容可见和实际渲染仍由列表 visible 与目标行证据单独成立。
+    # A private desktop may report an inactive window; here only require both states to be real booleans and record them,
+    # with content visibility and actual rendering still established separately by list visible and target row evidence.
     $windowVisible = Get-RequiredBoolean $metadata 'windowVisible'
     $windowActive = Get-RequiredBoolean $metadata 'windowActive'
-    # 激活耗时写入比较：3 插件启动天然晚于 0 组，只有实际耗时超过共享预留才是预算失败。
+    # Activation time enters the comparison: 3-plugin startup is naturally later than group 0; only actual time exceeding the shared reserve is a budget failure.
     $activationProperty = $List.PSObject.Properties['activation']
     if ($null -eq $activationProperty -or $null -eq $activationProperty.Value) { throw 'Host list activation evidence is missing.' }
     $activation = $activationProperty.Value
@@ -420,11 +420,11 @@ function Get-HostListSummary {
     $windowStateScopeProperty = $List.PSObject.Properties['windowStateScope']
     if ($null -eq $themeScopeProperty -or [string]::IsNullOrWhiteSpace([string]$themeScopeProperty.Value)) { throw 'Host list theme sampling scope is missing.' }
     if ($null -eq $windowStateScopeProperty -or [string]::IsNullOrWhiteSpace([string]$windowStateScopeProperty.Value)) { throw 'Host list window state sampling scope is missing.' }
-    # 目标序列由实际观测生成，跨轮比较的是记录而非夹具声明。
+    # The target sequence is generated from actual observations; cross-round comparison compares records, not fixture declarations.
     $sequence = ($observations | ForEach-Object { "$($_.phase):$($_.index)" }) -join ','
     $startNs = ($start - $clock.originUnixMs - $clock.alignmentMarginMs) * 1000000
     $endNs = ($end - $clock.originUnixMs + $clock.alignmentMarginMs) * 1000000
-    # 保留相对采样窗的位置，供跨轮校验是否在可比较的同一阶段执行。
+    # Keep the position relative to the sampling window for cross-round checks on whether the same comparable stage was executed.
     $startOffsetMs = $start - $clock.originUnixMs
     $endOffsetMs = $clock.endUnixMs - $end
     if ($null -eq $FrameReport.framePhases.journalFenceDirtyAtNs -or (Get-RequiredNumber $FrameReport.framePhases 'journalFenceDirtyAtNs' $true) -le $endNs) { throw 'Host list frame publication fence is incomplete.' }
@@ -446,8 +446,8 @@ function Get-HostListSummary {
 }
 
 function Assert-HostListComparison {
-    # 只有两轮实际记录的身份、显隐、主题、目标序列、绝对采样计划和采样窗相对位置一致才可比较；
-    # 任一计划、迟到、跳步、帧窗或实际节奏偏差都失败关闭，不能把追赶突发描述成固定速率。
+    # Only comparable when both rounds' actually recorded identity, visibility, theme, target sequence, absolute sampling plan and window-relative positions agree;
+    # any plan, lateness, skip, frame window or actual pacing deviation fails closed; catch-up bursts must not be described as a fixed rate.
     # @author kongweiguang
     param($Zero, $Three)
     if ($null -eq $Zero -or $null -eq $Three) { throw 'Host list comparison requires both observed summaries.' }
@@ -462,14 +462,14 @@ function Assert-HostListComparison {
     $zeroFont = Get-RequiredFiniteNumber $zeroMeta 'fontSize'
     $threeFont = Get-RequiredFiniteNumber $threeMeta 'fontSize'
     if ($zeroScale -ne $threeScale -or $zeroFont -ne $threeFont -or $zeroMeta.fontFamily -cne $threeMeta.fontFamily -or $zeroMeta.themeMode -cne $threeMeta.themeMode) { throw 'Host list DPI, font or theme differs between 0 and 3 external plugins.' }
-    # 私有桌面可能不把窗口标记为活动；只要求真实布尔值并保留两侧值，
-    # 不再把 active 当作可比前提，避免把私有桌面状态误报成采样失败。
+    # A private desktop may not mark the window active; only require real booleans and keep both sides' values,
+    # no longer treating active as a comparability precondition, avoiding misreporting private desktop state as sampling failure.
     $zeroWindowVisible = Get-RequiredBoolean $zeroMeta 'windowVisible'
     $threeWindowVisible = Get-RequiredBoolean $threeMeta 'windowVisible'
     $zeroWindowActive = Get-RequiredBoolean $zeroMeta 'windowActive'
     $threeWindowActive = Get-RequiredBoolean $threeMeta 'windowActive'
     if ([string]::IsNullOrWhiteSpace($Zero.targetSequence) -or $Zero.targetSequence -cne $Three.targetSequence) { throw 'Host list observed target sequence differs between 0 and 3 external plugins.' }
-    # 计划必须逐槽相同：间隔、容差、槽数以及每个计划时刻都来自同一预算公式。
+    # Plans must match slot by slot: interval, tolerance, slot count and each planned instant all come from the same budget formula.
     $zeroInterval = Get-RequiredNumber $Zero 'scheduleIntervalMs'
     $threeInterval = Get-RequiredNumber $Three 'scheduleIntervalMs'
     $zeroTolerance = Get-RequiredNumber $Zero 'scheduleLateToleranceMs'
@@ -483,12 +483,12 @@ function Assert-HostListComparison {
     for ($i = 0; $i -lt 515; $i++) {
         $zeroOffset = [double]$zeroOffsets[$i]
         $threeOffset = [double]$threeOffsets[$i]
-        # 与逐槽门禁一致，允许单调时钟/调度 1ms 内提前；明显早发仍拒绝。
+        # Consistent with the per-slot gate, allow 1ms early from monotonic clock/scheduling; clearly early sends are still rejected.
         if ($zeroOffset -lt $i * $intervalNs - 1000000 -or $zeroOffset -gt $i * $intervalNs + $zeroTolerance * 1000000 + 1000000 -or $threeOffset -lt $i * $intervalNs - 1000000 -or $threeOffset -gt $i * $intervalNs + $threeTolerance * 1000000 + 1000000) { throw 'Host list raw sampling offset is outside the recorded plan.' }
         $deviation = [math]::Abs($zeroOffset - $threeOffset)
         if ($deviation -gt $maxDeviationNs) { $maxDeviationNs = $deviation }
     }
-    # 两组实际请求时刻的相对偏差必须落在各自容差之内，否则不能声称同一目标节奏。
+    # The relative deviation of actual request instants between the two groups must stay within their own tolerances; otherwise the same target pacing cannot be claimed.
     if ($maxDeviationNs -gt (2 * $zeroTolerance + 2) * 1000000) { throw 'Host list observed pacing deviates beyond the shared plan tolerance.' }
     $zeroStart = Get-RequiredNumber $Zero 'startOffsetMs' -AllowFractional
     $threeStart = Get-RequiredNumber $Three 'startOffsetMs' -AllowFractional
@@ -496,22 +496,22 @@ function Assert-HostListComparison {
     $zeroElapsed = Get-RequiredNumber $Zero 'elapsedMs' -AllowFractional
     $threeElapsed = Get-RequiredNumber $Three 'elapsedMs' -AllowFractional
     $elapsedDelta = [math]::Abs($zeroElapsed - $threeElapsed)
-    # 3 插件激活天然让列表起点后移；先把实际激活耗时与共享预留比较，
-    # 超预留时明确报“激活超预算”，而不是让偏移门禁误报“采样窗不可比”。
+    # 3-plugin activation naturally shifts the list start later; first compare actual activation time against the shared reserve,
+    # and when over reserve explicitly report activation over budget instead of letting the offset gate misreport the sampling windows as incomparable.
     $zeroActivation = Get-RequiredNumber $Zero 'activationElapsedMs' -AllowFractional
     $threeActivation = Get-RequiredNumber $Three 'activationElapsedMs' -AllowFractional
     $zeroReserve = Get-RequiredNumber $Zero 'activationReserveMs'
     $threeReserve = Get-RequiredNumber $Three 'activationReserveMs'
     if ($zeroReserve -ne $threeReserve) { throw 'Host list activation reserve differs between 0 and 3 external plugins.' }
     if ($zeroActivation -gt $zeroReserve -or $threeActivation -gt $threeReserve) { throw "插件激活超预算：0 组 $zeroActivation ms / 3 组 $threeActivation ms，预留 $zeroReserve ms。" }
-    # 激活差是列表窗无法避免的启动偏移，可计入起点门禁；515 槽计划、
-    # 每槽节奏和列表持续时间仍必须一致，不能用激活差掩盖真实采样差异。
+    # The activation difference is an unavoidable startup offset of the list window and may enter the start gate; the 515-slot plan,
+    # per-slot pacing and list duration must still match, and the activation difference cannot mask real sampling differences.
     $activationDelta = [math]::Abs($threeActivation - $zeroActivation)
     $allowedOffsetDelta = 2000 + $activationDelta
     if ($offsetDelta -gt $allowedOffsetDelta -or $elapsedDelta -gt 2000) { throw 'Host list relative sampling windows differ beyond the activation-adjusted 2000 ms gate between cases.' }
     if ((Get-RequiredNumber $Zero 'frameOriginUnixMs' -AllowFractional) -ge (Get-RequiredNumber $Zero 'frameEndUnixMs' -AllowFractional) -or (Get-RequiredNumber $Three 'frameOriginUnixMs' -AllowFractional) -ge (Get-RequiredNumber $Three 'frameEndUnixMs' -AllowFractional)) { throw 'Host list frame window is missing or invalid.' }
     if ((Get-RequiredNumber $Zero 'frameCount') -le 0 -or (Get-RequiredNumber $Three 'frameCount') -le 0) { throw 'Host list case has no frames inside its observed interval.' }
-    # 可比条件满足后才计算同口径 p95；没有用户确认的预算，只给原值、差值和适用时的比值。
+    # Compute same-basis p95 only after comparability holds; without a user-confirmed budget, give only raw values, differences and ratios where applicable.
     $zeroLatency = Get-RequiredNumber $Zero 'invalidationToPresentP95Ms' -AllowFractional
     $threeLatency = Get-RequiredNumber $Three 'invalidationToPresentP95Ms' -AllowFractional
     $zeroDraw = Get-RequiredNumber $Zero 'drawP95Ms' -AllowFractional
@@ -559,14 +559,14 @@ function Assert-HostListComparison {
 }
 
 function Get-PluginProcessEvidence {
-    # 列表帧必须由同窗真实进程负载支撑；只用外部插件宿主进程，不从报告字段推断。
+    # List frames must be backed by real same-window process load; use only external plugin host processes, never inferring from report fields.
     # @author kongweiguang
     param($TreeSamples, $ListSummary, [int]$Expected)
     if ($null -eq $ListSummary) { throw 'Plugin process evidence requires the host list summary.' }
     $start = Get-RequiredNumber $ListSummary 'startedUnixMs' -AllowFractional
     $end = Get-RequiredNumber $ListSummary 'finishedUnixMs' -AllowFractional
     if ($end -le $start) { throw 'Host list window for plugin process evidence is invalid.' }
-    # 只接受采样时刻真正落在列表窗内的进程树快照；窗外样本不能证明同窗负载。
+    # Accept only process tree snapshots whose sampling instants actually fall inside the list window; samples outside cannot prove same-window load.
     $inside = @($TreeSamples | Where-Object { $null -ne $_.unixMs -and [double]$_.unixMs -ge $start -and [double]$_.unixMs -le $end })
     if ($inside.Count -eq 0) { throw 'No process tree sample intersects the host list window.' }
     $hostCount = {
@@ -578,18 +578,18 @@ function Get-PluginProcessEvidence {
     $minHosts = ($counts | Measure-Object -Minimum).Minimum
     $maxHosts = ($counts | Measure-Object -Maximum).Maximum
     if ($Expected -eq 0) {
-        # 0 组没有外部插件：仍要求窗口内有进程树样本，并确认没有插件宿主混入该负载。
+        # Group 0 has no external plugins: still require process tree samples inside the window and confirm no plugin host mixes into that load.
         if ($maxHosts -ne 0) { throw 'Zero-plugin case ran plugin sidecar processes during the host list window.' }
         return [pscustomobject][ordered]@{ expected = 0; applicable = $false; status = 'not-applicable'; reason = 'no external plugins are declared for this case'; samplesInWindow = $inside.Count; pluginSidecarProcessesMin = 0; pluginSidecarProcessesMax = 0; windowStartUnixMs = $start; windowEndUnixMs = $end; fieldMeaning = 'idle resident plugin sidecar process count in periodic process-tree samples; not plugin RPC concurrency or per-request load' }
     }
     if ($Expected -ne 3) { throw 'Plugin process evidence requires an explicit 0 or 3 plugin expectation.' }
-    # 窗口内每个进程树样本都必须含 3 个宿主进程；只看首末会漏掉中途退出或重启。
+    # Every process tree sample inside the window must contain 3 host processes; checking only first and last misses exits or restarts midway.
     if ($minHosts -lt 3) { throw 'Three live plugin sidecar processes were not present across every process tree sample inside the host list window.' }
     return [pscustomobject][ordered]@{ expected = 3; applicable = $true; status = 'observed'; reason = 'every process tree sample inside the host list window contains three plugin sidecar processes'; samplesInWindow = $inside.Count; pluginSidecarProcessesMin = $minHosts; pluginSidecarProcessesMax = $maxHosts; firstSampleUnixMs = [double]$ordered[0].unixMs; lastSampleUnixMs = [double]$ordered[-1].unixMs; windowStartUnixMs = $start; windowEndUnixMs = $end; fieldMeaning = 'idle resident plugin sidecar process count in periodic process-tree samples; not plugin RPC concurrency or per-request load' }
 }
 
 function Assert-ListLoadComparison {
-    # 负载可比性独立于采样计划：0 组必须无插件进程，3 组必须在列表窗内确有 3 个宿主进程。
+    # Load comparability is independent of the sampling plan: group 0 must have no plugin processes, group 3 must really have 3 host processes in the list window.
     # @author kongweiguang
     param($Zero, $Three)
     if ($null -eq $Zero -or $null -eq $Three) { throw 'List load comparison requires both process evidence records.' }
@@ -604,7 +604,7 @@ function Assert-ListLoadComparison {
 }
 
 function Get-StartupMemoryComparison {
-    # 启动与内存只有同启动器、同轮询口径的描述性对照；没有确认预算就不制造通过/失败结论。
+    # Startup and memory are only descriptive comparisons under the same launcher and polling basis; without a confirmed budget no pass/fail conclusion is invented.
     # @author kongweiguang
     param($ZeroCase, $ThreeCase)
     if ($null -eq $ZeroCase -or $null -eq $ThreeCase) { throw 'Startup and memory comparison requires both case results.' }
@@ -630,7 +630,7 @@ function Get-StartupMemoryComparison {
 }
 
 function Get-FloodComparison {
-    # 0 组不声明外部插件，因此没有洪泛基线；保留三组原始值并明确不可比，不用零值补造。
+    # Group 0 declares no external plugins, so it has no flood baseline; keep group 3 raw values and mark them incomparable, without padding with zeros.
     # @author kongweiguang
     param($ZeroCase, $ThreeCase)
     if ($null -eq $ZeroCase -or $null -eq $ThreeCase) { throw 'Flood comparison requires both case results.' }
@@ -645,7 +645,7 @@ function Get-FloodComparison {
 }
 
 function Get-StressFrameSummary {
-    # 仅从同一原始帧计算首次失效到平台调用返回；边界外晚回帧仍须计入。
+    # Compute first failure to platform call return only from the same raw frames; late-returning frames outside the boundary must still count.
     # @author kongweiguang
     param($FrameReport, $Data)
     $clock = Assert-RawFrameIntegrity $FrameReport
@@ -655,7 +655,7 @@ function Get-StressFrameSummary {
     $margin = $clock.alignmentMarginMs
     if ($start -le 0 -or $sendEnd -le $start -or $completionEnd -lt $sendEnd) { throw 'Invalid plugin flood window.' }
     if ($start -lt ($clock.originUnixMs + $margin) -or $completionEnd -gt ($clock.endUnixMs - $margin)) { throw 'Complete plugin flood and acknowledgement window was not captured.' }
-    # 扩大而非裁掉模糊边界，以免少算真实洪泛时失效或发送结束后才返回的慢帧。
+    # Widen rather than trim ambiguous boundaries, so real flood failures or slow frames returning after sending ends are not undercounted.
     $startNs = ($start - $clock.originUnixMs - $margin) * 1000000
     $endNs = ($sendEnd - $clock.originUnixMs + $margin) * 1000000
     if ($endNs -le $startNs) { throw 'Plugin send window is invalid after clock alignment.' }
@@ -692,7 +692,7 @@ function Get-StressFrameSummary {
 }
 
 function Get-FloodThroughput {
-    # 确认吞吐包含最后一个 ACK 的等待时间，失败或未达到 1000/s 不得被视为验收通过。
+    # Confirm throughput includes waiting for the last ACK; failure or not reaching 1000/s must not be accepted as passing.
     # @author kongweiguang
     param($Data)
     if ($null -eq $Data -or $null -eq $Data.PSObject.Properties['done'] -or $Data.done -isnot [bool] -or !$Data.done -or $null -eq $Data.PSObject.Properties['completed'] -or $Data.completed -isnot [bool] -or !$Data.completed) { throw 'Plugin flood completion is missing or invalid.' }
@@ -708,8 +708,8 @@ function Get-FloodThroughput {
     $sendEnd = Get-RequiredNumber $Data 'send_finished_unix_ms' -AllowFractional
     $completionEnd = Get-RequiredNumber $Data 'finished_unix_ms' -AllowFractional
     if ($start -le 0 -or $attempted -le 0 -or $seq -le 0 -or $sendElapsed -le 0 -or $completionElapsed -lt $sendElapsed -or $completionEnd - $start -ne $completionElapsed -or $sendEnd - $start -ne $sendElapsed -or $acknowledged -ne $attempted -or $inFlight -ne 0 -or $failed -ne 0) { throw 'Plugin flood did not complete with consistent send and acknowledgement timestamps.' }
-    # 发送窗和尝试次数必须达到 fixture 声明的持续负载语义；高瞬时速率的短 burst
-    # 不能证明 12 秒持续洪泛，也不能与接收确认吞吐混为一谈。
+    # The send window and attempt count must meet the fixture's declared sustained-load semantics; a short burst with high instantaneous rate
+    # cannot prove a 12-second sustained flood, nor be conflated with receive-acknowledgement throughput.
     if ($attempted -lt $FloodMinimumAttempts) { throw "Plugin flood attempted only $attempted updates; sustained load requires at least $FloodMinimumAttempts." }
     if ($sendElapsed -lt $FloodMinimumSendMs) { throw "Plugin flood send window is $sendElapsed ms; sustained load requires at least $FloodMinimumSendMs ms and rejects short bursts." }
     $attemptRate = $attempted * 1000 / $sendElapsed
@@ -718,14 +718,14 @@ function Get-FloodThroughput {
 }
 
 function Assert-FloodThroughput {
-    # 将实际 ACK 速率作为硬门禁；目标值只作比较，不作为实测。
+    # Use the actual ACK rate as a hard gate; the target value is only for comparison, not as a measurement.
     # @author kongweiguang
     param($Throughput)
     if ($null -eq $Throughput -or $Throughput.targetAchieved -isnot [bool] -or !$Throughput.targetAchieved) { throw 'Acknowledged plugin flood throughput is below 1000 per second.' }
 }
 
 function Close-PerformanceProcess {
-    # 即使 Job 查询或终止失败也继续尝试释放，任何错误都保留且不能声称已回收。
+    # Keep trying to release even if Job query or termination fails; every error is kept and release must not be claimed.
     # @author kongweiguang
     param($Native, [bool]$Failed)
     $errors = [Collections.Generic.List[string]]::new()
@@ -754,7 +754,7 @@ function Close-PerformanceProcess {
                 if (!$jobCleared) { $errors.Add('Owned Job still has running descendants.') }
             } catch { $errors.Add("Final Job query failed: $($_.Exception.Message)") }
         } else {
-            # 正常退出及 Job 归零已由调用方在进入此分支前按原生句柄确认。
+            # Normal exit and Job reaching zero were already confirmed by the caller via the native handle before entering this branch.
             $processExited = $true; $jobCleared = $true
         }
     } catch {
@@ -770,7 +770,7 @@ function Close-PerformanceProcess {
 }
 
 function Invoke-PerformanceCase {
-    # 两组各用独立配置与 Job；只有正式退出、后代归零并回读报告后才交付成功结果。
+    # The two groups each use their own config and Job; deliver a success result only after formal exit, descendants reaching zero and report readback.
     # @author kongweiguang
     param([string]$Name, [string]$Template, [int]$Expected)
     $case = Join-Path $output $Name
@@ -854,7 +854,7 @@ function Invoke-PerformanceCase {
         $readyIds = @($workload.data.pluginsReady | ForEach-Object { $_.plugin } | Sort-Object)
         if (($enabledIds -join "`n") -cne ($readyIds -join "`n") -or ($loadedIds -join "`n") -cne ($readyIds -join "`n")) { throw 'Enabled, loaded and activated external plugin identities differ.' }
         $result.hostListSummary = Get-HostListSummary $workload.data.hostList $frameReport
-        # 列表窗内必须有同窗真实进程证据；3 组缺证据即失败关闭，0 组明确记录不可适用。
+        # The list window must have same-window real process evidence; group 3 fails closed when evidence is missing, group 0 explicitly records not applicable.
         $result.pluginProcessEvidence = Get-PluginProcessEvidence $treeSamples $result.hostListSummary $Expected
         if ($Expected -eq 3) {
             $data = $workload.data.renderer.data
@@ -900,9 +900,9 @@ foreach ($template in @($empty, $three)) {
     if ($output.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Output directory must not be inside a template.' }
 }
 if ($TimeoutSeconds -le $WarmupSeconds + $DurationSeconds) { throw 'Timeout must exceed the warmup and measurement interval.' }
-# 运行前用与桌面端相同的预算公式拒绝不足时长，避免激活或洪泛把列表采样挤出帧窗。
+# Reject insufficient duration before the run with the same budget formula as the desktop side, avoiding activation or flooding pushing list sampling out of the frame window.
 Assert-PerformanceBudget $DurationSeconds $WarmupSeconds
-# 两个模板必须先满足窗口几何、主题和字体一致；不在启动后才发现不可比。
+# The two templates must first match in window geometry, theme and font; incomparability must not be discovered only after launch.
 $templateParity = Assert-PerformanceTemplateParity $empty $three
 Get-PluginState $empty 0 | Out-Null
 Get-PluginState $three 3 | Out-Null
@@ -923,18 +923,18 @@ $saved = @{}; foreach ($name in $names) { $saved[$name] = [Environment]::GetEnvi
 try {
     Invoke-PerformanceCase 'no-plugins' $empty 0
     Invoke-PerformanceCase 'three-plugins' $three 3
-    # 两轮应保持相同 viewport、缩放、字体、目标序列和绝对采样计划；跨轮比较同时核对逐槽实际请求偏差。
+    # Both rounds must keep the same viewport, scale, font, target sequence and absolute sampling plan; cross-round comparison also checks per-slot actual request deviation.
     $zeroCase = Get-Content -Raw -LiteralPath (Join-Path $output 'no-plugins/result.json') | ConvertFrom-Json
     $threeCase = Get-Content -Raw -LiteralPath (Join-Path $output 'three-plugins/result.json') | ConvertFrom-Json
     $zero = $zeroCase.hostListSummary
     $threeResult = $threeCase.hostListSummary
     $comparison = Assert-HostListComparison $zero $threeResult
-    # 计划可比与负载可比分开：pacingComparable 只描述 515 槽计划，loadComparable 证明
-    # 3 插件进程确实在列表窗内运行而 0 组没有插件进程。
+    # Plan comparability and load comparability are separate: pacingComparable only describes the 515-slot plan, loadComparable proves
+    # 3 plugin processes actually run inside the list window while group 0 has none.
     $load = Assert-ListLoadComparison $zeroCase.pluginProcessEvidence $threeCase.pluginProcessEvidence
     $comparison['loadComparable'] = $load.comparable
     $comparison['loadComparison'] = $load
-    # 启动/内存只给同口径描述值；0 组没有洪泛，三组原始值保留但明确不可比。
+    # Startup/memory only give same-basis descriptive values; group 0 has no flood, group 3 raw values are kept but explicitly incomparable.
     $startupMemory = Get-StartupMemoryComparison $zeroCase $threeCase
     $flood = Get-FloodComparison $zeroCase $threeCase
     [ordered]@{

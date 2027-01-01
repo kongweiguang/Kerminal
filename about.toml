@@ -1,9 +1,9 @@
 # @author kongweiguang
-# cargo-about 只选择经过审查的许可证；未识别或未批准的表达式必须阻断报告生成。
-# 下列四项同样是已审查的宽松许可证，仅因个别依赖引入才加入全局接受集：
+# cargo-about only selects reviewed licenses; unrecognized or unapproved expressions must block report generation.
+# The following four entries are also reviewed permissive licenses, accepted globally only because individual dependencies pull them in:
 #   MIT-0（borrow-or-share）、Apache-2.0 WITH LLVM-exception（target-lexicon）、
-#   CDLA-Permissive-2.0（webpki-roots）、BSL-1.0（xxhash-rust，经 notify 9 / gpui-component 引入）。
-# 新增条目仍须逐项核对来源后再放行。
+#   CDLA-Permissive-2.0 (webpki-roots), BSL-1.0 (xxhash-rust, pulled in via notify 9 / gpui-component).
+# New entries still require item-by-item source verification before being allowed.
 
 accepted = [
     "Apache-2.0",
@@ -34,8 +34,8 @@ ignore-build-dependencies = false
 ignore-dev-dependencies = true
 ignore-transitive-dependencies = false
 
-# 工作区自身的 crate 与根项目采用相同 GPL 版本，单独按名称放行，
-# 不把 GPL 加入第三方依赖的全局接受集。
+# The workspace's own crates and the root project use the same GPL version, allowed by name;
+# GPL is not added to the global acceptance set for third-party dependencies.
 [kerminal-domain]
 accepted = ["GPL-3.0-or-later"]
 
@@ -60,7 +60,7 @@ accepted = ["GPL-3.0-or-later"]
 [xtask]
 accepted = ["GPL-3.0-or-later"]
 
-# 插件 SDK 的三个 crate 同属本仓库、与主工作区共用 GPL 版本，按名称放行而不放宽第三方全局规则。
+# The three plugin SDK crates belong to this repository and share the workspace GPL version; allow them by name without relaxing the third-party global rule.
 [kerminal-plugin-protocol]
 accepted = ["GPL-3.0-or-later"]
 
