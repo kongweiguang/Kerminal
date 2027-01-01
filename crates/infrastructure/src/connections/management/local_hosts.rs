@@ -91,9 +91,11 @@ impl HostConfigurationRepository {
     /// 同一目录中任何损坏条目都必须显式失败；命中内存索引时直接返回本地投影。
     ///
     /// @author kongweiguang
-    pub(super) async fn list_local_host_records(&self) -> AppResult<Vec<ManagedLocalHost>> {
+    pub(super) async fn list_local_host_records(
+        &self,
+    ) -> AppResult<std::sync::Arc<[ManagedLocalHost]>> {
         let cached = self.cached_host_catalog().await?;
-        Ok(cached.snapshot.local_hosts().to_vec())
+        Ok(std::sync::Arc::clone(&cached.snapshot.local_hosts))
     }
 
     /// 按主机 ID 分流本地和远程文档，远程条目不能被本地启动路径误用。

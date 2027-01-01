@@ -342,7 +342,7 @@ impl HostManagementRepository for AcceptanceHostManagementRepository {
     }
 
     /// 返回任务私有 HostId 对应的策略快照，不提供系统配置或用户数据。
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
+    async fn list_hosts(&self) -> AppResult<std::sync::Arc<[ManagedHost]>> {
         Ok(self.hosts.read().await.values().cloned().collect())
     }
 

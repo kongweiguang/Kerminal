@@ -9,10 +9,12 @@ use kerminal_infrastructure::{
 };
 use kerminal_plugin_protocol::Platform;
 
-/// 启动快照在迁移前创建状态文件；迁移后应保留原字节，随后重复启动仍能使用该状态。
+/// 先初始化当前格式根，再执行插件启动快照；重复启动与幂等 precheck 均保留状态原文。
 #[test]
 fn first_plugin_boot_does_not_block_fresh_root_migration() {
     let root = tempfile::tempdir().expect("隔离数据根");
+    let migration = FileDataMigrationRepository::new(root.path());
+    migration.migrate().expect("先初始化当前格式标记");
     let store = PluginStore::new(StorageCoordinator::new(root.path())).expect("插件存储");
     let validator = ProtocolBootValidator {
         host_api: "1.0.0".into(),
@@ -29,14 +31,13 @@ fn first_plugin_boot_does_not_block_fresh_root_migration() {
         .expect("冻结目录");
     let state_path = root.path().join("plugins/state.toml");
     let before = std::fs::read(&state_path).expect("插件状态原文");
-    let migration = FileDataMigrationRepository::new(root.path());
-    assert_ne!(
-        migration.inspect().expect("只读预检").readiness,
-        DataMigrationReadiness::Blocked
-    );
-    migration.migrate().expect("正常初始化格式标记");
     assert_eq!(
-        migration.inspect().expect("迁移后预检").readiness,
+        migration.inspect().expect("只读预检").readiness,
+        DataMigrationReadiness::Current
+    );
+    migration.migrate().expect("当前根幂等维护");
+    assert_eq!(
+        migration.inspect().expect("维护后预检").readiness,
         DataMigrationReadiness::Current
     );
     assert_eq!(

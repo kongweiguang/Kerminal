@@ -186,9 +186,9 @@ impl HostConfigurationRepository {
     /// 列表逐项校验外部编辑；命中写穿内存索引时直接返回扩展主机投影。
     ///
     /// @author kongweiguang
-    pub(super) async fn list_plugin_host_records(&self) -> AppResult<Vec<PluginHost>> {
+    pub(super) async fn list_plugin_host_records(&self) -> AppResult<std::sync::Arc<[PluginHost]>> {
         let cached = self.cached_host_catalog().await?;
-        Ok(cached.snapshot.plugin_hosts().to_vec())
+        Ok(std::sync::Arc::clone(&cached.snapshot.plugin_hosts))
     }
 
     /// 以主机 ID 精确回读，其他类型不会被解释为扩展主机。

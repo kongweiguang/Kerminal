@@ -115,23 +115,23 @@ async fn configuration_index_stays_consistent_across_write_through_mutations() {
     assert_eq!(listed[0].name, "Indexed Host");
     let catalog = repo.list_catalog().await.expect("读取目录");
     assert_eq!(catalog.hosts.len(), 1);
-    let snap_a = repo.list_catalog_arc().await.expect("零克隆读取目录 A");
-    let snap_b = repo.list_catalog_arc().await.expect("零克隆读取目录 B");
+    let snap_a = repo.list_catalog().await.expect("零克隆读取目录 A");
+    let snap_b = repo.list_catalog().await.expect("零克隆读取目录 B");
     assert!(
         std::sync::Arc::ptr_eq(&snap_a, &snap_b),
         "稳态连续读取必须零克隆复用同一 Arc<HostCatalogSnapshot>"
     );
-    let hosts_arc = repo.list_hosts_arc().await.expect("零克隆读取远程切片");
+    let hosts_arc = repo.list_hosts().await.expect("零克隆读取远程切片");
     assert_eq!(hosts_arc.len(), 1);
     assert_eq!(hosts_arc[0].name, "Indexed Host");
     assert!(
-        repo.list_local_hosts_arc()
+        repo.list_local_hosts()
             .await
             .expect("零克隆本地")
             .is_empty()
     );
     assert!(
-        repo.list_plugin_hosts_arc()
+        repo.list_plugin_hosts()
             .await
             .expect("零克隆插件")
             .is_empty()

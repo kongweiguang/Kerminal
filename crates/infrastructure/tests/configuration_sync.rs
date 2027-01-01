@@ -35,7 +35,7 @@ use kerminal_application::{
         WebDavBackendConfig,
     },
     connections::credentials::{CredentialService, CredentialVaultRepository},
-    data_migration::{DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository},
+    data_migration::{DataMigrationReadiness, DataMigrationRepository},
 };
 use kerminal_domain::{
     connections::credentials::{
@@ -1196,34 +1196,23 @@ async fn contract_4_with_legacy_git_migrates_to_contract_5_and_preserves_git_dir
     let repo = FileDataMigrationRepository::new(root).with_host_types(catalog);
 
     let inspection = repo.inspect().expect("契约 4 预检");
-    assert_eq!(inspection.readiness, DataMigrationReadiness::Legacy);
+    assert_eq!(inspection.readiness, DataMigrationReadiness::Blocked);
     assert_eq!(inspection.migration_contract, Some(4));
-
-    let report = repo.migrate().expect("执行契约 4 -> 5 迁移");
-    assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
-
-    // 验证：原有 .git/ 与业务主机完整保留，同时生成一次性老 Git 过渡提示且 marker 升至契约 5
+    assert!(
+        inspection.requires_recovery(),
+        "旧契约 4 根必须进入受保护恢复窗口，不得自动改写"
+    );
+    assert!(repo.migrate().is_err(), "旧契约 4 根不得自动升级");
+    // 原有 .git/ 与业务主机完整保留，不作删除或改写。
     assert!(
         root.join(".git/HEAD").exists(),
         "绝不能删除用户原有的 .git 目录"
     );
     assert!(root.join("hosts/legacy-1.toml").exists());
-    assert!(root.join("sync/legacy-git-notice.json").exists());
-    let marker = fs::read_to_string(root.join(".kerminal-format.toml")).expect("读取新标记");
-    assert!(marker.contains("migration_contract = 5"));
-
-    let configuration = ConfigurationStore::initialize(root).expect("迁移后正常初始化仓储");
-    let vault = VaultStore::open(configuration.storage_coordinator());
-    let sync = ConfigurationSyncService::new(Arc::new(EntitySyncRepository::for_isolated_tests(
-        configuration,
-        vault,
-    )));
-    let status = sync.status().await.expect("读取迁移后同步状态");
-    assert!(status.legacy_git_notice);
-    sync.dismiss_legacy_git_notice()
-        .await
-        .expect("关闭过渡提示");
-    assert!(!sync.status().await.expect("复查状态").legacy_git_notice);
+    assert_eq!(
+        fs::read_to_string(root.join(".kerminal-format.toml")).expect("读取原标记"),
+        marker_v4
+    );
 }
 
 #[tokio::test]

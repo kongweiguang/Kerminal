@@ -1,4 +1,8 @@
-//! `.kerminal-format.toml` 持久化数据代标记的严格读写规则。
+//! `.kerminal-format.toml` 当前格式标记的严格只读校验与初始化写入。
+//!
+//! 只接受当前格式（`data_format = 4`, `migration_contract = 5`）；任何旧版本、未来版本
+//! （含超出 `u32::MAX` 的原始十进制赋值）、损坏或超大标记都会 fail closed 并保护原根，
+//! 绝不覆盖用户数据。
 //!
 //! @author kongweiguang
 
@@ -14,40 +18,31 @@ use serde::{Deserialize, Serialize};
 pub(super) const MARKER_FILE_NAME: &str = ".kerminal-format.toml";
 pub(super) const CURRENT_DATA_FORMAT: u32 = 4;
 pub(super) const CURRENT_MIGRATION_CONTRACT: u32 = 5;
-/// 契约 4 为旧版 Git CLI 同步时代的最后契约，升级到契约 5 时自动检测老 `.git/` 并写入一次性过渡提示。
-pub(super) const LEGACY_GIT_SYNC_MIGRATION_CONTRACT: u32 = 4;
-/// 契约 3 首次完成 Profile 与独立本地主机的拆分，后续升级不得重新创建已删除的快照。
-pub(super) const PROFILE_HOST_SPLIT_CONTRACT: u32 = 3;
-/// 契约 3 已发布的独立文件标签仍需保留精确 journal 摘要，再进入聚合迁移。
-pub(super) const FILE_TABS_MIGRATION_CONTRACT: u32 = 3;
-pub(super) const PREVIOUS_MIGRATION_CONTRACT: u32 = 2;
-pub(super) const EARLIEST_MIGRATION_CONTRACT: u32 = 1;
 const MAX_MARKER_BYTES: u64 = 4 * 1024;
-/// 超大 marker 只读取有限前缀用于诊断版本号，绝不把完整未知内容当作可迁移输入。
+/// 超大 marker 只读取有限前缀用于诊断版本号，绝不把未知内容当作可覆盖输入。
 const MAX_MARKER_PROBE_BYTES: u64 = 64 * 1024;
 
-/// 只为明确已发布的同代契约开放显式升级，保留版本以核对原 journal 的恢复目标。
+/// 严格数据代标记分类；除 `Missing` 与 `Current` 外一律进入受保护恢复窗口。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum MarkerRead {
     Missing,
     Current,
-    PreviousSupported(u32),
     Blocked(DataMigrationBlocker),
 }
 
-/// 从 marker 原文尽力提取的整数代信息；只在诊断 DTO 使用，不参与安全判定。
+/// 从 marker 原文尽力提取的整数代信息，仅供恢复窗口诊断展示。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct MarkerFields {
     pub data_format: Option<u32>,
     pub migration_contract: Option<u32>,
 }
 
-/// 同时返回严格分类与可见版本号，使未来格式在恢复窗口中不丢失检测值。
+/// 同时返回严格分类与可见版本号，使未来或不受支持格式在恢复窗口保留检测值。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MarkerReadDetails {
     pub state: MarkerRead,
     pub fields: MarkerFields,
-    /// true 表示 marker 超过安全读取上限，必须进入 RootProtected 恢复窗口，绝不能自动隔离。
+    /// `true` 表示 marker 超过安全读取上限，必须保留原根进入 `RootProtected` 恢复窗口。
     pub protected_unclassifiable: bool,
 }
 
@@ -58,12 +53,7 @@ struct FormatMarker {
     migration_contract: u32,
 }
 
-/// 只从普通小文件读取 marker，避免跟随链接、读取无界内容或接受未来字段后误写。
-pub(super) fn read_marker(root: &Path) -> AppResult<MarkerRead> {
-    Ok(read_marker_detailed(root)?.state)
-}
-
-/// 读取 marker 原文并同时保留可见版本号，供恢复窗口展示降级边界。
+/// 只从普通小文件读取 marker 并保留可见版本号，绝不跟随链接或读取无界内容。
 ///
 /// @author kongweiguang
 pub(super) fn read_marker_detailed(root: &Path) -> AppResult<MarkerReadDetails> {
@@ -85,14 +75,9 @@ pub(super) fn read_marker_detailed(root: &Path) -> AppResult<MarkerReadDetails> 
         }
     };
     if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Ok(MarkerReadDetails {
-            state: MarkerRead::Blocked(DataMigrationBlocker::MarkerCorrupt),
-            fields: MarkerFields::default(),
-            protected_unclassifiable: false,
-        });
+        return Ok(corrupt_marker());
     }
     if metadata.len() > MAX_MARKER_BYTES {
-        // 超大 marker 可能是未来版本附加了元数据；不能按损坏自动隔离，必须保留原根进入恢复窗口。
         let file = fs::File::open(&path).map_err(|source| {
             AppError::infrastructure_with_source("读取用户数据格式标记失败", source)
         })?;
@@ -114,19 +99,10 @@ pub(super) fn read_marker_detailed(root: &Path) -> AppResult<MarkerReadDetails> 
     classify_marker_bytes_detailed(&bytes)
 }
 
-/// 只接受完整的两个字段；已知契约 1、2、3 只进入迁移，不成为业务 reader 的兼容分支。
-/// 未来版本判断必须先于 deny_unknown_fields，避免新版本新增字段被误报为损坏而阻断降级选择。
-///
-/// @author kongweiguang
-pub(super) fn classify_marker_bytes(bytes: &[u8]) -> AppResult<MarkerRead> {
-    Ok(classify_marker_bytes_detailed(bytes)?.state)
-}
-
-/// 先探测未来版本号，再做严格字段校验；非 UTF-8 与非法 TOML 都按损坏隔离。
+/// 先探测未来版本号（避免新版本新增字段被 `deny_unknown_fields` 误报为损坏），再做严格字段校验。
 ///
 /// @author kongweiguang
 pub(super) fn classify_marker_bytes_detailed(bytes: &[u8]) -> AppResult<MarkerReadDetails> {
-    // 所有入口都执行同一大小门禁，避免 journal/CAS 调用绕过文件读取路径接受超大 marker。
     if bytes.len() as u64 > MAX_MARKER_BYTES {
         let probe_len = bytes
             .len()
@@ -137,9 +113,8 @@ pub(super) fn classify_marker_bytes_detailed(bytes: &[u8]) -> AppResult<MarkerRe
             protected_unclassifiable: true,
         });
     }
-    let text = match std::str::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(_) => return Ok(corrupt_marker()),
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Ok(corrupt_marker());
     };
     let value: toml::Value = match toml::from_str(text) {
         Ok(value) => value,
@@ -170,38 +145,27 @@ pub(super) fn classify_marker_bytes_detailed(bytes: &[u8]) -> AppResult<MarkerRe
         && migration_contract > i64::from(CURRENT_MIGRATION_CONTRACT)
     {
         return Ok(MarkerReadDetails {
-            state: MarkerRead::Blocked(DataMigrationBlocker::FutureMigrationContract {
-                migration_contract: saturate_u32(migration_contract),
+            state: MarkerRead::Blocked(DataMigrationBlocker::FutureDataFormat {
+                data_format: saturate_u32(
+                    data_format_raw.unwrap_or(i64::from(CURRENT_DATA_FORMAT)),
+                ),
             }),
             fields,
             protected_unclassifiable: false,
         });
     }
-    let marker = match toml::from_str::<FormatMarker>(text) {
-        Ok(marker) => marker,
-        Err(_) => {
-            return Ok(raw_future_marker(text).unwrap_or(MarkerReadDetails {
-                state: MarkerRead::Blocked(DataMigrationBlocker::MarkerCorrupt),
-                fields,
-                protected_unclassifiable: false,
-            }));
-        }
+    let Ok(marker) = toml::from_str::<FormatMarker>(text) else {
+        return Ok(raw_future_marker(text).unwrap_or(MarkerReadDetails {
+            state: MarkerRead::Blocked(DataMigrationBlocker::MarkerCorrupt),
+            fields,
+            protected_unclassifiable: false,
+        }));
     };
-    let state = if marker.data_format != CURRENT_DATA_FORMAT {
+    let state = if marker.data_format != CURRENT_DATA_FORMAT
+        || marker.migration_contract != CURRENT_MIGRATION_CONTRACT
+    {
         MarkerRead::Blocked(DataMigrationBlocker::UnsupportedDataFormat {
             data_format: marker.data_format,
-        })
-    } else if matches!(
-        marker.migration_contract,
-        EARLIEST_MIGRATION_CONTRACT
-            | PREVIOUS_MIGRATION_CONTRACT
-            | FILE_TABS_MIGRATION_CONTRACT
-            | LEGACY_GIT_SYNC_MIGRATION_CONTRACT
-    ) {
-        MarkerRead::PreviousSupported(marker.migration_contract)
-    } else if marker.migration_contract != CURRENT_MIGRATION_CONTRACT {
-        MarkerRead::Blocked(DataMigrationBlocker::UnsupportedMigrationContract {
-            migration_contract: marker.migration_contract,
         })
     } else {
         MarkerRead::Current
@@ -213,15 +177,23 @@ pub(super) fn classify_marker_bytes_detailed(bytes: &[u8]) -> AppResult<MarkerRe
     })
 }
 
+/// 生成当前格式的 `.kerminal-format.toml` 字节，只在初始化空根时原子写入。
+///
+/// @author kongweiguang
+pub(super) fn current_marker_bytes() -> Vec<u8> {
+    format!(
+        "data_format = {CURRENT_DATA_FORMAT}\nmigration_contract = {CURRENT_MIGRATION_CONTRACT}\n"
+    )
+    .into_bytes()
+}
+
 /// TOML 解析器拒绝超大整数时，仍从顶层原始赋值中保守识别未来版本。
-/// 只接受裸、双引号和单引号键；任意精度十进制比较避免 i64/u64 narrowing 溢出。
 fn raw_future_marker(text: &str) -> Option<MarkerReadDetails> {
     let mut fields = MarkerFields::default();
     let mut data_future = None;
     let mut contract_future = None;
     for line in text.lines() {
         let line = line.trim();
-        // 表头之后的键属于子表，不能冒充顶层 data_format/migration_contract。
         if line.starts_with('[') {
             break;
         }
@@ -256,8 +228,10 @@ fn raw_future_marker(text: &str) -> Option<MarkerReadDetails> {
     let state = if let Some(data_format) = data_future {
         MarkerRead::Blocked(DataMigrationBlocker::FutureDataFormat { data_format })
     } else {
-        let migration_contract = contract_future?;
-        MarkerRead::Blocked(DataMigrationBlocker::FutureMigrationContract { migration_contract })
+        let _ = contract_future?;
+        MarkerRead::Blocked(DataMigrationBlocker::FutureDataFormat {
+            data_format: fields.data_format.unwrap_or(CURRENT_DATA_FORMAT),
+        })
     };
     Some(MarkerReadDetails {
         state,
@@ -272,22 +246,22 @@ fn raw_assignment(line: &str) -> Option<(&str, &str)> {
     let mut escaped = false;
     for (index, byte) in line.bytes().enumerate() {
         match quote {
-            Some(34) => {
+            Some(b'"') => {
                 if escaped {
                     escaped = false;
-                } else if byte == 92 {
+                } else if byte == b'\\' {
                     escaped = true;
-                } else if byte == 34 {
+                } else if byte == b'"' {
                     quote = None;
                 }
             }
-            Some(39) => {
-                if byte == 39 {
+            Some(b'\'') => {
+                if byte == b'\'' {
                     quote = None;
                 }
             }
             _ => match byte {
-                34 | 39 => quote = Some(byte),
+                b'"' | b'\'' => quote = Some(byte),
                 b'=' => return Some((&line[..index], &line[index + 1..])),
                 b'#' => return None,
                 _ => {}
@@ -297,17 +271,12 @@ fn raw_assignment(line: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// 去掉键两端空白并解码受控键名；双引号键按 TOML basic-string 规则反转义。
-/// 仅精确匹配两个受控字段名，畸形引号键不参与未来版本比较。
+/// 解码受控键名；双引号键交给 TOML 解析器反转义以完整兼容 `\u`/`\U`。
 fn raw_key_name(raw: &str) -> Option<String> {
     let key = raw.trim();
     if key.len() >= 2 {
         let bytes = key.as_bytes();
-        let first = bytes[0];
-        let last = bytes[key.len() - 1];
-        if first == 34 && last == 34 {
-            // 用 TOML 自身解析带引号的键，覆盖 \u/\U 及基本字符串转义，
-            // 不自行实现不完整的 unescape。
+        if bytes[0] == b'"' && bytes[key.len() - 1] == b'"' {
             let value = toml::from_str::<toml::Value>(&format!("{key} = 0")).ok()?;
             let table = value.as_table()?;
             if table.len() != 1
@@ -317,18 +286,14 @@ fn raw_key_name(raw: &str) -> Option<String> {
             }
             return table.keys().next().cloned();
         }
-        if first == 39 && last == 39 {
+        if bytes[0] == b'\'' && bytes[key.len() - 1] == b'\'' {
             return Some(key[1..key.len() - 1].to_owned());
         }
     }
-    if key.is_empty() {
-        None
-    } else {
-        Some(key.to_owned())
-    }
+    (!key.is_empty()).then(|| key.to_owned())
 }
 
-/// 提取正整数的十进制数字；负数、浮点、十六进制和带字母后缀都不参与未来版本比较。
+/// 提取正整数十进制数字；负数、浮点、十六进制均不参与未来版本比较。
 fn raw_positive_digits(value: &str) -> Option<String> {
     let value = value.trim_start();
     let value = value.strip_prefix('+').unwrap_or(value);
@@ -350,39 +315,37 @@ fn raw_positive_digits(value: &str) -> Option<String> {
             return None;
         }
     }
-    if digits.is_empty() {
-        None
-    } else {
-        Some(digits)
-    }
+    (!digits.is_empty()).then_some(digits)
 }
 
-fn raw_significant_digits(digits: &str) -> &str {
+/// 去除前导零后做任意精度十进制比较，覆盖超过 `u64::MAX` 的整数。
+fn raw_digits_exceed(digits: &str, upper: u32) -> bool {
     let significant = digits.trim_start_matches('0');
-    if significant.is_empty() {
+    let significant = if significant.is_empty() {
         "0"
     } else {
         significant
-    }
-}
-
-/// 十进制字符串比较同时覆盖 u32、i64 和 u64 以上的任意长度输入。
-fn raw_digits_exceed(digits: &str, upper: u32) -> bool {
-    let significant = raw_significant_digits(digits);
+    };
     let upper = upper.to_string();
     significant.len() > upper.len()
         || significant.len() == upper.len() && significant > upper.as_str()
 }
 
+/// 将任意长度十进制数字饱和到 `u32`。
 fn raw_saturated_u32(digits: &str) -> u32 {
     if raw_digits_exceed(digits, u32::MAX) {
         u32::MAX
     } else {
-        raw_significant_digits(digits).parse().unwrap_or(u32::MAX)
+        let trimmed = digits.trim_start_matches('0');
+        if trimmed.is_empty() {
+            0
+        } else {
+            trimmed.parse().unwrap_or(u32::MAX)
+        }
     }
 }
 
-/// 从有限前缀尽力提取版本号；超大 marker 即使截断也只用于诊断，不改变保护分类。
+/// 从有限前缀尽力提取版本号，供超大标记的恢复诊断使用。
 fn probe_marker_fields(bytes: &[u8]) -> MarkerFields {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return MarkerFields::default();
@@ -399,19 +362,19 @@ fn probe_marker_fields(bytes: &[u8]) -> MarkerFields {
     }
 }
 
-/// 只接受非负 TOML 整数；负数与类型错误都不参与版本比较。
+/// 只接受非负 TOML 整数，避免负数或类型错误参与版本比较。
 fn probe_i64(value: Option<&toml::Value>) -> Option<i64> {
     value
         .and_then(toml::Value::as_integer)
         .filter(|number| *number >= 0)
 }
 
-/// DTO 只能携带 u32；超过范围的未来版本饱和到 u32::MAX，比较仍在原始 i64 上完成。
+/// DTO 只携带 `u32`，比较仍在前置的 `i64` / 任意精度路径上完成。
 fn saturate_u32(value: i64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// 构造损坏 marker 的统一分类结果。
+/// 构造损坏标记的统一分类。
 fn corrupt_marker() -> MarkerReadDetails {
     MarkerReadDetails {
         state: MarkerRead::Blocked(DataMigrationBlocker::MarkerCorrupt),
@@ -419,49 +382,3 @@ fn corrupt_marker() -> MarkerReadDetails {
         protected_unclassifiable: false,
     }
 }
-
-/// 生成稳定的小型 marker 正文；此内容由 core 最后作为事务提交项写入。
-pub(super) fn current_marker_bytes() -> Vec<u8> {
-    format!(
-        "data_format = {CURRENT_DATA_FORMAT}\nmigration_contract = {CURRENT_MIGRATION_CONTRACT}\n"
-    )
-    .into_bytes()
-}
-
-/// 固定旧 journal 已发布的 marker 摘要，升级时绝不根据新契约重算旧事务的 after。
-pub(super) fn previous_marker_bytes() -> Vec<u8> {
-    format!(
-        "data_format = {CURRENT_DATA_FORMAT}\nmigration_contract = {PREVIOUS_MIGRATION_CONTRACT}\n"
-    )
-    .into_bytes()
-}
-
-/// 已发布契约 1 的 journal 必须继续验证原始目标摘要，不能根据当前版本重算。
-pub(super) fn earliest_marker_bytes() -> Vec<u8> {
-    format!(
-        "data_format = {CURRENT_DATA_FORMAT}\nmigration_contract = {EARLIEST_MIGRATION_CONTRACT}\n"
-    )
-    .into_bytes()
-}
-
-/// 固定契约 3 的原始 marker，避免升级后把仍在前滚的 journal 判成损坏。
-/// @author kongweiguang
-pub(super) fn file_tabs_marker_bytes() -> Vec<u8> {
-    format!(
-        "data_format = {CURRENT_DATA_FORMAT}\nmigration_contract = {FILE_TABS_MIGRATION_CONTRACT}\n"
-    )
-    .into_bytes()
-}
-
-/// 固定契约 4 的原始 marker，避免升级到端到端同步契约 5 后把仍在前滚的契约 4 journal 判成损坏。
-/// @author kongweiguang
-pub(super) fn legacy_git_sync_marker_bytes() -> Vec<u8> {
-    format!(
-        "data_format = {CURRENT_DATA_FORMAT}\nmigration_contract = {LEGACY_GIT_SYNC_MIGRATION_CONTRACT}\n"
-    )
-    .into_bytes()
-}
-
-#[cfg(test)]
-#[path = "../../tests/support/data_migration_marker_unit.rs"]
-mod tests;

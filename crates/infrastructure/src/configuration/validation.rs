@@ -36,11 +36,6 @@ use super::{read_configuration_file, safe_relative_path, unreadable_issue};
 const SETTINGS_SCHEMA_VERSION: i64 = 1;
 const HOST_SCHEMA_VERSION: i64 = 3;
 
-/// 扫描所有用户配置目录；可解析的未知字段不阻断启动，损坏项则固定整个仓储为只读恢复。
-pub(super) fn inspect_startup_configuration(root: &Path) -> ConfigurationRecoveryState {
-    inspect_startup_configuration_inner(root, None)
-}
-
 /// 按启动时冻结的目录检查主机类型，确保 watcher 与首次扫描具有相同的解码规则。
 pub(super) fn inspect_startup_configuration_with_host_types(
     root: &Path,

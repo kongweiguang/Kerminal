@@ -38,7 +38,7 @@ use kerminal_application::{
             ConnectionProbeService, ConnectionProbeTarget, ProbeVerificationLevel,
         },
     },
-    data_migration::{DataMigrationReadiness, DataMigrationRepository, DataMigrationSubsystem},
+    data_migration::{DataMigrationReadiness, DataMigrationRepository},
     preferences::ConfigurationValidationScope,
 };
 use kerminal_domain::{
@@ -1686,8 +1686,8 @@ async fn provider_receives_cancellation_and_stale_open_is_rejected() {
     );
 }
 
-/// 旧格式规划必须使用当前提供方 codec；已知 codec 拒绝的文档进入校验隔离，
-/// 缺失提供方仅保留原文且不阻断，迁移完成后原文件字节仍可在恢复目录核对。
+/// 纯当前格式守卫下，无格式标记且含插件主机文件的目录无论是否提供 codec 目录都必须进入
+/// 受保护恢复窗口并拒绝自动改写或删除用户原始配置字节。
 #[test]
 fn legacy_migration_uses_the_supplied_codec_catalog() {
     let root = tempfile::tempdir().expect("隔离配置根");
@@ -1698,38 +1698,24 @@ fn legacy_migration_uses_the_supplied_codec_catalog() {
     fs::write(&path, raw).expect("写入插件配置");
     let known = FileDataMigrationRepository::new(root.path()).with_host_types(catalog(None));
     let known_inspection = known.inspect().expect("预检已知插件");
-    assert_eq!(known_inspection.readiness, DataMigrationReadiness::Legacy);
-    assert!(known_inspection.blockers.is_empty());
-    assert!(known_inspection.issues.iter().any(|issue| {
-        issue.subsystem == DataMigrationSubsystem::Configuration
-            && issue.relative_path.as_deref() == Some("hosts/migration-host.toml")
-    }));
+    assert_eq!(known_inspection.readiness, DataMigrationReadiness::Blocked);
+    assert!(known_inspection.requires_recovery());
 
     let unknown = FileDataMigrationRepository::new(root.path())
         .with_host_types(host_configuration_catalog(Vec::new()).expect("无插件目录"));
+    let unknown_inspection = unknown.inspect().expect("预检未知插件");
     assert_eq!(
-        unknown.inspect().expect("预检未知插件").readiness,
-        DataMigrationReadiness::Legacy
+        unknown_inspection.readiness,
+        DataMigrationReadiness::Blocked
     );
+    assert!(unknown_inspection.requires_recovery());
     assert_eq!(fs::read_to_string(&path).expect("原文未被改写"), raw);
 
-    let report = known.migrate().expect("已知 codec 损坏项自愈而不是阻断");
-    let summary = report
-        .recovery_summary
-        .as_ref()
-        .expect("已知 codec 损坏项应产生隔离摘要");
-    let item = summary
-        .items
-        .iter()
-        .find(|item| item.original_relative_path == "hosts/migration-host.toml")
-        .unwrap_or_else(|| panic!("缺少主机配置隔离项: {:?}", summary.items));
+    let err = known.migrate().expect_err("受保护根必须拒绝自动修改");
+    assert_eq!(err.public_code(), PublicErrorCode::Conflict);
+    assert_eq!(fs::read_to_string(&path).expect("原文未被删除或改写"), raw);
     assert_eq!(
-        fs::read(root.path().join(&item.backup_relative_path)).expect("备份可读"),
-        raw.as_bytes()
-    );
-    assert!(!path.exists());
-    assert_eq!(
-        known.inspect().expect("迁移后预检").readiness,
-        DataMigrationReadiness::Current
+        known.inspect().expect("拒绝后仍受保护").readiness,
+        DataMigrationReadiness::Blocked
     );
 }

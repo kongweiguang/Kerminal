@@ -444,7 +444,9 @@ impl HostConfigurationRepository {
         }
         drop(lock);
 
-        let mut catalog = HostCatalog::default();
+        let mut hosts = Vec::new();
+        let mut plugin_hosts = Vec::new();
+        let mut local_hosts = Vec::new();
         for (id, document) in documents {
             self.store
                 .validate_host_document(id.as_str(), &document.source)?;
@@ -455,57 +457,20 @@ impl HostConfigurationRepository {
                 .and_then(toml::Value::as_str)
                 .ok_or_else(|| AppError::configuration_corrupt("主机配置"))?;
             if protocol == "local" {
-                catalog
-                    .local_hosts
-                    .push(Self::decode_local_host(document, &id)?);
+                local_hosts.push(Self::decode_local_host(document, &id)?);
             } else if !matches!(protocol, "ssh" | "sftp" | "rdp" | "telnet" | "serial") {
-                catalog
-                    .plugin_hosts
-                    .push(self.decode_plugin_host(document, &id)?);
+                plugin_hosts.push(self.decode_plugin_host(document, &id)?);
             } else {
-                catalog.hosts.push(Self::decode_host(document, &id)?);
+                hosts.push(Self::decode_host(document, &id)?);
             }
         }
-        let cached = Arc::new(crate::configuration::CachedHostCatalog::from_catalog(
-            catalog,
+        let cached = Arc::new(crate::configuration::CachedHostCatalog::from_snapshot(
+            HostCatalog::from_parts(hosts, plugin_hosts, local_hosts),
             directory_modified,
             has_watcher,
         ));
         self.store.set_cached_hosts(Arc::clone(&cached));
         Ok(cached)
-    }
-
-    /// 零克隆返回缓存的完整主机目录快照（5,000 台主机下仅一次原子指针加载，`< 1 µs`）。
-    ///
-    /// 调用方若只需只读遍历，应优先使用本方法及 `list_*_arc`，避免按次深拷贝整张主机表；
-    /// 既有 `HostManagementRepository::list_catalog` 仍保留完全兼容的拥有型返回。
-    ///
-    /// @author kongweiguang
-    pub async fn list_catalog_arc(&self) -> AppResult<Arc<HostCatalogSnapshot>> {
-        Ok(Arc::clone(&self.cached_host_catalog().await?.snapshot))
-    }
-
-    /// 零克隆返回远程主机切片句柄。
-    pub async fn list_hosts_arc(&self) -> AppResult<Arc<[ManagedHost]>> {
-        Ok(self.cached_host_catalog().await?.snapshot.hosts_arc())
-    }
-
-    /// 零克隆返回本地主机切片句柄。
-    pub async fn list_local_hosts_arc(
-        &self,
-    ) -> AppResult<Arc<[kerminal_application::connections::management::ManagedLocalHost]>> {
-        Ok(self.cached_host_catalog().await?.snapshot.local_hosts_arc())
-    }
-
-    /// 零克隆返回插件主机切片句柄。
-    pub async fn list_plugin_hosts_arc(
-        &self,
-    ) -> AppResult<Arc<[kerminal_application::connections::host_types::PluginHost]>> {
-        Ok(self
-            .cached_host_catalog()
-            .await?
-            .snapshot
-            .plugin_hosts_arc())
     }
 
     /// 编辑 TOML 前读取现有文档，并验证调用方提交的精确 CAS revision。
@@ -544,20 +509,20 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(())
     }
 
-    /// 完整返回所有普通 schema v3 主机；命中内存索引时直接返回，任一条目损坏均整体失败。
+    /// 单轨零克隆返回预排序的远程 schema v3 主机切片；任一条目损坏均整体失败。
     ///
     /// @author kongweiguang
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
         let cached = self.cached_host_catalog().await?;
-        Ok(cached.snapshot.hosts().to_vec())
+        Ok(Arc::clone(&cached.snapshot.hosts))
     }
 
-    /// 侧栏一次加载共用目录的远程、扩展与本地投影；热路径直接从写穿内存索引返回。
+    /// 单轨零克隆返回预排序的三类主机目录快照；热路径仅一次 `ArcSwapOption::load_full`。
     ///
     /// @author kongweiguang
-    async fn list_catalog(&self) -> AppResult<HostCatalog> {
+    async fn list_catalog(&self) -> AppResult<Arc<HostCatalogSnapshot>> {
         let cached = self.cached_host_catalog().await?;
-        Ok(cached.snapshot.to_catalog())
+        Ok(Arc::clone(&cached.snapshot))
     }
 
     /// 按稳定 ID 读取主机，文件路径推导留在基础设施边界。
@@ -585,10 +550,10 @@ impl HostManagementRepository for HostConfigurationRepository {
         }
     }
 
-    /// 扩展主机与内置主机共享目录，但只返回各自的强类型投影。
+    /// 扩展主机与内置主机共享目录，单轨零克隆返回各自预排序投影。
     async fn list_plugin_hosts(
         &self,
-    ) -> AppResult<Vec<kerminal_application::connections::host_types::PluginHost>> {
+    ) -> AppResult<Arc<[kerminal_application::connections::host_types::PluginHost]>> {
         self.list_plugin_host_records().await
     }
 
@@ -618,12 +583,12 @@ impl HostManagementRepository for HostConfigurationRepository {
             .await
     }
 
-    /// 本地和远程文件同目录，使用同一解码入口验证后才提供本地视图。
+    /// 本地和远程文件同目录，单轨零克隆返回预排序本地投影。
     ///
     /// @author kongweiguang
     async fn list_local_hosts(
         &self,
-    ) -> AppResult<Vec<kerminal_application::connections::management::ManagedLocalHost>> {
+    ) -> AppResult<Arc<[kerminal_application::connections::management::ManagedLocalHost]>> {
         self.list_local_host_records().await
     }
 
@@ -1123,7 +1088,7 @@ impl SavedExternalTargetLookup for HostConfigurationRepository {
     /// 仅按规范化 endpoint 与完整有序跳板链分类外部目标，不读取保存主机的凭据。
     async fn find_exact(&self, target: &ExternalTargetIdentity) -> AppResult<Option<HostId>> {
         let hosts = <Self as HostManagementRepository>::list_hosts(self).await?;
-        Ok(hosts.into_iter().find_map(|host| {
+        Ok(hosts.iter().find_map(|host| {
             let endpoint_matches = same_endpoint(&host.endpoint, &target.endpoint);
             let jump_chain_matches = host.route.jump_hosts.len() == target.jump_hosts.len()
                 && host
@@ -1133,7 +1098,7 @@ impl SavedExternalTargetLookup for HostConfigurationRepository {
                     .zip(&target.jump_hosts)
                     .all(|(saved, requested)| same_endpoint(&saved.endpoint, requested));
             (host.protocol == target.protocol && endpoint_matches && jump_chain_matches)
-                .then_some(host.id)
+                .then(|| host.id.clone())
         }))
     }
 }

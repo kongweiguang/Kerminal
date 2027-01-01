@@ -1287,42 +1287,6 @@ fn safe_join(root: &Path, relative: &Path) -> AppResult<PathBuf> {
     Ok(root.join(relative))
 }
 
-/// 只读检查当前配置格式，供一次性迁移预检复用且不初始化指南或恢复事务。
-///
-/// @author kongweiguang
-pub(crate) fn inspect_current_configuration(root: &Path) -> ConfigurationRecoveryState {
-    validation::inspect_startup_configuration(root)
-}
-
-/// 迁移预检沿用启动时冻结的类型目录，使已安装插件的损坏配置不能被误判为可迁移。
-pub(crate) fn inspect_current_configuration_with_host_types(
-    root: &Path,
-    host_types: &HostConfigurationCatalog,
-) -> ConfigurationRecoveryState {
-    validation::inspect_startup_configuration_with_host_types(root, host_types)
-}
-
-/// 对 planner 生成的单个文档复用同一 schema validator，避免迁移路径复制字段规则。
-///
-/// @author kongweiguang
-pub(crate) fn validate_current_configuration_document(
-    path: &ConfigDocumentPath,
-    source: &str,
-) -> AppResult<()> {
-    validation::validate_document(path, source)
-        .map_err(|_| AppError::invalid("配置迁移结果不符合当前文档格式"))
-}
-
-/// 迁移输出与普通配置写入共用插件 codec，避免迁移阶段放过损坏的已安装类型。
-pub(crate) fn validate_current_configuration_document_with_host_types(
-    path: &ConfigDocumentPath,
-    source: &str,
-    host_types: &HostConfigurationCatalog,
-) -> AppResult<()> {
-    validation::validate_document_with_host_types(path, source, host_types)
-        .map_err(|_| AppError::invalid("配置迁移结果不符合当前文档格式"))
-}
-
 /// 读取配置文件时遵循旧工作区的链接语义；破损链接仍作为不可读错误暴露。
 fn read_configuration_file(path: &Path) -> io::Result<Option<String>> {
     let Some(bytes) = toml_store::read_regular_file_bytes(path, None, true)? else {

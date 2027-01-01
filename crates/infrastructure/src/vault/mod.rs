@@ -7,7 +7,6 @@ mod format;
 mod key_management;
 mod mcp_token;
 mod plugin_credentials;
-pub(crate) mod profile_migration;
 mod store;
 pub(crate) mod sync_bridge;
 mod transaction;
@@ -15,6 +14,11 @@ mod transaction;
 pub use error::VaultError;
 
 use crate::storage::StorageCoordinator;
+
+/// 限定用户数据或恢复目录的访问者，复用 Vault 的 owner-only 目录权限策略。
+pub(crate) fn secure_directory(path: &std::path::Path) -> Result<(), VaultError> {
+    transaction::set_private_directory_permissions(path)
+}
 
 /// 持有共享 storage coordinator 的 vault adapter，可同时实现凭据和 key repository ports。
 #[derive(Clone)]

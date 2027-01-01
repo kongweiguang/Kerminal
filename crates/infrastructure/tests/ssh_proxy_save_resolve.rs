@@ -49,7 +49,7 @@ impl HostManagementRepository for MemoryHostRepository {
     }
 
     /// 返回完整内存快照，使 host 管理用例能够检查待清理旧引用。
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
         Ok(self.hosts.lock().await.values().cloned().collect())
     }
 

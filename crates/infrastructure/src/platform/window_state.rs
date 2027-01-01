@@ -263,15 +263,6 @@ enum ReadStateError {
     StorageUnavailable,
 }
 
-/// 一次迁移复用普通 reader 的当前格式校验；只读探测不取得会落盘的存储锁，也不接受旧来源。
-///
-/// @author kongweiguang
-pub(crate) fn validate_current_window_state(path: &Path) -> AppResult<bool> {
-    read_current_file(path)
-        .map(|state| state.is_some())
-        .map_err(read_error_to_app_error)
-}
-
 /// 先探测最小 envelope 的版本，再解析固定 DTO，未来版本包含额外字段时仍正确拒绝。
 fn read_current_file(path: &Path) -> Result<Option<CurrentWindowState>, ReadStateError> {
     let Some(bytes) = read_bounded_file(path)? else {

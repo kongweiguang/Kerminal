@@ -12,7 +12,7 @@ use kerminal_application::{
             HostSftpOptions, ManagedJumpHost, RdpClientMode, RdpSharedFolder,
         },
     },
-    data_migration::{DataMigrationOutcome, DataMigrationRepository},
+    data_migration::DataMigrationRepository,
 };
 use kerminal_domain::{
     connections::{HostEndpoint, RemoteProtocol, SshAuthentication, SshHostKeyPolicy},
@@ -752,7 +752,7 @@ async fn current_serial_fixture_reads_without_endpoint_duplication() {
     assert_eq!(host.tags, ["lab"]);
 }
 
-/// 一次性数据迁移真实提交旧 tags；随后启动 current reader 并验证投影和源字段清理。
+/// 含旧 schema-v2 主机且无当前标记的非空目录必须进入受保护恢复态且不覆盖原文。
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -762,42 +762,14 @@ async fn legacy_serial_migration_applies_and_current_reader_reads_back() {
     let path = root.path().join("hosts/serial-legacy.toml");
     fs::write(&path, LEGACY_SERIAL_HOST).expect("写入冻结的 schema-v2 迁移 fixture");
 
-    let report = FileDataMigrationRepository::new(root.path().to_path_buf())
-        .migrate()
-        .expect("应用格式迁移");
-    assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
-    let migrated = fs::read_to_string(&path).expect("读取迁移后的 host");
-    let parsed: toml::Value = toml::from_str(&migrated).expect("迁移结果为有效 TOML");
+    let repo = FileDataMigrationRepository::new(root.path().to_path_buf());
+    let inspection = repo.inspect().expect("预检旧格式目录");
+    assert!(inspection.requires_recovery());
+    assert!(repo.migrate().is_err(), "非空旧目录不得自动改写");
     assert_eq!(
-        parsed
-            .get("schema_version")
-            .and_then(toml::Value::as_integer),
-        Some(3)
+        fs::read_to_string(&path).expect("读取未改动原文"),
+        LEGACY_SERIAL_HOST
     );
-    assert!(parsed.get("host").is_none());
-    assert!(parsed.get("port").is_none());
-    assert!(parsed.get("username").is_none());
-    assert!(!migrated.contains("serial-flow:"));
-
-    let store = ConfigurationStore::initialize(root.path()).expect("当前格式可正常启动");
-    assert_eq!(store.recovery_state().mode, ConfigurationMode::ReadWrite);
-    let repository = HostConfigurationRepository::new(store);
-    let host = repository
-        .load_host(&HostId::parse("serial-legacy").expect("主机 ID 合法"))
-        .await
-        .expect("迁移后的 current reader 可读取")
-        .expect("迁移主机存在");
-    assert_eq!(host.protocol, RemoteProtocol::Serial);
-    assert_eq!(host.endpoint.host, "COM11");
-    assert_eq!(
-        host.serial.as_ref().map(|serial| serial.baud_rate),
-        Some(115_200)
-    );
-    assert_eq!(
-        host.serial.as_ref().map(|serial| serial.parity),
-        Some(SerialParity::Even)
-    );
-    assert_eq!(host.tags, ["lab"]);
 }
 
 /// schema-v2 输入在普通启动时只读拒绝，原字节留给显式迁移入口处理。
