@@ -40,6 +40,7 @@ use self::overlay::spans_for_row;
 pub(crate) use self::overlay::{
     TerminalCellOverlay, TerminalOverlayKind, TerminalOverlayStyle, search_result_revision_matches,
 };
+pub(crate) use self::pane_view::TerminalPaneView;
 pub(crate) use self::split_probe::{
     clear_split_probe_failure, should_log_split_root_rejection, should_request_split_probe_retry,
     workspace_restore_size_probe, workspace_split_candidate_size_probe,
@@ -120,12 +121,31 @@ pub(crate) struct TerminalCanvasFrame {
     pub(crate) theme: ThemeTokens,
 }
 
+/// 与 `TerminalCanvasFrame` 等价的零拷贝 `Arc` 快照帧，供 `TerminalPaneView` 高频重绘复用。
+///
+/// @author kongweiguang
+pub(crate) struct TerminalSharedCanvasFrame {
+    pub(crate) view_binding: Option<UiSessionBinding>,
+    pub(crate) snapshot: Option<Arc<RenderSnapshot>>,
+    pub(crate) ime_preview: Option<(String, Range<usize>)>,
+    pub(crate) mac_option_is_meta: bool,
+    pub(crate) metrics: TerminalMetrics,
+    pub(crate) overlays: Arc<[TerminalCellOverlay]>,
+    pub(crate) cursor_blink_phase_visible: bool,
+    pub(crate) visual_bell_active: bool,
+    pub(crate) quick_select_matches: Arc<[kerminal_terminal::QuickSelectMatch]>,
+    pub(crate) quick_select_prefix: SharedString,
+    pub(crate) copy_mode_cursor: Option<TerminalPoint>,
+    pub(crate) on_external_files_dropped: Option<ExternalFileDropHandler>,
+    pub(crate) theme: ThemeTokens,
+}
+
 /// 自定义终端画布元素：绕过 `canvas()` 的 `Box<dyn FnOnce>` 分配并直连 `ElementState` 缓存。
 struct TerminalCanvasElement {
     element_id: ElementId,
     pointer_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     view_binding: Option<UiSessionBinding>,
-    snapshot: Option<RenderSnapshot>,
+    snapshot: Option<Arc<RenderSnapshot>>,
     ime_preview: Option<(String, Range<usize>)>,
     mac_option_is_meta: bool,
     metrics: TerminalMetrics,
@@ -221,7 +241,7 @@ impl Element for TerminalCanvasElement {
 
         let input = PrepareFrameInput {
             bounds,
-            snapshot: self.snapshot.as_ref(),
+            snapshot: self.snapshot.as_deref(),
             ime_preview: self.ime_preview.as_ref(),
             metrics: &self.metrics,
             overlays: &self.overlays,
@@ -275,7 +295,7 @@ impl Element for TerminalCanvasElement {
             #[cfg(feature = "acceptance-metrics")]
             let echo_binding = self.view_binding.as_ref();
             #[cfg(feature = "acceptance-metrics")]
-            let echo_snapshot = self.snapshot.as_ref();
+            let echo_snapshot = self.snapshot.as_deref();
             window.with_element_state::<TerminalCanvasPersistentState, _>(
                 global_id,
                 |existing, window| {
@@ -309,7 +329,7 @@ impl Element for TerminalCanvasElement {
             }
             let pointer = TerminalPointerContext {
                 view_binding: drag_move_view_binding.as_ref(),
-                snapshot: drag_move_snapshot.as_ref(),
+                snapshot: drag_move_snapshot.as_deref(),
                 bounds: &drag_move_bounds,
                 metrics: &drag_move_metrics,
                 input_handler: drag_move_input_handler.as_ref(),
@@ -349,7 +369,7 @@ impl Element for TerminalCanvasElement {
             }
             let pointer = TerminalPointerContext {
                 view_binding: drag_up_view_binding.as_ref(),
-                snapshot: drag_up_snapshot.as_ref(),
+                snapshot: drag_up_snapshot.as_deref(),
                 bounds: &drag_up_bounds,
                 metrics: &drag_up_metrics,
                 input_handler: drag_up_input_handler.as_ref(),
@@ -424,8 +444,58 @@ pub(crate) fn terminal_canvas(
         on_external_files_dropped,
         theme,
     } = frame;
+    terminal_canvas_shared(
+        TerminalSharedCanvasFrame {
+            view_binding,
+            snapshot: snapshot.map(Arc::new),
+            ime_preview,
+            mac_option_is_meta,
+            metrics,
+            overlays,
+            cursor_blink_phase_visible,
+            visual_bell_active,
+            quick_select_matches,
+            quick_select_prefix,
+            copy_mode_cursor,
+            on_external_files_dropped,
+            theme,
+        },
+        view,
+        input_handler,
+        tools,
+        focus_handle,
+        right_click_behavior,
+    )
+}
+
+/// 零拷贝 `Arc<RenderSnapshot>` 入口，供 `TerminalPaneView` 在单窗格更新与闪烁周期零克隆重绘。
+///
+/// @author kongweiguang
+pub(crate) fn terminal_canvas_shared(
+    frame: TerminalSharedCanvasFrame,
+    view: Entity<RootView>,
+    input_handler: Option<Entity<PaneTerminalInputHandler>>,
+    tools: Entity<TerminalToolsView>,
+    focus_handle: FocusHandle,
+    right_click_behavior: TerminalRightClickBehavior,
+) -> impl IntoElement {
+    let TerminalSharedCanvasFrame {
+        view_binding,
+        snapshot,
+        ime_preview,
+        mac_option_is_meta,
+        metrics,
+        overlays,
+        cursor_blink_phase_visible,
+        visual_bell_active,
+        quick_select_matches,
+        quick_select_prefix,
+        copy_mode_cursor,
+        on_external_files_dropped,
+        theme,
+    } = frame;
     let pointer_bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-    let element_id = canvas_element_id(view_binding.as_ref(), snapshot.as_ref());
+    let element_id = canvas_element_id(view_binding.as_ref(), snapshot.as_deref());
     let canvas = TerminalCanvasElement {
         element_id,
         pointer_bounds: pointer_bounds.clone(),
@@ -526,7 +596,7 @@ pub(crate) fn terminal_canvas(
             handle_mouse_down(
                 &TerminalPointerContext {
                     view_binding: down_view_binding.as_ref(),
-                    snapshot: down_snapshot.as_ref(),
+                    snapshot: down_snapshot.as_deref(),
                     bounds: &down_bounds,
                     metrics: &down_metrics,
                     input_handler: down_input_handler.as_ref(),
@@ -552,7 +622,7 @@ pub(crate) fn terminal_canvas(
             handle_mouse_up(
                 &TerminalPointerContext {
                     view_binding: up_view_binding.as_ref(),
-                    snapshot: up_snapshot.as_ref(),
+                    snapshot: up_snapshot.as_deref(),
                     bounds: &up_bounds,
                     metrics: &up_metrics,
                     input_handler: up_input_handler.as_ref(),
@@ -576,7 +646,7 @@ pub(crate) fn terminal_canvas(
             handle_mouse_up(
                 &TerminalPointerContext {
                     view_binding: up_view_binding.as_ref(),
-                    snapshot: up_snapshot.as_ref(),
+                    snapshot: up_snapshot.as_deref(),
                     bounds: &up_bounds,
                     metrics: &up_metrics,
                     input_handler: up_input_handler.as_ref(),
@@ -668,7 +738,7 @@ pub(crate) fn terminal_canvas(
         handle_mouse_move(
             &TerminalPointerContext {
                 view_binding: move_view_binding.as_ref(),
-                snapshot: move_snapshot.as_ref(),
+                snapshot: move_snapshot.as_deref(),
                 bounds: &move_bounds,
                 metrics: &move_metrics,
                 input_handler: move_input_handler.as_ref(),

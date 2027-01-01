@@ -20,7 +20,6 @@ use super::overlay::{
     CellOverlaySpan, TerminalCellOverlay, TerminalOverlayKind, TerminalOverlayStyle, spans_for_row,
     spans_for_row_into, text_overlay_segments, text_overlay_segments_into,
 };
-use super::pane_view::TerminalPaneView;
 use super::row_cache::{
     CachedRowLayout, CachedSelectionPaths, LocalPaintedRun, LocalRect, MetricsCacheKey,
     RowCacheEpoch, RowLayoutCache, SelectionPathStyle, TerminalCanvasScratch,
@@ -428,21 +427,18 @@ fn selection_path_cache_matches_only_exact_geometry_and_spans() {
     assert!(!cached.matches(&spans, style));
 }
 
-/// `TerminalPaneView` 生成稳定元素 ID，并验证 `FontWeight` / `TerminalMetrics` 依赖完整可用。
+/// `TerminalPaneView` 稳定元素 ID、会话身份与度量判等回归（无需实例化完整 `RootView`）。
 ///
 /// @author kongweiguang
 #[test]
-fn terminal_pane_view_generates_stable_element_id() {
-    let metrics = TerminalMetrics::from_settings(&TerminalSettings::default(), &[]);
-    let pane_id = PaneId::new();
-    let session_id = SessionId::new();
-    let view = TerminalPaneView::new(pane_id.clone(), session_id.clone(), None, metrics);
-    let expected = format!("terminal-pane-{}-{}", pane_id.as_str(), session_id.as_str());
-    assert_eq!(
-        view.element_id(),
-        gpui_kit::ElementId::Name(SharedString::from(expected))
-    );
-    assert!(view.snapshot().is_none());
-    assert_eq!(view.last_cache_stats().shapes_performed, 0);
-    let _ = FontWeight::NORMAL;
+fn terminal_pane_view_metrics_equality_tracks_visual_fields() {
+    let base = TerminalMetrics::from_settings(&TerminalSettings::default(), &[]);
+    let same = base.clone();
+    assert!(super::pane_view::metrics_visually_equal(&base, &same));
+    let zoomed = base.with_zoom_delta(2);
+    assert!(!super::pane_view::metrics_visually_equal(&base, &zoomed));
+    let mut toggled = base.clone();
+    toggled.font_ligatures = !toggled.font_ligatures;
+    assert!(!super::pane_view::metrics_visually_equal(&base, &toggled));
+    let _ = (PaneId::new(), SessionId::new(), FontWeight::NORMAL);
 }

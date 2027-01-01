@@ -1,78 +1,118 @@
-//! 面向 Wave 2 `WorkbenchRoot` 接入的独立 `TerminalPaneView` 实体设计。
+//! 独立 `TerminalPaneView` 实体：把单窗格快照、闪烁与响铃的重绘半径隔离在窗格内部。
 //!
-//! 每个窗格独立持有 `RowLayoutCache`、`TerminalCanvasPersistentState` 的快照引用以及易变覆盖层
-//! 状态（光标闪烁相位、视觉响铃），仅在自身 `SessionId` 快照或局部覆盖态变化时触发
-//! `cx.notify()`，彻底隔离对 `WorkbenchRoot` 与其他标签/窗格的重绘扩散。
-//! `impl Render` 严格遵守纯函数约束：无 `.update()`、无后台任务派发、无同步锁等待。
+//! 设计约束：
+//! - 持有 `Arc<RenderSnapshot>` 并经 `terminal_canvas_shared` 零克隆传入自定义 `TerminalCanvasElement`；
+//! - `set_snapshot` / `set_cursor_blink_visible` / `set_visual_bell_active` 仅通知本窗格实体，
+//!   绝不触发 `RootView` 或其他标签/分屏整树重绘；
+//! - 持有 `WeakEntity<RootView>`，避免窗格闭包延长 `RootView` 生命周期；
+//! - `impl Render` 严格遵守纯函数约束：零 `.update()`、零后台任务派发、零同步锁等待。
 //!
 //! @author kongweiguang
 
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui_kit::{Context, ElementId, IntoElement, Render, SharedString, Window, div, prelude::*};
+use gpui_kit::{
+    Context, ElementId, Entity, FocusHandle, IntoElement, Render, SharedString, WeakEntity, Window,
+    div, prelude::*,
+};
+use kerminal_application::preferences::TerminalRightClickBehavior;
 use kerminal_application::sessions::UiSessionBinding;
 use kerminal_domain::identity::{PaneId, SessionId};
 use kerminal_terminal::snapshot::{RenderSnapshot, TerminalPoint};
 
+use super::external_files::ExternalFileDropHandler;
 use super::overlay::TerminalCellOverlay;
-use super::row_cache::RowCacheStats;
+use super::{TerminalSharedCanvasFrame, terminal_canvas_shared};
+use crate::features::terminal_tools::TerminalToolsView;
+use crate::root::{RootView, pane_input::PaneTerminalInputHandler};
 use crate::terminal_metrics::TerminalMetrics;
 use crate::theme::ThemeTokens;
 
-/// 单窗格独立渲染视图状态；Wave 2 中直接取代 `RootView` 持有的终端字段与重绘广播。
+/// `RootView` 在非渲染期或装配边界向 `TerminalPaneView` 同步的轻量上下文快照。
+pub(crate) struct TerminalPaneContextUpdate {
+    pub(crate) view_binding: Option<UiSessionBinding>,
+    pub(crate) input_handler: Option<Entity<PaneTerminalInputHandler>>,
+    pub(crate) tools: Entity<TerminalToolsView>,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) right_click_behavior: TerminalRightClickBehavior,
+    pub(crate) ime_preview: Option<(String, Range<usize>)>,
+    pub(crate) mac_option_is_meta: bool,
+    pub(crate) metrics: TerminalMetrics,
+    pub(crate) overlays: Arc<[TerminalCellOverlay]>,
+    pub(crate) quick_select_matches: Arc<[kerminal_terminal::QuickSelectMatch]>,
+    pub(crate) quick_select_prefix: SharedString,
+    pub(crate) copy_mode_cursor: Option<TerminalPoint>,
+    pub(crate) on_external_files_dropped: Option<ExternalFileDropHandler>,
+}
+
+/// 单窗格独立渲染视图；与 `TerminalCanvasPersistentState` 的 `RowLayoutCache` 精准一对一绑定。
 #[allow(
     dead_code,
-    reason = "Wave 2 接入 WorkbenchRoot 后直接替换 RootView 内终端槽位"
+    reason = "供 Wave 3 Step B2 RootView 逐窗格实体接线直接消费"
 )]
 pub(crate) struct TerminalPaneView {
     pane_id: PaneId,
     session_id: SessionId,
+    root: WeakEntity<RootView>,
     view_binding: Option<UiSessionBinding>,
+    input_handler: Option<Entity<PaneTerminalInputHandler>>,
+    tools: Entity<TerminalToolsView>,
+    focus_handle: FocusHandle,
+    right_click_behavior: TerminalRightClickBehavior,
     snapshot: Option<Arc<RenderSnapshot>>,
+    ime_preview: Option<(String, Range<usize>)>,
+    mac_option_is_meta: bool,
     metrics: TerminalMetrics,
     overlays: Arc<[TerminalCellOverlay]>,
-    ime_preview: Option<(String, Range<usize>)>,
     quick_select_matches: Arc<[kerminal_terminal::QuickSelectMatch]>,
     quick_select_prefix: SharedString,
     copy_mode_cursor: Option<TerminalPoint>,
+    on_external_files_dropped: Option<ExternalFileDropHandler>,
     cursor_blink_phase_visible: bool,
     visual_bell_active: bool,
-    last_cache_stats: RowCacheStats,
 }
 
 #[allow(
     dead_code,
-    reason = "Wave 2 接入 WorkbenchRoot 后直接替换 RootView 内终端槽位"
+    reason = "供 Wave 3 Step B2 RootView 逐窗格实体接线直接消费"
 )]
 impl TerminalPaneView {
-    /// 创建绑定到精确窗格与会话的独立视图；未收到首帧快照时保持空白安全面。
+    /// 创建绑定到精确窗格与会话的独立视图；未收到首帧快照时保持空白安全主题底色。
     ///
     /// @author kongweiguang
     pub(crate) fn new(
         pane_id: PaneId,
         session_id: SessionId,
-        view_binding: Option<UiSessionBinding>,
+        root: WeakEntity<RootView>,
+        tools: Entity<TerminalToolsView>,
+        focus_handle: FocusHandle,
         metrics: TerminalMetrics,
     ) -> Self {
         Self {
             pane_id,
             session_id,
-            view_binding,
+            root,
+            view_binding: None,
+            input_handler: None,
+            tools,
+            focus_handle,
+            right_click_behavior: TerminalRightClickBehavior::default(),
             snapshot: None,
+            ime_preview: None,
+            mac_option_is_meta: false,
             metrics,
             overlays: Arc::from([]),
-            ime_preview: None,
             quick_select_matches: Arc::from([]),
             quick_select_prefix: SharedString::default(),
             copy_mode_cursor: None,
+            on_external_files_dropped: None,
             cursor_blink_phase_visible: true,
             visual_bell_active: false,
-            last_cache_stats: RowCacheStats::default(),
         }
     }
 
-    /// 原子替换最新不可变快照并仅通知本窗格；相同 revision 与内容指针直接短路。
+    /// 原子替换最新不可变快照并仅通知本窗格；会话不匹配或 `Arc::ptr_eq` 直接短路。
     ///
     /// @author kongweiguang
     pub(crate) fn set_snapshot(
@@ -91,6 +131,65 @@ impl TerminalPaneView {
         self.snapshot = Some(snapshot);
         cx.notify();
         true
+    }
+
+    /// 清空当前快照并通知本窗格；会话销毁或重连等待态不保留陈旧画面。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn clear_snapshot(&mut self, cx: &mut Context<Self>) {
+        if self.snapshot.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// 同步窗格非快照上下文；仅在可观测渲染字段实际变化时触发本窗格重绘。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn sync_context(
+        &mut self,
+        update: TerminalPaneContextUpdate,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let input_changed = self.input_handler.as_ref().map(Entity::entity_id)
+            != update.input_handler.as_ref().map(Entity::entity_id);
+        let tools_changed = self.tools.entity_id() != update.tools.entity_id();
+        let metrics_changed = !metrics_visually_equal(&self.metrics, &update.metrics);
+        let drop_changed = drop_handler_tag(self.on_external_files_dropped.as_ref())
+            != drop_handler_tag(update.on_external_files_dropped.as_ref());
+        let changed = self.view_binding != update.view_binding
+            || input_changed
+            || tools_changed
+            || self.focus_handle != update.focus_handle
+            || self.right_click_behavior != update.right_click_behavior
+            || self.ime_preview != update.ime_preview
+            || self.mac_option_is_meta != update.mac_option_is_meta
+            || metrics_changed
+            || !Arc::ptr_eq(&self.overlays, &update.overlays)
+                && self.overlays.as_ref() != update.overlays.as_ref()
+            || !Arc::ptr_eq(&self.quick_select_matches, &update.quick_select_matches)
+                && self.quick_select_matches.as_ref() != update.quick_select_matches.as_ref()
+            || self.quick_select_prefix != update.quick_select_prefix
+            || self.copy_mode_cursor != update.copy_mode_cursor
+            || drop_changed;
+
+        self.view_binding = update.view_binding;
+        self.input_handler = update.input_handler;
+        self.tools = update.tools;
+        self.focus_handle = update.focus_handle;
+        self.right_click_behavior = update.right_click_behavior;
+        self.ime_preview = update.ime_preview;
+        self.mac_option_is_meta = update.mac_option_is_meta;
+        self.metrics = update.metrics;
+        self.overlays = update.overlays;
+        self.quick_select_matches = update.quick_select_matches;
+        self.quick_select_prefix = update.quick_select_prefix;
+        self.copy_mode_cursor = update.copy_mode_cursor;
+        self.on_external_files_dropped = update.on_external_files_dropped;
+
+        if changed {
+            cx.notify();
+        }
+        changed
     }
 
     /// 仅更新光标闪烁相位；值未变化时不通知，值变化时仅本窗格重绘且行层命中零重塑。
@@ -132,39 +231,97 @@ impl TerminalPaneView {
         )))
     }
 
-    /// 读取最近记录的缓存命中统计，供 Wave 2 集成验证与诊断面板复用。
-    ///
-    /// @author kongweiguang
-    pub(crate) fn last_cache_stats(&self) -> RowCacheStats {
-        self.last_cache_stats
-    }
-
     /// 返回当前绑定的只读快照引用；渲染层严禁复制整个快照网格。
     ///
     /// @author kongweiguang
     pub(crate) fn snapshot(&self) -> Option<&Arc<RenderSnapshot>> {
         self.snapshot.as_ref()
     }
+
+    /// 返回本窗格绑定的稳定会话 ID，供 `RootView` 精确分发快照与响铃事件。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn session_id(&self) -> &SessionId {
+        &self.session_id
+    }
+}
+
+/// 比较影响终端绘制或网格测量的度量字段，避免未变设置触发多余重绘。
+///
+/// @author kongweiguang
+pub(super) fn metrics_visually_equal(left: &TerminalMetrics, right: &TerminalMetrics) -> bool {
+    left.font_family == right.font_family
+        && left.font_fallbacks.as_ref().map(|fb| fb.0.as_slice())
+            == right.font_fallbacks.as_ref().map(|fb| fb.0.as_slice())
+        && left.font_ligatures == right.font_ligatures
+        && left.minimum_contrast.to_bits() == right.minimum_contrast.to_bits()
+        && left.font_size.to_bits() == right.font_size.to_bits()
+        && left.line_height.to_bits() == right.line_height.to_bits()
+        && left.font_weight == right.font_weight
+        && left.cursor_style == right.cursor_style
+        && left.cursor_blink == right.cursor_blink
+        && left.inset.to_bits() == right.inset.to_bits()
+}
+
+/// 将拖放处理器类别投影为轻量可判等标记，避免每次同步都无条件失效视图。
+///
+/// @author kongweiguang
+fn drop_handler_tag(handler: Option<&ExternalFileDropHandler>) -> u8 {
+    match handler {
+        None => 0,
+        Some(ExternalFileDropHandler::Local(_)) => 1,
+        Some(ExternalFileDropHandler::Remote(_)) => 2,
+    }
 }
 
 impl Render for TerminalPaneView {
-    /// 纯渲染入口：仅投影当前快照与主题底色，零状态变更、零副作用。
+    /// 纯渲染入口：零拷贝投影 `Arc<RenderSnapshot>` 到 `terminal_canvas_shared`，零副作用。
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);
-        let _ = (
-            &self.view_binding,
-            &self.metrics,
-            &self.overlays,
-            &self.ime_preview,
-            &self.quick_select_matches,
-            &self.quick_select_prefix,
-            &self.copy_mode_cursor,
-            self.cursor_blink_phase_visible,
-            self.visual_bell_active,
-            self.last_cache_stats,
+        let Some(root) = self.root.upgrade() else {
+            return div()
+                .id(self.element_id())
+                .size_full()
+                .bg(theme.background)
+                .into_any_element();
+        };
+        let canvas = terminal_canvas_shared(
+            TerminalSharedCanvasFrame {
+                view_binding: self.view_binding.clone(),
+                snapshot: self.snapshot.clone(),
+                ime_preview: self.ime_preview.clone(),
+                mac_option_is_meta: self.mac_option_is_meta,
+                metrics: self.metrics.clone(),
+                overlays: self.overlays.clone(),
+                cursor_blink_phase_visible: self.cursor_blink_phase_visible,
+                visual_bell_active: self.visual_bell_active,
+                quick_select_matches: self.quick_select_matches.clone(),
+                quick_select_prefix: self.quick_select_prefix.clone(),
+                copy_mode_cursor: self.copy_mode_cursor,
+                on_external_files_dropped: self.on_external_files_dropped.as_ref().map(|handler| {
+                    match handler {
+                        ExternalFileDropHandler::Local(dialect) => {
+                            ExternalFileDropHandler::Local(*dialect)
+                        }
+                        ExternalFileDropHandler::Remote(callback) => {
+                            ExternalFileDropHandler::Remote(callback.clone())
+                        }
+                    }
+                }),
+                theme,
+            },
+            root,
+            self.input_handler.clone(),
+            self.tools.clone(),
+            self.focus_handle.clone(),
+            self.right_click_behavior,
         );
-        div().id(self.element_id()).size_full().bg(theme.background)
+        div()
+            .id(self.element_id())
+            .size_full()
+            .child(canvas)
+            .into_any_element()
     }
 }
