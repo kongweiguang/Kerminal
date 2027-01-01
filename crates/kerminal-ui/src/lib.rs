@@ -10,6 +10,11 @@ pub mod features;
 mod keybindings;
 pub mod locale;
 pub mod plugins;
+#[allow(
+    dead_code,
+    reason = "Wave 1 共享原语 API，待 ui-features 与 RootView 迁移接入"
+)]
+pub(crate) mod primitives;
 pub mod recovery;
 mod root;
 mod shell_arguments;

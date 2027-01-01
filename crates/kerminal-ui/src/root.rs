@@ -3,6 +3,7 @@
 //! @author kongweiguang
 
 mod agent_terminal;
+mod agent_terminal_pane;
 mod app_keybindings;
 mod canvas_geometry;
 mod command_blocks;
@@ -24,6 +25,7 @@ mod keybinding_actions;
 mod keybinding_focus;
 mod keybindings;
 mod keyword_triggers;
+mod modal_router;
 mod operations;
 pub(crate) mod pane_input;
 mod pane_input_runtime;
@@ -70,6 +72,7 @@ mod history;
 mod host_key;
 mod host_signals;
 mod prompt_actions;
+mod pure_helpers;
 mod quick_select;
 #[cfg(feature = "right-rail-acceptance")]
 mod right_rail_acceptance_agent;
@@ -136,6 +139,12 @@ mod workspace_transient;
 mod zmodem;
 
 pub use self::plugin_host_api::{PluginUiBridge, PluginUiRegistration};
+pub(crate) use self::pure_helpers::{CloseRetryFocusSource, close_retry_focus_source};
+use self::pure_helpers::{
+    empty_workbench_slot, input_modifiers, recovery_banner_height,
+    safe_relative_configuration_path, terminal_key, terminal_size_for_window,
+    tracked_projection_for_input, workspace_session_notice,
+};
 pub use self::quit::{QuitIntent, RootHostLifecycle, RootViewEvent};
 #[cfg(feature = "right-rail-acceptance")]
 pub use self::right_rail_acceptance_agent::AgentAcceptanceSetup;
@@ -156,10 +165,7 @@ use gpui_kit::{
     AnyElement, AnyWindowHandle, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, Render, SharedString, Window,
     WindowAppearance,
-    component::{
-        button::Button,
-        resizable::{ResizablePanelEvent, ResizableState},
-    },
+    component::resizable::{ResizablePanelEvent, ResizableState},
     div,
     prelude::*,
     px,
@@ -187,12 +193,12 @@ use kerminal_domain::{
     files::{ContainerRuntime, FileEndpoint},
     identity::{HostId, PaneId, SessionId, TabId},
     operations::{ContainerTarget, TmuxTarget},
-    preferences::{ConfigurationMode, ConfigurationRecoveryState},
+    preferences::ConfigurationRecoveryState,
     sessions::{SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
     workspace::TerminalLayoutNode,
 };
 use kerminal_terminal::{
-    input::{InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey},
+    input::{InputModifiers, TerminalInputEvent},
     snapshot::{RenderSnapshot, TerminalPalette},
 };
 use tokio_util::sync::CancellationToken;
@@ -217,7 +223,7 @@ use crate::{
     },
 };
 
-use self::pane_input::{PaneTerminalInputEvent, PaneTerminalInputHandler, PaneTextOrigin};
+use self::pane_input::PaneTerminalInputHandler;
 use self::terminal_search_overlay::terminal_search_overlay_element;
 use self::updates::{UpdateInstallGuard, UpdateInstallRequest};
 use self::workspace_close::{
@@ -5931,408 +5937,6 @@ impl RootView {
     /// 若此前已有主机编辑弹框因跳转设置页而被挂起，则主动恢复展示原挂起弹框并给出状态提示，
     /// 避免静默吞掉用户点击或覆盖未保存的主机表单草稿。
     ///
-    /// @author kongweiguang
-    pub(super) fn prepare_connection_editor_modal(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(panel) = self.connections_panel.clone() else {
-            return false;
-        };
-        if self.connections_modal_open
-            && self.connections_modal_suspended_for_preferences
-            && !self.connection_prompt_modal_open
-            && self.root_confirmation_owner.is_none()
-        {
-            if self.compact_host_drawer_open {
-                self.close_compact_drawer(window, cx);
-            }
-            self.connections_modal_suspended_for_preferences = false;
-            self.preferences_panel
-                .update(cx, |panel, cx| panel.set_return_to_host_editor(false, cx));
-            self.clear_pending_pane_focus();
-            self.clear_keybinding_chord();
-            self.pending_key_commits.clear();
-            let focus_handle = self.connections_modal_focus_handle.clone();
-            window.focus(&focus_handle, cx);
-            self.cancel_unfocused_pane_compositions(window, cx);
-            self.focus_connection_editor(window, cx);
-            self.status = Some(crate::locale::text(
-                "已恢复此前未保存的主机编辑表单。",
-                "Restored the previously suspended host editor form.",
-            ));
-            cx.notify();
-            return false;
-        }
-        if self.connections_modal_open
-            || self.connection_prompt_modal_open
-            || self.root_confirmation_owner.is_some()
-        {
-            return false;
-        }
-        if self.compact_host_drawer_open {
-            // 仅在获准打开编辑模态时收起紧凑主机抽屉，确保返回焦点落回原工作区而非已卸载抽屉。
-            self.close_compact_drawer(window, cx);
-        }
-
-        // 模态曾经打开即失效旧异步焦点请求，不能仅依赖最终句柄是否相同。
-        self.clear_pending_pane_focus();
-        self.connections_modal_return_focus = window.focused(cx);
-        self.connections_modal_open = true;
-        self.connections_modal_generation = self.connections_modal_generation.wrapping_add(1);
-        self.clear_keybinding_chord();
-        self.pending_key_commits.clear();
-        let generation = self.connections_modal_generation;
-        let focus_handle = self.connections_modal_focus_handle.clone();
-        window.focus(&focus_handle, cx);
-        self.cancel_unfocused_pane_compositions(window, cx);
-        cx.notify();
-
-        let root_entity = cx.entity();
-        window.on_next_frame(move |window, app| {
-            root_entity.update(app, |root, cx| {
-                if !root.connections_modal_open
-                    || root.connections_modal_suspended_for_preferences
-                    || root.connection_prompt_modal_open
-                    || root.connections_modal_generation != generation
-                {
-                    return;
-                }
-                if panel.read(cx).editor_open() {
-                    panel.update(cx, |panel, cx| {
-                        panel.focus_editor_primary_input(window, cx);
-                    });
-                } else {
-                    root.close_connection_editor_modal(window, cx);
-                }
-            });
-        });
-        true
-    }
-
-    /// 跟随 ConnectionsPanel 的草稿状态开关遮罩，直接由实体观察器调用而不轮询。
-    /// 保存后的 SFTP 回投与外部认证排队等真实模态关闭再继续，不以渲染帧猜测表单何时收起。
-    ///
-    /// @author kongweiguang
-    fn sync_connection_editor_modal(
-        &mut self,
-        editor_open: bool,
-        prompt_open: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let prompt_was_open = self.connection_prompt_modal_open;
-        self.connection_prompt_modal_open = prompt_open;
-        if editor_open {
-            if !self.connections_modal_suspended_for_preferences {
-                let _ = self.prepare_connection_editor_modal(window, cx);
-            }
-            if prompt_open && !prompt_was_open {
-                self.focus_connection_prompt(window, cx);
-            } else if !prompt_open
-                && prompt_was_open
-                && !self.connections_modal_suspended_for_preferences
-            {
-                self.focus_connection_editor(window, cx);
-            }
-        } else if prompt_open {
-            let modal_was_open = self.connections_modal_open;
-            let _ = self.prepare_connection_confirmation_modal(window, cx);
-            if modal_was_open && !prompt_was_open {
-                self.focus_connection_prompt(window, cx);
-            }
-        } else {
-            self.close_connection_editor_modal(window, cx);
-            self.resume_sftp_host_creation(window, cx);
-            self.advance_file_sftp_selections(cx);
-        }
-        if !prompt_open {
-            self.resume_queued_external_password_offer(cx);
-        }
-    }
-
-    /// 危险确认固定发起它的 Entity；其它运维面板刷新不能关闭或替换当前目标。
-    ///
-    /// @author kongweiguang
-    fn sync_operations_root_confirmation(
-        &mut self,
-        operations: Entity<crate::features::operations::OperationsView>,
-        active: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if active {
-            if self.root_confirmation_owner.is_none()
-                || self.root_confirmation_owner == Some(RootConfirmationOwner::Operations)
-                    && self
-                        .root_confirmation_operations_view
-                        .as_ref()
-                        .is_some_and(|current| current.entity_id() == operations.entity_id())
-            {
-                self.root_confirmation_operations_view = Some(operations);
-                self.open_root_confirmation(RootConfirmationOwner::Operations, None, window, cx);
-            }
-        } else if self.root_confirmation_owner == Some(RootConfirmationOwner::Operations)
-            && self
-                .root_confirmation_operations_view
-                .as_ref()
-                .is_some_and(|current| current.entity_id() == operations.entity_id())
-        {
-            self.close_root_confirmation(RootConfirmationOwner::Operations, window, cx);
-        }
-    }
-
-    /// 编辑器确认固定发起 Entity；切标签或恢复文件不能把原确认转向另一份文件实体。
-    ///
-    /// @author kongweiguang
-    fn sync_editor_root_confirmation(
-        &mut self,
-        editor: Entity<FileEditorWorkspace>,
-        active: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let owns_current = self.root_confirmation_owner == Some(RootConfirmationOwner::Editor)
-            && self
-                .root_confirmation_editor
-                .as_ref()
-                .is_some_and(|current| current.entity_id() == editor.entity_id());
-        if active {
-            if self.root_confirmation_owner.is_none() || owns_current {
-                self.root_confirmation_editor = Some(editor);
-                self.open_root_confirmation(RootConfirmationOwner::Editor, None, window, cx);
-                // 同一 Entity 可从关闭确认推进到覆盖或下一份退出确认，必须重绘而不重置焦点 owner。
-                cx.notify();
-            }
-        } else if owns_current {
-            self.close_root_confirmation(RootConfirmationOwner::Editor, window, cx);
-        }
-    }
-
-    /// 被其它根确认暂挡的请求仍保留在原 feature；空闲后只提升一项，不重放业务操作。
-    ///
-    /// @author kongweiguang
-    fn sync_pending_root_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.root_confirmation_owner.is_some() {
-            return;
-        }
-        let operations = self
-            .operations_view
-            .iter()
-            .chain(self.tool_rail_operations_views.values())
-            .find(|view| view.read(cx).root_confirmation_active())
-            .cloned();
-        if let Some(operations) = operations {
-            self.sync_operations_root_confirmation(operations, true, window, cx);
-            return;
-        }
-        let files = self
-            .files_pane
-            .iter()
-            .chain(self.sftp_panel.iter())
-            .cloned()
-            .chain(self.workspace_files.files_panes())
-            .find(|pane| pane.read(cx).pending_global_dialog());
-        if let Some(pane) = files {
-            self.sync_file_delete_root_confirmation(pane, true, window, cx);
-            return;
-        }
-        if let Some(editor) = self.file_editor_workspace.clone()
-            && editor.read(cx).root_confirmation_active()
-        {
-            self.sync_editor_root_confirmation(editor, true, window, cx);
-        }
-    }
-
-    /// 文件弹框的目标 Entity 固定在发起操作的 pane；其它标签的刷新不能改写本次目标。
-    ///
-    /// @author kongweiguang
-    pub(super) fn sync_file_delete_root_confirmation(
-        &mut self,
-        pane: Entity<crate::features::files::FilesPane>,
-        active: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if active {
-            if self.root_confirmation_owner.is_none()
-                || self.root_confirmation_owner == Some(RootConfirmationOwner::FileDelete)
-                    && self
-                        .root_confirmation_file_pane
-                        .as_ref()
-                        .is_some_and(|current| current.entity_id() == pane.entity_id())
-            {
-                self.open_root_confirmation(
-                    RootConfirmationOwner::FileDelete,
-                    Some(pane),
-                    window,
-                    cx,
-                );
-            }
-        } else if self.root_confirmation_owner == Some(RootConfirmationOwner::FileDelete)
-            && self
-                .root_confirmation_file_pane
-                .as_ref()
-                .is_some_and(|current| current.entity_id() == pane.entity_id())
-        {
-            self.close_root_confirmation(RootConfirmationOwner::FileDelete, window, cx);
-        }
-    }
-
-    /// 新确认开始时撤销旧 pane 聚焦回执并冻结原焦点，避免关闭确认后旧回执抢焦点或按键穿透。
-    ///
-    /// @author kongweiguang
-    fn open_root_confirmation(
-        &mut self,
-        owner: RootConfirmationOwner,
-        file_pane: Option<Entity<crate::features::files::FilesPane>>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.root_confirmation_owner == Some(owner) {
-            if file_pane.is_some() {
-                self.root_confirmation_file_pane = file_pane;
-            }
-            return;
-        }
-        if self.root_confirmation_owner.is_some() {
-            return;
-        }
-        self.clear_pending_pane_focus();
-        self.root_confirmation_return_focus = window.focused(cx);
-        self.root_confirmation_owner = Some(owner);
-        self.root_confirmation_file_pane = file_pane;
-        self.root_confirmation_generation = self.root_confirmation_generation.wrapping_add(1);
-        self.clear_keybinding_chord();
-        self.pending_key_commits.clear();
-        self.cancel_unfocused_pane_compositions(window, cx);
-        cx.notify();
-        self.schedule_root_confirmation_focus(window, cx);
-    }
-
-    /// 关闭只发生在 feature 已消费/撤销待确认状态后；异步恢复焦点受代次和其它模态保护。
-    ///
-    /// @author kongweiguang
-    fn close_root_confirmation(
-        &mut self,
-        owner: RootConfirmationOwner,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.root_confirmation_owner != Some(owner) {
-            return;
-        }
-        self.root_confirmation_owner = None;
-        self.root_confirmation_operations_view = None;
-        self.root_confirmation_file_pane = None;
-        self.root_confirmation_editor = None;
-        self.root_confirmation_generation = self.root_confirmation_generation.wrapping_add(1);
-        let generation = self.root_confirmation_generation;
-        let return_focus = self.root_confirmation_return_focus.take();
-        let root_entity = cx.entity();
-        cx.notify();
-        window.on_next_frame(move |window, app| {
-            root_entity.update(app, |root, cx| {
-                if root.root_confirmation_generation != generation || window.has_active_prompt() {
-                    return;
-                }
-                if root.root_confirmation_owner.is_some() {
-                    root.focus_root_confirmation(window, cx);
-                    return;
-                }
-                if root.connection_prompt_modal_open {
-                    root.focus_connection_prompt(window, cx);
-                    return;
-                }
-                if root.connections_modal_is_active() {
-                    root.focus_connection_editor(window, cx);
-                    return;
-                }
-                if root.snippet_editor_modal_open {
-                    window.focus(&root.snippet_editor_modal_focus_handle, cx);
-                    return;
-                }
-                if root.pending_quit_intent.is_some() {
-                    return;
-                }
-                if let Some(focus) = return_focus {
-                    if root.focus_handle.contains(&focus, window) {
-                        window.focus(&focus, cx);
-                    } else {
-                        window.focus(&root.focus_handle, cx);
-                    }
-                } else {
-                    window.focus(&root.focus_handle, cx);
-                }
-            });
-        });
-    }
-
-    /// 延迟到 overlay 已挂载后聚焦；连接认证提示仍具有更高优先级。
-    ///
-    /// @author kongweiguang
-    fn schedule_root_confirmation_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let owner = self.root_confirmation_owner;
-        let generation = self.root_confirmation_generation;
-        let root_entity = cx.entity();
-        window.on_next_frame(move |window, app| {
-            root_entity.update(app, |root, cx| {
-                if root.root_confirmation_owner != owner
-                    || root.root_confirmation_generation != generation
-                    || root.connection_prompt_modal_open
-                {
-                    return;
-                }
-                root.focus_root_confirmation(window, cx);
-            });
-        });
-    }
-
-    /// 文件与运维共享根 trap，再按各自规则聚焦；文件先聚焦 main 对应的关闭按钮，运维保留表单焦点。
-    ///
-    /// @author kongweiguang
-    fn focus_root_confirmation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.connection_prompt_modal_open {
-            return;
-        }
-        window.focus(&self.connections_modal_focus_handle, cx);
-        if self.root_confirmation_owner == Some(RootConfirmationOwner::Operations)
-            && let Some(operations) = self.root_confirmation_operations_view.clone()
-        {
-            operations.update(cx, |view, cx| view.focus_root_confirmation(window, cx));
-        } else if self.root_confirmation_owner == Some(RootConfirmationOwner::FileDelete)
-            && let Some(pane) = self.root_confirmation_file_pane.clone()
-        {
-            let focus = pane.update(cx, |pane, cx| pane.global_dialog_focus_handle(cx));
-            window.focus(&focus, cx);
-        }
-    }
-
-    /// Escape/遮罩取消只调用 feature 的撤销入口；正在消费或提交的危险操作不作伪取消。
-    ///
-    /// @author kongweiguang
-    fn cancel_root_confirmation(&mut self, cx: &mut Context<Self>) {
-        match self.root_confirmation_owner {
-            Some(RootConfirmationOwner::Operations) => {
-                if let Some(operations) = self.root_confirmation_operations_view.clone() {
-                    operations.update(cx, |view, cx| view.cancel_root_confirmation(cx));
-                }
-            }
-            Some(RootConfirmationOwner::FileDelete) => {
-                if let Some(pane) = self.root_confirmation_file_pane.clone() {
-                    pane.update(cx, |pane, cx| pane.cancel_global_dialog(cx));
-                }
-            }
-            Some(RootConfirmationOwner::Editor) => {
-                if let Some(editor) = self.root_confirmation_editor.clone() {
-                    editor.update(cx, |editor, cx| editor.cancel_root_confirmation(cx));
-                }
-            }
-            None => {}
-        }
-    }
-
     /// 供多窗口桌面协调调用：接收其它窗口提交的设置变更，刷新本窗口快照与 revision，不覆盖本窗口脏草稿。
     ///
     /// @author kongweiguang
@@ -6357,153 +5961,6 @@ impl RootView {
         if let Some(panel) = self.connections_panel.clone() {
             panel.update(cx, |panel, cx| panel.sync_from_peer_window(cx));
         }
-    }
-
-    /// 单独出现的连接确认也提升为 Root 模态，避免它只遮住左栏而让工作区仍可操作；
-    /// 更高优先级模态（设置页或全局退出确认）打开时拒绝抢走焦点到未渲染分支。
-    ///
-    /// @author kongweiguang
-    fn prepare_connection_confirmation_modal(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.root_confirmation_owner.is_some() || self.host_shutdown_requested {
-            return false;
-        }
-        if !self.connections_modal_open {
-            self.clear_pending_pane_focus();
-            self.connections_modal_return_focus = window.focused(cx);
-            self.connections_modal_open = true;
-            self.connections_modal_generation = self.connections_modal_generation.wrapping_add(1);
-            self.clear_keybinding_chord();
-            self.pending_key_commits.clear();
-            cx.notify();
-            self.focus_connection_prompt(window, cx);
-        }
-        true
-    }
-
-    /// 先聚焦 Root 的 trap，再下一帧把输入移交给一次性认证框；用户名/密码确认本身保留 trap 焦点。
-    ///
-    /// @author kongweiguang
-    fn focus_connection_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.connections_panel.clone() else {
-            return;
-        };
-        let focus_handle = self.connections_modal_focus_handle.clone();
-        window.focus(&focus_handle, cx);
-        let generation = self.connections_modal_generation;
-        let root_entity = cx.entity();
-        window.on_next_frame(move |window, app| {
-            root_entity.update(app, |root, cx| {
-                if !root.connection_prompt_modal_open
-                    || !root.connections_modal_open
-                    || root.connections_modal_generation != generation
-                {
-                    return;
-                }
-                panel.update(cx, |panel, cx| {
-                    panel.focus_root_confirmation(window, cx);
-                });
-            });
-        });
-        self.cancel_unfocused_pane_compositions(window, cx);
-    }
-
-    /// 确认提示关闭但编辑器仍开时恢复表单输入，不让焦点落回被遮罩的终端。
-    ///
-    /// @author kongweiguang
-    fn focus_connection_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.connections_panel.clone() else {
-            return;
-        };
-        let generation = self.connections_modal_generation;
-        let root_entity = cx.entity();
-        window.on_next_frame(move |window, app| {
-            root_entity.update(app, |root, cx| {
-                if !root.connections_modal_open
-                    || root.connections_modal_suspended_for_preferences
-                    || root.connection_prompt_modal_open
-                    || root.connections_modal_generation != generation
-                {
-                    return;
-                }
-                if root.root_confirmation_owner.is_some() {
-                    root.focus_root_confirmation(window, cx);
-                    return;
-                }
-                panel.update(cx, |panel, cx| panel.focus_editor_primary_input(window, cx));
-            });
-        });
-    }
-
-    /// 遮罩、Escape 和取消按钮共用 ConnectionsPanel 的保存/脏草稿门禁。
-    ///
-    /// @author kongweiguang
-    pub(super) fn request_close_connection_editor(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.connections_modal_open || self.connection_prompt_modal_open {
-            return;
-        }
-        if let Some(panel) = self.connections_panel.clone() {
-            panel.update(cx, |panel, cx| panel.request_editor_close(window, cx));
-        } else {
-            self.close_connection_editor_modal(window, cx);
-        }
-    }
-
-    /// 只有编辑器已通过自身关闭门禁后才撤下模态；延迟恢复时让其它模态、Quick Open、退出流程和系统提示保有焦点。
-    ///
-    /// @author kongweiguang
-    fn close_connection_editor_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.connections_modal_open {
-            return;
-        }
-        self.connections_modal_open = false;
-        self.connections_modal_suspended_for_preferences = false;
-        self.preferences_panel
-            .update(cx, |panel, cx| panel.set_return_to_host_editor(false, cx));
-        self.connections_modal_generation = self.connections_modal_generation.wrapping_add(1);
-        let return_focus = self.connections_modal_return_focus.take();
-        let generation = self.connections_modal_generation;
-        let root_entity = cx.entity();
-        cx.notify();
-        window.on_next_frame(move |window, app| {
-            root_entity.update(app, |root, cx| {
-                if root.connections_modal_generation != generation || window.has_active_prompt() {
-                    return;
-                }
-                if root.root_confirmation_owner.is_some() {
-                    root.focus_root_confirmation(window, cx);
-                    return;
-                }
-                if terminal_input_modal_blocked(
-                    logical_input_modal_blocked(
-                        root.connections_modal_is_active(),
-                        root.snippet_editor_modal_open || root.custom_agent_manager.is_some(),
-                        false,
-                        root.pending_quit_intent.is_some(),
-                    ),
-                    root.quick_open_modal_open,
-                ) {
-                    return;
-                }
-                if let Some(focus_handle) = return_focus {
-                    if root.focus_handle.contains(&focus_handle, window) {
-                        window.focus(&focus_handle, cx);
-                    } else {
-                        window.focus(&root.focus_handle, cx);
-                    }
-                } else {
-                    window.focus(&root.focus_handle, cx);
-                }
-                root.cancel_unfocused_pane_compositions(window, cx);
-            });
-        });
     }
 
     /// 仅在用户明确新建终端时调用创建用例，并在首快照前订阅合并通知。
@@ -7759,14 +7216,16 @@ impl Render for RootView {
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.host_shutdown_requested {
+            self.reconcile_agent_panel_for_tab(window, cx);
+            self.reconcile_tab_tool_contents(window, cx);
+            self.sync_pending_root_confirmation(window, cx);
+        }
+        // 单次收敛 RDP 独占全屏状态：关机路径立即退出，常规路径同时覆盖确认弹层刚打开的情形。
         self.reconcile_rdp_fullscreen(window, cx);
         if let Some(stopping) = self.render_host_shutdown(window, cx) {
             return stopping;
         }
-        self.reconcile_agent_panel_for_tab(window, cx);
-        self.reconcile_tab_tool_contents(window, cx);
-        self.sync_pending_root_confirmation(window, cx);
-        self.reconcile_rdp_fullscreen(window, cx);
         self.restore_workspace_files(window, cx);
         self.ensure_workspace_render_entities(window, cx);
         let theme = ThemeTokens::current(window, cx);
@@ -7804,181 +7263,9 @@ impl Render for RootView {
             .child(center_content)
             .into_any_element();
 
-        let agent_terminal_content = self
-            .agent_terminal_session_id
-            .clone()
-            .zip(self.agent_terminal_snapshot.clone())
-            .zip(self.agent_terminal_tools.clone())
-            .zip(self.selected_agent_session_id.clone())
-            .map(|(((session_id, snapshot), tools), agent_session_id)| {
-                self.configure_terminal_tools(&tools, Some(session_id.clone()), window, cx);
-                let (overlays, search_overlay) = tools.update(cx, |tools, _| {
-                    (tools.render_overlays(&snapshot), tools.search_overlay())
-                });
-                let input_handler = self.ensure_pane_input_handler(
-                    session_id.clone(),
-                    SessionOwner::Agent { agent_session_id },
-                    cx,
-                );
-                let (focus, ime_preview) = if let Some(input) = input_handler.as_ref() {
-                    let binding = input.read(cx).binding().clone();
-                    let _ = input.update(cx, |handler, _| {
-                        handler.update_projection(
-                            &binding,
-                            &snapshot.session_id,
-                            Some(snapshot.cursor),
-                            snapshot.scrollback_offset,
-                            self.terminal_metrics.clone(),
-                        )
-                    });
-                    let input = input.read(cx);
-                    let preview = input
-                        .ime_preview()
-                        .map(|preview| (preview.text, preview.selection_bytes));
-                    (input.focus_handle(), preview)
-                } else {
-                    (self.focus_handle.clone(), None)
-                };
-                let blink_visible = !self.cursor_blink_enabled || self.cursor_blink_phase_visible;
-                let right_click_behavior = self
-                    .settings_snapshot
-                    .as_ref()
-                    .map(|settings| settings.terminal.right_click_behavior)
-                    .unwrap_or_default();
-                #[cfg(target_os = "macos")]
-                let mac_option_is_meta = preferences::interaction_policy(self)
-                    .map(|policy| policy.mac_option_is_meta())
-                    .unwrap_or_else(|| TerminalSettings::default().mac_option_is_meta);
-                #[cfg(not(target_os = "macos"))]
-                let mac_option_is_meta = false;
-                let (quick_select_matches, quick_select_prefix) = self
-                    .quick_select_frame(self.terminal_view_bindings.get(&session_id), &snapshot);
-                let canvas = terminal_canvas(
-                    TerminalCanvasFrame {
-                        theme: ThemeTokens::current(window, cx),
-                        view_binding: self.terminal_view_bindings.get(&session_id).cloned(),
-                        snapshot: Some(self.keyboard_copy_snapshot(
-                            self.terminal_view_bindings.get(&session_id),
-                            snapshot.clone(),
-                        )),
-                        ime_preview,
-                        mac_option_is_meta,
-                        metrics: self.terminal_metrics.clone(),
-                        overlays,
-                        cursor_blink_phase_visible: blink_visible,
-                        visual_bell_active: self.visual_bells.contains_key(&session_id),
-                        quick_select_matches,
-                        quick_select_prefix,
-                        copy_mode_cursor: self
-                            .keyboard_copy_cursor(self.terminal_view_bindings.get(&session_id)),
-                        on_external_files_dropped: None,
-                    },
-                    cx.entity(),
-                    input_handler.clone(),
-                    tools.clone(),
-                    focus.clone(),
-                    right_click_behavior,
-                );
-                let mut canvas_leaf = div()
-                    .id("agent-terminal-canvas-leaf")
-                    .absolute()
-                    .inset_0()
-                    .child(canvas);
-                if let Some(input) = input_handler {
-                    let key_down_input = input.clone();
-                    let key_up_input = input.clone();
-                    canvas_leaf = canvas_leaf
-                        .track_focus(&focus)
-                        .key_context(crate::terminal_input_handler::TERMINAL_INPUT_CONTEXT)
-                        .on_key_down(cx.listener(move |root, event, window, cx| {
-                            root.handle_pane_key_down(key_down_input.clone(), event, window, cx);
-                        }))
-                        .on_key_up(cx.listener(move |root, event, window, cx| {
-                            root.handle_pane_key_up(key_up_input.clone(), event, window, cx);
-                        }));
-                }
-                let mut canvas_slot = div()
-                    .id("agent-terminal-canvas-slot")
-                    .w_full()
-                    .flex_1()
-                    .relative()
-                    .min_w(px(0.))
-                    .min_h(px(0.))
-                    .overflow_hidden()
-                    // 画布退出正常流，由已分配剩余高度的 slot 提供四边约束，避免百分比高度循环解析为零；
-                    // 搜索浮层作为兄弟节点挂载，保证画布始终持有 TERMINAL_INPUT_CONTEXT 且不阻断浮层 Tab。
-                    .child(canvas_leaf);
-                if let Some(search) = search_overlay {
-                    let placement = search.read(cx).overlay_placement();
-                    canvas_slot = canvas_slot.child(terminal_search_overlay_element(
-                        search,
-                        placement,
-                        &self.terminal_metrics,
-                    ));
-                }
-                div()
-                    .id("agent-terminal-content")
-                    .w_full()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .bg(terminal_background_color(snapshot.palette)
-                        .opacity(theme.materials.terminal_body_opacity))
-                    .child(canvas_slot)
-                    .key_context(
-                        crate::keybindings::KeybindingContext::Terminal.as_gpui_identifier(),
-                    )
-                    .into_any_element()
-            });
-
+        let agent_terminal_content = self.render_agent_terminal_pane(theme, window, cx);
         let tool_panels = self.workbench_tool_panels(window, cx);
-        let top_banners = if self.rdp_fullscreen_visible() {
-            Vec::new()
-        } else {
-            let mut banners = Vec::new();
-            if let Some(notice) = self.render_quit_preparation_failure(window, cx) {
-                banners.push(notice);
-            }
-            if let Some(panel) = self
-                .workspace_orphan_cleanup_panel
-                .as_ref()
-                .filter(|panel| !panel.read(cx).is_empty())
-            {
-                banners.push(panel.clone().into_any_element());
-            }
-            if let Some(notice) = self.initial_proxy_notice.as_ref() {
-                let message = notice.message.clone();
-                let retryable = notice.retry_intent.is_some()
-                    && !notice.retrying
-                    && self.initial_proxy_binding_is_current(&notice.binding);
-                let mut notice_row = div()
-                    .id("initial-ssh-proxy-result")
-                    .w_full()
-                    .px(theme.metrics.panel_padding)
-                    .py(theme.metrics.gap)
-                    .flex()
-                    .items_center()
-                    .gap(theme.metrics.gap)
-                    .bg(theme.materials.panel)
-                    .border_b_1()
-                    .border_color(theme.sidebar)
-                    .child(div().flex_1().text_color(theme.muted).child(message));
-                if retryable {
-                    notice_row = notice_row.child(
-                        Button::new("initial-ssh-proxy-retry")
-                            .compact()
-                            .label(crate::locale::text("重试代理", "Retry proxy"))
-                            .on_click(cx.listener(|root, _: &ClickEvent, _, cx| {
-                                root.retry_initial_proxy_policy(cx);
-                            })),
-                    );
-                }
-                banners.push(notice_row.into_any_element());
-            }
-            banners
-        };
+        let top_banners = self.render_workbench_top_banners(theme, window, cx);
         let workbench = if self.rdp_fullscreen_visible() {
             center_content
         } else {
@@ -8141,195 +7428,6 @@ impl Render for RootView {
     }
 }
 
-/// 空工作区只说明当前没有可用资源，不伪造 renderer 或绑定到旧 SessionId。
-fn empty_workbench_slot(
-    message: &'static str,
-    english_message: &'static str,
-    color: gpui_kit::Hsla,
-) -> AnyElement {
-    div()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p_4()
-        .text_color(color)
-        .child(crate::locale::text(message, english_message))
-        .into_any_element()
-}
-/// 把 GPUI 修饰键统一映射到终端协议，不让 engine 依赖窗口框架类型。
-fn input_modifiers(modifiers: gpui_kit::Modifiers) -> InputModifiers {
-    InputModifiers {
-        shift: modifiers.shift,
-        alt: modifiers.alt,
-        control: modifiers.control,
-        super_key: modifiers.platform,
-    }
-}
-
-/// 用同一键身份处理按下和释放，避免字母 `f` 被吞掉或将未知系统键伪装成字符。
-///
-/// @author kongweiguang
-fn terminal_key(key: &str) -> Option<TerminalKey> {
-    let normalized = key.to_ascii_lowercase();
-    Some(match normalized.as_str() {
-        "enter" | "return" => TerminalKey::Enter,
-        "tab" => TerminalKey::Tab,
-        "backtab" => TerminalKey::BackTab,
-        "backspace" => TerminalKey::Backspace,
-        "escape" | "esc" => TerminalKey::Escape,
-        "up" | "arrowup" => TerminalKey::Up,
-        "down" | "arrowdown" => TerminalKey::Down,
-        "left" | "arrowleft" => TerminalKey::Left,
-        "right" | "arrowright" => TerminalKey::Right,
-        "home" => TerminalKey::Home,
-        "end" => TerminalKey::End,
-        "insert" => TerminalKey::Insert,
-        "delete" => TerminalKey::Delete,
-        "pageup" => TerminalKey::PageUp,
-        "pagedown" => TerminalKey::PageDown,
-        "space" => TerminalKey::Character(' '),
-        name if name.len() > 1 && name.starts_with('f') => {
-            let number = name[1..].parse().ok()?;
-            if !(1..=35).contains(&number) {
-                return None;
-            }
-            TerminalKey::Function(number)
-        }
-        _ => {
-            let mut characters = normalized.chars();
-            let character = characters.next()?;
-            if characters.next().is_some() {
-                return None;
-            }
-            TerminalKey::Character(character)
-        }
-    })
-}
-
-/// 仅把 UI 能按事件安全追踪的普通编辑标为 Tracked；粘贴、IME、修饰键和交互控制使正文投影失效。
-fn tracked_projection_for_input(
-    owner: &SessionOwner,
-    event: &PaneTerminalInputEvent,
-) -> UiInputProjection {
-    if !matches!(owner, SessionOwner::Ui { .. }) {
-        return UiInputProjection::Invalidates;
-    }
-    let tracked = match (&event.event, event.text_origin) {
-        (TerminalInputEvent::Text(_), Some(PaneTextOrigin::Plain)) => true,
-        (TerminalInputEvent::KeyWithText { event, .. }, None) => {
-            event.phase == KeyPhase::Release
-                || (!event.modifiers.control && !event.modifiers.alt && !event.modifiers.super_key)
-        }
-        (TerminalInputEvent::Key(key), None) => {
-            key.phase == KeyPhase::Release
-                || (key.modifiers == InputModifiers::default()
-                    && matches!(
-                        key.key,
-                        TerminalKey::Backspace
-                            | TerminalKey::Delete
-                            | TerminalKey::Left
-                            | TerminalKey::Right
-                            | TerminalKey::Home
-                            | TerminalKey::End
-                    ))
-        }
-        _ => false,
-    };
-    if tracked {
-        UiInputProjection::Tracked
-    } else {
-        UiInputProjection::Invalidates
-    }
-}
-
-/// 把只读恢复提示占用的垂直空间从 PTY 网格中扣除，避免窗口显示行数与真实尺寸错位。
-fn terminal_size_for_window(
-    window: &mut Window,
-    reserved_height: f32,
-    metrics: &TerminalMetrics,
-) -> TerminalSize {
-    let cell_width = metrics.cell_width(window).as_f32();
-    let bounds = window.bounds();
-    let content_width =
-        (bounds.size.width.as_f32() - SIDEBAR_WIDTH - TOOL_RAIL_WIDTH - metrics.inset * 2.0)
-            .max(cell_width);
-    let content_height = (bounds.size.height.as_f32()
-        - TAB_BAR_HEIGHT
-        - STATUS_BAR_HEIGHT
-        - metrics.inset * 2.0
-        - reserved_height)
-        .max(metrics.line_height);
-    let columns = (content_width / cell_width)
-        .floor()
-        .clamp(1.0, f32::from(u16::MAX)) as u16;
-    let rows = (content_height / metrics.line_height)
-        .floor()
-        .clamp(1.0, f32::from(u16::MAX)) as u16;
-    TerminalSize::new(
-        columns,
-        rows,
-        content_width.min(f32::from(u16::MAX)) as u16,
-        content_height.min(f32::from(u16::MAX)) as u16,
-    )
-    .unwrap_or_default()
-}
-
-/// 只接收普通相对路径组件，阻止恢复提示意外暴露配置根或路径逃逸内容。
-///
-/// @author kongweiguang
-fn safe_relative_configuration_path(value: &str) -> String {
-    let components = value.split(['/', '\\']).collect::<Vec<_>>();
-    if value.is_empty()
-        || value.starts_with('/')
-        || value.starts_with('\\')
-        || value.contains(':')
-        || components.is_empty()
-        || components.iter().any(|component| {
-            component.is_empty()
-                || matches!(*component, "." | "..")
-                || component.chars().any(char::is_control)
-        })
-    {
-        return "（无效相对路径）".to_owned();
-    }
-
-    components.join("/")
-}
-
-/// 恢复模式固定展示所有安全诊断，并据此为终端行数预留同等空间。
-fn recovery_banner_height(state: &ConfigurationRecoveryState) -> f32 {
-    if state.mode != ConfigurationMode::ReadOnlyRecovery {
-        return 0.0;
-    }
-    RECOVERY_BANNER_HEADER_HEIGHT + RECOVERY_ISSUE_ROW_HEIGHT * state.issues.len() as f32
-}
-
-/// 失败关闭重试的焦点票据来源：键盘 click 携带精确控件焦点并需要再次核对；
-/// 鼠标与占位重试没有票据。两种来源都必须走可变 Window 入口，后者在 Pointer 时
-/// 自行捕获当前幸存焦点，不能退回无窗口资源入口而静默丢失交接。
-///
-/// @author kongweiguang
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum CloseRetryFocusSource {
-    Keyboard,
-    Pointer,
-}
-
-/// 只有键盘来源透传控件焦点；Pointer 显式表示由带窗口入口捕获。
-/// 返回值不承载 Window，避免调用方误把来源选择当成可使用后台入口的依据。
-///
-/// @author kongweiguang
-pub(crate) fn close_retry_focus_source(
-    keyboard_close_focus: Option<&FocusHandle>,
-) -> CloseRetryFocusSource {
-    if keyboard_close_focus.is_some() {
-        CloseRetryFocusSource::Keyboard
-    } else {
-        CloseRetryFocusSource::Pointer
-    }
-}
-
 #[cfg(test)]
 #[path = "../tests/unit/workspace_persistence_recovery_extra.rs"]
 mod workspace_persistence_recovery_extra_tests;
@@ -8337,34 +7435,3 @@ mod workspace_persistence_recovery_extra_tests;
 #[cfg(test)]
 #[path = "../tests/unit/root_commands_session_binding.rs"]
 mod commands_session_binding_tests;
-
-/// 仅对需要用户处理的读取状态占用工作区区域；成功加载是常态，不应长期挤压编辑空间。
-/// 无效、未来版本和读取错误仍需保留原数据未修改的提示，不能与成功静默规则混为一谈。
-///
-/// @author kongweiguang
-fn workspace_session_notice(
-    state: Option<&kerminal_application::workspace::WorkspaceSessionLoad>,
-    error: Option<&str>,
-) -> Option<SharedString> {
-    use kerminal_application::workspace::{WorkspaceSessionInvalidReason, WorkspaceSessionLoad};
-
-    if let Some(error) = error {
-        return Some(format!("工作区读取失败，原数据未修改：{error}").into());
-    }
-    match state? {
-        WorkspaceSessionLoad::Missing => None,
-        WorkspaceSessionLoad::Loaded { .. } => None,
-        WorkspaceSessionLoad::Invalid { reason } => {
-            let reason = match reason {
-                WorkspaceSessionInvalidReason::MalformedJson => "JSON 格式错误",
-                WorkspaceSessionInvalidReason::InvalidRoot => "根结构无效",
-                WorkspaceSessionInvalidReason::InvalidSchema => "必需字段或布局无效",
-                WorkspaceSessionInvalidReason::CredentialMaterial => "包含禁止保存的凭据正文",
-            };
-            Some(format!("工作区文件无效（{reason}）；原数据未修改。").into())
-        }
-        WorkspaceSessionLoad::Unsupported { version } => {
-            Some(format!("当前版本不支持工作区版本 v{version}；原数据未修改。").into())
-        }
-    }
-}

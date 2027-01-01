@@ -1764,12 +1764,16 @@ fn create_sftp_transfer_workspace_tab(
         cx.notify();
         return false;
     }
-    if let Err(error) = root
-        .workspace_controller
-        .as_mut()
-        .expect("controller was checked above")
-        .synchronize_snapshot(snapshot)
-    {
+    let Some(controller) = root.workspace_controller.as_mut() else {
+        root.remove_workspace_file_tab_after_close(&tab_id);
+        root.status = Some(crate::locale::text(
+            "工作区控制器已关闭，未创建传输标签。",
+            "The workspace controller is unavailable; no transfer tab was created.",
+        ));
+        cx.notify();
+        return false;
+    };
+    if let Err(error) = controller.synchronize_snapshot(snapshot) {
         root.remove_workspace_file_tab_after_close(&tab_id);
         root.status = Some(error.public_message().into());
         cx.notify();

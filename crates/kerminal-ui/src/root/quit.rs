@@ -979,8 +979,12 @@ impl RootView {
             }
             result => {
                 let is_update = matches!(&intent, QuitIntent::RestartForUpdate { .. });
-                let message = workspace_quit_preparation_failure(&result)
-                    .expect("failure completion must carry a preparation error");
+                let message = workspace_quit_preparation_failure(&result).unwrap_or_else(|| {
+                    crate::locale::text(
+                        "退出准备未完成，请核对未保存更改后重试。",
+                        "Quit preparation did not finish; review unsaved changes and retry.",
+                    )
+                });
                 self.pending_quit_intent = None;
                 self.quit_ready_emitted = false;
                 self.quit_ready_intent = None;

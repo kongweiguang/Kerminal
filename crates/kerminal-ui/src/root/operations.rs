@@ -17,12 +17,12 @@ use kerminal_domain::{
     operations::{ContainerTarget, TmuxSession, TmuxTarget},
     sessions::{SessionOwner, SessionTarget, TerminalSize},
 };
-use kerminal_terminal::input::TerminalKeyEvent;
+use kerminal_terminal::input::{KeyPhase, TerminalKey, TerminalKeyEvent};
 
 use super::{
-    CenterPanel, InputModifiers, KeyPhase, RootConfirmationOwner, RootView, SessionCommand,
-    TerminalInputEvent, TerminalKey, UiInputProjection, UiTerminalInputRequest,
-    WorkspaceTerminalOpenKind, workspace_runtime::RuntimePanePhase,
+    CenterPanel, InputModifiers, RootConfirmationOwner, RootView, SessionCommand,
+    TerminalInputEvent, UiInputProjection, UiTerminalInputRequest, WorkspaceTerminalOpenKind,
+    workspace_runtime::RuntimePanePhase,
 };
 use crate::features::operations::{
     ContainerPanelContext, OperationsEvent, OperationsView, TmuxAttachTarget,
@@ -1357,12 +1357,12 @@ fn detach_tmux_in_current_terminal(
     cx: &mut Context<RootView>,
 ) {
     let binding = current_tmux_terminal_binding(root, target, terminal);
-    if root.tool_panel_overlay_focus_is_blocked(window, cx)
-        || binding.is_none()
-        || !operations_view
-            .read(cx)
-            .tmux_detach_request_is_current(target, terminal)
-    {
+    let Some(binding) = binding.filter(|_| {
+        !root.tool_panel_overlay_focus_is_blocked(window, cx)
+            && operations_view
+                .read(cx)
+                .tmux_detach_request_is_current(target, terminal)
+    }) else {
         operations_view.update(cx, |view, cx| {
             view.report_tmux_detach_current_result(target, terminal, false, cx);
         });
@@ -1372,8 +1372,7 @@ fn detach_tmux_in_current_terminal(
         ));
         cx.notify();
         return;
-    }
-    let binding = binding.expect("validated current terminal binding");
+    };
     for event in tmux_detach_key_events() {
         if !enqueue_tmux_event(root, &binding, event, cx) {
             operations_view.update(cx, |view, cx| {
