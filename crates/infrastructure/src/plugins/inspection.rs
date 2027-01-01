@@ -579,7 +579,8 @@ impl InspectionBuilder {
         match store::parse_toml_state(&bytes) {
             Ok(_) => Ok(()),
             Err(_) => {
-                let code = if matches!(schema, Some(StateSchema::Value(1))) {
+                let code = if matches!(schema, Some(StateSchema::Value(value)) if value < PLUGIN_STORE_SCHEMA)
+                {
                     "plugin_legacy_state"
                 } else {
                     "plugin_corrupt_state"
@@ -590,7 +591,8 @@ impl InspectionBuilder {
         }
     }
 
-    /// 区分当前 v2 JSON、旧版 schema 1、损坏、超限与未来 JSON 状态。
+    /// 区分旧版 `state.json`（含 schema 1/2/3）、损坏、超限与未来 JSON 状态；
+    /// `state.json` 已不再原地升级，旧格式统一走 `.kerminal-recovery/` 保留副本后隔离。
     ///
     /// @author kongweiguang
     fn classify_json_state(
@@ -623,18 +625,14 @@ impl InspectionBuilder {
             );
             return Ok(());
         }
-        match store::parse_legacy_json_v2_state(&bytes) {
-            Ok(_) => Ok(()),
-            Err(_) => {
-                let code = if matches!(schema, Some(StateSchema::Value(1))) {
-                    "plugin_legacy_state"
-                } else {
-                    "plugin_corrupt_state"
-                };
-                self.auto_issue(entry, relative_path, code, false);
-                Ok(())
-            }
-        }
+        let code = if matches!(schema, Some(StateSchema::Value(value)) if value <= PLUGIN_STORE_SCHEMA)
+        {
+            "plugin_legacy_state"
+        } else {
+            "plugin_corrupt_state"
+        };
+        self.auto_issue(entry, relative_path, code, false);
+        Ok(())
     }
 
     /// 恢复记录通过只读 disposition 判定自动处理或降级内置：只有 Applied/NotApplied

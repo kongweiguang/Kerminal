@@ -1,21 +1,19 @@
-//! 单一插件状态文件 `state.toml` 的内容指纹 CAS 与 schema v2→v3 平滑升级。
+//! 单一插件状态文件 `state.toml` 的内容指纹 CAS 与纯当前 `schema = 3` 校验。
 //!
-//! 阶段 2 移除 `builtins`、`pending`、`failures`、`pending_failures` 等冗余字段，
-//! 并把启动防崩溃标记拆至独立的 `.boot.toml`，使 `state.toml` 只保留启停开关、
-//! 开发链接与市场来源；未知或未来版本（`schema < 2` 或 `schema > 3`）一律拒绝，
+//! 只接受当前 `PLUGIN_STORE_SCHEMA`（3）格式的 `state.toml`，不再保留 `schema = 2`
+//! 或旧 `state.json` 原地升级路径；任何非当前 schema（含旧版与未来版本）一律拒绝，
 //! 绝不静默覆盖原文件。
 //!
 //! @author kongweiguang
 
 use std::{
-    collections::BTreeMap,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
 use kerminal_domain::plugins::{
-    PLUGIN_STORE_SCHEMA, PluginBootMarker, PluginBootPhase, PluginId, PluginStoreState,
+    PLUGIN_STORE_SCHEMA, PluginBootMarker, PluginBootPhase, PluginStoreState,
 };
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -495,72 +493,6 @@ where
     <Option<[u8; 32]> as serde::Deserialize>::deserialize(deserializer)
 }
 
-/// 识别到的可就地升级来源，决定加载成功后如何写回 `state.toml`。
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum UpgradeSource {
-    TomlV2,
-    JsonV2,
-}
-
-/// 兼容解析 `schema = 2` 的 `state.toml`：保留 `enabled`、`dev_links`、
-/// `marketplace_sources` 及可选 `plugins.*.enabled`，剥离旧过渡字段。
-///
-/// @author kongweiguang
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LegacyV2TomlState {
-    schema: u32,
-    #[serde(default)]
-    marketplace_sources: Vec<String>,
-    #[serde(default)]
-    enabled: BTreeMap<PluginId, bool>,
-    #[serde(default)]
-    dev_links: BTreeMap<PluginId, PathBuf>,
-    #[serde(default)]
-    plugins: BTreeMap<PluginId, toml::Value>,
-    #[serde(default, rename = "revision")]
-    _revision: Option<u64>,
-    #[serde(default, rename = "builtins")]
-    _builtins: Option<toml::Value>,
-    #[serde(default, rename = "pending")]
-    _pending: Option<toml::Value>,
-    #[serde(default, rename = "failures")]
-    _failures: Option<toml::Value>,
-    #[serde(default, rename = "pending_failures")]
-    _pending_failures: Option<toml::Value>,
-    #[serde(default, rename = "boot")]
-    _boot: Option<toml::Value>,
-}
-
-/// 兼容解析旧版 `schema = 2` 的 `state.json`：提取启用状态并升级到 v3 `state.toml`。
-///
-/// @author kongweiguang
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LegacyV2JsonState {
-    schema: u32,
-    #[serde(default)]
-    marketplace_sources: Vec<String>,
-    #[serde(default)]
-    enabled: BTreeMap<PluginId, bool>,
-    #[serde(default)]
-    dev_links: BTreeMap<PluginId, PathBuf>,
-    #[serde(default)]
-    plugins: BTreeMap<PluginId, serde_json::Value>,
-    #[serde(default, rename = "revision")]
-    _revision: Option<u64>,
-    #[serde(default, rename = "builtins")]
-    _builtins: Option<serde_json::Value>,
-    #[serde(default, rename = "pending")]
-    _pending: Option<serde_json::Value>,
-    #[serde(default, rename = "failures")]
-    _failures: Option<serde_json::Value>,
-    #[serde(default, rename = "pending_failures")]
-    _pending_failures: Option<serde_json::Value>,
-    #[serde(default, rename = "boot")]
-    _boot: Option<serde_json::Value>,
-}
-
 /// 文件 owner 与其他配置仓储共享同一个 StorageCoordinator 锁。
 #[derive(Clone)]
 pub struct PluginStore {
@@ -581,19 +513,13 @@ impl PluginStore {
         self.storage.root()
     }
 
-    /// 加载 `state.toml`；若命中 `schema = 2`（含旧 `state.json` v2）且无未处理恢复材料，
-    /// 则在锁内平滑就地升级为 `schema = 3`。未知或未来 `schema < 2` / `> 3` 原样拒绝。
+    /// 加载当前 `schema = 3` 的 `state.toml`；任何非当前版本或损坏文件一律返回
+    /// `InvalidState` 且保持原文件不被覆盖。
     ///
     /// @author kongweiguang
     pub fn load(&self) -> Result<PluginStoreSnapshot, PluginStoreError> {
         let _guard = self.storage.lock().map_err(|_| PluginStoreError::Lock)?;
-        let (snapshot, upgrade_source) = self.read_with_upgrade_status_unlocked()?;
-        if let Some(source) = upgrade_source
-            && self.find_recoveries_unlocked(1)?.is_empty()
-        {
-            return self.upgrade_in_place_unlocked(snapshot.state, source);
-        }
-        Ok(snapshot)
+        self.read_unlocked()
     }
 
     /// 每批最多返回固定数量，逐条处理后可重复发现，避免异常目录耗尽内存。
@@ -656,18 +582,17 @@ impl PluginStore {
         self.publish_and_compare(expected, next, || Ok(()))
     }
 
-    /// 启动事务在统一存储锁内完成 5 步收敛和状态更新；若状态来自 `schema = 2`，
-    /// 会把就地升级状态与目标对齐一并提交为 `schema = 3`。
+    /// 启动事务在统一存储锁内完成 5 步收敛和 `schema = 3` 状态更新。
     ///
     /// @author kongweiguang
     pub(super) fn with_write_lock<T>(
         &self,
-        operation: impl FnOnce(&PluginStoreSnapshot, bool) -> Result<T, PluginStoreError>,
+        operation: impl FnOnce(&PluginStoreSnapshot) -> Result<T, PluginStoreError>,
     ) -> Result<T, PluginStoreError> {
         let _guard = self.storage.lock().map_err(|_| PluginStoreError::Lock)?;
         self.require_no_recovery_unlocked()?;
-        let (current, upgrade_source) = self.read_with_upgrade_status_unlocked()?;
-        operation(&current, upgrade_source.is_some())
+        let current = self.read_unlocked()?;
+        operation(&current)
     }
 
     /// 启动标记的读改必须持同一把根锁并经过完整恢复门禁。
@@ -701,59 +626,6 @@ impl PluginStore {
         let _guard = self.storage.lock().map_err(|_| PluginStoreError::Lock)?;
         self.require_no_recovery_unlocked()?;
         self.publish_and_compare_locked(expected, next, publish)
-    }
-
-    /// 在已持锁下把升级后的 v3 状态原地写入 `state.toml`；若来源为旧 `state.json`，
-    /// 写入成功后移除旧文件，避免下次误读。
-    ///
-    /// @author kongweiguang
-    fn upgrade_in_place_unlocked(
-        &self,
-        mut state: PluginStoreState,
-        source: UpgradeSource,
-    ) -> Result<PluginStoreSnapshot, PluginStoreError> {
-        state.schema = PLUGIN_STORE_SCHEMA;
-        validate_state(&state)?;
-        let serialized =
-            toml::to_string_pretty(&state).map_err(|_| PluginStoreError::InvalidState)?;
-        let bytes = serialized.as_bytes();
-        if bytes.len() as u64 > MAX_STATE_BYTES {
-            return Err(PluginStoreError::InvalidState);
-        }
-        let directory = self.plugin_directory(true)?;
-        let mut temporary =
-            tempfile::NamedTempFile::new_in(&directory).map_err(PluginStoreError::Io)?;
-        temporary.write_all(bytes).map_err(PluginStoreError::Io)?;
-        temporary
-            .as_file()
-            .sync_all()
-            .map_err(PluginStoreError::Io)?;
-        let temporary = temporary.into_temp_path();
-        let target = directory.join(layout::STATE_FILE);
-        let mode = if layout::exists(&target).map_err(layout_error)? {
-            CommitMode::ReplaceExisting
-        } else {
-            CommitMode::CreateNew
-        };
-        commit_staged_file_with_replace_retry(&temporary, &target, mode, bytes, || false).map_err(
-            |error| match error {
-                AtomicCommitError::NotCommitted(source) => PluginStoreError::Io(source),
-                AtomicCommitError::CommitUnknown(_) => PluginStoreError::OutcomeUnknown {
-                    recovery_path: target.clone(),
-                    recovery_persisted: false,
-                },
-            },
-        )?;
-        if source == UpgradeSource::JsonV2 {
-            let legacy = directory.join(layout::LEGACY_STATE_JSON_FILE);
-            if layout::exists(&legacy).map_err(layout_error)? {
-                let _ = remove_file_with_parent_sync(&legacy);
-            }
-        }
-        Ok(PluginStoreSnapshot {
-            state,
-            fingerprint: Some(Sha256::digest(bytes).into()),
-        })
     }
 
     /// 目录发布和候选状态只执行一次。Windows 短暂占用状态文件时，只有读回原基线
@@ -817,10 +689,6 @@ impl PluginStore {
                 })
             },
         )?;
-        let legacy = directory.join(layout::LEGACY_STATE_JSON_FILE);
-        if layout::exists(&legacy).map_err(layout_error)? {
-            let _ = remove_file_with_parent_sync(&legacy);
-        }
         Ok(PluginStoreSnapshot {
             state: next,
             fingerprint: Some(Sha256::digest(&bytes).into()),
@@ -1011,25 +879,14 @@ impl PluginStore {
         }
     }
 
-    /// 纯只读加载权威状态；供无头 MCP 与只读检验调用，不修改磁盘。
+    /// 纯只读加载权威 `state.toml`（仅接受 `schema = 3`）；供无头 MCP 与只读检验调用，不修改磁盘。
     ///
     /// @author kongweiguang
     pub(super) fn read_unlocked(&self) -> Result<PluginStoreSnapshot, PluginStoreError> {
-        let (snapshot, _) = self.read_with_upgrade_status_unlocked()?;
-        Ok(snapshot)
-    }
-
-    /// 优先读取 `state.toml`（支持 v3 与就地升级 v2）；当它不存在时尝试平滑读取旧 `state.json` v2。
-    /// 任何 `schema < 2`、`schema > 3` 或格式损坏均直接返回 `InvalidState`，不覆盖原文件。
-    ///
-    /// @author kongweiguang
-    fn read_with_upgrade_status_unlocked(
-        &self,
-    ) -> Result<(PluginStoreSnapshot, Option<UpgradeSource>), PluginStoreError> {
         let directory = match self.plugin_directory(false) {
             Ok(directory) => directory,
             Err(PluginStoreError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok((empty_snapshot(), None));
+                return Ok(empty_snapshot());
             }
             Err(error) => return Err(error),
         };
@@ -1037,33 +894,21 @@ impl PluginStore {
         match fs::symlink_metadata(&toml_path) {
             Ok(metadata) => {
                 let bytes = read_bounded_regular_file(&toml_path, &metadata)?;
-                let (state, upgraded) = parse_toml_state(&bytes)?;
-                return Ok((
-                    PluginStoreSnapshot {
-                        state,
-                        fingerprint: Some(Sha256::digest(&bytes).into()),
-                    },
-                    upgraded.then_some(UpgradeSource::TomlV2),
-                ));
+                let state = parse_toml_state(&bytes)?;
+                Ok(PluginStoreSnapshot {
+                    state,
+                    fingerprint: Some(Sha256::digest(&bytes).into()),
+                })
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(PluginStoreError::Io(error)),
-        }
-
-        let json_path = directory.join(layout::LEGACY_STATE_JSON_FILE);
-        match fs::symlink_metadata(&json_path) {
-            Ok(metadata) => {
-                let bytes = read_bounded_regular_file(&json_path, &metadata)?;
-                let state = parse_legacy_json_v2_state(&bytes)?;
-                Ok((
-                    PluginStoreSnapshot {
-                        state,
-                        fingerprint: Some(Sha256::digest(&bytes).into()),
-                    },
-                    Some(UpgradeSource::JsonV2),
-                ))
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                // `state.toml` 缺失但仍存在旧版 `state.json` 时必须显式拒绝，避免静默当作空状态覆盖或绕过隔离。
+                let legacy_json = directory.join(layout::LEGACY_STATE_JSON_FILE);
+                match fs::symlink_metadata(&legacy_json) {
+                    Ok(_) => Err(PluginStoreError::InvalidState),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(empty_snapshot()),
+                    Err(error) => Err(PluginStoreError::Io(error)),
+                }
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((empty_snapshot(), None)),
             Err(error) => Err(PluginStoreError::Io(error)),
         }
     }
@@ -1094,90 +939,13 @@ fn read_bounded_regular_file(
     Ok(bytes)
 }
 
-/// 解析 `state.toml`：v3 严格解析；v2 提取 `enabled`/`dev_links`/`marketplace_sources` 并剥离
-/// 旧过渡字段；`schema < 2` 或 `schema > 3` 拒绝。
+/// 严格按当前 `PLUGIN_STORE_SCHEMA`（3）解析 `state.toml`；任何旧版或未来版本均拒绝。
 ///
 /// @author kongweiguang
-pub(crate) fn parse_toml_state(bytes: &[u8]) -> Result<(PluginStoreState, bool), PluginStoreError> {
+pub(crate) fn parse_toml_state(bytes: &[u8]) -> Result<PluginStoreState, PluginStoreError> {
     let text = std::str::from_utf8(bytes).map_err(|_| PluginStoreError::InvalidState)?;
-    let probe: toml::Value = toml::from_str(text).map_err(|_| PluginStoreError::InvalidState)?;
-    let schema = probe
-        .get("schema")
-        .and_then(toml::Value::as_integer)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or(PluginStoreError::InvalidState)?;
-    match schema {
-        PLUGIN_STORE_SCHEMA => {
-            let state: PluginStoreState =
-                toml::from_str(text).map_err(|_| PluginStoreError::InvalidState)?;
-            validate_state(&state)?;
-            Ok((state, false))
-        }
-        2 => {
-            let legacy: LegacyV2TomlState =
-                toml::from_str(text).map_err(|_| PluginStoreError::InvalidState)?;
-            if legacy.schema != 2 {
-                return Err(PluginStoreError::InvalidState);
-            }
-            let mut enabled = legacy.enabled;
-            for (id, value) in legacy.plugins {
-                if !enabled.contains_key(&id)
-                    && let Some(flag) = value.get("enabled").and_then(toml::Value::as_bool)
-                {
-                    enabled.insert(id, flag);
-                }
-            }
-            let state = PluginStoreState {
-                schema: PLUGIN_STORE_SCHEMA,
-                marketplace_sources: legacy.marketplace_sources,
-                enabled,
-                dev_links: legacy.dev_links,
-            };
-            validate_state(&state)?;
-            Ok((state, true))
-        }
-        _ => Err(PluginStoreError::InvalidState),
-    }
-}
-
-/// 解析旧版 `state.json`（仅支持 `schema = 2`），转换为 v3 内存模型；`schema != 2` 一律拒绝。
-///
-/// @author kongweiguang
-pub(crate) fn parse_legacy_json_v2_state(
-    bytes: &[u8],
-) -> Result<PluginStoreState, PluginStoreError> {
-    let probe: serde_json::Value =
-        serde_json::from_slice(bytes).map_err(|_| PluginStoreError::InvalidState)?;
-    let schema = match probe.get("schema").and_then(probe_json_schema_number) {
-        Some(JsonSchemaNumber::Value(value)) => {
-            u32::try_from(value).map_err(|_| PluginStoreError::InvalidState)?
-        }
-        Some(JsonSchemaNumber::Future(_)) | Some(JsonSchemaNumber::Invalid) | None => {
-            return Err(PluginStoreError::InvalidState);
-        }
-    };
-    if schema != 2 {
-        return Err(PluginStoreError::InvalidState);
-    }
-    let legacy: LegacyV2JsonState =
-        serde_json::from_slice(bytes).map_err(|_| PluginStoreError::InvalidState)?;
-    if legacy.schema != 2 {
-        return Err(PluginStoreError::InvalidState);
-    }
-    let mut enabled = legacy.enabled;
-    for (id, value) in legacy.plugins {
-        if !enabled.contains_key(&id)
-            && let Some(flag) = value.get("enabled").and_then(serde_json::Value::as_bool)
-        {
-            enabled.insert(id, flag);
-        }
-    }
-    let state = PluginStoreState {
-        schema: PLUGIN_STORE_SCHEMA,
-        marketplace_sources: legacy.marketplace_sources,
-        enabled,
-        dev_links: legacy.dev_links,
-    };
+    let state: PluginStoreState =
+        toml::from_str(text).map_err(|_| PluginStoreError::InvalidState)?;
     validate_state(&state)?;
     Ok(state)
 }

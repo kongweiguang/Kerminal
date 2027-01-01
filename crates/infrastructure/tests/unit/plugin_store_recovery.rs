@@ -1,6 +1,8 @@
 //! 验证未知提交的持久记录、保守读回和显式处理门禁（v3 TOML 状态）。
 //! @author kongweiguang
 
+use kerminal_domain::plugins::PluginId;
+
 use super::*;
 
 /// 使用独立配置根和新协调器，模拟后续进程重新打开同一份插件状态。
@@ -81,7 +83,7 @@ fn applied_unknown_survives_restart_and_blocks_writes_and_cleanup() {
     ));
     let called = std::cell::Cell::new(false);
     assert!(matches!(
-        reopened.with_write_lock(|_, _| {
+        reopened.with_write_lock(|_| {
             called.set(true);
             Ok(())
         }),

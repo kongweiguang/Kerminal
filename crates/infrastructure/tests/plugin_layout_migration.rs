@@ -4,12 +4,9 @@
 
 use std::path::Path;
 
-use kerminal_application::data_migration::{
-    DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository, PluginLayoutReadiness,
-};
+use kerminal_application::data_migration::PluginLayoutReadiness;
 use kerminal_domain::plugins::{PLUGIN_STORE_SCHEMA, PluginId, PluginStoreState};
 use kerminal_infrastructure::{
-    data_migration::FileDataMigrationRepository,
     plugins::{boot::ProtocolBootValidator, layout, store::PluginStore},
     storage::StorageCoordinator,
 };
@@ -38,10 +35,10 @@ fn write_valid_package(directory: &Path, id: &str, version: &str) {
     .expect("写入清单");
 }
 
-/// 既有的 `schema = 2`（包括旧 `state.json` 或 `state.toml`）在加载与启动收敛时平滑原地升级为 `schema = 3`，
-/// 保留 `enabled`、`dev_links` 与 `marketplace_sources`，并剥离 `builtins`/`pending`/`failures`/`pending_failures`。
+/// 旧版 `schema = 2`（`state.json` 或 `state.toml`）不再原地升级；预检将其标为 `plugin_legacy_state`，
+/// 锁内维护隔离到 `.kerminal-recovery/` 并保留原字节副本，启动收敛随后创建全新 `schema = 3`。
 #[test]
-fn schema2_state_upgrades_smoothly_to_schema3_and_strips_legacy_fields() {
+fn schema2_state_is_quarantined_without_silent_upgrade() {
     for legacy_is_json in [false, true] {
         let temp = tempfile::tempdir().expect("隔离数据根");
         let root = temp.path().join("root");
@@ -52,7 +49,7 @@ fn schema2_state_upgrades_smoothly_to_schema3_and_strips_legacy_fields() {
         write_valid_package(&dev_dir, "acme.dev", "1.0.0");
         write_valid_package(&plugins.join("acme.notes"), "acme.notes", "1.0.0");
 
-        if legacy_is_json {
+        let (filename, raw_bytes) = if legacy_is_json {
             let legacy_json = serde_json::json!({
                 "schema": 2,
                 "revision": 9,
@@ -68,11 +65,10 @@ fn schema2_state_upgrades_smoothly_to_schema3_and_strips_legacy_fields() {
                 "pending_failures": ["acme.notes"],
                 "boot": null
             });
-            std::fs::write(
-                plugins.join("state.json"),
+            (
+                "state.json",
                 serde_json::to_vec_pretty(&legacy_json).unwrap(),
             )
-            .expect("写入 legacy v2 json");
         } else {
             let dev_escaped = dev_dir.to_string_lossy().replace('\\', "\\\\");
             let legacy_toml = format!(
@@ -96,15 +92,30 @@ pending_failures = []
 "acme.notes" = "old"
 "#
             );
-            std::fs::write(plugins.join("state.toml"), legacy_toml).expect("写入 legacy v2 toml");
-        }
+            ("state.toml", legacy_toml.into_bytes())
+        };
+        let legacy_path = plugins.join(filename);
+        std::fs::write(&legacy_path, &raw_bytes).expect("写入 legacy v2 状态");
 
-        let repo = FileDataMigrationRepository::new(&root);
-        let inspection = repo.inspect().expect("只读预检");
-        assert_eq!(inspection.plugin_layout, PluginLayoutReadiness::Current);
-        assert_ne!(inspection.readiness, DataMigrationReadiness::Blocked);
-        let report = repo.migrate().expect("标记当前根");
-        assert_eq!(report.outcome, DataMigrationOutcome::Migrated);
+        let inspection =
+            kerminal_infrastructure::data_migration::plugins::inspect(&root).expect("只读预检");
+        assert_eq!(inspection.readiness(), PluginLayoutReadiness::Current);
+        assert!(inspection.blockers.is_empty());
+        assert!(
+            inspection
+                .issues()
+                .iter()
+                .any(|issue| issue.code == "plugin_legacy_state" && issue.auto_recoverable)
+        );
+        kerminal_infrastructure::data_migration::plugins::migrate_locked(&root).expect("自动隔离");
+        assert!(!legacy_path.exists(), "{filename} 应已隔离");
+        let preserved = std::fs::read_dir(root.join(".kerminal-recovery"))
+            .expect("恢复目录")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("originals/plugins").join(filename))
+            .find(|path| path.exists())
+            .expect("恢复副本");
+        assert_eq!(std::fs::read(preserved).expect("副本可读"), raw_bytes);
 
         let store = PluginStore::new(StorageCoordinator::new(&root)).expect("存储");
         let validator = ProtocolBootValidator {
@@ -113,34 +124,9 @@ pending_failures = []
         };
         let boot = store
             .begin_startup(&validator, false)
-            .expect("启动收敛应升级并激活");
-
+            .expect("隔离后启动收敛应创建全新 schema = 3");
         assert_eq!(boot.store.state.schema, PLUGIN_STORE_SCHEMA);
-        assert_eq!(
-            boot.store.state.marketplace_sources,
-            vec!["https://example.com/catalog.json".to_owned()]
-        );
-        assert_eq!(
-            boot.store
-                .state
-                .enabled
-                .get(&PluginId::parse("acme.notes").unwrap()),
-            Some(&false)
-        );
-        assert_eq!(
-            boot.store
-                .state
-                .enabled
-                .get(&PluginId::parse("acme.dev").unwrap()),
-            Some(&true)
-        );
-        assert!(
-            boot.store
-                .state
-                .dev_links
-                .contains_key(&PluginId::parse("acme.dev").unwrap())
-        );
-
+        assert!(!plugins.join("state.json").exists());
         let raw_toml =
             std::fs::read_to_string(plugins.join("state.toml")).expect("读取 v3 state.toml");
         let parsed: PluginStoreState = toml::from_str(&raw_toml).expect("严格匹配 v3 schema");
@@ -148,7 +134,6 @@ pending_failures = []
         assert!(!raw_toml.contains("builtins"));
         assert!(!raw_toml.contains("pending"));
         assert!(!raw_toml.contains("failures"));
-        assert!(!plugins.join("state.json").exists());
     }
 }
 

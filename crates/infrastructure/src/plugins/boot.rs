@@ -456,7 +456,7 @@ impl PluginStore {
         validator: &V,
         requested_safe_mode: bool,
     ) -> Result<BootSnapshot<V::Manifest>, PluginStoreError> {
-        self.with_write_lock(|current, upgraded| {
+        self.with_write_lock(|current| {
             let prior_crashes =
                 self.read_boot_marker_unlocked()?
                     .map_or(0, |boot| match boot.phase {
@@ -489,7 +489,7 @@ impl PluginStore {
             let plugins =
                 align_and_build_plugins(self.root(), validator, &mut next, &mut rejected)?;
 
-            let store = if upgraded || !current.is_persisted() || next != current.state {
+            let store = if !current.is_persisted() || next != current.state {
                 self.compare_and_swap_locked(current, next)?
             } else {
                 current.clone()

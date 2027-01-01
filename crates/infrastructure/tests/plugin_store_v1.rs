@@ -137,18 +137,16 @@ fn schema_one_and_future_states_are_rejected_without_overwrite() {
 }
 
 #[test]
-/// 既有 `schema = 2`（TOML 或 JSON）加载时原地平滑升级到 `schema = 3`，保留核心字段。
-fn schema_two_toml_and_json_upgrade_in_place_preserving_fields() {
+/// 旧版 `schema = 2`（TOML 或 JSON）不再原地升级，加载必须返回 `InvalidState` 且原文件字节保持不变。
+fn schema_two_toml_and_json_are_rejected_without_modification() {
     for is_json in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("plugins");
         fs::create_dir_all(&dir).unwrap();
         let dev_path = root.path().join("dev-plugin");
         fs::create_dir_all(&dev_path).unwrap();
-        let id = PluginId::parse("acme.notes").unwrap();
-        let dev_id = PluginId::parse("acme.dev").unwrap();
 
-        if is_json {
+        let (filename, bytes) = if is_json {
             let body = serde_json::json!({
                 "schema": 2,
                 "revision": 4,
@@ -164,7 +162,7 @@ fn schema_two_toml_and_json_upgrade_in_place_preserving_fields() {
                 "pending_failures": ["acme.notes"],
                 "boot": null
             });
-            fs::write(dir.join("state.json"), serde_json::to_vec(&body).unwrap()).unwrap();
+            ("state.json", serde_json::to_vec(&body).unwrap())
         } else {
             let escaped = dev_path.to_string_lossy().replace('\\', "\\\\");
             let body = format!(
@@ -188,22 +186,20 @@ pending_failures = []
 "acme.notes" = "err"
 "#
             );
-            fs::write(dir.join("state.toml"), body).unwrap();
-        }
+            ("state.toml", body.into_bytes())
+        };
+        let path = dir.join(filename);
+        fs::write(&path, &bytes).unwrap();
 
-        let loaded = store(root.path()).load().unwrap();
-        assert_eq!(loaded.state.schema, 3);
-        assert_eq!(
-            loaded.state.marketplace_sources,
-            vec!["https://mirror.test/catalog.json".to_owned()]
+        assert!(
+            matches!(
+                store(root.path()).load(),
+                Err(PluginStoreError::InvalidState)
+            ),
+            "{filename}"
         );
-        assert_eq!(loaded.state.enabled.get(&id), Some(&false));
-        assert_eq!(loaded.state.dev_links.get(&dev_id), Some(&dev_path));
-        assert!(!dir.join("state.json").exists());
-        let saved = fs::read_to_string(dir.join("state.toml")).unwrap();
-        assert!(!saved.contains("builtins"));
-        assert!(!saved.contains("pending"));
-        assert!(!saved.contains("failures"));
+        assert_eq!(fs::read(&path).unwrap(), bytes, "{filename}");
+        assert_eq!(dir.join("state.toml").exists(), !is_json, "{filename}");
     }
 }
 

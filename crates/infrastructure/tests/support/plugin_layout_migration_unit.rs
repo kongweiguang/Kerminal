@@ -11,7 +11,7 @@ use crate::{
     data_migration::FileDataMigrationRepository,
     plugins::{
         layout::PLUGINS_DIRECTORY,
-        store::{PluginRecoveryDisposition, PluginStore},
+        store::{PluginRecoveryDisposition, PluginStore, PluginStoreError},
     },
     storage::StorageCoordinator,
 };
@@ -19,7 +19,7 @@ use kerminal_application::data_migration::{
     DataMigrationReadiness, DataMigrationRepository, DataMigrationSubsystem, PluginLayoutOutcome,
     PluginLayoutReadiness, RecoveryImpact,
 };
-use kerminal_domain::plugins::{PLUGIN_STORE_SCHEMA, PluginId, PluginStoreState};
+use kerminal_domain::plugins::{PLUGIN_STORE_SCHEMA, PluginId};
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -102,10 +102,10 @@ fn recovery_document(baseline: Option<[u8; 32]>) -> Vec<u8> {
     .expect("序列化恢复记录")
 }
 
-/// 空根归类为 `Fresh`，合法 v3 `state.toml`、合法 v2 `state.toml`/`state.json` 以及运行目录
-/// 均应判定为 `Current`，且 `inspect()` 严格只读不建锁、不改盘。
+/// 空根归类为 `Fresh`，仅合法 v3 `state.toml` 以及运行目录判定为干净 `Current`，
+/// 且 `inspect()` 严格只读不建锁、不改盘。
 #[test]
-fn valid_v3_and_v2_layouts_inspect_current_without_disk_writes() {
+fn valid_v3_layout_inspects_current_without_disk_writes() {
     let valid_cases = [
         ("empty-root", None, PluginLayoutReadiness::Fresh),
         (
@@ -113,22 +113,6 @@ fn valid_v3_and_v2_layouts_inspect_current_without_disk_writes() {
             Some((
                 "state.toml",
                 "schema = 3\nmarketplace_sources = []\n\n[enabled]\n\"acme.notes\" = true\n\n[dev_links]\n",
-            )),
-            PluginLayoutReadiness::Current,
-        ),
-        (
-            "v2-toml",
-            Some((
-                "state.toml",
-                "schema = 2\nmarketplace_sources = []\n\n[enabled]\n\"acme.notes\" = false\n\n[dev_links]\n",
-            )),
-            PluginLayoutReadiness::Current,
-        ),
-        (
-            "v2-json",
-            Some((
-                "state.json",
-                r#"{"schema":2,"marketplace_sources":[],"enabled":{"acme.notes":true},"dev_links":{}}"#,
             )),
             PluginLayoutReadiness::Current,
         ),
@@ -162,46 +146,54 @@ fn valid_v3_and_v2_layouts_inspect_current_without_disk_writes() {
     }
 }
 
-/// 锁内 `migrate_locked` 对合法的 v2 `state.json` 只检查并返回 `AlreadyCurrent`、
-/// 不改写盘面；随后由 `PluginStore::load` 执行 v2 -> v3 原地升级并移除旧 `state.json`。
+/// 旧版 v2 `state.json` / `state.toml` 不再原地升级：预检标为 `plugin_legacy_state`，
+/// 锁内 `migrate_locked` 将原文件备份至 `.kerminal-recovery/` 并移除，`PluginStore::load`
+/// 对未隔离的 v2 文件直接拒绝并返回 `InvalidState`。
 #[test]
-fn migrate_locked_accepts_v2_without_writing_and_store_upgrades_to_v3() {
-    let temp = tempfile::tempdir().expect("隔离数据根");
-    let root = temp.path();
-    let plugins = root.join(PLUGINS_DIRECTORY);
-    fs::create_dir_all(&plugins).expect("插件目录");
-    let legacy_bytes = br#"{"schema":2,"revision":7,"marketplace_sources":["https://a.test/c.json"],"builtins":{"kerminal":true},"enabled":{"acme.notes":true},"dev_links":{},"pending":[],"failures":{},"pending_failures":[]}"#;
-    fs::write(plugins.join("state.json"), legacy_bytes).expect("写入 v2 json");
+fn migrate_locked_quarantines_v2_and_store_rejects_unmigrated_v2() {
+    for (file_name, legacy_bytes) in [
+        (
+            "state.json",
+            br#"{"schema":2,"revision":7,"marketplace_sources":["https://a.test/c.json"],"builtins":{"kerminal":true},"enabled":{"acme.notes":true},"dev_links":{},"pending":[],"failures":{},"pending_failures":[]}"#.as_slice(),
+        ),
+        (
+            "state.toml",
+            b"schema = 2\nmarketplace_sources = []\n\n[enabled]\n\"acme.notes\" = false\n\n[dev_links]\n".as_slice(),
+        ),
+    ] {
+        let temp = tempfile::tempdir().expect("隔离数据根");
+        let root = temp.path();
+        let plugins = root.join(PLUGINS_DIRECTORY);
+        fs::create_dir_all(&plugins).expect("插件目录");
+        let path = plugins.join(file_name);
+        fs::write(&path, legacy_bytes).expect("写入 v2 状态");
 
-    let first = migrate_locked(root).expect("v2 门禁放行");
-    assert_eq!(first.outcome, PluginLayoutOutcome::AlreadyCurrent);
-    let second = migrate_locked(root).expect("门禁幂等");
-    assert_eq!(second.outcome, PluginLayoutOutcome::AlreadyCurrent);
-    assert!(
-        !plugins.join("state.toml").exists(),
-        "门禁阶段不写 state.toml"
-    );
-    assert_eq!(
-        fs::read(plugins.join("state.json")).expect("原 v2 文件保持未改"),
-        legacy_bytes
-    );
-    assert!(recovery_batches(root).is_empty());
+        let store = PluginStore::new(StorageCoordinator::new(root)).expect("插件存储");
+        assert!(
+            matches!(store.load(), Err(PluginStoreError::InvalidState)),
+            "{file_name} 应被纯 v3 store 拒绝"
+        );
+        assert_eq!(fs::read(&path).expect("拒绝时保持原文"), legacy_bytes);
 
-    let store = PluginStore::new(StorageCoordinator::new(root)).expect("插件存储");
-    let loaded = store.load().expect("PluginStore::load 原地升级 v2->v3");
-    assert_eq!(loaded.state.schema, PLUGIN_STORE_SCHEMA);
-    let raw = fs::read_to_string(plugins.join("state.toml")).expect("读取升级后 state.toml");
-    let parsed: PluginStoreState = toml::from_str(&raw).expect("解析 v3");
-    assert_eq!(parsed.schema, PLUGIN_STORE_SCHEMA);
-    assert_eq!(parsed.enabled.get(&id("acme.notes")), Some(&true));
-    assert_eq!(
-        parsed.marketplace_sources,
-        vec!["https://a.test/c.json".to_owned()]
-    );
-    assert!(
-        !plugins.join("state.json").exists(),
-        "旧 state.json 应已移除"
-    );
+        let inspection = inspect(root).expect("只读预检");
+        assert!(
+            inspection
+                .issues()
+                .iter()
+                .any(|issue| issue.code == "plugin_legacy_state" && issue.auto_recoverable),
+            "{file_name}: {:?}",
+            inspection.issues()
+        );
+        let report = migrate_locked(root).expect("自动隔离 v2");
+        assert_eq!(report.outcome, PluginLayoutOutcome::AlreadyCurrent);
+        assert!(!path.exists(), "原 {file_name} 应已移除");
+        assert_eq!(recovery_batches(root).len(), 1);
+        let preserved = recovery_batches(root)[0]
+            .join("originals/plugins")
+            .join(file_name);
+        assert_eq!(fs::read(preserved).expect("备份可读"), legacy_bytes);
+        assert_eq!(store.load().expect("隔离后空状态可读").state.schema, PLUGIN_STORE_SCHEMA);
+    }
 }
 
 /// 旧 schema 1、损坏状态与未知普通材料不再阻断整个应用：预检发 Notice，
