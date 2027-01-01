@@ -26,8 +26,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::storage::{
-    AtomicCommitError, CommitMode, RootLease, StorageLockError, acquire_root_lease_exclusive,
-    commit_staged_file, remove_file_with_parent_sync,
+    CommitMode, RootLease, StorageLockError, acquire_root_lease_exclusive, commit_staged_file,
 };
 
 use super::{FileDataMigrationRepository, fs_guard, journal};
@@ -264,15 +263,14 @@ pub(super) fn execute_quarantine(
             remove_original_verified(staging, expected)?;
         }
         // 先发布完成回执，再清除 intent；回执失败时现场仍可由 reconciler 续完。
-        let receipt = RecoveryReceiptRef {
-            schema: RECOVERY_SCHEMA,
-            operation_id: &operation_id,
-            created_at: &created_at,
-            recovery_directory: recovery_dir_relative_path.clone(),
-            completed: true,
-            entries: &entries,
-        };
-        write_recovery_json(root, &operation_dir, "receipt.json", &receipt)?;
+        write_recovery_receipt(
+            root,
+            &operation_dir,
+            &operation_id,
+            &created_at,
+            recovery_dir_relative_path.clone(),
+            &entries,
+        )?;
         // 备份、manifest、receipt 和 detached staging 都已完成，才清除对应 intent。
         for (_, _, intent_path) in &staged_sources {
             remove_recovery_metadata_file(intent_path)?;
@@ -612,15 +610,7 @@ fn reconcile_staging_operation(
     let receipt_path = operation_dir.join("receipt.json");
     let existing_receipt = read_optional_recovery_json::<serde_json::Value>(&receipt_path)?;
     if let Some(receipt) = existing_receipt.as_ref()
-        && (receipt
-            .get("completed")
-            .and_then(serde_json::Value::as_bool)
-            != Some(true)
-            || receipt
-                .get("operationId")
-                .and_then(serde_json::Value::as_str)
-                != Some(operation_id.as_str())
-            || existing_manifest.is_none())
+        && (!is_completed_receipt(receipt, &operation_id) || existing_manifest.is_none())
     {
         return Err(AppError::conflict("既有暂存 receipt 状态无效"));
     }
@@ -890,19 +880,49 @@ fn validate_intent_manifest_entry(
 
 /// 读取可缺失的恢复 JSON；存在但链接、非普通文件或格式错误一律 fail closed。
 fn read_optional_recovery_json<T: DeserializeOwned>(path: &Path) -> AppResult<Option<T>> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => read_recovery_json(path).map(Some),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(AppError::infrastructure_with_source(
-            "检查恢复元数据失败",
-            source,
-        )),
-    }
+    fs_guard::read_optional_bounded_json(
+        path,
+        MAX_RECOVERY_METADATA_BYTES,
+        "读取恢复元数据失败",
+        "解析恢复元数据失败",
+    )
 }
 
 /// 只删除已验证位于当前操作 originals 下的不完整备份，staging 原件始终保留。
 fn remove_incomplete_backup(path: &Path) -> AppResult<()> {
     remove_tree_no_follow(path)
+}
+
+/// 核验完成回执 JSON 同时满足 `completed == true` 与 `operationId` 一致。
+fn is_completed_receipt(receipt: &serde_json::Value, operation_id: &str) -> bool {
+    receipt
+        .get("completed")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+        && receipt
+            .get("operationId")
+            .and_then(serde_json::Value::as_str)
+            == Some(operation_id)
+}
+
+/// 统一发布恢复操作完成回执，供 `execute_quarantine` 与 `write_intent_receipt` 共用。
+fn write_recovery_receipt(
+    root: &Path,
+    operation_dir: &Path,
+    operation_id: &str,
+    created_at: &str,
+    recovery_directory: String,
+    entries: &[RecoveryManifestEntry],
+) -> AppResult<()> {
+    let receipt = RecoveryReceiptRef {
+        schema: RECOVERY_SCHEMA,
+        operation_id,
+        created_at,
+        recovery_directory,
+        completed: true,
+        entries,
+    };
+    write_recovery_json(root, operation_dir, "receipt.json", &receipt)
 }
 
 /// 备份及 manifest 验证完成后发布 receipt；已存在的完成回执只回读，不覆盖。
@@ -912,38 +932,17 @@ fn write_intent_receipt(
     manifest: &RecoveryManifest,
 ) -> AppResult<()> {
     let receipt_path = operation_dir.join("receipt.json");
-    match fs::symlink_metadata(&receipt_path) {
-        Ok(_) => {
-            let receipt: serde_json::Value = read_recovery_json(&receipt_path)?;
-            if receipt
-                .get("completed")
-                .and_then(serde_json::Value::as_bool)
-                == Some(true)
-                && receipt
-                    .get("operationId")
-                    .and_then(serde_json::Value::as_str)
-                    == Some(manifest.operation_id.as_str())
-            {
-                Ok(())
-            } else {
-                Err(AppError::conflict("既有暂存 receipt 尚未完成或操作不匹配"))
-            }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            let receipt = RecoveryReceiptRef {
-                schema: RECOVERY_SCHEMA,
-                operation_id: &manifest.operation_id,
-                created_at: &manifest.created_at,
-                recovery_directory: portable_relative_path(root, operation_dir)?,
-                completed: true,
-                entries: &manifest.entries,
-            };
-            write_recovery_json(root, operation_dir, "receipt.json", &receipt)
-        }
-        Err(source) => Err(AppError::infrastructure_with_source(
-            "检查暂存 receipt 失败",
-            source,
-        )),
+    match read_optional_recovery_json::<serde_json::Value>(&receipt_path)? {
+        Some(receipt) if is_completed_receipt(&receipt, &manifest.operation_id) => Ok(()),
+        Some(_) => Err(AppError::conflict("既有暂存 receipt 尚未完成或操作不匹配")),
+        None => write_recovery_receipt(
+            root,
+            operation_dir,
+            &manifest.operation_id,
+            &manifest.created_at,
+            portable_relative_path(root, operation_dir)?,
+            &manifest.entries,
+        ),
     }
 }
 
@@ -1046,28 +1045,7 @@ pub(super) fn clear_pending_backup_receipt(root: &Path) -> AppResult<()> {
     let Some(path) = checked_plan_source(root, &relative)? else {
         return Ok(());
     };
-    match remove_file_with_parent_sync(&path) {
-        Ok(()) => Ok(()),
-        Err(AtomicCommitError::NotCommitted(source))
-            if source.kind() == io::ErrorKind::NotFound =>
-        {
-            Ok(())
-        }
-        Err(AtomicCommitError::NotCommitted(source)) => Err(AppError::infrastructure_with_source(
-            "清理备份回执失败",
-            source,
-        )),
-        Err(AtomicCommitError::CommitUnknown(source)) => {
-            // unlink 已不可见时，报告本体已携带备份名；目录 fsync 未知不能让调用方丢失回执。
-            match fs::symlink_metadata(&path) {
-                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-                _ => Err(AppError::outcome_unknown_with_source(
-                    "清理备份回执结果未知",
-                    source,
-                )),
-            }
-        }
-    }
+    fs_guard::remove_file_synced(&path, "清理备份回执失败", "清理备份回执结果未知", true)
 }
 
 /// 备份目录名只是单一文件名，不能把路径分隔或父目录语义带进恢复元数据。
@@ -1138,15 +1116,8 @@ pub(super) fn backup_and_initialize(
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(AppError::invalid("待备份数据根必须是普通目录"));
     }
-    let parent = root
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .ok_or_else(|| AppError::invalid("数据根没有可用的父目录"))?;
-    let basename = root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| AppError::invalid("数据根名称无效"))?;
+    let (parent, basename) =
+        fs_guard::parent_and_basename(root, "数据根没有可用的父目录", "数据根名称无效")?;
 
     // 独占根外租约在 rename 前取得，并一直持有到新根初始化完成；普通写者的共享租约会被它排除。
     let exclusive_lease = acquire_exclusive_lease(root)?;
@@ -1242,15 +1213,8 @@ pub(super) fn create_isolated_workspace(
     repository: &FileDataMigrationRepository,
 ) -> AppResult<IsolatedWorkspaceReport> {
     let root = &repository.root;
-    let parent = root
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .ok_or_else(|| AppError::invalid("数据根没有可用的父目录"))?;
-    let basename = root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| AppError::invalid("数据根名称无效"))?;
+    let (parent, basename) =
+        fs_guard::parent_and_basename(root, "数据根没有可用的父目录", "数据根名称无效")?;
     let parent_meta = fs::symlink_metadata(parent).map_err(|source| {
         AppError::infrastructure_with_source("检查隔离工作区父目录失败", source)
     })?;
@@ -1346,16 +1310,23 @@ fn ensure_real_directory(path: &Path, context: &'static str) -> AppResult<()> {
     fs_guard::ensure_real_dir(path, context)
 }
 
-/// 复制计划目标并保留完整 inventory；文件摘要直接采用内容 SHA-256，目录采用排序文件树摘要。
-fn copy_target_with_inventory(source: &Path, dest: &Path) -> AppResult<VerifiedTarget> {
-    let metadata = fs::symlink_metadata(source).map_err(|source_err| {
-        AppError::infrastructure_with_source("读取待隔离元数据失败", source_err)
-    })?;
+/// 统一实现“只读清点”与“边复制边清点”的递归入口，消除 `copy_target_with_inventory`
+/// 与 `hash_target_at_path` 的双套遍历逻辑。
+fn walk_target_with_inventory(
+    source: &Path,
+    dest: Option<&Path>,
+    label: &'static str,
+) -> AppResult<VerifiedTarget> {
+    let metadata = fs::symlink_metadata(source)
+        .map_err(|source_err| AppError::infrastructure_with_source(label, source_err))?;
     if metadata.file_type().is_symlink() {
-        return Err(AppError::conflict("待隔离条目不能是符号链接"));
+        return Err(AppError::conflict("目标条目不能是符号链接"));
     }
     if metadata.is_file() {
-        let (hash, size) = copy_file_verified(source, dest)?;
+        let (hash, size) = match dest {
+            Some(dest) => copy_file_verified(source, dest)?,
+            None => hash_file_streaming(source)?,
+        };
         return Ok(VerifiedTarget {
             sha256: hash.clone(),
             size_bytes: size,
@@ -1370,7 +1341,7 @@ fn copy_target_with_inventory(source: &Path, dest: &Path) -> AppResult<VerifiedT
         let mut entries = Vec::new();
         let mut total_size = 0u64;
         let mut count = 0usize;
-        copy_directory_with_inventory(
+        walk_directory_with_inventory(
             source,
             dest,
             "",
@@ -1386,14 +1357,14 @@ fn copy_target_with_inventory(source: &Path, dest: &Path) -> AppResult<VerifiedT
             entries,
         });
     }
-    Err(AppError::conflict("待隔离条目不是普通文件或目录"))
+    Err(AppError::conflict("目标条目不是普通文件或目录"))
 }
 
-/// 递归复制目录并记录每个目录/文件的相对路径与摘要，拒绝链接、特殊文件、过深目录和过量条目。
+/// 递归清点目录树；传入 `dest = Some` 时同步创建私有副本并流式校验每个文件摘要。
 #[allow(clippy::too_many_arguments)]
-fn copy_directory_with_inventory(
+fn walk_directory_with_inventory(
     source: &Path,
-    dest: &Path,
+    dest: Option<&Path>,
     prefix: &str,
     entries: &mut Vec<VerifiedEntry>,
     total_size: &mut u64,
@@ -1401,50 +1372,46 @@ fn copy_directory_with_inventory(
     depth: usize,
 ) -> AppResult<()> {
     if depth > MAX_QUARANTINE_DEPTH {
-        return Err(AppError::conflict("待隔离目录层级过深"));
+        return Err(AppError::conflict("目录层级过深"));
     }
-    fs::create_dir(dest)
-        .map_err(|source| AppError::infrastructure_with_source("创建隔离备份目录失败", source))?;
-    crate::vault::profile_migration::secure_directory(dest)
-        .map_err(|source| AppError::infrastructure_with_source("保护隔离备份目录失败", source))?;
+    if let Some(dest) = dest {
+        fs::create_dir(dest).map_err(|source| {
+            AppError::infrastructure_with_source("创建隔离备份目录失败", source)
+        })?;
+        crate::vault::profile_migration::secure_directory(dest).map_err(|source| {
+            AppError::infrastructure_with_source("保护隔离备份目录失败", source)
+        })?;
+    }
     entries.push(VerifiedEntry {
         relative_path: prefix.to_owned(),
         is_dir: true,
         sha256: None,
     });
-    let mut children = fs::read_dir(source)
-        .map_err(|source_err| {
-            AppError::infrastructure_with_source("读取待隔离目录失败", source_err)
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source_err| {
-            AppError::infrastructure_with_source("读取待隔离目录失败", source_err)
-        })?;
-    children.sort_by_key(|entry| entry.file_name());
+    let children = fs_guard::read_dir_sorted(source, "读取隔离目录失败")?;
     for entry in children {
         *count += 1;
         if *count > MAX_QUARANTINE_ENTRIES {
-            return Err(AppError::conflict("待隔离目录条目过多"));
+            return Err(AppError::conflict("目录条目过多"));
         }
         let name = entry.file_name();
         let name_text = name.to_string_lossy().into_owned();
         let relative = if prefix.is_empty() {
-            name_text.clone()
+            name_text
         } else {
             format!("{prefix}/{name_text}")
         };
         let source_path = entry.path();
         let metadata = fs::symlink_metadata(&source_path).map_err(|source_err| {
-            AppError::infrastructure_with_source("检查待隔离子项失败", source_err)
+            AppError::infrastructure_with_source("检查隔离子项失败", source_err)
         })?;
         if metadata.file_type().is_symlink() {
-            return Err(AppError::conflict("待隔离目录包含符号链接"));
+            return Err(AppError::conflict("目录包含符号链接"));
         }
-        let dest_path = dest.join(&name);
+        let dest_path = dest.map(|dir| dir.join(&name));
         if metadata.is_dir() {
-            copy_directory_with_inventory(
+            walk_directory_with_inventory(
                 &source_path,
-                &dest_path,
+                dest_path.as_deref(),
                 &relative,
                 entries,
                 total_size,
@@ -1452,7 +1419,10 @@ fn copy_directory_with_inventory(
                 depth + 1,
             )?;
         } else if metadata.is_file() {
-            let (hash, size) = copy_file_verified(&source_path, &dest_path)?;
+            let (hash, size) = match dest_path.as_deref() {
+                Some(dest_path) => copy_file_verified(&source_path, dest_path)?,
+                None => hash_file_streaming(&source_path)?,
+            };
             *total_size = total_size
                 .checked_add(size)
                 .ok_or_else(|| AppError::conflict("隔离备份大小溢出"))?;
@@ -1462,115 +1432,20 @@ fn copy_directory_with_inventory(
                 sha256: Some(hash),
             });
         } else {
-            return Err(AppError::conflict("待隔离目录包含非普通文件"));
+            return Err(AppError::conflict("目录包含非普通文件"));
         }
     }
     Ok(())
+}
+
+/// 复制计划目标并保留完整 inventory；文件摘要直接采用内容 SHA-256，目录采用排序文件树摘要。
+fn copy_target_with_inventory(source: &Path, dest: &Path) -> AppResult<VerifiedTarget> {
+    walk_target_with_inventory(source, Some(dest), "读取待隔离元数据失败")
 }
 
 /// 对已移动到 originals 的目标重新计算摘要与 inventory，验证 rename 后内容仍完整可读。
 fn hash_target_at_path(path: &Path) -> AppResult<VerifiedTarget> {
-    let metadata = fs::symlink_metadata(path)
-        .map_err(|source| AppError::infrastructure_with_source("读取隔离备份元数据失败", source))?;
-    if metadata.file_type().is_symlink() {
-        return Err(AppError::conflict("隔离备份包含符号链接"));
-    }
-    if metadata.is_file() {
-        let (hash, size) = hash_file_streaming(path)?;
-        return Ok(VerifiedTarget {
-            sha256: hash.clone(),
-            size_bytes: size,
-            entries: vec![VerifiedEntry {
-                relative_path: String::new(),
-                is_dir: false,
-                sha256: Some(hash),
-            }],
-        });
-    }
-    if metadata.is_dir() {
-        let mut entries = Vec::new();
-        let mut total_size = 0u64;
-        let mut count = 0usize;
-        collect_target_inventory(path, "", &mut entries, &mut total_size, &mut count, 0)?;
-        let sha256 = tree_digest(&entries);
-        return Ok(VerifiedTarget {
-            sha256,
-            size_bytes: total_size,
-            entries,
-        });
-    }
-    Err(AppError::conflict("隔离备份不是普通文件或目录"))
-}
-
-/// 只读枚举目录树并计算每个文件的 SHA-256，供 rename 后校验与 EXDEV 删除前复核。
-fn collect_target_inventory(
-    source: &Path,
-    prefix: &str,
-    entries: &mut Vec<VerifiedEntry>,
-    total_size: &mut u64,
-    count: &mut usize,
-    depth: usize,
-) -> AppResult<()> {
-    if depth > MAX_QUARANTINE_DEPTH {
-        return Err(AppError::conflict("隔离备份目录层级过深"));
-    }
-    let metadata = fs::symlink_metadata(source).map_err(|source_err| {
-        AppError::infrastructure_with_source("检查隔离备份条目失败", source_err)
-    })?;
-    if metadata.file_type().is_symlink() {
-        return Err(AppError::conflict("隔离备份包含符号链接"));
-    }
-    if metadata.is_file() {
-        let (hash, size) = hash_file_streaming(source)?;
-        *total_size = total_size
-            .checked_add(size)
-            .ok_or_else(|| AppError::conflict("隔离备份大小溢出"))?;
-        entries.push(VerifiedEntry {
-            relative_path: prefix.to_owned(),
-            is_dir: false,
-            sha256: Some(hash),
-        });
-        return Ok(());
-    }
-    if !metadata.is_dir() {
-        return Err(AppError::conflict("隔离备份包含非普通文件"));
-    }
-    entries.push(VerifiedEntry {
-        relative_path: prefix.to_owned(),
-        is_dir: true,
-        sha256: None,
-    });
-    let mut children = fs::read_dir(source)
-        .map_err(|source_err| {
-            AppError::infrastructure_with_source("读取隔离备份目录失败", source_err)
-        })?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source_err| {
-            AppError::infrastructure_with_source("读取隔离备份目录失败", source_err)
-        })?;
-    children.sort_by_key(|entry| entry.file_name());
-    for entry in children {
-        *count += 1;
-        if *count > MAX_QUARANTINE_ENTRIES {
-            return Err(AppError::conflict("隔离备份目录条目过多"));
-        }
-        let name = entry.file_name();
-        let name_text = name.to_string_lossy().into_owned();
-        let relative = if prefix.is_empty() {
-            name_text
-        } else {
-            format!("{prefix}/{name_text}")
-        };
-        collect_target_inventory(
-            &entry.path(),
-            &relative,
-            entries,
-            total_size,
-            count,
-            depth + 1,
-        )?;
-    }
-    Ok(())
+    walk_target_with_inventory(path, None, "读取隔离备份元数据失败")
 }
 
 /// 目录树摘要只覆盖文件路径与文件摘要，空目录不影响摘要但仍保留在 inventory 中。
@@ -1747,14 +1622,20 @@ fn remove_verified_inventory(source: &Path, actual: &VerifiedTarget) -> AppResul
 
 /// 比较树摘要、字节数和完整条目清单，任何一项差异都禁止删除原件。
 fn verified_targets_equal(left: &VerifiedTarget, right: &VerifiedTarget) -> bool {
-    if left.sha256 != right.sha256 || left.size_bytes != right.size_bytes {
+    if left.sha256 != right.sha256
+        || left.size_bytes != right.size_bytes
+        || left.entries.len() != right.entries.len()
+    {
         return false;
     }
-    let mut left_entries = left.entries.clone();
-    let mut right_entries = right.entries.clone();
-    let order = |entry: &VerifiedEntry| (entry.relative_path.clone(), entry.is_dir);
-    left_entries.sort_by_key(|entry| order(entry));
-    right_entries.sort_by_key(|entry| order(entry));
+    let mut left_entries = left.entries.iter().collect::<Vec<_>>();
+    let mut right_entries = right.entries.iter().collect::<Vec<_>>();
+    let cmp = |left: &&VerifiedEntry, right: &&VerifiedEntry| {
+        (left.relative_path.as_str(), left.is_dir)
+            .cmp(&(right.relative_path.as_str(), right.is_dir))
+    };
+    left_entries.sort_by(cmp);
+    right_entries.sort_by(cmp);
     left_entries == right_entries
 }
 
@@ -1838,19 +1719,14 @@ fn stage_source_at_path(source: &Path, staging: &Path) -> AppResult<()> {
     if source.parent() != staging.parent() {
         return Err(AppError::conflict("隔离 staging 必须位于源父目录"));
     }
-    match commit_staged_file(source, staging, CommitMode::MoveNoReplace) {
-        Ok(()) => Ok(()),
-        Err(AtomicCommitError::NotCommitted(source)) => Err(AppError::infrastructure_with_source(
-            "同父目录暂存待隔离条目失败，已保留 live path",
-            source,
-        )),
-        Err(AtomicCommitError::CommitUnknown(source)) => {
-            Err(AppError::outcome_unknown_with_source(
-                "同父目录暂存结果未知，已保留全部恢复现场",
-                source,
-            ))
-        }
-    }
+    fs_guard::commit_file_checked(
+        source,
+        staging,
+        CommitMode::MoveNoReplace,
+        "同父目录暂存待隔离条目失败，已保留 live path",
+        "同父目录暂存结果未知，已保留全部恢复现场",
+        || false,
+    )
 }
 
 /// 将已归一化路径转换为稳定的斜杠字符串，供 manifest 和摘要比较。
@@ -1865,21 +1741,7 @@ fn portable_relative_path(root: &Path, path: &Path) -> AppResult<String> {
 
 /// 删除恢复元数据并同步父目录；未知结果保留给下次 reconciler 重读，不伪装成功。
 fn remove_recovery_metadata_file(path: &Path) -> AppResult<()> {
-    match remove_file_with_parent_sync(path) {
-        Ok(()) => Ok(()),
-        Err(AtomicCommitError::NotCommitted(source))
-            if source.kind() == io::ErrorKind::NotFound =>
-        {
-            Ok(())
-        }
-        Err(AtomicCommitError::NotCommitted(source)) => Err(AppError::infrastructure_with_source(
-            "清理恢复元数据失败",
-            source,
-        )),
-        Err(AtomicCommitError::CommitUnknown(source)) => Err(
-            AppError::outcome_unknown_with_source("清理恢复元数据结果未知", source),
-        ),
-    }
+    fs_guard::remove_file_synced(path, "清理恢复元数据失败", "清理恢复元数据结果未知", false)
 }
 
 /// 只把明确的跨卷错误交给复制退化路径，其它 rename 失败仍原样中止。
@@ -1943,24 +1805,8 @@ fn remove_tree_no_follow(path: &Path) -> AppResult<()> {
     if !metadata.is_dir() {
         return Err(AppError::conflict("拒绝移除非普通路径"));
     }
-    let entries = fs::read_dir(path)
-        .map_err(|source| AppError::infrastructure_with_source("读取待移除目录失败", source))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| AppError::infrastructure_with_source("读取待移除目录失败", source))?;
-    for entry in entries {
-        let child = entry.path();
-        let child_meta = fs::symlink_metadata(&child)
-            .map_err(|source| AppError::infrastructure_with_source("检查待移除子项失败", source))?;
-        if child_meta.file_type().is_symlink() {
-            return Err(AppError::conflict("拒绝移除符号链接子项"));
-        }
-        if child_meta.is_dir() {
-            remove_tree_no_follow(&child)?;
-        } else if child_meta.is_file() {
-            remove_file_retry_readonly(&child)?;
-        } else {
-            return Err(AppError::conflict("拒绝移除非普通子项"));
-        }
+    for entry in fs_guard::read_dir_sorted(path, "读取待移除目录失败")? {
+        remove_tree_no_follow(&entry.path())?;
     }
     fs::remove_dir(path)
         .map_err(|source| AppError::infrastructure_with_source("移除隔离原目录失败", source))

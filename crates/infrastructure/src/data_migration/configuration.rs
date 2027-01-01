@@ -15,7 +15,7 @@ use kerminal_application::{
 };
 use kerminal_domain::preferences::ConfigDocumentPath;
 use serde::Deserialize;
-use toml_edit::{DocumentMut, InlineTable, Item, Key, Table, TableLike, Value};
+use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
 use super::workspace::outcome::PlannerOutcome;
 use crate::configuration;
@@ -286,24 +286,29 @@ fn collect_configuration_sources_salvage(
     quarantine_oversized: bool,
 ) -> AppResult<Vec<DocumentSource>> {
     let mut sources = Vec::new();
-    push_fixed_source_salvage(
-        root,
-        PathBuf::from("settings.toml"),
-        ConfigDocumentPath::Settings,
-        DocumentKind::Settings,
-        &mut sources,
-        outcome,
-        quarantine_oversized,
-    )?;
-    push_fixed_source_salvage(
-        root,
-        PathBuf::from("hosts/groups.toml"),
-        ConfigDocumentPath::HostGroups,
-        DocumentKind::HostGroups,
-        &mut sources,
-        outcome,
-        quarantine_oversized,
-    )?;
+    for (relative_path, document_path, kind) in [
+        (
+            "settings.toml",
+            ConfigDocumentPath::Settings,
+            DocumentKind::Settings,
+        ),
+        (
+            "hosts/groups.toml",
+            ConfigDocumentPath::HostGroups,
+            DocumentKind::HostGroups,
+        ),
+    ] {
+        let rel = PathBuf::from(relative_path);
+        read_source_file_salvage(
+            &root.join(&rel),
+            rel,
+            document_path,
+            kind,
+            &mut sources,
+            outcome,
+            quarantine_oversized,
+        );
+    }
     for (directory, kind) in [
         ("profiles", DocumentKind::Profile),
         ("hosts", DocumentKind::Host),
@@ -521,29 +526,6 @@ fn read_source_file_salvage(
         kind,
         bytes,
     });
-}
-
-/// 固定路径配置文件缺失表示未创建；复用统一读取/隔离门禁。
-fn push_fixed_source_salvage(
-    root: &Path,
-    relative_path: PathBuf,
-    document_path: ConfigDocumentPath,
-    kind: DocumentKind,
-    sources: &mut Vec<DocumentSource>,
-    outcome: &mut PlannerOutcome,
-    quarantine_oversized: bool,
-) -> AppResult<()> {
-    let absolute_path = root.join(&relative_path);
-    read_source_file_salvage(
-        &absolute_path,
-        relative_path,
-        document_path,
-        kind,
-        sources,
-        outcome,
-        quarantine_oversized,
-    );
-    Ok(())
 }
 
 /// 为目录型配置文件构造受限领域路径，避免迁移从任意文件名推导输出位置。
@@ -1189,84 +1171,61 @@ fn parse_legacy_serial_tags(document: &DocumentMut) -> AppResult<LegacySerialTag
             continue;
         };
         let reserved = match key.as_str() {
-            "serial" => {
-                return Err(AppError::invalid("旧 host serial 标记不能包含值"));
-            }
-            "serial-port" => {
-                set_legacy_once(
-                    &mut parsed.device,
-                    value.to_owned(),
-                    "旧 host 重复声明 serial-port",
-                )?;
-                true
-            }
-            "serial-baud" => {
-                let number = value
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|number| (300..=4_000_000).contains(number))
-                    .ok_or_else(|| AppError::invalid("旧 host 串口波特率无效"))?;
-                set_legacy_once(
-                    &mut parsed.baud_rate,
-                    number,
-                    "旧 host 重复声明 serial-baud",
-                )?;
-                true
-            }
-            "serial-data-bits" => {
-                let number = value
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|number| (5..=8).contains(number))
-                    .ok_or_else(|| AppError::invalid("旧 host 串口数据位无效"))?;
-                set_legacy_once(
-                    &mut parsed.data_bits,
-                    number,
-                    "旧 host 重复声明 serial-data-bits",
-                )?;
-                true
-            }
-            "serial-stop-bits" => {
-                let number = value
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|number| matches!(number, 1 | 2))
-                    .ok_or_else(|| AppError::invalid("旧 host 串口停止位无效"))?;
-                set_legacy_once(
-                    &mut parsed.stop_bits,
-                    number,
-                    "旧 host 重复声明 serial-stop-bits",
-                )?;
-                true
-            }
-            "serial-parity" => {
-                let canonical = match value.to_ascii_lowercase().as_str() {
-                    "none" | "n" => "none",
-                    "even" | "e" => "even",
-                    "odd" | "o" => "odd",
-                    _ => return Err(AppError::invalid("旧 host 串口 parity 无效")),
-                };
-                set_legacy_once(
-                    &mut parsed.parity,
-                    canonical,
-                    "旧 host 重复声明 serial-parity",
-                )?;
-                true
-            }
-            "serial-flow" => {
-                let canonical = match value.to_ascii_lowercase().as_str() {
-                    "none" | "n" => "none",
-                    "xonxoff" | "x" => "xonxoff",
-                    "rtscts" | "r" => "rtscts",
-                    _ => return Err(AppError::invalid("旧 host 串口 flow control 无效")),
-                };
-                set_legacy_once(
-                    &mut parsed.flow_control,
-                    canonical,
-                    "旧 host 重复声明 serial-flow",
-                )?;
-                true
-            }
+            "serial" => return Err(AppError::invalid("旧 host serial 标记不能包含值")),
+            "serial-port" => set_legacy_once(
+                &mut parsed.device,
+                value.to_owned(),
+                "旧 host 重复声明 serial-port",
+            )?,
+            "serial-baud" => parse_serial_range(
+                value,
+                300..=4_000_000,
+                &mut parsed.baud_rate,
+                "旧 host 串口波特率无效",
+                "旧 host 重复声明 serial-baud",
+            )?,
+            "serial-data-bits" => parse_serial_range(
+                value,
+                5..=8,
+                &mut parsed.data_bits,
+                "旧 host 串口数据位无效",
+                "旧 host 重复声明 serial-data-bits",
+            )?,
+            "serial-stop-bits" => parse_serial_range(
+                value,
+                1..=2,
+                &mut parsed.stop_bits,
+                "旧 host 串口停止位无效",
+                "旧 host 重复声明 serial-stop-bits",
+            )?,
+            "serial-parity" => parse_serial_enum(
+                value,
+                &[
+                    ("none", "none"),
+                    ("n", "none"),
+                    ("even", "even"),
+                    ("e", "even"),
+                    ("odd", "odd"),
+                    ("o", "odd"),
+                ],
+                &mut parsed.parity,
+                "旧 host 串口 parity 无效",
+                "旧 host 重复声明 serial-parity",
+            )?,
+            "serial-flow" => parse_serial_enum(
+                value,
+                &[
+                    ("none", "none"),
+                    ("n", "none"),
+                    ("xonxoff", "xonxoff"),
+                    ("x", "xonxoff"),
+                    ("rtscts", "rtscts"),
+                    ("r", "rtscts"),
+                ],
+                &mut parsed.flow_control,
+                "旧 host 串口 flow control 无效",
+                "旧 host 重复声明 serial-flow",
+            )?,
             _ => false,
         };
         parsed.has_reserved_tag |= reserved;
@@ -1274,14 +1233,50 @@ fn parse_legacy_serial_tags(document: &DocumentMut) -> AppResult<LegacySerialTag
     Ok(parsed)
 }
 
+/// 解析并校验带闭区间约束的串口数值 tag，保持原错误文案与重复声明门禁。
+fn parse_serial_range<T>(
+    raw: &str,
+    range: std::ops::RangeInclusive<T>,
+    slot: &mut Option<T>,
+    invalid_msg: &'static str,
+    dup_msg: &'static str,
+) -> AppResult<bool>
+where
+    T: std::str::FromStr + PartialOrd,
+{
+    let number = raw
+        .parse::<T>()
+        .ok()
+        .filter(|value| range.contains(value))
+        .ok_or_else(|| AppError::invalid(invalid_msg))?;
+    set_legacy_once(slot, number, dup_msg)
+}
+
+/// 解析串口枚举 tag 的规范值与历史短写。
+fn parse_serial_enum(
+    raw: &str,
+    table: &[(&str, &'static str)],
+    slot: &mut Option<&'static str>,
+    invalid_msg: &'static str,
+    dup_msg: &'static str,
+) -> AppResult<bool> {
+    let lower = raw.to_ascii_lowercase();
+    let canonical = table
+        .iter()
+        .find(|(alias, _)| *alias == lower)
+        .map(|(_, value)| *value)
+        .ok_or_else(|| AppError::invalid(invalid_msg))?;
+    set_legacy_once(slot, canonical, dup_msg)
+}
+
 /// 串口 tag 字段只保留唯一值，调用方传固定诊断文案以符合错误类型的静态约束。
 ///
 /// @author kongweiguang
-fn set_legacy_once<T>(slot: &mut Option<T>, value: T, message: &'static str) -> AppResult<()> {
+fn set_legacy_once<T>(slot: &mut Option<T>, value: T, message: &'static str) -> AppResult<bool> {
     if slot.replace(value).is_some() {
         return Err(AppError::invalid(message));
     }
-    Ok(())
+    Ok(true)
 }
 
 /// 只从 tags 数组移除已转换的串口字段，保留普通标签及每个 TOML 值的格式装饰。
@@ -1355,24 +1350,29 @@ fn normalize_alias(
 ) -> AppResult<bool> {
     match item {
         Item::Table(table) => {
-            normalize_table_alias(table, legacy_key, canonical_key, relative_path)
+            normalize_table_like_alias(table, legacy_key, canonical_key, relative_path)
         }
         Item::ArrayOfTables(tables) => {
             let mut migrated = false;
             for table in tables.iter_mut() {
-                migrated |= normalize_table_alias(table, legacy_key, canonical_key, relative_path)?;
+                migrated |=
+                    normalize_table_like_alias(table, legacy_key, canonical_key, relative_path)?;
             }
             Ok(migrated)
         }
         Item::Value(Value::InlineTable(table)) => {
-            normalize_inline_alias(table, legacy_key, canonical_key, relative_path)
+            normalize_table_like_alias(table, legacy_key, canonical_key, relative_path)
         }
         Item::Value(Value::Array(array)) => {
             let mut migrated = false;
             for value in array.iter_mut() {
                 if let Some(table) = value.as_inline_table_mut() {
-                    migrated |=
-                        normalize_inline_alias(table, legacy_key, canonical_key, relative_path)?;
+                    migrated |= normalize_table_like_alias(
+                        table,
+                        legacy_key,
+                        canonical_key,
+                        relative_path,
+                    )?;
                 }
             }
             Ok(migrated)
@@ -1381,11 +1381,11 @@ fn normalize_alias(
     }
 }
 
-/// 在普通表中移动 legacy key；重复且等值时只删除旧键，冲突时保留原文并拒绝。
+/// 统一在普通表和内联表中搬移 legacy key；重复且等值时只删除旧键，冲突时保留原文并拒绝。
 ///
 /// @author kongweiguang
-fn normalize_table_alias(
-    table: &mut Table,
+fn normalize_table_like_alias(
+    table: &mut impl TableLike,
     legacy_key: &str,
     canonical_key: &str,
     relative_path: &Path,
@@ -1400,47 +1400,20 @@ fn normalize_table_alias(
         table.remove(legacy_key);
         return Ok(true);
     }
-
-    let (old_key, value) = table
-        .remove_entry(legacy_key)
+    let old_key = table
+        .key(legacy_key)
         .ok_or_else(|| AppError::conflict("配置迁移读取别名时文档发生变化"))?;
-    let new_key = Key::new(canonical_key)
-        .with_leaf_decor(old_key.leaf_decor().clone())
-        .with_dotted_decor(old_key.dotted_decor().clone());
-    table.insert_formatted(&new_key, value);
-    Ok(true)
-}
-
-/// 在内联表数组中完成同一 alias 转换，保持变量和上下文绑定结构不变。
-///
-/// @author kongweiguang
-fn normalize_inline_alias(
-    table: &mut InlineTable,
-    legacy_key: &str,
-    canonical_key: &str,
-    relative_path: &Path,
-) -> AppResult<bool> {
-    let Some(legacy_value) = table.get(legacy_key).cloned() else {
-        return Ok(false);
-    };
-    if let Some(canonical_value) = table.get(canonical_key) {
-        if !same_scalar_value(
-            &Item::Value(legacy_value),
-            &Item::Value(canonical_value.clone()),
-        ) {
-            return Err(alias_conflict(relative_path));
-        }
-        table.remove(legacy_key);
-        return Ok(true);
-    }
-
-    let (old_key, value) = table
-        .remove_entry(legacy_key)
+    let leaf_decor = old_key.leaf_decor().clone();
+    let dotted_decor = old_key.dotted_decor().clone();
+    let value = table
+        .remove(legacy_key)
         .ok_or_else(|| AppError::conflict("配置迁移读取别名时文档发生变化"))?;
-    let new_key = Key::new(canonical_key)
-        .with_leaf_decor(old_key.leaf_decor().clone())
-        .with_dotted_decor(old_key.dotted_decor().clone());
-    table.insert_formatted(&new_key, value);
+    table.insert(canonical_key, value);
+    let mut new_key = table
+        .key_mut(canonical_key)
+        .ok_or_else(|| AppError::conflict("配置迁移写入规范键时文档发生变化"))?;
+    *new_key.leaf_decor_mut() = leaf_decor;
+    *new_key.dotted_decor_mut() = dotted_decor;
     Ok(true)
 }
 

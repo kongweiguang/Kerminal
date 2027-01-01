@@ -547,124 +547,106 @@ fn parse_legacy_profile_bytes(
     Ok(profile)
 }
 
-/// 只接受根内普通 Profile 文件和稳定文件名，不能通过链接迁入外部文件。
-fn read_legacy_profiles(root: &Path) -> AppResult<Vec<LegacyProfile>> {
+/// 统一枚举并解析 `profiles/*.toml`；严格模式遇错即拒，自愈模式只隔离单份损坏文件。
+fn load_legacy_profiles(
+    root: &Path,
+    outcome: Option<&mut PlannerOutcome>,
+) -> AppResult<Vec<LegacyProfile>> {
     let directory = root.join("profiles");
     match fs::symlink_metadata(&directory) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        _ => return Err(AppError::conflict("Profile 目录不可安全读取")),
-    }
-    let mut entries = fs::read_dir(&directory)
-        .map_err(|source| AppError::infrastructure_with_source("读取 Profile 目录失败", source))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|source| AppError::infrastructure_with_source("读取 Profile 列表失败", source))?;
-    entries.sort_by_key(|entry| entry.file_name());
-    let mut profiles = Vec::new();
-    for entry in entries {
-        if entry.path().extension() != Some(OsStr::new("toml")) {
-            continue;
-        }
-        if profiles.len() >= MAX_PROFILE_COUNT {
-            return Err(AppError::invalid("Profile 数量超出迁移限制"));
-        }
-        let file_type = entry
-            .file_type()
-            .map_err(|_| AppError::conflict("Profile 路径不可读取"))?;
-        if file_type.is_symlink() || !file_type.is_file() {
-            return Err(AppError::conflict("Profile 迁移只接受普通文件"));
-        }
-        let file_name = entry
-            .file_name()
-            .into_string()
-            .map_err(|_| AppError::invalid("Profile 文件名无效"))?;
-        let id = Path::new(&file_name)
-            .file_stem()
-            .and_then(OsStr::to_str)
-            .ok_or_else(|| AppError::invalid("Profile 文件名无效"))?;
-        let mut source =
-            zeroize::Zeroizing::new(fs::read(entry.path()).map_err(|source| {
-                AppError::infrastructure_with_source("读取 Profile 失败", source)
-            })?);
-        profiles.push(parse_legacy_profile_bytes(
-            id,
-            &PathBuf::from("profiles").join(&file_name),
-            &mut source,
-        )?);
-    }
-    Ok(profiles)
-}
-
-/// 损坏的单份 Profile 只隔离该文件并继续处理其他 Profile；目录链接只给提示不跟进。
-fn read_legacy_profiles_salvage(root: &Path, outcome: &mut PlannerOutcome) -> Vec<LegacyProfile> {
-    let directory = root.join("profiles");
-    match fs::symlink_metadata(&directory) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Vec::new(),
         _ => {
-            outcome.push_issue(
-                "unsafe_profile_directory",
-                DataMigrationSubsystem::Configuration,
-                RecoveryImpact::Notice,
-                Some("profiles".to_owned()),
-                Some("Profile 目录不是安全目录，已跳过".to_owned()),
-            );
-            return Vec::new();
+            if let Some(outcome) = outcome {
+                outcome.push_issue(
+                    "unsafe_profile_directory",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::Notice,
+                    Some("profiles".to_owned()),
+                    Some("Profile 目录不是安全目录，已跳过".to_owned()),
+                );
+                return Ok(Vec::new());
+            }
+            return Err(AppError::conflict("Profile 目录不可安全读取"));
         }
     }
-    let mut entries = match fs::read_dir(&directory) {
-        Ok(entries) => entries.filter_map(Result::ok).collect::<Vec<_>>(),
-        Err(_) => {
-            outcome.push_issue(
-                "unsafe_profile_directory",
-                DataMigrationSubsystem::Configuration,
-                RecoveryImpact::Notice,
-                Some("profiles".to_owned()),
-                Some("Profile 目录不可读取".to_owned()),
-            );
-            return Vec::new();
+    let entries = match super::fs_guard::read_dir_sorted(&directory, "读取 Profile 目录失败")
+    {
+        Ok(entries) => entries,
+        Err(error) => {
+            if let Some(outcome) = outcome {
+                outcome.push_issue(
+                    "unsafe_profile_directory",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::Notice,
+                    Some("profiles".to_owned()),
+                    Some("Profile 目录不可读取".to_owned()),
+                );
+                return Ok(Vec::new());
+            }
+            return Err(error);
         }
     };
-    entries.sort_by_key(|entry| entry.file_name());
+    let mut outcome = outcome;
     let mut profiles = Vec::new();
     for entry in entries {
         if entry.path().extension() != Some(OsStr::new("toml")) {
             continue;
         }
         if profiles.len() >= MAX_PROFILE_COUNT {
-            outcome.push_issue(
-                "profile_limit_exceeded",
-                DataMigrationSubsystem::Configuration,
-                RecoveryImpact::Notice,
-                Some("profiles".to_owned()),
-                Some("Profile 数量超出迁移限制，其余文件已跳过".to_owned()),
-            );
-            break;
+            if let Some(out) = outcome.as_mut() {
+                out.push_issue(
+                    "profile_limit_exceeded",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::Notice,
+                    Some("profiles".to_owned()),
+                    Some("Profile 数量超出迁移限制，其余文件已跳过".to_owned()),
+                );
+                break;
+            }
+            return Err(AppError::invalid("Profile 数量超出迁移限制"));
         }
-        let file_name = entry.file_name().to_string_lossy().into_owned();
-        let relative = PathBuf::from("profiles").join(&file_name);
-        let relative_text = relative.to_string_lossy().replace('\\', "/");
         let file_type = match entry.file_type() {
             Ok(file_type) => file_type,
-            Err(_) => continue,
+            Err(_) if outcome.is_some() => continue,
+            Err(_) => return Err(AppError::conflict("Profile 路径不可读取")),
         };
+        let file_name = match entry.file_name().into_string() {
+            Ok(name) => name,
+            Err(_) if outcome.is_some() => {
+                if let Some(out) = outcome.as_mut() {
+                    out.push_issue(
+                        "unsafe_profile_path",
+                        DataMigrationSubsystem::Configuration,
+                        RecoveryImpact::Notice,
+                        Some("profiles".to_owned()),
+                        Some("Profile 文件名不是有效文本，已跳过".to_owned()),
+                    );
+                }
+                continue;
+            }
+            Err(_) => return Err(AppError::invalid("Profile 文件名无效")),
+        };
+        let relative = PathBuf::from("profiles").join(&file_name);
         if file_type.is_symlink() || !file_type.is_file() {
-            outcome.push_issue(
-                "unsafe_profile_path",
-                DataMigrationSubsystem::Configuration,
-                RecoveryImpact::Notice,
-                Some(relative_text),
-                Some("Profile 路径包含链接或非普通文件，已跳过".to_owned()),
-            );
-            continue;
+            if let Some(out) = outcome.as_mut() {
+                out.push_issue(
+                    "unsafe_profile_path",
+                    DataMigrationSubsystem::Configuration,
+                    RecoveryImpact::Notice,
+                    Some(super::fs_guard::portable_relative(&relative)),
+                    Some("Profile 路径包含链接或非普通文件，已跳过".to_owned()),
+                );
+                continue;
+            }
+            return Err(AppError::conflict("Profile 迁移只接受普通文件"));
         }
-        let mut corrupt = false;
-        let profile = (|| -> AppResult<Option<LegacyProfile>> {
+        let parsed = (|| -> AppResult<LegacyProfile> {
             let metadata = fs::symlink_metadata(entry.path()).map_err(|source| {
                 AppError::infrastructure_with_source("读取 Profile 元数据失败", source)
             })?;
             if metadata.len() > 16 * 1024 * 1024 {
-                return Ok(None);
+                return Err(AppError::invalid("Profile 文件超出迁移限制"));
             }
             let mut source = zeroize::Zeroizing::new(fs::read(entry.path()).map_err(|source| {
                 AppError::infrastructure_with_source("读取 Profile 失败", source)
@@ -673,105 +655,124 @@ fn read_legacy_profiles_salvage(root: &Path, outcome: &mut PlannerOutcome) -> Ve
                 .file_stem()
                 .and_then(OsStr::to_str)
                 .ok_or_else(|| AppError::invalid("Profile 文件名无效"))?;
-            parse_legacy_profile_bytes(id, &relative, &mut source).map(Some)
+            parse_legacy_profile_bytes(id, &relative, &mut source)
         })();
-        let profile = match profile {
-            Ok(Some(profile)) => Some(profile),
-            Ok(None) | Err(_) => {
-                corrupt = true;
-                None
+        match parsed {
+            Ok(profile) => profiles.push(profile),
+            Err(_) if outcome.is_some() => {
+                if let Some(out) = outcome.as_mut() {
+                    out.push_quarantine(
+                        DataMigrationSubsystem::Configuration,
+                        relative,
+                        "corrupt_profile",
+                        RecoveryImpact::Notice,
+                        Some("Profile 无法解析或不符合当前格式，已归档".to_owned()),
+                        true,
+                    );
+                }
             }
-        };
-        if let Some(profile) = profile {
-            profiles.push(profile);
-        }
-        if corrupt {
-            outcome.push_quarantine(
-                DataMigrationSubsystem::Configuration,
-                relative,
-                "corrupt_profile",
-                RecoveryImpact::Notice,
-                Some("Profile 无法解析或不符合当前格式，已归档".to_owned()),
-                true,
-            );
+            Err(error) => return Err(error),
         }
     }
-    profiles
+    Ok(profiles)
+}
+
+/// 只接受根内普通 Profile 文件和稳定文件名，不能通过链接迁入外部文件。
+fn read_legacy_profiles(root: &Path) -> AppResult<Vec<LegacyProfile>> {
+    load_legacy_profiles(root, None)
+}
+
+/// 损坏的单份 Profile 只隔离该文件并继续处理其他 Profile；目录链接只给提示不跟进。
+fn read_legacy_profiles_salvage(root: &Path, outcome: &mut PlannerOutcome) -> Vec<LegacyProfile> {
+    load_legacy_profiles(root, Some(outcome)).unwrap_or_default()
+}
+
+/// 读取 `hosts/groups.toml` 并统一校验文件边界与当前格式；返回 `Ok(Some(ids))`、`Ok(None)`（损坏）
+/// 或 `Err(reason)`（缺失/不安全目录或路径）。
+fn load_group_ids(root: &Path) -> Result<BTreeSet<String>, Option<(&'static str, &'static str)>> {
+    let directory = root.join("hosts");
+    match fs::symlink_metadata(&directory) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(None),
+        _ => {
+            return Err(Some((
+                "unsafe_host_directory",
+                "主机目录不是安全目录，已跳过",
+            )));
+        }
+    }
+    let path = directory.join("groups.toml");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(None),
+        Err(_) => return Err(Some(("unsafe_host_groups_path", "主机分组路径不可读取"))),
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(Some((
+            "unsafe_host_groups_path",
+            "主机分组路径不是可安全归档的普通文件",
+        )));
+    }
+    if metadata.len() > 16 * 1024 * 1024 {
+        return Err(Some(("oversized_host_groups", "主机分组文件超出大小上限")));
+    }
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(None),
+        Err(_) => return Err(Some(("unsafe_host_groups_path", "读取主机分组失败"))),
+    };
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return Err(Some(("corrupt_host_groups", "主机分组无效")));
+    };
+    if configuration::validate_current_configuration_document(&ConfigDocumentPath::HostGroups, text)
+        .is_err()
+        || toml::from_str::<toml::Value>(text).is_err()
+    {
+        return Err(Some((
+            "corrupt_host_groups",
+            "主机分组文件无法解析或不符合当前格式，已归档",
+        )));
+    }
+    Ok(parse_group_ids(text))
 }
 
 /// 读取主机分组；损坏或不可读时隔离该单文件并返回空集合，让 Profile 分组引用安全清空。
 fn group_ids_salvage(root: &Path, outcome: &mut PlannerOutcome) -> BTreeSet<String> {
-    let directory = root.join("hosts");
-    match fs::symlink_metadata(&directory) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return BTreeSet::new(),
-        _ => {
-            outcome.push_issue(
-                "unsafe_host_directory",
-                DataMigrationSubsystem::Configuration,
-                RecoveryImpact::Notice,
-                Some("hosts".to_owned()),
-                Some("主机目录不是安全目录，已跳过".to_owned()),
-            );
-            return BTreeSet::new();
-        }
-    }
-    let relative = PathBuf::from("hosts/groups.toml");
-    let path = root.join(&relative);
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return BTreeSet::new(),
-        Err(_) => {
-            outcome.push_issue(
-                "unsafe_host_groups_path",
-                DataMigrationSubsystem::Configuration,
-                RecoveryImpact::Notice,
-                Some("hosts/groups.toml".to_owned()),
-                Some("主机分组路径不可读取".to_owned()),
-            );
-            return BTreeSet::new();
-        }
-    };
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        outcome.push_issue(
-            "unsafe_host_groups_path",
-            DataMigrationSubsystem::Configuration,
-            RecoveryImpact::Notice,
-            Some("hosts/groups.toml".to_owned()),
-            Some("主机分组路径不是可安全归档的普通文件".to_owned()),
-        );
-        return BTreeSet::new();
-    }
-    let valid = metadata.len() <= 16 * 1024 * 1024
-        && fs::read(&path).ok().is_some_and(|bytes| {
-            let Ok(text) = std::str::from_utf8(&bytes) else {
-                return false;
+    match load_group_ids(root) {
+        Ok(ids) => ids,
+        Err(None) => BTreeSet::new(),
+        Err(Some((code @ ("corrupt_host_groups" | "oversized_host_groups"), detail))) => {
+            let reason = if code == "oversized_host_groups" {
+                "corrupt_host_groups"
+            } else {
+                code
             };
-            configuration::validate_current_configuration_document(
-                &ConfigDocumentPath::HostGroups,
-                text,
-            )
-            .is_ok()
-                && toml::from_str::<toml::Value>(text).is_ok()
-        });
-    if !valid {
-        outcome.push_quarantine(
-            DataMigrationSubsystem::Configuration,
-            relative,
-            "corrupt_host_groups",
-            RecoveryImpact::Notice,
-            Some("主机分组文件无法解析或不符合当前格式，已归档".to_owned()),
-            true,
-        );
-        return BTreeSet::new();
+            outcome.push_quarantine(
+                DataMigrationSubsystem::Configuration,
+                PathBuf::from("hosts/groups.toml"),
+                reason,
+                RecoveryImpact::Notice,
+                Some(detail.to_owned()),
+                true,
+            );
+            BTreeSet::new()
+        }
+        Err(Some((code, detail))) => {
+            let relative = if code == "unsafe_host_directory" {
+                "hosts"
+            } else {
+                "hosts/groups.toml"
+            };
+            outcome.push_issue(
+                code,
+                DataMigrationSubsystem::Configuration,
+                RecoveryImpact::Notice,
+                Some(relative.to_owned()),
+                Some(detail.to_owned()),
+            );
+            BTreeSet::new()
+        }
     }
-    let Ok(bytes) = fs::read(&path) else {
-        return BTreeSet::new();
-    };
-    let Ok(text) = std::str::from_utf8(&bytes) else {
-        return BTreeSet::new();
-    };
-    parse_group_ids(text)
 }
 
 /// 从已读取且通过当前格式校验的 `groups.toml` 正文提取分组 ID 集合。
@@ -879,35 +880,12 @@ fn migration_origin(source_identity: &str, profile_id: &str) -> String {
 
 /// 旧分组必须已在目标根中存在，无法确定归属时阻止静默丢失关系。
 fn group_ids(root: &Path) -> AppResult<BTreeSet<String>> {
-    let directory = root.join("hosts");
-    match fs::symlink_metadata(&directory) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
-        _ => return Err(AppError::conflict("主机分组目录不可安全读取")),
+    match load_group_ids(root) {
+        Ok(ids) => Ok(ids),
+        Err(None) => Ok(BTreeSet::new()),
+        Err(Some(("corrupt_host_groups", _))) => Err(AppError::invalid("主机分组无效")),
+        Err(Some((_, detail))) => Err(AppError::conflict(detail)),
     }
-    let path = root.join("hosts").join("groups.toml");
-    match fs::symlink_metadata(&path) {
-        Ok(metadata)
-            if metadata.is_file()
-                && !metadata.file_type().is_symlink()
-                && metadata.len() <= 16 * 1024 * 1024 => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
-        _ => return Err(AppError::conflict("主机分组文件不可安全读取")),
-    }
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
-        Err(source) => {
-            return Err(AppError::infrastructure_with_source(
-                "读取主机分组失败",
-                source,
-            ));
-        }
-    };
-    let text = std::str::from_utf8(&bytes).map_err(|_| AppError::invalid("主机分组无效"))?;
-    configuration::validate_current_configuration_document(&ConfigDocumentPath::HostGroups, text)?;
-    toml::from_str::<toml::Value>(text).map_err(|_| AppError::invalid("主机分组无效"))?;
-    Ok(parse_group_ids(text))
 }
 
 /// Windows 文件名大小写不敏感，因此即使在其他平台测试也采用相同的冲突规则。

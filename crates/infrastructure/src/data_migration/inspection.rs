@@ -715,92 +715,74 @@ fn is_structurally_valid_current_journal(relative: &str, bytes: &[u8]) -> bool {
     false
 }
 
-/// 只做当前 profile journal 的结构与路径检查，不执行其中的恢复编辑。
-fn is_valid_current_profile_default(bytes: &[u8]) -> bool {
+/// 统一校验当前 profile-default / host-group journal 的公共头与 entry 契约。
+fn is_valid_current_journal_entries(
+    bytes: &[u8],
+    check_header: impl FnOnce(&serde_json::Map<String, Value>) -> bool,
+    check_path: fn(&str) -> bool,
+    allow_missing_after: bool,
+) -> bool {
     let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
         return false;
     };
     let Some(object) = value.as_object() else {
         return false;
     };
-    if object.get("schema_version").and_then(Value::as_u64) != Some(1) {
+    if object.get("schema_version").and_then(Value::as_u64) != Some(1) || !check_header(object) {
         return false;
     }
     let Some(entries) = object.get("entries").and_then(Value::as_array) else {
         return false;
     };
-    if entries.is_empty() {
-        return false;
-    }
-    entries.iter().all(|entry| {
-        let Some(entry) = entry.as_object() else {
-            return false;
-        };
-        let Some(path) = entry.get("relative_path").and_then(Value::as_str) else {
-            return false;
-        };
-        let Some(revision) = entry.get("before_revision").and_then(Value::as_str) else {
-            return false;
-        };
-        let Some(after) = entry.get("after_source").and_then(Value::as_str) else {
-            return false;
-        };
-        is_safe_profile_journal_path(path)
-            && is_sha256_hex_lower(revision)
-            && toml::from_str::<toml::Value>(after).is_ok()
-    })
+    !entries.is_empty()
+        && entries.iter().all(|entry| {
+            let Some(entry) = entry.as_object() else {
+                return false;
+            };
+            let Some(path) = entry.get("relative_path").and_then(Value::as_str) else {
+                return false;
+            };
+            let Some(revision) = entry.get("before_revision").and_then(Value::as_str) else {
+                return false;
+            };
+            let after_ok = match entry.get("after_source") {
+                None | Some(Value::Null) => allow_missing_after,
+                Some(Value::String(source)) => toml::from_str::<toml::Value>(source).is_ok(),
+                _ => false,
+            };
+            check_path(path) && is_sha256_hex_lower(revision) && after_ok
+        })
+}
+
+/// 只做当前 profile journal 的结构与路径检查，不执行其中的恢复编辑。
+fn is_valid_current_profile_default(bytes: &[u8]) -> bool {
+    is_valid_current_journal_entries(bytes, |_| true, is_safe_profile_journal_path, false)
 }
 
 /// 只做当前 host-group journal 的操作摘要、路径和 TOML 结构检查。
 fn is_valid_current_host_group(bytes: &[u8]) -> bool {
-    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
-        return false;
-    };
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    if object.get("schema_version").and_then(Value::as_u64) != Some(1) {
-        return false;
-    }
-    let Some(operation) = object.get("operation").and_then(Value::as_object) else {
-        return false;
-    };
-    let deleted_ok = operation
-        .get("deleted_group_id")
-        .and_then(Value::as_str)
-        .is_some_and(is_safe_group_id);
-    let destination_ok = match operation.get("destination_group_id") {
-        None | Some(Value::Null) => true,
-        Some(Value::String(value)) => is_safe_group_id(value),
-        _ => false,
-    };
-    let delete_hosts_ok = matches!(operation.get("delete_hosts"), None | Some(Value::Bool(_)));
-    if !deleted_ok || !destination_ok || !delete_hosts_ok {
-        return false;
-    }
-    let Some(entries) = object.get("entries").and_then(Value::as_array) else {
-        return false;
-    };
-    if entries.is_empty() {
-        return false;
-    }
-    entries.iter().all(|entry| {
-        let Some(entry) = entry.as_object() else {
-            return false;
-        };
-        let Some(path) = entry.get("relative_path").and_then(Value::as_str) else {
-            return false;
-        };
-        let Some(revision) = entry.get("before_revision").and_then(Value::as_str) else {
-            return false;
-        };
-        let after_ok = match entry.get("after_source") {
-            None | Some(Value::Null) => true,
-            Some(Value::String(source)) => toml::from_str::<toml::Value>(source).is_ok(),
-            _ => false,
-        };
-        is_safe_host_journal_path(path) && is_sha256_hex_lower(revision) && after_ok
-    })
+    is_valid_current_journal_entries(
+        bytes,
+        |object| {
+            let Some(operation) = object.get("operation").and_then(Value::as_object) else {
+                return false;
+            };
+            let deleted_ok = operation
+                .get("deleted_group_id")
+                .and_then(Value::as_str)
+                .is_some_and(is_safe_group_id);
+            let destination_ok = match operation.get("destination_group_id") {
+                None | Some(Value::Null) => true,
+                Some(Value::String(value)) => is_safe_group_id(value),
+                _ => false,
+            };
+            deleted_ok
+                && destination_ok
+                && matches!(operation.get("delete_hosts"), None | Some(Value::Bool(_)))
+        },
+        is_safe_host_journal_path,
+        true,
+    )
 }
 
 /// profile 恢复项只能指向 profiles 下的单层 TOML 文件。
@@ -1106,32 +1088,22 @@ pub(super) fn read_optional_regular_file(
     {
         return Err(AppError::invalid("迁移预检路径无效"));
     }
-    let mut current = root.to_path_buf();
-    let parts = relative.components().collect::<Vec<_>>();
-    for (index, part) in parts.iter().enumerate() {
-        current.push(part.as_os_str());
-        let metadata = match fs::symlink_metadata(&current) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => {
-                return Err(AppError::infrastructure_with_source(
-                    "读取迁移预检文件失败",
-                    source,
-                ));
-            }
-        };
-        let is_last = index + 1 == parts.len();
-        if metadata.file_type().is_symlink()
-            || if is_last {
-                !metadata.is_file() || metadata.len() > max_bytes
-            } else {
-                !metadata.is_dir()
-            }
-        {
-            return Err(AppError::conflict("迁移预检路径包含链接或非普通文件"));
+    fs_guard::verify_file_path_no_follow(root, relative, "迁移预检路径无效")?;
+    let path = root.join(relative);
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(AppError::infrastructure_with_source(
+                "读取迁移预检文件失败",
+                source,
+            ));
         }
+    };
+    if metadata.len() > max_bytes {
+        return Err(AppError::conflict("迁移预检路径包含链接或非普通文件"));
     }
-    fs::read(current)
+    fs::read(path)
         .map(Some)
         .map_err(|source| AppError::infrastructure_with_source("读取迁移预检文件失败", source))
 }
@@ -1797,39 +1769,11 @@ fn edit_path_is_safe(root: &Path, relative: &Path, before: Option<&[u8]>) -> boo
     if !relative
         .components()
         .all(|part| matches!(part, Component::Normal(_)))
+        || fs_guard::verify_file_path_no_follow(root, relative, "迁移预检路径无效").is_err()
     {
         return false;
     }
-    let mut current = root.to_path_buf();
-    let parts = relative.components().collect::<Vec<_>>();
-    let mut missing_parent = false;
-    for (index, part) in parts.iter().enumerate() {
-        current.push(part.as_os_str());
-        if missing_parent {
-            continue;
-        }
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) => {
-                if metadata.file_type().is_symlink()
-                    || if index + 1 == parts.len() {
-                        !metadata.is_file()
-                    } else {
-                        !metadata.is_dir()
-                    }
-                {
-                    return false;
-                }
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound && before.is_none() => {
-                missing_parent = true;
-            }
-            Err(_) => return false,
-        }
-    }
-    if missing_parent {
-        return true;
-    }
-    match (before, fs::read(current)) {
+    match (before, fs::read(root.join(relative))) {
         (Some(expected), Ok(actual)) => expected == actual,
         (None, Err(error)) if error.kind() == io::ErrorKind::NotFound => true,
         _ => false,

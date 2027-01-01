@@ -16,7 +16,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
+use crate::storage::{
+    AtomicCommitError, CommitMode, commit_staged_file, remove_file_with_parent_sync,
+};
 
 /// 计算字节切片的小写 SHA-256 十六进制摘要。
 ///
@@ -230,6 +232,67 @@ pub(super) fn checked_relative_no_follow(
     Ok(Some(current))
 }
 
+/// 逐段检查根内相对路径：任何链接、非普通文件末端或非目录父段均拒绝；允许缺失路径返回 `Ok(())`。
+///
+/// 与 `checked_relative_no_follow` 不同，本函数把“父路径是普通文件”视为冲突而非安全跳过，
+/// 供事务目标校验与编辑集安全预检共用。
+///
+/// @author kongweiguang
+pub(super) fn verify_file_path_no_follow(
+    root: &Path,
+    relative: &Path,
+    invalid_error: &'static str,
+) -> AppResult<()> {
+    let components = relative.components().collect::<Vec<_>>();
+    let mut current = root.to_path_buf();
+    for (index, component) in components.iter().enumerate() {
+        let Component::Normal(part) = component else {
+            return Err(AppError::conflict(invalid_error));
+        };
+        current.push(part);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(AppError::conflict("路径包含符号链接"));
+            }
+            Ok(metadata) if index + 1 == components.len() && !metadata.is_file() => {
+                return Err(AppError::conflict("目标不是普通文件"));
+            }
+            Ok(metadata) if index + 1 != components.len() && !metadata.is_dir() => {
+                return Err(AppError::conflict("父路径不是目录"));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(source) => {
+                return Err(AppError::infrastructure_with_source(
+                    "检查路径状态失败",
+                    source,
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 抽取兄弟目录操作（整根备份 / 隔离工作区）所需的 `(parent, basename)`。
+///
+/// @author kongweiguang
+pub(super) fn parent_and_basename<'a>(
+    root: &'a Path,
+    parent_error: &'static str,
+    name_error: &'static str,
+) -> AppResult<(&'a Path, &'a str)> {
+    let parent = root
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| AppError::invalid(parent_error))?;
+    let basename = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| AppError::invalid(name_error))?;
+    Ok((parent, basename))
+}
+
 /// 只在不跟随符号链接的前提下检查路径是否存在。
 ///
 /// @author kongweiguang
@@ -326,6 +389,160 @@ pub(super) fn read_bounded_json<T: DeserializeOwned>(
         .map_err(|source| AppError::infrastructure_with_source(parse_context, source))
 }
 
+/// 读取有界普通 JSON；末端缺失返回 `Ok(None)`，链接、目录及超限文件统一 fail closed。
+///
+/// @author kongweiguang
+pub(super) fn read_optional_bounded_json<T: DeserializeOwned>(
+    path: &Path,
+    max_bytes: u64,
+    io_context: &'static str,
+    parse_context: &'static str,
+) -> AppResult<Option<T>> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => read_bounded_json(path, max_bytes, io_context, parse_context).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(AppError::infrastructure_with_source(io_context, source)),
+    }
+}
+
+/// 枚举目录并按文件名稳定排序，消除各迁移模块重复的 `read_dir` 收集与排序样板。
+///
+/// @author kongweiguang
+pub(super) fn read_dir_sorted(
+    path: &Path,
+    io_context: &'static str,
+) -> AppResult<Vec<fs::DirEntry>> {
+    let mut entries = fs::read_dir(path)
+        .map_err(|source| AppError::infrastructure_with_source(io_context, source))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|source| AppError::infrastructure_with_source(io_context, source))?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    Ok(entries)
+}
+
+/// 校验 `root/<migration_dir>/<hyphenated-uuid>` 三层都是真实普通目录且无链接。
+///
+/// 恢复与清理都必须复用此边界，避免把损坏或被替换的目录当作可操作恢复材料。
+///
+/// @author kongweiguang
+pub(super) fn validate_migration_op_dir(
+    root: &Path,
+    migration_dir_name: &str,
+    operation_dir: &Path,
+    invalid_error: &'static str,
+) -> AppResult<()> {
+    let operation_name = operation_dir
+        .file_name()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| AppError::conflict(invalid_error))?;
+    let parsed = Uuid::parse_str(operation_name).map_err(|_| AppError::conflict(invalid_error))?;
+    let migration_root = root.join(migration_dir_name);
+    if parsed.hyphenated().to_string() != operation_name
+        || operation_dir.parent() != Some(migration_root.as_path())
+    {
+        return Err(AppError::conflict(invalid_error));
+    }
+    for directory in [root, migration_root.as_path(), operation_dir] {
+        match fs::symlink_metadata(directory) {
+            Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_dir() => {}
+            Ok(_) | Err(_) => return Err(AppError::conflict(invalid_error)),
+        }
+    }
+    Ok(())
+}
+
+/// 统一执行原子提交并区分 `NotCommitted` 与 `CommitUnknown`；后者通过回读闭包裁决是否已落盘。
+///
+/// @author kongweiguang
+pub(super) fn commit_file_checked(
+    stage: &Path,
+    target: &Path,
+    mode: CommitMode,
+    not_committed_error: &'static str,
+    unknown_error: &'static str,
+    verify_committed: impl FnOnce() -> bool,
+) -> AppResult<()> {
+    commit_file_with(
+        commit_staged_file,
+        stage,
+        target,
+        mode,
+        not_committed_error,
+        unknown_error,
+        false,
+        verify_committed,
+    )
+}
+
+/// 可注入提交实现与 `cleanup_stage_on_fail` 语义的共享提交门禁，供 `journal`、`transaction`、`sqlite` 复用。
+///
+/// @author kongweiguang
+#[allow(clippy::too_many_arguments)]
+pub(super) fn commit_file_with(
+    commit: impl FnOnce(&Path, &Path, CommitMode) -> Result<(), AtomicCommitError>,
+    stage: &Path,
+    target: &Path,
+    mode: CommitMode,
+    not_committed_error: &'static str,
+    unknown_error: &'static str,
+    cleanup_stage_on_fail: bool,
+    verify_committed: impl FnOnce() -> bool,
+) -> AppResult<()> {
+    match commit(stage, target, mode) {
+        Ok(()) => Ok(()),
+        Err(AtomicCommitError::CommitUnknown(source)) => {
+            if verify_committed() {
+                Ok(())
+            } else {
+                Err(AppError::outcome_unknown_with_source(unknown_error, source))
+            }
+        }
+        Err(AtomicCommitError::NotCommitted(source)) => {
+            if cleanup_stage_on_fail {
+                remove_owned_stage(stage);
+            }
+            Err(AppError::infrastructure_with_source(
+                not_committed_error,
+                source,
+            ))
+        }
+    }
+}
+
+/// 删除文件并同步父目录；`accept_missing_on_unknown` 仅用于报告本体已携带凭证的回执清理。
+///
+/// @author kongweiguang
+pub(super) fn remove_file_synced(
+    path: &Path,
+    io_error: &'static str,
+    unknown_error: &'static str,
+    accept_missing_on_unknown: bool,
+) -> AppResult<()> {
+    match remove_file_with_parent_sync(path) {
+        Ok(()) => Ok(()),
+        Err(AtomicCommitError::NotCommitted(source))
+            if source.kind() == io::ErrorKind::NotFound =>
+        {
+            Ok(())
+        }
+        Err(AtomicCommitError::NotCommitted(source)) => {
+            Err(AppError::infrastructure_with_source(io_error, source))
+        }
+        Err(AtomicCommitError::CommitUnknown(source)) => {
+            if accept_missing_on_unknown
+                && matches!(
+                    fs::symlink_metadata(path),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound
+                )
+            {
+                Ok(())
+            } else {
+                Err(AppError::outcome_unknown_with_source(unknown_error, source))
+            }
+        }
+    }
+}
+
 /// 通过同目录 staging + `CreateNew` 原子发布 JSON，提交结果未知时以原文回读裁决。
 ///
 /// @author kongweiguang
@@ -341,24 +558,14 @@ pub(super) fn write_json_create_new<T: Serialize>(
     let stage = directory.join(format!(".{file_name}-{}.tmp", Uuid::new_v4().simple()));
     write_file(root, &stage, &bytes)?;
     let target = directory.join(file_name);
-    match commit_staged_file(&stage, &target, CommitMode::CreateNew) {
-        Ok(()) => Ok(()),
-        Err(AtomicCommitError::CommitUnknown(source)) => {
-            if fs::read(&target).ok().as_deref() == Some(bytes.as_slice()) {
-                Ok(())
-            } else {
-                Err(AppError::outcome_unknown_with_source(
-                    "恢复清单提交结果未知",
-                    source,
-                ))
-            }
-        }
-        Err(AtomicCommitError::NotCommitted(source)) => {
-            remove_owned_stage(&stage);
-            Err(AppError::infrastructure_with_source(
-                "发布恢复清单失败",
-                source,
-            ))
-        }
-    }
+    commit_file_with(
+        commit_staged_file,
+        &stage,
+        &target,
+        CommitMode::CreateNew,
+        "发布恢复清单失败",
+        "恢复清单提交结果未知",
+        true,
+        || fs::read(&target).ok().as_deref() == Some(bytes.as_slice()),
+    )
 }

@@ -101,23 +101,27 @@ pub(super) fn inspect_legacy_command_history_outcome(root: &Path) -> AppResult<P
     let has_shm = matches!(shm, FilePresence::Regular);
 
     if !has_database {
-        if has_wal {
-            push_unit_plan(
-                &mut outcome,
-                &[DATABASE_WAL_RELATIVE_PATH],
-                "orphan_command_history_sidecar",
-                RecoveryImpact::FeatureUnavailable,
-                Some("命令历史存在孤儿 WAL 文件".to_owned()),
-            );
-        }
-        if has_shm {
-            push_unit_plan(
-                &mut outcome,
-                &[DATABASE_SHM_RELATIVE_PATH],
-                "orphan_command_history_sidecar",
-                RecoveryImpact::FeatureUnavailable,
-                Some("命令历史存在孤儿 SHM 文件".to_owned()),
-            );
+        for (present, path, detail) in [
+            (
+                has_wal,
+                DATABASE_WAL_RELATIVE_PATH,
+                "命令历史存在孤儿 WAL 文件",
+            ),
+            (
+                has_shm,
+                DATABASE_SHM_RELATIVE_PATH,
+                "命令历史存在孤儿 SHM 文件",
+            ),
+        ] {
+            if present {
+                push_unit_plan(
+                    &mut outcome,
+                    &[path],
+                    "orphan_command_history_sidecar",
+                    RecoveryImpact::FeatureUnavailable,
+                    Some(detail.to_owned()),
+                );
+            }
         }
         return Ok(outcome);
     }
@@ -166,38 +170,14 @@ pub(super) fn heal_current_command_history_locked(
 ) -> AppResult<Option<StartupRecoverySummary>> {
     let data_directory = root.join("data");
     let database_path = data_directory.join(DATABASE_FILE_NAME);
-    let database = match locked_file_presence(&database_path) {
-        Ok(presence) => presence,
-        Err(error) => {
-            tracing::warn!(
-                error_code = error.public_code().as_str(),
-                message = error.public_message(),
-                "当前命令历史状态不可读，跳过 SQLite 自愈并保留原路径"
-            );
-            return Ok(None);
-        }
-    };
-    let wal = match locked_file_presence(&sidecar_path(&database_path, "-wal")) {
-        Ok(presence) => presence,
-        Err(error) => {
-            tracing::warn!(
-                error_code = error.public_code().as_str(),
-                message = error.public_message(),
-                "当前命令历史 WAL 状态不可读，跳过 SQLite 自愈"
-            );
-            return Ok(None);
-        }
-    };
-    let shm = match locked_file_presence(&sidecar_path(&database_path, "-shm")) {
-        Ok(presence) => presence,
-        Err(error) => {
-            tracing::warn!(
-                error_code = error.public_code().as_str(),
-                message = error.public_message(),
-                "当前命令历史 SHM 状态不可读，跳过 SQLite 自愈"
-            );
-            return Ok(None);
-        }
+    let (database, wal, shm) = (
+        locked_file_presence(&database_path),
+        locked_file_presence(&sidecar_path(&database_path, "-wal")),
+        locked_file_presence(&sidecar_path(&database_path, "-shm")),
+    );
+    let (Ok(database), Ok(wal), Ok(shm)) = (database, wal, shm) else {
+        tracing::warn!("当前命令历史状态不可读，跳过 SQLite 自愈并保留原路径");
+        return Ok(None);
     };
 
     // 三个固定路径都不存在时不构造计划、不创建临时目录，当前根快速路径保持零开销。
@@ -498,11 +478,8 @@ enum FilePresence {
 
 /// 逐项检查固定路径；链接或特殊文件只给提示而不能进入普通文件隔离备份。
 fn database_presence(path: &Path, outcome: &mut PlannerOutcome) -> FilePresence {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_file() => {
-            FilePresence::Regular
-        }
-        Ok(_) => {
+    match locked_file_presence(path) {
+        Ok(FilePresence::Unsafe) => {
             let relative = path
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -517,7 +494,7 @@ fn database_presence(path: &Path, outcome: &mut PlannerOutcome) -> FilePresence 
             );
             FilePresence::Unsafe
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => FilePresence::Missing,
+        Ok(presence) => presence,
         Err(_) => FilePresence::Unsafe,
     }
 }
@@ -596,12 +573,40 @@ fn push_unit_plan(
 
 /// 只把普通文件纳入 apply 隔离单元；链接、特殊文件及元数据错误都不能被静默当成损坏。
 fn regular_file_present(path: &Path) -> AppResult<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => Ok(false),
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(io_error("检查命令历史 sidecar 失败")(error)),
+    locked_file_presence(path).map(|presence| presence == FilePresence::Regular)
+}
+
+/// 将现存普通 SQLite 主库及 sidecar 纳入同一隔离操作，供 `prepare` 与当前根自愈共用。
+fn quarantine_existing_unit(
+    root: &Path,
+    has_database: bool,
+    has_wal: bool,
+    has_shm: bool,
+    reason_code: &str,
+    detail: String,
+) -> AppResult<StartupRecoverySummary> {
+    let mut paths = Vec::with_capacity(3);
+    for (present, path) in [
+        (has_database, DATABASE_RELATIVE_PATH),
+        (has_wal, DATABASE_WAL_RELATIVE_PATH),
+        (has_shm, DATABASE_SHM_RELATIVE_PATH),
+    ] {
+        if present {
+            paths.push(path);
+        }
     }
+    if paths.is_empty() {
+        return Err(AppError::conflict("当前命令历史没有可隔离的普通文件"));
+    }
+    let mut outcome = PlannerOutcome::new();
+    push_unit_plan(
+        &mut outcome,
+        &paths,
+        reason_code,
+        RecoveryImpact::FeatureUnavailable,
+        Some(detail),
+    );
+    recovery::execute_quarantine(root, &outcome.quarantine)
 }
 
 /// apply 确认损坏后，通过统一恢复引擎保留主库和全部普通 sidecar，再让事务继续。
@@ -612,16 +617,7 @@ fn quarantine_command_history_unit(
     reason_code: &str,
     detail: String,
 ) -> AppResult<PreparedSqliteMigration> {
-    let mut outcome = PlannerOutcome::new();
-    push_complete_unit_plan(
-        &mut outcome,
-        has_wal,
-        has_shm,
-        reason_code,
-        RecoveryImpact::FeatureUnavailable,
-        Some(detail),
-    );
-    let summary = recovery::execute_quarantine(root, &outcome.quarantine)?;
+    let summary = quarantine_existing_unit(root, true, has_wal, has_shm, reason_code, detail)?;
     Ok(PreparedSqliteMigration {
         journal: None,
         changed: false,
@@ -638,28 +634,7 @@ fn quarantine_current_command_history_unit(
     reason_code: &str,
     detail: String,
 ) -> AppResult<StartupRecoverySummary> {
-    let mut paths = Vec::with_capacity(3);
-    if has_database {
-        paths.push(DATABASE_RELATIVE_PATH);
-    }
-    if has_wal {
-        paths.push(DATABASE_WAL_RELATIVE_PATH);
-    }
-    if has_shm {
-        paths.push(DATABASE_SHM_RELATIVE_PATH);
-    }
-    if paths.is_empty() {
-        return Err(AppError::conflict("当前命令历史没有可隔离的普通文件"));
-    }
-    let mut outcome = PlannerOutcome::new();
-    push_unit_plan(
-        &mut outcome,
-        &paths,
-        reason_code,
-        RecoveryImpact::FeatureUnavailable,
-        Some(detail),
-    );
-    recovery::execute_quarantine(root, &outcome.quarantine)
+    quarantine_existing_unit(root, has_database, has_wal, has_shm, reason_code, detail)
 }
 
 /// 只读检查把可恢复布局与已完成布局区分开，外层事务据此决定是否继续提交 marker。
@@ -737,15 +712,19 @@ pub(crate) fn prepare(root: &Path, operation_dir: &Path) -> AppResult<PreparedSq
     let (before_wal, before_shm) = private_sidecar_paths(operation_dir);
     ensure_private_layout(operation_dir)?;
     let pending = pending_database_path(root, operation_dir)?;
-    ensure_absent(&before_database)?;
-    ensure_absent(&staged_database)?;
-    ensure_absent(&sidecar_path(&staged_database, "-wal"))?;
-    ensure_absent(&sidecar_path(&staged_database, "-shm"))?;
-    ensure_absent(&sidecar_path(&before_database, "-wal"))?;
-    ensure_absent(&sidecar_path(&before_database, "-shm"))?;
-    ensure_absent(&before_wal)?;
-    ensure_absent(&before_shm)?;
-    ensure_absent(&pending)?;
+    for path in [
+        before_database.as_path(),
+        staged_database.as_path(),
+        sidecar_path(&staged_database, "-wal").as_path(),
+        sidecar_path(&staged_database, "-shm").as_path(),
+        sidecar_path(&before_database, "-wal").as_path(),
+        sidecar_path(&before_database, "-shm").as_path(),
+        before_wal.as_path(),
+        before_shm.as_path(),
+        pending.as_path(),
+    ] {
+        ensure_absent(path)?;
+    }
 
     let preparation = (|| {
         let (source_schema_version, consistent_before_sha256) = create_consistent_before(
@@ -967,23 +946,15 @@ pub(crate) fn apply(
 
     // 从 private stage 移到同卷同目录 pending 后复核全部 CAS 输入，再调用 ReplaceExisting。
     validate_pending_replace(root, operation_dir, entry)?;
-    match commit_staged_file(&pending, &database, CommitMode::ReplaceExisting) {
-        Ok(()) => verify_committed(root, operation_dir, entry),
-        Err(AtomicCommitError::NotCommitted(error)) => Err(AppError::infrastructure_with_source(
-            "命令数据库原子替换未完成",
-            error,
-        )),
-        Err(AtomicCommitError::CommitUnknown(error)) => {
-            if verify_committed(root, operation_dir, entry).is_ok() {
-                Ok(())
-            } else {
-                Err(AppError::outcome_unknown_with_source(
-                    "命令数据库原子替换结果未知，恢复材料已保留",
-                    error,
-                ))
-            }
-        }
-    }
+    fs_guard::commit_file_checked(
+        &pending,
+        &database,
+        CommitMode::ReplaceExisting,
+        "命令数据库原子替换未完成",
+        "命令数据库原子替换结果未知，恢复材料已保留",
+        || verify_committed(root, operation_dir, entry).is_ok(),
+    )?;
+    verify_committed(root, operation_dir, entry)
 }
 
 /// ReplaceExisting 前重新核对 main、pending、stage 与 WAL/SHM 的完整 CAS 布局。
@@ -1170,23 +1141,27 @@ fn move_original_sidecar(
         SidecarLocation::Root => {
             match commit_staged_file(root_path, backup_path, CommitMode::MoveNoReplace) {
                 Ok(()) => Ok(()),
-                Err(AtomicCommitError::NotCommitted(error)) => {
-                    match inspect_sidecar(root_path, backup_path, expected_hash) {
-                        Ok(SidecarLocation::Backup) => Ok(()),
-                        _ => Err(AppError::infrastructure_with_source(
-                            "命令数据库 sidecar 备份未完成",
-                            error,
-                        )),
+                Err(err) => {
+                    if matches!(
+                        inspect_sidecar(root_path, backup_path, expected_hash),
+                        Ok(SidecarLocation::Backup)
+                    ) {
+                        return Ok(());
                     }
-                }
-                Err(AtomicCommitError::CommitUnknown(error)) => {
-                    match inspect_sidecar(root_path, backup_path, expected_hash) {
-                        Ok(SidecarLocation::Backup) => Ok(()),
-                        _ => Err(AppError::outcome_unknown_with_source(
-                            "命令数据库 sidecar 备份结果未知，恢复材料已保留",
-                            error,
-                        )),
-                    }
+                    Err(match err {
+                        AtomicCommitError::NotCommitted(error) => {
+                            AppError::infrastructure_with_source(
+                                "命令数据库 sidecar 备份未完成",
+                                error,
+                            )
+                        }
+                        AtomicCommitError::CommitUnknown(error) => {
+                            AppError::outcome_unknown_with_source(
+                                "命令数据库 sidecar 备份结果未知，恢复材料已保留",
+                                error,
+                            )
+                        }
+                    })
                 }
             }
         }
@@ -1197,17 +1172,14 @@ fn move_original_sidecar(
 ///
 /// @author kongweiguang
 fn commit_file(source: &Path, destination: &Path, mode: CommitMode) -> AppResult<()> {
-    match commit_staged_file(source, destination, mode) {
-        Ok(()) => Ok(()),
-        Err(AtomicCommitError::NotCommitted(error)) => Err(AppError::infrastructure_with_source(
-            "命令数据库原子 pending 发布失败",
-            error,
-        )),
-        Err(AtomicCommitError::CommitUnknown(error)) => Err(AppError::outcome_unknown_with_source(
-            "命令数据库原子 pending 发布结果未知，恢复材料已保留",
-            error,
-        )),
-    }
+    fs_guard::commit_file_checked(
+        source,
+        destination,
+        mode,
+        "命令数据库原子 pending 发布失败",
+        "命令数据库原子 pending 发布结果未知，恢复材料已保留",
+        || false,
+    )
 }
 
 /// 捕获 main/WAL 原值；SHM 的读标记可由只读事务更新，因此只在连接全部关闭后冻结。
@@ -1248,59 +1220,52 @@ fn optional_sidecar_hash(path: &Path) -> AppResult<Option<String>> {
 ///
 /// @author kongweiguang
 fn validate_operation_directory(root: &Path, operation_dir: &Path) -> AppResult<()> {
-    let operation_name = operation_dir
-        .file_name()
-        .and_then(|value| value.to_str())
-        .ok_or_else(|| AppError::invalid("SQLite 迁移 operation 目录无效"))?;
-    let parsed = uuid::Uuid::parse_str(operation_name)
-        .map_err(|_| AppError::invalid("SQLite 迁移 operation 目录无效"))?;
-    if parsed.hyphenated().to_string() != operation_name
-        || operation_dir.parent().and_then(Path::file_name)
-            != Some(std::ffi::OsStr::new(".kerminal-migration"))
-        || operation_dir.parent().and_then(Path::parent) != Some(root)
-    {
-        return Err(AppError::invalid("SQLite 迁移 operation 目录无效"));
-    }
-    ensure_existing_directory(root)?;
-    ensure_existing_directory(&root.join(".kerminal-migration"))?;
-    ensure_existing_directory(operation_dir)
+    fs_guard::validate_migration_op_dir(
+        root,
+        ".kerminal-migration",
+        operation_dir,
+        "SQLite 迁移 operation 目录无效",
+    )
+    .map_err(|_| AppError::invalid("SQLite 迁移 operation 目录无效"))
+}
+
+/// 私有 SQLite 目录布局在创建与恢复间共用同一路径清单，避免两者漂移。
+fn private_layout_dirs(operation_dir: &Path) -> [PathBuf; 4] {
+    let sqlite_dir = operation_dir.join(SQLITE_PRIVATE_DIRECTORY);
+    let before_dir = sqlite_dir.join(BEFORE_DIRECTORY);
+    [
+        sqlite_dir.clone(),
+        before_dir.clone(),
+        before_dir.join(RAW_SIDECARS_DIRECTORY),
+        sqlite_dir.join(STAGED_DIRECTORY),
+    ]
 }
 
 /// 只在新 operation 私有空间创建目录，已有链接或非目录一律阻断。
 ///
 /// @author kongweiguang
 fn ensure_private_layout(operation_dir: &Path) -> AppResult<()> {
-    let sqlite_directory = operation_dir.join(SQLITE_PRIVATE_DIRECTORY);
-    ensure_directory(&sqlite_directory)?;
-    ensure_directory(&sqlite_directory.join(BEFORE_DIRECTORY))?;
-    ensure_directory(
-        &sqlite_directory
-            .join(BEFORE_DIRECTORY)
-            .join(RAW_SIDECARS_DIRECTORY),
-    )?;
-    ensure_directory(&sqlite_directory.join(STAGED_DIRECTORY))
+    for directory in private_layout_dirs(operation_dir) {
+        ensure_directory(&directory)?;
+    }
+    Ok(())
 }
 
 /// 恢复时只接受已存在的普通私有目录，避免读取链接目标或悄悄重建丢失证据。
 ///
 /// @author kongweiguang
 fn validate_private_layout(operation_dir: &Path) -> AppResult<()> {
-    let sqlite_directory = operation_dir.join(SQLITE_PRIVATE_DIRECTORY);
-    ensure_existing_directory(&sqlite_directory)?;
-    ensure_existing_directory(&sqlite_directory.join(BEFORE_DIRECTORY))?;
-    ensure_existing_directory(
-        &sqlite_directory
-            .join(BEFORE_DIRECTORY)
-            .join(RAW_SIDECARS_DIRECTORY),
-    )?;
-    ensure_existing_directory(&sqlite_directory.join(STAGED_DIRECTORY))
+    for directory in private_layout_dirs(operation_dir) {
+        fs_guard::ensure_real_dir(&directory, "SQLite 迁移目录不是安全目录")?;
+    }
+    Ok(())
 }
 
 /// 验证 root/data 为普通目录；prepare 可接受缺失目录，提交恢复必须要求目录存在。
 ///
 /// @author kongweiguang
 fn validate_data_directory(root: &Path, required: bool) -> AppResult<bool> {
-    ensure_existing_directory(root)?;
+    fs_guard::ensure_real_dir(root, "SQLite 迁移目录不是安全目录")?;
     let data_directory = root.join("data");
     match fs::symlink_metadata(&data_directory) {
         Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_dir() => Ok(true),
@@ -1324,17 +1289,6 @@ fn ensure_directory(path: &Path) -> AppResult<()> {
             fs::create_dir(path).map_err(io_error("创建 SQLite 迁移私有目录失败"))
         }
         Err(error) => Err(io_error("检查 SQLite 迁移私有目录失败")(error)),
-    }
-}
-
-/// 检查 operation 路径本身及其固定父目录，恢复时只读取、不隐式创建缺失状态。
-///
-/// @author kongweiguang
-fn ensure_existing_directory(path: &Path) -> AppResult<()> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if !metadata.file_type().is_symlink() && metadata.is_dir() => Ok(()),
-        Ok(_) => Err(AppError::conflict("SQLite 迁移目录不是安全目录")),
-        Err(error) => Err(io_error("SQLite 迁移目录不可用")(error)),
     }
 }
 

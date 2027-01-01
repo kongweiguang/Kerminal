@@ -116,22 +116,16 @@ fn inspect_journals_inner(root: &Path, current_only: bool) -> AppResult<JournalS
         return Ok(scan);
     }
 
-    let mut items = Vec::new();
-    let read_dir = match fs::read_dir(&migration_root) {
-        Ok(read_dir) => read_dir,
+    let entries = match fs_guard::read_dir_sorted(&migration_root, "读取迁移控制目录失败")
+    {
+        Ok(entries) => entries,
         Err(_) => {
-            protect_active_transaction(&mut scan, "迁移控制目录不可读，无法排除活跃事务");
+            protect_active_transaction(&mut scan, "迁移控制目录不可读或条目不可确认，保留全部现场");
             return Ok(scan);
         }
     };
-    for item in read_dir {
-        let item = match item {
-            Ok(item) => item,
-            Err(_) => {
-                protect_active_transaction(&mut scan, "迁移控制目录条目不可读，保留全部现场");
-                return Ok(scan);
-            }
-        };
+    let mut items = Vec::with_capacity(entries.len());
+    for item in entries {
         let name = item.file_name().to_string_lossy().into_owned();
         let file_type = match item.file_type() {
             Ok(file_type) => file_type,
@@ -142,7 +136,6 @@ fn inspect_journals_inner(root: &Path, current_only: bool) -> AppResult<JournalS
         };
         items.push((name, item.path(), file_type));
     }
-    items.sort_by(|left, right| left.0.cmp(&right.0));
 
     let mut active_op_id = None;
     let mut protected = false;
@@ -264,10 +257,8 @@ fn protect_active_transaction(scan: &mut JournalScan, detail: &'static str) {
 
 type MarkerContractEntry = (fn() -> Vec<u8>, u32);
 
-/// 从 journal 最后的 marker after 摘要还原目标契约，供旧事务前滚后继续升级。
-/// 同值哨兵没有 canonical 摘要可依赖，必须用当前根的实际 marker 字节确认，不能默认成 Current。
-fn target_migration_contract(root: &Path, journal: &MigrationJournal) -> Option<u32> {
-    let entry = journal.files.last()?;
+/// 将 known marker 字节表集中为单一定义源，供 `target_migration_contract` 与 `validate_journal` 共用。
+fn known_marker_contract(after_sha256: &str) -> Option<u32> {
     let known: &[MarkerContractEntry] = &[
         (
             marker::current_marker_bytes,
@@ -290,10 +281,18 @@ fn target_migration_contract(root: &Path, journal: &MigrationJournal) -> Option<
             marker::LEGACY_GIT_SYNC_MIGRATION_CONTRACT,
         ),
     ];
-    for (bytes_fn, contract) in known {
-        if entry.after_sha256 == sha256(&bytes_fn()) {
-            return Some(*contract);
-        }
+    known
+        .iter()
+        .find(|(bytes_fn, _)| after_sha256 == sha256(&bytes_fn()))
+        .map(|(_, contract)| *contract)
+}
+
+/// 从 journal 最后的 marker after 摘要还原目标契约，供旧事务前滚后继续升级。
+/// 同值哨兵没有 canonical 摘要可依赖，必须用当前根的实际 marker 字节确认，不能默认成 Current。
+fn target_migration_contract(root: &Path, journal: &MigrationJournal) -> Option<u32> {
+    let entry = journal.files.last()?;
+    if let Some(contract) = known_marker_contract(&entry.after_sha256) {
+        return Some(contract);
     }
     if entry.before_sha256.as_deref() != Some(entry.after_sha256.as_str()) {
         return None;
@@ -348,31 +347,26 @@ pub(super) fn archive_committed_journal(root: &Path, journal: &MigrationJournal)
     let bytes = serde_json::to_vec(journal)
         .map_err(|_| AppError::infrastructure("编码迁移完成收据失败"))?;
     if let Err(error) = write_new_file(root, &stage, &bytes) {
-        remove_owned_stage(&stage);
+        fs_guard::remove_owned_stage(&stage);
         return Err(error);
     }
-    match commit_staged_file(&stage, &target, CommitMode::CreateNew) {
-        Ok(()) => {}
-        Err(AtomicCommitError::CommitUnknown(source)) => {
-            if !matches!(
-                read_committed_receipt(root, &journal.operation_id),
-                Ok(Some(ref actual)) if same_journal(actual, journal)
-            ) {
-                return Err(AppError::outcome_unknown_with_source(
-                    "迁移完成收据发布结果未知",
-                    source,
-                ));
-            }
-        }
-        Err(AtomicCommitError::NotCommitted(source)) => {
-            remove_owned_stage(&stage);
-            return Err(io_error("发布迁移完成收据失败", source));
-        }
-    }
-    if !matches!(
-        read_committed_receipt(root, &journal.operation_id),
-        Ok(Some(ref actual)) if same_journal(actual, journal)
-    ) {
+    let receipt_matches = || {
+        matches!(
+            read_committed_receipt(root, &journal.operation_id),
+            Ok(Some(ref actual)) if same_journal(actual, journal)
+        )
+    };
+    fs_guard::commit_file_with(
+        commit_staged_file,
+        &stage,
+        &target,
+        CommitMode::CreateNew,
+        "发布迁移完成收据失败",
+        "迁移完成收据发布结果未知",
+        true,
+        receipt_matches,
+    )?;
+    if !receipt_matches() {
         return Err(AppError::outcome_unknown("迁移完成收据发布后回读失败"));
     }
     Ok(())
@@ -396,28 +390,46 @@ pub(super) fn replace_archived_journal(
     write_journal(root, next, false)
 }
 
-/// 历史收据只证明备份的原事务归属，不回放或用旧 after 覆盖后续升级后的业务文件。
-fn read_committed_receipt(root: &Path, operation_id: &str) -> AppResult<Option<MigrationJournal>> {
-    let directory = require_operation_directory(root, operation_id)?;
-    let path = directory.join(COMMITTED_RECEIPT);
-    let metadata = match fs::symlink_metadata(&path) {
+/// 统一读取并校验有界 journal JSON 文件，避免 active 与 committed 收据各维护一份符号链接门禁。
+fn read_journal_file(
+    path: &Path,
+    io_context: &'static str,
+    unsafe_context: &'static str,
+    invalid_context: &'static str,
+) -> AppResult<Option<MigrationJournal>> {
+    let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => return Err(io_error("读取迁移完成收据失败", source)),
+        Err(source) => return Err(io_error(io_context, source)),
     };
     if metadata.file_type().is_symlink()
         || !metadata.is_file()
         || metadata.len() > MAX_JOURNAL_BYTES
     {
-        return Err(AppError::conflict("迁移完成收据不是安全普通文件"));
+        return Err(AppError::conflict(unsafe_context));
     }
-    let bytes = fs::read(path).map_err(|source| io_error("读取迁移完成收据失败", source))?;
-    let journal: MigrationJournal =
-        serde_json::from_slice(&bytes).map_err(|_| AppError::conflict("迁移完成收据内容损坏"))?;
-    if journal.operation_id != operation_id
-        || journal.state != JournalState::Committed
-        || !validate_journal(&journal)
-    {
+    let bytes = fs::read(path).map_err(|source| io_error(io_context, source))?;
+    let journal = serde_json::from_slice::<MigrationJournal>(&bytes)
+        .map_err(|_| AppError::conflict(invalid_context))?;
+    if !validate_journal(&journal) {
+        return Err(AppError::conflict(invalid_context));
+    }
+    Ok(Some(journal))
+}
+
+/// 历史收据只证明备份的原事务归属，不回放或用旧 after 覆盖后续升级后的业务文件。
+fn read_committed_receipt(root: &Path, operation_id: &str) -> AppResult<Option<MigrationJournal>> {
+    let path = require_operation_directory(root, operation_id)?.join(COMMITTED_RECEIPT);
+    let Some(journal) = read_journal_file(
+        &path,
+        "读取迁移完成收据失败",
+        "迁移完成收据不是安全普通文件",
+        "迁移完成收据内容损坏",
+    )?
+    else {
+        return Ok(None);
+    };
+    if journal.operation_id != operation_id || journal.state != JournalState::Committed {
         return Err(AppError::conflict("迁移完成收据与操作目录不匹配"));
     }
     Ok(Some(journal))
@@ -425,24 +437,12 @@ fn read_committed_receipt(root: &Path, operation_id: &str) -> AppResult<Option<M
 
 /// 读取 active journal 并校验全部路径、摘要和 SQLite 字段后才允许其驱动恢复。
 pub(super) fn read_active_journal(root: &Path) -> AppResult<Option<MigrationJournal>> {
-    let path = root.join(MIGRATION_DIRECTORY).join(ACTIVE_JOURNAL);
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => return Err(io_error("读取迁移 journal 失败", source)),
-    };
-    if metadata.file_type().is_symlink()
-        || !metadata.is_file()
-        || metadata.len() > MAX_JOURNAL_BYTES
-    {
-        return Err(AppError::conflict("迁移 journal 路径不是安全普通文件"));
-    }
-    let bytes = fs::read(path).map_err(|source| io_error("读取迁移 journal 失败", source))?;
-    let journal = match serde_json::from_slice::<MigrationJournal>(&bytes) {
-        Ok(journal) if validate_journal(&journal) => journal,
-        _ => return Err(AppError::conflict("迁移 journal 无法安全恢复")),
-    };
-    Ok(Some(journal))
+    read_journal_file(
+        &root.join(MIGRATION_DIRECTORY).join(ACTIVE_JOURNAL),
+        "读取迁移 journal 失败",
+        "迁移 journal 路径不是安全普通文件",
+        "迁移 journal 无法安全恢复",
+    )
 }
 
 /// 首次以 CreateNew 发布，后续状态改用同目录原子替换，并回读处理未知提交结果。
@@ -471,7 +471,7 @@ fn write_journal_with_commit(
     let bytes = serde_json::to_vec(journal)
         .map_err(|_| AppError::infrastructure("编码迁移 journal 失败"))?;
     if let Err(error) = write_new_file(root, &stage, &bytes) {
-        remove_owned_stage(&stage);
+        fs_guard::remove_owned_stage(&stage);
         return Err(error);
     }
     let mode = if create {
@@ -479,30 +479,16 @@ fn write_journal_with_commit(
     } else {
         CommitMode::ReplaceExisting
     };
-    match commit(&stage, &target, mode) {
-        Ok(()) => Ok(()),
-        Err(AtomicCommitError::CommitUnknown(source)) => {
-            let committed = matches!(
-                read_active_journal(root),
-                Ok(Some(actual)) if same_journal(&actual, journal)
-            );
-            if committed {
-                Ok(())
-            } else {
-                Err(AppError::outcome_unknown_with_source(
-                    "迁移 journal 提交结果未知",
-                    source,
-                ))
-            }
-        }
-        Err(AtomicCommitError::NotCommitted(source)) => {
-            remove_owned_stage(&stage);
-            Err(AppError::infrastructure_with_source(
-                "迁移 journal 提交失败",
-                source,
-            ))
-        }
-    }
+    fs_guard::commit_file_with(
+        commit,
+        &stage,
+        &target,
+        mode,
+        "迁移 journal 提交失败",
+        "迁移 journal 提交结果未知",
+        true,
+        || matches!(read_active_journal(root), Ok(Some(actual)) if same_journal(&actual, journal)),
+    )
 }
 
 /// 在固定 UUID 目录内构造本次 staging 与 before 路径。
@@ -512,25 +498,13 @@ pub(super) fn operation_directory(root: &Path, operation_id: &str) -> PathBuf {
 
 /// 恢复前只验证 journal 指向的 UUID 目录已存在且无链接，不为丢失的证据新建空目录。
 pub(super) fn require_operation_directory(root: &Path, operation_id: &str) -> AppResult<PathBuf> {
-    let parsed =
-        Uuid::parse_str(operation_id).map_err(|_| AppError::conflict("迁移操作目录 ID 无效"))?;
-    if parsed.hyphenated().to_string() != operation_id {
-        return Err(AppError::conflict("迁移操作目录 ID 格式无效"));
-    }
     let path = operation_directory(root, operation_id);
-    let migration_root = root.join(MIGRATION_DIRECTORY);
-    for directory in [root, migration_root.as_path(), path.as_path()] {
-        let metadata = match fs::symlink_metadata(directory) {
-            Ok(metadata) => metadata,
-            Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                return Err(AppError::conflict("迁移恢复目录或其父目录缺失"));
-            }
-            Err(source) => return Err(io_error("检查迁移操作目录失败", source)),
-        };
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(AppError::conflict("迁移操作目录缺失或包含链接"));
-        }
-    }
+    fs_guard::validate_migration_op_dir(
+        root,
+        MIGRATION_DIRECTORY,
+        &path,
+        "迁移操作目录缺失、无效或包含链接",
+    )?;
     Ok(path)
 }
 
@@ -546,17 +520,17 @@ pub(super) fn validate_journal(journal: &MigrationJournal) -> bool {
     {
         return false;
     }
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     for entry in &journal.files {
         if !is_managed_path(&entry.relative_path)
             || !seen.insert(entry.relative_path.as_str())
-            || !valid_hash(&entry.after_sha256)
+            || !fs_guard::is_sha256_hex_lower(&entry.after_sha256)
             || (entry.relative_path == "data/port-forwards/sessions.json"
                 && entry.before_sha256.as_deref() != Some(entry.after_sha256.as_str()))
             || entry
                 .before_sha256
                 .as_deref()
-                .is_some_and(|hash| !valid_hash(hash))
+                .is_some_and(|hash| !fs_guard::is_sha256_hex_lower(hash))
         {
             return false;
         }
@@ -575,24 +549,15 @@ pub(super) fn validate_journal(journal: &MigrationJournal) -> bool {
     let Some(marker_entry) = journal.files.last() else {
         return false;
     };
-    let current_after = marker_entry.after_sha256 == sha256(&marker::current_marker_bytes());
-    let legacy_git_sync_after =
-        marker_entry.after_sha256 == sha256(&marker::legacy_git_sync_marker_bytes());
-    let previous_after = marker_entry.after_sha256 == sha256(&marker::previous_marker_bytes());
-    let file_tabs_after = marker_entry.after_sha256 == sha256(&marker::file_tabs_marker_bytes());
-    let earliest_after = marker_entry.after_sha256 == sha256(&marker::earliest_marker_bytes());
+    let known_contract = known_marker_contract(&marker_entry.after_sha256);
     // 当前契约维护事务保留用户原始 marker 字节（含 CRLF/注释），通过同值哨兵与其摘要校验；
     // 真正升级仍必须把 after 固定为已发布 canonical 摘要之一。
     let same_value_sentinel =
         marker_entry.before_sha256.as_deref() == Some(marker_entry.after_sha256.as_str());
     if marker_entry.relative_path != marker::MARKER_FILE_NAME
-        || !current_after
-            && !legacy_git_sync_after
-            && !previous_after
-            && !earliest_after
-            && !file_tabs_after
-            && !same_value_sentinel
-        || earliest_after && marker_entry.before_sha256.is_some()
+        || (known_contract.is_none() && !same_value_sentinel)
+        || (known_contract == Some(marker::EARLIEST_MIGRATION_CONTRACT)
+            && marker_entry.before_sha256.is_some())
     {
         return false;
     }
@@ -704,19 +669,9 @@ pub(super) fn ensure_directory(root: &Path, directory: &Path) -> AppResult<()> {
     )
 }
 
-/// 仅删除本次 CreateNew 产生且原子提交明确未发生的 journal staging 文件。
-fn remove_owned_stage(stage: &Path) {
-    fs_guard::remove_owned_stage(stage);
-}
-
 /// 比较完整的规范 journal 值，便于处理原子提交后目录同步失败的未知结果。
 fn same_journal(left: &MigrationJournal, right: &MigrationJournal) -> bool {
     serde_json::to_vec(left).ok() == serde_json::to_vec(right).ok()
-}
-
-/// 摘要必须是 64 位小写十六进制；拒绝短摘要和路径注入载荷。
-fn valid_hash(hash: &str) -> bool {
-    fs_guard::is_sha256_hex_lower(hash)
 }
 
 /// 返回已确认提交的 Agent 会话 IDs，供预算分批续扫时跳过已经完成的会话。

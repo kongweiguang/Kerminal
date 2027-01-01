@@ -4,7 +4,7 @@
 
 use std::{
     collections::BTreeSet,
-    fs, io,
+    fs,
     path::{Component, Path, PathBuf},
 };
 
@@ -15,7 +15,7 @@ use kerminal_application::{
 };
 use uuid::Uuid;
 
-use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
+use crate::storage::CommitMode;
 
 use super::{
     FileEdit, fs_guard, inspection,
@@ -285,10 +285,7 @@ fn commit_next_agent_batch(
     if let Some(previous) = previous_committed {
         journal::archive_committed_journal(root, previous)?;
     }
-    let operation_id = Uuid::new_v4().to_string();
-    let operation_dir = journal::operation_directory(root, &operation_id);
-    journal::ensure_directory(root, &operation_dir)?;
-    secure_operation_directory(root, &operation_dir)?;
+    let (operation_id, _) = open_operation_directory(root)?;
     let report = apply_prepared_transaction(
         root,
         &operation_id,
@@ -389,10 +386,7 @@ fn apply_new_transaction_with_plan(
     });
     let marker_before = marker_before_upgrade(root)?;
 
-    let operation_id = Uuid::new_v4().to_string();
-    let operation_dir = journal::operation_directory(root, &operation_id);
-    journal::ensure_directory(root, &operation_dir)?;
-    secure_operation_directory(root, &operation_dir)?;
+    let (operation_id, operation_dir) = open_operation_directory(root)?;
     let prepared_sqlite = match sqlite::prepare(root, &operation_dir) {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -603,10 +597,7 @@ pub(super) fn apply_current_profile_import_locked(
         Some(_) => return Err(AppError::conflict("已有迁移事务需要先恢复")),
         None => None,
     };
-    let operation_id = Uuid::new_v4().to_string();
-    let operation_dir = journal::operation_directory(root, &operation_id);
-    journal::ensure_directory(root, &operation_dir)?;
-    secure_operation_directory(root, &operation_dir)?;
+    let (operation_id, _) = open_operation_directory(root)?;
     let report = apply_prepared_transaction(
         root,
         &operation_id,
@@ -619,7 +610,29 @@ pub(super) fn apply_current_profile_import_locked(
     with_retained_backups(root, report)
 }
 
-/// 导入事务只允许独立 Profile、host、分组和对应 Vault 文件，不能借同值 marker 改写其它配置。
+/// 判断编辑集合是否仅由受支持的 Profile 导入路径及同值 marker 构成。
+fn is_profile_import_edit_set<'a>(paths: impl IntoIterator<Item = &'a Path>) -> bool {
+    let mut saw_import = false;
+    for path in paths {
+        if is_profile_import_path(path) {
+            saw_import = true;
+        } else if path != Path::new(marker::MARKER_FILE_NAME) {
+            return false;
+        }
+    }
+    saw_import
+}
+
+/// 分配新的 UUID 操作目录并立即收紧权限，统一各事务入口的准备序曲。
+fn open_operation_directory(root: &Path) -> AppResult<(String, PathBuf)> {
+    let operation_id = Uuid::new_v4().to_string();
+    let operation_dir = journal::operation_directory(root, &operation_id);
+    journal::ensure_directory(root, &operation_dir)?;
+    secure_operation_directory(root, &operation_dir)?;
+    Ok((operation_id, operation_dir))
+}
+
+/// 迁移事务仅接受 `secrets/vault.toml`、`secrets/vault-key.toml`、`hosts/groups.toml` 及单层 `profiles|hosts/*.toml`。
 fn is_profile_import_path(path: &Path) -> bool {
     if path == Path::new("hosts/groups.toml")
         || path == Path::new("secrets/vault.toml")
@@ -737,13 +750,7 @@ fn prepare_file_journal(
         false
     };
     let current_profile_import = sqlite_entry.is_none()
-        && edits
-            .iter()
-            .any(|edit| is_profile_import_path(&edit.relative_path))
-        && edits.iter().all(|edit| {
-            is_profile_import_path(&edit.relative_path)
-                || edit.relative_path == Path::new(marker::MARKER_FILE_NAME)
-        })
+        && is_profile_import_edit_set(edits.iter().map(|edit| edit.relative_path.as_path()))
         && edits
             .iter()
             .find(|edit| edit.relative_path == Path::new(marker::MARKER_FILE_NAME))
@@ -955,14 +962,12 @@ fn verify_marker_before(
         });
     let same_current_profile_import = same_value_current
         && journal_value.sqlite.is_none()
-        && journal_value
-            .files
-            .iter()
-            .any(|candidate| is_profile_import_path(Path::new(&candidate.relative_path)))
-        && journal_value.files.iter().all(|candidate| {
-            candidate.relative_path == marker::MARKER_FILE_NAME
-                || is_profile_import_path(Path::new(&candidate.relative_path))
-        });
+        && is_profile_import_edit_set(
+            journal_value
+                .files
+                .iter()
+                .map(|c| Path::new(&c.relative_path)),
+        );
     // 冻结正文仍须绑定 journal 的 before 摘要，且沿现有私有路径检查拒绝链接备份。
     let frozen_guide_backup = if let Some(guide) =
         guide_entry.filter(|_| same_current_guide_transaction)
@@ -1030,25 +1035,20 @@ fn apply_file_entry(
         if staged_hash.as_deref() != Some(entry.after_sha256.as_str()) {
             return Err(AppError::conflict("迁移 staging 缺失或摘要不匹配"));
         }
-        match commit_staged_file(&stage, &pending, CommitMode::MoveStagedNoReplace) {
-            Ok(()) => {}
-            Err(AtomicCommitError::CommitUnknown(source)) => {
-                if pending_hash(root, &target, &pending)?.as_deref()
-                    != Some(entry.after_sha256.as_str())
-                {
-                    return Err(AppError::outcome_unknown_with_source(
-                        "迁移 pending 移动结果未知",
-                        source,
-                    ));
-                }
-            }
-            Err(AtomicCommitError::NotCommitted(source)) => {
-                return Err(AppError::infrastructure_with_source(
-                    "迁移 pending 准备失败",
-                    source,
-                ));
-            }
-        }
+        fs_guard::commit_file_checked(
+            &stage,
+            &pending,
+            CommitMode::MoveStagedNoReplace,
+            "迁移 pending 准备失败",
+            "迁移 pending 移动结果未知",
+            || {
+                pending_hash(root, &target, &pending)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    == Some(entry.after_sha256.as_str())
+            },
+        )?;
     } else if private_file_hash(root, operation_dir, &stage)?.is_some() {
         return Err(AppError::conflict("迁移 staging 与 pending 同时存在"));
     }
@@ -1068,23 +1068,17 @@ fn apply_file_entry(
     } else {
         CommitMode::MoveNoReplace
     };
-    match commit_staged_file(&pending, &target, mode) {
-        Ok(()) => {}
-        Err(AtomicCommitError::CommitUnknown(source)) => {
-            if file_hash_or_missing(&target)?.as_deref() != Some(entry.after_sha256.as_str()) {
-                return Err(AppError::outcome_unknown_with_source(
-                    "迁移文件原子提交结果未知",
-                    source,
-                ));
-            }
-        }
-        Err(AtomicCommitError::NotCommitted(source)) => {
-            return Err(AppError::infrastructure_with_source(
-                "迁移文件原子提交失败",
-                source,
-            ));
-        }
-    }
+    fs_guard::commit_file_checked(
+        &pending,
+        &target,
+        mode,
+        "迁移文件原子提交失败",
+        "迁移文件原子提交结果未知",
+        || {
+            file_hash_or_missing(&target).ok().flatten().as_deref()
+                == Some(entry.after_sha256.as_str())
+        },
+    )?;
     if file_hash_or_missing(&target)?.as_deref() != Some(entry.after_sha256.as_str()) {
         return Err(AppError::outcome_unknown("迁移文件提交后回读摘要不匹配"));
     }
@@ -1153,45 +1147,13 @@ fn ensure_file_state(root: &Path, entry: &FileJournalEntry, allow_after: bool) -
     }
 }
 
-/// 按固定相对路径解析目标，逐级检查根、父目录和末端，任何链接都阻止读写。
+/// 按固定相对路径解析目标，逐级检查根、父目录和末端，任何链接或非目录父段都阻止读写。
 fn checked_target_path(root: &Path, relative: &str) -> AppResult<PathBuf> {
     if !journal::is_managed_path(relative) {
         return Err(AppError::conflict("迁移目标路径不在受管范围内"));
     }
-    let mut path = root.to_path_buf();
-    let components = Path::new(relative).components().collect::<Vec<_>>();
-    if fs::symlink_metadata(root)
-        .map_err(|source| AppError::infrastructure_with_source("检查迁移数据根失败", source))?
-        .file_type()
-        .is_symlink()
-    {
-        return Err(AppError::conflict("迁移数据根不能是链接"));
-    }
-    for (index, component) in components.iter().enumerate() {
-        let Component::Normal(part) = component else {
-            return Err(AppError::conflict("迁移目标路径包含非普通段"));
-        };
-        path.push(part);
-        match fs::symlink_metadata(&path) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(AppError::conflict("迁移目标路径包含符号链接"));
-            }
-            Ok(metadata) if index + 1 == components.len() && !metadata.is_file() => {
-                return Err(AppError::conflict("迁移目标不是普通文件"));
-            }
-            Ok(metadata) if index + 1 != components.len() && !metadata.is_dir() => {
-                return Err(AppError::conflict("迁移目标父路径不是目录"));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(source) => {
-                return Err(AppError::infrastructure_with_source(
-                    "检查迁移目标路径失败",
-                    source,
-                ));
-            }
-        }
-    }
+    fs_guard::ensure_real_dir(root, "迁移数据根不能是链接")?;
+    fs_guard::verify_file_path_no_follow(root, Path::new(relative), "迁移目标路径包含非普通段")?;
     Ok(root.join(relative))
 }
 
@@ -1208,85 +1170,32 @@ fn pending_hash(root: &Path, target: &Path, pending: &Path) -> AppResult<Option<
     let relative = target
         .strip_prefix(root)
         .map_err(|_| AppError::conflict("迁移 pending 越过数据根"))?;
-    let components = relative.components().collect::<Vec<_>>();
-    let mut current = root.to_path_buf();
-    for component in &components[..components.len().saturating_sub(1)] {
-        let Component::Normal(part) = component else {
-            return Err(AppError::conflict("迁移 pending 父路径无效"));
-        };
-        current.push(part);
-        let metadata = fs::symlink_metadata(&current).map_err(|source| {
-            AppError::infrastructure_with_source("检查迁移 pending 目录失败", source)
-        })?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(AppError::conflict("迁移 pending 父路径包含链接或非目录项"));
-        }
+    if let Some(parent_rel) = relative.parent()
+        && !parent_rel.as_os_str().is_empty()
+    {
+        fs_guard::checked_relative_no_follow(root, parent_rel, true, "迁移 pending 父路径无效")?
+            .ok_or_else(|| AppError::conflict("迁移 pending 父路径包含链接或非目录项"))?;
     }
     file_hash_or_missing(pending)
 }
 
 /// 只在 operation UUID 内哈希备份或 staging，并验证其全部父目录都未被替换为链接。
 fn private_file_hash(root: &Path, operation_dir: &Path, path: &Path) -> AppResult<Option<String>> {
-    let root_metadata = fs::symlink_metadata(root).map_err(|source| {
-        AppError::infrastructure_with_source("检查迁移 private 数据根失败", source)
-    })?;
-    if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
-        return Err(AppError::conflict("迁移 private 数据根不是普通目录"));
-    }
-    let operation_relative = operation_dir
-        .strip_prefix(root)
-        .map_err(|_| AppError::conflict("迁移 private 目录越过数据根"))?;
-    let operation_parts = operation_relative.components().collect::<Vec<_>>();
-    let [
-        Component::Normal(directory),
-        Component::Normal(operation_id),
-    ] = operation_parts.as_slice()
-    else {
-        return Err(AppError::conflict("迁移 private 目录结构无效"));
-    };
-    if directory.to_str() != Some(journal::MIGRATION_DIRECTORY)
-        || Uuid::parse_str(&operation_id.to_string_lossy()).is_err()
-        || journal::operation_directory(root, &operation_id.to_string_lossy()) != operation_dir
-    {
-        return Err(AppError::conflict("迁移 private 目录不属于本次操作"));
-    }
+    fs_guard::validate_migration_op_dir(
+        root,
+        journal::MIGRATION_DIRECTORY,
+        operation_dir,
+        "迁移 private 目录无效或包含链接",
+    )?;
     let relative = path
         .strip_prefix(root)
         .map_err(|_| AppError::conflict("迁移 private 文件越过数据根"))?;
-    if !relative
-        .components()
-        .all(|component| matches!(component, Component::Normal(_)))
-    {
-        return Err(AppError::conflict("迁移 private 文件路径无效"));
-    }
-    let mut current = root.to_path_buf();
-    let components = relative.components().collect::<Vec<_>>();
-    for (index, component) in components.iter().enumerate() {
-        let Component::Normal(part) = component else {
-            return Err(AppError::conflict("迁移 private 文件路径无效"));
-        };
-        current.push(part);
-        match fs::symlink_metadata(&current) {
-            Ok(metadata) if metadata.file_type().is_symlink() => {
-                return Err(AppError::conflict("迁移 private 路径包含链接"));
-            }
-            Ok(metadata) if index + 1 == components.len() && !metadata.is_file() => {
-                return Err(AppError::conflict("迁移 private 文件不是普通文件"));
-            }
-            Ok(metadata) if index + 1 != components.len() && !metadata.is_dir() => {
-                return Err(AppError::conflict("迁移 private 父路径不是目录"));
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(source) => {
-                return Err(AppError::infrastructure_with_source(
-                    "读取迁移 private 文件状态失败",
-                    source,
-                ));
-            }
-        }
-    }
-    file_hash_or_missing(path)
+    let Some(checked) =
+        fs_guard::checked_relative_no_follow(root, relative, false, "迁移 private 文件路径无效")?
+    else {
+        return Ok(None);
+    };
+    file_hash_or_missing(&checked)
 }
 
 /// 对固定 private 子目录生成 staging 路径，relative 已由 allowlist 拒绝点段和反斜杠。
@@ -1328,26 +1237,17 @@ fn backup_relative_path(operation_id: &str) -> String {
 
 /// 迁移准备失败时只清理本次新建且尚未发布 journal 的 UUID private 目录。
 fn cleanup_unpublished_operation(root: &Path, operation_id: &str) {
-    let Ok(parsed_id) = Uuid::parse_str(operation_id) else {
-        return;
-    };
-    if parsed_id.hyphenated().to_string() != operation_id {
-        return;
-    }
-    let migration_root = root.join(journal::MIGRATION_DIRECTORY);
     let operation_dir = journal::operation_directory(root, operation_id);
-    if operation_dir.parent() != Some(migration_root.as_path()) {
-        return;
+    if fs_guard::validate_migration_op_dir(
+        root,
+        journal::MIGRATION_DIRECTORY,
+        &operation_dir,
+        "清理目录无效",
+    )
+    .is_ok()
+    {
+        let _ = fs::remove_dir_all(operation_dir);
     }
-    for path in [root, migration_root.as_path(), operation_dir.as_path()] {
-        let Ok(metadata) = fs::symlink_metadata(path) else {
-            return;
-        };
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return;
-        }
-    }
-    let _ = fs::remove_dir_all(operation_dir);
 }
 
 /// 只有确定未发布时清理本次 UUID；未知提交必须保留 active 引用的恢复材料。

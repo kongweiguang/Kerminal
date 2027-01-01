@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::storage::StorageCoordinator;
+use crate::storage::{StorageCoordinator, commit_staged_file};
 use kerminal_application::{AppError, data_migration::DataMigrationOutcome};
 use rusqlite::{Connection, OpenFlags};
 use uuid::Uuid;

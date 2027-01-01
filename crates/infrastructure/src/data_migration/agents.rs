@@ -305,87 +305,15 @@ pub(super) fn plan_agent_migration_with_profiles_outcome(
 
     let mut read_bytes = 0usize;
     for entry in entries {
-        let Some(raw_id) = entry.file_name().into_string().ok() else {
-            outcome.push_issue(
-                "unsafe_agent_session_entry",
-                DataMigrationSubsystem::Agents,
-                RecoveryImpact::Notice,
-                Some(SESSIONS_RELATIVE.to_owned()),
-                Some("Agent 会话目录名不是有效文本".to_owned()),
-            );
-            outcome.require_completion(PlannerCompletion::Deferred);
+        let Some((raw_id, relative_entry, id, session_root)) = classify_session_entry(
+            &entry,
+            &canonical_root,
+            &sessions_root,
+            &mut outcome,
+            true,
+            Some(&completed_sessions),
+        ) else {
             continue;
-        };
-        let relative_entry = PathBuf::from(SESSIONS_RELATIVE).join(&raw_id);
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(_) => {
-                outcome.require_completion(PlannerCompletion::Deferred);
-                continue;
-            }
-        };
-        if file_type.is_symlink() {
-            outcome.push_issue(
-                "unsafe_agent_session_entry",
-                DataMigrationSubsystem::Agents,
-                RecoveryImpact::Notice,
-                Some(relative_entry.to_string_lossy().replace('\\', "/")),
-                Some("Agent 会话路径包含符号链接".to_owned()),
-            );
-            outcome.require_completion(PlannerCompletion::Deferred);
-            continue;
-        }
-        if !file_type.is_dir() {
-            if is_agent_temp_name(&raw_id) {
-                push_agent_temp_plan(&mut outcome, &relative_entry, &raw_id);
-            } else {
-                outcome.push_quarantine(
-                    DataMigrationSubsystem::Agents,
-                    relative_entry,
-                    "unexpected_agent_session_entry",
-                    RecoveryImpact::Notice,
-                    Some("Agent 会话目录下存在未识别的文件，已归档".to_owned()),
-                    true,
-                );
-            }
-            continue;
-        }
-        if completed_sessions.contains(&raw_id) {
-            continue;
-        }
-        let id = match AgentSessionId::parse(&raw_id) {
-            Ok(id) if validate_session_path_id(&id).is_ok() => id,
-            _ => {
-                if is_safe_relative_component(&raw_id) {
-                    outcome.push_quarantine(
-                        DataMigrationSubsystem::Agents,
-                        relative_entry,
-                        "corrupt_agent_session",
-                        RecoveryImpact::FeatureUnavailable,
-                        Some("Agent 会话标识无效，已整体归档".to_owned()),
-                        true,
-                    );
-                } else {
-                    outcome.require_completion(PlannerCompletion::Deferred);
-                }
-                continue;
-            }
-        };
-        let session_root = match fs::canonicalize(entry.path()) {
-            Ok(path) if path.starts_with(&canonical_root) && path.starts_with(&sessions_root) => {
-                path
-            }
-            _ => {
-                outcome.push_issue(
-                    "unsafe_agent_session_entry",
-                    DataMigrationSubsystem::Agents,
-                    RecoveryImpact::Notice,
-                    Some(relative_entry.to_string_lossy().replace('\\', "/")),
-                    Some("Agent 会话目录越过数据根或不可读取".to_owned()),
-                );
-                outcome.require_completion(PlannerCompletion::Deferred);
-                continue;
-            }
         };
 
         if quarantine_stale_agent_temp_files(
@@ -442,6 +370,120 @@ pub(super) fn plan_agent_migration_with_profiles_outcome(
     Ok(outcome)
 }
 
+/// 统一校验并分类 `agents/sessions/<entry>`；迁移模式在异常处置 `Deferred`，
+/// 当前根健康检查保持只读提示且不将非普通文件纳入隔离。
+fn classify_session_entry(
+    entry: &fs::DirEntry,
+    canonical_root: &Path,
+    sessions_root: &Path,
+    outcome: &mut PlannerOutcome,
+    defer_on_error: bool,
+    completed_sessions: Option<&std::collections::BTreeSet<String>>,
+) -> Option<(String, PathBuf, AgentSessionId, PathBuf)> {
+    let impact = if defer_on_error {
+        RecoveryImpact::Notice
+    } else {
+        RecoveryImpact::FeatureUnavailable
+    };
+    let record_unsafe = |outcome: &mut PlannerOutcome, path: String, detail: &str| {
+        outcome.push_issue(
+            "unsafe_agent_session_entry",
+            DataMigrationSubsystem::Agents,
+            impact,
+            Some(path),
+            Some(detail.to_owned()),
+        );
+        if defer_on_error {
+            outcome.require_completion(PlannerCompletion::Deferred);
+        }
+    };
+    let Some(raw_id) = entry.file_name().into_string().ok() else {
+        record_unsafe(
+            outcome,
+            SESSIONS_RELATIVE.to_owned(),
+            "Agent 会话目录名不是有效文本",
+        );
+        return None;
+    };
+    let relative_entry = PathBuf::from(SESSIONS_RELATIVE).join(&raw_id);
+    let relative_text = super::fs_guard::portable_relative(&relative_entry);
+    let file_type = match entry.file_type() {
+        Ok(file_type) => file_type,
+        Err(_) => {
+            if defer_on_error {
+                outcome.require_completion(PlannerCompletion::Deferred);
+            } else {
+                record_unsafe(outcome, relative_text, "Agent 会话类型暂时不可读");
+            }
+            return None;
+        }
+    };
+    if file_type.is_symlink() {
+        record_unsafe(
+            outcome,
+            relative_text,
+            if defer_on_error {
+                "Agent 会话路径包含符号链接"
+            } else {
+                "Agent 会话路径包含符号链接，原路径已保留"
+            },
+        );
+        return None;
+    }
+    if !file_type.is_dir() {
+        if !defer_on_error && !file_type.is_file() {
+            record_unsafe(outcome, relative_text, "Agent 会话路径不是安全普通文件");
+        } else if is_agent_temp_name(&raw_id) {
+            push_agent_temp_plan(outcome, &relative_entry, &raw_id);
+        } else {
+            outcome.push_quarantine(
+                DataMigrationSubsystem::Agents,
+                relative_entry,
+                "unexpected_agent_session_entry",
+                RecoveryImpact::Notice,
+                Some("Agent 会话目录下存在未识别的文件，已归档".to_owned()),
+                true,
+            );
+        }
+        return None;
+    }
+    if completed_sessions.is_some_and(|set| set.contains(&raw_id)) {
+        return None;
+    }
+    let id = match AgentSessionId::parse(&raw_id) {
+        Ok(id) if validate_session_path_id(&id).is_ok() => id,
+        _ => {
+            if is_safe_relative_component(&raw_id) {
+                outcome.push_quarantine(
+                    DataMigrationSubsystem::Agents,
+                    relative_entry,
+                    "corrupt_agent_session",
+                    RecoveryImpact::FeatureUnavailable,
+                    Some("Agent 会话标识无效，已整体归档".to_owned()),
+                    true,
+                );
+            } else if defer_on_error {
+                outcome.require_completion(PlannerCompletion::Deferred);
+            } else {
+                record_unsafe(outcome, relative_text, "Agent 会话标识不安全，原路径已保留");
+            }
+            return None;
+        }
+    };
+    let session_root = match fs::canonicalize(entry.path()) {
+        Ok(path) if path.starts_with(canonical_root) && path.starts_with(sessions_root) => path,
+        _ => {
+            record_unsafe(
+                outcome,
+                relative_text,
+                "Agent 会话目录越过数据根或暂时不可读",
+            );
+            return None;
+        }
+    };
+    Some((raw_id, relative_entry, id, session_root))
+}
+
 /// Current 根 Agent 健康检查只归档明确损坏的会话/上下文，绝不把运行态 Ready/active 重写成迁移状态。
 pub(super) fn inspect_current_agents_outcome(root: &Path) -> AppResult<PlannerOutcome> {
     let mut outcome = PlannerOutcome::new();
@@ -462,101 +504,15 @@ pub(super) fn inspect_current_agents_outcome(root: &Path) -> AppResult<PlannerOu
     } = dir;
     let mut read_bytes = 0usize;
     for entry in entries {
-        let Some(raw_id) = entry.file_name().into_string().ok() else {
-            outcome.push_issue(
-                "unsafe_agent_session_entry",
-                DataMigrationSubsystem::Agents,
-                RecoveryImpact::FeatureUnavailable,
-                Some(SESSIONS_RELATIVE.to_owned()),
-                Some("Agent 会话目录名不是有效文本".to_owned()),
-            );
+        let Some((_raw_id, relative_entry, id, session_root)) = classify_session_entry(
+            &entry,
+            &canonical_root,
+            &sessions_root,
+            &mut outcome,
+            false,
+            None,
+        ) else {
             continue;
-        };
-        let relative_entry = PathBuf::from(SESSIONS_RELATIVE).join(&raw_id);
-        let file_type = match entry.file_type() {
-            Ok(file_type) => file_type,
-            Err(_) => {
-                outcome.push_issue(
-                    "unsafe_agent_session_entry",
-                    DataMigrationSubsystem::Agents,
-                    RecoveryImpact::FeatureUnavailable,
-                    Some(relative_entry.to_string_lossy().replace('\\', "/")),
-                    Some("Agent 会话类型暂时不可读".to_owned()),
-                );
-                continue;
-            }
-        };
-        if file_type.is_symlink() {
-            outcome.push_issue(
-                "unsafe_agent_session_entry",
-                DataMigrationSubsystem::Agents,
-                RecoveryImpact::FeatureUnavailable,
-                Some(relative_entry.to_string_lossy().replace('\\', "/")),
-                Some("Agent 会话路径包含符号链接，原路径已保留".to_owned()),
-            );
-            continue;
-        }
-        if !file_type.is_dir() {
-            if is_agent_temp_name(&raw_id) && file_type.is_file() {
-                push_agent_temp_plan(&mut outcome, &relative_entry, &raw_id);
-            } else if file_type.is_file() {
-                outcome.push_quarantine(
-                    DataMigrationSubsystem::Agents,
-                    relative_entry,
-                    "unexpected_agent_session_entry",
-                    RecoveryImpact::Notice,
-                    Some("Agent 会话目录下存在未识别的普通文件，已归档".to_owned()),
-                    true,
-                );
-            } else {
-                outcome.push_issue(
-                    "unsafe_agent_session_entry",
-                    DataMigrationSubsystem::Agents,
-                    RecoveryImpact::FeatureUnavailable,
-                    Some(relative_entry.to_string_lossy().replace('\\', "/")),
-                    Some("Agent 会话路径不是安全普通文件".to_owned()),
-                );
-            }
-            continue;
-        }
-        let id = match AgentSessionId::parse(&raw_id) {
-            Ok(id) if validate_session_path_id(&id).is_ok() => id,
-            _ => {
-                if is_safe_relative_component(&raw_id) {
-                    outcome.push_quarantine(
-                        DataMigrationSubsystem::Agents,
-                        relative_entry,
-                        "corrupt_agent_session",
-                        RecoveryImpact::FeatureUnavailable,
-                        Some("Agent 会话标识无效，已整体归档".to_owned()),
-                        true,
-                    );
-                } else {
-                    outcome.push_issue(
-                        "unsafe_agent_session_entry",
-                        DataMigrationSubsystem::Agents,
-                        RecoveryImpact::FeatureUnavailable,
-                        Some(relative_entry.to_string_lossy().replace('\\', "/")),
-                        Some("Agent 会话标识不安全，原路径已保留".to_owned()),
-                    );
-                }
-                continue;
-            }
-        };
-        let session_root = match fs::canonicalize(entry.path()) {
-            Ok(path) if path.starts_with(&canonical_root) && path.starts_with(&sessions_root) => {
-                path
-            }
-            _ => {
-                outcome.push_issue(
-                    "unsafe_agent_session_entry",
-                    DataMigrationSubsystem::Agents,
-                    RecoveryImpact::FeatureUnavailable,
-                    Some(relative_entry.to_string_lossy().replace('\\', "/")),
-                    Some("Agent 会话目录越过数据根或暂时不可读".to_owned()),
-                );
-                continue;
-            }
         };
         if preserve_current_agent_transaction_files(
             &canonical_root,
@@ -993,23 +949,9 @@ fn plan_one_session_salvage(
         Err(DocumentReadError::Corrupt) => {
             return SessionSalvageResult::Corrupt("Agent 会话元数据路径不安全");
         }
-        Err(DocumentReadError::TooLarge) => {
-            return SessionSalvageResult::Skipped(
-                PlannerCompletion::Deferred,
-                "Agent 会话元数据超出单文件大小上限，已跳过",
-            );
-        }
-        Err(DocumentReadError::BudgetExceeded) => {
-            return SessionSalvageResult::Skipped(
-                PlannerCompletion::BatchRequired,
-                "Agent 迁移读取预算耗尽，剩余会话已跳过",
-            );
-        }
-        Err(DocumentReadError::Io) => {
-            return SessionSalvageResult::Skipped(
-                PlannerCompletion::Deferred,
-                "Agent 会话元数据暂时不可读取，已跳过",
-            );
+        Err(error) => {
+            let (completion, detail) = read_error_skip(error, "Agent 会话元数据");
+            return SessionSalvageResult::Skipped(completion, detail);
         }
     };
     let Ok(session_text) = std::str::from_utf8(&session_bytes) else {
@@ -1204,18 +1146,10 @@ fn plan_context_salvage(
                 ContextSalvage::UnsafePath
             }
         }
-        Err(DocumentReadError::TooLarge) => ContextSalvage::Skipped(
-            PlannerCompletion::Deferred,
-            "Agent 上下文文件超出大小上限，已跳过",
-        ),
-        Err(DocumentReadError::BudgetExceeded) => ContextSalvage::Skipped(
-            PlannerCompletion::BatchRequired,
-            "Agent 迁移读取预算耗尽，剩余上下文已跳过",
-        ),
-        Err(DocumentReadError::Io) => ContextSalvage::Skipped(
-            PlannerCompletion::Deferred,
-            "Agent 上下文文件暂时不可读取，已跳过",
-        ),
+        Err(error) => {
+            let (completion, detail) = read_error_skip(error, "Agent 上下文文件");
+            ContextSalvage::Skipped(completion, detail)
+        }
     }
 }
 
@@ -1268,6 +1202,45 @@ fn normalize_target_aliases(document: &mut DocumentMut) -> AppResult<bool> {
     }
 }
 
+/// 归一化表中的历史键别名；不触碰未知字段，且发现多个别名或双键时拒绝迁移并保留装饰。
+///
+/// @author kongweiguang
+fn normalize_table_aliases(
+    table: &mut impl TableLike,
+    rules: &[(&str, &[&str])],
+) -> AppResult<bool> {
+    let mut changed = false;
+    for &(canonical, aliases) in rules {
+        let present = aliases
+            .iter()
+            .copied()
+            .filter(|alias| table.contains_key(alias))
+            .collect::<Vec<_>>();
+        if present.is_empty() {
+            continue;
+        }
+        if table.contains_key(canonical) || present.len() != 1 {
+            return Err(migration_corrupt());
+        }
+        let alias = present[0];
+        let decor = table
+            .key(alias)
+            .ok_or_else(migration_corrupt)?
+            .leaf_decor()
+            .clone();
+        let item = table.remove(alias).ok_or_else(migration_corrupt)?;
+        if table.insert(canonical, item).is_some() {
+            return Err(migration_corrupt());
+        }
+        *table
+            .key_mut(canonical)
+            .ok_or_else(migration_corrupt)?
+            .leaf_decor_mut() = decor;
+        changed = true;
+    }
+    Ok(changed)
+}
+
 /// 归一化所有已知历史 target 键；不触碰未知字段，且发现多个别名或双键时拒绝清理。
 ///
 /// @author kongweiguang
@@ -1290,36 +1263,7 @@ fn normalize_target_table_aliases(table: &mut impl TableLike) -> AppResult<bool>
         ("live_status", &["liveStatus"]),
         ("last_seen_at", &["lastSeenAt"]),
     ];
-
-    let mut changed = false;
-    for (canonical, aliases) in ALIASES {
-        let present_aliases = aliases
-            .iter()
-            .copied()
-            .filter(|alias| table.contains_key(alias))
-            .collect::<Vec<_>>();
-        if present_aliases.is_empty() {
-            continue;
-        }
-        if table.contains_key(canonical) || present_aliases.len() != 1 {
-            return Err(migration_corrupt());
-        }
-
-        let alias = present_aliases[0];
-        let decor = table
-            .key(alias)
-            .ok_or_else(migration_corrupt)?
-            .leaf_decor()
-            .clone();
-        let item = table.remove(alias).ok_or_else(migration_corrupt)?;
-        if table.insert(canonical, item).is_some() {
-            return Err(migration_corrupt());
-        }
-        let mut canonical_key = table.key_mut(canonical).ok_or_else(migration_corrupt)?;
-        *canonical_key.leaf_decor_mut() = decor;
-        changed = true;
-    }
-    Ok(changed)
+    normalize_table_aliases(table, &ALIASES)
 }
 
 /// 将旧 scope 的 tab_id 改为规范 tabId；缺少字段时只从此文件的已存目标归属迁移。
@@ -1365,26 +1309,7 @@ fn normalize_session_scope(
 ///
 /// @author kongweiguang
 fn normalize_scope_table_alias(table: &mut impl TableLike) -> AppResult<bool> {
-    if !table.contains_key("tab_id") {
-        return Ok(false);
-    }
-    if table.contains_key("tabId") {
-        return Err(migration_corrupt());
-    }
-    let decor = table
-        .key("tab_id")
-        .ok_or_else(migration_corrupt)?
-        .leaf_decor()
-        .clone();
-    let item = table.remove("tab_id").ok_or_else(migration_corrupt)?;
-    if table.insert("tabId", item).is_some() {
-        return Err(migration_corrupt());
-    }
-    *table
-        .key_mut("tabId")
-        .ok_or_else(migration_corrupt)?
-        .leaf_decor_mut() = decor;
-    Ok(true)
+    normalize_table_aliases(table, &[("tabId", &["tab_id"])])
 }
 
 /// provider 迁移失败分类：结构性损坏可归档整会话，资源保护/暂时 I/O 只跳过。
@@ -1412,23 +1337,9 @@ fn provider_document_migration(
     ) {
         Ok(before) => before,
         Err(DocumentReadError::Corrupt) => return Err(ProviderMigrationError::Corrupt),
-        Err(DocumentReadError::TooLarge) => {
-            return Err(ProviderMigrationError::Skipped(
-                PlannerCompletion::Deferred,
-                "Agent provider 文件超出大小上限，已跳过",
-            ));
-        }
-        Err(DocumentReadError::BudgetExceeded) => {
-            return Err(ProviderMigrationError::Skipped(
-                PlannerCompletion::BatchRequired,
-                "Agent 迁移读取预算耗尽，provider 已跳过",
-            ));
-        }
-        Err(DocumentReadError::Io) => {
-            return Err(ProviderMigrationError::Skipped(
-                PlannerCompletion::Deferred,
-                "Agent provider 文件暂时不可读取，已跳过",
-            ));
+        Err(error) => {
+            let (completion, detail) = read_error_skip(error, "Agent provider 文件");
+            return Err(ProviderMigrationError::Skipped(completion, detail));
         }
     };
     let was_missing = before.is_none();
@@ -1909,6 +1820,27 @@ fn unix_timestamp_seconds() -> AppResult<String> {
 /// @author kongweiguang
 fn migration_corrupt() -> AppError {
     AppError::configuration_corrupt("Agent data migration")
+}
+
+/// 将非损坏类文档读取错误统一映射为可恢复跳过策略与脱敏说明。
+fn read_error_skip(
+    error: DocumentReadError,
+    _subject: &'static str,
+) -> (PlannerCompletion, &'static str) {
+    match error {
+        DocumentReadError::BudgetExceeded => (
+            PlannerCompletion::BatchRequired,
+            "Agent 迁移读取预算耗尽，剩余项已跳过",
+        ),
+        DocumentReadError::TooLarge => (
+            PlannerCompletion::Deferred,
+            "Agent 文件超出单文件大小上限，已跳过",
+        ),
+        DocumentReadError::Io | DocumentReadError::Corrupt => (
+            PlannerCompletion::Deferred,
+            "Agent 文件暂时不可读取，已跳过",
+        ),
+    }
 }
 
 /// 读取错误保留内部 source 供诊断，公开文案不展开文件路径和内容。
