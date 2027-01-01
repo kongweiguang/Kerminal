@@ -1,12 +1,12 @@
-//! 基于引擎不可变渲染快照与持久 `RowLayoutCache` 绘制原生终端内容。
+//! Paints native terminal content from the engine's immutable render snapshot and a persistent `RowLayoutCache`.
 //!
-//! 自定义 `TerminalCanvasElement` 直接实现 GPUI `Element` 并以稳定的 session/pane `ElementId`
-//! 在 `window.with_element_state` 中持久化行布局缓存、选区轮廓缓存、块光标反色字形缓存与
-//! 复用 scratch 缓冲区：
-//! - 稳态帧零文本塑形、零 `SharedString` 堆分配、零 `Vec::new`；
-//! - 光标闪烁与视觉响铃在独立轻量覆盖层绘制，完全跳过行迭代；
-//! - 单行变更仅重塑脏行，滚动按 `Arc<[TerminalRun]>` 指针复用未变行。
-//! - 窗格卸载时 GPUI 自动回收 `ElementState`，零全局泄露。
+//! The custom `TerminalCanvasElement` implements the GPUI `Element` trait directly and uses a stable session/pane `ElementId`
+//! to persist, inside `window.with_element_state`, the row layout cache, selection outline cache, block-cursor inverse-glyph cache and
+//! reused scratch buffers:
+//! - steady-state frames perform zero text shaping, zero `SharedString` heap allocations, zero `Vec::new`;
+//! - cursor blinking and the visual bell paint in independent lightweight overlays, skipping row iteration entirely;
+//! - single-line changes reshape only the dirty rows, and scrolling reuses unchanged rows by `Arc<[TerminalRun]>` pointer.
+//! - when a pane unmounts, GPUI automatically reclaims the `ElementState` with zero global leakage.
 //!
 //! @author kongweiguang
 
@@ -102,7 +102,7 @@ use crate::terminal_input_handler::TerminalImePreferenceHandler;
 use crate::terminal_metrics::TerminalMetrics;
 use crate::theme::ThemeTokens;
 
-/// 零拷贝 `Arc<RenderSnapshot>` 帧参数，供 `TerminalPaneView` 高频重绘与覆盖层更新复用。
+/// Zero-copy `Arc<RenderSnapshot>` frame parameters, reused by `TerminalPaneView` for high-frequency repaints and overlay updates.
 ///
 /// @author kongweiguang
 pub(crate) struct TerminalSharedCanvasFrame {
@@ -121,7 +121,7 @@ pub(crate) struct TerminalSharedCanvasFrame {
     pub(crate) theme: ThemeTokens,
 }
 
-/// 自定义终端画布元素：绕过 `canvas()` 的 `Box<dyn FnOnce>` 分配并直连 `ElementState` 缓存。
+/// Custom terminal canvas element: bypasses the `Box<dyn FnOnce>` allocation of `canvas()` and connects directly to the `ElementState` cache.
 struct TerminalCanvasElement {
     element_id: ElementId,
     pointer_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -147,7 +147,7 @@ impl Element for TerminalCanvasElement {
     type RequestLayoutState = ();
     type PrepaintState = ();
 
-    /// 返回按会话绑定的稳定 ID，保证 GPUI 将 `RowLayoutCache` 精确绑定到对应窗格并在关闭后回收。
+    /// Returns a stable session-bound ID, ensuring GPUI binds the `RowLayoutCache` exactly to the corresponding pane and reclaims it after close.
     ///
     /// @author kongweiguang
     fn id(&self) -> Option<ElementId> {
@@ -158,7 +158,7 @@ impl Element for TerminalCanvasElement {
         None
     }
 
-    /// 终端画布始终填满父容器，避免 auto 尺寸导致可见行数计算为零。
+    /// The terminal canvas always fills its parent, since auto sizing would compute zero visible rows.
     ///
     /// @author kongweiguang
     fn request_layout(
@@ -174,7 +174,7 @@ impl Element for TerminalCanvasElement {
         (window.request_layout(style, [], cx), ())
     }
 
-    /// 在 `prepaint` 中更新行缓存与轻量覆盖层，并在尺寸不一致时延后提交会话 resize 请求。
+    /// Updates the row cache and lightweight overlays in `prepaint`, deferring the session resize request whenever sizes disagree.
     ///
     /// @author kongweiguang
     fn prepaint(
@@ -210,8 +210,8 @@ impl Element for TerminalCanvasElement {
             {
                 let request = CanvasResizeRequest { binding, size };
                 let view = self.view.downgrade();
-                // prepaint 已拿到精确 bounds；defer 到绘制事务结束后再让 Root 入现有会话 FIFO。
-                // 使用 WeakEntity 防止窗口或 Root 提前关闭时复活已销毁实体。
+                // prepaint already holds exact bounds; defer until the paint transaction ends before letting Root enqueue into the existing session FIFO.
+                // WeakEntity prevents resurrecting destroyed entities if the window or Root closes early.
                 cx.defer(move |cx| {
                     let _ = view.update(cx, |root, cx| {
                         root.handle_terminal_canvas_resize(request, cx);
@@ -249,7 +249,7 @@ impl Element for TerminalCanvasElement {
         }
     }
 
-    /// 注册 IME 输入处理器、直接借用持久状态绘制画面，并挂接拖选 Capture 监听以防手势卡死。
+    /// Registers the IME input handler, paints by directly borrowing the persistent state, and hooks the drag-selection capture listener so gestures cannot deadlock.
     ///
     /// @author kongweiguang
     fn paint(
@@ -380,7 +380,7 @@ impl Element for TerminalCanvasElement {
     }
 }
 
-/// 构造终端画布的稳定元素 ID；优先包含 owner 与会话代次以避免重连复用陈旧行缓存。
+/// Builds the terminal canvas's stable element ID; including the owner and session generation prevents a reconnect from reusing stale row caches.
 ///
 /// @author kongweiguang
 fn canvas_element_id(
@@ -403,7 +403,7 @@ fn canvas_element_id(
     }
 }
 
-/// 零拷贝 `Arc<RenderSnapshot>` 入口，供 `TerminalPaneView` 在单窗格更新与闪烁周期零克隆重绘。
+/// Zero-copy `Arc<RenderSnapshot>` entry point, letting `TerminalPaneView` repaint without cloning during single-pane updates and blink cycles.
 ///
 /// @author kongweiguang
 pub(crate) fn terminal_canvas_shared(
