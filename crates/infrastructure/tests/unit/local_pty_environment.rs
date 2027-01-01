@@ -387,3 +387,71 @@ fn spawn_probe_matches_real_vendor_contexts_and_never_leaks_text() {
         );
     }
 }
+
+/// Windows local PTYs default `PI_HARDWARE_CURSOR=1` when unset so Pi keeps its real hardware
+/// cursor visible for ConPTY coordinate tracking, while preserving any inherited value.
+///
+/// @author kongweiguang
+#[cfg(windows)]
+#[test]
+fn windows_pty_defaults_pi_hardware_cursor_unless_inherited() {
+    let builder = command_builder(
+        &target(BTreeMap::new()),
+        &[],
+        &BTreeMap::new(),
+        RemoteShellDialect::Unknown,
+    );
+    let inherited = std::env::vars_os()
+        .find(|(key, _)| key.eq_ignore_ascii_case("PI_HARDWARE_CURSOR"))
+        .map(|(_, value)| value);
+    let expected = inherited.unwrap_or_else(|| OsString::from("1"));
+
+    assert_eq!(
+        builder.get_env("PI_HARDWARE_CURSOR"),
+        Some(expected.as_os_str())
+    );
+}
+
+/// Explicit profile or startup `PI_HARDWARE_CURSOR` settings (including lowercase Windows keys)
+/// must override the Windows default and preserve startup-over-profile precedence.
+///
+/// @author kongweiguang
+#[cfg(windows)]
+#[test]
+fn windows_explicit_pi_hardware_cursor_overrides_default_case_insensitively() {
+    let mut profile_env = BTreeMap::new();
+    profile_env.insert(OsString::from("PI_HARDWARE_CURSOR"), OsString::from("0"));
+    let profile_only = command_builder(
+        &target(profile_env.clone()),
+        &[],
+        &BTreeMap::new(),
+        RemoteShellDialect::Unknown,
+    );
+    assert_eq!(
+        profile_only.get_env("PI_HARDWARE_CURSOR"),
+        Some(OsStr::new("0"))
+    );
+
+    let mut lowercase_env = BTreeMap::new();
+    lowercase_env.insert(OsString::from("pi_hardware_cursor"), OsString::from("0"));
+    let lowercase_only = command_builder(
+        &target(lowercase_env),
+        &[],
+        &BTreeMap::new(),
+        RemoteShellDialect::Unknown,
+    );
+    assert_eq!(
+        lowercase_only.get_env("PI_HARDWARE_CURSOR"),
+        Some(OsStr::new("0"))
+    );
+
+    let mut startup_env = BTreeMap::new();
+    startup_env.insert(OsString::from("pi_hardware_cursor"), OsString::from("1"));
+    let merged = command_builder(
+        &target(profile_env),
+        &[],
+        &startup_env,
+        RemoteShellDialect::Unknown,
+    );
+    assert_eq!(merged.get_env("PI_HARDWARE_CURSOR"), Some(OsStr::new("1")));
+}

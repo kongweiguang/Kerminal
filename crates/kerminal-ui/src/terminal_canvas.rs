@@ -271,6 +271,9 @@ impl Element for TerminalCanvasElement {
                 ),
                 cx,
             );
+            if input_handler.read(cx).take_ime_position_dirty() {
+                window.invalidate_character_coordinates();
+            }
         }
         if let Some(global_id) = id {
             #[cfg(feature = "acceptance-metrics")]

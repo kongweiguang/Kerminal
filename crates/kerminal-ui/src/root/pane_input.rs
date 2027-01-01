@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use gpui_kit::{
@@ -60,6 +61,7 @@ pub struct PaneTerminalViewportEvent {
 struct PaneImeProjection {
     cursor: TerminalCursor,
     scrollback_offset: usize,
+    columns: u16,
     metrics: TerminalMetrics,
 }
 
@@ -69,6 +71,16 @@ impl PaneImeProjection {
     /// @author kongweiguang
     fn allows_candidate_position(&self) -> bool {
         self.scrollback_offset == 0
+    }
+
+    /// Returns whether the anchor-relevant projection fields changed relative to another snapshot.
+    ///
+    /// @author kongweiguang
+    fn anchor_differs(&self, cursor: TerminalCursor, scrollback_offset: usize, columns: u16) -> bool {
+        self.cursor.row != cursor.row
+            || self.cursor.column != cursor.column
+            || self.scrollback_offset != scrollback_offset
+            || self.columns != columns
     }
 }
 
@@ -235,6 +247,9 @@ pub struct PaneTerminalInputHandler {
     state: PaneInputState,
     focus_handle: FocusHandle,
     projection: Option<PaneImeProjection>,
+    /// Tracks whether cursor/viewport projection changed during an active composition so
+    /// `TerminalCanvasElement::paint` can request a coordinate refresh via read-only borrow.
+    ime_position_dirty: Cell<bool>,
 }
 
 impl PaneTerminalInputHandler {
@@ -244,6 +259,7 @@ impl PaneTerminalInputHandler {
             state: PaneInputState::new(binding),
             focus_handle,
             projection: None,
+            ime_position_dirty: Cell::new(false),
         }
     }
 
@@ -303,10 +319,18 @@ impl PaneTerminalInputHandler {
     /// @author kongweiguang
     pub fn cancel_for_focus_loss(&mut self, cx: &mut Context<Self>) {
         self.state.lose_focus();
+        self.ime_position_dirty.set(false);
         cx.notify();
     }
 
-    /// 仅接受匹配 binding 与 SessionId 的快照投影，并保存 offset 供 IME 拒绝历史页坐标。
+    /// Consumes the pending IME coordinate refresh flag for read-only paint callers.
+    ///
+    /// @author kongweiguang
+    pub fn take_ime_position_dirty(&self) -> bool {
+        self.is_composing() && self.ime_position_dirty.replace(false)
+    }
+
+    /// 仅接受匹配 binding 与 SessionId 的快照投影，并保存 offset 与列宽供 IME 拒绝历史页坐标和右缘夹紧。
     ///
     /// @author kongweiguang
     pub fn update_projection(
@@ -315,6 +339,7 @@ impl PaneTerminalInputHandler {
         snapshot_session_id: &SessionId,
         cursor: Option<TerminalCursor>,
         scrollback_offset: usize,
+        columns: u16,
         metrics: TerminalMetrics,
     ) -> bool {
         if !projection_matches_binding(
@@ -324,14 +349,29 @@ impl PaneTerminalInputHandler {
             self.state.active,
         ) {
             self.projection = None;
+            self.ime_position_dirty.set(false);
             return false;
         }
 
-        self.projection = cursor.map(|cursor| PaneImeProjection {
+        let Some(cursor) = cursor else {
+            self.projection = None;
+            self.ime_position_dirty.set(false);
+            return true;
+        };
+
+        let anchor_changed = self
+            .projection
+            .as_ref()
+            .is_none_or(|previous| previous.anchor_differs(cursor, scrollback_offset, columns));
+        self.projection = Some(PaneImeProjection {
             cursor,
             scrollback_offset,
+            columns,
             metrics,
         });
+        if anchor_changed && self.is_composing() {
+            self.ime_position_dirty.set(true);
+        }
         true
     }
 
@@ -339,6 +379,7 @@ impl PaneTerminalInputHandler {
     pub fn invalidate(&mut self, cx: &mut Context<Self>) {
         self.state.invalidate();
         self.projection = None;
+        self.ime_position_dirty.set(false);
         cx.notify();
     }
 
@@ -376,9 +417,11 @@ impl PaneTerminalInputHandler {
                 );
             }
             self.state.lose_focus();
+            self.ime_position_dirty.set(false);
             cx.notify();
             return;
         }
+        self.ime_position_dirty.set(false);
         let committed = self.state.commit_text(text);
         if ime_diagnostics_enabled() {
             tracing::info!(
@@ -466,6 +509,7 @@ impl EntityInputHandler for PaneTerminalInputHandler {
             );
         }
         self.state.cancel_composition();
+        self.ime_position_dirty.set(false);
         cx.notify();
     }
 
@@ -517,11 +561,13 @@ impl EntityInputHandler for PaneTerminalInputHandler {
                     binding: self.state.binding.clone(),
                 });
             }
+            window.invalidate_character_coordinates();
             cx.notify();
         }
     }
 
-    /// 按该 pane 最新且处于底部的 cursor projection 定位候选窗；历史页缺少正确锚点时返回 None。
+    /// 按该 pane 最新且处于底部的 cursor projection 定位候选窗；历史页缺少正确锚点时返回 None，
+    /// 并与 `prepare_ime_preview` 共享同一水平夹紧规则以防窄面板右侧裁切。
     ///
     /// @author kongweiguang
     fn bounds_for_range(
@@ -538,22 +584,34 @@ impl EntityInputHandler for PaneTerminalInputHandler {
         if !projection.allows_candidate_position() {
             return None;
         }
-        let mut style = window.text_style();
-        style.font_family = projection.metrics.font_family.clone();
-        style.font_size = px(projection.metrics.font_size).into();
-        style.line_height = px(projection.metrics.line_height).into();
-        style.font_weight = crate::terminal_metrics::font_weight(projection.metrics.font_weight);
+        let style = projection.metrics.text_style(window);
+        let font_size = px(projection.metrics.font_size);
 
         let byte_end = utf16_range_to_bytes(&self.state.buffer, 0..range_utf16.start).end;
         let prefix = self.state.buffer.get(..byte_end)?;
-        let prefix_width = if prefix.is_empty() {
+        let full_width = if self.state.buffer.is_empty() {
             px(0.0)
         } else {
             window
                 .text_system()
                 .shape_line(
+                    self.state.buffer.clone().into(),
+                    font_size,
+                    &[style.to_run(self.state.buffer.len())],
+                    None,
+                )
+                .width()
+        };
+        let prefix_width = if prefix.is_empty() {
+            px(0.0)
+        } else if byte_end == self.state.buffer.len() {
+            full_width
+        } else {
+            window
+                .text_system()
+                .shape_line(
                     prefix.into(),
-                    px(projection.metrics.font_size),
+                    font_size,
                     &[style.to_run(prefix.len())],
                     None,
                 )
@@ -566,9 +624,26 @@ impl EntityInputHandler for PaneTerminalInputHandler {
             projection.cursor.column,
             cell_width,
         );
-        let origin = point(cell_origin.x + prefix_width, cell_origin.y);
+        let row_left = projection
+            .metrics
+            .cell_origin(element_bounds.origin, projection.cursor.row, 0, cell_width)
+            .x;
+        let content_width =
+            (element_bounds.size.width - px(projection.metrics.inset) * 2.0).max(px(0.0));
+        let column_limit = (content_width / cell_width)
+            .floor()
+            .clamp(0.0, f32::from(u16::MAX)) as u16;
+        let visible_columns = projection.columns.min(column_limit);
+        let row_right = row_left + cell_width * usize::from(visible_columns);
+        let base_x = crate::terminal_metrics::clamp_ime_preedit_origin_x(
+            cell_origin.x,
+            full_width,
+            row_left,
+            row_right,
+        );
+        let caret_x = (base_x + prefix_width).clamp(row_left, (row_right - cell_width).max(row_left));
         Some(bounds(
-            origin,
+            point(caret_x, cell_origin.y),
             size(cell_width, px(projection.metrics.line_height)),
         ))
     }
@@ -596,6 +671,7 @@ impl EntityInputHandler for PaneTerminalInputHandler {
     ) {
         if self.accepts_focused_text_input(window) {
             self.state.selection_bytes = utf16_range_to_bytes(&self.state.buffer, range_utf16);
+            window.invalidate_character_coordinates();
         }
     }
 

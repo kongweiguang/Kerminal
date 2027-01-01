@@ -820,6 +820,14 @@ fn command_builder_with_appdir(
         // Finder 等 GUI 启动通常不继承终端 TERM；真实 PTY 明确提供本引擎支持的 xterm 协议。
         command.env("TERM", "xterm-256color");
     }
+    #[cfg(windows)]
+    if command.get_env("PI_HARDWARE_CURSOR").is_none() {
+        // Windows system ConPTY (conhost.exe) suppresses trailing cursor moves while DECTCEM is hidden (?25l),
+        // leaving Pi's hidden IME anchor stranded at the padded right edge of the input line or on a status row.
+        // Defaulting PI_HARDWARE_CURSOR=1 enables Pi's real hardware cursor so ConPTY emits authoritative coordinates
+        // without overriding explicit user/environment configuration or Pi's settings.json.
+        command.env("PI_HARDWARE_CURSOR", "1");
+    }
     #[cfg(unix)]
     if shell_dialect != RemoteShellDialect::Unknown
         && !has_explicit_environment_override(target, startup_env, "SHELL")

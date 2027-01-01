@@ -25,6 +25,7 @@ fn ime_projection(scrollback_offset: usize) -> PaneImeProjection {
             visible: true,
         },
         scrollback_offset,
+        columns: 40,
         metrics: TerminalMetrics::from_settings(&TerminalSettings::default(), &[]),
     }
 }
@@ -39,6 +40,53 @@ fn historical_ime_projection_cannot_supply_candidate_anchor() {
 
     assert!(!historical.allows_candidate_position());
     assert!(live.allows_candidate_position());
+}
+
+/// Anchor change detection must cover cursor row, column, scrollback offset, and column width
+/// so coordinate refreshes trigger only when geometry relevant to IME placement actually changes.
+///
+/// @author kongweiguang
+#[test]
+fn ime_projection_detects_anchor_changes() {
+    let base = ime_projection(0);
+    assert!(!base.anchor_differs(base.cursor, 0, 40));
+
+    let mut moved_row = base.cursor;
+    moved_row.row = 3;
+    assert!(base.anchor_differs(moved_row, 0, 40));
+
+    let mut moved_col = base.cursor;
+    moved_col.column = 6;
+    assert!(base.anchor_differs(moved_col, 0, 40));
+
+    assert!(base.anchor_differs(base.cursor, 1, 40));
+    assert!(base.anchor_differs(base.cursor, 0, 39));
+}
+
+/// Preedit horizontal clamping keeps text at the cursor when it fits, shifts left near the right
+/// edge of narrow panes, and pins oversized composition text to the row's left boundary.
+///
+/// @author kongweiguang
+#[test]
+fn clamp_ime_preedit_origin_keeps_text_inside_visible_row() {
+    use crate::terminal_metrics::clamp_ime_preedit_origin_x;
+
+    assert_eq!(
+        clamp_ime_preedit_origin_x(px(40.0), px(50.0), px(12.0), px(212.0)),
+        px(40.0)
+    );
+    assert_eq!(
+        clamp_ime_preedit_origin_x(px(200.0), px(50.0), px(12.0), px(212.0)),
+        px(162.0)
+    );
+    assert_eq!(
+        clamp_ime_preedit_origin_x(px(180.0), px(300.0), px(12.0), px(212.0)),
+        px(12.0)
+    );
+    assert_eq!(
+        clamp_ime_preedit_origin_x(px(0.0), px(20.0), px(12.0), px(212.0)),
+        px(12.0)
+    );
 }
 
 /// 取消会清空本地 marked text；unmark 回调自身不得把预编辑内容变成终端提交。

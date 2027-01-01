@@ -1077,13 +1077,13 @@ impl WindowsWindowInner {
         .flatten()
     }
 
-    pub(crate) fn update_ime_position(&self, handle: HWND, caret_position: POINT) {
-        let Some(ctx) = ImeContext::get(handle) else {
-            return;
-        };
+    /// Updates both IME composition and candidate windows using an already-acquired context handle.
+    ///
+    /// @author kongweiguang
+    fn update_ime_position_in_context(ctx: HIMC, caret_position: POINT) {
         unsafe {
             ImmSetCompositionWindow(
-                *ctx,
+                ctx,
                 &COMPOSITIONFORM {
                     dwStyle: CFS_POINT,
                     ptCurrentPos: caret_position,
@@ -1094,7 +1094,7 @@ impl WindowsWindowInner {
             .log_err();
 
             ImmSetCandidateWindow(
-                *ctx,
+                ctx,
                 &CANDIDATEFORM {
                     dwStyle: CFS_CANDIDATEPOS,
                     ptCurrentPos: caret_position,
@@ -1104,6 +1104,13 @@ impl WindowsWindowInner {
             .ok()
             .log_err();
         }
+    }
+
+    pub(crate) fn update_ime_position(&self, handle: HWND, caret_position: POINT) {
+        let Some(ctx) = ImeContext::get(handle) else {
+            return;
+        };
+        Self::update_ime_position_in_context(*ctx, caret_position);
     }
 
     /// 统一同步原生窗口的 IME 关联状态，供 WM_PAINT 帧尾与 text_input_state_changed 共用单一数据源。
@@ -1314,6 +1321,11 @@ impl WindowsWindowInner {
                 }) else {
                     return Some(0);
                 };
+                // Refresh candidate anchor synchronously in the same WM_IME_COMPOSITION message
+                // as preedit grows/shrinks, reusing the already-acquired HIMC without nesting ImmGetContext.
+                if let Some(caret_position) = self.retrieve_ime_caret_position() {
+                    Self::update_ime_position_in_context(ctx, caret_position);
+                }
             }
             if lparam & (GCS_RESULTSTR.0 | GCS_COMPSTR.0) > 0 {
                 return Some(0);

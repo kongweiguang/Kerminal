@@ -78,20 +78,16 @@ pub(crate) fn prepare_ime_preview(
     if text.is_empty() || snapshot.cursor.row >= row_limit {
         return;
     }
-    let origin = grid.metrics.cell_origin(
-        grid.canvas_bounds.origin,
-        snapshot.cursor.row,
-        snapshot.cursor.column,
-        grid.cell_width,
-    );
+    let default_background = snapshot.palette.resolve(TerminalColor::DefaultBackground);
+    let background = terminal_rgb(default_background);
     let foreground = terminal_rgb(enforce_minimum_contrast(
         snapshot.palette.resolve(TerminalColor::DefaultForeground),
-        snapshot.palette.resolve(TerminalColor::DefaultBackground),
+        default_background,
         grid.metrics.minimum_contrast,
     ));
     let selected_background = terminal_rgb(snapshot.palette.resolve(TerminalColor::Cursor));
     let selected_foreground = terminal_rgb(enforce_minimum_contrast(
-        snapshot.palette.resolve(TerminalColor::DefaultBackground),
+        default_background,
         snapshot.palette.resolve(TerminalColor::Cursor),
         grid.metrics.minimum_contrast,
     ));
@@ -101,7 +97,7 @@ pub(crate) fn prepare_ime_preview(
         preview_runs.push(ime_preview_run(
             text_style.to_run(selection_start),
             foreground,
-            None,
+            Some(background),
         ));
     }
     if selection_end > selection_start {
@@ -115,17 +111,42 @@ pub(crate) fn prepare_ime_preview(
         preview_runs.push(ime_preview_run(
             text_style.to_run(text.len() - selection_end),
             foreground,
-            None,
+            Some(background),
         ));
     }
     if preview_runs.is_empty() {
         preview_runs.push(ime_preview_run(
             text_style.to_run(text.len()),
             foreground,
-            None,
+            Some(background),
         ));
     }
     let line = shape_cached_line(window, text, font_size, &preview_runs, None);
+    let raw_origin = grid.metrics.cell_origin(
+        grid.canvas_bounds.origin,
+        snapshot.cursor.row,
+        snapshot.cursor.column,
+        grid.cell_width,
+    );
+    let row_left = grid
+        .metrics
+        .cell_origin(
+            grid.canvas_bounds.origin,
+            snapshot.cursor.row,
+            0,
+            grid.cell_width,
+        )
+        .x;
+    let row_right = row_left + grid.cell_width * usize::from(visible_columns);
+    let origin = point(
+        crate::terminal_metrics::clamp_ime_preedit_origin_x(
+            raw_origin.x,
+            line.width(),
+            row_left,
+            row_right,
+        ),
+        raw_origin.y,
+    );
     if let Some(clip) = cell_clip(grid, snapshot.cursor.row, 0..visible_columns) {
         state.volatile.ime_runs.push(PaintedRun {
             origin,

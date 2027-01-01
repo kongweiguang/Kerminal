@@ -837,6 +837,16 @@ pub(crate) fn paint_terminal_frame(
         }
         for run in &state.volatile.ime_runs {
             window.with_content_mask(Some(ContentMask { bounds: run.clip }), |window| {
+                // GPUI's `ShapedLine::paint` omits `TextRun::background_color`, so paint the
+                // opaque preedit/clause background explicitly before drawing glyphs over terminal cells.
+                let _ = run.line.paint_background(
+                    run.origin,
+                    run.line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
                 let _ = run.line.paint(
                     run.origin,
                     run.line_height,

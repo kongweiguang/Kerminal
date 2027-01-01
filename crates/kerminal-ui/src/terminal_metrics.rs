@@ -362,3 +362,18 @@ fn platform_monospace_fallbacks() -> &'static [&'static str] {
         ]
     }
 }
+
+/// Clamps the IME preedit anchor horizontally inside the visible terminal row so
+/// composition text near the right edge of narrow panes stays visible instead of clipping.
+///
+/// @author kongweiguang
+pub fn clamp_ime_preedit_origin_x(
+    cursor_x: Pixels,
+    preedit_width: Pixels,
+    row_left: Pixels,
+    row_right: Pixels,
+) -> Pixels {
+    let available_right = row_right.max(row_left);
+    let max_origin_x = (available_right - preedit_width.max(px(0.0))).max(row_left);
+    cursor_x.clamp(row_left, max_origin_x)
+}

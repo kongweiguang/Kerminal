@@ -541,6 +541,7 @@ impl RootView {
                     &snapshot.session_id,
                     Some(snapshot.cursor),
                     snapshot.scrollback_offset,
+                    snapshot.size.columns(),
                     metrics,
                 )
             });
@@ -582,6 +583,7 @@ impl RootView {
                     &snapshot.session_id,
                     Some(snapshot.cursor),
                     snapshot.scrollback_offset,
+                    snapshot.size.columns(),
                     metrics,
                 )
             });
