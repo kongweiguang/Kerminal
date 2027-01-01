@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     SnippetVariable, SnippetVariableKind, SnippetVariableRenderStrategy,
 };
 

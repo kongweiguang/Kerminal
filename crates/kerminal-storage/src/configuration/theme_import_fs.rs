@@ -5,7 +5,7 @@
 use std::{fs::File, io::Read, path::Path};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     preferences::{MAX_THEME_IMPORT_BYTES, ThemeImportFileLoader},
 };

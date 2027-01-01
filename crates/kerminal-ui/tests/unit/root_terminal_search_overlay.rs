@@ -11,8 +11,8 @@ use gpui_kit::{
     AppContext as _, Bounds, Context, Entity, IntoElement, Pixels, Render, TestAppContext,
     VisualTestContext, Window, div, prelude::*, px, size,
 };
-use kerminal_application::preferences::{TerminalSettings, ThemeMode};
-use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::preferences::{TerminalSettings, ThemeMode};
 use std::{cell::RefCell, rc::Rc};
 
 struct SearchOverlayHarness {

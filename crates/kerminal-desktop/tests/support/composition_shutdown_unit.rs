@@ -11,16 +11,16 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, TerminalSize,
+};
+use kerminal_core::{
     AppError, AppResult,
     executor::ApplicationTaskExecutor,
     sessions::{
         CreateSessionRequest, SessionTransport, SessionTransportControl, SessionTransportFactory,
         SessionTransportOpenError,
     },
-};
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, TerminalSize,
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::{
@@ -117,7 +117,7 @@ impl SessionTransportFactory for TestSessionFactory {
                 reader: Box::pin(reader),
                 writer: Box::pin(writer),
                 control: Arc::clone(&self.control) as Arc<dyn SessionTransportControl>,
-                shell_dialect: kerminal_domain::connections::RemoteShellDialect::Unknown,
+                shell_dialect: kerminal_core::model::connections::RemoteShellDialect::Unknown,
                 process_id: None,
                 shell_integration_enabled: false,
                 shell_editing_nonce: None,
@@ -180,8 +180,8 @@ async fn session_close_unblocks_tracked_task_during_shared_shutdown_join() {
         join_session_dependent_shutdowns(
             executor.shutdown_until(deadline),
             sessions.close_all_until(deadline),
-            async { Ok::<(), kerminal_application::AppError>(()) },
-            async { Ok::<(), kerminal_application::AppError>(()) },
+            async { Ok::<(), kerminal_core::AppError>(()) },
+            async { Ok::<(), kerminal_core::AppError>(()) },
         )
         .await;
 

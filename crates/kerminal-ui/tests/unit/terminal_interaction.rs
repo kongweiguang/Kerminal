@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::SettingsSnapshot;
+use kerminal_core::preferences::SettingsSnapshot;
 
 use super::TerminalInteractionPolicy;
 

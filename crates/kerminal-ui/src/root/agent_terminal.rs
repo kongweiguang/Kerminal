@@ -5,14 +5,14 @@
 use std::sync::Arc;
 
 use gpui_kit::{AppContext as _, Context, FocusHandle, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{AgentSessionId, SessionId},
+    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode, SessionService,
     preferences::ToolRailToolId,
     sessions::{SessionChangeKind, SessionFilter, TerminalCommandContext, UiSessionBinding},
-};
-use kerminal_domain::{
-    identity::{AgentSessionId, SessionId},
-    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
 };
 use kerminal_terminal::snapshot::{RenderSnapshot, RenderSnapshotRequest, TerminalPalette};
 use tokio_util::sync::CancellationToken;

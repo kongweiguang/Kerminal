@@ -6,7 +6,7 @@ use super::{
     CancellablePeerStream, is_confirmed_remote_transport_end, is_expected_local_disconnect,
     local_ssh_transport_cancelled_error, session_cleanup_result,
 };
-use kerminal_application::{AppError, PublicErrorCode};
+use kerminal_core::{AppError, PublicErrorCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 

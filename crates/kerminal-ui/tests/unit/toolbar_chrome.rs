@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     ToolRailSettings, ToolRailToolId, ToolbarItemId, ToolbarZone, WorkbenchActionItemId,
 };
 
@@ -208,7 +208,7 @@ fn titlebar_update_indicator_appears_on_update_and_click_opens_about_settings(
 
     use async_trait::async_trait;
     use gpui_kit::{Modifiers, px, size};
-    use kerminal_application::{
+    use kerminal_core::{
         AppError, AppResult, DownloadedUpdate, DownloadedUpdateId, UpdateCandidate,
         UpdateCandidateId, UpdateInstallResult, UpdatePort, UpdateProgress, UpdateService,
     };

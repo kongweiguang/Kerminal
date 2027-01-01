@@ -16,18 +16,18 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::{CommandHistoryEntry, CommandHistorySource, CommandHistoryTarget},
+    identity::{HostId, PaneId},
+    sessions::{SessionInfo, SessionOwner, SessionTarget},
+};
+use kerminal_core::{
     AppError, ApplicationTaskExecutor, PublicErrorCode,
     commands::{
         CommandHistoryAvailability, CommandsService, SnippetExecutionService, SnippetRenderResult,
     },
     preferences::ThemeMode,
     sessions::UiSessionBinding,
-};
-use kerminal_domain::{
-    commands::{CommandHistoryEntry, CommandHistorySource, CommandHistoryTarget},
-    identity::{HostId, PaneId},
-    sessions::{SessionInfo, SessionOwner, SessionTarget},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -221,9 +221,9 @@ impl LogsTarget {
     pub(crate) fn snippet_history_request(
         &self,
         limit: usize,
-    ) -> kerminal_domain::commands::CommandHistoryListRequest {
+    ) -> kerminal_core::model::commands::CommandHistoryListRequest {
         let scoped = self.scope.list_request(String::new(), None, limit);
-        kerminal_domain::commands::CommandHistoryListRequest {
+        kerminal_core::model::commands::CommandHistoryListRequest {
             pane_id: scoped.pane_id,
             limit: Some(limit),
             ..Default::default()

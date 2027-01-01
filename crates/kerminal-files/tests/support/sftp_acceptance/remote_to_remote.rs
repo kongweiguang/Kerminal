@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use kerminal_domain::files::{
+use kerminal_core::model::files::{
     ConflictPolicy, FileEndpoint, TransferKind, TransferStatus, WriteTextRequest, WriteTextStrategy,
 };
 use tokio_util::sync::CancellationToken;
@@ -318,7 +318,7 @@ pub(super) async fn exercise_remote_to_remote(fixture: &SftpAcceptanceFixture) -
 /// @author kongweiguang
 fn endpoint_path(
     endpoint: &FileEndpoint,
-) -> Result<kerminal_domain::files::RemotePath, std::io::Error> {
+) -> Result<kerminal_core::model::files::RemotePath, std::io::Error> {
     match endpoint {
         FileEndpoint::Remote { path, .. } => Ok(path.clone()),
         _ => Err(std::io::Error::other("expected a remote endpoint")),
@@ -331,11 +331,11 @@ fn endpoint_path(
 /// @author kongweiguang
 async fn write_remote_text(
     fixture: &SftpAcceptanceFixture,
-    host_id: &kerminal_domain::identity::HostId,
-    parent: &kerminal_domain::files::RemotePath,
+    host_id: &kerminal_core::model::identity::HostId,
+    parent: &kerminal_core::model::files::RemotePath,
     name: &str,
     content: &str,
-) -> kerminal_application::AppResult<()> {
+) -> kerminal_core::AppResult<()> {
     fixture
         .files
         .write_text_file(
@@ -355,10 +355,10 @@ async fn write_remote_text(
 /// @author kongweiguang
 async fn read_remote_text(
     fixture: &SftpAcceptanceFixture,
-    host_id: &kerminal_domain::identity::HostId,
-    parent: &kerminal_domain::files::RemotePath,
+    host_id: &kerminal_core::model::identity::HostId,
+    parent: &kerminal_core::model::files::RemotePath,
     name: &str,
-) -> kerminal_application::AppResult<String> {
+) -> kerminal_core::AppResult<String> {
     let preview = fixture
         .files
         .preview_file(
@@ -368,10 +368,10 @@ async fn read_remote_text(
         )
         .await?;
     if preview.binary || preview.truncated {
-        return Err(kerminal_application::AppError::invalid(
+        return Err(kerminal_core::AppError::invalid(
             "remote test text preview was binary or truncated",
         ));
     }
     String::from_utf8(preview.bytes)
-        .map_err(|_| kerminal_application::AppError::invalid("remote test text was not UTF-8"))
+        .map_err(|_| kerminal_core::AppError::invalid("remote test text was not UTF-8"))
 }

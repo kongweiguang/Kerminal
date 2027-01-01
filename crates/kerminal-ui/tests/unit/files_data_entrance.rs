@@ -13,17 +13,17 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use kerminal_application::{
-    AppError, AppResult, ApplicationTaskExecutor, files::FileAccessProvider,
-    sessions::UiSessionBinding,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         DeleteTargetKind, DirectoryListing, FileEndpoint, FileEntry, FilePreview, TextDocument,
         WriteTextRequest, WriteTextResult,
     },
     identity::{HostId, PaneId, SessionId, TabId},
     sessions::SessionOwner,
+};
+use kerminal_core::{
+    AppError, AppResult, ApplicationTaskExecutor, files::FileAccessProvider,
+    sessions::UiSessionBinding,
 };
 use tokio::{runtime::Runtime, sync::Notify};
 use tokio_util::sync::CancellationToken;
@@ -176,13 +176,13 @@ impl FileAccessProvider for GatedListingProvider {
 struct NoBookmarks;
 
 #[async_trait]
-impl kerminal_application::files::FileBookmarkRepository for NoBookmarks {
+impl kerminal_core::files::FileBookmarkRepository for NoBookmarks {
     /// The test does not read any bookmarks.
     async fn list(
         &self,
         _: CancellationToken,
-        _: kerminal_domain::files::BookmarkTarget,
-    ) -> AppResult<Vec<kerminal_domain::files::FileBookmark>> {
+        _: kerminal_core::model::files::BookmarkTarget,
+    ) -> AppResult<Vec<kerminal_core::model::files::FileBookmark>> {
         Ok(Vec::new())
     }
 
@@ -190,9 +190,9 @@ impl kerminal_application::files::FileBookmarkRepository for NoBookmarks {
     async fn set(
         &self,
         _: CancellationToken,
-        _: kerminal_domain::files::FileBookmark,
+        _: kerminal_core::model::files::FileBookmark,
         _: bool,
-    ) -> AppResult<Vec<kerminal_domain::files::FileBookmark>> {
+    ) -> AppResult<Vec<kerminal_core::model::files::FileBookmark>> {
         Err(AppError::unsupported("gated provider: no bookmarks"))
     }
 }
@@ -201,19 +201,19 @@ impl kerminal_application::files::FileBookmarkRepository for NoBookmarks {
 struct NoTransfers;
 
 #[async_trait]
-impl kerminal_application::transfers::TransferBackend for NoTransfers {
+impl kerminal_core::transfers::TransferBackend for NoTransfers {
     /// The test task does not involve joining the queue for transmission.
-    fn supports(&self, _: &kerminal_domain::files::TransferRequest) -> bool {
+    fn supports(&self, _: &kerminal_core::model::files::TransferRequest) -> bool {
         false
     }
 
     /// Any unexpected calls will cause a panic. Therefore, it’s important to detect such situations through the observable UI status during testing.
     async fn execute(
         &self,
-        _: kerminal_application::transfers::TransferExecutionContext,
+        _: kerminal_core::transfers::TransferExecutionContext,
     ) -> Result<
-        kerminal_application::transfers::TransferExecutionResult,
-        kerminal_application::transfers::TransferExecutionError,
+        kerminal_core::transfers::TransferExecutionResult,
+        kerminal_core::transfers::TransferExecutionError,
     > {
         panic!("gated entrance fixture must not execute transfers")
     }
@@ -238,15 +238,13 @@ fn gated_pane_fixture(
         .build()
         .expect("test runtime");
     let (provider, gate) = GatedListingProvider::new(gated_endpoint.clone(), listing);
-    let files = kerminal_application::files::FileService::new(
-        vec![provider.clone()],
-        Arc::new(NoBookmarks),
-    )
-    .expect("gated file service");
-    let transfers = kerminal_application::transfers::TransferService::new(
+    let files =
+        kerminal_core::files::FileService::new(vec![provider.clone()], Arc::new(NoBookmarks))
+            .expect("gated file service");
+    let transfers = kerminal_core::transfers::TransferService::new(
         vec![Arc::new(NoTransfers)],
         runtime.handle().clone(),
-        kerminal_application::transfers::TransferQueueOptions::default(),
+        kerminal_core::transfers::TransferQueueOptions::default(),
     )
     .expect("transfer service");
     let executor = ApplicationTaskExecutor::new(runtime.handle().clone());

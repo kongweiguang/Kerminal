@@ -22,7 +22,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::preferences::ConfigurationMode;
+use kerminal_core::{
     AppError, AppResult,
     configuration_sync::{
         ConfigurationSyncRepository, SyncBackendCredentials, SyncConflictResolution,
@@ -30,7 +31,6 @@ use kerminal_application::{
         SyncStatusSnapshot,
     },
 };
-use kerminal_domain::preferences::ConfigurationMode;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -430,7 +430,7 @@ impl ConfigurationSyncRepository for EntitySyncRepository {
             cancellation,
         )
         .await?;
-        if report.outcome == kerminal_application::configuration_sync::SyncOutcome::Succeeded {
+        if report.outcome == kerminal_core::configuration_sync::SyncOutcome::Succeeded {
             secrets.passphrase = Some(new_passphrase);
             self.secrets.save(&secrets)?;
         }
@@ -494,10 +494,9 @@ fn merge_stored_secrets(
 /// Avoid pointing the synchronization folder to the Kerminal’s own configuration directory (or its parent/directories). This prevents issues where running files conflict with encrypted data blocks.
 fn ensure_backend_target_safe(
     root: &Path,
-    backend: &kerminal_application::configuration_sync::SyncBackendConfig,
+    backend: &kerminal_core::configuration_sync::SyncBackendConfig,
 ) -> AppResult<()> {
-    let kerminal_application::configuration_sync::SyncBackendConfig::Folder(folder) = backend
-    else {
+    let kerminal_core::configuration_sync::SyncBackendConfig::Folder(folder) = backend else {
         return Ok(());
     };
     let normalized_root = normalize_comparable_path(root);

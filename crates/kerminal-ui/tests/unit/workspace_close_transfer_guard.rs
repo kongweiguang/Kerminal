@@ -11,13 +11,13 @@ use crate::root::workspace_close::{
     should_start_transfer_close_guard, transfer_close_guard_decision,
     transfer_close_targets_for_event, transfer_close_targets_for_operation,
 };
-use kerminal_application::workspace::{
-    FileWorkspaceItem, FileWorkspaceState, WorkspaceFileAccess, WorkspaceFileSource,
-    WorkspaceSessionTab, WorkspaceTargetRef,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, TabId},
     workspace::TerminalLayoutNode,
+};
+use kerminal_core::workspace::{
+    FileWorkspaceItem, FileWorkspaceState, WorkspaceFileAccess, WorkspaceFileSource,
+    WorkspaceSessionTab, WorkspaceTargetRef,
 };
 
 /// Construct a valid SFTP descriptor and verify that the gate is bound to the source based on the stable TabId.
@@ -91,16 +91,14 @@ fn batch_close_freezes_all_persistent_transfer_origins() {
     let targets = transfer_close_targets_for_event(&event, &tabs, &workbench_id);
     assert_eq!(targets.len(), 3);
     assert!(targets.iter().any(|target| {
-        target.origin
-            == kerminal_application::transfers::TransferOrigin::TerminalPane(pane_id.clone())
+        target.origin == kerminal_core::transfers::TransferOrigin::TerminalPane(pane_id.clone())
     }));
     assert!(targets.iter().any(|target| {
         target.origin
-            == kerminal_application::transfers::TransferOrigin::SftpWorkspace(transfer_id.clone())
+            == kerminal_core::transfers::TransferOrigin::SftpWorkspace(transfer_id.clone())
     }));
     assert!(targets.iter().any(|target| {
-        target.origin
-            == kerminal_application::transfers::TransferOrigin::WorkspaceFile(file_id.clone())
+        target.origin == kerminal_core::transfers::TransferOrigin::WorkspaceFile(file_id.clone())
     }));
     assert!(
         transfer_close_targets_for_event(
@@ -120,7 +118,7 @@ fn batch_close_freezes_all_persistent_transfer_origins() {
     assert_eq!(pane_targets.len(), 1);
     assert_eq!(
         pane_targets[0].origin,
-        kerminal_application::transfers::TransferOrigin::TerminalPane(pane_id)
+        kerminal_core::transfers::TransferOrigin::TerminalPane(pane_id)
     );
 
     let close_file = WorkspaceResourceOperation::CloseTab {
@@ -133,7 +131,7 @@ fn batch_close_freezes_all_persistent_transfer_origins() {
     assert_eq!(file_targets.len(), 1);
     assert_eq!(
         file_targets[0].origin,
-        kerminal_application::transfers::TransferOrigin::WorkspaceFile(file_id)
+        kerminal_core::transfers::TransferOrigin::WorkspaceFile(file_id)
     );
 }
 
@@ -142,7 +140,7 @@ fn batch_close_freezes_all_persistent_transfer_origins() {
 /// @author kongweiguang
 #[test]
 fn file_workspace_close_uses_frozen_owner_and_aliases() {
-    use kerminal_application::transfers::TransferOrigin;
+    use kerminal_core::transfers::TransferOrigin;
 
     let owner = TabId::new();
     let alias = TabId::new();
@@ -213,9 +211,9 @@ fn close_guard_rejects_stale_generation_or_replaced_targets() {
         TransferCloseGuardDecision::Blocked(_)
     ));
     assert!(matches!(
-        transfer_close_guard_decision(Err(kerminal_application::AppError::cancelled(
-            "inspection failed",
-        ))),
+        transfer_close_guard_decision(Err(
+            kerminal_core::AppError::cancelled("inspection failed",)
+        )),
         TransferCloseGuardDecision::QueryFailed(_)
     ));
 }

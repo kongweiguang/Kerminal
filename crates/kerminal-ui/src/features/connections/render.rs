@@ -15,9 +15,9 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::connections::management::ManagedHost;
-use kerminal_application::preferences::VersionedProfile;
-use kerminal_domain::preferences::{ConfigurationMode, TerminalProfile};
+use kerminal_core::connections::management::ManagedHost;
+use kerminal_core::model::preferences::{ConfigurationMode, TerminalProfile};
+use kerminal_core::preferences::VersionedProfile;
 
 use crate::theme::ThemeTokens;
 use crate::ui_button::icon_button;

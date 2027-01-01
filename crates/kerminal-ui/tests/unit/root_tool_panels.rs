@@ -17,7 +17,14 @@ use gpui_kit::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, Render, TestAppContext, Window,
     base::TestSupportExt as _, div, prelude::*, px, size,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::RemoteShellDialect,
+    files::FileEndpoint,
+    identity::{HostId, PaneId, SessionId, TabId},
+    sessions::{LocalSessionTarget, SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
+    workspace::{SplitDirection, TerminalLayoutNode},
+};
+use kerminal_core::{
     AppError, AppResult,
     plugins::{
         ContentDescriptor, ContentTypeId, PluginDescriptor, PluginId, PluginRegistry,
@@ -32,13 +39,6 @@ use kerminal_application::{
         WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
         WorkspaceSessionPane, WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    connections::RemoteShellDialect,
-    files::FileEndpoint,
-    identity::{HostId, PaneId, SessionId, TabId},
-    sessions::{LocalSessionTarget, SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
-    workspace::{SplitDirection, TerminalLayoutNode},
 };
 
 use super::super::CenterPanel;
@@ -1735,7 +1735,8 @@ fn standard_paste_gestures_dispatch_once_to_the_focused_terminal(app: &mut TestA
             assert_eq!(root.status, Some("终端会话当前不可写入".into()));
 
             // When the focus is actively moved away by a user pressing Tab once, it should not revert to the previous focus state to prevent the system from reconnecting and taking back the focus.
-            if let kerminal_domain::sessions::SessionOwner::Ui { tab_id, pane_id } = &binding.owner
+            if let kerminal_core::model::sessions::SessionOwner::Ui { tab_id, pane_id } =
+                &binding.owner
             {
                 root.remember_reconnect_pane_focus_intent(
                     tab_id.clone(),
@@ -4089,7 +4090,7 @@ fn terminal_search_opens_via_ctrl_f_and_toggle_event_and_works_after_history_ret
     use crate::features::terminal_tools::{TerminalSearchEvent, TerminalToolsEvent};
     use crate::keybindings::KeybindingAction;
     use gpui_kit::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers};
-    use kerminal_application::preferences::SettingsSnapshot;
+    use kerminal_core::preferences::SettingsSnapshot;
     use kerminal_terminal::{
         engine::{TerminalEngine, TerminalLimits},
         snapshot::RenderSnapshotRequest,
@@ -4326,7 +4327,7 @@ fn terminal_search_opens_via_ctrl_f_and_toggle_event_and_works_after_history_ret
 /// @author kongweiguang
 #[gpui_kit::test]
 fn closing_unfocused_split_pane_search_does_not_steal_active_pane_focus(app: &mut TestAppContext) {
-    use kerminal_domain::workspace::SplitDirection;
+    use kerminal_core::model::workspace::SplitDirection;
     use kerminal_terminal::{
         engine::{TerminalEngine, TerminalLimits},
         snapshot::RenderSnapshotRequest,

@@ -7,11 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginSource;
+use kerminal_core::{
     AppError, AppResult, executor::ApplicationTaskExecutor, external_contributions::PreparedPlugin,
     plugin_runtime::PluginRuntimeService,
 };
-use kerminal_domain::plugins::PluginSource;
 use kerminal_plugin_host::boot::{BootPackageValidator, ProtocolBootValidator};
 use serde::Deserialize;
 use serde_json::{Value, json};

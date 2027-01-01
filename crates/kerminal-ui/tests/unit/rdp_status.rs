@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::{
     PublicErrorCode,
     connections::{RdpClientLifecycle, RdpLaunchStatus},
 };

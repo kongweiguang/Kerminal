@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{
+use kerminal_core::{
     connections::host_types::HostConfigurationCatalog, preferences::ConfigurationValidationScope,
 };
 use kerminal_storage::configuration::ConfigurationStore;

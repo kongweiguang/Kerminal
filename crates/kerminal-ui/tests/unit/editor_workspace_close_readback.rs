@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use kerminal_domain::files::FileEndpoint;
+use kerminal_core::model::files::FileEndpoint;
 use tokio_util::sync::CancellationToken;
 
 use super::{

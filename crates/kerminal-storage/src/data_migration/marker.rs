@@ -12,7 +12,7 @@ use std::{
     path::Path,
 };
 
-use kerminal_application::{AppError, AppResult, data_migration::DataMigrationBlocker};
+use kerminal_core::{AppError, AppResult, data_migration::DataMigrationBlocker};
 use serde::{Deserialize, Serialize};
 
 pub(super) const MARKER_FILE_NAME: &str = ".kerminal-format.toml";

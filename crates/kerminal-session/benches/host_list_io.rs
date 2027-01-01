@@ -19,10 +19,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::connections::management::{
-    HostManagementRepository, HostManagementService,
-};
-use kerminal_application::preferences::{ProfileRepository, SettingsRepository};
+use kerminal_core::connections::management::{HostManagementRepository, HostManagementService};
+use kerminal_core::preferences::{ProfileRepository, SettingsRepository};
 use kerminal_session::connections::management::HostConfigurationRepository;
 use kerminal_storage::{
     configuration::ConfigurationStore, configuration_changes::ConfigurationChangeWatcher,

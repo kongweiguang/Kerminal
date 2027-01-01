@@ -4,7 +4,7 @@
 
 use std::ops::Range;
 
-use kerminal_domain::files::editor::MAX_EDITOR_BYTES;
+use kerminal_core::model::files::editor::MAX_EDITOR_BYTES;
 use regex::{Captures, Regex, RegexBuilder};
 use tokio_util::sync::CancellationToken;
 

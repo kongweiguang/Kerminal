@@ -7,7 +7,7 @@ use std::{error::Error, io};
 use gpui_kit::{
     AnyWindowHandle, AsyncApp, Entity, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke,
 };
-use kerminal_application::sessions::{
+use kerminal_core::sessions::{
     UiSessionBinding, ZMODEM_INPUT_BUSY, ZmodemDecision, ZmodemDirection, ZmodemPhase,
 };
 use kerminal_ui::{AppServices, RootView};
@@ -134,7 +134,7 @@ pub(super) async fn run(
             tokio::fs::write(upload_path, b"kerminal-zmodem-upload")
                 .await
                 .map_err(|error| {
-                    kerminal_application::AppError::infrastructure_with_source(
+                    kerminal_core::AppError::infrastructure_with_source(
                         "无法创建验收上传文件",
                         error,
                     )
@@ -270,10 +270,7 @@ pub(super) async fn run(
         .executor
         .run(move |_| async move {
             tokio::fs::read(downloaded).await.map_err(|error| {
-                kerminal_application::AppError::infrastructure_with_source(
-                    "无法读取验收下载文件",
-                    error,
-                )
+                kerminal_core::AppError::infrastructure_with_source("无法读取验收下载文件", error)
             })
         })
         .await

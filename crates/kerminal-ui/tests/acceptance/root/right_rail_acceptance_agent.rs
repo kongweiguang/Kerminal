@@ -5,7 +5,13 @@
 use std::path::PathBuf;
 
 use gpui_kit::{Context, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::RemoteShellDialect,
+    identity::{AgentSessionId, HostId, PaneId, SessionId, TabId},
+    sessions::{LocalSessionTarget, SessionLifecycle, SessionOwner, SessionTarget},
+    workspace::SplitDirection,
+};
+use kerminal_core::{
     AppError, AppResult, PreferencesService,
     agents::{AgentHistoryMode, AgentSessionView},
     preferences::{
@@ -14,12 +20,6 @@ use kerminal_application::{
     },
     sessions::UiSessionBinding,
     workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab},
-};
-use kerminal_domain::{
-    connections::RemoteShellDialect,
-    identity::{AgentSessionId, HostId, PaneId, SessionId, TabId},
-    sessions::{LocalSessionTarget, SessionLifecycle, SessionOwner, SessionTarget},
-    workspace::SplitDirection,
 };
 use kerminal_terminal::snapshot::RenderSnapshot;
 use uuid::Uuid;
@@ -1279,7 +1279,7 @@ impl RootView {
     ) -> Result<
         (
             gpui_kit::Entity<crate::features::agents::AgentsPanel>,
-            kerminal_domain::agents::AgentTargetBinding,
+            kerminal_core::model::agents::AgentTargetBinding,
         ),
         String,
     > {

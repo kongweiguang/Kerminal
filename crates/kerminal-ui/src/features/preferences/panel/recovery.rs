@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::Context;
-use kerminal_application::configuration_directory::ConfigurationDirectoryKind;
+use kerminal_core::configuration_directory::ConfigurationDirectoryKind;
 
 use super::{PreferencesPanel, RecoveryDirectoryStatus};
 

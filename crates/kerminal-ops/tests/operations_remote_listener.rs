@@ -9,7 +9,15 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{ConnectionCapabilities, RemoteProtocol},
+    identity::HostId,
+    operations::{
+        ForwardEndpoint, ForwardKind, PortForwardConfig, ProxyApplyScope, ProxyProtocol,
+        RemoteAccessScope,
+    },
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         ConnectionIntent, ExecRequest, OpenSftpRequest, RemoteConnectionHandle,
@@ -19,14 +27,6 @@ use kerminal_application::{
     },
     operations::PortForwardRuntime,
     sessions::SessionTransport,
-};
-use kerminal_domain::{
-    connections::{ConnectionCapabilities, RemoteProtocol},
-    identity::HostId,
-    operations::{
-        ForwardEndpoint, ForwardKind, PortForwardConfig, ProxyApplyScope, ProxyProtocol,
-        RemoteAccessScope,
-    },
 };
 use kerminal_ops::operations::SshPortForwardRuntime;
 use tokio::{
@@ -120,7 +120,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         &self,
         _request: ExecRequest,
         _cancel: CancellationToken,
-    ) -> AppResult<kerminal_application::connections::CommandStreamHandle> {
+    ) -> AppResult<kerminal_core::connections::CommandStreamHandle> {
         Err(AppError::unsupported("测试不提供命令流"))
     }
 
@@ -129,7 +129,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         &self,
         _request: ShellScriptRequest,
         _cancel: CancellationToken,
-    ) -> AppResult<kerminal_application::connections::CommandStreamHandle> {
+    ) -> AppResult<kerminal_core::connections::CommandStreamHandle> {
         Err(AppError::unsupported("测试不提供 shell 命令"))
     }
 
@@ -314,7 +314,7 @@ async fn unexpected_remote_listener_end_remains_failure() {
 
     assert_eq!(
         *failure.borrow_and_update(),
-        Some(kerminal_application::PublicErrorCode::Infrastructure)
+        Some(kerminal_core::PublicErrorCode::Infrastructure)
     );
     assert!(
         handle

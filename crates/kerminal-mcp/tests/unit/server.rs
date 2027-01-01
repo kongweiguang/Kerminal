@@ -21,8 +21,8 @@ use super::join_server_task;
 /// loopback exemption.
 #[test]
 fn lan_auth_uses_real_peer_and_rejects_missing_wrong_or_duplicate_tokens() {
-    let token = kerminal_application::mcp_runtime::McpAccessToken::new(
-        kerminal_application::mcp_runtime::MCP_TOKEN_REFERENCE.to_owned(),
+    let token = kerminal_core::mcp_runtime::McpAccessToken::new(
+        kerminal_core::mcp_runtime::MCP_TOKEN_REFERENCE.to_owned(),
         zeroize::Zeroizing::new("synthetic-token".to_owned()),
     )
     .unwrap();

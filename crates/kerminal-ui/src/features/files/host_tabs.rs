@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::Context;
-use kerminal_domain::{files::FileEndpoint, identity::HostId};
+use kerminal_core::model::{files::FileEndpoint, identity::HostId};
 
 use super::transfer_refresh::{TransferRefreshScope, panel_needs_transfer_refresh};
 use super::{BrowserPanel, FilePaneSide, FilesPane};

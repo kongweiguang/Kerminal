@@ -4,7 +4,7 @@
 
 use ironrdp_core::{decode, encode_vec};
 use ironrdp_pdu::input::fast_path::{FastPathInputEvent, KeyboardFlags, SynchronizeFlags};
-use kerminal_application::connections::rdp_session::{
+use kerminal_core::connections::rdp_session::{
     RdpInputCommand, RdpMouseButton, RdpScancodeKind, RdpSpecialKeyCombo,
 };
 use kerminal_rdp::rdp_embedded::input::{

@@ -67,8 +67,8 @@ mod accepted_revision_gpui {
         Subscription, TestAppContext, VisualTestContext, Window, div,
     };
     use gpui_kit as gpui;
-    use kerminal_domain::identity::SessionId;
-    use kerminal_domain::sessions::TerminalSize;
+    use kerminal_core::model::identity::SessionId;
+    use kerminal_core::model::sessions::TerminalSize;
     use kerminal_terminal::engine::{TerminalEngine, TerminalLimits};
     use kerminal_terminal::snapshot::{
         RenderSnapshot, RenderSnapshotRequest, TerminalCursor, TerminalCursorShape, TerminalModes,

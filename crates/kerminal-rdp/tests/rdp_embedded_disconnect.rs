@@ -4,10 +4,10 @@
 
 use std::time::{Duration, Instant};
 
-use kerminal_application::connections::rdp_session::{
+use kerminal_core::connections::rdp_session::{
     RdpCloseReason, RdpSessionEvent, RdpSessionFactory, RdpSessionPhase, RdpSessionTarget,
 };
-use kerminal_domain::{connections::HostEndpoint, identity::HostId};
+use kerminal_core::model::{connections::HostEndpoint, identity::HostId};
 use kerminal_rdp::rdp_embedded::IronRdpSessionFactory;
 use tokio::{io::AsyncReadExt, net::TcpListener};
 use tokio_util::sync::CancellationToken;

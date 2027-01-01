@@ -2,14 +2,14 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{AppError, operations::PortForwardSnapshot};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{
         ForwardEndpoint, ForwardKind, PortForwardConfig, ProxyApplyScope, ProxyProtocol,
         RemoteAccessScope,
     },
 };
+use kerminal_core::{AppError, operations::PortForwardSnapshot};
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

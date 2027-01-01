@@ -4,13 +4,13 @@
 
 use std::collections::BTreeMap;
 
-use kerminal_application::workspace::{
-    WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceSessionPane,
-    WorkspaceSessionSnapshot, WorkspaceSessionTab,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, TabId},
     workspace::TerminalLayoutNode,
+};
+use kerminal_core::workspace::{
+    WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceSessionPane,
+    WorkspaceSessionSnapshot, WorkspaceSessionTab,
 };
 
 use crate::features::quick_open::model::workspace_entries;
@@ -182,7 +182,7 @@ fn workspace_subtitles_hide_machine_ids_and_omit_blank_cwd() {
 /// @author kongweiguang
 #[test]
 fn file_workspace_search_resolves_internal_paths_to_the_owner() {
-    use kerminal_application::workspace::{
+    use kerminal_core::workspace::{
         FileWorkspaceItem, FileWorkspaceState, WorkspaceFileAccess, WorkspaceFileSource,
         WorkspaceTargetRef,
     };

@@ -5,14 +5,14 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::commands::{
+    CommandWorkflow, CommandWorkflowStep, WorkflowListRequest, WorkflowScope,
+};
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::{
     AppError, AppResult,
     commands::{VersionedCommandDefinition, WorkflowRepository},
 };
-use kerminal_domain::commands::{
-    CommandWorkflow, CommandWorkflowStep, WorkflowListRequest, WorkflowScope,
-};
-use kerminal_domain::preferences::ConfigRevision;
 use serde::{Deserialize, Serialize};
 
 use super::catalog::{FileCommandCatalogRepository, document_id};
@@ -96,7 +96,7 @@ impl FileCommandCatalogRepository {
     ) -> AppResult<
         Option<(
             CommandWorkflow,
-            kerminal_domain::preferences::ConfigRevision,
+            kerminal_core::model::preferences::ConfigRevision,
         )>,
     > {
         let _lock = self.lock()?;
@@ -111,7 +111,7 @@ impl FileCommandCatalogRepository {
     ) -> AppResult<
         Option<(
             CommandWorkflow,
-            kerminal_domain::preferences::ConfigRevision,
+            kerminal_core::model::preferences::ConfigRevision,
         )>,
     > {
         let Some((source, revision)) = self.read_document(path)? else {
@@ -128,7 +128,7 @@ impl FileCommandCatalogRepository {
         let inputs = workflow
             .steps
             .iter()
-            .map(|step| kerminal_domain::commands::WorkflowStepInput {
+            .map(|step| kerminal_core::model::commands::WorkflowStepInput {
                 id: Some(step.id.clone()),
                 title: step.title.clone(),
                 command: step.command.clone(),
@@ -137,7 +137,7 @@ impl FileCommandCatalogRepository {
                 requires_confirmation: step.requires_confirmation,
             })
             .collect::<Vec<_>>();
-        kerminal_domain::commands::validate_workflow(
+        kerminal_core::model::commands::validate_workflow(
             &workflow.title,
             workflow.description.as_deref(),
             &workflow.tags,
@@ -409,7 +409,7 @@ fn validate_workflow_definition(workflow: &CommandWorkflow) -> AppResult<()> {
     let inputs = workflow
         .steps
         .iter()
-        .map(|step| kerminal_domain::commands::WorkflowStepInput {
+        .map(|step| kerminal_core::model::commands::WorkflowStepInput {
             id: Some(step.id.clone()),
             title: step.title.clone(),
             command: step.command.clone(),
@@ -418,7 +418,7 @@ fn validate_workflow_definition(workflow: &CommandWorkflow) -> AppResult<()> {
             requires_confirmation: step.requires_confirmation,
         })
         .collect::<Vec<_>>();
-    kerminal_domain::commands::validate_workflow(
+    kerminal_core::model::commands::validate_workflow(
         &workflow.title,
         workflow.description.as_deref(),
         &workflow.tags,

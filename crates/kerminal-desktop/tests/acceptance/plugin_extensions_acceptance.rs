@@ -15,7 +15,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, Keystroke, WindowOptions,
     component::TitleBar,
 };
-use kerminal_application::preferences::ThemeMode;
+use kerminal_core::preferences::ThemeMode;
 use kerminal_ui::{AppServices, QuitIntent, RootView, RootViewEvent};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -169,7 +169,7 @@ migration_contract = 5
 
 /// Missing or extra pending entries cannot pass; return only sorted authoritative identities so equal counts cannot hide replacement.
 fn validate_pending_install(
-    overview: &kerminal_application::extensions::ExtensionsOverview,
+    overview: &kerminal_core::extensions::ExtensionsOverview,
     expected: &[&str],
 ) -> Result<Vec<String>, io::Error> {
     let mut actual = overview

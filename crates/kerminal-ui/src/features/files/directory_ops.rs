@@ -5,8 +5,8 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{Context, base::VirtualListScrollHandle};
-use kerminal_application::AppResult;
-use kerminal_domain::files::{FileBookmark, FileEndpoint, FileEntry, FileEntryKind};
+use kerminal_core::AppResult;
+use kerminal_core::model::files::{FileBookmark, FileEndpoint, FileEntry, FileEntryKind};
 
 use crate::locale;
 
@@ -588,7 +588,7 @@ impl FilesPane {
     pub(super) fn apply_bookmark_result(
         &mut self,
         generation: u64,
-        target: kerminal_domain::files::BookmarkTarget,
+        target: kerminal_core::model::files::BookmarkTarget,
         side: usize,
         result: AppResult<Vec<FileBookmark>>,
         cx: &mut Context<Self>,

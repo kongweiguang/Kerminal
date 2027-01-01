@@ -616,7 +616,7 @@ pub(super) async fn mark_reader_exit(
             {
                 // EOF has been determined to represent the end of the pipeline. “Unsupported” can be safely downgraded to “drain” before explicitly closing the stream.
                 if let Err(error) = control.release_after_child_exit_until(deadline).await
-                    && error.public_code() != kerminal_application::PublicErrorCode::Unsupported
+                    && error.public_code() != kerminal_core::PublicErrorCode::Unsupported
                 {
                     tracing::debug!(
                         event = "LOCAL_PTY_NATURAL_RELEASE_RETRY_FAILED",

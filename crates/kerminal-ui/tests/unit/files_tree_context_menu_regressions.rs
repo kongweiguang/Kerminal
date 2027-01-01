@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::TestAppContext;
-use kerminal_domain::{files::FileEntryKind, identity::HostId};
+use kerminal_core::model::{files::FileEntryKind, identity::HostId};
 
 use super::*;
 use crate::features::files::{action_test_support as support, selection::SelectionGesture};

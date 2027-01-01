@@ -7,7 +7,8 @@
 
 use std::{error::Error, fmt, future::Future, path::Path, pin::Pin, sync::Arc, time::Duration};
 
-use kerminal_application::{
+use kerminal_core::model::{plugins::PluginId, preferences::ConfigurationMode};
+use kerminal_core::{
     AppError, AppResult, SessionService,
     commands::{
         CommandHistoryRepository, CommandSuggestionFeedbackRepository, CommandSuggestionProvider,
@@ -44,7 +45,6 @@ use kerminal_application::{
         TransferQueueOptions, TransferService,
     },
 };
-use kerminal_domain::{plugins::PluginId, preferences::ConfigurationMode};
 use kerminal_files::{
     JsonFileBookmarkRepository, LocalFileProvider, SftpFileProvider, SftpTransferBackend,
 };

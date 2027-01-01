@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kerminal_application::configuration_changes::{
+use kerminal_core::configuration_changes::{
     ConfigurationChangeMessage, ConfigurationChangeService, ConfigurationChangeSubscription,
 };
-use kerminal_application::preferences::ConfigurationRepository;
-use kerminal_domain::preferences::{ConfigDocumentPath, ConfigurationMode};
+use kerminal_core::model::preferences::{ConfigDocumentPath, ConfigurationMode};
+use kerminal_core::preferences::ConfigurationRepository;
 use kerminal_storage::configuration::ConfigurationStore;
 use kerminal_storage::configuration_changes::ConfigurationChangeWatcher;
 use tokio_util::sync::CancellationToken;
@@ -258,7 +258,7 @@ async fn snippet_read_access_does_not_loop_but_external_write_still_notifies() {
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
 async fn assert_configuration_watcher_quiet(
-    subscription: &mut kerminal_application::configuration_changes::ConfigurationChangeSubscription,
+    subscription: &mut kerminal_core::configuration_changes::ConfigurationChangeSubscription,
     duration: Duration,
 ) -> Result<(), String> {
     let cancellation = CancellationToken::new();
@@ -282,7 +282,7 @@ async fn assert_configuration_watcher_quiet(
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
 async fn wait_for_changed_configuration_path(
-    subscription: &mut kerminal_application::configuration_changes::ConfigurationChangeSubscription,
+    subscription: &mut kerminal_core::configuration_changes::ConfigurationChangeSubscription,
     expected_path: &str,
 ) -> Result<(), String> {
     let cancellation = CancellationToken::new();

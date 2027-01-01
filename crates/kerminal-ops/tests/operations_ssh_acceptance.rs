@@ -24,18 +24,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
-    connections::{CredentialResolver, RemoteConnectionService},
-    operations::{
-        CommandExecutionLimits, CommandExecutionResult, CommandExecutionTarget, CommandInvocation,
-        ContainerStageCleanupCapability, ContainerStageCleanupRequest, OperationsCommandExecutor,
-        OperationsCommandStream, OperationsService, ServerInfoQuery, ServerInfoTier,
-        TmuxCreateRequest,
-    },
-    preferences::ProfileRepository,
-    sessions::{SessionService, SessionTransportFactory},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{
         CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
         SshAuthentication, SshRoute,
@@ -46,6 +35,17 @@ use kerminal_domain::{
         ProxyProtocol, RemoteAccessScope, ServerInfoTarget, TmuxTarget,
     },
     sessions::{SessionOwner, TerminalSize},
+};
+use kerminal_core::{
+    connections::{CredentialResolver, RemoteConnectionService},
+    operations::{
+        CommandExecutionLimits, CommandExecutionResult, CommandExecutionTarget, CommandInvocation,
+        ContainerStageCleanupCapability, ContainerStageCleanupRequest, OperationsCommandExecutor,
+        OperationsCommandStream, OperationsService, ServerInfoQuery, ServerInfoTier,
+        TmuxCreateRequest,
+    },
+    preferences::ProfileRepository,
+    sessions::{SessionService, SessionTransportFactory},
 };
 use kerminal_ops::operations::{
     SshPortForwardRuntime, StructuredOperationsCommandExecutor, SystemServerInfoCollector,
@@ -349,7 +349,7 @@ impl TmuxCommandObserver {
     }
 
     /// Output status, byte structure, and finite hexadecimal prefix; does not print stderr or decode any session/path fields.
-    fn record(&self, result: &kerminal_application::AppResult<CommandExecutionResult>) {
+    fn record(&self, result: &kerminal_core::AppResult<CommandExecutionResult>) {
         const HEX_PREFIX_BYTES: usize = 96;
         match result {
             Ok(result) => {
@@ -397,7 +397,7 @@ impl OperationsCommandExecutor for TmuxObservingExecutor {
         invocation: CommandInvocation,
         limits: CommandExecutionLimits,
         cancel: CancellationToken,
-    ) -> kerminal_application::AppResult<CommandExecutionResult> {
+    ) -> kerminal_core::AppResult<CommandExecutionResult> {
         let observe = self.observer.matches(&target, &invocation);
         if observe {
             self.observer.capture_format_argument(&invocation);
@@ -417,7 +417,7 @@ impl OperationsCommandExecutor for TmuxObservingExecutor {
         input: Vec<u8>,
         limits: CommandExecutionLimits,
         cancel: CancellationToken,
-    ) -> kerminal_application::AppResult<CommandExecutionResult> {
+    ) -> kerminal_core::AppResult<CommandExecutionResult> {
         let observe = self.observer.matches(&target, &invocation);
         let result = self
             .inner
@@ -436,7 +436,7 @@ impl OperationsCommandExecutor for TmuxObservingExecutor {
         invocation: CommandInvocation,
         limits: CommandExecutionLimits,
         cancel: CancellationToken,
-    ) -> kerminal_application::AppResult<OperationsCommandStream> {
+    ) -> kerminal_core::AppResult<OperationsCommandStream> {
         self.inner
             .execute_stream(target, invocation, limits, cancel)
             .await
@@ -446,7 +446,7 @@ impl OperationsCommandExecutor for TmuxObservingExecutor {
     fn reserve_container_stage_cleanup(
         &self,
         request: ContainerStageCleanupRequest,
-    ) -> kerminal_application::AppResult<Arc<dyn ContainerStageCleanupCapability>> {
+    ) -> kerminal_core::AppResult<Arc<dyn ContainerStageCleanupCapability>> {
         self.inner.reserve_container_stage_cleanup(request)
     }
 
@@ -456,7 +456,7 @@ impl OperationsCommandExecutor for TmuxObservingExecutor {
     }
 
     /// During shutdown, we still need to wait for tasks that are currently in progress and those involving the staging owner, all of which use the actual executor.
-    async fn shutdown_until(&self, deadline: Instant) -> kerminal_application::AppResult<()> {
+    async fn shutdown_until(&self, deadline: Instant) -> kerminal_core::AppResult<()> {
         self.inner.shutdown_until(deadline).await
     }
 }
@@ -1495,7 +1495,7 @@ async fn verify_cancelled_tmux_attach(
                 .close_until(session.session_id, Instant::now() + Duration::from_secs(12))
                 .await?;
         }
-        Err(error) if error.public_code() == kerminal_application::PublicErrorCode::Cancelled => {}
+        Err(error) if error.public_code() == kerminal_core::PublicErrorCode::Cancelled => {}
         Err(error) => return Err(error.into()),
     }
 
@@ -1592,15 +1592,17 @@ async fn tmux_cli(
     fixture: &OperationsFixture,
     target: &TmuxTarget,
     arguments: Vec<String>,
-) -> Result<CommandExecutionResult, kerminal_application::AppError> {
-    let socket = target.socket_name.as_ref().ok_or_else(|| {
-        kerminal_application::AppError::invalid("tmux cleanup requires -L socket")
-    })?;
-    let host_id = target.host_id.clone().ok_or_else(|| {
-        kerminal_application::AppError::invalid("tmux cleanup requires SSH target")
-    })?;
+) -> Result<CommandExecutionResult, kerminal_core::AppError> {
+    let socket = target
+        .socket_name
+        .as_ref()
+        .ok_or_else(|| kerminal_core::AppError::invalid("tmux cleanup requires -L socket"))?;
+    let host_id = target
+        .host_id
+        .clone()
+        .ok_or_else(|| kerminal_core::AppError::invalid("tmux cleanup requires SSH target"))?;
     if !fixture.tmux_observer.authorizes_cleanup_target(target) {
-        return Err(kerminal_application::AppError::invalid(
+        return Err(kerminal_core::AppError::invalid(
             "tmux cleanup target does not match the captured fixture socket",
         ));
     }
@@ -1802,7 +1804,7 @@ async fn run_remote(
     host_id: &HostId,
     program: &str,
     arguments: Vec<String>,
-) -> Result<kerminal_application::operations::CommandExecutionResult, Box<dyn Error>> {
+) -> Result<kerminal_core::operations::CommandExecutionResult, Box<dyn Error>> {
     Ok(commands
         .execute(
             CommandExecutionTarget::Host(host_id.clone()),
@@ -1818,7 +1820,7 @@ async fn run_remote(
 
 /// Check the exit code of the remote probe. The error message does not include the original command output or connection configuration.
 fn ensure_remote_success(
-    result: &kerminal_application::operations::CommandExecutionResult,
+    result: &kerminal_core::operations::CommandExecutionResult,
     purpose: &str,
 ) -> Result<(), Box<dyn Error>> {
     if result.exit_code == Some(0) && !result.truncated {

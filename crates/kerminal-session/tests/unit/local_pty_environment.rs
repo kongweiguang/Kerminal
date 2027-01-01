@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_domain::{connections::RemoteShellDialect, sessions::LocalSessionTarget};
+use kerminal_core::model::{connections::RemoteShellDialect, sessions::LocalSessionTarget};
 
 use super::*;
 

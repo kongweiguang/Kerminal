@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{CommandEvent, ConnectionIntent, ExecRequest, RemoteConnectionService},
     operations::{
@@ -366,7 +366,7 @@ async fn pump_local_input(
 /// @author kongweiguang
 async fn run_remote(
     remote_connections: Arc<dyn RemoteConnectionService>,
-    host_id: kerminal_domain::identity::HostId,
+    host_id: kerminal_core::model::identity::HostId,
     invocation: CommandInvocation,
     limits: CommandExecutionLimits,
     channels: StreamWorkerChannels,
@@ -538,7 +538,7 @@ async fn run_remote(
 ///
 /// @author kongweiguang
 async fn pump_remote_input(
-    remote_input: kerminal_application::connections::CommandInputHandle,
+    remote_input: kerminal_core::connections::CommandInputHandle,
     input: &mut mpsc::Receiver<CommandStreamInputMessage>,
     cancellation: CancellationToken,
 ) -> AppResult<()> {

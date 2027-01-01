@@ -4,7 +4,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{ConflictPolicy, FileEndpoint, FileEntry, FileEntryKind, TransferKind},
     identity::HostId,
 };

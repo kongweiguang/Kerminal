@@ -14,7 +14,7 @@ use std::{
 };
 
 use gpui_kit::{ClipboardItem, Context, SharedString};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::rdp_session::{RdpClipboardContent, RdpInputCommand, RdpSessionPhase},
 };

@@ -4,10 +4,8 @@
 use super::*;
 use crate::boot::BootPackageError;
 use crate::layout::LayoutError;
-use kerminal_application::{
-    PublicErrorCode, extensions::CatalogIdentity, extensions::CatalogSource,
-};
-use kerminal_domain::plugins::{PluginBootPhase, PluginStoreState};
+use kerminal_core::model::plugins::{PluginBootPhase, PluginStoreState};
+use kerminal_core::{PublicErrorCode, extensions::CatalogIdentity, extensions::CatalogSource};
 use std::{
     collections::BTreeMap,
     sync::{
@@ -24,21 +22,20 @@ use tokio::{
 #[path = "plugin_install_recovery.rs"]
 mod recovery;
 
-/// Lightweight in-memory settings/state/vault doubles used while `configuration` and `vault`
-/// remain in `kerminal-infrastructure` during Wave 1. Wave 2 will re-point these tests at
-/// `kerminal_storage::{ConfigurationStore, VaultStore}`.
+/// Lightweight in-memory settings/state/vault doubles so plugin install flow unit tests stay fast
+/// and deterministic without coupling to on-disk `kerminal-storage` configuration/vault files.
 ///
 /// @author kongweiguang
 mod test_support {
     use async_trait::async_trait;
-    use kerminal_application::{
+    use kerminal_core::model::{plugins::PluginId, preferences::ConfigRevision};
+    use kerminal_core::{
         AppError, AppResult,
         plugin_settings::{
             PluginSecretRepository, PluginSettingsRepository, PluginStateRepository,
             StoredPluginSettings,
         },
     };
-    use kerminal_domain::{plugins::PluginId, preferences::ConfigRevision};
     use kerminal_storage::storage::StorageCoordinator;
     use serde_json::Value;
     use std::{
@@ -86,7 +83,7 @@ mod test_support {
 
         pub async fn write(
             &self,
-            _path: kerminal_domain::preferences::ConfigDocumentPath,
+            _path: kerminal_core::model::preferences::ConfigDocumentPath,
             raw: String,
             _expected: Option<ConfigRevision>,
         ) -> AppResult<ConfigRevision> {
@@ -2114,20 +2111,22 @@ async fn overview_collects_orphan_data_and_ignores_dev_reload_control_files() {
 }
 
 struct StubProcessStates {
-    states: Mutex<BTreeMap<PluginId, kerminal_domain::plugins::PluginRuntimeState>>,
-    events:
-        tokio::sync::broadcast::Sender<kerminal_application::plugin_ports::PluginProcessMessage>,
+    states: Mutex<BTreeMap<PluginId, kerminal_core::model::plugins::PluginRuntimeState>>,
+    events: tokio::sync::broadcast::Sender<kerminal_core::plugin_ports::PluginProcessMessage>,
 }
 
 #[async_trait]
 impl PluginProcessPort for StubProcessStates {
     fn register_host_router(
         &self,
-        _: std::sync::Weak<dyn kerminal_application::plugin_ports::PluginHostRouter>,
+        _: std::sync::Weak<dyn kerminal_core::plugin_ports::PluginHostRouter>,
     ) -> AppResult<()> {
         Ok(())
     }
-    fn state(&self, plugin: &PluginId) -> AppResult<kerminal_domain::plugins::PluginRuntimeState> {
+    fn state(
+        &self,
+        plugin: &PluginId,
+    ) -> AppResult<kerminal_core::model::plugins::PluginRuntimeState> {
         self.states
             .lock()
             .unwrap()
@@ -2161,8 +2160,7 @@ impl PluginProcessPort for StubProcessStates {
     }
     fn subscribe(
         &self,
-    ) -> tokio::sync::broadcast::Receiver<kerminal_application::plugin_ports::PluginProcessMessage>
-    {
+    ) -> tokio::sync::broadcast::Receiver<kerminal_core::plugin_ports::PluginProcessMessage> {
         self.events.subscribe()
     }
     async fn shutdown_until(&self, _: std::time::Instant) -> AppResult<()> {
@@ -2175,7 +2173,7 @@ impl PluginProcessPort for StubProcessStates {
 /// @author kongweiguang
 #[tokio::test]
 async fn delete_data_blocks_enabled_or_active_sidecar_and_oneshot_plugins() {
-    use kerminal_domain::plugins::PluginRuntimeState;
+    use kerminal_core::model::plugins::PluginRuntimeState;
 
     let (root, store, installer) = bare_installer();
     let sidecar_id = PluginId::parse("acme.sidecar").unwrap();
@@ -2272,7 +2270,7 @@ async fn install_rejects_plugin_with_active_dev_link() {
 /// @author kongweiguang
 #[tokio::test]
 async fn overview_discovers_and_cleans_settings_only_and_vault_only_orphan_data() {
-    use kerminal_domain::preferences::ConfigDocumentPath;
+    use kerminal_core::model::preferences::ConfigDocumentPath;
     use zeroize::Zeroizing;
 
     let root = tempfile::tempdir().unwrap();

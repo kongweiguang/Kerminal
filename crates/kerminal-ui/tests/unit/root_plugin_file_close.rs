@@ -5,14 +5,14 @@
 use super::*;
 use crate::features::workspace_tabs::WorkspaceTabEvent;
 use gpui_kit::{AnyView, App, Context, IntoElement, Render, Window, div};
-use kerminal_application::{
+use kerminal_core::model::files::{
+    BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FilePreview, FileRevision,
+    LineEnding, TextDocument, WriteTextRequest, WriteTextResult,
+};
+use kerminal_core::{
     files::{FileAccessProvider, FileBookmarkRepository, FileService, editor::FileEditorService},
     plugins::{PluginDescriptor, PluginId, PluginRegistryBuilder, ToolDescriptor, ToolId},
     preferences::ToolRailToolId,
-};
-use kerminal_domain::files::{
-    BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FilePreview, FileRevision,
-    LineEnding, TextDocument, WriteTextRequest, WriteTextResult,
 };
 use std::{
     sync::atomic::{AtomicUsize, Ordering},

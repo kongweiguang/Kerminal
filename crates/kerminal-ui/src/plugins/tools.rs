@@ -14,11 +14,11 @@ use gpui_kit::{
     AnyView, App, EntityId, Hsla, SharedString, Styled as _, Window, assets::IconName,
     component::Icon,
 };
-use kerminal_application::{
+use kerminal_core::model::identity::{HostId, TabId};
+use kerminal_core::{
     AppError, AppResult, plugins::PluginRegistry, preferences::ToolRailToolId,
     sessions::UiSessionBinding,
 };
-use kerminal_domain::identity::{HostId, TabId};
 
 #[path = "builtin_tools.rs"]
 mod builtin_tools;

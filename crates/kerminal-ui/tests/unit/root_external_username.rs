@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::platform::external_launch::{
+use kerminal_core::platform::external_launch::{
     ExternalLaunchRequest, ExternalLaunchSource, ExternalTargetDraft,
 };
 

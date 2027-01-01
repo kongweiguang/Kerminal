@@ -12,7 +12,12 @@ use gpui_kit::{
         select::{SelectEvent, SelectState},
     },
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::HostId,
+    preferences::{ConfigRevision, ConfigurationMode, TerminalProfile},
+    sessions::LocalSessionTarget,
+};
+use kerminal_core::{
     AppError, ProfileService, PublicErrorCode,
     connections::management::{
         CredentialCleanupStatus, HostDeletionReceipt, LocalHostDraft, LocalHostSaveRecoveryToken,
@@ -20,11 +25,6 @@ use kerminal_application::{
     },
     local_shells::LocalShellCandidate,
     preferences::{ProfileDraft, VersionedProfile},
-};
-use kerminal_domain::{
-    identity::HostId,
-    preferences::{ConfigRevision, ConfigurationMode, TerminalProfile},
-    sessions::LocalSessionTarget,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -253,7 +253,7 @@ impl SearchableListItem for LocalHostGroupOption {
 
 /// Keep ungrouped and invalidated-group hints for the Kit dropdown, while never automatically migrating old configs to other groups.
 fn local_host_group_options(
-    groups: &[kerminal_application::connections::management::HostGroup],
+    groups: &[kerminal_core::connections::management::HostGroup],
     selected: Option<&str>,
 ) -> Vec<LocalHostGroupOption> {
     let mut options = Vec::with_capacity(groups.len() + 2);

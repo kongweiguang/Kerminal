@@ -5,15 +5,15 @@
 use std::collections::BTreeMap;
 
 use gpui_kit::px;
-use kerminal_application::preferences::{
-    InterfaceDensity, SettingsSnapshot, ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId,
-    ToolbarItemId, ToolbarZone, WorkbenchLayoutSettings,
-};
-use kerminal_application::workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, TabId},
     workspace::{SplitDirection, TerminalLayoutNode},
 };
+use kerminal_core::preferences::{
+    InterfaceDensity, SettingsSnapshot, ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId,
+    ToolbarItemId, ToolbarZone, WorkbenchLayoutSettings,
+};
+use kerminal_core::workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab};
 
 use crate::root::workbench::{
     ToolRailPanelSlots, ToolRailPanelState, attached_dock_default_width,
@@ -1494,7 +1494,7 @@ fn cancelled_toolbar_drag_does_not_leak_into_subsequent_unrelated_drags(
     };
 
     use gpui_kit::{AppContext as _, Entity, WindowAppearance, assets::IconName};
-    use kerminal_application::preferences::{
+    use kerminal_core::preferences::{
         AppColorScheme, ThemeMode, ToolbarItemId, WorkbenchActionItemId,
     };
 

@@ -5,12 +5,12 @@
 use std::time::Duration;
 
 use gpui_kit::{AppContext as _, Context, Window};
-use kerminal_application::preferences::ToolRailToolId;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, PaneId, TabId},
     operations::ContainerTarget,
     sessions::{SessionOwner, SessionTarget},
 };
+use kerminal_core::preferences::ToolRailToolId;
 
 use crate::features::operations::{ContainerPanelContext, SidebarContainerReveal};
 

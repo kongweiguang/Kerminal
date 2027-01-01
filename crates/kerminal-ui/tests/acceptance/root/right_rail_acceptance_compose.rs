@@ -3,17 +3,17 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use kerminal_application::{
-    preferences::settings::ToolRailToolId,
-    workspace::{
-        WorkspaceFileAccess, WorkspaceFileSource, WorkspaceSessionTab, WorkspaceTargetRef,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, RemotePath},
     identity::{HostId, TabId},
     operations::ComposeProjectTarget,
     sessions::{SessionOwner, SessionTarget},
+};
+use kerminal_core::{
+    preferences::settings::ToolRailToolId,
+    workspace::{
+        WorkspaceFileAccess, WorkspaceFileSource, WorkspaceSessionTab, WorkspaceTargetRef,
+    },
 };
 
 use crate::features::operations::ContainerPanelContext;
@@ -355,7 +355,7 @@ impl RootView {
                 continue;
             }
             for item in &state.items {
-                if let kerminal_application::workspace::FileWorkspaceItem::Document {
+                if let kerminal_core::workspace::FileWorkspaceItem::Document {
                     id: item_id,
                     title,
                     path: target_path,

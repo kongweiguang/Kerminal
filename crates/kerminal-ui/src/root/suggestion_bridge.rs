@@ -164,7 +164,7 @@ impl RootView {
             }
             let result = executor
                 .run_cancellable(job.cancellation, move |cancellation| async move {
-                    let snapshot_result: kerminal_application::AppResult<_> = async {
+                    let snapshot_result: kerminal_core::AppResult<_> = async {
                         let snapshot = sessions
                             .request_shell_editing_snapshot(io_binding.clone(), cancellation)
                             .await?;
@@ -221,8 +221,9 @@ impl RootView {
                                 .snapshot_failed(generation, &binding, None);
                         }
                     }
-                    Ok((Err(kerminal_application::AppError::Invalid { context }), _))
-                        if context == kerminal_application::sessions::SHELL_EDITING_INPUT_TOO_LONG_CONTEXT =>
+                    Ok((Err(kerminal_core::AppError::Invalid { context }), _))
+                        if context
+                            == kerminal_core::sessions::SHELL_EDITING_INPUT_TOO_LONG_CONTEXT =>
                     {
                         root.terminal_command_suggestions
                             .snapshot_input_too_long(generation, &binding);
@@ -260,7 +261,7 @@ impl RootView {
         };
         let executor = self.services.executor.clone();
         let (updates, mut receiver) =
-            kerminal_application::commands::TerminalSuggestionProgressPublisher::channel();
+            kerminal_core::commands::TerminalSuggestionProgressPublisher::channel();
         cx.spawn(async move |this, cx| {
             while let Some(progress) = receiver.recv().await {
                 if this
@@ -391,7 +392,7 @@ impl RootView {
                     return;
                 };
                 if acceptance.activation
-                    == kerminal_domain::commands::CommandSuggestionActivation::OpenSnippetPanel
+                    == kerminal_core::model::commands::CommandSuggestionActivation::OpenSnippetPanel
                 {
                     let navigation_generation = self.surface_navigation_generation;
                     let window_handle = self.window_handle;

@@ -101,7 +101,7 @@ jobs:
               package["name"]: package["version"]
               for package in lock["package"]
               if package["name"] in {
-                  "kerminal-domain", "kerminal-application", "kerminal-terminal",
+                  "kerminal-core", "kerminal-terminal",
                   "kerminal-agent", "kerminal-files", "kerminal-ops",
                   "kerminal-platform", "kerminal-plugin-host",
                   "kerminal-rdp", "kerminal-session", "kerminal-storage",

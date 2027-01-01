@@ -12,20 +12,20 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{
+        DeleteTargetKind, DirectoryListing, FileEndpoint, FileEntry, FileEntryKind, FilePreview,
+        TextDocument, TransferKind, WriteTextRequest, WriteTextResult,
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     files::{
         FileAccessProvider, FileService,
         drag_manifest::{build_drag_manifest, validate_prepared_drag_manifest},
         drag_out::DragOutSource,
     },
-};
-use kerminal_domain::{
-    files::{
-        DeleteTargetKind, DirectoryListing, FileEndpoint, FileEntry, FileEntryKind, FilePreview,
-        TextDocument, TransferKind, WriteTextRequest, WriteTextResult,
-    },
-    identity::HostId,
 };
 use kerminal_files::{JsonFileBookmarkRepository, LocalFileProvider};
 use tokio_util::sync::CancellationToken;

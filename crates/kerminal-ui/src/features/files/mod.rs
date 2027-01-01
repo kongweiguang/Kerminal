@@ -36,7 +36,11 @@ pub(crate) use target_names::{FileTargetNameLookup, FileTargetNameState, SftpHos
 use std::{path::PathBuf, time::Instant};
 
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Window, component::input::InputState};
-use kerminal_application::{
+use kerminal_core::model::files::{
+    BookmarkTarget, FileBookmark, FileEndpoint, FileEntry, TransferSummary,
+};
+use kerminal_core::model::identity::HostId;
+use kerminal_core::{
     ApplicationTaskExecutor,
     files::FileService,
     platform::external_launch::ExternalTargetLease,
@@ -44,10 +48,6 @@ use kerminal_application::{
     sessions::UiSessionBinding,
     transfers::{TransferOrigin, TransferQueryScope, TransferRecoveryRecord, TransferService},
 };
-use kerminal_domain::files::{
-    BookmarkTarget, FileBookmark, FileEndpoint, FileEntry, TransferSummary,
-};
-use kerminal_domain::identity::HostId;
 pub(crate) use view_mode::FilesViewMode;
 use workspace_context::CompactFilesContext;
 pub(crate) use workspace_context::FileBrowserContextSnapshot;

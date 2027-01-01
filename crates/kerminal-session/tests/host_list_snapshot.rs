@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use kerminal_application::connections::management::HostManagementRepository;
+use kerminal_core::connections::management::HostManagementRepository;
 use kerminal_session::connections::management::HostConfigurationRepository;
 use kerminal_storage::configuration::ConfigurationStore;
 use tempfile::tempdir;

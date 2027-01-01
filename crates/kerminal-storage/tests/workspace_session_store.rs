@@ -4,7 +4,7 @@
 
 use std::{fs, path::PathBuf};
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, PublicErrorCode,
     workspace::{
         WorkspaceSessionDocument, WorkspaceSessionExpectedRevision, WorkspaceSessionLoad,
@@ -284,7 +284,7 @@ async fn session_without_version_is_invalid_and_never_clobbered() {
     assert_eq!(
         store.load(CancellationToken::new()).await.unwrap(),
         WorkspaceSessionLoad::Invalid {
-            reason: kerminal_application::workspace::WorkspaceSessionInvalidReason::InvalidSchema,
+            reason: kerminal_core::workspace::WorkspaceSessionInvalidReason::InvalidSchema,
         }
     );
     let revision = Sha256::digest(&session_bytes)

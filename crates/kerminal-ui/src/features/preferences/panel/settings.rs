@@ -13,11 +13,11 @@ use crate::features::preferences::{
     ConfigDraft, DraftSnapshot, DraftStatus, DraftTransitionError, validate_settings, validation,
 };
 use gpui_kit::{Context, PathPromptOptions, Window};
-use kerminal_application::{
+use kerminal_core::model::preferences::ConfigurationMode;
+use kerminal_core::{
     AppError, PublicErrorCode,
     preferences::{SettingsSnapshot, ToolRailSettings, VersionedSettings},
 };
-use kerminal_domain::preferences::ConfigurationMode;
 
 impl PreferencesPanel {
     /// When the browse operation is successful, the background setting will be enabled and the path will be written. If the cancel operation is performed, the value will not be changed, and the configuration submission will still be handled by the application.
@@ -1097,7 +1097,7 @@ fn parse_update<T: std::str::FromStr>(
 ///
 /// @author kongweiguang
 fn set_shortcut_binding(
-    preference: &mut kerminal_application::preferences::KeybindingPreference,
+    preference: &mut kerminal_core::preferences::KeybindingPreference,
     field: ShortcutBindingField,
     update: ShortcutBindingUpdate,
 ) {
@@ -1123,7 +1123,7 @@ fn set_shortcut_binding(
 ///
 /// @author kongweiguang
 fn shortcut_binding_matches(
-    preference: &kerminal_application::preferences::KeybindingPreference,
+    preference: &kerminal_core::preferences::KeybindingPreference,
     field: ShortcutBindingField,
     update: &ShortcutBindingUpdate,
 ) -> bool {
@@ -1148,7 +1148,7 @@ fn shortcut_binding_matches(
 ///
 /// @author kongweiguang
 fn shortcut_binding_error(
-    keybindings: &[kerminal_application::preferences::KeybindingPreference],
+    keybindings: &[kerminal_core::preferences::KeybindingPreference],
     action: &str,
     field: ShortcutBindingField,
     effective: &str,

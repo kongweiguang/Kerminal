@@ -11,11 +11,11 @@ use gpui_kit::{
     ClickEvent, Context, EventEmitter, IntoElement, Render, Window, component::button::Button, div,
     prelude::*, px,
 };
-use kerminal_application::sessions::{
+use kerminal_core::model::identity::{AgentSessionId, SessionId};
+use kerminal_core::sessions::{
     CommandBlockId, CommandBlockState, CommandBlockText, CommandBlockTextUnknownReason,
     CommandBlockUnknownReason,
 };
-use kerminal_domain::identity::{AgentSessionId, SessionId};
 
 use crate::theme::ThemeTokens;
 

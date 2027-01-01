@@ -7,17 +7,17 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{AgentProvider, AgentProviderSession, AgentSession, AgentSessionStatus},
+    identity::{AgentSessionId, SessionId},
+    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     agents::{
         AgentResumeCapability, AgentResumeRecovery, AgentResumeRecoveryStatus, AgentSessionView,
     },
     sessions::{SessionFilter, TerminalPalette},
-};
-use kerminal_domain::{
-    agents::{AgentProvider, AgentProviderSession, AgentSession, AgentSessionStatus},
-    identity::{AgentSessionId, SessionId},
-    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;

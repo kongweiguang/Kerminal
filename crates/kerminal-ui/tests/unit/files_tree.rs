@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{ContainerRuntime, RemotePath},
     identity::HostId,
 };

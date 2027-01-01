@@ -2,9 +2,9 @@
 
 use super::*;
 use crate::features::terminal_tools::TerminalToolsView;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::identity::{PaneId, TabId};
-use kerminal_domain::sessions::{SessionOwner, TerminalSize};
+use kerminal_core::model::identity::{PaneId, TabId};
+use kerminal_core::model::sessions::{SessionOwner, TerminalSize};
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::{
     RenderSnapshot, SelectionViewport, TerminalAttributes, TerminalColor, TerminalCursor,
     TerminalCursorShape, TerminalModes, TerminalPalette, TerminalRowWitness, TerminalRun,

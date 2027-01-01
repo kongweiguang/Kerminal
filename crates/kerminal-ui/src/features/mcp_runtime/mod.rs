@@ -5,7 +5,7 @@
 use std::{future::Future, sync::Arc, task::Poll, time::Duration};
 
 use gpui_kit::{Context, IntoElement, Render, Window};
-use kerminal_application::{
+use kerminal_core::{
     AppError, ApplicationTaskExecutor,
     mcp_runtime::{Instant, McpRuntimeControl, McpRuntimeSnapshot, McpRuntimeState},
 };

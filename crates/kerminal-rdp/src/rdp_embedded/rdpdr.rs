@@ -23,7 +23,7 @@ use ironrdp_rdpdr::{
     },
 };
 use ironrdp_svc::SvcMessage;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::management::{RdpDisplayOptions, RdpSharedFolder},
 };

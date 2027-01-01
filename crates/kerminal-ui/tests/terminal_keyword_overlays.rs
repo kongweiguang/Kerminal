@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use kerminal_application::preferences::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::model::sessions::TerminalSize;
+use kerminal_core::preferences::{
     TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule,
     TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle,
 };
-use kerminal_domain::identity::SessionId;
-use kerminal_domain::sessions::TerminalSize;
 use kerminal_terminal::snapshot::{
     RenderSnapshot, TerminalAttributes, TerminalColor, TerminalCursor, TerminalCursorShape,
     TerminalModes, TerminalPalette, TerminalPoint, TerminalRow, TerminalRun, TerminalStyle,

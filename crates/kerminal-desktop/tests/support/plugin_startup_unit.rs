@@ -12,7 +12,7 @@ use super::*;
 fn startup_host_api_reexports_application_authority() {
     assert_eq!(
         crate::plugins::startup::HOST_API,
-        kerminal_application::plugins::HOST_API_VERSION
+        kerminal_core::plugins::HOST_API_VERSION
     );
 }
 

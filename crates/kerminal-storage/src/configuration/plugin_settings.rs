@@ -4,14 +4,14 @@
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    plugins::PluginId,
+    preferences::{ConfigDocumentPath, ConfigRevision},
+};
+use kerminal_core::{
     AppError, AppResult,
     plugin_settings::{PluginSettingsRepository, StoredPluginSettings},
     preferences::ConfigurationRepository,
-};
-use kerminal_domain::{
-    plugins::PluginId,
-    preferences::{ConfigDocumentPath, ConfigRevision},
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;

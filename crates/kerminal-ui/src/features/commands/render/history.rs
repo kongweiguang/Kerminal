@@ -14,7 +14,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::commands::{CommandHistoryAvailability, CommandHistoryUnavailableReason};
+use kerminal_core::commands::{CommandHistoryAvailability, CommandHistoryUnavailableReason};
 
 use crate::theme::ThemeTokens;
 use crate::ui_button::icon_button;

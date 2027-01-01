@@ -14,19 +14,19 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult, PublicErrorCode,
-    sessions::{
-        CreateSessionRequest, SessionService, SessionTransport, SessionTransportControl,
-        SessionTransportFactory, SessionTransportOpenError, UiSessionBinding,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::RemoteShellDialect,
     identity::{HostId, PaneId, TabId},
     sessions::{
         SessionExitStatus, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
         SshSessionTarget, TerminalSize,
+    },
+};
+use kerminal_core::{
+    AppError, AppResult, PublicErrorCode,
+    sessions::{
+        CreateSessionRequest, SessionService, SessionTransport, SessionTransportControl,
+        SessionTransportFactory, SessionTransportOpenError, UiSessionBinding,
     },
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
@@ -488,7 +488,7 @@ async fn create_running_session(manager: &SessionManager) -> SessionInfo {
 /// @author kongweiguang
 async fn wait_for_session_lifecycle(
     manager: &SessionManager,
-    session_id: &kerminal_domain::identity::SessionId,
+    session_id: &kerminal_core::model::identity::SessionId,
     lifecycle: SessionLifecycle,
 ) -> SessionInfo {
     timeout(Duration::from_secs(2), async {

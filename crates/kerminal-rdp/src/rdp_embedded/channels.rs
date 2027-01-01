@@ -6,9 +6,7 @@ use ironrdp_displaycontrol::{client::DisplayControlClient, pdu::DisplayControlMo
 use ironrdp_dvc::DrdynvcClient;
 use ironrdp_rdpsnd::client::{NoopRdpsndBackend, Rdpsnd};
 use ironrdp_session::ActiveStage;
-use kerminal_application::{
-    AppError, AppResult, connections::rdp_session::normalize_rdp_dimensions,
-};
+use kerminal_core::{AppError, AppResult, connections::rdp_session::normalize_rdp_dimensions};
 
 use super::dvc_channel::DvcChannel;
 

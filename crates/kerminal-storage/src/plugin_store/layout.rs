@@ -14,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_domain::plugins::{PluginFingerprint, PluginId};
+use kerminal_core::model::plugins::{PluginFingerprint, PluginId};
 use sha2::{Digest, Sha256};
 
 use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};

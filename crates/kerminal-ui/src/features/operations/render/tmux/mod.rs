@@ -21,8 +21,8 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_application::operations::TmuxCapability;
-use kerminal_domain::operations::TmuxSession;
+use kerminal_core::model::operations::TmuxSession;
+use kerminal_core::operations::TmuxCapability;
 
 use super::super::TmuxDetailState;
 use super::{

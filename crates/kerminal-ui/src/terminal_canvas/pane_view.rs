@@ -17,9 +17,9 @@ use gpui_kit::{
     Context, ElementId, Entity, FocusHandle, IntoElement, Render, SharedString, WeakEntity, Window,
     div, prelude::*,
 };
-use kerminal_application::preferences::TerminalRightClickBehavior;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::identity::{PaneId, SessionId};
+use kerminal_core::model::identity::{PaneId, SessionId};
+use kerminal_core::preferences::TerminalRightClickBehavior;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::{RenderSnapshot, TerminalPoint};
 
 use super::external_files::ExternalFileDropHandler;

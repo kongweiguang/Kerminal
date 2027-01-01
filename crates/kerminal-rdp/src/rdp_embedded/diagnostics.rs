@@ -16,7 +16,7 @@ use ironrdp_pdu::rdp::{
     },
 };
 use ironrdp_session::GracefulDisconnectReason;
-use kerminal_application::{AppError, PublicErrorCode, connections::rdp_session::RdpCloseReason};
+use kerminal_core::{AppError, PublicErrorCode, connections::rdp_session::RdpCloseReason};
 
 const NETWORK_INTERRUPTED: &str = "RDP 连接已中断，请检查网络后重试";
 // SSPI 0.23 does not provide a named constant for the STATUS_ACCESS_DENIED status in Windows.

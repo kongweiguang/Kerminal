@@ -16,8 +16,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::{Bounds, Hsla, Path, Pixels, Point, ShapedLine, SharedString, point, px, size};
-use kerminal_application::preferences::TerminalFontWeight;
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::preferences::TerminalFontWeight;
 use kerminal_terminal::snapshot::{
     TerminalCursorCell, TerminalCursorShape, TerminalPalette, TerminalRgb, TerminalRow,
     TerminalRun, TerminalSelection,

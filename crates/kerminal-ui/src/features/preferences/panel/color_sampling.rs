@@ -5,7 +5,7 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{Context, Entity, Window, component::color_picker::ColorPickerState};
-use kerminal_application::preferences::color_sampler::{ColorSampleOutcome, ScreenColorSampler};
+use kerminal_core::preferences::color_sampler::{ColorSampleOutcome, ScreenColorSampler};
 
 use crate::primitives::RequestGate;
 

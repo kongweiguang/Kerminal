@@ -4,8 +4,8 @@
 
 use std::collections::HashMap;
 
-use kerminal_application::preferences::SettingsSnapshot;
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::preferences::SettingsSnapshot;
 
 use super::{allows_clipboard_write, expire_visual_bell};
 

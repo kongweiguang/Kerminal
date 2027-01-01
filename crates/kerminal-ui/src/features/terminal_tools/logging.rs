@@ -13,10 +13,10 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::sessions::logging::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::logging::{
     SessionLogFailureReason, SessionLogFormat, SessionLogState,
 };
-use kerminal_domain::identity::SessionId;
 
 use crate::theme::ThemeTokens;
 use crate::ui_button::icon_button;

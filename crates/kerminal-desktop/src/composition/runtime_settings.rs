@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use kerminal_application::{
+use kerminal_core::model::preferences::ConfigurationMode;
+use kerminal_core::{
     SessionService,
     configuration_changes::{ConfigurationChangeMessage, ConfigurationChangeService},
     platform::{DesktopNotificationService, external_launch::ExternalLaunchService},
@@ -17,7 +18,6 @@ use kerminal_application::{
     },
     transfers::SftpTransferPolicyStore,
 };
-use kerminal_domain::preferences::ConfigurationMode;
 use kerminal_ops::commands::RemoteSuggestionPolicy;
 use tokio_util::sync::CancellationToken;
 

@@ -274,7 +274,7 @@ async fn rdp_cliprdr_protocol_drop_ack_and_fail() {
 #[tokio::test]
 async fn rdp_cliprdr_protocol_non_windows_rejects_local_file_copy_early() {
     use ironrdp_cliprdr::backend::CliprdrBackend;
-    use kerminal_application::PublicErrorCode;
+    use kerminal_core::PublicErrorCode;
 
     assert!(!cliprdr::TextClipboardBackend::supports_file_clipboard());
     assert!(

@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, external_contributions::PreparedPlugin, plugins::HOST_API_VERSION,
 };
 use kerminal_plugin_protocol::Platform;

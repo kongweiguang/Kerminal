@@ -2,13 +2,11 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::sessions::{
-    UiSessionBinding, ZmodemDirection, ZmodemPhase, ZmodemStatus,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::{UiSessionBinding, ZmodemDirection, ZmodemPhase, ZmodemStatus};
 
 use super::ZmodemUiState;
 

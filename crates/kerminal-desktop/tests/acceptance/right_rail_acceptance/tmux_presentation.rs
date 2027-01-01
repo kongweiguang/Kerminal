@@ -6,7 +6,7 @@ use std::{error::Error, io};
 
 use gpui::{InputEvent, MouseMoveEvent};
 use gpui_kit::{AnyWindowHandle, AsyncApp, Entity};
-use kerminal_domain::identity::HostId;
+use kerminal_core::model::identity::HostId;
 use kerminal_ui::RootView;
 
 use super::{

@@ -5,15 +5,15 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, ElementId, Window};
-use kerminal_application::operations::ManagedPortForwardSnapshot;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{
         ForwardEndpoint, ForwardKind, ForwardState, PortForwardConfig, ProxyApplyScope,
         ProxyProtocol, RemoteAccessScope,
     },
 };
+use kerminal_core::operations::ManagedPortForwardSnapshot;
+use kerminal_core::sessions::UiSessionBinding;
 
 use super::{
     OperationsSection, OperationsView, forms::ForwardBindScope, proxy_panel::ProxyCurrentSession,

@@ -14,18 +14,18 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_application::{
+use kerminal_core::model::commands::{
+    SnippetCatalogItem, SnippetCatalogOrigin, SnippetDefaultAction, SnippetDefinition,
+    SnippetPreferenceKey, SnippetRisk, SnippetUsageAction, SnippetUsageRecordRequest,
+    SnippetVariable, SnippetVariableKind, SnippetVariableRenderStrategy,
+};
+use kerminal_core::{
     ApplicationTaskExecutor, PublicErrorCode,
     commands::{
         SnippetRenderResult, SnippetRunHistory, direct_snippet_catalog_command,
         direct_snippet_command,
     },
     sessions::UiSessionBinding,
-};
-use kerminal_domain::commands::{
-    SnippetCatalogItem, SnippetCatalogOrigin, SnippetDefaultAction, SnippetDefinition,
-    SnippetPreferenceKey, SnippetRisk, SnippetUsageAction, SnippetUsageRecordRequest,
-    SnippetVariable, SnippetVariableKind, SnippetVariableRenderStrategy,
 };
 use regex::Regex;
 use tokio_util::sync::CancellationToken;
@@ -99,7 +99,7 @@ pub(super) async fn record_snippet_usage_best_effort<Build, Usage>(
     build: Build,
 ) where
     Build: FnOnce() -> Usage + Send + 'static,
-    Usage: Future<Output = kerminal_application::AppResult<()>> + Send + 'static,
+    Usage: Future<Output = kerminal_core::AppResult<()>> + Send + 'static,
 {
     let _ = executor.run(move |_| build()).await;
 }
@@ -1331,7 +1331,7 @@ impl CommandsView {
         mut rendered: SnippetRenderResult,
         key: Option<SnippetPreferenceKey>,
         binding: UiSessionBinding,
-        service: Arc<kerminal_application::commands::SnippetExecutionService>,
+        service: Arc<kerminal_core::commands::SnippetExecutionService>,
         cx: &mut Context<Self>,
     ) {
         if self.snippet_terminal_fill_blocked()

@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_domain::plugins::PluginId;
+use kerminal_core::model::plugins::PluginId;
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::{
@@ -422,7 +422,7 @@ fn source_state_normalizes_default_and_derives_isolated_cache_names() {
         .err()
         .expect("ftp rejected")
         .public_code(),
-        kerminal_application::PublicErrorCode::Invalid
+        kerminal_core::PublicErrorCode::Invalid
     );
     let long = format!("https://example.com/{}", "a".repeat(2048));
     assert_eq!(
@@ -430,7 +430,7 @@ fn source_state_normalizes_default_and_derives_isolated_cache_names() {
             .err()
             .expect("too long")
             .public_code(),
-        kerminal_application::PublicErrorCode::Invalid
+        kerminal_core::PublicErrorCode::Invalid
     );
 }
 
@@ -459,7 +459,7 @@ async fn custom_source_id_is_bounded_and_identity_binds_actual_url() {
                 .persist(&source, &cache(source_id, 2, false))
                 .expect_err("invalid source id")
                 .public_code(),
-            kerminal_application::PublicErrorCode::Invalid
+            kerminal_core::PublicErrorCode::Invalid
         );
     }
     let cached = client
@@ -546,7 +546,7 @@ async fn same_sequence_new_content_refreshes_and_changes_identity() {
             .await
             .expect_err("stale selection")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert!(client.cached_matching(second.identity()).await.is_ok());
 
@@ -560,7 +560,7 @@ async fn same_sequence_new_content_refreshes_and_changes_identity() {
             .await
             .expect_err("stale selection")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 }
 
@@ -592,7 +592,7 @@ async fn source_switch_isolates_caches_and_rejects_old_identity() {
             .await
             .expect_err("old source identity")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 
     let identity_b = client
@@ -627,7 +627,7 @@ async fn source_switch_isolates_caches_and_rejects_old_identity() {
             .await
             .expect_err("other source identity")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 
     assert_eq!(
@@ -635,7 +635,7 @@ async fn source_switch_isolates_caches_and_rejects_old_identity() {
             .set_source_url("https://user:pass@example.com/catalog.json")
             .expect_err("invalid switch")
             .public_code(),
-        kerminal_application::PublicErrorCode::Invalid
+        kerminal_core::PublicErrorCode::Invalid
     );
     assert_eq!(
         client.source_url(),
@@ -666,14 +666,14 @@ async fn corrupt_cache_reports_error_and_blocks_overwrite() {
             .await
             .expect_err("corrupt cache must fail")
             .public_code(),
-        kerminal_application::PublicErrorCode::Invalid
+        kerminal_core::PublicErrorCode::Invalid
     );
     assert_eq!(
         client
             .persist(&source, &cache("fixture", 2, false))
             .expect_err("corrupt cache blocks persist")
             .public_code(),
-        kerminal_application::PublicErrorCode::Invalid
+        kerminal_core::PublicErrorCode::Invalid
     );
     assert_eq!(
         fs::read(&path).expect("cache remains"),
@@ -730,7 +730,7 @@ fn catalog_and_asset_urls_use_shared_contract() {
                 .persist(&source, &cache_with_assets("fixture", 2, &[url]))
                 .expect_err("bad asset url")
                 .public_code(),
-            kerminal_application::PublicErrorCode::Invalid
+            kerminal_core::PublicErrorCode::Invalid
         );
     }
     assert!(
@@ -749,7 +749,7 @@ fn catalog_and_asset_urls_use_shared_contract() {
             )
             .expect_err("bad readme url")
             .public_code(),
-        kerminal_application::PublicErrorCode::Invalid
+        kerminal_core::PublicErrorCode::Invalid
     );
 }
 
@@ -874,7 +874,7 @@ async fn cancellation_during_pending_fetch_stays_cancelled() {
         result
             .expect_err("cancel during pending fetch")
             .public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
     assert_eq!(
         client
@@ -933,7 +933,7 @@ async fn stale_fallback_yields_to_ready_cancellation() {
         .expect_err("ready cancellation must win the fallback");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
     assert_eq!(
         client
@@ -974,7 +974,7 @@ async fn cancellation_during_read_beats_read_error_and_stale_success() {
         .expect_err("mid-read cancellation must beat the read error");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
 
     let cancellation = CancellationToken::new();
@@ -991,7 +991,7 @@ async fn cancellation_during_read_beats_read_error_and_stale_success() {
         .expect_err("mid-read cancellation must beat stale success");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
     assert_eq!(
         client
@@ -1045,7 +1045,7 @@ async fn settle_refresh_keeps_commit_success_and_unknown_outcome_out_of_fallback
             .expect_err("unknown outcome must never become stale success");
         assert_eq!(
             error.public_code(),
-            kerminal_application::PublicErrorCode::OutcomeUnknown
+            kerminal_core::PublicErrorCode::OutcomeUnknown
         );
         assert!(std::error::Error::source(&error).is_some());
     }
@@ -1064,10 +1064,7 @@ async fn settle_refresh_keeps_commit_success_and_unknown_outcome_out_of_fallback
         )
         .await
         .expect_err("fallback without cache returns the original error");
-    assert_eq!(
-        error.public_code(),
-        kerminal_application::PublicErrorCode::Invalid
-    );
+    assert_eq!(error.public_code(), kerminal_core::PublicErrorCode::Invalid);
 }
 
 /// If the persistence task becomes disconnected, it must be reported with an unknown result. It should not fall back into the cache.
@@ -1092,7 +1089,7 @@ async fn lost_persist_task_reports_unknown_outcome_instead_of_stale_fallback() {
     let mapped = super::persist_result_lost(join_error);
     assert_eq!(
         mapped.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     assert!(std::error::Error::source(&mapped).is_some());
 
@@ -1103,7 +1100,7 @@ async fn lost_persist_task_reports_unknown_outcome_instead_of_stale_fallback() {
     let mapped = super::persist_result_lost(join_error);
     assert_eq!(
         mapped.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
 
     assert_eq!(
@@ -1147,7 +1144,7 @@ async fn refresh_during_source_switch_does_not_pollute_new_source() {
         result
             .expect_err("switch during refresh must conflict")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert_eq!(client.source_url(), url_b);
     assert!(
@@ -1177,7 +1174,7 @@ async fn readme_switch_during_cache_read_conflicts_instead_of_missing_cache() {
             .await
             .expect_err("old source has no cache")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 }
 
@@ -1203,7 +1200,7 @@ async fn readme_switch_during_cache_read_conflicts_instead_of_missing_entry() {
             .await
             .expect_err("old source has no such entry")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 }
 
@@ -1227,7 +1224,7 @@ async fn readme_switch_during_cache_read_skips_old_readme_fetch() {
             .await
             .expect_err("old readme must not be fetched")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 }
 
@@ -1260,7 +1257,7 @@ fn blocked_replacement_preserves_staging_for_unknown_commit() {
         .expect_err("blocked replacement");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     let platform = std::error::Error::source(&error)
         .and_then(std::error::Error::source)

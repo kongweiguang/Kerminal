@@ -7,18 +7,18 @@
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::RemoteShellDialect,
+    identity::{HostId, PaneId, TabId},
+    sessions::{SessionExitStatus, SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
+};
+use kerminal_core::{
     AppResult,
     sessions::{
         CreateSessionRequest, PlainTextSnapshotRequest, SessionService, SessionTransport,
         SessionTransportControl, SessionTransportFactory, SessionTransportOpenError,
         UiSessionBinding, ZmodemDecision, ZmodemDirection, ZmodemPhase,
     },
-};
-use kerminal_domain::{
-    connections::RemoteShellDialect,
-    identity::{HostId, PaneId, TabId},
-    sessions::{SessionExitStatus, SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::{process::Command, sync::Notify, time::Instant};
@@ -206,7 +206,7 @@ async fn wait_status(
     manager: &SessionManager,
     binding: &UiSessionBinding,
     predicate: impl Fn(ZmodemPhase) -> bool,
-) -> kerminal_application::sessions::ZmodemStatus {
+) -> kerminal_core::sessions::ZmodemStatus {
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
             if let Some(status) = manager

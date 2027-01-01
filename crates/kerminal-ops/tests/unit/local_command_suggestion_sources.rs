@@ -4,8 +4,8 @@
 
 use std::{path::Path, process::Command};
 
-use kerminal_application::AppError;
-use kerminal_domain::commands::{
+use kerminal_core::AppError;
+use kerminal_core::model::commands::{
     CommandHistoryTarget, CommandSuggestionRequest, SuggestionProviderKind, SuggestionQueryMode,
 };
 use tokio_util::sync::CancellationToken;

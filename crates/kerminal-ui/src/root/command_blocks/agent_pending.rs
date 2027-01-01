@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_domain::identity::{AgentSessionId, SessionId, TabId};
+use kerminal_core::model::identity::{AgentSessionId, SessionId, TabId};
 
 use crate::features::agents::{
     AgentPendingSend, AgentPendingSendPreview, AgentSendHistoryMetadata, AgentSendOutcome,

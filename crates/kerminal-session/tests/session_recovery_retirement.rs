@@ -17,21 +17,21 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::RemoteShellDialect,
+    identity::{PaneId, TabId},
+    sessions::{
+        LocalSessionTarget, SessionExitStatus, SessionInfo, SessionLifecycle, SessionOwner,
+        SessionTarget, TerminalSize,
+    },
+};
+use kerminal_core::{
     AppError, AppResult,
     sessions::{
         CreateSessionRequest, RenderSnapshotRequest, ScrollRequest, SessionService,
         SessionTransport, SessionTransportControl, SessionTransportFactory,
         SessionTransportOpenError, TerminalSearchRequest, UiSessionBinding,
         UiTerminalSearchRequest,
-    },
-};
-use kerminal_domain::{
-    connections::RemoteShellDialect,
-    identity::{PaneId, TabId},
-    sessions::{
-        LocalSessionTarget, SessionExitStatus, SessionInfo, SessionLifecycle, SessionOwner,
-        SessionTarget, TerminalSize,
     },
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
@@ -541,9 +541,8 @@ async fn failed_close_from_failed_lifecycle_retains_read_only_history_until_retr
                     max_matches: 8,
                 },
                 selected_match: None,
-                viewport:
-                    kerminal_application::sessions::UiTerminalSearchViewport::PreserveViewport,
-                commit_gate: kerminal_application::sessions::UiTerminalSearchCommitGate::new(),
+                viewport: kerminal_core::sessions::UiTerminalSearchViewport::PreserveViewport,
+                commit_gate: kerminal_core::sessions::UiTerminalSearchCommitGate::new(),
             },
             CancellationToken::new(),
         )

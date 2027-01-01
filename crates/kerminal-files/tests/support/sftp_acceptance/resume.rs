@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant as WallClockInstant},
 };
 
-use kerminal_application::AppError;
-use kerminal_domain::files::{ConflictPolicy, FileEndpoint, TransferKind, TransferStatus};
+use kerminal_core::AppError;
+use kerminal_core::model::files::{ConflictPolicy, FileEndpoint, TransferKind, TransferStatus};
 use sha2::{Digest, Sha256};
 use tokio::time::{sleep, timeout};
 

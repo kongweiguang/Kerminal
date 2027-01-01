@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui_kit::{KeyContext, Keystroke};
-use kerminal_application::preferences::KeybindingPreference;
+use kerminal_core::preferences::KeybindingPreference;
 
 use super::plugin_commands::{
     PluginCommand, PluginCommandAction, PluginCommandId, PluginShortcutIssue,

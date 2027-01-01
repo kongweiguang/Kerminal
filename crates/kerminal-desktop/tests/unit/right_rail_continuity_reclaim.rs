@@ -7,8 +7,8 @@
 
 use std::{collections::BTreeSet, error::Error, io};
 
-use kerminal_application::{AppError, AppResult, PublicErrorCode};
-use kerminal_domain::{identity::SessionId, sessions::SessionLifecycle};
+use kerminal_core::model::{identity::SessionId, sessions::SessionLifecycle};
+use kerminal_core::{AppError, AppResult, PublicErrorCode};
 
 use super::{
     ContinuityConvergenceStep, ContinuityResources, ContinuitySessionIdentity, b_reuses_closed_a2,
@@ -83,7 +83,7 @@ fn lifecycle_and_metadata_presence_must_agree() {
             .expect_err("inconsistent observation must fail");
         assert_eq!(
             error.public_code(),
-            kerminal_application::PublicErrorCode::Conflict
+            kerminal_core::PublicErrorCode::Conflict
         );
     }
 }

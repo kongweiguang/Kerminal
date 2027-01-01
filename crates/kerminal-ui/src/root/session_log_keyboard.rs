@@ -3,16 +3,16 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Entity, WeakEntity, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, SessionId, TabId},
+    sessions::{LocalSessionTarget, SessionOwner, SessionTarget, SshSessionTarget},
+};
+use kerminal_core::{
     AppError,
     sessions::{
         UiSessionBinding,
         logging::{SessionLogExportRequest, SessionLogFormat, SessionLogState},
     },
-};
-use kerminal_domain::{
-    identity::{PaneId, SessionId, TabId},
-    sessions::{LocalSessionTarget, SessionOwner, SessionTarget, SshSessionTarget},
 };
 
 use crate::features::{
@@ -201,39 +201,39 @@ impl RootView {
             let callback_binding = expected_binding.clone();
             let callback_request = request.clone();
             let task = cx.spawn(async move |root, cx| {
-                let result: kerminal_application::AppResult<(
-                    Option<SessionLogState>,
-                    Option<String>,
-                )> = executor
-                    .run(move |cancellation| async move {
-                        if let Some(binding) = expected_binding.as_ref() {
-                            let context = sessions
-                                .terminal_command_context(request_session_id.clone())
-                                .await?;
-                            if context.session_id != binding.session_id
-                                || context.owner != binding.owner
-                                || context.session_generation != binding.session_generation
+                let result: kerminal_core::AppResult<(Option<SessionLogState>, Option<String>)> =
+                    executor
+                        .run(move |cancellation| async move {
+                            if let Some(binding) = expected_binding.as_ref() {
+                                let context = sessions
+                                    .terminal_command_context(request_session_id.clone())
+                                    .await?;
+                                if context.session_id != binding.session_id
+                                    || context.owner != binding.owner
+                                    || context.session_generation != binding.session_generation
+                                {
+                                    return Err(AppError::conflict(
+                                        "终端已重连，请重新执行录制操作",
+                                    ));
+                                }
+                            }
+                            match logs
+                                .stop(cancellation.clone(), request_session_id.clone())
+                                .await
                             {
-                                return Err(AppError::conflict("终端已重连，请重新执行录制操作"));
+                                Ok(state) => Ok((Some(state), None)),
+                                Err(error) => {
+                                    let message = error.public_message().to_owned();
+                                    let state = if !cancellation.is_cancelled() {
+                                        logs.state(cancellation, request_session_id).await.ok()
+                                    } else {
+                                        None
+                                    };
+                                    Ok((state, Some(message)))
+                                }
                             }
-                        }
-                        match logs
-                            .stop(cancellation.clone(), request_session_id.clone())
-                            .await
-                        {
-                            Ok(state) => Ok((Some(state), None)),
-                            Err(error) => {
-                                let message = error.public_message().to_owned();
-                                let state = if !cancellation.is_cancelled() {
-                                    logs.state(cancellation, request_session_id).await.ok()
-                                } else {
-                                    None
-                                };
-                                Ok((state, Some(message)))
-                            }
-                        }
-                    })
-                    .await;
+                        })
+                        .await;
 
                 let _ = root.update(cx, |root, cx| {
                     if !root.terminal_tools_runtime.is_current(&callback_request) {
@@ -364,15 +364,13 @@ impl RootView {
             let result = executor
                 .run(move |cancel| async move {
                     if cancel.is_cancelled() {
-                        return Err(kerminal_application::AppError::cancelled(
-                            "导出终端输出已取消",
-                        ));
+                        return Err(kerminal_core::AppError::cancelled("导出终端输出已取消"));
                     }
                     let content = sessions
                         .export_terminal_text_ui(query_binding, MAX_TERMINAL_EXPORT_BYTES)
                         .await?;
                     if content.trim().is_empty() {
-                        return Err(kerminal_application::AppError::invalid(
+                        return Err(kerminal_core::AppError::invalid(
                             "当前终端暂无可导出的输出内容",
                         ));
                     }

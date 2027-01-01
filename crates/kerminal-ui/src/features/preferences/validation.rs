@@ -10,7 +10,7 @@ use crate::keybindings::{
     CompiledKeybindings, KeybindingAction, KeybindingDiagnosticKind,
     KeybindingPlatform as RuntimeKeybindingPlatform,
 };
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     KeybindingPreference, KeybindingScope, ProfileDraft, SettingsSnapshot,
 };
 
@@ -386,8 +386,8 @@ pub fn validate_settings(draft: &SettingsDraft, platform: KeyboardPlatform) -> V
         });
     }
     let rules = &draft.terminal.keyword_highlights.rules;
-    if rules.len() > kerminal_application::preferences::MAX_KEYWORD_HIGHLIGHT_RULES {
-        let limit = kerminal_application::preferences::MAX_KEYWORD_HIGHLIGHT_RULES;
+    if rules.len() > kerminal_core::preferences::MAX_KEYWORD_HIGHLIGHT_RULES {
+        let limit = kerminal_core::preferences::MAX_KEYWORD_HIGHLIGHT_RULES;
         issues.push(keyword_issue(
             &format!("关键词高亮规则最多保存 {limit} 条。"),
             &format!("At most {limit} keyword highlight rules can be saved."),
@@ -427,7 +427,7 @@ pub fn validate_settings(draft: &SettingsDraft, platform: KeyboardPlatform) -> V
                 ));
             }
         }
-        if rule.style == kerminal_application::preferences::TerminalKeywordHighlightStyle::Custom
+        if rule.style == kerminal_core::preferences::TerminalKeywordHighlightStyle::Custom
             && rule.custom_colors.as_ref().is_none_or(|colors| {
                 !has_keyword_color(&colors.light) || !has_keyword_color(&colors.dark)
             })
@@ -600,9 +600,7 @@ fn is_hex_color(value: &str) -> bool {
 }
 
 /// A custom theme requires at least one valid color for coverage purposes.
-fn has_keyword_color(
-    pair: &kerminal_application::preferences::TerminalKeywordHighlightColorPair,
-) -> bool {
+fn has_keyword_color(pair: &kerminal_core::preferences::TerminalKeywordHighlightColorPair) -> bool {
     pair.foreground
         .as_ref()
         .is_some_and(|value| is_hex_color(value))

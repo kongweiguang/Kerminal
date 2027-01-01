@@ -8,8 +8,8 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::AppError;
-use kerminal_domain::{
+use kerminal_core::AppError;
+use kerminal_core::model::{
     identity::HostId,
     sessions::{SessionExitStatus, SessionOwner, SessionTarget},
 };
@@ -140,8 +140,8 @@ impl AutoReconnectPolicy {
         let transport_failure_inside_retry_cycle = context.attempts_started > 0
             && matches!(
                 context.failure.public_code(),
-                kerminal_application::PublicErrorCode::Timeout
-                    | kerminal_application::PublicErrorCode::Infrastructure
+                kerminal_core::PublicErrorCode::Timeout
+                    | kerminal_core::PublicErrorCode::Infrastructure
             );
         if !context.failure.is_retryable_remote_disconnect()
             && !transport_failure_inside_retry_cycle

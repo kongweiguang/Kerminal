@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 use super::{
     CLOSE_OPERATION_TIMEOUT, PendingRusshCleanup, RusshCleanupReservation, RusshPeerSession,

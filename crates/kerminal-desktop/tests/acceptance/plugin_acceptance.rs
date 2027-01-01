@@ -27,7 +27,8 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_application::{
+use kerminal_core::model::identity::{HostId, TabId};
+use kerminal_core::{
     AppError, AppResult,
     connections::host_types::{
         HostConfigurationCatalog, HostConfigurationCodec, HostConfigurationType, HostTypeProvider,
@@ -38,7 +39,6 @@ use kerminal_application::{
         PluginId, PluginRegistry, PluginRegistryBuilder, ToolDescriptor, ToolId,
     },
 };
-use kerminal_domain::identity::{HostId, TabId};
 use kerminal_storage::configuration::host_configuration_catalog;
 use kerminal_ui::plugins::{
     content::{
@@ -1134,12 +1134,9 @@ async fn exercise_commands_mounting(
     let mut states = vec![first];
     capture_frame(cx, window, &output.join("commands-center.png")).await?;
     for (name, mode) in [
-        ("light", kerminal_application::preferences::ThemeMode::Light),
-        ("dark", kerminal_application::preferences::ThemeMode::Dark),
-        (
-            "system",
-            kerminal_application::preferences::ThemeMode::System,
-        ),
+        ("light", kerminal_core::preferences::ThemeMode::Light),
+        ("dark", kerminal_core::preferences::ThemeMode::Dark),
+        ("system", kerminal_core::preferences::ThemeMode::System),
     ] {
         window.update(cx, |_, _, app| {
             root.update(app, |root, cx| {
@@ -1376,7 +1373,7 @@ async fn wait_persisted_content(
     services: &AppServices,
     tab_id: &str,
 ) -> Result<(), Box<dyn Error>> {
-    use kerminal_application::workspace::{WorkspaceSessionLoad, WorkspaceSessionTab};
+    use kerminal_core::workspace::{WorkspaceSessionLoad, WorkspaceSessionTab};
     let sessions = services
         .workspace_sessions
         .clone()

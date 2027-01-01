@@ -185,9 +185,7 @@ impl SessionService for SessionManager {
     ) -> AppResult<Option<(SessionLifecycle, Option<TerminalCommandContext>)>> {
         let session = match self.session(&session_id).await {
             Ok(session) => session,
-            Err(error)
-                if error.public_code() == kerminal_application::PublicErrorCode::NotFound =>
-            {
+            Err(error) if error.public_code() == kerminal_core::PublicErrorCode::NotFound => {
                 return Ok(None);
             }
             Err(error) => return Err(error),
@@ -209,7 +207,7 @@ impl SessionService for SessionManager {
     async fn shell_editing_availability(
         &self,
         binding: UiSessionBinding,
-    ) -> AppResult<kerminal_application::sessions::ShellEditingAvailability> {
+    ) -> AppResult<kerminal_core::sessions::ShellEditingAvailability> {
         let session = self.session(&binding.session_id).await?;
         Ok(editing_runtime::availability(&session, &binding).await)
     }
@@ -221,7 +219,7 @@ impl SessionService for SessionManager {
         &self,
         binding: UiSessionBinding,
         cancellation: CancellationToken,
-    ) -> AppResult<kerminal_application::sessions::ShellEditingSnapshot> {
+    ) -> AppResult<kerminal_core::sessions::ShellEditingSnapshot> {
         let session = self.session(&binding.session_id).await?;
         editing_runtime::request(session, binding, cancellation).await
     }
@@ -231,10 +229,10 @@ impl SessionService for SessionManager {
     /// @author kongweiguang
     async fn append_shell_editing_suffix(
         &self,
-        snapshot: kerminal_application::sessions::ShellEditingSnapshot,
+        snapshot: kerminal_core::sessions::ShellEditingSnapshot,
         suffix: String,
         cancellation: CancellationToken,
-    ) -> AppResult<kerminal_application::sessions::ShellEditingSnapshot> {
+    ) -> AppResult<kerminal_core::sessions::ShellEditingSnapshot> {
         let session = self.session(&snapshot.binding.session_id).await?;
         editing_runtime::append(session, snapshot, suffix, cancellation).await
     }

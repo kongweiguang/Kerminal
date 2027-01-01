@@ -30,8 +30,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use kerminal_application::extensions::{CatalogPlugin, ExtensionsOverview, InstalledPluginView};
-use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
+use kerminal_core::extensions::{CatalogPlugin, ExtensionsOverview, InstalledPluginView};
+use kerminal_core::model::plugins::{PluginId, PluginInstallStatus};
 use std::collections::BTreeSet;
 
 /// Fix the scroll bar layer at the edge of the viewport, to prevent GPUI from moving it along with

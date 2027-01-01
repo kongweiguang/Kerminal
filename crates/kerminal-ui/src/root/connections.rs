@@ -5,22 +5,22 @@
 use gpui_kit::{
     AppContext as _, Context, Entity, PathPromptOptions, Window, component::WindowExt as _,
 };
-use kerminal_application::{
-    AppError, AppResult,
-    connections::RdpClientLifecycle,
-    platform::external_launch::{ExternalLaunchIntent, ExternalRoutedTarget},
-    workspace::{
-        WorkspaceMachineStatus, WorkspacePaneMode, WorkspacePinnedContainer, WorkspaceSessionPane,
-        WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::RemoteProtocol,
     files::{ContainerRuntime, FileEndpoint, RemotePath},
     identity::{HostId, PaneId, TabId},
     operations::{ContainerSummary, ContainerTarget},
     sessions::{
         ContainerSessionTarget, SessionTarget, SshInitialCommand, SshSessionTarget, TerminalSize,
+    },
+};
+use kerminal_core::{
+    AppError, AppResult,
+    connections::RdpClientLifecycle,
+    platform::external_launch::{ExternalLaunchIntent, ExternalRoutedTarget},
+    workspace::{
+        WorkspaceMachineStatus, WorkspacePaneMode, WorkspacePinnedContainer, WorkspaceSessionPane,
+        WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
     },
 };
 
@@ -1537,7 +1537,7 @@ fn handle_external_ssh_terminal(
 pub(super) fn open_external_sftp_after_connect(
     root: &mut RootView,
     pane_id: &PaneId,
-    session_id: &kerminal_domain::identity::SessionId,
+    session_id: &kerminal_core::model::identity::SessionId,
     generation: u64,
     window: &mut Window,
     cx: &mut Context<RootView>,
@@ -2104,14 +2104,10 @@ fn existing_container_session_target(
 /// @author kongweiguang
 fn workspace_container_runtime(
     runtime: ContainerRuntime,
-) -> kerminal_application::workspace::WorkspaceContainerRuntime {
+) -> kerminal_core::workspace::WorkspaceContainerRuntime {
     match runtime {
-        ContainerRuntime::Docker => {
-            kerminal_application::workspace::WorkspaceContainerRuntime::Docker
-        }
-        ContainerRuntime::Podman => {
-            kerminal_application::workspace::WorkspaceContainerRuntime::Podman
-        }
+        ContainerRuntime::Docker => kerminal_core::workspace::WorkspaceContainerRuntime::Docker,
+        ContainerRuntime::Podman => kerminal_core::workspace::WorkspaceContainerRuntime::Podman,
     }
 }
 

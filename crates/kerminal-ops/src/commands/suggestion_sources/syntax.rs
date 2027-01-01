@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::connections::RemoteShellKind;
+use kerminal_core::connections::RemoteShellKind;
 
 /// Known shells use bounded syntax scanning; unknown shells only accept tokens safe to insert bare across parsers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

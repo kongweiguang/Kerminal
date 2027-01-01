@@ -17,7 +17,7 @@ use super::{
     workspace_tab_event_targets, workspace_tab_track_width_budget,
 };
 use gpui_kit::{Bounds, SharedString, point, px, size};
-use kerminal_domain::identity::TabId;
+use kerminal_core::model::identity::TabId;
 use std::cell::Cell;
 
 /// The actual viewport builder must be compressible and capable of independent cropping. Fixed
@@ -509,14 +509,14 @@ fn group_color_presets_keep_complete_palette_order() {
         colors,
         vec![
             None,
-            Some(kerminal_application::workspace::WorkspaceTabGroupColor::Blue),
-            Some(kerminal_application::workspace::WorkspaceTabGroupColor::Pink),
-            Some(kerminal_application::workspace::WorkspaceTabGroupColor::Purple),
-            Some(kerminal_application::workspace::WorkspaceTabGroupColor::Mint),
-            Some(kerminal_application::workspace::WorkspaceTabGroupColor::Amber),
-            Some(kerminal_application::workspace::WorkspaceTabGroupColor::Teal),
-            Some(kerminal_application::workspace::WorkspaceTabGroupColor::Orange),
-            Some(kerminal_application::workspace::WorkspaceTabGroupColor::Gray),
+            Some(kerminal_core::workspace::WorkspaceTabGroupColor::Blue),
+            Some(kerminal_core::workspace::WorkspaceTabGroupColor::Pink),
+            Some(kerminal_core::workspace::WorkspaceTabGroupColor::Purple),
+            Some(kerminal_core::workspace::WorkspaceTabGroupColor::Mint),
+            Some(kerminal_core::workspace::WorkspaceTabGroupColor::Amber),
+            Some(kerminal_core::workspace::WorkspaceTabGroupColor::Teal),
+            Some(kerminal_core::workspace::WorkspaceTabGroupColor::Orange),
+            Some(kerminal_core::workspace::WorkspaceTabGroupColor::Gray),
         ]
     );
 }
@@ -599,9 +599,8 @@ fn interleaved_sections_preserve_ungrouped_positions_and_group_step_bounds() {
 /// @author kongweiguang
 #[test]
 fn custom_group_color_tint_and_hex_conversion_roundtrip() {
-    let color =
-        kerminal_application::workspace::WorkspaceTabGroupColor::parse_custom_hex("#22C55E")
-            .expect("valid hex color");
+    let color = kerminal_core::workspace::WorkspaceTabGroupColor::parse_custom_hex("#22C55E")
+        .expect("valid hex color");
     let expected: gpui_kit::Hsla = gpui_kit::rgb(0x22c55e).into();
     assert_eq!(hsla_to_custom_hex(expected), "#22c55e");
     assert_eq!(color.custom_rgb(), Some(0x22c55e));
@@ -2393,7 +2392,7 @@ mod workspace_tabs_gpui_chrome {
     /// @author kongweiguang
     #[gpui::test]
     fn create_terminal_click_survives_a_frame_between_press_and_release(cx: &mut TestAppContext) {
-        use kerminal_application::preferences::ThemeMode;
+        use kerminal_core::preferences::ThemeMode;
 
         for (count, mode) in [
             (0, ThemeMode::Light),

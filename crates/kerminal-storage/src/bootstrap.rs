@@ -4,7 +4,7 @@
 
 use std::{error::Error, fmt, path::Path, sync::Arc};
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::host_types::HostConfigurationCatalog,
     data_migration::{

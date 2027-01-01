@@ -19,11 +19,11 @@ use gpui_kit::{
     AnyWindowHandle, AsyncApp, Entity, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent,
 };
-use kerminal_application::preferences::{ProfileDraft, ToolRailToolId};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{CommandHistoryListRequest, CommandHistorySource, CommandHistoryTarget},
     identity::{PaneId, SessionId},
 };
+use kerminal_core::preferences::{ProfileDraft, ToolRailToolId};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 

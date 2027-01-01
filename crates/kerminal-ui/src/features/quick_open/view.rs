@@ -15,17 +15,17 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::{
-    AppError,
-    commands::{CommandHistoryAvailability, CommandsService},
-    preferences::ToolRailToolId,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::AgentSessionStatus,
     commands::{
         CommandHistoryListRequest, SnippetCatalogListRequest, SnippetRisk, WorkflowListRequest,
     },
     connections::RemoteProtocol,
+};
+use kerminal_core::{
+    AppError,
+    commands::{CommandHistoryAvailability, CommandsService},
+    preferences::ToolRailToolId,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -259,8 +259,8 @@ impl QuickOpenView {
                             view.source_status = statuses;
                         }
                         Err(error)
-                            if error.public_code()
-                                == kerminal_application::PublicErrorCode::Cancelled => {}
+                            if error.public_code() == kerminal_core::PublicErrorCode::Cancelled => {
+                        }
                         Err(error) => {
                             view.source_status = vec![QuickOpenSourceStatus::Error(
                                 error.public_message().to_owned(),
@@ -894,7 +894,7 @@ async fn append_command_catalogs(
     let insertion_target = context.terminal.as_ref().filter(|target| {
         target.context.prompt_line_empty
             && target.context.availability
-                == kerminal_application::sessions::TerminalCommandAvailability::Available
+                == kerminal_core::sessions::TerminalCommandAvailability::Available
             && target.binding.session_id == target.context.session_id
             && target.binding.owner == target.context.owner
             && target.binding.session_generation == target.context.session_generation
@@ -958,19 +958,19 @@ async fn append_command_catalogs(
             }
             CommandHistoryAvailability::Unavailable { reason } => {
                 let (zh, en) = match reason {
-                    kerminal_application::commands::CommandHistoryUnavailableReason::UnsupportedSchemaVersion(_) => {
+                    kerminal_core::commands::CommandHistoryUnavailableReason::UnsupportedSchemaVersion(_) => {
                         ("命令历史数据库版本不受支持", "Command history is unavailable")
                     }
-                    kerminal_application::commands::CommandHistoryUnavailableReason::CorruptDatabase => {
+                    kerminal_core::commands::CommandHistoryUnavailableReason::CorruptDatabase => {
                         ("命令历史数据库已损坏", "Command history is unavailable")
                     }
-                    kerminal_application::commands::CommandHistoryUnavailableReason::StorageUnavailable => {
+                    kerminal_core::commands::CommandHistoryUnavailableReason::StorageUnavailable => {
                         ("命令历史存储不可用", "Command history is unavailable")
                     }
-                    kerminal_application::commands::CommandHistoryUnavailableReason::BackupFailed => {
+                    kerminal_core::commands::CommandHistoryUnavailableReason::BackupFailed => {
                         ("命令历史安全备份失败", "Command history is unavailable")
                     }
-                    kerminal_application::commands::CommandHistoryUnavailableReason::StorageLockUnavailable => {
+                    kerminal_core::commands::CommandHistoryUnavailableReason::StorageLockUnavailable => {
                         ("命令历史存储锁不可用", "Command history is unavailable")
                     }
                 };

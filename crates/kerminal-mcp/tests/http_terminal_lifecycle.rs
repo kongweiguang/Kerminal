@@ -11,7 +11,16 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope},
+    identity::{AgentSessionId, PaneId, SessionId, TabId},
+    preferences::{ConfigRevision, TerminalProfile},
+    sessions::{
+        LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
+        TerminalSize,
+    },
+};
+use kerminal_core::{
     AppError, AppResult,
     agents::{AgentResumeCapability, AgentSessionView},
     plugins::PluginRegistryBuilder,
@@ -25,15 +34,6 @@ use kerminal_application::{
         SessionService, SessionSubscription, ShellCommandOutcome, ShellCommandRequest,
         TerminalInputEvent, TerminalPalette, TerminalSearchRequest, TerminalSearchResult,
         TerminalSelection, UiCommandLineRequest,
-    },
-};
-use kerminal_domain::{
-    agents::{AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope},
-    identity::{AgentSessionId, PaneId, SessionId, TabId},
-    preferences::{ConfigRevision, TerminalProfile},
-    sessions::{
-        LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
-        TerminalSize,
     },
 };
 use kerminal_mcp::{McpServer, McpServerConfig, McpServices};
@@ -272,8 +272,8 @@ async fn http_origin_policy_allows_native_clients_and_rejects_untrusted_headers(
 /// for the existing Agent.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn lan_listener_authenticates_real_network_connections() {
-    let token = kerminal_application::mcp_runtime::McpAccessToken::new(
-        kerminal_application::mcp_runtime::MCP_TOKEN_REFERENCE.to_owned(),
+    let token = kerminal_core::mcp_runtime::McpAccessToken::new(
+        kerminal_core::mcp_runtime::MCP_TOKEN_REFERENCE.to_owned(),
         zeroize::Zeroizing::new("isolated-synthetic-token".to_owned()),
     )
     .unwrap();
@@ -1302,7 +1302,7 @@ impl SessionService for FakeSessionService {
     /// The fake transport does not fabricate local child process PID or OSC 133 state, keeping the
     /// metadata contract consistent with test facts.
     async fn runtime_metadata(&self, session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
-        use kerminal_domain::connections::RemoteShellDialect;
+        use kerminal_core::model::connections::RemoteShellDialect;
         self.sessions
             .lock()
             .await
@@ -1346,7 +1346,7 @@ impl SessionService for FakeSessionService {
     async fn submit_ui_command_line(
         &self,
         _request: UiCommandLineRequest,
-    ) -> AppResult<kerminal_application::sessions::TerminalCommandContext> {
+    ) -> AppResult<kerminal_core::sessions::TerminalCommandContext> {
         Err(AppError::unsupported(
             "test fake does not implement visible UI command-line submission",
         ))
@@ -1434,7 +1434,7 @@ impl SessionService for FakeSessionService {
     /// @author kongweiguang
     async fn scroll_ui(
         &self,
-        _binding: kerminal_application::sessions::UiSessionBinding,
+        _binding: kerminal_core::sessions::UiSessionBinding,
         _request: ScrollRequest,
     ) -> AppResult<()> {
         Err(AppError::unsupported("test UI-bound scroll"))
@@ -1506,7 +1506,7 @@ impl SessionService for FakeSessionService {
     async fn subscribe(&self, _session_id: SessionId) -> AppResult<SessionSubscription> {
         let (_sender, receiver) = watch::channel(SessionChange {
             revision: 0,
-            kind: kerminal_application::sessions::SessionChangeKind::Output,
+            kind: kerminal_core::sessions::SessionChangeKind::Output,
         });
         Ok(SessionSubscription::from_receiver(receiver))
     }

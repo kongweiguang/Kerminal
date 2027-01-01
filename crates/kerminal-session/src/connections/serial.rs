@@ -16,21 +16,21 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::SessionId,
+    sessions::{
+        SerialDataBits, SerialDisplayOptions, SerialFlowControl, SerialLineControl,
+        SerialLineEnding, SerialParity, SerialSessionTarget, SerialStopBits, SessionExitStatus,
+        SessionTarget, TerminalSize,
+    },
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{SerialPortDescriptor, SerialPortRepository},
     sessions::{
         SerialDebugControl, SerialDebugRegistry, SerialDebugSnapshot, SessionOpenCleanupOwner,
         SessionTransport, SessionTransportControl, SessionTransportFactory,
         SessionTransportOpenError,
-    },
-};
-use kerminal_domain::{
-    identity::SessionId,
-    sessions::{
-        SerialDataBits, SerialDisplayOptions, SerialFlowControl, SerialLineControl,
-        SerialLineEnding, SerialParity, SerialSessionTarget, SerialStopBits, SessionExitStatus,
-        SessionTarget, TerminalSize,
     },
 };
 use tokio::{

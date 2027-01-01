@@ -15,7 +15,7 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::AppContext as _;
-use kerminal_application::{
+use kerminal_core::{
     AppResult,
     sessions::{SessionChange, SessionChangeKind, SessionSubscription, UiSessionBinding},
     workspace::{
@@ -25,14 +25,14 @@ use kerminal_application::{
 };
 use tokio_util::sync::CancellationToken;
 
-use kerminal_application::workspace::{
-    WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceSessionPane,
-    WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, PaneId, SessionId, TabId},
     sessions::{LocalSessionTarget, SessionOwner, SessionTarget, TerminalSize},
     workspace::{SplitDirection, TerminalLayoutNode},
+};
+use kerminal_core::workspace::{
+    WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceSessionPane,
+    WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
 };
 use kerminal_terminal::snapshot::{
     RenderSnapshot, TerminalCursor, TerminalCursorShape, TerminalModes, TerminalPalette,
@@ -44,7 +44,7 @@ use crate::keybindings::{
     KeybindingPlatform,
 };
 use gpui_kit::{KeyContext, Keystroke, TestAppContext};
-use kerminal_application::preferences::SettingsSnapshot;
+use kerminal_core::preferences::SettingsSnapshot;
 
 use super::{
     RootView, RootViewEvent,
@@ -840,7 +840,7 @@ fn coordinated_update_retains_identity_and_cancel_releases_guard(app: &mut TestA
             events.borrow_mut().push(event.clone())
         })
     });
-    let update_id = kerminal_application::updates::DownloadedUpdateId::new();
+    let update_id = kerminal_core::updates::DownloadedUpdateId::new();
     let intent = QuitIntent::RestartForUpdate {
         version: "0.4.9".to_owned(),
     };
@@ -883,7 +883,7 @@ fn delegated_update_failure_retries_the_original_install(app: &mut TestAppContex
             events.borrow_mut().push(event.clone())
         })
     });
-    let update_id = kerminal_application::updates::DownloadedUpdateId::new();
+    let update_id = kerminal_core::updates::DownloadedUpdateId::new();
     let center = visual.update(|window, app| {
         root.update(app, |root, cx| {
             root.pending_update_install = Some(super::UpdateInstallRequest {
@@ -1008,7 +1008,7 @@ fn unsent_broadcast_draft_blocks_window_transfer(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn running_agent_panel_blocks_its_tab_transfer(app: &mut TestAppContext) {
     use crate::features::agents::test_support::{FixtureAgentService, fixture_agent_view};
-    use kerminal_domain::agents::AgentSessionScope;
+    use kerminal_core::model::agents::AgentSessionScope;
     let (snapshot, tab_id, _) = split_workspace();
     let mut agent_view = fixture_agent_view();
     agent_view.session.scope = Some(AgentSessionScope::Tab {
@@ -1152,7 +1152,7 @@ fn secondary_sidebar_toggle_is_window_local_and_isolated_from_primary_layout_upd
 fn secondary_window_seeds_initial_settings_without_clobbering_global_locale(
     app: &mut TestAppContext,
 ) {
-    use kerminal_application::preferences::{InterfaceLanguage, ThemeMode};
+    use kerminal_core::preferences::{InterfaceLanguage, ThemeMode};
 
     struct LocaleRestoreGuard(String);
     impl Drop for LocaleRestoreGuard {

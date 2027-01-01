@@ -10,7 +10,13 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        DEFAULT_SSH_KEEPALIVE_MS, HostEndpoint, RemoteProtocol, SshAuthentication, SshHostKeyPolicy,
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{
         SshConfigImportConflict, SshConfigImportEntry, SshConfigImportFailure, SshConfigImportJump,
@@ -21,12 +27,6 @@ use kerminal_application::{
             HostTerminalOptions, ManagedHost, ManagedJumpHost,
         },
     },
-};
-use kerminal_domain::{
-    connections::{
-        DEFAULT_SSH_KEEPALIVE_MS, HostEndpoint, RemoteProtocol, SshAuthentication, SshHostKeyPolicy,
-    },
-    identity::HostId,
 };
 
 const MAX_FILE_BYTES: u64 = 1024 * 1024;

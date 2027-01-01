@@ -1,8 +1,8 @@
 //! OpenSSH imports read-only parsing, boundary detection, and real-host transaction verification capabilities.
 //! @author kongweiguang
 
-use kerminal_application::connections::management::HostManagementService;
-use kerminal_domain::connections::{SshAuthentication, SshHostKeyPolicy};
+use kerminal_core::connections::management::HostManagementService;
+use kerminal_core::model::connections::{SshAuthentication, SshHostKeyPolicy};
 use kerminal_session::connections::{
     import_ssh_config_entries, import_ssh_config_entries_with_policy,
     management::HostConfigurationRepository, preview_ssh_config_import_in_root,
@@ -15,8 +15,8 @@ use tempfile::tempdir;
 /// The Include field configured by the user can only read the explicit root directory of this test.
 async fn preview_ssh_config_import(
     path: Option<&Path>,
-    existing: &[kerminal_application::connections::management::ManagedHost],
-) -> kerminal_application::AppResult<kerminal_application::connections::SshConfigImportPreview> {
+    existing: &[kerminal_core::connections::management::ManagedHost],
+) -> kerminal_core::AppResult<kerminal_core::connections::SshConfigImportPreview> {
     let path = path.expect("test config path");
     let root = path.parent().expect("test config parent");
     preview_ssh_config_import_in_root(Some(path), root, existing).await
@@ -408,8 +408,8 @@ async fn rejects_modified_entry_with_too_many_jumps() {
     for index in 0..9 {
         entry
             .jump_hosts
-            .push(kerminal_application::connections::SshConfigImportJump {
-                endpoint: kerminal_domain::connections::HostEndpoint {
+            .push(kerminal_core::connections::SshConfigImportJump {
+                endpoint: kerminal_core::model::connections::HostEndpoint {
                     host: format!("jump{index}.example"),
                     port: 22,
                     username: "test".into(),
@@ -499,7 +499,7 @@ Host disabled-ka
     };
     assert_eq!(
         by_name("default-ka"),
-        Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS)
+        Some(kerminal_core::model::connections::DEFAULT_SSH_KEEPALIVE_MS)
     );
     assert_eq!(by_name("custom-ka"), Some(15_000));
     assert_eq!(by_name("disabled-ka"), None);

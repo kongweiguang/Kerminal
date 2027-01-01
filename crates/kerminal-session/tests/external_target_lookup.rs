@@ -4,15 +4,15 @@
 
 use std::{fs, path::PathBuf};
 
-use kerminal_application::{
-    connections::management::HostManagementRepository,
-    platform::external_launch::{ExternalTargetIdentity, SavedExternalTargetLookup},
-    preferences::ConfigurationRepository,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{HostEndpoint, RemoteProtocol},
     identity::HostId,
     preferences::ConfigDocumentPath,
+};
+use kerminal_core::{
+    connections::management::HostManagementRepository,
+    platform::external_launch::{ExternalTargetIdentity, SavedExternalTargetLookup},
+    preferences::ConfigurationRepository,
 };
 use kerminal_session::connections::management::HostConfigurationRepository;
 use kerminal_storage::configuration::ConfigurationStore;

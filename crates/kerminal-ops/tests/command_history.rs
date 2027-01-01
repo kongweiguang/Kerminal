@@ -11,20 +11,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::{
+        CommandHistoryListRequest, CommandHistorySource, CommandHistoryTarget,
+        SnippetCatalogOrigin, SnippetPreferenceKey, SnippetUsageAction, SnippetUsageRecordRequest,
+    },
+    identity::{HostId, PaneId, SessionId, TabId},
+};
+use kerminal_core::{
     AppError,
     commands::{
         CommandHistoryAvailability, CommandHistoryClearRequest, CommandHistoryDraft,
         CommandHistoryRepository, CommandHistoryUnavailableReason, SnippetPreferenceAvailability,
         SnippetPreferenceRepository, SnippetPreferenceUnavailableReason,
     },
-};
-use kerminal_domain::{
-    commands::{
-        CommandHistoryListRequest, CommandHistorySource, CommandHistoryTarget,
-        SnippetCatalogOrigin, SnippetPreferenceKey, SnippetUsageAction, SnippetUsageRecordRequest,
-    },
-    identity::{HostId, PaneId, SessionId, TabId},
 };
 use kerminal_ops::command_history::{CommandHistoryInitError, SqliteCommandHistoryRepository};
 use kerminal_storage::storage::StorageCoordinator;

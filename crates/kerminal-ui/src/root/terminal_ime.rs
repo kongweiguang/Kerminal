@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::sessions::UiSessionBinding;
+use kerminal_core::sessions::UiSessionBinding;
 
 /// It identifies the generation of a text; different generations distinguish between consecutive inputs within the same session.
 #[derive(Clone, Debug, Eq, PartialEq)]

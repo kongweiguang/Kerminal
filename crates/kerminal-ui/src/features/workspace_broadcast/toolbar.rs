@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::identity::{PaneId, TabId};
+use kerminal_core::model::identity::{PaneId, TabId};
 
 use super::{WorkspaceBroadcastTargetMode, broadcast_draft_error};
 use crate::theme::ThemeTokens;

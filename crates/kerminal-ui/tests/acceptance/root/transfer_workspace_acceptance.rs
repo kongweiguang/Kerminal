@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Entity};
-use kerminal_application::workspace::WorkspaceSessionTab;
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, TransferSummary},
     identity::HostId,
 };
+use kerminal_core::workspace::WorkspaceSessionTab;
 
 use crate::features::files::FilesPane;
 

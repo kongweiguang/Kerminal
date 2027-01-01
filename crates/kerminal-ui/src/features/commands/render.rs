@@ -17,7 +17,7 @@ use gpui_kit::{
 use crate::theme::ThemeTokens;
 
 use super::{CommandsSection, CommandsView, SendOperationKind, SnippetHostMoveRequested};
-use kerminal_domain::sessions::SessionTarget;
+use kerminal_core::model::sessions::SessionTarget;
 
 #[path = "render/composer.rs"]
 mod composer;

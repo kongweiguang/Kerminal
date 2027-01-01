@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, TabId},
     operations::{ContainerRuntime, ContainerTarget},
 };
+use kerminal_core::sessions::UiSessionBinding;
 
 /// When the container tools fail to execute, the reason for retaining the Root determination is preserved. The view does not attempt to guess the target based on the title or selection state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

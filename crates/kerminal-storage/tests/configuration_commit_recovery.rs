@@ -6,7 +6,7 @@
 
 use std::{fs, os::windows::fs::OpenOptionsExt};
 
-use kerminal_application::{
+use kerminal_core::{
     PublicErrorCode,
     preferences::{AppColorScheme, SettingsRepository, SettingsSnapshot},
 };

@@ -29,7 +29,16 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::{
+        CommandHistoryTarget, CommandSuggestionCandidate, CommandSuggestionRequest,
+        SuggestionProviderKind,
+    },
+    connections::RemoteShellDialect,
+    files::{FileEndpoint, FileEntryKind, RemotePath},
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     commands::CommandSuggestionProvider,
     connections::{
@@ -38,15 +47,6 @@ use kerminal_application::{
         management::{HostManagementService, HostSftpOptions},
     },
     files::FileService,
-};
-use kerminal_domain::{
-    commands::{
-        CommandHistoryTarget, CommandSuggestionCandidate, CommandSuggestionRequest,
-        SuggestionProviderKind,
-    },
-    connections::RemoteShellDialect,
-    files::{FileEndpoint, FileEntryKind, RemotePath},
-    identity::HostId,
 };
 use russh_sftp::{
     client::{Config as SftpClientConfig, SftpSession, error::Error as SftpError},

@@ -5,7 +5,7 @@
 use std::{collections::BTreeMap, fs, process::Command, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use kerminal_application::connections::{
+use kerminal_core::connections::{
     CredentialResolver,
     credentials::{
         CredentialService, CredentialVaultRepository, CredentialVaultSaveMetadata,
@@ -17,7 +17,7 @@ use kerminal_application::connections::{
         RecoverableLocalHostSaveOutcome,
     },
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{
         CredentialRef,
         credentials::{CredentialKind, CredentialMaterial, CredentialReference, CredentialScope},
@@ -293,9 +293,9 @@ async fn interrupted_environment_save_recovers_from_persisted_journal() {
         assert_eq!(
             credentials.inspect(&reference).await.expect("检查密文"),
             if committed {
-                kerminal_application::connections::credentials::CredentialPresence::Saved
+                kerminal_core::connections::credentials::CredentialPresence::Saved
             } else {
-                kerminal_application::connections::credentials::CredentialPresence::Missing
+                kerminal_core::connections::credentials::CredentialPresence::Missing
             }
         );
         if committed {
@@ -341,7 +341,7 @@ impl CredentialVaultRepository for PausedVault {
         &self,
         reference: CredentialReference,
         secret: Zeroizing<String>,
-    ) -> kerminal_application::AppResult<CredentialVaultSaveMetadata> {
+    ) -> kerminal_core::AppResult<CredentialVaultSaveMetadata> {
         self.entered.notify_one();
         self.release.notified().await;
         self.inner.save(reference, secret).await
@@ -350,14 +350,14 @@ impl CredentialVaultRepository for PausedVault {
     /// State queries use the actual Vault, avoiding test doubles that would change storage semantics.
     ///
     /// @author kongweiguang
-    async fn contains(&self, reference: &CredentialRef) -> kerminal_application::AppResult<bool> {
+    async fn contains(&self, reference: &CredentialRef) -> kerminal_core::AppResult<bool> {
         self.inner.contains(reference).await
     }
 
     /// Cleanup also goes through the real Vault, so prematurely deleted candidates can be detected.
     ///
     /// @author kongweiguang
-    async fn remove(&self, reference: &CredentialRef) -> kerminal_application::AppResult<bool> {
+    async fn remove(&self, reference: &CredentialRef) -> kerminal_core::AppResult<bool> {
         self.inner.remove(reference).await
     }
 }
@@ -401,7 +401,7 @@ async fn recovery_waits_for_inflight_local_host_save() {
         .expect_err("独立服务不能抢先恢复在途保存");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     let probe = Command::new(std::env::current_exe().expect("当前测试程序"))
         .args([

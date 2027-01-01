@@ -4,7 +4,7 @@
 
 use super::{WorkbenchLayoutRequests, workbench_layout_save_ready};
 use crate::features::preferences::{ConfigDraft, DraftSnapshot, DraftStatus};
-use kerminal_application::{
+use kerminal_core::{
     PublicErrorCode,
     preferences::{SettingsSnapshot, WorkbenchLayoutSettings},
 };

@@ -18,7 +18,7 @@ use chacha20poly1305::{
 };
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use hkdf::Hkdf;
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;

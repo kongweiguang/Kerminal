@@ -9,8 +9,8 @@ use super::{
     kill_session_result_message, new_forward_failure_message,
     report_forward_save_error_immediately, tmux_mutation_feedback, tmux_session_creation_enabled,
 };
-use kerminal_application::{AppError, operations::TmuxCapability};
-use kerminal_domain::{files::FileEndpoint, identity::HostId};
+use kerminal_core::model::{files::FileEndpoint, identity::HostId};
+use kerminal_core::{AppError, operations::TmuxCapability};
 
 /// If the original form is still available, an error during transmission can be reported; however, another form or a workspace that has been deleted cannot receive the old receipt.
 ///
@@ -28,7 +28,7 @@ fn forward_save_errors_follow_original_form_or_active_target() {
 /// @author kongweiguang
 #[test]
 fn forward_unknown_save_waits_for_readback_before_feedback() {
-    use kerminal_application::PublicErrorCode;
+    use kerminal_core::PublicErrorCode;
     assert!(!report_forward_save_error_immediately(
         PublicErrorCode::OutcomeUnknown
     ));
@@ -43,7 +43,7 @@ fn forward_unknown_save_waits_for_readback_before_feedback() {
 /// The hidden confirmation feedback cannot be ignored in case of refresh failure or unknown results; in such cases, the user still needs to read-back the original session.
 #[test]
 fn compact_tmux_feedback_keeps_unconfirmed_results_visible() {
-    use kerminal_domain::operations::{TmuxMutationReceipt, TmuxSession};
+    use kerminal_core::model::operations::{TmuxMutationReceipt, TmuxSession};
     let receipt = TmuxMutationReceipt {
         session: TmuxSession {
             id: "$fixture".into(),
@@ -84,8 +84,8 @@ fn compact_tmux_feedback_keeps_unconfirmed_results_visible() {
 /// @author kongweiguang
 #[test]
 fn forward_failure_notice_is_scoped_and_emitted_only_on_transition() {
-    use kerminal_application::operations::ManagedPortForwardSnapshot;
-    use kerminal_domain::operations::{ForwardKind, ForwardState, PortForward};
+    use kerminal_core::model::operations::{ForwardKind, ForwardState, PortForward};
+    use kerminal_core::operations::ManagedPortForwardSnapshot;
     let host = HostId::parse("host-a").unwrap();
     let other_host = HostId::parse("host-b").unwrap();
     let config = super::super::forms::forward_config(
@@ -215,7 +215,7 @@ fn remote_compose_config_resolves_from_root_directory() {
         endpoint,
         FileEndpoint::Remote {
             host_id: host,
-            path: kerminal_domain::files::RemotePath::parse("/compose.yaml")
+            path: kerminal_core::model::files::RemotePath::parse("/compose.yaml")
                 .expect("valid remote path"),
         }
     );
@@ -273,8 +273,8 @@ fn container_feedback_preserves_unknown_and_failed_refresh() {
 /// @author kongweiguang
 #[test]
 fn forward_delete_confirmation_rejects_stale_target_and_definition() {
-    use kerminal_application::operations::{ManagedPortForwardSnapshot, PortForwardDefinition};
-    use kerminal_domain::operations::{ForwardKind, PortForward};
+    use kerminal_core::model::operations::{ForwardKind, PortForward};
+    use kerminal_core::operations::{ManagedPortForwardSnapshot, PortForwardDefinition};
     let config = super::super::forms::forward_config(
         Some(HostId::new()),
         "fixture",
@@ -359,7 +359,7 @@ fn container_activate_reload_gate_honors_dirty_and_pending_mutation() {
         should_reload_containers_on_activate,
         state::{DirtyOperationTargets, SectionPhase},
     };
-    use kerminal_domain::operations::ContainerRuntime;
+    use kerminal_core::model::operations::ContainerRuntime;
 
     assert!(should_reload_containers_on_activate(
         SectionPhase::NotLoaded,

@@ -29,7 +29,7 @@ impl RootView {
             .and_then(|state| {
                 self.workspace_controller
                     .as_mut()
-                    .ok_or_else(|| kerminal_application::AppError::conflict("工作区尚未就绪"))?
+                    .ok_or_else(|| kerminal_core::AppError::conflict("工作区尚未就绪"))?
                     .update_plugin_tab_state(tab_id, state.version, state.value)
             });
         match result {
@@ -105,9 +105,9 @@ impl RootView {
         request: &crate::plugins::actions::OpenContentTab,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<TabId> {
+    ) -> kerminal_core::AppResult<TabId> {
         if self.host_shutdown_requested || self.tool_panel_overlay_focus_is_blocked(window, cx) {
-            return Err(kerminal_application::AppError::conflict(
+            return Err(kerminal_core::AppError::conflict(
                 "请先完成当前操作再打开标签",
             ));
         }
@@ -116,31 +116,29 @@ impl RootView {
             .plugins
             .content_type_enabled(&request.content_id)
         {
-            return Err(kerminal_application::AppError::not_found(
-                "内容提供方不可用",
-            ));
+            return Err(kerminal_core::AppError::not_found("内容提供方不可用"));
         }
         self.capture_plugin_tab_states(cx)?;
         let controller = self
             .workspace_controller
             .as_mut()
-            .ok_or_else(|| kerminal_application::AppError::conflict("工作区尚未就绪"))?;
+            .ok_or_else(|| kerminal_core::AppError::conflict("工作区尚未就绪"))?;
         let tab_id = TabId::new();
         let mut snapshot = controller.snapshot().clone();
         // The built-in session only accepts the allowlist fields of version v1; transient startup markers, secrets, and frame data cannot be stored in the controller snapshot.
         let (persisted_state, rdp_auto_connect) =
             if request.content_id == crate::features::rdp::content::RDP_SESSION_CONTENT_ID {
                 if request.state_version != 1 {
-                    return Err(kerminal_application::AppError::unsupported(
+                    return Err(kerminal_core::AppError::unsupported(
                         "RDP 会话状态版本不受支持",
                     ));
                 }
                 let state: crate::features::rdp::content::RdpSavedState =
                     serde_json::from_value(request.state.clone())
-                        .map_err(|_| kerminal_application::AppError::invalid("RDP 会话状态无效"))?;
+                        .map_err(|_| kerminal_core::AppError::invalid("RDP 会话状态无效"))?;
                 let auto_connect = state.auto_connect;
                 let value = serde_json::to_value(state)
-                    .map_err(|_| kerminal_application::AppError::invalid("RDP 会话状态无法保存"))?;
+                    .map_err(|_| kerminal_core::AppError::invalid("RDP 会话状态无法保存"))?;
                 (value, auto_connect)
             } else {
                 (request.state.clone(), false)
@@ -222,7 +220,7 @@ impl RootView {
         let executor = self.services.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor.run(move |_| async move {
-                kerminal_application::executor::await_until(deadline, "关闭内容实例", close).await
+                kerminal_core::executor::await_until(deadline, "关闭内容实例", close).await
             }).await;
             let _ = this.update(cx, |root, cx| {
                 // The resource acknowledgment is still required, but the old controller is not allowed to modify the latest batches or interface feedback.
@@ -254,7 +252,7 @@ impl RootView {
     pub(super) fn capture_plugin_tab_states(
         &mut self,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         use crate::plugins::content::{ContentPhase, ContentScope};
         let mut states = Vec::new();
         for scope in self.content_host.scopes() {
@@ -292,13 +290,11 @@ impl RootView {
         request_focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let result = (|| {
             // The disabled content still retains its original tags and persistent status. Only the creation of new instances is prohibited here; the materials are still held by the workspace.
             if !self.services.plugins.content_type_enabled(content_id) {
-                return Err(kerminal_application::AppError::not_found(
-                    "内容提供方不可用",
-                ));
+                return Err(kerminal_core::AppError::not_found("内容提供方不可用"));
             }
             if self.content_host.phase(&scope).is_none() {
                 let saved = crate::plugins::content::ContentSavedState {
@@ -341,7 +337,7 @@ impl RootView {
                     .detach();
                 }
             } else if self.content_host.content_id(&scope) != Some(content_id) {
-                return Err(kerminal_application::AppError::conflict(
+                return Err(kerminal_core::AppError::conflict(
                     "内容身份已变化，原实例仍保留",
                 ));
             }
@@ -394,9 +390,9 @@ impl RootView {
         content_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         use crate::plugins::builtin_content::{self, BuiltinPageRoute};
-        use kerminal_application::AppError;
+        use kerminal_core::AppError;
 
         if self.host_shutdown_requested || self.tool_panel_overlay_focus_is_blocked(window, cx) {
             return Err(AppError::conflict("请先完成当前操作再打开页面"));
@@ -422,7 +418,7 @@ impl RootView {
                     // The independent editing page still retains the original document navigation; the file host only uses one outer tag bar.
                     let embedded = self.workspace_controller.as_ref().is_some_and(|controller| {
                         let snapshot = controller.snapshot();
-                        snapshot.terminal_tabs.iter().any(|tab| snapshot.active_tab_id.as_ref() == Some(tab.id()) && matches!(tab, kerminal_application::workspace::WorkspaceSessionTab::FileWorkspace { .. }))
+                        snapshot.terminal_tabs.iter().any(|tab| snapshot.active_tab_id.as_ref() == Some(tab.id()) && matches!(tab, kerminal_core::workspace::WorkspaceSessionTab::FileWorkspace { .. }))
                     });
                     if let Some(editor) = self.file_editor_workspace.clone() {
                         editor.update(cx, |editor, cx| {
@@ -533,7 +529,9 @@ impl RootView {
                             .is_some_and(|tab| match tab {
                                 WorkspaceSessionTab::FileWorkspace { state, .. } => matches!(
                                     state.active_item(),
-                                    Some(kerminal_application::workspace::FileWorkspaceItem::Document { .. })
+                                    Some(
+                                        kerminal_core::workspace::FileWorkspaceItem::Document { .. }
+                                    )
                                 ),
                                 WorkspaceSessionTab::WorkspaceFile { .. } => true,
                                 WorkspaceSessionTab::Terminal { .. }
@@ -557,7 +555,7 @@ impl RootView {
             return Ok(());
         }
         let scope = crate::plugins::content::ContentScope::Page(content_id.to_owned());
-        let result: kerminal_application::AppResult<()> = (|| {
+        let result: kerminal_core::AppResult<()> = (|| {
             if self.content_host.phase(&scope).is_none() {
                 self.content_host
                     .open(scope.clone(), content_id, None, window, cx)?;

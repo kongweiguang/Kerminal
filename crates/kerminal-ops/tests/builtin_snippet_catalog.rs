@@ -4,8 +4,8 @@
 
 use std::{fs, path::PathBuf};
 
-use kerminal_application::commands::SnippetRepository;
-use kerminal_domain::commands::{
+use kerminal_core::commands::SnippetRepository;
+use kerminal_core::model::commands::{
     SnippetCatalogListRequest, SnippetCatalogOrigin, SnippetDefaultAction, SnippetDefinition,
     SnippetRisk, SnippetScope,
 };

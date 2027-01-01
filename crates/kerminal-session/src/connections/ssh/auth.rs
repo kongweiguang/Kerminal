@@ -4,11 +4,11 @@
 
 use std::{future::Future, sync::Arc};
 
-use kerminal_application::{
+use kerminal_core::model::connections::{CredentialRef, SshAuthentication};
+use kerminal_core::{
     AppError, AppResult, AuthenticationFailureDetail, AuthenticationFailureReason,
     connections::{CredentialResolver, ResolvedCredential},
 };
-use kerminal_domain::connections::{CredentialRef, SshAuthentication};
 use russh::{
     MethodKind,
     client::{AuthResult, Handle},

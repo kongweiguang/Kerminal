@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use kerminal_application::preferences::ConfigurationGuideStatus;
+use kerminal_core::preferences::ConfigurationGuideStatus;
 use kerminal_storage::configuration::ConfigurationStore;
 use sha2::{Digest, Sha256};
 

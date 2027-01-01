@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use gpui_kit::{AnyView, AnyWeakView, App, Window};
-use kerminal_application::{AppError, AppResult, preferences::ToolRailToolId};
+use kerminal_core::{AppError, AppResult, preferences::ToolRailToolId};
 
 use super::{ToolCloseFuture, ToolContext, ToolFactory, ToolInstance, ToolPresentation, ToolScope};
 

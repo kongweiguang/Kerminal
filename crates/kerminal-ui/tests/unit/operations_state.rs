@@ -20,9 +20,7 @@ use crate::features::operations::{
     tmux_attach_binding_matches_target, tmux_detach_intent_can_send,
     tmux_detach_intent_matches_current,
 };
-use kerminal_application::operations::TmuxCapability;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     files::ContainerRuntime,
     identity::{HostId, PaneId, SessionId, TabId},
     operations::{
@@ -34,6 +32,8 @@ use kerminal_domain::{
     },
     sessions::SessionOwner,
 };
+use kerminal_core::operations::TmuxCapability;
+use kerminal_core::sessions::UiSessionBinding;
 use std::collections::VecDeque;
 
 /// Refreshing can update active information, but it cannot consider sessions that have been exited, recreated, renamed, or other socket-related changes as old confirmation objects.
@@ -527,9 +527,9 @@ fn selected_host_switch_rejects_late_server_result() {
 #[test]
 fn selected_host_tmux_query_does_not_enable_unbound_attach() {
     let host_a = HostId::new();
-    let query_target = kerminal_domain::operations::TmuxTarget {
+    let query_target = kerminal_core::model::operations::TmuxTarget {
         host_id: Some(host_a.clone()),
-        ..kerminal_domain::operations::TmuxTarget::default()
+        ..kerminal_core::model::operations::TmuxTarget::default()
     };
     let matching = TmuxAttachTarget::Ssh { host_id: host_a };
     let mismatching = TmuxAttachTarget::Ssh {
@@ -1711,7 +1711,7 @@ fn tmux_detail_hide_cancels_only_pending_reads_and_preserves_snapshots() {
         windows: Some(Vec::new()),
         windows_loading: true,
         panes: Some(Vec::new()),
-        capture: Some(kerminal_domain::operations::TmuxPaneCapture {
+        capture: Some(kerminal_core::model::operations::TmuxPaneCapture {
             pane_id: "%1".to_owned(),
             text: "last capture".to_owned(),
             captured_lines: 1,
@@ -1750,7 +1750,7 @@ fn tmux_detail_hide_leaves_completed_snapshot_unchanged() {
         session_id: Some("$1".to_owned()),
         windows: Some(Vec::new()),
         panes: Some(Vec::new()),
-        capture: Some(kerminal_domain::operations::TmuxPaneCapture {
+        capture: Some(kerminal_core::model::operations::TmuxPaneCapture {
             pane_id: "%1".to_owned(),
             text: "complete".to_owned(),
             captured_lines: 1,

@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 
-use kerminal_domain::plugins::PluginId;
+use kerminal_core::model::plugins::PluginId;
 use kerminal_plugin_protocol::{ManifestPolicy, ProtocolError, parse_manifest};
 
 /// Use the legal samples from the warehouse as a basis for rewriting the identity information. This ensures that ineffective samples won’t be recognized due to discrepancies in other fields.

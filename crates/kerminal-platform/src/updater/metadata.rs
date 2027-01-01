@@ -12,7 +12,7 @@ use std::{
 };
 
 use cargo_packager_updater::{RemoteRelease, Update, reqwest};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use reqwest::{
     Certificate, Client, ClientBuilder, Response, Url,
     header::{ACCEPT, HeaderValue},

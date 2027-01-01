@@ -5,7 +5,7 @@
 use std::{ffi::OsString, fmt, process::Stdio, sync::Arc};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     mcp_runtime::McpRuntimeControl,
     plugin_host_api::{parse_endpoint_port, validate_external_browser_url as validate_policy_url},

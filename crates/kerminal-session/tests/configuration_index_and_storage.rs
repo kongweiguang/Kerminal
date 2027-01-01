@@ -6,12 +6,12 @@ use std::fs;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kerminal_application::connections::management::{
+use kerminal_core::connections::management::{
     HostAuthenticationMode, HostDraft, HostGroupDraft, HostManagementRepository,
 };
-use kerminal_application::preferences::{ProfileDraft, ProfileRepository, SettingsRepository};
-use kerminal_domain::connections::{HostEndpoint, RemoteProtocol};
-use kerminal_domain::identity::HostId;
+use kerminal_core::model::connections::{HostEndpoint, RemoteProtocol};
+use kerminal_core::model::identity::HostId;
+use kerminal_core::preferences::{ProfileDraft, ProfileRepository, SettingsRepository};
 use kerminal_session::connections::management::HostConfigurationRepository;
 use kerminal_storage::configuration::ConfigurationStore;
 use kerminal_storage::configuration_changes::ConfigurationChangeWatcher;
@@ -200,7 +200,7 @@ async fn configuration_index_stays_consistent_across_write_through_mutations() {
         .expect_err("陈旧 revision 必须触发冲突");
     assert_eq!(
         stale_err.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 }
 

@@ -6,13 +6,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
-use kerminal_application::sessions::{
+use kerminal_core::model::sessions::{SessionLifecycle, SessionOwner};
+use kerminal_core::sessions::{
     SHELL_EDITING_INPUT_TOO_LONG_CONTEXT, SHELL_EDITING_MAX_INPUT_CHARACTERS,
     SHELL_EDITING_MAX_SUFFIX_BYTES, ShellEditingAvailability, ShellEditingShell,
     ShellEditingSnapshot, ShellEditingUnavailableReason, TerminalCommandContextVersion,
     UiInputProjection, UiSessionBinding,
 };
-use kerminal_domain::sessions::{SessionLifecycle, SessionOwner};
 use kerminal_terminal::shell_editing::{EditingMessage, EditingShell, parse_editing_message};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{oneshot, watch};

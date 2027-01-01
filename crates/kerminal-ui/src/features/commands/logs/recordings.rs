@@ -18,13 +18,11 @@ use gpui_kit::{
     prelude::*,
     px, relative, rems,
 };
-use kerminal_application::sessions::logging::{
-    SessionLogFormat, SessionLogRecord, SessionLogService,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::logging::{SessionLogFormat, SessionLogRecord, SessionLogService};
 
 use crate::primitives::AsyncSlot;
 use crate::{theme::ThemeTokens, ui_button::icon_button};
@@ -241,8 +239,7 @@ impl LogsView {
                         view.recordings.error = None;
                     }
                     Err(error)
-                        if error.public_code()
-                            != kerminal_application::PublicErrorCode::Cancelled =>
+                        if error.public_code() != kerminal_core::PublicErrorCode::Cancelled =>
                     {
                         view.recordings.error = Some(error.public_message().to_owned());
                     }

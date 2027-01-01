@@ -5,8 +5,8 @@
 use std::path::Path;
 use std::{collections::BTreeMap, sync::Arc};
 
-use kerminal_application::{AppError, AppResult, external_contributions::PreparedPlugin};
-use kerminal_domain::plugins::{PluginBootPhase, PluginId, PluginSource, PluginVersion};
+use kerminal_core::model::plugins::{PluginBootPhase, PluginId, PluginSource, PluginVersion};
+use kerminal_core::{AppError, AppResult, external_contributions::PreparedPlugin};
 use kerminal_plugin_protocol::Platform;
 use kerminal_storage::{
     plugin_store::{
@@ -18,13 +18,13 @@ use kerminal_storage::{
 
 use super::arguments::PluginStartupOptions;
 
-// The authoritative host API version lives on the application host side (`kerminal_application::plugins::HOST_API_VERSION`);
+// The authoritative host API version lives on the application host side (`kerminal_core::plugins::HOST_API_VERSION`);
 // re-exporting the legacy name `HOST_API` here keeps existing call sites in composition, dev_reload, and assembly
 // unaware of the constant move; the three dimensions (host capability contract, SDK crate version, JSON-RPC PROTOCOL_VERSION)
 // do not derive from each other; never upgrade the SDK or RPC version together with the host contract.
 //
 // @author kongweiguang
-pub use kerminal_application::plugins::HOST_API_VERSION as HOST_API;
+pub use kerminal_core::plugins::HOST_API_VERSION as HOST_API;
 
 /// Retain both the authoritative startup record and in-memory resources so closing the window does not unexpectedly lose startup marker ownership.
 pub struct StartupPlugins {

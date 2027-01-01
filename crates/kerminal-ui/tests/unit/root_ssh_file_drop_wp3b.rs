@@ -21,7 +21,7 @@ fn drop_route_requires_directory_and_services_only_for_upload() {
 #[test]
 fn dropped_paths_use_remote_shell_quoting_and_reject_unsafe_input() {
     use gpui_kit::ExternalPaths;
-    use kerminal_domain::connections::RemoteShellDialect;
+    use kerminal_core::model::connections::RemoteShellDialect;
     let mut paths = ExternalPaths(Default::default());
     paths.0.push("folder/a'b.txt".into());
     assert_eq!(

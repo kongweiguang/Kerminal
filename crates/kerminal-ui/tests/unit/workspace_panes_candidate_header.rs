@@ -15,7 +15,7 @@ use gpui_kit::{
     AnyElement, Bounds, Context, ElementId, Entity, Pixels, Subscription, TestAppContext,
     VisualTestContext, Window, div, prelude::*, px, size,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, TabId},
     workspace::{SplitDirection, TerminalLayoutNode},
 };
@@ -190,7 +190,7 @@ fn pending_split_keeps_header_controls_and_closes_candidate(app: &mut TestAppCon
 /// @author kongweiguang
 #[gpui_kit::test]
 fn recording_button_renders_and_toggles_across_states(app: &mut TestAppContext) {
-    use kerminal_application::sessions::logging::SessionLogFormat;
+    use kerminal_core::sessions::logging::SessionLogFormat;
 
     let pane = PaneId::new();
     app.update(crate::init);

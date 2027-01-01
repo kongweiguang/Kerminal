@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{cell::RefCell, rc::Rc};
 
 use gpui_kit::{px, size};
-use kerminal_application::plugins::{
+use kerminal_core::model::files::{DirectoryListing, FileEntryKind};
+use kerminal_core::plugins::{
     ContentDescriptor, ContentTypeId, PluginDescriptor, PluginId, PluginRegistryBuilder,
     ToolDescriptor, ToolId,
 };
-use kerminal_application::preferences::{ThemeMode, ToolRailPanelPlacement, ToolRailToolId};
-use kerminal_domain::files::{DirectoryListing, FileEntryKind};
+use kerminal_core::preferences::{ThemeMode, ToolRailPanelPlacement, ToolRailToolId};
 
 // The SharedCommandService fixture should be declared only once at the root level of the crate. Using the `use` directive here prevents duplicate loading of the component.
 use crate::root_commands_service;
@@ -43,7 +43,7 @@ fn fixture_with_commands(app: &mut TestAppContext) -> CommandsFixture<'_> {
             *calls_slot.borrow_mut() = Some(catalog_calls);
             services
                 .with_plugins(Arc::new(
-                    kerminal_application::plugins::PluginRegistry::builtin().unwrap(),
+                    kerminal_core::plugins::PluginRegistry::builtin().unwrap(),
                 ))
                 .with_commands(Arc::new(commands))
         },
@@ -1097,7 +1097,7 @@ impl crate::plugins::content::ContentInstance for DrawerPluginContent {
 /// @author kongweiguang
 #[gpui_kit::test]
 fn compact_plugin_host_content_releases_drawer_and_preserves_recovery(app: &mut TestAppContext) {
-    use kerminal_application::plugins::{
+    use kerminal_core::plugins::{
         ContentDescriptor, ContentTypeId, PluginDescriptor, PluginId, PluginRegistryBuilder,
     };
 
@@ -1250,19 +1250,16 @@ fn compact_plugin_host_content_releases_drawer_and_preserves_recovery(app: &mut 
 struct SidebarTestSshConfigImportService;
 
 #[async_trait::async_trait]
-impl kerminal_application::connections::SshConfigImportService
-    for SidebarTestSshConfigImportService
-{
+impl kerminal_core::connections::SshConfigImportService for SidebarTestSshConfigImportService {
     /// The memory simulation does not read the host `~/.ssh/config`, only verifying that the bottom menu can open the real import dialog box.
     ///
     /// @author kongweiguang
     async fn preview(
         &self,
         _path: Option<&std::path::Path>,
-        _existing: &[kerminal_application::connections::management::ManagedHost],
-    ) -> kerminal_application::AppResult<kerminal_application::connections::SshConfigImportPreview>
-    {
-        Ok(kerminal_application::connections::SshConfigImportPreview::default())
+        _existing: &[kerminal_core::connections::management::ManagedHost],
+    ) -> kerminal_core::AppResult<kerminal_core::connections::SshConfigImportPreview> {
+        Ok(kerminal_core::connections::SshConfigImportPreview::default())
     }
 
     /// The menu integration test only verifies the process of opening the import dialog box, without actually performing any actual writes to the system.
@@ -1270,12 +1267,11 @@ impl kerminal_application::connections::SshConfigImportService
     /// @author kongweiguang
     async fn import(
         &self,
-        _entries: Vec<kerminal_application::connections::SshConfigImportEntry>,
-        _hosts: &kerminal_application::connections::management::HostManagementService,
+        _entries: Vec<kerminal_core::connections::SshConfigImportEntry>,
+        _hosts: &kerminal_core::connections::management::HostManagementService,
         _group_id: Option<String>,
-    ) -> kerminal_application::AppResult<kerminal_application::connections::SshConfigImportReport>
-    {
-        Ok(kerminal_application::connections::SshConfigImportReport::default())
+    ) -> kerminal_core::AppResult<kerminal_core::connections::SshConfigImportReport> {
+        Ok(kerminal_core::connections::SshConfigImportReport::default())
     }
 }
 
@@ -1501,7 +1497,7 @@ fn sidebar_add_menu_hides_ssh_import_without_service_and_disables_in_readonly(
     visual.update(|_, app| {
         root.update(app, |root, cx| {
             root.configuration_recovery.mode =
-                kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
+                kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery;
             cx.notify();
         });
     });

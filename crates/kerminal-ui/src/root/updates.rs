@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::updates::DownloadedUpdateId;
+use kerminal_core::updates::DownloadedUpdateId;
 
 /// Installation identity that stays constant across the settings, editor, and workspace save gates.
 #[derive(Clone, Debug, Eq, PartialEq)]

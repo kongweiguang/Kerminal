@@ -8,10 +8,10 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use kerminal_application::connections::host_types::HostConfigurationCatalog;
-use kerminal_application::connections::management::HostDocumentRevision;
-use kerminal_application::{AppError, AppResult, PublicErrorCode};
-use kerminal_domain::preferences::{ConfigDocument, ConfigDocumentPath, ConfigRevision};
+use kerminal_core::connections::host_types::HostConfigurationCatalog;
+use kerminal_core::connections::management::HostDocumentRevision;
+use kerminal_core::model::preferences::{ConfigDocument, ConfigDocumentPath, ConfigRevision};
+use kerminal_core::{AppError, AppResult, PublicErrorCode};
 use serde::{Deserialize, Serialize};
 use toml_edit::{DocumentMut, Item, Value};
 
@@ -65,7 +65,7 @@ impl ConfigurationStore {
     /// Delete a single host with the shared lock and raw-byte CAS; when directory sync after deletion is unknown, credential cleanup is not triggered.
     pub fn delete_host_document(
         &self,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
         expected_revision: &ConfigRevision,
     ) -> AppResult<bool> {
         self.ensure_writable()?;
@@ -431,7 +431,7 @@ fn mark_recovery_required(store: &ConfigurationStore, relative_path: &str) {
             .issues
             .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
     }
-    recovery.mode = kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
+    recovery.mode = kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery;
 }
 
 /// Read the fixed groups path and reject links, so the transaction can never update other files through user-controlled links.

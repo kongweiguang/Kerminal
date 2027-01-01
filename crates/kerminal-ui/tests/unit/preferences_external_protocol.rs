@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::platform::ExternalProtocolStatus;
+use kerminal_core::platform::ExternalProtocolStatus;
 
 use super::{ExternalProtocolAction, external_protocol_action};
 

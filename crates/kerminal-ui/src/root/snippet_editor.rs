@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::features::commands::{CommandsView, SnippetTerminalFillCompleted};
 use crate::theme::ThemeTokens;
-use kerminal_application::preferences::ToolRailToolId;
+use kerminal_core::preferences::ToolRailToolId;
 
 use super::RootView;
 

@@ -7,8 +7,8 @@ use std::{
     future::Future,
 };
 
-use kerminal_application::ApplicationTaskExecutor;
-use kerminal_domain::{
+use kerminal_core::ApplicationTaskExecutor;
+use kerminal_core::model::{
     identity::HostId,
     operations::{
         ComposeProjectTarget, ContainerAction, ContainerRuntime, ContainerStatus, ContainerSummary,
@@ -281,9 +281,9 @@ pub(super) fn is_virtual_disk_filesystem(filesystem: &str, mount: &str) -> bool 
 ///
 /// @author kongweiguang
 pub(super) fn filtered_disks(
-    disks: &[kerminal_domain::operations::DiskSnapshot],
+    disks: &[kerminal_core::model::operations::DiskSnapshot],
     filter: ServerDiskFilter,
-) -> Vec<&kerminal_domain::operations::DiskSnapshot> {
+) -> Vec<&kerminal_core::model::operations::DiskSnapshot> {
     match filter {
         ServerDiskFilter::All => disks.iter().collect(),
         ServerDiskFilter::Primary => {
@@ -1357,11 +1357,11 @@ pub(super) async fn run_section_request<T, F, Fut>(
     executor: ApplicationTaskExecutor,
     request_cancellation: CancellationToken,
     operation: F,
-) -> kerminal_application::AppResult<Option<T>>
+) -> kerminal_core::AppResult<Option<T>>
 where
     T: Send + 'static,
     F: FnOnce(CancellationToken) -> Fut + Send + 'static,
-    Fut: Future<Output = kerminal_application::AppResult<T>> + Send + 'static,
+    Fut: Future<Output = kerminal_core::AppResult<T>> + Send + 'static,
 {
     executor
         .run(move |application_cancellation| {
@@ -1375,11 +1375,11 @@ pub(super) async fn run_cancellable_request<T, F, Fut>(
     application_cancellation: CancellationToken,
     request_cancellation: CancellationToken,
     operation: F,
-) -> kerminal_application::AppResult<Option<T>>
+) -> kerminal_core::AppResult<Option<T>>
 where
     T: Send + 'static,
     F: FnOnce(CancellationToken) -> Fut + Send + 'static,
-    Fut: Future<Output = kerminal_application::AppResult<T>> + Send + 'static,
+    Fut: Future<Output = kerminal_core::AppResult<T>> + Send + 'static,
 {
     let operation_cancellation = application_cancellation.child_token();
     let operation = operation(operation_cancellation.clone());

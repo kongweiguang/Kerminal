@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use crate::notification::NotifyRustAdapter;
-use kerminal_application::platform::NotificationPort;
-use kerminal_application::{AppError, platform::NotificationPayload};
+use kerminal_core::platform::NotificationPort;
+use kerminal_core::{AppError, platform::NotificationPayload};
 
 /// It’s better to use longer descriptions to indicate that the native boundary rejects certain requests, thereby preventing direct invocation of the OS notification API without going through the application’s policies.
 #[tokio::test]

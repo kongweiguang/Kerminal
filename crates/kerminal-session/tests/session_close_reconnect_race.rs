@@ -13,21 +13,21 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::sessions::{
-    CreateSessionRequest, RenderSnapshotRequest, ScrollRequest, SessionService, SessionTransport,
-    SessionTransportControl, SessionTransportFactory, SessionTransportOpenError,
-    TerminalSearchRequest, UiSessionBinding, UiTerminalSearchRequest,
-};
-use kerminal_application::{
-    AppError, AppResult,
-    sessions::logging::{OutputRecordResult, SessionOutputRecorder},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, TabId},
     sessions::{
         LocalSessionTarget, SessionExitStatus, SessionLifecycle, SessionOwner, SessionTarget,
         TerminalSize,
     },
+};
+use kerminal_core::sessions::{
+    CreateSessionRequest, RenderSnapshotRequest, ScrollRequest, SessionService, SessionTransport,
+    SessionTransportControl, SessionTransportFactory, SessionTransportOpenError,
+    TerminalSearchRequest, UiSessionBinding, UiTerminalSearchRequest,
+};
+use kerminal_core::{
+    AppError, AppResult,
+    sessions::logging::{OutputRecordResult, SessionOutputRecorder},
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::{
@@ -86,7 +86,7 @@ impl SessionTransportFactory for RaceFactory {
             reader: Box::pin(reader),
             writer: Box::pin(tokio::io::sink()),
             control,
-            shell_dialect: kerminal_domain::connections::RemoteShellDialect::Unknown,
+            shell_dialect: kerminal_core::model::connections::RemoteShellDialect::Unknown,
             process_id: None,
             shell_integration_enabled: false,
             shell_editing_nonce: None,
@@ -203,7 +203,7 @@ async fn confirmed_close_treats_ssh_cancelled_exit_as_unknown_status() {
         .expect_err("closed session must not remain registered");
     assert_eq!(
         repeated_close.public_code(),
-        kerminal_application::PublicErrorCode::NotFound
+        kerminal_core::PublicErrorCode::NotFound
     );
 }
 
@@ -233,7 +233,7 @@ impl SessionOutputRecorder for BlockingRecorder {
     /// @author kongweiguang
     fn try_record_output(
         &self,
-        _session_id: &kerminal_domain::identity::SessionId,
+        _session_id: &kerminal_core::model::identity::SessionId,
         _sequence: u64,
         _bytes: &[u8],
     ) -> OutputRecordResult {
@@ -245,19 +245,19 @@ impl SessionOutputRecorder for BlockingRecorder {
     /// @author kongweiguang
     async fn finish_session(
         &self,
-        _session_id: &kerminal_domain::identity::SessionId,
+        _session_id: &kerminal_core::model::identity::SessionId,
         _deadline: std::time::Instant,
-    ) -> AppResult<kerminal_application::sessions::logging::SessionLogState> {
+    ) -> AppResult<kerminal_core::sessions::logging::SessionLogState> {
         if self.finish_calls.fetch_add(1, Ordering::AcqRel) == 0 {
             if let Some(release) = self.release.lock().await.take() {
                 self.finish_started.notify_one();
                 let _ = release.await;
             }
-            return Err(kerminal_application::AppError::infrastructure(
+            return Err(kerminal_core::AppError::infrastructure(
                 "test recorder flush fails once to exercise close retry",
             ));
         }
-        Ok(kerminal_application::sessions::logging::SessionLogState::inactive())
+        Ok(kerminal_core::sessions::logging::SessionLogState::inactive())
     }
 
     /// The test recorder does not have a background writer, so no additional resources are required for cleanup during shutdown.
@@ -401,9 +401,8 @@ async fn closed_session_cannot_reconnect_while_recorder_finishes() {
                         max_matches: 8,
                     },
                     selected_match: None,
-                    viewport:
-                        kerminal_application::sessions::UiTerminalSearchViewport::PreserveViewport,
-                    commit_gate: kerminal_application::sessions::UiTerminalSearchCommitGate::new(),
+                    viewport: kerminal_core::sessions::UiTerminalSearchViewport::PreserveViewport,
+                    commit_gate: kerminal_core::sessions::UiTerminalSearchCommitGate::new(),
                 },
                 CancellationToken::new(),
             )
@@ -433,7 +432,7 @@ async fn closed_session_cannot_reconnect_while_recorder_finishes() {
             .scroll_ui(stale_binding, ScrollRequest { lines: 1 })
             .await
             .is_err();
-        Ok::<_, kerminal_application::AppError>((
+        Ok::<_, kerminal_core::AppError>((
             copied_text,
             writes_rejected,
             pty_resize_rejected,

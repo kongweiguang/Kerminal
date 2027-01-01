@@ -8,11 +8,11 @@ use gpui_kit::{
     AnyWindowHandle, AsyncApp, Entity, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
 };
-use kerminal_application::{
+use kerminal_core::model::identity::HostId;
+use kerminal_core::{
     preferences::{ThemeMode, settings::ToolRailToolId},
     sessions::UiSessionBinding,
 };
-use kerminal_domain::identity::HostId;
 use kerminal_ui::{AppServices, RootView};
 
 use super::{

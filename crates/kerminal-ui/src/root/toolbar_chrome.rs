@@ -24,10 +24,10 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::preferences::{
+use kerminal_core::model::preferences::ConfigurationMode;
+use kerminal_core::preferences::{
     ToolRailSettings, ToolRailToolId, ToolbarItemId, ToolbarZone, WorkbenchActionItemId,
 };
-use kerminal_domain::preferences::ConfigurationMode;
 
 use crate::{
     features::{

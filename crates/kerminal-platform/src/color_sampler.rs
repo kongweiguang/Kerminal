@@ -13,8 +13,8 @@ use std::{
 
 use async_trait::async_trait;
 #[cfg(windows)]
-use kerminal_application::preferences::color_sampler::{ColorSampleCancellation, SampledColor};
-use kerminal_application::{
+use kerminal_core::preferences::color_sampler::{ColorSampleCancellation, SampledColor};
+use kerminal_core::{
     AppError, AppResult,
     preferences::color_sampler::{ColorSampleOutcome, ScreenColorSampler},
 };

@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::Context;
-use kerminal_application::connections::rdp_session::RdpInputCommand;
+use kerminal_core::connections::rdp_session::RdpInputCommand;
 
 use super::view::RdpSessionView;
 

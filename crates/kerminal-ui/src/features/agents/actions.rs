@@ -4,16 +4,16 @@
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, Context, Focusable as _, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{AgentLauncherKey, AgentSessionScope, AgentTargetBinding},
+    identity::{AgentSessionId, SessionId},
+};
+use kerminal_core::{
     AppError, ApplicationTaskExecutor,
     agents::{
         AgentHistoryMode, AgentHistoryRequest, AgentResumeRecoveryStatus, AgentSessionView,
         CreateAgentSessionRequest, RenameAgentSessionTitleRequest,
     },
-};
-use kerminal_domain::{
-    agents::{AgentLauncherKey, AgentSessionScope, AgentTargetBinding},
-    identity::{AgentSessionId, SessionId},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -395,7 +395,7 @@ impl AgentsPanel {
         let Some(view) = self.selected_view() else {
             return;
         };
-        if view.session.status == kerminal_domain::agents::AgentSessionStatus::Archived
+        if view.session.status == kerminal_core::model::agents::AgentSessionStatus::Archived
             || view.resume_recovery.is_some()
         {
             return;
@@ -902,7 +902,7 @@ impl AgentsPanel {
             );
             return false;
         };
-        if view.session.status == kerminal_domain::agents::AgentSessionStatus::Archived {
+        if view.session.status == kerminal_core::model::agents::AgentSessionStatus::Archived {
             self.show_action_notice(
                 "该会话记录已删除。",
                 "This chat record is already deleted.",
@@ -1072,7 +1072,7 @@ impl AgentsPanel {
                     Err(error)
                         if cancel_requested
                             && error.public_code()
-                                == kerminal_application::PublicErrorCode::Cancelled =>
+                                == kerminal_core::PublicErrorCode::Cancelled =>
                     {
                         panel.cancel_creation_focus_intent(request_generation, cx);
                         panel.launcher_setup_prompt = false;
@@ -1087,7 +1087,7 @@ impl AgentsPanel {
                     Err(error) => {
                         panel.cancel_creation_focus_intent(request_generation, cx);
                         let needs_readback = error.public_code()
-                            == kerminal_application::PublicErrorCode::OutcomeUnknown;
+                            == kerminal_core::PublicErrorCode::OutcomeUnknown;
                         panel.launcher_setup_prompt =
                             should_offer_launcher_setup_help(error.public_code());
                         panel.show_operation_error(
@@ -1217,7 +1217,7 @@ impl AgentsPanel {
                         (
                             &view.session.agent_session_id,
                             view.session.status
-                                == kerminal_domain::agents::AgentSessionStatus::Archived,
+                                == kerminal_core::model::agents::AgentSessionStatus::Archived,
                         )
                     });
                     close_confirmation = archive_confirmation_should_close(
@@ -1255,7 +1255,7 @@ impl AgentsPanel {
                                 .retain(|feedback| feedback.agent_session_id != target_id);
                         }
                         let archived = view.session.status
-                            == kerminal_domain::agents::AgentSessionStatus::Archived;
+                            == kerminal_core::model::agents::AgentSessionStatus::Archived;
                         let recovery = view.resume_recovery.clone();
                         panel.apply_lifecycle_success_selection(
                             &target_id,
@@ -1309,7 +1309,7 @@ impl AgentsPanel {
                     Err(error)
                         if cancel_requested
                             && error.public_code()
-                                == kerminal_application::PublicErrorCode::Cancelled =>
+                                == kerminal_core::PublicErrorCode::Cancelled =>
                     {
                         panel.status = Some(
                             crate::locale::text(
@@ -1322,7 +1322,7 @@ impl AgentsPanel {
                     }
                     Err(error) => {
                         let needs_readback = error.public_code()
-                            == kerminal_application::PublicErrorCode::OutcomeUnknown;
+                            == kerminal_core::PublicErrorCode::OutcomeUnknown;
                         panel.show_operation_error(
                             "Agent 操作失败",
                             "Agent operation failed",
@@ -1360,7 +1360,8 @@ impl AgentsPanel {
             return;
         }
         let id = view.session.agent_session_id.clone();
-        let archived = view.session.status == kerminal_domain::agents::AgentSessionStatus::Archived;
+        let archived =
+            view.session.status == kerminal_core::model::agents::AgentSessionStatus::Archived;
         if archived && &id == target_id && self.selected_agent.as_ref() == Some(&id) {
             self.selected_agent = None;
         } else if !archived && select_after_success {
@@ -1378,23 +1379,22 @@ impl AgentsPanel {
 
     /// When an error occurs, only security-related messages will be displayed. For unknown submission statuses, it’s recommended to check the actual list first before deciding whether to retry or not.
     fn show_operation_error(&mut self, action_zh: &str, action_en: &str, error: AppError) {
-        let message =
-            if error.public_code() == kerminal_application::PublicErrorCode::OutcomeUnknown {
-                crate::locale::text(
+        let message = if error.public_code() == kerminal_core::PublicErrorCode::OutcomeUnknown {
+            crate::locale::text(
                 format!("{action_zh}：操作结果暂时无法确认，请刷新列表核对后再决定是否重试。"),
                 format!(
                     "{action_en}: The result is not confirmed. Refresh the list before retrying."
                 ),
             )
             .to_string()
-            } else {
-                let detail = localized_error(&error);
-                crate::locale::text(
-                    format!("{action_zh}：{detail}"),
-                    format!("{action_en}: {detail}"),
-                )
-                .to_string()
-            };
+        } else {
+            let detail = localized_error(&error);
+            crate::locale::text(
+                format!("{action_zh}：{detail}"),
+                format!("{action_en}: {detail}"),
+            )
+            .to_string()
+        };
         self.status = Some(message);
     }
 }
@@ -1460,7 +1460,7 @@ pub(super) fn should_clear_terminal_feedback_after_reload(
         .find(|view| view.session.agent_session_id == feedback.agent_session_id)
         .and_then(|view| view.terminal.as_ref())
         .is_some_and(|terminal| {
-            terminal.lifecycle == kerminal_domain::sessions::SessionLifecycle::Exited
+            terminal.lifecycle == kerminal_core::model::sessions::SessionLifecycle::Exited
         })
 }
 
@@ -1482,7 +1482,7 @@ pub(super) fn should_clear_terminal_feedback_after_lifecycle_success(
         return false;
     };
     if &view.session.agent_session_id != target_id
-        || view.session.status != kerminal_domain::agents::AgentSessionStatus::Active
+        || view.session.status != kerminal_core::model::agents::AgentSessionStatus::Active
         || view.resume_recovery.is_some()
     {
         return false;
@@ -1490,10 +1490,10 @@ pub(super) fn should_clear_terminal_feedback_after_lifecycle_success(
     let Some(terminal) = view.terminal.as_ref() else {
         return false;
     };
-    if terminal.lifecycle != kerminal_domain::sessions::SessionLifecycle::Running
+    if terminal.lifecycle != kerminal_core::model::sessions::SessionLifecycle::Running
         || !matches!(
             &terminal.owner,
-            kerminal_domain::sessions::SessionOwner::Agent { agent_session_id }
+            kerminal_core::model::sessions::SessionOwner::Agent { agent_session_id }
                 if agent_session_id == target_id
         )
     {
@@ -1506,7 +1506,7 @@ pub(super) fn should_clear_terminal_feedback_after_lifecycle_success(
 
 /// Select the English safety message based on the error code. At the same time, keep the detailed Chinese message defined in the application.
 fn localized_error(error: &AppError) -> String {
-    use kerminal_application::PublicErrorCode;
+    use kerminal_core::PublicErrorCode;
 
     let english = match error.public_code() {
         PublicErrorCode::Invalid => "Some input is invalid.",
@@ -1534,16 +1534,14 @@ fn localized_error(error: &AppError) -> String {
 /// Only provide setup checks for cases where the initiation definition may fail. Authentication, cancellation, and unknown acknowledgments use their respective recovery processes.
 ///
 /// @author kongweiguang
-pub(super) fn should_offer_launcher_setup_help(
-    code: kerminal_application::PublicErrorCode,
-) -> bool {
+pub(super) fn should_offer_launcher_setup_help(code: kerminal_core::PublicErrorCode) -> bool {
     matches!(
         code,
-        kerminal_application::PublicErrorCode::Invalid
-            | kerminal_application::PublicErrorCode::NotFound
-            | kerminal_application::PublicErrorCode::Unsupported
-            | kerminal_application::PublicErrorCode::Infrastructure
-            | kerminal_application::PublicErrorCode::ConfigurationCorrupt
+        kerminal_core::PublicErrorCode::Invalid
+            | kerminal_core::PublicErrorCode::NotFound
+            | kerminal_core::PublicErrorCode::Unsupported
+            | kerminal_core::PublicErrorCode::Infrastructure
+            | kerminal_core::PublicErrorCode::ConfigurationCorrupt
     )
 }
 

@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
 use kerminal_terminal::snapshot::{RenderSnapshot, RenderSnapshotRequest};
 use serde_json::{Value, json};
 

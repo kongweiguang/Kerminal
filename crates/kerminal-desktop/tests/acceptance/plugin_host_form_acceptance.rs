@@ -17,8 +17,8 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, TitlebarOptions,
     WindowBackgroundAppearance, WindowOptions, component::TitleBar,
 };
-use kerminal_application::preferences::ThemeMode;
-use kerminal_domain::identity::HostId;
+use kerminal_core::model::identity::HostId;
+use kerminal_core::preferences::ThemeMode;
 use kerminal_plugin_protocol::{Platform, PluginRuntime};
 use kerminal_ui::{AppServices, QuitIntent, RootView, RootViewEvent};
 use serde_json::{Value, json};
@@ -172,7 +172,7 @@ fn options_from_env() -> Result<Options, io::Error> {
 
 /// Compute manifest, resource, and current-platform entry digests only for a real Sidecar; package directory names cannot substitute for executed content.
 fn plugin_digest(
-    prepared: &kerminal_application::external_contributions::PreparedPlugin,
+    prepared: &kerminal_core::external_contributions::PreparedPlugin,
 ) -> Result<String, Box<dyn Error>> {
     let mut digest = Sha256::new();
     digest.update(serde_json::to_vec(&prepared.package.manifest)?);
@@ -344,10 +344,10 @@ async fn exercise(
                     .store
                     .mark_boot_phase(
                         &startup.snapshot.boot_id,
-                        kerminal_domain::plugins::PluginBootPhase::FirstFrame,
+                        kerminal_core::model::plugins::PluginBootPhase::FirstFrame,
                     )
                     .map_err(|source| {
-                        kerminal_application::AppError::infrastructure_with_source(
+                        kerminal_core::AppError::infrastructure_with_source(
                             "主机表单验收首帧提交失败",
                             source,
                         )
@@ -355,7 +355,7 @@ async fn exercise(
             })
             .await
             .map_err(|source| {
-                kerminal_application::AppError::infrastructure_with_source(
+                kerminal_core::AppError::infrastructure_with_source(
                     "主机表单验收首帧任务失败",
                     source,
                 )
@@ -497,7 +497,7 @@ async fn wait_persisted_host(
     cx: &mut AsyncApp,
     services: AppServices,
     host_id: String,
-) -> Result<kerminal_application::connections::host_types::PluginHost, Box<dyn Error>> {
+) -> Result<kerminal_core::connections::host_types::PluginHost, Box<dyn Error>> {
     let hosts = services
         .hosts
         .clone()
@@ -568,7 +568,7 @@ async fn wait_with(
 }
 
 /// The startup path does not initialize logging before migration; output only categories and error codes here, never paths or data.
-fn report_migration_io_error(error: &kerminal_application::AppError) {
+fn report_migration_io_error(error: &kerminal_core::AppError) {
     let mut source: Option<&(dyn Error + 'static)> = Some(error);
     for depth in 0..16 {
         let Some(current) = source else { break };

@@ -3,7 +3,7 @@
 
 use std::{ffi::OsString, path::PathBuf};
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 /// Dev mode must use an isolated data root; formal install changes still apply only on a normal restart.
 #[derive(Clone, Debug, Default)]

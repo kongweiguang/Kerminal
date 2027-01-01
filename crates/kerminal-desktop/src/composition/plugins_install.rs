@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, SessionService, connections::RemoteConnectionService,
     extensions::ExtensionsService,
 };
@@ -60,9 +60,9 @@ impl DesktopComposition {
             },
         };
         let theme = match plugin_defaults.theme_mode {
-            kerminal_application::preferences::settings::ThemeMode::Dark => "dark",
-            kerminal_application::preferences::settings::ThemeMode::Light => "light",
-            kerminal_application::preferences::settings::ThemeMode::System => "system",
+            kerminal_core::preferences::settings::ThemeMode::Dark => "dark",
+            kerminal_core::preferences::settings::ThemeMode::Light => "light",
+            kerminal_core::preferences::settings::ThemeMode::System => "system",
         };
         let catalog = Arc::new(CatalogClient::for_runtime(
             self.storage.clone(),
@@ -80,7 +80,7 @@ impl DesktopComposition {
             .snapshot()
             .endpoint
             .as_deref()
-            .and_then(kerminal_application::plugin_host_api::parse_endpoint_port);
+            .and_then(kerminal_core::plugin_host_api::parse_endpoint_port);
         let external_browser = Arc::new(
             SystemExternalBrowserAdapter::new()
                 .with_blocked_mcp_port(mcp_listen_port)
@@ -125,7 +125,7 @@ impl DesktopComposition {
             // Explicitly bind the supervised process port so Sidecar/Oneshot active process state can be checked before deleting plugin data.
             .with_process_port(plugins.process_port()),
         );
-        use kerminal_application::extensions::ExternalPluginStartupMode;
+        use kerminal_core::extensions::ExternalPluginStartupMode;
         // Install preference does not change with safe mode; the UI needs the actual loaded state frozen for this run.
         let startup_mode = match (
             startup.snapshot.safe_mode,

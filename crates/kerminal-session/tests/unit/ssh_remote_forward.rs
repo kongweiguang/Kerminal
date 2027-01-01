@@ -5,7 +5,7 @@
 use super::{
     ForwardRouter, effective_remote_forward_port, is_definitive_remote_forward_request_failure,
 };
-use kerminal_application::PublicErrorCode;
+use kerminal_core::PublicErrorCode;
 use tokio::sync::mpsc;
 
 /// A fixed-port success receipt without a port field must fall back to the originally requested value.

@@ -31,7 +31,14 @@ use std::{
 
 use anyhow::{Context, Result, anyhow, bail};
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostConnectionProfile, HostEndpoint, ProxyProfile, ProxyProtocol},
+    files::{
+        ConflictPolicy, FileEndpoint, FileEntryKind, TransferKind, TransferRequest, TransferStatus,
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CommandEvent, ConnectionIntent, HostConnectionRepository, RemoteConnectionLease,
@@ -40,13 +47,6 @@ use kerminal_application::{
     files::FileService,
     preferences::SettingsRepository,
     transfers::{SftpTransferPolicyStore, TransferQueueOptions, TransferService},
-};
-use kerminal_domain::{
-    connections::{HostConnectionProfile, HostEndpoint, ProxyProfile, ProxyProtocol},
-    files::{
-        ConflictPolicy, FileEndpoint, FileEntryKind, TransferKind, TransferRequest, TransferStatus,
-    },
-    identity::HostId,
 };
 use kerminal_files::{
     JsonFileBookmarkRepository, JsonTransferRecoveryRepository, LocalFileProvider,
@@ -688,11 +688,11 @@ async fn saved_host_upload_probe() -> Result<()> {
             let mut resume_started: Option<(Instant, u64)> = None;
             loop {
                 let summary = transfers.get(&initial.id).await.map_err(safe_error)?;
-                if summary.phase == Some(kerminal_application::transfers::TransferPhase::Verifying) {
+                if summary.phase == Some(kerminal_core::transfers::TransferPhase::Verifying) {
                     bail!("ordinary transfer/resume unexpectedly entered prefix verification");
                 }
                 if let Some((resumed_at, offset)) = resume_started
-                    && summary.phase == Some(kerminal_application::transfers::TransferPhase::Transferring)
+                    && summary.phase == Some(kerminal_core::transfers::TransferPhase::Transferring)
                     && summary.bytes_transferred > offset
                 {
                         evidence.record(json!({"event":"resume-writing", "direction":direction, "resume_number":pauses,
@@ -701,7 +701,7 @@ async fn saved_host_upload_probe() -> Result<()> {
                         resume_started = None;
                 }
                 if pauses < 2 && pause_interval.is_some_and(|interval| {
-                    summary.phase == Some(kerminal_application::transfers::TransferPhase::Transferring)
+                    summary.phase == Some(kerminal_core::transfers::TransferPhase::Transferring)
                         && summary.bytes_transferred >= interval.saturating_mul(pauses + 1)
                         && summary.bytes_transferred < expected_size
                 }) {

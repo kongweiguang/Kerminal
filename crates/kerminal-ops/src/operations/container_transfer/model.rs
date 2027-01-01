@@ -7,9 +7,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_domain::files::{ContainerRuntime, FileEndpoint, TransferKind};
+use kerminal_core::model::files::{ContainerRuntime, FileEndpoint, TransferKind};
 
-use kerminal_application::{AppError, AppResult, operations::CommandExecutionTarget};
+use kerminal_core::{AppError, AppResult, operations::CommandExecutionTarget};
 
 /// An archived object, along with its child files/directories. The relative segments remain independent, allowing for secure transmission as part of the argv.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,10 +30,10 @@ pub(super) struct LocalManifestEntry {
 /// Record the verified references required for executing remote container commands. The reference string should not include credentials or any program names.
 #[derive(Debug, Clone)]
 pub(super) struct ContainerEndpoint<'a> {
-    pub host_id: Option<&'a kerminal_domain::identity::HostId>,
+    pub host_id: Option<&'a kerminal_core::model::identity::HostId>,
     pub runtime: ContainerRuntime,
     pub container_id: &'a str,
-    pub path: &'a kerminal_domain::files::RemotePath,
+    pub path: &'a kerminal_core::model::files::RemotePath,
 }
 
 /// Map the container endpoint to local machines or existing hosts as command targets. Also, verify that the GNU/Linux container path constraints are properly configured.
@@ -88,7 +88,7 @@ pub(super) fn validate_container_id(value: &str) -> AppResult<()> {
 
 /// Select the local CLI or SSH-enabled host by its ID, without creating a temporary HostId.
 pub(super) fn command_target(
-    host_id: Option<&kerminal_domain::identity::HostId>,
+    host_id: Option<&kerminal_core::model::identity::HostId>,
 ) -> CommandExecutionTarget {
     host_id.map_or(CommandExecutionTarget::Local, |host| {
         CommandExecutionTarget::Host(host.clone())
@@ -214,9 +214,9 @@ pub(super) fn validate_archive_name(name: &str) -> AppResult<()> {
 
 /// Add a security directory entry to the container target. Do not use the Windows path notation to construct the remote path.
 pub(super) fn remote_child(
-    path: &kerminal_domain::files::RemotePath,
+    path: &kerminal_core::model::files::RemotePath,
     name: &str,
-) -> AppResult<kerminal_domain::files::RemotePath> {
+) -> AppResult<kerminal_core::model::files::RemotePath> {
     path.join_name(name)
         .map_err(|_| AppError::invalid("容器传输路径项无效"))
 }
@@ -262,9 +262,9 @@ pub(super) fn renamed_local_candidate(path: &Path, index: u32) -> AppResult<Path
 
 /// Generate candidates for renaming in the same directory as the container target. The extension rules remain consistent with those used during local replication.
 pub(super) fn renamed_remote_candidate(
-    path: &kerminal_domain::files::RemotePath,
+    path: &kerminal_core::model::files::RemotePath,
     index: u32,
-) -> AppResult<kerminal_domain::files::RemotePath> {
+) -> AppResult<kerminal_core::model::files::RemotePath> {
     let name = path
         .as_str()
         .rsplit('/')
@@ -285,10 +285,10 @@ pub(super) fn renamed_remote_candidate(
 
 /// Add the transferred archive name to the staging directory of the container. The caller will still pass the full path as a structured argv.
 pub(super) fn joined_remote_path(
-    base: &kerminal_domain::files::RemotePath,
+    base: &kerminal_core::model::files::RemotePath,
     archive_name: &str,
     relative: &[String],
-) -> AppResult<kerminal_domain::files::RemotePath> {
+) -> AppResult<kerminal_core::model::files::RemotePath> {
     let mut path = remote_child(base, archive_name)?;
     for part in relative {
         path = remote_child(&path, part)?;

@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::Context;
-use kerminal_application::{AppError, PublicErrorCode, platform::ExternalProtocolStatus};
+use kerminal_core::{AppError, PublicErrorCode, platform::ExternalProtocolStatus};
 
 use super::PreferencesPanel;
 

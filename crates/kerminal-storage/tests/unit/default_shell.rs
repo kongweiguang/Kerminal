@@ -4,7 +4,7 @@
 
 use std::ffi::OsStr;
 
-use kerminal_application::preferences::DefaultLocalShellProvider;
+use kerminal_core::preferences::DefaultLocalShellProvider;
 
 use super::*;
 

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use kerminal_application::workspace::{
+use kerminal_core::workspace::{
     WorkspaceFileAccess, WorkspaceFileSource, WorkspaceSessionDocument, WorkspaceSessionRevision,
     WorkspaceSessionSnapshot, WorkspaceTargetRef,
 };

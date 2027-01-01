@@ -6,8 +6,8 @@
 pub(super) use crate::primitives::AsyncSlot;
 pub(super) type HistoryReadState = AsyncSlot<()>;
 use gpui_kit::SharedString;
-use kerminal_application::commands::CommandHistoryClearRequest;
-use kerminal_domain::{
+use kerminal_core::commands::CommandHistoryClearRequest;
+use kerminal_core::model::{
     commands::{
         CommandHistoryEntry, CommandHistoryListRequest, CommandHistorySource, CommandHistoryTarget,
     },

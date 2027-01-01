@@ -2,7 +2,13 @@
 //! @author kongweiguang
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{ConnectionCapabilities, RemoteProtocol},
+    files::ContainerRuntime,
+    identity::HostId,
+    sessions::{ContainerSessionTarget, SessionExitStatus, SessionTarget, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CommandStreamHandle, ConnectionIntent, ExecRequest, OpenSftpRequest,
@@ -11,12 +17,6 @@ use kerminal_application::{
         ShellScriptRequest, TerminalOpenRequest, TunnelChannelHandle, TunnelRequest,
     },
     sessions::{SessionTransport, SessionTransportControl, SessionTransportFactory},
-};
-use kerminal_domain::{
-    connections::{ConnectionCapabilities, RemoteProtocol},
-    files::ContainerRuntime,
-    identity::HostId,
-    sessions::{ContainerSessionTarget, SessionExitStatus, SessionTarget, TerminalSize},
 };
 use kerminal_ops::operations::ContainerSessionTransportFactory;
 use std::{

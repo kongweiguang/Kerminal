@@ -7,7 +7,7 @@ use std::sync::Arc;
 use ironrdp_graphics::image_processing::PixelFormat;
 use ironrdp_pdu::geometry::{ExclusiveRectangle, InclusiveRectangle};
 use ironrdp_session::image::DecodedImage;
-use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpDirtyTile};
+use kerminal_core::{AppError, AppResult, connections::rdp_session::RdpDirtyTile};
 
 /// The side length of the tiles used for sharing with the subsequent UI image caches; edge tiles are cut to the correct size.
 pub const TILE_SIZE: u16 = 256;

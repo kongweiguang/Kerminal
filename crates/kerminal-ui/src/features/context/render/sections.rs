@@ -13,7 +13,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::agents::AgentTargetLiveStatus;
+use kerminal_core::model::agents::AgentTargetLiveStatus;
 
 use crate::theme::ThemeTokens;
 

@@ -6,11 +6,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use kerminal_application::workspace::{
+use kerminal_core::workspace::{
     WorkspaceSessionDocument, WorkspaceSessionExpectedRevision, WorkspaceSessionInvalidReason,
     WorkspaceSessionLoad, WorkspaceSessionRepository, WorkspaceSessionRevision,
 };
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use serde_json::Value;
 use tokio::task;
 use tokio_util::sync::CancellationToken;

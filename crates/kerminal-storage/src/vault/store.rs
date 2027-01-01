@@ -5,16 +5,16 @@
 use std::str;
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::connections::{
+    CredentialRef,
+    credentials::{CredentialMaterial, CredentialReference},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CredentialResolver, ResolvedCredential,
         credentials::{CredentialVaultRepository, CredentialVaultSaveMetadata},
     },
-};
-use kerminal_domain::connections::{
-    CredentialRef,
-    credentials::{CredentialMaterial, CredentialReference},
 };
 use tokio::task;
 use tokio_util::sync::CancellationToken;

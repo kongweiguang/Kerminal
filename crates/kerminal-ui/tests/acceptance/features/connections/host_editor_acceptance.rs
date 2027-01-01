@@ -5,7 +5,11 @@
 use std::sync::Arc;
 
 use gpui_kit::{Context, Entity, Focusable as _, Render, Window, div, prelude::*};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::RemoteProtocol,
+    preferences::{ConfigurationMode, ConfigurationRecoveryState},
+};
+use kerminal_core::{
     ProfileService,
     connections::{
         RdpLaunchService, SerialPortService,
@@ -13,10 +17,6 @@ use kerminal_application::{
         probe::ConnectionProbeService,
     },
     executor::ApplicationTaskExecutor,
-};
-use kerminal_domain::{
-    connections::RemoteProtocol,
-    preferences::{ConfigurationMode, ConfigurationRecoveryState},
 };
 
 use super::{
@@ -413,7 +413,7 @@ impl HostEditorAcceptanceState {
         cx: &gpui_kit::App,
     ) -> (
         bool,
-        Option<kerminal_application::connections::probe::ConnectionProbeOutcome>,
+        Option<kerminal_core::connections::probe::ConnectionProbeOutcome>,
     ) {
         let panel = self.panel.read(cx);
         (panel.probe_running, panel.probe_outcome.clone())
@@ -464,7 +464,7 @@ impl HostEditorAcceptanceState {
                 input.set_value("acceptance".to_owned(), window, cx)
             });
             panel.set_authentication_mode(
-                kerminal_application::connections::management::HostAuthenticationMode::Agent,
+                kerminal_core::connections::management::HostAuthenticationMode::Agent,
                 window,
                 cx,
             );

@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, Global};
-use kerminal_application::{
+use kerminal_core::{
     AppResult,
     platform::{PlatformAvailability, TrayAction, TrayPort},
 };

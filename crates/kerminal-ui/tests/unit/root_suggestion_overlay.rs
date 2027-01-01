@@ -5,8 +5,8 @@
 use gpui_kit::{
     Bounds, Context, IntoElement, Render, TestAppContext, Window, div, point, prelude::*, px, size,
 };
-use kerminal_application::preferences::{TerminalFontWeight, TerminalSettings};
-use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::preferences::{TerminalFontWeight, TerminalSettings};
 use kerminal_terminal::{
     engine::{TerminalEngine, TerminalLimits},
     snapshot::{RenderSnapshot, RenderSnapshotRequest},

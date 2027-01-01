@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_domain::connections::RemoteProtocol;
+use kerminal_core::model::connections::RemoteProtocol;
 
 impl RootView {
     /// Menus only carry stable targets and re-check the current catalog before execution; the new-terminal entry always creates a fresh session, never borrowing an existing host tab.

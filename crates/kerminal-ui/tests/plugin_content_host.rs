@@ -15,8 +15,8 @@ use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, IntoElement, Render, TestAppContext, Window, div,
     prelude::*,
 };
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::identity::TabId;
+use kerminal_core::model::identity::TabId;
+use kerminal_core::{AppError, AppResult};
 use kerminal_ui::plugins::content::{
     ContentCloseFuture, ContentFactory, ContentHost, ContentInstance, ContentInstanceIdentity,
     ContentKind, ContentPhase, ContentSavedState, ContentScope,

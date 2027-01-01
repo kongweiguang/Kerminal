@@ -11,7 +11,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::preferences::{
+    ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationRecoveryState,
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::credentials::{CredentialService, CredentialVaultRepository},
     mcp_runtime::{McpRuntimeControl, McpRuntimeState, McpTokenStore},
@@ -19,9 +22,6 @@ use kerminal_application::{
         ConfigurationRepository, PreferencesService, SettingsRepository, SettingsSnapshot,
         VersionedSettings, settings::McpBindMode,
     },
-};
-use kerminal_domain::preferences::{
-    ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationRecoveryState,
 };
 use kerminal_mcp::{McpRuntimeController, McpServices};
 use kerminal_storage::configuration::ConfigurationStore;

@@ -9,7 +9,7 @@ use cargo_packager_updater::{Config, WindowsConfig, WindowsUpdateInstallMode, ur
 use minisign_verify::PublicKey;
 use semver::Version;
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 #[cfg(windows)]
 use super::windows_install;

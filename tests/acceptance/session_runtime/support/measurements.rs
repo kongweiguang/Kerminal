@@ -9,11 +9,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use super::report::AcceptanceReport;
 use async_trait::async_trait;
-use kerminal_application::sessions::SessionService;
-use kerminal_application::sessions::logging::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::SessionService;
+use kerminal_core::sessions::logging::{
     OutputRecordResult, SessionLogState, SessionOutputRecorder,
 };
-use kerminal_domain::identity::SessionId;
 use serde::Serialize;
 use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind,
@@ -259,12 +259,12 @@ impl SessionOutputRecorder for RawOutputCounter {
         &self,
         _session_id: &SessionId,
         _deadline: Instant,
-    ) -> kerminal_application::AppResult<SessionLogState> {
+    ) -> kerminal_core::AppResult<SessionLogState> {
         Ok(SessionLogState::inactive())
     }
 
     /// The counter owns no background tasks, so shutdown has no resources to wait for or release.
-    async fn shutdown_until(&self, _deadline: Instant) -> kerminal_application::AppResult<()> {
+    async fn shutdown_until(&self, _deadline: Instant) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 }

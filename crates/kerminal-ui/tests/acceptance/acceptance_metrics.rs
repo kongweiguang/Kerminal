@@ -277,9 +277,9 @@ struct PendingTerminalEchoProbe {
     submitted_after_revision: u64,
     submitted_at: Instant,
     enqueued: bool,
-    initial_context: kerminal_application::sessions::TerminalCommandContextVersion,
+    initial_context: kerminal_core::sessions::TerminalCommandContextVersion,
     writer_ack_at: Option<Instant>,
-    writer_context: Option<kerminal_application::sessions::TerminalCommandContextVersion>,
+    writer_context: Option<kerminal_core::sessions::TerminalCommandContextVersion>,
     paint: Option<(u64, Instant, bool)>,
     sample_recorded: bool,
     timed_out: bool,
@@ -372,7 +372,7 @@ impl TerminalEchoProbeRegistry {
         probe: &TerminalEchoProbe,
         session_id: &str,
         session_generation: u64,
-        initial_context: kerminal_application::sessions::TerminalCommandContextVersion,
+        initial_context: kerminal_core::sessions::TerminalCommandContextVersion,
         after_revision: u64,
         submitted_at: Instant,
     ) -> bool {
@@ -612,7 +612,7 @@ impl TerminalEchoProbeRegistry {
     pub fn record_writer_ack(
         &self,
         probe: &TerminalEchoProbe,
-        actual_context: kerminal_application::sessions::TerminalCommandContextVersion,
+        actual_context: kerminal_core::sessions::TerminalCommandContextVersion,
         projection_matches: bool,
         queue_idle: bool,
         acknowledged_at: Instant,
@@ -713,7 +713,7 @@ impl TerminalEchoProbeRegistry {
     pub fn authorize_cleanup(
         &self,
         probe: &TerminalEchoProbe,
-        current_context: kerminal_application::sessions::TerminalCommandContextVersion,
+        current_context: kerminal_core::sessions::TerminalCommandContextVersion,
         projection_is_exact_character: bool,
         queue_idle: bool,
     ) -> bool {
@@ -768,7 +768,7 @@ impl TerminalEchoProbeRegistry {
     pub fn record_cleanup_ack(
         &self,
         probe: &TerminalEchoProbe,
-        actual_context: kerminal_application::sessions::TerminalCommandContextVersion,
+        actual_context: kerminal_core::sessions::TerminalCommandContextVersion,
         projection_is_empty: bool,
         queue_idle: bool,
     ) -> bool {

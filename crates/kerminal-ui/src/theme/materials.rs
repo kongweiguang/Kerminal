@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Global, Hsla, WindowBackgroundAppearance};
-use kerminal_application::preferences::{SettingsSnapshot, WindowBackdrop};
+use kerminal_core::preferences::{SettingsSnapshot, WindowBackdrop};
 
 use super::ThemeTokens;
 

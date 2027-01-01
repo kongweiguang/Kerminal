@@ -5,7 +5,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::rdp_session::{RdpClipboardContent, RdpSystemClipboardPort},
 };

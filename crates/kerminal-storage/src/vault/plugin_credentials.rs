@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginId;
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode, plugin_settings::PluginSecretRepository,
 };
-use kerminal_domain::plugins::PluginId;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;

@@ -5,7 +5,16 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef, HostConnectionProfile, HostEndpoint, ProxyProfile, ProxyProtocol,
+        RemoteProtocol, RemoteShellDialect, SshAuthentication, SshJumpHost, SshRoute,
+        credentials::CredentialReference,
+    },
+    identity::HostId,
+    preferences::ConfigRevision,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         ConnectionIntent, CredentialResolver, HostConnectionRepository, HostKeyIdentity,
@@ -19,15 +28,6 @@ use kerminal_application::{
             HostRouteSettings, ManagedHost,
         },
     },
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef, HostConnectionProfile, HostEndpoint, ProxyProfile, ProxyProtocol,
-        RemoteProtocol, RemoteShellDialect, SshAuthentication, SshJumpHost, SshRoute,
-        credentials::CredentialReference,
-    },
-    identity::HostId,
-    preferences::ConfigRevision,
 };
 use kerminal_session::connections::{
     RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
@@ -127,8 +127,8 @@ impl HostManagementRepository for MemoryHostRepository {
         _group_id: String,
         _destination_group_id: Option<String>,
         _expected_group_revision: ConfigRevision,
-        _expected_hosts: Vec<kerminal_application::connections::management::HostDocumentRevision>,
-    ) -> AppResult<kerminal_application::connections::management::HostGroupDeletionReceipt> {
+        _expected_hosts: Vec<kerminal_core::connections::management::HostDocumentRevision>,
+    ) -> AppResult<kerminal_core::connections::management::HostGroupDeletionReceipt> {
         Err(AppError::unsupported("测试仓储不支持分组迁移"))
     }
 }

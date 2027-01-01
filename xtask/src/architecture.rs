@@ -15,11 +15,7 @@ use serde_json::Value;
 
 type CheckResult<T> = Result<T, Box<dyn Error>>;
 
-const KERNEL_PACKAGES: &[&str] = &[
-    "kerminal-domain",
-    "kerminal-application",
-    "kerminal-terminal",
-];
+const KERNEL_PACKAGES: &[&str] = &["kerminal-core", "kerminal-terminal"];
 
 const SUBSYSTEM_PACKAGES: &[&str] = &[
     "kerminal-agent",
@@ -38,9 +34,8 @@ const COMPOSITION_PACKAGES: &[&str] = &["kerminal-desktop", "kerminal-mcp-bin"];
 
 const XTASK_PACKAGE: &str = "xtask";
 
-const EXPECTED_WORKSPACE_PACKAGES: [&str; 16] = [
-    "kerminal-domain",
-    "kerminal-application",
+const EXPECTED_WORKSPACE_PACKAGES: [&str; 15] = [
+    "kerminal-core",
     "kerminal-terminal",
     "kerminal-agent",
     "kerminal-files",
@@ -795,40 +790,12 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
 
     let mut dynamic_forbidden: Vec<&str> = Vec::new();
     let forbidden = match name {
-        "kerminal-domain" => {
-            dynamic_forbidden.extend_from_slice(SUBSYSTEM_PACKAGES);
-            dynamic_forbidden.extend_from_slice(&[
-                "kerminal-application",
-                "kerminal-terminal",
-                "kerminal-ui",
-                "kerminal-mcp",
-                "kerminal-desktop",
-                "async-trait",
-                "tokio",
-                "tokio-util",
-                "gpui",
-                "gpui_platform",
-                "gpui-kit",
-                "gpui-pre",
-                "gpui-pre-platform",
-                "portable-pty",
-                "russh",
-                "russh_sftp",
-                "rusqlite",
-                "keyring",
-                "serialport",
-                "telnet",
-                "axum",
-                "rfd",
-                "single-application",
-            ]);
-            dynamic_forbidden.as_slice()
-        }
-        "kerminal-application" => {
+        "kerminal-core" => {
             dynamic_forbidden.extend_from_slice(SUBSYSTEM_PACKAGES);
             dynamic_forbidden.extend_from_slice(&[
                 "kerminal-ui",
                 "kerminal-mcp",
+                "kerminal-mcp-bin",
                 "kerminal-desktop",
                 "gpui",
                 "gpui_platform",
@@ -851,9 +818,10 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
         "kerminal-terminal" => {
             dynamic_forbidden.extend_from_slice(SUBSYSTEM_PACKAGES);
             dynamic_forbidden.extend_from_slice(&[
-                "kerminal-application",
+                "kerminal-core",
                 "kerminal-ui",
                 "kerminal-mcp",
+                "kerminal-mcp-bin",
                 "kerminal-desktop",
                 "portable-pty",
                 "tokio",

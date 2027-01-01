@@ -17,8 +17,7 @@ chrono = { workspace = true, features = ["clock"] }
 dirs.workspace = true
 getrandom.workspace = true
 justelnet_core.workspace = true
-kerminal-application.workspace = true
-kerminal-domain.workspace = true
+kerminal-core.workspace = true
 kerminal-storage.workspace = true
 kerminal-terminal.workspace = true
 parking_lot.workspace = true

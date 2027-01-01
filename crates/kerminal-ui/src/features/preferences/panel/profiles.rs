@@ -12,11 +12,11 @@ use crate::features::preferences::{
     ConfigDraft, DraftSnapshot, DraftStatus, DraftTransitionError, validate_profile,
 };
 use gpui_kit::{Context, Window};
-use kerminal_application::{
+use kerminal_core::model::preferences::ConfigurationMode;
+use kerminal_core::{
     AppError, PublicErrorCode,
     preferences::{ProfileDraft, ProfileRevision, VersionedProfile},
 };
-use kerminal_domain::preferences::ConfigurationMode;
 
 impl PreferencesPanel {
     /// Profile inputs convert immediately into the typed draft; late control events are rejected during reloads/transactions to protect the new snapshot.

@@ -4,11 +4,11 @@
 
 use std::time::Duration;
 
-use kerminal_application::{AppError, AppResult, connections::ConnectionIntent};
-use kerminal_domain::connections::{
+use kerminal_core::model::connections::{
     ConnectionCapabilities, HostConnectionProfile, HostEndpoint, RemoteProtocol, TunnelEndpoint,
     credentials::{CredentialMaterial, CredentialReference},
 };
+use kerminal_core::{AppError, AppResult, connections::ConnectionIntent};
 
 use super::{DEFAULT_CONNECT_TIMEOUT, peer_specs};
 use crate::connections::exec::ExecEncodingError;

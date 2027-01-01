@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::sessions::TerminalSize;
+use kerminal_core::model::sessions::TerminalSize;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::{RenderSnapshot, TerminalPoint, TerminalRow};
 use linkify::{LinkFinder, LinkKind};
 use url::Url;

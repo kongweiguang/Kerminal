@@ -9,7 +9,12 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, component::WindowExt as _};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol, SshHostKeyPolicy},
+    identity::HostId,
+    preferences::ConfigRevision,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         ChangedHostKey, HostKeyIdentity, HostKeyStatus, KnownHostsRepository, UnknownHostKey,
@@ -19,11 +24,6 @@ use kerminal_application::{
             ConnectionProbeTarget, ProbeVerificationLevel,
         },
     },
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol, SshHostKeyPolicy},
-    identity::HostId,
-    preferences::ConfigRevision,
 };
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;

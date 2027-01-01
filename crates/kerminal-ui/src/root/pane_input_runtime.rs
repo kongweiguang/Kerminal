@@ -4,12 +4,12 @@
 //! @author kongweiguang
 
 use gpui_kit::{AppContext as _, Context, Entity, Window};
-use kerminal_application::sessions::{
-    TerminalCommandContext, UiInputProjection, UiSessionBinding, UiTerminalInputRequest,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
+};
+use kerminal_core::sessions::{
+    TerminalCommandContext, UiInputProjection, UiSessionBinding, UiTerminalInputRequest,
 };
 use kerminal_terminal::input::{KeyPhase, TerminalInputEvent, TerminalKeyEvent};
 

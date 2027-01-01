@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{identity::HostId, operations::TmuxSession, sessions::SessionOwner};
+use kerminal_core::model::{identity::HostId, operations::TmuxSession, sessions::SessionOwner};
+use kerminal_core::sessions::UiSessionBinding;
 
 use super::super::{OperationsView, TmuxSnapshot, state::SectionPhase};
 

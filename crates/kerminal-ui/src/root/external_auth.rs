@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, SharedString, Window};
-use kerminal_application::{PublicErrorCode, platform::external_launch::ExternalRoutedTarget};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, PaneId},
     sessions::SessionTarget,
 };
+use kerminal_core::{PublicErrorCode, platform::external_launch::ExternalRoutedTarget};
 
 use super::{
     CenterPanel, RootView, WorkspaceTerminalOpenKind, terminal_open::WorkspaceTerminalOpenRequest,

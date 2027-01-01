@@ -6,12 +6,12 @@
 mod schema;
 
 use async_trait::async_trait;
-use kerminal_application::{AppError, AppResult, commands::CommandSuggestionProvider};
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     CommandHistoryTarget, CommandSuggestionActivation, CommandSuggestionCandidate,
     CommandSuggestionReplacementRange, CommandSuggestionRequest, CommandSuggestionSensitivity,
     SuggestionPresentation, SuggestionProviderKind, SuggestionQueryMode,
 };
+use kerminal_core::{AppError, AppResult, commands::CommandSuggestionProvider};
 use tokio_util::sync::CancellationToken;
 
 use self::schema::{ArgumentKind, CommandSpec, SafetySpec, Sensitivity, Shell};

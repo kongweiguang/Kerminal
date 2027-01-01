@@ -13,7 +13,15 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef, HostEndpoint, RemoteProtocol, SshAuthentication,
+        credentials::CredentialReference,
+    },
+    identity::HostId,
+    preferences::ConfigurationMode,
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     configuration_changes::{ConfigurationChangeMessage, ConfigurationChangeService},
     connections::{
@@ -40,14 +48,6 @@ use kerminal_application::{
     },
     data_migration::{DataMigrationReadiness, DataMigrationRepository},
     preferences::ConfigurationValidationScope,
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef, HostEndpoint, RemoteProtocol, SshAuthentication,
-        credentials::CredentialReference,
-    },
-    identity::HostId,
-    preferences::ConfigurationMode,
 };
 use kerminal_session::connections::management::{
     AtomicHostCredentialCleanup, HostConfigurationRepository,
@@ -1334,7 +1334,7 @@ async fn atomic_cleanup_serializes_configuration_writes() {
 
 /// Wait for notifications from the designated “true watcher” regarding the recovery status, and filter out any intermediate events that occurred during the same file modification process.
 async fn wait_for_mode(
-    changes: &mut kerminal_application::configuration_changes::ConfigurationChangeSubscription,
+    changes: &mut kerminal_core::configuration_changes::ConfigurationChangeSubscription,
     expected: ConfigurationMode,
 ) {
     tokio::time::timeout(Duration::from_secs(8), async {

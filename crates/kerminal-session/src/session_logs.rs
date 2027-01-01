@@ -21,7 +21,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::{
     AppError, AppResult,
     sessions::logging::{
         AsciicastEvent, AsciicastHeader, AsciicastRecording, OutputRecordResult,
@@ -30,7 +31,6 @@ use kerminal_application::{
         redact_terminal_text,
     },
 };
-use kerminal_domain::identity::SessionId;
 use tokio::task;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;

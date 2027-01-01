@@ -4,7 +4,7 @@
 
 use std::{error::Error, fmt, io};
 
-use kerminal_application::AppError;
+use kerminal_core::AppError;
 
 /// The unsubmitted, submitted-but-uncertain, and recovered cases are represented separately. None of the original key, plaintext, or TOML data is included in the output.
 #[derive(Debug)]

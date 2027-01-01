@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
-use kerminal_application::data_migration::PluginLayoutReadiness;
-use kerminal_domain::plugins::{PLUGIN_STORE_SCHEMA, PluginId, PluginStoreState};
+use kerminal_core::data_migration::PluginLayoutReadiness;
+use kerminal_core::model::plugins::{PLUGIN_STORE_SCHEMA, PluginId, PluginStoreState};
 use kerminal_plugin_protocol::Platform;
 use kerminal_storage::{
     plugin_store::{boot::ProtocolBootValidator, layout, store::PluginStore},
@@ -184,8 +184,7 @@ fn unsupported_schema_and_unknown_material_are_handled_without_bricking() {
     assert!(inspection.requires_builtin_only());
     assert!(inspection.issues().iter().any(|issue| {
         issue.code == "plugin_future_schema"
-            && issue.impact
-                == kerminal_application::data_migration::RecoveryImpact::FeatureUnavailable
+            && issue.impact == kerminal_core::data_migration::RecoveryImpact::FeatureUnavailable
     }));
     kerminal_storage::data_migration::plugins::migrate_locked(root).expect("受保护布局不阻断");
     assert_eq!(std::fs::read(&target).expect("原文保留"), before);

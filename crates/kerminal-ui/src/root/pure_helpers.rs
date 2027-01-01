@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, FocusHandle, Hsla, IntoElement, SharedString, Window, div, prelude::*};
-use kerminal_application::sessions::UiInputProjection;
-use kerminal_domain::{
+use kerminal_core::model::{
     preferences::{ConfigurationMode, ConfigurationRecoveryState},
     sessions::{SessionOwner, TerminalSize},
 };
+use kerminal_core::sessions::UiInputProjection;
 use kerminal_terminal::input::{InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey};
 
 use super::{
@@ -229,10 +229,10 @@ pub(crate) fn close_retry_focus_source(
 ///
 /// @author kongweiguang
 pub(super) fn workspace_session_notice(
-    state: Option<&kerminal_application::workspace::WorkspaceSessionLoad>,
+    state: Option<&kerminal_core::workspace::WorkspaceSessionLoad>,
     error: Option<&str>,
 ) -> Option<SharedString> {
-    use kerminal_application::workspace::{WorkspaceSessionInvalidReason, WorkspaceSessionLoad};
+    use kerminal_core::workspace::{WorkspaceSessionInvalidReason, WorkspaceSessionLoad};
 
     if let Some(error) = error {
         return Some(format!("工作区读取失败，原数据未修改：{error}").into());

@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::{ContainerMutationTracker, ContainerOperation, ContainerOperationOutcome};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{
         ComposeAction, ComposeProjectTarget, ContainerAction, ContainerRuntime, ContainerTarget,

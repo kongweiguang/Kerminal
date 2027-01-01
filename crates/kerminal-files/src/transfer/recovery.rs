@@ -2,15 +2,15 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::model::files::{
+    ConflictPolicy, FileEndpoint, FileEntryKind, TransferFailureKind, TransferKind,
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     transfers::{
         TransferCheckpoint, TransferCleanupState, TransferExecutionContext, TransferExecutionError,
         TransferExecutionFailure, TransferRecoveryInspection, TransferRecoveryRecord,
     },
-};
-use kerminal_domain::files::{
-    ConflictPolicy, FileEndpoint, FileEntryKind, TransferFailureKind, TransferKind,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

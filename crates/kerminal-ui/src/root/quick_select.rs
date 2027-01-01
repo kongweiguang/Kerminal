@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{ClipboardItem, Context, KeyDownEvent, SharedString};
-use kerminal_application::sessions::UiSessionBinding;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::{
     QuickSelectFilter, QuickSelectMatch, filter_quick_select, find_quick_select,
     snapshot::RenderSnapshot,
@@ -183,7 +183,7 @@ impl RootView {
     /// @author kongweiguang
     pub(super) fn cancel_quick_select_for_session(
         &mut self,
-        session_id: &kerminal_domain::identity::SessionId,
+        session_id: &kerminal_core::model::identity::SessionId,
         cx: &mut Context<Self>,
     ) {
         if self
@@ -220,7 +220,7 @@ impl QuickSelectState {
         &self,
         focus: Option<&UiSessionBinding>,
         frame: Option<&RenderSnapshot>,
-        verified: kerminal_application::AppResult<()>,
+        verified: kerminal_core::AppResult<()>,
     ) -> bool {
         focus == Some(&self.binding)
             && verified.is_ok()

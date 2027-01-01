@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     local_shells::{LocalShellCandidate, LocalShellDiscovery, MAX_LOCAL_SHELL_CANDIDATES},
 };

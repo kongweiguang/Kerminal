@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::identity::{AgentSessionId, SessionId};
+use kerminal_core::model::identity::{AgentSessionId, SessionId};
+use kerminal_core::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

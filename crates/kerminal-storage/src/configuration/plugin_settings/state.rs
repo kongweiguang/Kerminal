@@ -4,11 +4,11 @@
 use super::{ConfigurationStore, ensure_active};
 use crate::storage::CommitMode;
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginId;
+use kerminal_core::{
     AppError, AppResult,
     plugin_settings::{MAX_PLUGIN_STATE_BYTES, PluginStateRepository},
 };
-use kerminal_domain::plugins::PluginId;
 use serde_json::Value;
 use std::{
     fs, io,

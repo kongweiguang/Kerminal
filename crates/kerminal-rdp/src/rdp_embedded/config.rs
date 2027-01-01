@@ -11,7 +11,7 @@ use ironrdp_pdu::{
         client_info::{CompressionType, PerformanceFlags, TimezoneInfo},
     },
 };
-use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpSessionTarget};
+use kerminal_core::{AppError, AppResult, connections::rdp_session::RdpSessionTarget};
 
 /// The input dimensions have been verified by the factory. Use the same device scaling settings as
 /// those used in the upstream display controls, ensuring that the handshaking and dimension

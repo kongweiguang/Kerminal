@@ -15,7 +15,16 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{
+        ContainerRuntime, DeleteTargetKind, FileEndpoint, RemotePath, WriteTextRequest,
+        WriteTextStrategy,
+    },
+    identity::HostId,
+    operations::{ContainerListQuery, ContainerTarget},
+    sessions::{SessionOwner, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{ConnectionIntent, RemoteConnectionLease, RemoteConnectionService},
     files::{FileAccessProvider, FileService, MAX_TEXT_FILE_READ_BYTES},
@@ -24,15 +33,6 @@ use kerminal_application::{
         OperationsCommandExecutor,
     },
     sessions::{PlainTextSnapshotRequest, SessionService},
-};
-use kerminal_domain::{
-    files::{
-        ContainerRuntime, DeleteTargetKind, FileEndpoint, RemotePath, WriteTextRequest,
-        WriteTextStrategy,
-    },
-    identity::HostId,
-    operations::{ContainerListQuery, ContainerTarget},
-    sessions::{SessionOwner, TerminalSize},
 };
 use kerminal_files::JsonFileBookmarkRepository;
 use kerminal_ops::operations::{
@@ -240,7 +240,7 @@ async fn operations_container_and_file_protocol_round_trip() -> Result<(), Box<d
     sessions_cleanup?;
     files_cleanup?;
     match scratch_readback {
-        Err(error) if error.public_code() == kerminal_application::PublicErrorCode::NotFound => {}
+        Err(error) if error.public_code() == kerminal_core::PublicErrorCode::NotFound => {}
         Ok(_) => return Err(io_error("Podman scratch directory remained after cleanup").into()),
         Err(error) => return Err(error.into()),
     }
@@ -583,7 +583,7 @@ async fn verify_fixture_image(fixture: &PodmanFixture) -> Result<(), Box<dyn Err
 /// The bounded polling terminal engine snapshot confirms that the marker comes from the actual Podman exec PTY output.
 async fn wait_for_session_marker(
     sessions: &dyn SessionService,
-    session_id: &kerminal_domain::identity::SessionId,
+    session_id: &kerminal_core::model::identity::SessionId,
     marker: &str,
 ) -> Result<(), Box<dyn Error>> {
     tokio::time::timeout(Duration::from_secs(12), async {
@@ -599,7 +599,7 @@ async fn wait_for_session_marker(
                 )
                 .await?;
             if snapshot.text.contains(marker) {
-                return Ok::<(), kerminal_application::AppError>(());
+                return Ok::<(), kerminal_core::AppError>(());
             }
             tokio::time::sleep(Duration::from_millis(30)).await;
         }

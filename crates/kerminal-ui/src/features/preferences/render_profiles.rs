@@ -14,7 +14,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::preferences::VersionedProfile;
+use kerminal_core::preferences::VersionedProfile;
 
 use crate::theme::ThemeTokens;
 
@@ -55,8 +55,8 @@ impl PreferencesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let readonly =
-            self.recovery.mode == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
+        let readonly = self.recovery.mode
+            == kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery;
         let draft = self
             .profile_draft
             .as_ref()

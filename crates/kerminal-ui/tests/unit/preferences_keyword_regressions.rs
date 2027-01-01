@@ -7,7 +7,7 @@ use crate::features::preferences::panel::terminal::KeywordPresetNotice;
 use gpui_kit::{
     Context, Focusable as _, IntoElement, Render, Window, base::ElementExt as _, div, prelude::*,
 };
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     InterfaceDensity, KeywordHighlightPresetGroupId, TerminalKeywordHighlightRule,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -456,7 +456,7 @@ fn keyword_failed_new_rule_cancel_does_not_persist(app: &mut TestAppContext) {
 /// @author kongweiguang
 #[gpui_kit::test]
 fn keyword_conflict_does_not_resubmit_before_explicit_retry(app: &mut TestAppContext) {
-    use kerminal_application::preferences::ThemeMode;
+    use kerminal_core::preferences::ThemeMode;
 
     let (runtime, panel, repository, visual) = fixture(app);
     click(visual, "preferences-nav-keywords");
@@ -1647,7 +1647,7 @@ fn keyword_delete_undo_restores_edited_draft(app: &mut TestAppContext) {
 /// @author kongweiguang
 #[gpui_kit::test]
 fn keyword_rule_summary_fits_button_across_themes_and_list_sizes(app: &mut TestAppContext) {
-    use kerminal_application::preferences::ThemeMode;
+    use kerminal_core::preferences::ThemeMode;
 
     let (runtime, panel, _repository, _line_height, visual) = narrow_keyword_fixture(app);
     click(visual, "preferences-nav-keywords");
@@ -2115,10 +2115,10 @@ fn keyword_preset_notice_clears_on_cancel_and_reload(app: &mut TestAppContext) {
     {
         let mut state = repository.state.lock().expect("test repository state");
         state.settings.theme_mode =
-            if state.settings.theme_mode == kerminal_application::preferences::ThemeMode::Dark {
-                kerminal_application::preferences::ThemeMode::Light
+            if state.settings.theme_mode == kerminal_core::preferences::ThemeMode::Dark {
+                kerminal_core::preferences::ThemeMode::Light
             } else {
-                kerminal_application::preferences::ThemeMode::Dark
+                kerminal_core::preferences::ThemeMode::Dark
             };
         state.revision = Some(ConfigRevision::from_sha256(
             "preset-reload-settings".to_owned(),

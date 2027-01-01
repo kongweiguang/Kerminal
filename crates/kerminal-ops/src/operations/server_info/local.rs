@@ -13,11 +13,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::{AppError, AppResult, operations::ServerInfoTier};
-use kerminal_domain::operations::{
+use kerminal_core::model::operations::{
     CpuSnapshot, DiskSnapshot, MemorySnapshot, NetworkCounterSnapshot, ProcessSnapshot,
     ServerInfoProbeStatus, ServerInfoSampleTimes, ServerInfoSnapshot, ServerInfoTarget,
 };
+use kerminal_core::{AppError, AppResult, operations::ServerInfoTier};
 use sysinfo::{
     CpuRefreshKind, Disks, MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate,
     RefreshKind, System,

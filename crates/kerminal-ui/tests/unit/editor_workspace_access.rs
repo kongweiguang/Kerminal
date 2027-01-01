@@ -6,7 +6,7 @@ use super::{
     clean_tab_can_reload_without_confirmation, editor_file_full_path,
     editor_tab_generation_matches, effective_readonly, user_reload_request_is_available,
 };
-use kerminal_domain::files::editor::EditorPhase;
+use kerminal_core::model::files::editor::EditorPhase;
 
 /// Verifying the read-only policy only serves to restrict permissions. Editing the workspace does not circumvent the read-only restrictions imposed by the provider.
 #[test]
@@ -120,10 +120,10 @@ fn editor_tab_actions_require_the_captured_load_generation() {
 /// @author kongweiguang
 #[test]
 fn editor_file_copy_path_uses_endpoint_path_only() {
-    let endpoint = kerminal_domain::files::FileEndpoint::Remote {
-        host_id: kerminal_domain::identity::HostId::parse("ssh-host-1")
+    let endpoint = kerminal_core::model::files::FileEndpoint::Remote {
+        host_id: kerminal_core::model::identity::HostId::parse("ssh-host-1")
             .expect("valid test host id"),
-        path: kerminal_domain::files::RemotePath::parse("/srv/app/notes.txt")
+        path: kerminal_core::model::files::RemotePath::parse("/srv/app/notes.txt")
             .expect("valid remote path"),
     };
     assert_eq!(

@@ -15,7 +15,22 @@ use kerminal_agent::{
     AgentWorkspaceDocument, AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind,
     AgentWorkspaceRepository, AgentWorkspaceRevision, FileAgentWorkspaceRepository,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{
+        AgentLauncherKey, AgentProvider, AgentProviderSession, AgentSession, AgentSessionLaunch,
+        AgentSessionScope, AgentSessionStatus,
+    },
+    commands::{
+        CommandHistorySource, CommandHistoryTarget, CommandWorkflow, CommandWorkflowStep,
+        SnippetDefaultAction, SnippetDefinition, SnippetRisk, SnippetScope, WorkflowScope,
+    },
+    connections::{
+        HostEndpoint, RemoteProtocol, SshAuthentication,
+        credentials::{CredentialKind, CredentialMaterial, CredentialScope},
+    },
+    identity::{AgentSessionId, HostId, PaneId, TabId},
+};
+use kerminal_core::{
     commands::{
         CommandHistoryDraft, CommandHistoryRepository, SnippetRepository, WorkflowRepository,
     },
@@ -36,21 +51,6 @@ use kerminal_application::{
         WorkspaceSessionDocument, WorkspaceSessionExpectedRevision, WorkspaceSessionLoad,
         WorkspaceSessionRepository, WorkspaceSessionService,
     },
-};
-use kerminal_domain::{
-    agents::{
-        AgentLauncherKey, AgentProvider, AgentProviderSession, AgentSession, AgentSessionLaunch,
-        AgentSessionScope, AgentSessionStatus,
-    },
-    commands::{
-        CommandHistorySource, CommandHistoryTarget, CommandWorkflow, CommandWorkflowStep,
-        SnippetDefaultAction, SnippetDefinition, SnippetRisk, SnippetScope, WorkflowScope,
-    },
-    connections::{
-        HostEndpoint, RemoteProtocol, SshAuthentication,
-        credentials::{CredentialKind, CredentialMaterial, CredentialScope},
-    },
-    identity::{AgentSessionId, HostId, PaneId, TabId},
 };
 use kerminal_ops::{
     command_history::SqliteCommandHistoryRepository, commands::FileCommandCatalogRepository,
@@ -105,7 +105,7 @@ async fn generate_real_legacy_readback_fixture() {
     let configuration = ConfigurationStore::initialize(&config_root).expect("初始化隔离配置仓储");
     let storage = configuration.storage_coordinator();
     let writable = configuration.recovery_state().mode
-        == kerminal_domain::preferences::ConfigurationMode::ReadWrite;
+        == kerminal_core::model::preferences::ConfigurationMode::ReadWrite;
     assert!(writable, "新建隔离配置根必须处于可写状态");
 
     let preferences_repository: Arc<dyn ConfigurationRepository> = Arc::new(configuration.clone());
@@ -337,7 +337,7 @@ async fn generate_real_legacy_readback_fixture() {
     let history = SqliteCommandHistoryRepository::open_or_unavailable(storage.clone());
     assert_eq!(
         history.availability(),
-        kerminal_application::commands::CommandHistoryAvailability::Available,
+        kerminal_core::commands::CommandHistoryAvailability::Available,
         "合成 history 数据库应成功初始化"
     );
     let history_entry = history
@@ -356,7 +356,7 @@ async fn generate_real_legacy_readback_fixture() {
         .await
         .expect("通过 SQLite command history port 真实追加记录");
     let history_rows = history
-        .list(kerminal_domain::commands::CommandHistoryListRequest::default())
+        .list(kerminal_core::model::commands::CommandHistoryListRequest::default())
         .await
         .expect("通过 SQLite port 回读历史");
     let readback_history = history_rows

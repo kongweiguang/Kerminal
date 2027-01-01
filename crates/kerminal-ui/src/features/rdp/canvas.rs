@@ -8,9 +8,7 @@ use gpui_kit::{
     MouseUpEvent, NavigationDirection, Pixels, Point, ScrollDelta, ScrollEvent, canvas,
     component::ActiveTheme as _, div, point, prelude::*, px, size,
 };
-use kerminal_application::connections::rdp_session::{
-    RdpInputCommand, RdpMouseButton, RdpScancodeKind,
-};
+use kerminal_core::connections::rdp_session::{RdpInputCommand, RdpMouseButton, RdpScancodeKind};
 
 use super::{
     content::RdpScaleMode,

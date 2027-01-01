@@ -7,21 +7,21 @@
 use std::{error::Error, fmt, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult, PublicErrorCode,
-    files::{FileAccessProvider, MAX_TEXT_FILE_READ_BYTES},
-    operations::{
-        CommandExecutionLimits, CommandExecutionResult, CommandExecutionTarget, CommandInvocation,
-        OperationsCommandExecutor,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         ContainerRuntime, DeleteTargetKind, DirectoryListing, FileEndpoint, FileEntry,
         FileEntryKind, FilePreview, FileRevision, LineEnding, RemotePath, TextDocument,
         WriteTextRequest, WriteTextResult, WriteTextStrategy,
     },
     identity::HostId,
+};
+use kerminal_core::{
+    AppError, AppResult, PublicErrorCode,
+    files::{FileAccessProvider, MAX_TEXT_FILE_READ_BYTES},
+    operations::{
+        CommandExecutionLimits, CommandExecutionResult, CommandExecutionTarget, CommandInvocation,
+        OperationsCommandExecutor,
+    },
 };
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;

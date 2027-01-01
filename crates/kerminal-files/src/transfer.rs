@@ -6,7 +6,13 @@
 use std::path::Path;
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use kerminal_application::{
+use kerminal_core::model::files::{
+    ConflictPolicy, FileEndpoint, FileEntryKind, FileRevision, TransferFailureKind, TransferKind,
+    TransferRequest,
+};
+#[cfg(test)]
+use kerminal_core::model::identity::TransferId;
+use kerminal_core::{
     AppError, AppResult,
     connections::{RemoteConnectionService, management::HostSftpOptions},
     transfers::{
@@ -17,13 +23,7 @@ use kerminal_application::{
     },
 };
 #[cfg(test)]
-use kerminal_application::{PublicErrorCode, transfers::TransferStagingOwnership};
-use kerminal_domain::files::{
-    ConflictPolicy, FileEndpoint, FileEntryKind, FileRevision, TransferFailureKind, TransferKind,
-    TransferRequest,
-};
-#[cfg(test)]
-use kerminal_domain::identity::TransferId;
+use kerminal_core::{PublicErrorCode, transfers::TransferStagingOwnership};
 use russh_sftp::client::Config as SftpClientConfig;
 use sha2::{Digest, Sha256};
 use tokio::{

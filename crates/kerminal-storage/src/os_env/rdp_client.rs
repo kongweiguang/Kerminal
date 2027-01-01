@@ -8,7 +8,7 @@ use std::path::Path;
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::path::PathBuf;
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 /// The RDP client availability level confirmed locally on this host; the macOS system opener does not prove an RDP app is associated.
 ///

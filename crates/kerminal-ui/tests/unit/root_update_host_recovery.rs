@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::updates::DownloadedUpdateId;
+use kerminal_core::updates::DownloadedUpdateId;
 
 use super::super::updates::UpdateInstallRequest;
 use super::pending_install_matches;

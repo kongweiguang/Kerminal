@@ -145,7 +145,7 @@ pub(super) async fn run_other_panels(
     window: AnyWindowHandle,
     capture: &RightRailCaptureContext,
 ) -> Result<(), Box<dyn Error>> {
-    use kerminal_application::preferences::settings::ToolRailToolId;
+    use kerminal_core::preferences::settings::ToolRailToolId;
 
     let host = &capture.fixture_host_id;
     let mut verified = Vec::new();

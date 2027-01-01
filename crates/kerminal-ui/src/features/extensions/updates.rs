@@ -13,11 +13,11 @@ use super::state::{
 };
 use super::{ExtensionsEvent, ExtensionsPage};
 use gpui_kit::Context;
-use kerminal_application::{
+use kerminal_core::model::plugins::{PluginId, PluginInstallStatus};
+use kerminal_core::{
     PublicErrorCode,
     extensions::{CatalogSelection, InstallProgress},
 };
-use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
 use tokio_util::sync::CancellationToken;
 
 impl ExtensionsPage {
@@ -151,8 +151,7 @@ impl ExtensionsPage {
         });
         let service = self.service.clone();
         let executor = self.executor.clone();
-        let (progress_tx, mut progress_rx) =
-            kerminal_application::extensions::install_progress_channel();
+        let (progress_tx, mut progress_rx) = kerminal_core::extensions::install_progress_channel();
         cx.spawn(async move |this, cx| {
             while progress_rx.changed().await.is_ok() {
                 let progress = progress_rx.borrow_and_update().clone();

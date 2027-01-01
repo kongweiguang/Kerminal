@@ -4,17 +4,17 @@
 
 use std::collections::HashSet;
 
-use kerminal_application::commands::{
+use kerminal_core::commands::{
     SnippetCatalogCursor, SnippetCatalogRevision, SnippetCatalogSection,
     SnippetExecutionCatalogSnapshot,
 };
-use kerminal_application::{AppError, PublicErrorCode};
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     SnippetCatalogItem, SnippetCatalogOrigin, SnippetContextBinding, SnippetContextBindingKind,
     SnippetDefaultAction, SnippetDefinition, SnippetPreference, SnippetPreferenceKey, SnippetRisk,
     SnippetScope, SnippetVariable, SnippetVariableKind, SnippetVariableRenderStrategy,
 };
-use kerminal_domain::preferences::ConfigRevision;
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::{AppError, PublicErrorCode};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -31,7 +31,7 @@ use crate::features::commands::snippet_browser::{
     record_snippet_page_failure, should_show_snippet_empty_state, snippet_page_is_stale,
     snippet_page_matches_filter,
 };
-use kerminal_application::commands::VersionedCommandDefinition;
+use kerminal_core::commands::VersionedCommandDefinition;
 
 /// Use the real directory projection to overwrite the receipt for collections with the same name but different sources. This helps prevent issues related to sorting results due to test dependencies.
 ///

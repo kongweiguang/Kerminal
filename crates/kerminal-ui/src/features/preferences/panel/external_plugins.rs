@@ -7,10 +7,10 @@ use crate::plugins::{
     external_settings::{ExternalSettingsCloseState, ExternalSettingsPages},
 };
 use gpui_kit::{App, Context, Window};
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginId;
+use kerminal_core::{
     external_contributions::PreparedPlugin, plugin_settings::PluginSettingsService,
 };
-use kerminal_domain::plugins::PluginId;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -34,17 +34,15 @@ impl PreferencesPanel {
         plugin: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let id: PluginId = plugin
             .parse()
-            .map_err(|_| kerminal_application::AppError::invalid("插件身份无效"))?;
+            .map_err(|_| kerminal_core::AppError::invalid("插件身份无效"))?;
         self.open_external_plugin(&id, window, cx);
         if self.external_plugins.selected.as_ref() == Some(&id) {
             Ok(())
         } else {
-            Err(kerminal_application::AppError::conflict(
-                "插件设置页面无法打开",
-            ))
+            Err(kerminal_core::AppError::conflict("插件设置页面无法打开"))
         }
     }
 
@@ -199,9 +197,7 @@ impl PreferencesPanel {
                 Ok(pair) => pending.push(pair),
                 Err(error) => {
                     for (ticket, _) in pending {
-                        let failure = Err(kerminal_application::AppError::conflict(
-                            "插件页面关闭未启动",
-                        ));
+                        let failure = Err(kerminal_core::AppError::conflict("插件页面关闭未启动"));
                         let _ = self.external_plugins.pages.finish_close(&ticket, &failure);
                     }
                     self.status = Some(error.to_string());

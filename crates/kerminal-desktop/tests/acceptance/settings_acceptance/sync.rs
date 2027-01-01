@@ -4,7 +4,7 @@
 
 use super::*;
 
-use kerminal_application::configuration_sync::{
+use kerminal_core::configuration_sync::{
     FolderBackendConfig, SyncBackendConfig, SyncBackendCredentials, SyncOutcome, SyncPreferences,
     SyncRunReport, SyncSetupRequest, SyncStatusSnapshot,
 };

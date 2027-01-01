@@ -5,14 +5,14 @@
 use std::{sync::Arc, time::Instant};
 
 use gpui_kit::{AnyView, App, AppContext as _, Entity, Window};
-use kerminal_application::{
+use kerminal_core::model::identity::HostId;
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     connections::{
         management::HostManagementService,
         rdp_session::{RdpSessionService, RdpSystemClipboardPort},
     },
 };
-use kerminal_domain::identity::HostId;
 use serde::{Deserialize, Serialize};
 
 use crate::plugins::content::{

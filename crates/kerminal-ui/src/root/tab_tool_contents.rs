@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
-use kerminal_application::preferences::ToolRailToolId;
+use kerminal_core::preferences::ToolRailToolId;
 
 use crate::features::{
     commands::{
@@ -181,7 +181,7 @@ impl RootView {
     /// @author kongweiguang
     pub(super) fn window_transfer_tool_blocker(
         &self,
-        tab_id: &kerminal_domain::identity::TabId,
+        tab_id: &kerminal_core::model::identity::TabId,
         cx: &mut Context<Self>,
     ) -> Option<&'static str> {
         self.window_tool_blocker(Some(tab_id), cx)
@@ -192,7 +192,7 @@ impl RootView {
     /// @author kongweiguang
     pub(super) fn window_tool_blocker(
         &self,
-        tab_id: Option<&kerminal_domain::identity::TabId>,
+        tab_id: Option<&kerminal_core::model::identity::TabId>,
         cx: &mut Context<Self>,
     ) -> Option<&'static str> {
         let current = self.tab_tool_contents_tab_id.as_ref() == tab_id;
@@ -267,7 +267,7 @@ impl RootView {
     ) -> Option<Entity<CommandsView>> {
         services.commands.clone().map(|commands| {
             let executor = services.executor.clone();
-            let execution = kerminal_application::commands::SnippetExecutionService::new(
+            let execution = kerminal_core::commands::SnippetExecutionService::new(
                 commands.clone(),
                 services.sessions.clone(),
             );

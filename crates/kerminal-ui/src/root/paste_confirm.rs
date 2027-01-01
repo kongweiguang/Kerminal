@@ -12,7 +12,7 @@ use gpui_kit::{
     },
     div,
 };
-use kerminal_application::sessions::UiSessionBinding;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::input::TerminalInputEvent;
 
 use super::{
@@ -49,7 +49,7 @@ pub(super) fn intercept(
         return false;
     };
     let enabled = root.settings_snapshot.as_ref().map_or_else(
-        || kerminal_application::preferences::TerminalSettings::default().confirm_multiline_paste,
+        || kerminal_core::preferences::TerminalSettings::default().confirm_multiline_paste,
         |settings| settings.terminal.confirm_multiline_paste,
     );
     if !enabled || !text.contains(['\r', '\n']) {

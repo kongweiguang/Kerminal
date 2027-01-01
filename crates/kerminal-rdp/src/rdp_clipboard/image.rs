@@ -5,7 +5,7 @@
 use std::io::Cursor;
 
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbaImage};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 /// Restricts the compression and decompression of images, preventing clipboard data from causing unlimited allocation of resources.
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;

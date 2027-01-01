@@ -15,7 +15,11 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{ConnectionCapabilities, RemoteProtocol},
+    identity::{HostId, TransferId},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CommandEvent, CommandInputHandle, CommandStreamHandle, ConnectionIntent, ExecRequest,
@@ -29,10 +33,6 @@ use kerminal_application::{
         ContainerStageCleanupRequest, OperationsCommandExecutor,
     },
     sessions::SessionTransport,
-};
-use kerminal_domain::{
-    connections::{ConnectionCapabilities, RemoteProtocol},
-    identity::{HostId, TransferId},
 };
 use kerminal_ops::operations::StructuredOperationsCommandExecutor;
 use tokio_util::sync::CancellationToken;
@@ -62,11 +62,11 @@ fn stage_creation_releases_phase_lock_before_connecting() {
             let capability = executor
                 .reserve_container_stage_cleanup(ContainerStageCleanupRequest {
                     transfer_id: TransferId::new(),
-                    staging_endpoint: kerminal_domain::files::FileEndpoint::Container {
+                    staging_endpoint: kerminal_core::model::files::FileEndpoint::Container {
                         host_id: Some(HostId::new()),
-                        runtime: kerminal_domain::files::ContainerRuntime::Docker,
+                        runtime: kerminal_core::model::files::ContainerRuntime::Docker,
                         container_id: "isolated-fixture".to_owned(),
-                        path: kerminal_domain::files::RemotePath::parse_container(
+                        path: kerminal_core::model::files::RemotePath::parse_container(
                             "/tmp/.kerminal-stage",
                         )
                         .expect("valid stage path"),
@@ -85,7 +85,7 @@ fn stage_creation_releases_phase_lock_before_connecting() {
         .recv_timeout(Duration::from_secs(8))
         .expect("stage creation must not block on its own phase lock");
     thread.join().expect("isolated runtime exits");
-    assert_eq!(code, kerminal_application::PublicErrorCode::Unsupported);
+    assert_eq!(code, kerminal_core::PublicErrorCode::Unsupported);
 }
 
 #[async_trait]
@@ -140,7 +140,7 @@ async fn python_acceptance_probe_passes_invocation_validation() {
 
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Unsupported,
+        kerminal_core::PublicErrorCode::Unsupported,
         "request should reach the fake SSH connection boundary: {error:?}"
     );
 }
@@ -172,7 +172,7 @@ async fn structured_argv_multiline_argument_reaches_remote_connection() {
 
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Unsupported,
+        kerminal_core::PublicErrorCode::Unsupported,
         "multiline argv should reach the fake SSH connection boundary"
     );
 }
@@ -196,10 +196,7 @@ async fn structured_argv_rejects_nul_before_remote_connection() {
         .await
         .expect_err("NUL must be rejected before the fake connector can accept the request");
 
-    assert_eq!(
-        error.public_code(),
-        kerminal_application::PublicErrorCode::Invalid
-    );
+    assert_eq!(error.public_code(), kerminal_core::PublicErrorCode::Invalid);
     assert_eq!(
         error.public_message(),
         "运维命令参数或读取预算无效 [argument_nul_byte]"
@@ -469,7 +466,7 @@ async fn stream_output_backpressure_obeys_command_deadline() {
     };
     assert_eq!(
         timeout_error.public_code(),
-        kerminal_application::PublicErrorCode::Timeout
+        kerminal_core::PublicErrorCode::Timeout
     );
     cleanup_result.expect("超时命令的进程树与 writer 应可在有界 deadline 内回收");
     shutdown_result.expect("回收后执行器应无遗留资源");
@@ -579,7 +576,7 @@ async fn local_cancellation_waits_for_child_reaping() {
     let _ = fs::remove_file(&marker);
     assert_eq!(
         result.expect_err("取消命令不能伪报成功").public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
 }
 
@@ -635,7 +632,7 @@ async fn shutdown_cancels_in_flight_command_and_stops_intake() {
     let _ = fs::remove_file(&marker);
     assert_eq!(
         result.expect_err("退出取消不能伪报命令成功").public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
 
     let rejected = executor
@@ -650,7 +647,7 @@ async fn shutdown_cancels_in_flight_command_and_stops_intake() {
         rejected
             .expect_err("shutdown 后不能接收新命令")
             .public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
 }
 
@@ -839,10 +836,7 @@ async fn stream_finish_reports_cleanup_failure_and_close_retries_same_worker() {
         .expect("清理失败应及时返回，不能等输出 sender 被 worker 丢弃")
         .expect_err("首次远端 channel close 故意失败，应向调用方报告")
         .public_code();
-    assert_eq!(
-        first_finish,
-        kerminal_application::PublicErrorCode::Infrastructure
-    );
+    assert_eq!(first_finish, kerminal_core::PublicErrorCode::Infrastructure);
     assert_eq!(close_attempts.load(Ordering::Acquire), 1);
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
@@ -1191,15 +1185,12 @@ impl RemoteCommandStream for ScriptedCommandStream {
 
 struct FakeRemoteHandle {
     host_id: HostId,
-    stream: Mutex<Option<kerminal_application::connections::CommandStreamHandle>>,
+    stream: Mutex<Option<kerminal_core::connections::CommandStreamHandle>>,
 }
 
 impl FakeRemoteHandle {
     /// Save a one-time executable stream, to avoid any attempts to manipulate the shared SSH connection during testing.
-    fn new(
-        host_id: HostId,
-        stream: kerminal_application::connections::CommandStreamHandle,
-    ) -> Self {
+    fn new(host_id: HostId, stream: kerminal_core::connections::CommandStreamHandle) -> Self {
         Self {
             host_id,
             stream: Mutex::new(Some(stream)),
@@ -1238,7 +1229,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         &self,
         _request: ExecRequest,
         _cancel: CancellationToken,
-    ) -> AppResult<kerminal_application::connections::CommandStreamHandle> {
+    ) -> AppResult<kerminal_core::connections::CommandStreamHandle> {
         self.stream
             .lock()
             .map_err(|_| AppError::infrastructure("测试 exec 锁中毒"))?
@@ -1251,7 +1242,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         &self,
         _request: ShellScriptRequest,
         _cancel: CancellationToken,
-    ) -> AppResult<kerminal_application::connections::CommandStreamHandle> {
+    ) -> AppResult<kerminal_core::connections::CommandStreamHandle> {
         Err(AppError::unsupported("测试未配置原始 shell 执行"))
     }
 

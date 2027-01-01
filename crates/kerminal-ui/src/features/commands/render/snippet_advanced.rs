@@ -14,7 +14,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     SnippetContextBindingKind, SnippetDefaultAction, SnippetRisk, SnippetScope,
 };
 

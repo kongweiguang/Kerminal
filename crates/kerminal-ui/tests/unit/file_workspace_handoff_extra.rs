@@ -7,11 +7,11 @@ use super::*;
 use std::sync::atomic::Ordering;
 
 use gpui_kit::TestAppContext;
-use kerminal_application::{
+use kerminal_core::model::{identity::PaneId, workspace::TerminalLayoutNode};
+use kerminal_core::{
     files::editor::FileEditorService,
     workspace::{WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceSessionPane},
 };
-use kerminal_domain::{identity::PaneId, workspace::TerminalLayoutNode};
 
 use crate::features::{
     files::{FileBrowserContextSnapshot, FilePaneSide, action_test_support as support},
@@ -441,8 +441,8 @@ fn mismatched_source_cannot_handoff_to_another_host(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn tree_view_open_file_preserves_tree_mode_in_activated_host_workspace(app: &mut TestAppContext) {
     use crate::features::files::FilesViewMode;
-    use kerminal_application::preferences::ToolRailToolId;
-    use kerminal_domain::files::FileEntryKind;
+    use kerminal_core::model::files::FileEntryKind;
+    use kerminal_core::preferences::ToolRailToolId;
 
     let host = HostId::new();
     let source_tab = TabId::new();

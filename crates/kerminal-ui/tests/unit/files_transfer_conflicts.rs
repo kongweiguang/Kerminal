@@ -5,7 +5,7 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use gpui_kit::TestAppContext;
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{ConflictPolicy, DirectoryListing, FileEntryKind, TransferKind, TransferRequest},
     identity::HostId,
 };
@@ -92,7 +92,7 @@ fn quiet_submission_and_cancel_preserve_existing_failure(app: &mut TestAppContex
 /// @author kongweiguang
 #[gpui_kit::test]
 fn switching_origin_does_not_reassign_an_enqueuing_batch(app: &mut TestAppContext) {
-    use kerminal_domain::{
+    use kerminal_core::model::{
         files::TransferTask,
         identity::{PaneId, TransferId},
     };

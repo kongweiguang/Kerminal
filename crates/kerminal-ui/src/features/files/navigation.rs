@@ -8,12 +8,12 @@ use gpui_kit::{
     AppContext as _, Context, Entity, KeyDownEvent, Window,
     component::input::{InputEvent, InputState},
 };
-use kerminal_application::{
-    AppError, AppResult, platform::external_launch::ExternalTargetLease, preferences::ThemeMode,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, FileEntry, FileEntryKind, TransferRequest},
     identity::HostId,
+};
+use kerminal_core::{
+    AppError, AppResult, platform::external_launch::ExternalTargetLease, preferences::ThemeMode,
 };
 
 use crate::locale;

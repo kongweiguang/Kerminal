@@ -6,9 +6,7 @@
 #[path = "../src/rdp_embedded/events.rs"]
 mod events;
 
-use kerminal_application::connections::rdp_session::{
-    RdpDirtyTile, RdpSessionEvent, RdpSessionPhase,
-};
+use kerminal_core::connections::rdp_session::{RdpDirtyTile, RdpSessionEvent, RdpSessionPhase};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 

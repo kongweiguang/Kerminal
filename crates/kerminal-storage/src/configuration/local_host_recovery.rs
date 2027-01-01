@@ -4,10 +4,10 @@
 
 use std::{fs, fs::OpenOptions, io, path::Path};
 
-use kerminal_application::{
-    AppError, AppResult, connections::management::LocalHostSaveRecoveryToken,
+use kerminal_core::model::{
+    connections::CredentialRef, identity::HostId, preferences::ConfigRevision,
 };
-use kerminal_domain::{connections::CredentialRef, identity::HostId, preferences::ConfigRevision};
+use kerminal_core::{AppError, AppResult, connections::management::LocalHostSaveRecoveryToken};
 use serde::{Deserialize, Serialize};
 
 use crate::storage::{AtomicCommitError, CommitMode, remove_file_with_parent_sync};

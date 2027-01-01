@@ -11,8 +11,14 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
-use kerminal_application::sessions::logging::{OutputRecordResult, SessionOutputRecorder};
-use kerminal_application::sessions::{
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::model::sessions::{
+    SessionExitStatus, SessionInfo, SessionLifecycle, SessionLifecycleEvent, SessionOwner,
+    SessionTarget, TerminalSize,
+};
+use kerminal_core::sessions::logging::{OutputRecordResult, SessionOutputRecorder};
+use kerminal_core::sessions::{
     AgentTerminalSubmissionRequest, AttachTransportRequest, COMMAND_BLOCK_RETENTION_LIMIT,
     CommandBlock, CommandBlockId, CommandBlockOutputIncompleteReason, CommandBlockOutputSnapshot,
     CommandBlockOutputState, CommandBlockOutputText, CommandBlockSnapshot, CommandBlockState,
@@ -30,12 +36,6 @@ use kerminal_application::sessions::{
     UiTerminalCommandSubmissionRequest, UiTerminalInputRequest, UiTerminalSearchRequest,
     UiTerminalSearchResult, UiTerminalSearchViewport, ZmodemDecision, ZmodemStatus,
     classify_command_block_text, io_transport_error, is_plain_command_enter,
-};
-use kerminal_domain::connections::RemoteShellDialect;
-use kerminal_domain::identity::SessionId;
-use kerminal_domain::sessions::{
-    SessionExitStatus, SessionInfo, SessionLifecycle, SessionLifecycleEvent, SessionOwner,
-    SessionTarget, TerminalSize,
 };
 use kerminal_terminal::ShellIntegrationMarker;
 use kerminal_terminal::engine::{
@@ -61,7 +61,7 @@ use tokio::time::Instant;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::local_pty::resize_diagnostics_enabled;
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 #[path = "sessions/auto_reconnect.rs"]
 mod auto_reconnect;

@@ -5,17 +5,17 @@
 use std::{collections::HashMap, ffi::OsStr, time::Duration};
 
 use gpui_kit::{Context, Entity, Window};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_application::workspace::{
-    WorkspaceContainerRuntime, WorkspaceLocalMachineScope, WorkspaceMachineStatus,
-    WorkspacePaneMode, WorkspaceSessionPane, WorkspaceTargetRef, WorkspaceTmuxBinding,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{RemoteProtocol, RemoteShellDialect},
     files::{ContainerRuntime, FileEndpoint, FilePathError, RemotePath},
     identity::{PaneId, SessionId},
     operations::{ContainerTarget, TmuxSession, TmuxTarget},
     sessions::{SessionOwner, SessionTarget, TerminalSize},
+};
+use kerminal_core::sessions::UiSessionBinding;
+use kerminal_core::workspace::{
+    WorkspaceContainerRuntime, WorkspaceLocalMachineScope, WorkspaceMachineStatus,
+    WorkspacePaneMode, WorkspaceSessionPane, WorkspaceTargetRef, WorkspaceTmuxBinding,
 };
 use kerminal_terminal::input::{KeyPhase, TerminalKey, TerminalKeyEvent};
 
@@ -53,7 +53,7 @@ pub(super) struct RuntimeTmuxAttachment {
 ///
 /// @author kongweiguang
 struct TmuxQuickrefRequest<'a> {
-    pane_id: &'a kerminal_domain::identity::PaneId,
+    pane_id: &'a kerminal_core::model::identity::PaneId,
     binding: &'a UiSessionBinding,
     target: &'a TmuxTarget,
     session_id: &'a str,
@@ -494,10 +494,8 @@ fn open_compose_config(
         FileEndpoint::Container { .. } => return,
     };
     let root_path = configured_root_path.map(str::to_owned).or(root_path);
-    use kerminal_application::workspace::{
-        WorkspaceFileAccess, WorkspaceFileSource, WorkspaceSessionTab,
-    };
-    let id = kerminal_domain::identity::TabId::new();
+    use kerminal_core::workspace::{WorkspaceFileAccess, WorkspaceFileSource, WorkspaceSessionTab};
+    let id = kerminal_core::model::identity::TabId::new();
     let tab = WorkspaceSessionTab::WorkspaceFile {
         id: id.clone(),
         tab_group_id: None,
@@ -716,7 +714,7 @@ fn enqueue_tmux_event(
 /// @author kongweiguang
 fn tmux_quickref_is_current(
     root: &RootView,
-    pane_id: &kerminal_domain::identity::PaneId,
+    pane_id: &kerminal_core::model::identity::PaneId,
     binding: &UiSessionBinding,
     target: &TmuxTarget,
     _session_id: &str,
@@ -1678,7 +1676,7 @@ fn workspace_pane(
     machine_id: String,
     mode: WorkspacePaneMode,
     target: Option<WorkspaceTargetRef>,
-    remote_host_id: Option<kerminal_domain::identity::HostId>,
+    remote_host_id: Option<kerminal_core::model::identity::HostId>,
     container_id: Option<String>,
     profile_id: Option<String>,
     shell: Option<String>,
@@ -1689,7 +1687,7 @@ fn workspace_pane(
     local_machine_scope: Option<WorkspaceLocalMachineScope>,
 ) -> WorkspaceSessionPane {
     WorkspaceSessionPane {
-        id: kerminal_domain::identity::PaneId::new(),
+        id: kerminal_core::model::identity::PaneId::new(),
         title: String::new(),
         machine_id,
         mode,

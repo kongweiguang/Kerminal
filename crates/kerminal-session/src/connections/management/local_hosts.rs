@@ -2,16 +2,16 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::CredentialRef,
+    identity::HostId,
+    preferences::{ConfigDocument, ConfigDocumentPath, ConfigRevision},
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::management::{
         LocalHostDraft, ManagedLocalHost, validate_local_environment_reference,
     },
-};
-use kerminal_domain::{
-    connections::CredentialRef,
-    identity::HostId,
-    preferences::{ConfigDocument, ConfigDocumentPath, ConfigRevision},
 };
 use serde::Deserialize;
 use tokio::task;

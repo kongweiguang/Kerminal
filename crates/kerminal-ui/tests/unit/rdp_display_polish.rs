@@ -6,12 +6,12 @@ use super::*;
 
 /// Controls the host metadata read order so auto-connect cannot bypass the still-pending display configuration.
 struct GatedDisplayHosts {
-    host: kerminal_application::connections::management::ManagedHost,
+    host: kerminal_core::connections::management::ManagedHost,
     gate: Arc<tokio::sync::Semaphore>,
 }
 
 #[async_trait]
-impl kerminal_application::connections::management::HostManagementRepository for GatedDisplayHosts {
+impl kerminal_core::connections::management::HostManagementRepository for GatedDisplayHosts {
     /// The test host is read-only; any write is out of bounds.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         Err(AppError::unsupported("read only"))
@@ -19,15 +19,14 @@ impl kerminal_application::connections::management::HostManagementRepository for
     /// Directory listing is not part of this connection scenario.
     async fn list_hosts(
         &self,
-    ) -> AppResult<std::sync::Arc<[kerminal_application::connections::management::ManagedHost]>>
-    {
+    ) -> AppResult<std::sync::Arc<[kerminal_core::connections::management::ManagedHost]>> {
         Ok(std::sync::Arc::from([self.host.clone()]))
     }
     /// Waits for the test to release the read, reproducing the race where the view activates before the config returns.
     async fn load_host(
         &self,
         _: &HostId,
-    ) -> AppResult<Option<kerminal_application::connections::management::ManagedHost>> {
+    ) -> AppResult<Option<kerminal_core::connections::management::ManagedHost>> {
         self.gate.acquire().await.expect("gate").forget();
         Ok(Some(self.host.clone()))
     }
@@ -35,31 +34,31 @@ impl kerminal_application::connections::management::HostManagementRepository for
     async fn save_host(
         &self,
         _: HostId,
-        _: kerminal_application::connections::management::HostDraft,
-        _: Option<kerminal_domain::preferences::ConfigRevision>,
-    ) -> AppResult<kerminal_application::connections::management::ManagedHost> {
+        _: kerminal_core::connections::management::HostDraft,
+        _: Option<kerminal_core::model::preferences::ConfigRevision>,
+    ) -> AppResult<kerminal_core::connections::management::ManagedHost> {
         Err(AppError::unsupported("read only"))
     }
     /// Unauthorized delete paths must not be usable.
     async fn delete_host(
         &self,
         _: &HostId,
-        _: &kerminal_domain::preferences::ConfigRevision,
-    ) -> AppResult<kerminal_application::connections::management::ManagedHost> {
+        _: &kerminal_core::model::preferences::ConfigRevision,
+    ) -> AppResult<kerminal_core::connections::management::ManagedHost> {
         Err(AppError::unsupported("read only"))
     }
     /// This test does not read groups.
     async fn load_groups(
         &self,
-    ) -> AppResult<kerminal_application::connections::management::HostGroupSnapshot> {
+    ) -> AppResult<kerminal_core::connections::management::HostGroupSnapshot> {
         Err(AppError::unsupported("no groups"))
     }
     /// This test does not write groups.
     async fn save_group(
         &self,
-        _: kerminal_application::connections::management::HostGroupDraft,
-        _: Option<kerminal_domain::preferences::ConfigRevision>,
-    ) -> AppResult<kerminal_application::connections::management::HostGroupSnapshot> {
+        _: kerminal_core::connections::management::HostGroupDraft,
+        _: Option<kerminal_core::model::preferences::ConfigRevision>,
+    ) -> AppResult<kerminal_core::connections::management::HostGroupSnapshot> {
         Err(AppError::unsupported("no groups"))
     }
     /// This test does not delete groups.
@@ -67,9 +66,9 @@ impl kerminal_application::connections::management::HostManagementRepository for
         &self,
         _: String,
         _: Option<String>,
-        _: kerminal_domain::preferences::ConfigRevision,
-        _: Vec<kerminal_application::connections::management::HostDocumentRevision>,
-    ) -> AppResult<kerminal_application::connections::management::HostGroupDeletionReceipt> {
+        _: kerminal_core::model::preferences::ConfigRevision,
+        _: Vec<kerminal_core::connections::management::HostDocumentRevision>,
+    ) -> AppResult<kerminal_core::connections::management::HostGroupDeletionReceipt> {
         Err(AppError::unsupported("no groups"))
     }
 }
@@ -86,21 +85,19 @@ impl HostConnectionRepository for DialHosts {
     async fn load_rdp_host(
         &self,
         id: &HostId,
-    ) -> AppResult<kerminal_application::connections::rdp_session::RdpHostSnapshot> {
-        Ok(
-            kerminal_application::connections::rdp_session::RdpHostSnapshot {
-                host_id: id.clone(),
-                host_name: "test".into(),
-                protocol: kerminal_domain::connections::RemoteProtocol::Rdp,
-                endpoint: kerminal_domain::connections::HostEndpoint {
-                    host: "example.test".into(),
-                    port: 3389,
-                    username: "test".into(),
-                },
-                password_ref: None,
-                shared_folders: Vec::new(),
+    ) -> AppResult<kerminal_core::connections::rdp_session::RdpHostSnapshot> {
+        Ok(kerminal_core::connections::rdp_session::RdpHostSnapshot {
+            host_id: id.clone(),
+            host_name: "test".into(),
+            protocol: kerminal_core::model::connections::RemoteProtocol::Rdp,
+            endpoint: kerminal_core::model::connections::HostEndpoint {
+                host: "example.test".into(),
+                port: 3389,
+                username: "test".into(),
             },
-        )
+            password_ref: None,
+            shared_folders: Vec::new(),
+        })
     }
 }
 
@@ -138,11 +135,11 @@ struct GatedDisplayFixture<'a> {
 
 /// Uses controlled async host reads and an in-memory session, verifying both the race and cancellation.
 fn mount_with_gated_display(app: &mut TestAppContext) -> GatedDisplayFixture<'_> {
-    use kerminal_application::connections::management::{
+    use kerminal_core::connections::management::{
         HostAuthenticationMode, HostRouteSettings, HostSftpOptions, HostTerminalOptions,
         ManagedHost,
     };
-    use kerminal_domain::{
+    use kerminal_core::model::{
         connections::{HostEndpoint, RemoteProtocol},
         preferences::ConfigRevision,
     };

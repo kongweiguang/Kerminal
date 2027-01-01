@@ -12,17 +12,17 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{TransferStatus, TransferSummary},
+    identity::HostId,
+};
+use kerminal_core::{
     connections::{ConnectionIntent, RemoteConnectionLease},
     preferences::SftpPerformanceSettings,
     transfers::{
         InMemoryTransferRecoveryRepository, SftpTransferPolicyStore, TransferQueueOptions,
         TransferRecoveryPage, TransferRecoveryRepository, TransferService,
     },
-};
-use kerminal_domain::{
-    files::{TransferStatus, TransferSummary},
-    identity::HostId,
 };
 use tokio::{sync::Notify, time::timeout};
 

@@ -4,7 +4,7 @@
 
 use ironrdp_core::{Decode, ReadCursor};
 use ironrdp_pdu::{Action, rdp::vc::ChannelPduHeader};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 use super::ActiveConnection;
 use crate::rdp_clipboard::image::MAX_IMAGE_BYTES;

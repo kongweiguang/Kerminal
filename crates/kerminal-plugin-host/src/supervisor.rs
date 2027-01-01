@@ -11,14 +11,14 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::plugins::{PluginId, PluginRuntimeState};
+use kerminal_core::{
     AppError, AppResult,
     executor::ApplicationTaskExecutor,
     plugin_ports::{
         PluginHostRouter, PluginProcessMessage, PluginProcessPort, PluginResponseObserver,
     },
 };
-use kerminal_domain::plugins::{PluginId, PluginRuntimeState};
 use serde_json::{Value, json};
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, broadcast, mpsc, oneshot},

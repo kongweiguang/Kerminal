@@ -6,7 +6,7 @@ use super::*;
 
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-use kerminal_domain::workspace::SplitDirection;
+use kerminal_core::model::workspace::SplitDirection;
 use kerminal_terminal::{TerminalEngine, TerminalLimits};
 
 use crate::{
@@ -47,12 +47,12 @@ fn assert_split_directory(
             let mut workspace = controller.snapshot().clone();
             let mut tab = workspace_terminal_tab(&tab_id, &source);
             if let WorkspaceSessionTab::Terminal { layout, .. } = &mut tab {
-                *layout = kerminal_domain::workspace::TerminalLayoutNode::Split {
+                *layout = kerminal_core::model::workspace::TerminalLayoutNode::Split {
                     id: "split-directory-source-layout".to_owned(),
                     direction: SplitDirection::Horizontal,
                     children: vec![
-                        kerminal_domain::workspace::TerminalLayoutNode::pane(source_id.clone()),
-                        kerminal_domain::workspace::TerminalLayoutNode::pane(focused_id.clone()),
+                        kerminal_core::model::workspace::TerminalLayoutNode::pane(source_id.clone()),
+                        kerminal_core::model::workspace::TerminalLayoutNode::pane(focused_id.clone()),
                     ],
                     sizes: None,
                 };
@@ -154,7 +154,7 @@ fn workspace_terminal_tab(tab_id: &TabId, pane: &WorkspaceSessionPane) -> Worksp
         tab_group_id: None,
         title: "Terminal".to_owned(),
         machine_id: pane.machine_id.clone(),
-        layout: kerminal_domain::workspace::TerminalLayoutNode::pane(pane.id.clone()),
+        layout: kerminal_core::model::workspace::TerminalLayoutNode::pane(pane.id.clone()),
     }
 }
 

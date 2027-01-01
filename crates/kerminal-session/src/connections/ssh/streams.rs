@@ -11,7 +11,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use kerminal_application::connections::AsyncDuplex;
+use kerminal_core::connections::AsyncDuplex;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_util::sync::CancellationToken;
 

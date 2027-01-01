@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::workspace::SplitDirection;
+use kerminal_core::model::workspace::SplitDirection;
 
 use super::{
     SPLIT_PROBE_RETRY_FRAME_LIMIT, SplitProbeRect, SplitResizerGeometrySnapshot,

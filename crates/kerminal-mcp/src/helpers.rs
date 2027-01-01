@@ -7,10 +7,10 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{AppError, PublicErrorCode};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::AgentSessionStatus, identity::AgentSessionId, sessions::SessionLifecycle,
 };
+use kerminal_core::{AppError, PublicErrorCode};
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

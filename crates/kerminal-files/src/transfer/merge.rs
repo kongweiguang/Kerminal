@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::files::FileEntryKind;
+use kerminal_core::model::files::FileEntryKind;
 
 /// Minimal commit action after a source item is matched against a target item, with no delete or whole-tree replacement options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -4,19 +4,19 @@
 
 use std::path::Path;
 
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{
+        AgentLauncherKey, AgentProvider, AgentSession, AgentSessionScope, AgentSessionStatus,
+    },
+    identity::AgentSessionId,
+};
+use kerminal_core::{
     AppError, AppResult,
     agents::{
         AgentHistoryMode, AgentHistoryProjection, AgentHistoryRequest, AgentSessionView,
         CreateAgentSessionFromHistoryRequest, RenameAgentSessionTitleRequest,
     },
     sessions::SessionFilter,
-};
-use kerminal_domain::{
-    agents::{
-        AgentLauncherKey, AgentProvider, AgentSession, AgentSessionScope, AgentSessionStatus,
-    },
-    identity::AgentSessionId,
 };
 use tokio_util::sync::CancellationToken;
 

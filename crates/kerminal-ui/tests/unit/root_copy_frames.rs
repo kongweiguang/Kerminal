@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
 use kerminal_terminal::snapshot::{
     RenderSnapshot, TerminalCursor, TerminalCursorShape, TerminalModes, TerminalPalette,
     TerminalRow,

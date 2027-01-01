@@ -4,7 +4,7 @@
 
 use std::{fs, io, path::PathBuf, sync::Arc, time::Duration};
 
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, RemotePath},
     identity::{HostId, TransferId},
 };
@@ -832,7 +832,10 @@ async fn local_source_symlink_follow_is_opt_in_and_scoped() -> AppResult<()> {
             .canonicalize_source(&FileEndpoint::Local { path: target })
             .await?
     );
-    assert_eq!(metadata.kind, kerminal_domain::files::FileEntryKind::File);
+    assert_eq!(
+        metadata.kind,
+        kerminal_core::model::files::FileEntryKind::File
+    );
     Ok(())
 }
 

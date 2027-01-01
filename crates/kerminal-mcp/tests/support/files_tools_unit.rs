@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         ConflictPolicy, FileEndpoint, TransferCommitSummary, TransferFailureKind, TransferKind,
         TransferPhase, TransferRequest, TransferStatus, TransferSummary,

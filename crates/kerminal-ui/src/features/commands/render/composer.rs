@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 use crate::theme::ThemeTokens;
-use kerminal_domain::commands::CommandSuggestionActivation;
+use kerminal_core::model::commands::CommandSuggestionActivation;
 
 use super::super::CommandsView;
 
@@ -307,7 +307,7 @@ impl CommandsView {
             .update(cx, |input, cx| input.set_value(value, window, cx));
         self.suggestions.clear();
         self.record_command = candidate.sensitivity
-            != kerminal_domain::commands::CommandSuggestionSensitivity::Sensitive;
+            != kerminal_core::model::commands::CommandSuggestionSensitivity::Sensitive;
         self.status = Some(super::super::command_message(
             "建议已填入命令草稿，请检查后提交",
             "Suggestion copied to the command draft; review it before sending",

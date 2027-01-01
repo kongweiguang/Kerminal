@@ -7,8 +7,8 @@ use gpui_kit::component::{
     menu::{PopupMenu, PopupMenuItem},
 };
 use gpui_kit::{Entity, FocusHandle};
-use kerminal_domain::files::FileEndpoint;
-use kerminal_domain::files::editor::SaveResolution;
+use kerminal_core::model::files::FileEndpoint;
+use kerminal_core::model::files::editor::SaveResolution;
 
 use super::workspace::FileEditorWorkspace;
 use crate::{locale, theme::ThemeTokens};

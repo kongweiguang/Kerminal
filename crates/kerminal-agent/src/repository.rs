@@ -5,11 +5,11 @@
 use std::fmt;
 
 use async_trait::async_trait;
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{AgentProviderSession, AgentSession},
     identity::{AgentSessionId, SessionId},
 };
+use kerminal_core::{AppError, AppResult};
 use tokio_util::sync::CancellationToken;
 
 /// Fixed file set that Agent use cases may read or commit; arbitrary relative paths are never handed to the adapter.

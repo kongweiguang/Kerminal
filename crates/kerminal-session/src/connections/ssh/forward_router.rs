@@ -7,8 +7,8 @@ use std::{
     sync::{Arc, Mutex as StdMutex},
 };
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::connections::SshHostKeyPolicy;
+use kerminal_core::model::connections::SshHostKeyPolicy;
+use kerminal_core::{AppError, AppResult};
 use russh::client::Msg;
 use tokio::sync::mpsc;
 

@@ -9,10 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use gpui_kit::{AnyWindowHandle, AsyncApp, ElementId, Entity, Role, Window};
-use kerminal_application::{
+use kerminal_core::model::{identity::TabId, plugins::PluginId};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor, plugin_settings::PluginSettingsService,
 };
-use kerminal_domain::{identity::TabId, plugins::PluginId};
 use kerminal_ui::RootView;
 use serde_json::{Value, json};
 

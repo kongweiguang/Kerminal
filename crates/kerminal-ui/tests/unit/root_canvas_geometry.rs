@@ -4,12 +4,12 @@
 
 use super::*;
 use crate::root::session_reconnect::SessionPanelObservation;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_application::workspace::WorkspaceSessionTab;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{AgentSessionId, PaneId, SessionId, TabId},
     sessions::{SessionLifecycle, SessionOwner, SessionTarget, TelnetSessionTarget, TerminalSize},
 };
+use kerminal_core::sessions::UiSessionBinding;
+use kerminal_core::workspace::WorkspaceSessionTab;
 
 /// Establishes a UI pane binding whose generation comes from the protected session context rather than current focus.
 fn ui_binding(session: &str, tab: &str, pane: &str, generation: u64) -> UiSessionBinding {
@@ -31,11 +31,11 @@ fn pending_tab_close_blocks_deferred_probe_for_ready_and_unstarted_siblings() {
     let tab_id = TabId::new();
     let ready_pane = PaneId::new();
     let deferred_pane = PaneId::new();
-    let layout = kerminal_domain::workspace::TerminalLayoutNode::pane(ready_pane.clone())
+    let layout = kerminal_core::model::workspace::TerminalLayoutNode::pane(ready_pane.clone())
         .split_pane(
             &ready_pane,
             deferred_pane.clone(),
-            kerminal_domain::workspace::SplitDirection::Horizontal,
+            kerminal_core::model::workspace::SplitDirection::Horizontal,
             "mixed-probe".to_owned(),
             false,
         )

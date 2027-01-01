@@ -11,8 +11,8 @@ use std::{
 #[cfg(not(windows))]
 use std::fs::File;
 
-use kerminal_application::{AppError, AppResult, PublicErrorCode};
-use kerminal_domain::identity::AgentSessionId;
+use kerminal_core::model::identity::AgentSessionId;
+use kerminal_core::{AppError, AppResult, PublicErrorCode};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 

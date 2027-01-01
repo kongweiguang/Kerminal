@@ -13,7 +13,20 @@ use std::{
     },
 };
 
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        ChannelLane, ConnectionCapabilities, CredentialRef, HostConnectionProfile, HostEndpoint,
+        ProxyProfile, ProxyProtocol, RemoteProtocol, RemoteShellDialect, SshAuthentication,
+        SshJumpHost, SshRoute, TunnelEndpoint,
+        credentials::{CredentialKind, CredentialMaterial, CredentialReference, CredentialScope},
+    },
+    identity::{HostId, PaneId, TabId},
+    sessions::{
+        SessionExitStatus, SessionLifecycle, SessionOwner, SessionTarget, SshInitialCommand,
+        SshSessionTarget, TerminalSize,
+    },
+};
+use kerminal_core::{
     AppError, AppResult, AuthenticationFailureReason, PublicErrorCode,
     connections::{
         CommandEvent, CommandStreamHandle, ConnectionIntent, CredentialResolver, ExecRequest,
@@ -26,19 +39,6 @@ use kerminal_application::{
     sessions::{
         CreateSessionRequest, SessionService, SessionTransport, SessionTransportFactory,
         UiInputProjection, UiSessionBinding, UiTerminalInputRequest,
-    },
-};
-use kerminal_domain::{
-    connections::{
-        ChannelLane, ConnectionCapabilities, CredentialRef, HostConnectionProfile, HostEndpoint,
-        ProxyProfile, ProxyProtocol, RemoteProtocol, RemoteShellDialect, SshAuthentication,
-        SshJumpHost, SshRoute, TunnelEndpoint,
-        credentials::{CredentialKind, CredentialMaterial, CredentialReference, CredentialScope},
-    },
-    identity::{HostId, PaneId, TabId},
-    sessions::{
-        SessionExitStatus, SessionLifecycle, SessionOwner, SessionTarget, SshInitialCommand,
-        SshSessionTarget, TerminalSize,
     },
 };
 #[allow(
@@ -378,11 +378,11 @@ async fn rejected_remote_forward_requires_cancel_ack_or_peer_reconnect() {
 
     assert_eq!(
         failure_codes,
-        vec![kerminal_application::PublicErrorCode::Infrastructure; 4]
+        vec![kerminal_core::PublicErrorCode::Infrastructure; 4]
     );
     assert_eq!(
         blocked_error.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert_eq!(
         blocked_error.public_message(),
@@ -440,7 +440,7 @@ async fn cancelled_dynamic_remote_forward_closes_setup_lease() {
         .expect("cancelled request is not published as a listener");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
     let retry_error = lease
         .request_remote_forward(
@@ -455,7 +455,7 @@ async fn cancelled_dynamic_remote_forward_closes_setup_lease() {
         .expect("unknown dynamic result blocks a new pending slot on this peer");
     assert_eq!(
         retry_error.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert_eq!(
         retry_error.public_message(),
@@ -511,7 +511,7 @@ async fn cancelled_fixed_remote_forward_reuses_port_only_after_cancel_ack() {
         .expect("cancelled setup never publishes a listener");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
     let mut listener = lease
         .request_remote_forward(request.clone(), CancellationToken::new())
@@ -1580,7 +1580,7 @@ impl CredentialResolver for PassphraseCredentialResolver {
     /// @author kongweiguang
     async fn resolve(
         &self,
-        reference: &kerminal_domain::connections::CredentialRef,
+        reference: &kerminal_core::model::connections::CredentialRef,
         cancel: &CancellationToken,
     ) -> AppResult<ResolvedCredential> {
         self.resolve_count.fetch_add(1, Ordering::Relaxed);
@@ -1932,7 +1932,7 @@ async fn unexpected_remote_pty_close_without_exit_status_is_retryable() {
     assert!(error.is_retryable_remote_disconnect());
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Infrastructure,
+        kerminal_core::PublicErrorCode::Infrastructure,
         "retryability stays internal and does not change the MCP error code"
     );
     assert!(std::error::Error::source(&error).is_some());
@@ -2564,7 +2564,7 @@ async fn expired_command_stream_close_can_be_retried() {
         .expect_err("expired close must report timeout and retain cleanup owner");
     assert_eq!(
         expired.public_code(),
-        kerminal_application::PublicErrorCode::Timeout
+        kerminal_core::PublicErrorCode::Timeout
     );
     command
         .close_until(tokio::time::Instant::now() + std::time::Duration::from_secs(2))
@@ -2813,7 +2813,7 @@ async fn ssh_initial_process_rejects_unknown_shell_dialect() {
     let (primary_error, cleanup_owner) = error.into_parts();
     assert_eq!(
         primary_error.public_code(),
-        kerminal_application::PublicErrorCode::Unsupported
+        kerminal_core::PublicErrorCode::Unsupported
     );
     assert!(
         cleanup_owner.is_none(),
@@ -2853,7 +2853,7 @@ async fn ssh_initial_process_rejects_empty_program() {
     let (primary_error, cleanup_owner) = error.into_parts();
     assert_eq!(
         primary_error.public_code(),
-        kerminal_application::PublicErrorCode::Invalid
+        kerminal_core::PublicErrorCode::Invalid
     );
     assert!(
         cleanup_owner.is_none(),
@@ -2929,7 +2929,7 @@ async fn cancelled_ordinary_ssh_open_releases_its_lease() {
     let (primary_error, cleanup_owner) = error.into_parts();
     assert_eq!(
         primary_error.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
     assert!(
         !primary_error.is_retryable_remote_disconnect(),
@@ -2969,7 +2969,7 @@ async fn expired_ordinary_ssh_close_retains_owner_for_retry() {
         .expect_err("expired deadline reports timeout and starts cancellation");
     assert_eq!(
         expired.public_code(),
-        kerminal_application::PublicErrorCode::Timeout
+        kerminal_core::PublicErrorCode::Timeout
     );
     transport
         .control
@@ -3066,7 +3066,7 @@ async fn rejected_ordinary_ssh_pty_releases_its_lease() {
     let (primary_error, cleanup_owner) = error.into_parts();
     assert_eq!(
         primary_error.public_code(),
-        kerminal_application::PublicErrorCode::Unsupported
+        kerminal_core::PublicErrorCode::Unsupported
     );
     assert!(
         cleanup_owner.is_none(),
@@ -3891,7 +3891,7 @@ async fn failed_ordinary_ssh_open_returns_retryable_lease_owner() {
     let (primary_error, cleanup_owner) = error.into_parts();
     assert_eq!(
         primary_error.public_code(),
-        kerminal_application::PublicErrorCode::Unsupported
+        kerminal_core::PublicErrorCode::Unsupported
     );
     let cleanup_owner = cleanup_owner.expect("failed rollback retains its lease owner");
     assert_eq!(close_attempts.load(Ordering::Relaxed), 1);

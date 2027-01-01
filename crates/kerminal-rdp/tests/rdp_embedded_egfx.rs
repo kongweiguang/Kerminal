@@ -51,10 +51,8 @@ use ironrdp_pdu::{
 };
 use ironrdp_session::{ActiveStageBuilder, image::DecodedImage};
 use ironrdp_svc::{StaticChannelSet, SvcProcessor};
-use kerminal_application::connections::rdp_session::{
-    RdpDirtyTile, RdpSessionEvent, RdpSessionTarget,
-};
-use kerminal_domain::{connections::HostEndpoint, identity::HostId};
+use kerminal_core::connections::rdp_session::{RdpDirtyTile, RdpSessionEvent, RdpSessionTarget};
+use kerminal_core::model::{connections::HostEndpoint, identity::HostId};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 

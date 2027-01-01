@@ -8,12 +8,12 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::sync::Arc;
 
-use kerminal_application::preferences::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::preferences::{
     TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule,
     TerminalKeywordHighlightSettings, TerminalKeywordHighlightStyle,
     settings::TerminalKeywordTriggerAction,
 };
-use kerminal_domain::identity::SessionId;
 use kerminal_terminal::snapshot::{
     RenderSnapshot, TerminalPoint, TerminalRgb, TerminalRow, TerminalTextCellSpan,
 };

@@ -33,7 +33,7 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_domain::operations::{ServerInfoProbeStatus, ServerInfoSnapshot};
+use kerminal_core::model::operations::{ServerInfoProbeStatus, ServerInfoSnapshot};
 
 use super::{server_segment_button, server_segment_height};
 

@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use tokio_util::sync::CancellationToken;
 
 use crate::launch::AgentLauncherInstallationProbe;

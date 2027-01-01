@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{Bounds, Pixels, Point};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::sessions::TerminalSize;
+use kerminal_core::model::sessions::TerminalSize;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::{TerminalRow, TerminalSelectionSide};
 
 use crate::features::terminal_tools::selection::ViewportCell;

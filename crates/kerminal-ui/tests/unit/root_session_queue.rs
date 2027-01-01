@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::sessions::{UiInputProjection, UiSessionBinding, UiTerminalInputRequest};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::{UiInputProjection, UiSessionBinding, UiTerminalInputRequest};
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
     TerminalMouseAction, TerminalMouseButton, TerminalMouseEvent, WheelInput,
@@ -561,7 +561,7 @@ fn pending_edit_detection_ignores_in_flight_and_non_edit_work() {
     let mut queues = SessionCommandQueues::with_limits(limits(1));
     let session = SessionId::new();
     let binding = ui_binding(session.clone());
-    let size = kerminal_domain::sessions::TerminalSize::new(80, 24, 800, 480).unwrap();
+    let size = kerminal_core::model::sessions::TerminalSize::new(80, 24, 800, 480).unwrap();
 
     queues
         .enqueue(
@@ -665,8 +665,10 @@ fn history_resize_cancellation_preserves_only_the_in_flight_target() {
     let mut queues = SessionCommandQueues::with_limits(limits(1));
     let session_id = SessionId::new();
     let binding = ui_binding(session_id.clone());
-    let in_flight_size = kerminal_domain::sessions::TerminalSize::new(80, 24, 800, 480).unwrap();
-    let pending_size = kerminal_domain::sessions::TerminalSize::new(100, 30, 1000, 600).unwrap();
+    let in_flight_size =
+        kerminal_core::model::sessions::TerminalSize::new(80, 24, 800, 480).unwrap();
+    let pending_size =
+        kerminal_core::model::sessions::TerminalSize::new(100, 30, 1000, 600).unwrap();
 
     queues
         .enqueue(
@@ -980,9 +982,9 @@ fn resize_work_coalesces_only_for_the_same_kind_and_binding() {
         owner: binding.owner.clone(),
         session_generation: binding.session_generation + 1,
     };
-    let size_a = kerminal_domain::sessions::TerminalSize::new(80, 24, 800, 480).unwrap();
-    let size_b = kerminal_domain::sessions::TerminalSize::new(100, 30, 1000, 600).unwrap();
-    let size_c = kerminal_domain::sessions::TerminalSize::new(120, 36, 1200, 720).unwrap();
+    let size_a = kerminal_core::model::sessions::TerminalSize::new(80, 24, 800, 480).unwrap();
+    let size_b = kerminal_core::model::sessions::TerminalSize::new(100, 30, 1000, 600).unwrap();
+    let size_c = kerminal_core::model::sessions::TerminalSize::new(120, 36, 1200, 720).unwrap();
 
     for work in [
         SessionWork::Resize {
@@ -1145,7 +1147,7 @@ fn broadcast_event_keeps_fixed_ui_binding_in_ui_input_request() {
     assert_eq!(work.request.expected_context, None);
     assert_eq!(
         work.request.projection,
-        kerminal_application::sessions::UiInputProjection::Invalidates
+        kerminal_core::sessions::UiInputProjection::Invalidates
     );
     assert_eq!(
         work.request.event,

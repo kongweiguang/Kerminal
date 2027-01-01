@@ -5,7 +5,12 @@
 use std::{ffi::OsStr, fs, io, path::Path};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::CredentialRef,
+    identity::HostId,
+    preferences::{ConfigDocument, ConfigDocumentPath, ConfigRevision},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         host_types::{PluginHost, PluginHostDraft},
@@ -14,11 +19,6 @@ use kerminal_application::{
             ReferencedCredentialBehavior,
         },
     },
-};
-use kerminal_domain::{
-    connections::CredentialRef,
-    identity::HostId,
-    preferences::{ConfigDocument, ConfigDocumentPath, ConfigRevision},
 };
 use tokio::task;
 use toml_edit::{DocumentMut, Item};

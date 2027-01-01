@@ -7,10 +7,10 @@ use std::{fs, path::PathBuf, sync::Arc};
 #[cfg(any(windows, target_os = "linux"))]
 use std::path::Path;
 
-use kerminal_application::AppError;
+use kerminal_core::AppError;
 #[cfg(target_os = "windows")]
-use kerminal_application::connections::RdpLaunchTarget;
-use kerminal_domain::connections::HostEndpoint;
+use kerminal_core::connections::RdpLaunchTarget;
+use kerminal_core::model::connections::HostEndpoint;
 use tokio::sync::{Semaphore, watch};
 use uuid::Uuid;
 
@@ -61,7 +61,7 @@ fn rdp_file_contains_only_supplied_ciphertext() {
 /// @author kongweiguang
 #[test]
 fn rdp_file_respects_window_mode_and_paired_dimensions() {
-    let display = kerminal_application::connections::management::RdpDisplayOptions {
+    let display = kerminal_core::connections::management::RdpDisplayOptions {
         fullscreen: false,
         width: Some(1440),
         height: Some(900),
@@ -120,7 +120,7 @@ async fn shutdown_timeout_retains_client_worker_for_retry() {
     let cancellation = launcher.lifetime.child_token();
     let (launch_id, status) = launcher
         .status_hub
-        .register(kerminal_application::connections::RdpClientLifecycle::ManagedProcess)
+        .register(kerminal_core::connections::RdpClientLifecycle::ManagedProcess)
         .expect("status capacity is available");
     let (cleanup_deadline, deadline_observer) = watch::channel(None);
     let mut worker_deadline_observer = deadline_observer.clone();
@@ -137,7 +137,7 @@ async fn shutdown_timeout_retains_client_worker_for_retry() {
         assert!(retry_deadline.expect("retry publishes a deadline") > first_deadline);
         let _permit = worker_gate.acquire().await.expect("test gate remains open");
         worker_status
-            .publish(kerminal_application::connections::RdpLaunchStatus::Closed)
+            .publish(kerminal_core::connections::RdpLaunchStatus::Closed)
             .expect("worker publishes its terminal state");
         Ok::<(), AppError>(())
     });

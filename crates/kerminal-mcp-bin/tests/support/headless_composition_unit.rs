@@ -4,11 +4,11 @@
 
 use std::{collections::BTreeMap, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
-use kerminal_application::{
+use kerminal_core::model::plugins::{PluginId, PluginVersion};
+use kerminal_core::{
     SessionService, external_contributions::PreparedPlugin, plugin_host_api::PluginUiPort,
     plugin_ports::PluginViewIdentity, plugins::HOST_API_VERSION,
 };
-use kerminal_domain::plugins::{PluginId, PluginVersion};
 use kerminal_mcp::{McpServer, McpServerConfig};
 use kerminal_plugin_protocol::{
     DEFAULT_ONESHOT_TIMEOUT_MS, ManifestPolicy, Platform, ValidatedPackage, error_code,

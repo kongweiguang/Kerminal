@@ -17,7 +17,7 @@ use ironrdp_rdpdr::{
     },
 };
 use ironrdp_svc::SvcMessage;
-use kerminal_application::connections::management::RdpSharedFolder;
+use kerminal_core::connections::management::RdpSharedFolder;
 use kerminal_rdp::rdp_embedded::rdpdr::FolderBackend;
 
 /// Each request should carry the device ID and file ID, to avoid borrowing handles between different shared directories.

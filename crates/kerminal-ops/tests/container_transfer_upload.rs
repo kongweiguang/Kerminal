@@ -11,7 +11,11 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::files::{
+    ConflictPolicy, ContainerRuntime, FileEndpoint, TransferFailureKind, TransferKind,
+    TransferRequest, TransferStatus,
+};
+use kerminal_core::{
     AppError, AppResult,
     operations::{
         CommandExecutionLimits, CommandExecutionResult, CommandExecutionTarget, CommandInvocation,
@@ -21,10 +25,6 @@ use kerminal_application::{
     },
     preferences::settings::SftpPerformanceSettings,
     transfers::{SftpTransferPolicyStore, TransferQueueOptions, TransferService},
-};
-use kerminal_domain::files::{
-    ConflictPolicy, ContainerRuntime, FileEndpoint, TransferFailureKind, TransferKind,
-    TransferRequest, TransferStatus,
 };
 use kerminal_files::JsonTransferRecoveryRepository;
 use kerminal_ops::operations::ContainerTransferBackend;
@@ -250,9 +250,9 @@ impl ContainerStageCleanupCapability for FakeStageCleanup {
 /// Poll the authoritative queue snapshot and return immediately in any final state, to avoid failing retries being masked as timeout waits.
 async fn wait_for_status(
     transfers: &TransferService,
-    id: &kerminal_domain::identity::TransferId,
+    id: &kerminal_core::model::identity::TransferId,
     expected: TransferStatus,
-) -> kerminal_application::AppResult<kerminal_domain::files::TransferSummary> {
+) -> kerminal_core::AppResult<kerminal_core::model::files::TransferSummary> {
     let mut latest = None;
     let result = timeout(Duration::from_secs(8), async {
         loop {
@@ -306,7 +306,7 @@ async fn incomplete_archive_input_requires_cleanup_before_explicit_retry() {
         host_id: None,
         runtime: ContainerRuntime::Podman,
         container_id: "kerminal-test-fixture".to_owned(),
-        path: kerminal_domain::files::RemotePath::parse_container("/workspace/payload.bin")
+        path: kerminal_core::model::files::RemotePath::parse_container("/workspace/payload.bin")
             .expect("valid normalized endpoint"),
     };
     let request = TransferRequest {
@@ -325,7 +325,7 @@ async fn incomplete_archive_input_requires_cleanup_before_explicit_retry() {
         download_stream: false,
     });
     let backend = Arc::new(ContainerTransferBackend::new(executor));
-    let backend: Arc<dyn kerminal_application::transfers::TransferBackend> = backend;
+    let backend: Arc<dyn kerminal_core::transfers::TransferBackend> = backend;
     let transfers = TransferService::new(
         vec![backend],
         Handle::current(),
@@ -419,8 +419,10 @@ async fn stream_finish_failure_releases_stream_before_cleanup() {
             host_id: None,
             runtime: ContainerRuntime::Podman,
             container_id: "kerminal-test-fixture".to_owned(),
-            path: kerminal_domain::files::RemotePath::parse_container("/workspace/payload.bin")
-                .expect("valid normalized endpoint"),
+            path: kerminal_core::model::files::RemotePath::parse_container(
+                "/workspace/payload.bin",
+            )
+            .expect("valid normalized endpoint"),
         },
         kind: TransferKind::File,
         conflict_policy: ConflictPolicy::Overwrite,
@@ -432,7 +434,7 @@ async fn stream_finish_failure_releases_stream_before_cleanup() {
         execution_fails: true,
         download_stream: false,
     });
-    let backend: Arc<dyn kerminal_application::transfers::TransferBackend> =
+    let backend: Arc<dyn kerminal_core::transfers::TransferBackend> =
         Arc::new(ContainerTransferBackend::new(executor));
     let transfers = TransferService::new(
         vec![backend],
@@ -474,8 +476,10 @@ async fn download_finish_failure_releases_stream_before_cleanup() {
             host_id: None,
             runtime: ContainerRuntime::Podman,
             container_id: "kerminal-test-fixture".to_owned(),
-            path: kerminal_domain::files::RemotePath::parse_container("/workspace/payload.bin")
-                .expect("valid normalized endpoint"),
+            path: kerminal_core::model::files::RemotePath::parse_container(
+                "/workspace/payload.bin",
+            )
+            .expect("valid normalized endpoint"),
         },
         destination: FileEndpoint::Local {
             path: destination.clone(),
@@ -490,7 +494,7 @@ async fn download_finish_failure_releases_stream_before_cleanup() {
         execution_fails: true,
         download_stream: true,
     });
-    let backend: Arc<dyn kerminal_application::transfers::TransferBackend> =
+    let backend: Arc<dyn kerminal_core::transfers::TransferBackend> =
         Arc::new(ContainerTransferBackend::new(executor));
     let transfers = TransferService::new(
         vec![backend],
@@ -543,8 +547,10 @@ async fn download_preserves_requested_identity_for_recovery_and_retry() {
                 host_id: None,
                 runtime: ContainerRuntime::Podman,
                 container_id: "kerminal-test-fixture".to_owned(),
-                path: kerminal_domain::files::RemotePath::parse_container("/workspace/payload.bin")
-                    .expect("valid source"),
+                path: kerminal_core::model::files::RemotePath::parse_container(
+                    "/workspace/payload.bin",
+                )
+                .expect("valid source"),
             },
             destination: FileEndpoint::Local {
                 path: requested.clone(),
@@ -558,7 +564,7 @@ async fn download_preserves_requested_identity_for_recovery_and_retry() {
             execution_fails: retry,
             download_stream: true,
         });
-        let backend: Arc<dyn kerminal_application::transfers::TransferBackend> =
+        let backend: Arc<dyn kerminal_core::transfers::TransferBackend> =
             Arc::new(ContainerTransferBackend::new(executor));
         let transfers = TransferService::new_with_recovery_repository(
             vec![backend],

@@ -242,7 +242,7 @@ impl OperationsView {
     /// @author kongweiguang
     pub(super) fn retain_expanded_tmux_sessions(
         &mut self,
-        sessions: &[kerminal_domain::operations::TmuxSession],
+        sessions: &[kerminal_core::model::operations::TmuxSession],
     ) {
         self.tmux_panel
             .expanded_session_ids
@@ -592,7 +592,7 @@ impl OperationsView {
 ///
 /// @author kongweiguang
 fn container_inspect(
-    details: &kerminal_domain::operations::ContainerInspect,
+    details: &kerminal_core::model::operations::ContainerInspect,
     theme: ThemeTokens,
 ) -> impl IntoElement {
     let theme = theme.for_inspector();
@@ -603,8 +603,8 @@ fn container_inspect(
         .cloned()
         .collect::<Vec<_>>();
     let runtime = match details.target.runtime {
-        kerminal_domain::operations::ContainerRuntime::Docker => "docker",
-        kerminal_domain::operations::ContainerRuntime::Podman => "podman",
+        kerminal_core::model::operations::ContainerRuntime::Docker => "docker",
+        kerminal_core::model::operations::ContainerRuntime::Podman => "podman",
     };
     let container_id = details.id.clone();
     div()

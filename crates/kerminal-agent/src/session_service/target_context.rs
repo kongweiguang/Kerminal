@@ -4,7 +4,15 @@
 
 use std::path::Path;
 
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{
+        AgentSession, AgentSessionScope, AgentSessionStatus, AgentTargetBinding,
+        AgentTargetLiveStatus,
+    },
+    identity::AgentSessionId,
+    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
+};
+use kerminal_core::{
     AppError, AppResult,
     agents::{
         AgentMcpEndpointContextProjection, AgentResumeRecovery, AgentSessionContextPathsProjection,
@@ -17,14 +25,6 @@ use kerminal_application::{
     sessions::{
         PlainTextSnapshot, PlainTextSnapshotRequest, SessionFilter, logging::redact_terminal_text,
     },
-};
-use kerminal_domain::{
-    agents::{
-        AgentSession, AgentSessionScope, AgentSessionStatus, AgentTargetBinding,
-        AgentTargetLiveStatus,
-    },
-    identity::AgentSessionId,
-    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
 };
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;

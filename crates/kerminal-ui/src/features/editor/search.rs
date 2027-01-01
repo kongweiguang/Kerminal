@@ -8,8 +8,8 @@ use gpui_kit::{
     AppContext as _, Context, Entity, HighlightStyle, Window,
     component::input::{EditorState, TextDecoration},
 };
-use kerminal_application::AppError;
-use kerminal_domain::files::FileEndpoint;
+use kerminal_core::AppError;
+use kerminal_core::model::files::FileEndpoint;
 use tokio_util::sync::CancellationToken;
 
 use super::search_model::{

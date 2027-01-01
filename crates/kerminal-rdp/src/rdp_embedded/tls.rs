@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use ironrdp_tls::{CertificateValidation, TlsStream};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use sha2::{Digest, Sha256};
 use tokio::{io::AsyncWriteExt, net::TcpStream};
 use tokio_rustls::{

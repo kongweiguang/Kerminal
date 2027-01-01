@@ -5,11 +5,11 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use gpui_kit::{App, Context, Window};
-use kerminal_application::{
+use kerminal_core::model::{identity::HostId, preferences::ConfigRevision};
+use kerminal_core::{
     AppError, PublicErrorCode,
     connections::host_types::{PluginHost, PluginHostDraft},
 };
-use kerminal_domain::{identity::HostId, preferences::ConfigRevision};
 use tokio_util::sync::CancellationToken;
 
 use crate::plugins::host_forms::{
@@ -236,7 +236,7 @@ impl ConnectionsPanel {
             };
             instance.set_enabled(
                 self.recovery.mode
-                    != kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery,
+                    != kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery,
                 window,
                 cx,
             );
@@ -310,7 +310,7 @@ impl ConnectionsPanel {
                             match factory.create(&seed, window, cx) {
                                 Ok(mut instance) => {
                                     instance.set_enabled(
-                                        panel.recovery.mode != kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery,
+                                        panel.recovery.mode != kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery,
                                         window,
                                         cx,
                                     );
@@ -393,7 +393,7 @@ impl ConnectionsPanel {
                                 crate::locale::text("测试成功。", "Test succeeded.").to_string()
                             }
                             Err(error) => {
-                                kerminal_application::plugin_ports::plugin_business_error(&error)
+                                kerminal_core::plugin_ports::plugin_business_error(&error)
                                     .map(|business| business.message().to_owned())
                                     .unwrap_or_else(|| error.public_message().to_owned())
                             }
@@ -412,7 +412,7 @@ impl ConnectionsPanel {
         if self.saving
             || self.plugin_forms.write_blocked()
             || self.recovery.mode
-                == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery
+                == kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery
         {
             return;
         }
@@ -644,7 +644,7 @@ impl ConnectionsPanel {
                 Ok(mut instance) => {
                     instance.set_enabled(
                         self.recovery.mode
-                            != kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery,
+                            != kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery,
                         window,
                         cx,
                     );
@@ -731,7 +731,7 @@ impl ConnectionsPanel {
         value: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let Some(type_id) = self.plugin_forms.active.clone() else {
             return Err(AppError::not_found("插件主机表单未打开"));
         };

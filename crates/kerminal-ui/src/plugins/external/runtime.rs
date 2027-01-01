@@ -4,11 +4,11 @@
 
 use std::{future::Future, pin::Pin, sync::Arc, time::Instant};
 
-use kerminal_application::{
+use kerminal_core::model::plugins::{PluginId, PluginRuntimeState};
+use kerminal_core::{
     AppResult,
     plugin_ports::{PluginViewIdentity, PluginViewSavedState, PreparedPlugin},
 };
-use kerminal_domain::plugins::{PluginId, PluginRuntimeState};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -107,11 +107,7 @@ pub trait AsyncViewRuntime: Send + Sync + 'static {
         _deadline: Instant,
         _cancellation: CancellationToken,
     ) -> RuntimeFuture<u64> {
-        Box::pin(async {
-            Err(kerminal_application::AppError::unsupported(
-                "插件视图重试不可用",
-            ))
-        })
+        Box::pin(async { Err(kerminal_core::AppError::unsupported("插件视图重试不可用")) })
     }
 
     /// Explicitly retries opening a view whose registration has not yet succeeded: clears the plugin failure state before executing `view.open`.

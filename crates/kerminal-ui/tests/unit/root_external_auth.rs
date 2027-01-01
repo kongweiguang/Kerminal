@@ -45,7 +45,20 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol},
+    files::FileEndpoint,
+    identity::{SessionId, TabId},
+    preferences::{
+        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
+        ConfigurationRecoveryState, TerminalProfile,
+    },
+    sessions::{
+        LocalSessionTarget, SessionInfo, SessionOwner, SshInitialCommand, SshSessionTarget,
+        TerminalSize,
+    },
+};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     connections::{
         ConnectionIntent, RemoteConnectionLease, RemoteConnectionService,
@@ -78,19 +91,6 @@ use kerminal_application::{
     workspace::{
         WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceService, WorkspaceSessionLoad,
         WorkspaceSessionPane, WorkspaceSessionSaveOutcome, WorkspaceSessionTab, WorkspaceTargetRef,
-    },
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol},
-    files::FileEndpoint,
-    identity::{SessionId, TabId},
-    preferences::{
-        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
-        ConfigurationRecoveryState, TerminalProfile,
-    },
-    sessions::{
-        LocalSessionTarget, SessionInfo, SessionOwner, SshInitialCommand, SshSessionTarget,
-        TerminalSize,
     },
 };
 use tokio::runtime::{Builder, Runtime};
@@ -417,9 +417,9 @@ impl SessionService for CapturingSessions {
             .map_err(|_| AppError::infrastructure("fixture terminal resize"))?;
         live.info.size = size;
         live.changes
-            .send_replace(kerminal_application::sessions::SessionChange {
+            .send_replace(kerminal_core::sessions::SessionChange {
                 revision: live.engine.revision(),
-                kind: kerminal_application::sessions::SessionChangeKind::Resized,
+                kind: kerminal_core::sessions::SessionChangeKind::Resized,
             });
         Ok(())
     }
@@ -1312,13 +1312,13 @@ fn compact_editor_fixture(
     Entity<RootView>,
     Entity<FilesPane>,
     FileEndpoint,
-    kerminal_domain::files::FileEntry,
+    kerminal_core::model::files::FileEntry,
     &mut VisualTestContext,
 ) {
     use crate::features::editor::FileEditorWorkspace;
     use gpui_kit::{px, size};
-    use kerminal_application::{files::editor::FileEditorService, preferences::ToolRailToolId};
-    use kerminal_domain::files::{FileEntry, FileEntryKind};
+    use kerminal_core::model::files::{FileEntry, FileEntryKind};
+    use kerminal_core::{files::editor::FileEditorService, preferences::ToolRailToolId};
 
     let (runtime, file_runtime, root, pane, visual) = file_queue_fixture(app);
     let directory = FileEndpoint::Local {
@@ -1461,7 +1461,7 @@ fn compact_transfer_fixture(
                 transfer_id.clone(),
                 host_id,
                 None,
-                &kerminal_domain::files::RemotePath::parse("/fixture").unwrap(),
+                &kerminal_core::model::files::RemotePath::parse("/fixture").unwrap(),
                 "Transfer",
             );
             assert!(
@@ -1625,7 +1625,7 @@ fn compact_transfer_tab_unavailable_keeps_drawer(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn wide_transfer_tab_keeps_docked_tool(app: &mut TestAppContext) {
     use gpui_kit::{px, size};
-    use kerminal_application::preferences::ToolRailToolId;
+    use kerminal_core::preferences::ToolRailToolId;
 
     let (_runtime, _file_runtime, root, _, transfer_id, visual) =
         compact_transfer_fixture(app, true);
@@ -1780,7 +1780,7 @@ fn compact_existing_sftp_workbench_tab_reveals_center(app: &mut TestAppContext) 
 /// @author kongweiguang
 fn assert_compact_host_workbench_without_active_tab(app: &mut TestAppContext, controller: bool) {
     use gpui_kit::{px, size};
-    use kerminal_application::preferences::ToolRailToolId;
+    use kerminal_core::preferences::ToolRailToolId;
 
     let (_runtime, _file_runtime, root, _, visual) = file_queue_fixture(app);
     visual.simulate_resize(size(px(800.), px(700.)));
@@ -1952,7 +1952,7 @@ fn compact_host_sftp_workbench_modal_rejection_keeps_host_drawer(app: &mut TestA
 #[gpui_kit::test]
 fn wide_host_sftp_workbench_preserves_docked_tool(app: &mut TestAppContext) {
     use gpui_kit::{px, size};
-    use kerminal_application::preferences::ToolRailToolId;
+    use kerminal_core::preferences::ToolRailToolId;
 
     let (_runtime, _file_runtime, root, _, _, _, visual) = compact_editor_fixture(app);
     attach_fixture_shared_files(&root, visual);
@@ -1983,7 +1983,7 @@ fn wide_host_sftp_workbench_preserves_docked_tool(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn compact_sftp_file_navigation_reveals_editor_and_can_reopen(app: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton};
-    use kerminal_application::preferences::ToolRailToolId;
+    use kerminal_core::preferences::ToolRailToolId;
 
     let (_runtime, _file_runtime, root, source, directory, entry, visual) =
         compact_editor_fixture(app);
@@ -2025,7 +2025,7 @@ fn compact_sftp_file_navigation_reveals_editor_and_can_reopen(app: &mut TestAppC
         );
         assert_eq!(controller.snapshot().terminal_tabs.len(), 1);
         assert_eq!(id, initial_tab);
-        let kerminal_application::workspace::WorkspaceSessionTab::FileWorkspace { state, .. } =
+        let kerminal_core::workspace::WorkspaceSessionTab::FileWorkspace { state, .. } =
             &controller.snapshot().terminal_tabs[0]
         else {
             panic!("expected file workspace")
@@ -2036,7 +2036,7 @@ fn compact_sftp_file_navigation_reveals_editor_and_can_reopen(app: &mut TestAppC
                 .iter()
                 .filter(|item| matches!(
                     item,
-                    kerminal_application::workspace::FileWorkspaceItem::Document { .. }
+                    kerminal_core::workspace::FileWorkspaceItem::Document { .. }
                 ))
                 .count(),
             2
@@ -2185,7 +2185,7 @@ fn compact_sftp_failed_file_navigation_keeps_drawer(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn compact_sftp_directory_navigation_keeps_drawer(app: &mut TestAppContext) {
     use gpui_kit::Modifiers;
-    use kerminal_domain::files::FileEntryKind;
+    use kerminal_core::model::files::FileEntryKind;
 
     let (_runtime, _file_runtime, root, pane, directory, mut entry, visual) =
         compact_editor_fixture(app);
@@ -2230,7 +2230,7 @@ fn compact_sftp_directory_navigation_keeps_drawer(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn wide_sftp_file_navigation_keeps_the_docked_tool(app: &mut TestAppContext) {
     use gpui_kit::{Modifiers, px, size};
-    use kerminal_application::preferences::ToolRailToolId;
+    use kerminal_core::preferences::ToolRailToolId;
 
     let (_runtime, _file_runtime, root, _, _, entry, visual) = compact_editor_fixture(app);
     visual.simulate_resize(size(px(1500.), px(700.)));
@@ -2278,8 +2278,8 @@ fn wide_sftp_file_navigation_keeps_the_docked_tool(app: &mut TestAppContext) {
 fn compact_sftp_context_menu_escape_preserves_drawer_until_second_press(app: &mut TestAppContext) {
     use crate::features::editor::FileEditorWorkspace;
     use gpui_kit::{Modifiers, MouseButton, px, size};
-    use kerminal_application::{files::editor::FileEditorService, preferences::ToolRailToolId};
-    use kerminal_domain::files::FileEntryKind;
+    use kerminal_core::model::files::FileEntryKind;
+    use kerminal_core::{files::editor::FileEditorService, preferences::ToolRailToolId};
 
     let (runtime, _file_runtime, root, pane, visual) = file_queue_fixture(app);
     settle(&runtime, visual);
@@ -2448,7 +2448,7 @@ fn transfer_enqueue_blocks_only_targeted_close_and_batch(app: &mut TestAppContex
                     id,
                     host_id.clone(),
                     None,
-                    &kerminal_domain::files::RemotePath::parse("/fixture").unwrap(),
+                    &kerminal_core::model::files::RemotePath::parse("/fixture").unwrap(),
                     "Transfer",
                 )
             };
@@ -2697,7 +2697,7 @@ fn sidebar_host_and_group_deletion_keep_active_terminal_workspace(app: &mut Test
     let mut saved = saved_sftp_host(host_id.clone());
     saved.group_id = Some("group-a".to_owned());
     let groups = HostGroupSnapshot {
-        groups: vec![kerminal_application::connections::management::HostGroup {
+        groups: vec![kerminal_core::connections::management::HostGroup {
             id: "group-a".into(),
             name: "测试分组".into(),
             sort_order: 0,
@@ -3019,7 +3019,7 @@ fn transfer_endpoint_changes_wait_for_cas_and_cannot_revive_closed_tab(app: &mut
                 tab_id.clone(),
                 original_host.clone(),
                 None,
-                &kerminal_domain::files::RemotePath::parse("/old").expect("valid path"),
+                &kerminal_core::model::files::RemotePath::parse("/old").expect("valid path"),
                 "Transfer",
             );
             let mut controller = WorkspaceController::from_missing().expect("workspace controller");
@@ -3190,7 +3190,7 @@ fn assert_compact_files_placement_keeps_rows(
     minimum_list_height: f32,
 ) {
     use gpui_kit::{px, size};
-    use kerminal_application::preferences::ToolRailToolId;
+    use kerminal_core::preferences::ToolRailToolId;
 
     let (runtime, _file_runtime, root, _pane, _directory, _entry, visual) =
         compact_editor_fixture(app);

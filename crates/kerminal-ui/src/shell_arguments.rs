@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::model::connections::RemoteShellDialect;
 
 /// Confines untrusted arguments within a single shell literal; unknown dialects fail closed instead of guessing the target shell.
 ///

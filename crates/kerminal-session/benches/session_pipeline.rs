@@ -23,16 +23,16 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::identity::{PaneId, TabId};
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, TerminalSize,
+};
+use kerminal_core::{
     AppResult,
     sessions::{
         CreateSessionRequest, SessionService, SessionTransport, SessionTransportControl,
         SessionTransportFactory, SessionTransportOpenError, UiSessionBinding,
     },
-};
-use kerminal_domain::identity::{PaneId, TabId};
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, TerminalSize,
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use kerminal_terminal::snapshot::RenderSnapshotRequest;

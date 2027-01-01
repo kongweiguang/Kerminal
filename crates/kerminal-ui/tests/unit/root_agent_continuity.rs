@@ -4,17 +4,17 @@
 
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, SessionId, TabId},
+    sessions::{LocalSessionTarget, SessionTarget, TerminalSize},
+    workspace::TerminalLayoutNode,
+};
+use kerminal_core::{
     PublicErrorCode,
     workspace::{
         WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
         WorkspaceSessionPane, WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    identity::{PaneId, SessionId, TabId},
-    sessions::{LocalSessionTarget, SessionTarget, TerminalSize},
-    workspace::TerminalLayoutNode,
 };
 
 use crate::root::workspace_runtime::WorkspaceRuntime;

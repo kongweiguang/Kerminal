@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use gpui_kit::{ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths};
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::model::connections::RemoteShellDialect;
 
 use super::*;
 

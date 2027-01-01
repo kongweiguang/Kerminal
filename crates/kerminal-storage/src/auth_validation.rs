@@ -3,8 +3,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::connections::management::HostAuthenticationMode;
-use kerminal_domain::connections::RemoteProtocol;
+use kerminal_core::connections::management::HostAuthenticationMode;
+use kerminal_core::model::connections::RemoteProtocol;
 
 /// Indicates the presence of the three persistent credential fields on host and jump-host authentication configs.
 ///

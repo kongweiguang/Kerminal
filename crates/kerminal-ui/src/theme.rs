@@ -6,7 +6,7 @@ use std::{borrow::BorrowMut, time::Duration};
 
 use gpui_kit::component::{Theme as KitTheme, ThemeMode as KitThemeMode};
 use gpui_kit::{App, Context, Global, Hsla, Pixels, Window, WindowAppearance, px};
-use kerminal_application::preferences::{AppColorScheme, ThemeMode};
+use kerminal_core::preferences::{AppColorScheme, ThemeMode};
 
 mod kit;
 mod materials;
@@ -463,7 +463,7 @@ impl ThemeTokens {
             text_heading: px(16.),
             text_title: px(20.),
             metrics: UiMetrics::resolve(
-                kerminal_application::preferences::InterfaceDensity::Compact,
+                kerminal_core::preferences::InterfaceDensity::Compact,
                 px(16.),
             ),
             materials: BackgroundMaterials {

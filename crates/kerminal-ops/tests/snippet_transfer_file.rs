@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use kerminal_application::commands::{SnippetTransferFileConfirmation, SnippetTransferFilePort};
+use kerminal_core::commands::{SnippetTransferFileConfirmation, SnippetTransferFilePort};
 use kerminal_ops::commands::SystemSnippetTransferFileAdapter;
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;

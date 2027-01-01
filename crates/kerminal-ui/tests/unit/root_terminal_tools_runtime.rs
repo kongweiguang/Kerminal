@@ -499,7 +499,7 @@ fn selection_conflict_is_suppressed_only_for_reconnect_generation_changes() {
     let binding = UiSessionBinding {
         session_id: SessionId::new(),
         owner: SessionOwner::Ui {
-            tab_id: kerminal_domain::identity::TabId::new(),
+            tab_id: kerminal_core::model::identity::TabId::new(),
             pane_id,
         },
         session_generation: 4,

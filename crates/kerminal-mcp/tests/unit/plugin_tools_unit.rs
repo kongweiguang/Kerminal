@@ -10,7 +10,12 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::SessionId,
+    plugins::{PluginId, PluginRuntimeState, PluginVersion},
+    sessions::{SessionInfo, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult,
     executor::ApplicationTaskExecutor,
     external_contributions::PreparedPlugin,
@@ -27,11 +32,6 @@ use kerminal_application::{
         TerminalCommandContext, TerminalInputEvent, TerminalPalette, TerminalSearchRequest,
         TerminalSearchResult, TerminalSelection, UiCommandLineRequest, UiSessionBinding,
     },
-};
-use kerminal_domain::{
-    identity::SessionId,
-    plugins::{PluginId, PluginRuntimeState, PluginVersion},
-    sessions::{SessionInfo, TerminalSize},
 };
 use kerminal_plugin_protocol::{ManifestPolicy, ValidatedPackage, error_code, parse_manifest};
 use rmcp::model::ContentBlock;

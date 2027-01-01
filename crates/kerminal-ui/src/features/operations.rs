@@ -33,13 +33,7 @@ use std::{
 };
 
 use gpui_kit::{Context, Entity, EventEmitter, Pixels, Point, ScrollHandle};
-use kerminal_application::{
-    ApplicationTaskExecutor,
-    operations::{OperationsService, PortForwardDefinition, TmuxCapability},
-    preferences::ThemeMode,
-    sessions::UiSessionBinding,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::FileEndpoint,
     identity::{HostId, PaneId},
     operations::{
@@ -47,6 +41,12 @@ use kerminal_domain::{
         ContainerSummary, ContainerTarget, ForwardKind, ServerInfoSnapshot, ServerInfoTarget,
         TmuxPane, TmuxPaneCapture, TmuxSession, TmuxTarget, TmuxWindow,
     },
+};
+use kerminal_core::{
+    ApplicationTaskExecutor,
+    operations::{OperationsService, PortForwardDefinition, TmuxCapability},
+    preferences::ThemeMode,
+    sessions::UiSessionBinding,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -901,7 +901,7 @@ pub struct OperationsView {
     /// Confirm that the content has a separate focus handle. The root layer is responsible for saving and restoring the original workspace focus.
     confirmation_focus: Option<gpui_kit::FocusHandle>,
     tmux: SectionState<TmuxSnapshot>,
-    forwards: SectionState<Vec<kerminal_application::operations::ManagedPortForwardSnapshot>>,
+    forwards: SectionState<Vec<kerminal_core::operations::ManagedPortForwardSnapshot>>,
     /// When the write operation acknowledgment for the target is not displayed, it is necessary to re-read the authoritative status.
     dirty_targets: DirtyOperationTargets,
     /// The four fixed data areas each retain only one instance of the “first successful result
@@ -3031,7 +3031,7 @@ impl OperationsView {
             .into_iter()
             .flatten()
             .filter_map(|item| {
-                Some(kerminal_application::operations::PortForwardSnapshot {
+                Some(kerminal_core::operations::PortForwardSnapshot {
                     forward: item.forward.clone(),
                     actual_bind: item.actual_bind.clone()?,
                     proxy_url: item.proxy_url.clone(),

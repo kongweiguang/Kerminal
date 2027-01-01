@@ -4,11 +4,11 @@
 
 use super::*;
 use gpui_kit::TestAppContext;
-use kerminal_application::connections::management::{
+use kerminal_core::connections::management::{
     HostAuthenticationMode, HostRouteSettings, HostSftpOptions, HostTerminalOptions,
     RdpDisplayOptions,
 };
-use kerminal_domain::{connections::HostEndpoint, preferences::ConfigRevision};
+use kerminal_core::model::{connections::HostEndpoint, preferences::ConfigRevision};
 use std::{cell::RefCell, rc::Rc};
 
 /// Builds a complete but credential-free host snapshot so the test never touches user configuration.

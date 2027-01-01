@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::{
     mcp_runtime::{MCP_TOKEN_REFERENCE, McpTokenStore},
     preferences::{PreferencesService, settings::McpBindMode},
 };

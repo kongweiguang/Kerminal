@@ -22,7 +22,8 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_application::{
+use kerminal_core::model::identity::HostId;
+use kerminal_core::{
     AppError, AppResult,
     connections::host_types::{
         ExternalHostSecretService, PluginHost, PluginHostDraft, host_configuration_from_json,
@@ -32,7 +33,6 @@ use kerminal_application::{
     plugin_runtime::PluginRuntimeService,
     plugin_settings::{PluginSecretEdit, PluginSecretRepository},
 };
-use kerminal_domain::identity::HostId;
 use kerminal_plugin_protocol::ConfigurationSchema;
 use serde_json::{Value, json};
 use std::{
@@ -935,7 +935,7 @@ impl HostFormInstance for ExternalHostForm {
                         .map(str::trim)
                         .filter(|text| !text.is_empty());
                     if let Some(business) = message.and_then(|text| {
-                        kerminal_application::plugin_ports::PluginBusinessError::new(-32100, text)
+                        kerminal_core::plugin_ports::PluginBusinessError::new(-32100, text)
                     }) {
                         Err(AppError::infrastructure_with_source(
                             "插件主机测试失败",

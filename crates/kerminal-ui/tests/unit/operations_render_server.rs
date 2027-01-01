@@ -22,8 +22,8 @@ use super::{
     server_timestamp_label, server_uptime_label, should_render_server_feedback,
 };
 use crate::locale::UiLanguage;
-use kerminal_domain::identity::HostId;
-use kerminal_domain::operations::{
+use kerminal_core::model::identity::HostId;
+use kerminal_core::model::operations::{
     ContainerRuntime, DiskSnapshot, NetworkRateSnapshot, ProcessSnapshot, ServerInfoProbeFailure,
     ServerInfoProbeStatus, ServerInfoTarget,
 };

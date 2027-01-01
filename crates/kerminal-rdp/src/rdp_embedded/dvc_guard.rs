@@ -5,7 +5,7 @@
 use ironrdp_core::{Decode, ReadCursor, decode};
 use ironrdp_dvc::pdu::{DrdynvcDataPdu, DrdynvcServerPdu};
 use ironrdp_pdu::rdp::vc::{ChannelControlFlags, ChannelPduHeader};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 // The normal data PDU of DRDYNVC usually consists of approximately 1600 bytes. A sufficient margin is left to accommodate static channel fragments that are negotiated through standard procedures.
 const MAX_STATIC_PDU: usize = 2 * 1024 * 1024;

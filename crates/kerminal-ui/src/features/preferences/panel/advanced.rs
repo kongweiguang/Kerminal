@@ -18,7 +18,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     CustomAgentDefinition, ExternalLaunchToolSetting, SettingsSnapshot,
 };
 

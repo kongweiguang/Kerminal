@@ -9,13 +9,13 @@ use crate::features::files::{
     view_mode::{FileEntryFilter, FilesViewMode},
 };
 use gpui_kit::WindowAppearance;
-use kerminal_application::preferences::{AppColorScheme, InterfaceDensity, ThemeMode};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         BookmarkTarget, ConflictPolicy, ContainerRuntime, FileBookmark, FileEntryKind, RemotePath,
     },
     identity::HostId,
 };
+use kerminal_core::preferences::{AppColorScheme, InterfaceDensity, ThemeMode};
 use std::path::PathBuf;
 
 /// The file browser always displays paths and operations on two separate lines. In SSH, everything is organized in a compact format, right in the remote section.

@@ -23,14 +23,14 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::{
+use kerminal_core::model::identity::{PaneId, TabId};
+use kerminal_core::{
     preferences::{
         InterfaceDensity, SettingsSnapshot, ToolRailPanelPlacement, ToolRailSettings,
         ToolRailToolId, ToolbarItemId, ToolbarZone, WorkbenchActionItemId, WorkbenchLayoutSettings,
     },
     workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab},
 };
-use kerminal_domain::identity::{PaneId, TabId};
 
 use crate::theme::ThemeTokens;
 
@@ -2112,7 +2112,7 @@ pub(super) fn render_workbench(
         .overflow_hidden();
 
     if root.configuration_recovery.mode
-        == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery
+        == kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery
     {
         let recovery_rows = root
             .configuration_recovery
@@ -2122,13 +2122,13 @@ pub(super) fn render_workbench(
             .map(|(index, issue)| {
                 let path = super::safe_relative_configuration_path(&issue.relative_path);
                 let category = match issue.kind {
-                    kerminal_domain::preferences::ConfigurationIssueKind::MalformedToml => {
+                    kerminal_core::model::preferences::ConfigurationIssueKind::MalformedToml => {
                         crate::locale::text("TOML 格式错误", "Invalid TOML")
                     }
-                    kerminal_domain::preferences::ConfigurationIssueKind::UnsupportedSchema => {
+                    kerminal_core::model::preferences::ConfigurationIssueKind::UnsupportedSchema => {
                         crate::locale::text("配置版本不受支持", "Unsupported configuration version")
                     }
-                    kerminal_domain::preferences::ConfigurationIssueKind::Unreadable => {
+                    kerminal_core::model::preferences::ConfigurationIssueKind::Unreadable => {
                         crate::locale::text("配置无法读取", "Configuration could not be read")
                     }
                 };

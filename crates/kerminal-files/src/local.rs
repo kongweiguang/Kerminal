@@ -14,13 +14,13 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult,
-    files::{FileAccessProvider, drag_out::DragStaging},
-};
-use kerminal_domain::files::{
+use kerminal_core::model::files::{
     DeleteTargetKind, DirectoryListing, FileEndpoint, FileEntry, FileEntryKind, FilePreview,
     FileRevision, LineEnding, TextDocument, WriteTextRequest, WriteTextResult, WriteTextStrategy,
+};
+use kerminal_core::{
+    AppError, AppResult,
+    files::{FileAccessProvider, drag_out::DragStaging},
 };
 use kerminal_storage::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 use sha2::{Digest, Sha256};
@@ -636,7 +636,7 @@ async fn read_full_for_revision(
     expected_size: u64,
     cancellation: &CancellationToken,
 ) -> AppResult<Vec<u8>> {
-    if expected_size > kerminal_application::files::MAX_TEXT_FILE_READ_BYTES as u64 {
+    if expected_size > kerminal_core::files::MAX_TEXT_FILE_READ_BYTES as u64 {
         return Err(AppError::unsupported(
             "大于编辑上限的文件不能做内容级 revision 比对",
         ));

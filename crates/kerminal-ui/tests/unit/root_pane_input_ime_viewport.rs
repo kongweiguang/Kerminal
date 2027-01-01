@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::preferences::TerminalSettings;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::preferences::TerminalSettings;
 use kerminal_terminal::snapshot::TerminalCursorShape;
 
 /// 使用生产默认度量构造投影，确保回归测试验证候选定位共用的视口门禁。
@@ -102,7 +102,14 @@ fn layout_ime_preedit_keeps_caret_visible_across_fit_edge_and_narrow_overflow() 
     );
     // Wider than a narrow sidebar with caret at the end: scrolls left so the tail stays visible.
     assert_eq!(
-        layout_ime_preedit_x(px(180.0), px(300.0), px(300.0), px(2.0), px(12.0), px(212.0)),
+        layout_ime_preedit_x(
+            px(180.0),
+            px(300.0),
+            px(300.0),
+            px(2.0),
+            px(12.0),
+            px(212.0)
+        ),
         (px(-90.0), px(210.0))
     );
     // Wider than a narrow sidebar with caret at the start: pins start to row_left.

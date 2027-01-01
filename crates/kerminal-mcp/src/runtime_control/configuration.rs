@@ -7,12 +7,12 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     mcp_runtime::{McpClientConfig, McpRuntimeControl, McpRuntimeState},
     preferences::settings::{McpBindMode, McpSettings, VersionedSettings},
 };
-use kerminal_domain::preferences::ConfigRevision;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 

@@ -18,18 +18,18 @@ use crate::root::{
     workspace_runtime::WorkspaceRuntime,
 };
 use gpui_kit::SharedString;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{AgentSessionId, PaneId, SessionId, TabId},
+    sessions::{LocalSessionTarget, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
+    workspace::TerminalLayoutNode,
+};
+use kerminal_core::{
     AppError,
     sessions::{UiInputProjection, UiSessionBinding, UiTerminalInputRequest},
     workspace::{
         WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
         WorkspaceSessionPane, WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    identity::{AgentSessionId, PaneId, SessionId, TabId},
-    sessions::{LocalSessionTarget, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
-    workspace::TerminalLayoutNode,
 };
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
@@ -867,7 +867,7 @@ fn agent_view_binding_change_rejects_only_its_old_receipt() {
 /// The automatic focus report only transmits information related to conflicts that occur during transmission, while retaining feedback regarding user inputs and other errors.
 #[test]
 fn zmodem_busy_suppresses_only_automatic_focus_report() {
-    use kerminal_application::{AppError, sessions::ZMODEM_INPUT_BUSY};
+    use kerminal_core::{AppError, sessions::ZMODEM_INPUT_BUSY};
 
     let busy = AppError::conflict(ZMODEM_INPUT_BUSY);
     assert!(super::zmodem_focus_busy_is_silent(true, &busy));

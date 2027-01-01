@@ -5,7 +5,7 @@
 use std::{error::Error as StdError, future::Future, time::Duration};
 
 use cargo_packager_updater::reqwest::{Url, header::HeaderMap};
-use kerminal_application::{AppError, UpdateProgress};
+use kerminal_core::{AppError, UpdateProgress};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
@@ -361,10 +361,7 @@ async fn reports_timeout_while_waiting_for_update_body() {
         .expect("等待下载任务")
         .expect_err("不完整的响应不能用于安装");
     server.abort();
-    assert_eq!(
-        error.public_code(),
-        kerminal_application::PublicErrorCode::Timeout
-    );
+    assert_eq!(error.public_code(), kerminal_core::PublicErrorCode::Timeout);
 }
 
 /// Initial HTTPS and HTTPS redirection functions are available. However, downgrading to older protocols, handling URL credentials, and cross-source redirects with authentication headers will be blocked.

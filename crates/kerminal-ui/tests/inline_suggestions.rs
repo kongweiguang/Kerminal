@@ -2,14 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
-    commands::TerminalSuggestionBatch,
-    sessions::{
-        TerminalCommandAvailability, TerminalCommandContext, TerminalCommandContextVersion,
-        TerminalCommandUnavailableReason, UiSessionBinding,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{
         CommandSuggestionActivation, CommandSuggestionCandidate, CommandSuggestionReplacementRange,
         CommandSuggestionSensitivity, SuggestionPresentation, SuggestionProviderKind,
@@ -18,6 +11,13 @@ use kerminal_domain::{
     connections::RemoteShellDialect,
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
+};
+use kerminal_core::{
+    commands::TerminalSuggestionBatch,
+    sessions::{
+        TerminalCommandAvailability, TerminalCommandContext, TerminalCommandContextVersion,
+        TerminalCommandUnavailableReason, UiSessionBinding,
+    },
 };
 use kerminal_terminal::input::TerminalInputEvent;
 use kerminal_ui::features::commands::inline_suggestions::InlineSuggestionController;
@@ -71,7 +71,7 @@ fn candidate() -> CommandSuggestionCandidate {
 
 /// Bind all three generations in the version; a late batch must not override newer input or same-ID sessions after reconnect.
 fn batch(
-    query: &kerminal_application::commands::TerminalSuggestionQuery,
+    query: &kerminal_core::commands::TerminalSuggestionQuery,
     candidates: Vec<CommandSuggestionCandidate>,
 ) -> TerminalSuggestionBatch {
     TerminalSuggestionBatch {

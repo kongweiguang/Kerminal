@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::TerminalColorScheme;
+use kerminal_core::preferences::TerminalColorScheme;
 
 use super::*;
 

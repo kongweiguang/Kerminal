@@ -8,11 +8,11 @@ use super::super::{
 };
 use super::{identity, manual_reconnect_targets, observation, observe};
 use crate::root::workspace_runtime::RuntimePanePhase;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{SessionId, TabId},
     sessions::{SessionInfo, SessionLifecycle, SessionOwner, SessionTarget, TelnetSessionTarget},
 };
+use kerminal_core::sessions::UiSessionBinding;
 
 /// The validation processes for each type of transport are associated with precise information regarding the session, UI owner, target, and generation.
 ///

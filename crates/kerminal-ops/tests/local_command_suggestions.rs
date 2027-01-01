@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::commands::CommandSuggestionProvider;
-use kerminal_domain::commands::{
+use kerminal_core::commands::CommandSuggestionProvider;
+use kerminal_core::model::commands::{
     CommandHistoryTarget, CommandSuggestionRequest, SuggestionProviderKind, SuggestionQueryMode,
 };
 use kerminal_ops::commands::suggestion_sources::LocalCommandSuggestionProvider;

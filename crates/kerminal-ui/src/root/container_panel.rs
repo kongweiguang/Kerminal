@@ -2,18 +2,18 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::model::{
+    files::ContainerRuntime,
+    identity::{HostId, PaneId, SessionId, TabId},
+    operations::ContainerTarget,
+    sessions::{SessionLifecycle, SessionOwner, SessionTarget},
+};
+use kerminal_core::{
     sessions::UiSessionBinding,
     workspace::{
         WorkspaceContainerRuntime, WorkspacePaneMode, WorkspaceSessionPane, WorkspaceSessionTab,
         WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    files::ContainerRuntime,
-    identity::{HostId, PaneId, SessionId, TabId},
-    operations::ContainerTarget,
-    sessions::{SessionLifecycle, SessionOwner, SessionTarget},
 };
 
 use crate::features::operations::{ContainerPanelContext, ContainerPanelUnavailableReason};

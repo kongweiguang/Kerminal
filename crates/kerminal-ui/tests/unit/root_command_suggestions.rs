@@ -2,7 +2,17 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::{
+        CommandSuggestionActivation, CommandSuggestionCandidate, CommandSuggestionReplacementRange,
+        CommandSuggestionSensitivity, SuggestionPresentation, SuggestionProviderKind,
+        SuggestionQueryMode, SuggestionSourceState, SuggestionSourceStatus,
+    },
+    connections::RemoteShellDialect,
+    identity::{PaneId, SessionId, TabId},
+    sessions::SessionOwner,
+};
+use kerminal_core::{
     commands::{TerminalSuggestionBatch, TerminalSuggestionProgress, TerminalSuggestionQuery},
     preferences::{
         TerminalCommandSuggestionPresentation, TerminalInlineSuggestionAcceptKey,
@@ -13,16 +23,6 @@ use kerminal_application::{
         ShellEditingUnavailableReason, TerminalCommandAvailability, TerminalCommandContext,
         TerminalCommandUnavailableReason, UiInputProjection,
     },
-};
-use kerminal_domain::{
-    commands::{
-        CommandSuggestionActivation, CommandSuggestionCandidate, CommandSuggestionReplacementRange,
-        CommandSuggestionSensitivity, SuggestionPresentation, SuggestionProviderKind,
-        SuggestionQueryMode, SuggestionSourceState, SuggestionSourceStatus,
-    },
-    connections::RemoteShellDialect,
-    identity::{PaneId, SessionId, TabId},
-    sessions::SessionOwner,
 };
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
@@ -1448,7 +1448,7 @@ fn acceptance_requires_exact_new_readback_and_is_single_use() {
 /// Feedback carries only the fixed local target, real directory, and Shell of the confirmed candidate, never guessing from launch arguments.
 #[test]
 fn accepted_feedback_uses_original_snapshot_and_rejects_inconsistent_acceptance() {
-    use kerminal_domain::{
+    use kerminal_core::model::{
         commands::{CommandHistoryTarget, CommandSuggestionFeedbackAction},
         sessions::{LocalSessionTarget, SessionTarget},
     };

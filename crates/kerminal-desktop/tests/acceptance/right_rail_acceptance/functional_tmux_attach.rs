@@ -5,8 +5,8 @@
 use std::{error::Error, ffi::OsStr, io, path::Path};
 
 use gpui_kit::{AnyWindowHandle, AsyncApp, Entity};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::identity::HostId;
+use kerminal_core::model::identity::HostId;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_ui::RootView;
 use sha2::{Digest, Sha256};
 

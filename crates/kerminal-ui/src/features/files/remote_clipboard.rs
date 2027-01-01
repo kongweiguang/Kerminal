@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::files::FileEndpoint;
+use kerminal_core::model::files::FileEndpoint;
 
 use super::FilesPane;
 use crate::locale;

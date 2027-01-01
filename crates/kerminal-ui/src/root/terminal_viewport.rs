@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::sessions::SessionOwner;
+use kerminal_core::model::sessions::SessionOwner;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::RenderSnapshot;
 
 use super::{CenterPanel, RootView, RuntimePanePhase, SessionCommand};
@@ -25,21 +25,21 @@ pub(super) fn copy_frame_matches(captured: &RenderSnapshot, current: &RenderSnap
 ///
 /// @author kongweiguang
 pub(super) async fn verify_live_copy_frame(
-    sessions: &dyn kerminal_application::SessionService,
+    sessions: &dyn kerminal_core::SessionService,
     binding: &UiSessionBinding,
     captured: &RenderSnapshot,
-) -> kerminal_application::AppResult<()> {
+) -> kerminal_core::AppResult<()> {
     match sessions
         .render_snapshot_ui(binding.clone(), Default::default())
         .await
     {
         Ok(current) if copy_frame_matches(captured, &current) => return Ok(()),
-        Err(error) if error.public_code() != kerminal_application::PublicErrorCode::Cancelled => {
+        Err(error) if error.public_code() != kerminal_core::PublicErrorCode::Cancelled => {
             return Err(error);
         }
         _ => {}
     }
-    Err(kerminal_application::AppError::conflict(
+    Err(kerminal_core::AppError::conflict(
         "终端内容或视口已变化，复制已取消。",
     ))
 }

@@ -9,7 +9,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::executor::block_on;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::credentials::{
         VaultKeyAvailability, VaultKeyDocument, VaultKeyExportMode, VaultKeyManagementService,

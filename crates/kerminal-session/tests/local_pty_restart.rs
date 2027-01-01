@@ -7,13 +7,11 @@ use std::{collections::BTreeMap, ffi::OsString, process::Command, sync::Arc, tim
 #[cfg(windows)]
 use std::os::windows::{io::AsRawHandle, process::CommandExt};
 
-use kerminal_application::sessions::{
-    CreateSessionRequest, PlainTextSnapshotRequest, SessionService,
-};
-use kerminal_domain::identity::{PaneId, TabId};
-use kerminal_domain::sessions::{
+use kerminal_core::model::identity::{PaneId, TabId};
+use kerminal_core::model::sessions::{
     LocalSessionTarget, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize,
 };
+use kerminal_core::sessions::{CreateSessionRequest, PlainTextSnapshotRequest, SessionService};
 use kerminal_session::local_pty::LocalPtySessionTransportFactory;
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::{runtime::Handle, time::timeout};
@@ -90,7 +88,7 @@ fn manager() -> SessionManager {
 /// @author kongweiguang
 async fn wait_for_marker(
     service: &dyn SessionService,
-    session_id: kerminal_domain::identity::SessionId,
+    session_id: kerminal_core::model::identity::SessionId,
     expected_pid: u32,
 ) {
     let expected = format!("{READY_PREFIX}{expected_pid}");

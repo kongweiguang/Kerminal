@@ -5,7 +5,7 @@
 use super::{SerialDebugToolbar, line_control_request, line_ending_label, valid_hex_payload};
 use crate::theme::ThemeTokens;
 use gpui_kit::{TestAppContext, Window, base::test_support::find};
-use kerminal_domain::sessions::{SerialLineControl, SerialLineEnding};
+use kerminal_core::model::sessions::{SerialLineControl, SerialLineEnding};
 
 /// The legal format must be consistent with that of the backend parser. Errors in certain bytes or characters that are not part of the ASCII range should not trigger any transmissions.
 /// @author kongweiguang
@@ -117,7 +117,7 @@ mod events {
     use gpui_kit::{
         AppContext as _, Context, Entity, IntoElement, Render, Subscription, TestAppContext, Window,
     };
-    use kerminal_domain::sessions::SerialDisplayOptions;
+    use kerminal_core::model::sessions::SerialDisplayOptions;
     use std::{cell::RefCell, rc::Rc};
 
     struct Harness {

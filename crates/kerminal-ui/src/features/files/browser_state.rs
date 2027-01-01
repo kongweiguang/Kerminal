@@ -7,8 +7,8 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 use gpui_kit::{
     Entity, Pixels, Size, Subscription, base::VirtualListScrollHandle, component::input::InputState,
 };
-use kerminal_application::preferences::InterfaceDensity;
-use kerminal_domain::files::{DirectoryListing, FileEndpoint, FileEntry};
+use kerminal_core::model::files::{DirectoryListing, FileEndpoint, FileEntry};
+use kerminal_core::preferences::InterfaceDensity;
 use tokio_util::sync::CancellationToken;
 
 /// Cache the sorted/filtered directory snapshots and the list of ordered file names, ensuring that the scrolling/hovering frames of the ten-thousand-level directories maintain zero full allocation.
@@ -500,8 +500,8 @@ impl BrowserPanel {
             }
             all_count += 1;
             match entry.kind {
-                kerminal_domain::files::FileEntryKind::File => file_count += 1,
-                kerminal_domain::files::FileEntryKind::Directory => directory_count += 1,
+                kerminal_core::model::files::FileEntryKind::File => file_count += 1,
+                kerminal_core::model::files::FileEntryKind::Directory => directory_count += 1,
                 _ => {}
             }
             if self.entry_filter.matches(entry.kind) {

@@ -3,12 +3,12 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::sessions::ShellEditingShell;
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::RemoteShellDialect,
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::ShellEditingShell;
 
 /// Builds a stable binding isolating UI pane from session generation.
 fn ui_binding(session: &str, generation: u64) -> UiSessionBinding {

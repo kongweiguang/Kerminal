@@ -7,7 +7,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{ClipboardEntry, ClipboardItem};
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::model::connections::RemoteShellDialect;
 
 use crate::shell_arguments::quote_shell_argument;
 

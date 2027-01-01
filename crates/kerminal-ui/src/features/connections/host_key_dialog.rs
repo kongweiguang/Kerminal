@@ -5,7 +5,7 @@
 use std::{cell::Cell, error::Error as _, rc::Rc};
 
 use gpui_kit::{App, Window, component::WindowExt as _, div, prelude::*};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{ChangedHostKey, HostKeyStatus, KnownHostsRepository, UnknownHostKey},
 };

@@ -123,7 +123,7 @@ fn rdp_window_transfer_rebuilds_tiles_and_rebinds_blur(app: &mut TestAppContext)
 fn rdp_detached_content_ignores_main_window_visibility(app: &mut TestAppContext) {
     use crate::features::rdp::content::RdpContentFactory;
     use crate::plugins::content::{ContentFactory, ContentSavedState, ContentScope};
-    use kerminal_domain::identity::TabId;
+    use kerminal_core::model::identity::TabId;
 
     let (_runtime, original, main, _) = mount(app, false);
     main.update(|window, app| {

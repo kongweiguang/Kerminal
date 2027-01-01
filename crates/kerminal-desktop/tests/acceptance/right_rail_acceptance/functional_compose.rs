@@ -5,11 +5,11 @@
 use std::{error::Error, io};
 
 use gpui_kit::{AnyWindowHandle, AsyncApp, Entity};
-use kerminal_application::{AppError, ApplicationTaskExecutor, files::FileService};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, RemotePath},
     identity::{HostId, TabId},
 };
+use kerminal_core::{AppError, ApplicationTaskExecutor, files::FileService};
 use kerminal_ui::{ComposeAcceptanceOpenRequest, RootView};
 
 use super::RightRailCaptureContext;
@@ -39,12 +39,12 @@ pub(super) async fn run(
     let selected = window.update(cx, |_, window, app| {
         root.update(app, |root, root_cx| {
             root.activate_right_rail_tool_for_acceptance(
-                kerminal_application::preferences::settings::ToolRailToolId::Containers,
+                kerminal_core::preferences::settings::ToolRailToolId::Containers,
                 window,
                 root_cx,
             );
             root.right_rail_acceptance_active_tool()
-                == Some(kerminal_application::preferences::settings::ToolRailToolId::Containers)
+                == Some(kerminal_core::preferences::settings::ToolRailToolId::Containers)
         })
     })?;
     if !selected {
@@ -54,7 +54,7 @@ pub(super) async fn run(
         cx,
         root,
         window,
-        kerminal_application::preferences::settings::ToolRailToolId::Containers,
+        kerminal_core::preferences::settings::ToolRailToolId::Containers,
         host_id,
         "Compose project",
     )

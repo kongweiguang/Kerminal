@@ -11,7 +11,22 @@ use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, sync::Arc};
 
 use crate::{McpServices, agent_tools, terminal_tools};
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{
+        AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope, AgentSessionStatus,
+        AgentTargetBinding, AgentTargetLiveStatus,
+    },
+    identity::{AgentSessionId, HostId, PaneId, SessionId, TabId},
+    preferences::{
+        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
+        ConfigurationRecoveryState,
+    },
+    sessions::{
+        LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
+        TerminalSize,
+    },
+};
+use kerminal_core::{
     AppError, AppResult,
     agents::{
         AgentHistoryProjection, AgentHistoryRequest, AgentLauncherCatalog, AgentResumeCapability,
@@ -33,21 +48,6 @@ use kerminal_application::{
         SessionService, SessionSubscription, ShellCommandOutcome, ShellCommandRequest,
         TerminalInputEvent, TerminalPalette, TerminalSearchRequest, TerminalSearchResult,
         TerminalSelection, UiCommandLineRequest, UiSessionBinding,
-    },
-};
-use kerminal_domain::{
-    agents::{
-        AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope, AgentSessionStatus,
-        AgentTargetBinding, AgentTargetLiveStatus,
-    },
-    identity::{AgentSessionId, HostId, PaneId, SessionId, TabId},
-    preferences::{
-        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
-        ConfigurationRecoveryState,
-    },
-    sessions::{
-        LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
-        TerminalSize,
     },
 };
 use serde_json::{Map, Value, json};
@@ -185,7 +185,7 @@ impl SessionService for SplitSessions {
     /// Do not fabricate PID/OSC state; only confirm the explicit session exists, avoiding runtime
     /// summary influencing this regression's conclusion.
     async fn runtime_metadata(&self, session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
-        use kerminal_domain::connections::RemoteShellDialect;
+        use kerminal_core::model::connections::RemoteShellDialect;
         self.sessions
             .lock()
             .await
@@ -220,7 +220,7 @@ impl SessionService for SplitSessions {
     async fn submit_ui_command_line(
         &self,
         _request: UiCommandLineRequest,
-    ) -> AppResult<kerminal_application::sessions::TerminalCommandContext> {
+    ) -> AppResult<kerminal_core::sessions::TerminalCommandContext> {
         unused_port()
     }
 
@@ -436,7 +436,7 @@ impl AgentService for SplitAgent {
     /// This regression does not save the Launcher selection.
     async fn select_launcher(
         &self,
-        _key: kerminal_domain::agents::AgentLauncherKey,
+        _key: kerminal_core::model::agents::AgentLauncherKey,
         _cancellation: CancellationToken,
     ) -> AppResult<AgentLauncherCatalog> {
         unused_port()

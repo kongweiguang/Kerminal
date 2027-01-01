@@ -1,7 +1,7 @@
 // @author kongweiguang
 //! The Root update exits the gate in a pure state, without creating any GPUI windows or triggering the desktop closure.
 
-use kerminal_application::updates::DownloadedUpdateId;
+use kerminal_core::updates::DownloadedUpdateId;
 
 use super::{GuardRequestResult, UpdateInstallGuard};
 

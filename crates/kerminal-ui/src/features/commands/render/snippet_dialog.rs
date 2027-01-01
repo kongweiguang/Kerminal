@@ -16,7 +16,9 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::commands::{SnippetCatalogOrigin, SnippetDefaultAction, SnippetPreferenceKey};
+use kerminal_core::model::commands::{
+    SnippetCatalogOrigin, SnippetDefaultAction, SnippetPreferenceKey,
+};
 
 use crate::theme::ThemeTokens;
 
@@ -124,7 +126,8 @@ impl CommandsView {
         let copy_preview_sensitive = self.selected_snippet_sensitive
             || self.snippet_variables.iter().any(|field| {
                 field.variable.sensitive
-                    || field.variable.kind == kerminal_domain::commands::SnippetVariableKind::Secret
+                    || field.variable.kind
+                        == kerminal_core::model::commands::SnippetVariableKind::Secret
             });
         let copy_preview_visible = !compact_layout
             && !self.snippet_variables.is_empty()

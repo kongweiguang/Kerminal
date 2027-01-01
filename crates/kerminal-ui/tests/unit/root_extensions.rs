@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use super::active_session_ids;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, SessionId},
     sessions::{
         LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
@@ -60,7 +60,7 @@ fn counts_all_live_owners_and_excludes_closed_sessions() {
 #[test]
 fn changed_ssh_route_generation_invalidates_confirmation() {
     use super::RestartActivity;
-    use kerminal_application::connections::RemoteConnectionActivity;
+    use kerminal_core::connections::RemoteConnectionActivity;
     let first = RestartActivity {
         sessions: Vec::new(),
         remote: Some(RemoteConnectionActivity {

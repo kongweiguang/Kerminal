@@ -5,8 +5,8 @@
 use super::{
     FileAttributes, FileEndpoint, RemotePath, project_sftp_directory, temporary_remote_sibling,
 };
-use kerminal_application::PublicErrorCode;
-use kerminal_domain::identity::HostId;
+use kerminal_core::PublicErrorCode;
+use kerminal_core::model::identity::HostId;
 
 /// A legitimate backslash name must not block ordinary siblings, and the returned endpoint keeps the raw POSIX identity.
 ///

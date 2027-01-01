@@ -10,13 +10,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use kerminal_application::{
-    AppError, AppResult, diagnostics::DiagnosticUnavailableReason, diagnostics::RuntimeGpuHealth,
-};
-use kerminal_domain::operations::{
+use kerminal_core::model::operations::{
     CpuSnapshot, DiskSnapshot, GpuSnapshot, MemorySnapshot, NetworkCounterSnapshot,
     NetworkRateSnapshot, ProcessSnapshot, ServerInfoProbeFailure, ServerInfoProbeStatus,
     ServerInfoSampleTimes, ServerInfoSnapshot, ServerInfoTarget, server_info::derive_network_rate,
+};
+use kerminal_core::{
+    AppError, AppResult, diagnostics::DiagnosticUnavailableReason, diagnostics::RuntimeGpuHealth,
 };
 
 use super::probes::section_exit_code;

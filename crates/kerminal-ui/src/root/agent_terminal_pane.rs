@@ -11,7 +11,7 @@
 use gpui_kit::{
     AnyElement, ClickEvent, Context, Window, component::button::Button, div, prelude::*, px,
 };
-use kerminal_domain::sessions::SessionOwner;
+use kerminal_core::model::sessions::SessionOwner;
 
 use super::{RootView, terminal_search_overlay::terminal_search_overlay_element};
 use crate::theme::{ThemeTokens, terminal_background_color};

@@ -8,8 +8,8 @@ use std::{
     process::{Command, Stdio},
 };
 
-use kerminal_application::connections::RemoteShellKind;
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::connections::RemoteShellKind;
+use kerminal_core::model::connections::RemoteShellDialect;
 
 use super::remote_interactive_startup;
 

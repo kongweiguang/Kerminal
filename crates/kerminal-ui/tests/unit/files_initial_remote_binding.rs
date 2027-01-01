@@ -14,7 +14,7 @@ use gpui_kit::{
     AppContext as _, Focusable as _, KeyUpEvent, Keystroke, MouseButton, ScrollDelta, ScrollEvent,
     Subscription, TestAppContext, VisualTestContext, point, px, size,
 };
-use kerminal_domain::{connections::RemoteProtocol, files::FileEndpoint, identity::HostId};
+use kerminal_core::model::{connections::RemoteProtocol, files::FileEndpoint, identity::HostId};
 
 /// Test the retention of event subscriptions, and verify that the actual input actions are accurately delivered to the designated targets under the control of Root.
 struct HostSelectionObserver {
@@ -175,12 +175,12 @@ fn duplicate_host_tabs_keep_independent_browser_state(app: &mut TestAppContext) 
     let entry = support::remote_entry(
         &first_path,
         "file.txt",
-        kerminal_domain::files::FileEntryKind::File,
+        kerminal_core::model::files::FileEntryKind::File,
     );
     let folder = support::remote_entry(
         &first_path,
         "nested",
-        kerminal_domain::files::FileEntryKind::Directory,
+        kerminal_core::model::files::FileEntryKind::Directory,
     );
     let fixture = support::entity_fixture(app, local, |_| {});
     let pane = fixture.pane.clone();
@@ -281,7 +281,7 @@ fn duplicate_host_tab_details_follow_their_browser_directories(app: &mut TestApp
     let folder = support::remote_entry(
         &initial,
         "nested",
-        kerminal_domain::files::FileEntryKind::Directory,
+        kerminal_core::model::files::FileEntryKind::Directory,
     );
     let fixture = support::entity_fixture(app, local, |_| {});
     let pane = fixture.pane.clone();
@@ -1085,9 +1085,9 @@ fn host_strip_scales_with_density_and_empty_target_button_opens_picker(app: &mut
     });
     visual.simulate_resize(size(px(1100.), px(720.)));
     for density in [
-        kerminal_application::preferences::InterfaceDensity::Compact,
-        kerminal_application::preferences::InterfaceDensity::Comfortable,
-        kerminal_application::preferences::InterfaceDensity::Spacious,
+        kerminal_core::preferences::InterfaceDensity::Compact,
+        kerminal_core::preferences::InterfaceDensity::Comfortable,
+        kerminal_core::preferences::InterfaceDensity::Spacious,
     ] {
         visual.update(|_, cx| {
             cx.set_global(crate::theme::ActiveInterfaceDensity(density));

@@ -5,11 +5,11 @@
 use std::sync::Arc;
 
 use gpui_kit::{AppContext as _, Context, Entity, Subscription, WeakEntity, Window};
-use kerminal_application::{
+use kerminal_core::model::{files::FileEndpoint, identity::SessionId};
+use kerminal_core::{
     commands::SnippetExecutionService, configuration_directory::ConfigurationDirectoryKind,
     preferences::ToolRailToolId,
 };
-use kerminal_domain::{files::FileEndpoint, identity::SessionId};
 
 use crate::features::{
     commands::{LogsPanelTab, LogsRecordingEvent, LogsTerminalFillCompleted, LogsView},

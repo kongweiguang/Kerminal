@@ -4,14 +4,14 @@
 
 use std::{future::Future, io, sync::Arc};
 
-use kerminal_application::{
+use kerminal_core::model::files::{FileEndpoint, FileEntryKind, TransferFailureKind};
+use kerminal_core::{
     AppError, PublicErrorCode,
     transfers::{
         TransferCheckpoint, TransferCleanupState, TransferExecutionError, TransferExecutionFailure,
         TransferExecutionResult,
     },
 };
-use kerminal_domain::files::{FileEndpoint, FileEntryKind, TransferFailureKind};
 use kerminal_storage::storage::AtomicCommitError;
 use russh_sftp::{client::error::Error as SftpError, protocol::FileType};
 use sha2::{Digest, Sha256};

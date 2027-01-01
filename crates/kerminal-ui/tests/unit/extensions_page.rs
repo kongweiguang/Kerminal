@@ -14,7 +14,10 @@ use gpui_kit::{
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ParentElement as _, Render, Role, Styled as _,
     TestAppContext, VisualTestContext, Window, div, px, size,
 };
-use kerminal_application::{
+use kerminal_core::model::plugins::{
+    PluginId, PluginInstallStatus, PluginStoreState, PluginVersion,
+};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     extensions::{
         CatalogIdentity, CatalogSelection, CatalogSnapshot, CatalogSource,
@@ -24,7 +27,6 @@ use kerminal_application::{
         PluginPackageStore,
     },
 };
-use kerminal_domain::plugins::{PluginId, PluginInstallStatus, PluginStoreState, PluginVersion};
 use kerminal_plugin_protocol::Platform;
 use serde_json::json;
 use std::{
@@ -3157,7 +3159,7 @@ fn batch_scope_excludes_pending_unsupported_and_unknown_state(app: &mut TestAppC
     overview.installed.insert(
         unsupported.clone(),
         installed_record(PluginInstallStatus::Unsupported {
-            reason: kerminal_domain::plugins::PluginUnsupportedReason::ScriptRemoved,
+            reason: kerminal_core::model::plugins::PluginUnsupportedReason::ScriptRemoved,
         }),
     );
     overview.pending.insert(
@@ -3659,7 +3661,7 @@ fn detail_blocks_update_for_unsupported_package(app: &mut TestAppContext) {
     overview.installed.insert(
         id.clone(),
         installed_record(PluginInstallStatus::Unsupported {
-            reason: kerminal_domain::plugins::PluginUnsupportedReason::ScriptRemoved,
+            reason: kerminal_core::model::plugins::PluginUnsupportedReason::ScriptRemoved,
         }),
     );
     let mut plugin = catalog_plugin(id.as_str());

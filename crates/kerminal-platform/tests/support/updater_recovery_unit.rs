@@ -4,8 +4,8 @@
 
 use std::{error::Error, fs, io, path::Path};
 
-use kerminal_application::AppResult;
-use kerminal_application::updates::{UpdateRecoveryId, UpdateRecoveryState};
+use kerminal_core::AppResult;
+use kerminal_core::updates::{UpdateRecoveryId, UpdateRecoveryState};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 

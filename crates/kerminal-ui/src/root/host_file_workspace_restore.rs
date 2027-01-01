@@ -11,8 +11,8 @@ use std::{
 };
 
 use super::*;
-use kerminal_application::{connections::management::ManagedHost, workspace::WorkspaceTargetRef};
-use kerminal_domain::connections::RemoteProtocol;
+use kerminal_core::model::connections::RemoteProtocol;
+use kerminal_core::{connections::management::ManagedHost, workspace::WorkspaceTargetRef};
 
 /// Interface text for the unconfirmed agreement.
 ///

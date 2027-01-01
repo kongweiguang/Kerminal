@@ -18,7 +18,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::configuration_sync::{
+use kerminal_core::configuration_sync::{
     SyncBackendKind, SyncOutcome, SyncProbeResult, SyncRunReport, SyncStatusSnapshot,
 };
 

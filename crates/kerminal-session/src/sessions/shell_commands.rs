@@ -548,34 +548,36 @@ pub(super) fn terminal_command_context_from_state(
         .is_some_and(|active| !active.cancellation.is_cancelled());
     let prompt_ready = shell.prompt_ready;
     let prompt_line_empty = prompt_ready && !shell.prompt_line_dirty;
-    let unavailable_reason =
-        if !matches!(&owner, kerminal_domain::sessions::SessionOwner::Ui { .. }) {
-            Some(TerminalCommandUnavailableReason::NonUiOwner)
-        } else if lifecycle != SessionLifecycle::Running {
-            Some(TerminalCommandUnavailableReason::SessionNotRunning)
-        } else if !shell_integration_enabled {
-            Some(TerminalCommandUnavailableReason::ShellIntegrationDisabled)
-        } else if !shell.observed {
-            Some(TerminalCommandUnavailableReason::ShellIntegrationNotObserved)
-        } else if alternate_screen {
-            Some(TerminalCommandUnavailableReason::AlternateScreen)
-        } else if shell_dialect == RemoteShellDialect::Unknown {
-            Some(TerminalCommandUnavailableReason::UnsupportedShellDialect)
-        } else if !prompt_ready {
-            Some(TerminalCommandUnavailableReason::PromptNotReady)
-        } else if shell.pending_input_write.is_some() {
-            Some(TerminalCommandUnavailableReason::InputWritePending)
-        } else if shell.external_input_since_prompt {
-            Some(TerminalCommandUnavailableReason::ExternalInputObserved)
-        } else if shell.prompt_submission_sent {
-            Some(TerminalCommandUnavailableReason::PromptNotReady)
-        } else if active_command {
-            Some(TerminalCommandUnavailableReason::ManagedCommandActive)
-        } else if !shell.ui_input_projection_valid {
-            Some(TerminalCommandUnavailableReason::UiInputProjectionInvalidated)
-        } else {
-            None
-        };
+    let unavailable_reason = if !matches!(
+        &owner,
+        kerminal_core::model::sessions::SessionOwner::Ui { .. }
+    ) {
+        Some(TerminalCommandUnavailableReason::NonUiOwner)
+    } else if lifecycle != SessionLifecycle::Running {
+        Some(TerminalCommandUnavailableReason::SessionNotRunning)
+    } else if !shell_integration_enabled {
+        Some(TerminalCommandUnavailableReason::ShellIntegrationDisabled)
+    } else if !shell.observed {
+        Some(TerminalCommandUnavailableReason::ShellIntegrationNotObserved)
+    } else if alternate_screen {
+        Some(TerminalCommandUnavailableReason::AlternateScreen)
+    } else if shell_dialect == RemoteShellDialect::Unknown {
+        Some(TerminalCommandUnavailableReason::UnsupportedShellDialect)
+    } else if !prompt_ready {
+        Some(TerminalCommandUnavailableReason::PromptNotReady)
+    } else if shell.pending_input_write.is_some() {
+        Some(TerminalCommandUnavailableReason::InputWritePending)
+    } else if shell.external_input_since_prompt {
+        Some(TerminalCommandUnavailableReason::ExternalInputObserved)
+    } else if shell.prompt_submission_sent {
+        Some(TerminalCommandUnavailableReason::PromptNotReady)
+    } else if active_command {
+        Some(TerminalCommandUnavailableReason::ManagedCommandActive)
+    } else if !shell.ui_input_projection_valid {
+        Some(TerminalCommandUnavailableReason::UiInputProjectionInvalidated)
+    } else {
+        None
+    };
 
     TerminalCommandContext {
         session_id: session.session_id.clone(),

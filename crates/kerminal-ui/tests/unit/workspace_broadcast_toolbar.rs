@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::identity::PaneId;
+use kerminal_core::model::identity::PaneId;
 
 use crate::features::workspace_broadcast::{
     WorkspaceBroadcastBarProjection, WorkspaceBroadcastTargetMode,
@@ -313,7 +313,7 @@ mod toolbar_interaction_gpui {
     /// @author kongweiguang
     #[gpui::test]
     fn send_button_emits_once_and_rejects_invalid_states(cx: &mut TestAppContext) {
-        let tab_id = kerminal_domain::identity::TabId::new();
+        let tab_id = kerminal_core::model::identity::TabId::new();
         let projection = WorkspaceBroadcastBarProjection {
             tab_id: Some(tab_id.clone()),
             pane_count: 2,
@@ -380,7 +380,7 @@ mod toolbar_interaction_gpui {
     #[gpui::test]
     fn mode_trigger_and_target_heading_follow_main_geometry(cx: &mut TestAppContext) {
         let projection = WorkspaceBroadcastBarProjection {
-            tab_id: Some(kerminal_domain::identity::TabId::new()),
+            tab_id: Some(kerminal_core::model::identity::TabId::new()),
             pane_count: 2,
             selected_count: 2,
             targets: vec![
@@ -425,7 +425,7 @@ mod toolbar_interaction_gpui {
     /// @author kongweiguang
     #[gpui::test]
     fn target_mode_dismissal_matches_selection_workflow(cx: &mut TestAppContext) {
-        let tab_id = kerminal_domain::identity::TabId::new();
+        let tab_id = kerminal_core::model::identity::TabId::new();
         let projection = WorkspaceBroadcastBarProjection {
             tab_id: Some(tab_id.clone()),
             pane_count: 2,
@@ -490,7 +490,7 @@ mod toolbar_interaction_gpui {
     #[gpui::test]
     fn wide_window_keeps_trigger_input_and_actions_in_bounds(cx: &mut TestAppContext) {
         let projection = WorkspaceBroadcastBarProjection {
-            tab_id: Some(kerminal_domain::identity::TabId::new()),
+            tab_id: Some(kerminal_core::model::identity::TabId::new()),
             pane_count: 2,
             selected_count: 2,
             targets: vec![
@@ -535,9 +535,9 @@ mod toolbar_interaction_gpui {
     #[gpui::test]
     fn delivery_feedback_keeps_input_usable_in_all_themes(cx: &mut TestAppContext) {
         use crate::features::workspace_broadcast::WorkspaceBroadcastDeliveryProjection;
-        use kerminal_application::preferences::ThemeMode;
+        use kerminal_core::preferences::ThemeMode;
         let projection = WorkspaceBroadcastBarProjection {
-            tab_id: Some(kerminal_domain::identity::TabId::new()),
+            tab_id: Some(kerminal_core::model::identity::TabId::new()),
             pane_count: 64,
             selected_count: 64,
             draft: "echo hello".to_owned(),
@@ -591,7 +591,7 @@ mod toolbar_interaction_gpui {
     #[gpui::test]
     fn successful_result_does_not_show_a_delivery_notice(cx: &mut TestAppContext) {
         let projection = WorkspaceBroadcastBarProjection {
-            tab_id: Some(kerminal_domain::identity::TabId::new()),
+            tab_id: Some(kerminal_core::model::identity::TabId::new()),
             pane_count: 2,
             selected_count: 2,
             draft: "echo hello".to_owned(),
@@ -619,7 +619,7 @@ mod toolbar_interaction_gpui {
     #[gpui::test]
     fn pending_and_busy_broadcasts_reject_repeat_send(cx: &mut TestAppContext) {
         let initial = WorkspaceBroadcastBarProjection {
-            tab_id: Some(kerminal_domain::identity::TabId::new()),
+            tab_id: Some(kerminal_core::model::identity::TabId::new()),
             pane_count: 2,
             selected_count: 2,
             draft: "echo hello".to_owned(),
@@ -650,7 +650,7 @@ mod toolbar_interaction_gpui {
     #[gpui::test]
     fn composition_enter_and_tab_switch_do_not_send_stale_draft(cx: &mut TestAppContext) {
         use gpui::EntityInputHandler as _;
-        let first = kerminal_domain::identity::TabId::new();
+        let first = kerminal_core::model::identity::TabId::new();
         let projection = WorkspaceBroadcastBarProjection {
             tab_id: Some(first),
             pane_count: 2,
@@ -682,7 +682,7 @@ mod toolbar_interaction_gpui {
                 .iter()
                 .any(|event| matches!(event, WorkspaceBroadcastBarEvent::SendCommand { .. }))
         );
-        let second = kerminal_domain::identity::TabId::new();
+        let second = kerminal_core::model::identity::TabId::new();
         let mut next = projection;
         next.tab_id = Some(second.clone());
         next.draft = "echo new".to_owned();
@@ -712,7 +712,7 @@ mod toolbar_interaction_gpui {
     /// @author kongweiguang
     #[gpui::test]
     fn sync_switch_preserves_draft_focus_and_emits_once(cx: &mut TestAppContext) {
-        let tab_id = kerminal_domain::identity::TabId::new();
+        let tab_id = kerminal_core::model::identity::TabId::new();
         let projection = WorkspaceBroadcastBarProjection {
             tab_id: Some(tab_id.clone()),
             pane_count: 2,

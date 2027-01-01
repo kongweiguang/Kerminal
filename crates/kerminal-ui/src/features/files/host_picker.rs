@@ -6,8 +6,8 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Subscription, Window,
     component::input::{InputEvent, InputState},
 };
-use kerminal_application::ApplicationTaskExecutor;
-use kerminal_domain::{files::FileEndpoint, identity::HostId};
+use kerminal_core::ApplicationTaskExecutor;
+use kerminal_core::model::{files::FileEndpoint, identity::HostId};
 use tokio_util::sync::CancellationToken;
 
 use crate::{

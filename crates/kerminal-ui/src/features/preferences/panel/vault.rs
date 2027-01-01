@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::Context;
-use kerminal_application::{PublicErrorCode, connections::credentials::VaultKeyAvailability};
+use kerminal_core::{PublicErrorCode, connections::credentials::VaultKeyAvailability};
 
 use super::PreferencesPanel;
 

@@ -85,9 +85,7 @@ async fn real_agent_channel_forwards_both_directions_and_closes() {
             .take();
         Box::pin(async move {
             stream
-                .map(|stream| {
-                    Box::new(stream) as Box<dyn kerminal_application::connections::AsyncDuplex>
-                })
+                .map(|stream| Box::new(stream) as Box<dyn kerminal_core::connections::AsyncDuplex>)
                 .ok_or_else(|| {
                     std::io::Error::new(std::io::ErrorKind::NotFound, "isolated agent consumed")
                 })

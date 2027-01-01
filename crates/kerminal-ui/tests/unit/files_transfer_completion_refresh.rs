@@ -8,7 +8,7 @@ use super::{
         TransferRefreshScope, completed_transfer_refresh_directories, panel_needs_transfer_refresh,
     },
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         ConflictPolicy, FileEndpoint, TransferCommitSummary, TransferFailureKind, TransferKind,
         TransferRequest, TransferStatus, TransferSummary, TransferTask,
@@ -616,12 +616,12 @@ mod subscription_regressions {
 
     use async_trait::async_trait;
     use gpui_kit::TestAppContext;
-    use kerminal_application::transfers::{
+    use kerminal_core::model::files::{DirectoryListing, TransferRequest, TransferStatus};
+    use kerminal_core::transfers::{
         TransferBackend, TransferExecutionContext, TransferExecutionError, TransferExecutionResult,
         TransferPhase, TransferProgressUpdate, TransferQueueEvent, TransferQueueOptions,
         TransferService,
     };
-    use kerminal_domain::files::{DirectoryListing, TransferRequest, TransferStatus};
     use tokio::{runtime::Runtime, sync::Notify};
     use tokio_util::sync::CancellationToken;
 

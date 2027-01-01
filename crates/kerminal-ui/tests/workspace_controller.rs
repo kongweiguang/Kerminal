@@ -4,17 +4,17 @@
 
 use std::collections::BTreeMap;
 
-use kerminal_application::workspace::{
+use kerminal_core::model::{
+    identity::{HostId, PaneId, TabId},
+    workspace::{SplitDirection, TerminalLayoutNode},
+};
+use kerminal_core::workspace::{
     WorkspaceFileAccess, WorkspaceFileSource, WorkspaceLocalMachineScope, WorkspaceMachineStatus,
     WorkspacePaneMode, WorkspaceSessionDocument, WorkspaceSessionExpectedRevision,
     WorkspaceSessionLoad, WorkspaceSessionPane, WorkspaceSessionRevision,
     WorkspaceSessionSaveOutcome, WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTabGroup,
     WorkspaceTabGroupColor, WorkspaceTabGroupId, WorkspaceTargetRef,
     WorkspaceTargetUnavailableReason,
-};
-use kerminal_domain::{
-    identity::{HostId, PaneId, TabId},
-    workspace::{SplitDirection, TerminalLayoutNode},
 };
 use kerminal_ui::features::{
     workspace_controller::{
@@ -1425,7 +1425,7 @@ fn restore_plan_and_projection_preserve_all_supported_tab_kinds() {
 /// @author kongweiguang
 #[test]
 fn file_workspace_restore_projection_and_activation_preserve_owner_identity() {
-    use kerminal_application::workspace::{FileWorkspaceItem, FileWorkspaceState};
+    use kerminal_core::workspace::{FileWorkspaceItem, FileWorkspaceState};
 
     let mut snapshot = one_terminal_snapshot();
     let owner_id = tab_id("file-workspace-owner");

@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{AppContext as _, Context, Window};
-use kerminal_application::{AppError, connections::UnknownHostKey};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, TabId},
     sessions::{SessionTarget, SshSessionTarget},
 };
+use kerminal_core::{AppError, connections::UnknownHostKey};
 
 use super::{
     RootView, RuntimePanePhase, TerminalTargetRequest, workspace_render::WorkspaceRenderEvent,
@@ -43,8 +43,8 @@ pub(super) struct HostKeyRetry {
     pub generation: u64,
     pub target: SshSessionTarget,
     pub new_tab: bool,
-    pub lease: Option<kerminal_application::platform::external_launch::ExternalTargetLease>,
-    pub reconnect_binding: Option<kerminal_application::sessions::UiSessionBinding>,
+    pub lease: Option<kerminal_core::platform::external_launch::ExternalTargetLease>,
+    pub reconnect_binding: Option<kerminal_core::sessions::UiSessionBinding>,
 }
 
 /// Both terminal and file reading use the same validation, atomic addition, and strict read-back mechanisms. Only they each determine the target validity period and continuation actions.

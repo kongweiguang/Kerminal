@@ -4,7 +4,7 @@
 
 use super::*;
 use async_trait::async_trait;
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{
         AgentLauncherKey, AgentProvider, AgentProviderSession, AgentSession, AgentSessionScope,
         AgentSessionStatus, AgentTargetBinding, AgentTargetLiveStatus,
@@ -40,7 +40,7 @@ use crate::{
         AgentWorkspaceSessionSnapshot, AgentWorkspaceWriteReceipt,
     },
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, PreferencesService, PublicErrorCode,
     agents::{
         AgentHistoryMode, AgentHistoryRequest, AgentResumeRecoveryStatus,
@@ -964,7 +964,7 @@ async fn stop_sync_ignores_corrupt_historical_session_enumeration() {
             SessionOwner::Agent {
                 agent_session_id: agent_session_id.clone(),
             },
-            kerminal_domain::sessions::SessionLifecycle::Running,
+            kerminal_core::model::sessions::SessionLifecycle::Running,
         )],
         TEST_SESSION_GENERATION,
         false,
@@ -1031,14 +1031,14 @@ async fn stop_sync_reports_live_workspace_failure_without_blocking_other_owners(
                 SessionOwner::Agent {
                     agent_session_id: failed_id.clone(),
                 },
-                kerminal_domain::sessions::SessionLifecycle::Running,
+                kerminal_core::model::sessions::SessionLifecycle::Running,
             ),
             terminal_info(
                 SessionId::new(),
                 SessionOwner::Agent {
                     agent_session_id: healthy_id.clone(),
                 },
-                kerminal_domain::sessions::SessionLifecycle::Running,
+                kerminal_core::model::sessions::SessionLifecycle::Running,
             ),
         ],
         TEST_SESSION_GENERATION,
@@ -1096,7 +1096,7 @@ async fn current_endpoint_context_is_refreshed_to_scoped_path_and_stop_sync_clea
             SessionOwner::Agent {
                 agent_session_id: agent_session_id.clone(),
             },
-            kerminal_domain::sessions::SessionLifecycle::Running,
+            kerminal_core::model::sessions::SessionLifecycle::Running,
         )],
         TEST_SESSION_GENERATION,
         false,
@@ -1247,7 +1247,7 @@ async fn target_context_rejects_legacy_snake_case_context_headers_during_recover
             SessionOwner::Agent {
                 agent_session_id: agent_session_id.clone(),
             },
-            kerminal_domain::sessions::SessionLifecycle::Running,
+            kerminal_core::model::sessions::SessionLifecycle::Running,
         )],
         TEST_SESSION_GENERATION,
         false,
@@ -1356,7 +1356,7 @@ async fn stop_sync_preserves_an_unmigrated_scoped_endpoint_for_recovery() {
             SessionOwner::Agent {
                 agent_session_id: agent_session_id.clone(),
             },
-            kerminal_domain::sessions::SessionLifecycle::Running,
+            kerminal_core::model::sessions::SessionLifecycle::Running,
         )],
         TEST_SESSION_GENERATION,
         false,
@@ -1432,7 +1432,7 @@ impl ConfigurationRepository for UnusedConfigurationRepository {
 }
 
 struct MemorySessions {
-    sessions: Mutex<Vec<kerminal_domain::sessions::SessionInfo>>,
+    sessions: Mutex<Vec<kerminal_core::model::sessions::SessionInfo>>,
     snapshots: Mutex<HashMap<SessionId, String>>,
     create_count: AtomicUsize,
     created_session_ids: Mutex<Vec<SessionId>>,
@@ -1447,7 +1447,7 @@ impl MemorySessions {
     ///
     /// @author kongweiguang
     fn new(
-        sessions: Vec<kerminal_domain::sessions::SessionInfo>,
+        sessions: Vec<kerminal_core::model::sessions::SessionInfo>,
         generation: u64,
         writer_unknown: bool,
     ) -> Self {
@@ -1536,7 +1536,7 @@ impl SessionService for MemorySessions {
     async fn create(
         &self,
         _request: CreateSessionRequest,
-    ) -> AppResult<kerminal_domain::sessions::SessionInfo> {
+    ) -> AppResult<kerminal_core::model::sessions::SessionInfo> {
         unused_port()
     }
 
@@ -1547,16 +1547,16 @@ impl SessionService for MemorySessions {
         &self,
         request: CreateSessionRequest,
         cancellation: CancellationToken,
-    ) -> AppResult<kerminal_domain::sessions::SessionInfo> {
+    ) -> AppResult<kerminal_core::model::sessions::SessionInfo> {
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("Agent resume fixture was cancelled"));
         }
-        let session = kerminal_domain::sessions::SessionInfo {
+        let session = kerminal_core::model::sessions::SessionInfo {
             session_id: SessionId::new(),
             target: request.target,
             owner: request.owner,
             size: request.size,
-            lifecycle: kerminal_domain::sessions::SessionLifecycle::Running,
+            lifecycle: kerminal_core::model::sessions::SessionLifecycle::Running,
             exit_status: None,
         };
         self.create_count.fetch_add(1, Ordering::SeqCst);
@@ -1579,16 +1579,16 @@ impl SessionService for MemorySessions {
         request: CreateSessionRequest,
         session_id: SessionId,
         cancellation: CancellationToken,
-    ) -> AppResult<kerminal_domain::sessions::SessionInfo> {
+    ) -> AppResult<kerminal_core::model::sessions::SessionInfo> {
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("Agent resume fixture was cancelled"));
         }
-        let session = kerminal_domain::sessions::SessionInfo {
+        let session = kerminal_core::model::sessions::SessionInfo {
             session_id: session_id.clone(),
             target: request.target,
             owner: request.owner,
             size: request.size,
-            lifecycle: kerminal_domain::sessions::SessionLifecycle::Running,
+            lifecycle: kerminal_core::model::sessions::SessionLifecycle::Running,
             exit_status: None,
         };
         self.create_count.fetch_add(1, Ordering::SeqCst);
@@ -1607,7 +1607,7 @@ impl SessionService for MemorySessions {
     async fn list(
         &self,
         filter: SessionFilter,
-    ) -> AppResult<Vec<kerminal_domain::sessions::SessionInfo>> {
+    ) -> AppResult<Vec<kerminal_core::model::sessions::SessionInfo>> {
         let sessions = self
             .sessions
             .lock()
@@ -1730,7 +1730,7 @@ impl SessionService for MemorySessions {
     /// @author kongweiguang
     async fn scroll_ui(
         &self,
-        _binding: kerminal_application::sessions::UiSessionBinding,
+        _binding: kerminal_core::sessions::UiSessionBinding,
         _request: ScrollRequest,
     ) -> AppResult<()> {
         unused_port()
@@ -1764,7 +1764,7 @@ impl SessionService for MemorySessions {
         &self,
         _session_id: SessionId,
         _cancellation: CancellationToken,
-    ) -> AppResult<kerminal_domain::sessions::SessionInfo> {
+    ) -> AppResult<kerminal_core::model::sessions::SessionInfo> {
         unused_port()
     }
 
@@ -1818,7 +1818,7 @@ impl SessionService for MemorySessions {
     /// Count submissions only after application completes state verification; unknown ACK returns a typed error and is never replayed inside the service.
     async fn write_agent_submission(
         &self,
-        request: kerminal_application::sessions::AgentTerminalSubmissionRequest,
+        request: kerminal_core::sessions::AgentTerminalSubmissionRequest,
         _cancellation: CancellationToken,
     ) -> AppResult<TerminalWriteReceipt> {
         self.writes.fetch_add(1, Ordering::SeqCst);
@@ -1843,7 +1843,7 @@ impl SessionService for MemorySessions {
 /// @author kongweiguang
 fn active_agent(agent_session_id: AgentSessionId, status: AgentSessionStatus) -> AgentSession {
     let session_root = format!("C:/fixture/agents/sessions/{}", agent_session_id);
-    let launch = kerminal_domain::agents::AgentSessionLaunch {
+    let launch = kerminal_core::model::agents::AgentSessionLaunch {
         command_label: "Codex".to_owned(),
         shell: "codex".to_owned(),
         args: Vec::new(),
@@ -1915,7 +1915,7 @@ fn custom_history_agent(agent_session_id: AgentSessionId) -> AgentSession {
         AgentSessionStatus::Archived,
         "C:/fixture/.kerminal".to_owned(),
         session_root.clone(),
-        kerminal_domain::agents::AgentSessionLaunch {
+        kerminal_core::model::agents::AgentSessionLaunch {
             command_label: "Custom CLI".to_owned(),
             shell: "C:/fixture/bin/custom-agent.cmd".to_owned(),
             args: vec!["--profile".to_owned(), "review".to_owned()],
@@ -1961,7 +1961,7 @@ fn stale_target(reference: &str) -> AgentTargetBinding {
     let mut binding = AgentTargetBinding::unbound(3);
     binding.terminal_session_id = Some(SessionId::new());
     binding.target_ref = Some(reference.to_owned());
-    binding.live_status = kerminal_domain::agents::AgentTargetLiveStatus::Stale;
+    binding.live_status = kerminal_core::model::agents::AgentTargetLiveStatus::Stale;
     binding
 }
 
@@ -1980,9 +1980,9 @@ fn agent_service(
 fn terminal_info(
     session_id: SessionId,
     owner: SessionOwner,
-    lifecycle: kerminal_domain::sessions::SessionLifecycle,
-) -> kerminal_domain::sessions::SessionInfo {
-    kerminal_domain::sessions::SessionInfo {
+    lifecycle: kerminal_core::model::sessions::SessionLifecycle,
+) -> kerminal_core::model::sessions::SessionInfo {
+    kerminal_core::model::sessions::SessionInfo {
         session_id,
         target: SessionTarget::Local(LocalSessionTarget {
             program: OsString::from("codex"),
@@ -2027,7 +2027,7 @@ fn submission_fixture(
         vec![terminal_info(
             terminal_session_id.clone(),
             terminal_owner,
-            kerminal_domain::sessions::SessionLifecycle::Running,
+            kerminal_core::model::sessions::SessionLifecycle::Running,
         )],
         generation,
         writer_unknown,
@@ -3523,7 +3523,7 @@ async fn target_context_repairs_legacy_binding_id_once_and_keeps_all_contexts_al
     assert!(!first_binding_id.trim().is_empty());
     assert_eq!(
         first.target.status,
-        kerminal_domain::agents::AgentTargetLiveStatus::Stale
+        kerminal_core::model::agents::AgentTargetLiveStatus::Stale
     );
     assert_eq!(
         first.target.binding.terminal_session_id.as_ref(),

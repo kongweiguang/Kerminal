@@ -14,7 +14,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::files::{FileEndpoint, TransferFailureKind, TransferKind};
+use kerminal_core::{
     AppError, AppResult,
     operations::{CommandStreamEvent, OperationsCommandExecutor},
     transfers::{
@@ -22,7 +23,6 @@ use kerminal_application::{
         TransferExecutionFailure, TransferExecutionResult, TransferPhase, TransferResourceCleanup,
     },
 };
-use kerminal_domain::files::{FileEndpoint, TransferFailureKind, TransferKind};
 use tokio::{
     sync::{Mutex, mpsc},
     task::JoinHandle,
@@ -47,7 +47,7 @@ const STREAM_SCRIPT: &str = "set -eu; p=$1; parent=$2; name=$3; [ ! -L \"$p\" ] 
 /// The downloaded trusted sources, private staging environments, and submission targets are all bundled together during the download process, ensuring that there are no parameter mismatches.
 struct ArchiveReceiveRequest<'a> {
     endpoint: &'a FileEndpoint,
-    source_parent: &'a kerminal_domain::files::RemotePath,
+    source_parent: &'a kerminal_core::model::files::RemotePath,
     source_name: &'a str,
     staging_root: &'a Path,
     kind: TransferKind,

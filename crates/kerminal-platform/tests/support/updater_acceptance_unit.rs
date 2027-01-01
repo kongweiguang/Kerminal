@@ -13,8 +13,8 @@ use std::time::Instant;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use cargo_packager_updater::reqwest::Url;
 #[cfg(target_os = "linux")]
-use kerminal_application::{UpdateInstallDisposition, UpdateInstallResult};
-use kerminal_application::{
+use kerminal_core::{UpdateInstallDisposition, UpdateInstallResult};
+use kerminal_core::{
     UpdateService,
     updates::{UpdateAvailability, UpdateRecoveryId},
 };
@@ -301,7 +301,7 @@ async fn latest_signed_download_ignores_previous_receipt() {
                 reporter,
             )
             .await,
-        Err(kerminal_application::AppError::Conflict { .. })
+        Err(kerminal_core::AppError::Conflict { .. })
     ));
     service
         .discard(downloaded.id)
@@ -387,7 +387,7 @@ async fn linux_appimage_install_child() {
     assert_eq!(pending.len(), 1);
     assert_eq!(
         pending[0].state,
-        kerminal_application::updates::UpdateRecoveryState::PendingConfirmation
+        kerminal_core::updates::UpdateRecoveryState::PendingConfirmation
     );
     let current_cache = pending[0].recovery_path.clone();
     let unrelated = root.join("recovery").join("unrelated-cache");
@@ -571,7 +571,7 @@ fn windows_sdk_install_exit_child() {
         Config, Update, UpdateFormat, WindowsConfig, WindowsUpdateInstallMode,
         reqwest::header::HeaderMap,
     };
-    use kerminal_application::ApplicationTaskExecutor;
+    use kerminal_core::ApplicationTaskExecutor;
     use std::time::Duration;
 
     let (

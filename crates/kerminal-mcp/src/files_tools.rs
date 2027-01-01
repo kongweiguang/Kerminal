@@ -4,14 +4,14 @@
 
 use std::path::PathBuf;
 
-use kerminal_application::{AppError, AppResult, PublicErrorCode};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         ConflictPolicy, ContainerRuntime, FileEndpoint, FileEntryKind, RemotePath, TransferKind,
         TransferRequest, TransferStatus, TransferSummary,
     },
     identity::{HostId, TransferId},
 };
+use kerminal_core::{AppError, AppResult, PublicErrorCode};
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -825,8 +825,10 @@ fn transfer_phase_value(status: TransferStatus) -> &'static str {
 /// MCP return values.
 ///
 /// @author kongweiguang
-fn transfer_failure_kind_value(kind: kerminal_domain::files::TransferFailureKind) -> &'static str {
-    use kerminal_domain::files::TransferFailureKind;
+fn transfer_failure_kind_value(
+    kind: kerminal_core::model::files::TransferFailureKind,
+) -> &'static str {
+    use kerminal_core::model::files::TransferFailureKind;
     match kind {
         TransferFailureKind::IdleTimeout => "idleTimeout",
         TransferFailureKind::CommitUnknown => "commitUnknown",
@@ -856,7 +858,7 @@ fn conflict_policy_value(policy: ConflictPolicy) -> &'static str {
 /// @author kongweiguang
 fn transfer_list_hints(transfers: &[TransferSummary]) -> Vec<String> {
     if transfers.iter().any(|task| {
-        task.failure_kind == Some(kerminal_domain::files::TransferFailureKind::CommitUnknown)
+        task.failure_kind == Some(kerminal_core::model::files::TransferFailureKind::CommitUnknown)
     }) {
         return vec!["提交结果未确认：先检查目标文件，不要自动重试或再次上传。".to_owned()];
     }

@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::features::quick_open::{QuickOpenMode, QuickOpenOpenContext, QuickOpenSelection};
 use crate::keybindings::KeybindingAction;
-use kerminal_application::{preferences::ToolRailToolId, sessions::UiSessionBinding};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::SnippetRisk,
     connections::RemoteProtocol,
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::{preferences::ToolRailToolId, sessions::UiSessionBinding};
 use tokio_util::sync::CancellationToken;
 
 use super::{

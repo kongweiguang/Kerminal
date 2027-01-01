@@ -435,7 +435,7 @@ impl RootView {
     /// @author kongweiguang
     pub(super) fn take_matching_rdp_detaching(
         &mut self,
-        tab_id: &kerminal_domain::identity::TabId,
+        tab_id: &kerminal_core::model::identity::TabId,
         identity: &ContentInstanceIdentity,
     ) -> bool {
         if self.rdp_detaching.get(tab_id) == Some(identity) {

@@ -10,16 +10,16 @@ use std::time::Duration;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize,
+};
 #[cfg(windows)]
-use kerminal_application::sessions::ShellCommandUnknownReason;
-use kerminal_application::sessions::{
+use kerminal_core::sessions::ShellCommandUnknownReason;
+use kerminal_core::sessions::{
     CreateSessionRequest, PlainTextSnapshotRequest, SessionFilter, SessionService,
     ShellCommandOutcome, ShellCommandRequest,
-};
-use kerminal_domain::connections::RemoteShellDialect;
-use kerminal_domain::identity::SessionId;
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize,
 };
 use kerminal_session::local_pty::LocalPtySessionTransportFactory;
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
@@ -1725,8 +1725,8 @@ async fn conpty_natural_child_exit_and_reader_eof_are_separately_observed() {
     use std::ffi::OsString;
     use std::io;
 
-    use kerminal_application::sessions::SessionTransportFactory;
-    use kerminal_domain::sessions::{LocalSessionTarget, SessionTarget, TerminalSize};
+    use kerminal_core::model::sessions::{LocalSessionTarget, SessionTarget, TerminalSize};
+    use kerminal_core::sessions::SessionTransportFactory;
     use tokio::time::{Instant, timeout_at};
     use tokio_util::sync::CancellationToken;
 
@@ -1847,7 +1847,7 @@ async fn conpty_natural_child_exit_and_reader_eof_are_separately_observed() {
     let release_supported = matches!(&release_result, Some(Ok(Ok(()))));
     let release_unsupported = matches!(
         &release_result,
-        Some(Ok(Err(error))) if error.public_code() == kerminal_application::PublicErrorCode::Unsupported
+        Some(Ok(Err(error))) if error.public_code() == kerminal_core::PublicErrorCode::Unsupported
     );
 
     // Only successful, non-destructive releases are allowed to wait for a natural EOF. Old versions of Windows that do not support this feature should be reclaimed through explicit close operations.

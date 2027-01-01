@@ -20,7 +20,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, rems,
 };
-use kerminal_application::extensions::DEFAULT_PLUGIN_CATALOG_URL;
+use kerminal_core::extensions::DEFAULT_PLUGIN_CATALOG_URL;
 
 impl ExtensionsPage {
     /// Header "Source of the Store..." entry: First, fill in the information based on the currently effective source, then open the popover window after a delay.

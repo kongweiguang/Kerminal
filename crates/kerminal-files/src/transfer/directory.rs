@@ -8,14 +8,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kerminal_application::{
+use kerminal_core::model::files::{FileEndpoint, FileEntryKind};
+use kerminal_core::{
     AppError,
     transfers::{
         TransferExecutionContext, TransferExecutionError, TransferExecutionResult, TransferPhase,
         TransferProgressUpdate,
     },
 };
-use kerminal_domain::files::{FileEndpoint, FileEntryKind};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 

@@ -10,7 +10,7 @@
 
 use std::{fs, path::Path};
 
-use kerminal_application::data_migration::{
+use kerminal_core::data_migration::{
     DataMigrationBlocker, DataMigrationOutcome, DataMigrationReadiness, DataMigrationRepository,
     StartupDisposition,
 };

@@ -3,9 +3,9 @@
 //! @author kongweiguang
 
 use super::{SshPtyReaderEnd, ssh_terminal_open_request, ssh_terminal_reader_end_result};
-use kerminal_application::AppError;
-use kerminal_application::connections::management::HostTerminalOptions;
-use kerminal_domain::{
+use kerminal_core::AppError;
+use kerminal_core::connections::management::HostTerminalOptions;
+use kerminal_core::model::{
     identity::HostId,
     sessions::{SshSessionTarget, TerminalSize},
 };

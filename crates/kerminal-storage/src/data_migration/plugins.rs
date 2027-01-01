@@ -12,7 +12,7 @@
 
 use std::path::Path;
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     data_migration::{PluginLayoutOutcome, PluginLayoutReport},
 };

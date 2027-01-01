@@ -25,11 +25,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, relative,
 };
-use kerminal_application::extensions::{
+use kerminal_core::extensions::{
     CatalogPlugin, CatalogVersion, DropInInspection, ExtensionChange, InstalledPluginView,
     PendingPluginOperation,
 };
-use kerminal_domain::plugins::PluginId;
+use kerminal_core::model::plugins::PluginId;
 
 /// Extended split management buttons now have their element IDs and status information associated with pending tasks. This prevents duplicate protection logic from being applied to multiple parameters.
 ///

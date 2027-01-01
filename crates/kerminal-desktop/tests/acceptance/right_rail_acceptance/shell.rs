@@ -10,8 +10,8 @@ use gpui_kit::{
     Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollDelta,
     ScrollEvent, TouchPhase, point, px,
 };
-use kerminal_application::preferences::{ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId};
-use kerminal_domain::identity::TabId;
+use kerminal_core::model::identity::TabId;
+use kerminal_core::preferences::{ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId};
 use kerminal_ui::RootView;
 
 use super::{RightRailCaptureContext, functional::FunctionalRecord};

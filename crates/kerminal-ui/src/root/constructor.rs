@@ -94,9 +94,7 @@ impl RootView {
                 .content_type(factory.content_id())
                 .is_none()
             {
-                Err(kerminal_application::AppError::invalid(
-                    "内容工厂缺少贡献声明",
-                ))
+                Err(kerminal_core::AppError::invalid("内容工厂缺少贡献声明"))
             } else {
                 content_host.register(factory.clone())
             };
@@ -225,10 +223,7 @@ impl RootView {
                     // directories that support version 1.1 will be mistakenly identified as not
                     // supporting it, resulting in the entire page becoming unavailable after the
                     // source is changed.
-                    .with_extensions(
-                        extensions,
-                        kerminal_application::plugins::HOST_API_VERSION.into(),
-                    );
+                    .with_extensions(extensions, kerminal_core::plugins::HOST_API_VERSION.into());
                 let panel = match theme_import_loader {
                     Some(loader) => panel.with_theme_import_loader(loader),
                     None => panel,
@@ -313,10 +308,10 @@ impl RootView {
                 PreferencesEvent::AgentLauncherSaveFailed { code, message } => {
                     use crate::features::agents::CustomAgentManagerWriteOutcome as Outcome;
                     let outcome = match code {
-                        kerminal_application::PublicErrorCode::Conflict => {
+                        kerminal_core::PublicErrorCode::Conflict => {
                             Outcome::Conflict(message.clone())
                         }
-                        kerminal_application::PublicErrorCode::OutcomeUnknown => {
+                        kerminal_core::PublicErrorCode::OutcomeUnknown => {
                             Outcome::OutcomeUnknown(message.clone())
                         }
                         _ => Outcome::Failed(message.clone()),
@@ -1163,7 +1158,7 @@ impl RootView {
             host_shutdown_requested: false,
             host_shutdown_view_shown: false,
             host_failure_message: None,
-            application_task_snapshot: kerminal_application::executor::ApplicationTaskSnapshot {
+            application_task_snapshot: kerminal_core::executor::ApplicationTaskSnapshot {
                 accepting: true,
                 active_tasks: 0,
             },

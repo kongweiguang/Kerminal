@@ -10,8 +10,7 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-kerminal-application.workspace = true
-kerminal-domain.workspace = true
+kerminal-core.workspace = true
 kerminal-storage.workspace = true
 kerminal-terminal.workspace = true
 serde.workspace = true

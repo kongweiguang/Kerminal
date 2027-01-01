@@ -3,7 +3,8 @@
 //! @author kongweiguang
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{agents::AgentTargetBinding, identity::AgentSessionId};
+use kerminal_core::{
     AppError, AppResult,
     agents::{
         AgentHistoryProjection, AgentHistoryRequest, AgentLauncherCatalog, AgentService,
@@ -12,7 +13,6 @@ use kerminal_application::{
         CreateAgentSessionRequest, RenameAgentSessionTitleRequest, SendAgentCommandRequest,
     },
 };
-use kerminal_domain::{agents::AgentTargetBinding, identity::AgentSessionId};
 use tokio_util::sync::CancellationToken;
 
 /// The HTTP endpoint middleware only allows reading a fixed Agent; all uninvolved use cases
@@ -50,7 +50,7 @@ impl AgentService for FixedAgentService {
     /// This test does not save the Launcher selection.
     async fn select_launcher(
         &self,
-        _key: kerminal_domain::agents::AgentLauncherKey,
+        _key: kerminal_core::model::agents::AgentLauncherKey,
         _cancellation: CancellationToken,
     ) -> AppResult<AgentLauncherCatalog> {
         unused_operation()

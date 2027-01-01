@@ -4,7 +4,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{
         CommandSuggestionActivation, CommandSuggestionCandidate, CommandSuggestionReplacementRange,
         CommandSuggestionRequest, CommandSuggestionSensitivity, SuggestionProviderKind,

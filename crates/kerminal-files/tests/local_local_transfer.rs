@@ -13,17 +13,17 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult,
-    connections::{ConnectionIntent, RemoteConnectionLease, RemoteConnectionService},
-    transfers::{TransferBackend, TransferPhase, TransferQueueOptions, TransferService},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         ConflictPolicy, FileEndpoint, TransferFailureKind, TransferKind, TransferRequest,
         TransferStatus,
     },
     identity::HostId,
+};
+use kerminal_core::{
+    AppError, AppResult,
+    connections::{ConnectionIntent, RemoteConnectionLease, RemoteConnectionService},
+    transfers::{TransferBackend, TransferPhase, TransferQueueOptions, TransferService},
 };
 use kerminal_files::SftpTransferBackend;
 use tokio::{
@@ -94,8 +94,8 @@ fn request(
 /// @author kongweiguang
 async fn await_terminal(
     service: &TransferService,
-    id: &kerminal_domain::identity::TransferId,
-) -> kerminal_domain::files::TransferSummary {
+    id: &kerminal_core::model::identity::TransferId,
+) -> kerminal_core::model::files::TransferSummary {
     timeout(Duration::from_secs(10), async {
         loop {
             let summary = service
@@ -125,7 +125,7 @@ async fn await_terminal(
 async fn run_transfer(
     service: &TransferService,
     request: TransferRequest,
-) -> kerminal_domain::files::TransferSummary {
+) -> kerminal_core::model::files::TransferSummary {
     let queued = service
         .enqueue(request)
         .await

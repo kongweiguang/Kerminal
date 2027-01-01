@@ -3,15 +3,15 @@
 //! @author kongweiguang
 
 use gpui_kit::{App, Context, Pixels, Point, base::ScrollbarHandle as _};
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{DirectoryListing, FileEndpoint, FileEntry},
+    identity::TabId,
+};
+use kerminal_core::{
     AppError, AppResult,
     platform::external_launch::ExternalTargetLease,
     sessions::UiSessionBinding,
     transfers::{TransferOrigin, TransferQueryScope},
-};
-use kerminal_domain::{
-    files::{DirectoryListing, FileEndpoint, FileEntry},
-    identity::TabId,
 };
 
 use super::{
@@ -46,7 +46,7 @@ pub(crate) struct FileBrowserContextSnapshot {
     tree_context: Option<FileTreeContextSnapshot>,
     tree_scroll_offset: Point<Pixels>,
     /// Only those pure-value baselines that have been observed and submitted will be retained. This helps prevent new entities from mistakenly identifying old successful tasks as new directory changes.
-    observed_transfer_rows: Vec<kerminal_domain::files::TransferSummary>,
+    observed_transfer_rows: Vec<kerminal_core::model::files::TransferSummary>,
 }
 
 /// Opening a directory indicates an explicit user intention. The Root role is responsible for deduplicating data in the workspace and managing internal tags.

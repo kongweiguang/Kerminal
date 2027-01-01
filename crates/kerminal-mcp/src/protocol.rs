@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio_util::{sync::CancellationToken, task::task_tracker::TaskTrackerToken};
 
-use kerminal_domain::identity::AgentSessionId;
+use kerminal_core::model::identity::AgentSessionId;
 
 use crate::{
     McpServices, agent_tools, config_tools, credentials_tools, files_tools, guides_tools,
@@ -390,7 +390,7 @@ async fn dispatch_tool(
         id if id.starts_with(plugin_tools::PLUGIN_TOOL_PREFIX) => {
             plugin_tools::dispatch(id, services, arguments, cancellation).await
         }
-        _ => terminal_tools::failure(kerminal_application::AppError::unsupported(
+        _ => terminal_tools::failure(kerminal_core::AppError::unsupported(
             "MCP tool handler is not connected",
         )),
     }

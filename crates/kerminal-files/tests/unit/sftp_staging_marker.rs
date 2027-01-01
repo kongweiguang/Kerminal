@@ -11,8 +11,8 @@ use std::sync::{
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use kerminal_application::PublicErrorCode;
-use kerminal_domain::identity::HostId;
+use kerminal_core::PublicErrorCode;
+use kerminal_core::model::identity::HostId;
 use russh_sftp::{
     client::SftpSession,
     protocol::{

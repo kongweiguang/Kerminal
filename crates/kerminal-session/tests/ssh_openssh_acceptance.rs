@@ -15,7 +15,15 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
+        SshAuthentication, SshJumpHost, SshRoute,
+    },
+    identity::{HostId, PaneId, TabId},
+    sessions::{SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CommandEvent, ConnectionIntent, CredentialResolver, HostConnectionRepository,
@@ -26,14 +34,6 @@ use kerminal_application::{
         CreateSessionRequest, PlainTextSnapshotRequest, SessionService, SessionTransport,
         SessionTransportControl, UiSessionBinding, ZmodemDecision, ZmodemPhase,
     },
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
-        SshAuthentication, SshJumpHost, SshRoute,
-    },
-    identity::{HostId, PaneId, TabId},
-    sessions::{SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
 };
 use kerminal_session::{
     connections::{

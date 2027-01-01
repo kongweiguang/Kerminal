@@ -4,9 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use kerminal_application::connections::rdp_session::{
-    RdpInputCommand, RdpMouseButton, RdpScancodeKind,
-};
+use kerminal_core::connections::rdp_session::{RdpInputCommand, RdpMouseButton, RdpScancodeKind};
 use kerminal_rdp::rdp_embedded::cliprdr_drop::{ClipboardDropTracker, DropAcknowledgement};
 
 /// Earlier general notifications cannot trigger drag-and-drop operations. Only after matching the notification do mouse movement and the use of Ctrl+V become possible.

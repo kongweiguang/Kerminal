@@ -10,7 +10,7 @@
 //! @author kongweiguang
 
 use async_trait::async_trait;
-use kerminal_application::AppError;
+use kerminal_core::AppError;
 use kerminal_plugin_protocol::{
     AssetUrlRejection, validate_asset_url as shared_validate_asset_url,
     validate_redirect_target as shared_validate_redirect_target,

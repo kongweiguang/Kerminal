@@ -13,7 +13,7 @@ use gpui_kit::{
     },
     prelude::*,
 };
-use kerminal_application::connections::rdp_session::{
+use kerminal_core::connections::rdp_session::{
     RdpInputCommand, RdpScancodeKind, RdpSpecialKeyCombo,
 };
 

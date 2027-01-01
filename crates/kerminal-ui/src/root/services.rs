@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use kerminal_application::{
+use kerminal_core::model::files::FileEndpoint;
+use kerminal_core::{
     SessionService,
     agents::AgentService,
     commands::{CommandsService, SnippetTransferFileService},
@@ -34,10 +35,9 @@ use kerminal_application::{
     updates::UpdateService,
     workspace::{WorkspaceService, WorkspaceSessionService},
 };
-use kerminal_domain::files::FileEndpoint;
 
 use crate::features::commands::CommandsConfigurationActions;
-use kerminal_application::preferences::ThemeImportFileLoader;
+use kerminal_core::preferences::ThemeImportFileLoader;
 
 /// It provides local startup information for the STDIO MCP framework, based on combined root projections. The UI does not attempt to detect the executable file path or process environment variables by itself.
 ///
@@ -54,20 +54,18 @@ pub struct McpStdioLaunchInfo {
 #[derive(Clone)]
 pub struct AppServices {
     /// The frozen contribution directory is provided by the group root. The view only queries metadata, and does not attempt to replace any configuration rules during operation.
-    pub plugins: Arc<kerminal_application::plugins::PluginRegistry>,
+    pub plugins: Arc<kerminal_core::plugins::PluginRegistry>,
     /// The capabilities of the plugin window are passed to the corresponding Root through bounded bridging. The background process does not directly hold any GPUI objects.
     pub plugin_ui: Option<Arc<super::PluginUiBridge>>,
     /// The native factory and command reuse the same instance routing and settings for use cases.
-    pub external_plugin_runtime:
-        Option<Arc<kerminal_application::plugin_runtime::PluginRuntimeService>>,
+    pub external_plugin_runtime: Option<Arc<kerminal_core::plugin_runtime::PluginRuntimeService>>,
     /// The settings page shares the same view with tools and labels. This allows for seamless operation of the adapter and window bridging mechanisms.
     pub external_plugin_views: Option<crate::plugins::external::factories::ExternalViewServices>,
-    pub external_plugin_settings:
-        Option<kerminal_application::plugin_settings::PluginSettingsService>,
-    pub external_plugins: Vec<Arc<kerminal_application::external_contributions::PreparedPlugin>>,
-    pub plugin_events: Option<Arc<kerminal_application::plugin_host_api::PluginEventSubscriptions>>,
+    pub external_plugin_settings: Option<kerminal_core::plugin_settings::PluginSettingsService>,
+    pub external_plugins: Vec<Arc<kerminal_core::external_contributions::PreparedPlugin>>,
+    pub plugin_events: Option<Arc<kerminal_core::plugin_host_api::PluginEventSubscriptions>>,
     /// Market installation only involves application use cases; windows only retain page entities, which are written to by the shared storage system.
-    pub extensions: Option<Arc<kerminal_application::extensions::ExtensionsService>>,
+    pub extensions: Option<Arc<kerminal_core::extensions::ExtensionsService>>,
     /// The factory only captures the application ports that are needed by each system. Instances are created in the corresponding windows as required, and cannot be mounted during assembly.
     pub content_factories: Vec<Arc<dyn crate::plugins::content::ContentFactory>>,
     /// The tool factory is injected along with the running ports. View instances are still created only when needed, within the respective windows.
@@ -88,7 +86,7 @@ pub struct AppServices {
     pub vault_keys: Option<VaultKeyManagementService>,
     /// Screen sampling only starts after the user clicks on the color palette straw. The platform adapter manages the temporary system resources required for this process.
     pub screen_color_sampler:
-        Option<Arc<dyn kerminal_application::preferences::color_sampler::ScreenColorSampler>>,
+        Option<Arc<dyn kerminal_core::preferences::color_sampler::ScreenColorSampler>>,
     /// Theme files can only be read in limited quantities through the application port. The panel only accepts results that have been imported.
     pub theme_import_loader: Option<Arc<dyn ThemeImportFileLoader>>,
     /// Files and transfer services are injected based on the combined root results; files that are missing will not be displayed as they cannot be used for operations.
@@ -122,7 +120,7 @@ pub struct AppServices {
     /// Both host management and SSH connection setup utilize the same service instance with the combined root.
     pub hosts: Option<HostManagementService>,
     /// The plugin host shares the same storage and codec resources. The UI only receives controlled opening intentions.
-    pub plugin_hosts: Option<kerminal_application::connections::host_types::PluginHostService>,
+    pub plugin_hosts: Option<kerminal_core::connections::host_types::PluginHostService>,
     pub remote_connections: Option<Arc<dyn RemoteConnectionService>>,
     /// If the connection detection is not saved, only short-lived use cases will be executed, and no configurations or secrets storage will be exposed to the interface.
     pub connection_probe: Option<Arc<ConnectionProbeService>>,
@@ -218,7 +216,7 @@ impl AppServices {
     /// @author kongweiguang
     pub fn with_screen_color_sampler(
         mut self,
-        sampler: Arc<dyn kerminal_application::preferences::color_sampler::ScreenColorSampler>,
+        sampler: Arc<dyn kerminal_core::preferences::color_sampler::ScreenColorSampler>,
     ) -> Self {
         self.screen_color_sampler = Some(sampler);
         self
@@ -235,7 +233,7 @@ impl AppServices {
         profiles: ProfileService,
     ) -> Self {
         Self {
-            plugins: Arc::new(kerminal_application::plugins::PluginRegistry::default()),
+            plugins: Arc::new(kerminal_core::plugins::PluginRegistry::default()),
             plugin_ui: None,
             external_plugin_runtime: None,
             external_plugin_views: None,
@@ -298,10 +296,7 @@ impl AppServices {
     /// built-in contributions must be explicitly installed.
     ///
     /// @author kongweiguang
-    pub fn with_plugins(
-        mut self,
-        plugins: Arc<kerminal_application::plugins::PluginRegistry>,
-    ) -> Self {
+    pub fn with_plugins(mut self, plugins: Arc<kerminal_core::plugins::PluginRegistry>) -> Self {
         self.plugins = plugins;
         self
     }
@@ -325,7 +320,7 @@ impl AppServices {
     /// @author kongweiguang
     pub fn with_plugin_hosts(
         mut self,
-        service: kerminal_application::connections::host_types::PluginHostService,
+        service: kerminal_core::connections::host_types::PluginHostService,
     ) -> Self {
         self.plugin_hosts = Some(service);
         self

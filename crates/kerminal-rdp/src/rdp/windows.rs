@@ -15,7 +15,7 @@ use std::{
 };
 
 use super::artifact::finish_partial_file_write;
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use windows_sys::Win32::{
     Foundation::{GENERIC_WRITE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree},
     Security::Authorization::{

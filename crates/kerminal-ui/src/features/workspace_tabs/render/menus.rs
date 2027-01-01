@@ -9,7 +9,7 @@ use gpui_kit::{
     prelude::*,
     px, rgb,
 };
-use kerminal_application::workspace::WorkspaceTabGroupColor;
+use kerminal_core::workspace::WorkspaceTabGroupColor;
 
 use super::super::{
     GroupTabMoveDirection, WorkspaceNameEditTarget, WorkspaceTabEvent, WorkspaceTabKind,
@@ -316,7 +316,7 @@ pub(super) fn group_action_menu(
 /// @author kongweiguang
 pub(super) fn tab_action_menu(
     entity: Entity<WorkspaceTabs>,
-    tab_id: kerminal_domain::identity::TabId,
+    tab_id: kerminal_core::model::identity::TabId,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     let view = entity.clone();
     let tab_for_rename = tab_id.clone();

@@ -35,60 +35,59 @@ fn static_host_schema_is_supported() {
 struct StubProcessPort;
 
 #[async_trait::async_trait]
-impl kerminal_application::plugin_ports::PluginProcessPort for StubProcessPort {
+impl kerminal_core::plugin_ports::PluginProcessPort for StubProcessPort {
     fn register_host_router(
         &self,
-        _: std::sync::Weak<dyn kerminal_application::plugin_ports::PluginHostRouter>,
-    ) -> kerminal_application::AppResult<()> {
+        _: std::sync::Weak<dyn kerminal_core::plugin_ports::PluginHostRouter>,
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 
     fn state(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
-    ) -> kerminal_application::AppResult<kerminal_domain::plugins::PluginRuntimeState> {
-        Ok(kerminal_domain::plugins::PluginRuntimeState::Ready { generation: 1 })
+        _: &kerminal_core::model::plugins::PluginId,
+    ) -> kerminal_core::AppResult<kerminal_core::model::plugins::PluginRuntimeState> {
+        Ok(kerminal_core::model::plugins::PluginRuntimeState::Ready { generation: 1 })
     }
 
     async fn activate(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: std::time::Instant,
-    ) -> kerminal_application::AppResult<u64> {
+    ) -> kerminal_core::AppResult<u64> {
         Ok(1)
     }
 
     async fn call(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: u64,
         _: &str,
         _: serde_json::Value,
         _: std::time::Instant,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<serde_json::Value> {
-        Err(kerminal_application::AppError::unsupported("unused"))
+    ) -> kerminal_core::AppResult<serde_json::Value> {
+        Err(kerminal_core::AppError::unsupported("unused"))
     }
 
     async fn notify(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: u64,
         _: &str,
         _: serde_json::Value,
         _: std::time::Instant,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 
     fn subscribe(
         &self,
-    ) -> tokio::sync::broadcast::Receiver<kerminal_application::plugin_ports::PluginProcessMessage>
-    {
+    ) -> tokio::sync::broadcast::Receiver<kerminal_core::plugin_ports::PluginProcessMessage> {
         tokio::sync::broadcast::channel(1).1
     }
 
-    async fn shutdown_until(&self, _: std::time::Instant) -> kerminal_application::AppResult<()> {
+    async fn shutdown_until(&self, _: std::time::Instant) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 }
@@ -96,17 +95,17 @@ impl kerminal_application::plugin_ports::PluginProcessPort for StubProcessPort {
 struct StubHostApi;
 
 #[async_trait::async_trait]
-impl kerminal_application::plugin_ports::PluginHostApi for StubHostApi {
+impl kerminal_core::plugin_ports::PluginHostApi for StubHostApi {
     async fn invoke(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: u64,
-        _: Option<&kerminal_application::plugin_ports::PluginViewIdentity>,
+        _: Option<&kerminal_core::plugin_ports::PluginViewIdentity>,
         _: &str,
         _: serde_json::Value,
         _: tokio_util::sync::CancellationToken,
-    ) -> Result<serde_json::Value, kerminal_application::plugin_ports::PluginHostError> {
-        Err(kerminal_application::plugin_ports::PluginHostError {
+    ) -> Result<serde_json::Value, kerminal_core::plugin_ports::PluginHostError> {
+        Err(kerminal_core::plugin_ports::PluginHostError {
             code: kerminal_plugin_protocol::error_code::INTERNAL_ERROR,
             message: "unused".into(),
         })
@@ -116,64 +115,60 @@ impl kerminal_application::plugin_ports::PluginHostApi for StubHostApi {
 struct FailingSecretVault;
 
 #[async_trait::async_trait]
-impl kerminal_application::plugin_settings::PluginSecretRepository for FailingSecretVault {
+impl kerminal_core::plugin_settings::PluginSecretRepository for FailingSecretVault {
     async fn create_setting(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: zeroize::Zeroizing<String>,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<String> {
-        Err(kerminal_application::AppError::infrastructure(
-            "vault locked",
-        ))
+    ) -> kerminal_core::AppResult<String> {
+        Err(kerminal_core::AppError::infrastructure("vault locked"))
     }
 
     async fn read_setting(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: &str,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<zeroize::Zeroizing<String>> {
-        Err(kerminal_application::AppError::infrastructure(
-            "vault locked",
-        ))
+    ) -> kerminal_core::AppResult<zeroize::Zeroizing<String>> {
+        Err(kerminal_core::AppError::infrastructure("vault locked"))
     }
 
     async fn get(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<Option<zeroize::Zeroizing<String>>> {
+    ) -> kerminal_core::AppResult<Option<zeroize::Zeroizing<String>>> {
         Ok(None)
     }
 
     async fn set(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: zeroize::Zeroizing<String>,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 
     async fn delete(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<bool> {
+    ) -> kerminal_core::AppResult<bool> {
         Ok(false)
     }
 
     async fn delete_all(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 }
@@ -193,85 +188,81 @@ impl SwitchableSecretVault {
 }
 
 #[async_trait::async_trait]
-impl kerminal_application::plugin_settings::PluginSecretRepository for SwitchableSecretVault {
+impl kerminal_core::plugin_settings::PluginSecretRepository for SwitchableSecretVault {
     async fn create_setting(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: zeroize::Zeroizing<String>,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<String> {
+    ) -> kerminal_core::AppResult<String> {
         Ok("vault://new".into())
     }
 
     async fn read_setting(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: &str,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<zeroize::Zeroizing<String>> {
+    ) -> kerminal_core::AppResult<zeroize::Zeroizing<String>> {
         if self.fail_reads.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(kerminal_application::AppError::infrastructure(
-                "vault locked",
-            ));
+            return Err(kerminal_core::AppError::infrastructure("vault locked"));
         }
         Ok(zeroize::Zeroizing::new(self.secret_value.clone()))
     }
 
     async fn get(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<Option<zeroize::Zeroizing<String>>> {
+    ) -> kerminal_core::AppResult<Option<zeroize::Zeroizing<String>>> {
         Ok(None)
     }
 
     async fn set(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: zeroize::Zeroizing<String>,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 
     async fn delete(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<bool> {
+    ) -> kerminal_core::AppResult<bool> {
         Ok(false)
     }
 
     async fn delete_all(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 }
 
 fn host_form_fixture(
-    executor: kerminal_application::ApplicationTaskExecutor,
+    executor: kerminal_core::ApplicationTaskExecutor,
     locale: &str,
 ) -> super::ExternalHostFormFactory {
     host_form_fixture_with_vault(executor, locale, std::sync::Arc::new(FailingSecretVault))
 }
 
 fn host_form_fixture_with_vault(
-    executor: kerminal_application::ApplicationTaskExecutor,
+    executor: kerminal_core::ApplicationTaskExecutor,
     locale: &str,
-    vault: std::sync::Arc<dyn kerminal_application::plugin_settings::PluginSecretRepository>,
+    vault: std::sync::Arc<dyn kerminal_core::plugin_settings::PluginSecretRepository>,
 ) -> super::ExternalHostFormFactory {
-    use kerminal_application::{
-        plugin_ports::PreparedPlugin, plugin_runtime::PluginRuntimeService,
-    };
-    use kerminal_domain::plugins::{PluginId, PluginVersion};
+    use kerminal_core::model::plugins::{PluginId, PluginVersion};
+    use kerminal_core::{plugin_ports::PreparedPlugin, plugin_runtime::PluginRuntimeService};
     use kerminal_plugin_protocol::{
         ConfigurationSchema, ManifestPolicy, ValidatedPackage, parse_manifest,
     };
@@ -372,8 +363,8 @@ fn host_form_upgrades_switch_select_focus_and_surfaces_secret_errors(
 ) {
     use super::HostFormFactory as _;
     use gpui_kit::Focusable as _;
-    use kerminal_application::{ApplicationTaskExecutor, connections::host_types::PluginHost};
-    use kerminal_domain::{identity::HostId, preferences::ConfigRevision};
+    use kerminal_core::model::{identity::HostId, preferences::ConfigRevision};
+    use kerminal_core::{ApplicationTaskExecutor, connections::host_types::PluginHost};
     use std::{cell::RefCell, rc::Rc};
 
     let runtime_guard = tokio::runtime::Builder::new_current_thread()
@@ -499,10 +490,10 @@ fn host_form_secret_load_failure_and_retry_never_produce_silent_remove(
     app: &mut gpui_kit::TestAppContext,
 ) {
     use super::HostFormFactory as _;
-    use kerminal_application::{
+    use kerminal_core::model::{identity::HostId, preferences::ConfigRevision};
+    use kerminal_core::{
         ApplicationTaskExecutor, PublicErrorCode, connections::host_types::PluginHost,
     };
-    use kerminal_domain::{identity::HostId, preferences::ConfigRevision};
     use std::{
         cell::RefCell,
         rc::Rc,

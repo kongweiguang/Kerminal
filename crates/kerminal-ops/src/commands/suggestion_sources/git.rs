@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{CommandSuggestionCandidate, CommandSuggestionRequest, SuggestionProviderKind},
     identity::HostId,
 };
+use kerminal_core::{AppError, AppResult};
 
 use super::{
     MAX_GIT_REFS, RemoteCommandSuggestionProvider, candidate, command_cache_key_for_git,
@@ -214,14 +214,12 @@ async fn git_refs(
     let gate = provider.git_refs.gate(&key);
     let guard = tokio::select! {
         biased;
-        _ = cancellation.cancelled() => return Err(kerminal_application::AppError::cancelled("Git 建议查询已取消")),
+        _ = cancellation.cancelled() => return Err(kerminal_core::AppError::cancelled("Git 建议查询已取消")),
         _ = tokio::time::sleep_until(operation_deadline) => return Err(AppError::timeout("远端 Git 引用查询超时")),
         guard = super::cache::lock_gate(gate, cancellation) => guard,
     };
     let Some(_guard) = guard else {
-        return Err(kerminal_application::AppError::cancelled(
-            "Git 建议查询已取消",
-        ));
+        return Err(kerminal_core::AppError::cancelled("Git 建议查询已取消"));
     };
     if let Some(refs) = provider.git_refs.get(&key).await {
         return Ok(Some(refs));
@@ -320,14 +318,12 @@ async fn git_remotes(
     let gate = provider.git_remotes.gate(&key);
     let guard = tokio::select! {
         biased;
-        _ = cancellation.cancelled() => return Err(kerminal_application::AppError::cancelled("Git 建议查询已取消")),
+        _ = cancellation.cancelled() => return Err(kerminal_core::AppError::cancelled("Git 建议查询已取消")),
         _ = tokio::time::sleep_until(operation_deadline) => return Err(AppError::timeout("远端 Git remote 查询超时")),
         guard = super::cache::lock_gate(gate, cancellation) => guard,
     };
     let Some(_guard) = guard else {
-        return Err(kerminal_application::AppError::cancelled(
-            "Git 建议查询已取消",
-        ));
+        return Err(kerminal_core::AppError::cancelled("Git 建议查询已取消"));
     };
     if let Some(remotes) = provider.git_remotes.get(&key).await {
         return Ok(Some(remotes));

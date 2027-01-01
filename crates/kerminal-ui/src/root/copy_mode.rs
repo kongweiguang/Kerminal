@@ -6,8 +6,8 @@ use gpui_kit::{
     AnyElement, ClipboardItem, Context, IntoElement as _, KeyDownEvent, ParentElement as _,
     SharedString, Styled as _, Window, div,
 };
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{identity::SessionId, sessions::SessionOwner};
+use kerminal_core::model::{identity::SessionId, sessions::SessionOwner};
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::{
     copy_mode::{
         CopyModeAction, CopyModeExitReason, CopyModeKey, CopyModeSelectionMode, CopyModeState,
@@ -403,13 +403,11 @@ impl RootView {
                         }
                     }
                     Err(error)
-                        if error.public_code()
-                            != kerminal_application::PublicErrorCode::Cancelled =>
+                        if error.public_code() != kerminal_core::PublicErrorCode::Cancelled =>
                     {
                         root.status = Some(
                             if copy
-                                && error.public_code()
-                                    == kerminal_application::PublicErrorCode::Conflict
+                                && error.public_code() == kerminal_core::PublicErrorCode::Conflict
                             {
                                 expired_copy_notice()
                             } else {

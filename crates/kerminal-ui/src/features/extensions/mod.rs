@@ -20,14 +20,14 @@ use gpui_kit::{
     },
     div, px,
 };
-use kerminal_application::{
+use kerminal_core::model::plugins::{PluginId, PluginVersion};
+use kerminal_core::{
     ApplicationTaskExecutor, PublicErrorCode,
     extensions::{
         CatalogSnapshot, DropInInspection, ExtensionIcon, ExtensionsOverview, ExtensionsService,
         InstallProgress,
     },
 };
-use kerminal_domain::plugins::{PluginId, PluginVersion};
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
@@ -49,7 +49,7 @@ mod state;
 mod updates;
 
 #[cfg(test)]
-use kerminal_application::extensions::CatalogPlugin;
+use kerminal_core::extensions::CatalogPlugin;
 use operations::finish_initial_load;
 #[cfg(feature = "right-rail-acceptance")]
 use state::installed_total;
@@ -485,11 +485,9 @@ impl ExtensionsPage {
         &mut self,
         path: std::path::PathBuf,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         if self.busy {
-            return Err(kerminal_application::AppError::conflict(
-                "扩展页面正在处理操作",
-            ));
+            return Err(kerminal_core::AppError::conflict("扩展页面正在处理操作"));
         }
         self.inspect_file(path, cx);
         Ok(())

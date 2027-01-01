@@ -12,7 +12,12 @@ use std::{
 };
 
 use gpui_kit::{Focusable as _, TestAppContext, component::WindowExt as _};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol},
+    identity::HostId,
+    preferences::ConfigRevision,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         SshConfigImportConflict, SshConfigImportEntry, SshConfigImportFailure,
@@ -22,11 +27,6 @@ use kerminal_application::{
             HostSftpOptions, HostTerminalOptions, ManagedHost, RdpDisplayOptions,
         },
     },
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol},
-    identity::HostId,
-    preferences::ConfigRevision,
 };
 use tokio::sync::Semaphore;
 
@@ -46,7 +46,7 @@ fn entry(name: &str) -> SshConfigImportEntry {
         identity_file: None,
         jump_hosts: Vec::new(),
         forward_agent: false,
-        keepalive_interval_ms: Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS),
+        keepalive_interval_ms: Some(kerminal_core::model::connections::DEFAULT_SSH_KEEPALIVE_MS),
     }
 }
 

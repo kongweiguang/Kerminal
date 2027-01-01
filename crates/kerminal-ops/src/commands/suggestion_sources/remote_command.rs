@@ -4,8 +4,8 @@
 
 use std::{collections::HashSet, sync::Arc};
 
-use kerminal_application::AppResult;
-use kerminal_domain::{
+use kerminal_core::AppResult;
+use kerminal_core::model::{
     commands::{CommandSuggestionCandidate, SuggestionProviderKind},
     files::FileEntryKind,
 };
@@ -50,11 +50,11 @@ pub(super) async fn suggestions(
     };
     if !matches!(
         shell_kind,
-        kerminal_application::connections::RemoteShellKind::Bash
-            | kerminal_application::connections::RemoteShellKind::Zsh
-            | kerminal_application::connections::RemoteShellKind::Fish
-            | kerminal_application::connections::RemoteShellKind::PowerShell
-    ) || shell_dialect == kerminal_domain::connections::RemoteShellDialect::Unknown
+        kerminal_core::connections::RemoteShellKind::Bash
+            | kerminal_core::connections::RemoteShellKind::Zsh
+            | kerminal_core::connections::RemoteShellKind::Fish
+            | kerminal_core::connections::RemoteShellKind::PowerShell
+    ) || shell_dialect == kerminal_core::model::connections::RemoteShellDialect::Unknown
         || !is_command_position(prefix)
     {
         return Ok(Vec::new());
@@ -116,7 +116,7 @@ async fn executable_names(
         return Ok(Some(names));
     }
     if provider.executables.is_backing_off(&key).await {
-        return Err(kerminal_application::AppError::infrastructure(
+        return Err(kerminal_core::AppError::infrastructure(
             "远端命令建议暂不可用",
         ));
     }
@@ -126,20 +126,18 @@ async fn executable_names(
     let gate = provider.executables.gate(&key);
     let guard = tokio::select! {
         biased;
-        _ = cancellation.cancelled() => return Err(kerminal_application::AppError::cancelled("远端命令建议已取消")),
-        _ = tokio::time::sleep_until(operation_deadline) => return Err(kerminal_application::AppError::timeout("远端命令建议查询超时")),
+        _ = cancellation.cancelled() => return Err(kerminal_core::AppError::cancelled("远端命令建议已取消")),
+        _ = tokio::time::sleep_until(operation_deadline) => return Err(kerminal_core::AppError::timeout("远端命令建议查询超时")),
         guard = super::cache::lock_gate(gate, cancellation) => guard,
     };
     let Some(_guard) = guard else {
-        return Err(kerminal_application::AppError::cancelled(
-            "远端命令建议已取消",
-        ));
+        return Err(kerminal_core::AppError::cancelled("远端命令建议已取消"));
     };
     if let Some(names) = provider.executables.get(&key).await {
         return Ok(Some(names));
     }
     if provider.executables.is_backing_off(&key).await {
-        return Err(kerminal_application::AppError::infrastructure(
+        return Err(kerminal_core::AppError::infrastructure(
             "远端命令建议暂不可用",
         ));
     }
@@ -181,28 +179,28 @@ async fn executable_names(
             .executables
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(kerminal_application::AppError::remote_exit(None));
+        return Err(kerminal_core::AppError::remote_exit(None));
     };
     let Some(path_line) = path_value(&path_output, shell) else {
         provider
             .executables
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(kerminal_application::AppError::remote_exit(None));
+        return Err(kerminal_core::AppError::remote_exit(None));
     };
     if path_line.len() > 8 * 1024 || path_line.chars().any(char::is_control) {
         provider
             .executables
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
             .await;
-        return Err(kerminal_application::AppError::remote_exit(None));
+        return Err(kerminal_core::AppError::remote_exit(None));
     }
 
     let mut directories = Vec::new();
     for path in path_directories(&path_line, shell) {
         if !directories
             .iter()
-            .any(|existing: &kerminal_domain::files::RemotePath| existing == &path)
+            .any(|existing: &kerminal_core::model::files::RemotePath| existing == &path)
         {
             directories.push(path);
         }
@@ -301,7 +299,10 @@ fn path_value(output: &[u8], shell: ShellFamily) -> Option<String> {
 }
 
 /// Constrain PATH entries to absolute paths representable as POSIX SFTP RemotePath, skipping relative or unexpanded variables.
-fn path_directories(value: &str, shell: ShellFamily) -> Vec<kerminal_domain::files::RemotePath> {
+fn path_directories(
+    value: &str,
+    shell: ShellFamily,
+) -> Vec<kerminal_core::model::files::RemotePath> {
     let delimiter = match shell {
         ShellFamily::Posix | ShellFamily::Fish => ':',
         ShellFamily::PowerShell if value.contains(';') || looks_like_windows_path(value) => ';',
@@ -316,7 +317,10 @@ fn path_directories(value: &str, shell: ShellFamily) -> Vec<kerminal_domain::fil
 }
 
 /// Windows drive paths map to the `/C:/...` form common in OpenSSH SFTP; UNC and relative paths stay closed.
-fn path_directory(entry: &str, shell: ShellFamily) -> Option<kerminal_domain::files::RemotePath> {
+fn path_directory(
+    entry: &str,
+    shell: ShellFamily,
+) -> Option<kerminal_core::model::files::RemotePath> {
     let entry = entry.trim();
     if entry.is_empty() || entry.chars().any(char::is_control) {
         return None;

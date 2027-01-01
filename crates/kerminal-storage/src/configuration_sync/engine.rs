@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     configuration_sync::{
         SyncConflictResolution, SyncEntityKind, SyncOutcome, SyncRunReport, SyncScopeSettings,

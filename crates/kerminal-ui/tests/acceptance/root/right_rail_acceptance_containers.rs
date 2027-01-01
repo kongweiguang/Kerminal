@@ -5,16 +5,16 @@
 use std::future::Future;
 
 use gpui_kit::{Bounds, Context, Entity, Pixels, Window};
-use kerminal_application::{
-    AppError,
-    preferences::ToolRailToolId,
-    workspace::{WorkspaceFileAccess, WorkspaceSessionTab, WorkspaceTargetRef},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, RemotePath},
     identity::{HostId, TabId},
     operations::{ComposeProjectTarget, ContainerAction, ContainerStatus},
     sessions::{SessionTarget, SshInitialCommand},
+};
+use kerminal_core::{
+    AppError,
+    preferences::ToolRailToolId,
+    workspace::{WorkspaceFileAccess, WorkspaceSessionTab, WorkspaceTargetRef},
 };
 
 use crate::features::operations::OperationsView;
@@ -601,7 +601,7 @@ fn compose_fixture_tabs<'a>(
     host: &HostId,
     endpoint: &FileEndpoint,
 ) -> Vec<(&'a TabId, &'a TabId, &'a WorkspaceFileAccess)> {
-    use kerminal_application::workspace::{FileWorkspaceItem, WorkspaceFileSource};
+    use kerminal_core::workspace::{FileWorkspaceItem, WorkspaceFileSource};
     let FileEndpoint::Remote { path, .. } = endpoint else {
         return Vec::new();
     };

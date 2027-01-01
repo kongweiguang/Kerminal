@@ -4,7 +4,11 @@
 
 use std::{collections::BTreeMap, ffi::OsString, fs, path::PathBuf, sync::Arc};
 
-use kerminal_application::{
+use kerminal_core::model::{
+    preferences::{ConfigDocumentPath, ConfigurationMode},
+    sessions::LocalSessionTarget,
+};
+use kerminal_core::{
     AppError, PreferencesService, PublicErrorCode,
     preferences::{
         AppColorScheme, BackgroundFit, CONFIG_GUIDE, CONFIG_GUIDE_REVISION,
@@ -14,10 +18,6 @@ use kerminal_application::{
         ProfileRepository, ProfileService, SettingsSnapshot, ThemeMode, ToolRailPanelPlacement,
         ToolRailToolId, ToolbarItemId, ToolbarZone, WorkbenchActionItemId,
     },
-};
-use kerminal_domain::{
-    preferences::{ConfigDocumentPath, ConfigurationMode},
-    sessions::LocalSessionTarget,
 };
 use kerminal_storage::configuration::ConfigurationStore;
 use sha2::Digest;
@@ -283,7 +283,7 @@ async fn local_host_preassigned_id_creates_and_survives_reopen_without_clobberin
         .default_local_session_target()
         .await
         .expect("解析本地默认目标");
-    let draft = kerminal_application::preferences::ProfileDraft {
+    let draft = kerminal_core::preferences::ProfileDraft {
         id: Some("local-host-stable-id".to_owned()),
         name: "本地主机".to_owned(),
         shell: default_target.program.to_string_lossy().into_owned(),
@@ -797,11 +797,11 @@ async fn settings_guide_example_decodes_appearance_and_workbench_layout_fields()
     assert_eq!(loaded.settings.window_opacity, 82);
     assert_eq!(
         loaded.settings.window_backdrop,
-        kerminal_application::preferences::WindowBackdrop::Transparent
+        kerminal_core::preferences::WindowBackdrop::Transparent
     );
     assert_eq!(
         loaded.settings.mcp.bind_mode,
-        kerminal_application::preferences::settings::McpBindMode::Loopback
+        kerminal_core::preferences::settings::McpBindMode::Loopback
     );
     assert_eq!(loaded.settings.mcp.port, 37657);
     assert_eq!(loaded.settings.mcp.token_ref, None);
@@ -1366,7 +1366,7 @@ async fn typed_settings_roundtrip_preserves_supported_fields_and_unknown_fields(
         .expect("旧设置经 typed port 读取");
     assert_eq!(
         loaded.settings.workbench_layout,
-        kerminal_application::preferences::WorkbenchLayoutSettings::default()
+        kerminal_core::preferences::WorkbenchLayoutSettings::default()
     );
     assert_eq!(loaded.settings.interface_language, InterfaceLanguage::ZhCn);
     assert!(loaded.settings.background_enabled);

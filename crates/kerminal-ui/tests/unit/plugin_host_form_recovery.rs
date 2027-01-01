@@ -4,7 +4,7 @@
 
 use super::*;
 use gpui_kit::{AnyView, AppContext as _, IntoElement, Render, SharedString, TestAppContext, div};
-use kerminal_application::AppResult;
+use kerminal_core::AppResult;
 
 use crate::features::connections::panel::connections_editor_dirty_tests::{fixture, update_panel};
 

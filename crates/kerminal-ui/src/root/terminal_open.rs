@@ -17,7 +17,11 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, SessionId, TabId},
+    sessions::{SessionInfo, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
+};
+use kerminal_core::{
     AppError, PublicErrorCode,
     operations::OperationsService,
     platform::external_launch::ExternalTargetLease,
@@ -26,10 +30,6 @@ use kerminal_application::{
         SessionService, SessionSubscription, TerminalPalette, UiSessionBinding,
     },
     workspace::{WorkspacePaneMode, WorkspaceSessionLoad, WorkspaceSessionSaveOutcome},
-};
-use kerminal_domain::{
-    identity::{PaneId, SessionId, TabId},
-    sessions::{SessionInfo, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
 };
 use kerminal_terminal::snapshot::RenderSnapshot;
 use tokio_util::sync::CancellationToken;
@@ -158,7 +158,7 @@ pub(super) struct WorkspaceTerminalWatchRequest {
 struct PendingLocalContainerCleanup<'a> {
     tab_id: &'a TabId,
     pane_id: &'a PaneId,
-    target: &'a kerminal_domain::operations::ContainerTarget,
+    target: &'a kerminal_core::model::operations::ContainerTarget,
     session: &'a SessionInfo,
     snapshot: Option<&'a RenderSnapshot>,
     external_lease: Option<ExternalTargetLease>,
@@ -1852,10 +1852,8 @@ impl RootView {
         });
 
         for tab in snapshot.terminal_tabs.iter() {
-            let kerminal_application::workspace::WorkspaceSessionTab::Terminal {
-                id: tab_id,
-                layout,
-                ..
+            let kerminal_core::workspace::WorkspaceSessionTab::Terminal {
+                id: tab_id, layout, ..
             } = tab
             else {
                 continue;
@@ -2795,7 +2793,7 @@ pub(super) fn unpublished_transient_local_container_target(
     kind: &WorkspaceTerminalOpenKind,
     transient: bool,
     is_new_tab_creation: bool,
-) -> Option<kerminal_domain::operations::ContainerTarget> {
+) -> Option<kerminal_core::model::operations::ContainerTarget> {
     if !transient || !is_new_tab_creation {
         return None;
     }
@@ -2880,7 +2878,7 @@ pub(super) fn can_discard_unpublished_transient_local_container_reservation(
     runtime: &WorkspaceRuntime,
     tab_id: &TabId,
     pane_id: &PaneId,
-    target: &kerminal_domain::operations::ContainerTarget,
+    target: &kerminal_core::model::operations::ContainerTarget,
 ) -> bool {
     let Some(pane) = runtime.pane(pane_id) else {
         return false;
@@ -2913,7 +2911,7 @@ pub(super) fn discard_unpublished_transient_local_container_reservation(
     runtime: &mut WorkspaceRuntime,
     tab_id: &TabId,
     pane_id: &PaneId,
-    target: &kerminal_domain::operations::ContainerTarget,
+    target: &kerminal_core::model::operations::ContainerTarget,
 ) -> bool {
     if !can_discard_unpublished_transient_local_container_reservation(
         runtime, tab_id, pane_id, target,
@@ -2932,7 +2930,7 @@ pub(super) fn failed_local_container_session_matches(
     session: &SessionInfo,
     tab_id: &TabId,
     pane_id: &PaneId,
-    target: &kerminal_domain::operations::ContainerTarget,
+    target: &kerminal_core::model::operations::ContainerTarget,
 ) -> bool {
     session.owner
         == (SessionOwner::Ui {

@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, ElementId, Entity, Role, Window};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     extensions::{
         ExtensionsOverview, ExtensionsService, PendingPluginOperation, install_progress_channel,
@@ -175,7 +175,7 @@ async fn exercise(
     window: AnyWindowHandle,
     executor: &ApplicationTaskExecutor,
     service: Arc<ExtensionsService>,
-    settings: kerminal_application::plugin_settings::PluginSettingsService,
+    settings: kerminal_core::plugin_settings::PluginSettingsService,
     startup: Arc<StartupPlugins>,
     options: &Options,
 ) -> AppResult<()> {
@@ -673,7 +673,7 @@ fn validate_state(
     version: &str,
     pending_phase: Option<u8>,
 ) -> AppResult<()> {
-    let notes_id = kerminal_domain::plugins::PluginId::parse("acme.notes")
+    let notes_id = kerminal_core::model::plugins::PluginId::parse("acme.notes")
         .map_err(|_| AppError::invalid("验收插件 ID 无效"))?;
     let plugin = overview
         .installed
@@ -681,7 +681,7 @@ fn validate_state(
         .ok_or_else(|| AppError::conflict("权威状态缺少笔记插件"))?;
     if plugin.version.as_ref().map(ToString::to_string).as_deref() != Some(version)
         || !plugin.enabled
-        || plugin.status != kerminal_domain::plugins::PluginInstallStatus::Ready
+        || plugin.status != kerminal_core::model::plugins::PluginInstallStatus::Ready
     {
         return Err(AppError::conflict("权威活动版本、启用状态或磁盘状态不符"));
     }
@@ -705,7 +705,7 @@ fn validate_state(
 
 /// The initial generation starts from an empty root created by ordinary migration; first install must also read back the exact pending produced by the formal installer.
 fn validate_bootstrap(overview: &ExtensionsOverview, pending: bool) -> AppResult<()> {
-    let notes_id = kerminal_domain::plugins::PluginId::parse("acme.notes")
+    let notes_id = kerminal_core::model::plugins::PluginId::parse("acme.notes")
         .map_err(|_| AppError::invalid("验收插件 ID 无效"))?;
     let pending_valid = if pending {
         overview.pending.len() == 1

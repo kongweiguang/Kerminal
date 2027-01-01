@@ -8,7 +8,7 @@ use super::{
 };
 use crate::keybindings::KeybindingAction;
 use gpui_kit::assets::IconName;
-use kerminal_domain::{identity::PaneId, workspace::SplitDirection};
+use kerminal_core::model::{identity::PaneId, workspace::SplitDirection};
 
 /// The typification approach retains the source PaneId and insertion position, without relying on any subsequent changes in focus.
 ///

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use kerminal_application::AppResult;
+use kerminal_core::AppResult;
 use sha2::{Digest, Sha256};
 
 use crate::rdp_clipboard::image::{decode_png, dib_to_png, png_to_dib};

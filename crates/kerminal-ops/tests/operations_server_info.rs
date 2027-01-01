@@ -12,7 +12,13 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::ConnectionCapabilities,
+    files::ContainerRuntime,
+    identity::HostId,
+    operations::{ServerInfoProbeFailure, ServerInfoProbeStatus, ServerInfoTarget},
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{
         CommandEvent, CommandInputHandle, CommandStreamHandle, ConnectionIntent, ExecRequest,
@@ -27,12 +33,6 @@ use kerminal_application::{
         OperationsCommandStream, ServerInfoCollector, ServerInfoTier,
     },
     sessions::SessionTransport,
-};
-use kerminal_domain::{
-    connections::ConnectionCapabilities,
-    files::ContainerRuntime,
-    identity::HostId,
-    operations::{ServerInfoProbeFailure, ServerInfoProbeStatus, ServerInfoTarget},
 };
 use kerminal_ops::operations::SystemServerInfoCollector;
 use tokio_util::sync::CancellationToken;

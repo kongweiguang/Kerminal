@@ -6,10 +6,8 @@ mod support;
 
 use std::{sync::Arc, time::Duration};
 
-use kerminal_application::connections::{
-    ConnectionIntent, OpenSftpRequest, RemoteConnectionService,
-};
-use kerminal_domain::{
+use kerminal_core::connections::{ConnectionIntent, OpenSftpRequest, RemoteConnectionService};
+use kerminal_core::model::{
     connections::{
         ChannelLane, CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol,
         RemoteShellDialect, SshAuthentication, SshRoute,

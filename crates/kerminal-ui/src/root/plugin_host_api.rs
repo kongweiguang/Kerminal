@@ -13,12 +13,12 @@ use gpui_kit::{
     ClipboardEntry, ClipboardItem, Context, Task, Window,
     component::{WindowExt as _, notification::Notification},
 };
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginId;
+use kerminal_core::{
     AppError, AppResult,
     plugin_host_api::PluginUiPort,
     plugin_ports::{PluginHostError, PluginViewIdentity},
 };
-use kerminal_domain::plugins::PluginId;
 use kerminal_plugin_protocol::error_code;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -304,7 +304,7 @@ impl RootView {
                         .get("url")
                         .and_then(Value::as_str)
                         .ok_or_else(|| host_error(error_code::INVALID_PARAMS))?;
-                    let url = kerminal_application::plugin_host_api::validate_external_browser_url(
+                    let url = kerminal_core::plugin_host_api::validate_external_browser_url(
                         raw_url, None,
                     )
                     .map_err(|_| host_error(error_code::INVALID_PARAMS))?;

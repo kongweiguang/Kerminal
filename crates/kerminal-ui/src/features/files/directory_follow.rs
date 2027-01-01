@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::Context;
-use kerminal_domain::files::FileEndpoint;
+use kerminal_core::model::files::FileEndpoint;
 
 use super::FilesPane;
 

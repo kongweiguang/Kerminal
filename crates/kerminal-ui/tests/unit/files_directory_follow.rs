@@ -3,12 +3,12 @@
 //! @author kongweiguang
 
 use gpui_kit::TestAppContext;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     files::FileEndpoint,
     identity::{HostId, PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 
 use crate::features::files::{action_test_support as support, finish_panel_load_request};
 

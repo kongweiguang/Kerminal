@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use kerminal_application::{
+use kerminal_core::{
     AppError,
     preferences::{InterfaceLanguage, ThemeMode},
 };
@@ -201,13 +201,13 @@ pub(crate) fn localized_app_error(error: &AppError, language: Option<InterfaceLa
             "Another process is using the data folder, so the full-folder backup was not started."
         }
         _ => match error.public_code() {
-            kerminal_application::PublicErrorCode::Conflict => {
+            kerminal_core::PublicErrorCode::Conflict => {
                 "The data folder is locked or needs recovery. Retry after closing other Kerminal instances, or choose a new folder."
             }
-            kerminal_application::PublicErrorCode::Timeout => {
+            kerminal_core::PublicErrorCode::Timeout => {
                 "The recovery operation timed out. Retry or choose a new folder."
             }
-            kerminal_application::PublicErrorCode::Cancelled => {
+            kerminal_core::PublicErrorCode::Cancelled => {
                 "The recovery operation was cancelled. No further action was taken."
             }
             _ => {

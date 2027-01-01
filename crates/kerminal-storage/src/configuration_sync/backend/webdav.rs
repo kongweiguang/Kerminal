@@ -7,7 +7,7 @@
 //! @author kongweiguang
 
 use async_trait::async_trait;
-use kerminal_application::{AppError, AppResult, configuration_sync::WebDavBackendConfig};
+use kerminal_core::{AppError, AppResult, configuration_sync::WebDavBackendConfig};
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use reqwest::{
     Client, Method, StatusCode,

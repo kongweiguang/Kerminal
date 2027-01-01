@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use cargo_packager_updater::{Update, reqwest};
-use kerminal_application::{AppError, AppResult, UpdateProgress};
+use kerminal_core::{AppError, AppResult, UpdateProgress};
 use minisign_verify::{PublicKey, Signature};
 use reqwest::{
     Certificate, Client, Url,

@@ -41,7 +41,7 @@ macro_rules! rdp_cliprdr_harness {
         #[allow(unused_imports)]
         use ironrdp_svc::{StaticChannelSet, SvcProcessor};
         #[allow(unused_imports)]
-        use kerminal_application::connections::rdp_session::{
+        use kerminal_core::connections::rdp_session::{
             RdpInputCommand, RdpMouseButton, RdpSessionEvent, RdpSessionMetadata, RdpSessionPhase,
         };
         #[allow(unused_imports)]

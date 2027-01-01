@@ -4,12 +4,12 @@
 
 use std::path::PathBuf;
 
-use kerminal_application::{
-    AppError, AppResult, PublicErrorCode, platform::external_launch::ExternalTargetLease,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{BookmarkTarget, FileBookmark, FileEndpoint, RemotePath, TransferRequest},
     identity::HostId,
+};
+use kerminal_core::{
+    AppError, AppResult, PublicErrorCode, platform::external_launch::ExternalTargetLease,
 };
 
 use crate::locale;
@@ -336,7 +336,7 @@ pub(super) fn bookmark_endpoint(
         (FileEndpoint::Remote { .. }, BookmarkTarget::Remote { host_id }) => {
             Some(FileEndpoint::Remote {
                 host_id: host_id.clone(),
-                path: kerminal_domain::files::RemotePath::parse(&bookmark.path).ok()?,
+                path: kerminal_core::model::files::RemotePath::parse(&bookmark.path).ok()?,
             })
         }
         (
@@ -350,7 +350,7 @@ pub(super) fn bookmark_endpoint(
             host_id: host_id.clone(),
             runtime: *runtime,
             container_id: container_id.clone(),
-            path: kerminal_domain::files::RemotePath::parse(&bookmark.path).ok()?,
+            path: kerminal_core::model::files::RemotePath::parse(&bookmark.path).ok()?,
         }),
         _ => None,
     }

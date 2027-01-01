@@ -22,7 +22,18 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::{AppContext as _, ElementId, Entity, TestAppContext, VisualTestContext};
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::{
+        CommandHistoryEntry, CommandHistoryListRequest, CommandHistorySource, CommandHistoryTarget,
+    },
+    identity::{AgentSessionId, HostId, PaneId, SessionId, TabId},
+    sessions::{
+        ContainerRuntime, ContainerSessionTarget, LocalSessionTarget, SerialSessionTarget,
+        SessionInfo, SessionLifecycle, SessionOwner, SessionTarget, SshSessionTarget,
+        TelnetSessionTarget, TerminalSize,
+    },
+};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     commands::{
         CommandHistoryAvailability, CommandHistoryClearRequest, CommandHistoryDraft,
@@ -34,17 +45,6 @@ use kerminal_application::{
         SessionService, SessionSubscription, ShellCommandOutcome, ShellCommandRequest,
         TerminalCommandContext, TerminalInputEvent, TerminalPalette, TerminalSearchRequest,
         TerminalSearchResult, TerminalSelection, UiCommandLineRequest, UiSessionBinding,
-    },
-};
-use kerminal_domain::{
-    commands::{
-        CommandHistoryEntry, CommandHistoryListRequest, CommandHistorySource, CommandHistoryTarget,
-    },
-    identity::{AgentSessionId, HostId, PaneId, SessionId, TabId},
-    sessions::{
-        ContainerRuntime, ContainerSessionTarget, LocalSessionTarget, SerialSessionTarget,
-        SessionInfo, SessionLifecycle, SessionOwner, SessionTarget, SshSessionTarget,
-        TelnetSessionTarget, TerminalSize,
     },
 };
 use tokio::{
@@ -417,7 +417,7 @@ fn pagination_is_hidden_until_more_than_one_page_exists() {
 fn logs_capacity_uses_card_height_and_reserves_pagination_only_when_needed() {
     use crate::theme::UiMetrics;
     use gpui_kit::px;
-    use kerminal_application::preferences::InterfaceDensity;
+    use kerminal_core::preferences::InterfaceDensity;
 
     for (density, rem) in [
         (InterfaceDensity::Compact, 16.),
@@ -3481,12 +3481,10 @@ fn workspace_history_metadata_formats_localized_labels_and_local_timestamp() {
         "blank cwd should fall back to localized unknown label: {fallback}"
     );
 
-    let cast_tooltip = recording_open_tooltip(
-        kerminal_application::sessions::logging::SessionLogFormat::AsciicastV2,
-    );
-    let log_tooltip = recording_open_tooltip(
-        kerminal_application::sessions::logging::SessionLogFormat::PlainText,
-    );
+    let cast_tooltip =
+        recording_open_tooltip(kerminal_core::sessions::logging::SessionLogFormat::AsciicastV2);
+    let log_tooltip =
+        recording_open_tooltip(kerminal_core::sessions::logging::SessionLogFormat::PlainText);
     assert!(
         cast_tooltip.contains(".cast"),
         "asciicast tooltip should explain opening raw .cast file: {cast_tooltip}"
@@ -3780,20 +3778,18 @@ fn no_match_shows_clear_filters_and_resets_query_and_source(app: &mut TestAppCon
 ///
 /// @author kongweiguang
 struct ScriptedSessionLogRepository {
-    records: std::sync::Mutex<Vec<kerminal_application::sessions::logging::SessionLogRecord>>,
+    records: std::sync::Mutex<Vec<kerminal_core::sessions::logging::SessionLogRecord>>,
     list_calls: Arc<AtomicUsize>,
     delete_calls: Arc<AtomicUsize>,
 }
 
 #[async_trait]
-impl kerminal_application::sessions::logging::SessionLogRepository
-    for ScriptedSessionLogRepository
-{
+impl kerminal_core::sessions::logging::SessionLogRepository for ScriptedSessionLogRepository {
     async fn start(
         &self,
         _cancellation: CancellationToken,
-        _request: kerminal_application::sessions::logging::SessionLogStartRequest,
-    ) -> AppResult<kerminal_application::sessions::logging::SessionLogState> {
+        _request: kerminal_core::sessions::logging::SessionLogStartRequest,
+    ) -> AppResult<kerminal_core::sessions::logging::SessionLogState> {
         Err(AppError::unsupported("scripted session log start"))
     }
 
@@ -3801,7 +3797,7 @@ impl kerminal_application::sessions::logging::SessionLogRepository
         &self,
         _cancellation: CancellationToken,
         _session_id: SessionId,
-    ) -> AppResult<kerminal_application::sessions::logging::SessionLogState> {
+    ) -> AppResult<kerminal_core::sessions::logging::SessionLogState> {
         Err(AppError::unsupported("scripted session log stop"))
     }
 
@@ -3809,14 +3805,14 @@ impl kerminal_application::sessions::logging::SessionLogRepository
         &self,
         _cancellation: CancellationToken,
         _session_id: SessionId,
-    ) -> AppResult<kerminal_application::sessions::logging::SessionLogState> {
-        Ok(kerminal_application::sessions::logging::SessionLogState::inactive())
+    ) -> AppResult<kerminal_core::sessions::logging::SessionLogState> {
+        Ok(kerminal_core::sessions::logging::SessionLogState::inactive())
     }
 
     async fn list_records(
         &self,
         _cancellation: CancellationToken,
-    ) -> AppResult<Vec<kerminal_application::sessions::logging::SessionLogRecord>> {
+    ) -> AppResult<Vec<kerminal_core::sessions::logging::SessionLogRecord>> {
         self.list_calls.fetch_add(1, Ordering::AcqRel);
         Ok(self.records.lock().expect("scripted records lock").clone())
     }
@@ -3838,9 +3834,7 @@ impl kerminal_application::sessions::logging::SessionLogRepository
 /// @author kongweiguang
 #[gpui_kit::test]
 fn recordings_stop_busy_guard_delete_confirm_and_save_snippet_event(app: &mut TestAppContext) {
-    use kerminal_application::sessions::logging::{
-        SessionLogFormat, SessionLogRecord, SessionLogService,
-    };
+    use kerminal_core::sessions::logging::{SessionLogFormat, SessionLogRecord, SessionLogService};
 
     app.update(gpui_kit::init);
     let runtime = Builder::new_current_thread()
@@ -4089,9 +4083,7 @@ fn recordings_stop_busy_guard_delete_confirm_and_save_snippet_event(app: &mut Te
 fn recordings_rows_vertically_align_badges_with_actions_and_keep_column_lane(
     app: &mut TestAppContext,
 ) {
-    use kerminal_application::sessions::logging::{
-        SessionLogFormat, SessionLogRecord, SessionLogService,
-    };
+    use kerminal_core::sessions::logging::{SessionLogFormat, SessionLogRecord, SessionLogService};
 
     app.update(gpui_kit::init);
     let runtime = Builder::new_current_thread()

@@ -7,17 +7,17 @@ use std::{
     ffi::OsString,
 };
 
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, SessionId, TabId},
+    sessions::{LocalSessionTarget, SessionOwner, SessionTarget, TerminalSize},
+    workspace::{SplitDirection, TerminalLayoutNode},
+};
+use kerminal_core::{
     sessions::UiSessionBinding,
     workspace::{
         WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
         WorkspaceSessionPane, WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    identity::{PaneId, SessionId, TabId},
-    sessions::{LocalSessionTarget, SessionOwner, SessionTarget, TerminalSize},
-    workspace::{SplitDirection, TerminalLayoutNode},
 };
 
 use crate::root::{RootView, logical_input_modal_blocked, workspace_runtime::WorkspaceRuntime};

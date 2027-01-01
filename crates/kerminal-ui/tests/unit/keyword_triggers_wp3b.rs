@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::{CellMapping, KeywordTriggerTracker, LogicalLine, compile_rules};
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     TerminalKeywordHighlightRule, TerminalKeywordHighlightSettings,
     settings::TerminalKeywordTriggerAction,
 };
@@ -13,7 +13,7 @@ use kerminal_application::preferences::{
 /// @author kongweiguang
 #[test]
 fn initial_snapshot_is_baseline_and_new_output_emits_once() {
-    use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+    use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
     use kerminal_terminal::{TerminalEngine, TerminalLimits, snapshot::RenderSnapshotRequest};
     let mut rule = TerminalKeywordHighlightRule::new("error", "");
     rule.trigger_action = TerminalKeywordTriggerAction::Notify;
@@ -92,7 +92,7 @@ fn trigger_deduplicates_redraws_but_accepts_new_matches() {
 /// @author kongweiguang
 #[test]
 fn alternate_screen_isolates_triggers_and_rebuilds_primary_baseline() {
-    use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+    use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
     use kerminal_terminal::{TerminalEngine, TerminalLimits, snapshot::RenderSnapshotRequest};
     let mut rule = TerminalKeywordHighlightRule::new("error", "");
     rule.trigger_action = TerminalKeywordTriggerAction::Notify;
@@ -177,7 +177,7 @@ fn alternate_screen_isolates_triggers_and_rebuilds_primary_baseline() {
 /// @author kongweiguang
 #[test]
 fn skipped_alternate_frame_rebuilds_baseline_from_screen_epoch_only() {
-    use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+    use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
     use kerminal_terminal::{TerminalEngine, TerminalLimits, snapshot::RenderSnapshotRequest};
     let mut rule = TerminalKeywordHighlightRule::new("error", "");
     rule.trigger_action = TerminalKeywordTriggerAction::Notify;
@@ -232,7 +232,7 @@ fn skipped_alternate_frame_rebuilds_baseline_from_screen_epoch_only() {
 /// @author kongweiguang
 #[test]
 fn older_revision_snapshot_cannot_replace_newer_baseline() {
-    use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+    use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
     use kerminal_terminal::{TerminalEngine, TerminalLimits, snapshot::RenderSnapshotRequest};
     let mut rule = TerminalKeywordHighlightRule::new("error", "");
     rule.trigger_action = TerminalKeywordTriggerAction::Notify;

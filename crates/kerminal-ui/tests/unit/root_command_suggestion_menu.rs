@@ -8,11 +8,11 @@ use gpui_kit::{
     AppContext as _, Context, Entity, FocusHandle, IntoElement, MouseButton, Render,
     TestAppContext, VisualTestContext, Window, div, prelude::*, px, size,
 };
-use kerminal_application::sessions::ShellEditingUnavailableReason;
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     CommandSuggestionActivation, CommandSuggestionCandidate, CommandSuggestionReplacementRange,
     CommandSuggestionSensitivity, SuggestionPresentation, SuggestionProviderKind,
 };
+use kerminal_core::sessions::ShellEditingUnavailableReason;
 
 use super::{
     MenuSelection, TerminalCommandSuggestionMenu, TerminalCommandSuggestionMenuEvent,

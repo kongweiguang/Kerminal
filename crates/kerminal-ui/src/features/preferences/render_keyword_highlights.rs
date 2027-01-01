@@ -20,7 +20,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     KeywordHighlightPresetGroupId, TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule,
     TerminalKeywordHighlightStyle, keyword_highlight_preset_groups,
     settings::TerminalKeywordTriggerAction,

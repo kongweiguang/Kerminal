@@ -4,10 +4,10 @@
 
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, time::Duration};
 
-use kerminal_application::agents::{
+use kerminal_core::agents::{
     AgentResumeCapability, AgentResumeRecovery, AgentResumeRecoveryStatus, AgentSessionView,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{
         AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope, AgentSessionStatus,
     },
@@ -146,9 +146,9 @@ fn recognizes_only_remote_file_transfers_for_sftp_notifications() {
 
     let container = FileEndpoint::Container {
         host_id: None,
-        runtime: kerminal_domain::files::ContainerRuntime::Docker,
+        runtime: kerminal_core::model::files::ContainerRuntime::Docker,
         container_id: "container-1".to_owned(),
-        path: kerminal_domain::files::RemotePath::parse("/tmp/report.txt")
+        path: kerminal_core::model::files::RemotePath::parse("/tmp/report.txt")
             .expect("valid container path"),
     };
     assert!(sftp_host_ids(&summary(TransferStatus::Failed, local.clone(), container)).is_none());
@@ -172,7 +172,7 @@ fn maps_only_supported_final_outcomes() {
         .expect("successful SFTP transfer notification");
     assert!(matches!(
         success_event,
-        kerminal_application::platform::DesktopNotificationEvent::SftpBatchCompleted {
+        kerminal_core::platform::DesktopNotificationEvent::SftpBatchCompleted {
             total_count: 1,
             succeeded_count: Some(1),
             failed_count: Some(0),
@@ -185,7 +185,7 @@ fn maps_only_supported_final_outcomes() {
         .expect("failed SFTP transfer notification");
     assert!(matches!(
         failure_event,
-        kerminal_application::platform::DesktopNotificationEvent::SftpTransferFailed {
+        kerminal_core::platform::DesktopNotificationEvent::SftpTransferFailed {
             failed_count: 1,
             ..
         }
@@ -221,7 +221,7 @@ fn maps_only_natural_agent_exit_to_agent_finished() {
         .expect("natural Agent CLI exit produces a notification");
     assert!(matches!(
         event,
-        kerminal_application::platform::DesktopNotificationEvent::AgentFinished {
+        kerminal_core::platform::DesktopNotificationEvent::AgentFinished {
             agent_name,
             exit_code: Some(23),
             duration: event_duration,

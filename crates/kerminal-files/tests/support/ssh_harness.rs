@@ -16,16 +16,16 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostConnectionProfile, HostEndpoint},
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CredentialResolver, HostConnectionRepository, HostKeyIdentity, HostKeyStatus,
         KnownHostsRepository, RemoteShellKind, ResolvedCredential,
     },
-};
-use kerminal_domain::{
-    connections::{HostConnectionProfile, HostEndpoint},
-    identity::HostId,
 };
 use russh::server::{self, Auth, Server as _};
 use tokio::{net::TcpListener, task::JoinHandle};
@@ -775,7 +775,7 @@ impl CredentialResolver for TestCredentialResolver {
     /// When canceling, the secrets will not be returned. All test credentials will be packaged and destroyed by Zeroizing.
     async fn resolve(
         &self,
-        reference: &kerminal_domain::connections::CredentialRef,
+        reference: &kerminal_core::model::connections::CredentialRef,
         cancel: &CancellationToken,
     ) -> AppResult<ResolvedCredential> {
         self.resolve_count.fetch_add(1, Ordering::Relaxed);

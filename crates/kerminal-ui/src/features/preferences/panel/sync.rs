@@ -12,7 +12,7 @@ use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, PathPromptOptions, Window,
     component::input::InputState,
 };
-use kerminal_application::{
+use kerminal_core::{
     PublicErrorCode,
     configuration_sync::{
         DEFAULT_S3_PREFIX, DEFAULT_S3_REGION, DEFAULT_WEBDAV_REMOTE_PATH, FolderBackendConfig,
@@ -722,7 +722,7 @@ impl PreferencesPanel {
     /// @author kongweiguang
     fn apply_sync_report_result(
         &mut self,
-        result: Result<SyncRunReport, kerminal_application::AppError>,
+        result: Result<SyncRunReport, kerminal_core::AppError>,
         on_error: fn(&mut Self, String),
         on_success: impl FnOnce(&mut Self, &SyncRunReport),
     ) {

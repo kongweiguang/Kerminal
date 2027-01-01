@@ -8,8 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{AppError, AppResult, PublicErrorCode};
-use kerminal_domain::identity::AgentSessionId;
+use kerminal_core::model::identity::AgentSessionId;
+use kerminal_core::{AppError, AppResult, PublicErrorCode};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

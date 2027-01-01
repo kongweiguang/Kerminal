@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Entity};
-use kerminal_application::files::FileService;
-use kerminal_domain::files::{ConflictPolicy, TransferSummary};
+use kerminal_core::files::FileService;
+use kerminal_core::model::files::{ConflictPolicy, TransferSummary};
 
 use crate::features::files::{FilesPane, RightRailSftpTransferItem, RightRailSftpTransferTarget};
 
@@ -20,7 +20,7 @@ impl RootView {
     ) -> Result<Option<Entity<FilesPane>>, String> {
         let (host_id, _, _) = target.fixture_binding();
         if self.right_rail_acceptance_active_tool()
-            != Some(kerminal_application::preferences::settings::ToolRailToolId::Sftp)
+            != Some(kerminal_core::preferences::settings::ToolRailToolId::Sftp)
         {
             return Err("SFTP tool is not the active acceptance panel".to_owned());
         }

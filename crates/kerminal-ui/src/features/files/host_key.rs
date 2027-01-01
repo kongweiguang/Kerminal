@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::features::connections::host_key_dialog::host_key_issue_from_error;
-use kerminal_application::AppError;
+use kerminal_core::AppError;
 
 #[derive(Clone, Copy)]
 pub(super) enum DirectoryReadAttempt {

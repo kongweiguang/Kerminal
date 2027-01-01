@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_domain::files::{ConflictPolicy, TransferKind};
+use kerminal_core::model::files::{ConflictPolicy, TransferKind};
 
 use kerminal_storage::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 

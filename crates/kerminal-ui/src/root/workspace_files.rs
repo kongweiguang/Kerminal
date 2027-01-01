@@ -8,7 +8,11 @@ use std::{
 };
 
 use gpui_kit::{AppContext as _, Context, Entity, SharedString, Subscription, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{ContainerRuntime, FileEndpoint, RemotePath},
+    identity::{HostId, TabId},
+};
+use kerminal_core::{
     AppError, AppResult,
     platform::external_launch::ExternalTargetLease,
     preferences::ToolRailToolId,
@@ -17,10 +21,6 @@ use kerminal_application::{
         WorkspaceFileAccess, WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
         WorkspaceTargetUnavailableReason,
     },
-};
-use kerminal_domain::{
-    files::{ContainerRuntime, FileEndpoint, RemotePath},
-    identity::{HostId, TabId},
 };
 
 use crate::features::{
@@ -236,33 +236,31 @@ impl WorkspaceFileRuntime {
                 },
             );
         }
-        let host_tab_scroll_handles =
-            tabs.iter()
-                .map(|(id, runtime)| {
-                    let handle = gpui_kit::ScrollHandle::new();
-                    // The active documents during the cold recovery process also need to be displayed in the first frame. This ensures that long labels don’t hide the actual content from view.
-                    if let WorkspaceSessionTab::FileWorkspace { state, .. } = &runtime.tab
-                        && let Some(index) = state.active_item_id.as_ref().and_then(|active| {
-                            // The host tag only renders documents. For cold recovery of scroll indexes, document numbers must also be used.
-                            state
-                                .items
-                                .iter()
-                                .filter(|item| {
-                                    matches!(
-                                        item,
-                                        kerminal_application::workspace::FileWorkspaceItem::Document {
-                                            ..
-                                        }
-                                    )
-                                })
-                                .position(|item| item.id() == active)
-                        })
-                    {
-                        handle.scroll_to_item(index);
-                    }
-                    (id.clone(), handle)
-                })
-                .collect();
+        let host_tab_scroll_handles = tabs
+            .iter()
+            .map(|(id, runtime)| {
+                let handle = gpui_kit::ScrollHandle::new();
+                // The active documents during the cold recovery process also need to be displayed in the first frame. This ensures that long labels don’t hide the actual content from view.
+                if let WorkspaceSessionTab::FileWorkspace { state, .. } = &runtime.tab
+                    && let Some(index) = state.active_item_id.as_ref().and_then(|active| {
+                        // The host tag only renders documents. For cold recovery of scroll indexes, document numbers must also be used.
+                        state
+                            .items
+                            .iter()
+                            .filter(|item| {
+                                matches!(
+                                    item,
+                                    kerminal_core::workspace::FileWorkspaceItem::Document { .. }
+                                )
+                            })
+                            .position(|item| item.id() == active)
+                    })
+                {
+                    handle.scroll_to_item(index);
+                }
+                (id.clone(), handle)
+            })
+            .collect();
         Self {
             tabs,
             documents: BTreeMap::new(),
@@ -474,7 +472,7 @@ impl WorkspaceFileRuntime {
             WorkspaceSessionTab::FileWorkspace { state, .. } => state.items.iter().any(|item| {
                 matches!(
                     item,
-                    kerminal_application::workspace::FileWorkspaceItem::Document {
+                    kerminal_core::workspace::FileWorkspaceItem::Document {
                         access: WorkspaceFileAccess::Readonly,
                         ..
                     }
@@ -1040,7 +1038,7 @@ impl RootView {
                 let readonly = self
                     .workspace_files
                     .workspace_file_requires_readonly(&endpoint)
-                    || access == kerminal_application::workspace::WorkspaceFileAccess::Readonly;
+                    || access == kerminal_core::workspace::WorkspaceFileAccess::Readonly;
                 let Some(editor) = self.file_editor_workspace.clone() else {
                     self.finish_workspace_file_restore(
                         tab_id,
@@ -1384,7 +1382,7 @@ impl RootView {
 fn workspace_file_endpoint_parts(
     target: &WorkspaceTargetRef,
     path: &str,
-    source: kerminal_application::workspace::WorkspaceFileSource,
+    source: kerminal_core::workspace::WorkspaceFileSource,
 ) -> Result<FileEndpoint, WorkspaceFileRestoreIssue> {
     if path.trim().is_empty() || path.chars().any(char::is_control) {
         return Err(WorkspaceFileRestoreIssue::InvalidPath);
@@ -1395,15 +1393,15 @@ fn workspace_file_endpoint_parts(
     }
     match (source, target) {
         (
-            kerminal_application::workspace::WorkspaceFileSource::Sftp,
+            kerminal_core::workspace::WorkspaceFileSource::Sftp,
             WorkspaceTargetRef::Ssh { host_id },
         ) => ensure_persisted_host(host_id)?,
         (
-            kerminal_application::workspace::WorkspaceFileSource::Container,
+            kerminal_core::workspace::WorkspaceFileSource::Container,
             WorkspaceTargetRef::DockerContainer { host_id, .. },
         ) => ensure_persisted_host(host_id)?,
-        (kerminal_application::workspace::WorkspaceFileSource::Sftp, _)
-        | (kerminal_application::workspace::WorkspaceFileSource::Container, _) => {
+        (kerminal_core::workspace::WorkspaceFileSource::Sftp, _)
+        | (kerminal_core::workspace::WorkspaceFileSource::Container, _) => {
             return Err(WorkspaceFileRestoreIssue::UnsupportedTarget);
         }
         _ => {}
@@ -1432,10 +1430,10 @@ fn workspace_file_endpoint_parts(
             Ok(FileEndpoint::Container {
                 host_id: Some(host_id.clone()),
                 runtime: match runtime {
-                    kerminal_application::workspace::WorkspaceContainerRuntime::Docker => {
+                    kerminal_core::workspace::WorkspaceContainerRuntime::Docker => {
                         ContainerRuntime::Docker
                     }
-                    kerminal_application::workspace::WorkspaceContainerRuntime::Podman => {
+                    kerminal_core::workspace::WorkspaceContainerRuntime::Podman => {
                         ContainerRuntime::Podman
                     }
                 },

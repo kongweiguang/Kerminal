@@ -9,7 +9,7 @@ use super::{
     can_check_for_updates, can_exit_after_install_failure, can_retry_host_install,
     settings_install_step,
 };
-use kerminal_application::updates::UpdateAvailability;
+use kerminal_core::updates::UpdateAvailability;
 
 /// Semantic color classification of the top-bar update icon, mapped by the workbench to `ThemeTokens` tokens, avoiding bare color values crossing modules.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -346,10 +346,7 @@ fn version_label(version: &str) -> String {
 }
 
 /// The status label already names the download phase; details only add the target version and current progress.
-fn download_detail(
-    progress: kerminal_application::updates::UpdateProgress,
-    version: &str,
-) -> String {
+fn download_detail(progress: kerminal_core::updates::UpdateProgress, version: &str) -> String {
     let progress_text = match progress.total_bytes.filter(|total| *total > 0) {
         Some(total) => format!(
             "{}%",

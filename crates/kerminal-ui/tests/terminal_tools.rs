@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
 use kerminal_terminal::snapshot::{TerminalPoint, TerminalRow, TerminalSelectionKind};
 use kerminal_ui::features::terminal_tools::selection::{ViewportCell, ViewportSelectionDrag};
 use kerminal_ui::features::terminal_tools::{

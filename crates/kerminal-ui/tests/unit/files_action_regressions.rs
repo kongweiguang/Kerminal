@@ -8,14 +8,14 @@ use std::sync::{
 };
 
 use gpui_kit::{KeyDownEvent, Keystroke, MouseButton, TestAppContext, VisualTestContext};
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{FileEndpoint, FileEntryKind},
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     platform::external_launch::{ExternalTargetLease, ExternalTargetLeaseOwner},
     preferences::InterfaceDensity,
-};
-use kerminal_domain::{
-    files::{FileEndpoint, FileEntryKind},
-    identity::HostId,
 };
 
 use super::{NameAction, action_test_support as support};
@@ -427,7 +427,7 @@ fn scaled_file_actions_remain_reachable_in_a_narrow_panel(app: &mut TestAppConte
 #[gpui_kit::test]
 fn scaled_tree_rows_keep_placeholder_and_retry_heights_aligned(app: &mut TestAppContext) {
     use gpui_kit::{component::Theme, px, size};
-    use kerminal_domain::files::DirectoryListing;
+    use kerminal_core::model::files::DirectoryListing;
 
     let host = HostId::new();
     let directory = support::remote_endpoint(&host, "/srv");
@@ -501,7 +501,7 @@ fn scaled_tree_rows_keep_placeholder_and_retry_heights_aligned(app: &mut TestApp
 #[gpui_kit::test]
 fn short_file_panel_keeps_browser_space_with_expanded_transfer_history(app: &mut TestAppContext) {
     use gpui_kit::{px, size};
-    use kerminal_domain::{
+    use kerminal_core::model::{
         files::{ConflictPolicy, TransferKind, TransferRequest, TransferStatus, TransferTask},
         identity::TransferId,
     };
@@ -598,11 +598,11 @@ fn compact_file_panel_hides_transfers_without_a_current_target(app: &mut TestApp
 struct PausableUiBackend;
 
 #[async_trait::async_trait]
-impl kerminal_application::transfers::TransferBackend for PausableUiBackend {
+impl kerminal_core::transfers::TransferBackend for PausableUiBackend {
     /// This testing backend is only used by the isolated queue component; it does not access the file system or any remote endpoints.
     ///
     /// @author kongweiguang
-    fn supports(&self, _: &kerminal_domain::files::TransferRequest) -> bool {
+    fn supports(&self, _: &kerminal_core::model::files::TransferRequest) -> bool {
         true
     }
 
@@ -611,16 +611,16 @@ impl kerminal_application::transfers::TransferBackend for PausableUiBackend {
     /// @author kongweiguang
     async fn execute(
         &self,
-        context: kerminal_application::transfers::TransferExecutionContext,
+        context: kerminal_core::transfers::TransferExecutionContext,
     ) -> Result<
-        kerminal_application::transfers::TransferExecutionResult,
-        kerminal_application::transfers::TransferExecutionError,
+        kerminal_core::transfers::TransferExecutionResult,
+        kerminal_core::transfers::TransferExecutionError,
     > {
-        use kerminal_application::transfers::{
+        use kerminal_core::model::files::FileRevision;
+        use kerminal_core::transfers::{
             TransferCheckpoint, TransferExecutionError, TransferPhase, TransferProgressUpdate,
             TransferStagingOwnership,
         };
-        use kerminal_domain::files::FileRevision;
 
         let destination = context.request.destination.clone();
         let staging = FileEndpoint::Local {
@@ -675,8 +675,10 @@ fn paused_transfer_keeps_resume_button_and_survives_history_clear(app: &mut Test
     use std::time::Duration;
 
     use gpui_kit::{px, size};
-    use kerminal_application::transfers::{TransferOrigin, TransferQueueOptions, TransferService};
-    use kerminal_domain::files::{ConflictPolicy, TransferKind, TransferRequest, TransferStatus};
+    use kerminal_core::model::files::{
+        ConflictPolicy, TransferKind, TransferRequest, TransferStatus,
+    };
+    use kerminal_core::transfers::{TransferOrigin, TransferQueueOptions, TransferService};
     use tokio_util::sync::CancellationToken;
 
     let directory = support::remote_endpoint(&HostId::new(), "/srv/target");
@@ -789,7 +791,7 @@ fn paused_transfer_keeps_resume_button_and_survives_history_clear(app: &mut Test
 #[gpui_kit::test]
 fn compact_sftp_path_and_transfer_rate_fit_narrow_panel(app: &mut TestAppContext) {
     use gpui_kit::{px, size};
-    use kerminal_domain::{
+    use kerminal_core::model::{
         files::{ConflictPolicy, TransferKind, TransferRequest, TransferStatus, TransferTask},
         identity::TransferId,
     };
@@ -1370,13 +1372,13 @@ fn tree_same_root_refresh_preserves_expanded_and_subdir_chmod_avoids_false_error
     app: &mut TestAppContext,
 ) {
     use super::FilesViewMode;
-    use kerminal_application::{
-        AppError, AppResult,
-        files::{FileAccessProvider, FileBookmarkRepository, FileService},
-    };
-    use kerminal_domain::files::{
+    use kerminal_core::model::files::{
         BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FilePreview,
         TextDocument, WriteTextRequest, WriteTextResult,
+    };
+    use kerminal_core::{
+        AppError, AppResult,
+        files::{FileAccessProvider, FileBookmarkRepository, FileService},
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio_util::sync::CancellationToken;
@@ -1665,11 +1667,11 @@ fn filtered_select_all_and_filter_change_exclude_hidden_kind_entries(app: &mut T
 #[gpui_kit::test]
 fn paused_transfer_exposes_discard_and_cancelling_disables_cancel_button(app: &mut TestAppContext) {
     use gpui_kit::{px, size};
-    use kerminal_application::transfers::{TransferOrigin, TransferQueueOptions, TransferService};
-    use kerminal_domain::files::{
+    use kerminal_core::model::files::{
         ConflictPolicy, TransferKind, TransferRequest, TransferStatus, TransferTask,
     };
-    use kerminal_domain::identity::TransferId;
+    use kerminal_core::model::identity::TransferId;
+    use kerminal_core::transfers::{TransferOrigin, TransferQueueOptions, TransferService};
     use std::time::Duration;
 
     let directory = support::remote_endpoint(&HostId::new(), "/srv/discard");
@@ -1800,10 +1802,10 @@ fn paused_transfer_exposes_discard_and_cancelling_disables_cancel_button(app: &m
 fn compact_local_target_hides_empty_transfer_shell_and_delete_modal_stays_quiet(
     app: &mut TestAppContext,
 ) {
-    use kerminal_domain::files::{
+    use kerminal_core::model::files::{
         ConflictPolicy, FileEntry, TransferKind, TransferRequest, TransferStatus, TransferTask,
     };
-    use kerminal_domain::identity::TransferId;
+    use kerminal_core::model::identity::TransferId;
     use std::path::PathBuf;
 
     let local_dir = FileEndpoint::Local {

@@ -11,20 +11,20 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef,
+        credentials::{CredentialKind, CredentialMaterial, CredentialScope},
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     connections::credentials::{
         CredentialPresence, CredentialService, SaveCredentialRequest, SecretValue,
         VaultKeyAvailability, VaultKeyDocument, VaultKeyExportMode, VaultKeyManagementService,
         VaultRecoveryReason,
     },
     connections::{CredentialResolver, ResolvedCredential},
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef,
-        credentials::{CredentialKind, CredentialMaterial, CredentialScope},
-    },
-    identity::HostId,
 };
 use kerminal_storage::{storage::StorageCoordinator, vault::VaultStore};
 use serde::Deserialize;

@@ -5,11 +5,11 @@
 #[path = "../../src/root/terminal_ime.rs"]
 mod terminal_ime;
 
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 use terminal_ime::{ImeInputDecision, ImeTextSource, TerminalImeState};
 
 /// Create targets with clear pane owners and session generators. The tests do not rely on the actual root state.

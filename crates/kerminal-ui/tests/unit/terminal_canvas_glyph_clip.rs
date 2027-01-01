@@ -6,8 +6,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui_kit::{Bounds, bounds, point, px, size};
-use kerminal_application::preferences::TerminalSettings;
-use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::preferences::TerminalSettings;
 use kerminal_terminal::{
     engine::{TerminalEngine, TerminalLimits},
     snapshot::{

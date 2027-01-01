@@ -12,21 +12,21 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use kerminal_application::{
-    AppResult,
-    agents::{AgentResumeCapability, AgentSessionView},
-    sessions::{
-        CommandBlock, CommandBlockId, CommandBlockSnapshot, CommandBlockState, CommandBlockText,
-        CommandBlockTextUnknownReason, CommandBlockUnknownReason, UiSessionBinding,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{
         AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionStatus, AgentTargetBinding,
         AgentTargetLiveStatus,
     },
     identity::{AgentSessionId, PaneId, SessionId, TabId},
     sessions::{SessionOwner, TerminalSize},
+};
+use kerminal_core::{
+    AppResult,
+    agents::{AgentResumeCapability, AgentSessionView},
+    sessions::{
+        CommandBlock, CommandBlockId, CommandBlockSnapshot, CommandBlockState, CommandBlockText,
+        CommandBlockTextUnknownReason, CommandBlockUnknownReason, UiSessionBinding,
+    },
 };
 use tokio_util::sync::CancellationToken;
 

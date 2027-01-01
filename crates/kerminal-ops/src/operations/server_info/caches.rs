@@ -15,8 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::connections::RemoteConnectionLease;
-use kerminal_domain::{identity::HostId, operations::ServerInfoTarget};
+use kerminal_core::connections::RemoteConnectionLease;
+use kerminal_core::model::{identity::HostId, operations::ServerInfoTarget};
 use tokio::sync::Mutex as AsyncMutex;
 
 use super::probes::{DeviceProbePlan, ParsedDeviceProbes};

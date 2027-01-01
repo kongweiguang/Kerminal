@@ -4,15 +4,15 @@
 
 use std::{path::Path, time::Duration};
 
-use kerminal_application::{
-    agents::{AgentService, CreateAgentSessionRequest},
-    preferences::settings::{AgentLauncherSettings, CustomAgentDefinition},
-    sessions::CreateSessionRequest,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{AgentSessionScope, AgentTargetBinding, AgentTargetLiveStatus},
     identity::{HostId, PaneId, TabId},
     sessions::{SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
+};
+use kerminal_core::{
+    agents::{AgentService, CreateAgentSessionRequest},
+    preferences::settings::{AgentLauncherSettings, CustomAgentDefinition},
+    sessions::CreateSessionRequest,
 };
 use rmcp::{
     ServiceExt,

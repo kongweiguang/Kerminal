@@ -5,7 +5,11 @@
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
 use gpui_kit::{App, Entity};
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{ContainerRuntime, FileEndpoint, RemotePath},
+    identity::{HostId, TabId},
+};
+use kerminal_core::{
     AppError, AppResult,
     platform::external_launch::ExternalTargetLease,
     workspace::{
@@ -13,10 +17,6 @@ use kerminal_application::{
         WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
         WorkspaceTargetUnavailableReason,
     },
-};
-use kerminal_domain::{
-    files::{ContainerRuntime, FileEndpoint, RemotePath},
-    identity::{HostId, TabId},
 };
 
 use crate::features::{
@@ -294,8 +294,8 @@ fn terminal_tab_title_uses_localized_default_and_explicit_host_alias() {
     let host_id = HostId::parse("ssh-host-1").expect("valid test host id");
     let target = TerminalTargetRequest::ExplicitHost {
         host_id: host_id.clone(),
-        target: kerminal_domain::sessions::SessionTarget::Ssh(
-            kerminal_domain::sessions::SshSessionTarget {
+        target: kerminal_core::model::sessions::SessionTarget::Ssh(
+            kerminal_core::model::sessions::SshSessionTarget {
                 host_id,
                 working_directory: None,
                 command: None,
@@ -313,8 +313,8 @@ fn terminal_tab_title_uses_localized_default_and_explicit_host_alias() {
 /// @author kongweiguang
 #[test]
 fn localized_local_tab_title_keeps_shell_pane_title() {
-    let target = kerminal_domain::sessions::SessionTarget::Local(
-        kerminal_domain::sessions::LocalSessionTarget {
+    let target = kerminal_core::model::sessions::SessionTarget::Local(
+        kerminal_core::model::sessions::LocalSessionTarget {
             program: OsString::from("pwsh.exe"),
             args: Vec::new(),
             working_directory: None,
@@ -859,11 +859,11 @@ fn transient_file_retry_keeps_the_original_endpoint() {
     let tab_id = TabId::new();
     let mut tab = local_workspace_file(tab_id.clone(), WorkspaceFileAccess::Editable);
     if let WorkspaceSessionTab::WorkspaceFile { source, .. } = &mut tab {
-        *source = kerminal_application::workspace::WorkspaceFileSource::Container;
+        *source = kerminal_core::workspace::WorkspaceFileSource::Container;
     }
     let endpoint = FileEndpoint::Container {
         host_id: None,
-        runtime: kerminal_domain::files::ContainerRuntime::Docker,
+        runtime: kerminal_core::model::files::ContainerRuntime::Docker,
         container_id: "ephemeral-container".to_owned(),
         path: RemotePath::parse("/etc/app.txt").expect("fixture path"),
     };

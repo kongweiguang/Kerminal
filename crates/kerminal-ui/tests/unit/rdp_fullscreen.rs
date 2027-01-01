@@ -15,7 +15,11 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol},
+    identity::{HostId, TabId},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CredentialResolver, HostConnectionRepository, ResolvedCredential,
@@ -26,10 +30,6 @@ use kerminal_application::{
         },
     },
     workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab},
-};
-use kerminal_domain::{
-    connections::{CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol},
-    identity::{HostId, TabId},
 };
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -180,7 +180,7 @@ fn fixture(
             services.hosts = None;
             services
                 .with_plugins(Arc::new(
-                    kerminal_application::plugins::PluginRegistry::builtin().unwrap(),
+                    kerminal_core::plugins::PluginRegistry::builtin().unwrap(),
                 ))
                 .with_rdp_sessions(sessions)
         });

@@ -10,7 +10,12 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::files::{
+    DeleteTargetKind, DirectoryListing, FileEndpoint, FileEntry, FileEntryKind, FilePreview,
+    FileRevision, LineEnding, RemotePath, TextDocument, WriteTextRequest, WriteTextResult,
+    WriteTextStrategy,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         ChannelLane, ConnectionIntent, OpenSftpRequest, RemoteConnectionLease,
@@ -18,11 +23,6 @@ use kerminal_application::{
         management::{HostManagementService, HostSftpOptions},
     },
     files::FileAccessProvider,
-};
-use kerminal_domain::files::{
-    DeleteTargetKind, DirectoryListing, FileEndpoint, FileEntry, FileEntryKind, FilePreview,
-    FileRevision, LineEnding, RemotePath, TextDocument, WriteTextRequest, WriteTextResult,
-    WriteTextStrategy,
 };
 use russh_sftp::{
     client::{Config as SftpClientConfig, RawSftpSession, SftpSession, error::Error as SftpError},
@@ -74,7 +74,7 @@ impl SftpFileProvider {
     /// Open a proprietary SFTP channel on the shared SSH lease, and isolate batch and interactive channels based on their purposes.
     pub(super) async fn open_session(
         &self,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
         lane: ChannelLane,
         cancellation: CancellationToken,
     ) -> AppResult<(SftpSession, RemoteConnectionLease)> {
@@ -90,7 +90,7 @@ impl SftpFileProvider {
     /// @author kongweiguang
     pub(super) async fn open_session_with_config(
         &self,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
         lane: ChannelLane,
         cancellation: CancellationToken,
         config: SftpClientConfig,
@@ -123,7 +123,7 @@ impl SftpFileProvider {
     /// Serially storing the same remote path within the same process prevents overlap between the two editors. The weak reference table does not remain permanently in the history list.
     async fn write_lock(
         &self,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
         path: &RemotePath,
     ) -> OwnedMutexGuard<()> {
         let key = (host_id.as_str().to_owned(), path.as_str().to_owned());
@@ -850,7 +850,7 @@ impl FileAccessProvider for SftpFileProvider {
 /// Extract the connection ID and POSIX path from the remote endpoint, and prevent containers or local paths from accessing SFTP.
 fn remote_endpoint(
     endpoint: &FileEndpoint,
-) -> AppResult<(&kerminal_domain::identity::HostId, &RemotePath)> {
+) -> AppResult<(&kerminal_core::model::identity::HostId, &RemotePath)> {
     match endpoint {
         FileEndpoint::Remote { host_id, path } => Ok((host_id, path)),
         _ => Err(AppError::unsupported("SFTP 文件适配器仅处理远端主机路径")),
@@ -862,7 +862,7 @@ fn remote_endpoint(
 /// @author kongweiguang
 pub(super) fn directory_child_path(path: &RemotePath, name: &str) -> AppResult<RemotePath> {
     path.join_posix_name(name).map_err(|error| match error {
-        kerminal_domain::files::FilePathError::ControlCharacter => {
+        kerminal_core::model::files::FilePathError::ControlCharacter => {
             AppError::unsupported("目录含当前不支持的控制字符名称，请通过其他工具重命名后刷新")
         }
         _ => AppError::infrastructure("SFTP 目录项名称无效"),
@@ -1013,7 +1013,7 @@ async fn read_file_bounded(
     expected_size: u64,
     cancellation: &CancellationToken,
 ) -> AppResult<Vec<u8>> {
-    if expected_size > kerminal_application::files::MAX_TEXT_FILE_READ_BYTES as u64 {
+    if expected_size > kerminal_core::files::MAX_TEXT_FILE_READ_BYTES as u64 {
         return Err(AppError::unsupported(
             "大于编辑上限的文件不能做内容级 revision 比对",
         ));

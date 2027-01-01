@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{AppError, AppResult, external_contributions::PreparedPlugin};
+use kerminal_core::{AppError, AppResult, external_contributions::PreparedPlugin};
 use kerminal_plugin_protocol::{
     ConfigurationSchema,
     native::{NativeNode, NativeNodeKind},

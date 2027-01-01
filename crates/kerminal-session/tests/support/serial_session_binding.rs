@@ -3,10 +3,10 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::sessions::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::{
     SerialDebugRegistry, SessionTransportFactory, SessionTransportOpenError,
 };
-use kerminal_domain::identity::SessionId;
 
 /// Only one real serial port test transport is delivered to the SessionManager at a time. This ensures that the connection is established based on the resource name, rather than the device name.
 struct SingleSerialFactory(Mutex<Option<SessionTransport>>);
@@ -18,8 +18,8 @@ impl SessionTransportFactory for SingleSerialFactory {
     /// @author kongweiguang
     async fn open(
         &self,
-        _: &kerminal_domain::sessions::SessionTarget,
-        _: kerminal_domain::sessions::TerminalSize,
+        _: &kerminal_core::model::sessions::SessionTarget,
+        _: kerminal_core::model::sessions::TerminalSize,
         _: tokio_util::sync::CancellationToken,
     ) -> Result<SessionTransport, SessionTransportOpenError> {
         self.0
@@ -35,11 +35,11 @@ impl SessionTransportFactory for SingleSerialFactory {
 /// @author kongweiguang
 #[tokio::test]
 async fn manager_publishes_and_removes_serial_session_binding() {
-    use kerminal_application::sessions::{CreateSessionRequest, SessionService};
-    use kerminal_domain::{
+    use kerminal_core::model::{
         identity::{PaneId, TabId},
         sessions::{SerialSessionTarget, SessionOwner, SessionTarget, TerminalSize},
     };
+    use kerminal_core::sessions::{CreateSessionRequest, SessionService};
     use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
     let (transport, peer, registry, _) = mock_session(None, None);
     let manager = SessionManager::new(

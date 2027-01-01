@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::WindowAppearance;
-use kerminal_application::preferences::{AppColorScheme, ThemeMode};
+use kerminal_core::preferences::{AppColorScheme, ThemeMode};
 
 use super::PaneSurfaceStyle;
 use crate::theme::ThemeTokens;

@@ -12,7 +12,7 @@ use gpui_kit::{
     Entity, VisualTestContext,
     component::{Colorize as _, color_picker::ColorPickerState},
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     preferences::{
         TerminalKeywordHighlightStyle,

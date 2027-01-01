@@ -3,11 +3,11 @@
 //! @author kongweiguang
 #![cfg(windows)]
 
-use kerminal_application::sessions::{SessionTransport, SessionTransportFactory};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::SessionId,
     sessions::{LocalSessionTarget, SessionTarget, TerminalSize},
 };
+use kerminal_core::sessions::{SessionTransport, SessionTransportFactory};
 use kerminal_session::local_pty::LocalPtySessionTransportFactory;
 use kerminal_terminal::{
     ShellIntegrationMarker, TerminalEngine, TerminalLimits,
@@ -199,7 +199,7 @@ fn start_reader(
     Writer,
     mpsc::UnboundedReceiver<Observation>,
     tokio::task::JoinHandle<()>,
-    Arc<dyn kerminal_application::sessions::SessionTransportControl>,
+    Arc<dyn kerminal_core::sessions::SessionTransportControl>,
 ) {
     let mut reader = transport.reader;
     let control = transport.control;

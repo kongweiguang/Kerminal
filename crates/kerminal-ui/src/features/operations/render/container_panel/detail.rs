@@ -13,7 +13,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_domain::operations::{
+use kerminal_core::model::operations::{
     ContainerAction, ContainerStats, ContainerStatus, ContainerTarget,
 };
 

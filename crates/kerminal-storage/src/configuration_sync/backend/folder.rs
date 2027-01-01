@@ -14,7 +14,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use tokio::task;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;

@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::{AppError, PublicErrorCode};
+use kerminal_core::{AppError, PublicErrorCode};
 use std::{
     pin::Pin,
     sync::{

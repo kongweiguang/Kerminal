@@ -4,12 +4,12 @@
 
 use std::{net::SocketAddr, time::Duration};
 
-use kerminal_application::{
+use kerminal_core::model::sessions::{
+    SessionExitStatus, SessionTarget, TelnetSessionTarget, TerminalSize,
+};
+use kerminal_core::{
     AppResult,
     sessions::{SessionTransportControl, SessionTransportFactory},
-};
-use kerminal_domain::sessions::{
-    SessionExitStatus, SessionTarget, TelnetSessionTarget, TerminalSize,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

@@ -20,8 +20,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::commands::SnippetCatalogSection;
-use kerminal_domain::commands::{
+use kerminal_core::commands::SnippetCatalogSection;
+use kerminal_core::model::commands::{
     SnippetCatalogItem, SnippetCatalogOrigin, SnippetPreferenceKey, SnippetScope,
 };
 
@@ -1515,13 +1515,17 @@ impl CommandsView {
             );
         };
         let (target_zh, target_en) = match &info.target {
-            kerminal_domain::sessions::SessionTarget::Local(_) => ("本地终端", "Local terminal"),
-            kerminal_domain::sessions::SessionTarget::Ssh(_) => ("SSH 终端", "SSH terminal"),
-            kerminal_domain::sessions::SessionTarget::Telnet(_) => {
+            kerminal_core::model::sessions::SessionTarget::Local(_) => {
+                ("本地终端", "Local terminal")
+            }
+            kerminal_core::model::sessions::SessionTarget::Ssh(_) => ("SSH 终端", "SSH terminal"),
+            kerminal_core::model::sessions::SessionTarget::Telnet(_) => {
                 ("Telnet 终端", "Telnet terminal")
             }
-            kerminal_domain::sessions::SessionTarget::Serial(_) => ("串口终端", "Serial terminal"),
-            kerminal_domain::sessions::SessionTarget::Container(_) => {
+            kerminal_core::model::sessions::SessionTarget::Serial(_) => {
+                ("串口终端", "Serial terminal")
+            }
+            kerminal_core::model::sessions::SessionTarget::Container(_) => {
                 ("容器终端", "Container terminal")
             }
         };

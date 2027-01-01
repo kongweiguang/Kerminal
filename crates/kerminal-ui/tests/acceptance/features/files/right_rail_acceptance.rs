@@ -6,7 +6,7 @@
 pub(super) mod transfers;
 
 use gpui_kit::{Context, Window};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{DirectoryListing, FileEndpoint, FileEntryKind},
     identity::HostId,
 };

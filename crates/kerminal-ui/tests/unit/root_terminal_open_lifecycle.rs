@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::{SessionLifecycle, SessionOwner},
 };

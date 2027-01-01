@@ -10,8 +10,8 @@ use super::super::super::state::{
 use super::super::localized_text;
 use crate::theme::ThemeTokens;
 use gpui_kit::{Hsla, IntoElement, SharedString, div, prelude::*};
-use kerminal_domain::identity::HostId;
-use kerminal_domain::operations::{
+use kerminal_core::model::identity::HostId;
+use kerminal_core::model::operations::{
     ContainerRuntime, DiskSnapshot, MemorySnapshot, ProcessSnapshot, ServerInfoProbeFailure,
     ServerInfoProbeStatus, ServerInfoSnapshot, ServerInfoTarget,
 };

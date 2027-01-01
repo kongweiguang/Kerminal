@@ -12,7 +12,7 @@ use gpui_kit::{
     AnyElement, App, Bounds, Corners, IntoElement, ObjectFit, Pixels, RenderImage, Resource,
     SharedString, TextAlign, Window, canvas, div, fill, point, prelude::*, px, size,
 };
-use kerminal_application::preferences::{BackgroundFit, SettingsSnapshot};
+use kerminal_core::preferences::{BackgroundFit, SettingsSnapshot};
 
 use crate::theme::ThemeTokens;
 

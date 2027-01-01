@@ -63,11 +63,11 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Context, Entity, Styled as _, TitlebarOptions,
     WindowBackgroundAppearance, WindowOptions, component::TitleBar,
 };
-use kerminal_application::{
+use kerminal_core::model::{files::FileEndpoint, identity::HostId};
+use kerminal_core::{
     AppResult,
     preferences::{ThemeMode, settings::ToolRailToolId},
 };
-use kerminal_domain::{files::FileEndpoint, identity::HostId};
 use kerminal_ui::RootView;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

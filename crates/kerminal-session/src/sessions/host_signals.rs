@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::sessions::TerminalHostSignal;
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::TerminalHostSignal;
 use kerminal_terminal::TerminalHostEvent;
 use tokio::{
     sync::{Notify, broadcast},

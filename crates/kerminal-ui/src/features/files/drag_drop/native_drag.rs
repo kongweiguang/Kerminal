@@ -16,7 +16,8 @@ use gpui_kit::{
     ExternalFileDescriptor, ExternalFileDragOutcome, ExternalFileDragOwner, FileDragPaths,
     PreparedExternalFileDrag,
 };
-use kerminal_application::{
+use kerminal_core::model::files::{FileEndpoint, FileEntryKind, TransferKind};
+use kerminal_core::{
     ApplicationTaskExecutor, PublicErrorCode,
     files::{
         FileService,
@@ -25,7 +26,6 @@ use kerminal_application::{
     },
     transfers::{TransferOrigin, TransferService},
 };
-use kerminal_domain::files::{FileEndpoint, FileEntryKind, TransferKind};
 use tokio_util::sync::CancellationToken;
 
 use super::super::{FilesPane, endpoint_name, localized_error, valid_item_name};

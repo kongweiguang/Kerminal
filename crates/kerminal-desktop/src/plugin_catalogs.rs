@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use kerminal_application::{AppResult, external_contributions::PreparedPlugin};
+use kerminal_core::{AppResult, external_contributions::PreparedPlugin};
 
 pub(crate) use kerminal_storage::plugin_catalogs::{
     PluginCatalogs, builtin_catalogs, offline_catalogs, validate_host_catalog,
@@ -32,7 +32,7 @@ pub(crate) fn catalogs_for_plugins_inner(
 ) -> AppResult<PluginCatalogs> {
     #[cfg(all(feature = "acceptance-metrics", feature = "right-rail-acceptance"))]
     let extra_content = if host_list {
-        use kerminal_application::{
+        use kerminal_core::{
             AppError,
             plugins::{BUILTIN_PROVIDER_ID, ContentDescriptor, ContentTypeId, PluginId},
         };

@@ -2,12 +2,12 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::connections::host_types::{BuiltinHostOpenIntent, PluginHostOpenIntent};
-use kerminal_application::connections::management::{
+use kerminal_core::connections::host_types::{BuiltinHostOpenIntent, PluginHostOpenIntent};
+use kerminal_core::connections::management::{
     HostAuthenticationMode, HostGroup, HostGroupSnapshot, HostRouteSettings, HostSftpOptions,
     HostTerminalOptions, ManagedHost, RdpDisplayOptions,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{CredentialRef, HostEndpoint, RemoteProtocol, SshAuthentication},
     files::FileEndpoint,
     identity::HostId,
@@ -38,7 +38,7 @@ use super::{
 /// @author kongweiguang
 #[test]
 fn no_auth_save_gate_allows_no_secret_while_blank_password_is_blocked() {
-    use kerminal_application::connections::management::HostCredentialChange;
+    use kerminal_core::connections::management::HostCredentialChange;
 
     let host = managed_host_snapshot(HostId::new(), "no-auth", "revision");
     let mut draft = host_draft_from_managed_host(&host);
@@ -66,7 +66,7 @@ fn no_auth_save_gate_allows_no_secret_while_blank_password_is_blocked() {
         super::host_authentication_save_issue(
             &draft,
             &[HostCredentialChange::Clear {
-                slot: kerminal_application::connections::management::HostCredentialSlot::TargetPassword,
+                slot: kerminal_core::connections::management::HostCredentialSlot::TargetPassword,
             }],
         ),
         Some("密码认证需要输入新口令或保留已有 vault 凭据。")
@@ -77,7 +77,7 @@ fn no_auth_save_gate_allows_no_secret_while_blank_password_is_blocked() {
 /// @author kongweiguang
 #[test]
 fn private_key_save_accepts_paste_and_rejects_cleared_saved_material() {
-    use kerminal_application::connections::{
+    use kerminal_core::connections::{
         credentials::SecretValue,
         management::{HostCredentialChange, HostCredentialSlot},
     };
@@ -784,7 +784,7 @@ fn unknown_host_save_with_replaced_credential_requires_adoption() {
         candidate,
         baseline_revision: Some(baseline.revision),
         credential_changes: vec![(
-            kerminal_application::connections::management::HostCredentialSlot::TargetPassword,
+            kerminal_core::connections::management::HostCredentialSlot::TargetPassword,
             HostCredentialRecoveryAction::Replace,
         )],
         credential_cleanup: None,
@@ -1257,14 +1257,14 @@ fn group_deletion_waits_for_fresh_reload_when_cache_is_stale(app: &mut TestAppCo
     use std::sync::Arc;
 
     use async_trait::async_trait;
-    use kerminal_application::{
+    use kerminal_core::model::preferences::{ConfigurationMode, ConfigurationRecoveryState};
+    use kerminal_core::{
         AppError, AppResult, ApplicationTaskExecutor,
         connections::management::{
             HostDocumentRevision, HostDraft, HostGroupDeletionReceipt, HostGroupDraft,
             HostManagementRepository, HostManagementService,
         },
     };
-    use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
 
     struct VersionedGroupRepo {
         hosts: Vec<ManagedHost>,
@@ -1398,14 +1398,14 @@ fn pending_delete_lookup_waits_for_queued_reload_and_guards_mutations(app: &mut 
     };
 
     use async_trait::async_trait;
-    use kerminal_application::{
+    use kerminal_core::model::preferences::{ConfigurationMode, ConfigurationRecoveryState};
+    use kerminal_core::{
         AppError, AppResult, ApplicationTaskExecutor,
         connections::management::{
             HostDocumentRevision, HostDraft, HostGroupDeletionReceipt, HostGroupDraft,
             HostManagementRepository, HostManagementService,
         },
     };
-    use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
 
     struct StaleThenFreshGroupRepo {
         calls: AtomicUsize,
@@ -1543,23 +1543,22 @@ fn pending_delete_lookup_waits_for_queued_reload_and_guards_mutations(app: &mut 
         // By the way, when local deletion and submission are in progress, a clear status message is provided through the unified cancel_root_confirmation process, and the operation is not canceled.
         panel.update(app, |panel, cx| {
             panel.pending_group_deletion = None;
-            panel.local_hosts.pending_delete =
-                Some(kerminal_application::preferences::VersionedProfile {
-                    profile: kerminal_domain::preferences::TerminalProfile {
-                        id: "local-busy".into(),
-                        name: "本地忙碌".into(),
-                        shell: "pwsh".into(),
-                        args: Vec::new(),
-                        cwd: None,
-                        env: std::collections::BTreeMap::new(),
-                        is_default: false,
-                        sidebar_group_id: None,
-                        sort_order: 0,
-                        created_at: "1".into(),
-                        updated_at: "1".into(),
-                    },
-                    revision: ConfigRevision::from_sha256("rev-local".into()),
-                });
+            panel.local_hosts.pending_delete = Some(kerminal_core::preferences::VersionedProfile {
+                profile: kerminal_core::model::preferences::TerminalProfile {
+                    id: "local-busy".into(),
+                    name: "本地忙碌".into(),
+                    shell: "pwsh".into(),
+                    args: Vec::new(),
+                    cwd: None,
+                    env: std::collections::BTreeMap::new(),
+                    is_default: false,
+                    sidebar_group_id: None,
+                    sort_order: 0,
+                    created_at: "1".into(),
+                    updated_at: "1".into(),
+                },
+                revision: ConfigRevision::from_sha256("rev-local".into()),
+            });
             panel.local_hosts.saving = true;
             panel.status = None;
             panel.cancel_root_confirmation(window, cx);

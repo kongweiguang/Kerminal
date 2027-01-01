@@ -248,8 +248,7 @@ impl SessionManager {
                     match &recovery_result {
                         Ok(_) => self.host_reconnect_coordinator.record_auto_success(host_id),
                         Err(error)
-                            if error.public_code()
-                                != kerminal_application::PublicErrorCode::Cancelled =>
+                            if error.public_code() != kerminal_core::PublicErrorCode::Cancelled =>
                         {
                             // Except for active cancellation, authentication failures, changes in host
                             // keys, network timeouts, etc. will all trigger the shared host cooling
@@ -319,8 +318,8 @@ impl SessionManager {
                         if error.is_retryable_remote_disconnect()
                             || matches!(
                                 error.public_code(),
-                                kerminal_application::PublicErrorCode::Timeout
-                                    | kerminal_application::PublicErrorCode::Infrastructure
+                                kerminal_core::PublicErrorCode::Timeout
+                                    | kerminal_core::PublicErrorCode::Infrastructure
                             ) =>
                     {
                         tracing::debug!(
@@ -344,7 +343,7 @@ impl SessionManager {
                             code = error.public_code().as_str(),
                             "automatic reconnect stopped after a non-retryable failure"
                         );
-                        if error.public_code() != kerminal_application::PublicErrorCode::Cancelled {
+                        if error.public_code() != kerminal_core::PublicErrorCode::Cancelled {
                             session.auto_reconnect.lock().await.last_error =
                                 Some(error.public_message().to_owned());
                         }

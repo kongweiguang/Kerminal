@@ -21,7 +21,7 @@ use super::{
 #[test]
 fn agent_terminal_cannot_close_or_split_the_central_workspace() {
     use super::{KeybindingAction, SessionOwner, terminal_action_can_target_workspace};
-    use kerminal_domain::identity::{AgentSessionId, PaneId, TabId};
+    use kerminal_core::model::identity::{AgentSessionId, PaneId, TabId};
 
     let agent = SessionOwner::Agent {
         agent_session_id: AgentSessionId::parse("agent-test").unwrap(),
@@ -52,7 +52,7 @@ fn agent_terminal_cannot_close_or_split_the_central_workspace() {
 /// @author kongweiguang
 #[test]
 fn configured_paste_replaces_the_previous_terminal_shortcut() {
-    let mut settings = kerminal_application::preferences::SettingsSnapshot::default();
+    let mut settings = kerminal_core::preferences::SettingsSnapshot::default();
     let paste = settings
         .keybindings
         .iter_mut()
@@ -97,7 +97,7 @@ fn configured_paste_replaces_the_previous_terminal_shortcut() {
 /// @author kongweiguang
 #[test]
 fn character_preference_keeps_altgr_in_the_terminal_input_path() {
-    let mut settings = kerminal_application::preferences::SettingsSnapshot::default();
+    let mut settings = kerminal_core::preferences::SettingsSnapshot::default();
     let binding = settings
         .keybindings
         .iter_mut()
@@ -137,7 +137,7 @@ fn character_preference_keeps_altgr_in_the_terminal_input_path() {
 /// @author kongweiguang
 #[test]
 fn consumed_terminal_shortcut_repeats_are_swallowed_until_key_release() {
-    let mut settings = kerminal_application::preferences::SettingsSnapshot::default();
+    let mut settings = kerminal_core::preferences::SettingsSnapshot::default();
     let paste = settings
         .keybindings
         .iter_mut()
@@ -192,7 +192,7 @@ fn consumed_terminal_shortcut_repeats_are_swallowed_until_key_release() {
 /// @author kongweiguang
 #[test]
 fn terminal_shortcut_repeat_tracking_is_reset_by_focus_and_configuration() {
-    let settings = kerminal_application::preferences::SettingsSnapshot::default();
+    let settings = kerminal_core::preferences::SettingsSnapshot::default();
     let key = Keystroke::parse("ctrl-shift-v").unwrap();
     let event = KeyDownEvent {
         keystroke: key.clone(),
@@ -552,7 +552,7 @@ fn windows_ctrl_shift_v_is_an_exact_paste_fallback() {
         );
     }
 
-    let mut settings = kerminal_application::preferences::SettingsSnapshot::default();
+    let mut settings = kerminal_core::preferences::SettingsSnapshot::default();
     let search = settings
         .keybindings
         .iter_mut()
@@ -578,7 +578,7 @@ fn shift_insert_pastes_alongside_the_configured_default() {
     use super::keybindings::{KeybindingDispatch, RootKeybindingRuntime};
     use crate::keybindings::KeybindingAction;
 
-    let settings = kerminal_application::preferences::SettingsSnapshot::default();
+    let settings = kerminal_core::preferences::SettingsSnapshot::default();
     let mut runtime = RootKeybindingRuntime::default();
     runtime.update(&settings.keybindings);
     let default_paste = if cfg!(target_os = "macos") {
@@ -669,7 +669,7 @@ fn configured_shortcuts_take_priority_over_shift_insert_paste() {
     use super::keybindings::{KeybindingDispatch, RootKeybindingRuntime};
     use crate::keybindings::KeybindingAction;
 
-    let mut settings = kerminal_application::preferences::SettingsSnapshot::default();
+    let mut settings = kerminal_core::preferences::SettingsSnapshot::default();
     let shift_insert = key_down("shift-insert");
     let ctrl_k = key_down("ctrl-k");
     let mut runtime = RootKeybindingRuntime::default();
@@ -711,10 +711,8 @@ fn configured_shortcuts_take_priority_over_shift_insert_paste() {
 ///
 /// @author kongweiguang
 #[cfg(not(target_os = "macos"))]
-fn settings_with_terminal_paste(
-    sequence: &str,
-) -> kerminal_application::preferences::SettingsSnapshot {
-    let mut settings = kerminal_application::preferences::SettingsSnapshot::default();
+fn settings_with_terminal_paste(sequence: &str) -> kerminal_core::preferences::SettingsSnapshot {
+    let mut settings = kerminal_core::preferences::SettingsSnapshot::default();
     let paste = settings
         .keybindings
         .iter_mut()
@@ -734,7 +732,7 @@ fn settings_with_terminal_paste(
 fn configured_ctrl_insert_precedes_the_default_copy_gesture() {
     let event = key_down("ctrl-insert");
     let mut runtime = super::keybindings::RootKeybindingRuntime::default();
-    runtime.update(&kerminal_application::preferences::SettingsSnapshot::default().keybindings);
+    runtime.update(&kerminal_core::preferences::SettingsSnapshot::default().keybindings);
     let unconfigured =
         resolve_ctrl_insert_override(&mut runtime, TerminalKey::Insert, &event, false);
     assert_eq!(

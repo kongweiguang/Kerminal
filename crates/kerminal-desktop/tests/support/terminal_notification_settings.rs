@@ -5,7 +5,11 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::SessionId,
+    preferences::{ConfigurationMode, ConfigurationRecoveryState},
+};
+use kerminal_core::{
     AppResult,
     configuration_changes::{
         ConfigurationChangeEvent, ConfigurationChangeRepository, ConfigurationChangeService,
@@ -15,10 +19,6 @@ use kerminal_application::{
         NotificationPayload, NotificationPort, WindowVisibility,
     },
     preferences::{PreferencesService, settings::TerminalBellMode},
-};
-use kerminal_domain::{
-    identity::SessionId,
-    preferences::{ConfigurationMode, ConfigurationRecoveryState},
 };
 use kerminal_storage::configuration::ConfigurationStore;
 use tokio::{
@@ -40,11 +40,11 @@ async fn initial_runtime_settings(
     preferences: &PreferencesService,
     writable: bool,
 ) -> AppResult<(
-    kerminal_application::preferences::settings::ExternalLaunchSettings,
-    kerminal_application::preferences::settings::DesktopNotificationSettings,
-    Option<kerminal_application::preferences::settings::TerminalSettings>,
+    kerminal_core::preferences::settings::ExternalLaunchSettings,
+    kerminal_core::preferences::settings::DesktopNotificationSettings,
+    Option<kerminal_core::preferences::settings::TerminalSettings>,
     kerminal_ops::commands::RemoteSuggestionPolicy,
-    kerminal_application::preferences::settings::SftpPerformanceSettings,
+    kerminal_core::preferences::settings::SftpPerformanceSettings,
     bool,
 )> {
     Ok(load_initial_runtime_settings(preferences, writable).await.0)

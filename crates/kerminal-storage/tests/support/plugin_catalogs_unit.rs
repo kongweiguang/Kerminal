@@ -187,8 +187,8 @@ fn broken_external_plugin_falls_back_to_builtins_without_writes() {
 fn external_catalogs_use_authoritative_host_api_version() {
     use std::{collections::BTreeMap, sync::Arc};
 
-    use kerminal_application::external_contributions::PreparedPlugin;
-    use kerminal_domain::plugins::{PluginId as ExternalPluginId, PluginVersion};
+    use kerminal_core::external_contributions::PreparedPlugin;
+    use kerminal_core::model::plugins::{PluginId as ExternalPluginId, PluginVersion};
     use kerminal_plugin_protocol::{ManifestPolicy, ValidatedPackage, parse_manifest};
     use serde_json::json;
 

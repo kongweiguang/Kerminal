@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use kerminal_application::{
+use kerminal_core::model::{identity::HostId, sessions::SessionOwner};
+use kerminal_core::{
     preferences::settings::ToolRailToolId, sessions::UiSessionBinding,
     workspace::WorkspaceTargetRef,
 };
-use kerminal_domain::{identity::HostId, sessions::SessionOwner};
 
 use super::RootView;
 

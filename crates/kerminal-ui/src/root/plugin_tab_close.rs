@@ -23,8 +23,7 @@ impl RootView {
             .plugin_tab_close_deadlines
             .entry(tab_id.clone())
             .or_insert_with(|| {
-                std::time::Instant::now()
-                    + kerminal_application::sessions::DEFAULT_SESSION_CLOSE_BUDGET
+                std::time::Instant::now() + kerminal_core::sessions::DEFAULT_SESSION_CLOSE_BUDGET
             })
     }
 
@@ -92,11 +91,7 @@ impl RootView {
             cx.spawn(async move |this, cx| {
                 let result = executor
                     .run(move |_| {
-                        kerminal_application::executor::await_until(
-                            deadline,
-                            "关闭标签工具",
-                            future,
-                        )
+                        kerminal_core::executor::await_until(deadline, "关闭标签工具", future)
                     })
                     .await;
                 let _ = this.update(cx, |root, cx| {

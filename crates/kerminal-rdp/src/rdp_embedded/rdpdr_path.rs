@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 /// The parsed path only contains ordinary names; absolute paths, device paths, and parent directories cannot be used for subsequent operations.
 #[derive(Clone, Debug, Eq, PartialEq)]

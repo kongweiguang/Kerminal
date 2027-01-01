@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::Context;
-use kerminal_application::{
+use kerminal_core::model::preferences::{ConfigRevision, ConfigurationMode};
+use kerminal_core::{
     PublicErrorCode,
     preferences::{AgentLauncherSettings, SettingsSnapshot, VersionedSettings},
 };
-use kerminal_domain::preferences::{ConfigRevision, ConfigurationMode};
 
 use crate::features::preferences::{DraftStatus, validate_settings};
 
@@ -428,7 +428,7 @@ impl PreferencesPanel {
     /// @author kongweiguang
     fn finish_agent_launcher_readback(
         &mut self,
-        result: Result<VersionedSettings, kerminal_application::AppError>,
+        result: Result<VersionedSettings, kerminal_core::AppError>,
         generation: u64,
         window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,

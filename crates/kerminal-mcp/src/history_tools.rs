@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::AppError;
-use kerminal_domain::{
+use kerminal_core::AppError;
+use kerminal_core::model::{
     commands::{
         CommandHistoryEntry, CommandHistoryListRequest, CommandHistorySource, CommandHistoryTarget,
     },

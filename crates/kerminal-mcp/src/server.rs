@@ -20,10 +20,10 @@ use axum::{
     response::{IntoResponse, Response},
     serve,
 };
-use kerminal_application::{
+use kerminal_core::model::{agents::agent_mcp_endpoint, identity::AgentSessionId};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode, agents::AgentService, mcp_runtime::McpAccessToken,
 };
-use kerminal_domain::{agents::agent_mcp_endpoint, identity::AgentSessionId};
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig,
     session::{SessionManager, local::LocalSessionManager},
@@ -504,9 +504,9 @@ async fn inject_agent_session_scope(
                 return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
             }
         };
-        if session.session.status != kerminal_domain::agents::AgentSessionStatus::Active
+        if session.session.status != kerminal_core::model::agents::AgentSessionStatus::Active
             || !session.terminal.as_ref().is_some_and(|terminal| {
-                terminal.lifecycle == kerminal_domain::sessions::SessionLifecycle::Running
+                terminal.lifecycle == kerminal_core::model::sessions::SessionLifecycle::Running
             })
         {
             return axum::http::StatusCode::CONFLICT.into_response();

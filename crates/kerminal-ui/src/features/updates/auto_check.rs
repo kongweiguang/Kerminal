@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use gpui_kit::Context;
-use kerminal_application::updates::UpdateAvailability;
+use kerminal_core::updates::UpdateAvailability;
 
 use super::UpdatesPanel;
 

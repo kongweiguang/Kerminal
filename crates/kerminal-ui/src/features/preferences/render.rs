@@ -14,7 +14,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
+use kerminal_core::model::preferences::{ConfigurationMode, ConfigurationRecoveryState};
 
 use crate::primitives::ModalBoundary;
 use crate::theme::ThemeTokens;
@@ -59,7 +59,7 @@ pub(super) struct NavigationSearchSelection {
 ///
 /// @author kongweiguang
 fn matching_navigation_targets(
-    settings: Option<&kerminal_application::preferences::SettingsSnapshot>,
+    settings: Option<&kerminal_core::preferences::SettingsSnapshot>,
     mcp_runtime_available: bool,
     query: &str,
 ) -> Vec<NavigationTarget> {
@@ -92,7 +92,7 @@ pub(super) fn resolve_navigation_search_selection(
     query: &str,
     current_section: PreferencesSection,
     current_target: Option<&str>,
-    settings: Option<&kerminal_application::preferences::SettingsSnapshot>,
+    settings: Option<&kerminal_core::preferences::SettingsSnapshot>,
     mcp_runtime_available: bool,
 ) -> NavigationSearchSelection {
     if query.trim().is_empty() {
@@ -245,7 +245,7 @@ fn navigation_group_heading(section: PreferencesSection) -> (u8, gpui_kit::Share
 ///
 /// @author kongweiguang
 fn navigation_targets(
-    _settings: Option<&kerminal_application::preferences::SettingsSnapshot>,
+    _settings: Option<&kerminal_core::preferences::SettingsSnapshot>,
     mcp_runtime_available: bool,
 ) -> Vec<NavigationTarget> {
     let _ = mcp_runtime_available;

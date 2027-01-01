@@ -13,7 +13,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::commands::{SnippetDefaultAction, SnippetPreferenceKey};
+use kerminal_core::model::commands::{SnippetDefaultAction, SnippetPreferenceKey};
 use zeroize::Zeroize;
 
 use crate::theme::ThemeTokens;
@@ -250,7 +250,7 @@ impl CommandsView {
                                         )
                                         .when(
                                             key.origin
-                                                == kerminal_domain::commands::SnippetCatalogOrigin::Builtin,
+                                                == kerminal_core::model::commands::SnippetCatalogOrigin::Builtin,
                                             |actions| {
                                                 let save_label = if builtin_reconciling {
                                                     crate::locale::text(
@@ -311,7 +311,7 @@ impl CommandsView {
                                         )
                                         .when(
                                             key.origin
-                                                == kerminal_domain::commands::SnippetCatalogOrigin::User,
+                                                == kerminal_core::model::commands::SnippetCatalogOrigin::User,
                                             |actions| {
                                                 actions
                                                     .child(
@@ -472,8 +472,8 @@ impl CommandsView {
 /// @author kongweiguang
 fn preview_origin(key: &SnippetPreferenceKey) -> &'static str {
     match key.origin {
-        kerminal_domain::commands::SnippetCatalogOrigin::Builtin => "builtin",
-        kerminal_domain::commands::SnippetCatalogOrigin::User => "user",
+        kerminal_core::model::commands::SnippetCatalogOrigin::Builtin => "builtin",
+        kerminal_core::model::commands::SnippetCatalogOrigin::User => "user",
     }
 }
 

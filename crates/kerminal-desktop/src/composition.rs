@@ -8,7 +8,8 @@ use std::{sync::Arc, time::Duration};
 
 use crate::session_log_runtime::SessionLogRuntime;
 use kerminal_agent::AgentSessionService;
-use kerminal_application::{
+use kerminal_core::model::{files::FileEndpoint, preferences::ConfigurationMode};
+use kerminal_core::{
     AppError, AppResult, SessionService,
     agents::AgentService,
     commands::{
@@ -57,7 +58,6 @@ use kerminal_application::{
     updates::UpdateService,
     workspace::{WorkspaceService, WorkspaceSessionRepository, WorkspaceSessionService},
 };
-use kerminal_domain::{files::FileEndpoint, preferences::ConfigurationMode};
 use kerminal_files::{
     JsonFileBookmarkRepository, JsonTransferRecoveryRepository, LocalFileProvider,
     SftpFileProvider, SftpTransferBackend,
@@ -484,7 +484,7 @@ impl DesktopComposition {
             TelnetSessionTransportFactory::new(TelnetRuntimeConfig::default())?,
         );
         let serial_factory = SerialSessionTransportFactory::new(SerialRuntimeConfig::default())?;
-        let serial_debug: Arc<dyn kerminal_application::sessions::SerialDebugRegistry> =
+        let serial_debug: Arc<dyn kerminal_core::sessions::SerialDebugRegistry> =
             Arc::new(serial_factory.registry());
         let serial_transport: Arc<dyn SessionTransportFactory> = Arc::new(serial_factory);
         let container_transport: Arc<dyn SessionTransportFactory> = Arc::new(

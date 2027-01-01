@@ -9,7 +9,7 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use hmac::{Hmac, KeyInit, Mac};
-use kerminal_application::{AppError, AppResult, configuration_sync::S3BackendConfig};
+use kerminal_core::{AppError, AppResult, configuration_sync::S3BackendConfig};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use reqwest::{
     Client, Method, StatusCode,

@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     rems,
 };
-use kerminal_application::connections::rdp_session::RdpSessionPhase;
+use kerminal_core::connections::rdp_session::RdpSessionPhase;
 
 use super::{
     toolbar_controls::{

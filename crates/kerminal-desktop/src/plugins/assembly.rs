@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         host_types::{ExternalHostProvider, HostConfigurationCatalog, HostTypeProvider},
@@ -196,7 +196,7 @@ impl DesktopPlugins {
                             Ok(_) => {}
                             Err(error)
                                 if error.public_code()
-                                    == kerminal_application::PublicErrorCode::NotFound => {}
+                                    == kerminal_core::PublicErrorCode::NotFound => {}
                             Err(error) => {
                                 tracing::warn!(event = "PLUGIN_SETTINGS_LOOKUP_FAILED", plugin = %plugin, code = error.public_code().as_str());
                             }

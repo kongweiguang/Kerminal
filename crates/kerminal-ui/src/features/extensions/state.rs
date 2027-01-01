@@ -9,12 +9,12 @@
 use crate::plugins::tools::ToolIcon;
 use crate::theme::ThemeTokens;
 use gpui_kit::{Hsla, SharedString, assets::IconName};
-use kerminal_application::extensions::{
+use kerminal_core::extensions::{
     CatalogIdentity, CatalogPlugin, CatalogSelection, DropInInspection, ExtensionChange,
     ExtensionIcon, ExtensionsOverview, InstallProgress, InstalledPluginView,
     LocalPackageInspection, PendingPluginOperation,
 };
-use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
+use kerminal_core::model::plugins::{PluginId, PluginInstallStatus};
 use kerminal_plugin_protocol::Platform;
 use std::{path::PathBuf, sync::Arc};
 

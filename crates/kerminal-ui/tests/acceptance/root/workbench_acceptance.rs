@@ -5,12 +5,12 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::Context;
-use kerminal_application::workspace::WorkspaceTargetRef;
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::AgentTargetBinding,
     identity::{HostId, PaneId, SessionId, TabId},
     sessions::SessionTarget,
 };
+use kerminal_core::workspace::WorkspaceTargetRef;
 
 use crate::features::workspace_controller::{
     WorkspacePersistenceState, WorkspaceResourceOperation,

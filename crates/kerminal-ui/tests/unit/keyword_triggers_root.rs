@@ -6,17 +6,17 @@ use super::{
     KeywordResultContext, KeywordScreenIdentity, KeywordScreenWatermark, KeywordSession,
     KeywordSnapshotDisposition, keyword_notification_screen_is_current, snapshot_binding_is_stale,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::RemoteShellDialect,
+    identity::{PaneId, SessionId, TabId},
+    sessions::{SessionOwner, TerminalSize},
+};
+use kerminal_core::{
     preferences::{
         TerminalKeywordHighlightRule, TerminalKeywordHighlightSettings,
         settings::TerminalKeywordTriggerAction,
     },
     sessions::{TerminalCommandAvailability, TerminalCommandContext, UiSessionBinding},
-};
-use kerminal_domain::{
-    connections::RemoteShellDialect,
-    identity::{PaneId, SessionId, TabId},
-    sessions::{SessionOwner, TerminalSize},
 };
 use kerminal_terminal::{
     TerminalEngine, TerminalLimits,

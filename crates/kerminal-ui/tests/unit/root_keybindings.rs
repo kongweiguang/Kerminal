@@ -5,7 +5,7 @@
 use super::{KeybindingDispatch, KeybindingFocusScope, RootKeybindingRuntime, context_stack};
 use crate::keybindings::KeybindingContext;
 use gpui_kit::Keystroke;
-use kerminal_application::preferences::{KeybindingPreference, KeybindingScope};
+use kerminal_core::preferences::{KeybindingPreference, KeybindingScope};
 
 /// Use fixed-configured settings to generate compiler inputs, ensuring that tests do not need to access user directories or rely on platform-specific settings.
 ///

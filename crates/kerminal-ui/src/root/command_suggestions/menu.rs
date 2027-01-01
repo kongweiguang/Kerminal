@@ -13,8 +13,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::sessions::ShellEditingUnavailableReason;
-use kerminal_domain::commands::{CommandSuggestionCandidate, SuggestionProviderKind};
+use kerminal_core::model::commands::{CommandSuggestionCandidate, SuggestionProviderKind};
+use kerminal_core::sessions::ShellEditingUnavailableReason;
 
 use super::TerminalSuggestionQueryState;
 use crate::theme::ThemeTokens;
@@ -403,7 +403,7 @@ impl TerminalCommandSuggestionMenu {
                         candidate.id,
                     );
                     let title_color = if sensitivity
-                        == kerminal_domain::commands::CommandSuggestionSensitivity::Dangerous
+                        == kerminal_core::model::commands::CommandSuggestionSensitivity::Dangerous
                     {
                         theme.error
                     } else {
@@ -503,7 +503,7 @@ impl TerminalCommandSuggestionMenu {
                         );
                     }
                     if activation
-                        == kerminal_domain::commands::CommandSuggestionActivation::OpenSnippetPanel
+                        == kerminal_core::model::commands::CommandSuggestionActivation::OpenSnippetPanel
                     {
                         row = row.child(
                             div()

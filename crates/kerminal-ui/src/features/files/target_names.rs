@@ -4,16 +4,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kerminal_application::{
-    AppError, AppResult,
-    connections::management::{HostGroup, HostManagementService, HostSftpOptions},
-    operations::OperationsService,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::RemoteProtocol,
     files::{ContainerRuntime, FileEndpoint},
     identity::HostId,
     operations::{ContainerListQuery, ContainerTarget},
+};
+use kerminal_core::{
+    AppError, AppResult,
+    connections::management::{HostGroup, HostManagementService, HostSftpOptions},
+    operations::OperationsService,
 };
 use tokio_util::sync::CancellationToken;
 

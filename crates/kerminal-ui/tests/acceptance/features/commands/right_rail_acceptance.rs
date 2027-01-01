@@ -5,9 +5,9 @@
 use std::future::Future;
 
 use gpui_kit::{App, Context, Focusable as _, Window};
-use kerminal_application::commands::SnippetCatalogSection;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::commands::{SnippetCatalogOrigin, SnippetPreferenceKey};
+use kerminal_core::commands::SnippetCatalogSection;
+use kerminal_core::model::commands::{SnippetCatalogOrigin, SnippetPreferenceKey};
+use kerminal_core::sessions::UiSessionBinding;
 
 use super::{CommandsSection, CommandsView, snippet_transfer_ui::SnippetImportPhase};
 
@@ -297,7 +297,7 @@ impl CommandsView {
             return Err("验收片段缺少请求的变量".to_owned());
         };
         if field.variable.sensitive
-            || field.variable.kind == kerminal_domain::commands::SnippetVariableKind::Secret
+            || field.variable.kind == kerminal_core::model::commands::SnippetVariableKind::Secret
         {
             return Err("验收不允许填写敏感片段变量".to_owned());
         }

@@ -4,7 +4,7 @@
 
 use crate::theme::{BackgroundMaterialSettings, BackgroundMaterials, ThemeTokens};
 use gpui_kit::{WindowAppearance, WindowBackgroundAppearance};
-use kerminal_application::preferences::{AppColorScheme, ThemeMode, WindowBackdrop};
+use kerminal_core::preferences::{AppColorScheme, ThemeMode, WindowBackdrop};
 
 impl ThemeTokens {
     /// For testing existing components, the default color scheme is used. For production environments, the full color configuration is always applied.
@@ -265,7 +265,7 @@ fn floating_surfaces_keep_content_readable_without_a_backdrop_filter() {
 #[test]
 fn window_background_for_settings_matches_material_projection() {
     use crate::window_background_for_settings;
-    use kerminal_application::preferences::SettingsSnapshot;
+    use kerminal_core::preferences::SettingsSnapshot;
 
     assert_eq!(
         window_background_for_settings(None),

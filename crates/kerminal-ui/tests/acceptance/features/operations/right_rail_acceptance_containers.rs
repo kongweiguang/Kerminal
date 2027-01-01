@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Bounds, Context, Pixels, Window};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::FileEndpoint,
     identity::HostId,
     operations::{ComposeProjectTarget, ContainerAction, ContainerStatus},
@@ -503,7 +503,7 @@ impl OperationsView {
         &self,
         host_id: &HostId,
         fixture_container_name: &str,
-    ) -> Result<Option<&kerminal_domain::operations::ContainerSummary>, String> {
+    ) -> Result<Option<&kerminal_core::model::operations::ContainerSummary>, String> {
         validate_fixture_container_name(fixture_container_name)?;
         if self.busy || !self.right_rail_acceptance_ready(OperationsSection::Containers, host_id)? {
             return Ok(None);
@@ -537,7 +537,7 @@ impl OperationsView {
         &self,
         host_id: &HostId,
         container_id: &str,
-    ) -> Result<Option<&kerminal_domain::operations::ContainerSummary>, String> {
+    ) -> Result<Option<&kerminal_core::model::operations::ContainerSummary>, String> {
         if container_id.trim().is_empty() || self.busy {
             return Ok(None);
         }

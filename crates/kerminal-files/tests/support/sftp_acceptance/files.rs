@@ -8,12 +8,12 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use kerminal_application::{
-    PublicErrorCode, connections::management::HostSftpOptions, files::editor::FileEditorService,
-};
-use kerminal_domain::files::{
+use kerminal_core::model::files::{
     FileEndpoint, FileEntry, FileEntryKind, FileRevision, LineEnding, WriteTextRequest,
     WriteTextStrategy, editor::SaveResolution,
+};
+use kerminal_core::{
+    PublicErrorCode, connections::management::HostSftpOptions, files::editor::FileEditorService,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -22,7 +22,7 @@ use super::{
     remote_child, remote_endpoint, request, require, run_stage, run_transfer, wait_for_terminal,
     write_remote_text,
 };
-use kerminal_domain::files::{ConflictPolicy, TransferKind, TransferStatus};
+use kerminal_core::model::files::{ConflictPolicy, TransferKind, TransferStatus};
 /// Verifies zero-byte files, Unicode names, binary reads, and atomic overwrite through real SFTP transfers.
 ///
 /// @author kongweiguang

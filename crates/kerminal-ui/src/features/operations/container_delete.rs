@@ -13,7 +13,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_domain::operations::{ContainerAction, ContainerTarget};
+use kerminal_core::model::operations::{ContainerAction, ContainerTarget};
 
 use super::{
     OperationsEvent, OperationsView, container_panel::ContainerPanelActionTicket,

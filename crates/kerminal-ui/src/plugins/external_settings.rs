@@ -34,7 +34,8 @@ use gpui_kit::{
 const CHOICE_CONTROL_WIDTH_REMS: f32 = 13.5;
 /// Uniform compact width for external plugin settings inline number inputs (scales with `rem`).
 const NUMBER_CONTROL_WIDTH_REMS: f32 = 8.5;
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginId;
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     executor::ApplicationTaskExecutor,
     plugin_ports::{PluginViewIdentity, PreparedPlugin},
@@ -43,7 +44,6 @@ use kerminal_application::{
         PluginSettingsService, PluginSettingsSnapshot,
     },
 };
-use kerminal_domain::plugins::PluginId;
 use kerminal_plugin_protocol::{ConfigurationSchema, SettingsContribution, ValidatedPackage};
 use serde_json::{Map, Number, Value, json};
 use std::{collections::BTreeMap, sync::Arc};

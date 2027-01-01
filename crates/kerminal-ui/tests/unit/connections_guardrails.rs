@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{AppError, AuthenticationFailureDetail, AuthenticationFailureReason};
+use kerminal_core::{AppError, AuthenticationFailureDetail, AuthenticationFailureReason};
 
 use crate::features::connections::panel::localized_error;
 

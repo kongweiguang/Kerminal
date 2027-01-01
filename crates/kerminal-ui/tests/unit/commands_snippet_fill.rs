@@ -6,9 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use futures::executor::block_on;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_application::{AppError, ApplicationTaskExecutor};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{
         SnippetCatalogItem, SnippetCatalogOrigin, SnippetDefaultAction, SnippetDefinition,
         SnippetRisk, SnippetScope, SnippetVariable, SnippetVariableKind,
@@ -17,6 +15,8 @@ use kerminal_domain::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
+use kerminal_core::{AppError, ApplicationTaskExecutor};
 
 use super::snippet_definition_from_catalog;
 use super::snippet_fill::{

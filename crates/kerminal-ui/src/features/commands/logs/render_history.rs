@@ -20,8 +20,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::commands::CommandHistoryAvailability;
-use kerminal_domain::{
+use kerminal_core::commands::CommandHistoryAvailability;
+use kerminal_core::model::{
     commands::{CommandHistoryEntry, CommandHistorySource},
     identity::HostId,
 };

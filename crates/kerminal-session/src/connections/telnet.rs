@@ -6,15 +6,15 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use justelnet_core::{Core, Event, OptionPolicy};
-use kerminal_application::{
+use kerminal_core::model::sessions::{
+    SessionExitStatus, SessionTarget, TelnetSessionTarget, TerminalSize,
+};
+use kerminal_core::{
     AppError, AppResult,
     sessions::{
         SessionTransport, SessionTransportControl, SessionTransportFactory,
         SessionTransportOpenError,
     },
-};
-use kerminal_domain::sessions::{
-    SessionExitStatus, SessionTarget, TelnetSessionTarget, TerminalSize,
 };
 use tokio::{
     io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},

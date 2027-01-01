@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 const HEADER_BYTES: usize = 20;
 const MAX_DROP_BYTES: usize = 2 * 1024 * 1024;

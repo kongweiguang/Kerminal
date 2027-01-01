@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::operations::ComposeProjectTarget;
+use kerminal_core::model::operations::ComposeProjectTarget;
 
 use crate::{theme::ThemeTokens, ui_button::icon_button};
 

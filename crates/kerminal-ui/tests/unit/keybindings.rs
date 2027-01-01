@@ -10,7 +10,7 @@ use self::keybinding_compiler::{
     KeybindingPlatform,
 };
 use gpui_kit::{KeyContext, Keystroke};
-use kerminal_application::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
+use kerminal_core::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
 
 /// Short bindings are triggered before the “chord” mechanism. Therefore, any declaration must report prefix conflicts within the same scope.
 ///

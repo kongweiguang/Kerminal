@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     SettingsSnapshot, TerminalColorScheme, TerminalCursorStyle, TerminalFontWeight,
     TerminalRightClickBehavior, ThemeMode, settings::TerminalBellMode,
 };
@@ -151,7 +151,7 @@ impl SystemFontPicker {
     /// @author kongweiguang
     fn new(
         owner: Entity<PreferencesPanel>,
-        terminal: &kerminal_application::preferences::TerminalSettings,
+        terminal: &kerminal_core::preferences::TerminalSettings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -655,7 +655,7 @@ impl PreferencesPanel {
                             )),
                     )
                     .children({
-                        type ToggleSetter = fn(&mut kerminal_application::preferences::TerminalSettings, bool);
+                        type ToggleSetter = fn(&mut kerminal_core::preferences::TerminalSettings, bool);
                         let toggles: [(
                             &'static str,
                             SharedString,
@@ -1116,7 +1116,7 @@ fn scheme_picker(
 ///
 /// @author kongweiguang
 fn custom_scheme_picker(
-    terminal: &kerminal_application::preferences::TerminalSettings,
+    terminal: &kerminal_core::preferences::TerminalSettings,
     disabled: bool,
     theme: ThemeTokens,
     cx: &mut Context<PreferencesPanel>,
@@ -1252,7 +1252,7 @@ fn preview_rgb(color: &str) -> Option<u32> {
 /// The font and cursor preview uses the current custom color scheme, rather than continuing to display the old default theme.
 /// @author kongweiguang
 fn custom_preview_colors(
-    terminal: &kerminal_application::preferences::TerminalSettings,
+    terminal: &kerminal_core::preferences::TerminalSettings,
 ) -> Option<TerminalPreviewColors> {
     let id = terminal.custom_color_scheme_id.as_deref()?;
     let scheme = terminal
@@ -1415,7 +1415,7 @@ fn set_font_weight(settings: &mut SettingsSnapshot, value: TerminalFontWeight) {
 ///
 /// @author kongweiguang
 fn font_preview(
-    terminal: &kerminal_application::preferences::TerminalSettings,
+    terminal: &kerminal_core::preferences::TerminalSettings,
     is_dark: bool,
     resolved_font_family: SharedString,
     theme: ThemeTokens,
@@ -1635,7 +1635,7 @@ pub(in crate::features::preferences) fn terminal_preview_colors(
 ///
 /// @author kongweiguang
 fn cursor_section(
-    terminal: &kerminal_application::preferences::TerminalSettings,
+    terminal: &kerminal_core::preferences::TerminalSettings,
     is_dark: bool,
     locked: bool,
     theme: ThemeTokens,

@@ -5,8 +5,8 @@
 use std::future::Future;
 
 use gpui_kit::{Context, Entity, Window};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::identity::HostId;
+use kerminal_core::model::identity::HostId;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::RenderSnapshot;
 use std::path::PathBuf;
 use unicode_width::UnicodeWidthStr;
@@ -175,7 +175,7 @@ impl RootView {
         host_id: &HostId,
     ) -> Result<Option<UiSessionBinding>, String> {
         if self.right_rail_acceptance_active_tool()
-            != Some(kerminal_application::preferences::settings::ToolRailToolId::Snippets)
+            != Some(kerminal_core::preferences::settings::ToolRailToolId::Snippets)
         {
             return Err("Snippets 工具不是当前验收面板".to_owned());
         }

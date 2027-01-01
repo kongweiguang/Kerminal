@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use kerminal_application::{AppError, PublicErrorCode, updates::UpdateInstallResult};
+use kerminal_core::{AppError, PublicErrorCode, updates::UpdateInstallResult};
 use kerminal_ui::QuitIntent;
 use single_application::{PrimaryInstanceShutdownHandle, SingleApplication};
 use tokio::{

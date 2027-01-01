@@ -14,12 +14,12 @@ use futures::executor::block_on;
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, IntoElement, Render, TestAppContext, Window, div,
 };
-use kerminal_application::{
+use kerminal_core::model::identity::TabId;
+use kerminal_core::{
     AppError, AppResult,
     plugins::{PluginDescriptor, PluginId, PluginRegistryBuilder, ToolDescriptor, ToolId},
     preferences::ToolRailToolId,
 };
-use kerminal_domain::identity::TabId;
 
 use super::{PluginCloseToken, begin_plugin_closes, complete_plugin_close, finalize_plugin_closes};
 use crate::plugins::{
@@ -293,7 +293,7 @@ fn pending_close_returns_timeout_at_the_given_deadline() {
         .build()
         .unwrap();
     let future: ContentCloseFuture = Box::pin(std::future::pending());
-    let result = runtime.block_on(kerminal_application::executor::await_until(
+    let result = runtime.block_on(kerminal_core::executor::await_until(
         Instant::now(),
         "fixture timeout",
         future,

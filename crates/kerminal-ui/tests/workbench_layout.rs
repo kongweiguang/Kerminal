@@ -5,7 +5,7 @@
 #[path = "../src/root/workbench_layout.rs"]
 mod workbench_layout;
 
-use kerminal_application::preferences::ToolRailToolId;
+use kerminal_core::preferences::ToolRailToolId;
 use workbench_layout::{WorkbenchLayoutInput, resolve_workbench_layout};
 
 /// The normal window retains the dimensions of both the user sidebar and the right rail, while ensuring that the central terminal uses the minimum readable width of the product.

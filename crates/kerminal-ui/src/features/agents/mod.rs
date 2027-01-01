@@ -8,20 +8,20 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, Subscription, Window,
     component::input::{InputEvent, InputState},
 };
-use kerminal_application::{
-    ApplicationTaskExecutor, PublicErrorCode,
-    agents::{AgentHistoryMode, AgentLauncherCatalog, AgentService, AgentSessionView},
-    sessions::TerminalPalette,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{AgentLauncherKey, AgentSessionScope, AgentSessionStatus, AgentTargetBinding},
     identity::{AgentSessionId, SessionId},
     sessions::{SessionLifecycle, SessionOwner},
 };
+use kerminal_core::{
+    ApplicationTaskExecutor, PublicErrorCode,
+    agents::{AgentHistoryMode, AgentLauncherCatalog, AgentService, AgentSessionView},
+    sessions::TerminalPalette,
+};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(feature = "right-rail-acceptance")]
-use kerminal_domain::agents::AgentTargetLiveStatus;
+use kerminal_core::model::agents::AgentTargetLiveStatus;
 
 mod actions;
 mod archive_dialog;
@@ -315,7 +315,7 @@ pub struct AgentsPanel {
     launcher_load_error: Option<String>,
     launcher_selection_error: Option<String>,
     launcher_generation: u64,
-    theme_mode: kerminal_application::preferences::ThemeMode,
+    theme_mode: kerminal_core::preferences::ThemeMode,
     terminal_palette: Option<TerminalPalette>,
     busy: bool,
     operation_cancellation: Option<CancellationToken>,
@@ -346,9 +346,9 @@ fn agent_view_prevents_window_close(view: &AgentSessionView) -> bool {
         || view.terminal.as_ref().is_some_and(|terminal| {
             matches!(
                 terminal.lifecycle,
-                kerminal_domain::sessions::SessionLifecycle::Starting
-                    | kerminal_domain::sessions::SessionLifecycle::Running
-                    | kerminal_domain::sessions::SessionLifecycle::Closing
+                kerminal_core::model::sessions::SessionLifecycle::Starting
+                    | kerminal_core::model::sessions::SessionLifecycle::Running
+                    | kerminal_core::model::sessions::SessionLifecycle::Closing
             )
         })
 }
@@ -459,7 +459,7 @@ impl AgentsPanel {
             launcher_load_error: None,
             launcher_selection_error: None,
             launcher_generation: 0,
-            theme_mode: kerminal_application::preferences::ThemeMode::System,
+            theme_mode: kerminal_core::preferences::ThemeMode::System,
             terminal_palette: None,
             busy: false,
             operation_cancellation: None,
@@ -606,7 +606,7 @@ impl AgentsPanel {
     /// Changes to the system or user settings only refresh the semantic tokens, and do not reset the current agent drafts or selections.
     pub fn set_theme_mode(
         &mut self,
-        mode: kerminal_application::preferences::ThemeMode,
+        mode: kerminal_core::preferences::ThemeMode,
         cx: &mut Context<Self>,
     ) {
         self.theme_mode = mode;

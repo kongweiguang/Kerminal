@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use kerminal_application::{PublicErrorCode, preferences::MAX_THEME_IMPORT_BYTES};
+use kerminal_core::{PublicErrorCode, preferences::MAX_THEME_IMPORT_BYTES};
 
 use super::{parse_theme, validate_theme_path};
 

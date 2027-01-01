@@ -10,11 +10,11 @@ use std::{
     },
 };
 
-use kerminal_application::{
+use kerminal_core::model::{files::RemotePath, identity::HostId};
+use kerminal_core::{
     AppResult, platform::external_launch::ExternalTargetLeaseOwner,
     workspace::WorkspaceSessionSnapshot,
 };
-use kerminal_domain::{files::RemotePath, identity::HostId};
 
 use super::*;
 use crate::root::workspace_files::WorkspaceFileRuntime;

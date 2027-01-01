@@ -11,8 +11,8 @@ use super::{
     saved_sftp_host, settle,
 };
 use crate::features::quick_open::QuickOpenMode;
-use kerminal_application::connections::management::HostManagementService;
-use kerminal_domain::identity::HostId;
+use kerminal_core::connections::management::HostManagementService;
+use kerminal_core::model::identity::HostId;
 
 /// Use the actual Root control and Command query boxes. Ensure that tab navigation within the modal
 /// window does not leak to the obscured workspace. Abandon subscription to production events, and

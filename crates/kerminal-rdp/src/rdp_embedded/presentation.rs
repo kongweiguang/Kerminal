@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use ironrdp_pdu::geometry::InclusiveRectangle;
 use ironrdp_session::image::DecodedImage;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::rdp_session::{RdpSessionEvent, RdpSessionPhase},
 };

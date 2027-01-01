@@ -12,7 +12,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_domain::files::{DirectoryListing, FileEndpoint, FileEntry, FileEntryKind};
+use kerminal_core::model::files::{DirectoryListing, FileEndpoint, FileEntry, FileEntryKind};
 
 use crate::{locale, theme::ThemeTokens};
 

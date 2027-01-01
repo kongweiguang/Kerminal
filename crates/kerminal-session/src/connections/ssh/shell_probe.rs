@@ -4,7 +4,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::{RemoteShellDialect, RemoteShellKind},
 };

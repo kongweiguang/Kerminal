@@ -88,8 +88,8 @@ use gpui_kit::{
     MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Style, Window,
     component::menu::ContextMenuExt, div, prelude::*, px,
 };
-use kerminal_application::preferences::TerminalRightClickBehavior;
-use kerminal_application::sessions::UiSessionBinding;
+use kerminal_core::preferences::TerminalRightClickBehavior;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::input::InputModifiers;
 use kerminal_terminal::snapshot::{MouseTrackingMode, RenderSnapshot, TerminalPoint};
 

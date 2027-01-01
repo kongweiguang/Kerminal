@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-use kerminal_application::preferences::InterfaceLanguage;
+use kerminal_core::preferences::InterfaceLanguage;
 
 use crate::recovery_support::{is_plain_directory, normalized_active_root};
 use crate::recovery_text::localized_recovery_text;

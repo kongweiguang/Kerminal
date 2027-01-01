@@ -15,7 +15,7 @@ use crate::plugins::content::{
     ContentScope,
 };
 use gpui_kit::{AnyView, App, Context, Focusable as _, IntoElement, Render, Window, div};
-use kerminal_application::plugins::{
+use kerminal_core::plugins::{
     ContentDescriptor, ContentTypeId, PluginDescriptor, PluginId, PluginRegistryBuilder,
 };
 use std::sync::Arc;

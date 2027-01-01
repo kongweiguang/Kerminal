@@ -7,7 +7,7 @@ use super::{
     super::view_mode::FileEntryFilter,
     BrowserPanel, FileSortColumn,
 };
-use kerminal_domain::files::{DirectoryListing, FileEndpoint, FileEntry, FileEntryKind};
+use kerminal_core::model::files::{DirectoryListing, FileEndpoint, FileEntry, FileEntryKind};
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 /// Created a sample of isolated local directory lists, covering sorting, filtering, and hiding of files within tens of thousands of entries.

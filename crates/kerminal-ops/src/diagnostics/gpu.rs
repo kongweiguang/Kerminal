@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use kerminal_application::{
+use kerminal_core::{
     PublicErrorCode,
     diagnostics::{DiagnosticUnavailableReason, RuntimeGpuHealth},
     operations::{

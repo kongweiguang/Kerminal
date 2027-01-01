@@ -10,15 +10,15 @@ use std::{
 };
 
 use gpui_kit::SharedString;
-use kerminal_application::platform::external_launch::ExternalTargetLease;
-use kerminal_application::{
-    sessions::UiSessionBinding,
-    workspace::{WorkspaceSessionPane, WorkspaceSessionSnapshot, WorkspaceSessionTab},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::{SessionOwner, SessionTarget, TerminalSize},
     workspace::TerminalLayoutNode,
+};
+use kerminal_core::platform::external_launch::ExternalTargetLease;
+use kerminal_core::{
+    sessions::UiSessionBinding,
+    workspace::{WorkspaceSessionPane, WorkspaceSessionSnapshot, WorkspaceSessionTab},
 };
 use kerminal_terminal::snapshot::{RenderSnapshot, RenderSnapshotRequest};
 

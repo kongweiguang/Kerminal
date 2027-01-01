@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{ScrollDelta, TouchPhase, point, px};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::{
     input::{
         KeyPhase, TerminalInputEvent, TerminalKeyEvent, WheelDispatch, encode_input, route_wheel,

@@ -4,7 +4,7 @@
 
 use std::{fs, path::PathBuf};
 
-use kerminal_application::ConfigurationDirectoryKind;
+use kerminal_core::ConfigurationDirectoryKind;
 use tempfile::tempdir;
 
 use super::{

@@ -27,11 +27,11 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_application::PublicErrorCode;
-use kerminal_application::operations::ManagedPortForwardSnapshot;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::identity::HostId;
-use kerminal_domain::operations::{ForwardKind, ForwardState};
+use kerminal_core::PublicErrorCode;
+use kerminal_core::model::identity::HostId;
+use kerminal_core::model::operations::{ForwardKind, ForwardState};
+use kerminal_core::operations::ManagedPortForwardSnapshot;
+use kerminal_core::sessions::UiSessionBinding;
 use std::net::IpAddr;
 
 #[path = "forwarding_proxy_scripts.rs"]
@@ -3050,7 +3050,7 @@ fn forward_detail_fact(
 ///
 /// @author kongweiguang
 fn forward_session_endpoints(
-    forward: &kerminal_application::operations::ManagedPortForwardSnapshot,
+    forward: &kerminal_core::operations::ManagedPortForwardSnapshot,
 ) -> (String, String) {
     let config = &forward.forward.config;
     let listener = forward
@@ -3084,7 +3084,7 @@ fn forward_session_endpoints(
 ///
 /// @author kongweiguang
 fn forward_proxy_url(
-    forward: &kerminal_application::operations::ManagedPortForwardSnapshot,
+    forward: &kerminal_core::operations::ManagedPortForwardSnapshot,
 ) -> Option<String> {
     if !matches!(
         forward.forward.config.kind,
@@ -3109,7 +3109,7 @@ fn forward_proxy_url(
         "::" => "::1",
         host => host,
     };
-    kerminal_domain::operations::ForwardEndpoint::new(host, bind.port.get())
+    kerminal_core::model::operations::ForwardEndpoint::new(host, bind.port.get())
         .ok()
         .map(|endpoint| format!("socks5h://{endpoint}"))
 }
@@ -3117,9 +3117,7 @@ fn forward_proxy_url(
 /// Uniform replication semantics: SOCKS (`-D` / remote SOCKS) allows for uniform replication of `socks5h://` URLs. For ordinary forwarding, the entry point listening endpoint is used as the destination.
 ///
 /// @author kongweiguang
-fn forward_copy_address(
-    forward: &kerminal_application::operations::ManagedPortForwardSnapshot,
-) -> String {
+fn forward_copy_address(forward: &kerminal_core::operations::ManagedPortForwardSnapshot) -> String {
     if let Some(proxy_url) = forward_proxy_url(forward) {
         return proxy_url;
     }

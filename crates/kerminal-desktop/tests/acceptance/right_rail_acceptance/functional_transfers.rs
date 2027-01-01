@@ -8,17 +8,17 @@ use gpui_kit::{
     AnyWindowHandle, AsyncApp, Bounds, Entity, InputEvent, KeyDownEvent, KeyUpEvent, Keystroke,
     Pixels, ScrollDelta, ScrollEvent, TouchPhase, point, px,
 };
-use kerminal_application::{
-    ApplicationTaskExecutor,
-    files::{FileService, MAX_FILE_PREVIEW_BYTES, MAX_TEXT_FILE_READ_BYTES},
-    preferences::settings::ToolRailToolId,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         ConflictPolicy, DeleteTargetKind, FileEndpoint, FileEntryKind, FileRevision, TransferKind,
         TransferStatus, TransferSummary, WriteTextRequest, WriteTextStrategy,
     },
     identity::{HostId, TransferId},
+};
+use kerminal_core::{
+    ApplicationTaskExecutor,
+    files::{FileService, MAX_FILE_PREVIEW_BYTES, MAX_TEXT_FILE_READ_BYTES},
+    preferences::settings::ToolRailToolId,
 };
 use kerminal_ui::{RightRailSftpTransferItem, RightRailSftpTransferTarget, RootView};
 use sha2::{Digest, Sha256};
@@ -703,15 +703,15 @@ async fn verify_workspace_file_tabs(
 
     for (mode, operation) in [
         (
-            kerminal_application::preferences::ThemeMode::Light,
+            kerminal_core::preferences::ThemeMode::Light,
             "sftp-file-workspace-theme-light",
         ),
         (
-            kerminal_application::preferences::ThemeMode::Dark,
+            kerminal_core::preferences::ThemeMode::Dark,
             "sftp-file-workspace-theme-dark",
         ),
         (
-            kerminal_application::preferences::ThemeMode::System,
+            kerminal_core::preferences::ThemeMode::System,
             "sftp-file-workspace-theme-system",
         ),
     ] {
@@ -733,10 +733,7 @@ async fn verify_workspace_file_tabs(
     }
     window.update(cx, |_, _, app| {
         root.update(app, |root, cx| {
-            root.set_right_rail_acceptance_theme(
-                kerminal_application::preferences::ThemeMode::Light,
-                cx,
-            )
+            root.set_right_rail_acceptance_theme(kerminal_core::preferences::ThemeMode::Light, cx)
         })
     })?;
 
@@ -1312,7 +1309,7 @@ async fn wait_fixture_conflict(
 fn click_fixture_file_item(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
-    item_id: &kerminal_domain::identity::TabId,
+    item_id: &kerminal_core::model::identity::TabId,
     close: bool,
 ) -> Result<(), Box<dyn Error>> {
     let control = if close { "close" } else { "item" };
@@ -1327,7 +1324,7 @@ pub(super) async fn click_visible_workspace_tab(
     cx: &mut AsyncApp,
     window: AnyWindowHandle,
     capture: &RightRailCaptureContext,
-    tab_id: &kerminal_domain::identity::TabId,
+    tab_id: &kerminal_core::model::identity::TabId,
     close: bool,
     stage: &str,
 ) -> Result<(), Box<dyn Error>> {
@@ -1458,9 +1455,9 @@ async fn wait_fixture_file(
     dirty: bool,
 ) -> Result<
     (
-        kerminal_domain::identity::TabId,
+        kerminal_core::model::identity::TabId,
         usize,
-        kerminal_domain::identity::TabId,
+        kerminal_core::model::identity::TabId,
         bool,
         bool,
     ),
@@ -1525,7 +1522,7 @@ async fn restore_fixture_terminal(
     window: AnyWindowHandle,
     host_id: &HostId,
     directory: &str,
-    tab_id: &kerminal_domain::identity::TabId,
+    tab_id: &kerminal_core::model::identity::TabId,
 ) -> Result<(), Box<dyn Error>> {
     functional::poll_root(
         cx,
@@ -1883,7 +1880,7 @@ async fn read_file_service(
     root: &Entity<RootView>,
     window: AnyWindowHandle,
     target: &RightRailSftpTransferTarget<'_>,
-) -> Result<kerminal_application::files::FileService, Box<dyn Error>> {
+) -> Result<kerminal_core::files::FileService, Box<dyn Error>> {
     functional::poll_root(cx, root, window, "fixture file service", |root, _, cx| {
         root.right_rail_acceptance_sftp_file_service(target, cx)
     })
@@ -2114,7 +2111,7 @@ async fn assert_remote_mode(
 /// @author kongweiguang
 async fn assert_sha256(
     executor: &ApplicationTaskExecutor,
-    files: &kerminal_application::files::FileService,
+    files: &kerminal_core::files::FileService,
     endpoint: FileEndpoint,
     expected: &[u8],
 ) -> Result<(), Box<dyn Error>> {
@@ -2300,7 +2297,7 @@ fn remote_parent_is(
 /// @author kongweiguang
 async fn cleanup_fixture_files(
     executor: &ApplicationTaskExecutor,
-    files: &kerminal_application::files::FileService,
+    files: &kerminal_core::files::FileService,
     target: &RightRailSftpTransferTarget<'_>,
     name_prefix: &str,
 ) -> Result<(), Box<dyn Error>> {

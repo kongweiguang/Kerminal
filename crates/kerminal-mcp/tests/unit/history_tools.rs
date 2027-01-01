@@ -2,7 +2,9 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::commands::{CommandHistoryEntry, CommandHistorySource, CommandHistoryTarget};
+use kerminal_core::model::commands::{
+    CommandHistoryEntry, CommandHistorySource, CommandHistoryTarget,
+};
 
 use crate::history_tools::{HistorySearchArgs, build_history_request, summarize_history};
 

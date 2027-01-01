@@ -13,7 +13,7 @@ use super::state::{
 };
 use super::{ExtensionsEvent, ExtensionsPage};
 use gpui_kit::{Context, PathPromptOptions};
-use kerminal_application::{
+use kerminal_core::{
     PublicErrorCode,
     extensions::{ExtensionChange, InstallProgress},
 };
@@ -314,8 +314,7 @@ impl ExtensionsPage {
         let executor = self.executor.clone();
         let retry_candidate = operation.clone();
         let retry_feedback = feedback_entry.clone();
-        let (progress_tx, mut progress_rx) =
-            kerminal_application::extensions::install_progress_channel();
+        let (progress_tx, mut progress_rx) = kerminal_core::extensions::install_progress_channel();
         if matches!(&operation, Operation::Install(_) | Operation::File(_, _)) {
             self.progress = Some(InstallProgress::Preparing);
             cx.spawn(async move |this, cx| {
@@ -360,7 +359,7 @@ impl ExtensionsPage {
                             .delete_data(id, true)
                             .await
                             .map(|()| (false, None)),
-                        Operation::BatchUpdate(_) => Err(kerminal_application::AppError::invalid(
+                        Operation::BatchUpdate(_) => Err(kerminal_core::AppError::invalid(
                             "批量更新必须通过批量入口执行",
                         )),
                     };

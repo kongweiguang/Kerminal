@@ -11,14 +11,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::{
+use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::{
     AppError,
     sessions::logging::{
         OutputRecordResult, SessionLogFailureReason, SessionLogFormat, SessionLogService,
         SessionLogStartRequest, SessionLogState, SessionOutputRecorder,
     },
 };
-use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
 use kerminal_session::session_logs::{SessionLogStore, read_asciicast};
 use kerminal_storage::storage::StorageCoordinator;
 use serde_json::Value;

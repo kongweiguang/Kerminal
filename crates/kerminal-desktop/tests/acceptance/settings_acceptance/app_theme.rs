@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::WindowAppearance;
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     AppColorScheme, ProfileDraft, ProfileRevision, TerminalColorScheme,
 };
 
@@ -142,9 +142,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
 /// Optional wallpapers write only into this round's new isolated config, letting the same theme acceptance cover transparent material without reading user config.
 ///
 /// @author kongweiguang
-async fn prepare_fixture(
-    services: &kerminal_ui::AppServices,
-) -> kerminal_application::AppResult<()> {
+async fn prepare_fixture(services: &kerminal_ui::AppServices) -> kerminal_core::AppResult<()> {
     let profiles = services.profiles.clone();
     services
         .executor
@@ -177,7 +175,7 @@ async fn prepare_fixture(
                     }],
                 )
                 .await?;
-            Ok::<(), kerminal_application::AppError>(())
+            Ok::<(), kerminal_core::AppError>(())
         })
         .await?;
 
@@ -192,7 +190,7 @@ async fn prepare_fixture(
             settings.terminal.dark_color_scheme = TerminalColorScheme::Solarized;
             if let Some(path) = std::env::var_os("KERMINAL_APP_THEME_ACCEPTANCE_WALLPAPER") {
                 let path = fs::canonicalize(path).map_err(|error| {
-                    kerminal_application::AppError::Infrastructure {
+                    kerminal_core::AppError::Infrastructure {
                         context: "acceptance wallpaper is unavailable",
                         source: Some(Arc::new(error)),
                     }
@@ -205,7 +203,7 @@ async fn prepare_fixture(
             preferences
                 .save_settings(settings, versioned.revision)
                 .await?;
-            Ok::<(), kerminal_application::AppError>(())
+            Ok::<(), kerminal_core::AppError>(())
         })
         .await
 }
@@ -645,7 +643,7 @@ async fn verify_rapid_selection(
     root: &Entity<RootView>,
     window: AnyWindowHandle,
     services: &kerminal_ui::AppServices,
-    terminal_settings: &kerminal_application::preferences::TerminalSettings,
+    terminal_settings: &kerminal_core::preferences::TerminalSettings,
     session_id: &str,
 ) -> Result<RapidCheck, Box<dyn Error>> {
     ensure_page(cx, root, window, "appearance", "appearance").await?;
@@ -763,7 +761,7 @@ async fn capture_material_tools(
     mode: &str,
     screenshots: &mut Vec<CaptureRecord>,
 ) -> Result<(), Box<dyn Error>> {
-    use kerminal_application::preferences::settings::ToolRailToolId;
+    use kerminal_core::preferences::settings::ToolRailToolId;
 
     // Config serialization identifiers and UI element identifiers are different contracts; explicitly use production button IDs.
     for (tool, selector) in [
@@ -874,7 +872,7 @@ async fn verify_keyboard(
     root: &Entity<RootView>,
     window: AnyWindowHandle,
     services: &kerminal_ui::AppServices,
-    terminal_settings: &kerminal_application::preferences::TerminalSettings,
+    terminal_settings: &kerminal_core::preferences::TerminalSettings,
     session_id: &str,
 ) -> Result<KeyboardCheck, Box<dyn Error>> {
     ensure_page(cx, root, window, "appearance", "appearance").await?;

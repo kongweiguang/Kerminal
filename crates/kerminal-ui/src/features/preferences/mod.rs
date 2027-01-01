@@ -33,7 +33,7 @@ pub(crate) mod settings_acceptance;
 mod settings_ui_tests;
 
 pub use draft::{CloseRequest, ConfigDraft, DraftSnapshot, DraftStatus, DraftTransitionError};
-pub use kerminal_application::preferences::{
+pub use kerminal_core::preferences::{
     BackgroundFit, InterfaceDensity, InterfaceLanguage, KeybindingScope, ProfileDraft,
     ProfileRevision, TerminalColorScheme, TerminalCursorStyle, TerminalSettings, ThemeMode,
     WindowBackdrop,

@@ -63,7 +63,7 @@ impl RootView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<TabId> {
+    ) -> kerminal_core::AppResult<TabId> {
         self.open_plugin_tab(
             &OpenContentTab {
                 content_id: NOTES_CONTENT.into(),
@@ -81,9 +81,9 @@ impl RootView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let tool = ToolRailToolId::from_id(NOTES_TOOL)
-            .map_err(|_| kerminal_application::AppError::invalid("笔记工具身份无效"))?;
+            .map_err(|_| kerminal_core::AppError::invalid("笔记工具身份无效"))?;
         self.toggle_tool_rail_panel(tool, window, cx);
         Ok(())
     }
@@ -93,7 +93,7 @@ impl RootView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         self.open_preferences_tab(window, cx);
         let result = self.preferences_panel.update(cx, |panel, cx| {
             panel.external_plugin_acceptance_open("acme.notes", window, cx)

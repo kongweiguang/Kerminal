@@ -13,7 +13,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, PublicErrorCode,
     extensions::{CatalogAsset, InstallProgress},
 };
@@ -1881,7 +1881,7 @@ async fn deadline_expiring_during_sync_is_reported_after_completion() {
 #[tokio::test]
 async fn sync_failure_is_passed_through_before_any_success() {
     let error = await_sync_then_verify(
-        async { Err(kerminal_application::AppError::infrastructure("同步失败")) },
+        async { Err(kerminal_core::AppError::infrastructure("同步失败")) },
         &CancellationToken::new(),
         tokio::time::Instant::now() + Duration::from_secs(60),
     )

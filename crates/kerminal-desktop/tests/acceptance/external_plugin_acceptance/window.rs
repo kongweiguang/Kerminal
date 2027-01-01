@@ -169,10 +169,10 @@ async fn exercise(
                     .store
                     .mark_boot_phase(
                         &startup.snapshot.boot_id,
-                        kerminal_domain::plugins::PluginBootPhase::FirstFrame,
+                        kerminal_core::model::plugins::PluginBootPhase::FirstFrame,
                     )
                     .map_err(|source| {
-                        kerminal_application::AppError::infrastructure_with_source(
+                        kerminal_core::AppError::infrastructure_with_source(
                             "外部插件首帧提交失败",
                             source,
                         )
@@ -180,10 +180,7 @@ async fn exercise(
             })
             .await
             .map_err(|source| {
-                kerminal_application::AppError::infrastructure_with_source(
-                    "首帧提交任务失败",
-                    source,
-                )
+                kerminal_core::AppError::infrastructure_with_source("首帧提交任务失败", source)
             })??;
             Ok(())
         })

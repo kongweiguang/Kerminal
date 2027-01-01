@@ -3,12 +3,12 @@
 //! @author kongweiguang
 
 use crate::features::workspace_controller::WorkspaceResourceOperation;
-use kerminal_application::{sessions::UiSessionBinding, workspace::WorkspaceSessionTab};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
     workspace::{SplitDirection, TerminalLayoutNode},
 };
+use kerminal_core::{sessions::UiSessionBinding, workspace::WorkspaceSessionTab};
 
 use super::super::session_reconnect::SessionActionProjection;
 use super::{

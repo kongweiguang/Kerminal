@@ -12,8 +12,13 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kerminal_application::AppResult;
-use kerminal_application::sessions::{
+use kerminal_core::AppResult;
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::model::identity::{AgentSessionId, PaneId, SessionId, TabId};
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget,
+};
+use kerminal_core::sessions::{
     AgentTerminalSubmissionRequest, COMMAND_BLOCK_RETENTION_LIMIT,
     CommandBlockOutputIncompleteReason, CommandBlockOutputState, CommandBlockSnapshot,
     CommandBlockState, CommandBlockText, CommandBlockTextUnknownReason, CommandBlockUnknownReason,
@@ -22,11 +27,6 @@ use kerminal_application::sessions::{
     ShellCommandOutcome, ShellCommandRequest, TerminalCommandAvailability, TerminalCommandContext,
     UiInputProjection, UiSessionBinding, UiTerminalCommandSubmissionRequest,
     UiTerminalInputRequest,
-};
-use kerminal_domain::connections::RemoteShellDialect;
-use kerminal_domain::identity::{AgentSessionId, PaneId, SessionId, TabId};
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget,
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use kerminal_terminal::input::TerminalInputEvent;
@@ -79,7 +79,7 @@ impl SessionTransportFactory for CommandBlockFactory {
     async fn open(
         &self,
         _target: &SessionTarget,
-        _size: kerminal_domain::sessions::TerminalSize,
+        _size: kerminal_core::model::sessions::TerminalSize,
         _cancel: CancellationToken,
     ) -> Result<SessionTransport, SessionTransportOpenError> {
         let (output, server) = tokio::io::duplex(4096);
@@ -165,7 +165,7 @@ impl SessionTransportControl for CommandBlockControl {
     /// The test control end should not adjust external resources, to avoid mixing command blocks assertions with platform resizing.
     ///
     /// @author kongweiguang
-    async fn resize(&self, _size: kerminal_domain::sessions::TerminalSize) -> AppResult<()> {
+    async fn resize(&self, _size: kerminal_core::model::sessions::TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
@@ -227,7 +227,7 @@ async fn create_session_with_owner(
                 environment: BTreeMap::new(),
             }),
             owner,
-            size: kerminal_domain::sessions::TerminalSize::new(80, 24, 0, 0)
+            size: kerminal_core::model::sessions::TerminalSize::new(80, 24, 0, 0)
                 .expect("valid terminal size"),
             initial_palette: None,
         })
@@ -299,7 +299,7 @@ fn submission(
     session_id: &SessionId,
     context: &TerminalCommandContext,
     projection: UiInputProjection,
-    expected_context: Option<kerminal_application::sessions::TerminalCommandContextVersion>,
+    expected_context: Option<kerminal_core::sessions::TerminalCommandContextVersion>,
     command: &str,
 ) -> UiTerminalCommandSubmissionRequest {
     UiTerminalCommandSubmissionRequest {
@@ -1156,7 +1156,7 @@ async fn fast_command_markers_before_flush_ack_keep_finished_block() {
     assert_eq!(
         new_prompt_before_ack.availability,
         TerminalCommandAvailability::Unavailable(
-            kerminal_application::sessions::TerminalCommandUnavailableReason::InputWritePending
+            kerminal_core::sessions::TerminalCommandUnavailableReason::InputWritePending
         )
     );
 

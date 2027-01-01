@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::root::copy_test_frames::frame;
-use kerminal_application::AppError;
-use kerminal_domain::{identity::SessionId, sessions::SessionOwner};
+use kerminal_core::AppError;
+use kerminal_core::model::{identity::SessionId, sessions::SessionOwner};
 
 /// Even if the UI still displays the old frame, the copy operation cannot be performed if the engine fails to recheck it. Similarly, changes to the viewport or reconnection during the callback process also prevent the copy operation from happening.
 #[test]

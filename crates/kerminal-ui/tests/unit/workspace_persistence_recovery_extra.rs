@@ -6,7 +6,7 @@
 #[path = "workspace_persistence_recovery_ui.rs"]
 mod ui_interactions;
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, PublicErrorCode,
     workspace::{
         WorkspaceSessionDocument, WorkspaceSessionExpectedRevision, WorkspaceSessionInvalidReason,

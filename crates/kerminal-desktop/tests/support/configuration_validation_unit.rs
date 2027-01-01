@@ -100,7 +100,7 @@ fn validator_command_returns_invalid_status_without_rewriting_the_document() {
 /// @author kongweiguang
 #[test]
 fn validator_uses_the_supplied_host_catalog() {
-    use kerminal_application::connections::host_types::HostConfigurationType;
+    use kerminal_core::connections::host_types::HostConfigurationType;
     use kerminal_storage::configuration::host_configuration_catalog;
 
     let root = tempfile::tempdir().expect("隔离配置根");

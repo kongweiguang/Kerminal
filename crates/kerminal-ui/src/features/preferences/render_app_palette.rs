@@ -13,7 +13,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     relative, rems,
 };
-use kerminal_application::preferences::{AppColorScheme, ThemeMode};
+use kerminal_core::preferences::{AppColorScheme, ThemeMode};
 
 use crate::theme::ThemeTokens;
 

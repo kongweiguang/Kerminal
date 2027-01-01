@@ -13,11 +13,11 @@ use super::state::{
 };
 use crate::plugins::tools::ToolIcon;
 use gpui_kit::{Context, Window, assets::IconName};
-use kerminal_application::{
+use kerminal_core::model::plugins::{PluginId, PluginVersion};
+use kerminal_core::{
     PublicErrorCode,
     extensions::{CatalogPlugin, ExtensionIcon},
 };
-use kerminal_domain::plugins::{PluginId, PluginVersion};
 use std::collections::BTreeSet;
 use tokio_util::sync::CancellationToken;
 

@@ -5,11 +5,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, ElementId, Entity, Window};
-use kerminal_application::{preferences::settings::ToolRailToolId, sessions::UiSessionBinding};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{ForwardState, PortForwardConfig},
 };
+use kerminal_core::{preferences::settings::ToolRailToolId, sessions::UiSessionBinding};
 
 use crate::features::operations::{OperationsView, proxy_panel::ProxyCurrentSession};
 
@@ -149,7 +149,7 @@ impl RootView {
             .ok_or_else(|| "fixture 终端绑定不可用".to_owned())?;
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         let mut state = operations
@@ -253,7 +253,7 @@ impl RootView {
         self.validate_right_rail_acceptance_forward_fixture(expected)?;
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         operations.update(cx, |view, view_cx| {
@@ -274,7 +274,7 @@ impl RootView {
         }
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         operations
@@ -294,7 +294,7 @@ impl RootView {
         self.validate_right_rail_acceptance_forward_fixture(expected)?;
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         operations.update(cx, |view, view_cx| {
@@ -316,7 +316,7 @@ impl RootView {
         }
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         operations
@@ -352,7 +352,7 @@ impl RootView {
         self.validate_right_rail_acceptance_forward_fixture(expected)?;
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         operations.update(cx, |view, view_cx| {
@@ -372,7 +372,7 @@ impl RootView {
         self.validate_right_rail_acceptance_forward_fixture(expected)?;
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         operations.update(cx, |view, view_cx| {
@@ -396,7 +396,7 @@ impl RootView {
         }
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         if self.root_confirmation_owner != Some(super::RootConfirmationOwner::Operations)
@@ -426,7 +426,7 @@ impl RootView {
         }
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         operations.update(cx, |view, view_cx| {
@@ -450,7 +450,7 @@ impl RootView {
         }
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         operations.update(cx, |view, view_cx| {
@@ -472,7 +472,7 @@ impl RootView {
         }
         let operations = self
             .right_rail_acceptance_operations_view(
-                kerminal_application::preferences::settings::ToolRailToolId::Ports,
+                kerminal_core::preferences::settings::ToolRailToolId::Ports,
             )
             .ok_or_else(|| "SSH 隧道 Operations 视图不可用".to_owned())?;
         operations
@@ -487,7 +487,7 @@ impl RootView {
         &self,
         expected: &PortForwardConfig,
     ) -> Result<(), String> {
-        use kerminal_application::preferences::settings::ToolRailToolId;
+        use kerminal_core::preferences::settings::ToolRailToolId;
 
         if self.right_rail_acceptance_active_tool() != Some(ToolRailToolId::Ports) {
             return Err("Ports 工具不是当前验收面板".to_owned());
@@ -511,7 +511,7 @@ impl RootView {
         &self,
         expected: &PortForwardConfig,
     ) -> Result<bool, String> {
-        use kerminal_application::preferences::settings::ToolRailToolId;
+        use kerminal_core::preferences::settings::ToolRailToolId;
 
         if self.right_rail_acceptance_active_tool() != Some(ToolRailToolId::Ports) {
             return Ok(false);

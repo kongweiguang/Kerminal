@@ -6,8 +6,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::connections::{ExecRequest, ShellScriptRequest};
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::connections::{ExecRequest, ShellScriptRequest};
+use kerminal_core::model::connections::RemoteShellDialect;
 
 /// The encoding process requires that the original script follow shell semantics, and temporary environment variables should be injected as shell literals.
 pub fn encode_shell_script(

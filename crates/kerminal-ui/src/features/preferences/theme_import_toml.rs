@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::{INVALID_COLORS, INVALID_TOML, ParsedTheme, color, theme_name};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use std::collections::BTreeMap;
 
 /// TOML only accepts explicit palette fields; duplicate keys and extra syntax are rejected, avoiding misleading users into importing wrong colors.

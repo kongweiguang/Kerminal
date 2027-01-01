@@ -2,20 +2,20 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
-    connections::{
-        credentials::{SecretValue, VaultKeyAvailability},
-        management::{HostAuthenticationMode, HostCredentialChange, HostCredentialSlot, HostDraft},
-    },
-    sessions::{ShellEditingShell, ShellEditingSnapshot},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{
         CommandHistoryListRequest, CommandHistoryRecordRequest, CommandHistorySource,
         CommandHistoryTarget,
     },
     connections::{HostEndpoint, RemoteProtocol, SshAuthentication},
     identity::HostId,
+};
+use kerminal_core::{
+    connections::{
+        credentials::{SecretValue, VaultKeyAvailability},
+        management::{HostAuthenticationMode, HostCredentialChange, HostCredentialSlot, HostDraft},
+    },
+    sessions::{ShellEditingShell, ShellEditingSnapshot},
 };
 use kerminal_ui::{AcceptanceImeEvent, SuggestionsAcceptanceState};
 
@@ -170,7 +170,7 @@ async fn prepare_ssh_fixture(
             match vault.ensure().await? {
                 VaultKeyAvailability::Ready { .. } | VaultKeyAvailability::Created { .. } => {}
                 _ => {
-                    return Err(kerminal_application::AppError::infrastructure(
+                    return Err(kerminal_core::AppError::infrastructure(
                         "isolated fixture vault unavailable",
                     ));
                 }
@@ -914,7 +914,7 @@ async fn verify_next_ssh_prompt(
                     return Ok(());
                 }
                 if tokio::time::Instant::now() >= deadline {
-                    return Err(kerminal_application::AppError::infrastructure(
+                    return Err(kerminal_core::AppError::infrastructure(
                         "SSH next prompt did not become ready",
                     ));
                 }
@@ -944,7 +944,7 @@ async fn verify_next_ssh_prompt(
                     return Ok(());
                 }
                 if tokio::time::Instant::now() >= deadline {
-                    return Err(kerminal_application::AppError::infrastructure(
+                    return Err(kerminal_core::AppError::infrastructure(
                         "SSH fixture command was not recorded",
                     ));
                 }

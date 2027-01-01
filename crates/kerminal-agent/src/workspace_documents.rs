@@ -4,12 +4,12 @@
 
 use std::path::PathBuf;
 
-use kerminal_application::{AppError, AppResult, plugins::PluginRegistry};
-use kerminal_domain::agents::{
+use kerminal_core::model::agents::{
     AgentProvider, AgentProviderSession, AgentSession, AgentTargetLiveStatus, agent_mcp_endpoint,
 };
-use kerminal_domain::identity::SessionId;
-use kerminal_domain::sessions::{SessionInfo, SessionLifecycle};
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::model::sessions::{SessionInfo, SessionLifecycle};
+use kerminal_core::{AppError, AppResult, plugins::PluginRegistry};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use toml_edit::{DocumentMut, Item, Table, value};

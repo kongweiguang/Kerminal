@@ -158,15 +158,15 @@ pub(super) async fn write_ui_input_inner_with_receipt(
     if matches!(&request.payload, UiInputPayload::CommandLine(_))
         && !matches!(
             &request.binding.owner,
-            kerminal_domain::sessions::SessionOwner::Ui { .. }
+            kerminal_core::model::sessions::SessionOwner::Ui { .. }
         )
     {
         return Err(AppError::conflict("普通命令行提交仅允许当前可见 UI owner"));
     }
     if !matches!(
         &request.binding.owner,
-        kerminal_domain::sessions::SessionOwner::Ui { .. }
-            | kerminal_domain::sessions::SessionOwner::Agent { .. }
+        kerminal_core::model::sessions::SessionOwner::Ui { .. }
+            | kerminal_core::model::sessions::SessionOwner::Agent { .. }
     ) || request.binding.owner != current.owner
         || request.binding.session_generation != current.session_generation
     {
@@ -317,7 +317,7 @@ pub(super) async fn write_ui_input_inner_with_receipt(
         && request.projection == UiInputProjection::Tracked
         && matches!(
             &request.binding.owner,
-            kerminal_domain::sessions::SessionOwner::Ui { .. }
+            kerminal_core::model::sessions::SessionOwner::Ui { .. }
         )
         && matches!(
             &request.payload,
@@ -425,7 +425,7 @@ pub(super) enum UiInputPayload {
 pub(super) fn ui_input_projection_for_write(request: &UiInputWriteRequest) -> UiInputProjection {
     if matches!(
         &request.binding.owner,
-        kerminal_domain::sessions::SessionOwner::Agent { .. }
+        kerminal_core::model::sessions::SessionOwner::Agent { .. }
     ) || matches!(
         &request.payload,
         UiInputPayload::CommandLine(_)

@@ -3,7 +3,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use kerminal_application::{
+use kerminal_core::model::preferences::ConfigurationMode;
+use kerminal_core::{
     AppResult,
     platform::DesktopNotificationService,
     preferences::{
@@ -11,7 +12,6 @@ use kerminal_application::{
         settings::DesktopNotificationSettings,
     },
 };
-use kerminal_domain::preferences::ConfigurationMode;
 
 use super::RootView;
 use crate::{

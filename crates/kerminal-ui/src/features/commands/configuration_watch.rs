@@ -3,10 +3,10 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use kerminal_application::configuration_changes::{
+use kerminal_core::configuration_changes::{
     ConfigurationChangeMessage, ConfigurationChangeSubscription,
 };
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     SnippetCatalogOrigin, SnippetContextBinding, SnippetContextBindingKind, SnippetDefaultAction,
     SnippetDefinition, SnippetPreferenceKey, SnippetRisk, SnippetScope,
 };

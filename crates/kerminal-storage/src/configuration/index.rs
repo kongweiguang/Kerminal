@@ -13,9 +13,9 @@ use std::time::SystemTime;
 
 use arc_swap::ArcSwapOption;
 
-pub use kerminal_application::connections::management::HostCatalogSnapshot;
-use kerminal_application::connections::management::HostGroupSnapshot;
-use kerminal_application::preferences::{VersionedProfile, VersionedSettings};
+pub use kerminal_core::connections::management::HostCatalogSnapshot;
+use kerminal_core::connections::management::HostGroupSnapshot;
+use kerminal_core::preferences::{VersionedProfile, VersionedSettings};
 
 /// Cache entry holding the `application`-authoritative, zero-clone, pre-sorted `Arc<HostCatalogSnapshot>` and consistent metadata stamps.
 #[derive(Clone)]

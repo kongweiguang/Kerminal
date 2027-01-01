@@ -3,7 +3,11 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::files::{
+    ContainerRuntime, FileEndpoint, FileEntryKind, FileRevision, RemotePath, WriteTextRequest,
+    WriteTextStrategy,
+};
+use kerminal_core::{
     AppResult,
     files::FileAccessProvider,
     operations::{
@@ -11,10 +15,6 @@ use kerminal_application::{
         ContainerStageCleanupCapability, ContainerStageCleanupRequest, OperationsCommandExecutor,
         OperationsCommandStream,
     },
-};
-use kerminal_domain::files::{
-    ContainerRuntime, FileEndpoint, FileEntryKind, FileRevision, RemotePath, WriteTextRequest,
-    WriteTextStrategy,
 };
 use kerminal_ops::operations::ContainerFileProvider;
 use tokio_util::sync::CancellationToken;
@@ -45,7 +45,7 @@ impl FakeExecutor {
     }
 
     /// The command port used to generate error results has been corrupted. Verify that the updated calls do not result in lost receipts being falsely reported as “not executed”.
-    fn with_error(error: kerminal_application::AppError) -> (Self, Arc<Mutex<Vec<RecordedCall>>>) {
+    fn with_error(error: kerminal_core::AppError) -> (Self, Arc<Mutex<Vec<RecordedCall>>>) {
         let calls = Arc::new(Mutex::new(Vec::new()));
         (
             Self {
@@ -62,7 +62,7 @@ impl FakeExecutor {
             .lock()
             .expect("test mutex poisoned")
             .take()
-            .ok_or_else(|| kerminal_application::AppError::infrastructure("测试响应缺失"))?
+            .ok_or_else(|| kerminal_core::AppError::infrastructure("测试响应缺失"))?
     }
 }
 
@@ -115,7 +115,7 @@ impl OperationsCommandExecutor for FakeExecutor {
         _limits: CommandExecutionLimits,
         _cancel: CancellationToken,
     ) -> AppResult<OperationsCommandStream> {
-        Err(kerminal_application::AppError::unsupported(
+        Err(kerminal_core::AppError::unsupported(
             "测试文件 executor 未配置流式命令",
         ))
     }
@@ -125,7 +125,7 @@ impl OperationsCommandExecutor for FakeExecutor {
         &self,
         _request: ContainerStageCleanupRequest,
     ) -> AppResult<Arc<dyn ContainerStageCleanupCapability>> {
-        Err(kerminal_application::AppError::unsupported(
+        Err(kerminal_core::AppError::unsupported(
             "测试文件 executor 不签发容器 staging 清理能力",
         ))
     }
@@ -287,19 +287,15 @@ async fn parent_traversal_is_rejected_before_runtime_execution() {
         .await
         .expect_err("parent traversal must fail closed");
 
-    assert_eq!(
-        error.public_code(),
-        kerminal_application::PublicErrorCode::Invalid
-    );
+    assert_eq!(error.public_code(), kerminal_core::PublicErrorCode::Invalid);
     assert!(calls.lock().expect("test mutex poisoned").is_empty());
 }
 
 /// If the write command is handed over to the container runtime and the read-back is canceled, the caller must read-back the result as an unknown outcome and should not attempt retries blindly.
 #[tokio::test]
 async fn container_write_maps_lost_cancel_receipt_to_outcome_unknown() {
-    let (executor, calls) = FakeExecutor::with_error(kerminal_application::AppError::cancelled(
-        "测试取消期间回执丢失",
-    ));
+    let (executor, calls) =
+        FakeExecutor::with_error(kerminal_core::AppError::cancelled("测试取消期间回执丢失"));
     let provider = ContainerFileProvider::new(Arc::new(executor));
     let request = WriteTextRequest {
         endpoint: container_endpoint("/tmp/kerminal-write-test.txt"),
@@ -314,7 +310,7 @@ async fn container_write_maps_lost_cancel_receipt_to_outcome_unknown() {
 
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     let recorded = calls.lock().expect("test mutex poisoned");
     assert_eq!(recorded.len(), 1);
@@ -345,7 +341,7 @@ async fn container_write_with_unconfirmed_input_is_unknown_and_redacted() {
 
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     let visible_error = format!("{error} {error:?}");
     for secret in ["private-input", "private-stdout", "private-stderr"] {
@@ -362,9 +358,8 @@ async fn container_write_with_unconfirmed_input_is_unknown_and_redacted() {
 /// The failure to read the data before calling CompareRevision must be reported directly, and cannot be resolved by creating a new version or explicitly overwriting the existing data.
 #[tokio::test]
 async fn compare_revision_missing_file_never_falls_back_to_write() {
-    let (executor, calls) = FakeExecutor::with_error(kerminal_application::AppError::not_found(
-        "测试目标文件不存在",
-    ));
+    let (executor, calls) =
+        FakeExecutor::with_error(kerminal_core::AppError::not_found("测试目标文件不存在"));
     let provider = ContainerFileProvider::new(Arc::new(executor));
     let error = provider
         .write_text_file(
@@ -385,7 +380,7 @@ async fn compare_revision_missing_file_never_falls_back_to_write() {
 
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::NotFound
+        kerminal_core::PublicErrorCode::NotFound
     );
     let recorded = calls.lock().expect("test mutex poisoned");
     assert_eq!(recorded.len(), 1, "only the revision read is allowed");
@@ -419,7 +414,7 @@ async fn create_directory_is_recursive_idempotent_and_type_safe() {
         .expect_err("an existing file is a typed conflict");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 }
 
@@ -432,7 +427,7 @@ async fn delete_missing_file_is_idempotent() {
         .delete(
             CancellationToken::new(),
             container_endpoint("/tmp/already-removed.txt"),
-            kerminal_domain::files::DeleteTargetKind::File,
+            kerminal_core::model::files::DeleteTargetKind::File,
         )
         .await
         .expect("a missing file is already in the requested state");

@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use flate2::read::MultiGzDecoder;
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use kerminal_plugin_protocol::{
     MAX_PACKAGE_BYTES, MAX_PACKAGE_ENTRIES, MAX_PACKAGE_FILE_BYTES, validate_package_path,
 };

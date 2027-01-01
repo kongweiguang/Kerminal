@@ -11,20 +11,20 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{
+        ConflictPolicy, ContainerRuntime, FileEndpoint, FileRevision, RemotePath, TransferKind,
+        TransferRequest,
+    },
+    identity::{HostId, PaneId, TabId, TransferId},
+};
+use kerminal_core::{
     AppError, AppResult,
     transfers::{
         MAX_TRANSFER_ARCHIVE_PAGE_SIZE, TransferCheckpoint, TransferOrigin,
         TransferRecoveryInspection, TransferRecoveryPage, TransferRecoveryRecord,
         TransferRecoveryRepository, TransferStagingOwnership,
     },
-};
-use kerminal_domain::{
-    files::{
-        ConflictPolicy, ContainerRuntime, FileEndpoint, FileRevision, RemotePath, TransferKind,
-        TransferRequest,
-    },
-    identity::{HostId, PaneId, TabId, TransferId},
 };
 use kerminal_storage::storage::{
     AtomicCommitError, CommitMode, StorageCoordinator, commit_staged_file,

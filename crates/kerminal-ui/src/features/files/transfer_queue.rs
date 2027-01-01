@@ -5,12 +5,12 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::Context;
-use kerminal_application::AppResult;
-use kerminal_application::transfers::TransferOrigin;
-use kerminal_domain::{
+use kerminal_core::AppResult;
+use kerminal_core::model::{
     files::{ConflictPolicy, TransferFailureKind, TransferStatus, TransferSummary},
     identity::TransferId,
 };
+use kerminal_core::transfers::TransferOrigin;
 use tokio_util::sync::CancellationToken;
 
 use super::FilesPane;
@@ -323,7 +323,7 @@ impl FilesPane {
     ///
     /// @author kongweiguang
     pub(super) fn clear_completed_transfer_history(&mut self, cx: &mut Context<Self>) {
-        let kerminal_application::transfers::TransferQueryScope::Origins(origins) =
+        let kerminal_core::transfers::TransferQueryScope::Origins(origins) =
             self.current_source_scope.clone()
         else {
             return;
@@ -331,7 +331,7 @@ impl FilesPane {
         if origins.is_empty()
             || matches!(
                 self.transfer_query_scope,
-                kerminal_application::transfers::TransferQueryScope::All
+                kerminal_core::transfers::TransferQueryScope::All
             )
         {
             return;
@@ -357,7 +357,7 @@ impl FilesPane {
                 .run_cancellable(cancellation, move |task_cancellation| async move {
                     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
                     let cleanup = async {
-                        for summary in transfers.list_for_scope(&kerminal_application::transfers::TransferQueryScope::origins(origins.clone())).await {
+                        for summary in transfers.list_for_scope(&kerminal_core::transfers::TransferQueryScope::origins(origins.clone())).await {
                             if summary.cleanup_pending
                                 && is_clearable_history(&summary)
                                 && !transfers.is_drag_staging_pending_delivery(&summary.id)
@@ -365,10 +365,10 @@ impl FilesPane {
                                 transfers.retry_cleanup_until(&summary.id, deadline.into()).await?;
                             }
                         }
-                        Ok::<(), kerminal_application::AppError>(())
+                        Ok::<(), kerminal_core::AppError>(())
                     };
                     task_cancellation.run_until_cancelled(cleanup).await
-                        .ok_or_else(|| kerminal_application::AppError::cancelled("传输历史清理已取消"))??;
+                        .ok_or_else(|| kerminal_core::AppError::cancelled("传输历史清理已取消"))??;
                     for origin in origins {
                         transfers.dismiss_completed_for_origin(&origin, task_cancellation.clone()).await?;
                     }
@@ -389,7 +389,7 @@ impl FilesPane {
                         }
                         Err(error)
                             if error.public_code()
-                                == kerminal_application::PublicErrorCode::Cancelled =>
+                                == kerminal_core::PublicErrorCode::Cancelled =>
                         {
                             Some(locale::text(
                                 "已取消历史清理；需要核对或仍待清理的任务继续保留。",
@@ -451,7 +451,7 @@ impl FilesPane {
                 .run(move |cancellation| async move {
                     let summary = transfers.get_for_scope(&discard_id, &scope).await?;
                     if summary.status != TransferStatus::Cancelled || !summary.resumable {
-                        return Err(kerminal_application::AppError::conflict(
+                        return Err(kerminal_core::AppError::conflict(
                             "该传输已不在可放弃的暂停状态",
                         ));
                     }
@@ -464,7 +464,7 @@ impl FilesPane {
                             )
                             .await
                             .ok_or_else(|| {
-                                kerminal_application::AppError::cancelled("放弃暂停传输已取消")
+                                kerminal_core::AppError::cancelled("放弃暂停传输已取消")
                             })??;
                     }
                     transfers.archive_recovery(&discard_id, cancellation).await

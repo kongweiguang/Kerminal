@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     platform::{NotificationPayload, NotificationPort},
 };

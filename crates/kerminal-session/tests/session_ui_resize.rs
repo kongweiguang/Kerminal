@@ -13,17 +13,17 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::sessions::{
+use kerminal_core::model::identity::{PaneId, SessionId, TabId};
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionInfo, SessionLifecycle, SessionOwner,
+    SessionTarget, TerminalSize,
+};
+use kerminal_core::sessions::{
     CreateSessionRequest, PlainTextSnapshotRequest, RenderSnapshotRequest, SelectionViewport,
     SessionChangeKind, SessionService, SessionTransport, SessionTransportControl,
     SessionTransportFactory, SessionTransportOpenError, TerminalPalette, UiSessionBinding,
 };
-use kerminal_application::{AppError, AppResult, PublicErrorCode};
-use kerminal_domain::identity::{PaneId, SessionId, TabId};
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionInfo, SessionLifecycle, SessionOwner,
-    SessionTarget, TerminalSize,
-};
+use kerminal_core::{AppError, AppResult, PublicErrorCode};
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use kerminal_terminal::snapshot::{
     RenderSnapshot, TerminalPoint, TerminalRgb, TerminalSelection, TerminalSelectionKind,

@@ -10,7 +10,7 @@ use super::*;
 pub(super) fn transition_session_lifecycle(
     state: &mut SessionState,
     event: SessionLifecycleEvent,
-) -> Result<(), kerminal_domain::sessions::SessionLifecycleTransitionError> {
+) -> Result<(), kerminal_core::model::sessions::SessionLifecycleTransitionError> {
     let next = state.info.lifecycle.transition(event)?;
     if matches!(
         event,
@@ -284,7 +284,7 @@ pub(super) async fn close_managed_session(
         {
             Ok(status) => status,
             Err(error)
-                if error.public_code() == kerminal_application::PublicErrorCode::Cancelled =>
+                if error.public_code() == kerminal_core::PublicErrorCode::Cancelled =>
             {
                 // The close_until operation has confirmed the successful completion of the
                 // transport recovery process. The SSH PTY reader indicates that the operation was
@@ -731,7 +731,7 @@ pub(super) async fn mark_reconnect_failed(session: &ManagedSession, failure: Opt
         .await
         .end_command_tracking(CommandBlockUnknownReason::Disconnected);
     if let Some(error) = failure
-        && error.public_code() != kerminal_application::PublicErrorCode::Cancelled
+        && error.public_code() != kerminal_core::PublicErrorCode::Cancelled
     {
         session.auto_reconnect.lock().await.last_error = Some(error.public_message().to_owned());
     }

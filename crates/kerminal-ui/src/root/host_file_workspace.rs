@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::workspace::{FileWorkspaceItem, FileWorkspaceState, WorkspaceFileSource};
+use kerminal_core::workspace::{FileWorkspaceItem, FileWorkspaceState, WorkspaceFileSource};
 
 #[path = "host_file_workspace_directories.rs"]
 mod directories;

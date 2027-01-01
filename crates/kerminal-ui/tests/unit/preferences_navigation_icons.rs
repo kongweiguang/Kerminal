@@ -8,7 +8,7 @@ use gpui_kit::{
     AssetSource as _,
     assets::{AllAssets, IconName},
 };
-use kerminal_application::configuration_sync::SyncBackendKind;
+use kerminal_core::configuration_sync::SyncBackendKind;
 
 use super::super::render_sync::sync_backend_icon;
 use super::{PreferencesSection, navigation_targets, preferences_section_icon};

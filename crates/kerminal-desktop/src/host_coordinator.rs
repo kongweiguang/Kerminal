@@ -12,7 +12,7 @@ use std::{
     process::Command,
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     updates::{DownloadedUpdateId, UpdateInstallDisposition, UpdateInstallResult, UpdateService},
 };

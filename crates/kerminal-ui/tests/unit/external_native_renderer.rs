@@ -13,7 +13,7 @@ fn select_on_change_ignores_synchronization_and_dispatches_confirmed_value(
     app: &mut gpui_kit::TestAppContext,
 ) {
     use gpui_kit::component::select::SelectEvent;
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
     use serde_json::json;
     use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -92,7 +92,7 @@ fn select_on_change_ignores_synchronization_and_dispatches_confirmed_value(
 /// Only the inline content that is consistent with the current business confirmation can replace the host feedback.
 #[test]
 fn inline_action_error_must_match_current_business_reply() {
-    use kerminal_application::{AppError, plugin_ports::PluginBusinessError};
+    use kerminal_core::{AppError, plugin_ports::PluginBusinessError};
     use serde_json::json;
 
     use super::{inline_action_error_path, matches_inline_action_error};
@@ -275,58 +275,56 @@ impl super::AsyncViewRuntime for PendingOpenRuntime {
         }
         Box::pin(async move {
             request.cancellation.cancelled().await;
-            Err(kerminal_application::AppError::cancelled("测试请求已取消"))
+            Err(kerminal_core::AppError::cancelled("测试请求已取消"))
         })
     }
 
     /// This use case does not send any notifications. In case of unexpected notifications, an error must be reported instead of falsely reporting success.
     fn notify(&self, _: super::RuntimeRequest) -> super::super::runtime::RuntimeFuture<()> {
-        Box::pin(async { Err(kerminal_application::AppError::unsupported("测试通知")) })
+        Box::pin(async { Err(kerminal_core::AppError::unsupported("测试通知")) })
     }
 
     /// Each instance has its own subscription, and its lifecycle ends with the cancel token from the renderer.
     fn subscribe(
         &self,
-        _: &kerminal_application::plugin_ports::PluginViewIdentity,
-    ) -> kerminal_application::AppResult<Box<dyn super::RuntimeSubscription>> {
+        _: &kerminal_core::plugin_ports::PluginViewIdentity,
+    ) -> kerminal_core::AppResult<Box<dyn super::RuntimeSubscription>> {
         Ok(Box::new(PendingSubscription))
     }
 
     /// Testing does not preserve the saved state of the data, to avoid mistaking the test results for real closure of the receipt.
     fn cached_state(
         &self,
-        _: &kerminal_application::plugin_ports::PluginViewIdentity,
-    ) -> kerminal_application::AppResult<
-        Option<kerminal_application::plugin_ports::PluginViewSavedState>,
-    > {
+        _: &kerminal_core::plugin_ports::PluginViewIdentity,
+    ) -> kerminal_core::AppResult<Option<kerminal_core::plugin_ports::PluginViewSavedState>> {
         Ok(None)
     }
 
     /// When the snapshot is opened while it is still suspended, no confirmed snapshot exists, so it cannot be falsely marked as successful in advance.
     fn cached_data(
         &self,
-        _: &kerminal_application::plugin_ports::PluginViewIdentity,
-    ) -> kerminal_application::AppResult<Option<serde_json::Value>> {
+        _: &kerminal_core::plugin_ports::PluginViewIdentity,
+    ) -> kerminal_core::AppResult<Option<serde_json::Value>> {
         Ok(None)
     }
 
     /// Tests do not write any credentials, thereby preventing accidental successes from being incorrectly identified as actual successes.
     fn store_secret(
         &self,
-        _: kerminal_application::plugin_ports::PluginViewIdentity,
+        _: kerminal_core::plugin_ports::PluginViewIdentity,
         _: String,
         _: zeroize::Zeroizing<String>,
         _: std::time::Instant,
         _: tokio_util::sync::CancellationToken,
     ) -> super::super::runtime::RuntimeFuture<String> {
-        Box::pin(async { Err(kerminal_application::AppError::unsupported("测试凭据")) })
+        Box::pin(async { Err(kerminal_core::AppError::unsupported("测试凭据")) })
     }
 }
 
 /// Uses the smallest list obtained through protocol parsing. Ensures that testing dependencies on disks or actual plugins are not activated during testing.
-fn pending_open_plugin() -> std::sync::Arc<kerminal_application::plugin_ports::PreparedPlugin> {
-    use kerminal_application::plugin_ports::PreparedPlugin;
-    use kerminal_domain::plugins::{PluginId, PluginVersion};
+fn pending_open_plugin() -> std::sync::Arc<kerminal_core::plugin_ports::PreparedPlugin> {
+    use kerminal_core::model::plugins::{PluginId, PluginVersion};
+    use kerminal_core::plugin_ports::PreparedPlugin;
     use kerminal_plugin_protocol::{ManifestPolicy, ValidatedPackage, parse_manifest};
     use std::{path::PathBuf, sync::Arc};
 
@@ -360,10 +358,10 @@ fn pending_open_plugin() -> std::sync::Arc<kerminal_application::plugin_ports::P
 /// Even if the process reports failure first, the opened resources still cannot be closed properly, thereby preventing late registration errors from occurring.
 #[gpui_kit::test]
 fn close_waits_for_open_receipt_after_process_failure(app: &mut gpui_kit::TestAppContext) {
-    use kerminal_application::{
+    use kerminal_core::model::plugins::PluginRuntimeState;
+    use kerminal_core::{
         ApplicationTaskExecutor, PublicErrorCode, plugin_ports::PluginViewIdentity,
     };
-    use kerminal_domain::plugins::PluginRuntimeState;
     use std::{
         cell::RefCell,
         rc::Rc,
@@ -457,7 +455,7 @@ fn close_waits_for_open_receipt_after_process_failure(app: &mut gpui_kit::TestAp
 fn reopen_failure_is_scoped_to_the_instance_and_preserves_drafts(
     app: &mut gpui_kit::TestAppContext,
 ) {
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
     use std::{cell::RefCell, rc::Rc, sync::Arc};
     let runtime_guard = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -558,7 +556,7 @@ fn reopen_failure_is_scoped_to_the_instance_and_preserves_drafts(
 fn native_content_preserves_opaque_state_secret_isolation_and_dirty_drafts(
     app: &mut gpui_kit::TestAppContext,
 ) {
-    use kerminal_application::{
+    use kerminal_core::{
         ApplicationTaskExecutor,
         plugin_ports::{PluginViewIdentity, PluginViewSavedState},
     };
@@ -697,7 +695,7 @@ fn runtime_select_tracks_patched_options_and_commits_confirmed_value(
     app: &mut gpui_kit::TestAppContext,
 ) {
     use gpui_kit::component::select::SelectEvent;
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
     use serde_json::json;
     use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -1298,7 +1296,7 @@ fn directory_picker_disables_files_and_keeps_directory_selection() {
 /// The path and QR code must be rendered with actual visual elements; if there is no static area matrix, the host will verify it and create a static area accordingly.
 #[gpui_kit::test]
 fn qrcode_and_directory_path_render_through_real_renderer(app: &mut gpui_kit::TestAppContext) {
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
     use std::{cell::RefCell, rc::Rc, sync::Arc};
 
     let runtime_guard = tokio::runtime::Builder::new_current_thread()
@@ -1370,8 +1368,8 @@ fn qrcode_and_directory_path_render_through_real_renderer(app: &mut gpui_kit::Te
 fn external_content_factory_rejects_state_version_zero_and_mismatched_versions() {
     use super::super::factories::{ExternalContentFactory, ExternalViewServices};
     use crate::plugins::content::ContentFactory;
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PreparedPlugin};
-    use kerminal_domain::plugins::{PluginId, PluginVersion};
+    use kerminal_core::model::plugins::{PluginId, PluginVersion};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PreparedPlugin};
     use kerminal_plugin_protocol::{ManifestPolicy, ValidatedPackage, parse_manifest};
     use std::{path::PathBuf, sync::Arc};
 
@@ -1427,7 +1425,7 @@ fn external_content_factory_rejects_state_version_zero_and_mismatched_versions()
 fn keyvalue_and_typed_appearance_nodes_render_through_real_renderer(
     app: &mut gpui_kit::TestAppContext,
 ) {
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
     use std::{cell::RefCell, rc::Rc, sync::Arc};
 
     let runtime_guard = tokio::runtime::Builder::new_current_thread()
@@ -1584,9 +1582,7 @@ impl super::AsyncViewRuntime for InteractiveTestRuntime {
                     value: serde_json::json!({}),
                 })
             } else {
-                Err(kerminal_application::AppError::unsupported(
-                    "unexpected request",
-                ))
+                Err(kerminal_core::AppError::unsupported("unexpected request"))
             }
         })
     }
@@ -1597,8 +1593,8 @@ impl super::AsyncViewRuntime for InteractiveTestRuntime {
 
     fn subscribe(
         &self,
-        _: &kerminal_application::plugin_ports::PluginViewIdentity,
-    ) -> kerminal_application::AppResult<Box<dyn super::RuntimeSubscription>> {
+        _: &kerminal_core::plugin_ports::PluginViewIdentity,
+    ) -> kerminal_core::AppResult<Box<dyn super::RuntimeSubscription>> {
         self.subscribes
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1608,23 +1604,21 @@ impl super::AsyncViewRuntime for InteractiveTestRuntime {
 
     fn cached_state(
         &self,
-        _: &kerminal_application::plugin_ports::PluginViewIdentity,
-    ) -> kerminal_application::AppResult<
-        Option<kerminal_application::plugin_ports::PluginViewSavedState>,
-    > {
+        _: &kerminal_core::plugin_ports::PluginViewIdentity,
+    ) -> kerminal_core::AppResult<Option<kerminal_core::plugin_ports::PluginViewSavedState>> {
         Ok(None)
     }
 
     fn cached_data(
         &self,
-        _: &kerminal_application::plugin_ports::PluginViewIdentity,
-    ) -> kerminal_application::AppResult<Option<serde_json::Value>> {
+        _: &kerminal_core::plugin_ports::PluginViewIdentity,
+    ) -> kerminal_core::AppResult<Option<serde_json::Value>> {
         Ok(Some(self.cached.lock().unwrap().clone()))
     }
 
     fn store_secret(
         &self,
-        _: kerminal_application::plugin_ports::PluginViewIdentity,
+        _: kerminal_core::plugin_ports::PluginViewIdentity,
         _: String,
         _: zeroize::Zeroizing<String>,
         _: std::time::Instant,
@@ -1641,7 +1635,7 @@ impl super::AsyncViewRuntime for InteractiveTestRuntime {
 /// @author kongweiguang
 #[gpui_kit::test]
 fn retry_recreates_subscription_after_event_stream_disconnect(app: &mut gpui_kit::TestAppContext) {
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
     use serde_json::json;
     use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -1750,7 +1744,7 @@ fn retry_recreates_subscription_after_event_stream_disconnect(app: &mut gpui_kit
 #[gpui_kit::test]
 fn conflict_actions_secret_feedback_and_typed_nodes_render(app: &mut gpui_kit::TestAppContext) {
     use gpui_kit::component::input::InputEvent;
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
     use serde_json::json;
     use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -1929,7 +1923,7 @@ fn conflict_actions_secret_feedback_and_typed_nodes_render(app: &mut gpui_kit::T
 fn retry_resync_failure_replaces_failed_status_without_duplicate_error_banner(
     app: &mut gpui_kit::TestAppContext,
 ) {
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
     use serde_json::json;
     use std::{cell::RefCell, rc::Rc, sync::Arc};
 
@@ -2000,10 +1994,8 @@ fn retry_resync_failure_replaces_failed_status_without_duplicate_error_banner(
 fn retry_after_initial_open_failure_uses_retry_open_and_preserves_specific_error(
     app: &mut gpui_kit::TestAppContext,
 ) {
-    use kerminal_application::{
-        AppError, ApplicationTaskExecutor, plugin_ports::PluginViewIdentity,
-    };
-    use kerminal_domain::plugins::PluginRuntimeState;
+    use kerminal_core::model::plugins::PluginRuntimeState;
+    use kerminal_core::{AppError, ApplicationTaskExecutor, plugin_ports::PluginViewIdentity};
     use serde_json::json;
     use std::{
         cell::RefCell,
@@ -2074,23 +2066,22 @@ fn retry_after_initial_open_failure_uses_retry_open_and_preserves_specific_error
         fn subscribe(
             &self,
             _: &PluginViewIdentity,
-        ) -> kerminal_application::AppResult<Box<dyn super::RuntimeSubscription>> {
+        ) -> kerminal_core::AppResult<Box<dyn super::RuntimeSubscription>> {
             Ok(Box::new(PendingSubscription))
         }
 
         fn cached_state(
             &self,
             _: &PluginViewIdentity,
-        ) -> kerminal_application::AppResult<
-            Option<kerminal_application::plugin_ports::PluginViewSavedState>,
-        > {
+        ) -> kerminal_core::AppResult<Option<kerminal_core::plugin_ports::PluginViewSavedState>>
+        {
             Ok(None)
         }
 
         fn cached_data(
             &self,
             _: &PluginViewIdentity,
-        ) -> kerminal_application::AppResult<Option<serde_json::Value>> {
+        ) -> kerminal_core::AppResult<Option<serde_json::Value>> {
             Ok(self.cached.lock().unwrap().clone())
         }
 

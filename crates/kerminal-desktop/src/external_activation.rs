@@ -4,7 +4,7 @@
 
 use std::ffi::OsString;
 
-use kerminal_application::{AppError, AppResult, platform::ExternalActivation};
+use kerminal_core::{AppError, AppResult, platform::ExternalActivation};
 use tokio::sync::mpsc::{self, error::TrySendError};
 
 const MESSAGE_VERSION: u64 = 1;

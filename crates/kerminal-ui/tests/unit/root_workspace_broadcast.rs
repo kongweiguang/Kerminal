@@ -4,13 +4,13 @@
 
 use std::collections::BTreeSet;
 
-use kerminal_application::commands::BroadcastDeliveryResult;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::commands::BroadcastDeliveryResult;
+use kerminal_core::model::{
     commands::{BroadcastTarget, CommandHistoryTarget},
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 
 use crate::{
     features::workspace_broadcast::WorkspaceBroadcastTargetMode,
@@ -587,7 +587,7 @@ fn result_summary_is_silent_for_complete_success_and_counts_partial_delivery() {
 
     let mut history_unconfirmed = success;
     history_unconfirmed.deliveries[0].history_error_code =
-        Some(kerminal_application::PublicErrorCode::Infrastructure);
+        Some(kerminal_core::PublicErrorCode::Infrastructure);
     assert!(history_unconfirmed.summary().is_some());
 }
 

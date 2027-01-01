@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use kerminal_domain::{identity::HostId, operations::TmuxSession};
+use kerminal_core::model::{identity::HostId, operations::TmuxSession};
 
 use super::{OperationsSection, OperationsView, ToolRailOperationTarget, state::SectionPhase};
 

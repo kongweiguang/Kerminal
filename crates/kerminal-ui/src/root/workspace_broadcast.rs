@@ -5,16 +5,16 @@
 use std::collections::{BTreeSet, HashMap};
 
 use gpui_kit::{AnyElement, AppContext as _, Context, Entity, IntoElement, Subscription, Window};
-use kerminal_application::{
-    commands::{BroadcastDeliveryResult, BroadcastSessionBinding},
-    sessions::UiSessionBinding,
-    workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{BroadcastAnalysis, BroadcastTarget, CommandHistoryTarget},
     identity::{PaneId, TabId},
     sessions::{SessionOwner, SessionTarget},
     workspace::TerminalLayoutNode,
+};
+use kerminal_core::{
+    commands::{BroadcastDeliveryResult, BroadcastSessionBinding},
+    sessions::UiSessionBinding,
+    workspace::{WorkspaceSessionSnapshot, WorkspaceSessionTab},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -1169,7 +1169,7 @@ impl RootView {
                             != terminal_tool_actions::BroadcastTargetAvailability::Ready
                     }) || !validation.binding_failures.is_empty()
                     {
-                        return Err(kerminal_application::AppError::conflict(
+                        return Err(kerminal_core::AppError::conflict(
                             "一个或多个终端目标已变化或不可用",
                         ));
                     }

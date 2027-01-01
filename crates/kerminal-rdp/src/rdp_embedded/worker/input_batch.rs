@@ -9,7 +9,7 @@ use ironrdp_pdu::{
     input::fast_path::{FastPathInput, FastPathInputEvent},
     rdp::headers::ShareDataPdu,
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError,
     connections::rdp_session::{RdpInputCommand, RdpSessionEvent},
 };

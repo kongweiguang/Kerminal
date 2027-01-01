@@ -12,7 +12,14 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable, SharedString,
     Window, component::input::InputState,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{CredentialRef, RemoteProtocol, SshAuthentication},
+    files::FileEndpoint,
+    identity::HostId,
+    preferences::{ConfigRevision, ConfigurationMode, ConfigurationRecoveryState},
+    sessions::{SessionTarget, SshSessionTarget, TelnetSessionTarget},
+};
+use kerminal_core::{
     AppError, ApplicationTaskExecutor, ConfigurationChangeService, ProfileService, PublicErrorCode,
     configuration_changes::{ConfigurationChangeEvent, ConfigurationChangeMessage},
     connections::{
@@ -34,13 +41,6 @@ use kerminal_application::{
     platform::external_launch::{
         ExternalLaunchRequest, ExternalLaunchService, ExternalRoutedTarget,
     },
-};
-use kerminal_domain::{
-    connections::{CredentialRef, RemoteProtocol, SshAuthentication},
-    files::FileEndpoint,
-    identity::HostId,
-    preferences::{ConfigRevision, ConfigurationMode, ConfigurationRecoveryState},
-    sessions::{SessionTarget, SshSessionTarget, TelnetSessionTarget},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -395,7 +395,7 @@ pub(super) enum SerialPortScanIssue {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingHostDeletion {
     pub(super) host_id: HostId,
-    pub(super) revision: kerminal_domain::preferences::ConfigRevision,
+    pub(super) revision: kerminal_core::model::preferences::ConfigRevision,
     pub(super) error: Option<String>,
 }
 
@@ -403,7 +403,7 @@ pub(super) struct PendingHostDeletion {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct PendingGroupDeletion {
     pub(super) group_id: String,
-    pub(super) revision: kerminal_domain::preferences::ConfigRevision,
+    pub(super) revision: kerminal_core::model::preferences::ConfigRevision,
     pub(super) delete_hosts: bool,
     pub(super) error: Option<String>,
 }
@@ -1175,7 +1175,7 @@ pub struct ConnectionsPanel {
     /// The plugin host identifier and group affiliation projection are used to count the number of hosts within a group, as well as to clean up any outdated or unused entries in the Root database after deletions.
     pub(super) plugin_host_memberships: Vec<(HostId, Option<String>)>,
     pub(super) groups: Vec<HostGroup>,
-    pub(super) group_revision: Option<kerminal_domain::preferences::ConfigRevision>,
+    pub(super) group_revision: Option<kerminal_core::model::preferences::ConfigRevision>,
     pub(super) selected_host: Option<HostId>,
     pub(super) presentation: ConnectionsPresentation,
     pub(super) group_name_input: Entity<InputState>,
@@ -1246,7 +1246,7 @@ pub struct ConnectionsPanel {
     pending_conflict_reload_after_discard: Option<ConflictReloadTarget>,
     pub(super) conflict_reload_in_progress: Option<ConflictReloadTarget>,
     conflict_reload_gate: RequestGate,
-    editor_group_revision: Option<kerminal_domain::preferences::ConfigRevision>,
+    editor_group_revision: Option<kerminal_core::model::preferences::ConfigRevision>,
     /// It refers to the host group explicitly selected by the user in the most recent instance. In the new host form, this group is used as the default value. No configurations are applied to this group, and it is not marked as being in a “dirty” state.
     last_selected_group: Option<String>,
     host_file_picker_gate: RequestGate,
@@ -5478,8 +5478,20 @@ impl ConnectionsPanel {
                     self.host_save_readback_generation.wrapping_add(1);
                 self.pending_new_host_id = None;
                 let success_status = match receipt.cleanup {
-                    kerminal_application::connections::management::CredentialCleanupStatus::Complete => crate::locale::text("主机和凭据已保存。", "Host and credentials saved.").to_string(),
-                    kerminal_application::connections::management::CredentialCleanupStatus::Deferred { remaining } => crate::locale::text(format!("主机已保存；{} 个旧凭据待安全清理。", remaining), format!("Host saved; {} old credentials still need secure cleanup.", remaining)).to_string(),
+                    kerminal_core::connections::management::CredentialCleanupStatus::Complete => {
+                        crate::locale::text("主机和凭据已保存。", "Host and credentials saved.")
+                            .to_string()
+                    }
+                    kerminal_core::connections::management::CredentialCleanupStatus::Deferred {
+                        remaining,
+                    } => crate::locale::text(
+                        format!("主机已保存；{} 个旧凭据待安全清理。", remaining),
+                        format!(
+                            "Host saved; {} old credentials still need secure cleanup.",
+                            remaining
+                        ),
+                    )
+                    .to_string(),
                 };
                 // Use the confirmed save receipt to temporarily fill in the current row. This allows the Root to safely initiate verification for the same HostId before rereading the data.
                 self.host_snapshot_generation
@@ -6546,7 +6558,7 @@ pub(super) fn localized_error(error: &AppError) -> String {
         && let Some(detail) = error.authentication_failure_detail()
     {
         match detail.reason {
-            kerminal_application::AuthenticationFailureReason::AdditionalAuthenticationRequired => {
+            kerminal_core::AuthenticationFailureReason::AdditionalAuthenticationRequired => {
                 return if detail.remaining_methods.is_empty() {
                     crate::locale::text(
                         "服务器暂未完成登录，仍要求额外认证。当前认证方式无法继续。",
@@ -6562,7 +6574,7 @@ pub(super) fn localized_error(error: &AppError) -> String {
                     .to_string()
                 };
             }
-            kerminal_application::AuthenticationFailureReason::NoAuthRejected => {
+            kerminal_core::AuthenticationFailureReason::NoAuthRejected => {
                 return if detail.remaining_methods.is_empty() {
                     crate::locale::text(
                         "无认证登录未成功，未获得可用的后续认证方式。请检查服务器认证配置。",
@@ -6578,7 +6590,7 @@ pub(super) fn localized_error(error: &AppError) -> String {
                     .to_string()
                 };
             }
-            kerminal_application::AuthenticationFailureReason::Rejected => {}
+            kerminal_core::AuthenticationFailureReason::Rejected => {}
         }
     }
     if let Some((chinese, english)) = match error.public_message() {
@@ -6881,7 +6893,7 @@ pub(super) fn first_enabled_new_host_protocol(
 ///
 /// @author kongweiguang
 pub(super) fn host_sftp_capable(protocol: RemoteProtocol, enabled: bool) -> bool {
-    kerminal_application::connections::management::HostSftpOptions::enabled_for(protocol, enabled)
+    kerminal_core::connections::management::HostSftpOptions::enabled_for(protocol, enabled)
 }
 
 /// Only the creation process specifically designed for pickers will return successful save notifications. The new host entries in the general sidebar will not automatically be linked to the file management interface.

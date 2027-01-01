@@ -3,10 +3,8 @@
 
 mod support;
 
-use kerminal_application::connections::{
-    ConnectionIntent, RemoteConnectionService, TerminalOpenRequest,
-};
-use kerminal_domain::{
+use kerminal_core::connections::{ConnectionIntent, RemoteConnectionService, TerminalOpenRequest};
+use kerminal_core::model::{
     connections::{
         CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
         SshAuthentication, SshRoute,
@@ -492,11 +490,11 @@ async fn unix_agent_forwarding_socket_roundtrip() {
 #[cfg(unix)]
 #[tokio::test]
 async fn remote_container_close_drains_active_agent_and_ssh_lease() {
-    use kerminal_application::sessions::SessionTransportFactory;
-    use kerminal_domain::{
+    use kerminal_core::model::{
         files::ContainerRuntime,
         sessions::{ContainerSessionTarget, SessionTarget},
     };
+    use kerminal_core::sessions::SessionTransportFactory;
     use kerminal_ops::operations::ContainerSessionTransportFactory;
     use std::ffi::OsString;
     use tokio::{

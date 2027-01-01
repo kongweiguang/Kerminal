@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{AgentSessionId, PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::TerminalRow;
 use std::sync::Arc;
 
@@ -122,7 +122,7 @@ fn oversized_canvas_is_clamped_to_pty_limits() {
 /// @author kongweiguang
 #[test]
 fn pointer_cell_inverse_matches_ime_cell_origin_and_clamps_at_grid_edges() {
-    let settings = kerminal_application::preferences::TerminalSettings::default();
+    let settings = kerminal_core::preferences::TerminalSettings::default();
     let metrics = TerminalMetrics::from_settings(&settings, &[]);
     let origin = gpui_kit::point(gpui_kit::px(100.0), gpui_kit::px(50.0));
     let bounds = gpui_kit::bounds(
@@ -155,7 +155,7 @@ fn pointer_cell_inverse_matches_ime_cell_origin_and_clamps_at_grid_edges() {
 /// @author kongweiguang
 #[test]
 fn pointer_cell_and_side_maps_margins_midpoints_and_last_column_right_edge() {
-    let settings = kerminal_application::preferences::TerminalSettings::default();
+    let settings = kerminal_core::preferences::TerminalSettings::default();
     let metrics = TerminalMetrics::from_settings(&settings, &[]);
     let origin = gpui_kit::point(gpui_kit::px(100.0), gpui_kit::px(50.0));
     let bounds = gpui_kit::bounds(
@@ -210,7 +210,7 @@ fn pointer_cell_and_side_maps_margins_midpoints_and_last_column_right_edge() {
 /// @author kongweiguang
 #[test]
 fn pointer_cell_and_side_survives_non_dyadic_metrics_and_fractional_origin() {
-    let settings = kerminal_application::preferences::TerminalSettings::default();
+    let settings = kerminal_core::preferences::TerminalSettings::default();
     let metrics = TerminalMetrics::from_settings(&settings, &[]);
     let origin = gpui_kit::point(gpui_kit::px(250.3), gpui_kit::px(36.3));
     let bounds = gpui_kit::bounds(

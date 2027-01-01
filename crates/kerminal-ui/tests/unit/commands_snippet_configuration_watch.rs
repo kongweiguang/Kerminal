@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::commands::{SnippetCatalogOrigin, SnippetPreferenceKey};
-use kerminal_domain::commands::{SnippetContextBinding, SnippetContextBindingKind};
+use kerminal_core::model::commands::{SnippetCatalogOrigin, SnippetPreferenceKey};
+use kerminal_core::model::commands::{SnippetContextBinding, SnippetContextBindingKind};
 
 use crate::features::commands::configuration_watch::{
     SnippetConfigurationRefreshAction, selected_snippet_preference_key,

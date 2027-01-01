@@ -8,8 +8,8 @@ mod terminal_clipboard;
 use std::sync::Arc;
 
 use gpui_kit::{App, ClipboardEntry, ClipboardItem, Entity, ExternalPaths, Window};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::input::TerminalInputEvent;
 
 use crate::root::pane_input::PaneTerminalInputHandler;

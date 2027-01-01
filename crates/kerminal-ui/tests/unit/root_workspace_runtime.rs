@@ -5,17 +5,17 @@
 use std::{collections::BTreeMap, ffi::OsString, sync::Arc};
 
 use gpui_kit::SharedString;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{HostId, PaneId, SessionId, TabId},
+    sessions::{LocalSessionTarget, SessionOwner, SessionTarget, TerminalSize},
+    workspace::{SplitDirection, TerminalLayoutNode},
+};
+use kerminal_core::{
     sessions::UiSessionBinding,
     workspace::{
         WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
         WorkspaceSessionPane, WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    identity::{HostId, PaneId, SessionId, TabId},
-    sessions::{LocalSessionTarget, SessionOwner, SessionTarget, TerminalSize},
-    workspace::{SplitDirection, TerminalLayoutNode},
 };
 use kerminal_terminal::snapshot::{
     RenderSnapshot, TerminalCursor, TerminalCursorShape, TerminalModes, TerminalPalette,

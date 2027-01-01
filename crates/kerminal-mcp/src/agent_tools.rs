@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{AppError, sessions::SessionFilter};
-use kerminal_domain::sessions::{SessionLifecycle, SessionOwner};
+use kerminal_core::model::sessions::{SessionLifecycle, SessionOwner};
+use kerminal_core::{AppError, sessions::SessionFilter};
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

@@ -8,19 +8,19 @@
 use std::{io, sync::Arc};
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult,
-    commands::{
-        CommandHistoryAvailability, CommandHistoryClearRequest, CommandHistoryDraft,
-        CommandHistoryRepository, CommandHistoryUnavailableReason,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{
         CommandHistoryEntry, CommandHistoryListRequest, CommandHistorySource, CommandHistoryTarget,
         NormalizedCommandHistory, validate_history_context,
     },
     identity::{HostId, PaneId, SessionId, TabId},
+};
+use kerminal_core::{
+    AppError, AppResult,
+    commands::{
+        CommandHistoryAvailability, CommandHistoryClearRequest, CommandHistoryDraft,
+        CommandHistoryRepository, CommandHistoryUnavailableReason,
+    },
 };
 use rusqlite::{
     Connection, OptionalExtension, Row, params, params_from_iter,

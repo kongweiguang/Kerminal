@@ -20,8 +20,8 @@ use ironrdp_pdu::{
     },
     x224::{X224, X224Data},
 };
-use kerminal_application::connections::rdp_session::RdpSessionTarget;
-use kerminal_domain::{connections::HostEndpoint, identity::HostId};
+use kerminal_core::connections::rdp_session::RdpSessionTarget;
+use kerminal_core::model::{connections::HostEndpoint, identity::HostId};
 use kerminal_rdp::rdp_embedded::channels::display_control_layout;
 
 /// The target is used only for local encoding purposes. It does not access any networks, nor does it read any actual credentials.

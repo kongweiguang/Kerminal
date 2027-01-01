@@ -20,7 +20,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{
         ComposeAction, ComposeProjectTarget, ContainerAction, ContainerRuntime, ContainerStatus,

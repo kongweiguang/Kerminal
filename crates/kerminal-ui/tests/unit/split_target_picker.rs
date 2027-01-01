@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::workspace::WorkspaceTargetRef;
-use kerminal_domain::identity::{HostId, PaneId, SessionId, TabId};
+use kerminal_core::model::identity::{HostId, PaneId, SessionId, TabId};
+use kerminal_core::workspace::WorkspaceTargetRef;
 
 use super::{SplitTargetPickerRequest, current_selected_option};
 use crate::features::workspace_controller::WorkspaceSplitTargetOption;
@@ -15,7 +15,7 @@ fn captured_source_rejects_stale_tab_pane_and_session() {
         tab_id: TabId::parse("tab-a").expect("valid tab ID"),
         pane_id: PaneId::parse("pane-a").expect("valid pane ID"),
         source_session_id: SessionId::new(),
-        direction: kerminal_domain::workspace::SplitDirection::Horizontal,
+        direction: kerminal_core::model::workspace::SplitDirection::Horizontal,
         before: false,
         request_generation: 7,
     };

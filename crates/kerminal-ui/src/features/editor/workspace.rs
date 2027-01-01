@@ -10,13 +10,13 @@ use gpui_kit::{
     Subscription, Task, Window,
     component::input::{EditorState, InputEvent, InputState, Paste, TextDecorationCollection},
 };
-use kerminal_application::{
-    AppError, AppResult, ApplicationTaskExecutor, files::editor::FileEditorService,
-};
-use kerminal_domain::files::editor::{
+use kerminal_core::model::files::editor::{
     CloseDecision, EditorPhase, EditorTransitionError, FileEditorSession, SaveResolution,
 };
-use kerminal_domain::files::{ContainerRuntime, FileEndpoint};
+use kerminal_core::model::files::{ContainerRuntime, FileEndpoint};
+use kerminal_core::{
+    AppError, AppResult, ApplicationTaskExecutor, files::editor::FileEditorService,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::search::{EditorSearchResults, SearchActivity, SearchDecorationStyles};
@@ -1134,7 +1134,7 @@ impl FileEditorWorkspace {
     pub(crate) fn right_rail_acceptance_file_revision_matches(
         &self,
         endpoint: &FileEndpoint,
-        revision: &kerminal_domain::files::FileRevision,
+        revision: &kerminal_core::model::files::FileRevision,
     ) -> bool {
         self.active_endpoint.as_ref() == Some(endpoint)
             && self

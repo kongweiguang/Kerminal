@@ -12,7 +12,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     extensions::{CatalogAsset, InstallProgress},
 };

@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     AppColorScheme, BackgroundFit, InterfaceDensity, InterfaceLanguage, SettingsSnapshot,
     TerminalColorScheme, TerminalCursorStyle, TerminalFontWeight, TerminalRightClickBehavior,
     ThemeMode,
@@ -24,14 +24,14 @@ use crate::{
 struct TestNotificationPort;
 
 #[async_trait::async_trait]
-impl kerminal_application::platform::NotificationPort for TestNotificationPort {
+impl kerminal_core::platform::NotificationPort for TestNotificationPort {
     /// There is no need for system notifications during the verification process. You can simply receive a confirmation of the acceptance result, thereby determining the actual filtering path.
     ///
     /// @author kongweiguang
     async fn send(
         &self,
-        _payload: kerminal_application::platform::NotificationPayload,
-    ) -> kerminal_application::AppResult<()> {
+        _payload: kerminal_core::platform::NotificationPayload,
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 }
@@ -41,14 +41,14 @@ impl kerminal_application::platform::NotificationPort for TestNotificationPort {
 /// @author kongweiguang
 #[tokio::test]
 async fn terminal_notification_settings_apply_and_fail_closed_in_recovery() {
-    use kerminal_application::{
+    use kerminal_core::model::{identity::SessionId, preferences::ConfigurationMode};
+    use kerminal_core::{
         platform::{
             DesktopNotificationEvent, DesktopNotificationService, NotificationDisposition,
             WindowVisibility,
         },
         preferences::settings::TerminalBellMode,
     };
-    use kerminal_domain::{identity::SessionId, preferences::ConfigurationMode};
     use std::sync::Arc;
 
     let mut snapshot = SettingsSnapshot::default();
@@ -135,7 +135,7 @@ async fn terminal_notification_settings_apply_and_fail_closed_in_recovery() {
 /// @author kongweiguang
 #[test]
 fn workbench_layout_changes_and_save_echoes_do_not_reapply_runtime_settings() {
-    use kerminal_application::preferences::ToolRailToolId;
+    use kerminal_core::preferences::ToolRailToolId;
 
     let baseline = SettingsSnapshot::default();
     assert!(!workbench_layout_only_update(None, &baseline));
@@ -154,7 +154,7 @@ fn workbench_layout_changes_and_save_echoes_do_not_reapply_runtime_settings() {
     next.terminal = baseline.terminal.clone();
     next.tool_rail
         .hidden
-        .push(kerminal_application::preferences::ToolbarItemId::Tool(
+        .push(kerminal_core::preferences::ToolbarItemId::Tool(
             ToolRailToolId::Sftp,
         ));
     assert!(!workbench_layout_only_update(Some(&baseline), &next));
@@ -176,7 +176,7 @@ fn application_palette_changes_and_save_echoes_use_presentation_only_path() {
     }
     let mut translucent = baseline.clone();
     translucent.window_opacity = 68;
-    translucent.window_backdrop = kerminal_application::preferences::WindowBackdrop::Transparent;
+    translucent.window_backdrop = kerminal_core::preferences::WindowBackdrop::Transparent;
     assert!(appearance_only_update(Some(&baseline), &translucent));
 }
 

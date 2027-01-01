@@ -7,7 +7,8 @@ use std::{
     time::Instant,
 };
 
-use kerminal_application::{
+use kerminal_core::model::plugins::{PluginId, PluginRuntimeState};
+use kerminal_core::{
     AppError, AppResult,
     plugin_ports::{
         PluginProcessPort, PluginRuntime, PluginRuntimeEvent, PluginViewIdentity,
@@ -16,7 +17,6 @@ use kerminal_application::{
     plugin_runtime::PluginRuntimeService,
     plugin_settings::PluginSecretRepository,
 };
-use kerminal_domain::plugins::{PluginId, PluginRuntimeState};
 use kerminal_ui::plugins::external::runtime::{
     AsyncViewRuntime, RuntimeEvent, RuntimeEventFuture, RuntimeFuture, RuntimeReply,
     RuntimeRequest, RuntimeSubscription,
@@ -140,7 +140,7 @@ impl AsyncViewRuntime for DesktopViewRuntime {
     fn prepared_plugin(
         &self,
         plugin: &PluginId,
-    ) -> AppResult<Option<Arc<kerminal_application::plugin_ports::PreparedPlugin>>> {
+    ) -> AppResult<Option<Arc<kerminal_core::plugin_ports::PreparedPlugin>>> {
         self.runtime.prepared_plugin(plugin).map(Some)
     }
 

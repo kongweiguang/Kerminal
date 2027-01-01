@@ -12,7 +12,13 @@ use std::{
 };
 
 use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, VisualTestContext, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol},
+    identity::HostId,
+    preferences::{ConfigRevision, ConfigurationMode, ConfigurationRecoveryState, TerminalProfile},
+    sessions::LocalSessionTarget,
+};
+use kerminal_core::{
     AppResult, ApplicationTaskExecutor, ProfileService,
     connections::{
         RdpLaunchService,
@@ -28,12 +34,6 @@ use kerminal_application::{
         DefaultLocalShellProvider, ProfileDraft, ProfileRepository, ProfileRevision,
         VersionedProfile,
     },
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol},
-    identity::HostId,
-    preferences::{ConfigRevision, ConfigurationMode, ConfigurationRecoveryState, TerminalProfile},
-    sessions::LocalSessionTarget,
 };
 use tokio::{
     runtime::{Builder, Runtime},
@@ -343,7 +343,7 @@ pub(in crate::features::connections) fn fixture_with_credential_resolver(
     app: &mut TestAppContext,
     rows: Vec<ManagedHost>,
     groups: Vec<HostGroup>,
-    resolver: Arc<dyn kerminal_application::connections::CredentialResolver>,
+    resolver: Arc<dyn kerminal_core::connections::CredentialResolver>,
 ) -> (Runtime, Entity<ConnectionsPanel>, &mut VisualTestContext) {
     fixture_with_services_profiles_and_resolver(app, rows, groups, None, None, None, Some(resolver))
 }
@@ -366,7 +366,7 @@ fn fixture_with_services_profiles_and_resolver(
     plugins: Option<Arc<PluginRegistry>>,
     rdp: Option<Arc<RdpLaunchService>>,
     profiles: Option<ProfileService>,
-    resolver: Option<Arc<dyn kerminal_application::connections::CredentialResolver>>,
+    resolver: Option<Arc<dyn kerminal_core::connections::CredentialResolver>>,
 ) -> (Runtime, Entity<ConnectionsPanel>, &mut VisualTestContext) {
     let runtime = Builder::new_current_thread().enable_all().build().unwrap();
     let executor = ApplicationTaskExecutor::new(runtime.handle().clone());
@@ -671,9 +671,7 @@ fn connections_rdp_external_ignores_invalid_hidden_folder_draft(app: &mut TestAp
 #[gpui_kit::test]
 fn connections_rdp_controls_update_draft_and_reset_probe(app: &mut TestAppContext) {
     use super::HostFilePickerTarget;
-    use kerminal_application::connections::probe::{
-        ConnectionProbeOutcome, ProbeVerificationLevel,
-    };
+    use kerminal_core::connections::probe::{ConnectionProbeOutcome, ProbeVerificationLevel};
 
     /// Use real control semantics to locate the target when clicking, avoiding guessing the layout based on fixed pixels.
     fn click_label(visual: &mut VisualTestContext, label: gpui_kit::SharedString) {
@@ -986,9 +984,7 @@ fn existing_host() -> ManagedHost {
 
 struct BuiltinProviderTestCodec;
 
-impl kerminal_application::connections::host_types::HostConfigurationCodec
-    for BuiltinProviderTestCodec
-{
+impl kerminal_core::connections::host_types::HostConfigurationCodec for BuiltinProviderTestCodec {
     /// This test only verifies the execution of tasks, without converting or persisting configurations.
     fn decode(&self, _: u32, value: &toml::Value) -> AppResult<toml::Value> {
         Ok(value.clone())
@@ -1007,11 +1003,11 @@ struct GatedBuiltinProvider {
 }
 
 #[async_trait::async_trait]
-impl kerminal_application::connections::host_types::HostTypeProvider for GatedBuiltinProvider {
+impl kerminal_core::connections::host_types::HostTypeProvider for GatedBuiltinProvider {
     /// The extended host does not belong to this built-in connection regression.
     async fn test(
         &self,
-        _: &kerminal_application::connections::host_types::PluginHost,
+        _: &kerminal_core::connections::host_types::PluginHost,
         _: CancellationToken,
     ) -> AppResult<()> {
         panic!("内置连接不应测试扩展主机")
@@ -1020,27 +1016,25 @@ impl kerminal_application::connections::host_types::HostTypeProvider for GatedBu
     /// Extended hosts cannot be accessed through the testing interface.
     async fn open(
         &self,
-        _: &kerminal_application::connections::host_types::PluginHost,
+        _: &kerminal_core::connections::host_types::PluginHost,
         _: CancellationToken,
-    ) -> AppResult<kerminal_application::connections::host_types::PluginHostOpenIntent> {
+    ) -> AppResult<kerminal_core::connections::host_types::PluginHostOpenIntent> {
         panic!("内置连接不应打开扩展主机")
     }
 
     /// Keep the original request in progress to verify the cancellation of the target switch and the reconnection of the container.
     async fn open_builtin(
         &self,
-        host: &kerminal_application::connections::host_types::BuiltinHost,
+        host: &kerminal_core::connections::host_types::BuiltinHost,
         cancel: CancellationToken,
-    ) -> AppResult<kerminal_application::connections::host_types::PluginHostOpenIntent> {
-        use kerminal_application::connections::host_types::{
-            BuiltinHostOpenIntent, PluginHostOpenIntent,
-        };
+    ) -> AppResult<kerminal_core::connections::host_types::PluginHostOpenIntent> {
+        use kerminal_core::connections::host_types::{BuiltinHostOpenIntent, PluginHostOpenIntent};
         use std::sync::atomic::Ordering;
         self.calls.fetch_add(1, Ordering::SeqCst);
         tokio::select! {
             _ = cancel.cancelled() => {
                 self.cancellations.fetch_add(1, Ordering::SeqCst);
-                return Err(kerminal_application::AppError::cancelled("测试请求已取消"));
+                return Err(kerminal_core::AppError::cancelled("测试请求已取消"));
             }
             permit = self.release.acquire() => permit.expect("测试门禁保持打开").forget(),
         }
@@ -1056,7 +1050,7 @@ impl kerminal_application::connections::host_types::HostTypeProvider for GatedBu
 fn container_intent_is_synchronous_and_builtin_provider_cancellation_still_works(
     app: &mut TestAppContext,
 ) {
-    use kerminal_application::connections::host_types::{
+    use kerminal_core::connections::host_types::{
         HostConfigurationCatalog, HostConfigurationType, PluginHostService,
     };
     use std::sync::atomic::Ordering;

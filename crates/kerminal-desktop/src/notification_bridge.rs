@@ -8,19 +8,19 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::AgentSessionStatus,
+    files::{FileEndpoint, TransferStatus, TransferSummary},
+    identity::{AgentSessionId, HostId, SessionId, TransferId},
+    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     agents::{AgentService, AgentSessionView},
     connections::management::HostManagementService,
     platform::{DesktopNotificationEvent, DesktopNotificationService, WindowVisibility},
     sessions::{SessionFilter, SessionService, TerminalHostSignal},
     transfers::{TransferQueueSubscription, TransferService},
-};
-use kerminal_domain::{
-    agents::AgentSessionStatus,
-    files::{FileEndpoint, TransferStatus, TransferSummary},
-    identity::{AgentSessionId, HostId, SessionId, TransferId},
-    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
 };
 use tokio::{
     runtime::Handle,

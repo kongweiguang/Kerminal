@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use kerminal_application::AppResult;
-use kerminal_domain::{
+use kerminal_core::AppResult;
+use kerminal_core::model::{
     commands::{CommandSuggestionCandidate, SuggestionProviderKind},
     files::{FileEntryKind, RemotePath},
 };

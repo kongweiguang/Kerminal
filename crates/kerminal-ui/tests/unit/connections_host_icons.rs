@@ -8,7 +8,7 @@ use gpui_kit::{
     AssetSource as _,
     assets::{AllAssets, IconName},
 };
-use kerminal_domain::connections::RemoteProtocol;
+use kerminal_core::model::connections::RemoteProtocol;
 
 use super::super::{form::HostEditorSection, form_render::editor_section_icon};
 use super::{

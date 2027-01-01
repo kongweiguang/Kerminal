@@ -8,18 +8,7 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult,
-    agents::{
-        AgentHistoryProjection, AgentHistoryRequest, AgentLauncherCatalog, AgentResumeCapability,
-        AgentService, AgentSessionView, AgentTargetContext, AgentTargetResolution,
-        AgentTerminalSnapshotRequest, AgentTextPreview, AgentTextSubmissionReceipt,
-        CreateAgentSessionFromHistoryRequest, CreateAgentSessionRequest,
-        RenameAgentSessionTitleRequest, SendAgentCommandRequest,
-    },
-    preferences::SettingsSnapshot,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{
         AgentLauncherKey, AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope,
         AgentTargetBinding,
@@ -29,6 +18,17 @@ use kerminal_domain::{
         LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
         TerminalSize,
     },
+};
+use kerminal_core::{
+    AppError, AppResult,
+    agents::{
+        AgentHistoryProjection, AgentHistoryRequest, AgentLauncherCatalog, AgentResumeCapability,
+        AgentService, AgentSessionView, AgentTargetContext, AgentTargetResolution,
+        AgentTerminalSnapshotRequest, AgentTextPreview, AgentTextSubmissionReceipt,
+        CreateAgentSessionFromHistoryRequest, CreateAgentSessionRequest,
+        RenameAgentSessionTitleRequest, SendAgentCommandRequest,
+    },
+    preferences::SettingsSnapshot,
 };
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;

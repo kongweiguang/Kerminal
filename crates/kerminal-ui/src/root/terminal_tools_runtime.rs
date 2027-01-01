@@ -9,16 +9,16 @@ use std::sync::{
 };
 
 use gpui_kit::{App, Context, Entity, EntityId, Task, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, SessionId},
+    sessions::SessionOwner,
+};
+use kerminal_core::{
     AppError, PublicErrorCode,
     sessions::{
         UiSessionBinding, UiTerminalSearchCommitGate, UiTerminalSearchRequest,
         UiTerminalSearchViewport,
     },
-};
-use kerminal_domain::{
-    identity::{PaneId, SessionId},
-    sessions::SessionOwner,
 };
 use kerminal_terminal::snapshot::{SelectionViewport, TerminalSearchRequest, TerminalSelection};
 use tokio_util::sync::CancellationToken;
@@ -1074,7 +1074,7 @@ impl RootView {
                 if !accepted {
                     if let Err(error) = &result
                         && error.public_code()
-                            != kerminal_application::PublicErrorCode::Cancelled
+                            != kerminal_core::PublicErrorCode::Cancelled
                     {
                         let (generation_race, needs_binding_reconcile) =
                             match (&callback_owner.scope, &callback_binding.owner) {
@@ -1138,7 +1138,7 @@ impl RootView {
                                 &result,
                                 Err(error)
                                     if error.public_code()
-                                        == kerminal_application::PublicErrorCode::Conflict
+                                        == kerminal_core::PublicErrorCode::Conflict
                             )
                         {
                             root.request_visible_snapshot_for_session(&session_id, cx);
@@ -1281,7 +1281,7 @@ impl RootView {
                     }
                     Err(error) => {
                         root.status = Some(if error.public_code()
-                            == kerminal_application::PublicErrorCode::Cancelled
+                            == kerminal_core::PublicErrorCode::Cancelled
                         {
                             crate::locale::text(
                                 "终端选择尚未确认，未复制；请确认选择后重试。",

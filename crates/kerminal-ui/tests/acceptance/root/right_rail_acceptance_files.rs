@@ -3,14 +3,14 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Entity, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{FileEndpoint, RemotePath},
+    identity::{HostId, TabId},
+};
+use kerminal_core::{
     preferences::settings::ToolRailToolId,
     sessions::UiSessionBinding,
     workspace::{WorkspaceSessionTab, WorkspaceTargetRef},
-};
-use kerminal_domain::{
-    files::{FileEndpoint, RemotePath},
-    identity::{HostId, TabId},
 };
 
 use crate::features::files::FilesPane;
@@ -236,7 +236,7 @@ impl RootView {
                 continue;
             }
             for item in &state.items {
-                if let kerminal_application::workspace::FileWorkspaceItem::Document {
+                if let kerminal_core::workspace::FileWorkspaceItem::Document {
                     id: item_id,
                     path,
                     ..
@@ -292,8 +292,8 @@ impl RootView {
                 && matches!(self.center_panel, super::CenterPanel::Editor)
                 && snapshot.terminal_tabs.iter().any(|tab| matches!(tab,
                     WorkspaceSessionTab::FileWorkspace { id, state, .. }
-                    if id == owner && matches!(state.active_item(), Some(kerminal_application::workspace::FileWorkspaceItem::Directory { .. }))
-                        && !state.items.iter().any(|item| matches!(item, kerminal_application::workspace::FileWorkspaceItem::Document { .. }))
+                    if id == owner && matches!(state.active_item(), Some(kerminal_core::workspace::FileWorkspaceItem::Directory { .. }))
+                        && !state.items.iter().any(|item| matches!(item, kerminal_core::workspace::FileWorkspaceItem::Document { .. }))
                 ))
         })
     }
@@ -327,7 +327,7 @@ impl RootView {
             }
             let position = |endpoint: &FileEndpoint| {
                 state.items.iter().position(|item| {
-                matches!(item, kerminal_application::workspace::FileWorkspaceItem::Document { path, .. }
+                matches!(item, kerminal_core::workspace::FileWorkspaceItem::Document { path, .. }
                     if endpoint.remote_path().is_some_and(|expected| expected.as_str() == path))
             })
             };
@@ -451,7 +451,7 @@ impl RootView {
             matches!(tab, WorkspaceSessionTab::FileWorkspace {
                 target: WorkspaceTargetRef::Ssh { host_id: candidate }, state, ..
             } if candidate == host_id && state.items.iter().any(|item| {
-                matches!(item, kerminal_application::workspace::FileWorkspaceItem::Document { path, .. }
+                matches!(item, kerminal_core::workspace::FileWorkspaceItem::Document { path, .. }
                     if endpoint.remote_path().is_some_and(|expected| expected.as_str() == path))
             }))
         });
@@ -525,7 +525,7 @@ impl RootView {
         host_id: &HostId,
         directory: &str,
         name: &str,
-        revision: &kerminal_domain::files::FileRevision,
+        revision: &kerminal_core::model::files::FileRevision,
         cx: &Context<Self>,
     ) -> Result<bool, String> {
         let endpoint = acceptance_file_endpoint(host_id, directory, name)?;

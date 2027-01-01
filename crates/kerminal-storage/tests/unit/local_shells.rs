@@ -4,7 +4,7 @@
 
 use std::{ffi::OsString, fs, path::PathBuf};
 
-use kerminal_application::{PublicErrorCode, local_shells::LocalShellDiscovery};
+use kerminal_core::{PublicErrorCode, local_shells::LocalShellDiscovery};
 use tokio_util::sync::CancellationToken;
 
 use super::*;

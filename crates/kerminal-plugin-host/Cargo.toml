@@ -15,8 +15,7 @@ acceptance = []
 async-trait.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 flate2.workspace = true
-kerminal-application.workspace = true
-kerminal-domain.workspace = true
+kerminal-core.workspace = true
 kerminal-plugin-protocol.workspace = true
 kerminal-storage.workspace = true
 node-semver = "=2.2.0"

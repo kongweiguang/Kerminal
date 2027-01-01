@@ -5,10 +5,10 @@
 use std::{collections::BTreeMap, ffi::OsString};
 
 use kerminal_agent::find_reusable_agent_session;
-use kerminal_application::agents::{
+use kerminal_core::agents::{
     AgentResumeCapability, AgentResumeRecovery, AgentResumeRecoveryStatus, AgentSessionView,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{
         AgentLaunchPermissionMode, AgentLauncherKey, AgentProvider, AgentSession,
         AgentSessionLaunch, AgentSessionScope, AgentSessionStatus,
@@ -125,7 +125,7 @@ fn prefers_exact_running_session_over_newer_persisted_match() {
         AgentProvider::Codex,
         vec!["--dangerously-bypass-approvals-and-sandbox".to_owned()],
         AgentSessionScope::Tab {
-            tab_id: kerminal_domain::identity::TabId::new(),
+            tab_id: kerminal_core::model::identity::TabId::new(),
         },
         "2026-10-28T00:00:00Z",
     ));

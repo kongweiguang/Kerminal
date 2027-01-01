@@ -22,9 +22,7 @@ mod features {
 mod terminal_metrics;
 
 use gpui_kit::{FontWeight, point, px};
-use kerminal_application::preferences::{
-    TerminalCursorStyle, TerminalFontWeight, TerminalSettings,
-};
+use kerminal_core::preferences::{TerminalCursorStyle, TerminalFontWeight, TerminalSettings};
 use kerminal_terminal::snapshot::{TerminalCursor, TerminalCursorShape};
 use terminal_metrics::{
     TerminalMetrics, cursor_visible_in_phase, effective_cursor_shape, font_weight,

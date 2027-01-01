@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::preferences::{BackgroundFit, SettingsSnapshot};
+use kerminal_core::preferences::{BackgroundFit, SettingsSnapshot};
 
 use super::{
     MAX_TILE_PAINTS, TerminalBackgroundSettings, TileAnimationState, advance_tile_animation,

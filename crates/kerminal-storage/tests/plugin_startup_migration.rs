@@ -1,7 +1,7 @@
 //! The initial startup of plugins and the format conversion process will continue to occur in the order they are required. Any errors encountered by the plugins will not cause the entire data structure to be disrupted.
 //! @author kongweiguang
 
-use kerminal_application::data_migration::{DataMigrationReadiness, DataMigrationRepository};
+use kerminal_core::data_migration::{DataMigrationReadiness, DataMigrationRepository};
 use kerminal_plugin_protocol::Platform;
 use kerminal_storage::{
     data_migration::FileDataMigrationRepository,
@@ -26,7 +26,7 @@ fn first_plugin_boot_does_not_block_fresh_root_migration() {
     store
         .mark_boot_phase(
             &boot.boot_id,
-            kerminal_domain::plugins::PluginBootPhase::RegistryFrozen,
+            kerminal_core::model::plugins::PluginBootPhase::RegistryFrozen,
         )
         .expect("冻结目录");
     let state_path = root.path().join("plugins/state.toml");
@@ -77,8 +77,7 @@ fn unrecognized_plugin_state_heals_or_degrades_without_overwriting() {
         assert_eq!(inspection.requires_builtin_only(), expects_builtin_only);
         assert!(inspection.blockers.is_empty());
         assert!(
-            inspection.readiness()
-                != kerminal_application::data_migration::PluginLayoutReadiness::Blocked
+            inspection.readiness() != kerminal_core::data_migration::PluginLayoutReadiness::Blocked
         );
         let before = std::fs::read(&path).expect("原文");
         kerminal_storage::data_migration::plugins::migrate_locked(root.path()).expect("不阻断");

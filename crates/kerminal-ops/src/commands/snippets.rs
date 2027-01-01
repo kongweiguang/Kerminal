@@ -5,16 +5,16 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult,
-    commands::{MAX_SNIPPET_TRANSFER_ITEMS, SnippetRepository, VersionedCommandDefinition},
-};
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     SnippetCatalogItem, SnippetCatalogListRequest, SnippetCatalogOrigin, SnippetContextBinding,
     SnippetContextBindingKind, SnippetDefaultAction, SnippetDefinition, SnippetRisk, SnippetScope,
     SnippetVariable, SnippetVariableKind, SnippetVariableRenderStrategy,
 };
-use kerminal_domain::preferences::ConfigRevision;
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::{
+    AppError, AppResult,
+    commands::{MAX_SNIPPET_TRANSFER_ITEMS, SnippetRepository, VersionedCommandDefinition},
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -220,7 +220,7 @@ impl FileCommandCatalogRepository {
     ) -> AppResult<
         Option<(
             SnippetDefinition,
-            kerminal_domain::preferences::ConfigRevision,
+            kerminal_core::model::preferences::ConfigRevision,
         )>,
     > {
         let _lock = self.lock()?;
@@ -238,7 +238,7 @@ impl FileCommandCatalogRepository {
         Option<(
             SnippetDefinition,
             SnippetTomlDocument,
-            kerminal_domain::preferences::ConfigRevision,
+            kerminal_core::model::preferences::ConfigRevision,
         )>,
     > {
         let Some((source, revision)) = self.read_document(path)? else {
@@ -408,8 +408,8 @@ impl SnippetRepository for FileCommandCatalogRepository {
     /// Commit the import journal within the same repository implementation, avoiding a second trait adapter.
     async fn commit_import_batch(
         &self,
-        request: kerminal_application::commands::SnippetImportBatchRequest,
-    ) -> AppResult<kerminal_application::commands::SnippetImportBatchState> {
+        request: kerminal_core::commands::SnippetImportBatchRequest,
+    ) -> AppResult<kerminal_core::commands::SnippetImportBatchState> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.commit_import_batch_sync(request))
             .await
@@ -422,7 +422,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
     async fn import_batch_status(
         &self,
         batch_id: String,
-    ) -> AppResult<kerminal_application::commands::SnippetImportBatchState> {
+    ) -> AppResult<kerminal_core::commands::SnippetImportBatchState> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.import_batch_status_sync(batch_id))
             .await
@@ -840,7 +840,7 @@ fn to_catalog_item(
         risk: definition.risk,
         sensitive: definition.variables.iter().any(|variable| {
             variable.sensitive
-                || variable.kind == kerminal_domain::commands::SnippetVariableKind::Secret
+                || variable.kind == kerminal_core::model::commands::SnippetVariableKind::Secret
         }),
         duration: String::new(),
         default_action: definition.default_action,

@@ -12,13 +12,13 @@ use gpui_kit::{
     px,
 };
 #[cfg(feature = "right-rail-acceptance")]
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 /// The terminal identity and the SSH routing generation are checked together to prevent the reuse of old confirmations after connections with the same number are replaced.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct RestartActivity {
     sessions: Vec<(String, bool)>,
-    remote: Option<kerminal_application::connections::RemoteConnectionActivity>,
+    remote: Option<kerminal_core::connections::RemoteConnectionActivity>,
 }
 
 impl super::RootView {
@@ -54,7 +54,7 @@ impl super::RootView {
             let result = executor
                 .run(move |_| async move {
                     let sessions = sessions
-                        .list(kerminal_application::sessions::SessionFilter::default())
+                        .list(kerminal_core::sessions::SessionFilter::default())
                         .await?;
                     let remote = match remote {
                         Some(remote) => Some(remote.activity()?),
@@ -206,8 +206,10 @@ impl super::RootView {
 }
 
 /// It only counts the lifespan of resources that may still be occupied during a session, and sorts them so that repeated queries do not depend on the registry order.
-fn active_session_ids(sessions: &[kerminal_domain::sessions::SessionInfo]) -> Vec<(String, bool)> {
-    use kerminal_domain::sessions::{SessionLifecycle, SessionTarget};
+fn active_session_ids(
+    sessions: &[kerminal_core::model::sessions::SessionInfo],
+) -> Vec<(String, bool)> {
+    use kerminal_core::model::sessions::{SessionLifecycle, SessionTarget};
     let mut active = sessions
         .iter()
         .filter(|session| {

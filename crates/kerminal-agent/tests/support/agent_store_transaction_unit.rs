@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::repository::{AgentWorkspaceDocumentKind, AgentWorkspaceRevision};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope},
     identity::AgentSessionId,
 };
@@ -47,7 +47,7 @@ impl Drop for TestRoot {
 /// @author kongweiguang
 #[test]
 fn permission_mode_round_trips_and_legacy_files_infer_from_launch_args() {
-    use kerminal_domain::agents::AgentLaunchPermissionMode;
+    use kerminal_core::model::agents::AgentLaunchPermissionMode;
 
     let session = AgentSession::new(
         AgentSessionId::new(),
@@ -580,7 +580,7 @@ async fn third_hash_conflict_preserves_recovery_material() {
             result
                 .expect_err("conflicting content blocks automatic recovery")
                 .public_code(),
-            kerminal_application::PublicErrorCode::Conflict
+            kerminal_core::PublicErrorCode::Conflict
         );
         assert_eq!(
             fs::read(&journal_path).expect("conflict retains original journal"),
@@ -746,7 +746,7 @@ async fn committed_target_flush_failure_retains_journal_for_retry() {
         .readonly();
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     assert_eq!(
         fs::read(&journal_path).expect("failed recovery retains journal"),
@@ -801,7 +801,7 @@ async fn committed_readonly_target_retains_journal_and_permissions_for_retry() {
     let error = recovery.expect_err("read-only target must keep recovery pending");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     assert!(
         readonly_after_recovery.expect("target metadata remains readable"),
@@ -852,7 +852,7 @@ fn resume_checkpoint_journal_recovers_intended_files_and_committed_marker() {
         &id,
         AgentResumeCheckpoint {
             attempt_id,
-            terminal_session_id: kerminal_domain::identity::SessionId::new(),
+            terminal_session_id: kerminal_core::model::identity::SessionId::new(),
             base_session_revision: revision_for_bytes(session_before),
             base_provider_revision: revision_for_bytes(provider_before),
             intended_session_revision: revision_for_bytes(session_after),

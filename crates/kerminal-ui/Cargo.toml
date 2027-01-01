@@ -30,8 +30,7 @@ gpui.workspace = true
 gpui_component = { package = "gpui-component", version = "=1.2.0", optional = true }
 image.workspace = true
 linkify.workspace = true
-kerminal-application.workspace = true
-kerminal-domain.workspace = true
+kerminal-core.workspace = true
 kerminal-terminal.workspace = true
 regex.workspace = true
 serde.workspace = true

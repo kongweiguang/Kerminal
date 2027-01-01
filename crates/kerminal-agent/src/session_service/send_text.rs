@@ -2,7 +2,12 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::AgentSessionStatus,
+    identity::AgentSessionId,
+    sessions::{SessionLifecycle, SessionOwner},
+};
+use kerminal_core::{
     AppError, AppResult,
     agents::{
         AgentResumeRecoveryStatus, AgentTextPreview, AgentTextSubmissionReceipt,
@@ -12,11 +17,6 @@ use kerminal_application::{
         AgentTerminalSubmissionRequest, MAX_AGENT_TERMINAL_SUBMISSION_BYTES, SessionFilter,
         logging::redact_terminal_text,
     },
-};
-use kerminal_domain::{
-    agents::AgentSessionStatus,
-    identity::AgentSessionId,
-    sessions::{SessionLifecycle, SessionOwner},
 };
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;

@@ -8,17 +8,17 @@ use async_trait::async_trait;
 use fast_socks5::{
     ReplyError, Socks5Command, server::Socks5ServerProtocol, util::target_addr::TargetAddr,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::TunnelEndpoint,
+    operations::{ForwardEndpoint, ForwardKind, PortForwardConfig},
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{
         ConnectionIntent, RemoteConnectionLease, RemoteConnectionService, RemoteForwardHandle,
         RemoteForwardRequest, TunnelChannelHandle, TunnelRequest,
     },
     operations::{PortForwardRuntime, PortForwardRuntimeHandle},
-};
-use kerminal_domain::{
-    connections::TunnelEndpoint,
-    operations::{ForwardEndpoint, ForwardKind, PortForwardConfig},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt, copy_bidirectional},

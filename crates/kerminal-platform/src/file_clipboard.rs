@@ -12,8 +12,8 @@ use std::{
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use kerminal_application::{AppError, AppResult, files::clipboard_download::FileClipboardPort};
-use kerminal_domain::files::TransferKind;
+use kerminal_core::model::files::TransferKind;
+use kerminal_core::{AppError, AppResult, files::clipboard_download::FileClipboardPort};
 
 /// Uses the Downloads directory and the native file-list clipboard so the user can keep working with the downloaded files after copying.
 pub struct SystemFileClipboard {

@@ -5,7 +5,7 @@
 use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
 
 use gpui_kit::{AnyView, App, SharedString, Window};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::host_types::{HostConfigurationCatalog, PluginHost, PluginHostDraft},
 };

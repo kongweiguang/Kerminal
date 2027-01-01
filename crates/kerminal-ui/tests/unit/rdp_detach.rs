@@ -4,7 +4,7 @@
 
 use super::*;
 use gpui_kit::VisualTestContext;
-use kerminal_application::workspace::{
+use kerminal_core::workspace::{
     WorkspaceSessionDocument, WorkspaceSessionExpectedRevision, WorkspaceSessionLoad,
     WorkspaceSessionRepository, WorkspaceSessionRevision, WorkspaceSessionService,
 };

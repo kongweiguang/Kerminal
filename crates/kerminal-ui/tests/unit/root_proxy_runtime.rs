@@ -4,7 +4,7 @@
 
 use super::*;
 use gpui_kit::EntityId;
-use kerminal_domain::identity::{PaneId, TabId};
+use kerminal_core::model::identity::{PaneId, TabId};
 
 /// When the user cancels before the application executor has been assigned a token, subsequent registrations must immediately receive the canceled token.
 #[test]

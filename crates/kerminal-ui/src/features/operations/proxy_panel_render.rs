@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::identity::HostId;
+use kerminal_core::model::identity::HostId;
 
 use super::{
     ProxyApplicationPanel, ProxyCurrentApplication, ProxyCurrentAvailability,

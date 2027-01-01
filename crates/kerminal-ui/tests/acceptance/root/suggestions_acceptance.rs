@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use gpui_kit::{Bounds, Context, ElementId, EntityInputHandler, Pixels, Window};
-use kerminal_application::sessions::{TerminalCommandContext, UiSessionBinding};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     sessions::{SessionOwner, SessionTarget, SshSessionTarget},
 };
+use kerminal_core::sessions::{TerminalCommandContext, UiSessionBinding};
 
 use super::{RootView, TerminalTargetRequest, command_suggestions::TerminalSuggestionQueryState};
 

@@ -10,7 +10,7 @@ use ironrdp_pdu::input::{
     fast_path::{FastPathInputEvent, KeyboardFlags},
     scan_code, sync, unicode,
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::rdp_session::{
         RdpInputCommand, RdpMouseButton, RdpScancodeKind, RdpSpecialKeyCombo,

@@ -5,8 +5,8 @@
 use std::collections::HashMap;
 
 use gpui_kit::{Pixels, ScrollDelta, TouchPhase};
-use kerminal_application::sessions::{UiInputProjection, UiSessionBinding, UiTerminalInputRequest};
-use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::sessions::{UiInputProjection, UiSessionBinding, UiTerminalInputRequest};
 use kerminal_terminal::{
     input::{
         InputModifiers, TerminalInputEvent, TerminalMouseAction, TerminalMouseButton,

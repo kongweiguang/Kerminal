@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::workspace::{
+use kerminal_core::model::identity::TabId;
+use kerminal_core::workspace::{
     WorkspaceSessionLoad, WorkspaceSessionRevision, WorkspaceSessionSaveOutcome,
     WorkspaceSessionTab,
 };
-use kerminal_domain::identity::TabId;
 use kerminal_ui::features::{
     workspace_controller::{
         WorkspaceController, WorkspaceControllerEffect, WorkspacePersistenceState,

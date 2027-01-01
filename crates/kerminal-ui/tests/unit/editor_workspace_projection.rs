@@ -1,5 +1,5 @@
 use super::{EditorTabProjection, EditorWorkspaceProjection, workspace_projection_content_changed};
-use kerminal_domain::files::FileEndpoint;
+use kerminal_core::model::files::FileEndpoint;
 use std::path::PathBuf;
 
 /// Construct the identity using the stable local path to avoid testing the snapshot dependent on the actual file system state.

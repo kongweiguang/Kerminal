@@ -6,8 +6,8 @@
 
 use super::editing_runtime::BashProbeGate;
 use super::zmodem_protocol::{Handshake, HandshakeDetector};
-use kerminal_application::sessions::{SessionTransport, TerminalResizeCapability};
-use kerminal_domain::{connections::RemoteShellDialect, sessions::SessionTarget};
+use kerminal_core::model::{connections::RemoteShellDialect, sessions::SessionTarget};
+use kerminal_core::sessions::{SessionTransport, TerminalResizeCapability};
 use kerminal_terminal::{
     cursor_visibility::CursorVisibilityTracker,
     shell_editing::{FilteredShellEditingOutput, ShellEditingFrameFilter},

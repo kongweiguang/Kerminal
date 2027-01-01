@@ -2,12 +2,12 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, PaneId, SessionId, TabId},
     operations::{ContainerRuntime, ContainerTarget},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 
 use super::container_context_allows_request;
 use crate::features::operations::{ContainerPanelContext, ContainerPanelUnavailableReason};

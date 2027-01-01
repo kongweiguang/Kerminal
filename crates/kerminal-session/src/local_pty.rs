@@ -10,13 +10,13 @@ use std::sync::{
 use std::thread::{self, JoinHandle as NativeJoinHandle};
 
 use async_trait::async_trait;
-use kerminal_application::sessions::{
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionTarget, TerminalSize,
+};
+use kerminal_core::sessions::{
     SessionOpenCleanupOwner, SessionTransport, SessionTransportControl, SessionTransportFactory,
     SessionTransportOpenError, TerminalResizeCapability,
-};
-use kerminal_domain::connections::RemoteShellDialect;
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionTarget, TerminalSize,
 };
 use portable_pty::{Child, ChildKiller, MasterPty, PtySize, native_pty_system};
 use tokio::io::duplex;
@@ -33,7 +33,7 @@ use reader::{PtyOutputWake, PtyReaderStats, output_reader_channel, spawn_pty_rea
 #[cfg(windows)]
 mod windows_launcher;
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 #[cfg(windows)]
 use kerminal_storage::process_tree::PreparedWindowsJob;
 use kerminal_storage::process_tree::ProcessTreeGuard;

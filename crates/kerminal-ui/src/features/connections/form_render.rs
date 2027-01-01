@@ -22,8 +22,8 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::connections::management::{HostAuthenticationMode, RdpClientMode};
-use kerminal_domain::connections::{RemoteProtocol, SshHostKeyPolicy};
+use kerminal_core::connections::management::{HostAuthenticationMode, RdpClientMode};
+use kerminal_core::model::connections::{RemoteProtocol, SshHostKeyPolicy};
 
 use crate::theme::ThemeTokens;
 use gpui_kit::base::{FocusTrapElement as _, Selectable, TestTextExt as _};
@@ -540,8 +540,8 @@ fn render_plugin_host_editor(
 ) -> gpui_kit::AnyElement {
     let loading = panel.plugin_forms.is_loading();
     let load_error = panel.plugin_forms.loading_error().map(str::to_owned);
-    let readonly =
-        panel.recovery.mode == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
+    let readonly = panel.recovery.mode
+        == kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery;
     let blocked = panel.plugin_forms.write_blocked();
     let busy = panel.plugin_forms.busy();
     let testing = panel.plugin_forms.testing();
@@ -692,8 +692,8 @@ fn render_remote_host_editor(
     let Some(editor) = panel.editor.as_ref() else {
         return div().into_any_element();
     };
-    let readonly =
-        panel.recovery.mode == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
+    let readonly = panel.recovery.mode
+        == kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery;
     let saving = panel.saving;
     let reloading = panel.conflicted_host_editor_reload_in_progress();
     let disabled = panel.host_editor_fields_disabled();
@@ -865,8 +865,8 @@ fn render_local_host_editor(
         editor.scroll_handle.clone(),
         format!("local-{:?}-{:?}", editor.name.entity_id(), editor.section),
     );
-    let readonly =
-        panel.recovery.mode == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
+    let readonly = panel.recovery.mode
+        == kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery;
     let saving = panel.local_hosts.saving;
     let reloading = panel.conflicted_host_editor_reload_in_progress();
     let disabled = readonly || saving || reloading || panel.local_hosts.save_outcome_unknown;
@@ -1301,8 +1301,8 @@ fn render_local_host_unknown_recovery(
         .gap_2()
         .child(status_strip(message.to_string(), theme, true));
     let mut actions = div().w_full().flex().flex_wrap().items_center().gap_2();
-    let readonly =
-        panel.recovery.mode == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
+    let readonly = panel.recovery.mode
+        == kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery;
     if readback.is_some() {
         actions = actions
             .child(
@@ -2251,15 +2251,15 @@ fn render_probe_status(
 /// The local RDP startup capability is displayed alongside the remote TCP results. The status of port availability is not considered as indicating successful RDP authentication.
 /// @author kongweiguang
 fn probe_outcome_message(
-    outcome: &kerminal_application::connections::probe::ConnectionProbeOutcome,
+    outcome: &kerminal_core::connections::probe::ConnectionProbeOutcome,
 ) -> (gpui_kit::SharedString, bool) {
-    use kerminal_application::connections::probe::{
+    use kerminal_core::connections::probe::{
         ConnectionProbeOutcome, ProbeVerificationLevel, RdpLocalAvailability, RdpTcpFailure,
         RdpTcpReachability, SftpProbeStatus,
     };
     match outcome {
         ConnectionProbeOutcome::InvalidInput { field, .. } => {
-            use kerminal_application::connections::probe::ProbeField;
+            use kerminal_core::connections::probe::ProbeField;
             let (message, warning) = match field {
                 ProbeField::SerialDevice => (
                     crate::locale::text("串口设备路径无效。", "Serial device path is invalid."),
@@ -2320,10 +2320,10 @@ fn probe_outcome_message(
                 ),
                 RdpLocalAvailability::ClientAvailable(client) => {
                     let name = match client {
-                        kerminal_application::connections::probe::RdpClientKind::WindowsMstsc => {
+                        kerminal_core::connections::probe::RdpClientKind::WindowsMstsc => {
                             ("Windows MSTSC", "Windows MSTSC")
                         }
-                        kerminal_application::connections::probe::RdpClientKind::LinuxFreeRdp => {
+                        kerminal_core::connections::probe::RdpClientKind::LinuxFreeRdp => {
                             ("Linux FreeRDP", "Linux FreeRDP")
                         }
                     };
@@ -3772,12 +3772,12 @@ fn render_jump_hosts(
 
 /// Allow users to switch between SOCKS5 and HTTP CONNECT protocols, and indicate their current selection. Additionally, it’s important to retain the host-level vault reference associated with the selected proxy.
 fn proxy_protocol_picker(
-    selected: kerminal_domain::connections::ProxyProtocol,
+    selected: kerminal_core::model::connections::ProxyProtocol,
     disabled: bool,
     theme: ThemeTokens,
     cx: &mut Context<ConnectionsPanel>,
 ) -> impl IntoElement {
-    use kerminal_domain::connections::ProxyProtocol;
+    use kerminal_core::model::connections::ProxyProtocol;
     div().flex().gap_2().children(
         [
             (ProxyProtocol::Socks5, "SOCKS5"),

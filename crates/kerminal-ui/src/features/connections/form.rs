@@ -13,21 +13,21 @@ use gpui_kit::{
         select::{SelectEvent, SelectState},
     },
 };
-use kerminal_application::{
-    AppError,
-    connections::management::{
-        EditableHostCredentials, HostAuthenticationMode, HostCredentialChange, HostCredentialSlot,
-        HostDraft, HostGroup, HostRouteSettings, HostSftpOptions, HostTerminalOptions, ManagedHost,
-        ManagedJumpHost, RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{
         CredentialRef, HostEndpoint, ProxyProfile, ProxyProtocol, RemoteProtocol,
         SshAuthentication, SshHostKeyPolicy,
     },
     sessions::{
         SerialDataBits, SerialFlowControl, SerialParity, SerialSessionTarget, SerialStopBits,
+    },
+};
+use kerminal_core::{
+    AppError,
+    connections::management::{
+        EditableHostCredentials, HostAuthenticationMode, HostCredentialChange, HostCredentialSlot,
+        HostDraft, HostGroup, HostRouteSettings, HostSftpOptions, HostTerminalOptions, ManagedHost,
+        ManagedJumpHost, RdpClientMode, RdpDisplayOptions, RdpSharedFolder,
     },
 };
 use zeroize::Zeroizing;
@@ -561,7 +561,7 @@ fn create_host_editor_inputs(
         })
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let keepalive_default = kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS;
+    let keepalive_default = kerminal_core::model::connections::DEFAULT_SSH_KEEPALIVE_SECONDS;
     let opt_num = |value: Option<u16>| value.map(|v| v.to_string()).unwrap_or_default();
     let is_protocol_switch = shared.is_some();
     let (name, tags) = match shared {
@@ -1850,7 +1850,7 @@ impl HostEditor {
             id: self.original.as_ref().map(|value| value.id.clone()),
             group_id: self.selected_group.clone(),
             name,
-            note: kerminal_application::connections::management::normalize_host_note(Some(
+            note: kerminal_core::connections::management::normalize_host_note(Some(
                 self.inputs.note.read(cx).value().to_string(),
             )),
             protocol: self.protocol,
@@ -1891,13 +1891,13 @@ impl HostEditor {
                     "SSH 心跳必须为 0 到 600 秒",
                 )?
                 .or(Some(
-                    kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS,
+                    kerminal_core::model::connections::DEFAULT_SSH_KEEPALIVE_SECONDS,
                 ))
                 .filter(|value| *value != 0)
                 .map(|value| u64::from(value) * 1000)
             } else {
                 self.original.as_ref().map_or(
-                    Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS),
+                    Some(kerminal_core::model::connections::DEFAULT_SSH_KEEPALIVE_MS),
                     |host| host.keepalive_interval_ms,
                 )
             },
@@ -2779,7 +2779,7 @@ fn push_replace(changes: &mut Vec<HostCredentialChange>, slot: HostCredentialSlo
     if !secret.is_empty() {
         changes.push(HostCredentialChange::Replace {
             slot,
-            secret: kerminal_application::connections::credentials::SecretValue::new(secret),
+            secret: kerminal_core::connections::credentials::SecretValue::new(secret),
         });
     }
 }

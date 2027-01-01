@@ -262,10 +262,10 @@ pub(super) fn workspace_pane_for_terminal_target(
             transient = cwd.as_ref().is_some_and(Option::is_none);
             pane.remote_command = match ssh.command.as_ref() {
                 None => None,
-                Some(kerminal_domain::sessions::SshInitialCommand::Shell(command)) => {
+                Some(kerminal_core::model::sessions::SshInitialCommand::Shell(command)) => {
                     Some(command.clone())
                 }
-                Some(kerminal_domain::sessions::SshInitialCommand::Process { .. }) => {
+                Some(kerminal_core::model::sessions::SshInitialCommand::Process { .. }) => {
                     transient = true;
                     None
                 }
@@ -313,10 +313,10 @@ pub(super) fn workspace_pane_for_terminal_target(
                         host_id: host_id.clone(),
                         container_id: container.container_id.clone(),
                         runtime: match container.runtime {
-                            kerminal_domain::files::ContainerRuntime::Docker => {
+                            kerminal_core::model::files::ContainerRuntime::Docker => {
                                 WorkspaceContainerRuntime::Docker
                             }
-                            kerminal_domain::files::ContainerRuntime::Podman => {
+                            kerminal_core::model::files::ContainerRuntime::Podman => {
                                 WorkspaceContainerRuntime::Podman
                             }
                         },
@@ -400,7 +400,7 @@ pub(super) enum TerminalTargetRequest {
     },
     /// When copying a running local terminal, preserves the actual shell, arguments and environment instead of guessing the default profile again.
     DirectLocal {
-        target: kerminal_domain::sessions::LocalSessionTarget,
+        target: kerminal_core::model::sessions::LocalSessionTarget,
     },
     ExplicitHost {
         host_id: HostId,
@@ -410,7 +410,7 @@ pub(super) enum TerminalTargetRequest {
     RetryHost {
         host_id: HostId,
         target: SessionTarget,
-        lease: Option<kerminal_application::platform::external_launch::ExternalTargetLease>,
+        lease: Option<kerminal_core::platform::external_launch::ExternalTargetLease>,
     },
 }
 

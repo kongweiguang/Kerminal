@@ -15,7 +15,15 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{
+        AgentDomainError, AgentLauncherKey, AgentProvider, AgentSession, AgentSessionStatus,
+        AgentTargetBinding, AgentTargetLiveStatus,
+    },
+    identity::AgentSessionId,
+    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
+};
+use kerminal_core::{
     AppError, AppResult, PreferencesService, ProfileService,
     agents::{
         AgentHistoryProjection, AgentHistoryRequest, AgentLauncherCatalog, AgentService,
@@ -26,14 +34,6 @@ use kerminal_application::{
     mcp_runtime::McpRuntimeControl,
     plugins::PluginRegistry,
     sessions::{SessionFilter, SessionService, TerminalPalette},
-};
-use kerminal_domain::{
-    agents::{
-        AgentDomainError, AgentLauncherKey, AgentProvider, AgentSession, AgentSessionStatus,
-        AgentTargetBinding, AgentTargetLiveStatus,
-    },
-    identity::AgentSessionId,
-    sessions::{SessionInfo, SessionLifecycle, SessionOwner},
 };
 use kerminal_storage::storage::StorageCoordinator;
 use tokio::{
@@ -62,7 +62,7 @@ use resume::PendingAgentResume;
 #[cfg(test)]
 use crate::{launch::initial_provider_session, repository::AgentProviderSessionStatus};
 #[cfg(test)]
-use kerminal_application::agents::AgentResumeCapability;
+use kerminal_core::agents::AgentResumeCapability;
 #[cfg(test)]
 use mcp_endpoint::validate_mcp_endpoint;
 #[cfg(test)]

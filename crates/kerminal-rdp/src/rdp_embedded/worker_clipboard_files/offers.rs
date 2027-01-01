@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use ironrdp_session::ActiveStage;
-use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpSessionPhase};
+use kerminal_core::{AppError, AppResult, connections::rdp_session::RdpSessionPhase};
 
 use super::super::cliprdr::TextClipboardBackend;
 use super::{ClipboardFileManager, EventHub, backend, clipboard, report};

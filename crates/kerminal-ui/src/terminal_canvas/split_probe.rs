@@ -11,8 +11,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
 use gpui_kit::{App, Bounds, IntoElement, Pixels, WeakEntity, canvas, prelude::*};
-use kerminal_domain::identity::{PaneId, TabId};
-use kerminal_domain::workspace::SplitDirection;
+use kerminal_core::model::identity::{PaneId, TabId};
+use kerminal_core::model::workspace::SplitDirection;
 
 use super::geometry::terminal_size_for_canvas;
 use crate::features::workspace_panes::{

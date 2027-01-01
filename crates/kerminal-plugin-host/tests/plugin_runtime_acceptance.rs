@@ -2,8 +2,8 @@
 //! @author kongweiguang
 #![cfg(windows)]
 
-use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginProcessPort};
-use kerminal_domain::plugins::{PluginId, PluginRuntimeState, PluginVersion};
+use kerminal_core::model::plugins::{PluginId, PluginRuntimeState, PluginVersion};
+use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginProcessPort};
 use kerminal_plugin_host::{process::PluginProcessSpec, supervisor::ProcessSupervisor};
 use serde_json::json;
 use std::{

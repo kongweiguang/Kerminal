@@ -5,11 +5,11 @@
 use std::fmt::Write as _;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use kerminal_application::{
+use kerminal_core::model::connections::{HostEndpoint, ProxyProfile, ProxyProtocol};
+use kerminal_core::{
     AppError, AppResult,
     connections::{AsyncDuplex, CredentialResolver, ResolvedCredential},
 };
-use kerminal_domain::connections::{HostEndpoint, ProxyProfile, ProxyProtocol};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,

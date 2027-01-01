@@ -7,8 +7,8 @@ use super::{
     unknown_settings_readback_matches,
 };
 use crate::features::preferences::{ConfigDraft, DraftSnapshot, DraftStatus};
-use kerminal_application::preferences::SettingsSnapshot;
-use kerminal_domain::preferences::ConfigRevision;
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::preferences::SettingsSnapshot;
 
 /// Changes made in the same revision will not overwrite subsequent edits. New revisions, on the other hand, will keep the draft status and enter an explicit conflict state.
 ///
@@ -168,7 +168,7 @@ fn unknown_settings_readback_requires_full_snapshot_equality() {
 /// @author kongweiguang
 #[test]
 fn app_color_scheme_rebase_preserves_local_and_external_independent_changes() {
-    use kerminal_application::preferences::{AppColorScheme, TerminalColorScheme, ThemeMode};
+    use kerminal_core::preferences::{AppColorScheme, TerminalColorScheme, ThemeMode};
 
     let baseline = SettingsSnapshot::default();
     let mut local = baseline.clone();
@@ -195,7 +195,7 @@ fn app_color_scheme_rebase_preserves_local_and_external_independent_changes() {
 /// @author kongweiguang
 #[test]
 fn app_color_scheme_unknown_outcome_requires_exact_readback() {
-    use kerminal_application::preferences::AppColorScheme;
+    use kerminal_core::preferences::AppColorScheme;
 
     let submitted = SettingsSnapshot {
         app_color_scheme: AppColorScheme::Xcode,
@@ -222,20 +222,20 @@ mod profile_watcher {
     use crate::features::preferences::panel::{PreferencesPanelServices, PreferencesSection};
     use async_trait::async_trait;
     use gpui_kit::{AppContext as _, Entity, Focusable as _, TestAppContext, VisualTestContext};
-    use kerminal_application::{
+    use kerminal_core::model::{
+        preferences::{
+            ConfigDocument, ConfigDocumentPath, ConfigurationMode, ConfigurationRecoveryState,
+            TerminalProfile,
+        },
+        sessions::LocalSessionTarget,
+    };
+    use kerminal_core::{
         AppError, AppResult, ApplicationTaskExecutor,
         preferences::{
             ConfigurationRepository, DefaultLocalShellProvider, PreferencesService, ProfileDraft,
             ProfileRepository, ProfileRevision, ProfileService, SettingsRepository,
             VersionedProfile, VersionedSettings,
         },
-    };
-    use kerminal_domain::{
-        preferences::{
-            ConfigDocument, ConfigDocumentPath, ConfigurationMode, ConfigurationRecoveryState,
-            TerminalProfile,
-        },
-        sessions::LocalSessionTarget,
     };
     use tokio::runtime::{Builder, Runtime};
 
@@ -427,7 +427,7 @@ mod profile_watcher {
     /// @author kongweiguang
     #[gpui_kit::test]
     fn discarded_legacy_settings_readbacks_do_not_change_the_theme_cache(app: &mut TestAppContext) {
-        use kerminal_application::preferences::{TerminalColorScheme, ThemeMode};
+        use kerminal_core::preferences::{TerminalColorScheme, ThemeMode};
 
         let (_runtime, _, panel, visual) = fixture(app);
         visual.update(|window, app| {

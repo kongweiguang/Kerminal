@@ -8,7 +8,7 @@ use gpui_kit::{
     ElementId, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
     base::test_support::find, px, size,
 };
-use kerminal_application::data_migration::{
+use kerminal_core::data_migration::{
     DataMigrationBlocker, DataMigrationInspection, DataMigrationIssue, DataMigrationReadiness,
     DataMigrationSubsystem, PluginLayoutReadiness, RecoveryAction, RecoveryImpact,
     StartupDisposition,
@@ -606,7 +606,7 @@ fn small_window_keeps_recovery_controls_reachable(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn appearance_modes_reuse_the_same_recovery_view(app: &mut TestAppContext) {
     use gpui_kit::component::Theme as KitTheme;
-    use kerminal_application::preferences::{AppColorScheme, ThemeMode};
+    use kerminal_core::preferences::{AppColorScheme, ThemeMode};
 
     app.update(crate::init);
     let (view, visual) = app.add_window_view(|window, cx| {

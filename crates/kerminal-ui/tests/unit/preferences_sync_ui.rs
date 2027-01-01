@@ -14,7 +14,14 @@ use async_trait::async_trait;
 use gpui_kit::{
     AppContext as _, ElementId, Entity, MouseButton, TestAppContext, VisualTestContext, px, size,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    preferences::{
+        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
+        ConfigurationRecoveryState, TerminalProfile,
+    },
+    sessions::LocalSessionTarget,
+};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     configuration_sync::{
         ConfigurationSyncRepository, ConfigurationSyncService, FolderBackendConfig,
@@ -27,13 +34,6 @@ use kerminal_application::{
         ProfileRepository, ProfileRevision, ProfileService, SettingsRepository, SettingsSnapshot,
         VersionedProfile, VersionedSettings,
     },
-};
-use kerminal_domain::{
-    preferences::{
-        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
-        ConfigurationRecoveryState, TerminalProfile,
-    },
-    sessions::LocalSessionTarget,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio_util::sync::CancellationToken;

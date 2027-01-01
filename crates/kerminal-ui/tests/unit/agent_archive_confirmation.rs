@@ -6,8 +6,8 @@ use super::{
     AgentArchiveConfirmationOwner, archive_confirmation_can_submit,
     archive_confirmation_should_close,
 };
-use kerminal_application::agents::AgentHistoryMode;
-use kerminal_domain::{agents::AgentSessionScope, identity::AgentSessionId};
+use kerminal_core::agents::AgentHistoryMode;
+use kerminal_core::model::{agents::AgentSessionScope, identity::AgentSessionId};
 
 /// Fix the other context of the same session, and distinguish the confirmed boxes that were opened in sequence only through generation.
 ///

@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use kerminal_application::{AppError, AppResult, connections::CommandEvent};
+use kerminal_core::{AppError, AppResult, connections::CommandEvent};
 use russh::{ChannelMsg, client::Msg};
 use tokio_util::sync::CancellationToken;
 

@@ -9,19 +9,19 @@ use gpui_kit::{
     Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     ScrollDelta, ScrollEvent, TouchPhase, point, px,
 };
-use kerminal_application::{
-    AppError, ApplicationTaskExecutor,
-    connections::management::HostDraft,
-    files::FileService,
-    preferences::{ThemeMode, settings::ToolRailToolId},
-    workspace::{WorkspaceSessionLoad, WorkspaceSessionService, WorkspaceSessionTab},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         DeleteTargetKind, FileEndpoint, TransferKind, TransferStatus, WriteTextRequest,
         WriteTextStrategy,
     },
     identity::{HostId, TabId},
+};
+use kerminal_core::{
+    AppError, ApplicationTaskExecutor,
+    connections::management::HostDraft,
+    files::FileService,
+    preferences::{ThemeMode, settings::ToolRailToolId},
+    workspace::{WorkspaceSessionLoad, WorkspaceSessionService, WorkspaceSessionTab},
 };
 use kerminal_ui::RootView;
 

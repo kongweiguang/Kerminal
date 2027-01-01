@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::WindowAppearance;
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     SettingsSnapshot, ThemeMode, settings::CustomTerminalColorScheme,
 };
 use kerminal_terminal::snapshot::{TerminalColor, TerminalRgb};

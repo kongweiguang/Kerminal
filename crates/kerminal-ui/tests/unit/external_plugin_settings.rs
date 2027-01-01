@@ -75,7 +75,7 @@ fn close_requires_an_explicit_discard_for_edited_or_invalid_fields() {
 #[test]
 fn close_waits_for_operations_and_mandatory_readback() {
     use ExternalSettingsCloseState as State;
-    use kerminal_application::PublicErrorCode;
+    use kerminal_core::PublicErrorCode;
 
     let saving = State::for_form(
         true,
@@ -159,7 +159,7 @@ fn native_settings_use_validated_package_schema_without_web_resources() {
 /// @author kongweiguang
 #[test]
 fn secret_edit_respects_echoed_baseline_and_direct_edits() {
-    use kerminal_application::plugin_settings::PluginSecretEdit;
+    use kerminal_core::plugin_settings::PluginSecretEdit;
     use zeroize::Zeroizing;
 
     let saved = Zeroizing::new("saved-secret".into());
@@ -200,7 +200,7 @@ fn integer_input_preserves_full_json_number_range() {
 
 struct InMemorySettingsStore {
     values: std::sync::Mutex<Option<serde_json::Value>>,
-    revision: std::sync::Mutex<Option<kerminal_domain::preferences::ConfigRevision>>,
+    revision: std::sync::Mutex<Option<kerminal_core::model::preferences::ConfigRevision>>,
     secrets: std::sync::Mutex<std::collections::BTreeMap<String, zeroize::Zeroizing<String>>>,
     next_secret: std::sync::atomic::AtomicUsize,
 }
@@ -210,7 +210,7 @@ impl Default for InMemorySettingsStore {
         Self {
             values: std::sync::Mutex::new(Some(json!({"name": "alpha"}))),
             revision: std::sync::Mutex::new(Some(
-                kerminal_domain::preferences::ConfigRevision::from_sha256("rev-1".into()),
+                kerminal_core::model::preferences::ConfigRevision::from_sha256("rev-1".into()),
             )),
             secrets: std::sync::Mutex::new(std::collections::BTreeMap::new()),
             next_secret: std::sync::atomic::AtomicUsize::new(1),
@@ -219,34 +219,31 @@ impl Default for InMemorySettingsStore {
 }
 
 #[async_trait::async_trait]
-impl kerminal_application::plugin_settings::PluginSettingsRepository for InMemorySettingsStore {
+impl kerminal_core::plugin_settings::PluginSettingsRepository for InMemorySettingsStore {
     async fn load(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<kerminal_application::plugin_settings::StoredPluginSettings>
-    {
-        Ok(
-            kerminal_application::plugin_settings::StoredPluginSettings {
-                values: self.values.lock().unwrap().clone(),
-                revision: self.revision.lock().unwrap().clone(),
-            },
-        )
+    ) -> kerminal_core::AppResult<kerminal_core::plugin_settings::StoredPluginSettings> {
+        Ok(kerminal_core::plugin_settings::StoredPluginSettings {
+            values: self.values.lock().unwrap().clone(),
+            revision: self.revision.lock().unwrap().clone(),
+        })
     }
 
     async fn save(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         values: serde_json::Value,
-        expected: Option<kerminal_domain::preferences::ConfigRevision>,
+        expected: Option<kerminal_core::model::preferences::ConfigRevision>,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<kerminal_domain::preferences::ConfigRevision> {
+    ) -> kerminal_core::AppResult<kerminal_core::model::preferences::ConfigRevision> {
         let mut current_rev = self.revision.lock().unwrap();
         if *current_rev != expected {
-            return Err(kerminal_application::AppError::conflict("conflict"));
+            return Err(kerminal_core::AppError::conflict("conflict"));
         }
         *self.values.lock().unwrap() = Some(values);
-        let next = kerminal_domain::preferences::ConfigRevision::from_sha256(format!(
+        let next = kerminal_core::model::preferences::ConfigRevision::from_sha256(format!(
             "rev-{}",
             self.next_secret
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -257,13 +254,13 @@ impl kerminal_application::plugin_settings::PluginSettingsRepository for InMemor
 
     async fn delete(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
-        expected: Option<kerminal_domain::preferences::ConfigRevision>,
+        _: &kerminal_core::model::plugins::PluginId,
+        expected: Option<kerminal_core::model::preferences::ConfigRevision>,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<Option<kerminal_domain::preferences::ConfigRevision>> {
+    ) -> kerminal_core::AppResult<Option<kerminal_core::model::preferences::ConfigRevision>> {
         let mut current_rev = self.revision.lock().unwrap();
         if *current_rev != expected {
-            return Err(kerminal_application::AppError::conflict("conflict"));
+            return Err(kerminal_core::AppError::conflict("conflict"));
         }
         *self.values.lock().unwrap() = None;
         *current_rev = None;
@@ -272,42 +269,42 @@ impl kerminal_application::plugin_settings::PluginSettingsRepository for InMemor
 }
 
 #[async_trait::async_trait]
-impl kerminal_application::plugin_settings::PluginStateRepository for InMemorySettingsStore {
+impl kerminal_core::plugin_settings::PluginStateRepository for InMemorySettingsStore {
     async fn get(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<Option<serde_json::Value>> {
+    ) -> kerminal_core::AppResult<Option<serde_json::Value>> {
         Ok(None)
     }
 
     async fn set(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: serde_json::Value,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 
     async fn delete_data(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 }
 
 #[async_trait::async_trait]
-impl kerminal_application::plugin_settings::PluginSecretRepository for InMemorySettingsStore {
+impl kerminal_core::plugin_settings::PluginSecretRepository for InMemorySettingsStore {
     async fn create_setting(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         secret: zeroize::Zeroizing<String>,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<String> {
+    ) -> kerminal_core::AppResult<String> {
         let reference = format!(
             "vault://setting-{}",
             self.next_secret
@@ -322,52 +319,52 @@ impl kerminal_application::plugin_settings::PluginSecretRepository for InMemoryS
 
     async fn read_setting(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         reference: &str,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<zeroize::Zeroizing<String>> {
+    ) -> kerminal_core::AppResult<zeroize::Zeroizing<String>> {
         self.secrets
             .lock()
             .unwrap()
             .get(reference)
             .cloned()
-            .ok_or_else(|| kerminal_application::AppError::not_found("secret"))
+            .ok_or_else(|| kerminal_core::AppError::not_found("secret"))
     }
 
     async fn get(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<Option<zeroize::Zeroizing<String>>> {
+    ) -> kerminal_core::AppResult<Option<zeroize::Zeroizing<String>>> {
         Ok(None)
     }
 
     async fn set(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: zeroize::Zeroizing<String>,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 
     async fn delete(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: &str,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<bool> {
+    ) -> kerminal_core::AppResult<bool> {
         Ok(false)
     }
 
     async fn delete_all(
         &self,
-        _: &kerminal_domain::plugins::PluginId,
+        _: &kerminal_core::model::plugins::PluginId,
         _: tokio_util::sync::CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 }
@@ -383,11 +380,11 @@ fn settings_form_prebuilds_controls_clears_reverted_secret_dirty_and_preserves_f
     app: &mut gpui_kit::TestAppContext,
 ) {
     use gpui_kit::{AppContext as _, component::input::InputEvent};
-    use kerminal_application::{
+    use kerminal_core::model::plugins::{PluginId, PluginVersion};
+    use kerminal_core::{
         ApplicationTaskExecutor, plugin_ports::PreparedPlugin,
         plugin_settings::PluginSettingsService,
     };
-    use kerminal_domain::plugins::{PluginId, PluginVersion};
     use kerminal_plugin_protocol::{
         ConfigurationSchema, ManifestPolicy, ValidatedPackage, parse_manifest,
     };

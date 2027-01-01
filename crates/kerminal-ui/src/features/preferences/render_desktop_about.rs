@@ -17,7 +17,7 @@ use gpui_kit::{
     prelude::*,
     px, relative, rems,
 };
-use kerminal_application::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
+use kerminal_core::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
 
 use crate::{
     features::updates::{AboutUpdateAction, about_identity, about_repository_url},
@@ -605,7 +605,7 @@ impl PreferencesPanel {
             IconName,
             SharedString,
             bool,
-            fn(&mut kerminal_application::preferences::SettingsSnapshot, bool),
+            fn(&mut kerminal_core::preferences::SettingsSnapshot, bool),
         );
         let policy_specs: [PolicySpec; 3] = [
             (

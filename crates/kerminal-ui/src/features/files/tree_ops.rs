@@ -6,7 +6,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Window,
     component::tree::{TreeEvent, TreeState},
 };
-use kerminal_domain::files::FileEndpoint;
+use kerminal_core::model::files::FileEndpoint;
 
 use crate::locale;
 

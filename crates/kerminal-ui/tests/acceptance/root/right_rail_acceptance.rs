@@ -11,14 +11,14 @@ mod tmux_attach;
 pub use shell::RightRailAcceptanceShellSnapshot;
 
 use gpui_kit::{Context, Entity, Window};
-use kerminal_application::preferences::{ThemeMode, settings::ToolRailToolId};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::CommandHistorySource,
     connections::RemoteProtocol,
     identity::HostId,
     sessions::{SessionOwner, SessionTarget},
 };
+use kerminal_core::preferences::{ThemeMode, settings::ToolRailToolId};
+use kerminal_core::sessions::UiSessionBinding;
 
 use crate::features::operations::OperationsSection;
 

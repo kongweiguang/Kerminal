@@ -13,7 +13,7 @@ use super::gpu::{parse_nvidia_smi_gpus, unavailable_for_io};
 #[cfg(target_os = "linux")]
 #[test]
 fn sysfs_io_error_classification_preserves_diagnostic_reason() {
-    use kerminal_application::diagnostics::DiagnosticUnavailableReason;
+    use kerminal_core::diagnostics::DiagnosticUnavailableReason;
     use std::io::{Error, ErrorKind};
 
     for (kind, expected) in [

@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::{accept_key_option_value, presentation_option_value, remote_refresh_option_value};
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     TerminalCommandSuggestionPresentation, TerminalCommandSuggestionRemoteRefresh,
     TerminalInlineSuggestionAcceptKey,
 };

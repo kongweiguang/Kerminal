@@ -5,12 +5,12 @@
 use std::{future::Future, sync::Arc, task::Poll, time::Duration};
 
 use gpui_kit::{Context, EventEmitter, IntoElement, Render, Window};
-use kerminal_application::{
+use kerminal_core::model::identity::{AgentSessionId, SessionId};
+use kerminal_core::{
     ApplicationTaskExecutor,
     agents::{AgentService, AgentSessionView},
     sessions::{CommandBlockSnapshot, SessionService},
 };
-use kerminal_domain::identity::{AgentSessionId, SessionId};
 use tokio_util::sync::CancellationToken;
 
 mod projection;
@@ -460,9 +460,9 @@ impl ContextPanel {
                         Ok(Some(change))
                             if matches!(
                                 change.kind,
-                                kerminal_application::sessions::SessionChangeKind::Output
-                                    | kerminal_application::sessions::SessionChangeKind::Lifecycle
-                                    | kerminal_application::sessions::SessionChangeKind::Closed
+                                kerminal_core::sessions::SessionChangeKind::Output
+                                    | kerminal_core::sessions::SessionChangeKind::Lifecycle
+                                    | kerminal_core::sessions::SessionChangeKind::Closed
                             ) =>
                         {
                             break true;
@@ -515,7 +515,7 @@ impl ContextPanel {
     /// Only the actual list of errors or safe and public errors will be saved. Failed calls will not be disguised as being related to any agents.
     fn apply_agent_result(
         &mut self,
-        result: kerminal_application::AppResult<Vec<AgentSessionView>>,
+        result: kerminal_core::AppResult<Vec<AgentSessionView>>,
         cx: &mut Context<Self>,
     ) {
         match result {
@@ -544,9 +544,9 @@ async fn await_agent_list_with_cancellation<F>(
     service_cancellation: CancellationToken,
     panel_cancellation: CancellationToken,
     executor_cancellation: CancellationToken,
-) -> kerminal_application::AppResult<Vec<AgentSessionView>>
+) -> kerminal_core::AppResult<Vec<AgentSessionView>>
 where
-    F: Future<Output = kerminal_application::AppResult<Vec<AgentSessionView>>> + Send,
+    F: Future<Output = kerminal_core::AppResult<Vec<AgentSessionView>>> + Send,
 {
     await_with_cooperative_cancellation(
         operation,

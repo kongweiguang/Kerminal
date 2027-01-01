@@ -98,14 +98,14 @@ fn rdp_pointer_coalesces_and_flushes_before_mouse_actions(app: &mut TestAppConte
             RdpInputCommand::MouseMove { x: 100, y: 100 },
             RdpInputCommand::MouseMove { x: 104, y: 100 },
             RdpInputCommand::MouseButton {
-                button: kerminal_application::connections::rdp_session::RdpMouseButton::Left,
+                button: kerminal_core::connections::rdp_session::RdpMouseButton::Left,
                 pressed: true,
                 x: 104,
                 y: 100
             },
             RdpInputCommand::MouseMove { x: 106, y: 100 },
             RdpInputCommand::MouseButton {
-                button: kerminal_application::connections::rdp_session::RdpMouseButton::Left,
+                button: kerminal_core::connections::rdp_session::RdpMouseButton::Left,
                 pressed: false,
                 x: 106,
                 y: 100

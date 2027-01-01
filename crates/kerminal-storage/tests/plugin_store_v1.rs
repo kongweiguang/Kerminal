@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_domain::plugins::{
+use kerminal_core::model::plugins::{
     PLUGIN_STORE_SCHEMA, PluginBootPhase, PluginId, PluginSource, PluginVersion,
 };
 use kerminal_storage::plugin_store::{

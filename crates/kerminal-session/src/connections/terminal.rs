@@ -15,7 +15,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::sessions::{
+    SessionExitStatus, SessionTarget, SshInitialCommand, SshSessionTarget, TerminalSize,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         ConnectionIntent, ExecRequest, RemoteConnectionLease, RemoteConnectionService,
@@ -25,9 +28,6 @@ use kerminal_application::{
         SessionOpenCleanupOwner, SessionTransport, SessionTransportControl,
         SessionTransportFactory, SessionTransportOpenError,
     },
-};
-use kerminal_domain::sessions::{
-    SessionExitStatus, SessionTarget, SshInitialCommand, SshSessionTarget, TerminalSize,
 };
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf, client::Msg};
 use tokio::{
@@ -46,7 +46,7 @@ const MAX_SETUP_OUTPUT_BYTES: usize = 1024 * 1024;
 /// Provides a PTY transport for SessionService to use in sharing SSH connections.
 pub struct SshSessionTransportFactory {
     connections: Arc<dyn RemoteConnectionService>,
-    hosts: Option<kerminal_application::connections::management::HostManagementService>,
+    hosts: Option<kerminal_core::connections::management::HostManagementService>,
 }
 
 impl SshSessionTransportFactory {
@@ -65,7 +65,7 @@ impl SshSessionTransportFactory {
     /// @author kongweiguang
     pub fn with_host_management(
         mut self,
-        hosts: kerminal_application::connections::management::HostManagementService,
+        hosts: kerminal_core::connections::management::HostManagementService,
     ) -> Self {
         self.hosts = Some(hosts);
         self
@@ -108,7 +108,7 @@ async fn open_ssh_target(
     target: &SshSessionTarget,
     size: TerminalSize,
     cancel: CancellationToken,
-    options: kerminal_application::connections::management::HostTerminalOptions,
+    options: kerminal_core::connections::management::HostTerminalOptions,
 ) -> Result<SessionTransport, SessionTransportOpenError> {
     let lease = connections
         .connect(
@@ -192,7 +192,7 @@ impl SessionTransportControl for OwnedSshTerminalControl {
 fn ssh_terminal_open_request(
     target: &SshSessionTarget,
     size: TerminalSize,
-    options: kerminal_application::connections::management::HostTerminalOptions,
+    options: kerminal_core::connections::management::HostTerminalOptions,
 ) -> TerminalOpenRequest {
     let (command, program, args) = match target.command.as_ref() {
         None => (None, None, Vec::new()),

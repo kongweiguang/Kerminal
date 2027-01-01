@@ -17,12 +17,10 @@ use std::{
     sync::Arc,
 };
 
-use kerminal_application::{
-    external_contributions::PreparedPlugin, plugins::is_reserved_plugin_id,
-};
-use kerminal_domain::plugins::{
+use kerminal_core::model::plugins::{
     PluginBootMarker, PluginBootPhase, PluginId, PluginSource, PluginStoreState, PluginVersion,
 };
+use kerminal_core::{external_contributions::PreparedPlugin, plugins::is_reserved_plugin_id};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 
 use super::{

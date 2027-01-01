@@ -8,11 +8,11 @@
 
 use std::{collections::HashSet, sync::LazyLock};
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     SnippetCatalogItem, SnippetCatalogOrigin, SnippetContextBinding, SnippetDefaultAction,
     SnippetRisk, SnippetScope, SnippetVariable, SnippetVariableKind, SnippetVariableRenderStrategy,
 };
+use kerminal_core::{AppError, AppResult};
 use serde::Deserialize;
 
 static BUILTIN_CATALOG: LazyLock<Result<Vec<SnippetCatalogItem>, ()>> =

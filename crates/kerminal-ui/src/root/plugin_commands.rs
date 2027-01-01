@@ -9,12 +9,12 @@ use std::{
 };
 
 use gpui_kit::{Context, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate};
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginId;
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     external_contributions::PreparedPlugin,
     workspace::{WorkspaceSessionTab, WorkspaceTargetRef},
 };
-use kerminal_domain::plugins::PluginId;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::{CancellationToken, DropGuard};
 

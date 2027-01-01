@@ -36,7 +36,7 @@ impl RootView {
     /// @author kongweiguang
     pub(super) fn apply_application_task_snapshot(
         &mut self,
-        snapshot: kerminal_application::executor::ApplicationTaskSnapshot,
+        snapshot: kerminal_core::executor::ApplicationTaskSnapshot,
         cx: &mut Context<Self>,
     ) {
         self.application_task_snapshot = snapshot;

@@ -8,7 +8,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Subscription, Window,
     component::input::{InputEvent, InputState},
 };
-use kerminal_application::{
+use kerminal_core::{
     mcp_runtime::McpRuntimeState,
     preferences::settings::{McpBindMode, McpSettings},
 };
@@ -339,14 +339,12 @@ impl PreferencesPanel {
     pub(super) fn finish_mcp_toggle(
         &mut self,
         generation: u64,
-        result: kerminal_application::AppResult<
-            kerminal_application::mcp_runtime::McpRuntimeSnapshot,
-        >,
+        result: kerminal_core::AppResult<kerminal_core::mcp_runtime::McpRuntimeSnapshot>,
         writes_preference: bool,
         cx: &mut Context<Self>,
     ) {
         let unknown = result.as_ref().is_err_and(|error| {
-            error.public_code() == kerminal_application::PublicErrorCode::OutcomeUnknown
+            error.public_code() == kerminal_core::PublicErrorCode::OutcomeUnknown
         });
         if !self
             .connectivity
@@ -524,8 +522,7 @@ impl PreferencesPanel {
         };
         let mut pending = requested.clone();
         if pending.bind_mode == McpBindMode::Lan && pending.token_ref.is_none() {
-            pending.token_ref =
-                Some(kerminal_application::mcp_runtime::MCP_TOKEN_REFERENCE.to_owned());
+            pending.token_ref = Some(kerminal_core::mcp_runtime::MCP_TOKEN_REFERENCE.to_owned());
         }
         let executor = self.connectivity.executor.clone();
         self.mcp_settings.generation = self.mcp_settings.generation.wrapping_add(1).max(1);
@@ -570,16 +567,14 @@ impl PreferencesPanel {
                     }
                     Err(error) => {
                         panel.mcp_settings.is_error = true;
-                        if error.public_code()
-                            == kerminal_application::PublicErrorCode::OutcomeUnknown
-                        {
+                        if error.public_code() == kerminal_core::PublicErrorCode::OutcomeUnknown {
                             panel.mcp_settings.outcome_unknown = true;
                             panel.mcp_settings.pending = Some(pending);
                         }
                         if matches!(
                             error.public_code(),
-                            kerminal_application::PublicErrorCode::Conflict
-                                | kerminal_application::PublicErrorCode::OutcomeUnknown
+                            kerminal_core::PublicErrorCode::Conflict
+                                | kerminal_core::PublicErrorCode::OutcomeUnknown
                         ) {
                             panel.spawn_settings_revision_check(cx);
                         }

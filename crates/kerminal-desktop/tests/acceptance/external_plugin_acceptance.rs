@@ -16,12 +16,12 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, Keystroke, TitlebarOptions,
     WindowBackgroundAppearance, WindowOptions, component::TitleBar,
 };
-use kerminal_application::{
+use kerminal_core::model::{identity::TabId, plugins::PluginId};
+use kerminal_core::{
     external_contributions::PreparedPlugin,
     preferences::ThemeMode,
     workspace::{WorkspaceSessionLoad, WorkspaceSessionTab},
 };
-use kerminal_domain::{identity::TabId, plugins::PluginId};
 use kerminal_plugin_protocol::{Platform, PluginRuntime};
 use kerminal_ui::{AppServices, QuitIntent, RootView, RootViewEvent};
 use serde_json::{Value, json};
@@ -175,7 +175,7 @@ pub(super) fn run() -> Result<(), Box<dyn Error>> {
 
 /// Startup migration precedes log initialization; write only the system category and error code from the error chain to acceptance stderr.
 /// Never expand paths or data; bound traversal so abnormal error chains do not stall acceptance; original error and recovery semantics stay unchanged.
-fn report_migration_io_error(error: &kerminal_application::AppError) {
+fn report_migration_io_error(error: &kerminal_core::AppError) {
     let mut source: Option<&(dyn Error + 'static)> = Some(error);
     for depth in 0..16 {
         let Some(current) = source else { break };

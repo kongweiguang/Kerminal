@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::{
+use kerminal_core::model::identity::HostId;
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CommandEvent, CommandStreamHandle, ConnectionIntent, RemoteConnectionLease,
@@ -16,7 +17,6 @@ use kerminal_application::{
         management::{HostGroupSnapshot, ManagedHost},
     },
 };
-use kerminal_domain::identity::HostId;
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

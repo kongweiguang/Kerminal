@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, PaneId, SessionId, TabId},
     sessions::{
         SessionInfo, SessionLifecycle, SessionOwner, SessionTarget, SshSessionTarget, TerminalSize,
@@ -51,7 +51,7 @@ fn observation(
             exit_status: None,
         },
         session_generation: generation,
-        reconnect_status: kerminal_application::sessions::SessionReconnectStatus::default(),
+        reconnect_status: kerminal_core::sessions::SessionReconnectStatus::default(),
     }
 }
 
@@ -491,7 +491,7 @@ fn cancellation_keeps_owner_until_ack_and_stale_finish_cannot_touch_replacement(
         controller
             .finish_attempt(
                 attempt_id,
-                Err(kerminal_application::AppError::cancelled("测试取消")),
+                Err(kerminal_core::AppError::cancelled("测试取消")),
             )
             .is_none()
     );
@@ -933,7 +933,7 @@ fn auto_reconnect_backoff_keeps_busy_projection_and_allows_cancel() {
         SessionLifecycle::Failed,
         11,
     );
-    backoff_obs.reconnect_status = kerminal_application::sessions::SessionReconnectStatus {
+    backoff_obs.reconnect_status = kerminal_core::sessions::SessionReconnectStatus {
         active: true,
         attempt: 2,
         max_attempts: 8,
@@ -1003,7 +1003,7 @@ fn auto_reconnect_backoff_keeps_busy_projection_and_allows_cancel() {
         SessionLifecycle::Failed,
         11,
     );
-    settled_obs.reconnect_status = kerminal_application::sessions::SessionReconnectStatus {
+    settled_obs.reconnect_status = kerminal_core::sessions::SessionReconnectStatus {
         active: false,
         attempt: 0,
         max_attempts: 8,

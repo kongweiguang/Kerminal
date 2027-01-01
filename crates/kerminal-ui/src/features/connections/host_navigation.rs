@@ -21,7 +21,12 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::RemoteProtocol,
+    identity::HostId,
+    preferences::{ConfigRevision, ConfigurationMode, ConfigurationRecoveryState},
+};
+use kerminal_core::{
     ApplicationTaskExecutor, ConfigurationChangeService,
     configuration_changes::ConfigurationChangeMessage,
     connections::{
@@ -33,11 +38,6 @@ use kerminal_application::{
     platform::window_state::HostNavigationWindowState,
     preferences::{InterfaceDensity, ProfileService, VersionedProfile},
     workspace::{WorkspacePinnedContainer, WorkspaceTargetRef},
-};
-use kerminal_domain::{
-    connections::RemoteProtocol,
-    identity::HostId,
-    preferences::{ConfigRevision, ConfigurationMode, ConfigurationRecoveryState},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -352,7 +352,7 @@ struct PendingHostMove {
 /// @author kongweiguang
 enum HostMovePhase {
     Saving,
-    AwaitingReadback(kerminal_application::AppResult<()>),
+    AwaitingReadback(kerminal_core::AppResult<()>),
 }
 
 /// The lightweight navigation holds only directory snapshots and filter state — it reads no files, touches no network, and stores no connection secrets.
@@ -738,7 +738,7 @@ impl HostNavigation {
             )
             .to_string(),
             Err(error)
-                if error.public_code() == kerminal_application::PublicErrorCode::OutcomeUnknown
+                if error.public_code() == kerminal_core::PublicErrorCode::OutcomeUnknown
                     && at_destination =>
             {
                 self.feedback = Some(NavigationFeedback {
@@ -5025,13 +5025,11 @@ fn is_navigation_configuration_path(path: &str) -> bool {
 }
 
 /// Error copy only uses application-layer public information with English semantics, avoiding leaking paths or source in the navigation.
-fn load_error_message(error: &kerminal_application::AppError) -> String {
+fn load_error_message(error: &kerminal_core::AppError) -> String {
     let message = error.public_message();
     let english = match error.public_code() {
-        kerminal_application::PublicErrorCode::ConfigurationCorrupt => {
-            "Host configuration needs recovery"
-        }
-        kerminal_application::PublicErrorCode::Cancelled => "Loading the host list was cancelled",
+        kerminal_core::PublicErrorCode::ConfigurationCorrupt => "Host configuration needs recovery",
+        kerminal_core::PublicErrorCode::Cancelled => "Loading the host list was cancelled",
         _ => "Could not load the host list",
     };
     crate::locale::text(message, english).to_string()

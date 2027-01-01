@@ -19,16 +19,16 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{AgentProvider, AgentSessionScope, AgentSessionStatus},
+    identity::AgentSessionId,
+    sessions::SessionLifecycle,
+};
+use kerminal_core::{
     PublicErrorCode,
     agents::{
         AgentHistoryMode, AgentResumeCapability, AgentResumeRecoveryStatus, AgentSessionView,
     },
-};
-use kerminal_domain::{
-    agents::{AgentProvider, AgentSessionScope, AgentSessionStatus},
-    identity::AgentSessionId,
-    sessions::SessionLifecycle,
 };
 
 use crate::locale::UiLanguage;
@@ -447,7 +447,7 @@ impl AgentsPanel {
     /// @author kongweiguang
     fn ensure_recovery_selection(
         &mut self,
-        expected_id: &kerminal_domain::identity::AgentSessionId,
+        expected_id: &kerminal_core::model::identity::AgentSessionId,
         cx: &mut Context<Self>,
     ) -> bool {
         let failure = if self.selected_agent.as_ref() != Some(expected_id) {
@@ -2337,7 +2337,7 @@ fn launcher_installation_descriptor(
 ///
 /// @author kongweiguang
 fn launcher_command_detail(provider: AgentProvider) -> String {
-    kerminal_application::agents::builtin_launch_command_line(provider).unwrap_or_else(|| {
+    kerminal_core::agents::builtin_launch_command_line(provider).unwrap_or_else(|| {
         crate::locale::text(
             "自定义命令（在管理器中查看）",
             "Custom command (see manager)",
@@ -2549,7 +2549,7 @@ pub(super) fn has_running_agent_terminal(view: &AgentSessionView) -> bool {
 /// It allows the reuse of session records from terminated terminals, but prevents the repeated launch of the CLI during the processes of Starting, Running, or Closing.
 ///
 /// @author kongweiguang
-fn terminal_can_be_resumed(terminal: Option<&kerminal_domain::sessions::SessionInfo>) -> bool {
+fn terminal_can_be_resumed(terminal: Option<&kerminal_core::model::sessions::SessionInfo>) -> bool {
     terminal.is_none_or(|terminal| {
         matches!(
             terminal.lifecycle,

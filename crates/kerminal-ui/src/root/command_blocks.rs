@@ -6,11 +6,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::{ClipboardItem, Context, Entity, EntityId, Image, ImageFormat, Task, Window};
-use kerminal_application::sessions::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::{
     CommandBlockOutputIncompleteReason, CommandBlockOutputSnapshot, CommandBlockOutputState,
     CommandBlockSnapshot, MAX_COMMAND_BLOCK_OUTPUT_BYTES,
 };
-use kerminal_domain::identity::SessionId;
 use tokio_util::sync::CancellationToken;
 
 use crate::features::commands::{CommandsView, SnippetCurrentCommandRequested};
@@ -45,11 +45,11 @@ struct RequestKey {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum RequestOperation {
     Snapshot,
-    Transcript(kerminal_application::sessions::CommandBlockId),
-    SnippetPrefill(kerminal_application::sessions::CommandBlockId),
-    ImageExport(kerminal_application::sessions::CommandBlockId),
-    AgentPreview(kerminal_application::sessions::CommandBlockId),
-    AgentSend(kerminal_application::sessions::CommandBlockId),
+    Transcript(kerminal_core::sessions::CommandBlockId),
+    SnippetPrefill(kerminal_core::sessions::CommandBlockId),
+    ImageExport(kerminal_core::sessions::CommandBlockId),
+    AgentPreview(kerminal_core::sessions::CommandBlockId),
+    AgentSend(kerminal_core::sessions::CommandBlockId),
 }
 
 struct ActiveRequest {
@@ -62,8 +62,8 @@ struct ActiveRequest {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct UncertainAgentSubmission {
     session_id: SessionId,
-    block_id: kerminal_application::sessions::CommandBlockId,
-    agent_session_id: kerminal_domain::identity::AgentSessionId,
+    block_id: kerminal_core::sessions::CommandBlockId,
+    agent_session_id: kerminal_core::model::identity::AgentSessionId,
 }
 
 #[derive(Clone)]
@@ -126,8 +126,8 @@ impl CommandBlockRuntime {
     fn mark_agent_submission_uncertain(
         &mut self,
         session_id: &SessionId,
-        block_id: kerminal_application::sessions::CommandBlockId,
-        agent_session_id: kerminal_domain::identity::AgentSessionId,
+        block_id: kerminal_core::sessions::CommandBlockId,
+        agent_session_id: kerminal_core::model::identity::AgentSessionId,
     ) {
         self.uncertain_agent_submissions
             .insert(UncertainAgentSubmission {
@@ -141,8 +141,8 @@ impl CommandBlockRuntime {
     fn agent_submission_is_uncertain(
         &self,
         session_id: &SessionId,
-        block_id: kerminal_application::sessions::CommandBlockId,
-        agent_session_id: &kerminal_domain::identity::AgentSessionId,
+        block_id: kerminal_core::sessions::CommandBlockId,
+        agent_session_id: &kerminal_core::model::identity::AgentSessionId,
     ) -> bool {
         self.uncertain_agent_submissions
             .contains(&UncertainAgentSubmission {
@@ -156,7 +156,7 @@ impl CommandBlockRuntime {
     fn agent_submission_is_active(
         &self,
         owner: &TerminalToolsOwner,
-        block_id: kerminal_application::sessions::CommandBlockId,
+        block_id: kerminal_core::sessions::CommandBlockId,
     ) -> bool {
         self.active.keys().any(|key| {
             key.session_id == owner.session_id
@@ -220,7 +220,7 @@ impl CommandBlockRuntime {
         &mut self,
         source_id: EntityId,
         session_id: &SessionId,
-        live_blocks: &HashSet<kerminal_application::sessions::CommandBlockId>,
+        live_blocks: &HashSet<kerminal_core::sessions::CommandBlockId>,
     ) {
         self.active.retain(|key, active| {
             let keep = if key.source_id != source_id || &key.session_id != session_id {
@@ -747,7 +747,7 @@ pub(super) fn request_snippet_current_command(
 fn snippet_command_block_text(
     snapshot: CommandBlockOutputSnapshot,
     session_id: &SessionId,
-    block_id: kerminal_application::sessions::CommandBlockId,
+    block_id: kerminal_core::sessions::CommandBlockId,
     session_generation: u64,
     expected_capture_revision: Option<u64>,
     command: &str,
@@ -840,7 +840,7 @@ fn request_transcript(
     source: Entity<TerminalToolsView>,
     session_id: SessionId,
     session_generation: u64,
-    block_id: kerminal_application::sessions::CommandBlockId,
+    block_id: kerminal_core::sessions::CommandBlockId,
     cx: &mut Context<RootView>,
 ) {
     let Some((bound_session, bound_generation)) = source.read(cx).command_block_binding(cx) else {
@@ -953,7 +953,7 @@ fn project_command_block_output(
     snapshot: CommandBlockOutputSnapshot,
     session_id: &SessionId,
     session_generation: u64,
-    block_id: kerminal_application::sessions::CommandBlockId,
+    block_id: kerminal_core::sessions::CommandBlockId,
 ) -> Option<CommandBlockContent> {
     if &snapshot.session_id != session_id
         || snapshot.block_id != block_id

@@ -16,14 +16,14 @@ use std::{
 };
 
 use chrono::Utc;
-use kerminal_application::{
+use kerminal_core::model::plugins::{PLUGIN_STORE_SCHEMA, PluginId};
+use kerminal_core::{
     AppError, AppResult,
     data_migration::{
         DataMigrationBlocker, DataMigrationIssue, DataMigrationNotice, DataMigrationSubsystem,
         PluginLayoutReadiness, RecoveredItem, RecoveryImpact, StartupRecoverySummary,
     },
 };
-use kerminal_domain::plugins::{PLUGIN_STORE_SCHEMA, PluginId};
 
 use super::{
     layout,

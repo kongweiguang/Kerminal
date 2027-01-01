@@ -5,16 +5,16 @@
 use std::{fmt, sync::Arc};
 
 #[cfg(not(windows))]
-use kerminal_application::agents::split_agent_command_line;
-use kerminal_application::{
+use kerminal_core::agents::split_agent_command_line;
+use kerminal_core::model::agents::{
+    AgentLauncherKey, AgentProvider, AgentProviderSession, AgentSessionLaunch,
+};
+use kerminal_core::model::sessions::LocalSessionTarget;
+use kerminal_core::{
     AppError, AppResult, PreferencesService, ProfileService,
     agents::{AgentLauncherCatalog, AgentLauncherInstallation, builtin_launch_argv},
     preferences::{CustomAgentDefinition, SettingsSnapshot},
 };
-use kerminal_domain::agents::{
-    AgentLauncherKey, AgentProvider, AgentProviderSession, AgentSessionLaunch,
-};
-use kerminal_domain::sessions::LocalSessionTarget;
 use tokio_util::sync::CancellationToken;
 
 #[cfg(windows)]
@@ -602,7 +602,7 @@ fn resolve_agent_launcher_inner(
     })
 }
 
-/// Resolves a builtin provider from the single frozen argv table in `kerminal_application::agents`.
+/// Resolves a builtin provider from the single frozen argv table in `kerminal_core::agents`.
 ///
 /// @author kongweiguang
 fn builtin_resolved(

@@ -6,7 +6,7 @@ use super::{
     HIDE_ID, MAX_EVENTS_PER_SOURCE_PER_TURN, QUIT_ID, SHOW_ID, TrayStopSignal, kerminal_tray_icon,
     run_event_bridge, tray_action_for_menu_id,
 };
-use kerminal_application::platform::TrayAction;
+use kerminal_core::platform::TrayAction;
 use std::{
     sync::{
         Arc, Barrier,

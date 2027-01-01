@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_domain::plugins::PluginId;
+use kerminal_core::model::plugins::PluginId;
 use kerminal_storage::{plugin_store::store::PluginStore, storage::StorageCoordinator};
 use serde_json::{Value, json};
 use tempfile::TempDir;

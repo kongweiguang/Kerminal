@@ -11,7 +11,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use serde::{Serialize, de::DeserializeOwned};
 use uuid::Uuid;
 
@@ -218,9 +218,9 @@ pub(super) fn commit_bytes_no_replace(
         })
     })();
     if result.is_err()
-        && !result.as_ref().is_err_and(|err| {
-            err.public_code() == kerminal_application::PublicErrorCode::OutcomeUnknown
-        })
+        && !result
+            .as_ref()
+            .is_err_and(|err| err.public_code() == kerminal_core::PublicErrorCode::OutcomeUnknown)
     {
         let _ = fs::remove_file(&temp_path);
     }

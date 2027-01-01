@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use external_activation::{
     ActivationRequest, activation_from_os, activation_queue, decode_message, encode_message,
 };
-use kerminal_application::platform::ExternalActivation;
+use kerminal_core::platform::ExternalActivation;
 
 /// Confirm versioned envelope round trip preserves Unicode arguments and working directory; debug output does not expand raw arguments.
 #[test]

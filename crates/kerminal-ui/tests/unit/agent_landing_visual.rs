@@ -17,16 +17,7 @@ use gpui_kit::{
     AppContext as _, Bounds, ElementId, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, WindowAppearance, component::Theme, point, px, size,
 };
-use kerminal_application::{
-    ApplicationTaskExecutor,
-    agents::{
-        AgentHistoryMode, AgentResumeCapability, AgentResumeRecovery, AgentResumeRecoveryStatus,
-        AgentSessionView,
-    },
-    preferences::{AppColorScheme, InterfaceLanguage, ThemeMode},
-    sessions::TerminalPalette,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{
         AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope, AgentTargetBinding,
         AgentTargetLiveStatus,
@@ -36,6 +27,15 @@ use kerminal_domain::{
         LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
         TerminalSize,
     },
+};
+use kerminal_core::{
+    ApplicationTaskExecutor,
+    agents::{
+        AgentHistoryMode, AgentResumeCapability, AgentResumeRecovery, AgentResumeRecoveryStatus,
+        AgentSessionView,
+    },
+    preferences::{AppColorScheme, InterfaceLanguage, ThemeMode},
+    sessions::TerminalPalette,
 };
 use tokio::runtime::{Builder, Runtime};
 

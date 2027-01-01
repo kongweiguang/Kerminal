@@ -4,15 +4,7 @@
 
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-use kerminal_application::{
-    sessions::UiSessionBinding,
-    workspace::{
-        WorkspaceContainerRuntime, WorkspaceFileAccess, WorkspaceFileSource,
-        WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
-        WorkspaceSessionPane, WorkspaceSessionTab, WorkspaceTargetRef,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::ContainerRuntime,
     identity::{HostId, PaneId, SessionId, TabId},
     sessions::{
@@ -20,6 +12,14 @@ use kerminal_domain::{
         SessionOwner, SessionTarget, SshSessionTarget, TelnetSessionTarget,
     },
     workspace::{SplitDirection, TerminalLayoutNode},
+};
+use kerminal_core::{
+    sessions::UiSessionBinding,
+    workspace::{
+        WorkspaceContainerRuntime, WorkspaceFileAccess, WorkspaceFileSource,
+        WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
+        WorkspaceSessionPane, WorkspaceSessionTab, WorkspaceTargetRef,
+    },
 };
 
 use crate::{
@@ -329,7 +329,7 @@ fn workspace_file_without_ssh_host_has_no_container_host_context() {
 /// @author kongweiguang
 #[test]
 fn directory_workspace_exposes_only_its_explicit_container_host() {
-    use kerminal_application::workspace::{FileWorkspaceItem, FileWorkspaceState};
+    use kerminal_core::workspace::{FileWorkspaceItem, FileWorkspaceState};
 
     let host_id = HostId::new();
     for target in [
@@ -591,7 +591,7 @@ fn remote_container_host_context_projects_exact_ports_target() {
     let SessionTarget::Container(session_target) = &fixture.target else {
         unreachable!("fixture must represent a remote container terminal");
     };
-    let expected = kerminal_domain::operations::ContainerTarget {
+    let expected = kerminal_core::model::operations::ContainerTarget {
         host_id: session_target.host_id.clone(),
         runtime: session_target.runtime,
         container_id: session_target.container_id.clone(),

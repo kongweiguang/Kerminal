@@ -11,8 +11,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use kerminal_application::commands::CommandSuggestionFeedbackRepository;
-use kerminal_domain::{
+use kerminal_core::commands::CommandSuggestionFeedbackRepository;
+use kerminal_core::model::{
     commands::{
         CommandHistoryTarget, CommandSuggestionFeedbackAction, CommandSuggestionFeedbackRequest,
         SuggestionProviderKind,

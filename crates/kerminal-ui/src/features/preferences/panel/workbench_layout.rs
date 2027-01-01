@@ -5,8 +5,8 @@
 use super::{PreferencesEvent, PreferencesPanel};
 use crate::features::preferences::DraftStatus;
 use gpui_kit::Context;
-use kerminal_application::{PublicErrorCode, preferences::WorkbenchLayoutSettings};
-use kerminal_domain::preferences::ConfigurationMode;
+use kerminal_core::model::preferences::ConfigurationMode;
+use kerminal_core::{PublicErrorCode, preferences::WorkbenchLayoutSettings};
 
 /// A request only associates the original intent with its receipt; it does not mean saving has started or succeeded.
 #[derive(Clone, Debug, PartialEq, Eq)]

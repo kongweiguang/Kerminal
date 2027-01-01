@@ -9,7 +9,7 @@ use ironrdp_connector::{
 };
 use ironrdp_dvc::DrdynvcClient;
 use ironrdp_tokio::{TokioFramed, connect_begin, connect_finalize, mark_as_upgraded};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::rdp_session::{
         RdpSessionEvent, RdpSessionMetadata, RdpSessionPhase, RdpSessionTarget,

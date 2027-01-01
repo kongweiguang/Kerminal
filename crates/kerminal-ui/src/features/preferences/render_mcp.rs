@@ -14,7 +14,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::{mcp_runtime::McpRuntimeState, preferences::settings::McpBindMode};
+use kerminal_core::{mcp_runtime::McpRuntimeState, preferences::settings::McpBindMode};
 
 use super::{
     layout::{

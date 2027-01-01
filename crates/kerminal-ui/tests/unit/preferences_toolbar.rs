@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId, ToolbarItemId, ToolbarZone,
     WorkbenchActionItemId,
 };

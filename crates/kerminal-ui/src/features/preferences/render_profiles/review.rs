@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::preferences::ProfileScanConflict;
+use kerminal_core::preferences::ProfileScanConflict;
 
 use crate::{features::preferences::panel::PreferencesPanel, theme::ThemeTokens};
 

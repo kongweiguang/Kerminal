@@ -4,13 +4,13 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use kerminal_application::{
-    AppResult,
-    sessions::{SessionOpenCleanupOwner, SessionTransportControl, SessionTransportFactory},
-};
-use kerminal_domain::sessions::{
+use kerminal_core::model::sessions::{
     SerialDataBits, SerialFlowControl, SerialParity, SerialSessionTarget, SerialStopBits,
     SessionExitStatus, SessionTarget, TerminalSize,
+};
+use kerminal_core::{
+    AppResult,
+    sessions::{SessionOpenCleanupOwner, SessionTransportControl, SessionTransportFactory},
 };
 use tokio::{
     sync::{Mutex, Semaphore},

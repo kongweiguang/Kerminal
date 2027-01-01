@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     relative,
 };
-use kerminal_domain::operations::{TmuxPane, TmuxPaneCapture, TmuxSession, TmuxWindow};
+use kerminal_core::model::operations::{TmuxPane, TmuxPaneCapture, TmuxSession, TmuxWindow};
 
 use super::super::{OperationsView, bounded_text, error_row, localized_text};
 use super::tmux_session_name;

@@ -17,8 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arc_swap::ArcSwapOption;
-use kerminal_application::sessions::{OutputRevision, SessionChange, SessionChangeKind};
-use kerminal_domain::sessions::{SessionLifecycle, SessionOwner};
+use kerminal_core::model::sessions::{SessionLifecycle, SessionOwner};
+use kerminal_core::sessions::{OutputRevision, SessionChange, SessionChangeKind};
 use kerminal_terminal::snapshot::{RenderSnapshot, RenderSnapshotRequest};
 use parking_lot::Mutex as SyncMutex;
 use tokio::time::Instant;

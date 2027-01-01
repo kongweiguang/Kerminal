@@ -22,7 +22,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::configuration_sync::{
+use kerminal_core::configuration_sync::{
     SyncBackendKind, SyncConflictItem, SyncConflictResolution, SyncEntityKind, SyncOutcome,
     SyncRunReport, SyncStatusSnapshot,
 };
@@ -690,8 +690,7 @@ impl PreferencesPanel {
 
         let prefs_auto = prefs.clone();
 
-        type ScopeSetter =
-            fn(&mut kerminal_application::configuration_sync::SyncScopeSettings, bool);
+        type ScopeSetter = fn(&mut kerminal_core::configuration_sync::SyncScopeSettings, bool);
         type ScopeToggleSpec = (&'static str, SharedString, SharedString, bool, ScopeSetter);
         let scope_toggles: [ScopeToggleSpec; 4] = [
             (

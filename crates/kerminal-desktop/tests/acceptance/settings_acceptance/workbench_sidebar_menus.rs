@@ -401,7 +401,7 @@ async fn read_drag_host(
                     revision: host.revision,
                 })
             }
-            .ok_or_else(|| kerminal_application::AppError::not_found("验收主机不存在"))
+            .ok_or_else(|| kerminal_core::AppError::not_found("验收主机不存在"))
         })
         .await
         .map_err(Into::into)
@@ -478,7 +478,7 @@ async fn drag_terminal_count(
         .clone()
         .run(move |_| async move {
             sessions
-                .list(kerminal_application::sessions::SessionFilter::default())
+                .list(kerminal_core::sessions::SessionFilter::default())
                 .await
         })
         .await?

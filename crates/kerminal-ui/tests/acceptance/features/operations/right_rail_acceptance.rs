@@ -5,7 +5,7 @@
 #[path = "right_rail_acceptance_tmux_attach.rs"]
 mod tmux_attach;
 
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{ComposeProjectTarget, ContainerStatus, ServerInfoTarget},
 };

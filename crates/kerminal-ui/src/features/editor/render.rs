@@ -19,8 +19,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::files::FileEndpoint;
-use kerminal_domain::files::editor::{EditorPhase, SaveResolution};
+use kerminal_core::model::files::FileEndpoint;
+use kerminal_core::model::files::editor::{EditorPhase, SaveResolution};
 
 use crate::theme::ThemeTokens;
 use crate::ui_button::icon_button;
@@ -39,7 +39,7 @@ struct SaveToolbarState {
     saving: bool,
     reading: bool,
     cancel_requested: bool,
-    endpoint: Option<kerminal_domain::files::FileEndpoint>,
+    endpoint: Option<kerminal_core::model::files::FileEndpoint>,
 }
 
 /// The target name is only added when the path alone cannot distinguish between different labels. The complete and stable ID remains in the details section as well as in the accessible labels.

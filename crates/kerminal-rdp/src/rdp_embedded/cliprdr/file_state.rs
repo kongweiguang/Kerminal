@@ -5,7 +5,7 @@
 use std::{collections::VecDeque, time::Instant};
 
 use ironrdp_cliprdr::pdu::{ClipboardFormatId, FileDescriptor};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 use super::{ClipboardAction, MAX_PENDING_ACTIONS, TextClipboardBackend};
 use crate::rdp_embedded::cliprdr_drop::{ClipboardDropTracker, DropAcknowledgement};

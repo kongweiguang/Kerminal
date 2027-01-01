@@ -1,17 +1,17 @@
 //! The isolation of plugin settings, status, and Vault namespaces from regression.
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::model::{
+    plugins::PluginId,
+    preferences::{ConfigDocumentPath, ConfigRevision},
+};
+use kerminal_core::{
     PublicErrorCode,
     plugin_settings::{
         PluginSecretEdit, PluginSettingsRepository, PluginSettingsSave, PluginSettingsService,
         PluginStateRepository, StoredPluginSettings,
     },
     preferences::{ConfigurationRepository, SettingsRepository},
-};
-use kerminal_domain::{
-    plugins::PluginId,
-    preferences::{ConfigDocumentPath, ConfigRevision},
 };
 use kerminal_plugin_protocol::ConfigurationSchema;
 use kerminal_storage::{configuration::ConfigurationStore, vault::VaultStore};
@@ -317,7 +317,7 @@ impl PluginSettingsRepository for UnknownWrite {
         &self,
         plugin: &PluginId,
         cancellation: CancellationToken,
-    ) -> kerminal_application::AppResult<StoredPluginSettings> {
+    ) -> kerminal_core::AppResult<StoredPluginSettings> {
         PluginSettingsRepository::load(&self.store, plugin, cancellation).await
     }
 
@@ -328,15 +328,13 @@ impl PluginSettingsRepository for UnknownWrite {
         values: Value,
         expected: Option<ConfigRevision>,
         cancellation: CancellationToken,
-    ) -> kerminal_application::AppResult<ConfigRevision> {
+    ) -> kerminal_core::AppResult<ConfigRevision> {
         self.writes.fetch_add(1, Ordering::SeqCst);
         if self.commit {
             PluginSettingsRepository::save(&self.store, plugin, values, expected, cancellation)
                 .await?;
         }
-        Err(kerminal_application::AppError::outcome_unknown(
-            "模拟写入回执丢失",
-        ))
+        Err(kerminal_core::AppError::outcome_unknown("模拟写入回执丢失"))
     }
 
     /// This adapter does not alter the semantics related to deletion operations. The testing scope remains focused on write operations and read operations.
@@ -345,7 +343,7 @@ impl PluginSettingsRepository for UnknownWrite {
         plugin: &PluginId,
         expected: Option<ConfigRevision>,
         cancellation: CancellationToken,
-    ) -> kerminal_application::AppResult<Option<ConfigRevision>> {
+    ) -> kerminal_core::AppResult<Option<ConfigRevision>> {
         PluginSettingsRepository::delete(&self.store, plugin, expected, cancellation).await
     }
 }
@@ -409,7 +407,7 @@ impl PluginStateRepository for BlockedState {
         &self,
         _: &PluginId,
         _: CancellationToken,
-    ) -> kerminal_application::AppResult<Option<Value>> {
+    ) -> kerminal_core::AppResult<Option<Value>> {
         Ok(None)
     }
 
@@ -419,7 +417,7 @@ impl PluginStateRepository for BlockedState {
         _: &PluginId,
         _: Value,
         _: CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         self.entered.notify_one();
         self.release.notified().await;
         Ok(())
@@ -430,7 +428,7 @@ impl PluginStateRepository for BlockedState {
         &self,
         _: &PluginId,
         _: CancellationToken,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 }

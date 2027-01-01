@@ -4,8 +4,8 @@
 
 use crate::features::workspace_tabs::WorkspaceTabEvent;
 use gpui_kit::{App, Context, Window};
-use kerminal_application::preferences::{ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId};
-use kerminal_domain::identity::TabId;
+use kerminal_core::model::identity::TabId;
+use kerminal_core::preferences::{ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId};
 
 use super::RootView;
 

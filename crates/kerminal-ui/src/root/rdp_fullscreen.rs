@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, WeakEntity, Window, component::WindowExt as _};
-use kerminal_domain::identity::TabId;
+use kerminal_core::model::identity::TabId;
 
 use crate::{
     features::rdp::{

@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{AppError, preferences::ConfigurationValidationScope};
+use kerminal_core::{AppError, preferences::ConfigurationValidationScope};
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

@@ -10,7 +10,12 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostConnectionProfile, HostEndpoint, RemoteProtocol},
+    files::RemotePath,
+    sessions::{SessionTarget, TelnetSessionTarget, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::management::RdpClientMode,
     connections::probe::{
@@ -27,11 +32,6 @@ use kerminal_application::{
         DEFAULT_SESSION_CLOSE_BUDGET, SessionOpenCleanupOwner, SessionTransportControl,
         SessionTransportFactory, SessionTransportOpenError,
     },
-};
-use kerminal_domain::{
-    connections::{HostConnectionProfile, HostEndpoint, RemoteProtocol},
-    files::RemotePath,
-    sessions::{SessionTarget, TelnetSessionTarget, TerminalSize},
 };
 use russh_sftp::{
     client::{SftpSession, error::Error as SftpError},
@@ -581,7 +581,7 @@ impl HostConnectionRepository for ProbeHostRepository {
     /// Only returns the single profile obtained from this detection, to avoid temporary HostIds pointing to other already saved hosts.
     async fn load(
         &self,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
     ) -> AppResult<HostConnectionProfile> {
         if host_id == &self.profile.host_id {
             Ok(self.profile.clone())
@@ -602,7 +602,7 @@ impl CredentialResolver for ProbeCredentialResolver {
     /// Only those items that match the random references in the input will be selected. Those that do not match will not be guessed, and instead, they will be sent back to the original vault parser for processing.
     async fn resolve(
         &self,
-        reference: &kerminal_domain::connections::CredentialRef,
+        reference: &kerminal_core::model::connections::CredentialRef,
         cancel: &CancellationToken,
     ) -> AppResult<ResolvedCredential> {
         if let Some(credential) = self
@@ -675,9 +675,7 @@ async fn connect_and_check_sftp(
                 Ok(()) => Ok(ConnectionProbeOutcome::SshAuthenticated {
                     sftp: SftpProbeStatus::Available,
                 }),
-                Err(error)
-                    if error.public_code() == kerminal_application::PublicErrorCode::Cancelled =>
-                {
+                Err(error) if error.public_code() == kerminal_core::PublicErrorCode::Cancelled => {
                     Err(error)
                 }
                 Err(error) => Ok(ConnectionProbeOutcome::SshAuthenticated {

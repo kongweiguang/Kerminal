@@ -9,13 +9,13 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement as _, Render, Subscription, TestAppContext,
     VisualTestContext, Window,
 };
-use kerminal_application::{
-    AppError, AppResult, ApplicationTaskExecutor,
-    files::{FileAccessProvider, FileBookmarkRepository, FileService, editor::FileEditorService},
-};
-use kerminal_domain::files::{
+use kerminal_core::model::files::{
     BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FileEndpoint, FilePreview,
     TextDocument, WriteTextRequest, WriteTextResult,
+};
+use kerminal_core::{
+    AppError, AppResult, ApplicationTaskExecutor,
+    files::{FileAccessProvider, FileBookmarkRepository, FileService, editor::FileEditorService},
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio_util::sync::CancellationToken;

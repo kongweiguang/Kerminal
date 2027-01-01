@@ -13,11 +13,11 @@ use gpui_kit::{
     prelude::*,
     rems,
 };
-use kerminal_application::platform::external_launch::{
+use kerminal_core::model::connections::RemoteProtocol;
+use kerminal_core::platform::external_launch::{
     ExternalLaunchIntent, ExternalLaunchOutcome, ExternalLaunchRequest, ExternalRoutedTarget,
     ExternalTargetClassification,
 };
-use kerminal_domain::connections::RemoteProtocol;
 
 use crate::theme::ThemeTokens;
 
@@ -243,7 +243,7 @@ impl ConnectionsPanel {
             let result = executor
                 .run(move |cancellation| async move {
                     if cancellation.is_cancelled() {
-                        return Err(kerminal_application::AppError::cancelled(
+                        return Err(kerminal_core::AppError::cancelled(
                             "外部连接用户名补齐已取消",
                         ));
                     }
@@ -251,7 +251,7 @@ impl ConnectionsPanel {
                     if cancellation.is_cancelled() {
                         // The route may already have registered temporary targets. Discarding the failed transfers will cause the leases to be released according to RAII principles.
                         drop(outcome);
-                        return Err(kerminal_application::AppError::cancelled(
+                        return Err(kerminal_core::AppError::cancelled(
                             "外部连接用户名补齐已取消",
                         ));
                     }
@@ -486,7 +486,7 @@ impl ConnectionsPanel {
             let result = executor
                 .run(move |cancellation| async move {
                     if cancellation.is_cancelled() {
-                        return Err(kerminal_application::AppError::cancelled(
+                        return Err(kerminal_core::AppError::cancelled(
                             "外部连接密码输入已取消",
                         ));
                     }
@@ -565,12 +565,10 @@ impl ConnectionsPanel {
 }
 
 /// The input field only accepts explicit, non-empty account names that contain no control characters. The business validation process is still executed repeatedly for each use case.
-fn validate_external_username(value: &str) -> Result<String, kerminal_application::AppError> {
+fn validate_external_username(value: &str) -> Result<String, kerminal_core::AppError> {
     let username = value.trim();
     if username.is_empty() || username.chars().any(char::is_control) {
-        return Err(kerminal_application::AppError::invalid(
-            "外部连接用户名无效",
-        ));
+        return Err(kerminal_core::AppError::invalid("外部连接用户名无效"));
     }
     Ok(username.to_owned())
 }
@@ -579,8 +577,8 @@ fn validate_external_username(value: &str) -> Result<String, kerminal_applicatio
 fn take_current_external_username_result(
     expected_generation: u64,
     current_generation: u64,
-    result: Result<ExternalLaunchOutcome, kerminal_application::AppError>,
-) -> Option<Result<ExternalLaunchOutcome, kerminal_application::AppError>> {
+    result: Result<ExternalLaunchOutcome, kerminal_core::AppError>,
+) -> Option<Result<ExternalLaunchOutcome, kerminal_core::AppError>> {
     (expected_generation == current_generation).then_some(result)
 }
 

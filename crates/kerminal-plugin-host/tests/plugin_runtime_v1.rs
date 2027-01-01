@@ -17,10 +17,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::plugin_ports::{
-    PluginHostError, PluginHostRouter, plugin_business_error,
-};
-use kerminal_domain::plugins::PluginId;
+use kerminal_core::model::plugins::PluginId;
+use kerminal_core::plugin_ports::{PluginHostError, PluginHostRouter, plugin_business_error};
 use kerminal_plugin_protocol::{MAX_PENDING_REQUESTS, MAX_RPC_BYTES, error_code};
 use rpc::RpcConnection;
 use serde_json::{Value, json};
@@ -280,8 +278,8 @@ async fn cancelled_queued_request_is_never_sent_later() {
 mod windows_process {
     use super::*;
     use crate::{process::PluginProcessSpec, supervisor::ProcessSupervisor};
-    use kerminal_application::{ApplicationTaskExecutor, plugin_ports::PluginProcessPort};
-    use kerminal_domain::plugins::{PluginRuntimeState, PluginVersion};
+    use kerminal_core::model::plugins::{PluginRuntimeState, PluginVersion};
+    use kerminal_core::{ApplicationTaskExecutor, plugin_ports::PluginProcessPort};
     use std::{
         ffi::OsString,
         os::windows::{io::AsRawHandle, process::CommandExt},
@@ -1096,11 +1094,11 @@ mod windows_oneshot {
             ONESHOT_GLOBAL_CONCURRENCY, ONESHOT_PER_PLUGIN_CONCURRENCY, ProcessSupervisor,
         },
     };
-    use kerminal_application::{
+    use kerminal_core::model::plugins::{PluginRuntimeState, PluginVersion};
+    use kerminal_core::{
         ApplicationTaskExecutor,
         plugin_ports::{PluginHostError, PluginHostRouter, PluginProcessPort},
     };
-    use kerminal_domain::plugins::{PluginRuntimeState, PluginVersion};
     use std::{
         ffi::OsString, os::windows::process::CommandExt, path::PathBuf, process::Command,
         sync::atomic::AtomicUsize,

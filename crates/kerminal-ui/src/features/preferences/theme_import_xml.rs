@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::{INVALID_COLORS, INVALID_XML, MAX_XML_DEPTH, MAX_XML_NODES, ParsedTheme, theme_name};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use std::collections::BTreeMap;
 
 #[derive(Debug)]

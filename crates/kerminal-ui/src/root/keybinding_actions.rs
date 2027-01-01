@@ -3,14 +3,14 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, SharedString, Window};
-use kerminal_application::{
-    AppError, PublicErrorCode, preferences::ToolRailToolId, sessions::UiSessionBinding,
-    workspace::WorkspaceSessionTab,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, TabId},
     sessions::SessionOwner,
     workspace::{PaneNavigationDirection, SplitDirection, SplitLayoutSizes, TerminalLayoutNode},
+};
+use kerminal_core::{
+    AppError, PublicErrorCode, preferences::ToolRailToolId, sessions::UiSessionBinding,
+    workspace::WorkspaceSessionTab,
 };
 
 use crate::{
@@ -562,7 +562,7 @@ impl RootView {
             return;
         };
         let request = match target {
-            kerminal_domain::sessions::SessionTarget::Local(target) => {
+            kerminal_core::model::sessions::SessionTarget::Local(target) => {
                 TerminalTargetRequest::DirectLocal { target }
             }
             other => {

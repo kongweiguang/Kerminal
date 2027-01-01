@@ -7,16 +7,16 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult,
-    commands::{CommandSuggestionFeedbackRepository, CommandSuggestionRetentionResult},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{
         CommandHistoryTarget, CommandSuggestionFeedbackAction, CommandSuggestionFeedbackRequest,
         NormalizedCommandHistory, SuggestionProviderKind, validate_history_context,
     },
     identity::HostId,
+};
+use kerminal_core::{
+    AppError, AppResult,
+    commands::{CommandSuggestionFeedbackRepository, CommandSuggestionRetentionResult},
 };
 use rusqlite::{TransactionBehavior, params};
 use uuid::Uuid;

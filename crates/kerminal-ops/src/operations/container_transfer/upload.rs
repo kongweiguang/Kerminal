@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::model::files::{
+    ConflictPolicy, FileEndpoint, TransferFailureKind, TransferKind,
+};
+use kerminal_core::{
     AppError, AppResult,
     operations::{
         CommandExecutionLimits, CommandStreamEvent, ContainerStageCleanupRequest,
@@ -20,7 +23,6 @@ use kerminal_application::{
         TransferExecutionFailure, TransferExecutionResult, TransferPhase,
     },
 };
-use kerminal_domain::files::{ConflictPolicy, FileEndpoint, TransferFailureKind, TransferKind};
 use tokio::{
     sync::{Mutex, mpsc},
     task::JoinHandle,
@@ -602,7 +604,7 @@ async fn commit_manifest(
     commands: &dyn OperationsCommandExecutor,
     context: &TransferExecutionContext,
     destination: &FileEndpoint,
-    stage_path: &kerminal_domain::files::RemotePath,
+    stage_path: &kerminal_core::model::files::RemotePath,
     archive_name: &str,
     manifest: &LocalManifest,
 ) -> Result<bool, CommitStepError> {
@@ -722,7 +724,7 @@ async fn commit_manifest(
 /// The path is changed using the container endpoint, while the identity of the host/runtime/container remains unchanged.
 fn endpoint_at(
     endpoint: &FileEndpoint,
-    path: kerminal_domain::files::RemotePath,
+    path: kerminal_core::model::files::RemotePath,
 ) -> Result<FileEndpoint, AppError> {
     let FileEndpoint::Container {
         host_id,
@@ -743,9 +745,9 @@ fn endpoint_at(
 
 /// The safe relative items of the manifest have been added to the target root path. The file system segments have been scanned by the local system and verified by the tarValidator.
 fn path_with_relative(
-    base: &kerminal_domain::files::RemotePath,
+    base: &kerminal_core::model::files::RemotePath,
     relative: &[String],
-) -> AppResult<kerminal_domain::files::RemotePath> {
+) -> AppResult<kerminal_core::model::files::RemotePath> {
     let mut path = base.clone();
     for name in relative {
         path = remote_child(&path, name)?;

@@ -5,9 +5,14 @@
 use std::collections::HashSet;
 
 use gpui_kit::{ClipboardItem, Context, IntoElement, Window};
+use kerminal_core::model::commands::{
+    SnippetCatalogItem, SnippetCatalogOrigin, SnippetDefaultAction, SnippetDefinition,
+    SnippetPreference, SnippetPreferenceKey, SnippetRisk, SnippetScope, SnippetVariableKind,
+};
+use kerminal_core::model::preferences::ConfigRevision;
 #[cfg(feature = "right-rail-acceptance")]
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_application::{
+use kerminal_core::sessions::UiSessionBinding;
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     commands::{
         SnippetCatalogCursor, SnippetCatalogPageOutcome, SnippetCatalogPageRequest,
@@ -15,11 +20,6 @@ use kerminal_application::{
         VersionedCommandDefinition,
     },
 };
-use kerminal_domain::commands::{
-    SnippetCatalogItem, SnippetCatalogOrigin, SnippetDefaultAction, SnippetDefinition,
-    SnippetPreference, SnippetPreferenceKey, SnippetRisk, SnippetScope, SnippetVariableKind,
-};
-use kerminal_domain::preferences::ConfigRevision;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroize;
 

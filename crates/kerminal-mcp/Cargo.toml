@@ -15,8 +15,7 @@ path = "src/lib.rs"
 async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
-kerminal-application.workspace = true
-kerminal-domain.workspace = true
+kerminal-core.workspace = true
 kerminal-plugin-protocol.workspace = true
 rmcp = { workspace = true, features = ["server", "transport-streamable-http-server", "transport-io"] }
 serde.workspace = true

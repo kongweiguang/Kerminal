@@ -5,8 +5,8 @@
 use std::path::Path;
 
 use gpui_kit::Context;
-use kerminal_application::files::FileService;
-use kerminal_domain::{files::*, identity::HostId};
+use kerminal_core::files::FileService;
+use kerminal_core::model::{files::*, identity::HostId};
 
 use super::super::{
     BatchEnqueueLabels, TransferBatchPlan, TransferEnqueueItem, endpoint_matches_locked_host,

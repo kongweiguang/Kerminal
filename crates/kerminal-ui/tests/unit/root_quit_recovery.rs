@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::SharedString;
-use kerminal_application::{platform::window_state::ClosePolicy, updates::DownloadedUpdateId};
+use kerminal_core::{platform::window_state::ClosePolicy, updates::DownloadedUpdateId};
 
 use super::{
     HostShutdownPresentation, QuitIntent, RootHostLifecycle, UpdateInstallRequest, can_retry_exit,

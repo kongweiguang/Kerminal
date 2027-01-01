@@ -14,7 +14,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::preferences::ExternalLaunchToolSetting;
+use kerminal_core::preferences::ExternalLaunchToolSetting;
 
 use crate::theme::ThemeTokens;
 

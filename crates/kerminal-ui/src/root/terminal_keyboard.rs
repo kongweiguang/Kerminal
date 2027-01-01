@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Entity, KeyDownEvent, Modifiers, Window};
-use kerminal_domain::{commands::SuggestionQueryMode, sessions::SessionOwner};
+use kerminal_core::model::{commands::SuggestionQueryMode, sessions::SessionOwner};
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyAlternates,
     TerminalKeyEvent, encode_input,

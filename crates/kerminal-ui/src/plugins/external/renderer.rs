@@ -133,14 +133,14 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginRuntimeState;
+use kerminal_core::{
     AppError, AppResult,
     executor::ApplicationTaskExecutor,
     plugin_ports::{
         PluginViewIdentity, PluginViewSavedState, PreparedPlugin, plugin_business_error,
     },
 };
-use kerminal_domain::plugins::PluginRuntimeState;
 use kerminal_plugin_protocol::native::NativeView;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -1078,7 +1078,7 @@ impl NativeRenderer {
                 })
                 .await;
             if let Err(error) = result {
-                if error.public_code() == kerminal_application::PublicErrorCode::Cancelled {
+                if error.public_code() == kerminal_core::PublicErrorCode::Cancelled {
                     return;
                 }
                 let _ = this.update(cx, |renderer, cx| {
@@ -1239,10 +1239,10 @@ impl NativeRenderer {
             if let Err(error) = result {
                 if matches!(
                     error.public_code(),
-                    kerminal_application::PublicErrorCode::Cancelled
-                        | kerminal_application::PublicErrorCode::NotFound
-                        | kerminal_application::PublicErrorCode::Invalid
-                        | kerminal_application::PublicErrorCode::CapabilityNotSupported
+                    kerminal_core::PublicErrorCode::Cancelled
+                        | kerminal_core::PublicErrorCode::NotFound
+                        | kerminal_core::PublicErrorCode::Invalid
+                        | kerminal_core::PublicErrorCode::CapabilityNotSupported
                 ) {
                     return;
                 }

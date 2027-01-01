@@ -6,10 +6,10 @@ use gpui_kit::{
     AppContext as _, Context, Window,
     component::input::{EditorState, InputEvent},
 };
-use kerminal_application::{AppError, PublicErrorCode};
-use kerminal_domain::files::FileEndpoint;
-use kerminal_domain::files::editor::FileEditorSession;
-use kerminal_domain::files::editor::SaveResolution;
+use kerminal_core::model::files::FileEndpoint;
+use kerminal_core::model::files::editor::FileEditorSession;
+use kerminal_core::model::files::editor::SaveResolution;
+use kerminal_core::{AppError, PublicErrorCode};
 use tokio_util::sync::CancellationToken;
 
 use super::language::language_for_file_name;
@@ -410,7 +410,7 @@ impl FileEditorWorkspace {
                 return;
             };
             if !tab.session.as_ref().is_some_and(|session| {
-                session.phase() == kerminal_domain::files::editor::EditorPhase::Saving
+                session.phase() == kerminal_core::model::files::editor::EditorPhase::Saving
             }) {
                 return;
             }
@@ -437,7 +437,7 @@ impl FileEditorWorkspace {
         &mut self,
         endpoint: FileEndpoint,
         save_generation: u64,
-        result: Result<kerminal_domain::files::WriteTextResult, AppError>,
+        result: Result<kerminal_core::model::files::WriteTextResult, AppError>,
         close_after_success: bool,
         quit_after_success: bool,
         cx: &mut Context<Self>,

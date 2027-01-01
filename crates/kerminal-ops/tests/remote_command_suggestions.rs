@@ -9,7 +9,18 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::{
+        CommandHistoryTarget, CommandSuggestionRequest, SuggestionProviderKind, SuggestionQueryMode,
+    },
+    connections::{ConnectionCapabilities, RemoteProtocol, RemoteShellDialect},
+    files::{
+        DeleteTargetKind, DirectoryListing, FileBookmark, FileEndpoint, FileEntry, FileEntryKind,
+        FilePreview, TextDocument, WriteTextRequest, WriteTextResult,
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     commands::CommandSuggestionProvider,
     connections::{
@@ -21,17 +32,6 @@ use kerminal_application::{
     },
     files::{FileAccessProvider, FileBookmarkRepository, FileService},
     sessions::SessionTransport,
-};
-use kerminal_domain::{
-    commands::{
-        CommandHistoryTarget, CommandSuggestionRequest, SuggestionProviderKind, SuggestionQueryMode,
-    },
-    connections::{ConnectionCapabilities, RemoteProtocol, RemoteShellDialect},
-    files::{
-        DeleteTargetKind, DirectoryListing, FileBookmark, FileEndpoint, FileEntry, FileEntryKind,
-        FilePreview, TextDocument, WriteTextRequest, WriteTextResult,
-    },
-    identity::HostId,
 };
 use kerminal_ops::commands::suggestion_sources::{
     RemoteCommandSuggestionProvider, RemoteSuggestionPolicy,
@@ -310,7 +310,7 @@ impl FileBookmarkRepository for FakeBookmarks {
     async fn list(
         &self,
         _cancellation: CancellationToken,
-        _target: kerminal_domain::files::BookmarkTarget,
+        _target: kerminal_core::model::files::BookmarkTarget,
     ) -> AppResult<Vec<FileBookmark>> {
         Ok(Vec::new())
     }
@@ -329,7 +329,7 @@ impl FileBookmarkRepository for FakeBookmarks {
 /// The connection fixture only records the fixing of exec requests, cancellations, and resource releases. It does not start processes or access the actual host.
 struct FakeRemoteState {
     exec_calls: Arc<AtomicUsize>,
-    exec_requests: std::sync::Mutex<Vec<kerminal_application::connections::ExecRequest>>,
+    exec_requests: std::sync::Mutex<Vec<kerminal_core::connections::ExecRequest>>,
     stream_close_calls: Arc<AtomicUsize>,
     lease_close_calls: Arc<AtomicUsize>,
     exec_started: Arc<tokio::sync::Notify>,
@@ -408,7 +408,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
     /// Only the PATH/Git output corresponding to the fixed argv is played back, and it can be verified that the cancel request has indeed been sent to the SSH adapter.
     async fn exec_stream(
         &self,
-        request: kerminal_application::connections::ExecRequest,
+        request: kerminal_core::connections::ExecRequest,
         cancellation: CancellationToken,
     ) -> AppResult<CommandStreamHandle> {
         self.state.exec_calls.fetch_add(1, Ordering::SeqCst);
@@ -1482,7 +1482,7 @@ impl RemoteConnectionHandle for MixedPathRemoteHandle {
 
     async fn exec_stream(
         &self,
-        request: kerminal_application::connections::ExecRequest,
+        request: kerminal_core::connections::ExecRequest,
         _cancel: CancellationToken,
     ) -> AppResult<CommandStreamHandle> {
         let stdout = if request.program == "printenv" && request.args == ["PATH"] {
@@ -1633,7 +1633,8 @@ impl RemoteConnectionService for CountingRemoteConnections {
 #[tokio::test]
 #[ignore = "需要显式设置 KERMINAL_LIVE_CONFIG_ROOT 与 KERMINAL_LIVE_HOST_ID 以只读方式连接真实主机"]
 async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
-    use kerminal_application::{
+    use kerminal_core::model::{files::RemotePath, operations::ServerInfoTarget};
+    use kerminal_core::{
         connections::{
             CredentialResolver, HostConnectionRepository, KnownHostsRepository,
             credentials::{CredentialService, CredentialVaultRepository},
@@ -1641,7 +1642,6 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
         },
         operations::{OperationsCommandExecutor, ServerInfoCollector, ServerInfoTier},
     };
-    use kerminal_domain::{files::RemotePath, operations::ServerInfoTarget};
     use kerminal_files::SftpFileProvider;
     use kerminal_ops::operations::{
         StructuredOperationsCommandExecutor, SystemServerInfoCollector,

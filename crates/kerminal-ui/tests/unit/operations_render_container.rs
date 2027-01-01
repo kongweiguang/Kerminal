@@ -10,7 +10,7 @@ use super::{
     format_container_stats_raw,
 };
 use gpui_kit::{ClickEvent, KeyboardButton, KeyboardClickEvent, MouseClickEvent};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{
         ComposeMetadata, ComposeProjectTarget, ContainerRuntime, ContainerStats, ContainerStatus,

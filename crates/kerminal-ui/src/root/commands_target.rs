@@ -112,7 +112,7 @@ impl RootView {
     ///
     /// @author kongweiguang
     pub(super) fn resolve_active_commands_binding<'a>(
-        snapshot: &kerminal_application::workspace::WorkspaceSessionSnapshot,
+        snapshot: &kerminal_core::workspace::WorkspaceSessionSnapshot,
         runtime: &WorkspaceRuntime,
         mut binding_for_session: impl FnMut(&SessionId) -> Option<&'a UiSessionBinding>,
     ) -> Option<UiSessionBinding> {

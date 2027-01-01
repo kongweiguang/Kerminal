@@ -4,11 +4,11 @@
 
 use std::{fs, path::PathBuf, sync::Arc};
 
-use kerminal_application::commands::{
+use kerminal_core::commands::{
     CommandHistoryDraft, CommandHistoryRepository, CommandSuggestionProvider,
     HistoryCommandSuggestionProvider,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{
         CommandHistorySource, CommandHistoryTarget, CommandSuggestionRequest,
         SuggestionProviderKind, SuggestionQueryMode,

@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use super::{PREVIEW_LINE_CHARS, input_target_matches, preview, single_line};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 
 /// The total number of lines for combinations of Windows, Unix, and isolated CR characters should be counted accurately. Be sure not to overlook any empty lines at the end of the text.
 ///

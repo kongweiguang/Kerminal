@@ -4,15 +4,15 @@
 
 use std::{fs, path::PathBuf};
 
-use kerminal_application::{
+use kerminal_core::model::commands::{
+    SnippetCatalogOrigin, SnippetPreferenceKey, SnippetUsageAction, SnippetUsageRecordRequest,
+};
+use kerminal_core::{
     AppError,
     commands::{
         SnippetPreferenceAvailability, SnippetPreferenceRepository,
         SnippetPreferenceUnavailableReason,
     },
-};
-use kerminal_domain::commands::{
-    SnippetCatalogOrigin, SnippetPreferenceKey, SnippetUsageAction, SnippetUsageRecordRequest,
 };
 use kerminal_ops::command_history::SqliteCommandHistoryRepository;
 use kerminal_storage::storage::StorageCoordinator;

@@ -7,8 +7,8 @@ use std::{collections::BTreeMap, process::Command};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-use kerminal_application::connections::{ExecRequest, ShellScriptRequest};
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::connections::{ExecRequest, ShellScriptRequest};
+use kerminal_core::model::connections::RemoteShellDialect;
 
 #[allow(
     dead_code,

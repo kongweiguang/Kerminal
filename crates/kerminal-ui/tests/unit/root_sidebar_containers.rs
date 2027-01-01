@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_domain::sessions::{SshInitialCommand, SshSessionTarget};
+use kerminal_core::model::sessions::{SshInitialCommand, SshSessionTarget};
 
 /// Multiple panes belonging to the same host cannot be selected in a sequential manner; the active pane is the target that the user has explicitly chosen.
 /// @author kongweiguang

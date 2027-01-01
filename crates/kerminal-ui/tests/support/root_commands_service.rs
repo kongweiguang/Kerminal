@@ -8,7 +8,15 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::{
+        CommandHistoryEntry, CommandHistoryListRequest, CommandSuggestionCandidate,
+        CommandSuggestionRequest, CommandWorkflow, SnippetCatalogItem, SnippetCatalogListRequest,
+        SnippetCatalogOrigin, SnippetDefinition, SuggestionProviderKind, WorkflowListRequest,
+    },
+    preferences::ConfigRevision,
+};
+use kerminal_core::{
     AppError, AppResult,
     commands::{
         CommandHistoryAvailability, CommandHistoryClearRequest, CommandHistoryDraft,
@@ -17,14 +25,6 @@ use kerminal_application::{
         VersionedCommandDefinition, WorkflowRepository,
     },
     sessions::SessionService,
-};
-use kerminal_domain::{
-    commands::{
-        CommandHistoryEntry, CommandHistoryListRequest, CommandSuggestionCandidate,
-        CommandSuggestionRequest, CommandWorkflow, SnippetCatalogItem, SnippetCatalogListRequest,
-        SnippetCatalogOrigin, SnippetDefinition, SuggestionProviderKind, WorkflowListRequest,
-    },
-    preferences::ConfigRevision,
 };
 use tokio_util::sync::CancellationToken;
 

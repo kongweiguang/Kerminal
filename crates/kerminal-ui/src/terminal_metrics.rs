@@ -8,9 +8,7 @@ use gpui_kit::{
     FontFallbacks, FontFeatures, FontWeight, Pixels, Point, SharedString, TextStyle, Window, point,
     px,
 };
-use kerminal_application::preferences::{
-    TerminalCursorStyle, TerminalFontWeight, TerminalSettings,
-};
+use kerminal_core::preferences::{TerminalCursorStyle, TerminalFontWeight, TerminalSettings};
 use kerminal_terminal::snapshot::{TerminalCursor, TerminalCursorShape};
 
 use crate::features::terminal_tools::selection::ViewportCell;

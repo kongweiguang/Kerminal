@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::{SettingsSnapshot, TerminalRightClickBehavior};
+use kerminal_core::preferences::{SettingsSnapshot, TerminalRightClickBehavior};
 
 /// It is a pure terminal interaction-based snapshot. View switching does not affect it at all. After the settings are saved, the entire projection will be replaced by the Root.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use uuid::Uuid;
 
 /// The cache is separated from the user's original files. This allows sessions to continue being pasted even after the session ends, until the factory shuts down.

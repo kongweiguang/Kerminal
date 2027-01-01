@@ -99,7 +99,7 @@ use gpui::{
 };
 use gpui_kit::AppContext as _;
 use gpui_kit::component::TitleBar;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     data_migration::{DataMigrationInspection, DataMigrationReport, RecoveryAction},
     platform::ExternalActivation,
@@ -155,10 +155,7 @@ type SharedLogGuard = Arc<Mutex<Option<logging::DesktopLogGuard>>>;
 type SharedLaunchState = Rc<RefCell<DesktopLaunchState>>;
 type CleanupTask = tokio::task::JoinHandle<AppResult<()>>;
 type McpStartupFuture = Pin<
-    Box<
-        dyn Future<Output = AppResult<kerminal_application::mcp_runtime::McpRuntimeSnapshot>>
-            + 'static,
-    >,
+    Box<dyn Future<Output = AppResult<kerminal_core::mcp_runtime::McpRuntimeSnapshot>> + 'static>,
 >;
 
 /// Single instance, activation queue, and host owner are shared between recovery and workbench; PrimaryInstance is handed over only when truly entering the workbench.
@@ -959,25 +956,17 @@ fn launch_workbench_inner(
     let mcp_startup: McpStartupFuture = Box::pin(composition.restore_mcp_runtime());
     let mcp_snapshot = composition.mcp_runtime_snapshot();
     let mcp_state_event = match mcp_snapshot.state {
-        kerminal_application::mcp_runtime::McpRuntimeState::Unavailable => {
+        kerminal_core::mcp_runtime::McpRuntimeState::Unavailable => {
             "MCP_RUNTIME_INITIAL_UNAVAILABLE"
         }
-        kerminal_application::mcp_runtime::McpRuntimeState::Stopped => {
-            "MCP_RUNTIME_INITIAL_STOPPED"
-        }
-        kerminal_application::mcp_runtime::McpRuntimeState::Starting => {
-            "MCP_RUNTIME_INITIAL_STARTING"
-        }
-        kerminal_application::mcp_runtime::McpRuntimeState::Synchronizing => {
+        kerminal_core::mcp_runtime::McpRuntimeState::Stopped => "MCP_RUNTIME_INITIAL_STOPPED",
+        kerminal_core::mcp_runtime::McpRuntimeState::Starting => "MCP_RUNTIME_INITIAL_STARTING",
+        kerminal_core::mcp_runtime::McpRuntimeState::Synchronizing => {
             "MCP_RUNTIME_INITIAL_SYNCHRONIZING"
         }
-        kerminal_application::mcp_runtime::McpRuntimeState::Running => {
-            "MCP_RUNTIME_INITIAL_RUNNING"
-        }
-        kerminal_application::mcp_runtime::McpRuntimeState::Stopping => {
-            "MCP_RUNTIME_INITIAL_STOPPING"
-        }
-        kerminal_application::mcp_runtime::McpRuntimeState::Failed => "MCP_RUNTIME_INITIAL_FAILED",
+        kerminal_core::mcp_runtime::McpRuntimeState::Running => "MCP_RUNTIME_INITIAL_RUNNING",
+        kerminal_core::mcp_runtime::McpRuntimeState::Stopping => "MCP_RUNTIME_INITIAL_STOPPING",
+        kerminal_core::mcp_runtime::McpRuntimeState::Failed => "MCP_RUNTIME_INITIAL_FAILED",
     };
     tracing::info!(event = mcp_state_event);
     let services = composition.app_services();
@@ -1304,7 +1293,7 @@ fn install_activation_listener(launch_state: SharedLaunchState, cx: &mut App) {
 fn apply_host_response(
     root_entity: gpui_kit::Entity<RootView>,
     event: RootViewEvent,
-    response: kerminal_application::AppResult<HostResponse>,
+    response: kerminal_core::AppResult<HostResponse>,
     app: &mut App,
 ) {
     match response {

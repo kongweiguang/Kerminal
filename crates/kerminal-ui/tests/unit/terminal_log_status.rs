@@ -7,10 +7,10 @@ use super::{
     resolve_state_log_format,
 };
 use gpui_kit::{AppContext as _, TestAppContext};
-use kerminal_application::sessions::logging::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::logging::{
     SessionLogFailureReason, SessionLogFormat, SessionLogState,
 };
-use kerminal_domain::identity::SessionId;
 
 /// The activity recording continues to display the byte count, and will not be mistakenly perceived as completed based on existing file paths.
 #[test]

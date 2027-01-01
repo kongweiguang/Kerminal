@@ -3,13 +3,13 @@
 //! @author kongweiguang
 
 use super::TransferQueueUi;
-use kerminal_application::{
-    AppError,
-    transfers::{TransferRecoveryInspection, TransferRecoveryRecord},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{ConflictPolicy, FileEndpoint, TransferKind, TransferRequest},
     identity::TransferId,
+};
+use kerminal_core::{
+    AppError,
+    transfers::{TransferRecoveryInspection, TransferRecoveryRecord},
 };
 
 /// The recovery samples only carry non-secretive evidence, without creating any target files or actual queue workers.

@@ -27,7 +27,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     rems,
 };
-use kerminal_application::extensions::ExternalPluginStartupMode;
+use kerminal_core::extensions::ExternalPluginStartupMode;
 use std::collections::BTreeSet;
 
 impl ExtensionsPage {

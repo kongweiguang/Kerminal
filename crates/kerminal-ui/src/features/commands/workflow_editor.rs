@@ -6,10 +6,10 @@ use gpui_kit::{
     AppContext as _, Context, Window,
     component::input::{InputState, TextareaState},
 };
-use kerminal_application::{AppError, commands::VersionedCommandDefinition};
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     CommandWorkflow, CommandWorkflowStep, WorkflowRunState, WorkflowScope,
 };
+use kerminal_core::{AppError, commands::VersionedCommandDefinition};
 
 use super::{CommandsView, EditorTransition, PanelReload, WorkflowStepEditor};
 

@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{AppError, AppResult, connections::AsyncDuplex};
+use kerminal_core::{AppError, AppResult, connections::AsyncDuplex};
 use russh::{
     Channel, ChannelOpenFailure,
     client::{ChannelOpenHandle, Msg},

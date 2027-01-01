@@ -4,14 +4,14 @@
 
 use std::{fs, path::PathBuf};
 
-use kerminal_application::{
-    AppError,
-    commands::{SnippetRepository, WorkflowRepository},
-};
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     CommandWorkflow, CommandWorkflowStep, SnippetContextBinding, SnippetContextBindingKind,
     SnippetDefaultAction, SnippetDefinition, SnippetRisk, SnippetScope, SnippetVariable,
     SnippetVariableKind, SnippetVariableRenderStrategy, WorkflowListRequest, WorkflowScope,
+};
+use kerminal_core::{
+    AppError,
+    commands::{SnippetRepository, WorkflowRepository},
 };
 use kerminal_ops::commands::FileCommandCatalogRepository;
 use kerminal_storage::storage::StorageCoordinator;

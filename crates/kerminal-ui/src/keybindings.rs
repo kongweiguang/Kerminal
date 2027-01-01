@@ -10,7 +10,7 @@ use std::{
 use gpui_kit::{
     DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate, KeyContext, Keymap, Keystroke,
 };
-use kerminal_application::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
+use kerminal_core::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
 
 /// In the GPUI view tree, there are context markers that need to be recognized by shortcut keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

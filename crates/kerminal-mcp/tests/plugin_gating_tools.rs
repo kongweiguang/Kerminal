@@ -6,7 +6,11 @@
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{AgentSessionId, SessionId},
+    sessions::{SessionInfo, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult,
     plugins::{PluginRegistry, PluginRegistryBuilder},
     sessions::{
@@ -16,10 +20,6 @@ use kerminal_application::{
         TerminalCommandContext, TerminalInputEvent, TerminalPalette, TerminalSearchRequest,
         TerminalSearchResult, TerminalSelection, UiCommandLineRequest, UiSessionBinding,
     },
-};
-use kerminal_domain::{
-    identity::{AgentSessionId, SessionId},
-    sessions::{SessionInfo, TerminalSize},
 };
 use kerminal_mcp::{McpServer, McpServerConfig, McpServerHandle, McpServices};
 use rmcp::{

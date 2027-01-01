@@ -9,7 +9,7 @@
 
 use super::*;
 use async_trait::async_trait;
-use kerminal_application::PublicErrorCode;
+use kerminal_core::PublicErrorCode;
 use reqwest::{
     StatusCode, Url,
     header::{

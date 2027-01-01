@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{ClipboardItem, Context};
-use kerminal_application::{AppError, sessions::UiSessionBinding};
+use kerminal_core::{AppError, sessions::UiSessionBinding};
 
 use super::RootView;
 
@@ -136,7 +136,7 @@ impl RootView {
 /// @author kongweiguang
 fn binding_matches_context(
     binding: &UiSessionBinding,
-    context: &kerminal_application::sessions::TerminalCommandContext,
+    context: &kerminal_core::sessions::TerminalCommandContext,
 ) -> bool {
     binding.session_id == context.session_id
         && binding.owner == context.owner

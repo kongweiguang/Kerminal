@@ -4,7 +4,7 @@
 
 use ironrdp_cliprdr::pdu::{FileContentsRequest, FileContentsResponse};
 use ironrdp_session::ActiveStage;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::rdp_session::{RdpSessionEvent, RdpSessionPhase},
 };

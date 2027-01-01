@@ -3,13 +3,13 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, EventEmitter, SharedString};
-use kerminal_application::{operations::PortForwardSnapshot, sessions::UiSessionBinding};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::RemoteShellDialect,
     identity::{HostId, SessionId},
     operations::{ForwardKind, ForwardState},
     sessions::SessionOwner,
 };
+use kerminal_core::{operations::PortForwardSnapshot, sessions::UiSessionBinding};
 
 /// The terminal identity that is frozen when the snapshot is created; clicking the button will no longer trigger the query of the currently active tab.
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -15,7 +15,7 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_domain::{files::FileEndpoint, identity::HostId};
+use kerminal_core::model::{files::FileEndpoint, identity::HostId};
 
 use crate::{
     features::host_picker::{

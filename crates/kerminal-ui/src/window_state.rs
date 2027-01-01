@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{Bounds, Pixels, WindowBounds, point, px, size};
 use gpui_kit::{App, Context, Global, Subscription, Window};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     platform::window_state::{
         WindowRect, WindowStateLoad, WindowStateRepository, WindowStateSnapshot,

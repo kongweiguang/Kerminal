@@ -3,9 +3,9 @@
 //! @author kongweiguang
 
 use gpui_kit::Context;
-use kerminal_application::configuration_changes::ConfigurationChangeMessage;
-use kerminal_application::preferences::{SettingsSnapshot, VersionedProfile, VersionedSettings};
-use kerminal_domain::preferences::{ConfigRevision, ConfigurationMode};
+use kerminal_core::configuration_changes::ConfigurationChangeMessage;
+use kerminal_core::model::preferences::{ConfigRevision, ConfigurationMode};
+use kerminal_core::preferences::{SettingsSnapshot, VersionedProfile, VersionedSettings};
 
 use crate::features::preferences::legacy_terminal_theme::{
     commit_legacy_terminal_theme, preview_legacy_terminal_theme,
@@ -227,10 +227,7 @@ impl PreferencesPanel {
     /// @author kongweiguang
     fn finish_settings_revision_check(
         &mut self,
-        result: Result<
-            kerminal_application::preferences::VersionedSettings,
-            kerminal_application::AppError,
-        >,
+        result: Result<kerminal_core::preferences::VersionedSettings, kerminal_core::AppError>,
         generation: u64,
         window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,
@@ -673,7 +670,7 @@ impl PreferencesPanel {
     /// @author kongweiguang
     fn finish_profile_revision_check(
         &mut self,
-        result: Result<Vec<VersionedProfile>, kerminal_application::AppError>,
+        result: Result<Vec<VersionedProfile>, kerminal_core::AppError>,
         generation: u64,
         window: &mut gpui_kit::Window,
         cx: &mut Context<Self>,

@@ -11,7 +11,7 @@ use ironrdp_pdu::{
     rdp::vc::{ChannelControlFlags, ChannelPduHeader},
     x224::X224,
 };
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 use super::cliprdr_raw::validate_file_list_pdu;
 use crate::rdp_clipboard::image::MAX_IMAGE_BYTES;

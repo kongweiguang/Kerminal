@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::workspace::WorkspaceTabGroupColor;
+use kerminal_core::workspace::WorkspaceTabGroupColor;
 
 use super::super::{WorkspaceTabEvent, WorkspaceTabs, hsla_to_custom_hex, tab_group_color_tint};
 use crate::{features::preferences::color_picker::ColorPickerView, theme::ThemeTokens};

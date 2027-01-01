@@ -4,11 +4,11 @@
 
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
-use kerminal_application::commands::{
+use kerminal_core::commands::{
     MAX_SNIPPET_TRANSFER_ITEMS, SnippetImportBatchRequest, SnippetImportBatchState,
     SnippetRepository,
 };
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     SnippetCatalogListRequest, SnippetCatalogOrigin, SnippetDefaultAction, SnippetDefinition,
     SnippetRisk, SnippetScope,
 };

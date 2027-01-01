@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{TextStyle, WindowAppearance};
-use kerminal_application::preferences::{TerminalColorScheme, ThemeMode};
+use kerminal_core::preferences::{TerminalColorScheme, ThemeMode};
 use kerminal_terminal::snapshot::{TerminalAttributes, TerminalColor, TerminalRgb, TerminalStyle};
 
 use super::overlay::{CellOverlayPaint, TerminalOverlayKind};

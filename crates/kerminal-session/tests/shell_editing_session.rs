@@ -12,22 +12,22 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use kerminal_application::AppResult;
-use kerminal_application::sessions::logging::{
+use kerminal_core::AppResult;
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::model::identity::{HostId, PaneId, SessionId, TabId};
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, SshSessionTarget,
+    TerminalSize,
+};
+use kerminal_core::sessions::logging::{
     OutputRecordResult, SessionLogState, SessionOutputRecorder,
 };
-use kerminal_application::sessions::{
+use kerminal_core::sessions::{
     CreateSessionRequest, PlainTextSnapshotRequest, SessionService, SessionTransport,
     SessionTransportControl, SessionTransportFactory, SessionTransportOpenError,
     ShellEditingAvailability, ShellEditingSnapshot, ShellEditingUnavailableReason,
     TerminalCommandAvailability, TerminalCommandUnavailableReason, TerminalResizeCapability,
     UiInputProjection, UiSessionBinding, UiTerminalInputRequest,
-};
-use kerminal_domain::connections::RemoteShellDialect;
-use kerminal_domain::identity::{HostId, PaneId, SessionId, TabId};
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, SshSessionTarget,
-    TerminalSize,
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use kerminal_terminal::input::{
@@ -757,7 +757,7 @@ async fn cancelled_unwritten_append_recovers_same_prompt_without_replay() {
         .expect_err("cancelled suffix is not acknowledged");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     let mut unexpected = [0; 1];
     assert!(
@@ -931,7 +931,7 @@ async fn cancelled_partially_written_append_remains_unknown() {
     let error = append.await.expect("join").expect_err("partial suffix");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     assert_eq!(
         manager
@@ -977,7 +977,7 @@ async fn failed_append_flush_remains_unknown() {
     let error = append.await.expect("join").expect_err("flush fails");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     assert_eq!(
         manager
@@ -1027,7 +1027,7 @@ async fn unwritten_append_crossing_prompt_does_not_restore_old_context() {
     let error = append.await.expect("join").expect_err("prompt changed");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     let new_epoch = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
@@ -1543,7 +1543,7 @@ async fn append_readback_with_changed_directory_is_outcome_unknown() {
             .expect("join")
             .expect_err("changed directory")
             .public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     let mut extra = [0; 1];
     assert!(
@@ -1665,10 +1665,7 @@ async fn oversized_refusal_recovers_in_same_session_after_shorter_input() {
             .expect("refusal must settle before probe timeout")
             .expect("join")
             .expect_err("oversized input is not a snapshot");
-        assert_eq!(
-            error.public_code(),
-            kerminal_application::PublicErrorCode::Invalid
-        );
+        assert_eq!(error.public_code(), kerminal_core::PublicErrorCode::Invalid);
         assert_eq!(
             manager
                 .shell_editing_availability(binding.clone())
@@ -1745,10 +1742,7 @@ async fn oversized_refusal_before_append_does_not_write_or_poison_session() {
         .expect("refusal must settle before probe timeout")
         .expect("join")
         .expect_err("preflight refused");
-    assert_eq!(
-        error.public_code(),
-        kerminal_application::PublicErrorCode::Invalid
-    );
+    assert_eq!(error.public_code(), kerminal_core::PublicErrorCode::Invalid);
     let mut extra = [0; 1];
     assert!(
         tokio::time::timeout(Duration::from_millis(40), peer.read(&mut extra))
@@ -1841,7 +1835,7 @@ async fn oversized_refusal_after_append_is_unknown_and_never_replayed() {
         .expect_err("readback refused");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
     let mut extra = [0; 1];
     assert!(

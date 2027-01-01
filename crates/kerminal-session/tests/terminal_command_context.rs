@@ -12,8 +12,14 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kerminal_application::AppResult;
-use kerminal_application::sessions::{
+use kerminal_core::AppResult;
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::model::identity::{AgentSessionId, PaneId, SessionId, TabId};
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionLifecycle, SessionOwner, SessionTarget,
+    TerminalSize,
+};
+use kerminal_core::sessions::{
     CreateSessionRequest, PlainTextSnapshot, PlainTextSnapshotRequest, RenderSnapshot,
     RenderSnapshotRequest, ScrollRequest, SessionFilter, SessionService, SessionTransport,
     SessionTransportControl, SessionTransportFactory, SessionTransportOpenError,
@@ -22,12 +28,6 @@ use kerminal_application::sessions::{
     UiCommandLineRequest, UiInputProjection, UiSessionBinding, UiSnippetCommandLineRequest,
     UiTerminalInputRequest, UiTerminalSearchCommitGate, UiTerminalSearchRequest,
     UiTerminalSearchResult, UiTerminalSearchViewport,
-};
-use kerminal_domain::connections::RemoteShellDialect;
-use kerminal_domain::identity::{AgentSessionId, PaneId, SessionId, TabId};
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionLifecycle, SessionOwner, SessionTarget,
-    TerminalSize,
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use kerminal_terminal::input::{
@@ -201,8 +201,8 @@ impl SessionTransportControl for GatedCloseControl {
         let permit =
             tokio::time::timeout_at(deadline, Arc::clone(&self.close_release).acquire_owned())
                 .await
-                .map_err(|_| kerminal_application::AppError::timeout("关闭栅栏测试等待超时"))?
-                .map_err(|_| kerminal_application::AppError::infrastructure("关闭栅栏已关闭"))?;
+                .map_err(|_| kerminal_core::AppError::timeout("关闭栅栏测试等待超时"))?
+                .map_err(|_| kerminal_core::AppError::infrastructure("关闭栅栏已关闭"))?;
         permit.forget();
         Ok(())
     }
@@ -364,7 +364,7 @@ async fn create_agent_session(
 async fn wait_for_prompt(
     service: &dyn SessionService,
     session_id: &SessionId,
-) -> kerminal_application::sessions::TerminalCommandContext {
+) -> kerminal_core::sessions::TerminalCommandContext {
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let context = service
@@ -388,7 +388,7 @@ async fn wait_for_prompt_after(
     service: &dyn SessionService,
     session_id: &SessionId,
     after_epoch: u64,
-) -> kerminal_application::sessions::TerminalCommandContext {
+) -> kerminal_core::sessions::TerminalCommandContext {
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let context = service
@@ -412,7 +412,7 @@ async fn wait_for_input_generation(
     service: &dyn SessionService,
     session_id: &SessionId,
     minimum: u64,
-) -> kerminal_application::sessions::TerminalCommandContext {
+) -> kerminal_core::sessions::TerminalCommandContext {
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let context = service
@@ -497,7 +497,7 @@ async fn wait_for_lifecycle(
     service: &dyn SessionService,
     session_id: &SessionId,
     expected: SessionLifecycle,
-) -> kerminal_domain::sessions::SessionInfo {
+) -> kerminal_core::model::sessions::SessionInfo {
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if let Some(info) = service
@@ -618,7 +618,7 @@ async fn ui_command_line_submission_uses_exact_binding_without_shell_readiness()
         .expect_err("stale view generations must be rejected before the writer");
     assert_eq!(
         stale.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 
     let after = manager
@@ -677,7 +677,7 @@ async fn ui_snippet_submission_writes_multiline_with_unknown_shell_without_promp
         .expect_err("ordinary command-line submissions retain their safety gate");
     assert_eq!(
         ordinary_multiline.public_code(),
-        kerminal_application::PublicErrorCode::Unsupported
+        kerminal_core::PublicErrorCode::Unsupported
     );
 
     let stale = manager
@@ -693,7 +693,7 @@ async fn ui_snippet_submission_writes_multiline_with_unknown_shell_without_promp
         .expect_err("stale snippet views remain fenced by the writer generation");
     assert_eq!(
         stale.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 
     manager
@@ -784,7 +784,7 @@ async fn ui_context_tracks_prompt_owner_generations_and_raw_input() {
         .expect_err("old ghost text version must not be accepted");
     assert_eq!(
         stale.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 
     let submitted = manager
@@ -997,7 +997,7 @@ async fn agent_view_input_requires_exact_owner_and_generation() {
         .expect_err("old Agent pane generation must not reach a reconnected runtime");
     assert_eq!(
         stale.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     let mut unexpected = [0_u8; 1];
     assert!(
@@ -1022,7 +1022,7 @@ async fn agent_view_input_requires_exact_owner_and_generation() {
         .expect_err("background MCP owner cannot use the visible-view write port");
     assert_eq!(
         wrong_owner.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert!(
         tokio::time::timeout(Duration::from_millis(20), output.read(&mut unexpected))
@@ -1076,7 +1076,7 @@ async fn managed_command_rejects_stale_ui_binding_before_injection() {
         result
             .expect_err("stale UI generation must be rejected")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 
     let after = manager
@@ -1285,7 +1285,7 @@ async fn prompt_change_cancels_pending_ui_write_without_blocking_reader() {
         result
             .expect_err("stale input must not continue into the new prompt")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     let changed = manager
         .terminal_command_context(session_id.clone())
@@ -1490,7 +1490,7 @@ async fn partially_written_raw_input_reports_unknown_outcome() {
         result
             .expect_err("partial input cannot be represented as a successful receipt")
             .public_code(),
-        kerminal_application::PublicErrorCode::OutcomeUnknown
+        kerminal_core::PublicErrorCode::OutcomeUnknown
     );
 
     drop(output);
@@ -1555,7 +1555,7 @@ async fn ui_scroll_requires_exact_visible_binding_and_generation() {
             .await
             .expect_err("MCP owner cannot use visible-view scroll")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 
     let mut stale_generation = binding;
@@ -1566,7 +1566,7 @@ async fn ui_scroll_requires_exact_visible_binding_and_generation() {
             .await
             .expect_err("stale runtime generation cannot scroll")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 
     let after_rejections = manager
@@ -1725,7 +1725,7 @@ async fn ui_scroll_to_offset_clamps_and_rejects_stale_binding() {
             .await
             .expect_err("stale view cannot jump the viewport")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     let unchanged = manager
         .render_snapshot(session_id, RenderSnapshotRequest::default())
@@ -1767,7 +1767,7 @@ async fn terminal_search_rejects_pre_cancelled_request() {
 
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
     manager
         .close_all_until(Instant::now() + Duration::from_secs(3))
@@ -1852,7 +1852,7 @@ async fn ui_scroll_rejects_old_binding_after_reconnect_and_exited_session() {
             .await
             .expect_err("pre-reconnect view cannot scroll the new runtime")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     let after_stale_scroll = manager
         .render_snapshot(session_id.clone(), RenderSnapshotRequest::default())
@@ -2126,7 +2126,7 @@ async fn ui_scroll_rejects_session_while_close_is_in_progress() {
             .await
             .expect_err("Closing session must reject a new view operation")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     let after = manager
         .render_snapshot(session_id.clone(), RenderSnapshotRequest::default())
@@ -2330,7 +2330,7 @@ async fn ui_search_rejects_stale_binding_and_cancellation() {
             .await
             .expect_err("old view generation cannot search or scroll")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
 
     let cancellation = CancellationToken::new();
@@ -2345,7 +2345,7 @@ async fn ui_search_rejects_stale_binding_and_cancellation() {
             .await
             .expect_err("cancelled UI search cannot move the viewport")
             .public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
 
     let cancelled_gate = UiTerminalSearchCommitGate::new();
@@ -2358,7 +2358,7 @@ async fn ui_search_rejects_stale_binding_and_cancellation() {
             .await
             .expect_err("a cancelled commit gate cannot reveal even with a live task token")
             .public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
 
     let after = manager

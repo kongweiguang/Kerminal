@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-use kerminal_domain::{
+use kerminal_core::model::{
     files::ContainerRuntime,
     identity::{HostId, PaneId, SessionId, TabId},
     sessions::{
@@ -78,7 +78,7 @@ fn observation(
             exit_status: None,
         },
         session_generation: generation,
-        reconnect_status: kerminal_application::sessions::SessionReconnectStatus::default(),
+        reconnect_status: kerminal_core::sessions::SessionReconnectStatus::default(),
     }
 }
 
@@ -250,7 +250,7 @@ fn terminal_reconnect_remains_retryable_after_cancel_and_failure() {
             controller
                 .finish_attempt(
                     cancelled_attempt,
-                    Err(kerminal_application::AppError::cancelled("测试取消")),
+                    Err(kerminal_core::AppError::cancelled("测试取消")),
                 )
                 .is_some()
         );
@@ -280,9 +280,7 @@ fn terminal_reconnect_remains_retryable_after_cancel_and_failure() {
             controller
                 .finish_attempt(
                     failed_attempt,
-                    Err(kerminal_application::AppError::infrastructure(
-                        "测试连接失败"
-                    )),
+                    Err(kerminal_core::AppError::infrastructure("测试连接失败")),
                 )
                 .is_some()
         );

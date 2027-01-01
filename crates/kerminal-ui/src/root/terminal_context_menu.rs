@@ -9,8 +9,8 @@ use gpui_kit::{
         menu::{PopupMenu, PopupMenuItem},
     },
 };
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{sessions::SessionOwner, workspace::SplitDirection};
+use kerminal_core::model::{sessions::SessionOwner, workspace::SplitDirection};
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
 };
@@ -682,7 +682,7 @@ impl RootView {
             let result = executor
                 .run(move |cancellation| async move {
                     if cancellation.is_cancelled() {
-                        return Err(kerminal_application::AppError::cancelled("终端全选已取消"));
+                        return Err(kerminal_core::AppError::cancelled("终端全选已取消"));
                     }
                     sessions.select_all_ui(binding).await?;
                     sessions.selected_text_ui(selection_binding).await
@@ -711,7 +711,7 @@ impl RootView {
                     return;
                 }
                 if let Err(error) = &result {
-                    if error.public_code() != kerminal_application::PublicErrorCode::Cancelled {
+                    if error.public_code() != kerminal_core::PublicErrorCode::Cancelled {
                         root.status = Some(error.public_message().into());
                         cx.notify();
                     }
@@ -818,7 +818,7 @@ fn terminal_right_click_requires_focus(action: TerminalRightClickAction) -> bool
 /// @author kongweiguang
 fn workspace_pane_event_for_menu_action(
     action: TerminalContextMenuAction,
-    pane_id: kerminal_domain::identity::PaneId,
+    pane_id: kerminal_core::model::identity::PaneId,
 ) -> Option<WorkspacePaneEvent> {
     match action {
         TerminalContextMenuAction::Split { direction, before } => Some(WorkspacePaneEvent::Split {

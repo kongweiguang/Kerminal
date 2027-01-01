@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use kerminal_domain::identity::SessionId;
-use kerminal_domain::sessions::TerminalSize;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::model::sessions::TerminalSize;
 use kerminal_terminal::engine::{TerminalEngine, TerminalLimits};
 use kerminal_terminal::snapshot::{
     RenderSnapshot, RenderSnapshotRequest, TerminalRow, TerminalRun,

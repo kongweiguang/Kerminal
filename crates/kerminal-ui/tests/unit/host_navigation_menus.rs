@@ -9,7 +9,8 @@ use gpui_kit::{
     AppContext as _, Entity, Focusable as _, MouseButton, Role, Subscription, TestAppContext,
     VisualTestContext, Window,
 };
-use kerminal_application::{
+use kerminal_core::model::preferences::{ConfigurationMode, ConfigurationRecoveryState};
+use kerminal_core::{
     AppResult, ApplicationTaskExecutor,
     connections::{
         host_types::{HostConfigurationCatalog, PluginHost, PluginHostService},
@@ -24,7 +25,6 @@ use kerminal_application::{
     },
     workspace::WorkspaceTargetRef,
 };
-use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
 use tokio::runtime::{Builder, Runtime};
 
 use super::super::HostNavigation;

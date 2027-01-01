@@ -13,12 +13,12 @@ use gpui_kit::{
     Pixels, Render, SharedString, Subscription, Window, component::button::Button, div, prelude::*,
     px,
 };
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionTarget,
     workspace::TerminalLayoutNode,
 };
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::RenderSnapshot;
 
 use super::session_reconnect::SessionActionProjection;

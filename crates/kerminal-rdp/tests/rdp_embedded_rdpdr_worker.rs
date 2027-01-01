@@ -28,7 +28,7 @@ use ironrdp_rdpdr::{
     },
 };
 use ironrdp_svc::SvcMessage;
-use kerminal_application::connections::management::RdpSharedFolder;
+use kerminal_core::connections::management::RdpSharedFolder;
 use kerminal_rdp::rdp_embedded::rdpdr::FolderBackend;
 use tokio_util::sync::CancellationToken;
 

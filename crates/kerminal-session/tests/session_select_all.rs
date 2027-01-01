@@ -8,14 +8,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kerminal_application::AppResult;
-use kerminal_application::sessions::{
+use kerminal_core::AppResult;
+use kerminal_core::model::identity::{PaneId, SessionId, TabId};
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, TerminalSize,
+};
+use kerminal_core::sessions::{
     CreateSessionRequest, RenderSnapshotRequest, SessionService, SessionTransport,
     SessionTransportControl, SessionTransportFactory, SessionTransportOpenError, UiSessionBinding,
-};
-use kerminal_domain::identity::{PaneId, SessionId, TabId};
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, TerminalSize,
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::io::{AsyncWriteExt, DuplexStream};

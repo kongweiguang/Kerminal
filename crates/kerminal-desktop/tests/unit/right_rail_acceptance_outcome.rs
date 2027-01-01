@@ -4,7 +4,7 @@
 
 use std::{error::Error, fmt, io};
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 use super::acceptance_outcome;
 

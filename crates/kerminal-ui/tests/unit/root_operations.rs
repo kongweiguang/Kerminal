@@ -2,15 +2,15 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::workspace::WorkspaceTargetRef;
-use kerminal_application::workspace::WorkspaceTmuxBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::RemoteShellDialect,
     files::{ContainerRuntime, FileEndpoint, FilePathError},
     identity::HostId,
     operations::{ContainerTarget, TmuxTarget},
     sessions::{LocalSessionTarget, SessionTarget, SshSessionTarget},
 };
+use kerminal_core::workspace::WorkspaceTargetRef;
+use kerminal_core::workspace::WorkspaceTmuxBinding;
 
 use super::{
     WorkspaceTerminalOpenKind, container_exec_intent, container_file_endpoint,
@@ -38,7 +38,7 @@ fn container_endpoint_preserves_explicit_target_and_normalizes_path() {
             host_id: target.host_id,
             runtime: ContainerRuntime::Podman,
             container_id: "container-1".to_owned(),
-            path: kerminal_domain::files::RemotePath::parse("/workspace/src/main.rs")
+            path: kerminal_core::model::files::RemotePath::parse("/workspace/src/main.rs")
                 .expect("normalized path"),
         }
     );
@@ -77,7 +77,7 @@ fn container_exec_intent_is_explicit_and_transient() {
     assert!(intent.transient);
     assert_eq!(
         intent.pane.mode,
-        kerminal_application::workspace::WorkspacePaneMode::Container
+        kerminal_core::workspace::WorkspacePaneMode::Container
     );
     assert_eq!(intent.pane.shell.as_deref(), Some("sh"));
     assert_eq!(intent.pane.args.as_deref(), Some(&command[1..]));
@@ -273,14 +273,14 @@ fn compose_config_accepts_only_local_or_remote_endpoints() {
     }));
     assert!(is_host_file_endpoint(&FileEndpoint::Remote {
         host_id: HostId::parse("host-a").expect("valid host id"),
-        path: kerminal_domain::files::RemotePath::parse("/srv/compose.yaml")
+        path: kerminal_core::model::files::RemotePath::parse("/srv/compose.yaml")
             .expect("valid remote path"),
     }));
     assert!(!is_host_file_endpoint(&FileEndpoint::Container {
         host_id: None,
         runtime: ContainerRuntime::Docker,
         container_id: "local-container".to_owned(),
-        path: kerminal_domain::files::RemotePath::parse("/compose.yaml")
+        path: kerminal_core::model::files::RemotePath::parse("/compose.yaml")
             .expect("valid container path"),
     }));
 }
@@ -386,8 +386,8 @@ fn tmux_detach_sequence_encodes_ctrl_b_then_d() {
 /// @author kongweiguang
 #[test]
 fn runtime_tmux_attachment_reconciles_with_authoritative_snapshots() {
-    use kerminal_domain::identity::{PaneId, SessionId};
-    use kerminal_domain::operations::TmuxSession;
+    use kerminal_core::model::identity::{PaneId, SessionId};
+    use kerminal_core::model::operations::TmuxSession;
     use std::collections::HashMap;
 
     let host_a = HostId::parse("host-a").expect("valid host id");

@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::sessions::SshInitialCommand;
+use kerminal_core::model::sessions::SshInitialCommand;
 use serde_json::json;
 
 use super::ssh_initial_command_value;

@@ -11,7 +11,14 @@ use std::{
 };
 
 use gpui_kit::{MouseButton, TestAppContext, VisualTestContext, px, size};
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{
+        ConflictPolicy, DirectoryListing, FileEndpoint, FileEntryKind, TransferFailureKind,
+        TransferKind, TransferRequest, TransferStatus, TransferTask,
+    },
+    identity::{HostId, TransferId},
+};
+use kerminal_core::{
     AppError, AppResult,
     transfers::{
         InMemoryTransferRecoveryRepository, TransferBackend, TransferCleanupState,
@@ -20,13 +27,6 @@ use kerminal_application::{
         TransferRecoveryRecord, TransferRecoveryRepository, TransferResourceCleanup,
         TransferService, TransferStagingOwnership,
     },
-};
-use kerminal_domain::{
-    files::{
-        ConflictPolicy, DirectoryListing, FileEndpoint, FileEntryKind, TransferFailureKind,
-        TransferKind, TransferRequest, TransferStatus, TransferTask,
-    },
-    identity::{HostId, TransferId},
 };
 use tokio::runtime::Runtime;
 
@@ -588,8 +588,8 @@ fn orphan_recovery_row_deletes_through_its_own_action(app: &mut TestAppContext) 
         attempts: AtomicUsize::new(0),
         released: AtomicBool::new(false),
     });
-    let policy = kerminal_application::transfers::SftpTransferPolicyStore::new(
-        kerminal_application::preferences::SftpPerformanceSettings::default(),
+    let policy = kerminal_core::transfers::SftpTransferPolicyStore::new(
+        kerminal_core::preferences::SftpPerformanceSettings::default(),
     )
     .expect("fixture policy store");
     let transfers = TransferService::new_with_recovery_repository(

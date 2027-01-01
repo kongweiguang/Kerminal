@@ -15,15 +15,15 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::{
-    AppError, platform::external_launch::ExternalTargetLease, sessions::UiSessionBinding,
-    transfers::TransferOrigin,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::RemoteShellDialect,
     files::{ConflictPolicy, FileEndpoint, FileEntryKind, TransferKind, TransferRequest},
     identity::{HostId, PaneId},
     sessions::{SessionOwner, SessionTarget},
+};
+use kerminal_core::{
+    AppError, platform::external_launch::ExternalTargetLease, sessions::UiSessionBinding,
+    transfers::TransferOrigin,
 };
 use kerminal_terminal::input::TerminalInputEvent;
 
@@ -63,9 +63,9 @@ mod tests;
 ///
 /// @author kongweiguang
 async fn ensure_ssh_drop_binding(
-    sessions: &dyn kerminal_application::sessions::SessionService,
+    sessions: &dyn kerminal_core::sessions::SessionService,
     binding: &UiSessionBinding,
-) -> kerminal_application::AppResult<()> {
+) -> kerminal_core::AppResult<()> {
     let context = sessions
         .terminal_command_context(binding.session_id.clone())
         .await?;
@@ -355,7 +355,7 @@ impl RootView {
     /// @author kongweiguang
     pub(super) fn invalidate_ssh_drop(
         &mut self,
-        session_id: &kerminal_domain::identity::SessionId,
+        session_id: &kerminal_core::model::identity::SessionId,
     ) {
         if self
             .pending_ssh_drop

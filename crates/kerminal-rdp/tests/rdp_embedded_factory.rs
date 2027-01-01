@@ -7,14 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::{
+use kerminal_core::model::{connections::HostEndpoint, identity::HostId};
+use kerminal_core::{
     AppError,
     connections::management::RdpSharedFolder,
     connections::rdp_session::{
         RdpInputCommand, RdpSessionEvent, RdpSessionFactory, RdpSessionTarget,
     },
 };
-use kerminal_domain::{connections::HostEndpoint, identity::HostId};
 use kerminal_rdp::rdp_embedded::IronRdpSessionFactory;
 use tokio_util::sync::CancellationToken;
 

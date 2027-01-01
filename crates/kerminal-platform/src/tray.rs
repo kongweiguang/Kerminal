@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     platform::{PlatformAvailability, TrayAction, TrayPort},
 };

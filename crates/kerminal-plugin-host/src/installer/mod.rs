@@ -6,7 +6,11 @@ mod archive;
 mod download;
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::plugins::{
+    PluginFingerprint, PluginId, PluginInstallStatus, PluginSource, PluginUnsupportedReason,
+    PluginVersion,
+};
+use kerminal_core::{
     AppError, AppResult,
     extensions::{
         CatalogSelection, DEFAULT_PLUGIN_CATALOG_URL, DropInInspection, ExtensionChange,
@@ -16,10 +20,6 @@ use kerminal_application::{
     plugin_ports::PluginProcessPort,
     plugin_settings::PluginSettingsService,
     plugins::is_reserved_plugin_id,
-};
-use kerminal_domain::plugins::{
-    PluginFingerprint, PluginId, PluginInstallStatus, PluginSource, PluginUnsupportedReason,
-    PluginVersion,
 };
 use kerminal_plugin_protocol::{IconReference, ManifestPolicy, Platform, classify_icon_reference};
 use sha2::{Digest, Sha256};
@@ -88,7 +88,7 @@ impl PackageInstaller {
     async fn selected_asset(
         &self,
         selection: &CatalogSelection,
-    ) -> AppResult<(kerminal_application::extensions::CatalogAsset, String)> {
+    ) -> AppResult<(kerminal_core::extensions::CatalogAsset, String)> {
         if selection.platform != Platform::Any && selection.platform != self.platform {
             return Err(AppError::invalid("插件资产平台不匹配"));
         }
@@ -386,7 +386,7 @@ fn has_pending_operation(root: &Path, id: &PluginId) -> Result<bool, LayoutError
 /// @author kongweiguang
 fn resolve_plugin_directory(
     root: &Path,
-    state: &kerminal_domain::plugins::PluginStoreState,
+    state: &kerminal_core::model::plugins::PluginStoreState,
     id: &PluginId,
 ) -> Option<(PathBuf, bool)> {
     if let Some(dev_path) = state.dev_links.get(id)
@@ -972,7 +972,7 @@ impl PluginPackageStore for PackageInstaller {
     }
 
     /// Applications read data from the shared repository, without creating a second version of the state file.
-    async fn state(&self) -> AppResult<kerminal_domain::plugins::PluginStoreState> {
+    async fn state(&self) -> AppResult<kerminal_core::model::plugins::PluginStoreState> {
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || {
             store

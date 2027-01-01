@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use ironrdp_core::MonotonicInstant;
 use ironrdp_pdu::Action;
-use kerminal_application::{AppError, connections::rdp_session::RdpCloseReason};
+use kerminal_core::{AppError, connections::rdp_session::RdpCloseReason};
 use tokio_util::sync::CancellationToken;
 
 use super::{ActiveConnection, ActiveResult, limits::FrameDisposition, protocol_failure};

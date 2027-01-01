@@ -73,7 +73,7 @@ impl PreferencesPanel {
     /// The synchronization receipt for publicly produced use cases is used for acceptance purposes. The text display is not considered as evidence of remote submission.
     pub(crate) fn settings_acceptance_sync_result(
         &self,
-    ) -> Option<kerminal_application::configuration_sync::SyncRunReport> {
+    ) -> Option<kerminal_core::configuration_sync::SyncRunReport> {
         self.connectivity.sync_run_result.clone()
     }
 

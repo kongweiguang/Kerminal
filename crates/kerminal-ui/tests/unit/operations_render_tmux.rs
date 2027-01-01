@@ -15,8 +15,8 @@ use super::{
         tmux_tool_rail_quickref_toggle, tmux_tool_rail_session_status,
     },
 };
-use kerminal_application::operations::TmuxCapability;
-use kerminal_domain::operations::{TmuxPane, TmuxSession};
+use kerminal_core::model::operations::{TmuxPane, TmuxSession};
+use kerminal_core::operations::TmuxCapability;
 
 /// Use the production button to check for full-width hits and individual sub-operations. This helps ensure that not only boolean states are tested, but also actual hitboxes are considered in the analysis.
 ///

@@ -11,8 +11,8 @@
 use std::sync::Arc;
 
 use gpui_kit::{FontWeight, SharedString, WindowAppearance, bounds, point, px, size};
-use kerminal_application::preferences::{TerminalColorScheme, TerminalSettings, ThemeMode};
-use kerminal_domain::identity::{PaneId, SessionId};
+use kerminal_core::model::identity::{PaneId, SessionId};
+use kerminal_core::preferences::{TerminalColorScheme, TerminalSettings, ThemeMode};
 use kerminal_terminal::snapshot::{
     TerminalAttributes, TerminalColor, TerminalPalette, TerminalPoint, TerminalRgb, TerminalRow,
     TerminalRun, TerminalSelection, TerminalSelectionKind, TerminalStyle, TerminalTextCellSpan,
@@ -108,7 +108,7 @@ fn base_epoch(columns: u16, palette: TerminalPalette) -> RowCacheEpoch {
         font_size_bits: 14.0_f32.to_bits(),
         line_height_bits: 20.0_f32.to_bits(),
         cell_width_bits: 8.0_f32.to_bits(),
-        font_weight: kerminal_application::preferences::TerminalFontWeight::Normal,
+        font_weight: kerminal_core::preferences::TerminalFontWeight::Normal,
         font_ligatures: true,
         minimum_contrast_bits: 1.0_f32.to_bits(),
         inset_bits: 12.0_f32.to_bits(),

@@ -17,7 +17,15 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::TestAppContext;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
+    },
+    identity::{HostId, PaneId, SessionId, TabId},
+    sessions::{SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
+    workspace::TerminalLayoutNode,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CredentialResolver, HostConnectionRepository, ResolvedCredential,
@@ -35,14 +43,6 @@ use kerminal_application::{
         WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceSessionPane, WorkspaceSessionSnapshot,
         WorkspaceSessionTab, WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
-    },
-    identity::{HostId, PaneId, SessionId, TabId},
-    sessions::{SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
-    workspace::TerminalLayoutNode,
 };
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -223,7 +223,7 @@ fn rdp_switch_isolates_right_rail_and_keeps_agent_binding(app: &mut TestAppConte
                 root_commands_service::empty_commands_service_with_calls(services.sessions.clone());
             services
                 .with_plugins(Arc::new(
-                    kerminal_application::plugins::PluginRegistry::builtin().unwrap(),
+                    kerminal_core::plugins::PluginRegistry::builtin().unwrap(),
                 ))
                 .with_commands(Arc::new(commands))
                 .with_agents(injected_agents)

@@ -5,14 +5,14 @@
 use std::collections::HashMap;
 
 use gpui_kit::Context;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, SessionId, TabId},
+    sessions::SessionOwner,
+};
+use kerminal_core::{
     platform::DesktopNotificationEvent,
     preferences::{TerminalKeywordHighlightSettings, settings::TerminalKeywordTriggerAction},
     sessions::{RenderSnapshotRequest, TerminalCommandContext, UiSessionBinding},
-};
-use kerminal_domain::{
-    identity::{PaneId, SessionId, TabId},
-    sessions::SessionOwner,
 };
 use kerminal_terminal::snapshot::RenderSnapshot;
 
@@ -417,9 +417,7 @@ impl RootView {
                         .terminal_command_context(query_session.clone())
                         .await?;
                     if context.session_id != query_session || context.owner != owner {
-                        return Err(kerminal_application::AppError::conflict(
-                            "终端关键词目标已变化",
-                        ));
+                        return Err(kerminal_core::AppError::conflict("终端关键词目标已变化"));
                     }
                     let binding = UiSessionBinding {
                         session_id: query_session.clone(),
@@ -437,7 +435,7 @@ impl RootView {
                     let latest = sessions.terminal_command_context(query_session).await?;
                     let target = KeywordScreenIdentity::from_binding_snapshot(&binding, &snapshot);
                     if !target.matches(&KeywordScreenIdentity::from_terminal_context(&latest)) {
-                        return Err(kerminal_application::AppError::conflict(
+                        return Err(kerminal_core::AppError::conflict(
                             "终端关键词屏幕状态已变化",
                         ));
                     }
@@ -504,9 +502,9 @@ impl RootView {
                     Err(error)
                         if matches!(
                             error.public_code(),
-                            kerminal_application::PublicErrorCode::Cancelled
-                                | kerminal_application::PublicErrorCode::Conflict
-                                | kerminal_application::PublicErrorCode::NotFound
+                            kerminal_core::PublicErrorCode::Cancelled
+                                | kerminal_core::PublicErrorCode::Conflict
+                                | kerminal_core::PublicErrorCode::NotFound
                         ) =>
                     {
                         tracing::debug!(
@@ -516,8 +514,8 @@ impl RootView {
                         // The cancellation of the session is an irreversible state, and the dirty retries will be terminated immediately. The conflicting screen will still be reloaded with dirty bits as needed.
                         if matches!(
                             error.public_code(),
-                            kerminal_application::PublicErrorCode::Cancelled
-                                | kerminal_application::PublicErrorCode::NotFound
+                            kerminal_core::PublicErrorCode::Cancelled
+                                | kerminal_core::PublicErrorCode::NotFound
                         ) {
                             dirty = false;
                         }
@@ -608,7 +606,7 @@ impl RootView {
                                     .await?;
                                 if !keyword_notification_screen_is_current(&screen_target, &current)
                                 {
-                                    return Err(kerminal_application::AppError::cancelled(
+                                    return Err(kerminal_core::AppError::cancelled(
                                         "终端关键词屏幕代次已变化",
                                     ));
                                 }

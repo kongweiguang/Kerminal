@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::AppError;
-use kerminal_domain::sessions::SessionOwner;
+use kerminal_core::AppError;
+use kerminal_core::model::sessions::SessionOwner;
 
 /// First disconnect the toolbar, then initiate a request in a new session. The old receipts will only be delivered once for historical warnings.
 #[test]

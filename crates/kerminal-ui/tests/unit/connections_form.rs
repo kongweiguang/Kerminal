@@ -14,14 +14,16 @@ use super::{
     serial_parity_options, serial_stop_bits_options,
     should_clear_saved_private_key_for_file_source,
 };
-use kerminal_application::{
+use kerminal_core::model::connections::{
+    CredentialRef, HostEndpoint, ProxyProfile, ProxyProtocol, RemoteProtocol,
+};
+use kerminal_core::model::sessions::{
+    SerialDataBits, SerialFlowControl, SerialParity, SerialStopBits,
+};
+use kerminal_core::{
     AppError,
     connections::management::{HostAuthenticationMode, HostSftpOptions},
 };
-use kerminal_domain::connections::{
-    CredentialRef, HostEndpoint, ProxyProfile, ProxyProtocol, RemoteProtocol,
-};
-use kerminal_domain::sessions::{SerialDataBits, SerialFlowControl, SerialParity, SerialStopBits};
 use zeroize::Zeroizing;
 
 /// The new form only displays those protocols that are enabled. The “Local” option is always available. Even if a protocol is disabled, the original protocol used in the form will still be retained.

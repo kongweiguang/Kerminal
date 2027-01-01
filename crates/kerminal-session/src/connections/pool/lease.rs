@@ -11,7 +11,11 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{ConnectionCapabilities, RemoteShellDialect},
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{
         CommandStreamHandle, ConnectionIntent, ExecRequest, OpenSftpRequest,
@@ -20,10 +24,6 @@ use kerminal_application::{
         TunnelChannelHandle, TunnelRequest,
     },
     sessions::SessionTransport,
-};
-use kerminal_domain::{
-    connections::{ConnectionCapabilities, RemoteShellDialect},
-    identity::HostId,
 };
 use tokio::{sync::OwnedSemaphorePermit, time::Instant};
 use tokio_util::sync::CancellationToken;

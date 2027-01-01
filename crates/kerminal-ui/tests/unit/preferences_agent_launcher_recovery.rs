@@ -9,18 +9,18 @@ use super::{
     readback_matches_clean_preferences, stale_agent_launcher_change,
 };
 use crate::features::preferences::DraftStatus;
-use kerminal_application::{
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::{
     PublicErrorCode,
     preferences::{CustomAgentDefinition, SettingsSnapshot, VersionedSettings},
 };
-use kerminal_domain::preferences::ConfigRevision;
 
 /// The read back value is still the same as that before the synchronization failure occurs. It cannot be falsely reported as a successful response to a write operation.
 ///
 /// @author kongweiguang
 #[test]
 fn readback_confirms_only_a_write_that_was_actually_submitted() {
-    let settings = kerminal_application::preferences::SettingsSnapshot::default();
+    let settings = kerminal_core::preferences::SettingsSnapshot::default();
     let recovery = AgentLauncherRecovery {
         baseline: settings.clone(),
         baseline_revision: Some(ConfigRevision::from_sha256("baseline".to_owned())),
@@ -56,7 +56,7 @@ fn readback_confirms_only_a_write_that_was_actually_submitted() {
 /// @author kongweiguang
 #[test]
 fn retry_requires_exact_full_settings_and_revision() {
-    let settings = kerminal_application::preferences::SettingsSnapshot::default();
+    let settings = kerminal_core::preferences::SettingsSnapshot::default();
     let revision = Some(ConfigRevision::from_sha256("current".to_owned()));
     let readback = VersionedSettings {
         settings: settings.clone(),

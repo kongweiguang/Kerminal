@@ -17,8 +17,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::sessions::{DEFAULT_SESSION_CLOSE_BUDGET, SessionDeadline};
-use kerminal_domain::identity::{PaneId, SessionId, TabId};
+use kerminal_core::model::identity::{PaneId, SessionId, TabId};
+use kerminal_core::sessions::{DEFAULT_SESSION_CLOSE_BUDGET, SessionDeadline};
 
 use super::{RootView, workspace_runtime::WorkspaceRuntime};
 use crate::theme::ThemeTokens;

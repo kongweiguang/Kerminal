@@ -12,20 +12,7 @@ use gpui_kit::{
         select::{SelectEvent, SelectState},
     },
 };
-use kerminal_application::{
-    AppError, ApplicationTaskExecutor,
-    commands::{
-        BroadcastExecutionResult, BroadcastSessionBinding, CommandExecutionReceipt,
-        CommandsService, SnippetCatalogCursor, SnippetCatalogSection, SnippetExecutionService,
-        SnippetTransferFileService, VersionedCommandDefinition, WorkflowExecution,
-        WorkflowExecutionControl, WorkflowExecutionRequest, WorkflowProgressEvent,
-        WorkflowProgressPublisher, WorkflowRunProgress, WorkflowStepExecution,
-    },
-    configuration_directory::ConfigurationDirectoryService,
-    preferences::{ConfigurationValidationService, ThemeMode},
-    sessions::{CommandBlockId, UiSessionBinding},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{
         BroadcastAnalysis, BroadcastTarget, CommandHistoryEntry, CommandHistoryTarget,
         CommandSuggestionCandidate, CommandSuggestionRequest, CommandWorkflow, CommandWorkflowStep,
@@ -37,6 +24,19 @@ use kerminal_domain::{
     },
     identity::{PaneId, SessionId},
     sessions::{SessionInfo, SessionOwner, SessionTarget},
+};
+use kerminal_core::{
+    AppError, ApplicationTaskExecutor,
+    commands::{
+        BroadcastExecutionResult, BroadcastSessionBinding, CommandExecutionReceipt,
+        CommandsService, SnippetCatalogCursor, SnippetCatalogSection, SnippetExecutionService,
+        SnippetTransferFileService, VersionedCommandDefinition, WorkflowExecution,
+        WorkflowExecutionControl, WorkflowExecutionRequest, WorkflowProgressEvent,
+        WorkflowProgressPublisher, WorkflowRunProgress, WorkflowStepExecution,
+    },
+    configuration_directory::ConfigurationDirectoryService,
+    preferences::{ConfigurationValidationService, ThemeMode},
+    sessions::{CommandBlockId, UiSessionBinding},
 };
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroize;
@@ -2083,8 +2083,7 @@ impl CommandsView {
                     "The previous terminal did not accept the command; the draft was kept",
                 ),
                 Err(error)
-                    if error.public_code()
-                        == kerminal_application::PublicErrorCode::OutcomeUnknown =>
+                    if error.public_code() == kerminal_core::PublicErrorCode::OutcomeUnknown =>
                 {
                     command_message(
                         "目标已变化，旧终端的写入结果未确认；草稿已保留，请检查后再决定是否重发",
@@ -4654,7 +4653,7 @@ fn session_pane(session: &SessionInfo) -> Option<&PaneId> {
 }
 
 /// When querying history and recommendations, only the SSH address or the host reference of the remote container is provided.
-fn session_host(target: &SessionTarget) -> Option<&kerminal_domain::identity::HostId> {
+fn session_host(target: &SessionTarget) -> Option<&kerminal_core::model::identity::HostId> {
     match target {
         SessionTarget::Ssh(target) => Some(&target.host_id),
         SessionTarget::Container(target) => target.host_id.as_ref(),

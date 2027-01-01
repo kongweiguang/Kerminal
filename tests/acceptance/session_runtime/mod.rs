@@ -10,7 +10,7 @@ use std::fs;
 use std::sync::Arc;
 use std::time::Instant;
 
-use kerminal_application::sessions::SessionService;
+use kerminal_core::sessions::SessionService;
 use kerminal_session::local_pty::LocalPtySessionTransportFactory;
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::runtime::Handle;

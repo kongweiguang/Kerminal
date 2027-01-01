@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-use kerminal_domain::{connections::RemoteShellDialect, sessions::LocalSessionTarget};
+use kerminal_core::model::{connections::RemoteShellDialect, sessions::LocalSessionTarget};
 use kerminal_session::shell_integration::{
     ShellIntegrationBootstrapStatus, ShellIntegrationUnavailableReason, prepare_local_shell,
 };

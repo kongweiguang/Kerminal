@@ -8,7 +8,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, MouseButton, ParentElement as _, Render,
     Styled as _, Subscription, TestAppContext, VisualTestContext, Window, div, px, size,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{ConflictPolicy, FileEntryKind, TransferKind, TransferRequest},
     identity::HostId,
 };
@@ -268,7 +268,7 @@ fn delete_confirm_button_submits_the_frozen_selection_once(app: &mut TestAppCont
             let entry =
                 support::remote_entry(&pane.panels[1].endpoint, "report.txt", FileEntryKind::File);
             *mutations.directory_listing.lock().expect("listing fixture") =
-                Some(kerminal_domain::files::DirectoryListing {
+                Some(kerminal_core::model::files::DirectoryListing {
                     directory: pane.panels[1].endpoint.clone(),
                     entries: vec![entry.clone()],
                 });
@@ -324,7 +324,7 @@ fn late_delete_receipt_preserves_pending_navigation(app: &mut TestAppContext) {
         pane.update(cx, |pane, cx| {
             let next = support::remote_endpoint(&HostId::new(), "/srv/next");
             *mutations.directory_listing.lock().expect("next listing") =
-                Some(kerminal_domain::files::DirectoryListing {
+                Some(kerminal_core::model::files::DirectoryListing {
                     directory: next.clone(),
                     entries: Vec::new(),
                 });
@@ -366,7 +366,7 @@ fn late_name_receipts_preserve_new_navigation_and_release_busy(app: &mut TestApp
             pane.update(cx, |pane, cx| {
                 let next = support::remote_endpoint(&HostId::new(), "/srv/next");
                 *mutations.directory_listing.lock().expect("next listing") =
-                    Some(kerminal_domain::files::DirectoryListing {
+                    Some(kerminal_core::model::files::DirectoryListing {
                         directory: next.clone(),
                         entries: Vec::new(),
                     });
@@ -546,7 +546,7 @@ fn directory_error_renders_single_inline_failure_with_retry(app: &mut TestAppCon
         pane.panels[1].set_listing(None);
         pane.panels[1].failed_directory = Some(failed);
         pane.panels[1].directory_error = Some(super::localized_error(
-            &kerminal_application::AppError::infrastructure("SSH TCP connection failed"),
+            &kerminal_core::AppError::infrastructure("SSH TCP connection failed"),
         ));
     });
     visual.simulate_resize(size(px(800.), px(600.)));
@@ -711,7 +711,7 @@ fn linked_recovery_shares_the_summary_card_without_maintenance_buttons(app: &mut
 #[gpui_kit::test]
 fn orphan_recovery_keeps_its_own_card(app: &mut TestAppContext) {
     let (_summary, mut recovery) = transfer_card_fixture();
-    recovery.id = kerminal_domain::identity::TransferId::new();
+    recovery.id = kerminal_core::model::identity::TransferId::new();
     let orphan_id = recovery.id.clone();
     let (runtime, pane, _mutations, visual) = support::window_fixture(
         app,
@@ -767,10 +767,10 @@ fn orphan_recovery_keeps_its_own_card(app: &mut TestAppContext) {
 ///
 /// @author kongweiguang
 fn transfer_card_fixture() -> (
-    kerminal_domain::files::TransferSummary,
-    kerminal_application::transfers::TransferRecoveryRecord,
+    kerminal_core::model::files::TransferSummary,
+    kerminal_core::transfers::TransferRecoveryRecord,
 ) {
-    use kerminal_domain::files::{
+    use kerminal_core::model::files::{
         ConflictPolicy, FileEndpoint, TransferKind, TransferRequest, TransferStatus, TransferTask,
     };
 
@@ -785,14 +785,15 @@ fn transfer_card_fixture() -> (
         conflict_policy: ConflictPolicy::Rename,
         idle_timeout_seconds: None,
     };
-    let mut summary = TransferTask::queued(kerminal_domain::identity::TransferId::new(), request)
-        .expect("fixture endpoints are distinct")
-        .summary();
+    let mut summary =
+        TransferTask::queued(kerminal_core::model::identity::TransferId::new(), request)
+            .expect("fixture endpoints are distinct")
+            .summary();
     summary.status = TransferStatus::Failed;
-    summary.failure_kind = Some(kerminal_domain::files::TransferFailureKind::CommitUnknown);
-    let recovery = kerminal_application::transfers::TransferRecoveryRecord {
+    summary.failure_kind = Some(kerminal_core::model::files::TransferFailureKind::CommitUnknown);
+    let recovery = kerminal_core::transfers::TransferRecoveryRecord {
         id: summary.id.clone(),
-        origin: Some(kerminal_application::transfers::TransferOrigin::SharedWorkbench),
+        origin: Some(kerminal_core::transfers::TransferOrigin::SharedWorkbench),
         drag_staging: false,
         request: summary.request.clone(),
         actual_destination: None,
@@ -800,7 +801,7 @@ fn transfer_card_fixture() -> (
         staging_ownership: Vec::new(),
         cleanup_pending: true,
         commit_unknown: true,
-        inspection: kerminal_application::transfers::TransferRecoveryInspection::Insufficient,
+        inspection: kerminal_core::transfers::TransferRecoveryInspection::Insufficient,
         archived: false,
     };
     (summary, recovery)
@@ -811,7 +812,7 @@ fn transfer_card_fixture() -> (
 /// @author kongweiguang
 #[gpui_kit::test]
 fn directory_retry_keeps_failed_target_and_independent_feedback(app: &mut TestAppContext) {
-    use kerminal_domain::files::DirectoryListing;
+    use kerminal_core::model::files::DirectoryListing;
 
     for tree in [false, true] {
         let host = HostId::new();
@@ -886,7 +887,7 @@ fn returning_to_same_path_does_not_revive_previous_mutation(app: &mut TestAppCon
             assert_eq!(pane.panels[1].endpoint, original);
             assert!(!pane.pending_global_dialog());
             *mutations.directory_listing.lock().expect("listing fixture") =
-                Some(kerminal_domain::files::DirectoryListing {
+                Some(kerminal_core::model::files::DirectoryListing {
                     directory: original,
                     entries: Vec::new(),
                 });

@@ -2,8 +2,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Entity, Window, component::ActiveTheme as _};
-use kerminal_application::{AppError, AppResult, plugin_runtime::PluginRuntimeService};
-use kerminal_domain::plugins::{PluginBootPhase, PluginId};
+use kerminal_core::model::plugins::{PluginBootPhase, PluginId};
+use kerminal_core::{AppError, AppResult, plugin_runtime::PluginRuntimeService};
 use kerminal_ui::{AppServices, QuitIntent, RootView};
 use serde_json::{Value, json};
 use std::{

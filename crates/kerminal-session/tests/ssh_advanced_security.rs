@@ -3,19 +3,19 @@
 
 mod support;
 
-use kerminal_application::{
-    AppError, AppResult,
-    connections::{
-        ChangedHostKey, ConnectionIntent, HostKeyIdentity, HostKeyStatus, KnownHostsRepository,
-        RemoteConnectionService, UnknownHostKey,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{
         CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
         SshAuthentication, SshHostKeyPolicy, SshJumpHost, SshRoute,
     },
     identity::HostId,
+};
+use kerminal_core::{
+    AppError, AppResult,
+    connections::{
+        ChangedHostKey, ConnectionIntent, HostKeyIdentity, HostKeyStatus, KnownHostsRepository,
+        RemoteConnectionService, UnknownHostKey,
+    },
 };
 use kerminal_session::connections::KnownHostsStore;
 use kerminal_storage::storage::StorageCoordinator;

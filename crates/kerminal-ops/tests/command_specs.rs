@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::commands::CommandSuggestionProvider;
-use kerminal_domain::commands::{
+use kerminal_core::commands::CommandSuggestionProvider;
+use kerminal_core::model::commands::{
     CommandHistoryTarget, CommandSuggestionRequest, SuggestionPresentation, SuggestionProviderKind,
     SuggestionQueryMode,
 };
@@ -42,7 +42,7 @@ async fn enum_values_are_limited_to_their_declared_position() {
         .expect("resource enum value should be present in its menu");
     assert_eq!(
         pods.sensitivity,
-        kerminal_domain::commands::CommandSuggestionSensitivity::Dangerous
+        kerminal_core::model::commands::CommandSuggestionSensitivity::Dangerous
     );
     assert_eq!(
         pods.allowed_presentations,
@@ -99,7 +99,7 @@ async fn dangerous_subcommands_are_menu_only_and_ranges_use_scalars() {
         .expect("kubectl delete should be present in the frozen spec");
     assert_eq!(
         delete.sensitivity,
-        kerminal_domain::commands::CommandSuggestionSensitivity::Dangerous
+        kerminal_core::model::commands::CommandSuggestionSensitivity::Dangerous
     );
     assert_eq!(delete.allowed_presentations, [SuggestionPresentation::Menu]);
     assert_eq!(delete.replacement_range.start, 8);

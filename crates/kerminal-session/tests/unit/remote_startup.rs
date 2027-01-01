@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::connections::RemoteShellKind;
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::connections::RemoteShellKind;
+use kerminal_core::model::connections::RemoteShellDialect;
 
 use super::{
     POSIX_CLEANUP_FUNCTION, posix_exec_wrapper_body, posix_quote, powershell_quote,

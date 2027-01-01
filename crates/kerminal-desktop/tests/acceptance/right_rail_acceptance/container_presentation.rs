@@ -6,7 +6,7 @@ use std::{error::Error, io};
 
 use gpui::{InputEvent, KeyDownEvent, KeyUpEvent, Keystroke};
 use gpui_kit::{AnyWindowHandle, AsyncApp, Entity};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{ComposeProjectTarget, ContainerStatus},
 };

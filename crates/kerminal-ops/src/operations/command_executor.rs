@@ -8,7 +8,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::files::FileEndpoint;
+use kerminal_core::{
     AppError, AppResult,
     connections::RemoteConnectionService,
     operations::{
@@ -18,7 +19,6 @@ use kerminal_application::{
         StageCreationResult,
     },
 };
-use kerminal_domain::files::FileEndpoint;
 use tokio::{
     sync::watch,
     time::{Instant, sleep_until},
@@ -409,9 +409,9 @@ async fn collect_buffered_stream(
         tokio::select! {
             result = &mut writer, if input_result.is_none() => {
                 if let Err(error) = &result {
-                    if input_expected && error.public_code() != kerminal_application::PublicErrorCode::Cancelled {
+                    if input_expected && error.public_code() != kerminal_core::PublicErrorCode::Cancelled {
                         input_incomplete = true;
-                    } else if !input_expected && error.public_code() != kerminal_application::PublicErrorCode::Cancelled {
+                    } else if !input_expected && error.public_code() != kerminal_core::PublicErrorCode::Cancelled {
                         // When no request is made to input, the exit of the child process can cause a redundant EOF failure; only actual calls to cancel need to be propagated.
                     } else {
                         input_error = Some(error.clone());

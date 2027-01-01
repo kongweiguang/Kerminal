@@ -18,17 +18,7 @@ use kerminal_agent::{
     AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind, AgentWorkspaceRepository,
     AgentWorkspaceRevision, FileAgentWorkspaceRepository,
 };
-use kerminal_application::{
-    AppError, AppResult, PreferencesService, ProfileService,
-    agents::{AgentService, CreateAgentSessionRequest},
-    preferences::{
-        AgentLauncherSettings, ConfigurationGuideStatus, ConfigurationRepository,
-        CustomAgentDefinition, ProfileDraft, ProfileRepository, ProfileRevision,
-        SettingsRepository, SettingsSnapshot, VersionedProfile, VersionedSettings,
-    },
-    sessions::{PlainTextSnapshotRequest, SessionFilter, SessionService},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{
         AgentProvider, AgentProviderSession, AgentSession, AgentSessionLaunch, AgentSessionScope,
         AgentSessionStatus, AgentTargetBinding,
@@ -40,9 +30,19 @@ use kerminal_domain::{
     },
 };
 #[cfg(windows)]
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::SessionId,
     sessions::{SessionInfo, SessionLifecycle},
+};
+use kerminal_core::{
+    AppError, AppResult, PreferencesService, ProfileService,
+    agents::{AgentService, CreateAgentSessionRequest},
+    preferences::{
+        AgentLauncherSettings, ConfigurationGuideStatus, ConfigurationRepository,
+        CustomAgentDefinition, ProfileDraft, ProfileRepository, ProfileRevision,
+        SettingsRepository, SettingsSnapshot, VersionedProfile, VersionedSettings,
+    },
+    sessions::{PlainTextSnapshotRequest, SessionFilter, SessionService},
 };
 use kerminal_session::{
     local_pty::LocalPtySessionTransportFactory,
@@ -479,7 +479,7 @@ fn selected_custom_settings(command: String) -> SettingsSnapshot {
 /// Wait for the unique marker to appear in this PTY output. Use the engine’s bounded plain-text snapshot instead of reading the file directly.
 async fn wait_for_marker(
     sessions: &dyn SessionService,
-    session_id: kerminal_domain::identity::SessionId,
+    session_id: kerminal_core::model::identity::SessionId,
     marker: &str,
 ) -> AppResult<bool> {
     timeout(Duration::from_secs(8), async {
@@ -1238,7 +1238,7 @@ async fn windows_custom_cli_exit_marks_agent_stale_and_rejects_terminal_write() 
             .and_then(|index| launch.args.get(index + 1))
             .is_some_and(|argument| argument == &command);
         let launched_target_matches = match &terminal.target {
-            kerminal_domain::sessions::SessionTarget::Local(local) => {
+            kerminal_core::model::sessions::SessionTarget::Local(local) => {
                 local.program.to_string_lossy().as_ref() == launch.shell.as_str()
                     && local.args.len() == launch.args.len()
                     && local

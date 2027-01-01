@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{PublicErrorCode, configuration_sync::SyncScopeSettings};
+use kerminal_core::{PublicErrorCode, configuration_sync::SyncScopeSettings};
 use serde_json::json;
 use uuid::Uuid;
 

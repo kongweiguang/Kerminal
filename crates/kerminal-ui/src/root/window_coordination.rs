@@ -13,14 +13,14 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, SessionId, TabId},
+    sessions::{SessionOwner, SessionTarget},
+};
+use kerminal_core::{
     AppError,
     sessions::{SessionSubscription, UiSessionBinding},
     workspace::{WorkspaceSessionTab, WorkspaceTargetRef},
-};
-use kerminal_domain::{
-    identity::{PaneId, SessionId, TabId},
-    sessions::{SessionOwner, SessionTarget},
 };
 use kerminal_terminal::snapshot::RenderSnapshot;
 use tokio_util::sync::CancellationToken;
@@ -757,8 +757,7 @@ impl RootView {
             let result = executor
                 .run(move |_| async move {
                     let mut results = Vec::with_capacity(closing.len());
-                    let deadline =
-                        kerminal_application::sessions::SessionDeadline::from_std(deadline);
+                    let deadline = kerminal_core::sessions::SessionDeadline::from_std(deadline);
                     for (pane_id, session_id) in closing {
                         let outcome = sessions
                             .close_until(session_id.clone(), deadline)
@@ -1358,8 +1357,9 @@ impl RootView {
                         {
                             watch.cancel();
                         }
-                        if let kerminal_domain::sessions::SessionOwner::Ui { pane_id, .. } =
-                            &binding.owner
+                        if let kerminal_core::model::sessions::SessionOwner::Ui {
+                            pane_id, ..
+                        } = &binding.owner
                         {
                             root.session_reconnect.cancel_for_pane(pane_id);
                             root.terminal_link_discovery_caches.remove(pane_id);

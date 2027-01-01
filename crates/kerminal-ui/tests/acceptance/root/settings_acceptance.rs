@@ -25,7 +25,7 @@ pub struct SettingsAcceptanceState {
     terminal_palette_update_generation: u64,
     terminal_palette: kerminal_terminal::snapshot::TerminalPalette,
     rendered_terminal_palette: Option<kerminal_terminal::snapshot::TerminalPalette>,
-    terminal_color_scheme: kerminal_application::preferences::TerminalColorScheme,
+    terminal_color_scheme: kerminal_core::preferences::TerminalColorScheme,
     terminal_font_family: String,
     terminal_font_size: u16,
     terminal_line_height_milli: u16,
@@ -50,7 +50,7 @@ pub struct SettingsAcceptanceState {
     protocol_settled: bool,
     sync_ready: bool,
     sync_busy: bool,
-    sync_result: Option<kerminal_application::configuration_sync::SyncRunReport>,
+    sync_result: Option<kerminal_core::configuration_sync::SyncRunReport>,
     sync_error: Option<String>,
     profile: crate::features::preferences::settings_acceptance::ProfileAcceptanceState,
 }
@@ -116,7 +116,7 @@ impl SettingsAcceptanceState {
     }
 
     /// Provide the complete stage results for the actual order of assertion commit/pull/push during acceptance.
-    pub fn sync_result(&self) -> Option<&kerminal_application::configuration_sync::SyncRunReport> {
+    pub fn sync_result(&self) -> Option<&kerminal_core::configuration_sync::SyncRunReport> {
         self.sync_result.as_ref()
     }
 
@@ -230,7 +230,7 @@ impl SettingsAcceptanceState {
     /// The identity of the themes that have been applied by the Root is exposed. It is necessary to verify the persistence and terminal snapshots separately.
     ///
     /// @author kongweiguang
-    pub fn terminal_color_scheme(&self) -> kerminal_application::preferences::TerminalColorScheme {
+    pub fn terminal_color_scheme(&self) -> kerminal_core::preferences::TerminalColorScheme {
         self.terminal_color_scheme
     }
 
@@ -507,7 +507,7 @@ impl RootView {
             ready_local_session_ids: self.workbench_acceptance_local_state().2,
             workspace_ready: !self.workspace_load_pending && self.workspace_controller.is_some(),
             snippets_tool_open: self.right_rail_acceptance_active_tool()
-                == Some(kerminal_application::preferences::ToolRailToolId::Snippets),
+                == Some(kerminal_core::preferences::ToolRailToolId::Snippets),
             draft_density: panel.settings_acceptance_draft_density(),
             draft_interface_language: panel.settings_acceptance_draft_language(),
             selected_interface_language: panel.settings_acceptance_selected_language(cx),

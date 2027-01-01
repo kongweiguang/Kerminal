@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError,
     updates::{DownloadedUpdateId, UpdateInstallDisposition, UpdateInstallResult},
 };
@@ -228,8 +228,8 @@ fn window_close_policy(
     requested: bool,
     tray_owner_installed: bool,
     preparation_blocked: bool,
-) -> kerminal_application::platform::window_state::ClosePolicy {
-    use kerminal_application::platform::window_state::{ClosePolicy, close_policy};
+) -> kerminal_core::platform::window_state::ClosePolicy {
+    use kerminal_core::platform::window_state::{ClosePolicy, close_policy};
     if requested || preparation_blocked {
         ClosePolicy::RequestQuit
     } else {
@@ -902,11 +902,11 @@ impl RootView {
                     .as_ref()
                     .is_some_and(|controller| {
                         controller.snapshot().terminal_tabs.iter().any(|tab| {
-                        matches!(
-                            tab,
-                            kerminal_application::workspace::WorkspaceSessionTab::Extension { .. }
-                        )
-                    })
+                            matches!(
+                                tab,
+                                kerminal_core::workspace::WorkspaceSessionTab::Extension { .. }
+                            )
+                        })
                     })
                     || self.content_host.scopes().iter().any(|scope| {
                         matches!(scope, crate::plugins::content::ContentScope::Tab(_))
@@ -1189,7 +1189,7 @@ impl RootView {
         );
         if matches!(
             policy,
-            kerminal_application::platform::window_state::ClosePolicy::HideToTray
+            kerminal_core::platform::window_state::ClosePolicy::HideToTray
         ) && window.supports_visibility_control()
         {
             if window.set_window_visibility(false).is_ok() {

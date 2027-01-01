@@ -6,14 +6,14 @@
 
 use std::{future::Future, pin::Pin, sync::Arc, time::Instant};
 
-use kerminal_application::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::{
     AppError, AppResult,
     sessions::logging::{
         OutputRecordResult, SessionLogExportRequest, SessionLogRecord, SessionLogRepository,
         SessionLogStartRequest, SessionLogState, SessionOutputRecorder,
     },
 };
-use kerminal_domain::identity::SessionId;
 use kerminal_storage::storage::StorageCoordinator;
 use tokio_util::sync::CancellationToken;
 

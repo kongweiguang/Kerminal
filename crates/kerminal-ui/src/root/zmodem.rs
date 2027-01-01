@@ -10,12 +10,12 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_application::sessions::{
-    UiSessionBinding, ZmodemDecision, ZmodemDirection, ZmodemPhase, ZmodemStatus,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId},
     sessions::SessionOwner,
+};
+use kerminal_core::sessions::{
+    UiSessionBinding, ZmodemDecision, ZmodemDirection, ZmodemPhase, ZmodemStatus,
 };
 
 use super::RootView;
@@ -511,7 +511,7 @@ impl RootView {
     #[cfg(feature = "right-rail-acceptance")]
     pub fn right_rail_acceptance_zmodem_observe(
         &self,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
     ) -> Result<Option<(UiSessionBinding, Option<ZmodemStatus>, String)>, String> {
         let Some(binding) = self.right_rail_acceptance_fixture_binding(host_id)? else {
             return Ok(None);
@@ -541,7 +541,7 @@ impl RootView {
     #[cfg(feature = "right-rail-acceptance")]
     pub fn right_rail_acceptance_zmodem_focus(
         &mut self,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
         expected: &UiSessionBinding,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -574,7 +574,7 @@ impl RootView {
     #[cfg(feature = "right-rail-acceptance")]
     pub fn right_rail_acceptance_zmodem_download(
         &mut self,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
         expected: &UiSessionBinding,
         directory: std::path::PathBuf,
         cx: &mut Context<Self>,

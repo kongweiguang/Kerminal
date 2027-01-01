@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::preferences::ConfigurationValidationScope;
-use kerminal_domain::preferences::ConfigurationMode;
+use kerminal_core::model::preferences::ConfigurationMode;
+use kerminal_core::preferences::ConfigurationValidationScope;
 use kerminal_storage::configuration::ConfigurationStore;
 
 struct TemporaryConfigRoot(PathBuf);

@@ -11,7 +11,13 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{HostId, SessionId},
+    operations::{PortForwardConfig, ServerInfoSnapshot, ServerInfoTarget},
+    preferences::{ConfigRevision, TerminalProfile},
+    sessions::{SessionInfo, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         ConnectionIntent, RemoteConnectionLease, RemoteConnectionService,
@@ -36,16 +42,10 @@ use kerminal_application::{
         UiSessionBinding,
     },
 };
-use kerminal_domain::{
-    identity::{HostId, SessionId},
-    operations::{PortForwardConfig, ServerInfoSnapshot, ServerInfoTarget},
-    preferences::{ConfigRevision, TerminalProfile},
-    sessions::{SessionInfo, TerminalSize},
-};
 use tokio_util::sync::CancellationToken;
 
 // Local host snapshots are built on the test side and handed to the in-memory directory; re-exporting avoids tests writing another path dependency.
-pub(super) use kerminal_application::connections::management::ManagedLocalHost;
+pub(super) use kerminal_core::connections::management::ManagedLocalHost;
 
 /// Assemble the real use-case service but replace all I/O ports with explicit failures, so tests never touch SSH/tmux.
 pub(super) fn operations_service() -> Arc<OperationsService> {

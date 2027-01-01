@@ -4,18 +4,18 @@
 
 use std::time::Duration;
 
-use kerminal_application::{
-    AppError, AppResult,
-    operations::{
-        CommandExecutionLimits, CommandExecutionTarget, CommandInvocation, ServerInfoTier,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{
         ContainerRuntime, CpuSnapshot, MemorySnapshot, NetworkCounterSnapshot,
         ServerInfoProbeFailure, ServerInfoProbeStatus, ServerInfoSampleTimes, ServerInfoSnapshot,
         ServerInfoTarget,
+    },
+};
+use kerminal_core::{
+    AppError, AppResult,
+    operations::{
+        CommandExecutionLimits, CommandExecutionTarget, CommandInvocation, ServerInfoTier,
     },
 };
 use tokio_util::sync::CancellationToken;

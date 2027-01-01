@@ -4,13 +4,13 @@
 
 use std::{fs, path::PathBuf};
 
-use kerminal_application::{
-    PublicErrorCode,
-    operations::{PortForwardDefinition, PortForwardDefinitionRepository},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{ForwardEndpoint, ForwardKind, PortForwardConfig, ProxyApplyScope},
+};
+use kerminal_core::{
+    PublicErrorCode,
+    operations::{PortForwardDefinition, PortForwardDefinitionRepository},
 };
 use kerminal_ops::operations::PortForwardDefinitionStore;
 use kerminal_storage::storage::StorageCoordinator;

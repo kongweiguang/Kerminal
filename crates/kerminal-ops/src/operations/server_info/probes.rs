@@ -4,10 +4,10 @@
 
 use std::collections::HashMap;
 
-use kerminal_application::{AppError, PublicErrorCode};
-use kerminal_domain::operations::{
+use kerminal_core::model::operations::{
     GpuSnapshot, NpuSnapshot, ServerInfoProbeFailure, ServerInfoProbeStatus,
 };
+use kerminal_core::{AppError, PublicErrorCode};
 
 pub(super) const SECTION_PREFIX: &str = "===KERMINAL_SI_";
 pub(super) const SECTION_SUFFIX: &str = "===";

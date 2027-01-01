@@ -9,7 +9,13 @@ pub use crate::features::commands::inline_suggestions::{
     InlineSuggestionController, TerminalSuggestionAcceptance,
 };
 mod menu;
-use kerminal_application::{
+use kerminal_core::model::commands::{
+    CommandHistoryTarget, CommandSuggestionActivation, CommandSuggestionCandidate,
+    CommandSuggestionFeedbackAction, CommandSuggestionFeedbackRequest, SuggestionQueryMode,
+    SuggestionSourceState,
+};
+use kerminal_core::model::sessions::{SessionOwner, SessionTarget};
+use kerminal_core::{
     AppResult,
     commands::{CommandsService, TerminalSuggestionProgress, TerminalSuggestionQuery},
     executor::ApplicationTaskExecutor,
@@ -23,12 +29,6 @@ use kerminal_application::{
         UiInputProjection, UiSessionBinding, UiTerminalInputRequest,
     },
 };
-use kerminal_domain::commands::{
-    CommandHistoryTarget, CommandSuggestionActivation, CommandSuggestionCandidate,
-    CommandSuggestionFeedbackAction, CommandSuggestionFeedbackRequest, SuggestionQueryMode,
-    SuggestionSourceState,
-};
-use kerminal_domain::sessions::{SessionOwner, SessionTarget};
 use kerminal_terminal::input::{KeyPhase, TerminalKey, TerminalKeyEvent};
 pub use menu::{
     TerminalCommandSuggestionMenu, TerminalCommandSuggestionMenuEvent,
@@ -88,7 +88,7 @@ enum DismissedSuggestion {
 /// Inline ghosts that can be safely rendered; generation and prompt generations are used to avoid reusing visual states across panes.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InlineSuggestionGhost {
-    pub binding: kerminal_application::sessions::UiSessionBinding,
+    pub binding: kerminal_core::sessions::UiSessionBinding,
     pub expected_context: TerminalCommandContextVersion,
     pub request_generation: u64,
     pub candidate_id: String,
@@ -588,7 +588,7 @@ impl TerminalCommandSuggestionBridge {
         job: TerminalSuggestionJob,
         executor: ApplicationTaskExecutor,
         commands: Arc<CommandsService>,
-        updates: Option<kerminal_application::commands::TerminalSuggestionProgressPublisher>,
+        updates: Option<kerminal_core::commands::TerminalSuggestionProgressPublisher>,
     ) -> AppResult<TerminalSuggestionProgress> {
         executor
             .run(move |task_cancellation| async move {
@@ -803,7 +803,7 @@ impl TerminalCommandSuggestionBridge {
                 .projection_matches(&acceptance.binding, context.version())
             || (acceptance.shell_snapshot.is_none()
                 && context.availability
-                    != kerminal_application::sessions::TerminalCommandAvailability::Available)
+                    != kerminal_core::sessions::TerminalCommandAvailability::Available)
             || context.alternate_screen
             || !context.prompt_ready
         {
@@ -838,7 +838,7 @@ impl TerminalCommandSuggestionBridge {
                 && context.prompt_epoch == previous.prompt_epoch
                 && previous.input_generation.checked_add(1) == Some(context.input_generation)
                 && context.availability
-                    == kerminal_application::sessions::TerminalCommandAvailability::Available
+                    == kerminal_core::sessions::TerminalCommandAvailability::Available
                 && context.prompt_ready
                 && !context.alternate_screen
         });

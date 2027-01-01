@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::LocalThemeImportFileLoader;
-use kerminal_application::{
+use kerminal_core::{
     PublicErrorCode,
     preferences::{MAX_THEME_IMPORT_BYTES, ThemeImportFileLoader},
 };

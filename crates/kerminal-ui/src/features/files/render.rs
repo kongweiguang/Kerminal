@@ -22,7 +22,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_domain::files::{FileEndpoint, TransferStatus};
+use kerminal_core::model::files::{FileEndpoint, TransferStatus};
 
 use crate::{locale, theme::ThemeTokens};
 

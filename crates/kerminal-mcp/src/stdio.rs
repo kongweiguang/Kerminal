@@ -5,7 +5,7 @@
 
 use std::{error::Error, time::Duration};
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use rmcp::{
     RoleServer,
     service::{QuitReason, ServerInitializeError, ServiceExt as _},

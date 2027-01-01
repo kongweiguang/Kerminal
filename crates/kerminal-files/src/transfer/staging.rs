@@ -8,16 +8,16 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{FileEndpoint, FileEntryKind},
+    identity::TransferId,
+};
+use kerminal_core::{
     AppError, AppResult,
     transfers::{
         TransferCheckpoint, TransferExecutionContext, TransferProgressReporter,
         TransferResourceCleanup, TransferStagingOwnership,
     },
-};
-use kerminal_domain::{
-    files::{FileEndpoint, FileEntryKind},
-    identity::TransferId,
 };
 use serde::Serialize;
 use tokio::time::Instant;

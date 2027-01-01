@@ -18,17 +18,17 @@ use std::{
 
 use gpui::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use gpui_kit::{AnyWindowHandle, AsyncApp, Bounds, ElementId, Entity, Pixels};
-use kerminal_application::{
-    preferences::ThemeMode,
-    sessions::{
-        ShellCommandOutcome, ShellCommandRequest, TerminalCommandAvailability, UiSessionBinding,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{
         ForwardEndpoint, ForwardKind, ForwardState, PortForwardConfig, ProxyApplyScope,
         ProxyProtocol, RemoteAccessScope,
+    },
+};
+use kerminal_core::{
+    preferences::ThemeMode,
+    sessions::{
+        ShellCommandOutcome, ShellCommandRequest, TerminalCommandAvailability, UiSessionBinding,
     },
 };
 use kerminal_ui::{
@@ -1360,8 +1360,8 @@ async fn run_fixture_shell(
                     Err(error)
                         if matches!(
                             error.public_code(),
-                            kerminal_application::PublicErrorCode::Conflict
-                                | kerminal_application::PublicErrorCode::CapabilityNotSupported
+                            kerminal_core::PublicErrorCode::Conflict
+                                | kerminal_core::PublicErrorCode::CapabilityNotSupported
                         ) && tokio::time::Instant::now() < deadline =>
                     {
                         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1394,22 +1394,20 @@ async fn run_fixture_shell(
 ///
 /// @author kongweiguang
 async fn wait_fixture_prompt(
-    sessions: &dyn kerminal_application::SessionService,
+    sessions: &dyn kerminal_core::SessionService,
     binding: &UiSessionBinding,
     previous_epoch: Option<u64>,
     deadline: tokio::time::Instant,
     cancellation: &tokio_util::sync::CancellationToken,
-) -> kerminal_application::AppResult<u64> {
+) -> kerminal_core::AppResult<u64> {
     loop {
         if cancellation.is_cancelled() {
-            return Err(kerminal_application::AppError::cancelled(
+            return Err(kerminal_core::AppError::cancelled(
                 "fixture shell probe cancelled",
             ));
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err(kerminal_application::AppError::timeout(
-                "fixture shell prompt",
-            ));
+            return Err(kerminal_core::AppError::timeout("fixture shell prompt"));
         }
         let context = sessions
             .terminal_command_context(binding.session_id.clone())
@@ -1418,7 +1416,7 @@ async fn wait_fixture_prompt(
             || context.owner != binding.owner
             || context.session_generation != binding.session_generation
         {
-            return Err(kerminal_application::AppError::conflict(
+            return Err(kerminal_core::AppError::conflict(
                 "fixture shell binding changed",
             ));
         }

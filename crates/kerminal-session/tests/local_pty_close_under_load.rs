@@ -15,11 +15,11 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, ensure};
-use kerminal_application::sessions::{SessionTransportControl, SessionTransportFactory};
-use kerminal_domain::identity::SessionId;
-use kerminal_domain::sessions::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::model::sessions::{
     LocalSessionTarget, SessionExitStatus, SessionTarget, TerminalSize,
 };
+use kerminal_core::sessions::{SessionTransportControl, SessionTransportFactory};
 use kerminal_session::local_pty::LocalPtySessionTransportFactory;
 use kerminal_terminal::{TerminalEngine, TerminalLimits};
 use tempfile::TempDir;

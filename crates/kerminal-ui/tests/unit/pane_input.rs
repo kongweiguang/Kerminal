@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{AgentSessionId, PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };

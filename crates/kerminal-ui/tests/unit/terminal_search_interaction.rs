@@ -8,7 +8,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, EntityInputHandler, IntoElement, Render, Subscription,
     TestAppContext, VisualTestContext, Window, div, prelude::*,
 };
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
 use kerminal_terminal::snapshot::{
     TerminalPoint, TerminalSearchMatch, TerminalSearchRequest, TerminalSearchResult,
 };

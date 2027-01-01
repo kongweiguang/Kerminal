@@ -4,15 +4,15 @@
 
 use std::time::Duration;
 
-use kerminal_application::connections::{HostKeyIdentity, HostKeyStatus, KnownHostsRepository};
-use kerminal_application::transfers::{
-    TransferCheckpoint, TransferOrigin, TransferRecoveryInspection, TransferRecoveryRecord,
-    TransferRecoveryRepository, TransferStagingOwnership,
-};
-use kerminal_domain::{
+use kerminal_core::connections::{HostKeyIdentity, HostKeyStatus, KnownHostsRepository};
+use kerminal_core::model::{
     connections::HostEndpoint,
     files::{ConflictPolicy, FileEndpoint, FileRevision, TransferKind, TransferRequest},
     identity::{PaneId, TabId, TransferId},
+};
+use kerminal_core::transfers::{
+    TransferCheckpoint, TransferOrigin, TransferRecoveryInspection, TransferRecoveryRecord,
+    TransferRecoveryRepository, TransferStagingOwnership,
 };
 use kerminal_files::{JsonTransferRecoveryRepository, validate_transfer_recovery_document};
 use kerminal_session::connections::KnownHostsStore;

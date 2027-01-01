@@ -19,20 +19,20 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::HostId,
+    operations::{
+        CpuSnapshot, MemorySnapshot, ServerInfoProbeStatus, ServerInfoSampleTimes,
+        ServerInfoSnapshot, ServerInfoTarget,
+    },
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{
         CommandEvent, ConnectionIntent, ExecRequest, RemoteConnectionLease,
         RemoteConnectionService, RemoteShellDialect,
     },
     operations::{OperationsCommandExecutor, ServerInfoCollector, ServerInfoTier},
-};
-use kerminal_domain::{
-    identity::HostId,
-    operations::{
-        CpuSnapshot, MemorySnapshot, ServerInfoProbeStatus, ServerInfoSampleTimes,
-        ServerInfoSnapshot, ServerInfoTarget,
-    },
 };
 use tokio_util::sync::CancellationToken;
 

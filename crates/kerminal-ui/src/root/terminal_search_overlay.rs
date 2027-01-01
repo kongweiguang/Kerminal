@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, Context, Entity, div, prelude::*, px};
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
 
 use crate::{
     features::terminal_tools::{SearchOverlayPlacement, TerminalSearchToolbar},

@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use kerminal_application::preferences::settings::ToolRailToolId;
-use kerminal_domain::identity::HostId;
+use kerminal_core::model::identity::HostId;
+use kerminal_core::preferences::settings::ToolRailToolId;
 
 use super::RootView;
 

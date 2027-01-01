@@ -11,7 +11,14 @@ use async_trait::async_trait;
 use gpui_kit::{
     ElementId, Entity, Role, TestAppContext, VisualTestContext, component::WindowExt as _, px, size,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{
+        BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FileEndpoint,
+        FilePreview, FileRevision, LineEnding, TextDocument, WriteTextRequest, WriteTextResult,
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     files::{FileAccessProvider, FileBookmarkRepository, FileService, editor::FileEditorService},
     workspace::{
@@ -19,13 +26,6 @@ use kerminal_application::{
         WorkspaceSessionRepository, WorkspaceSessionRevision, WorkspaceSessionSaveOutcome,
         WorkspaceSessionService, WorkspaceSessionSnapshot, WorkspaceSessionTab,
     },
-};
-use kerminal_domain::{
-    files::{
-        BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FileEndpoint,
-        FilePreview, FileRevision, LineEnding, TextDocument, WriteTextRequest, WriteTextResult,
-    },
-    identity::HostId,
 };
 use tokio::runtime::Runtime;
 use tokio_util::sync::CancellationToken;

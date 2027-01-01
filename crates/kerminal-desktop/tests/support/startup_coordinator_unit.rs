@@ -4,7 +4,7 @@
 
 use super::*;
 
-use kerminal_application::{
+use kerminal_core::{
     AppResult,
     connections::host_types::HostConfigurationCatalog,
     data_migration::{
@@ -39,7 +39,7 @@ fn test_inspection(recovery_pending: bool) -> DataMigrationInspection {
 
 fn empty_report() -> DataMigrationReport {
     DataMigrationReport {
-        outcome: kerminal_application::data_migration::DataMigrationOutcome::AlreadyCurrent,
+        outcome: kerminal_core::data_migration::DataMigrationOutcome::AlreadyCurrent,
         changed_file_count: 0,
         resumed: false,
         backup_relative_path: None,
@@ -78,7 +78,7 @@ fn single_instance_id_never_creates_a_missing_root() {
 /// @author kongweiguang
 #[test]
 fn recovery_presentation_preserves_inspection_and_error_context() {
-    use kerminal_application::data_migration::{
+    use kerminal_core::data_migration::{
         DataMigrationReadiness, PluginLayoutReadiness, StartupDisposition,
     };
 

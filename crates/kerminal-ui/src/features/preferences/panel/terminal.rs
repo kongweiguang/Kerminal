@@ -19,7 +19,7 @@ use gpui_kit::{
     },
     rgb,
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError,
     preferences::{
         KeywordHighlightPresetGroupId, KeywordHighlightPresetImportOutcome,
@@ -2084,11 +2084,11 @@ pub(in crate::features::preferences) fn preset_custom_colors(
         Style::Pink => ("#9D174D", "#FCE7F3", "#F9A8D4", "#500724"),
     };
     TerminalKeywordHighlightCustomColors {
-        light: kerminal_application::preferences::TerminalKeywordHighlightColorPair {
+        light: kerminal_core::preferences::TerminalKeywordHighlightColorPair {
             foreground: Some(light_foreground.to_owned()),
             background: Some(light_background.to_owned()),
         },
-        dark: kerminal_application::preferences::TerminalKeywordHighlightColorPair {
+        dark: kerminal_core::preferences::TerminalKeywordHighlightColorPair {
             foreground: Some(dark_foreground.to_owned()),
             background: Some(dark_background.to_owned()),
         },

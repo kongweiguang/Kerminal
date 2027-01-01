@@ -2,10 +2,10 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::sessions::{
+use kerminal_core::model::identity::AgentSessionId;
+use kerminal_core::sessions::{
     CommandBlockId, CommandBlockState, CommandBlockText, CommandBlockTextUnknownReason,
 };
-use kerminal_domain::identity::AgentSessionId;
 
 use super::super::command_blocks::AgentSubmissionUnknowns;
 use crate::features::terminal_tools::command_blocks::{

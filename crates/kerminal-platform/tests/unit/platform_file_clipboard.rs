@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use kerminal_domain::files::TransferKind;
+use kerminal_core::model::files::TransferKind;
 
 use super::{
     remove_download_target, reserve_unique_download_path, safe_local_entry_name,

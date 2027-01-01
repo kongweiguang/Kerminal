@@ -17,7 +17,12 @@ use gpui_kit::{
     AnyWindowHandle, AsyncApp, Bounds, Entity, InputEvent, Pixels, ScrollDelta, ScrollEvent,
     TouchPhase, point, px,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{AgentSessionStatus, AgentTargetBinding},
+    identity::{AgentSessionId, HostId, PaneId, SessionId, TabId},
+    sessions::{LocalSessionTarget, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     agents::AgentSessionView,
     preferences::ThemeMode,
@@ -25,11 +30,6 @@ use kerminal_application::{
         CreateSessionRequest, RenderSnapshotRequest, SessionDeadline, SessionFilter,
         SessionRuntimeMetadata, TerminalInputEvent,
     },
-};
-use kerminal_domain::{
-    agents::{AgentSessionStatus, AgentTargetBinding},
-    identity::{AgentSessionId, HostId, PaneId, SessionId, TabId},
-    sessions::{LocalSessionTarget, SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
 };
 use kerminal_terminal::snapshot::RenderSnapshot;
 use kerminal_ui::{AppServices, RootView};
@@ -1565,8 +1565,7 @@ async fn reclaim_continuity_agent(
                     // terminal use the fixed conflict copy, avoiding reporting a service failure as "no exposed PTY".
                     match terminal_discovery_error {
                         Some(error)
-                            if error.public_code()
-                                != kerminal_application::PublicErrorCode::NotFound =>
+                            if error.public_code() != kerminal_core::PublicErrorCode::NotFound =>
                         {
                             Err(error)
                         }
@@ -2289,7 +2288,7 @@ async fn reclaim_tracked_sessions_if_present(
 ///
 /// @author kongweiguang
 async fn reclaim_continuity_session_direct(
-    sessions: &std::sync::Arc<dyn kerminal_application::sessions::SessionService>,
+    sessions: &std::sync::Arc<dyn kerminal_core::sessions::SessionService>,
     session_id: &SessionId,
 ) -> AppResult<String> {
     let close = sessions
@@ -3594,7 +3593,7 @@ async fn read_continuity_session_identity(
                 ),
                 None => None,
             };
-            Ok::<_, kerminal_application::AppError>((lifecycle, metadata))
+            Ok::<_, kerminal_core::AppError>((lifecycle, metadata))
         })
         .await?;
     continuity_session_observation(session_id, lifecycle, metadata)
@@ -3712,7 +3711,7 @@ async fn read_agent_continuity_identity(
             let view = agents.get(agent_id, cancellation.clone()).await?;
             let listed = agents.list(cancellation.clone()).await?;
             let metadata: SessionRuntimeMetadata = sessions.runtime_metadata(terminal_id).await?;
-            Ok::<_, kerminal_application::AppError>((view, listed, metadata))
+            Ok::<_, kerminal_core::AppError>((view, listed, metadata))
         })
         .await?;
     // The flow already obtained and keeps using the same terminal session; a projection suddenly lacking terminal means the Agent
@@ -3836,7 +3835,7 @@ async fn read_hidden_agent_terminal(
                 .into_iter()
                 .find(|session| session.session_id == terminal_id)
                 .map_or(SessionLifecycle::Closed, |session| session.lifecycle);
-            Ok::<_, kerminal_application::AppError>((lifecycle, continuity_render_text(&snapshot)))
+            Ok::<_, kerminal_core::AppError>((lifecycle, continuity_render_text(&snapshot)))
         })
         .await?;
     Ok((lifecycle, text))

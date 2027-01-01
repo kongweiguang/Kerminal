@@ -36,10 +36,7 @@ ignore-transitive-dependencies = false
 
 # The workspace's own crates and the root project use the same GPL version, allowed by name;
 # GPL is not added to the global acceptance set for third-party dependencies.
-[kerminal-domain]
-accepted = ["GPL-3.0-or-later"]
-
-[kerminal-application]
+[kerminal-core]
 accepted = ["GPL-3.0-or-later"]
 
 [kerminal-terminal]

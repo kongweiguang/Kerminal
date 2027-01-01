@@ -2,12 +2,12 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::agents::{AgentResumeCapability, AgentSessionView};
-use kerminal_domain::agents::{
+use kerminal_core::agents::{AgentResumeCapability, AgentSessionView};
+use kerminal_core::model::agents::{
     AgentLaunchPermissionMode, AgentLauncherKey, AgentProvider, AgentSessionLaunch,
     AgentSessionScope, AgentSessionStatus,
 };
-use kerminal_domain::sessions::SessionLifecycle;
+use kerminal_core::model::sessions::SessionLifecycle;
 
 /// Selects in order: main's exact running session, resumable history, then falls back toward older permission history in the safe direction.
 ///
@@ -103,7 +103,7 @@ fn is_restorable(view: &AgentSessionView) -> bool {
 ///
 /// @author kongweiguang
 fn session_matches_launcher(
-    session: &kerminal_domain::agents::AgentSession,
+    session: &kerminal_core::model::agents::AgentSession,
     requested: &AgentLauncherKey,
     legacy_custom_launch_matches: &impl Fn(&AgentSessionLaunch) -> bool,
 ) -> bool {

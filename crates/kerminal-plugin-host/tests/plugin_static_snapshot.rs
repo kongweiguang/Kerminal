@@ -1,7 +1,7 @@
 //! Snapshot of offline plugins should not trigger any startup states or operations that are pending activation.
 //! @author kongweiguang
 
-use kerminal_domain::plugins::{PluginId, PluginSource, PluginVersion};
+use kerminal_core::model::plugins::{PluginId, PluginSource, PluginVersion};
 use kerminal_plugin_host::{
     boot::{BootPackageError, BootPackageValidator},
     layout,

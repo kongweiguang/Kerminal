@@ -10,16 +10,16 @@ use std::{
     },
 };
 
-use kerminal_application::sessions::{UiInputProjection, UiSessionBinding, UiTerminalInputRequest};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::SessionId,
     sessions::{SessionOwner, TerminalSize},
 };
+use kerminal_core::sessions::{UiInputProjection, UiSessionBinding, UiTerminalInputRequest};
 use kerminal_terminal::input::TerminalInputEvent;
 
 use super::command_line_projection::CommandLineInputTicket;
 use super::command_suggestions::TerminalSuggestionAcceptance;
-use kerminal_domain::commands::SuggestionQueryMode;
+use kerminal_core::model::commands::SuggestionQueryMode;
 
 const MAX_WHEEL_BATCH_EVENTS: usize = 256;
 const MAX_WHEEL_BATCH_BYTES: usize = 8 * 1024;

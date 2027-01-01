@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::TestAppContext;
-use kerminal_domain::connections::{RemoteProtocol, SshHostKeyPolicy};
+use kerminal_core::model::connections::{RemoteProtocol, SshHostKeyPolicy};
 
 use super::connections_editor_dirty_tests::{fixture, update_panel};
 

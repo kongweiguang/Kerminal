@@ -8,7 +8,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Subscription, Window,
     component::input::{InputEvent, TextareaState},
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError, ApplicationTaskExecutor, PublicErrorCode,
     configuration_sync::{ConfigurationSyncService, SyncRunReport},
     connections::credentials::{VaultKeyAvailability, VaultKeyDocument, VaultKeyManagementService},

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     preferences::{MAX_THEME_IMPORT_BYTES, settings::CustomTerminalColorScheme},
 };

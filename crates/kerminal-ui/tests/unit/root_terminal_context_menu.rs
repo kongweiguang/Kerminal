@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 
 use crate::features::workspace_panes::WorkspacePaneEvent;
 use crate::root::terminal_context_menu::{
@@ -17,7 +17,7 @@ use crate::root::terminal_context_menu::{
     workspace_pane_event_for_menu_action,
 };
 use crate::terminal_interaction::TerminalRightClickAction;
-use kerminal_domain::workspace::SplitDirection;
+use kerminal_core::model::workspace::SplitDirection;
 use kerminal_terminal::{input::encode_input, snapshot::TerminalModes};
 
 /// Created a stable UI owner sample; random opaque IDs are used to avoid any dependencies on production naming conventions during testing.

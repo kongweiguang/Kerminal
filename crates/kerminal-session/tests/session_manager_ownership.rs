@@ -10,14 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kerminal_application::AppResult;
-use kerminal_application::sessions::{
+use kerminal_core::AppResult;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, TerminalSize,
+};
+use kerminal_core::sessions::{
     CreateSessionRequest, SessionOpenCleanupOwner, SessionService, SessionTransport,
     SessionTransportControl, SessionTransportFactory, SessionTransportOpenError,
-};
-use kerminal_domain::identity::SessionId;
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionOwner, SessionTarget, TerminalSize,
 };
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::sync::{Notify, oneshot};
@@ -44,7 +44,7 @@ impl SessionTransportControl for TestControl {
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
         if self.close_calls.fetch_add(1, Ordering::AcqRel) == 0 {
             self.first_close.notify_one();
-            return Err(kerminal_application::AppError::infrastructure(
+            return Err(kerminal_core::AppError::infrastructure(
                 "test cleanup fails once to exercise manager retry",
             ));
         }
@@ -95,7 +95,7 @@ impl SessionTransportFactory for DelayedFactory {
             reader: Box::pin(tokio::io::empty()),
             writer: Box::pin(tokio::io::sink()),
             control: self.control.clone(),
-            shell_dialect: kerminal_domain::connections::RemoteShellDialect::Unknown,
+            shell_dialect: kerminal_core::model::connections::RemoteShellDialect::Unknown,
             process_id: None,
             shell_integration_enabled: false,
             shell_editing_nonce: None,
@@ -116,7 +116,7 @@ impl SessionTransportFactory for RejectFactory {
         _size: TerminalSize,
         _cancel: CancellationToken,
     ) -> Result<SessionTransport, SessionTransportOpenError> {
-        Err(kerminal_application::AppError::unsupported("默认测试 factory 不应被调用").into())
+        Err(kerminal_core::AppError::unsupported("默认测试 factory 不应被调用").into())
     }
 }
 
@@ -131,7 +131,7 @@ impl SessionOpenCleanupOwner for FailOnceOpenCleanupOwner {
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
         if self.close_calls.fetch_add(1, Ordering::AcqRel) == 0 {
-            Err(kerminal_application::AppError::infrastructure(
+            Err(kerminal_core::AppError::infrastructure(
                 "test open cleanup fails once",
             ))
         } else {
@@ -175,7 +175,7 @@ impl SessionTransportFactory for FailOnceThenOpenFactory {
         if self.open_calls.fetch_add(1, Ordering::AcqRel) == 0 {
             let cleanup: Arc<dyn SessionOpenCleanupOwner> = self.cleanup.clone();
             return Err(SessionTransportOpenError::with_cleanup(
-                kerminal_application::AppError::infrastructure("test first open failed"),
+                kerminal_core::AppError::infrastructure("test first open failed"),
                 cleanup,
             ));
         }
@@ -184,7 +184,7 @@ impl SessionTransportFactory for FailOnceThenOpenFactory {
             reader: Box::pin(tokio::io::empty()),
             writer: Box::pin(tokio::io::sink()),
             control: self.control.clone(),
-            shell_dialect: kerminal_domain::connections::RemoteShellDialect::Unknown,
+            shell_dialect: kerminal_core::model::connections::RemoteShellDialect::Unknown,
             process_id: None,
             shell_integration_enabled: false,
             shell_editing_nonce: None,
@@ -209,7 +209,7 @@ impl SessionTransportFactory for FailedOpenFactory {
     ) -> Result<SessionTransport, SessionTransportOpenError> {
         let cleanup: Arc<dyn SessionOpenCleanupOwner> = self.cleanup.clone();
         Err(SessionTransportOpenError::with_cleanup(
-            kerminal_application::AppError::infrastructure("test factory open failed"),
+            kerminal_core::AppError::infrastructure("test factory open failed"),
             cleanup,
         ))
     }
@@ -265,7 +265,7 @@ async fn published_id_conflicts_while_live_and_after_close_before_provider_open(
         error
             .expect_err("live session ID must conflict")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert_eq!(
         open_calls.load(Ordering::Acquire),
@@ -287,7 +287,7 @@ async fn published_id_conflicts_while_live_and_after_close_before_provider_open(
         error
             .expect_err("published ID remains unavailable after close")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert_eq!(
         open_calls.load(Ordering::Acquire),
@@ -347,7 +347,7 @@ async fn failed_open_with_completed_cleanup_can_retry_same_id() {
         first
             .expect_err("first provider open fails after owner cleanup succeeds")
             .public_code(),
-        kerminal_application::PublicErrorCode::Infrastructure
+        kerminal_core::PublicErrorCode::Infrastructure
     );
     assert_eq!(cleanup_calls.load(Ordering::Acquire), 1);
     assert_eq!(open_calls.load(Ordering::Acquire), 1);
@@ -420,7 +420,7 @@ async fn concurrent_preallocated_id_opens_provider_once() {
         duplicate
             .expect_err("creating ID must conflict before provider open")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert_eq!(open_calls.load(Ordering::Acquire), 1);
 
@@ -568,7 +568,7 @@ async fn next_create_retries_pending_open_cleanup_before_acquiring_capacity() {
         .expect_err("open failure must be reported even while cleanup is retained");
     assert_eq!(
         first.public_code(),
-        kerminal_application::PublicErrorCode::Infrastructure
+        kerminal_core::PublicErrorCode::Infrastructure
     );
     assert_eq!(cleanup_calls.load(Ordering::Acquire), 1);
 
@@ -660,7 +660,7 @@ async fn late_failed_open_after_cancellation_keeps_cleanup_owner() {
         .expect_err("cancelled create is not reported successful");
     assert_eq!(
         cancelled.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
 
     let duplicate_while_opening = manager
@@ -684,7 +684,7 @@ async fn late_failed_open_after_cancellation_keeps_cleanup_owner() {
         duplicate_while_opening
             .expect_err("cancelled provider still owns the reserved ID")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     release_sender.send(()).expect("release factory");
     tokio::time::timeout(Duration::from_secs(3), async {
@@ -716,7 +716,7 @@ async fn late_failed_open_after_cancellation_keeps_cleanup_owner() {
         duplicate_while_cleanup_pending
             .expect_err("pending cleanup owner retains the reserved ID")
             .public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert_eq!(
         cleanup_calls.load(Ordering::Acquire),
@@ -756,7 +756,7 @@ impl SessionTransportFactory for LateFailedOpenFactory {
         }
         let cleanup: Arc<dyn SessionOpenCleanupOwner> = self.cleanup.clone();
         Err(SessionTransportOpenError::with_cleanup(
-            kerminal_application::AppError::infrastructure("late fake open failed"),
+            kerminal_core::AppError::infrastructure("late fake open failed"),
             cleanup,
         ))
     }

@@ -6,14 +6,14 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
 use gpui_kit::{TestAppContext, VisualTestContext};
-use kerminal_application::{
+use kerminal_core::model::files::{
+    BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FilePreview, FileRevision,
+    LineEnding, TextDocument, WriteTextRequest, WriteTextResult,
+};
+use kerminal_core::{
     ApplicationTaskExecutor,
     files::{FileAccessProvider, FileBookmarkRepository, FileService, editor::FileEditorService},
     workspace::{WorkspaceFileSource, WorkspaceSessionDocument, WorkspaceSessionRevision},
-};
-use kerminal_domain::files::{
-    BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FilePreview, FileRevision,
-    LineEnding, TextDocument, WriteTextRequest, WriteTextResult,
 };
 use tokio::runtime::{Builder, Runtime};
 

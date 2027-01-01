@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, ExternalPaths, Window};
-use kerminal_application::connections::rdp_session::RdpInputCommand;
+use kerminal_core::connections::rdp_session::RdpInputCommand;
 
 use super::{RdpSessionView, map_pointer};
 

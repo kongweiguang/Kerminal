@@ -4,7 +4,7 @@
 
 use std::{fs, path::Path};
 
-use kerminal_application::{PublicErrorCode, commands::SnippetTransferFileConfirmation};
+use kerminal_core::{PublicErrorCode, commands::SnippetTransferFileConfirmation};
 use tempfile::tempdir;
 
 use super::{

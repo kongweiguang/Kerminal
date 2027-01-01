@@ -19,7 +19,7 @@ use gpui_kit::{
     TitlebarOptions, TouchPhase, WindowBackgroundAppearance, WindowOptions, component::TitleBar,
     point,
 };
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     InterfaceDensity, TerminalKeywordHighlightMatchMode, TerminalKeywordHighlightRule, ThemeMode,
 };
 use kerminal_ui::{RootView, SettingsAcceptanceState};
@@ -941,7 +941,7 @@ async fn capture_settings(
 /// @author kongweiguang
 async fn load_persisted_settings(
     services: &kerminal_ui::AppServices,
-) -> kerminal_application::AppResult<kerminal_application::preferences::VersionedSettings> {
+) -> kerminal_core::AppResult<kerminal_core::preferences::VersionedSettings> {
     let preferences = services.preferences.clone();
     services
         .executor
@@ -956,7 +956,7 @@ async fn load_persisted_settings(
 async fn load_persisted_settings_with_timeout(
     services: &kerminal_ui::AppServices,
     timeout: Duration,
-) -> kerminal_application::AppResult<kerminal_application::preferences::VersionedSettings> {
+) -> kerminal_core::AppResult<kerminal_core::preferences::VersionedSettings> {
     let preferences = services.preferences.clone();
     services
         .executor
@@ -964,7 +964,7 @@ async fn load_persisted_settings_with_timeout(
             tokio::time::timeout(timeout, preferences.load_settings())
                 .await
                 .map_err(|source| {
-                    kerminal_application::AppError::infrastructure_with_source(
+                    kerminal_core::AppError::infrastructure_with_source(
                         "Settings acceptance readback timed out",
                         source,
                     )

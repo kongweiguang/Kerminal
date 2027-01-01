@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::recovery_text::{localized_app_error, read_recovery_preferences};
-use kerminal_application::{
+use kerminal_core::{
     AppError,
     data_migration::{DataMigrationInspection, DataMigrationOutcome, DataMigrationReport},
 };
@@ -158,7 +158,7 @@ fn recovery_data_state(
     });
     let pre_mutation_conflict = recovery_state
         .is_some_and(|state| !state.mutation_attempted && !state.backup_attempted)
-        && error.public_code() == kerminal_application::PublicErrorCode::Conflict;
+        && error.public_code() == kerminal_core::PublicErrorCode::Conflict;
     let confirmed_untouched = !mutation_evidence
         && !artifact_present
         && ((state.read_only_failure && !state.mutation_attempted && !state.backup_attempted)

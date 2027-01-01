@@ -11,7 +11,7 @@ mod configuration;
 mod lifecycle;
 mod synchronization;
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     agents::AgentService,
     mcp_runtime::{McpRuntimeControl, McpRuntimeSnapshot, McpRuntimeState, McpTokenStore},
@@ -96,9 +96,9 @@ impl McpRuntimeController {
             settings: StdRwLock::new(McpSettings {
                 port: config.bind_address().port(),
                 bind_mode: if config.bind_address().ip() == std::net::Ipv4Addr::UNSPECIFIED {
-                    kerminal_application::preferences::settings::McpBindMode::Lan
+                    kerminal_core::preferences::settings::McpBindMode::Lan
                 } else {
-                    kerminal_application::preferences::settings::McpBindMode::Loopback
+                    kerminal_core::preferences::settings::McpBindMode::Loopback
                 },
                 token_ref: None,
                 auto_start: false,
@@ -142,7 +142,7 @@ impl McpRuntimeController {
     /// @author kongweiguang
     pub fn set_plugin_runtime(
         &self,
-        plugin_runtime: Arc<kerminal_application::plugin_runtime::PluginRuntimeService>,
+        plugin_runtime: Arc<kerminal_core::plugin_runtime::PluginRuntimeService>,
         locale: impl Into<String>,
     ) {
         self.services.set_plugin_runtime(plugin_runtime, locale);
@@ -161,10 +161,10 @@ impl McpRuntimeController {
     /// the listener's real state are shown separately.
     fn set_config(&self, settings: McpSettings) -> AppResult<()> {
         let ip = match settings.bind_mode {
-            kerminal_application::preferences::settings::McpBindMode::Loopback => {
+            kerminal_core::preferences::settings::McpBindMode::Loopback => {
                 std::net::Ipv4Addr::LOCALHOST
             }
-            kerminal_application::preferences::settings::McpBindMode::Lan => {
+            kerminal_core::preferences::settings::McpBindMode::Lan => {
                 std::net::Ipv4Addr::UNSPECIFIED
             }
         };

@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::ToolRailToolId;
+use kerminal_core::preferences::ToolRailToolId;
 
 const BODY_FIXED_WIDTH: f32 = 64.0;
 const BODY_HORIZONTAL_PADDING: f32 = 8.0;

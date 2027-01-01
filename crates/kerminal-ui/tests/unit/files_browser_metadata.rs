@@ -95,13 +95,13 @@ fn endpoint_timestamp_units_project_the_same_local_time() {
         Some("1700000000123456789"),
     );
     let remote = entry(
-        FileEndpoint::remote(kerminal_domain::identity::HostId::new(), "/sample.txt").unwrap(),
+        FileEndpoint::remote(kerminal_core::model::identity::HostId::new(), "/sample.txt").unwrap(),
         Some("1700000000123456789"),
     );
     let container = entry(
         FileEndpoint::Container {
             host_id: None,
-            runtime: kerminal_domain::files::ContainerRuntime::Docker,
+            runtime: kerminal_core::model::files::ContainerRuntime::Docker,
             container_id: "test-container".to_owned(),
             path: RemotePath::parse_container("/sample.txt").unwrap(),
         },
@@ -169,7 +169,7 @@ fn invalid_or_out_of_range_metadata_never_fabricates_a_date() {
 /// @author kongweiguang
 #[test]
 fn symbolic_permissions_show_entry_type_and_special_bits() {
-    use kerminal_domain::files::FileEntryKind;
+    use kerminal_core::model::files::FileEntryKind;
 
     assert_eq!(
         crate::features::files::permissions::format_posix_mode(FileEntryKind::Directory, 0o755),

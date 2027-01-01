@@ -6,7 +6,7 @@ use gpui_kit::{
     AppContext as _, Context, Entity, Subscription, Window,
     component::input::{InputEvent, InputState},
 };
-use kerminal_domain::files::{FileEndpoint, FileEntry, FileEntryKind};
+use kerminal_core::model::files::{FileEndpoint, FileEntry, FileEntryKind};
 
 pub(super) mod mode;
 
@@ -345,8 +345,8 @@ impl super::FilesPane {
                         Err(error) => {
                             if matches!(
                                 error.public_code(),
-                                kerminal_application::PublicErrorCode::Unsupported
-                                    | kerminal_application::PublicErrorCode::CapabilityNotSupported
+                                kerminal_core::PublicErrorCode::Unsupported
+                                    | kerminal_core::PublicErrorCode::CapabilityNotSupported
                             ) {
                                 pane.permissions.mark_unsupported(endpoint.clone());
                             }

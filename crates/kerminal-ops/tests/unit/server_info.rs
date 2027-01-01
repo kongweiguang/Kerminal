@@ -12,8 +12,8 @@ use super::probes::{
     section_exit_code,
 };
 use super::*;
-use kerminal_application::diagnostics::{DiagnosticUnavailableReason, RuntimeGpuHealth};
-use kerminal_domain::operations::{NetworkCounterSnapshot, ServerInfoProbeFailure};
+use kerminal_core::diagnostics::{DiagnosticUnavailableReason, RuntimeGpuHealth};
+use kerminal_core::model::operations::{NetworkCounterSnapshot, ServerInfoProbeFailure};
 
 /// This device supports one-time collection of thinly packaged data (for testing purposes only. The driver process is divided into two stages: `LocalSystemSampler`).
 ///

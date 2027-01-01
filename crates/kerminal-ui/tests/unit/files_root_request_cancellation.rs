@@ -8,16 +8,14 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult, ApplicationTaskExecutor, files::FileAccessProvider,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         DeleteTargetKind, DirectoryListing, FileEndpoint, FilePreview, TextDocument,
         WriteTextRequest, WriteTextResult,
     },
     identity::HostId,
 };
+use kerminal_core::{AppError, AppResult, ApplicationTaskExecutor, files::FileAccessProvider};
 use tokio::sync::mpsc;
 use tokio::time::{Duration, timeout};
 use tokio_util::sync::CancellationToken;
@@ -192,7 +190,7 @@ fn assert_cancelled(result: AppResult<DirectoryListing>) {
     };
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
 }
 

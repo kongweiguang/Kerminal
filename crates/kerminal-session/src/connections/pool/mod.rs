@@ -17,16 +17,16 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{ConnectionCapabilities, HostConnectionProfile, RemoteProtocol},
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         ConnectionIntent, HostConnectionRepository, RemoteConnectionActivity,
         RemoteConnectionLease, RemoteConnectionService,
     },
-};
-use kerminal_domain::{
-    connections::{ConnectionCapabilities, HostConnectionProfile, RemoteProtocol},
-    identity::HostId,
 };
 use tokio::{
     sync::{Mutex as AsyncMutex, Semaphore, TryAcquireError, watch},

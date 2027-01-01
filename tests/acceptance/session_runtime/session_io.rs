@@ -8,13 +8,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kerminal_application::sessions::{
-    CreateSessionRequest, PlainTextSnapshotRequest, SessionService,
-};
-use kerminal_domain::identity::SessionId;
-use kerminal_domain::sessions::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::model::sessions::{
     LocalSessionTarget, SessionInfo, SessionOwner, SessionTarget, TerminalSize,
 };
+use kerminal_core::sessions::{CreateSessionRequest, PlainTextSnapshotRequest, SessionService};
 use tokio::time::{Instant as TokioInstant, sleep};
 use uuid::Uuid;
 

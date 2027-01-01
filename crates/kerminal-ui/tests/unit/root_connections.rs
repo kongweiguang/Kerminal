@@ -6,7 +6,19 @@ use std::{cell::Cell, collections::BTreeMap, ffi::OsString, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
 use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol},
+    files::FileEndpoint,
+    identity::{HostId, PaneId, SessionId, TabId},
+    operations::{ContainerRuntime, ContainerTarget},
+    preferences::ConfigRevision,
+    sessions::{
+        ContainerSessionTarget, LocalSessionTarget, SerialSessionTarget, SessionTarget,
+        SshInitialCommand, SshSessionTarget, TelnetSessionTarget, TerminalSize,
+    },
+    workspace::TerminalLayoutNode,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::management::{
         HostAuthenticationMode, HostDocumentRevision, HostDraft, HostGroupDeletionReceipt,
@@ -22,18 +34,6 @@ use kerminal_application::{
         WorkspacePinnedContainer, WorkspaceSessionDocument, WorkspaceSessionPane,
         WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol},
-    files::FileEndpoint,
-    identity::{HostId, PaneId, SessionId, TabId},
-    operations::{ContainerRuntime, ContainerTarget},
-    preferences::ConfigRevision,
-    sessions::{
-        ContainerSessionTarget, LocalSessionTarget, SerialSessionTarget, SessionTarget,
-        SshInitialCommand, SshSessionTarget, TelnetSessionTarget, TerminalSize,
-    },
-    workspace::TerminalLayoutNode,
 };
 use tokio_util::sync::CancellationToken;
 

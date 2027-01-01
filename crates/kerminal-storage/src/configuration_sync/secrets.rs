@@ -17,7 +17,7 @@ use chacha20poly1305::{
     XChaCha20Poly1305, XNonce,
     aead::{Aead, KeyInit, Payload},
 };
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 

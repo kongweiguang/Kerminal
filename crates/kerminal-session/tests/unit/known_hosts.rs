@@ -2,9 +2,9 @@
 //
 // @author kongweiguang
 
-use kerminal_application::connections::{HostKeyIdentity, HostKeyStatus, KnownHostsRepository};
-use kerminal_application::{AppResult, PublicErrorCode};
-use kerminal_domain::connections::HostEndpoint;
+use kerminal_core::connections::{HostKeyIdentity, HostKeyStatus, KnownHostsRepository};
+use kerminal_core::model::connections::HostEndpoint;
+use kerminal_core::{AppResult, PublicErrorCode};
 use russh::keys::{HashAlg, ssh_key::PublicKey};
 use tempfile::tempdir;
 

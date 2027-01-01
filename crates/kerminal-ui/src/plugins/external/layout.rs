@@ -37,7 +37,7 @@ use gpui_kit::{
     prelude::*,
     px, rems, size, white,
 };
-use kerminal_application::external_contributions::PreparedPlugin;
+use kerminal_core::external_contributions::PreparedPlugin;
 use kerminal_plugin_protocol::{
     native::{
         Appearance, ButtonVariant, Gap, NativeNode, NativeNodeKind, PickerMode, QR_QUIET_ZONE,
@@ -232,7 +232,7 @@ impl NativeRenderer {
         query: CollectionQuery,
         ticket: PageTicket,
         expected: Option<u64>,
-        result: kerminal_application::AppResult<super::runtime::RuntimeReply>,
+        result: kerminal_core::AppResult<super::runtime::RuntimeReply>,
         cx: &mut Context<Self>,
     ) {
         if self.process_generation != expected {
@@ -240,14 +240,12 @@ impl NativeRenderer {
         }
         let result = result.and_then(|reply| {
             if Some(reply.process_generation) != expected {
-                return Err(kerminal_application::AppError::conflict(
-                    "插件进程代次已改变",
-                ));
+                return Err(kerminal_core::AppError::conflict("插件进程代次已改变"));
             }
             let page: ViewFetchResult = serde_json::from_value(reply.value)
-                .map_err(|_| kerminal_application::AppError::invalid("插件分页返回无效"))?;
+                .map_err(|_| kerminal_core::AppError::invalid("插件分页返回无效"))?;
             let total = usize::try_from(page.total)
-                .map_err(|_| kerminal_application::AppError::invalid("插件分页总数无效"))?;
+                .map_err(|_| kerminal_core::AppError::invalid("插件分页总数无效"))?;
             Ok((total, page.rows))
         });
         match result {

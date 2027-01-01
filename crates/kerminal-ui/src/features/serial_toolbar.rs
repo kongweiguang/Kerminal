@@ -16,7 +16,7 @@ use gpui_kit::{
     prelude::*,
     rems,
 };
-use kerminal_domain::sessions::{SerialDisplayOptions, SerialLineControl, SerialLineEnding};
+use kerminal_core::model::sessions::{SerialDisplayOptions, SerialLineControl, SerialLineEnding};
 
 use crate::theme::ThemeTokens;
 

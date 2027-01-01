@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::platform::window_state::WindowRect;
+use kerminal_core::platform::window_state::WindowRect;
 use kerminal_ui::window_state::restore_rect_for_displays;
 
 /// When restoring from a removed screen, the window size will be adjusted to fit on the main screen, and the window will be centered within the operable area.

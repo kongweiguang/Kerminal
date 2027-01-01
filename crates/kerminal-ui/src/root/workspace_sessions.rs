@@ -5,7 +5,18 @@
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
 use gpui_kit::{AppContext as _, Context, SharedString};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::RemoteProtocol,
+    files::ContainerRuntime,
+    identity::{PaneId, TabId},
+    operations::{ContainerTarget, TmuxTarget},
+    sessions::{
+        ContainerSessionTarget, LocalSessionTarget, SessionTarget, SshInitialCommand,
+        SshSessionTarget, TelnetSessionTarget, TerminalSize,
+    },
+    workspace::TerminalLayoutNode,
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{
         host_types::{PluginHostOpenIntent, PluginHostService},
@@ -18,17 +29,6 @@ use kerminal_application::{
         WorkspaceSessionTab, WorkspaceTargetRef, WorkspaceTargetUnavailableReason,
         WorkspaceTmuxBinding,
     },
-};
-use kerminal_domain::{
-    connections::RemoteProtocol,
-    files::ContainerRuntime,
-    identity::{PaneId, TabId},
-    operations::{ContainerTarget, TmuxTarget},
-    sessions::{
-        ContainerSessionTarget, LocalSessionTarget, SessionTarget, SshInitialCommand,
-        SshSessionTarget, TelnetSessionTarget, TerminalSize,
-    },
-    workspace::TerminalLayoutNode,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -1539,7 +1539,7 @@ async fn resolve_workspace_target(
             let profile_id = profile_id.as_deref().or(pane.profile_id.as_deref());
             let mut target = if let Some(profile_id) = profile_id {
                 let host_id =
-                    kerminal_domain::identity::HostId::parse(profile_id).map_err(|_| {
+                    kerminal_core::model::identity::HostId::parse(profile_id).map_err(|_| {
                         (
                             WorkspaceRestoreFailure::MissingTarget,
                             AppError::invalid("本地 Profile ID 无效"),
@@ -1656,7 +1656,7 @@ async fn resolve_workspace_target(
 /// @author kongweiguang
 async fn resolve_workspace_plugin_host_target(
     plugin_hosts: Option<&PluginHostService>,
-    host_id: &kerminal_domain::identity::HostId,
+    host_id: &kerminal_core::model::identity::HostId,
     cancel: &CancellationToken,
 ) -> Result<SessionTarget, (WorkspaceRestoreFailure, AppError)> {
     let Some(plugin_hosts) = plugin_hosts else {
@@ -1688,11 +1688,9 @@ async fn resolve_workspace_plugin_host_target(
 /// Read connection configurations precisely based on HostId. If no connection services or entries are found, other hosts will not be scanned/selected for consideration.
 async fn load_workspace_host(
     hosts: Option<&HostManagementService>,
-    host_id: &kerminal_domain::identity::HostId,
-) -> Result<
-    kerminal_application::connections::management::ManagedHost,
-    (WorkspaceRestoreFailure, AppError),
-> {
+    host_id: &kerminal_core::model::identity::HostId,
+) -> Result<kerminal_core::connections::management::ManagedHost, (WorkspaceRestoreFailure, AppError)>
+{
     let Some(hosts) = hosts else {
         return Err((
             WorkspaceRestoreFailure::MissingTarget,

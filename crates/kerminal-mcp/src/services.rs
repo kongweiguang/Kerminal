@@ -7,7 +7,8 @@ use std::{
     sync::{Arc, RwLock as StdRwLock},
 };
 
-use kerminal_application::{
+use kerminal_core::model::identity::AgentSessionId;
+use kerminal_core::{
     AppError, AppResult,
     agents::AgentService,
     commands::CommandsService,
@@ -23,7 +24,6 @@ use kerminal_application::{
     sessions::SessionService,
     transfers::TransferService,
 };
-use kerminal_domain::identity::AgentSessionId;
 use tokio_util::sync::CancellationToken;
 
 /// Dynamically mounted external plugin runtime and locale, so `McpServices` can reuse the same
@@ -278,10 +278,10 @@ impl McpServices {
 
     /// Require Agent capability to be wired by the desktop composition root, avoiding silently
     /// degrading into an Agent-less runtime.
-    pub(crate) fn agent_service(&self) -> kerminal_application::AppResult<&dyn AgentService> {
+    pub(crate) fn agent_service(&self) -> kerminal_core::AppResult<&dyn AgentService> {
         self.agents
             .as_deref()
-            .ok_or_else(|| kerminal_application::AppError::unsupported("Agent runtime unavailable"))
+            .ok_or_else(|| kerminal_core::AppError::unsupported("Agent runtime unavailable"))
     }
 
     /// Require the SSH connection use case to be wired by the composition root; tools are

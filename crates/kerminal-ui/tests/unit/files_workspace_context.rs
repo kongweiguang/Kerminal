@@ -8,17 +8,17 @@ use std::sync::{
 };
 
 use gpui_kit::{MouseButton, TestAppContext, px, size};
-use kerminal_application::transfers::{
-    InMemoryTransferRecoveryRepository, SftpTransferPolicyStore, TransferBackend,
-    TransferExecutionContext, TransferExecutionError, TransferExecutionResult, TransferOrigin,
-    TransferQueryScope, TransferQueueOptions, TransferRecoveryInspection, TransferRecoveryPage,
-    TransferRecoveryRecord, TransferRecoveryRepository, TransferService,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         ConflictPolicy, ContainerRuntime, FileEndpoint, RemotePath, TransferKind, TransferRequest,
     },
     identity::{HostId, TabId, TransferId},
+};
+use kerminal_core::transfers::{
+    InMemoryTransferRecoveryRepository, SftpTransferPolicyStore, TransferBackend,
+    TransferExecutionContext, TransferExecutionError, TransferExecutionResult, TransferOrigin,
+    TransferQueryScope, TransferQueueOptions, TransferRecoveryInspection, TransferRecoveryPage,
+    TransferRecoveryRecord, TransferRecoveryRepository, TransferService,
 };
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -36,7 +36,7 @@ fn file_workspace_preserves_same_filesystem_and_invalidates_cross_host(app: &mut
     let item = support::remote_entry(
         &directory,
         "selected",
-        kerminal_domain::files::FileEntryKind::File,
+        kerminal_core::model::files::FileEntryKind::File,
     );
     let fixture = support::entity_fixture(app, directory.clone(), move |pane| {
         pane.compact_layout = true;
@@ -482,7 +482,7 @@ fn browser_snapshot_handoff_preserves_listing_selection_and_scroll(app: &mut Tes
     let entry = support::remote_entry(
         &directory,
         "selected",
-        kerminal_domain::files::FileEntryKind::File,
+        kerminal_core::model::files::FileEntryKind::File,
     );
     let source = support::entity_fixture(app, directory.clone(), move |pane| {
         pane.compact_layout = true;
@@ -607,12 +607,12 @@ fn loaded_tree_snapshot_rebuilds_without_sharing_widget_or_requests(app: &mut Te
     let folder = support::remote_entry(
         &directory,
         "folder",
-        kerminal_domain::files::FileEntryKind::Directory,
+        kerminal_core::model::files::FileEntryKind::Directory,
     );
     let child = support::remote_entry(
         &folder.endpoint,
         "child",
-        kerminal_domain::files::FileEntryKind::File,
+        kerminal_core::model::files::FileEntryKind::File,
     );
     let source_folder = folder.clone();
     let source = support::entity_fixture(app, directory.clone(), move |pane| {
@@ -638,7 +638,7 @@ fn loaded_tree_snapshot_rebuilds_without_sharing_widget_or_requests(app: &mut Te
                 7,
                 request_id,
                 true,
-                Ok(kerminal_domain::files::DirectoryListing {
+                Ok(kerminal_core::model::files::DirectoryListing {
                     directory: folder.endpoint.clone(),
                     entries: vec![child.clone()]
                 })
@@ -745,17 +745,17 @@ fn tree_open_entry_avoids_root_selection_pollution_and_restores_tree_snapshot(
     let folder = support::remote_entry(
         &directory,
         "sub",
-        kerminal_domain::files::FileEntryKind::Directory,
+        kerminal_core::model::files::FileEntryKind::Directory,
     );
     let root_file = support::remote_entry(
         &directory,
         "root.txt",
-        kerminal_domain::files::FileEntryKind::File,
+        kerminal_core::model::files::FileEntryKind::File,
     );
     let nested_file = support::remote_entry(
         &folder.endpoint,
         "nested.txt",
-        kerminal_domain::files::FileEntryKind::File,
+        kerminal_core::model::files::FileEntryKind::File,
     );
     let seeded_entries = vec![folder.clone(), root_file.clone()];
     let source = support::entity_fixture(app, directory.clone(), move |pane| {
@@ -780,7 +780,7 @@ fn tree_open_entry_avoids_root_selection_pollution_and_restores_tree_snapshot(
                 9,
                 request_id,
                 true,
-                Ok(kerminal_domain::files::DirectoryListing {
+                Ok(kerminal_core::model::files::DirectoryListing {
                     directory: folder.endpoint.clone(),
                     entries: vec![nested_file.clone()],
                 }),
@@ -897,7 +897,7 @@ fn workbench_name_actions_use_global_dialog(app: &mut TestAppContext) {
     let entry = support::remote_entry(
         &directory,
         "report.txt",
-        kerminal_domain::files::FileEntryKind::File,
+        kerminal_core::model::files::FileEntryKind::File,
     );
     let (_runtime, pane, _, visual) = support::window_fixture(app, directory, move |pane| {
         pane.queue_watch_started = true;
@@ -935,7 +935,7 @@ fn switching_from_all_to_current_never_flashes_clear_button_for_foreign_rows(
     app: &mut TestAppContext,
 ) {
     let directory = support::remote_endpoint(&HostId::new(), "/srv/scope-clear-guard");
-    let mut completed = kerminal_domain::files::TransferTask::queued(
+    let mut completed = kerminal_core::model::files::TransferTask::queued(
         TransferId::new(),
         TransferRequest {
             source: FileEndpoint::Local {
@@ -951,7 +951,7 @@ fn switching_from_all_to_current_never_flashes_clear_button_for_foreign_rows(
     )
     .expect("distinct test endpoints")
     .summary();
-    completed.status = kerminal_domain::files::TransferStatus::Succeeded;
+    completed.status = kerminal_core::model::files::TransferStatus::Succeeded;
 
     let (_runtime, pane, _, visual) = support::window_fixture(app, directory, move |pane| {
         pane.queue_watch_started = true;

@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use async_trait::async_trait;
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{AgentProvider, AgentProviderSession, AgentSession, AgentSessionLaunch},
     identity::AgentSessionId,
 };
@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use toml_edit::DocumentMut;
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 use crate::repository::{
     AgentProviderSessionSnapshot, AgentWorkspaceDocument, AgentWorkspaceDocumentContent,

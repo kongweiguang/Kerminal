@@ -9,8 +9,8 @@ use gpui_kit::{
     Bounds, ClipboardItem, Context, EntityInputHandler, FocusHandle, Pixels, Point, UTF16Selection,
     Window, bounds, point, px, size,
 };
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::{input::TerminalInputEvent, snapshot::TerminalCursor};
 
 use crate::{

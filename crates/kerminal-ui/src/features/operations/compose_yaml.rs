@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AppContext as _, Context, Entity, Window, component::input::EditorState};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, FilePreview},
     operations::ComposeProjectTarget,
 };

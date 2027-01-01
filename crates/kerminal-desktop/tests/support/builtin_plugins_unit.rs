@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use gpui_kit::{App, Window};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, connections::host_types::HostConfigurationCatalog, plugins::PluginRegistry,
 };
 use kerminal_storage::configuration::host_configuration_catalog;
@@ -90,7 +90,7 @@ impl ToolFactory for FixtureToolFactory {
 /// @author kongweiguang
 #[test]
 fn tool_factories_must_match_unique_extension_declarations() {
-    use kerminal_application::plugins::{
+    use kerminal_core::plugins::{
         PluginDescriptor, PluginId, PluginRegistryBuilder, ToolDescriptor, ToolId,
     };
     let provider = PluginId::new("test.provider").unwrap();

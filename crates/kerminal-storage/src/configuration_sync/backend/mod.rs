@@ -14,7 +14,7 @@ pub(crate) mod webdav;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     configuration_sync::{SyncBackendConfig, SyncBackendCredentials},
 };

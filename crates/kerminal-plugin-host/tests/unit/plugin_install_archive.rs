@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use flate2::{Compression, write::GzEncoder};
-use kerminal_application::AppError;
+use kerminal_core::AppError;
 use std::io::{Cursor, Read, Write};
 use tokio_util::sync::CancellationToken;
 

@@ -9,7 +9,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_domain::operations::{
+use kerminal_core::model::operations::{
     ComposeProjectTarget, ContainerRuntime, ContainerStatus, ContainerSummary,
 };
 

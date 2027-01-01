@@ -18,7 +18,7 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_domain::operations::{
+use kerminal_core::model::operations::{
     ComposeProjectTarget, ContainerAction, ContainerRuntime, ContainerStatus, ContainerSummary,
 };
 

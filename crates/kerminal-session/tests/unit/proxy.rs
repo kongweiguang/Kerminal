@@ -5,8 +5,8 @@
 use super::*;
 
 use async_trait::async_trait;
-use kerminal_application::connections::ResolvedCredential;
-use kerminal_domain::connections::{CredentialRef, HostEndpoint, ProxyProtocol};
+use kerminal_core::connections::ResolvedCredential;
+use kerminal_core::model::connections::{CredentialRef, HostEndpoint, ProxyProtocol};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},

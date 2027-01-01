@@ -5,8 +5,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use kerminal_application::connections::credentials::CredentialPresence;
-use kerminal_application::{AppError, AppResult, PublicErrorCode};
+use kerminal_core::connections::credentials::CredentialPresence;
+use kerminal_core::{AppError, AppResult, PublicErrorCode};
 
 /// Even if an unknown response is received during the injection into the real Vault, or if the cleanup attempt fails temporarily, it will not affect the semantics of file storage.
 struct FaultVault {

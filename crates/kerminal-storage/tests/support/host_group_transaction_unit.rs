@@ -5,9 +5,9 @@
 use std::{fs, path::Path};
 
 use crate::storage::CommitMode;
-use kerminal_application::PublicErrorCode;
-use kerminal_application::connections::management::HostDocumentRevision;
-use kerminal_domain::{
+use kerminal_core::PublicErrorCode;
+use kerminal_core::connections::management::HostDocumentRevision;
+use kerminal_core::model::{
     identity::HostId,
     preferences::{ConfigRevision, ConfigurationMode},
 };

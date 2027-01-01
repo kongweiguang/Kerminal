@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::SharedString;
-use kerminal_application::preferences::InterfaceLanguage;
+use kerminal_core::preferences::InterfaceLanguage;
 
 /// The Simplified Chinese or American English actually selected by the application.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

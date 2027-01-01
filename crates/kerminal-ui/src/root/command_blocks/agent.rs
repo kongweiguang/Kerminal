@@ -8,10 +8,8 @@ use crate::features::terminal_tools::{
     CommandBlockEvent, TerminalToolsView, command_blocks::capture_revision_matches,
 };
 use gpui_kit::{Context, Entity, Window};
-use kerminal_application::agents::{
-    AgentResumeRecoveryStatus, AgentTextPreview, SendAgentCommandRequest,
-};
-use kerminal_domain::{
+use kerminal_core::agents::{AgentResumeRecoveryStatus, AgentTextPreview, SendAgentCommandRequest};
+use kerminal_core::model::{
     agents::AgentSessionStatus,
     identity::{AgentSessionId, SessionId},
     sessions::{SessionLifecycle, SessionOwner},
@@ -611,10 +609,10 @@ fn complete_pending_send_preview(
     result: Result<
         (
             AgentTextPreview,
-            kerminal_application::agents::AgentSessionView,
+            kerminal_core::agents::AgentSessionView,
             PendingSendContext,
         ),
-        kerminal_application::AppError,
+        kerminal_core::AppError,
     >,
     cx: &mut Context<RootView>,
 ) {
@@ -792,7 +790,7 @@ fn complete_pending_send_preview(
 ///
 /// @author kongweiguang
 fn agent_view_matches_target(
-    view: &kerminal_application::agents::AgentSessionView,
+    view: &kerminal_core::agents::AgentSessionView,
     target: &CapturedAgentCommandTarget,
 ) -> bool {
     view.session.agent_session_id == target.agent_id
@@ -1256,7 +1254,7 @@ fn begin_agent_submission(
                 &result,
                 Err(error)
                     if error.public_code()
-                        == kerminal_application::PublicErrorCode::OutcomeUnknown
+                        == kerminal_core::PublicErrorCode::OutcomeUnknown
             );
             let history_outcome = if uncertain {
                 None
@@ -1327,7 +1325,7 @@ fn begin_agent_submission(
                 .to_string(),
                 Err(error)
                     if error.public_code()
-                        == kerminal_application::PublicErrorCode::OutcomeUnknown =>
+                        == kerminal_core::PublicErrorCode::OutcomeUnknown =>
                 {
                     crate::locale::text(
                         "提交结果未知；未自动重试，请先检查指定 Agent 终端",

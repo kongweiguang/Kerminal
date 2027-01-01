@@ -4,11 +4,11 @@
 
 use std::collections::BTreeSet;
 
-use kerminal_application::{AppError, AppResult, sessions::SessionFilter};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{AgentSession, AgentSessionStatus, agent_mcp_endpoint},
     sessions::{SessionLifecycle, SessionOwner},
 };
+use kerminal_core::{AppError, AppResult, sessions::SessionFilter};
 use tokio_util::sync::CancellationToken;
 
 use crate::{

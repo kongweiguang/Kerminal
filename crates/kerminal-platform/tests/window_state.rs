@@ -4,7 +4,7 @@
 
 use std::fs;
 
-use kerminal_application::platform::window_state::{
+use kerminal_core::platform::window_state::{
     HostNavigationWindowState, WindowRect, WindowStateLoad, WindowStateRepository,
     WindowStateSnapshot, WindowStateSource, WindowStateUnavailableReason,
 };

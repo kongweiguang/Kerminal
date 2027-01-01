@@ -8,7 +8,7 @@ use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement, Pixels, Point, Render, Styled,
     Window, div,
 };
-use kerminal_domain::files::{
+use kerminal_core::model::files::{
     ConflictPolicy, FileEndpoint, FileEntry, FileEntryKind, TransferKind, TransferRequest,
 };
 

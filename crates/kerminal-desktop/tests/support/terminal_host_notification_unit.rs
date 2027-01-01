@@ -4,7 +4,7 @@
 
 use super::*;
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::{
     platform::{NotificationPayload, NotificationPort},
     preferences::settings::{DesktopNotificationSettings, TerminalBellMode, TerminalSettings},
 };

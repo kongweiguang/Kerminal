@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use kerminal_application::AppResult;
+use kerminal_core::AppResult;
 use kerminal_ui::{
     AppServices,
     plugins::{

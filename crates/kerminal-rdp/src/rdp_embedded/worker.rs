@@ -11,7 +11,7 @@ use ironrdp_pdu::rdp::{autodetect::AutoDetectRequest, capability_sets::InputFlag
 use ironrdp_rdpdr::Rdpdr;
 use ironrdp_session::{ActiveStage, ActiveStageBuilder, ActiveStageOutput, image::DecodedImage};
 use ironrdp_tokio::{FramedWrite, TokioFramed};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::rdp_session::{
         RdpCloseReason, RdpCursorUpdate, RdpInputCommand, RdpSessionEvent, RdpSessionMetadata,
@@ -500,7 +500,7 @@ fn supports_fast_input(flags: InputFlags) -> bool {
 
 /// Transmission errors and protocol errors are categorized separately, making it easier for the caller to track the retry status.
 fn network_failure(error: AppError) -> (RdpCloseReason, Option<AppError>) {
-    let reason = if error.public_code() == kerminal_application::PublicErrorCode::Timeout {
+    let reason = if error.public_code() == kerminal_core::PublicErrorCode::Timeout {
         RdpCloseReason::Timeout
     } else {
         RdpCloseReason::NetworkError

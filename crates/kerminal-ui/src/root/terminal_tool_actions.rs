@@ -5,7 +5,14 @@
 use super::RootView;
 use crate::features::terminal_tools::TerminalToolsEvent;
 use gpui_kit::{Context, Entity, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::SessionId,
+    sessions::{
+        ContainerSessionTarget, LocalSessionTarget, SerialSessionTarget, SessionInfo,
+        SessionLifecycle, SessionOwner, SessionTarget, SshSessionTarget, TelnetSessionTarget,
+    },
+};
+use kerminal_core::{
     AppError,
     sessions::{
         SessionFilter, SessionService, TerminalCommandContext, UiSessionBinding,
@@ -13,15 +20,8 @@ use kerminal_application::{
         logging::{SessionLogFormat, SessionLogStartRequest, SessionLogState},
     },
 };
-use kerminal_domain::{
-    identity::SessionId,
-    sessions::{
-        ContainerSessionTarget, LocalSessionTarget, SerialSessionTarget, SessionInfo,
-        SessionLifecycle, SessionOwner, SessionTarget, SshSessionTarget, TelnetSessionTarget,
-    },
-};
 
-pub(super) use kerminal_application::sessions::broadcast::BroadcastTargetAvailability;
+pub(super) use kerminal_core::sessions::broadcast::BroadcastTargetAvailability;
 
 use crate::features::terminal_tools::TerminalToolsView;
 
@@ -211,7 +211,7 @@ pub(super) async fn validate_broadcast_start(
     sessions: &dyn SessionService,
     bindings: Vec<UiSessionBinding>,
     is_cancelled: impl Fn() -> bool + Send + Sync,
-) -> kerminal_application::AppResult<BroadcastStartValidation> {
+) -> kerminal_core::AppResult<BroadcastStartValidation> {
     if is_cancelled() {
         return Err(AppError::cancelled("广播启动已取消"));
     }
@@ -692,7 +692,7 @@ fn source_owner(
 async fn find_running_session(
     sessions: &dyn SessionService,
     session_id: &SessionId,
-) -> kerminal_application::AppResult<SessionInfo> {
+) -> kerminal_core::AppResult<SessionInfo> {
     let session = sessions
         .list(SessionFilter::default())
         .await?

@@ -9,7 +9,11 @@
 use std::{collections::BTreeSet, net::SocketAddr, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{AgentSessionId, SessionId},
+    sessions::SessionInfo,
+};
+use kerminal_core::{
     AppError, AppResult,
     plugins::{PluginRegistry, PluginRegistryBuilder},
     sessions::{
@@ -19,10 +23,6 @@ use kerminal_application::{
         TerminalCommandContext, TerminalInputEvent, TerminalPalette, TerminalSearchRequest,
         TerminalSearchResult, TerminalSelection, UiCommandLineRequest, UiSessionBinding,
     },
-};
-use kerminal_domain::{
-    identity::{AgentSessionId, SessionId},
-    sessions::SessionInfo,
 };
 use kerminal_mcp::{McpServer, McpServerConfig, McpServerHandle, McpServices};
 use rmcp::{
@@ -98,7 +98,7 @@ impl SessionService for EmptySessionService {
     async fn resize(
         &self,
         _session_id: SessionId,
-        _size: kerminal_domain::sessions::TerminalSize,
+        _size: kerminal_core::model::sessions::TerminalSize,
     ) -> AppResult<()> {
         Err(AppError::unsupported("test terminal resize"))
     }

@@ -22,7 +22,7 @@ use gpui_kit::{
 };
 
 use crate::theme::ThemeTokens;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     workspace::SplitDirection,
 };

@@ -7,17 +7,17 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol},
+    identity::HostId,
+};
+use kerminal_core::{
     AppResult,
     platform::external_launch::{
         ExternalLaunchIntent, ExternalLaunchOutcome, ExternalRoutedTarget,
         ExternalTargetClassification, ExternalTargetIdentity, ExternalTargetLease,
         ExternalTargetLeaseOwner,
     },
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol},
-    identity::HostId,
 };
 
 use super::{

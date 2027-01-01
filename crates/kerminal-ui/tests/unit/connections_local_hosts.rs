@@ -15,7 +15,12 @@ use gpui_kit::{
     AppContext as _, Entity, KeyDownEvent, Keystroke, TestAppContext, VisualTestContext, point, px,
     size,
 };
-use kerminal_application::{
+use kerminal_core::model::identity::HostId;
+use kerminal_core::model::preferences::{
+    ConfigRevision, ConfigurationMode, ConfigurationRecoveryState, TerminalProfile,
+};
+use kerminal_core::model::sessions::LocalSessionTarget;
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor, ProfileService,
     connections::management::{
         HostDocumentRevision, HostDraft, HostGroupDeletionReceipt, HostGroupDraft,
@@ -28,11 +33,6 @@ use kerminal_application::{
         VersionedProfile,
     },
 };
-use kerminal_domain::identity::HostId;
-use kerminal_domain::preferences::{
-    ConfigRevision, ConfigurationMode, ConfigurationRecoveryState, TerminalProfile,
-};
-use kerminal_domain::sessions::LocalSessionTarget;
 use std::{
     cell::RefCell,
     collections::BTreeMap,

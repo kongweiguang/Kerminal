@@ -199,7 +199,17 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{AgentSessionScope, AgentTargetBinding, AgentTargetLiveStatus},
+    commands::SuggestionQueryMode,
+    files::{ContainerRuntime, FileEndpoint},
+    identity::{HostId, PaneId, SessionId, TabId},
+    operations::{ContainerTarget, TmuxTarget},
+    preferences::ConfigurationRecoveryState,
+    sessions::{SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
+    workspace::TerminalLayoutNode,
+};
+use kerminal_core::{
     AppError,
     platform::external_launch::{ExternalActivation, ExternalLaunchOutcome},
     preferences::{
@@ -215,16 +225,6 @@ use kerminal_application::{
         WorkspacePaneMode, WorkspaceSessionPane, WorkspaceSessionSnapshot, WorkspaceSessionTab,
         WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    agents::{AgentSessionScope, AgentTargetBinding, AgentTargetLiveStatus},
-    commands::SuggestionQueryMode,
-    files::{ContainerRuntime, FileEndpoint},
-    identity::{HostId, PaneId, SessionId, TabId},
-    operations::{ContainerTarget, TmuxTarget},
-    preferences::ConfigurationRecoveryState,
-    sessions::{SessionLifecycle, SessionOwner, SessionTarget, TerminalSize},
-    workspace::TerminalLayoutNode,
 };
 use kerminal_terminal::{
     input::{InputModifiers, TerminalInputEvent},
@@ -465,7 +465,7 @@ pub struct RootView {
     _quick_open_event_subscription: Option<gpui_kit::Subscription>,
     /// MCP panel only observes and controls the desktop composition root's shared runtime owner.
     mcp_runtime_panel: Option<Entity<crate::features::mcp_runtime::McpRuntimePanel>>,
-    selected_agent_session_id: Option<kerminal_domain::identity::AgentSessionId>,
+    selected_agent_session_id: Option<kerminal_core::model::identity::AgentSessionId>,
     agent_terminal_session_id: Option<SessionId>,
     agent_terminal_snapshot: Option<RenderSnapshot>,
     agent_terminal_size: Option<TerminalSize>,
@@ -508,7 +508,7 @@ pub struct RootView {
     _split_target_picker_event_subscription: gpui_kit::Subscription,
     _agent_event_subscription: Option<gpui_kit::Subscription>,
     _updates_event_subscription: gpui_kit::Subscription,
-    workspace_session_state: Option<kerminal_application::workspace::WorkspaceSessionLoad>,
+    workspace_session_state: Option<kerminal_core::workspace::WorkspaceSessionLoad>,
     workspace_session_error: Option<SharedString>,
     /// Failed to save or verify the data as read-only. It’s important to prevent this situation from occurring, so that we can still restore the data if necessary.
     workspace_persistence_error: Option<SharedString>,
@@ -689,7 +689,7 @@ pub struct RootView {
     /// The reason for the host failure is independent of the status of regular tasks. The late receipt cannot erase the original diagnostic information required for safe exit.
     host_failure_message: Option<SharedString>,
     /// The executor only reflects the number of tasks being processed and the number of managed tasks. Clearing tasks cannot replace the host resource cleanup process.
-    application_task_snapshot: kerminal_application::executor::ApplicationTaskSnapshot,
+    application_task_snapshot: kerminal_core::executor::ApplicationTaskSnapshot,
     failed_quit_intent: Option<QuitIntent>,
     update_install_guard: UpdateInstallGuard,
     pending_update_install: Option<UpdateInstallRequest>,

@@ -7,7 +7,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::connections::{CredentialRef, HostConnectionProfile, RemoteProtocol};
+use kerminal_core::{
     AppError,
     connections::{
         CredentialResolver, HostConnectionRepository, RdpLaunchReceipt, RdpLaunchService,
@@ -18,7 +19,6 @@ use kerminal_application::{
         PluginRegistryBuilder,
     },
 };
-use kerminal_domain::connections::{CredentialRef, HostConnectionProfile, RemoteProtocol};
 use tokio_util::sync::CancellationToken;
 
 use crate::features::connections::ConnectionsEvent;

@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::updates::UpdateCandidate;
+use kerminal_core::updates::UpdateCandidate;
 
 use super::{
     UpdatePanelState, UpdatesPanel, about::APP_VERSION, about::LICENSE_SPDX, about::LICENSE_TEXT,
@@ -54,7 +54,7 @@ impl Render for UpdatesPanel {
             theme.muted
         };
         let unavailable = self.service.as_ref().is_none_or(|service| {
-            service.availability() != kerminal_application::updates::UpdateAvailability::Configured
+            service.availability() != kerminal_core::updates::UpdateAvailability::Configured
         });
 
         let mut actions = div().flex().items_center().gap_2();

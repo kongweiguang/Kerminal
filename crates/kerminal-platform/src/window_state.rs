@@ -9,7 +9,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     platform::window_state::{
         WindowRect, WindowStateLoad, WindowStateRepository, WindowStateSnapshot, WindowStateSource,
@@ -213,8 +213,7 @@ struct PersistedWindowState {
     maximized: bool,
     fullscreen: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    host_navigation:
-        Option<kerminal_application::platform::window_state::HostNavigationWindowState>,
+    host_navigation: Option<kerminal_core::platform::window_state::HostNavigationWindowState>,
 }
 
 impl From<WindowStateSnapshot> for PersistedWindowState {

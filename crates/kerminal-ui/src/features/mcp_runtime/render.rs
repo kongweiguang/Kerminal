@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::mcp_runtime::{McpRuntimeSnapshot, McpRuntimeState};
+use kerminal_core::mcp_runtime::{McpRuntimeSnapshot, McpRuntimeState};
 
 use crate::theme::ThemeTokens;
 use crate::ui_button::icon_button;

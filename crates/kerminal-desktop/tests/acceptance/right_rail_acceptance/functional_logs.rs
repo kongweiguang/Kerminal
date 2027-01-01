@@ -11,8 +11,8 @@ use std::{
 
 use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
 use gpui_kit::{AnyWindowHandle, AsyncApp, Entity, InputEvent as _};
-use kerminal_application::preferences::ThemeMode;
-use kerminal_domain::{commands::CommandHistorySource, identity::HostId};
+use kerminal_core::model::{commands::CommandHistorySource, identity::HostId};
+use kerminal_core::preferences::ThemeMode;
 use kerminal_ui::{RootView, features::commands::RightRailAcceptanceLogsSnapshot};
 
 use super::{

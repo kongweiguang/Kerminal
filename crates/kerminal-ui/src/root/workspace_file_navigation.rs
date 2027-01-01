@@ -3,17 +3,17 @@
 //! @author kongweiguang
 
 use gpui_kit::{AppContext as _, Context, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{ContainerRuntime, FileEndpoint},
+    identity::TabId,
+};
+use kerminal_core::{
     AppError, AppResult,
     platform::external_launch::ExternalTargetLease,
     workspace::{
         WorkspaceContainerRuntime, WorkspaceFileAccess, WorkspaceFileSource, WorkspaceSessionTab,
         WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    files::{ContainerRuntime, FileEndpoint},
-    identity::TabId,
 };
 
 use crate::features::{

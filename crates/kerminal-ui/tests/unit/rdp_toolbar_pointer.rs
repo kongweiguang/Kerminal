@@ -251,7 +251,7 @@ fn rdp_display_menu_selects_fixed_adaptive_and_local_scale(app: &mut TestAppCont
 /// Two Windows combos produce extended-Win and plain-letter scancodes through the actual menu and release in reverse order.
 #[gpui_kit::test]
 fn rdp_shortcuts_menu_sends_windows_combinations(app: &mut TestAppContext) {
-    use kerminal_application::connections::rdp_session::RdpScancodeKind;
+    use kerminal_core::connections::rdp_session::RdpScancodeKind;
     let (_runtime, view, visual, _) = mount(app, false);
     let commands = Arc::new(Mutex::new(Vec::new()));
     visual.update(|_, app| {

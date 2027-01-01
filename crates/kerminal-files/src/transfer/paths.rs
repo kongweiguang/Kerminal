@@ -13,11 +13,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, FileEntryKind},
     identity::TransferId,
 };
+use kerminal_core::{AppError, AppResult};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 

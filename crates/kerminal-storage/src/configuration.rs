@@ -11,21 +11,21 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kerminal_application::configuration_changes::{
+use kerminal_core::configuration_changes::{
     ConfigurationChangeEvent, ConfigurationChangeRepository,
 };
-use kerminal_application::connections::host_types::HostConfigurationCatalog;
-use kerminal_application::preferences::{
+use kerminal_core::connections::host_types::HostConfigurationCatalog;
+use kerminal_core::model::preferences::{
+    ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationIssue, ConfigurationIssueKind,
+    ConfigurationMode, ConfigurationRecoveryState, TerminalProfile,
+};
+use kerminal_core::preferences::{
     CONFIG_GUIDE_REVISION, ConfigurationGuideStatus, ConfigurationRepository,
     ConfigurationValidationReport, ConfigurationValidationRepository, ConfigurationValidationScope,
     ProfileDraft, ProfileRepository, ProfileRevision, SettingsRepository, SettingsSnapshot,
     VersionedProfile, VersionedSettings,
 };
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::preferences::{
-    ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationIssue, ConfigurationIssueKind,
-    ConfigurationMode, ConfigurationRecoveryState, TerminalProfile,
-};
+use kerminal_core::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use tokio::task;
@@ -264,7 +264,7 @@ impl ConfigurationStore {
     /// avoiding stale snapshots from external rewrites or corruption within the active watcher's 120ms debounce window.
     pub fn cached_groups(
         &self,
-    ) -> Option<Arc<kerminal_application::connections::management::HostGroupSnapshot>> {
+    ) -> Option<Arc<kerminal_core::connections::management::HostGroupSnapshot>> {
         let entry = self.inner.index.get_groups()?;
         let fresh =
             index::EntryStamp::read(&self.inner.root.join("hosts/groups.toml")) == entry.stamp;
@@ -274,7 +274,7 @@ impl ConfigurationStore {
     /// Write-through update of the host-group snapshot.
     pub fn set_cached_groups(
         &self,
-        groups: Arc<kerminal_application::connections::management::HostGroupSnapshot>,
+        groups: Arc<kerminal_core::connections::management::HostGroupSnapshot>,
     ) {
         let has_watcher = self.has_active_watcher();
         let stamp = index::EntryStamp::read(&self.inner.root.join("hosts/groups.toml"));
@@ -1260,7 +1260,7 @@ fn create_config_guide(root: &Path, destination: &Path) -> ConfigurationGuideSta
         "配置指南",
     ) {
         Ok(()) => ConfigurationGuideStatus::Created,
-        Err(error) if error.public_code() == kerminal_application::PublicErrorCode::Conflict => {
+        Err(error) if error.public_code() == kerminal_core::PublicErrorCode::Conflict => {
             ConfigurationGuideStatus::UserModified
         }
         Err(_) => ConfigurationGuideStatus::Unavailable,

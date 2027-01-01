@@ -10,12 +10,12 @@ use super::{
     ContainerPanelContext, ContainerPanelUnavailableReason, host_context_matches_target,
     same_container_info_identity, same_read_context_scope,
 };
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, PaneId, SessionId, TabId},
     operations::{ComposeProjectTarget, ContainerRuntime, ContainerTarget},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 
 /// A fixed and consistent UI owner is required, enabling the read request range testing to dynamically change the execution boundary, target, and binding parameters.
 fn binding() -> UiSessionBinding {

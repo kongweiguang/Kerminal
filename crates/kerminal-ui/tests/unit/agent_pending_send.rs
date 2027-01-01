@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use kerminal_domain::identity::AgentSessionId;
+use kerminal_core::model::identity::AgentSessionId;
 
 use super::{AgentPendingSendPreview, pending_send_preview_expired, pending_source_short_label};
 

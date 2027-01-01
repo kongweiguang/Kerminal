@@ -9,7 +9,12 @@ use super::{
     workspace_runtime::{RuntimePanePhase, WorkspaceRuntime},
 };
 use gpui_kit::Context;
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::SuggestionQueryMode,
+    identity::{AgentSessionId, SessionId},
+    sessions::{SessionOwner, SessionTarget, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult,
     sessions::{
         ScrollRequest, ShellEditingSnapshot, TerminalCommandAvailability, TerminalCommandContext,
@@ -17,11 +22,6 @@ use kerminal_application::{
         UiTerminalCommandSubmissionRequest, UiTerminalInputRequest, ZMODEM_INPUT_BUSY,
         command_blocks::is_plain_command_enter,
     },
-};
-use kerminal_domain::{
-    commands::SuggestionQueryMode,
-    identity::{AgentSessionId, SessionId},
-    sessions::{SessionOwner, SessionTarget, TerminalSize},
 };
 use kerminal_terminal::{input::TerminalInputEvent, snapshot::RenderSnapshotRequest};
 
@@ -66,7 +66,7 @@ pub(super) fn observation_proves_session_not_running(
 ) -> bool {
     observation.is_some_and(|observation| {
         observation.binding == *binding
-            && observation.lifecycle != kerminal_domain::sessions::SessionLifecycle::Running
+            && observation.lifecycle != kerminal_core::model::sessions::SessionLifecycle::Running
     })
 }
 
@@ -378,7 +378,7 @@ impl RootView {
     pub(super) fn session_command_owner(&self, session_id: &SessionId) -> Option<SessionOwner> {
         if self.agent_terminal_session_id.as_ref() == Some(session_id)
             && self.agent_terminal_lifecycle
-                != Some(kerminal_domain::sessions::SessionLifecycle::Running)
+                != Some(kerminal_core::model::sessions::SessionLifecycle::Running)
         {
             return None;
         }
@@ -1062,7 +1062,7 @@ impl RootView {
                                     }
                                     Err(error) => (Err(error), None),
                                 },
-                                None => (Err(kerminal_application::AppError::invalid("终端建议追加上下文无效")), None),
+                                None => (Err(kerminal_core::AppError::invalid("终端建议追加上下文无效")), None),
                             }
                         } else if let Some((input, command, before)) = ui_input_submission {
                             let commands_for_write = commands.clone();

@@ -364,7 +364,7 @@ fn connections_modal_suspends_for_settings_tab_and_resumes_on_return(app: &mut T
 #[gpui_kit::test]
 fn batch_close_handles_both_transient_tabs_and_rejects_transient_anchor(app: &mut TestAppContext) {
     use crate::features::workspace_tabs::{WorkspaceCloseBatchIntent, WorkspaceTabEvent};
-    use kerminal_domain::identity::TabId;
+    use kerminal_core::model::identity::TabId;
 
     let (runtime, root, _, _, visual) = fixture(app);
     settle(&runtime, visual);
@@ -419,7 +419,7 @@ fn batch_close_handles_both_transient_tabs_and_rejects_transient_anchor(app: &mu
 /// @author kongweiguang
 #[gpui_kit::test]
 fn top_panel_height_records_and_restores_layout_intent(app: &mut TestAppContext) {
-    use kerminal_application::preferences::{ToolRailPanelPlacement, ToolRailToolId};
+    use kerminal_core::preferences::{ToolRailPanelPlacement, ToolRailToolId};
 
     let (runtime, root, _, _, visual) = fixture(app);
     settle(&runtime, visual);

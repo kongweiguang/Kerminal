@@ -15,8 +15,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::{connections::management::HostGroup, workspace::WorkspaceTargetRef};
-use kerminal_domain::identity::{PaneId, SessionId, TabId};
+use kerminal_core::model::identity::{PaneId, SessionId, TabId};
+use kerminal_core::{connections::management::HostGroup, workspace::WorkspaceTargetRef};
 
 use crate::features::{
     connections::HostNavigation,
@@ -36,7 +36,7 @@ pub(super) struct SplitTargetPickerRequest {
     pub tab_id: TabId,
     pub pane_id: PaneId,
     pub source_session_id: SessionId,
-    pub direction: kerminal_domain::workspace::SplitDirection,
+    pub direction: kerminal_core::model::workspace::SplitDirection,
     pub before: bool,
     pub request_generation: u64,
 }
@@ -492,9 +492,9 @@ impl RootView {
     /// @author kongweiguang
     pub(super) fn open_split_target_picker(
         &mut self,
-        tab_id: kerminal_domain::identity::TabId,
-        pane_id: kerminal_domain::identity::PaneId,
-        direction: kerminal_domain::workspace::SplitDirection,
+        tab_id: kerminal_core::model::identity::TabId,
+        pane_id: kerminal_core::model::identity::PaneId,
+        direction: kerminal_core::model::workspace::SplitDirection,
         before: bool,
         window: &mut Window,
         cx: &mut Context<RootView>,
@@ -590,7 +590,7 @@ impl RootView {
     pub(super) fn cancel_split_target_picker_request(
         &mut self,
         pane_id: &PaneId,
-        direction: kerminal_domain::workspace::SplitDirection,
+        direction: kerminal_core::model::workspace::SplitDirection,
         before: bool,
         request_generation: u64,
         window: &mut Window,
@@ -1226,7 +1226,7 @@ fn target_option_key(target: &WorkspaceTargetRef) -> String {
 pub(super) struct PendingSplitBatch {
     pub(super) tab_id: TabId,
     pub(super) source_pane_id: PaneId,
-    pub(super) direction: kerminal_domain::workspace::SplitDirection,
+    pub(super) direction: kerminal_core::model::workspace::SplitDirection,
     pub(super) before: bool,
     pub(super) total: usize,
     pub(super) opened: usize,

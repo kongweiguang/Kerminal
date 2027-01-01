@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::connections::management::ManagedLocalHost;
+use kerminal_core::connections::management::ManagedLocalHost;
 
 use super::*;
 

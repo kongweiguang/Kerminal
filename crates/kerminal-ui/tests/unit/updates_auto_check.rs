@@ -15,7 +15,7 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::{AppContext as _, TestAppContext};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor, DownloadedUpdate, DownloadedUpdateId,
     PublicErrorCode, UpdateCandidate, UpdateCandidateId, UpdateInstallResult, UpdatePort,
     UpdateProgress, UpdateService,

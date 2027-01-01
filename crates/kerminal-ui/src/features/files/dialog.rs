@@ -14,7 +14,7 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_domain::files::{ConflictPolicy, FileEndpoint, FileEntry, FileEntryKind};
+use kerminal_core::model::files::{ConflictPolicy, FileEndpoint, FileEntry, FileEntryKind};
 
 use crate::{locale, theme::ThemeTokens};
 

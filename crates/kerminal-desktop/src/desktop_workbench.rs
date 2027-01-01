@@ -117,7 +117,7 @@ pub(super) fn open_workbench(
                                 boot.store
                                     .mark_boot_phase(
                                         &boot.snapshot.boot_id,
-                                        kerminal_domain::plugins::PluginBootPhase::FirstFrame,
+                                        kerminal_core::model::plugins::PluginBootPhase::FirstFrame,
                                     )
                                     .map_err(|source| {
                                         AppError::infrastructure_with_source(
@@ -313,15 +313,15 @@ pub(super) fn open_workbench(
             match platform_lifecycle::install(cx, root.clone(), window.window_handle()) {
                 Ok(receipt) => {
                     let event = match receipt.availability {
-                        kerminal_application::platform::PlatformAvailability::Available => {
+                        kerminal_core::platform::PlatformAvailability::Available => {
                             "NATIVE_TRAY_SETUP_FINISHED"
                         }
-                        kerminal_application::platform::PlatformAvailability::Conditional {
-                            ..
-                        } => "NATIVE_TRAY_CONDITIONAL",
-                        kerminal_application::platform::PlatformAvailability::Unsupported {
-                            ..
-                        } => "NATIVE_TRAY_UNSUPPORTED",
+                        kerminal_core::platform::PlatformAvailability::Conditional { .. } => {
+                            "NATIVE_TRAY_CONDITIONAL"
+                        }
+                        kerminal_core::platform::PlatformAvailability::Unsupported { .. } => {
+                            "NATIVE_TRAY_UNSUPPORTED"
+                        }
                     };
                     tracing::info!(event = event);
                     receipt.owner_installed
@@ -484,7 +484,7 @@ pub(super) fn spawn_window_state_flush<Flush>(
     host_deadline: TokioInstant,
 ) -> oneshot::Receiver<Option<String>>
 where
-    Flush: Future<Output = kerminal_application::AppResult<()>> + Send + 'static,
+    Flush: Future<Output = kerminal_core::AppResult<()>> + Send + 'static,
 {
     let (sender, receiver) = oneshot::channel();
     runtime.spawn(async move {

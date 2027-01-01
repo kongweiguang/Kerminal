@@ -11,11 +11,11 @@ use std::{
     task::{Context as TaskContext, Poll, Waker},
 };
 
-use kerminal_application::updates::{
+use kerminal_core::updates::{
     DownloadedUpdate, DownloadedUpdateId, UpdateCandidate, UpdateCandidateId, UpdateInstallResult,
     UpdateProgress,
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     platform::{
         DesktopNotificationService, NotificationDisposition, NotificationPayload, NotificationPort,

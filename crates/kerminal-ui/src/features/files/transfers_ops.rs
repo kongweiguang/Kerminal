@@ -5,7 +5,10 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use gpui_kit::{Context, PathPromptOptions};
-use kerminal_application::{
+use kerminal_core::model::files::{
+    ConflictPolicy, FileEndpoint, FileEntryKind, TransferKind, TransferRequest, TransferSummary,
+};
+use kerminal_core::{
     AppError, AppResult,
     files::FileService,
     platform::external_launch::ExternalTargetLease,
@@ -13,9 +16,6 @@ use kerminal_application::{
         TransferOrigin, TransferQueryScope, TransferQueueEvent, TransferRecoveryRecord,
         TransferService,
     },
-};
-use kerminal_domain::files::{
-    ConflictPolicy, FileEndpoint, FileEntryKind, TransferKind, TransferRequest, TransferSummary,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -1542,7 +1542,7 @@ impl FilesPane {
     /// @author kongweiguang
     pub(super) fn cancel_transfer(
         &mut self,
-        id: kerminal_domain::identity::TransferId,
+        id: kerminal_core::model::identity::TransferId,
         cx: &mut Context<Self>,
     ) {
         if !self.queue.begin_transfer_cancel(id.clone()) {
@@ -1588,7 +1588,7 @@ impl FilesPane {
     /// @author kongweiguang
     pub(super) fn retry_transfer(
         &mut self,
-        id: kerminal_domain::identity::TransferId,
+        id: kerminal_core::model::identity::TransferId,
         resume: bool,
         cx: &mut Context<Self>,
     ) {
@@ -1609,7 +1609,7 @@ impl FilesPane {
                     let summary = transfers.get_for_scope(&id, &scope).await?;
                     if summary.cleanup_pending
                         && summary.failure_kind
-                            != Some(kerminal_domain::files::TransferFailureKind::CommitUnknown)
+                            != Some(kerminal_core::model::files::TransferFailureKind::CommitUnknown)
                     {
                         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
                         cancellation

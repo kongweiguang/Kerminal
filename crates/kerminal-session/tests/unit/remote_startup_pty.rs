@@ -15,8 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::connections::RemoteShellKind;
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::connections::RemoteShellKind;
+use kerminal_core::model::connections::RemoteShellDialect;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 use super::remote_interactive_startup;

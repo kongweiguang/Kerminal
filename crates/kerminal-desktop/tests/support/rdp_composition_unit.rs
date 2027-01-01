@@ -5,7 +5,11 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::{App, Window};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol},
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         management::{HostAuthenticationMode, HostDraft},
@@ -13,10 +17,6 @@ use kerminal_application::{
             RdpInputCommand, RdpSessionFactory, RdpSessionOpenRequest, RdpSessionTarget,
         },
     },
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol},
-    identity::HostId,
 };
 use kerminal_storage::storage::StorageCoordinator;
 use kerminal_ui::plugins::content::{

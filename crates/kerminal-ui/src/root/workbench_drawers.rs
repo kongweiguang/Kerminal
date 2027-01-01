@@ -14,7 +14,7 @@ use gpui_kit::{
     px,
 };
 
-use kerminal_application::preferences::ToolRailToolId;
+use kerminal_core::preferences::ToolRailToolId;
 
 use crate::{features::connections::HostNavigation, theme::ThemeTokens};
 

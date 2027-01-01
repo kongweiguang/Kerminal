@@ -9,13 +9,13 @@ use std::{
 
 use crate::primitives::RequestTicket;
 use gpui_kit::{Context, PathPromptOptions, Window};
-use kerminal_application::{
+use kerminal_core::model::commands::CommandHistoryListRequest;
+use kerminal_core::{
     AppError, PublicErrorCode,
     commands::{SnippetImportBatchRequest, SnippetImportBatchState, SnippetImportPreview},
     configuration_directory::ConfigurationDirectoryKind,
     preferences::ConfigurationValidationScope,
 };
-use kerminal_domain::commands::CommandHistoryListRequest;
 
 use super::CommandsView;
 
@@ -1047,8 +1047,7 @@ impl CommandsView {
         }
         if imported_count.is_some() {
             self.snippet_import_review = None;
-            self.snippet_catalog_section =
-                kerminal_application::commands::SnippetCatalogSection::Mine;
+            self.snippet_catalog_section = kerminal_core::commands::SnippetCatalogSection::Mine;
             self.refresh_snippet_page(cx);
             cx.emit(super::SnippetEditorVisibilityChanged {
                 open: self.snippet_overlay_open(),

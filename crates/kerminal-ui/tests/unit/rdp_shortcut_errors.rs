@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::connections::rdp_session::RdpScancodeKind;
+use kerminal_core::connections::rdp_session::RdpScancodeKind;
 
 struct FailShortcutRelease {
     commands: Arc<Mutex<Vec<RdpInputCommand>>>,

@@ -11,7 +11,13 @@ use std::sync::{
 
 use async_trait::async_trait;
 use gpui_kit::{TestAppContext, VisualTestContext};
-use kerminal_application::{
+use kerminal_core::model::connections::{HostEndpoint, RemoteProtocol};
+use kerminal_core::model::files::{
+    BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FilePreview, FileRevision,
+    LineEnding, TextDocument, WriteTextRequest, WriteTextResult,
+};
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::{
     connections::management::{
         HostAuthenticationMode, HostDocumentRevision, HostDraft, HostGroupDeletionReceipt,
         HostGroupDraft, HostGroupSnapshot, HostManagementRepository, HostManagementService,
@@ -24,12 +30,6 @@ use kerminal_application::{
     },
     workspace::WorkspaceSessionSnapshot,
 };
-use kerminal_domain::connections::{HostEndpoint, RemoteProtocol};
-use kerminal_domain::files::{
-    BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FilePreview, FileRevision,
-    LineEnding, TextDocument, WriteTextRequest, WriteTextResult,
-};
-use kerminal_domain::preferences::ConfigRevision;
 use tokio::{runtime::Runtime, sync::Notify};
 
 use crate::features::workspace_controller::{WorkspaceController, WorkspaceRestoreFailure};
@@ -676,7 +676,7 @@ fn reload_feedback_does_not_displace_the_document(app: &mut TestAppContext) {
 /// @author kongweiguang
 #[gpui_kit::test]
 fn blocked_internal_close_preserves_buffers_and_recovers_after_the_gate(app: &mut TestAppContext) {
-    use kerminal_application::workspace::{
+    use kerminal_core::workspace::{
         WorkspaceSessionLoad, WorkspaceSessionRevision, WorkspaceSessionSaveOutcome,
     };
 
@@ -877,7 +877,7 @@ fn interrupted_unregistered_document_can_close_without_an_editor_tab(app: &mut T
 /// @author kongweiguang
 #[gpui_kit::test]
 fn unregistered_close_preserves_shared_dirty_buffer_and_obeys_gates(app: &mut TestAppContext) {
-    use kerminal_application::workspace::{
+    use kerminal_core::workspace::{
         WorkspaceSessionLoad, WorkspaceSessionRevision, WorkspaceSessionSaveOutcome,
     };
 
@@ -1889,7 +1889,7 @@ fn host_file_workspace_restore_gate_rejects_disabled_or_unconfirmed_protocols() 
     let container_target = WorkspaceTargetRef::DockerContainer {
         host_id,
         container_id: "container-a".to_owned(),
-        runtime: kerminal_application::workspace::WorkspaceContainerRuntime::Docker,
+        runtime: kerminal_core::workspace::WorkspaceContainerRuntime::Docker,
         container_name: None,
         user: None,
         workdir: None,
@@ -1991,7 +1991,7 @@ fn host_file_workspace_confirmation_gate_preserves_protocol_dependencies() {
     let container_target = WorkspaceTargetRef::DockerContainer {
         host_id,
         container_id: "container-a".to_owned(),
-        runtime: kerminal_application::workspace::WorkspaceContainerRuntime::Docker,
+        runtime: kerminal_core::workspace::WorkspaceContainerRuntime::Docker,
         container_name: None,
         user: None,
         workdir: None,

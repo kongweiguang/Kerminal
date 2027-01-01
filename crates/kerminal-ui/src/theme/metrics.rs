@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{App, Global, Pixels, px};
-use kerminal_application::preferences::InterfaceDensity;
+use kerminal_core::preferences::InterfaceDensity;
 
 /// The currently confirmed density indicates a preference level, and does not reflect any actual transaction or business state settings.
 #[derive(Clone, Copy)]

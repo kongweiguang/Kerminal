@@ -2,11 +2,11 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::workspace::{
+use kerminal_core::model::identity::{HostId, TabId};
+use kerminal_core::workspace::{
     FileWorkspaceItem, FileWorkspaceState, WorkspaceFileAccess, WorkspaceFileSource,
     WorkspaceSessionTab, WorkspaceTargetRef,
 };
-use kerminal_domain::identity::{HostId, TabId};
 
 use super::{active_tab_location, tab_kind, tab_machine_id, tab_target_summary};
 use crate::features::context::{

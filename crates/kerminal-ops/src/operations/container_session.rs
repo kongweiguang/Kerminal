@@ -5,23 +5,23 @@
 use std::{collections::BTreeMap, ffi::OsString, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         ConnectionIntent, RemoteConnectionLease, RemoteConnectionService, TerminalOpenRequest,
     },
+    model::{
+        files::ContainerRuntime,
+        sessions::{ContainerSessionTarget, LocalSessionTarget, SessionTarget, TerminalSize},
+    },
     sessions::{
-        SessionOpenCleanupOwner, SessionTransport, SessionTransportControl,
-        SessionTransportFactory, SessionTransportOpenError,
+        SessionOpenCleanupOwner, SessionTransport, SessionTransportFactory,
+        SessionTransportOpenError,
     },
 };
-use kerminal_domain::{
-    files::ContainerRuntime,
-    sessions::{
-        ContainerSessionTarget, LocalSessionTarget, SessionExitStatus, SessionTarget, TerminalSize,
-    },
+use kerminal_session::{
+    connections::attach_owned_ssh_lease, local_pty::LocalPtySessionTransportFactory,
 };
-use kerminal_session::local_pty::LocalPtySessionTransportFactory;
 use tokio_util::sync::CancellationToken;
 
 const LEASE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -100,7 +100,7 @@ impl ContainerSessionTransportFactory {
     async fn open_remote(
         &self,
         target: &ContainerSessionTarget,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
         size: TerminalSize,
         cancellation: CancellationToken,
     ) -> Result<SessionTransport, SessionTransportOpenError> {
@@ -210,62 +210,5 @@ async fn close_failed_lease(
             error.with_source(cleanup),
             Arc::new(ContainerLeaseCleanupOwner { lease }),
         ),
-    }
-}
-
-/// Attaches the exclusive SSH lease to a remote container terminal transport so both the channel and lease close within the same deadline.
-///
-/// @author kongweiguang
-fn attach_owned_ssh_lease(
-    mut transport: SessionTransport,
-    lease: RemoteConnectionLease,
-    close_reason: &'static str,
-) -> SessionTransport {
-    let channel_control = Arc::clone(&transport.control);
-    transport.control = Arc::new(OwnedSshTerminalControl {
-        channel: channel_control,
-        lease,
-        close_reason,
-    });
-    transport
-}
-
-/// Owns both the remote container PTY channel and its exclusive SSH lease so shutdown drains them concurrently under one deadline.
-struct OwnedSshTerminalControl {
-    channel: Arc<dyn SessionTransportControl>,
-    lease: RemoteConnectionLease,
-    close_reason: &'static str,
-}
-
-#[async_trait]
-impl SessionTransportControl for OwnedSshTerminalControl {
-    /// Delegates resize to the underlying remote terminal channel without affecting the parent SSH lease.
-    ///
-    /// @author kongweiguang
-    async fn resize(&self, size: TerminalSize) -> AppResult<()> {
-        self.channel.resize(size).await
-    }
-
-    /// Closes the terminal channel and exclusive SSH lease concurrently under the same deadline so neither resource leaks.
-    ///
-    /// @author kongweiguang
-    async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
-        let (channel, lease) = tokio::join!(
-            biased;
-            self.channel.close_until(deadline),
-            self.lease.close_until(deadline, self.close_reason)
-        );
-        match (channel, lease) {
-            (Ok(()), Ok(())) => Ok(()),
-            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
-            (Err(error), Err(lease_error)) => Err(error.with_source(lease_error)),
-        }
-    }
-
-    /// Preserves the container process exit status reported by the underlying channel.
-    ///
-    /// @author kongweiguang
-    async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
-        self.channel.wait_exit().await
     }
 }

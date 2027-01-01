@@ -9,14 +9,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{
+use kerminal_core::model::commands::SnippetDefinition;
+use kerminal_core::{
     AppError, AppResult,
     commands::{
         MAX_SNIPPET_TRANSFER_BYTES, MAX_SNIPPET_TRANSFER_ITEMS, SnippetImportBatchRequest,
         SnippetImportBatchState, SnippetImportReceipt,
     },
 };
-use kerminal_domain::commands::SnippetDefinition;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;

@@ -9,7 +9,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_domain::operations::ContainerTarget;
+use kerminal_core::model::operations::ContainerTarget;
 
 use crate::theme::ThemeTokens;
 

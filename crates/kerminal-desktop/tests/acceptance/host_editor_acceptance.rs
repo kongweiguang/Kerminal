@@ -24,7 +24,8 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, AsyncApp, Entity, TitlebarOptions,
     WindowBackgroundAppearance, WindowOptions, component::TitleBar,
 };
-use kerminal_application::{
+use kerminal_core::model::connections::{RemoteProtocol, SshAuthentication};
+use kerminal_core::{
     AppError, AppResult,
     connections::probe::{
         ConnectionProbeBackend, ConnectionProbeOutcome, ConnectionProbeService,
@@ -33,7 +34,6 @@ use kerminal_application::{
     connections::{SerialPortDescriptor, SerialPortRepository, SerialPortService},
     preferences::{InterfaceLanguage, ThemeMode},
 };
-use kerminal_domain::connections::{RemoteProtocol, SshAuthentication};
 use kerminal_ui::features::connections::host_editor_acceptance::HostEditorAcceptanceState;
 use serde::Serialize;
 use sha2::{Digest, Sha256};

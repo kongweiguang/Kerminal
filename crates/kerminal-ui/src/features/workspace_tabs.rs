@@ -21,8 +21,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px,
 };
-use kerminal_application::workspace::{WorkspaceTabGroupColor, WorkspaceTargetRef};
-use kerminal_domain::{identity::TabId, workspace::TerminalLayoutNode};
+use kerminal_core::model::{identity::TabId, workspace::TerminalLayoutNode};
+use kerminal_core::workspace::{WorkspaceTabGroupColor, WorkspaceTargetRef};
 
 use crate::{features::connections::HostNavigation, theme::ThemeTokens};
 

@@ -8,17 +8,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kerminal_application::sessions::{
+use kerminal_core::model::identity::{PaneId, SessionId, TabId};
+use kerminal_core::model::sessions::{
+    LocalSessionTarget, SessionExitStatus, SessionInfo, SessionLifecycle, SessionOwner,
+    SessionTarget, TerminalSize,
+};
+use kerminal_core::sessions::{
     CreateSessionRequest, RenderSnapshot, RenderSnapshotRequest, SessionChangeKind, SessionFilter,
     SessionService, SessionTransport, SessionTransportControl, SessionTransportFactory,
     SessionTransportOpenError,
 };
-use kerminal_application::{AppResult, PublicErrorCode};
-use kerminal_domain::identity::{PaneId, SessionId, TabId};
-use kerminal_domain::sessions::{
-    LocalSessionTarget, SessionExitStatus, SessionInfo, SessionLifecycle, SessionOwner,
-    SessionTarget, TerminalSize,
-};
+use kerminal_core::{AppResult, PublicErrorCode};
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::io::{AsyncWriteExt, DuplexStream};
 use tokio::sync::{Mutex, Notify, Semaphore, watch};
@@ -88,13 +88,13 @@ impl SessionTransportControl for ResizeControl {
             entered.notify_one();
         }
         if let Some(gate) = plan.gate {
-            let permit = gate.acquire().await.map_err(|_| {
-                kerminal_application::AppError::infrastructure("resize 测试闸门已关闭")
-            })?;
+            let permit = gate
+                .acquire()
+                .await
+                .map_err(|_| kerminal_core::AppError::infrastructure("resize 测试闸门已关闭"))?;
             permit.forget();
         }
-        plan.result
-            .map_err(kerminal_application::AppError::infrastructure)
+        plan.result.map_err(kerminal_core::AppError::infrastructure)
     }
 
     /// When closing, release the test peer, allowing the production reader to complete the session through the EOF path without leaking any session tasks.
@@ -121,7 +121,7 @@ impl SessionTransportControl for ResizeControl {
                 return Ok(status);
             }
             exit_status.changed().await.map_err(|_| {
-                kerminal_application::AppError::infrastructure("resize 测试退出回执通道意外关闭")
+                kerminal_core::AppError::infrastructure("resize 测试退出回执通道意外关闭")
             })?;
         }
     }

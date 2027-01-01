@@ -3,7 +3,10 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::model::agents::{
+    AgentProviderSession, AgentSessionScope, AgentTargetBinding, AgentTargetLiveStatus,
+};
+use kerminal_core::{
     AppError,
     agents::{
         AgentMcpEndpointContextProjection, AgentResumeRecovery, AgentResumeRecoveryStatus,
@@ -12,9 +15,6 @@ use kerminal_application::{
         AgentSessionRecordSessionProjection, AgentTargetBindingContextBindingProjection,
         AgentTargetBindingContextProjection, AgentTargetContext, AgentTargetResolution,
     },
-};
-use kerminal_domain::agents::{
-    AgentProviderSession, AgentSessionScope, AgentTargetBinding, AgentTargetLiveStatus,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -353,9 +353,7 @@ struct AgentTerminalContextWire {
 impl AgentTerminalContextWire {
     /// Expose the Agent CLI status saved in the context document; do not infer it from the
     /// target terminal.
-    fn from_projection(
-        projection: &kerminal_application::agents::AgentTerminalContextProjection,
-    ) -> Self {
+    fn from_projection(projection: &kerminal_core::agents::AgentTerminalContextProjection) -> Self {
         Self {
             session_id: projection.session_id.clone(),
             status: projection.status.clone(),

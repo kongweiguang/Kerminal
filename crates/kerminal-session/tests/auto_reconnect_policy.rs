@@ -11,8 +11,8 @@ use auto_reconnect::{
     AutoReconnectContext, AutoReconnectDecision, AutoReconnectPlan, AutoReconnectPolicy,
     AutoReconnectSuppression, HostReconnectCoordinator,
 };
-use kerminal_application::AppError;
-use kerminal_domain::{
+use kerminal_core::AppError;
+use kerminal_core::model::{
     identity::{AgentSessionId, HostId, PaneId, TabId},
     sessions::{
         SessionExitStatus, SessionOwner, SessionTarget, SshInitialCommand, SshSessionTarget,

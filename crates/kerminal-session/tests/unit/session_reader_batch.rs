@@ -10,14 +10,14 @@ use std::task::Poll;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kerminal_application::AppResult;
-use kerminal_application::sessions::{SessionChange, SessionChangeKind, SessionTransportControl};
-use kerminal_domain::connections::RemoteShellDialect;
-use kerminal_domain::identity::{HostId, SessionId};
-use kerminal_domain::sessions::{
+use kerminal_core::AppResult;
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::model::identity::{HostId, SessionId};
+use kerminal_core::model::sessions::{
     LocalSessionTarget, SessionExitStatus, SessionInfo, SessionLifecycle, SessionOwner,
     SessionTarget, SshSessionTarget, TerminalSize,
 };
+use kerminal_core::sessions::{SessionChange, SessionChangeKind, SessionTransportControl};
 use kerminal_terminal::engine::{TerminalEngine, TerminalLimits};
 use kerminal_terminal::shell_editing::ShellEditingFrame;
 use kerminal_terminal::snapshot::PlainTextSnapshotRequest;
@@ -431,8 +431,5 @@ async fn parser_response_write_times_out_on_stalled_writer() {
     )
     .await
     .expect_err("stalled writer must time out instead of hanging reader");
-    assert_eq!(
-        error.public_code(),
-        kerminal_application::PublicErrorCode::Timeout
-    );
+    assert_eq!(error.public_code(), kerminal_core::PublicErrorCode::Timeout);
 }

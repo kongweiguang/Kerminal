@@ -37,7 +37,7 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_domain::operations::{ServerInfoSnapshot, ServerInfoTarget};
+use kerminal_core::model::operations::{ServerInfoSnapshot, ServerInfoTarget};
 use plot::{
     SERVER_METRIC_PLOT_HEIGHT_PX, ServerHistoryPlotSpec, ServerMetricTileData, ServerPlotUnit,
     has_plottable_series, server_history_plot, server_metric_pair, server_metric_tile,

@@ -5,7 +5,7 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use gpui_kit::Context;
-use kerminal_domain::files::{FileEndpoint, FileEntryKind, TransferKind, TransferRequest};
+use kerminal_core::model::files::{FileEndpoint, FileEntryKind, TransferKind, TransferRequest};
 
 use super::super::{
     BatchEnqueueLabels, FilesPane, TransferBatchPlan, TransferEnqueueItem, child_endpoint,
@@ -198,7 +198,7 @@ impl FilesPane {
                         });
                     }
                     if cancellation.is_cancelled() {
-                        return Err(kerminal_application::AppError::cancelled(
+                        return Err(kerminal_core::AppError::cancelled(
                             "外部拖放计划已取消",
                         ));
                     }

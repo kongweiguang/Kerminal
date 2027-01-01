@@ -8,7 +8,7 @@ use super::super::changes::{
 };
 use super::{SettingsAutosaveState, SettingsSaveRequest};
 use crate::features::preferences::{ConfigDraft, DraftSnapshot, DraftStatus};
-use kerminal_domain::preferences::ConfigRevision;
+use kerminal_core::model::preferences::ConfigRevision;
 
 /// Actively save and take over the same generation, thereby disabling its debounce timer. This ensures that rapid failures will not be retried when the debounce period expires.
 ///

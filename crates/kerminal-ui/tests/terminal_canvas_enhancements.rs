@@ -50,7 +50,7 @@ mod terminal_clipboard;
 use std::sync::Arc;
 
 use gpui_kit::{FontFeatures, Rgba, TextStyle, WindowAppearance};
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     TerminalSettings, ThemeMode, settings::CustomTerminalColorScheme,
 };
 use kerminal_terminal::snapshot::{

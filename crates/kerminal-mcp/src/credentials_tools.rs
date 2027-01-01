@@ -2,7 +2,15 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef, RemoteProtocol, SshAuthentication,
+        credentials::{CredentialKind, CredentialMaterial, CredentialScope},
+        is_valid_private_key_path,
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     AppError,
     connections::{
         credentials::{SaveCredentialRequest, SecretValue},
@@ -11,14 +19,6 @@ use kerminal_application::{
             HostManagementService, HostRouteSettings, ManagedHost,
         },
     },
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef, RemoteProtocol, SshAuthentication,
-        credentials::{CredentialKind, CredentialMaterial, CredentialScope},
-        is_valid_private_key_path,
-    },
-    identity::HostId,
 };
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
@@ -320,7 +320,7 @@ async fn upsert_host(
         name: args.name.trim().to_owned(),
         note,
         protocol,
-        endpoint: kerminal_domain::connections::HostEndpoint {
+        endpoint: kerminal_core::model::connections::HostEndpoint {
             host: args.host.trim().to_owned(),
             port,
             username: args.username.trim().to_owned(),
@@ -338,7 +338,7 @@ async fn upsert_host(
             .as_ref()
             .map_or(30_000, |host| host.connect_timeout_ms),
         keepalive_interval_ms: existing.as_ref().map_or(
-            Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS),
+            Some(kerminal_core::model::connections::DEFAULT_SSH_KEEPALIVE_MS),
             |host| host.keepalive_interval_ms,
         ),
         terminal_options: existing
@@ -378,12 +378,10 @@ async fn upsert_host(
         ));
     }
     let cleanup_note = match receipt.cleanup {
-        kerminal_application::connections::management::CredentialCleanupStatus::Complete => {
-            String::new()
+        kerminal_core::connections::management::CredentialCleanupStatus::Complete => String::new(),
+        kerminal_core::connections::management::CredentialCleanupStatus::Deferred { remaining } => {
+            format!("旧凭据清理暂缓（待核对 {remaining} 条）。")
         }
-        kerminal_application::connections::management::CredentialCleanupStatus::Deferred {
-            remaining,
-        } => format!("旧凭据清理暂缓（待核对 {remaining} 条）。"),
     };
     let host = receipt.host;
     let auth_type_str = match host.authentication_mode {
@@ -505,9 +503,7 @@ async fn encrypt_secret(
 async fn find_existing_host(
     hosts: &HostManagementService,
     args: &HostUpsertArgs,
-) -> kerminal_application::AppResult<
-    Option<kerminal_application::connections::management::ManagedHost>,
-> {
+) -> kerminal_core::AppResult<Option<kerminal_core::connections::management::ManagedHost>> {
     if let Some(value) = args
         .id
         .as_deref()
@@ -690,7 +686,7 @@ fn saved_host_credential_source(host: &ManagedHost) -> Option<UpsertCredentialSo
 /// Extract the opaque credential reference matching the current authentication mode from the
 /// successfully saved typed host snapshot.
 fn credential_reference(
-    host: &kerminal_application::connections::management::ManagedHost,
+    host: &kerminal_core::connections::management::ManagedHost,
 ) -> Option<CredentialRef> {
     if host.protocol == RemoteProtocol::Rdp {
         return host.rdp_password.clone();

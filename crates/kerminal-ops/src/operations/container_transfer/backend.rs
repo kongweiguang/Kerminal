@@ -10,7 +10,11 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::files::{
+    ConflictPolicy, FileEndpoint, TransferFailureKind, TransferKind,
+};
+use kerminal_core::model::identity::TransferId;
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     operations::{
         CommandExecutionLimits, CommandExecutionResult, CommandExecutionTarget, CommandInvocation,
@@ -22,8 +26,6 @@ use kerminal_application::{
         TransferResourceCleanup,
     },
 };
-use kerminal_domain::files::{ConflictPolicy, FileEndpoint, TransferFailureKind, TransferKind};
-use kerminal_domain::identity::TransferId;
 use sha2::{Digest, Sha256};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -52,7 +54,7 @@ impl ContainerTransferBackend {
 #[async_trait]
 impl TransferBackend for ContainerTransferBackend {
     /// Only single-stage transfers between this device and containers are supported; remote SSH/SFTP connections are still handled by the unified SFTP backend.
-    fn supports(&self, request: &kerminal_domain::files::TransferRequest) -> bool {
+    fn supports(&self, request: &kerminal_core::model::files::TransferRequest) -> bool {
         matches!(
             (&request.source, &request.destination),
             (FileEndpoint::Local { .. }, FileEndpoint::Container { .. })
@@ -203,7 +205,7 @@ pub(super) async fn open_stream(
     script: &'static str,
     arguments: Vec<String>,
     cancellation: CancellationToken,
-) -> AppResult<kerminal_application::operations::OperationsCommandStream> {
+) -> AppResult<kerminal_core::operations::OperationsCommandStream> {
     let (target, invocation) = container_invocation(endpoint, script, arguments)?;
     commands
         .execute_stream(
@@ -714,7 +716,7 @@ pub(super) fn validate_remote_source(
 /// Return the basename and parent of the final operation target, without parsing the container path according to the host platform.
 pub(super) fn remote_parent_name(
     endpoint: &FileEndpoint,
-) -> AppResult<(kerminal_domain::files::RemotePath, String)> {
+) -> AppResult<(kerminal_core::model::files::RemotePath, String)> {
     let target = container_endpoint(endpoint)?;
     let path = target.path.as_str();
     let name = path

@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::files::FileEntryKind;
+use kerminal_core::model::files::FileEntryKind;
 
 #[path = "../src/transfer/merge.rs"]
 mod merge;

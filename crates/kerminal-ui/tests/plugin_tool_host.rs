@@ -14,12 +14,12 @@ use futures::executor::block_on;
 use gpui_kit::{
     AnyView, App, AppContext, Context, Entity, IntoElement, Render, TestAppContext, Window, div,
 };
-use kerminal_application::{
+use kerminal_core::model::identity::{HostId, TabId};
+use kerminal_core::{
     AppError, AppResult,
     plugins::{PluginDescriptor, PluginId, PluginRegistryBuilder, ToolDescriptor, ToolId},
     preferences::ToolRailToolId,
 };
-use kerminal_domain::identity::{HostId, TabId};
 use kerminal_ui::plugins::tools::{
     PluginTools, ToolCloseFuture, ToolContext, ToolFactory, ToolInstance, ToolPhase,
     ToolPresentation, ToolScope,

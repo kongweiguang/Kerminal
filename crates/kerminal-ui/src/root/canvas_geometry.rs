@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, Context, div, prelude::*};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, TabId},
     sessions::{SessionLifecycle, SessionOwner, TerminalSize},
 };
@@ -498,8 +498,8 @@ impl RootView {
 ///
 /// @author kongweiguang
 fn history_resize_binding_is_current(
-    binding: &kerminal_application::sessions::UiSessionBinding,
-    view_binding: Option<&kerminal_application::sessions::UiSessionBinding>,
+    binding: &kerminal_core::sessions::UiSessionBinding,
+    view_binding: Option<&kerminal_core::sessions::UiSessionBinding>,
     observation: Option<&SessionPanelObservation>,
 ) -> bool {
     matches!(&binding.owner, SessionOwner::Ui { .. })

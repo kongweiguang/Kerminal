@@ -4,12 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kerminal_application::{
+use kerminal_core::model::identity::{AgentSessionId, HostId, PaneId, TabId};
+use kerminal_core::{
     preferences::ToolRailToolId,
     sessions::{TerminalCommandContext, UiSessionBinding},
     workspace::{FileWorkspaceItem, WorkspaceSessionSnapshot, WorkspaceSessionTab},
 };
-use kerminal_domain::identity::{AgentSessionId, HostId, PaneId, TabId};
 
 use crate::keybindings::KeybindingAction;
 

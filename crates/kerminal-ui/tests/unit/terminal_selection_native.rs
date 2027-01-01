@@ -24,7 +24,7 @@ use gpui_kit::{
     component::TitleBar, div, fill, point, prelude::*, px, size,
 };
 use image::{RgbaImage, imageops::FilterType};
-use kerminal_application::preferences::{TerminalColorScheme, TerminalSettings, ThemeMode};
+use kerminal_core::preferences::{TerminalColorScheme, TerminalSettings, ThemeMode};
 use kerminal_terminal::snapshot::{
     TerminalAttributes, TerminalColor, TerminalPalette, TerminalRgb, TerminalStyle,
 };

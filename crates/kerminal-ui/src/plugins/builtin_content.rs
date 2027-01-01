@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AnyElement, Hsla, IntoElement, div, prelude::*, px};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 /// The input only carries the views that have been prepared in the existing workspace. It is not allowed to draw factory-related elements or create new resources.
 pub(crate) enum BuiltinContentInput {

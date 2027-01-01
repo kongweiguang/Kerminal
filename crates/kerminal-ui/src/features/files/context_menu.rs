@@ -12,7 +12,7 @@ use gpui_kit::{
         menu::{PopupMenu, PopupMenuItem},
     },
 };
-use kerminal_domain::files::{FileEndpoint, FileEntry, FileEntryKind};
+use kerminal_core::model::files::{FileEndpoint, FileEntry, FileEntryKind};
 
 use crate::{locale, theme::ThemeTokens};
 

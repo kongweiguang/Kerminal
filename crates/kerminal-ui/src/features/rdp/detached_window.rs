@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 use super::RdpSessionView;
 use crate::plugins::content::ContentInstanceIdentity;

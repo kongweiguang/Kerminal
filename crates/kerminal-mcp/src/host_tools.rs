@@ -5,11 +5,11 @@
 
 use std::collections::HashMap;
 
-use kerminal_application::{
+use kerminal_core::model::connections::RemoteProtocol;
+use kerminal_core::{
     AppError,
     connections::management::{HostAuthenticationMode, HostSftpOptions, ManagedHost},
 };
-use kerminal_domain::connections::RemoteProtocol;
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};

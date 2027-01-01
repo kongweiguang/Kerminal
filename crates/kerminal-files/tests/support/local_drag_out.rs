@@ -4,17 +4,17 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use kerminal_application::files::{
+use kerminal_core::files::{
     FileService,
     drag_out::{DragOutSource, prepare_drag_out, prepare_drag_out_observed_for_origin},
 };
-use kerminal_application::transfers::{
-    TransferBackend, TransferExecutionContext, TransferExecutionError, TransferExecutionResult,
-    TransferOrigin, TransferQueueOptions, TransferService,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, TransferKind, TransferStatus},
     identity::PaneId,
+};
+use kerminal_core::transfers::{
+    TransferBackend, TransferExecutionContext, TransferExecutionError, TransferExecutionResult,
+    TransferOrigin, TransferQueueOptions, TransferService,
 };
 use kerminal_files::{JsonFileBookmarkRepository, LocalFileProvider};
 use tokio_util::sync::CancellationToken;
@@ -361,7 +361,7 @@ impl TransferBackend for DelayedReleaseBackend {
     /// The backend only receives requests from within the local network; any attempts to access external connections are prevented. This ensures that tests are conducted without risk of accidentally accessing external resources.
     ///
     /// @author kongweiguang
-    fn supports(&self, request: &kerminal_domain::files::TransferRequest) -> bool {
+    fn supports(&self, request: &kerminal_core::model::files::TransferRequest) -> bool {
         matches!(request.source, FileEndpoint::Local { .. })
             && matches!(request.destination, FileEndpoint::Local { .. })
     }

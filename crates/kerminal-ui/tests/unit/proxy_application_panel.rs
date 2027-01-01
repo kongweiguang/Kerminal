@@ -4,7 +4,7 @@
 
 use super::super::{ProxyCurrentApplication, ProxyCurrentAvailability};
 use super::{ProxyFutureProjection, current_recovery_actions, should_suppress_compact_empty_hint};
-use kerminal_domain::identity::HostId;
+use kerminal_core::model::identity::HostId;
 
 /// In the clean state, only the panel placeholder is retained. The running state and recovery state are handled by the detailed view.
 ///

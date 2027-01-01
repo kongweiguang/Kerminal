@@ -6,10 +6,10 @@ use gpui_kit::{
     AppContext as _, Context, Window,
     component::input::{InputEvent, InputState},
 };
-use kerminal_application::{
+use kerminal_core::model::files::{DeleteTargetKind, FileEndpoint, FileEntryKind};
+use kerminal_core::{
     AppResult, files::FileService, platform::external_launch::ExternalTargetLease,
 };
-use kerminal_domain::files::{DeleteTargetKind, FileEndpoint, FileEntryKind};
 use tokio_util::sync::CancellationToken;
 
 use crate::locale;

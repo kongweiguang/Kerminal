@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::connections::host_types::PluginHostOpenIntent;
-use kerminal_domain::connections::RemoteProtocol;
+use kerminal_core::connections::host_types::PluginHostOpenIntent;
+use kerminal_core::model::connections::RemoteProtocol;
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 /// The cancellation will be propagated when the request owner is replaced by another navigation target or when the window is released. The background tasks will not be simply discarded.
@@ -66,24 +66,22 @@ impl RootView {
         request: &crate::plugins::actions::OpenContentTab,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let declaration = self
             .services
             .plugins
             .content_type(&request.content_id)
-            .ok_or_else(|| kerminal_application::AppError::not_found("内容提供方不可用"))?;
+            .ok_or_else(|| kerminal_core::AppError::not_found("内容提供方不可用"))?;
         // The declaration should be stored separately from the units that have been banned. The content must be enabled simultaneously through the corresponding views.
         if !self
             .services
             .plugins
             .content_type_enabled(&request.content_id)
         {
-            return Err(kerminal_application::AppError::not_found(
-                "内容提供方不可用",
-            ));
+            return Err(kerminal_core::AppError::not_found("内容提供方不可用"));
         }
         if declaration.provider.as_str() != provider_id {
-            return Err(kerminal_application::AppError::conflict(
+            return Err(kerminal_core::AppError::conflict(
                 "主机不能打开其它提供方的内容",
             ));
         }
@@ -177,7 +175,7 @@ impl RootView {
                     let opened = result.and_then(|intent| match intent {
                         PluginHostOpenIntent::Builtin(intent) => {
                             if intent.host_id != host_id {
-                                return Err(kerminal_application::AppError::conflict(
+                                return Err(kerminal_core::AppError::conflict(
                                     "主机提供方返回了不匹配的目标",
                                 ));
                             }
@@ -201,18 +199,18 @@ impl RootView {
                                 "serial" => RemoteProtocol::Serial,
                                 "rdp" => RemoteProtocol::Rdp,
                                 _ => {
-                                    return Err(kerminal_application::AppError::unsupported(
+                                    return Err(kerminal_core::AppError::unsupported(
                                         "内置主机提供方返回了未知协议",
                                     ));
                                 }
                             };
                             let panel = root.connections_panel.clone().ok_or_else(|| {
-                                kerminal_application::AppError::unsupported("主机连接服务不可用")
+                                kerminal_core::AppError::unsupported("主机连接服务不可用")
                             })?;
                             if !panel.update(cx, |panel, cx| {
                                 panel.request_connect_builtin_host(&host_id, protocol, cx)
                             }) {
-                                return Err(kerminal_application::AppError::conflict(
+                                return Err(kerminal_core::AppError::conflict(
                                     "主机配置已变化，请刷新后重试",
                                 ));
                             }
@@ -243,12 +241,12 @@ impl RootView {
                             host_id: requested_host_id,
                         } => {
                             if requested_host_id != host_id {
-                                return Err(kerminal_application::AppError::conflict(
+                                return Err(kerminal_core::AppError::conflict(
                                     "主机提供方返回了不匹配的 RDP 目标",
                                 ));
                             }
                             let panel = root.connections_panel.clone().ok_or_else(|| {
-                                kerminal_application::AppError::unsupported("RDP 启动服务不可用")
+                                kerminal_core::AppError::unsupported("RDP 启动服务不可用")
                             })?;
                             if !panel.update(cx, |panel, cx| {
                                 panel.request_connect_builtin_host(
@@ -257,13 +255,13 @@ impl RootView {
                                     cx,
                                 )
                             }) {
-                                return Err(kerminal_application::AppError::conflict(
+                                return Err(kerminal_core::AppError::conflict(
                                     "RDP 主机配置已变化，请刷新后重试",
                                 ));
                             }
                             Ok(())
                         }
-                        _ => Err(kerminal_application::AppError::unsupported(
+                        _ => Err(kerminal_core::AppError::unsupported(
                             "当前版本不支持此主机打开方式",
                         )),
                     });
@@ -286,7 +284,7 @@ impl RootView {
     fn create_plugin_host_terminal_tab(
         &mut self,
         host_id: HostId,
-        target: kerminal_domain::sessions::SessionTarget,
+        target: kerminal_core::model::sessions::SessionTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -362,7 +360,10 @@ impl RootView {
             .set_restore_target(&pane_id, target.clone());
 
         #[cfg(feature = "acceptance-metrics")]
-        if matches!(target, kerminal_domain::sessions::SessionTarget::Local(_)) {
+        if matches!(
+            target,
+            kerminal_core::model::sessions::SessionTarget::Local(_)
+        ) {
             self.pending_fresh_terminal_probes
                 .insert(pane_id.clone(), reservation.generation);
         }
@@ -412,15 +413,15 @@ impl RootView {
 /// @author kongweiguang
 pub(super) fn plugin_host_terminal_pane(
     host_id: HostId,
-    target: &kerminal_domain::sessions::SessionTarget,
+    target: &kerminal_core::model::sessions::SessionTarget,
     title: &str,
 ) -> WorkspaceSessionPane {
     let mode = match target {
-        kerminal_domain::sessions::SessionTarget::Local(_) => WorkspacePaneMode::Local,
-        kerminal_domain::sessions::SessionTarget::Ssh(_) => WorkspacePaneMode::Ssh,
-        kerminal_domain::sessions::SessionTarget::Telnet(_) => WorkspacePaneMode::Telnet,
-        kerminal_domain::sessions::SessionTarget::Serial(_) => WorkspacePaneMode::Serial,
-        kerminal_domain::sessions::SessionTarget::Container(_) => WorkspacePaneMode::Container,
+        kerminal_core::model::sessions::SessionTarget::Local(_) => WorkspacePaneMode::Local,
+        kerminal_core::model::sessions::SessionTarget::Ssh(_) => WorkspacePaneMode::Ssh,
+        kerminal_core::model::sessions::SessionTarget::Telnet(_) => WorkspacePaneMode::Telnet,
+        kerminal_core::model::sessions::SessionTarget::Serial(_) => WorkspacePaneMode::Serial,
+        kerminal_core::model::sessions::SessionTarget::Container(_) => WorkspacePaneMode::Container,
     };
     WorkspaceSessionPane {
         id: PaneId::new(),
@@ -441,9 +442,7 @@ pub(super) fn plugin_host_terminal_pane(
         prompt: String::new(),
         status: WorkspaceMachineStatus::Offline,
         latency_ms: None,
-        local_machine_scope: Some(
-            kerminal_application::workspace::WorkspaceLocalMachineScope::Workspace,
-        ),
+        local_machine_scope: Some(kerminal_core::workspace::WorkspaceLocalMachineScope::Workspace),
         output_history: None,
     }
 }

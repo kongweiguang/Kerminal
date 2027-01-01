@@ -9,16 +9,16 @@ use gpui_kit::{
     AnyElement, AnyView, AppContext as _, Context, Entity, FocusHandle, KeyDownEvent, Window,
     component::WindowExt as _, div, prelude::*, px,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    files::FileEndpoint,
+    identity::{HostId, TabId},
+};
+use kerminal_core::{
     platform::external_launch::ExternalTargetLease,
     plugins::PluginRegistry,
     preferences::{ToolRailPanelPlacement, ToolRailSettings, ToolRailToolId},
     sessions::UiSessionBinding,
     transfers::TransferOrigin,
-};
-use kerminal_domain::{
-    files::FileEndpoint,
-    identity::{HostId, TabId},
 };
 
 use crate::{
@@ -331,10 +331,7 @@ impl RootView {
             let mut panel = crate::features::files::FilesPane::new(
                 files, transfers, executor, targets, endpoint,
             );
-            panel.set_interface_density(
-                kerminal_application::preferences::InterfaceDensity::Compact,
-                cx,
-            );
+            panel.set_interface_density(kerminal_core::preferences::InterfaceDensity::Compact, cx);
             panel
         }))
     }
@@ -349,7 +346,7 @@ impl RootView {
             .map(|snapshot| snapshot.tool_rail.clone())
             .unwrap_or_default();
         for tool in self.plugin_tools.registered_tools() {
-            let item = kerminal_application::preferences::ToolbarItemId::Tool(tool);
+            let item = kerminal_core::preferences::ToolbarItemId::Tool(tool);
             if !settings.order.contains(&item) {
                 settings.order.push(item);
             }
@@ -926,9 +923,7 @@ impl RootView {
                         files.set_file_workspace_target(workspace_id, endpoint, lease, cx);
                         if let Some(origins) = workspace_origins {
                             files.set_transfer_query_scope(
-                                kerminal_application::transfers::TransferQueryScope::origins(
-                                    origins,
-                                ),
+                                kerminal_core::transfers::TransferQueryScope::origins(origins),
                                 cx,
                             );
                         }
@@ -1686,8 +1681,8 @@ impl RootView {
         target: SnippetHostMoveRequested,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
-        use kerminal_application::AppError;
+    ) -> kerminal_core::AppResult<()> {
+        use kerminal_core::AppError;
 
         if !self.tab_tool_contents_are_current() {
             return Err(AppError::conflict("当前标签的片段视图尚未就绪"));
@@ -2269,9 +2264,9 @@ fn local_files_endpoint(
 /// @author kongweiguang
 fn ui_binding_matches_pane(
     binding: &UiSessionBinding,
-    session_id: &kerminal_domain::identity::SessionId,
-    tab_id: &kerminal_domain::identity::TabId,
-    pane_id: &kerminal_domain::identity::PaneId,
+    session_id: &kerminal_core::model::identity::SessionId,
+    tab_id: &kerminal_core::model::identity::TabId,
+    pane_id: &kerminal_core::model::identity::PaneId,
 ) -> bool {
     binding.session_id == *session_id
         && binding.owner

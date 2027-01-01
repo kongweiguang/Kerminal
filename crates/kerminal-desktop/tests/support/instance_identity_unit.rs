@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     connections::host_types::HostConfigurationCatalog,
     data_migration::{
@@ -534,7 +534,7 @@ fn desktop_finishes_quit_after_queued_window_closed_independently() {
 /// @author kongweiguang
 #[test]
 fn root_events_preserve_the_shared_shutdown_deadline() {
-    use kerminal_application::updates::DownloadedUpdateId;
+    use kerminal_core::updates::DownloadedUpdateId;
     use kerminal_ui::QuitIntent;
 
     let deadline = std::time::Instant::now() + Duration::from_secs(3);
@@ -933,7 +933,7 @@ fn cancelled_cleanup_receiver_keeps_gate_and_unfinished_tasks() {
         .expect_err("pending worker should reach the cleanup deadline");
     assert_eq!(
         gate_error.public_code(),
-        kerminal_application::PublicErrorCode::Timeout
+        kerminal_core::PublicErrorCode::Timeout
     );
 
     let mut unfinished = queue.take(None);

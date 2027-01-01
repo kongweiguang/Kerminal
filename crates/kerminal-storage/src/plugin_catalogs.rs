@@ -4,7 +4,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::host_types::{ExternalHostCodec, HostConfigurationCatalog, HostConfigurationType},
     external_contributions::{ExternalDeclarations, PreparedPlugin, register_external_plugins},

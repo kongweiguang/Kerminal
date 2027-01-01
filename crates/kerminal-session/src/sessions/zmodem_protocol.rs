@@ -11,7 +11,7 @@ use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 use zmodem2::{Action, Event, FileInfo, Position, Receiver, Sender};
 
-use kerminal_application::sessions::ZmodemDirection;
+use kerminal_core::sessions::ZmodemDirection;
 use kerminal_storage::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
 /// Similar to the `canit` function of lrzsz, the caller must send the request completely and wait for the other party to complete their actions before proceeding.

@@ -4,7 +4,7 @@
 
 use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     mcp_runtime::{MCP_TOKEN_REFERENCE, McpAccessToken, McpTokenStore},
 };

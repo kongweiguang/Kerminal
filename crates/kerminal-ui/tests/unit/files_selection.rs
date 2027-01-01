@@ -79,8 +79,8 @@ fn pruning_invalidates_stale_names_and_range_anchor() {
 /// @author kongweiguang
 #[test]
 fn keyboard_cursor_clamps_and_shift_range_keeps_anchor() {
-    let directory = kerminal_domain::files::FileEndpoint::remote(
-        kerminal_domain::identity::HostId::new(),
+    let directory = kerminal_core::model::files::FileEndpoint::remote(
+        kerminal_core::model::identity::HostId::new(),
         "/srv",
     )
     .expect("remote directory endpoint is valid");
@@ -126,8 +126,8 @@ fn keyboard_cursor_clamps_and_shift_range_keeps_anchor() {
 /// @author kongweiguang
 #[test]
 fn keyboard_page_movement_overlaps_one_row_and_clamps_at_boundaries() {
-    let directory = kerminal_domain::files::FileEndpoint::remote(
-        kerminal_domain::identity::HostId::new(),
+    let directory = kerminal_core::model::files::FileEndpoint::remote(
+        kerminal_core::model::identity::HostId::new(),
         "/srv",
     )
     .expect("remote directory endpoint is valid");
@@ -192,8 +192,8 @@ fn keyboard_page_movement_overlaps_one_row_and_clamps_at_boundaries() {
 /// @author kongweiguang
 #[test]
 fn shift_page_movement_preserves_range_anchor_in_both_directions() {
-    let directory = kerminal_domain::files::FileEndpoint::remote(
-        kerminal_domain::identity::HostId::new(),
+    let directory = kerminal_core::model::files::FileEndpoint::remote(
+        kerminal_core::model::identity::HostId::new(),
         "/srv",
     )
     .expect("remote directory endpoint is valid");
@@ -237,7 +237,7 @@ fn shift_page_movement_preserves_range_anchor_in_both_directions() {
 /// @author kongweiguang
 #[test]
 fn keyboard_cursor_rebinds_to_directory_and_target_identity() {
-    use kerminal_domain::{files::FileEndpoint, identity::HostId};
+    use kerminal_core::model::{files::FileEndpoint, identity::HostId};
 
     let first_host = HostId::new();
     let original = FileEndpoint::remote(first_host.clone(), "/srv").expect("valid endpoint");

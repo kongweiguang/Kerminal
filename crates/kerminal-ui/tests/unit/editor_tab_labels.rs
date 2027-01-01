@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use kerminal_domain::{files::FileEndpoint, identity::HostId};
+use kerminal_core::model::{files::FileEndpoint, identity::HostId};
 
 use super::{
     disambiguated_tab_titles_with_names, editor_visible_context_label, endpoint_target_label,

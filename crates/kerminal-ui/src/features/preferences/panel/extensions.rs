@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Window};
 #[cfg(feature = "right-rail-acceptance")]
-use kerminal_application::AppError;
-use kerminal_application::{
+use kerminal_core::AppError;
+use kerminal_core::{
     AppResult, ApplicationTaskExecutor, extensions::ExtensionsService,
     preferences::VersionedSettings,
 };

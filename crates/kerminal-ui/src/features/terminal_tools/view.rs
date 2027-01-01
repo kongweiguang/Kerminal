@@ -10,12 +10,12 @@ use gpui_kit::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, IntoElement, Render,
     Subscription, Window, WindowAppearance, component::button::Button, div, prelude::*,
 };
-use kerminal_application::preferences::{TerminalKeywordHighlightSettings, ThemeMode};
-use kerminal_application::sessions::{
+use kerminal_core::model::identity::{AgentSessionId, SessionId};
+use kerminal_core::preferences::{TerminalKeywordHighlightSettings, ThemeMode};
+use kerminal_core::sessions::{
     UiSessionBinding,
     logging::{SessionLogFormat, SessionLogState},
 };
-use kerminal_domain::identity::{AgentSessionId, SessionId};
 use kerminal_terminal::snapshot::{
     RenderSnapshot, SelectionViewport, TerminalPoint, TerminalRow, TerminalSearchRequest,
     TerminalSearchResult, TerminalSelection, TerminalSelectionKind, TerminalSelectionSide,
@@ -111,7 +111,7 @@ pub enum TerminalToolsEvent {
     },
     CommandBlockAction {
         session_id: SessionId,
-        block_id: kerminal_application::sessions::CommandBlockId,
+        block_id: kerminal_core::sessions::CommandBlockId,
         capture_revision: Option<u64>,
         action: CommandBlockAction,
     },
@@ -686,7 +686,7 @@ impl TerminalToolsView {
         &mut self,
         session_id: &SessionId,
         session_generation: u64,
-        block_id: kerminal_application::sessions::CommandBlockId,
+        block_id: kerminal_core::sessions::CommandBlockId,
         content: super::command_blocks::CommandBlockContent,
         cx: &mut Context<Self>,
     ) {
@@ -703,7 +703,7 @@ impl TerminalToolsView {
         &mut self,
         session_id: &SessionId,
         session_generation: u64,
-        block_id: kerminal_application::sessions::CommandBlockId,
+        block_id: kerminal_core::sessions::CommandBlockId,
         notice: Option<String>,
         cx: &mut Context<Self>,
     ) {
@@ -720,7 +720,7 @@ impl TerminalToolsView {
         &mut self,
         session_id: &SessionId,
         session_generation: u64,
-        block_id: kerminal_application::sessions::CommandBlockId,
+        block_id: kerminal_core::sessions::CommandBlockId,
         agent_session_id: AgentSessionId,
         cx: &mut Context<Self>,
     ) {
@@ -741,7 +741,7 @@ impl TerminalToolsView {
     /// Root only retrieves the copied content from the current projection of the initiating entity. It does not need to query the active pane or terminal grid again.
     pub(crate) fn command_block_export_text(
         &self,
-        block_id: kerminal_application::sessions::CommandBlockId,
+        block_id: kerminal_core::sessions::CommandBlockId,
         cx: &App,
     ) -> Option<String> {
         self.command_blocks.read(cx).export_text(block_id)
@@ -750,7 +750,7 @@ impl TerminalToolsView {
     /// The clipboard/Agent actions provided to the Root are bound to the current generation, to prevent the content from being replaced during confirmation.
     pub(crate) fn command_block_export_revision(
         &self,
-        block_id: kerminal_application::sessions::CommandBlockId,
+        block_id: kerminal_core::sessions::CommandBlockId,
         cx: &App,
     ) -> Option<u64> {
         self.command_blocks.read(cx).export_revision(block_id)
@@ -759,7 +759,7 @@ impl TerminalToolsView {
     /// Confirm that the output is expanded according to the current state of the card, to prevent the watcher from reading the transcript as if it were a hidden block.
     pub(crate) fn command_block_is_expanded(
         &self,
-        block_id: kerminal_application::sessions::CommandBlockId,
+        block_id: kerminal_core::sessions::CommandBlockId,
         cx: &App,
     ) -> bool {
         self.command_blocks.read(cx).is_expanded(block_id)
@@ -769,7 +769,7 @@ impl TerminalToolsView {
     pub(crate) fn command_block_ids(
         &self,
         cx: &App,
-    ) -> Vec<kerminal_application::sessions::CommandBlockId> {
+    ) -> Vec<kerminal_core::sessions::CommandBlockId> {
         self.command_blocks.read(cx).block_ids()
     }
 
@@ -777,14 +777,14 @@ impl TerminalToolsView {
     pub(crate) fn expanded_command_block_ids(
         &self,
         cx: &App,
-    ) -> Vec<kerminal_application::sessions::CommandBlockId> {
+    ) -> Vec<kerminal_core::sessions::CommandBlockId> {
         self.command_blocks.read(cx).expanded_block_ids()
     }
 
     /// Determine whether the operation source is still within the current snapshot, and promptly ignore late button events after reusing components.
     pub(crate) fn contains_command_block(
         &self,
-        block_id: kerminal_application::sessions::CommandBlockId,
+        block_id: kerminal_core::sessions::CommandBlockId,
         cx: &App,
     ) -> bool {
         self.command_blocks.read(cx).contains_block(block_id)

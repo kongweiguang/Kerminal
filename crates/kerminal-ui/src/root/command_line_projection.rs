@@ -6,14 +6,14 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use kerminal_application::sessions::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::model::sessions::SessionOwner;
+use kerminal_core::sessions::{
     ShellEditingSnapshot, TerminalCommandAvailability, TerminalCommandContext,
     TerminalCommandContextVersion, TerminalCommandUnavailableReason, UiInputProjection,
     UiSessionBinding, UiTerminalInputRequest,
     command_blocks::{MAX_COMMAND_BLOCK_TEXT_BYTES, is_plain_command_enter},
 };
-use kerminal_domain::identity::SessionId;
-use kerminal_domain::sessions::SessionOwner;
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
 };

@@ -11,20 +11,20 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
-    AppError, AppResult, PublicErrorCode,
-    connections::{
-        ChannelLane, CommandEvent, ConnectionIntent, ExecRequest, HostConnectionRepository,
-        OpenSftpRequest, RemoteConnectionService, RemoteShellKind, TerminalOpenRequest,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{
         CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
         SshAuthentication, SshRoute,
     },
     identity::HostId,
     sessions::TerminalSize,
+};
+use kerminal_core::{
+    AppError, AppResult, PublicErrorCode,
+    connections::{
+        ChannelLane, CommandEvent, ConnectionIntent, ExecRequest, HostConnectionRepository,
+        OpenSftpRequest, RemoteConnectionService, RemoteShellKind, TerminalOpenRequest,
+    },
 };
 use kerminal_session::connections::{
     PooledRemoteConnectionConfig, PooledRemoteConnectionService, RusshRemoteConnectionDependencies,

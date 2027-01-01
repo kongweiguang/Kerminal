@@ -19,7 +19,7 @@ use gpui_kit::{
     prelude::*,
     px, rems,
 };
-use kerminal_application::{
+use kerminal_core::{
     data_migration::{DataMigrationInspection, RecoveryAction},
     preferences::{AppColorScheme, InterfaceLanguage, ThemeMode},
 };

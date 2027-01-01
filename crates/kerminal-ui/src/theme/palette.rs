@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Hsla, Rgba, rgb};
-use kerminal_application::preferences::AppColorScheme;
+use kerminal_core::preferences::AppColorScheme;
 
 /// The solid-color characters are shared among different regions. Transparent materials are projected from these base colors, preventing any multiplication of transparency during the switching process.
 #[derive(Clone, Copy)]

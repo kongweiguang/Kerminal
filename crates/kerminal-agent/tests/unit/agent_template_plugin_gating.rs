@@ -4,7 +4,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{AgentProvider, AgentSession, AgentSessionLaunch},
     identity::AgentSessionId,
 };

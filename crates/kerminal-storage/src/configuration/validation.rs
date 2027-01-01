@@ -12,23 +12,23 @@ use crate::auth_validation::{
     AuthenticationFieldError, AuthenticationFieldPresence,
     validate_authentication_fields_for_protocol_name,
 };
-use kerminal_application::AppResult;
-use kerminal_application::connections::host_types::{HostConfigurationCatalog, valid_host_type_id};
-use kerminal_application::connections::management::{
+use kerminal_core::AppResult;
+use kerminal_core::connections::host_types::{HostConfigurationCatalog, valid_host_type_id};
+use kerminal_core::connections::management::{
     RdpDisplayOptions, RdpSharedFolder, host_note_is_valid, is_reserved_serial_host_tag,
     validate_local_environment_reference,
 };
-use kerminal_application::preferences::{
-    ConfigurationValidationDiagnostic, ConfigurationValidationReport, ConfigurationValidationScope,
-    ConfigurationValidationSeverity,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{CredentialRef, is_valid_private_key_path_str},
     identity::HostId,
     preferences::{
         ConfigDocumentPath, ConfigurationIssue, ConfigurationIssueKind, ConfigurationMode,
         ConfigurationRecoveryState,
     },
+};
+use kerminal_core::preferences::{
+    ConfigurationValidationDiagnostic, ConfigurationValidationReport, ConfigurationValidationScope,
+    ConfigurationValidationSeverity,
 };
 
 use super::{read_configuration_file, safe_relative_path, unreadable_issue};

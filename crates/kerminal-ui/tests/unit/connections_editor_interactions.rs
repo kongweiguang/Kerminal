@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::Focusable as _;
-use kerminal_domain::connections::SshAuthentication;
+use kerminal_core::model::connections::SshAuthentication;
 
 use super::super::super::local_hosts::LocalHostEditorSection;
 use super::*;
@@ -304,7 +304,7 @@ fn local_and_remote_share_section_heading_and_footer_geometry(app: &mut TestAppC
 /// @author kongweiguang
 #[gpui_kit::test]
 fn rename_preserves_tags_with_commas_in_all_remote_protocols(app: &mut TestAppContext) {
-    use kerminal_domain::sessions::SerialSessionTarget;
+    use kerminal_core::model::sessions::SerialSessionTarget;
     for protocol in [
         RemoteProtocol::Ssh,
         RemoteProtocol::Sftp,
@@ -566,7 +566,7 @@ fn no_auth_picker_renders_hint_and_produces_no_credential_changes(app: &mut Test
 /// @author kongweiguang
 #[gpui_kit::test]
 fn no_auth_saved_host_and_jump_copy_without_credential_changes(app: &mut TestAppContext) {
-    use kerminal_application::connections::management::ManagedJumpHost;
+    use kerminal_core::connections::management::ManagedJumpHost;
 
     let mut host = existing_host();
     host.authentication_mode = HostAuthenticationMode::NoAuth;
@@ -643,7 +643,7 @@ fn no_auth_saved_host_and_jump_copy_without_credential_changes(app: &mut TestApp
 #[gpui_kit::test]
 fn saved_private_key_source_matches_vault_priority(app: &mut TestAppContext) {
     use crate::features::connections::form::PrivateKeyInputMode;
-    use kerminal_domain::connections::{CredentialRef, SshAuthentication};
+    use kerminal_core::model::connections::{CredentialRef, SshAuthentication};
 
     let mut host = existing_host();
     host.authentication_mode = HostAuthenticationMode::PrivateKey;
@@ -670,10 +670,10 @@ fn saved_private_key_source_matches_vault_priority(app: &mut TestAppContext) {
 /// @author kongweiguang
 #[gpui_kit::test]
 fn jump_key_file_replacement_and_reorder_use_the_current_credential_slot(app: &mut TestAppContext) {
-    use kerminal_application::connections::management::{
+    use kerminal_core::connections::management::{
         HostCredentialChange, HostCredentialSlot, ManagedJumpHost,
     };
-    use kerminal_domain::connections::{CredentialRef, SshAuthentication};
+    use kerminal_core::model::connections::{CredentialRef, SshAuthentication};
 
     let mut host = existing_host();
     let id = host.id.clone();
@@ -889,9 +889,7 @@ fn field_error_keeps_row_and_viewport_geometry(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn metadata_edits_clear_their_error_without_invalidating_probe(app: &mut TestAppContext) {
     use crate::features::connections::form::{HostEditorField, HostEditorValidationIssue};
-    use kerminal_application::connections::probe::{
-        ConnectionProbeOutcome, ProbeVerificationLevel,
-    };
+    use kerminal_core::connections::probe::{ConnectionProbeOutcome, ProbeVerificationLevel};
 
     let (_runtime, panel, visual) = fixture(app, Vec::new(), Vec::new());
     update_panel(&panel, visual, |panel, window, cx| {

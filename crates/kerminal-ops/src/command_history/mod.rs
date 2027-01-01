@@ -22,8 +22,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use kerminal_application::{AppError, AppResult, commands::CommandHistoryUnavailableReason};
-use kerminal_domain::commands::CommandHistoryTarget;
+use kerminal_core::model::commands::CommandHistoryTarget;
+use kerminal_core::{AppError, AppResult, commands::CommandHistoryUnavailableReason};
 use rusqlite::{Connection, OpenFlags};
 
 use kerminal_storage::storage::StorageCoordinator;
@@ -178,7 +178,7 @@ impl SqliteCommandHistoryRepository {
     pub fn create_consistent_backup(
         &self,
         destination: impl AsRef<Path>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let inner = self.require_inner()?;
         let _storage_guard = inner
             .storage

@@ -8,13 +8,13 @@ use std::sync::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::{
     AppError, AppResult,
     sessions::logging::{
         OutputRecordResult, SessionLogFailureReason, SessionLogState, SessionOutputRecorder,
     },
 };
-use kerminal_domain::identity::SessionId;
 
 /// Full-stream evidence contains counts only; completeness means the recorder covered consecutive reader callbacks and finished teardown, not that the remote process exited.
 #[derive(Clone, Copy, Default)]

@@ -12,8 +12,8 @@ use crate::features::{
     },
 };
 use gpui_kit::SharedString;
-use kerminal_application::PublicErrorCode;
-use kerminal_domain::identity::TabId;
+use kerminal_core::PublicErrorCode;
+use kerminal_core::model::identity::TabId;
 
 /// Construct a minimal tag projection, maintaining the order of test coverage and identities, without introducing any issues during root, file, or terminal operations.
 ///

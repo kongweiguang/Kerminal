@@ -9,7 +9,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{AppContext as _, TestAppContext};
-use kerminal_domain::identity::{PaneId, SessionId};
+use kerminal_core::model::identity::{PaneId, SessionId};
 
 use super::external_auth::tests::host_file_workspace_fixture;
 use crate::{features::terminal_tools::TerminalToolsView, terminal_canvas::TerminalPaneView};

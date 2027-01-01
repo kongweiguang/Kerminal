@@ -10,16 +10,16 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kerminal_application::sessions::{
-    CreateSessionRequest, SessionService, SessionTransport, SessionTransportControl,
-    SessionTransportFactory,
-};
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::identity::{HostId, PaneId, TabId};
-use kerminal_domain::sessions::{
+use kerminal_core::model::identity::{HostId, PaneId, TabId};
+use kerminal_core::model::sessions::{
     SessionExitStatus, SessionLifecycle, SessionOwner, SessionTarget, SshSessionTarget,
     TerminalSize,
 };
+use kerminal_core::sessions::{
+    CreateSessionRequest, SessionService, SessionTransport, SessionTransportControl,
+    SessionTransportFactory,
+};
+use kerminal_core::{AppError, AppResult};
 use kerminal_session::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::io::{AsyncWrite, AsyncWriteExt, DuplexStream};
 use tokio::sync::{Mutex, Notify};
@@ -107,7 +107,7 @@ impl SessionTransportFactory for Factory {
         _target: &SessionTarget,
         _size: TerminalSize,
         cancellation: CancellationToken,
-    ) -> Result<SessionTransport, kerminal_application::sessions::SessionTransportOpenError> {
+    ) -> Result<SessionTransport, kerminal_core::sessions::SessionTransportOpenError> {
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("test open cancelled").into());
         }

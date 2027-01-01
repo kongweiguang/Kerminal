@@ -6,7 +6,16 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use async_trait::async_trait;
 use gpui_kit::{AppContext as _, TestAppContext};
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::{
+        SnippetContextBinding, SnippetContextBindingKind, SnippetDefaultAction, SnippetDefinition,
+        SnippetRisk, SnippetScope,
+    },
+    identity::SessionId,
+    preferences::ConfigRevision,
+    sessions::{SessionInfo, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     commands::VersionedCommandDefinition,
     sessions::{
@@ -16,15 +25,6 @@ use kerminal_application::{
         TerminalCommandContext, TerminalInputEvent, TerminalPalette, TerminalSearchRequest,
         TerminalSearchResult, TerminalSelection, UiCommandLineRequest, UiSessionBinding,
     },
-};
-use kerminal_domain::{
-    commands::{
-        SnippetContextBinding, SnippetContextBindingKind, SnippetDefaultAction, SnippetDefinition,
-        SnippetRisk, SnippetScope,
-    },
-    identity::SessionId,
-    preferences::ConfigRevision,
-    sessions::{SessionInfo, TerminalSize},
 };
 use tokio::runtime::Builder;
 use tokio_util::sync::CancellationToken;

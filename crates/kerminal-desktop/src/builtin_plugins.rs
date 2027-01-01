@@ -4,9 +4,7 @@
 
 use std::{collections::BTreeSet, sync::Arc};
 
-use kerminal_application::{
-    AppError, AppResult, plugins::PluginRegistry, preferences::ToolRailToolId,
-};
+use kerminal_core::{AppError, AppResult, plugins::PluginRegistry, preferences::ToolRailToolId};
 use kerminal_ui::plugins::{content::ContentFactory, tools::ToolFactory};
 
 /// Factory identities must be declared and unique so different implementations cannot overwrite the same content.

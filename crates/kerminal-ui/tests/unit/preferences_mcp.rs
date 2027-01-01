@@ -9,7 +9,8 @@ use std::sync::{
 
 use async_trait::async_trait;
 use gpui_kit::{ClipboardItem, TestAppContext, VisualTestContext};
-use kerminal_application::{
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::{
     AppError, AppResult,
     mcp_runtime::{
         Instant, McpClientConfig, McpRuntimeControl, McpRuntimeSnapshot, McpRuntimeState,
@@ -19,7 +20,6 @@ use kerminal_application::{
         settings::{McpBindMode, McpSettings},
     },
 };
-use kerminal_domain::preferences::ConfigRevision;
 use tokio_util::sync::CancellationToken;
 
 use super::{click, fixture_with_mcp, observed_element, pump_runtime};

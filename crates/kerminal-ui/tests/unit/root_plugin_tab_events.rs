@@ -4,11 +4,11 @@
 use super::*;
 use crate::features::workspace_tabs::WorkspaceTabEvent;
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::plugins::{PluginId as RuntimePluginId, PluginRuntimeState};
+use kerminal_core::{
     plugin_host_api::PluginEventSubscriptions,
     plugin_ports::{PluginHostRouter, PluginProcessMessage, PluginProcessPort},
 };
-use kerminal_domain::plugins::{PluginId as RuntimePluginId, PluginRuntimeState};
 use serde_json::{Value, json};
 use std::{sync::Weak, time::Instant};
 use tokio::sync::broadcast;

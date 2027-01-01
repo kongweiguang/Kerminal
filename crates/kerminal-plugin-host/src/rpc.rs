@@ -10,13 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginId;
+use kerminal_core::{
     AppError, AppResult,
     plugin_ports::{
         PluginBusinessError, PluginHostError, PluginHostRouter, PluginResponseObserver,
     },
 };
-use kerminal_domain::plugins::PluginId;
 use kerminal_plugin_protocol::{
     MAX_PENDING_REQUESTS, MAX_RPC_BYTES, RpcNotification, RpcPeer, RpcRequest, RpcResponse,
     error_code,

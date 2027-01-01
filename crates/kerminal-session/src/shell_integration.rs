@@ -11,8 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::{connections::RemoteShellDialect, sessions::LocalSessionTarget};
+use kerminal_core::model::{connections::RemoteShellDialect, sessions::LocalSessionTarget};
+use kerminal_core::{AppError, AppResult};
 use uuid::Uuid;
 
 mod remote_startup;

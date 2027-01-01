@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::{management::RdpSharedFolder, rdp_session::RdpCloseReason},
 };

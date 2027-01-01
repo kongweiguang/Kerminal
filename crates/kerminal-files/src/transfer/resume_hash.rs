@@ -4,8 +4,8 @@
 
 use std::{collections::HashMap, sync::Mutex};
 
-use kerminal_application::transfers::TransferCheckpoint;
-use kerminal_domain::files::FileEndpoint;
+use kerminal_core::model::files::FileEndpoint;
+use kerminal_core::transfers::TransferCheckpoint;
 use sha2::{Digest, Sha256};
 
 use super::{StagingArtifact, sha256_hex};

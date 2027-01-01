@@ -8,17 +8,17 @@
 use std::{collections::HashSet, io};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::commands::{
+    SnippetCatalogOrigin, SnippetPreference, SnippetPreferenceKey, SnippetUsageAction,
+    SnippetUsageClearResult, SnippetUsageReceipt, SnippetUsageRecordRequest,
+};
+use kerminal_core::{
     AppError, AppResult,
     commands::{
         CommandHistoryAvailability, CommandHistoryRepository, CommandHistoryUnavailableReason,
         SnippetPreferenceAvailability, SnippetPreferenceRepository,
         SnippetPreferenceUnavailableReason,
     },
-};
-use kerminal_domain::commands::{
-    SnippetCatalogOrigin, SnippetPreference, SnippetPreferenceKey, SnippetUsageAction,
-    SnippetUsageClearResult, SnippetUsageReceipt, SnippetUsageRecordRequest,
 };
 use rusqlite::{
     Connection, OptionalExtension, Row, TransactionBehavior, params, params_from_iter,

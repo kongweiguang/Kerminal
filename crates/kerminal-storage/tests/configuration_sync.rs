@@ -27,7 +27,13 @@ use axum::{
     response::IntoResponse,
     routing::any,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::credentials::{
+        CredentialKind, CredentialMaterial, CredentialReference, CredentialScope,
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     ConfigurationSyncService,
     configuration_sync::{
         FolderBackendConfig, S3BackendConfig, SyncBackendConfig, SyncBackendCredentials,
@@ -36,12 +42,6 @@ use kerminal_application::{
     },
     connections::credentials::{CredentialService, CredentialVaultRepository},
     data_migration::{DataMigrationReadiness, DataMigrationRepository},
-};
-use kerminal_domain::{
-    connections::credentials::{
-        CredentialKind, CredentialMaterial, CredentialReference, CredentialScope,
-    },
-    identity::HostId,
 };
 use kerminal_storage::{
     configuration::{ConfigurationStore, host_configuration_catalog},

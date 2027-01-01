@@ -4,8 +4,8 @@
 use std::time::Duration;
 
 use cargo_packager_updater::url::Url;
-use kerminal_application::AppError;
-use kerminal_application::updates::{UpdateAvailability, UpdatePort};
+use kerminal_core::AppError;
+use kerminal_core::updates::{UpdateAvailability, UpdatePort};
 use kerminal_platform::updater::{CargoPackagerUpdater, UpdaterSettings};
 
 fn valid_settings() -> UpdaterSettings {

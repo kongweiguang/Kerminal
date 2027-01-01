@@ -4,12 +4,12 @@
 
 use std::{fs, path::PathBuf};
 
-use kerminal_application::{
+use kerminal_core::model::commands::{
+    SnippetDefaultAction, SnippetDefinition, SnippetRisk, SnippetScope,
+};
+use kerminal_core::{
     AppError,
     commands::{MAX_SNIPPET_TRANSFER_ITEMS, SnippetImportBatchRequest},
-};
-use kerminal_domain::commands::{
-    SnippetDefaultAction, SnippetDefinition, SnippetRisk, SnippetScope,
 };
 use uuid::Uuid;
 
@@ -78,7 +78,7 @@ fn max_batch_metadata_fits_declared_caps() {
 #[cfg(windows)]
 #[tokio::test]
 async fn committed_marker_cleanup_failure_blocks_catalog_writes() {
-    use kerminal_application::commands::{SnippetImportBatchState, SnippetRepository};
+    use kerminal_core::commands::{SnippetImportBatchState, SnippetRepository};
     use std::os::windows::fs::OpenOptionsExt;
 
     let temporary = TemporaryRoot::new();

@@ -11,8 +11,7 @@ repository.workspace = true
 [dependencies]
 async-trait.workspace = true
 fast-socks5.workspace = true
-kerminal-application.workspace = true
-kerminal-domain.workspace = true
+kerminal-core.workspace = true
 kerminal-session.workspace = true
 kerminal-storage.workspace = true
 regex.workspace = true

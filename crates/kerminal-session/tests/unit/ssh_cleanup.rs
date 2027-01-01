@@ -5,8 +5,8 @@
 use super::{
     ConnectTask, MAX_ROUTE_OWNERS, PendingHandshakeCleanup, PendingRusshCleanup, RusshHandler,
 };
-use kerminal_application::{AppError, PublicErrorCode};
-use kerminal_domain::connections::HostEndpoint;
+use kerminal_core::model::connections::HostEndpoint;
+use kerminal_core::{AppError, PublicErrorCode};
 use russh::client::Handle;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;

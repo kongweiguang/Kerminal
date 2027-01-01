@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_domain::files::{FileRevision, LineEnding, editor::FileEditorSession};
+use kerminal_core::model::files::{FileRevision, LineEnding, editor::FileEditorSession};
 
 /// All receipts must use recognizable revision numbers. In final verification, it is not sufficient to rely solely on the similarity of the text for determining that the permissions remain valid.
 ///
@@ -239,7 +239,7 @@ fn approved_snapshot_changes_abort_atomic_commit(app: &mut TestAppContext) {
                 session
                     .begin_save(
                         "draft",
-                        kerminal_domain::files::editor::SaveResolution::CompareRevision,
+                        kerminal_core::model::files::editor::SaveResolution::CompareRevision,
                     )
                     .unwrap();
                 session
@@ -383,7 +383,7 @@ fn unknown_readback_failure_and_cancellation_keep_group_and_retry_open(app: &mut
             session
                 .begin_save(
                     "uncertain",
-                    kerminal_domain::files::editor::SaveResolution::CompareRevision,
+                    kerminal_core::model::files::editor::SaveResolution::CompareRevision,
                 )
                 .unwrap();
             session.save_outcome_unknown().unwrap();
@@ -497,7 +497,7 @@ fn unknown_readback_success_requires_exact_current_generation(app: &mut TestAppC
         session
             .begin_save(
                 "uncertain",
-                kerminal_domain::files::editor::SaveResolution::CompareRevision,
+                kerminal_core::model::files::editor::SaveResolution::CompareRevision,
             )
             .unwrap();
         session.save_outcome_unknown().unwrap();

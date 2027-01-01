@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::InterfaceLanguage;
+use kerminal_core::preferences::InterfaceLanguage;
 
 use super::{UiLanguage, resolve_language};
 

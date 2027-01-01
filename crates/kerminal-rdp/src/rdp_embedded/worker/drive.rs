@@ -5,7 +5,7 @@
 use ironrdp_rdpdr::Rdpdr;
 use ironrdp_session::ActiveStage;
 use ironrdp_svc::SvcProcessorMessages;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::rdp_session::{RdpSessionEvent, RdpSessionMetadata},
 };

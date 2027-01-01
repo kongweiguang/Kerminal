@@ -5,11 +5,11 @@
 use std::collections::HashMap;
 
 use gpui_kit::{ClipboardItem, Context, Window};
-use kerminal_application::{
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::{
     preferences::{SettingsSnapshot, settings::TerminalBellMode},
     sessions::TerminalHostSignal,
 };
-use kerminal_domain::identity::SessionId;
 
 use super::{RootView, RuntimePanePhase};
 

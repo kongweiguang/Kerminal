@@ -5,7 +5,7 @@
 use std::path::{Component, Path};
 
 use gpui_kit::Context;
-use kerminal_domain::files::{FileEndpoint, TransferKind, TransferStatus, TransferSummary};
+use kerminal_core::model::files::{FileEndpoint, TransferKind, TransferStatus, TransferSummary};
 
 use super::{FilesPane, panel_refresh_target, parent_endpoint};
 

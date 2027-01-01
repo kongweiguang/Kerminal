@@ -4,19 +4,19 @@
 
 use std::ffi::OsString;
 
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{AgentSessionId, HostId, SessionId},
+    sessions::{
+        LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
+        SshInitialCommand, SshSessionTarget, TerminalSize,
+    },
+};
+use kerminal_core::{
     AppError, AppResult,
     agents::AgentTerminalSnapshotRequest,
     sessions::{
         CreateSessionRequest, PlainTextSnapshotRequest, SessionFilter, SessionRuntimeMetadata,
         logging::redact_terminal_text,
-    },
-};
-use kerminal_domain::{
-    identity::{AgentSessionId, HostId, SessionId},
-    sessions::{
-        LocalSessionTarget, SessionInfo, SessionLifecycle, SessionOwner, SessionTarget,
-        SshInitialCommand, SshSessionTarget, TerminalSize,
     },
 };
 use rmcp::model::CallToolResult;
@@ -684,7 +684,7 @@ pub(crate) async fn ensure_live_agent_scope(
         .agent_service()?
         .get(agent_id, cancellation)
         .await?;
-    if view.session.status != kerminal_domain::agents::AgentSessionStatus::Active
+    if view.session.status != kerminal_core::model::agents::AgentSessionStatus::Active
         || (view.resume_recovery.is_none()
             && !view
                 .terminal

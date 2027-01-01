@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::{TerminalRightClickBehavior, TerminalSettings};
+use kerminal_core::preferences::{TerminalRightClickBehavior, TerminalSettings};
 use kerminal_terminal::snapshot::{MouseTrackingMode, TerminalSelectionKind};
 
 use gpui_kit::{MouseButton, bounds, point, px, size};

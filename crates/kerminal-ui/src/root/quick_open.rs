@@ -5,16 +5,16 @@
 use std::collections::BTreeSet;
 
 use gpui_kit::{Context, FocusHandle, Window, component::WindowExt as _};
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, TabId},
+    sessions::SessionOwner,
+};
+use kerminal_core::{
     preferences::ToolRailToolId,
     sessions::{
         TerminalCommandAvailability, UiInputProjection, UiSessionBinding, UiTerminalInputRequest,
     },
     workspace::WorkspaceSessionTab,
-};
-use kerminal_domain::{
-    identity::{PaneId, TabId},
-    sessions::SessionOwner,
 };
 use kerminal_terminal::input::TerminalInputEvent;
 
@@ -493,7 +493,7 @@ impl RootView {
     /// The host chooses to update only the left-side panel and operational details. It does not attempt to connect to the removed central dashboard pages, nor does it open those pages.
     fn select_quick_open_host(
         &mut self,
-        host_id: &kerminal_domain::identity::HostId,
+        host_id: &kerminal_core::model::identity::HostId,
         cx: &mut Context<Self>,
     ) {
         if !self.reveal_host_in_navigation(host_id, cx) {
@@ -792,7 +792,7 @@ impl RootView {
     /// @author kongweiguang
     fn select_quick_open_agent(
         &mut self,
-        id: kerminal_domain::identity::AgentSessionId,
+        id: kerminal_core::model::identity::AgentSessionId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

@@ -10,14 +10,14 @@ use gpui_kit::{
         select::{SelectEvent, SelectState},
     },
 };
-use kerminal_application::operations::{ManagedPortForwardSnapshot, PortForwardDefinition};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{
         ForwardEndpoint, ForwardKind, ForwardState, PortForwardConfig, ProxyApplyScope,
         ProxyProtocol, RemoteAccessScope,
     },
 };
+use kerminal_core::operations::{ManagedPortForwardSnapshot, PortForwardDefinition};
 use std::net::IpAddr;
 
 use super::OperationsView;

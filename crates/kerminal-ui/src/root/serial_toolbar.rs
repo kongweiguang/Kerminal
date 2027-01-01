@@ -8,8 +8,8 @@ use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, IntoElement as _, ParentElement as _,
     Styled as _, Subscription, Window, component::button::Button, div, prelude::FluentBuilder as _,
 };
-use kerminal_application::sessions::{SerialDebugControl, SerialDebugSnapshot, UiSessionBinding};
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::{SerialDebugControl, SerialDebugSnapshot, UiSessionBinding};
 
 use super::RootView;
 use crate::features::serial_toolbar::{SerialDebugToolbar, SerialToolbarEvent};
@@ -65,7 +65,7 @@ impl SerialRequests {
 /// Device write errors can be accurately attributed to the original generation, as well as warnings after reconnects.
 fn serial_write_failure(
     binding: &UiSessionBinding,
-    error: &kerminal_application::AppError,
+    error: &kerminal_core::AppError,
 ) -> gpui_kit::SharedString {
     let id = binding.session_id.as_str();
     let generation = binding.session_generation;
@@ -209,9 +209,7 @@ impl RootView {
             let result = executor
                 .run(move |cancel| async move {
                     if cancel.is_cancelled() {
-                        return Err(kerminal_application::AppError::cancelled(
-                            "串口调试操作已取消",
-                        ));
+                        return Err(kerminal_core::AppError::cancelled("串口调试操作已取消"));
                     }
                     let action = match event {
                         SerialToolbarEvent::UpdateDisplayOptions(options) => {
@@ -264,7 +262,7 @@ impl RootView {
                     }
                 }
                 if let Err(error) = action {
-                    use kerminal_application::PublicErrorCode;
+                    use kerminal_core::PublicErrorCode;
                     if device_write
                         && !matches!(
                             error.public_code(),

@@ -13,7 +13,7 @@ use std::{
 };
 
 use chrono::Utc;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     data_migration::{BackupAndInitializeReport, IsolatedWorkspaceReport, StartupRecoverySummary},
 };

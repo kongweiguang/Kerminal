@@ -105,7 +105,7 @@ fn registered_factories_render_only_their_matching_workspace() {
 /// @author kongweiguang
 #[test]
 fn every_builtin_content_declaration_has_one_render_factory() {
-    let registry = kerminal_application::plugins::PluginRegistry::builtin().unwrap();
+    let registry = kerminal_core::plugins::PluginRegistry::builtin().unwrap();
     // RdpContentFactory is managed by the content host. It only supports tags and cannot be used for direct drawing or page routing tables.
     let hosted_factories = [RDP_SESSION_CONTENT_ID];
     assert_eq!(

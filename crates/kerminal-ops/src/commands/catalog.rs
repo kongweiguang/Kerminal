@@ -8,8 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::preferences::ConfigRevision;
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::{AppError, AppResult};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 

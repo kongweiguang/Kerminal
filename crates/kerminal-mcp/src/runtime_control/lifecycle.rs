@@ -4,7 +4,7 @@
 
 use std::sync::atomic::Ordering;
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     mcp_runtime::{McpRuntimeControl, McpRuntimeSnapshot},
     preferences::settings::McpSettings,
@@ -128,10 +128,10 @@ impl McpRuntimeControl for McpRuntimeController {
     /// concurrent start/stop.
     async fn apply_settings(
         &self,
-        settings: kerminal_application::preferences::settings::McpSettings,
-        expected_revision: Option<kerminal_domain::preferences::ConfigRevision>,
+        settings: kerminal_core::preferences::settings::McpSettings,
+        expected_revision: Option<kerminal_core::model::preferences::ConfigRevision>,
         cancellation: CancellationToken,
-    ) -> AppResult<kerminal_application::preferences::settings::VersionedSettings> {
+    ) -> AppResult<kerminal_core::preferences::settings::VersionedSettings> {
         self.apply_configuration(settings, expected_revision, cancellation)
             .await
     }
@@ -146,7 +146,7 @@ impl McpRuntimeControl for McpRuntimeController {
     async fn lan_client_config(
         &self,
         address: std::net::Ipv4Addr,
-    ) -> AppResult<kerminal_application::mcp_runtime::McpClientConfig> {
+    ) -> AppResult<kerminal_core::mcp_runtime::McpClientConfig> {
         self.create_lan_client_config(address).await
     }
 
@@ -281,7 +281,7 @@ impl McpRuntimeController {
                 .clone();
             let server_result = async {
                 let token = if settings.bind_mode
-                    == kerminal_application::preferences::settings::McpBindMode::Lan
+                    == kerminal_core::preferences::settings::McpBindMode::Lan
                 {
                     let reference = settings
                         .token_ref

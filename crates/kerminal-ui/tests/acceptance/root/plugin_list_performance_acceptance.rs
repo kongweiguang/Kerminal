@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::plugins::{actions::OpenContentTab, external::renderer::NativeRenderer};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -26,11 +26,11 @@ use crate::plugins::{
     },
 };
 use gpui_kit::{AnyView, App};
-use kerminal_application::{
+use kerminal_core::model::plugins::{PluginId as ExternalPluginId, PluginVersion};
+use kerminal_core::{
     executor::ApplicationTaskExecutor,
     plugin_ports::{PluginViewIdentity, PluginViewSavedState, PreparedPlugin},
 };
-use kerminal_domain::plugins::{PluginId as ExternalPluginId, PluginVersion};
 use kerminal_plugin_protocol::{
     ManifestPolicy, ValidatedPackage,
     native::{NativeView, parse_native_view},

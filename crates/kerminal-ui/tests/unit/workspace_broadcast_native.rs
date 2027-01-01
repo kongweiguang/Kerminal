@@ -8,7 +8,7 @@ use gpui_kit::{
     MouseMoveEvent, MouseUpEvent, Render, Subscription, Window, WindowOptions, component::TitleBar,
     px, size,
 };
-use kerminal_application::preferences::ThemeMode;
+use kerminal_core::preferences::ThemeMode;
 use serde::Serialize;
 use std::{
     env, fs, io,
@@ -173,7 +173,7 @@ fn native_broadcast_component_acceptance() {
 /// @author kongweiguang
 fn base_projection() -> WorkspaceBroadcastBarProjection {
     WorkspaceBroadcastBarProjection {
-        tab_id: Some(kerminal_domain::identity::TabId::new()),
+        tab_id: Some(kerminal_core::model::identity::TabId::new()),
         pane_count: 2,
         selected_count: 2,
         targets: vec![
@@ -190,7 +190,8 @@ fn base_projection() -> WorkspaceBroadcastBarProjection {
 /// @author kongweiguang
 fn target(id: &str, title: &str, current: bool) -> WorkspaceBroadcastTargetProjection {
     WorkspaceBroadcastTargetProjection {
-        pane_id: kerminal_domain::identity::PaneId::parse(id).expect("valid placeholder pane id"),
+        pane_id: kerminal_core::model::identity::PaneId::parse(id)
+            .expect("valid placeholder pane id"),
         title: title.to_owned(),
         detail: "布局样本".to_owned(),
         protocol: "Local".to_owned(),
@@ -321,7 +322,7 @@ async fn focus_then_click_sync(
     window: AnyWindowHandle,
     bar: Entity<WorkspaceBroadcastBar>,
     events: Arc<Mutex<Vec<WorkspaceBroadcastBarEvent>>>,
-    tab_id: &kerminal_domain::identity::TabId,
+    tab_id: &kerminal_core::model::identity::TabId,
 ) -> Result<(), Box<dyn std::error::Error>> {
     window.update(cx, |_, window, app| {
         bar.update(app, |bar, cx| bar.focus_draft(window, cx));

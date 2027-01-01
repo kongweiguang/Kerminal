@@ -5,7 +5,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{SharedString, assets::IconName};
-use kerminal_application::data_migration::{
+use kerminal_core::data_migration::{
     DataMigrationBlocker, DataMigrationInspection, DataMigrationIssue, DataMigrationReadiness,
     DataMigrationSubsystem, PluginLayoutReadiness, RecoveryAction, RecoveryImpact,
     StartupDisposition,

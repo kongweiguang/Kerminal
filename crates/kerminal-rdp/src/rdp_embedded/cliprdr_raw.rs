@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 use super::cliprdr_files::{MAX_FILE_BATCH, MAX_FILE_ENTRIES, validate_remote_name};
 

@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::preferences::settings::{
+use kerminal_core::preferences::settings::{
     CustomTerminalColorScheme, TerminalBellMode, TerminalColorScheme, TerminalKeywordTriggerAction,
     ToolRailPanelPlacement, ToolRailToolId, ToolbarItemId, ToolbarZone,
 };
@@ -50,8 +50,7 @@ fn new_fields_roundtrip_and_clear_selected_palette() {
         cursor: "#000000".to_owned(),
         ansi: std::array::from_fn(|_| "#102030".to_owned()),
     }];
-    let mut rule =
-        kerminal_application::preferences::TerminalKeywordHighlightRule::new("error", "");
+    let mut rule = kerminal_core::preferences::TerminalKeywordHighlightRule::new("error", "");
     rule.trigger_action = TerminalKeywordTriggerAction::TabBadge;
     snapshot.terminal.keyword_highlights.rules.push(rule);
     let snapshot = snapshot.validated().expect("valid");

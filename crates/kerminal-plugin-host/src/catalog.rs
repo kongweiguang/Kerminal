@@ -2,7 +2,7 @@
 //! @author kongweiguang
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     extensions::{
         CatalogIdentity, CatalogSnapshot, CatalogSource, DEFAULT_PLUGIN_CATALOG_URL, PluginCatalog,
@@ -619,7 +619,7 @@ impl CatalogSource for CatalogClient {
     /// The failure of the icon does not affect the extended list, but canceling and switching sources must prevent old results from appearing on the interface.
     async fn icon(
         &self,
-        id: &kerminal_domain::plugins::PluginId,
+        id: &kerminal_core::model::plugins::PluginId,
         cancellation: CancellationToken,
     ) -> AppResult<Option<Arc<[u8]>>> {
         if cancellation.is_cancelled() {
@@ -714,7 +714,7 @@ impl CatalogSource for CatalogClient {
     /// README: The address is provided by the current directory. Reading the text still requires restrictions regarding redirection and size limitations.
     async fn readme(
         &self,
-        id: &kerminal_domain::plugins::PluginId,
+        id: &kerminal_core::model::plugins::PluginId,
         cancellation: CancellationToken,
     ) -> AppResult<Option<String>> {
         // First, freeze the source file, then read from the cache. After changing the source, you cannot continue using the README file located in the old directory.

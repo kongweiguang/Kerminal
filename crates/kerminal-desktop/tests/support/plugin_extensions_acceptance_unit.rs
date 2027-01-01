@@ -3,8 +3,8 @@
 
 use std::io;
 
-use kerminal_application::extensions::{ExtensionsOverview, PendingPluginOperation};
-use kerminal_domain::plugins::{PluginId, PluginStoreState, PluginVersion};
+use kerminal_core::extensions::{ExtensionsOverview, PendingPluginOperation};
+use kerminal_core::model::plugins::{PluginId, PluginStoreState, PluginVersion};
 use serde_json::json;
 
 use super::{

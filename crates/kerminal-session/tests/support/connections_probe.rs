@@ -9,7 +9,13 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{ConnectionCapabilities, RemoteShellDialect, SshRoute},
+    files::RemotePath,
+    identity::HostId,
+    sessions::{SerialSessionTarget, SessionExitStatus, SessionTarget, TerminalSize},
+};
+use kerminal_core::{
     AppError,
     connections::{
         CommandStreamHandle, ConnectionIntent, ExecRequest, HostKeyIdentity, HostKeyStatus,
@@ -21,12 +27,6 @@ use kerminal_application::{
         SessionOpenCleanupOwner, SessionTransport, SessionTransportControl,
         SessionTransportFactory, SessionTransportOpenError,
     },
-};
-use kerminal_domain::{
-    connections::{ConnectionCapabilities, RemoteShellDialect, SshRoute},
-    files::RemotePath,
-    identity::HostId,
-    sessions::{SerialSessionTarget, SessionExitStatus, SessionTarget, TerminalSize},
 };
 use tokio::{sync::Notify, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -63,7 +63,7 @@ impl CredentialResolver for UnusedCredentials {
     /// @author kongweiguang
     async fn resolve(
         &self,
-        _reference: &kerminal_domain::connections::CredentialRef,
+        _reference: &kerminal_core::model::connections::CredentialRef,
         _cancel: &CancellationToken,
     ) -> AppResult<ResolvedCredential> {
         Err(AppError::infrastructure("非 SSH 探测意外解析凭据"))
@@ -362,16 +362,19 @@ async fn failed_transport_close_is_retained_for_shutdown_retry() {
     assert_eq!(target.baud_rate, 9600);
     assert_eq!(
         target.data_bits,
-        kerminal_domain::sessions::SerialDataBits::Eight
+        kerminal_core::model::sessions::SerialDataBits::Eight
     );
     assert_eq!(
         target.stop_bits,
-        kerminal_domain::sessions::SerialStopBits::One
+        kerminal_core::model::sessions::SerialStopBits::One
     );
-    assert_eq!(target.parity, kerminal_domain::sessions::SerialParity::None);
+    assert_eq!(
+        target.parity,
+        kerminal_core::model::sessions::SerialParity::None
+    );
     assert_eq!(
         target.flow_control,
-        kerminal_domain::sessions::SerialFlowControl::None
+        kerminal_core::model::sessions::SerialFlowControl::None
     );
 
     backend
@@ -630,7 +633,7 @@ async fn rdp_tcp_probe_preserves_cancellation() {
 
     assert_eq!(
         result.expect_err("cancelled probe must fail").public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
 }
 
@@ -650,7 +653,7 @@ async fn rdp_tcp_probe_reports_bounded_timeout() {
         result
             .expect_err("pending connect should hit its deadline")
             .public_code(),
-        kerminal_application::PublicErrorCode::Timeout
+        kerminal_core::PublicErrorCode::Timeout
     );
 }
 
@@ -1024,7 +1027,7 @@ async fn ssh_probe_keeps_authentication_success_when_optional_sftp_fails() {
         result,
         ConnectionProbeOutcome::SshAuthenticated {
             sftp: SftpProbeStatus::Failed {
-                code: kerminal_application::PublicErrorCode::Conflict,
+                code: kerminal_core::PublicErrorCode::Conflict,
                 message: "SFTP 起始目录不可访问",
             },
         }
@@ -1055,7 +1058,7 @@ async fn sftp_probe_rejects_inaccessible_start_directory_and_releases_resources(
 
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Conflict
+        kerminal_core::PublicErrorCode::Conflict
     );
     assert_eq!(state.read_directory_calls.load(Ordering::Acquire), 0);
     assert_eq!(state.lease_close_count.load(Ordering::Acquire), 1);
@@ -1100,7 +1103,7 @@ async fn sftp_probe_cancellation_closes_session_and_lease() {
         .expect_err("cancellation must not report directory success");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::Cancelled
+        kerminal_core::PublicErrorCode::Cancelled
     );
     assert_eq!(state.lease_close_count.load(Ordering::Acquire), 1);
 

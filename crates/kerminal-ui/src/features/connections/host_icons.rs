@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{assets::IconName, component::Icon};
-use kerminal_domain::connections::RemoteProtocol;
+use kerminal_core::model::connections::RemoteProtocol;
 
 /// The host icon provides semantic coverage for all built-in remote protocols, as well as for local hosts and external plugin hosts. This ensures that various pages are organized in a coherent manner, without any scattered mappings between different elements.
 ///

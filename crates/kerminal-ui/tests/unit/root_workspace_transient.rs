@@ -4,13 +4,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kerminal_application::workspace::{
-    WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceSessionPane, WorkspaceSessionSnapshot,
-    WorkspaceSessionTab, WorkspaceTargetRef,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, PaneId, TabId},
     workspace::{SplitDirection, TerminalLayoutNode},
+};
+use kerminal_core::workspace::{
+    WorkspaceMachineStatus, WorkspacePaneMode, WorkspaceSessionPane, WorkspaceSessionSnapshot,
+    WorkspaceSessionTab, WorkspaceTargetRef,
 };
 
 use crate::root::workspace_transient::without_transient_resources;
@@ -279,7 +279,7 @@ fn sftp_tab_with_uuid_external_launch_id_is_transient() {
 /// @author kongweiguang
 #[test]
 fn file_workspace_persistence_honors_explicit_target_and_runtime_marker() {
-    use kerminal_application::workspace::{FileWorkspaceItem, FileWorkspaceState};
+    use kerminal_core::workspace::{FileWorkspaceItem, FileWorkspaceState};
 
     let saved_host = HostId::new();
     let external_host = HostId::parse("external:file-workspace").expect("valid external identity");

@@ -16,14 +16,14 @@ use std::{
 
 use async_trait::async_trait;
 use gpui_kit::{Entity, TestAppContext};
-use kerminal_application::{
+use kerminal_core::model::connections::{CredentialRef, HostConnectionProfile};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     connections::{
         CredentialResolver, HostConnectionRepository, ResolvedCredential,
         rdp_session::{RdpSessionEventStream, RdpSessionFactory, RdpSessionTarget},
     },
 };
-use kerminal_domain::connections::{CredentialRef, HostConnectionProfile};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -42,7 +42,7 @@ impl HostConnectionRepository for NoHosts {
     async fn load_rdp_host(
         &self,
         _: &HostId,
-    ) -> AppResult<kerminal_application::connections::rdp_session::RdpHostSnapshot> {
+    ) -> AppResult<kerminal_core::connections::rdp_session::RdpHostSnapshot> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Err(AppError::not_found("test RDP host"))
     }

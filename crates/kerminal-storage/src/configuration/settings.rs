@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     AgentLauncherSettings, AppColorScheme, BackgroundFit, DesktopNotificationSettings,
     ExternalLaunchSettings, InterfaceDensity, InterfaceLanguage, KeybindingPreference,
     SettingsSnapshot, SftpPerformanceSettings, TerminalSettings, ThemeMode, ToolRailSettings,
@@ -11,7 +11,7 @@ use kerminal_application::preferences::{
 use serde::{Deserialize, Serialize};
 use toml_edit::DocumentMut;
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 mod patch;
 
@@ -26,7 +26,7 @@ struct SettingsDocument {
     keybindings: Vec<KeybindingPreference>,
     desktop_notifications: DesktopNotificationSettings,
     external_launch: ExternalLaunchSettings,
-    mcp: kerminal_application::preferences::settings::McpSettings,
+    mcp: kerminal_core::preferences::settings::McpSettings,
     /// Top-level CamelCase key: `autoCheckUpdates`; by default, background silent checks for updates are enabled.
     auto_check_updates: bool,
     /// The top-level CamelCase key is `pluginCatalogUrl`; an empty string indicates the official default source.

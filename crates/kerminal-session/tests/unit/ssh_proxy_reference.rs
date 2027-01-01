@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use super::validate_profile;
-use kerminal_application::AppError;
-use kerminal_domain::{
+use kerminal_core::AppError;
+use kerminal_core::model::{
     connections::{
         CredentialRef, HostConnectionProfile, HostEndpoint, ProxyProfile, ProxyProtocol,
         RemoteProtocol, RemoteShellDialect, SshAuthentication, SshRoute,

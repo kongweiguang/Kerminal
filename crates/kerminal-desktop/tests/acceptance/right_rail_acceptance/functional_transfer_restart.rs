@@ -13,14 +13,14 @@ use gpui_kit::{
     AnyWindowHandle, AsyncApp, ElementId, Entity, InputEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{DeleteTargetKind, FileEndpoint, FileEntryKind, WriteTextRequest, WriteTextStrategy},
+    identity::{HostId, TabId},
+};
+use kerminal_core::{
     AppError, ApplicationTaskExecutor,
     files::FileService,
     workspace::{WorkspaceSessionLoad, WorkspaceSessionService, WorkspaceSessionTab},
-};
-use kerminal_domain::{
-    files::{DeleteTargetKind, FileEndpoint, FileEntryKind, WriteTextRequest, WriteTextStrategy},
-    identity::{HostId, TabId},
 };
 use kerminal_ui::{QuitIntent, RootView};
 use serde::{Deserialize, Serialize};

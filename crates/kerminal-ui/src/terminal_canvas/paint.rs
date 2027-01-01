@@ -18,7 +18,7 @@ use gpui_kit::{
     TextAlign, TextRun, TextStyle, Window, fill, point, px, size,
 };
 #[cfg(feature = "acceptance-metrics")]
-use kerminal_application::sessions::UiSessionBinding;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::{
     RenderSnapshot, TerminalColor, TerminalPalette, TerminalPoint, TerminalRow, TerminalRun,
     TerminalStyle,

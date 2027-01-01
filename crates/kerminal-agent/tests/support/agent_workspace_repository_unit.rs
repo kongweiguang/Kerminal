@@ -14,7 +14,7 @@ use crate::repository::{
     AgentWorkspaceDocumentSnapshot, AgentWorkspaceRepository, AgentWorkspaceRevision,
     CommitAgentResumeCheckpointRequest, PrepareAgentResumeCheckpointRequest,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{
         AgentProvider, AgentProviderSession, AgentSession, AgentSessionLaunch, AgentSessionScope,
     },

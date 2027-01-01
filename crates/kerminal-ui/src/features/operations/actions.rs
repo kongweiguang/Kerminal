@@ -3,19 +3,19 @@
 //! @author kongweiguang
 
 use gpui_kit::Context;
-use kerminal_application::{
+use kerminal_core::model::files::{FileEndpoint, RemotePath};
+use kerminal_core::model::identity::HostId;
+use kerminal_core::model::operations::{
+    ComposeAction, ComposeProjectTarget, ContainerListQuery, ContainerRuntime, ContainerTarget,
+    ForwardState, PortForwardConfig, ServerInfoSnapshot, ServerInfoTarget, TmuxMutationReceipt,
+    TmuxTarget,
+};
+use kerminal_core::{
     AppError, PublicErrorCode,
     operations::{
         ContainerLogs, ManagedPortForwardSnapshot, PortForwardDefinition, ServerInfoQuery,
         ServerInfoTier, TmuxCapability, TmuxCreateRequest,
     },
-};
-use kerminal_domain::files::{FileEndpoint, RemotePath};
-use kerminal_domain::identity::HostId;
-use kerminal_domain::operations::{
-    ComposeAction, ComposeProjectTarget, ContainerListQuery, ContainerRuntime, ContainerTarget,
-    ForwardState, PortForwardConfig, ServerInfoSnapshot, ServerInfoTarget, TmuxMutationReceipt,
-    TmuxTarget,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -38,8 +38,8 @@ struct ServerMonitorTierRequest {
     ticket: LoadTicket,
     target: ServerInfoTarget,
     tier: ServerInfoTier,
-    operations: std::sync::Arc<kerminal_application::operations::OperationsService>,
-    executor: kerminal_application::ApplicationTaskExecutor,
+    operations: std::sync::Arc<kerminal_core::operations::OperationsService>,
+    executor: kerminal_core::ApplicationTaskExecutor,
 }
 
 /// The write operation freezes the host where the form is stored, as well as the editing baseline. After the target is switched, results can only be reported to the same form.
@@ -151,7 +151,7 @@ impl OperationsView {
     ) where
         T: Send + 'static,
         F: FnOnce(
-                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                std::sync::Arc<kerminal_core::operations::OperationsService>,
                 CancellationToken,
             ) -> Fut
             + Send
@@ -209,7 +209,7 @@ impl OperationsView {
     ) where
         T: Send + 'static,
         F: FnOnce(
-                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                std::sync::Arc<kerminal_core::operations::OperationsService>,
                 TmuxTarget,
                 CancellationToken,
             ) -> Fut
@@ -281,13 +281,13 @@ impl OperationsView {
     ) where
         T: Send + 'static,
         F: FnOnce(
-                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                std::sync::Arc<kerminal_core::operations::OperationsService>,
                 CancellationToken,
             ) -> Fut
             + Send
             + 'static,
-        Fut: std::future::Future<Output = kerminal_application::AppResult<T>> + Send + 'static,
-        A: FnOnce(&mut Self, kerminal_application::AppResult<Option<T>>) + 'static,
+        Fut: std::future::Future<Output = kerminal_core::AppResult<T>> + Send + 'static,
+        A: FnOnce(&mut Self, kerminal_core::AppResult<Option<T>>) + 'static,
     {
         let host_generation = self.target_generation;
         let container_generation = self.container_generation;
@@ -343,14 +343,14 @@ impl OperationsView {
     ) where
         T: Send + 'static,
         F: FnOnce(
-                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                std::sync::Arc<kerminal_core::operations::OperationsService>,
                 TmuxTarget,
                 CancellationToken,
             ) -> Fut
             + Send
             + 'static,
-        Fut: std::future::Future<Output = kerminal_application::AppResult<T>> + Send + 'static,
-        A: FnOnce(&mut Self, kerminal_application::AppResult<Option<T>>) + 'static,
+        Fut: std::future::Future<Output = kerminal_core::AppResult<T>> + Send + 'static,
+        A: FnOnce(&mut Self, kerminal_core::AppResult<Option<T>>) + 'static,
     {
         let target = self.tmux_target();
         let operations = self.operations.clone();
@@ -385,7 +385,7 @@ impl OperationsView {
     where
         T: Send + 'static,
         F: FnOnce(
-                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                std::sync::Arc<kerminal_core::operations::OperationsService>,
                 CancellationToken,
             ) -> Fut
             + Send
@@ -637,7 +637,7 @@ impl OperationsView {
     fn apply_server_tier_result(
         &mut self,
         ticket: LoadTicket,
-        result: kerminal_application::AppResult<Option<ServerInfoSnapshot>>,
+        result: kerminal_core::AppResult<Option<ServerInfoSnapshot>>,
         cx: &mut Context<Self>,
     ) {
         if self.server_generation != ticket.target_generation || !self.server.is_current(&ticket) {
@@ -884,7 +884,7 @@ impl OperationsView {
     fn refresh_container_after_mutation(
         &mut self,
         target_is_current: bool,
-        host_id: Option<kerminal_domain::identity::HostId>,
+        host_id: Option<kerminal_core::model::identity::HostId>,
         runtime: ContainerRuntime,
         cx: &mut Context<Self>,
     ) {
@@ -919,7 +919,7 @@ impl OperationsView {
     /// @author kongweiguang
     fn finish_container_mutation_refresh(
         &mut self,
-        host_id: &Option<kerminal_domain::identity::HostId>,
+        host_id: &Option<kerminal_core::model::identity::HostId>,
         runtime: ContainerRuntime,
         success: bool,
     ) {
@@ -1591,7 +1591,7 @@ impl OperationsView {
     /// @author kongweiguang
     pub(super) fn request_compose_config(
         &mut self,
-        host_id: Option<kerminal_domain::identity::HostId>,
+        host_id: Option<kerminal_core::model::identity::HostId>,
         path: String,
         working_directory: Option<String>,
         ticket: &ContainerPanelActionTicket,
@@ -1749,7 +1749,7 @@ impl OperationsView {
             || self.containers.data().is_some_and(|rows| {
                 rows.iter().all(|row| {
                     row.target != target
-                        || row.status != kerminal_domain::operations::ContainerStatus::Running
+                        || row.status != kerminal_core::model::operations::ContainerStatus::Running
                 })
             })
         {
@@ -2841,7 +2841,7 @@ fn new_forward_failure_message(
     previous: Option<&[ManagedPortForwardSnapshot]>,
     current: &[ManagedPortForwardSnapshot],
     fixed_host: bool,
-    host_id: Option<&kerminal_domain::identity::HostId>,
+    host_id: Option<&kerminal_core::model::identity::HostId>,
 ) -> Option<String> {
     let previous_states: std::collections::HashMap<_, _> = previous
         .unwrap_or_default()
@@ -2916,7 +2916,7 @@ pub(super) fn resolve_tmux_create_working_directory(
 /// Read a single level through the shared application task executor, maintaining its own cancelation ticket.
 async fn run_server_tier_request(
     request: ServerMonitorTierRequest,
-) -> kerminal_application::AppResult<Option<ServerInfoSnapshot>> {
+) -> kerminal_core::AppResult<Option<ServerInfoSnapshot>> {
     let ServerMonitorTierRequest {
         ticket,
         target,
@@ -3010,15 +3010,15 @@ pub(super) const fn server_monitor_paused_after_failures(consecutive_failures: u
 /// @author kongweiguang
 pub(super) const fn next_server_monitor_failure_count(
     current: u32,
-    code: kerminal_application::PublicErrorCode,
+    code: kerminal_core::PublicErrorCode,
 ) -> u32 {
     match code {
-        kerminal_application::PublicErrorCode::AuthenticationFailed
-        | kerminal_application::PublicErrorCode::Unsupported
-        | kerminal_application::PublicErrorCode::CapabilityNotSupported
-        | kerminal_application::PublicErrorCode::NotFound
-        | kerminal_application::PublicErrorCode::Invalid
-        | kerminal_application::PublicErrorCode::ConfigurationCorrupt => {
+        kerminal_core::PublicErrorCode::AuthenticationFailed
+        | kerminal_core::PublicErrorCode::Unsupported
+        | kerminal_core::PublicErrorCode::CapabilityNotSupported
+        | kerminal_core::PublicErrorCode::NotFound
+        | kerminal_core::PublicErrorCode::Invalid
+        | kerminal_core::PublicErrorCode::ConfigurationCorrupt => {
             if current >= SERVER_MONITOR_MAX_CONSECUTIVE_FAILURES {
                 current.saturating_add(1)
             } else {
@@ -3150,7 +3150,7 @@ fn forward_delete_confirmation_current(
     pending: Option<&(PortForwardDefinition, u64)>,
     generation: u64,
     phase: super::state::SectionPhase,
-    rows: Option<&[kerminal_application::operations::ManagedPortForwardSnapshot]>,
+    rows: Option<&[kerminal_core::operations::ManagedPortForwardSnapshot]>,
 ) -> bool {
     phase == super::state::SectionPhase::Ready
         && pending.is_some_and(|(definition, saved_generation)| {
@@ -3297,7 +3297,7 @@ fn kill_session_result_message(result: Result<bool, AppError>) -> String {
 
 /// Only explicit Compose host metadata can be used to create Local/Remote file targets. Ambiguous relative paths and paths without a unique filename are not allowed.
 pub(super) fn compose_config_endpoint(
-    host_id: Option<kerminal_domain::identity::HostId>,
+    host_id: Option<kerminal_core::model::identity::HostId>,
     source_path: &str,
     working_directory: Option<&str>,
 ) -> Option<(FileEndpoint, String)> {

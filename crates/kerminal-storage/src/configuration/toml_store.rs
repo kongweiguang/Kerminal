@@ -12,8 +12,8 @@ use std::io::{self, Read, Write};
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
-use kerminal_application::{AppError, AppResult, PublicErrorCode};
-use kerminal_domain::preferences::ConfigRevision;
+use kerminal_core::model::preferences::ConfigRevision;
+use kerminal_core::{AppError, AppResult, PublicErrorCode};
 use sha2::{Digest, Sha256};
 
 use crate::storage::{

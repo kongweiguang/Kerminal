@@ -8,10 +8,10 @@
 
 use std::time::{Duration, Instant};
 
-use kerminal_application::{
+use kerminal_core::model::plugins::PluginId;
+use kerminal_core::{
     AppError, plugin_ports::plugin_business_error, plugin_runtime::PluginMcpToolDeclaration,
 };
-use kerminal_domain::plugins::PluginId;
 use kerminal_plugin_protocol::{
     MAX_ONESHOT_TIMEOUT_MS, McpCallResult, PLUGIN_MCP_TOOL_PREFIX, format_plugin_mcp_tool_name,
     is_valid_mcp_tool_name,

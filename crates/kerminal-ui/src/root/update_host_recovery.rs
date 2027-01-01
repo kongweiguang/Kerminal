@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, SharedString};
-use kerminal_application::updates::{DownloadedUpdateId, UpdateInstallResult};
+use kerminal_core::updates::{DownloadedUpdateId, UpdateInstallResult};
 
 use super::{RootHostLifecycle, RootView, updates::UpdateInstallRequest};
 

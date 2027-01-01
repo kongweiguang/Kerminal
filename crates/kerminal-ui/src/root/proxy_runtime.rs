@@ -5,7 +5,12 @@
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{Context, Entity, EntityId};
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::RemoteShellDialect,
+    identity::{HostId, SessionId},
+    sessions::{SessionLifecycle, SessionOwner, SessionTarget},
+};
+use kerminal_core::{
     AppError,
     operations::{
         CurrentTerminalProxyRequest, FutureProxyApplyRequest, FutureProxyApplyState,
@@ -17,11 +22,6 @@ use kerminal_application::{
         TerminalCommandAvailability, TerminalCommandContext, TerminalCommandUnavailableReason,
         UiSessionBinding,
     },
-};
-use kerminal_domain::{
-    connections::RemoteShellDialect,
-    identity::{HostId, SessionId},
-    sessions::{SessionLifecycle, SessionOwner, SessionTarget},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -374,13 +374,14 @@ impl Drop for ProxyRuntime {
 fn active_ui_ssh_target(root: &RootView) -> Option<(HostId, SessionId, SessionOwner)> {
     let snapshot = root.workspace_controller.as_ref()?.snapshot();
     let tab_id = snapshot.active_tab_id.as_ref()?;
-    let layout =
-        snapshot.terminal_tabs.iter().find_map(|tab| match tab {
-            kerminal_application::workspace::WorkspaceSessionTab::Terminal {
-                id, layout, ..
-            } if id == tab_id => Some(layout),
-            _ => None,
-        })?;
+    let layout = snapshot.terminal_tabs.iter().find_map(|tab| match tab {
+        kerminal_core::workspace::WorkspaceSessionTab::Terminal { id, layout, .. }
+            if id == tab_id =>
+        {
+            Some(layout)
+        }
+        _ => None,
+    })?;
     let pane_ids = layout.pane_ids();
     let pane_id = snapshot
         .focused_pane_id
@@ -514,10 +515,10 @@ fn recovery_forward_id_from_readback(
 /// @author kongweiguang
 async fn read_current_proxy_session(
     proxy: TerminalProxyApplication,
-    sessions: Arc<dyn kerminal_application::SessionService>,
+    sessions: Arc<dyn kerminal_core::SessionService>,
     scope: ProxyCurrentScope,
     cancellation: CancellationToken,
-) -> kerminal_application::AppResult<ProxyCurrentReadback> {
+) -> kerminal_core::AppResult<ProxyCurrentReadback> {
     let initial = sessions
         .terminal_command_context(scope.session_id.clone())
         .await?;
@@ -741,7 +742,7 @@ fn history_result(result: &TerminalProxyApplyResult) -> Option<ProxyHistoryResul
 /// @author kongweiguang
 fn current_operation_status(
     restoring: bool,
-    operation: &kerminal_application::AppResult<TerminalProxyApplyResult>,
+    operation: &kerminal_core::AppResult<TerminalProxyApplyResult>,
     application: ProxyCurrentApplication,
     cancelled: bool,
 ) -> ProxyOperationStatus {
@@ -810,9 +811,9 @@ fn current_operation_status(
 ///
 /// @author kongweiguang
 fn future_operation_error(
-    result: &kerminal_application::AppResult<(
-        kerminal_application::AppResult<FutureProxyApplyState>,
-        kerminal_application::AppResult<FutureProxyApplyState>,
+    result: &kerminal_core::AppResult<(
+        kerminal_core::AppResult<FutureProxyApplyState>,
+        kerminal_core::AppResult<FutureProxyApplyState>,
     )>,
     request: &FutureProxyApplyRequest,
 ) -> Option<gpui_kit::SharedString> {
@@ -1108,7 +1109,8 @@ impl RootView {
 
     /// It can be confirmed that the results of the automatic proxy configuration still belong to the same “Ready SSH” panel. The newly selected tab will not replace the previously bound panel.
     pub(super) fn initial_proxy_binding_is_current(&self, binding: &UiSessionBinding) -> bool {
-        let kerminal_domain::sessions::SessionOwner::Ui { tab_id, pane_id } = &binding.owner else {
+        let kerminal_core::model::sessions::SessionOwner::Ui { tab_id, pane_id } = &binding.owner
+        else {
             return false;
         };
         let pane_is_current = self.workspace_runtime.pane(pane_id).is_some_and(|pane| {

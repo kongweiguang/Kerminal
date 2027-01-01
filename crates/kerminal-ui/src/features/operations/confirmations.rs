@@ -11,7 +11,7 @@ use gpui_kit::{
     div,
     prelude::*,
 };
-use kerminal_domain::operations::{ComposeAction, ContainerRuntime, ForwardKind};
+use kerminal_core::model::operations::{ComposeAction, ContainerRuntime, ForwardKind};
 
 use super::forms::{ForwardFormTransition, next_forward_form_open};
 use super::{ContainerPanelContext, OperationsEvent, OperationsView};

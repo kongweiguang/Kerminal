@@ -11,7 +11,20 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef, HostConnectionProfile, HostEndpoint, ProxyProfile, ProxyProtocol,
+        RemoteProtocol, RemoteShellDialect, SshAuthentication, SshHostKeyPolicy, SshRoute,
+        credentials::{CredentialMaterial, CredentialReference},
+        is_valid_private_key_path, is_valid_private_key_path_str,
+    },
+    identity::HostId,
+    preferences::{ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode},
+    sessions::{
+        SerialDataBits, SerialFlowControl, SerialParity, SerialSessionTarget, SerialStopBits,
+    },
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         HostConnectionRepository,
@@ -27,19 +40,6 @@ use kerminal_application::{
     },
     platform::external_launch::{ExternalTargetIdentity, SavedExternalTargetLookup},
     preferences::ConfigurationRepository,
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef, HostConnectionProfile, HostEndpoint, ProxyProfile, ProxyProtocol,
-        RemoteProtocol, RemoteShellDialect, SshAuthentication, SshHostKeyPolicy, SshRoute,
-        credentials::{CredentialMaterial, CredentialReference},
-        is_valid_private_key_path, is_valid_private_key_path_str,
-    },
-    identity::HostId,
-    preferences::{ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode},
-    sessions::{
-        SerialDataBits, SerialFlowControl, SerialParity, SerialSessionTarget, SerialStopBits,
-    },
 };
 use serde::Deserialize;
 use tokio::task;
@@ -555,7 +555,7 @@ impl HostManagementRepository for HostConfigurationRepository {
     /// Extended hosts can share directories with built-in hosts. Single-track zero-cloning ensures that each host returns its own pre-sorted projections.
     async fn list_plugin_hosts(
         &self,
-    ) -> AppResult<Arc<[kerminal_application::connections::host_types::PluginHost]>> {
+    ) -> AppResult<Arc<[kerminal_core::connections::host_types::PluginHost]>> {
         self.list_plugin_host_records().await
     }
 
@@ -570,7 +570,7 @@ impl HostManagementRepository for HostConfigurationRepository {
     async fn load_plugin_host(
         &self,
         host_id: &HostId,
-    ) -> AppResult<Option<kerminal_application::connections::host_types::PluginHost>> {
+    ) -> AppResult<Option<kerminal_core::connections::host_types::PluginHost>> {
         self.load_plugin_host_record(host_id).await
     }
 
@@ -578,9 +578,9 @@ impl HostManagementRepository for HostConfigurationRepository {
     async fn save_plugin_host(
         &self,
         host_id: HostId,
-        draft: kerminal_application::connections::host_types::PluginHostDraft,
+        draft: kerminal_core::connections::host_types::PluginHostDraft,
         expected_revision: Option<ConfigRevision>,
-    ) -> AppResult<kerminal_application::connections::host_types::PluginHost> {
+    ) -> AppResult<kerminal_core::connections::host_types::PluginHost> {
         self.save_plugin_host_record(host_id, draft, expected_revision)
             .await
     }
@@ -590,7 +590,7 @@ impl HostManagementRepository for HostConfigurationRepository {
     /// @author kongweiguang
     async fn list_local_hosts(
         &self,
-    ) -> AppResult<Arc<[kerminal_application::connections::management::ManagedLocalHost]>> {
+    ) -> AppResult<Arc<[kerminal_core::connections::management::ManagedLocalHost]>> {
         self.list_local_host_records().await
     }
 
@@ -600,7 +600,7 @@ impl HostManagementRepository for HostConfigurationRepository {
     async fn load_local_host(
         &self,
         host_id: &HostId,
-    ) -> AppResult<Option<kerminal_application::connections::management::ManagedLocalHost>> {
+    ) -> AppResult<Option<kerminal_core::connections::management::ManagedLocalHost>> {
         self.load_local_host_record(host_id).await
     }
 
@@ -610,10 +610,10 @@ impl HostManagementRepository for HostConfigurationRepository {
     async fn save_local_host(
         &self,
         host_id: HostId,
-        draft: kerminal_application::connections::management::LocalHostDraft,
+        draft: kerminal_core::connections::management::LocalHostDraft,
         environment_ref: Option<CredentialRef>,
         expected_revision: Option<ConfigRevision>,
-    ) -> AppResult<kerminal_application::connections::management::ManagedLocalHost> {
+    ) -> AppResult<kerminal_core::connections::management::ManagedLocalHost> {
         self.save_local_host_record(host_id, draft, environment_ref, expected_revision)
             .await
     }
@@ -625,7 +625,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         &self,
         host_id: &HostId,
         expected_revision: &ConfigRevision,
-    ) -> AppResult<kerminal_application::connections::management::ManagedLocalHost> {
+    ) -> AppResult<kerminal_core::connections::management::ManagedLocalHost> {
         self.delete_local_host_record(host_id, expected_revision)
             .await
     }
@@ -648,7 +648,7 @@ impl HostManagementRepository for HostConfigurationRepository {
     /// @author kongweiguang
     async fn begin_local_host_recovery(
         &self,
-        token: &kerminal_application::connections::management::LocalHostSaveRecoveryToken,
+        token: &kerminal_core::connections::management::LocalHostSaveRecoveryToken,
     ) -> AppResult<()> {
         let store = self.store.clone();
         let token = token.clone();
@@ -664,8 +664,7 @@ impl HostManagementRepository for HostConfigurationRepository {
     /// @author kongweiguang
     async fn pending_local_host_recovery(
         &self,
-    ) -> AppResult<Option<kerminal_application::connections::management::LocalHostSaveRecoveryToken>>
-    {
+    ) -> AppResult<Option<kerminal_core::connections::management::LocalHostSaveRecoveryToken>> {
         let store = self.store.clone();
         task::spawn_blocking(move || store.pending_local_host_recovery())
             .await
@@ -679,7 +678,7 @@ impl HostManagementRepository for HostConfigurationRepository {
     /// @author kongweiguang
     async fn finish_local_host_recovery(
         &self,
-        token: &kerminal_application::connections::management::LocalHostSaveRecoveryToken,
+        token: &kerminal_core::connections::management::LocalHostSaveRecoveryToken,
     ) -> AppResult<()> {
         let store = self.store.clone();
         let token = token.clone();
@@ -722,7 +721,7 @@ impl HostManagementRepository for HostConfigurationRepository {
                 terminal,
                 "keepalive_seconds",
                 Value::from(i64::from(
-                    kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS,
+                    kerminal_core::model::connections::DEFAULT_SSH_KEEPALIVE_SECONDS,
                 )),
             );
         }
@@ -1056,7 +1055,7 @@ impl HostConnectionRepository for HostConfigurationRepository {
                         let authentication = jump.authentication.ok_or_else(|| {
                             AppError::invalid("跳板认证配置不完整，请编辑主机并补齐凭据")
                         })?;
-                        Ok(kerminal_domain::connections::SshJumpHost {
+                        Ok(kerminal_core::model::connections::SshJumpHost {
                             endpoint: jump.endpoint,
                             authentication,
                         })
@@ -1219,7 +1218,7 @@ fn parse_groups(source: &str) -> AppResult<Vec<HostGroup>> {
 fn decode_route(
     options: &SshOptionsFile,
     host_id: &HostId,
-) -> AppResult<kerminal_application::connections::management::HostRouteSettings> {
+) -> AppResult<kerminal_core::connections::management::HostRouteSettings> {
     let proxy = match options.proxy.protocol.as_str() {
         "none" => None,
         "http" => Some(ProxyProtocol::HttpConnect),
@@ -1284,7 +1283,7 @@ fn decode_route(
             })
         })
         .collect::<AppResult<Vec<_>>>()?;
-    Ok(kerminal_application::connections::management::HostRouteSettings { proxy, jump_hosts })
+    Ok(kerminal_core::connections::management::HostRouteSettings { proxy, jump_hosts })
 }
 
 /// The credentials context considers “host”, “kind”, and “scope” as indivisible decoding conditions.
@@ -1824,7 +1823,7 @@ fn serial_flow_control(value: SerialFlowControl) -> &'static str {
 /// When modifying proxy and jump server configuration fields, the subtables not managed by the editor in the SSH options should also be retained.
 fn apply_route(
     document: &mut DocumentMut,
-    route: &kerminal_application::connections::management::HostRouteSettings,
+    route: &kerminal_core::connections::management::HostRouteSettings,
     host_id: &HostId,
 ) -> AppResult<()> {
     let ssh_options = ensure_table(document.as_table_mut(), "ssh_options")?;
@@ -2295,7 +2294,7 @@ fn default_connect_timeout_seconds() -> u16 {
 ///
 /// @author kongweiguang
 fn default_keepalive_seconds() -> u16 {
-    kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS
+    kerminal_core::model::connections::DEFAULT_SSH_KEEPALIVE_SECONDS
 }
 
 /// Let the omitted SFTP enabled field follow the current default setting for the application type. This avoids any conflicts with the product’s semantic definitions caused by incorrect configuration of the adapter.

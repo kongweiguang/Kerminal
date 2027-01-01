@@ -9,7 +9,16 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 // The explicit shell contract for the Windows branch is only constructed in the Windows use case; importing by platform prevents alerts on other platforms.
 use kerminal_agent::{AgentLaunchResolver, AgentLauncherInstallationProbe, resolve_agent_launcher};
-use kerminal_application::{
+#[cfg(windows)]
+use kerminal_core::model::sessions::LocalSessionTarget;
+use kerminal_core::model::{
+    agents::{AgentLauncherKey, AgentProvider, AgentSessionLaunch},
+    preferences::{
+        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
+        ConfigurationRecoveryState, TerminalProfile,
+    },
+};
+use kerminal_core::{
     AppError, AppResult, PreferencesService,
     agents::builtin_launch_command_line,
     preferences::{
@@ -19,16 +28,7 @@ use kerminal_application::{
     },
 };
 #[cfg(windows)]
-use kerminal_application::{ProfileService, preferences::DefaultLocalShellProvider};
-#[cfg(windows)]
-use kerminal_domain::sessions::LocalSessionTarget;
-use kerminal_domain::{
-    agents::{AgentLauncherKey, AgentProvider, AgentSessionLaunch},
-    preferences::{
-        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
-        ConfigurationRecoveryState, TerminalProfile,
-    },
-};
+use kerminal_core::{ProfileService, preferences::DefaultLocalShellProvider};
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
 

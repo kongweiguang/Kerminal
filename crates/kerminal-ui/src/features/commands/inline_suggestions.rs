@@ -6,20 +6,20 @@
 
 use std::fmt;
 
-use kerminal_application::{
+use kerminal_core::model::{
+    commands::{
+        CommandSuggestionActivation, CommandSuggestionCandidate, CommandSuggestionSensitivity,
+        SuggestionPresentation, SuggestionQueryMode,
+    },
+    sessions::SessionOwner,
+};
+use kerminal_core::{
     commands::{TerminalSuggestionBatch, TerminalSuggestionQuery},
     sessions::{
         SHELL_EDITING_MAX_INPUT_CHARACTERS, SHELL_EDITING_MAX_SUFFIX_BYTES, ShellEditingSnapshot,
         TerminalCommandAvailability, TerminalCommandContext, TerminalCommandContextVersion,
         UiSessionBinding,
     },
-};
-use kerminal_domain::{
-    commands::{
-        CommandSuggestionActivation, CommandSuggestionCandidate, CommandSuggestionSensitivity,
-        SuggestionPresentation, SuggestionQueryMode,
-    },
-    sessions::SessionOwner,
 };
 use kerminal_terminal::input::{InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey};
 use tokio_util::sync::CancellationToken;
@@ -36,7 +36,7 @@ pub struct TerminalSuggestionAcceptance {
     pub expected_context: TerminalCommandContextVersion,
     pub request_generation: u64,
     pub candidate_id: String,
-    pub provider: kerminal_domain::commands::SuggestionProviderKind,
+    pub provider: kerminal_core::model::commands::SuggestionProviderKind,
     pub source_id: Option<String>,
     pub activation: CommandSuggestionActivation,
     pub input_before: String,

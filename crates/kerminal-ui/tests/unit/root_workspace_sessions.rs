@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::SharedString;
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     plugins::{
         HostTypeDescriptor, HostTypeId, PluginDescriptor, PluginId, PluginRegistry,
@@ -26,7 +26,7 @@ use kerminal_application::{
 };
 use tokio_util::sync::CancellationToken;
 
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::RemoteProtocol,
     files::ContainerRuntime,
     identity::{HostId, PaneId, SessionId, TabId},
@@ -463,7 +463,7 @@ fn startup_workspace_file_tab_respects_existing_navigation_generation() {
 /// @author kongweiguang
 #[test]
 fn file_workspace_startup_uses_editor_without_overriding_transfer_navigation() {
-    use kerminal_application::workspace::{FileWorkspaceItem, FileWorkspaceState};
+    use kerminal_core::workspace::{FileWorkspaceItem, FileWorkspaceState};
 
     let directory_id = TabId::new();
     let workspace = WorkspaceSessionTab::FileWorkspace {
@@ -2143,32 +2143,34 @@ fn plugin_host_terminal_pane_persists_only_plugin_host_target_without_secrets() 
 }
 
 struct TestEmptyProfiles;
-impl kerminal_application::preferences::DefaultLocalShellProvider for TestEmptyProfiles {
+impl kerminal_core::preferences::DefaultLocalShellProvider for TestEmptyProfiles {
     fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
         Err(AppError::unsupported("test profiles has no default shell"))
     }
 }
 #[async_trait::async_trait]
-impl kerminal_application::preferences::ProfileRepository for TestEmptyProfiles {
-    async fn list_profiles(&self) -> AppResult<Vec<kerminal_domain::preferences::TerminalProfile>> {
+impl kerminal_core::preferences::ProfileRepository for TestEmptyProfiles {
+    async fn list_profiles(
+        &self,
+    ) -> AppResult<Vec<kerminal_core::model::preferences::TerminalProfile>> {
         Ok(Vec::new())
     }
     async fn list_versioned_profiles(
         &self,
-    ) -> AppResult<Vec<kerminal_application::preferences::VersionedProfile>> {
+    ) -> AppResult<Vec<kerminal_core::preferences::VersionedProfile>> {
         Ok(Vec::new())
     }
     async fn get_profile(
         &self,
         _id: &str,
-    ) -> AppResult<Option<kerminal_application::preferences::VersionedProfile>> {
+    ) -> AppResult<Option<kerminal_core::preferences::VersionedProfile>> {
         Ok(None)
     }
     async fn save_profile(
         &self,
-        _draft: kerminal_application::preferences::ProfileDraft,
-        _expected_revision: Option<kerminal_domain::preferences::ConfigRevision>,
-    ) -> AppResult<kerminal_application::preferences::VersionedProfile> {
+        _draft: kerminal_core::preferences::ProfileDraft,
+        _expected_revision: Option<kerminal_core::model::preferences::ConfigRevision>,
+    ) -> AppResult<kerminal_core::preferences::VersionedProfile> {
         Err(AppError::unsupported(
             "test profiles repository is readonly",
         ))
@@ -2176,7 +2178,7 @@ impl kerminal_application::preferences::ProfileRepository for TestEmptyProfiles 
     async fn delete_profile(
         &self,
         _id: &str,
-        _expected_revision: kerminal_domain::preferences::ConfigRevision,
+        _expected_revision: kerminal_core::model::preferences::ConfigRevision,
     ) -> AppResult<bool> {
         Err(AppError::unsupported(
             "test profiles repository is readonly",
@@ -2185,8 +2187,8 @@ impl kerminal_application::preferences::ProfileRepository for TestEmptyProfiles 
     async fn set_default_profile(
         &self,
         _id: &str,
-        _expected_revisions: Vec<kerminal_application::preferences::ProfileRevision>,
-    ) -> AppResult<kerminal_application::preferences::VersionedProfile> {
+        _expected_revisions: Vec<kerminal_core::preferences::ProfileRevision>,
+    ) -> AppResult<kerminal_core::preferences::VersionedProfile> {
         Err(AppError::unsupported(
             "test profiles repository is readonly",
         ))
@@ -2194,85 +2196,79 @@ impl kerminal_application::preferences::ProfileRepository for TestEmptyProfiles 
 }
 
 struct TestPluginHostDirectory {
-    plugin_host: kerminal_application::connections::host_types::PluginHost,
+    plugin_host: kerminal_core::connections::host_types::PluginHost,
 }
 
 #[async_trait::async_trait]
-impl kerminal_application::connections::management::HostManagementRepository
-    for TestPluginHostDirectory
-{
+impl kerminal_core::connections::management::HostManagementRepository for TestPluginHostDirectory {
     async fn ensure_host_writable(&self) -> AppResult<()> {
         Err(AppError::unsupported("test directory is readonly"))
     }
     async fn list_hosts(
         &self,
-    ) -> AppResult<std::sync::Arc<[kerminal_application::connections::management::ManagedHost]>>
-    {
+    ) -> AppResult<std::sync::Arc<[kerminal_core::connections::management::ManagedHost]>> {
         Ok(std::sync::Arc::from([]))
     }
     async fn load_host(
         &self,
         _host_id: &HostId,
-    ) -> AppResult<Option<kerminal_application::connections::management::ManagedHost>> {
+    ) -> AppResult<Option<kerminal_core::connections::management::ManagedHost>> {
         Ok(None)
     }
     async fn list_plugin_hosts(
         &self,
-    ) -> AppResult<std::sync::Arc<[kerminal_application::connections::host_types::PluginHost]>>
-    {
+    ) -> AppResult<std::sync::Arc<[kerminal_core::connections::host_types::PluginHost]>> {
         Ok(std::sync::Arc::from([self.plugin_host.clone()]))
     }
     async fn load_plugin_host(
         &self,
         host_id: &HostId,
-    ) -> AppResult<Option<kerminal_application::connections::host_types::PluginHost>> {
+    ) -> AppResult<Option<kerminal_core::connections::host_types::PluginHost>> {
         Ok((&self.plugin_host.id == host_id).then(|| self.plugin_host.clone()))
     }
     async fn save_host(
         &self,
         _host_id: HostId,
-        _draft: kerminal_application::connections::management::HostDraft,
-        _expected_revision: Option<kerminal_domain::preferences::ConfigRevision>,
-    ) -> AppResult<kerminal_application::connections::management::ManagedHost> {
+        _draft: kerminal_core::connections::management::HostDraft,
+        _expected_revision: Option<kerminal_core::model::preferences::ConfigRevision>,
+    ) -> AppResult<kerminal_core::connections::management::ManagedHost> {
         Err(AppError::unsupported("test directory is readonly"))
     }
     async fn delete_host(
         &self,
         _host_id: &HostId,
-        _expected_revision: &kerminal_domain::preferences::ConfigRevision,
-    ) -> AppResult<kerminal_application::connections::management::ManagedHost> {
+        _expected_revision: &kerminal_core::model::preferences::ConfigRevision,
+    ) -> AppResult<kerminal_core::connections::management::ManagedHost> {
         Err(AppError::unsupported("test directory is readonly"))
     }
     async fn load_groups(
         &self,
-    ) -> AppResult<kerminal_application::connections::management::HostGroupSnapshot> {
-        Ok(
-            kerminal_application::connections::management::HostGroupSnapshot {
-                groups: Vec::new(),
-                revision: None,
-            },
-        )
+    ) -> AppResult<kerminal_core::connections::management::HostGroupSnapshot> {
+        Ok(kerminal_core::connections::management::HostGroupSnapshot {
+            groups: Vec::new(),
+            revision: None,
+        })
     }
     async fn save_group(
         &self,
-        _draft: kerminal_application::connections::management::HostGroupDraft,
-        _expected_revision: Option<kerminal_domain::preferences::ConfigRevision>,
-    ) -> AppResult<kerminal_application::connections::management::HostGroupSnapshot> {
+        _draft: kerminal_core::connections::management::HostGroupDraft,
+        _expected_revision: Option<kerminal_core::model::preferences::ConfigRevision>,
+    ) -> AppResult<kerminal_core::connections::management::HostGroupSnapshot> {
         Err(AppError::unsupported("test directory is readonly"))
     }
     async fn delete_group_and_reassign(
         &self,
         _group_id: String,
         _destination_group_id: Option<String>,
-        _expected_group_revision: kerminal_domain::preferences::ConfigRevision,
-        _expected_hosts: Vec<kerminal_application::connections::management::HostDocumentRevision>,
-    ) -> AppResult<kerminal_application::connections::management::HostGroupDeletionReceipt> {
+        _expected_group_revision: kerminal_core::model::preferences::ConfigRevision,
+        _expected_hosts: Vec<kerminal_core::connections::management::HostDocumentRevision>,
+    ) -> AppResult<kerminal_core::connections::management::HostGroupDeletionReceipt> {
         Err(AppError::unsupported("test directory is readonly"))
     }
 }
 
 struct IdentityHostCodec;
-impl kerminal_application::connections::host_types::HostConfigurationCodec for IdentityHostCodec {
+impl kerminal_core::connections::host_types::HostConfigurationCodec for IdentityHostCodec {
     fn decode(&self, _version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
         Ok(configuration.clone())
     }
@@ -2282,34 +2278,32 @@ impl kerminal_application::connections::host_types::HostConfigurationCodec for I
 }
 
 struct TestPluginHostOpenProvider {
-    intent: kerminal_application::connections::host_types::PluginHostOpenIntent,
+    intent: kerminal_core::connections::host_types::PluginHostOpenIntent,
     calls: std::sync::atomic::AtomicUsize,
 }
 
 #[async_trait::async_trait]
-impl kerminal_application::connections::host_types::HostTypeProvider
-    for TestPluginHostOpenProvider
-{
+impl kerminal_core::connections::host_types::HostTypeProvider for TestPluginHostOpenProvider {
     async fn test(
         &self,
-        _host: &kerminal_application::connections::host_types::PluginHost,
+        _host: &kerminal_core::connections::host_types::PluginHost,
         _cancel: CancellationToken,
     ) -> AppResult<()> {
         Ok(())
     }
     async fn open(
         &self,
-        _host: &kerminal_application::connections::host_types::PluginHost,
+        _host: &kerminal_core::connections::host_types::PluginHost,
         _cancel: CancellationToken,
-    ) -> AppResult<kerminal_application::connections::host_types::PluginHostOpenIntent> {
+    ) -> AppResult<kerminal_core::connections::host_types::PluginHostOpenIntent> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(self.intent.clone())
     }
     async fn open_builtin(
         &self,
-        _host: &kerminal_application::connections::host_types::BuiltinHost,
+        _host: &kerminal_core::connections::host_types::BuiltinHost,
         _cancel: CancellationToken,
-    ) -> AppResult<kerminal_application::connections::host_types::PluginHostOpenIntent> {
+    ) -> AppResult<kerminal_core::connections::host_types::PluginHostOpenIntent> {
         Err(AppError::unsupported("not a builtin host"))
     }
 }
@@ -2322,13 +2316,13 @@ impl kerminal_application::connections::host_types::HostTypeProvider
 /// @author kongweiguang
 #[tokio::test]
 async fn plugin_host_workspace_restore_reinvokes_host_open_and_rejects_invalid_outcomes() {
-    use kerminal_application::connections::host_types::{
+    use kerminal_core::connections::host_types::{
         HostConfigurationCatalog, HostConfigurationType, PluginHost, PluginHostOpenIntent,
         PluginHostService,
     };
-    use kerminal_application::connections::management::HostManagementService;
-    use kerminal_application::preferences::ProfileService;
-    use kerminal_domain::preferences::ConfigRevision;
+    use kerminal_core::connections::management::HostManagementService;
+    use kerminal_core::model::preferences::ConfigRevision;
+    use kerminal_core::preferences::ProfileService;
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},

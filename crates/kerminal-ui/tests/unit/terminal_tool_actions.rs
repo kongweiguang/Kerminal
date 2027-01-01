@@ -3,18 +3,18 @@
 //! @author kongweiguang
 
 use super::{broadcast_binding_is_current, session_log_metadata, ui_binding_matches_context};
-use kerminal_application::sessions::{
-    TerminalCommandAvailability, TerminalCommandContext, TerminalCommandUnavailableReason,
-    UiSessionBinding,
-};
-use kerminal_domain::connections::RemoteShellDialect;
-use kerminal_domain::{
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::{
         ContainerRuntime, ContainerSessionTarget, LocalSessionTarget, SerialSessionTarget,
         SessionInfo, SessionLifecycle, SessionOwner, SessionTarget, SshSessionTarget,
         TelnetSessionTarget, TerminalSize,
     },
+};
+use kerminal_core::sessions::{
+    TerminalCommandAvailability, TerminalCommandContext, TerminalCommandUnavailableReason,
+    UiSessionBinding,
 };
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
@@ -38,7 +38,8 @@ fn local_log_metadata_comes_from_the_session_target() {
 #[test]
 fn ssh_log_metadata_preserves_explicit_remote_working_directory() {
     let session = session(SessionTarget::Ssh(SshSessionTarget {
-        host_id: kerminal_domain::identity::HostId::parse("host-a").expect("valid fixture host id"),
+        host_id: kerminal_core::model::identity::HostId::parse("host-a")
+            .expect("valid fixture host id"),
         working_directory: Some(PathBuf::from("remote-work")),
         command: None,
     }));

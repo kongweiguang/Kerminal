@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::PublicErrorCode;
+use kerminal_core::PublicErrorCode;
 
 use super::{SftpError, map_sftp_error};
 

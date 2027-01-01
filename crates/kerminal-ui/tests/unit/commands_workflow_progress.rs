@@ -4,8 +4,8 @@
 
 use std::{collections::BTreeMap, ffi::OsString};
 
-use kerminal_application::commands::{WorkflowRunProgress, WorkflowStepProgress};
-use kerminal_domain::{
+use kerminal_core::commands::{WorkflowRunProgress, WorkflowStepProgress};
+use kerminal_core::model::{
     commands::{
         CommandWorkflow, CommandWorkflowStep, WorkflowRun, WorkflowRunState, WorkflowScope,
         WorkflowStepState,

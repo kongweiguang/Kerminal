@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{ContainerRuntime, FileEndpoint, RemotePath},
     identity::HostId,
     operations::ContainerTarget,

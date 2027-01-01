@@ -42,7 +42,7 @@ pub(super) fn display_dimensions(
             })
             .unwrap_or((1280, 720))
     });
-    kerminal_application::connections::rdp_session::normalize_rdp_dimensions(width, height, percent)
+    kerminal_core::connections::rdp_session::normalize_rdp_dimensions(width, height, percent)
 }
 
 /// The concurrency gate is released when the close future is cancelled or completes, so the same resource can be awaited again after timeout.
@@ -362,8 +362,7 @@ impl RdpSessionView {
         cx.spawn(async move |this, cx| {
             let result = executor
                 .run(move |_| async move {
-                    kerminal_application::executor::await_until(deadline, "关闭 RDP 会话", close)
-                        .await
+                    kerminal_core::executor::await_until(deadline, "关闭 RDP 会话", close).await
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {

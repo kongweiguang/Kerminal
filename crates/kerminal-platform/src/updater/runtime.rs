@@ -11,8 +11,8 @@ use std::{
 
 use async_trait::async_trait;
 use cargo_packager_updater::{Update, reqwest::Certificate};
-use kerminal_application::updates::{UpdateAvailability, UpdateRecoveryId, UpdateRecoveryRecord};
-use kerminal_application::{
+use kerminal_core::updates::{UpdateAvailability, UpdateRecoveryId, UpdateRecoveryRecord};
+use kerminal_core::{
     AppError, AppResult, DownloadedUpdate, DownloadedUpdateId, UpdateCandidate, UpdateCandidateId,
     UpdateInstallResult, UpdatePort, UpdateProgress,
 };
@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use sha2::{Digest, Sha256};
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-use kerminal_application::UpdateInstallDisposition;
+use kerminal_core::UpdateInstallDisposition;
 
 #[cfg(target_os = "linux")]
 use std::{io, io::Read, os::unix::fs::PermissionsExt, path::Path};

@@ -6,8 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kerminal_application::sessions::SessionService;
-use kerminal_domain::sessions::TerminalSize;
+use kerminal_core::model::sessions::TerminalSize;
+use kerminal_core::sessions::SessionService;
 use tokio::time::Instant as TokioInstant;
 
 use super::session_io::{create_session, run_echo_probe, run_throughput_probe};

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use russh::client::Handle;
 use tokio::{
     sync::{Mutex, Notify, OwnedSemaphorePermit, Semaphore},

@@ -3,8 +3,8 @@
 //! @author kongweiguang
 
 use super::*;
-use kerminal_application::sessions::SessionFilter;
-use kerminal_domain::{identity::SessionId, sessions::SessionLifecycle};
+use kerminal_core::model::{identity::SessionId, sessions::SessionLifecycle};
+use kerminal_core::sessions::SessionFilter;
 
 const SPLIT_DIRECTORY_ENV: &str = "KERMINAL_SPLIT_DIRECTORY_ACCEPTANCE";
 type PaneObservation = (String, String, Option<String>);

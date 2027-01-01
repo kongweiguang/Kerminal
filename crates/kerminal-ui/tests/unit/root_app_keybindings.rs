@@ -5,7 +5,7 @@
 use super::{KeybindingDispatch, KeybindingFocusScope, RootKeybindingRuntime, resolve_app_key};
 use crate::keybindings::KeybindingAction;
 use gpui_kit::{KeyDownEvent, Keystroke};
-use kerminal_application::preferences::{KeybindingPreference, KeybindingScope};
+use kerminal_core::preferences::{KeybindingPreference, KeybindingScope};
 
 /// Builds explicit binding DTOs, avoiding reading user configuration or depending on platform defaults.
 ///

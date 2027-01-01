@@ -4,12 +4,12 @@
 
 use std::sync::Arc;
 
-use kerminal_application::sessions::{
+use kerminal_core::model::identity::{AgentSessionId, SessionId};
+use kerminal_core::sessions::{
     CommandBlock, CommandBlockId, CommandBlockOutputIncompleteReason, CommandBlockOutputSnapshot,
     CommandBlockOutputState, CommandBlockOutputText, CommandBlockSnapshot, CommandBlockState,
     CommandBlockText, CommandBlockTextUnknownReason, CommandBlockUnknownReason,
 };
-use kerminal_domain::identity::{AgentSessionId, SessionId};
 
 use crate::root::command_blocks::{
     CommandBlockContent, CommandBlockContentUnavailable, CommandBlockRuntime,
@@ -468,7 +468,7 @@ fn output_snapshot(
     session_id: SessionId,
     block_id: CommandBlockId,
     state: CommandBlockOutputState,
-    text: Option<kerminal_application::sessions::CommandBlockOutputText>,
+    text: Option<kerminal_core::sessions::CommandBlockOutputText>,
 ) -> CommandBlockOutputSnapshot {
     output_snapshot_with_revision(session_id, block_id, state, text, Some(2))
 }

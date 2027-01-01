@@ -15,8 +15,8 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_application::preferences::{AgentLauncherSettings, CustomAgentDefinition};
-use kerminal_domain::agents::{AgentLauncherKey, AgentProvider};
+use kerminal_core::model::agents::{AgentLauncherKey, AgentProvider};
+use kerminal_core::preferences::{AgentLauncherSettings, CustomAgentDefinition};
 
 use crate::theme::ThemeTokens;
 

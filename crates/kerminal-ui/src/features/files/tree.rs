@@ -12,7 +12,7 @@ use std::{
 
 use gpui_kit::base::{TreeItem, TreeState};
 use gpui_kit::{Context, Entity, Subscription};
-use kerminal_domain::files::{DirectoryListing, FileEndpoint, FileEntry, FileEntryKind};
+use kerminal_core::model::files::{DirectoryListing, FileEndpoint, FileEntry, FileEntryKind};
 use tokio_util::sync::CancellationToken;
 
 use super::selection::SelectionGesture;

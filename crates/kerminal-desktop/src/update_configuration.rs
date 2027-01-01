@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::AppResult;
+use kerminal_core::AppResult;
 use kerminal_platform::updater::UpdaterSettings;
 
 /// The update URL is fixed to this project's standalone GPUI manifest, avoiding mistaking the old Tauri feed for the new format.

@@ -6,7 +6,7 @@ use std::{error::Error, io, time::Duration};
 
 use gpui::{InputEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use gpui_kit::{AnyWindowHandle, AsyncApp, Bounds, ElementId, Entity, Pixels};
-use kerminal_domain::identity::HostId;
+use kerminal_core::model::identity::HostId;
 use kerminal_ui::RootView;
 use serde::Serialize;
 

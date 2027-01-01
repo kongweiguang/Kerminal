@@ -2,9 +2,8 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/domain",
-    "crates/application",
-    "crates/terminal",
+    "crates/kerminal-core",
+    "crates/kerminal-terminal",
     "crates/kerminal-agent",
     "crates/kerminal-files",
     "crates/kerminal-ops",
@@ -53,9 +52,8 @@ schemars = "=1.2.3"
 jsonschema = { version = "=0.63.2", default-features = false }
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "stream"] }
 flate2 = "=1.1.11"
-kerminal-domain = { path = "crates/domain", version = "0.5.0" }
-kerminal-application = { path = "crates/application", version = "0.5.0" }
-kerminal-terminal = { path = "crates/terminal", version = "0.5.0" }
+kerminal-core = { path = "crates/kerminal-core", version = "0.5.0" }
+kerminal-terminal = { path = "crates/kerminal-terminal", version = "0.5.0" }
 kerminal-agent = { path = "crates/kerminal-agent", version = "0.5.0" }
 kerminal-files = { path = "crates/kerminal-files", version = "0.5.0" }
 kerminal-ops = { path = "crates/kerminal-ops", version = "0.5.0" }

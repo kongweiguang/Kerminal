@@ -11,13 +11,13 @@ use std::{
 };
 
 use gpui_kit::{AppContext as _, Context, Window};
-use kerminal_application::{
-    AppError, PublicErrorCode, SessionService,
-    sessions::{SessionFilter, SessionReconnectStatus, UiSessionBinding},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::{SessionInfo, SessionLifecycle, SessionOwner, SessionTarget},
+};
+use kerminal_core::{
+    AppError, PublicErrorCode, SessionService,
+    sessions::{SessionFilter, SessionReconnectStatus, UiSessionBinding},
 };
 use tokio_util::sync::CancellationToken;
 

@@ -5,19 +5,19 @@
 use std::{fs, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    files::{
+        ConflictPolicy, FileEndpoint, FileEntryKind, TransferKind, TransferRequest, TransferStatus,
+    },
+    identity::{HostId, TransferId},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{ConnectionIntent, RemoteConnectionLease, RemoteConnectionService},
     transfers::{
         TransferBackend, TransferExecutionContext, TransferExecutionError, TransferExecutionResult,
         TransferQueueOptions, TransferService,
     },
-};
-use kerminal_domain::{
-    files::{
-        ConflictPolicy, FileEndpoint, FileEntryKind, TransferKind, TransferRequest, TransferStatus,
-    },
-    identity::{HostId, TransferId},
 };
 use sha2::{Digest, Sha256};
 use tokio::time::{Instant, timeout};

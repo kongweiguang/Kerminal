@@ -13,7 +13,7 @@ use ironrdp_cliprdr::pdu::{
     ClipboardFileAttributes, FileContentsFlags, FileContentsRequest, FileContentsResponse,
     FileDescriptor,
 };
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use tokio_util::sync::CancellationToken;
 
 use super::cliprdr_cache::{ensure_existing_chain_under, is_link_path};

@@ -153,7 +153,7 @@ fn settings_choice_cards<T: Copy + PartialEq + 'static>(
     disabled: bool,
     theme: ThemeTokens,
     cx: &mut Context<PreferencesPanel>,
-    apply: fn(&mut kerminal_application::preferences::SettingsSnapshot, T),
+    apply: fn(&mut kerminal_core::preferences::SettingsSnapshot, T),
 ) -> Vec<gpui_kit::AnyElement> {
     choices
         .into_iter()
@@ -194,7 +194,7 @@ impl PreferencesPanel {
         self.loading_settings
             || self.mcp_settings.busy
             || self.recovery.mode
-                == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery
+                == kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery
             || self.settings.as_ref().is_some_and(|draft| {
                 matches!(
                     draft.status(),

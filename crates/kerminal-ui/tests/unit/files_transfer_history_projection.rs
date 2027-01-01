@@ -4,14 +4,14 @@
 
 use std::path::PathBuf;
 
-use kerminal_application::transfers::{TransferRecoveryInspection, TransferRecoveryRecord};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{
         ConflictPolicy, FileEndpoint, TransferFailureKind, TransferKind, TransferRequest,
         TransferStatus, TransferSummary, TransferTask,
     },
     identity::TransferId,
 };
+use kerminal_core::transfers::{TransferRecoveryInspection, TransferRecoveryRecord};
 
 use super::{
     can_pause_transfer, can_resume_transfer, hidden_attention_count, is_clearable_history,
@@ -307,7 +307,7 @@ fn recovery_records_only_render_when_their_summary_is_absent() {
 /// @author kongweiguang
 #[test]
 fn transfer_status_phase_label_merges_synonymous_status_and_phase() {
-    use kerminal_domain::files::TransferPhase;
+    use kerminal_core::model::files::TransferPhase;
 
     let direction = crate::locale::text("上传", "Upload");
 

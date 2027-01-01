@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use kerminal_domain::plugins::{PluginId, PluginVersion};
+use kerminal_core::model::plugins::{PluginId, PluginVersion};
 use kerminal_plugin_protocol::{ManifestPolicy, ValidatedPackage, parse_manifest};
 
 use super::*;

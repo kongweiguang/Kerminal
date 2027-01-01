@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{AppContext as _, Context, Entity, Subscription, Window};
-use kerminal_domain::agents::AgentSessionScope;
+use kerminal_core::model::agents::AgentSessionScope;
 
 use super::RootView;
 use crate::features::agents::AgentsPanel;
@@ -19,7 +19,7 @@ impl RootView {
     /// @author kongweiguang
     fn agent_panel_for_window_transfer(
         &self,
-        tab_id: &kerminal_domain::identity::TabId,
+        tab_id: &kerminal_core::model::identity::TabId,
     ) -> Option<&Entity<AgentsPanel>> {
         if self.agent_panel_tab_id.as_ref() == Some(tab_id) {
             self.agents_panel.as_ref()
@@ -35,7 +35,7 @@ impl RootView {
     /// @author kongweiguang
     pub(super) fn window_transfer_agent_blocked(
         &self,
-        tab_id: &kerminal_domain::identity::TabId,
+        tab_id: &kerminal_core::model::identity::TabId,
         cx: &gpui_kit::App,
     ) -> bool {
         self.agent_panel_for_window_transfer(tab_id)
@@ -47,7 +47,7 @@ impl RootView {
     /// @author kongweiguang
     pub(super) fn window_close_agent_blocked(
         &self,
-        tab_id: &kerminal_domain::identity::TabId,
+        tab_id: &kerminal_core::model::identity::TabId,
         cx: &gpui_kit::App,
     ) -> bool {
         self.agent_panel_for_window_transfer(tab_id)

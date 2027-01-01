@@ -13,7 +13,7 @@ use gpui_kit::{
     prelude::*,
     px, size,
 };
-use kerminal_application::preferences::{AppColorScheme, InterfaceDensity, ThemeMode};
+use kerminal_core::preferences::{AppColorScheme, InterfaceDensity, ThemeMode};
 
 use crate::theme::{ActiveInterfaceDensity, ThemeTokens, apply_app_theme};
 

@@ -3,13 +3,13 @@
 
 #![cfg(windows)]
 
-use kerminal_application::{
-    ApplicationTaskExecutor, connections::host_types::ExternalHostSecretService,
-    plugin_ports::PluginProcessPort, plugin_settings::PluginSecretEdit,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     plugins::{PluginId, PluginVersion},
+};
+use kerminal_core::{
+    ApplicationTaskExecutor, connections::host_types::ExternalHostSecretService,
+    plugin_ports::PluginProcessPort, plugin_settings::PluginSecretEdit,
 };
 use kerminal_plugin_host::{process::PluginProcessSpec, supervisor::ProcessSupervisor};
 use kerminal_plugin_protocol::{ConfigurationSchema, HostOperationParams, HostTestResult};

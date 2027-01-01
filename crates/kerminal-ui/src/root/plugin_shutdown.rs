@@ -5,7 +5,7 @@
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 use gpui_kit::{App, Context, SharedString};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 use super::{QuitIntent, RootHostLifecycle, RootView};
 use crate::plugins::{
@@ -160,11 +160,7 @@ impl RootView {
             cx.spawn(async move |this, cx| {
                 let result = executor
                     .run(move |_| {
-                        kerminal_application::executor::await_until(
-                            deadline,
-                            "关闭插件资源",
-                            future,
-                        )
+                        kerminal_core::executor::await_until(deadline, "关闭插件资源", future)
                     })
                     .await;
                 let _ = this.update(cx, |root, cx| {

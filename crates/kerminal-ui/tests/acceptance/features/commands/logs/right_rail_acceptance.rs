@@ -3,12 +3,12 @@
 //! @author kongweiguang
 
 use gpui_kit::{Context, Window};
-use kerminal_application::{AppError, sessions::UiSessionBinding};
-use kerminal_domain::{
+use kerminal_core::model::{
     commands::{CommandHistoryRecordRequest, CommandHistorySource, CommandHistoryTarget},
     identity::HostId,
     sessions::SessionOwner,
 };
+use kerminal_core::{AppError, sessions::UiSessionBinding};
 use tokio_util::sync::CancellationToken;
 
 use super::{HistoryFillStatus, LogsTarget, LogsView, logs_page_window};
@@ -479,7 +479,7 @@ impl LogsView {
         target: &LogsTarget,
         binding: &UiSessionBinding,
         expected_count: usize,
-        result: kerminal_application::AppResult<usize>,
+        result: kerminal_core::AppResult<usize>,
         cx: &mut Context<Self>,
     ) {
         let Some(seed) = self.acceptance.seed.as_mut() else {
@@ -690,9 +690,9 @@ fn seed_request(
     command: String,
     source: CommandHistorySource,
     target: CommandHistoryTarget,
-    session_id: kerminal_domain::identity::SessionId,
-    pane_id: Option<kerminal_domain::identity::PaneId>,
-    tab_id: Option<kerminal_domain::identity::TabId>,
+    session_id: kerminal_core::model::identity::SessionId,
+    pane_id: Option<kerminal_core::model::identity::PaneId>,
+    tab_id: Option<kerminal_core::model::identity::TabId>,
     remote_host_id: Option<HostId>,
 ) -> CommandHistoryRecordRequest {
     CommandHistoryRecordRequest {

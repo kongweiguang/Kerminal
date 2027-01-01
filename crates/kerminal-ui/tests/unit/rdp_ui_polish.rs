@@ -210,7 +210,7 @@ fn rdp_canvas_keyboard_focus_capture_and_clipboard(app: &mut TestAppContext) {
             .unwrap()
             .contains(&RdpInputCommand::KeyScancode {
                 scancode: 0x1e,
-                kind: kerminal_application::connections::rdp_session::RdpScancodeKind::Normal,
+                kind: kerminal_core::connections::rdp_session::RdpScancodeKind::Normal,
                 pressed: true
             })
     );
@@ -220,7 +220,7 @@ fn rdp_canvas_keyboard_focus_capture_and_clipboard(app: &mut TestAppContext) {
             .unwrap()
             .contains(&RdpInputCommand::KeyScancode {
                 scancode: 0x1e,
-                kind: kerminal_application::connections::rdp_session::RdpScancodeKind::Normal,
+                kind: kerminal_core::connections::rdp_session::RdpScancodeKind::Normal,
                 pressed: false
             })
     );
@@ -257,7 +257,7 @@ fn rdp_canvas_keyboard_focus_capture_and_clipboard(app: &mut TestAppContext) {
             .unwrap()
             .contains(&RdpInputCommand::KeyScancode {
                 scancode: 0x30,
-                kind: kerminal_application::connections::rdp_session::RdpScancodeKind::Normal,
+                kind: kerminal_core::connections::rdp_session::RdpScancodeKind::Normal,
                 pressed: true
             })
     );
@@ -283,7 +283,7 @@ fn rdp_canvas_keyboard_focus_capture_and_clipboard(app: &mut TestAppContext) {
     let commands = commands.lock().unwrap();
     assert!(commands.contains(&RdpInputCommand::KeyScancode {
         scancode: 0x30,
-        kind: kerminal_application::connections::rdp_session::RdpScancodeKind::Normal,
+        kind: kerminal_core::connections::rdp_session::RdpScancodeKind::Normal,
         pressed: false,
     }));
     assert!(
@@ -417,7 +417,7 @@ fn rdp_native_wheel_pans_and_keeps_pointer_aligned(app: &mut TestAppContext) {
 #[gpui_kit::test]
 fn rdp_status_card_wraps_errors_across_themes(app: &mut TestAppContext) {
     use gpui_kit::{ElementId, WindowAppearance, px, size};
-    use kerminal_application::preferences::ThemeMode;
+    use kerminal_core::preferences::ThemeMode;
     let (_runtime, view, visual, _) = mount(app, false);
     visual.simulate_resize(size(px(420.0), px(500.0)));
     visual.update(|_, app| {

@@ -70,7 +70,7 @@ struct WorkspaceCreateTargetListProjection {
     search_input: gpui_kit::Entity<gpui_kit::component::input::InputState>,
     query: String,
     options: Vec<crate::features::workspace_controller::WorkspaceSplitTargetOption>,
-    groups: Vec<kerminal_application::connections::management::HostGroup>,
+    groups: Vec<kerminal_core::connections::management::HostGroup>,
     loading: bool,
     directory_status: Option<String>,
     theme: ThemeTokens,
@@ -81,7 +81,7 @@ struct WorkspaceCreateTargetListProjection {
 /// @author kongweiguang
 fn workspace_create_target_list(
     projection: WorkspaceCreateTargetListProjection,
-) -> HostPickerList<kerminal_application::workspace::WorkspaceTargetRef> {
+) -> HostPickerList<kerminal_core::workspace::WorkspaceTargetRef> {
     let WorkspaceCreateTargetListProjection {
         tabs,
         navigation,
@@ -669,34 +669,38 @@ impl WorkspaceTabs {
             .on_prepaint(move |bounds, _, _| {
                 *drop_bounds.borrow_mut() = Some(bounds);
             })
-            .drag_over::<kerminal_domain::identity::TabId>(move |style, dragged, window, app| {
-                if dragged == &drag_over_drop_id {
-                    return style;
-                }
-                let tabs = drag_validity_view.read(app);
-                if !tabs
-                    .projection
-                    .iter()
-                    .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
-                    || !tabs
+            .drag_over::<kerminal_core::model::identity::TabId>(
+                move |style, dragged, window, app| {
+                    if dragged == &drag_over_drop_id {
+                        return style;
+                    }
+                    let tabs = drag_validity_view.read(app);
+                    if !tabs
                         .projection
                         .iter()
-                        .any(|tab| tab.id == drag_over_drop_id && !tab.kind.is_transient())
-                {
-                    return style;
-                }
-                let Some(bounds) = *drag_over_bounds.borrow() else {
-                    return style;
-                };
-                match super::tab_drop_placement(window.mouse_position(), bounds) {
-                    super::TabDropPlacement::Before => {
-                        style.border_l_2().border_color(theme.accent)
+                        .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
+                        || !tabs
+                            .projection
+                            .iter()
+                            .any(|tab| tab.id == drag_over_drop_id && !tab.kind.is_transient())
+                    {
+                        return style;
                     }
-                    super::TabDropPlacement::After => style.border_r_2().border_color(theme.accent),
-                }
-            })
+                    let Some(bounds) = *drag_over_bounds.borrow() else {
+                        return style;
+                    };
+                    match super::tab_drop_placement(window.mouse_position(), bounds) {
+                        super::TabDropPlacement::Before => {
+                            style.border_l_2().border_color(theme.accent)
+                        }
+                        super::TabDropPlacement::After => {
+                            style.border_r_2().border_color(theme.accent)
+                        }
+                    }
+                },
+            )
             .on_drop(cx.listener(
-                move |tabs, dragged: &kerminal_domain::identity::TabId, window, cx| {
+                move |tabs, dragged: &kerminal_core::model::identity::TabId, window, cx| {
                     tabs.stop_drag_edge_scroll();
                     // Asynchronous closure may occur before the last rolling tick; during release, both parties need to be rechecked, and any temporary tags should be removed. Expired tags will be silently cleaned up during the cleanup process.
                     if dragged == &drop_id
@@ -1104,24 +1108,26 @@ impl WorkspaceTabs {
 
             let drag_validity_view = entity.clone();
             let header = header
-                .drag_over::<kerminal_domain::identity::TabId>(move |style, dragged, _, app| {
-                    let tabs = drag_validity_view.read(app);
-                    if tabs
-                        .projection
-                        .iter()
-                        .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
-                        && tabs
-                            .groups
+                .drag_over::<kerminal_core::model::identity::TabId>(
+                    move |style, dragged, _, app| {
+                        let tabs = drag_validity_view.read(app);
+                        if tabs
+                            .projection
                             .iter()
-                            .any(|group| group.id == drag_target_group_id)
-                    {
-                        style.border_2().border_color(theme.accent)
-                    } else {
-                        style
-                    }
-                })
+                            .any(|tab| &tab.id == dragged && !tab.kind.is_transient())
+                            && tabs
+                                .groups
+                                .iter()
+                                .any(|group| group.id == drag_target_group_id)
+                        {
+                            style.border_2().border_color(theme.accent)
+                        } else {
+                            style
+                        }
+                    },
+                )
                 .on_drop(cx.listener(
-                    move |tabs, dragged: &kerminal_domain::identity::TabId, _, cx| {
+                    move |tabs, dragged: &kerminal_core::model::identity::TabId, _, cx| {
                         tabs.stop_drag_edge_scroll();
                         if !tabs
                             .projection

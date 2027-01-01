@@ -228,7 +228,7 @@ pub(super) async fn verify_terminal_input(
         state.focused && state.input_idle && !state.ssh_fixture
     })
     .await?;
-    let read_version = |id: &kerminal_domain::identity::SessionId| {
+    let read_version = |id: &kerminal_core::model::identity::SessionId| {
         let sessions = services.sessions.clone();
         let id = id.clone();
         services
@@ -385,9 +385,7 @@ async fn begin_capture(
 /// Look up the Windows primary binding from the full settings snapshot; other actions do not participate in the test.
 ///
 /// @author kongweiguang
-fn binding(
-    settings: &kerminal_application::preferences::SettingsSnapshot,
-) -> Result<&str, io::Error> {
+fn binding(settings: &kerminal_core::preferences::SettingsSnapshot) -> Result<&str, io::Error> {
     settings
         .keybindings
         .iter()

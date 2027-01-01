@@ -6,11 +6,11 @@ use gpui_kit::{
     Anchor, Context, Window,
     component::{WindowExt as _, notification::Notification},
 };
-use kerminal_application::{
+use kerminal_core::model::preferences::ConfigurationMode;
+use kerminal_core::{
     AppResult, PublicErrorCode,
     preferences::{ProfileScanConflict, ProfileScanReport},
 };
-use kerminal_domain::preferences::ConfigurationMode;
 
 use super::{PreferencesEvent, PreferencesPanel};
 use crate::features::preferences::DraftStatus;
@@ -107,9 +107,7 @@ impl PreferencesPanel {
             }
             Err(error) => (0, 0, Vec::new(), Some(error)),
         };
-        let code = stopped
-            .as_ref()
-            .map(kerminal_application::AppError::public_code);
+        let code = stopped.as_ref().map(kerminal_core::AppError::public_code);
         if !cancelled
             && !matches!(
                 code,

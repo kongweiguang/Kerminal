@@ -9,17 +9,17 @@ use std::sync::{
 
 use async_trait::async_trait;
 use gpui_kit::{AppContext as _, Context, Entity, TestAppContext, VisualTestContext};
-use kerminal_application::{
+use kerminal_core::model::files::{
+    BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FileEndpoint, FileEntry,
+    FileEntryKind, FilePreview, TextDocument, WriteTextRequest, WriteTextResult,
+};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     files::{FileAccessProvider, FileBookmarkRepository, FileService},
     transfers::{
         TransferBackend, TransferExecutionContext, TransferExecutionError, TransferQueueOptions,
         TransferService,
     },
-};
-use kerminal_domain::files::{
-    BookmarkTarget, DeleteTargetKind, DirectoryListing, FileBookmark, FileEndpoint, FileEntry,
-    FileEntryKind, FilePreview, TextDocument, WriteTextRequest, WriteTextResult,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio_util::sync::CancellationToken;
@@ -127,9 +127,7 @@ pub(crate) fn entity_fixture(
             );
             pane.initialized = true;
             pane.transfer_query_scope =
-                kerminal_application::transfers::TransferQueryScope::origins(
-                    pane.transfer_origin.clone(),
-                );
+                kerminal_core::transfers::TransferQueryScope::origins(pane.transfer_origin.clone());
             seed(&mut pane);
             seed_compact_context(&mut pane);
             pane
@@ -173,9 +171,7 @@ pub(crate) fn window_fixture(
             );
             pane.initialized = true;
             pane.transfer_query_scope =
-                kerminal_application::transfers::TransferQueryScope::origins(
-                    pane.transfer_origin.clone(),
-                );
+                kerminal_core::transfers::TransferQueryScope::origins(pane.transfer_origin.clone());
             seed(&mut pane);
             seed_compact_context(&mut pane);
             pane
@@ -201,7 +197,9 @@ pub(crate) fn seed_compact_context(pane: &mut FilesPane) {
             .clone()
             .map(super::CompactFilesContext::Terminal)
             .unwrap_or_else(|| {
-                super::CompactFilesContext::FileWorkspace(kerminal_domain::identity::TabId::new())
+                super::CompactFilesContext::FileWorkspace(
+                    kerminal_core::model::identity::TabId::new(),
+                )
             });
     }
 }
@@ -216,7 +214,7 @@ pub(crate) fn draw(visual: &mut VisualTestContext) {
 
 /// Construct a complete remote endpoint to ensure that the fixture does not rely on the host's local path syntax.
 pub(crate) fn remote_endpoint(
-    host: &kerminal_domain::identity::HostId,
+    host: &kerminal_core::model::identity::HostId,
     path: &str,
 ) -> FileEndpoint {
     FileEndpoint::remote(host.clone(), path).expect("valid test endpoint")
@@ -307,7 +305,7 @@ pub(crate) fn services() -> (
 pub(crate) fn request_saved_host(
     pane: &mut FilesPane,
     side: FilePaneSide,
-    host_id: kerminal_domain::identity::HostId,
+    host_id: kerminal_core::model::identity::HostId,
     cx: &mut Context<FilesPane>,
 ) {
     pane.request_sftp_host(side, host_id, cx);
@@ -379,7 +377,7 @@ struct DisabledTransferBackend;
 #[async_trait]
 impl TransferBackend for DisabledTransferBackend {
     /// The test task failed to join the queue; the backend indicates that no requests can be executed.
-    fn supports(&self, _: &kerminal_domain::files::TransferRequest) -> bool {
+    fn supports(&self, _: &kerminal_core::model::files::TransferRequest) -> bool {
         false
     }
 
@@ -387,8 +385,7 @@ impl TransferBackend for DisabledTransferBackend {
     async fn execute(
         &self,
         _: TransferExecutionContext,
-    ) -> Result<kerminal_application::transfers::TransferExecutionResult, TransferExecutionError>
-    {
+    ) -> Result<kerminal_core::transfers::TransferExecutionResult, TransferExecutionError> {
         panic!("state-only FilesPane fixture must not execute transfers")
     }
 }

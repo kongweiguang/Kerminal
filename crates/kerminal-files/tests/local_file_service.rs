@@ -8,11 +8,11 @@ use std::{
     sync::Arc,
 };
 
-use kerminal_application::{
+use kerminal_core::model::files::{FileEndpoint, FileEntryKind};
+use kerminal_core::{
     AppResult,
     files::{FileAccessProvider, FileService},
 };
-use kerminal_domain::files::{FileEndpoint, FileEntryKind};
 use kerminal_files::{JsonFileBookmarkRepository, LocalFileProvider};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -156,7 +156,7 @@ async fn inspect_local_transfer_source_reports_missing_path() -> AppResult<()> {
 
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::NotFound
+        kerminal_core::PublicErrorCode::NotFound
     );
     Ok(())
 }

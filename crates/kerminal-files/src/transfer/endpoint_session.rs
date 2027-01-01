@@ -8,13 +8,13 @@ use std::{
     time::{Duration, UNIX_EPOCH},
 };
 
-use kerminal_application::{
-    AppError, AppResult,
-    connections::{ChannelLane, OpenSftpRequest, RemoteConnectionLease},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, FileEntryKind, FileRevision, RemotePath},
     identity::HostId,
+};
+use kerminal_core::{
+    AppError, AppResult,
+    connections::{ChannelLane, OpenSftpRequest, RemoteConnectionLease},
 };
 use kerminal_storage::storage::{CommitMode, commit_staged_file};
 use russh_sftp::{

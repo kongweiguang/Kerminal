@@ -4,8 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use kerminal_application::{AppError, preferences::CONFIG_GUIDE, sessions::SessionFilter};
-use kerminal_domain::sessions::SessionInfo;
+use kerminal_core::model::sessions::SessionInfo;
+use kerminal_core::{AppError, preferences::CONFIG_GUIDE, sessions::SessionFilter};
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -1153,7 +1153,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
 
 /// Return the Agent lifecycle enum through MCP wire fields, avoiding direct domain state
 /// serialization.
-fn agent_status(status: kerminal_domain::agents::AgentSessionStatus) -> &'static str {
+fn agent_status(status: kerminal_core::model::agents::AgentSessionStatus) -> &'static str {
     crate::helpers::agent_status_wire(status)
 }
 

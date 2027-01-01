@@ -11,7 +11,7 @@ use std::{
     },
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     data_migration::{
         DataMigrationBlocker, DataMigrationInspection, DataMigrationIssue, DataMigrationOutcome,
@@ -220,7 +220,7 @@ fn successful_migration_commits_before_the_start_callback() {
 /// @author kongweiguang
 #[test]
 fn root_guard_blocks_unmarked_host_directory_without_modifying_files() {
-    use kerminal_application::{
+    use kerminal_core::{
         connections::host_types::HostConfigurationType, data_migration::DataMigrationBlocker,
     };
 

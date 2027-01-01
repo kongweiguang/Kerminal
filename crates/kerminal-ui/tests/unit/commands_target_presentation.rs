@@ -3,11 +3,11 @@
 //! @author kongweiguang
 
 use super::CommandsTargetPresentation;
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
 
 /// Create UI pane bindings for real-world scenarios. Ensure that testing covers generation processes rather than just string-based comparisons.
 ///

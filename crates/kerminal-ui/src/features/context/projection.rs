@@ -4,7 +4,7 @@
 
 use std::fmt;
 
-use kerminal_application::{
+use kerminal_core::{
     agents::AgentSessionView,
     sessions::{CommandBlockSnapshot, CommandBlockState, CommandBlockText},
 };
@@ -12,7 +12,7 @@ use kerminal_application::{
 use crate::terminal_canvas::{
     TerminalLinkCandidateId, TerminalLinkSnapshot, TerminalLinkSnapshotIdentity, TerminalLinkSource,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{AgentSessionStatus, AgentTargetLiveStatus},
     identity::{AgentSessionId, HostId, PaneId, SessionId, TabId},
     sessions::SessionLifecycle,
@@ -314,11 +314,11 @@ pub(super) fn terminal_link_state(is_current: bool, is_partial: bool) -> Context
 /// @author kongweiguang
 pub(crate) fn terminal_link_identity_matches(
     identity: &TerminalLinkSnapshotIdentity,
-    current_binding: &kerminal_application::sessions::UiSessionBinding,
+    current_binding: &kerminal_core::sessions::UiSessionBinding,
     current_session_id: &SessionId,
     current_revision: u64,
     current_scrollback_offset: usize,
-    current_size: kerminal_domain::sessions::TerminalSize,
+    current_size: kerminal_core::model::sessions::TerminalSize,
 ) -> bool {
     &identity.binding == current_binding
         && identity.binding.session_id.as_str() == current_session_id.as_str()

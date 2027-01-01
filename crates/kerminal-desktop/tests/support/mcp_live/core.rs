@@ -4,8 +4,8 @@
 
 use std::{io::Write, net::TcpListener, time::Duration};
 
-use kerminal_application::connections::{CredentialResolver, ResolvedCredential};
-use kerminal_domain::{
+use kerminal_core::connections::{CredentialResolver, ResolvedCredential};
+use kerminal_core::model::{
     commands::{CommandHistoryRecordRequest, CommandHistorySource, CommandHistoryTarget},
     connections::CredentialRef,
 };

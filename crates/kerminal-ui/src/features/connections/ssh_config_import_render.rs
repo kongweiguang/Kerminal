@@ -21,7 +21,7 @@ use gpui_kit::{
     prelude::*,
     rems,
 };
-use kerminal_application::connections::{
+use kerminal_core::connections::{
     SshConfigImportConflict, SshConfigImportEntry, SshConfigImportPreview, SshConfigImportSkipped,
 };
 

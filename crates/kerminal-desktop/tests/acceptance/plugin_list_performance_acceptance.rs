@@ -13,8 +13,8 @@ use gpui_kit::{
     component::{ActiveTheme as _, TitleBar},
     profiler::{self, FrameEvent, FrameTimingCollector},
 };
-use kerminal_application::preferences::ThemeMode;
-use kerminal_domain::identity::TabId;
+use kerminal_core::model::identity::TabId;
+use kerminal_core::preferences::ThemeMode;
 use kerminal_ui::{
     AppServices, QuitIntent, RootView, RootViewEvent,
     acceptance_metrics::{FrameMetricsEnvironment, RendererKind, capture_window_frame_metrics},

@@ -4,17 +4,17 @@
 
 use super::*;
 use gpui::WindowBounds;
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::AgentTargetBinding, connections::HostEndpoint, identity::HostId,
+    preferences::ConfigRevision,
+};
+use kerminal_core::{
     connections::management::{
         HostAuthenticationMode, HostDraft, HostGroupDraft, HostRouteSettings, HostSftpOptions,
         HostTerminalOptions, LocalHostDraft, RdpDisplayOptions, RecoverableLocalHostSaveOutcome,
     },
     preferences::{ProfileDraft, ProfileRevision, VersionedProfile},
     sessions::SessionFilter,
-};
-use kerminal_domain::{
-    agents::AgentTargetBinding, connections::HostEndpoint, identity::HostId,
-    preferences::ConfigRevision,
 };
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
@@ -431,7 +431,7 @@ async fn prepare_fixture(
         group_id: Some(WORKBENCH_GROUP_ID.to_owned()),
         name: WORKBENCH_HOST_NAME.to_owned(),
         note: Some("Isolated sidebar menu acceptance fixture; never connected.".to_owned()),
-        protocol: kerminal_domain::connections::RemoteProtocol::Ssh,
+        protocol: kerminal_core::model::connections::RemoteProtocol::Ssh,
         endpoint: HostEndpoint {
             host: "127.0.0.1".to_owned(),
             port: 1,
@@ -463,7 +463,7 @@ async fn prepare_fixture(
             let mut sftp = draft;
             sftp.id = Some(HostId::parse(WORKBENCH_SFTP_HOST_ID)?);
             sftp.name = "Acceptance SFTP Host".to_owned();
-            sftp.protocol = kerminal_domain::connections::RemoteProtocol::Sftp;
+            sftp.protocol = kerminal_core::model::connections::RemoteProtocol::Sftp;
             host_service.save_host(sftp, None).await
         })
         .await?;

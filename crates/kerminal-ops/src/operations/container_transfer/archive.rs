@@ -8,7 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use kerminal_domain::files::TransferKind;
+use kerminal_core::model::files::TransferKind;
 use tar::{Archive, Builder, EntryType, Header};
 
 /// Write each local file or directory into the tar archive one by one. Do not load the entire directory or file into memory at once.

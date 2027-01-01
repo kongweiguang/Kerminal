@@ -12,7 +12,16 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef, HostEndpoint, RemoteProtocol, SshAuthentication,
+        credentials::CredentialReference,
+    },
+    identity::{HostId, SessionId},
+    preferences::ConfigRevision,
+    sessions::{SessionInfo, TerminalSize},
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         credentials::{CredentialService, CredentialVaultRepository, CredentialVaultSaveMetadata},
@@ -29,15 +38,6 @@ use kerminal_application::{
         TerminalCommandContext, TerminalInputEvent, TerminalPalette, TerminalSearchRequest,
         TerminalSearchResult, TerminalSelection, UiCommandLineRequest, UiSessionBinding,
     },
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef, HostEndpoint, RemoteProtocol, SshAuthentication,
-        credentials::CredentialReference,
-    },
-    identity::{HostId, SessionId},
-    preferences::ConfigRevision,
-    sessions::{SessionInfo, TerminalSize},
 };
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;

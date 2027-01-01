@@ -9,7 +9,7 @@ use std::{
     sync::Arc,
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult, SessionService,
     connections::{SerialPortRepository, SerialPortService},
     platform::{DesktopNotificationService, NotificationPort},
@@ -189,7 +189,7 @@ pub(super) fn create_serial_port_service() -> Arc<SerialPortService> {
 /// @author kongweiguang
 pub(super) fn build_notification_service(
     port: Arc<dyn NotificationPort>,
-    settings: kerminal_application::preferences::settings::DesktopNotificationSettings,
+    settings: kerminal_core::preferences::settings::DesktopNotificationSettings,
     terminal: Option<&TerminalSettings>,
 ) -> AppResult<DesktopNotificationService> {
     let notifications = DesktopNotificationService::new(port, settings);
@@ -207,22 +207,20 @@ pub(super) struct DesktopWorkspaceContextAdapter {
     pub(super) sessions: Arc<dyn SessionService>,
 }
 
-impl kerminal_application::plugin_host_api::PluginWorkspaceContextPort
-    for DesktopWorkspaceContextAdapter
-{
+impl kerminal_core::plugin_host_api::PluginWorkspaceContextPort for DesktopWorkspaceContextAdapter {
     /// Read the current workspace and active session counts on demand; strictly exclude credentials, environment variables, or command-line text.
     ///
     /// @author kongweiguang
     fn snapshot<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
-        _plugin: &'life1 kerminal_domain::plugins::PluginId,
-        _instance: Option<&'life2 kerminal_application::plugin_ports::PluginViewIdentity>,
+        _plugin: &'life1 kerminal_core::model::plugins::PluginId,
+        _instance: Option<&'life2 kerminal_core::plugin_ports::PluginViewIdentity>,
         cancellation: CancellationToken,
     ) -> Pin<
         Box<
             dyn Future<
                     Output = AppResult<
-                        kerminal_application::plugin_host_api::PluginWorkspaceContextSummary,
+                        kerminal_core::plugin_host_api::PluginWorkspaceContextSummary,
                     >,
                 > + Send
                 + 'async_trait,
@@ -240,22 +238,21 @@ impl kerminal_application::plugin_host_api::PluginWorkspaceContextPort
             }
             let session_count = self
                 .sessions
-                .list(kerminal_application::sessions::SessionFilter {
+                .list(kerminal_core::sessions::SessionFilter {
                     owner: None,
                     target: None,
                 })
                 .await
                 .map(|sessions| sessions.len())
                 .unwrap_or(0);
-            let mut summary =
-                kerminal_application::plugin_host_api::PluginWorkspaceContextSummary {
-                    summary: Some(format!("sessions={session_count}")),
-                    ..Default::default()
-                };
+            let mut summary = kerminal_core::plugin_host_api::PluginWorkspaceContextSummary {
+                summary: Some(format!("sessions={session_count}")),
+                ..Default::default()
+            };
             let Some(workspace_sessions) = self.workspace_sessions.as_ref() else {
                 return Ok(summary);
             };
-            let kerminal_application::workspace::WorkspaceSessionLoad::Loaded { document, .. } =
+            let kerminal_core::workspace::WorkspaceSessionLoad::Loaded { document, .. } =
                 workspace_sessions.load(cancellation.clone()).await?
             else {
                 return Ok(summary);
@@ -287,24 +284,21 @@ impl kerminal_application::plugin_host_api::PluginWorkspaceContextPort
                                 .find(|pane| pane.id == pane_id)
                         })
                 });
-            let target_host_id = |target: &kerminal_application::workspace::WorkspaceTargetRef| {
-                match target {
-                    kerminal_application::workspace::WorkspaceTargetRef::Ssh { host_id }
-                    | kerminal_application::workspace::WorkspaceTargetRef::Telnet { host_id }
-                    | kerminal_application::workspace::WorkspaceTargetRef::Serial { host_id }
-                    | kerminal_application::workspace::WorkspaceTargetRef::DockerContainer {
+            let target_host_id =
+                |target: &kerminal_core::workspace::WorkspaceTargetRef| match target {
+                    kerminal_core::workspace::WorkspaceTargetRef::Ssh { host_id }
+                    | kerminal_core::workspace::WorkspaceTargetRef::Telnet { host_id }
+                    | kerminal_core::workspace::WorkspaceTargetRef::Serial { host_id }
+                    | kerminal_core::workspace::WorkspaceTargetRef::DockerContainer {
                         host_id,
                         ..
                     }
-                    | kerminal_application::workspace::WorkspaceTargetRef::PluginHost { host_id } => {
+                    | kerminal_core::workspace::WorkspaceTargetRef::PluginHost { host_id } => {
                         Some(host_id.as_str().to_owned())
                     }
-                    kerminal_application::workspace::WorkspaceTargetRef::Local { .. }
-                    | kerminal_application::workspace::WorkspaceTargetRef::Unavailable { .. } => {
-                        None
-                    }
-                }
-            };
+                    kerminal_core::workspace::WorkspaceTargetRef::Local { .. }
+                    | kerminal_core::workspace::WorkspaceTargetRef::Unavailable { .. } => None,
+                };
             let active_host_id = focused_pane
                 .and_then(|pane| {
                     pane.remote_host_id
@@ -314,15 +308,15 @@ impl kerminal_application::plugin_host_api::PluginWorkspaceContextPort
                 })
                 .or_else(|| {
                     active_tab.and_then(|tab| match tab {
-                        kerminal_application::workspace::WorkspaceSessionTab::FileWorkspace {
+                        kerminal_core::workspace::WorkspaceSessionTab::FileWorkspace {
                             target,
                             ..
                         }
-                        | kerminal_application::workspace::WorkspaceSessionTab::WorkspaceFile {
+                        | kerminal_core::workspace::WorkspaceSessionTab::WorkspaceFile {
                             target,
                             ..
                         } => target_host_id(target),
-                        kerminal_application::workspace::WorkspaceSessionTab::SftpTransfer {
+                        kerminal_core::workspace::WorkspaceSessionTab::SftpTransfer {
                             left_host_id,
                             right_host_id,
                             ..
@@ -337,11 +331,11 @@ impl kerminal_application::plugin_host_api::PluginWorkspaceContextPort
                 .and_then(|pane| pane.current_cwd.clone().or_else(|| pane.cwd.clone()))
                 .or_else(|| {
                     active_tab.and_then(|tab| match tab {
-                        kerminal_application::workspace::WorkspaceSessionTab::FileWorkspace {
+                        kerminal_core::workspace::WorkspaceSessionTab::FileWorkspace {
                             state,
                             ..
                         } => state.active_path().map(str::to_owned),
-                        kerminal_application::workspace::WorkspaceSessionTab::WorkspaceFile {
+                        kerminal_core::workspace::WorkspaceSessionTab::WorkspaceFile {
                             path,
                             ..
                         } => Some(path.clone()),

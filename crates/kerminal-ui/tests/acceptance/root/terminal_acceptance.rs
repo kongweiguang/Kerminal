@@ -12,14 +12,14 @@ use std::{
 };
 
 use gpui_kit::Context;
-use kerminal_application::sessions::{
+use kerminal_core::model::{
+    identity::SessionId,
+    sessions::{SessionOwner, SessionTarget},
+};
+use kerminal_core::sessions::{
     SessionFilter, TerminalCommandAvailability, TerminalCommandContext,
     TerminalCommandContextVersion, TerminalCommandUnavailableReason, UiInputProjection,
     UiSessionBinding, UiTerminalInputRequest,
-};
-use kerminal_domain::{
-    identity::SessionId,
-    sessions::{SessionOwner, SessionTarget},
 };
 use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,

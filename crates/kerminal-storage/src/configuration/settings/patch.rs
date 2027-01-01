@@ -4,7 +4,7 @@
 
 use toml_edit::{ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value};
 
-use kerminal_application::AppResult;
+use kerminal_core::AppResult;
 
 use super::{KeybindingPreference, SettingsSnapshot};
 

@@ -4,7 +4,7 @@
 
 use super::{custom_preview_colors, set_terminal_scheme};
 use crate::features::preferences::{ConfigDraft, DraftSnapshot};
-use kerminal_application::preferences::{
+use kerminal_core::preferences::{
     SettingsSnapshot, TerminalColorScheme,
     settings::{CustomTerminalColorScheme, TerminalBellMode, TerminalKeywordTriggerAction},
 };
@@ -27,7 +27,7 @@ fn extended_terminal_settings_survive_draft_save_and_serialization() {
     edited.terminal.osc52_clipboard_write = false;
     edited.terminal.confirm_multiline_paste = false;
     edited.terminal.keyword_highlights.rules.push(
-        kerminal_application::preferences::TerminalKeywordHighlightRule {
+        kerminal_core::preferences::TerminalKeywordHighlightRule {
             id: "trigger-test".into(),
             pattern: "error".into(),
             trigger_action: TerminalKeywordTriggerAction::TabBadge,

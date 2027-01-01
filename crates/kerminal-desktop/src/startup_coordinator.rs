@@ -12,7 +12,7 @@ use gpui::{WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Entity, Subscription, Window, component::TitleBar,
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError,
     connections::host_types::HostConfigurationCatalog,
     data_migration::{

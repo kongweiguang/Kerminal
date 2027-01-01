@@ -33,8 +33,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, relative,
 };
-use kerminal_application::extensions::{CatalogPlugin, InstalledPluginView};
-use kerminal_domain::plugins::{PluginId, PluginInstallStatus};
+use kerminal_core::extensions::{CatalogPlugin, InstalledPluginView};
+use kerminal_core::model::plugins::{PluginId, PluginInstallStatus};
 
 /// The three-section layout slots on the local expansion details page are designed to eliminate redundancy and maintain clear signatures.
 ///

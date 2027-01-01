@@ -4,7 +4,7 @@
 
 use std::{error::Error, io};
 
-use kerminal_application::{AppError, PublicErrorCode};
+use kerminal_core::{AppError, PublicErrorCode};
 
 use super::local_spawn_failure;
 

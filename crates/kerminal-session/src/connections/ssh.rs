@@ -12,7 +12,14 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        ConnectionCapabilities, HostConnectionProfile, HostEndpoint, SshAuthentication,
+        SshHostKeyPolicy, is_valid_private_key_path,
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         AsyncDuplex, ChangedHostKey, CommandStreamHandle, ConnectionIntent, CredentialResolver,
@@ -23,13 +30,6 @@ use kerminal_application::{
         TunnelRequest, UnknownHostKey,
     },
     sessions::SessionTransport,
-};
-use kerminal_domain::{
-    connections::{
-        ConnectionCapabilities, HostConnectionProfile, HostEndpoint, SshAuthentication,
-        SshHostKeyPolicy, is_valid_private_key_path,
-    },
-    identity::HostId,
 };
 use russh::client::{self, Handle, Msg};
 use tokio::sync::{Mutex, RwLock, mpsc};
@@ -150,14 +150,12 @@ impl RusshRemoteConnectionService {
 #[async_trait]
 impl RemoteConnectionService for RusshRemoteConnectionService {
     /// Use routing quotas to cover ongoing, active, and pending reclaimed connections, avoiding the omission of independent SFTP/exec connections.
-    fn activity(&self) -> AppResult<kerminal_application::connections::RemoteConnectionActivity> {
+    fn activity(&self) -> AppResult<kerminal_core::connections::RemoteConnectionActivity> {
         let status = self.cleanup_status();
-        Ok(
-            kerminal_application::connections::RemoteConnectionActivity {
-                routes: status.reserved_route_owners,
-                generation: status.route_generation,
-            },
-        )
+        Ok(kerminal_core::connections::RemoteConnectionActivity {
+            routes: status.reserved_route_owners,
+            generation: status.route_generation,
+        })
     }
     /// First, read the profile and verify the server’s capabilities. Then, decrypt the credentials and establish network connectivity. Hosts that only support SFTP will not trigger any SSH shell requests.
     async fn connect(
@@ -427,7 +425,7 @@ impl RemoteConnectionHandle for RusshPeer {
     /// An independent exec channel is created, and stdout, stderr, and the actual exit status are sent through the bounded event queue.
     async fn exec_stream(
         &self,
-        request: kerminal_application::connections::ExecRequest,
+        request: kerminal_core::connections::ExecRequest,
         cancel: CancellationToken,
     ) -> AppResult<CommandStreamHandle> {
         let command =
@@ -516,7 +514,7 @@ impl RemoteConnectionHandle for RusshPeer {
     /// @author kongweiguang
     async fn request_remote_forward(
         &self,
-        request: kerminal_application::connections::RemoteForwardRequest,
+        request: kerminal_core::connections::RemoteForwardRequest,
         cancel: CancellationToken,
     ) -> AppResult<RemoteForwardHandle> {
         if request.bind_host.trim().is_empty() || request.bind_host.chars().any(char::is_control) {

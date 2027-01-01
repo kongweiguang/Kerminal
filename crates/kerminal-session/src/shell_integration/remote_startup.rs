@@ -2,8 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{AppError, AppResult, connections::RemoteShellKind};
-use kerminal_domain::connections::RemoteShellDialect;
+use kerminal_core::model::connections::RemoteShellDialect;
+use kerminal_core::{AppError, AppResult, connections::RemoteShellKind};
 
 use super::{BASH_HOOK, FISH_HOOK, POWERSHELL_HOOK, ZSH_ENV, ZSH_HOOK, ZSH_PROFILE, ZSH_RC};
 

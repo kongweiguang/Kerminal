@@ -15,7 +15,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     configuration_sync::{SyncEntityKind, SyncScopeSettings},
 };

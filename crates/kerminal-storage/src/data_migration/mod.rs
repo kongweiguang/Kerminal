@@ -21,7 +21,7 @@ use std::{
     sync::Arc,
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::host_types::HostConfigurationCatalog,
     data_migration::{

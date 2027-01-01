@@ -9,7 +9,7 @@ use kerminal_agent::{
     AgentWorkspaceDocumentKind, AgentWorkspaceRepository, AgentWorkspaceRevision,
     FileAgentWorkspaceRepository,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{
         AgentProvider, AgentProviderSession, AgentSession, AgentSessionLaunch, AgentSessionScope,
     },
@@ -139,7 +139,7 @@ async fn ordinary_reader_rejects_legacy_session_without_rewriting_it() {
         .expect_err("legacy session data must be migrated before current reads");
     assert_eq!(
         error.public_code(),
-        kerminal_application::PublicErrorCode::ConfigurationCorrupt
+        kerminal_core::PublicErrorCode::ConfigurationCorrupt
     );
     assert_eq!(
         fs::read(root.session_file("session.toml")).unwrap(),

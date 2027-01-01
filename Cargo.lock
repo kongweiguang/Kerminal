@@ -5526,8 +5526,7 @@ name = "kerminal-agent"
 version = "0.5.0"
 dependencies = [
  "async-trait",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-session",
  "kerminal-storage",
  "kerminal-terminal",
@@ -5547,11 +5546,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "kerminal-application"
+name = "kerminal-core"
 version = "0.5.0"
 dependencies = [
  "async-trait",
- "kerminal-domain",
  "kerminal-plugin-protocol",
  "kerminal-terminal",
  "node-semver",
@@ -5583,8 +5581,7 @@ dependencies = [
  "gpui_platform_macos",
  "gpui_platform_windows",
  "kerminal-agent",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-files",
  "kerminal-mcp",
  "kerminal-ops",
@@ -5616,16 +5613,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kerminal-domain"
-version = "0.5.0"
-dependencies = [
- "semver",
- "serde",
- "serde_json",
- "uuid",
-]
-
-[[package]]
 name = "kerminal-files"
 version = "0.5.0"
 dependencies = [
@@ -5633,8 +5620,7 @@ dependencies = [
  "async-trait",
  "bssh-russh-sftp",
  "dirs 7.0.0",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-session",
  "kerminal-storage",
  "libc",
@@ -5659,8 +5645,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.23.1",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-plugin-protocol",
  "rmcp",
  "rustls",
@@ -5678,8 +5663,7 @@ dependencies = [
 name = "kerminal-mcp-bin"
 version = "0.5.0"
 dependencies = [
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-files",
  "kerminal-mcp",
  "kerminal-ops",
@@ -5703,8 +5687,7 @@ dependencies = [
  "async-trait",
  "bssh-russh-sftp",
  "fast-socks5",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-files",
  "kerminal-session",
  "kerminal-storage",
@@ -5739,8 +5722,7 @@ dependencies = [
  "dirs 7.0.0",
  "flate2",
  "image",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-storage",
  "libc",
  "minisign-verify 0.3.0",
@@ -5785,8 +5767,7 @@ dependencies = [
  "axum",
  "chrono",
  "flate2",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-plugin-protocol",
  "kerminal-storage",
  "libc",
@@ -5858,8 +5839,7 @@ dependencies = [
  "ironrdp-svc",
  "ironrdp-tls",
  "ironrdp-tokio",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-platform",
  "kerminal-storage",
  "libc",
@@ -5895,8 +5875,7 @@ dependencies = [
  "getrandom 0.4.3",
  "justelnet-core",
  "kerminal-agent",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-ops",
  "kerminal-plugin-host",
  "kerminal-plugin-protocol",
@@ -5950,8 +5929,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "hmac 0.13.0",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-plugin-protocol",
  "keyring",
  "libc",
@@ -5990,8 +5968,9 @@ name = "kerminal-terminal"
 version = "0.5.0"
 dependencies = [
  "alacritty_terminal",
- "kerminal-domain",
  "regex",
+ "serde",
+ "uuid",
  "vte",
 ]
 
@@ -6006,8 +5985,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit",
  "image",
- "kerminal-application",
- "kerminal-domain",
+ "kerminal-core",
  "kerminal-plugin-protocol",
  "kerminal-terminal",
  "linkify",

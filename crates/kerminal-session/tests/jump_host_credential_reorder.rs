@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use kerminal_application::connections::{
+use kerminal_core::connections::{
     CredentialResolver, ResolvedCredential,
     credentials::{CredentialService, CredentialVaultRepository, SecretValue},
     management::{
@@ -13,7 +13,7 @@ use kerminal_application::connections::{
         ManagedJumpHost,
     },
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{
         CredentialRef, HostEndpoint, RemoteProtocol, SshAuthentication,
         credentials::{CredentialKind, CredentialMaterial, CredentialReference, CredentialScope},

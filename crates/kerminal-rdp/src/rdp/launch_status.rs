@@ -7,7 +7,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         RdpClientLifecycle,

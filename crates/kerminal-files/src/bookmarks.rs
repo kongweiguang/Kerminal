@@ -11,8 +11,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{AppError, AppResult, files::FileBookmarkRepository};
-use kerminal_domain::files::{BookmarkTarget, FileBookmark};
+use kerminal_core::model::files::{BookmarkTarget, FileBookmark};
+use kerminal_core::{AppError, AppResult, files::FileBookmarkRepository};
 use kerminal_storage::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 use serde::{Deserialize, Serialize};
 use tokio::{

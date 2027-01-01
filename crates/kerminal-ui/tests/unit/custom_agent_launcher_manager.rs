@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-use kerminal_application::preferences::{AgentLauncherSettings, CustomAgentDefinition};
+use kerminal_core::preferences::{AgentLauncherSettings, CustomAgentDefinition};
 
 use super::{
     CustomAgentManagerWriteOutcome, RECOVERY_IDLE, RECOVERY_PREFERENCES_REVIEW, RECOVERY_READBACK,

@@ -40,20 +40,20 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
-    connections::{ConnectionIntent, CredentialResolver, RemoteConnectionService, RemoteShellKind},
-    sessions::{
-        CreateSessionRequest, PlainTextSnapshotRequest, SessionService, SessionTransportFactory,
-        TerminalCommandAvailability,
-    },
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{
         CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
         SshAuthentication, SshRoute,
     },
     identity::{HostId, PaneId, TabId},
     sessions::{SessionLifecycle, SessionOwner, SessionTarget, SshSessionTarget, TerminalSize},
+};
+use kerminal_core::{
+    connections::{ConnectionIntent, CredentialResolver, RemoteConnectionService, RemoteShellKind},
+    sessions::{
+        CreateSessionRequest, PlainTextSnapshotRequest, SessionService, SessionTransportFactory,
+        TerminalCommandAvailability,
+    },
 };
 use kerminal_session::{
     connections::{KnownHostsStore, SshSessionTransportFactory},
@@ -176,7 +176,7 @@ fn build_session_manager<R>(
     recorder: Arc<R>,
 ) -> Result<SessionManagerFixture, &'static str>
 where
-    R: kerminal_application::sessions::logging::SessionOutputRecorder + 'static,
+    R: kerminal_core::sessions::logging::SessionOutputRecorder + 'static,
 {
     let private_key = Zeroizing::new(
         fs::read(&config.private_key_file).map_err(|_| "SSH fixture key could not be read")?,
@@ -275,7 +275,7 @@ async fn verify_fixture_shell(
 /// @author kongweiguang
 async fn observe_prompt(
     sessions: &SessionManager,
-    session_id: &kerminal_domain::identity::SessionId,
+    session_id: &kerminal_core::model::identity::SessionId,
     deadline: Instant,
     observation: &mut AcceptanceObservation,
 ) {
@@ -548,7 +548,7 @@ const RESIZE_MARKER_BUDGET: Duration = Duration::from_secs(18);
 
 /// The original output data is only retained during the testing process, allowing for byte-by-byte replay of the same synthetic PTY stream.
 struct ResizeTraceChunk {
-    session_id: kerminal_domain::identity::SessionId,
+    session_id: kerminal_core::model::identity::SessionId,
     sequence: u64,
     bytes: Vec<u8>,
 }
@@ -572,7 +572,7 @@ impl BoundedResizeTraceRecorder {
     /// @author kongweiguang
     fn chunks_for(
         &self,
-        session_id: &kerminal_domain::identity::SessionId,
+        session_id: &kerminal_core::model::identity::SessionId,
     ) -> Result<Vec<ResizeTraceChunk>, &'static str> {
         if self.failed.load(std::sync::atomic::Ordering::Acquire) {
             return Err("bounded SSH resize trace recorder overflowed or was contended");
@@ -610,7 +610,7 @@ impl BoundedResizeTraceRecorder {
     /// @author kongweiguang
     fn latest_sequence(
         &self,
-        session_id: &kerminal_domain::identity::SessionId,
+        session_id: &kerminal_core::model::identity::SessionId,
     ) -> Result<u64, &'static str> {
         self.chunks_for(session_id)?
             .last()
@@ -628,7 +628,7 @@ impl BoundedResizeTraceRecorder {
 ///
 /// @author kongweiguang
 fn export_old_resize_trace_if_opted_in(
-    session_id: &kerminal_domain::identity::SessionId,
+    session_id: &kerminal_core::model::identity::SessionId,
     chunks: &[ResizeTraceChunk],
     initial_sequence: u64,
     p_sequence: u64,
@@ -732,22 +732,22 @@ fn export_old_resize_trace_if_opted_in(
 }
 
 #[async_trait::async_trait]
-impl kerminal_application::sessions::logging::SessionOutputRecorder for BoundedResizeTraceRecorder {
+impl kerminal_core::sessions::logging::SessionOutputRecorder for BoundedResizeTraceRecorder {
     /// The reader callback only handles bounded try-locks and memory copying operations. If there are any capacity or contention issues, the acceptance check will fail explicitly.
     ///
     /// @author kongweiguang
     fn try_record_output(
         &self,
-        session_id: &kerminal_domain::identity::SessionId,
+        session_id: &kerminal_core::model::identity::SessionId,
         sequence: u64,
         bytes: &[u8],
-    ) -> kerminal_application::sessions::logging::OutputRecordResult {
+    ) -> kerminal_core::sessions::logging::OutputRecordResult {
         let Ok(mut state) = self.state.try_lock() else {
             self.failed
                 .store(true, std::sync::atomic::Ordering::Release);
-            return kerminal_application::sessions::logging::OutputRecordResult::Failed {
+            return kerminal_core::sessions::logging::OutputRecordResult::Failed {
                 first_missing_sequence: sequence,
-                reason: kerminal_application::sessions::logging::SessionLogFailureReason::QueueFull,
+                reason: kerminal_core::sessions::logging::SessionLogFailureReason::QueueFull,
             };
         };
         if state.chunks.len() >= MAX_RESIZE_CAPTURE_CHUNKS
@@ -755,9 +755,9 @@ impl kerminal_application::sessions::logging::SessionOutputRecorder for BoundedR
         {
             self.failed
                 .store(true, std::sync::atomic::Ordering::Release);
-            return kerminal_application::sessions::logging::OutputRecordResult::Failed {
+            return kerminal_core::sessions::logging::OutputRecordResult::Failed {
                 first_missing_sequence: sequence,
-                reason: kerminal_application::sessions::logging::SessionLogFailureReason::QueueFull,
+                reason: kerminal_core::sessions::logging::SessionLogFailureReason::QueueFull,
             };
         }
         state.byte_count = state.byte_count.saturating_add(bytes.len());
@@ -766,7 +766,7 @@ impl kerminal_application::sessions::logging::SessionOutputRecorder for BoundedR
             sequence,
             bytes: bytes.to_vec(),
         });
-        kerminal_application::sessions::logging::OutputRecordResult::Queued
+        kerminal_core::sessions::logging::OutputRecordResult::Queued
     }
 
     /// The recorder does not hold a writer or file; the evidence from the session remains only within the bounded memory of the current test.
@@ -774,20 +774,16 @@ impl kerminal_application::sessions::logging::SessionOutputRecorder for BoundedR
     /// @author kongweiguang
     async fn finish_session(
         &self,
-        _session_id: &kerminal_domain::identity::SessionId,
+        _session_id: &kerminal_core::model::identity::SessionId,
         _deadline: std::time::Instant,
-    ) -> kerminal_application::AppResult<kerminal_application::sessions::logging::SessionLogState>
-    {
-        Ok(kerminal_application::sessions::logging::SessionLogState::inactive())
+    ) -> kerminal_core::AppResult<kerminal_core::sessions::logging::SessionLogState> {
+        Ok(kerminal_core::sessions::logging::SessionLogState::inactive())
     }
 
     /// There are no independent writing tasks; all traces are synchronized during testing after the session is closed, and then released along with the scope.
     ///
     /// @author kongweiguang
-    async fn shutdown_until(
-        &self,
-        _deadline: std::time::Instant,
-    ) -> kerminal_application::AppResult<()> {
+    async fn shutdown_until(&self, _deadline: std::time::Instant) -> kerminal_core::AppResult<()> {
         Ok(())
     }
 }
@@ -902,7 +898,7 @@ fn resize_ack_sequence(
 async fn wait_for_resize_ack(
     sessions: &SessionManager,
     recorder: &BoundedResizeTraceRecorder,
-    session_id: &kerminal_domain::identity::SessionId,
+    session_id: &kerminal_core::model::identity::SessionId,
     token: &str,
     expected_size: TerminalSize,
     after_sequence_exclusive: u64,
@@ -955,7 +951,7 @@ fn resize_snapshot_contains(
 /// @author kongweiguang
 async fn wait_for_resize_snapshot_text(
     sessions: &SessionManager,
-    session_id: &kerminal_domain::identity::SessionId,
+    session_id: &kerminal_core::model::identity::SessionId,
     needle: &str,
     deadline: Instant,
 ) -> Result<kerminal_terminal::snapshot::RenderSnapshot, &'static str> {
@@ -968,7 +964,7 @@ async fn wait_for_resize_snapshot_text(
         let snapshot = sessions
             .render_snapshot(
                 session_id.clone(),
-                kerminal_application::sessions::RenderSnapshotRequest::default(),
+                kerminal_core::sessions::RenderSnapshotRequest::default(),
             )
             .await
             .map_err(|_| "SSH resize render snapshot could not be read")?;
@@ -993,10 +989,10 @@ async fn wait_for_resize_snapshot_text(
 /// @author kongweiguang
 async fn resize_session_info(
     sessions: &SessionManager,
-    session_id: &kerminal_domain::identity::SessionId,
-) -> Result<kerminal_domain::sessions::SessionInfo, &'static str> {
+    session_id: &kerminal_core::model::identity::SessionId,
+) -> Result<kerminal_core::model::sessions::SessionInfo, &'static str> {
     sessions
-        .list(kerminal_application::sessions::SessionFilter::default())
+        .list(kerminal_core::sessions::SessionFilter::default())
         .await
         .map_err(|_| "SSH resize session list could not be read")?
         .into_iter()
@@ -1056,11 +1052,11 @@ fn resize_stage_metrics(
 }
 
 struct ResizeSequenceReport {
-    old_initial_info: kerminal_domain::sessions::SessionInfo,
-    old_narrow_info: kerminal_domain::sessions::SessionInfo,
-    old_wide_info: kerminal_domain::sessions::SessionInfo,
+    old_initial_info: kerminal_core::model::sessions::SessionInfo,
+    old_narrow_info: kerminal_core::model::sessions::SessionInfo,
+    old_wide_info: kerminal_core::model::sessions::SessionInfo,
     old_running_after_new_close: bool,
-    new_initial_info: kerminal_domain::sessions::SessionInfo,
+    new_initial_info: kerminal_core::model::sessions::SessionInfo,
     old_actual_initial: ResizeStageMetrics,
     old_actual_narrow_after_resize: ResizeStageMetrics,
     old_actual_narrow_before_p: ResizeStageMetrics,
@@ -1098,7 +1094,7 @@ struct ResizeAckObservation {
 ///
 /// @author kongweiguang
 fn replay_old_resize_trace(
-    session_id: kerminal_domain::identity::SessionId,
+    session_id: kerminal_core::model::identity::SessionId,
     chunks: &[ResizeTraceChunk],
     initial_sequence: u64,
     p_sequence: u64,
@@ -1121,14 +1117,14 @@ fn replay_old_resize_trace(
         engine.process_output(&chunk.bytes);
     }
     let initial = resize_stage_metrics(
-        &engine.render_snapshot(kerminal_application::sessions::RenderSnapshotRequest::default()),
+        &engine.render_snapshot(kerminal_core::sessions::RenderSnapshotRequest::default()),
         marker,
     );
     engine
         .resize(resize_fixture_size(SPLIT_FIXTURE_COLUMNS))
         .map_err(|_| "Alacritty engine rejected split SSH fixture dimensions")?;
     let narrow_before_p = resize_stage_metrics(
-        &engine.render_snapshot(kerminal_application::sessions::RenderSnapshotRequest::default()),
+        &engine.render_snapshot(kerminal_core::sessions::RenderSnapshotRequest::default()),
         marker,
     );
     for chunk in chunks
@@ -1138,14 +1134,14 @@ fn replay_old_resize_trace(
         engine.process_output(&chunk.bytes);
     }
     let narrow_after_p = resize_stage_metrics(
-        &engine.render_snapshot(kerminal_application::sessions::RenderSnapshotRequest::default()),
+        &engine.render_snapshot(kerminal_core::sessions::RenderSnapshotRequest::default()),
         marker,
     );
     engine
         .resize(resize_fixture_size(INITIAL_FIXTURE_COLUMNS))
         .map_err(|_| "Alacritty engine rejected expanded SSH fixture dimensions")?;
     let wide_before_q = resize_stage_metrics(
-        &engine.render_snapshot(kerminal_application::sessions::RenderSnapshotRequest::default()),
+        &engine.render_snapshot(kerminal_core::sessions::RenderSnapshotRequest::default()),
         marker,
     );
     for chunk in chunks
@@ -1155,7 +1151,7 @@ fn replay_old_resize_trace(
         engine.process_output(&chunk.bytes);
     }
     let wide_after_q = resize_stage_metrics(
-        &engine.render_snapshot(kerminal_application::sessions::RenderSnapshotRequest::default()),
+        &engine.render_snapshot(kerminal_core::sessions::RenderSnapshotRequest::default()),
         marker,
     );
     Ok([
@@ -1171,7 +1167,7 @@ fn replay_old_resize_trace(
 ///
 /// @author kongweiguang
 fn replay_new_pane_trace(
-    session_id: kerminal_domain::identity::SessionId,
+    session_id: kerminal_core::model::identity::SessionId,
     chunks: &[ResizeTraceChunk],
     through_sequence: u64,
     marker: &str,
@@ -1189,7 +1185,7 @@ fn replay_new_pane_trace(
         engine.process_output(&chunk.bytes);
     }
     Ok(resize_stage_metrics(
-        &engine.render_snapshot(kerminal_application::sessions::RenderSnapshotRequest::default()),
+        &engine.render_snapshot(kerminal_core::sessions::RenderSnapshotRequest::default()),
         marker,
     ))
 }
@@ -1232,7 +1228,7 @@ async fn run_ssh_bash_resize_sequence(
         target: SessionTarget::Ssh(SshSessionTarget {
             host_id: host_id.clone(),
             working_directory: None,
-            command: Some(kerminal_domain::sessions::SshInitialCommand::Shell(
+            command: Some(kerminal_core::model::sessions::SshInitialCommand::Shell(
                 old_command,
             )),
         }),
@@ -1280,7 +1276,7 @@ async fn run_ssh_bash_resize_sequence(
     let old_narrow_snapshot = sessions
         .render_snapshot(
             old_info.session_id.clone(),
-            kerminal_application::sessions::RenderSnapshotRequest::default(),
+            kerminal_core::sessions::RenderSnapshotRequest::default(),
         )
         .await
         .map_err(|_| "old SSH pane narrow snapshot could not be read")?;
@@ -1299,7 +1295,7 @@ async fn run_ssh_bash_resize_sequence(
         let after_ack_snapshot = sessions
             .render_snapshot(
                 old_info.session_id.clone(),
-                kerminal_application::sessions::RenderSnapshotRequest::default(),
+                kerminal_core::sessions::RenderSnapshotRequest::default(),
             )
             .await
             .map_err(|_| "old SSH pane snapshot after narrow remote ACK could not be read")?;
@@ -1323,7 +1319,7 @@ async fn run_ssh_bash_resize_sequence(
         target: SessionTarget::Ssh(SshSessionTarget {
             host_id,
             working_directory: None,
-            command: Some(kerminal_domain::sessions::SshInitialCommand::Shell(
+            command: Some(kerminal_core::model::sessions::SshInitialCommand::Shell(
                 new_command,
             )),
         }),
@@ -1364,7 +1360,7 @@ async fn run_ssh_bash_resize_sequence(
     let old_narrow_before_p_snapshot = sessions
         .render_snapshot(
             old_info.session_id.clone(),
-            kerminal_application::sessions::RenderSnapshotRequest::default(),
+            kerminal_core::sessions::RenderSnapshotRequest::default(),
         )
         .await
         .map_err(|_| "old SSH pane immediate pre-p snapshot could not be read")?;
@@ -1405,7 +1401,7 @@ async fn run_ssh_bash_resize_sequence(
     let old_wide_after_resize_snapshot = sessions
         .render_snapshot(
             old_info.session_id.clone(),
-            kerminal_application::sessions::RenderSnapshotRequest::default(),
+            kerminal_core::sessions::RenderSnapshotRequest::default(),
         )
         .await
         .map_err(|_| "old SSH pane expanded snapshot could not be read")?;
@@ -1424,7 +1420,7 @@ async fn run_ssh_bash_resize_sequence(
         let after_ack_snapshot = sessions
             .render_snapshot(
                 old_info.session_id.clone(),
-                kerminal_application::sessions::RenderSnapshotRequest::default(),
+                kerminal_core::sessions::RenderSnapshotRequest::default(),
             )
             .await
             .map_err(|_| "old SSH pane snapshot after wide remote ACK could not be read")?;
@@ -1446,7 +1442,7 @@ async fn run_ssh_bash_resize_sequence(
     let old_wide_before_q_snapshot = sessions
         .render_snapshot(
             old_info.session_id.clone(),
-            kerminal_application::sessions::RenderSnapshotRequest::default(),
+            kerminal_core::sessions::RenderSnapshotRequest::default(),
         )
         .await
         .map_err(|_| "old SSH pane immediate pre-q snapshot could not be read")?;
@@ -1768,7 +1764,7 @@ async fn ssh_bash_resize_ack_order_diagnostic() {
 #[cfg(test)]
 mod resize_ack_parser_tests {
     use super::{ResizeTraceChunk, TerminalSize, resize_ack_sequence};
-    use kerminal_domain::identity::SessionId;
+    use kerminal_core::model::identity::SessionId;
 
     /// Construct a parser test for chunks that do not contain actual terminal text. Fix the reader sequence to verify the behavior at water level boundaries.
     ///

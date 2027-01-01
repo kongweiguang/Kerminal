@@ -27,12 +27,12 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::sessions::{UiSessionBinding, logging::SessionLogFormat};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, TabId},
     sessions::TerminalSize,
     workspace::{SplitDirection, SplitLayoutSizes, TerminalLayoutNode},
 };
+use kerminal_core::sessions::{UiSessionBinding, logging::SessionLogFormat};
 
 use crate::{
     features::{

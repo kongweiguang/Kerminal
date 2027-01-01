@@ -4,9 +4,9 @@
 
 use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
 
-use kerminal_domain::{agents::AgentProvider, sessions::LocalSessionTarget};
+use kerminal_core::model::{agents::AgentProvider, sessions::LocalSessionTarget};
 
-use kerminal_application::PublicErrorCode;
+use kerminal_core::PublicErrorCode;
 
 use super::{
     PI_AGENT_RESUME_COMMAND, builtin_resume_argv, initial_provider_session,

@@ -4,7 +4,14 @@
 
 use std::collections::BTreeSet;
 
-use kerminal_application::{
+use kerminal_core::model::{
+    agents::{
+        AgentProvider, AgentProviderSession, AgentSession, AgentSessionLaunch, AgentSessionScope,
+        AgentSessionStatus, AgentTargetBinding, AgentTargetLiveStatus,
+    },
+    identity::{AgentSessionId, PaneId, SessionId, TabId},
+};
+use kerminal_core::{
     AppError,
     agents::{
         AgentMcpEndpointContextProjection, AgentResumeCapability, AgentResumeRecovery,
@@ -15,13 +22,6 @@ use kerminal_application::{
         AgentTargetContext, AgentTargetResolution,
     },
     sessions::PlainTextSnapshot,
-};
-use kerminal_domain::{
-    agents::{
-        AgentProvider, AgentProviderSession, AgentSession, AgentSessionLaunch, AgentSessionScope,
-        AgentSessionStatus, AgentTargetBinding, AgentTargetLiveStatus,
-    },
-    identity::{AgentSessionId, PaneId, SessionId, TabId},
 };
 use serde_json::{Value, json};
 
@@ -119,7 +119,7 @@ fn record_fixture() -> (
                 shell: target.shell.clone(),
             },
             agent_terminal: Some(
-                kerminal_application::agents::AgentTerminalContextProjection {
+                kerminal_core::agents::AgentTerminalContextProjection {
                     session_id: Some("agent-cli-session-5".to_owned()),
                     status: "running".to_owned(),
                 },

@@ -9,9 +9,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::storage::{CommitMode, StorageCoordinator};
-use kerminal_application::preferences::{ProfileRevision, VersionedProfile};
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::preferences::ConfigDocumentPath;
+use kerminal_core::model::preferences::ConfigDocumentPath;
+use kerminal_core::preferences::{ProfileRevision, VersionedProfile};
+use kerminal_core::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 
 use super::{

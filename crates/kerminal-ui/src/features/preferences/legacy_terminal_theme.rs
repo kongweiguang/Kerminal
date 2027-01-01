@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{App, Global, WindowAppearance};
-use kerminal_application::preferences::{SettingsSnapshot, TerminalColorScheme, ThemeMode};
+use kerminal_core::preferences::{SettingsSnapshot, TerminalColorScheme, ThemeMode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct LegacyThemeSource {

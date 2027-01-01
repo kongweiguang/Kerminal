@@ -13,7 +13,11 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{ConnectionCapabilities, RemoteProtocol, RemoteShellDialect},
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult, PublicErrorCode,
     connections::{
         ChannelLane, CommandStreamHandle, ExecRequest, OpenSftpRequest, RemoteConnectionHandle,
@@ -21,10 +25,6 @@ use kerminal_application::{
         ShellScriptRequest, TerminalOpenRequest, TunnelChannelHandle, TunnelRequest,
     },
     sessions::SessionTransport,
-};
-use kerminal_domain::{
-    connections::{ConnectionCapabilities, RemoteProtocol, RemoteShellDialect},
-    identity::HostId,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf},

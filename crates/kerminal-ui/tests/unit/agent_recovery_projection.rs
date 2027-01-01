@@ -2,9 +2,8 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::agents::AgentResumeCapability;
-use kerminal_application::{PublicErrorCode, agents::AgentResumeRecovery};
-use kerminal_domain::{
+use kerminal_core::agents::AgentResumeCapability;
+use kerminal_core::model::{
     agents::{
         AgentProvider, AgentSession, AgentSessionLaunch, AgentSessionScope, AgentTargetBinding,
     },
@@ -14,6 +13,7 @@ use kerminal_domain::{
         TerminalSize,
     },
 };
+use kerminal_core::{PublicErrorCode, agents::AgentResumeRecovery};
 
 use super::*;
 
@@ -372,7 +372,7 @@ fn terminal_projection_does_not_hide_failure_or_cancellation_feedback() {
 /// @author kongweiguang
 #[test]
 fn launcher_setup_help_preserves_cancel_and_unknown_outcome_boundaries() {
-    use kerminal_application::PublicErrorCode;
+    use kerminal_core::PublicErrorCode;
 
     assert!(super::super::actions::should_offer_launcher_setup_help(
         PublicErrorCode::Infrastructure

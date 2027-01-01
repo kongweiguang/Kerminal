@@ -8,11 +8,11 @@ use std::{
     process::Stdio,
 };
 
-use kerminal_application::{
+use kerminal_core::model::connections::HostEndpoint;
+use kerminal_core::{
     AppError, AppResult,
     connections::{RdpClientLifecycle, RdpLaunchTarget},
 };
-use kerminal_domain::connections::HostEndpoint;
 use kerminal_storage::process_tree::spawn::ProcessSpawnOptions;
 use tokio::process::Command;
 

@@ -8,7 +8,14 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef, HostConnectionProfile, RemoteProtocol, RemoteShellDialect,
+        SshAuthentication, SshJumpHost, SshRoute, credentials::CredentialMaterial,
+    },
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CredentialResolver, HostConnectionRepository, ResolvedCredential,
@@ -18,13 +25,6 @@ use kerminal_application::{
         ExternalAuthenticationHint, ExternalTargetLease, ExternalTargetLeaseOwner,
         ExternalTemporaryTargetRegistry, ExternalTemporaryTargetSpec,
     },
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef, HostConnectionProfile, RemoteProtocol, RemoteShellDialect,
-        SshAuthentication, SshJumpHost, SshRoute, credentials::CredentialMaterial,
-    },
-    identity::HostId,
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -102,7 +102,9 @@ impl ExternalTemporaryTargetRegistry for ExternalRuntimeRegistry {
             },
             shell_dialect: RemoteShellDialect::Unknown,
             connect_timeout_ms: 30_000,
-            keepalive_interval_ms: Some(kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_MS),
+            keepalive_interval_ms: Some(
+                kerminal_core::model::connections::DEFAULT_SSH_KEEPALIVE_MS,
+            ),
             forward_agent: false,
             host_key_policy: Default::default(),
         };

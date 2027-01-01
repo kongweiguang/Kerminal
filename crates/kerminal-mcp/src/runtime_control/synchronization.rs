@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use kerminal_application::{AppError, AppResult, agents::AgentService};
+use kerminal_core::{AppError, AppResult, agents::AgentService};
 use tokio::{
     sync::Mutex,
     task::JoinHandle,

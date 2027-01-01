@@ -14,13 +14,13 @@ mod ports;
 use std::sync::Arc;
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_application::{ApplicationTaskExecutor, operations::TmuxCapability};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, PaneId, SessionId, TabId},
     operations::{TmuxPaneCapture, TmuxSession},
     sessions::SessionOwner,
 };
+use kerminal_core::sessions::UiSessionBinding;
+use kerminal_core::{ApplicationTaskExecutor, operations::TmuxCapability};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -1897,9 +1897,9 @@ fn async_overflow_loss_is_reported_explicitly_once(app: &mut TestAppContext) {
         assert_eq!(latest.target, frozen_target);
 
         // Across 8 targets, achieving full capacity through kills. The latest kill is still retained. The first player in the team is eliminated due to FIFO rules, resulting in a loss of that kill.
-        let other_target = kerminal_domain::operations::TmuxTarget {
-            host_id: Some(kerminal_domain::identity::HostId::new()),
-            ..kerminal_domain::operations::TmuxTarget::default()
+        let other_target = kerminal_core::model::operations::TmuxTarget {
+            host_id: Some(kerminal_core::model::identity::HostId::new()),
+            ..kerminal_core::model::operations::TmuxTarget::default()
         };
         for index in 0..8 {
             view.apply_tmux_mutation_feedback(
@@ -2144,7 +2144,7 @@ fn deferred_container_feedback_unblocks_window_transfer_on_reactivate_and_reconc
     view.update(app, |view, cx| {
         view.remember_container_feedback(
             Some(host_id.clone()),
-            kerminal_domain::operations::ContainerRuntime::Docker,
+            kerminal_core::model::operations::ContainerRuntime::Docker,
             "deferred container notice".to_owned(),
         );
         assert!(view.window_transfer_blocked(cx));
@@ -2158,13 +2158,13 @@ fn deferred_container_feedback_unblocks_window_transfer_on_reactivate_and_reconc
         // The authoritative read-back verification also requires clearing the corresponding temporary entries.
         view.remember_container_feedback(
             Some(host_id.clone()),
-            kerminal_domain::operations::ContainerRuntime::Docker,
+            kerminal_core::model::operations::ContainerRuntime::Docker,
             "stale notice".to_owned(),
         );
         assert!(view.window_transfer_blocked(cx));
         view.clear_deferred_container_feedback(
             &Some(host_id),
-            kerminal_domain::operations::ContainerRuntime::Docker,
+            kerminal_core::model::operations::ContainerRuntime::Docker,
         );
         assert!(view.deferred_container_feedback.is_empty());
         assert!(!view.window_transfer_blocked(cx));

@@ -7,8 +7,8 @@ use kerminal_terminal::copy_mode::CopyModeKey;
 
 use super::{KeyboardCopyMode, copy_key, copy_witness_expired};
 use crate::root::{copy_test_frames::frame, terminal_viewport::copy_frame_matches};
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{identity::SessionId, sessions::SessionOwner};
+use kerminal_core::model::{identity::SessionId, sessions::SessionOwner};
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::{
     copy_mode::{CopyModeAction, CopyModeExitReason, CopyModeState},
     snapshot::{

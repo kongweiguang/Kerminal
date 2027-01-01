@@ -4,11 +4,11 @@
 
 use std::sync::Arc;
 
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::{SessionOwner, TerminalSize},
 };
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::{
     RenderSnapshot, TerminalAttributes, TerminalColor, TerminalCursor, TerminalCursorShape,
     TerminalHyperlink, TerminalModes, TerminalPalette, TerminalPoint, TerminalRow, TerminalRun,

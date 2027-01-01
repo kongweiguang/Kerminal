@@ -11,12 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::{AppError, AppResult, commands::CommandSuggestionProvider};
-use kerminal_domain::commands::{
+use kerminal_core::model::commands::{
     CommandHistoryTarget, CommandSuggestionActivation, CommandSuggestionCandidate,
     CommandSuggestionReplacementRange, CommandSuggestionRequest, CommandSuggestionSensitivity,
     SuggestionProviderKind,
 };
+use kerminal_core::{AppError, AppResult, commands::CommandSuggestionProvider};
 use tokio::{io::AsyncReadExt, process::Command, sync::Mutex};
 use tokio_util::sync::CancellationToken;
 

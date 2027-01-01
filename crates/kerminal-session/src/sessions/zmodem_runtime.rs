@@ -4,14 +4,14 @@
 
 use std::{collections::VecDeque, path::PathBuf, sync::atomic::Ordering, time::Duration};
 
-use kerminal_application::{
+use kerminal_core::model::sessions::{SessionLifecycle, SessionOwner, SessionTarget};
+use kerminal_core::{
     AppError, AppResult,
     sessions::{
         SessionChangeKind, UiSessionBinding, ZMODEM_INPUT_BUSY, ZmodemDecision, ZmodemDirection,
         ZmodemPhase, ZmodemStatus,
     },
 };
-use kerminal_domain::sessions::{SessionLifecycle, SessionOwner, SessionTarget};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
     sync::oneshot,

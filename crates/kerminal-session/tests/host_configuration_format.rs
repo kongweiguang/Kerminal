@@ -4,7 +4,15 @@
 
 use std::{fs, path::PathBuf, sync::Arc};
 
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol, SshAuthentication, SshHostKeyPolicy},
+    identity::HostId,
+    preferences::ConfigurationMode,
+    sessions::{
+        SerialDataBits, SerialFlowControl, SerialParity, SerialSessionTarget, SerialStopBits,
+    },
+};
+use kerminal_core::{
     connections::{
         HostConnectionRepository,
         management::{
@@ -13,14 +21,6 @@ use kerminal_application::{
         },
     },
     data_migration::DataMigrationRepository,
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol, SshAuthentication, SshHostKeyPolicy},
-    identity::HostId,
-    preferences::ConfigurationMode,
-    sessions::{
-        SerialDataBits, SerialFlowControl, SerialParity, SerialSessionTarget, SerialStopBits,
-    },
 };
 use kerminal_session::connections::management::HostConfigurationRepository;
 use kerminal_storage::{
@@ -581,7 +581,7 @@ async fn host_note_round_trips_and_invalid_notes_enter_read_only_recovery() {
     assert!(blank_parsed.get("note").is_none());
 
     for invalid_note in [
-        "中".repeat(kerminal_application::connections::management::HOST_NOTE_MAX_CHARS + 1),
+        "中".repeat(kerminal_core::connections::management::HOST_NOTE_MAX_CHARS + 1),
         "非法\0控制字符".to_owned(),
     ] {
         let mut document: toml::Value = toml::from_str(&blank_raw).expect("解析有效 host 源文");

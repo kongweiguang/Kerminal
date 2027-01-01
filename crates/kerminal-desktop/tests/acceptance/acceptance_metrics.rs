@@ -11,7 +11,7 @@ use std::{
 };
 
 use gpui_kit::{App, Window};
-use kerminal_application::{AppError, AppResult, executor::ApplicationTaskExecutor};
+use kerminal_core::{AppError, AppResult, executor::ApplicationTaskExecutor};
 use kerminal_ui::acceptance_metrics::{
     FrameMetricsEnvironment, RendererKind, TERMINAL_ECHO_EXPECTED_SESSIONS_ENV,
     TerminalEchoProbeDiagnostics, TerminalEchoProbeMeasurement, TerminalEchoSample,

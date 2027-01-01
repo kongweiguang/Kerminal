@@ -5,15 +5,15 @@
 
 use std::{ffi::OsString, path::Path};
 
-use kerminal_application::{
-    AppError, AppResult, PublicErrorCode,
-    agents::{AgentSessionView, CreateSelectedAgentSessionRequest},
-    sessions::{CreateSessionRequest, SessionFilter, TerminalPalette},
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     agents::{AgentSession, agent_mcp_endpoint},
     identity::AgentSessionId,
     sessions::{LocalSessionTarget, SessionInfo, SessionOwner, SessionTarget, TerminalSize},
+};
+use kerminal_core::{
+    AppError, AppResult, PublicErrorCode,
+    agents::{AgentSessionView, CreateSelectedAgentSessionRequest},
+    sessions::{CreateSessionRequest, SessionFilter, TerminalPalette},
 };
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -38,9 +38,9 @@ use super::{
 /// @author kongweiguang
 pub(super) struct AgentTerminalStartRequest<'a> {
     pub(super) session: &'a AgentSession,
-    pub(super) launch: &'a kerminal_domain::agents::AgentSessionLaunch,
+    pub(super) launch: &'a kerminal_core::model::agents::AgentSessionLaunch,
     pub(super) endpoint: &'a str,
-    pub(super) preallocated_session_id: Option<kerminal_domain::identity::SessionId>,
+    pub(super) preallocated_session_id: Option<kerminal_core::model::identity::SessionId>,
     pub(super) resume_admission: Option<ResumeCreateAdmission>,
     pub(super) initial_palette: Option<TerminalPalette>,
 }

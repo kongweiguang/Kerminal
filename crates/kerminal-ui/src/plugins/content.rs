@@ -5,8 +5,8 @@
 use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc, time::Instant};
 
 use gpui_kit::{AnyView, App, Window};
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::identity::TabId;
+use kerminal_core::model::identity::TabId;
+use kerminal_core::{AppError, AppResult};
 use serde_json::Value;
 
 /// Pages and persistent tags have different identities and lifecycle characteristics; therefore, they cannot be represented using the same empty tag ID.

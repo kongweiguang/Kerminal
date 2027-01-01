@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::operations::{
+use kerminal_core::model::operations::{
     CpuSnapshot, DiskSnapshot, MemorySnapshot, ServerInfoProbeStatus, ServerInfoSampleTimes,
     ServerInfoSnapshot, ServerInfoTarget,
 };
@@ -13,7 +13,7 @@ use super::{
     sampled_tier_expired, server_monitor_backoff_delay, server_monitor_paused_after_failures,
     server_sample_is_immediate,
 };
-use kerminal_application::operations::ServerInfoTier;
+use kerminal_core::operations::ServerInfoTier;
 use tokio_util::sync::CancellationToken;
 
 /// When hidden, sampling is no longer triggered. Users can retain their cycles for later restoration when the object is redisplayed. In manual mode, there are no such cycles at all.
@@ -363,7 +363,7 @@ fn paused_monitor_does_not_bypass_circuit_breaker_on_panel_reopen() {
 /// @author kongweiguang
 #[test]
 fn deterministic_monitor_errors_trip_circuit_breaker_immediately() {
-    use kerminal_application::PublicErrorCode;
+    use kerminal_core::PublicErrorCode;
 
     for deterministic in [
         PublicErrorCode::AuthenticationFailed,

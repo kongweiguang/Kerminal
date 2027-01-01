@@ -11,11 +11,11 @@ use std::{
 };
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::connections::HostEndpoint;
+use kerminal_core::{
     AppError, AppResult,
     connections::{HostKeyIdentity, HostKeyStatus, KnownHostsRepository},
 };
-use kerminal_domain::connections::HostEndpoint;
 use russh::keys::{HashAlg, known_hosts, ssh_key::PublicKey};
 
 use kerminal_storage::storage::{

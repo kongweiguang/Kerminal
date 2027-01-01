@@ -5,7 +5,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui_kit::SharedString;
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, TabId},
+    workspace::{SplitDirection, TerminalLayoutNode},
+};
+use kerminal_core::{
     AppError, AppResult,
     workspace::{
         WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
@@ -14,10 +18,6 @@ use kerminal_application::{
         WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTabGroup, WorkspaceTabGroupColor,
         WorkspaceTabGroupId, WorkspaceTargetRef, WorkspaceTargetUnavailableReason,
     },
-};
-use kerminal_domain::{
-    identity::{PaneId, TabId},
-    workspace::{SplitDirection, TerminalLayoutNode},
 };
 
 use super::{
@@ -2387,7 +2387,7 @@ impl WorkspaceController {
         &mut self,
         tab_id: &TabId,
         split_id: &str,
-        sizes: kerminal_domain::workspace::SplitLayoutSizes,
+        sizes: kerminal_core::model::workspace::SplitLayoutSizes,
     ) -> AppResult<WorkspaceControllerEffect> {
         let layout = self
             .terminal_tab(tab_id)?
@@ -2652,8 +2652,8 @@ impl WorkspaceController {
     }
 
     /// The WorkspaceService does not maintain any state. Temporary instances are only responsible for verifying the necessary checks related to domain splitting, resizing, and closing operations.
-    fn workspace_service(&self) -> kerminal_application::workspace::WorkspaceService {
-        kerminal_application::workspace::WorkspaceService::new()
+    fn workspace_service(&self) -> kerminal_core::workspace::WorkspaceService {
+        kerminal_core::workspace::WorkspaceService::new()
     }
 
     /// After the new pane is successfully created, it will be marked as “ready”. If the resource fails or is disabled, the corresponding old state will be deleted.

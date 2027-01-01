@@ -6,8 +6,8 @@
 use std::path::Path;
 use std::path::PathBuf;
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::connections::HostEndpoint;
+use kerminal_core::model::connections::HostEndpoint;
+use kerminal_core::{AppError, AppResult};
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
 use uuid::Uuid;
 
@@ -91,7 +91,7 @@ pub(super) fn format_rdp_address(host: &str, port: u16) -> String {
 pub(super) fn rdp_file_content(
     endpoint: &HostEndpoint,
     encrypted_password: Option<&str>,
-    display: &kerminal_application::connections::management::RdpDisplayOptions,
+    display: &kerminal_core::connections::management::RdpDisplayOptions,
 ) -> String {
     let mut lines = vec![
         format!(
@@ -137,7 +137,7 @@ pub(super) fn create_rdp_artifact(
     runtime_directory: &Path,
     endpoint: &HostEndpoint,
     encrypted_password: Option<&str>,
-    display: &kerminal_application::connections::management::RdpDisplayOptions,
+    display: &kerminal_core::connections::management::RdpDisplayOptions,
 ) -> AppResult<TemporaryRdpArtifact> {
     validate_endpoint(endpoint)?;
     display.validate()?;

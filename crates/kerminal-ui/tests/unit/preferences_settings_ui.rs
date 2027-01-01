@@ -29,7 +29,15 @@ use gpui_kit::{
     AppContext as _, Bounds, ElementId, Entity, MouseButton, Pixels, ScrollDelta, ScrollEvent,
     TestAppContext, VisualTestContext, hsla, point, px, size,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    plugins::{PluginId, PluginStoreState},
+    preferences::{
+        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
+        ConfigurationRecoveryState,
+    },
+    sessions::LocalSessionTarget,
+};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     extensions::{
         CatalogSelection, CatalogSnapshot, CatalogSource, DEFAULT_PLUGIN_CATALOG_URL,
@@ -41,14 +49,6 @@ use kerminal_application::{
         KeybindingScope, PreferencesService, ProfileDraft, ProfileRepository, ProfileRevision,
         ProfileService, SettingsRepository, SettingsSnapshot, VersionedProfile, VersionedSettings,
     },
-};
-use kerminal_domain::{
-    plugins::{PluginId, PluginStoreState},
-    preferences::{
-        ConfigDocument, ConfigDocumentPath, ConfigRevision, ConfigurationMode,
-        ConfigurationRecoveryState,
-    },
-    sessions::LocalSessionTarget,
 };
 use tokio::runtime::{Builder, Runtime};
 use tokio::sync::{oneshot, watch};
@@ -304,7 +304,9 @@ impl ConfigurationRepository for MemorySettingsRepository {
 #[async_trait]
 impl ProfileRepository for MemorySettingsRepository {
     /// Both reading interfaces share the same memory snapshot, ensuring that tests are isolated from the local host data on the machine.
-    async fn list_profiles(&self) -> AppResult<Vec<kerminal_domain::preferences::TerminalProfile>> {
+    async fn list_profiles(
+        &self,
+    ) -> AppResult<Vec<kerminal_core::model::preferences::TerminalProfile>> {
         Ok(self
             .list_versioned_profiles()
             .await?
@@ -354,7 +356,7 @@ impl ProfileRepository for MemorySettingsRepository {
         state.next_revision += 1;
         state.profile_saves += 1;
         let row = VersionedProfile {
-            profile: kerminal_domain::preferences::TerminalProfile {
+            profile: kerminal_core::model::preferences::TerminalProfile {
                 id,
                 name: draft.name,
                 shell: draft.shell,
@@ -512,8 +514,8 @@ impl PluginPackageStore for SourceOnlyStore {
         Ok(PluginStoreState::default())
     }
 
-    async fn overview(&self) -> AppResult<kerminal_application::extensions::ExtensionsOverview> {
-        Ok(kerminal_application::extensions::ExtensionsOverview::default())
+    async fn overview(&self) -> AppResult<kerminal_core::extensions::ExtensionsOverview> {
+        Ok(kerminal_core::extensions::ExtensionsOverview::default())
     }
 
     async fn install_catalog(
@@ -593,7 +595,7 @@ fn fixture(
 /// The runtime phase is explicitly injected during testing. The production panel and actual buttons are still used, ensuring that no interactions with the MCP listener on the user’s machine occur.
 fn fixture_with_mcp(
     app: &mut TestAppContext,
-    mcp_runtime: Option<Arc<dyn kerminal_application::mcp_runtime::McpRuntimeControl>>,
+    mcp_runtime: Option<Arc<dyn kerminal_core::mcp_runtime::McpRuntimeControl>>,
 ) -> (
     Runtime,
     Entity<PreferencesPanel>,
@@ -626,7 +628,7 @@ fn fixture_with_extensions(
 /// It’s the only way to modify the panel’s structure. Extended services are optional; it’s better to avoid creating additional plugin pages for all existing settings.
 fn fixture_with_extensions_and_mcp(
     app: &mut TestAppContext,
-    mcp_runtime: Option<Arc<dyn kerminal_application::mcp_runtime::McpRuntimeControl>>,
+    mcp_runtime: Option<Arc<dyn kerminal_core::mcp_runtime::McpRuntimeControl>>,
     extensions: Option<Arc<ExtensionsService>>,
 ) -> (
     Runtime,
@@ -663,7 +665,7 @@ fn fixture_with_extensions_and_mcp(
             match extensions {
                 Some(service) => panel.with_extensions(
                     Some(service),
-                    kerminal_application::plugins::HOST_API_VERSION.into(),
+                    kerminal_core::plugins::HOST_API_VERSION.into(),
                 ),
                 None => panel,
             }
@@ -1428,7 +1430,7 @@ fn terminal_theme_selector_works_without_renderer_disclosure(app: &mut TestAppCo
         pump_runtime(&runtime, visual);
         assert_eq!(
             repository.snapshot().0.terminal.color_scheme,
-            kerminal_application::preferences::TerminalColorScheme::Github
+            kerminal_core::preferences::TerminalColorScheme::Github
         );
     }
 }
@@ -1541,7 +1543,7 @@ fn terminal_selection_copy_switch_row_and_keyboard_activate_once(app: &mut TestA
 /// @author kongweiguang
 #[gpui_kit::test]
 fn terminal_cursor_choices_and_blink_share_persisted_draft(app: &mut TestAppContext) {
-    use kerminal_application::preferences::TerminalCursorStyle;
+    use kerminal_core::preferences::TerminalCursorStyle;
 
     let (runtime, panel, repository, visual) = fixture(app);
     visual.simulate_resize(size(px(1440.), px(900.)));
@@ -1895,7 +1897,7 @@ fn appearance_theme_click_is_applied_and_persisted(app: &mut TestAppContext) {
 /// @author kongweiguang
 #[gpui_kit::test]
 fn app_color_scheme_selection_autosaves_without_changing_terminal(app: &mut TestAppContext) {
-    use kerminal_application::preferences::AppColorScheme;
+    use kerminal_core::preferences::AppColorScheme;
 
     let (runtime, panel, repository, visual) = fixture(app);
     let terminal_before = repository.snapshot().0.terminal;
@@ -1920,7 +1922,7 @@ fn app_color_scheme_selection_autosaves_without_changing_terminal(app: &mut Test
 /// @author kongweiguang
 #[gpui_kit::test]
 fn app_color_scheme_keyboard_navigation_changes_selection(app: &mut TestAppContext) {
-    use kerminal_application::preferences::AppColorScheme;
+    use kerminal_core::preferences::AppColorScheme;
 
     let (_runtime, panel, _repository, visual) = fixture(app);
     // The Space key for the Base option is submitted when the key is released. dispatch_keystroke only triggers the press action; it is necessary to ensure that the entire physical sequence of events is carried out properly.
@@ -2139,7 +2141,7 @@ fn window_backdrop_choices_render_and_persist_without_blocking_opaque_preset(
     });
     assert_eq!(
         initial_backdrop,
-        kerminal_application::preferences::WindowBackdrop::Blurred
+        kerminal_core::preferences::WindowBackdrop::Blurred
     );
 
     for selector in [
@@ -2154,14 +2156,14 @@ fn window_backdrop_choices_render_and_persist_without_blocking_opaque_preset(
     pump_runtime(&runtime, visual);
     assert_eq!(
         repository.snapshot().0.window_backdrop,
-        kerminal_application::preferences::WindowBackdrop::Transparent
+        kerminal_core::preferences::WindowBackdrop::Transparent
     );
 
     click(visual, "backdrop-blurred");
     pump_runtime(&runtime, visual);
     assert_eq!(
         repository.snapshot().0.window_backdrop,
-        kerminal_application::preferences::WindowBackdrop::Blurred
+        kerminal_core::preferences::WindowBackdrop::Blurred
     );
 }
 
@@ -2188,12 +2190,12 @@ fn command_suggestion_policy_and_provider_changes_persist(app: &mut TestAppConte
     assert!(!edited.enabled);
     assert_eq!(
         edited.presentation,
-        kerminal_application::preferences::TerminalCommandSuggestionPresentation::Off
+        kerminal_core::preferences::TerminalCommandSuggestionPresentation::Off
     );
     assert!(!edited.remote_probe_enabled);
     assert_eq!(
         edited.remote_refresh,
-        kerminal_application::preferences::TerminalCommandSuggestionRemoteRefresh::Off
+        kerminal_core::preferences::TerminalCommandSuggestionRemoteRefresh::Off
     );
     assert!(!edited.providers.git);
 
@@ -2202,12 +2204,12 @@ fn command_suggestion_policy_and_provider_changes_persist(app: &mut TestAppConte
     assert!(!persisted.enabled);
     assert_eq!(
         persisted.presentation,
-        kerminal_application::preferences::TerminalCommandSuggestionPresentation::Off
+        kerminal_core::preferences::TerminalCommandSuggestionPresentation::Off
     );
     assert!(!persisted.remote_probe_enabled);
     assert_eq!(
         persisted.remote_refresh,
-        kerminal_application::preferences::TerminalCommandSuggestionRemoteRefresh::Off
+        kerminal_core::preferences::TerminalCommandSuggestionRemoteRefresh::Off
     );
     assert!(!persisted.providers.git);
 }
@@ -2232,7 +2234,7 @@ fn command_suggestion_selects_update_and_persist_values(app: &mut TestAppContext
     });
     assert_eq!(
         presentation.presentation,
-        kerminal_application::preferences::TerminalCommandSuggestionPresentation::Inline
+        kerminal_core::preferences::TerminalCommandSuggestionPresentation::Inline
     );
     assert!(presentation.enabled);
 
@@ -2250,7 +2252,7 @@ fn command_suggestion_selects_update_and_persist_values(app: &mut TestAppContext
     });
     assert_eq!(
         accept_key,
-        kerminal_application::preferences::TerminalInlineSuggestionAcceptKey::Disabled
+        kerminal_core::preferences::TerminalInlineSuggestionAcceptKey::Disabled
     );
 
     click(visual, "suggestion-remote-refresh");
@@ -2266,7 +2268,7 @@ fn command_suggestion_selects_update_and_persist_values(app: &mut TestAppContext
     });
     assert_eq!(
         remote_refresh.remote_refresh,
-        kerminal_application::preferences::TerminalCommandSuggestionRemoteRefresh::Off
+        kerminal_core::preferences::TerminalCommandSuggestionRemoteRefresh::Off
     );
     assert!(!remote_refresh.remote_probe_enabled);
 
@@ -2274,16 +2276,16 @@ fn command_suggestion_selects_update_and_persist_values(app: &mut TestAppContext
     let persisted = repository.snapshot().0.terminal.inline_suggestion;
     assert_eq!(
         persisted.presentation,
-        kerminal_application::preferences::TerminalCommandSuggestionPresentation::Inline
+        kerminal_core::preferences::TerminalCommandSuggestionPresentation::Inline
     );
     assert!(persisted.enabled);
     assert_eq!(
         persisted.accept_key,
-        kerminal_application::preferences::TerminalInlineSuggestionAcceptKey::Disabled
+        kerminal_core::preferences::TerminalInlineSuggestionAcceptKey::Disabled
     );
     assert_eq!(
         persisted.remote_refresh,
-        kerminal_application::preferences::TerminalCommandSuggestionRemoteRefresh::Off
+        kerminal_core::preferences::TerminalCommandSuggestionRemoteRefresh::Off
     );
     assert!(!persisted.remote_probe_enabled);
 }
@@ -2566,12 +2568,12 @@ fn keyword_custom_colors_route_hex_picker_and_reset_to_distinct_targets(app: &mu
     assert_eq!(rules[0].pattern, "color-routing-test");
     assert_eq!(
         rules[0].match_mode,
-        kerminal_application::preferences::TerminalKeywordHighlightMatchMode::WholeWord
+        kerminal_core::preferences::TerminalKeywordHighlightMatchMode::WholeWord
     );
     assert!(rules[0].case_sensitive);
     assert_eq!(
         rules[0].style,
-        kerminal_application::preferences::TerminalKeywordHighlightStyle::Custom
+        kerminal_core::preferences::TerminalKeywordHighlightStyle::Custom
     );
     let saved_colors = rules[0]
         .custom_colors

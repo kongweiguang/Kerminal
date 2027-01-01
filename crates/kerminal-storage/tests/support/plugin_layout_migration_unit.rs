@@ -18,11 +18,11 @@ use crate::{
     },
     storage::StorageCoordinator,
 };
-use kerminal_application::data_migration::{
+use kerminal_core::data_migration::{
     DataMigrationReadiness, DataMigrationRepository, DataMigrationSubsystem, PluginLayoutOutcome,
     PluginLayoutReadiness, RecoveryImpact,
 };
-use kerminal_domain::plugins::{PLUGIN_STORE_SCHEMA, PluginId};
+use kerminal_core::model::plugins::{PLUGIN_STORE_SCHEMA, PluginId};
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -375,7 +375,7 @@ fn legacy_directories_and_crash_temps_are_quarantined_as_notices() {
 fn plugin_local_io_error_uses_builtin_fallback_instead_of_aborting_preflight() {
     let root = tempfile::tempdir().unwrap();
     let inspection = inspect_for_migration_with(root.path(), |_| {
-        Err(kerminal_application::AppError::infrastructure(
+        Err(kerminal_core::AppError::infrastructure(
             "injected plugin directory I/O failure",
         ))
     });

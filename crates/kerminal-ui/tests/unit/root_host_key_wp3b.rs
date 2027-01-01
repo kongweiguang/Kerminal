@@ -8,13 +8,13 @@ use super::{HostKeyIssue, issue_from_error, trusted_unknown};
 use crate::features::connections::host_key_dialog::HostKeyDecision;
 use crate::features::connections::host_key_dialog::record_and_verify_unknown_host_key as record_and_verify;
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::connections::HostEndpoint;
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         ChangedHostKey, HostKeyIdentity, HostKeyStatus, KnownHostsRepository, UnknownHostKey,
     },
 };
-use kerminal_domain::connections::HostEndpoint;
 
 /// Record the call and read-back states, so that testing can confirm the actual writing order rather than just checking the interface text.
 #[derive(Default)]

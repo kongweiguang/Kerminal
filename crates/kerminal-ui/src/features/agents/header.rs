@@ -16,8 +16,8 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use kerminal_application::agents::AgentSessionView;
-use kerminal_domain::{
+use kerminal_core::agents::AgentSessionView;
+use kerminal_core::model::{
     agents::{AgentSessionScope, AgentSessionStatus, AgentTargetBinding, AgentTargetLiveStatus},
     sessions::SessionLifecycle,
 };

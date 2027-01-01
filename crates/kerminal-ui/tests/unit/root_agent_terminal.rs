@@ -101,7 +101,7 @@ fn exited_agent_returns_focus_only_to_the_current_parent_surface() {
 /// @author kongweiguang
 #[test]
 fn input_context_conflict_needs_exact_agent_and_terminal_exit() {
-    use kerminal_domain::sessions::{LocalSessionTarget, SessionTarget, TerminalSize};
+    use kerminal_core::model::sessions::{LocalSessionTarget, SessionTarget, TerminalSize};
     use std::{collections::BTreeMap, ffi::OsString};
 
     let session_id = SessionId::new();

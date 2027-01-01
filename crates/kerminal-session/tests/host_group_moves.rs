@@ -4,7 +4,12 @@
 
 use std::{collections::BTreeMap, fs, sync::Arc};
 
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol},
+    identity::HostId,
+    preferences::ConfigRevision,
+};
+use kerminal_core::{
     connections::{
         CredentialResolver,
         credentials::{CredentialService, CredentialVaultRepository, SecretValue},
@@ -15,11 +20,6 @@ use kerminal_application::{
         },
     },
     error::{AppError, PublicErrorCode},
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol},
-    identity::HostId,
-    preferences::ConfigRevision,
 };
 use kerminal_session::connections::management::HostConfigurationRepository;
 use kerminal_storage::{configuration::ConfigurationStore, vault::VaultStore};
@@ -361,7 +361,7 @@ async fn delete_group_and_hosts_removes_members_and_cleans_unreferenced_vault_cr
         .await
         .expect("保存待删除远端主机");
     let doomed_remote_ref = match &saved_doomed_remote.host.authentication {
-        Some(kerminal_domain::connections::SshAuthentication::Password { secret }) => {
+        Some(kerminal_core::model::connections::SshAuthentication::Password { secret }) => {
             secret.clone()
         }
         other => panic!("应保存密码引用: {other:?}"),
@@ -409,7 +409,7 @@ async fn delete_group_and_hosts_removes_members_and_cleans_unreferenced_vault_cr
         .await
         .expect("保存保留远端主机");
     let kept_remote_ref = match &saved_kept_remote.host.authentication {
-        Some(kerminal_domain::connections::SshAuthentication::Password { secret }) => {
+        Some(kerminal_core::model::connections::SshAuthentication::Password { secret }) => {
             secret.clone()
         }
         other => panic!("应保存保留主机密码引用: {other:?}"),

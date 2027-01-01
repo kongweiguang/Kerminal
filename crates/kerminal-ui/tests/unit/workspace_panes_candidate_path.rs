@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use super::candidate_path_child_index;
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::PaneId,
     workspace::{SplitDirection, TerminalLayoutNode},
 };

@@ -6,13 +6,13 @@
 use std::env;
 use std::ffi::OsString;
 
-use kerminal_application::{AppResult, preferences::DefaultLocalShellProvider};
-use kerminal_domain::sessions::LocalSessionTarget;
+use kerminal_core::model::sessions::LocalSessionTarget;
+use kerminal_core::{AppResult, preferences::DefaultLocalShellProvider};
 #[cfg(unix)]
 use portable_pty::CommandBuilder;
 
 #[cfg(not(windows))]
-use kerminal_application::AppError;
+use kerminal_core::AppError;
 #[cfg(unix)]
 use std::path::Path;
 

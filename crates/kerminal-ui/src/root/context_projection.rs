@@ -11,13 +11,13 @@ use crate::features::context::{
     ContextSourceStatus, ContextSourceSummary, ContextTabSummary, ContextTargetSummary,
     ContextTerminalLinkIndex, ContextWorkspaceProjection, terminal_link_identity_matches,
 };
-use kerminal_application::workspace::{
-    FileWorkspaceItem, WorkspacePaneMode, WorkspaceSessionPane, WorkspaceSessionTab,
-    WorkspaceTargetRef,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{HostId, PaneId, TabId},
     sessions::SessionTarget,
+};
+use kerminal_core::workspace::{
+    FileWorkspaceItem, WorkspacePaneMode, WorkspaceSessionPane, WorkspaceSessionTab,
+    WorkspaceTargetRef,
 };
 
 use super::{RootView, workspace_runtime::RuntimePanePhase};
@@ -134,7 +134,7 @@ impl RootView {
             .or_else(|| {
                 let tab = active_tab
                     .filter(|tab| matches!(tab, WorkspaceSessionTab::FileWorkspace { .. }))?;
-                let kerminal_domain::files::FileEndpoint::Container {
+                let kerminal_core::model::files::FileEndpoint::Container {
                     host_id: None,
                     container_id,
                     ..
@@ -381,13 +381,13 @@ fn project_pane(
         status: phase
             .map(pane_phase_status)
             .unwrap_or_else(|| match persisted.status {
-                kerminal_application::workspace::WorkspaceMachineStatus::Online => {
+                kerminal_core::workspace::WorkspaceMachineStatus::Online => {
                     ContextConnectionStatus::Restoring
                 }
-                kerminal_application::workspace::WorkspaceMachineStatus::Offline => {
+                kerminal_core::workspace::WorkspaceMachineStatus::Offline => {
                     ContextConnectionStatus::Offline
                 }
-                kerminal_application::workspace::WorkspaceMachineStatus::Warning => {
+                kerminal_core::workspace::WorkspaceMachineStatus::Warning => {
                     ContextConnectionStatus::Failed
                 }
             }),

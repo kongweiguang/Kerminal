@@ -17,7 +17,20 @@ use std::{
     time::{Duration, Instant as WallClockInstant},
 };
 
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{
+        CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
+        SshAuthentication, SshJumpHost, SshRoute,
+    },
+    files::{
+        ConflictPolicy, DeleteTargetKind, FileEndpoint, FileEntryKind, RemotePath,
+        TransferFailureKind, TransferKind, TransferRequest, TransferStatus, WriteTextRequest,
+        WriteTextStrategy,
+    },
+    identity::{HostId, TransferId},
+    preferences::ConfigRevision,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::management::{
         HostAuthenticationMode, HostDraft, HostGroupDeletionReceipt, HostGroupDraft,
@@ -34,19 +47,6 @@ use kerminal_application::{
         InMemoryTransferRecoveryRepository, SftpTransferPolicyStore, TransferQueueOptions,
         TransferService,
     },
-};
-use kerminal_domain::{
-    connections::{
-        CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol, RemoteShellDialect,
-        SshAuthentication, SshJumpHost, SshRoute,
-    },
-    files::{
-        ConflictPolicy, DeleteTargetKind, FileEndpoint, FileEntryKind, RemotePath,
-        TransferFailureKind, TransferKind, TransferRequest, TransferStatus, WriteTextRequest,
-        WriteTextStrategy,
-    },
-    identity::{HostId, TransferId},
-    preferences::ConfigRevision,
 };
 use kerminal_files::{
     JsonFileBookmarkRepository, LocalFileProvider, SftpFileProvider, SftpTransferBackend,
@@ -117,7 +117,7 @@ fn log_transfer_snapshot(
     stage: &str,
     event: &str,
     elapsed: Duration,
-    summary: &kerminal_domain::files::TransferSummary,
+    summary: &kerminal_core::model::files::TransferSummary,
 ) {
     let total = summary
         .total_bytes
@@ -396,7 +396,7 @@ impl HostManagementRepository for AcceptanceHostManagementRepository {
         _group_id: String,
         _destination_group_id: Option<String>,
         _expected_group_revision: ConfigRevision,
-        _expected_hosts: Vec<kerminal_application::connections::management::HostDocumentRevision>,
+        _expected_hosts: Vec<kerminal_core::connections::management::HostDocumentRevision>,
     ) -> AppResult<HostGroupDeletionReceipt> {
         Err(AppError::unsupported(
             "SFTP acceptance group migration is not supported",
@@ -860,7 +860,7 @@ async fn run_transfer(
     fixture: &SftpAcceptanceFixture,
     stage: &'static str,
     request: TransferRequest,
-) -> AcceptanceResult<kerminal_domain::files::TransferSummary> {
+) -> AcceptanceResult<kerminal_core::model::files::TransferSummary> {
     run_stage(stage, async {
     let source_kind = match &request.source {
         FileEndpoint::Local { .. } => "local",
@@ -921,7 +921,7 @@ async fn wait_for_terminal(
     transfers: &TransferService,
     id: &TransferId,
     stage: &str,
-) -> AcceptanceResult<kerminal_domain::files::TransferSummary> {
+) -> AcceptanceResult<kerminal_core::model::files::TransferSummary> {
     let wait_stage = format!("{stage}.await_terminal");
     let wait_started = stage_begin(&wait_stage);
     let started = WallClockInstant::now();

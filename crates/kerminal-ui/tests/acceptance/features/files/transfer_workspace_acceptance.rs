@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::{
+use kerminal_core::model::{
     files::{FileEndpoint, TransferSummary},
     identity::HostId,
 };

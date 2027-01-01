@@ -20,7 +20,7 @@ use crate::{
     },
 };
 use gpui_kit::{AnyView, App, Entity, Window, assets::IconName};
-use kerminal_application::{
+use kerminal_core::{
     AppError, AppResult,
     executor::ApplicationTaskExecutor,
     plugin_ports::{PluginViewIdentity, PluginViewSavedState, PreparedPlugin},

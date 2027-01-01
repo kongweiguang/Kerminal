@@ -7,8 +7,8 @@ use gpui_kit::{
     ClickEvent, Context, EventEmitter, IntoElement, Render, Window, component::button::Button, div,
     prelude::*, px,
 };
-use kerminal_application::sessions::UiSessionBinding;
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::snapshot::{
     RenderSnapshot, SelectionViewport, TerminalPoint, TerminalRow, TerminalSelection,
     TerminalSelectionKind, TerminalSelectionSide,

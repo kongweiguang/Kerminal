@@ -13,9 +13,9 @@ impl boot_under_test::BootPackageValidator for NoPackages {
     fn validate(
         &self,
         _directory: &std::path::Path,
-        _id: &kerminal_domain::plugins::PluginId,
-        _version: &kerminal_domain::plugins::PluginVersion,
-        _source: kerminal_domain::plugins::PluginSource,
+        _id: &kerminal_core::model::plugins::PluginId,
+        _version: &kerminal_core::model::plugins::PluginVersion,
+        _source: kerminal_core::model::plugins::PluginSource,
     ) -> Result<(), boot_under_test::BootPackageError> {
         panic!("no packages should be validated")
     }
@@ -24,7 +24,7 @@ impl boot_under_test::BootPackageValidator for NoPackages {
 #[test]
 /// The same record that needs to be restored prevents the transaction from starting, and the existing started identity is advanced, avoiding the bypass state of the gate.
 fn recovery_blocks_boot_start_and_phase_updates() {
-    use kerminal_domain::plugins::PluginBootPhase;
+    use kerminal_core::model::plugins::PluginBootPhase;
     use store::{PluginStore, PluginStoreError};
 
     let root = tempfile::tempdir().unwrap();
@@ -32,7 +32,7 @@ fn recovery_blocks_boot_start_and_phase_updates() {
     let boot = store.begin_startup(&NoPackages, false).unwrap();
     let mut candidate = boot.store.state.clone();
     candidate.enabled.insert(
-        kerminal_domain::plugins::PluginId::parse("acme.demo").unwrap(),
+        kerminal_core::model::plugins::PluginId::parse("acme.demo").unwrap(),
         true,
     );
     let path = root.path().join("plugins/state-recovery-legacy.json");

@@ -25,7 +25,7 @@ use gpui_kit::{
     prelude::*,
     rems,
 };
-use kerminal_application::{
+use kerminal_core::{
     AppError, ApplicationTaskExecutor, PublicErrorCode,
     connections::{
         SshConfigImportEntry, SshConfigImportPreview, SshConfigImportReport,
@@ -124,7 +124,7 @@ fn refresh_navigation(_window_id: WindowId, cx: &mut App) {
 #[derive(Clone, Debug)]
 pub(super) enum SshConfigImportEvent {
     Finished {
-        imported: Vec<kerminal_application::connections::management::ManagedHost>,
+        imported: Vec<kerminal_core::connections::management::ManagedHost>,
         unknown: bool,
     },
     Reconciled,
@@ -168,7 +168,7 @@ pub(crate) struct SshConfigImportDialog {
     status: Option<String>,
     error: Option<String>,
     unknown: bool,
-    unknown_targets: Vec<(String, kerminal_domain::identity::HostId)>,
+    unknown_targets: Vec<(String, kerminal_core::model::identity::HostId)>,
     unknown_unidentified: bool,
     preview_skipped: usize,
     owner: WeakEntity<ConnectionsPanel>,
@@ -859,7 +859,7 @@ impl ConnectionsPanel {
     pub(crate) fn ssh_config_import_available(&self) -> bool {
         self.ssh_config_import_service.is_some()
             && self.recovery.mode
-                != kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery
+                != kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery
     }
 
     /// Whether the pre-check panel allows the import dialog box to be opened, so that the Root can combine the window-level modal gate with the compact host drawer before closing it.
@@ -893,7 +893,9 @@ impl ConnectionsPanel {
             cx.notify();
             return;
         };
-        if self.recovery.mode == kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery {
+        if self.recovery.mode
+            == kerminal_core::model::preferences::ConfigurationMode::ReadOnlyRecovery
+        {
             self.status = Some(
                 crate::locale::text(
                     "当前配置只读，暂不能导入主机。",

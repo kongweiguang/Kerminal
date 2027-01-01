@@ -1,7 +1,7 @@
 //! Verify the persistent records submitted by unknown parties, handle readbacks conservatively, and explicitly manage gate operations (v3 TOML status).
 //! @author kongweiguang
 
-use kerminal_domain::plugins::PluginId;
+use kerminal_core::model::plugins::PluginId;
 
 use super::*;
 

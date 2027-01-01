@@ -4,7 +4,7 @@
 
 use std::{io, path::PathBuf, sync::Arc};
 
-use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpClipboardContent};
+use kerminal_core::{AppError, AppResult, connections::rdp_session::RdpClipboardContent};
 use windows_sys::Win32::System::{
     DataExchange::{
         EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, RegisterClipboardFormatW,

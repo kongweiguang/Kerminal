@@ -28,7 +28,7 @@ impl BashProbeGate {
             editing.pending = Some(PendingProbe {
                 id: 1,
                 binding: UiSessionBinding {
-                    session_id: kerminal_domain::identity::SessionId::new(),
+                    session_id: kerminal_core::model::identity::SessionId::new(),
                     owner: SessionOwner::Mcp,
                     session_generation: 1,
                 },

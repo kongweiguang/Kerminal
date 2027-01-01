@@ -4,15 +4,15 @@
 
 use std::collections::BTreeSet;
 
-use kerminal_application::{
+use kerminal_core::model::{
+    identity::{PaneId, TabId},
+    workspace::TerminalLayoutNode,
+};
+use kerminal_core::{
     AppError, AppResult,
     workspace::{
         WorkspaceSessionPane, WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
     },
-};
-use kerminal_domain::{
-    identity::{PaneId, TabId},
-    workspace::TerminalLayoutNode,
 };
 
 /// Removes runtime transient tabs/panes and all external HostIds, producing a snapshot copy that is safe to write back.
@@ -220,7 +220,7 @@ fn pane_has_external_target(pane: &WorkspaceSessionPane) -> bool {
 }
 
 /// Confines the safety filtering to non-persistable external ID prefixes, leaving normal saved host references unchanged.
-fn host_id_is_external(host_id: &kerminal_domain::identity::HostId) -> bool {
+fn host_id_is_external(host_id: &kerminal_core::model::identity::HostId) -> bool {
     host_id.as_str().starts_with("external:")
 }
 

@@ -25,7 +25,7 @@ use ironrdp_pdu::rdp::{
     },
 };
 use ironrdp_session::GracefulDisconnectReason;
-use kerminal_application::{PublicErrorCode, connections::rdp_session::RdpCloseReason};
+use kerminal_core::{PublicErrorCode, connections::rdp_session::RdpCloseReason};
 
 /// After converting the actual error message from the upstream TSRequest, it overwrites the Windows status code conveyed by InvalidToken.
 fn status_error(status: NStatusCode) -> ConnectorError {

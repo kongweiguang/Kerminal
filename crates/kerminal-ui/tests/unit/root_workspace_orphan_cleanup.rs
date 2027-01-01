@@ -10,15 +10,15 @@ use crate::root::{
     workspace_runtime::{OrphanCleanupInput, WorkspaceRuntime, WorkspaceRuntimeError},
 };
 use gpui_kit::SharedString;
-use kerminal_application::{
-    error::AppResult,
-    platform::external_launch::{ExternalTargetLease, ExternalTargetLeaseOwner},
-    sessions::SessionDeadline,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     files::ContainerRuntime,
     identity::{HostId, PaneId, SessionId, TabId},
     sessions::{ContainerSessionTarget, LocalSessionTarget, SessionTarget, TerminalSize},
+};
+use kerminal_core::{
+    error::AppResult,
+    platform::external_launch::{ExternalTargetLease, ExternalTargetLeaseOwner},
+    sessions::SessionDeadline,
 };
 use std::{
     collections::BTreeMap,

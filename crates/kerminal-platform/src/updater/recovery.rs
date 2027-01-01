@@ -8,8 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_application::updates::{UpdateRecoveryId, UpdateRecoveryRecord, UpdateRecoveryState};
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::updates::{UpdateRecoveryId, UpdateRecoveryRecord, UpdateRecoveryState};
+use kerminal_core::{AppError, AppResult};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

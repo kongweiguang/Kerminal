@@ -7,9 +7,9 @@ use crate::acceptance_metrics::{
     TERMINAL_ECHO_TEST_CHARACTER, TerminalEchoAdmissionRejection, TerminalEchoPaintObservation,
     TerminalEchoProbeRegistry,
 };
-use kerminal_application::sessions::TerminalCommandUnavailableReason;
-use kerminal_domain::{connections::RemoteShellDialect, identity::PaneId};
-use kerminal_domain::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::model::{connections::RemoteShellDialect, identity::PaneId};
+use kerminal_core::model::{identity::SessionId, sessions::TerminalSize};
+use kerminal_core::sessions::TerminalCommandUnavailableReason;
 use kerminal_terminal::{
     engine::{TerminalEngine, TerminalLimits},
     snapshot::{RenderSnapshot, RenderSnapshotRequest, TerminalTextCellSpan},
@@ -23,7 +23,7 @@ fn ui_binding() -> UiSessionBinding {
     UiSessionBinding {
         session_id: SessionId::parse("acceptance-session").expect("valid session id"),
         owner: SessionOwner::Ui {
-            tab_id: kerminal_domain::identity::TabId::parse("acceptance-tab")
+            tab_id: kerminal_core::model::identity::TabId::parse("acceptance-tab")
                 .expect("valid tab id"),
             pane_id: PaneId::parse("acceptance-pane").expect("valid pane id"),
         },

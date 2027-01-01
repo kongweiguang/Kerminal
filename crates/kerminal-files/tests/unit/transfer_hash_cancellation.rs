@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, ReadBuf},
     sync::Notify,

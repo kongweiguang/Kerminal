@@ -15,7 +15,8 @@ use gpui_kit::{
     AnyWindowHandle, Bounds, Context, Entity, EventEmitter, FocusHandle, Pixels, Render,
     RenderImage, Subscription, Window, div, prelude::*,
 };
-use kerminal_application::{
+use kerminal_core::model::identity::HostId;
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor, PublicErrorCode,
     connections::{
         management::{HostManagementService, RdpDisplayOptions},
@@ -26,7 +27,6 @@ use kerminal_application::{
         },
     },
 };
-use kerminal_domain::identity::HostId;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
@@ -116,13 +116,8 @@ pub struct RdpSessionView {
     visible: bool,
     window_active: bool,
     pub(super) keyboard: super::input::RdpKeyboardEncoder,
-    pub(super) pressed_keys: HashMap<
-        String,
-        (
-            u8,
-            kerminal_application::connections::rdp_session::RdpScancodeKind,
-        ),
-    >,
+    pub(super) pressed_keys:
+        HashMap<String, (u8, kerminal_core::connections::rdp_session::RdpScancodeKind)>,
     pub(super) pressed_mouse: HashSet<gpui_kit::MouseButton>,
     pub(super) last_pointer: Option<(u16, u16)>,
     pub(super) pointer_throttle: super::pointer::PointerThrottle,

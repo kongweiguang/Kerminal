@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{ScrollDelta, TouchPhase, WindowId, point, profiler::WindowProfiler, px};
-use kerminal_application::sessions::TerminalCommandContextVersion;
+use kerminal_core::sessions::TerminalCommandContextVersion;
 use kerminal_ui::acceptance_metrics::{
     FrameMetricsEnvironment, FrameMetricsError, HistogramUnit, InputMetricsError,
     MeasurementInterval, RendererKind, TerminalEchoAdmissionRejection,

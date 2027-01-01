@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::{
+use kerminal_core::{
     AppError,
     mcp_runtime::{McpRuntimeSnapshot, McpRuntimeState},
     preferences::settings::McpBindMode,
@@ -429,7 +429,7 @@ fn button(
 }
 
 /// Use 100 Continue to confirm the listener admitted the request, then hold a connection missing its body to reliably reproduce stop timeout.
-async fn open_barrier(endpoint: String) -> kerminal_application::AppResult<TcpStream> {
+async fn open_barrier(endpoint: String) -> kerminal_core::AppResult<TcpStream> {
     tokio::time::timeout(Duration::from_secs(3), async move {
         let (authority, path) = endpoint.strip_prefix("http://").and_then(|value| value.split_once('/'))
             .ok_or_else(|| AppError::infrastructure("unexpected MCP endpoint"))?;

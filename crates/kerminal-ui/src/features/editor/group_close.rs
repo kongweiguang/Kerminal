@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::Context;
-use kerminal_domain::files::{FileEndpoint, FileRevision, editor::EditorPhase};
+use kerminal_core::model::files::{FileEndpoint, FileRevision, editor::EditorPhase};
 
 use super::workspace::{
     EditorTab, FileEditorWorkspace, FileEditorWorkspaceEvent, SearchPanelMode,

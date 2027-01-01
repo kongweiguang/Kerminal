@@ -10,8 +10,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use kerminal_application::{AppError, AppResult, PublicErrorCode};
-use kerminal_domain::{agents::AgentSession, identity::AgentSessionId};
+use kerminal_core::model::{agents::AgentSession, identity::AgentSessionId};
+use kerminal_core::{AppError, AppResult, PublicErrorCode};
 use tokio::fs;
 use uuid::Uuid;
 
@@ -279,7 +279,7 @@ impl AgentSessionStore {
             .ensure_directory_is_contained(&self.sessions_root)
             .await
         {
-            if error.public_code() == kerminal_application::PublicErrorCode::NotFound {
+            if error.public_code() == kerminal_core::PublicErrorCode::NotFound {
                 return Ok(Vec::new());
             }
             return Err(error);

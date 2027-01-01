@@ -62,7 +62,7 @@ fn plugin_sdk_and_product_dependency_directions_remain_separate() {
         let mut violations = Vec::new();
         validate_internal_edges(
             sdk,
-            &BTreeSet::from(["kerminal-application".into()]),
+            &BTreeSet::from(["kerminal-core".into()]),
             &mut violations,
         );
         assert!(!violations.is_empty(), "{sdk}");
@@ -76,7 +76,7 @@ fn plugin_sdk_and_product_dependency_directions_remain_separate() {
     assert!(!violations.is_empty());
     let mut violations = Vec::new();
     validate_internal_edges(
-        "kerminal-application",
+        "kerminal-core",
         &BTreeSet::from(["kerminal-plugin-protocol".into()]),
         &mut violations,
     );
@@ -494,19 +494,30 @@ fn role_based_subsystem_boundaries_isolate_ui_mcp_and_kernel() {
             "{ui_violations:?}"
         );
 
-        let mut app_violations = Vec::new();
+        let mut core_violations = Vec::new();
         validate_internal_edges(
-            "kerminal-application",
+            "kerminal-core",
             &BTreeSet::from([(*subsystem).into()]),
-            &mut app_violations,
+            &mut core_violations,
         );
         assert!(
-            app_violations.contains(&format!(
-                "kerminal-application has forbidden dependency {subsystem}"
+            core_violations.contains(&format!(
+                "kerminal-core has forbidden dependency {subsystem}"
             )),
-            "{app_violations:?}"
+            "{core_violations:?}"
         );
     }
+
+    let mut terminal_violations = Vec::new();
+    validate_internal_edges(
+        "kerminal-terminal",
+        &BTreeSet::from(["kerminal-core".into()]),
+        &mut terminal_violations,
+    );
+    assert_eq!(
+        terminal_violations,
+        vec!["kerminal-terminal has forbidden dependency kerminal-core".to_owned()]
+    );
 
     let mut storage_violations = Vec::new();
     validate_internal_edges(

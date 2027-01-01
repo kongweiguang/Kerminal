@@ -12,7 +12,7 @@ use tracing::warn;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use kerminal_application::connections::credentials::VaultKeyExportMode;
+use kerminal_core::connections::credentials::VaultKeyExportMode;
 
 use crate::storage::{AtomicCommitError, CommitMode, StorageCoordinator, commit_staged_file};
 

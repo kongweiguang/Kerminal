@@ -27,16 +27,16 @@ use crate::root::{
     workspace_runtime::{RuntimePanePhase, WorkspaceRuntime},
 };
 use gpui_kit::TestAppContext;
-use kerminal_application::sessions::{SessionDeadline, UiSessionBinding};
-use kerminal_application::workspace::{
-    WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
-    WorkspaceSessionDocument, WorkspaceSessionPane, WorkspaceSessionRevision,
-    WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::{PaneId, SessionId, TabId},
     sessions::{LocalSessionTarget, SessionOwner, SessionTarget, TerminalSize},
     workspace::{SplitDirection, TerminalLayoutNode},
+};
+use kerminal_core::sessions::{SessionDeadline, UiSessionBinding};
+use kerminal_core::workspace::{
+    WorkspaceLocalMachineScope, WorkspaceMachineStatus, WorkspacePaneMode,
+    WorkspaceSessionDocument, WorkspaceSessionPane, WorkspaceSessionRevision,
+    WorkspaceSessionSnapshot, WorkspaceSessionTab, WorkspaceTargetRef,
 };
 use std::{
     collections::{BTreeMap, HashMap},

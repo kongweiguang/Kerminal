@@ -5,7 +5,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol},
+    identity::HostId,
+};
+use kerminal_core::{
     AppError, AppResult,
     connections::{
         CredentialResolver, HostConnectionRepository, ResolvedCredential,
@@ -15,10 +19,6 @@ use kerminal_application::{
         ExternalAuthenticationHint, ExternalTargetIdentity, ExternalTemporaryTargetRegistry,
         ExternalTemporaryTargetSpec,
     },
-};
-use kerminal_domain::{
-    connections::{CredentialRef, HostConnectionProfile, HostEndpoint, RemoteProtocol},
-    identity::HostId,
 };
 use kerminal_session::connections::external_runtime::ExternalRuntimeRegistry;
 use tokio_util::sync::CancellationToken;
@@ -139,7 +139,7 @@ async fn temporary_password_exists_until_last_consumer_releases_lease() {
     assert_eq!(profile.protocol, RemoteProtocol::Ssh);
     assert_eq!(profile.endpoint.host, "example.test");
     let credential_ref = match profile.authentication.unwrap() {
-        kerminal_domain::connections::SshAuthentication::Password { secret } => secret,
+        kerminal_core::model::connections::SshAuthentication::Password { secret } => secret,
         _ => panic!("密码提示必须生成密码认证 profile"),
     };
     let cancel = CancellationToken::new();
@@ -200,7 +200,7 @@ async fn explicit_password_retry_updates_only_the_same_agent_target() {
         .expect("load agent target");
     assert!(matches!(
         original.authentication,
-        Some(kerminal_domain::connections::SshAuthentication::Agent)
+        Some(kerminal_core::model::connections::SshAuthentication::Agent)
     ));
 
     registry
@@ -211,7 +211,7 @@ async fn explicit_password_retry_updates_only_the_same_agent_target() {
         .await
         .expect("load password retry target");
     let reference = match profile.authentication {
-        Some(kerminal_domain::connections::SshAuthentication::Password { secret }) => secret,
+        Some(kerminal_core::model::connections::SshAuthentication::Password { secret }) => secret,
         _ => panic!("explicit retry should select password authentication"),
     };
     match CredentialResolver::resolve(&registry, &reference, &CancellationToken::new())
@@ -255,7 +255,7 @@ async fn password_retry_cannot_replace_an_explicit_private_key() {
         .expect("original key target remains available");
     assert!(matches!(
         profile.authentication,
-        Some(kerminal_domain::connections::SshAuthentication::PrivateKey { .. })
+        Some(kerminal_core::model::connections::SshAuthentication::PrivateKey { .. })
     ));
 }
 
@@ -295,7 +295,7 @@ async fn cancelled_credential_resolution_does_not_return_password() {
         .await
         .unwrap();
     let credential_ref = match profile.authentication.unwrap() {
-        kerminal_domain::connections::SshAuthentication::Password { secret } => secret,
+        kerminal_core::model::connections::SshAuthentication::Password { secret } => secret,
         _ => panic!("密码提示必须生成密码认证 profile"),
     };
     let cancellation = CancellationToken::new();
@@ -345,7 +345,7 @@ async fn updating_existing_temporary_password_refreshes_credential_reference() {
         .authentication
         .unwrap()
     {
-        kerminal_domain::connections::SshAuthentication::Password { secret } => secret,
+        kerminal_core::model::connections::SshAuthentication::Password { secret } => secret,
         _ => panic!("密码提示必须生成密码认证 profile"),
     };
 
@@ -359,7 +359,7 @@ async fn updating_existing_temporary_password_refreshes_credential_reference() {
         .authentication
         .unwrap()
     {
-        kerminal_domain::connections::SshAuthentication::Password { secret } => secret,
+        kerminal_core::model::connections::SshAuthentication::Password { secret } => secret,
         _ => panic!("首次设密后仍应为密码认证 profile"),
     };
     assert_eq!(
@@ -377,7 +377,7 @@ async fn updating_existing_temporary_password_refreshes_credential_reference() {
         .authentication
         .unwrap()
     {
-        kerminal_domain::connections::SshAuthentication::Password { secret } => secret,
+        kerminal_core::model::connections::SshAuthentication::Password { secret } => secret,
         _ => panic!("改密后仍应为密码认证 profile"),
     };
     assert_ne!(

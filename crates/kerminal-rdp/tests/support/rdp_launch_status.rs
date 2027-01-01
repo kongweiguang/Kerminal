@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use kerminal_application::{
+use kerminal_core::{
     AppError, PublicErrorCode,
     connections::{
         RdpClientLifecycle,

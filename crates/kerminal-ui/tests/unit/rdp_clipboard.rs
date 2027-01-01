@@ -7,7 +7,7 @@ use gpui_kit::{
     ExternalPaths, FileDropEvent, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
     VisualTestContext, point, px,
 };
-use kerminal_application::connections::rdp_session::{RdpClipboardContent, RdpSystemClipboardPort};
+use kerminal_core::connections::rdp_session::{RdpClipboardContent, RdpSystemClipboardPort};
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 use tokio::sync::oneshot;
 

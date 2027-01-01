@@ -17,10 +17,10 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_domain::files::{
+use kerminal_core::model::files::{
     TransferFailureKind, TransferKind, TransferPhase, TransferStatus, TransferSummary,
 };
-use kerminal_domain::identity::TransferId;
+use kerminal_core::model::identity::TransferId;
 
 use crate::{locale, theme::ThemeTokens};
 
@@ -223,7 +223,7 @@ pub(super) fn render_transfers(
     if has_scope_selector {
         let all = matches!(
             pane.transfer_query_scope,
-            kerminal_application::transfers::TransferQueryScope::All
+            kerminal_core::transfers::TransferQueryScope::All
         );
         header = header.child(
             crate::ui_surface::segmented_tab_bar(theme)
@@ -236,7 +236,7 @@ pub(super) fn render_transfers(
                     theme,
                     cx.listener(|pane, _: &ClickEvent, _, cx| {
                         pane.set_transfer_query_scope(
-                            kerminal_application::transfers::TransferQueryScope::All,
+                            kerminal_core::transfers::TransferQueryScope::All,
                             cx,
                         );
                     }),
@@ -274,7 +274,7 @@ pub(super) fn render_transfers(
             );
     } else if !matches!(
         pane.transfer_query_scope,
-        kerminal_application::transfers::TransferQueryScope::All
+        kerminal_core::transfers::TransferQueryScope::All
     ) && !pane.transfer_rows_stale_for_scope
         && (projection.clearable_history_count > 0 || has_clearable_recovery)
     {
@@ -371,16 +371,19 @@ pub(super) fn render_transfers(
             locale::text("拖出准备", "Prepare drag")
         } else {
             match (&summary.request.source, &summary.request.destination) {
-                (kerminal_domain::files::FileEndpoint::Local { .. }, destination)
+                (kerminal_core::model::files::FileEndpoint::Local { .. }, destination)
                     if !matches!(
                         destination,
-                        kerminal_domain::files::FileEndpoint::Local { .. }
+                        kerminal_core::model::files::FileEndpoint::Local { .. }
                     ) =>
                 {
                     locale::text("上传", "Upload")
                 }
-                (source, kerminal_domain::files::FileEndpoint::Local { .. })
-                    if !matches!(source, kerminal_domain::files::FileEndpoint::Local { .. }) =>
+                (source, kerminal_core::model::files::FileEndpoint::Local { .. })
+                    if !matches!(
+                        source,
+                        kerminal_core::model::files::FileEndpoint::Local { .. }
+                    ) =>
                 {
                     locale::text("下载", "Download")
                 }
@@ -1123,9 +1126,9 @@ fn project_transfer_queue(
 ///
 /// @author kongweiguang
 fn orphan_recovery_records<'a>(
-    recovery: &'a [kerminal_application::transfers::TransferRecoveryRecord],
+    recovery: &'a [kerminal_core::transfers::TransferRecoveryRecord],
     summaries: &[TransferSummary],
-) -> Vec<&'a kerminal_application::transfers::TransferRecoveryRecord> {
+) -> Vec<&'a kerminal_core::transfers::TransferRecoveryRecord> {
     let summary_ids = summaries
         .iter()
         .map(|summary| &summary.id)
@@ -1141,7 +1144,7 @@ fn orphan_recovery_records<'a>(
 /// @author kongweiguang
 fn hidden_attention_count(
     summaries: &[TransferSummary],
-    recovery: &[kerminal_application::transfers::TransferRecoveryRecord],
+    recovery: &[kerminal_core::transfers::TransferRecoveryRecord],
     pending_delivery: impl Fn(&TransferId) -> bool,
 ) -> usize {
     summaries
@@ -1162,7 +1165,7 @@ fn hidden_attention_count(
 ///
 /// @author kongweiguang
 pub(super) fn recovery_needs_attention(
-    record: &kerminal_application::transfers::TransferRecoveryRecord,
+    record: &kerminal_core::transfers::TransferRecoveryRecord,
 ) -> bool {
     !record.archived
         || record.cleanup_pending

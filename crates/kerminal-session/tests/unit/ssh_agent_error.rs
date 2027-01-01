@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::PublicErrorCode;
+use kerminal_core::PublicErrorCode;
 
 /// A missing agent uses the authentication error code so external startup can offer an explicit password retry, without leaking the underlying path.
 ///

@@ -12,14 +12,14 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::model::connections::SshAuthentication;
+use kerminal_core::{
     AppError, AppResult,
     connections::probe::{
         ConnectionProbeBackend, ConnectionProbeOutcome, ConnectionProbeService,
         ConnectionProbeTarget, ProbeCredentialMaterial, ProbeVerificationLevel,
     },
 };
-use kerminal_domain::connections::SshAuthentication;
 use tokio::sync::{Semaphore, mpsc};
 use tokio_util::sync::CancellationToken;
 
@@ -242,7 +242,7 @@ fn settle_validation_focus(visual: &mut VisualTestContext) {
 fn empty_file_source_blocks_probe_and_save_without_clearing_saved_key(app: &mut TestAppContext) {
     use super::super::super::form::{HostEditorField, PrivateKeyInputMode};
     use gpui_kit::Focusable as _;
-    use kerminal_domain::connections::CredentialRef;
+    use kerminal_core::model::connections::CredentialRef;
 
     for protocol in [RemoteProtocol::Ssh, RemoteProtocol::Sftp] {
         let mut host = existing_host();
@@ -323,18 +323,17 @@ fn empty_file_source_blocks_probe_and_save_without_clearing_saved_key(app: &mut 
 /// Memory credential parser: Used for the UI to display the controlled plaintext returned from regression testing, without touching the actual Vault files.
 /// @author kongweiguang
 struct StaticCredentialResolver {
-    entries:
-        std::collections::HashMap<String, kerminal_application::connections::ResolvedCredential>,
+    entries: std::collections::HashMap<String, kerminal_core::connections::ResolvedCredential>,
 }
 
-impl kerminal_application::connections::CredentialResolver for StaticCredentialResolver {
+impl kerminal_core::connections::CredentialResolver for StaticCredentialResolver {
     fn resolve<'a, 'b, 'c, 'f>(
         &'a self,
-        reference: &'b kerminal_domain::connections::CredentialRef,
+        reference: &'b kerminal_core::model::connections::CredentialRef,
         cancel: &'c CancellationToken,
     ) -> Pin<
         Box<
-            dyn Future<Output = AppResult<kerminal_application::connections::ResolvedCredential>>
+            dyn Future<Output = AppResult<kerminal_core::connections::ResolvedCredential>>
                 + Send
                 + 'f,
         >,
@@ -350,23 +349,15 @@ impl kerminal_application::connections::CredentialResolver for StaticCredentialR
                 return Err(AppError::cancelled("测试凭据解析已取消"));
             }
             match self.entries.get(reference.as_str()) {
-                Some(kerminal_application::connections::ResolvedCredential::Password(value)) => Ok(
-                    kerminal_application::connections::ResolvedCredential::Password(value.clone()),
+                Some(kerminal_core::connections::ResolvedCredential::Password(value)) => Ok(
+                    kerminal_core::connections::ResolvedCredential::Password(value.clone()),
                 ),
-                Some(kerminal_application::connections::ResolvedCredential::KeyPassphrase(
-                    value,
-                )) => Ok(
-                    kerminal_application::connections::ResolvedCredential::KeyPassphrase(
-                        value.clone(),
-                    ),
+                Some(kerminal_core::connections::ResolvedCredential::KeyPassphrase(value)) => Ok(
+                    kerminal_core::connections::ResolvedCredential::KeyPassphrase(value.clone()),
                 ),
-                Some(kerminal_application::connections::ResolvedCredential::PrivateKey(value)) => {
-                    Ok(
-                        kerminal_application::connections::ResolvedCredential::PrivateKey(
-                            value.clone(),
-                        ),
-                    )
-                }
+                Some(kerminal_core::connections::ResolvedCredential::PrivateKey(value)) => Ok(
+                    kerminal_core::connections::ResolvedCredential::PrivateKey(value.clone()),
+                ),
                 None => Err(AppError::not_found("测试凭据缺失")),
             }
         })
@@ -378,8 +369,8 @@ impl kerminal_application::connections::CredentialResolver for StaticCredentialR
 #[gpui_kit::test]
 fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &mut TestAppContext) {
     use super::super::super::form::{HostEditorField, PrivateKeyInputMode};
-    use kerminal_application::connections::ResolvedCredential;
-    use kerminal_domain::connections::CredentialRef;
+    use kerminal_core::connections::ResolvedCredential;
+    use kerminal_core::model::connections::CredentialRef;
     use zeroize::Zeroizing;
 
     for (protocol, duplicate) in [
@@ -509,11 +500,13 @@ fn pasted_key_does_not_fall_back_to_hidden_file_after_clear_or_duplicate(app: &m
 /// @author kongweiguang
 #[gpui_kit::test]
 fn host_editor_echoes_all_saved_passwords_without_clear_buttons(app: &mut TestAppContext) {
-    use kerminal_application::connections::{
+    use kerminal_core::connections::{
         ResolvedCredential,
         management::{HostCredentialChange, HostCredentialSlot, ManagedJumpHost},
     };
-    use kerminal_domain::connections::{CredentialRef, HostEndpoint, ProxyProfile, ProxyProtocol};
+    use kerminal_core::model::connections::{
+        CredentialRef, HostEndpoint, ProxyProfile, ProxyProtocol,
+    };
     use zeroize::Zeroizing;
 
     let rdp_ref = CredentialRef::new("fixture-rdp-pass").unwrap();

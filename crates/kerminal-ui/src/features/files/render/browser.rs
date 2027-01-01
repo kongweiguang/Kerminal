@@ -20,8 +20,10 @@ use gpui_kit::{
     prelude::*,
     px, relative,
 };
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::files::{ConflictPolicy, FileEndpoint, FileEntry, FileEntryKind, RemotePath};
+use kerminal_core::model::files::{
+    ConflictPolicy, FileEndpoint, FileEntry, FileEntryKind, RemotePath,
+};
+use kerminal_core::{AppError, AppResult};
 use std::{cmp::Ordering, path::PathBuf, sync::Arc};
 
 use crate::{locale, theme::ThemeTokens};
@@ -2816,7 +2818,9 @@ fn resolve_remote_path(base: &str, draft: &str, container: bool) -> AppResult<Re
 /// Normalizes POSIX SFTP path segments, ensuring that path navigation maintains the same parent-child semantics as directory item navigation.
 ///
 /// @author kongweiguang
-fn normalize_remote_path(value: &str) -> Result<RemotePath, kerminal_domain::files::FilePathError> {
+fn normalize_remote_path(
+    value: &str,
+) -> Result<RemotePath, kerminal_core::model::files::FilePathError> {
     if value.is_empty() || value.chars().any(char::is_control) {
         return RemotePath::parse(value);
     }

@@ -4,7 +4,7 @@
 
 use super::*;
 use gpui_kit::component::WindowExt as _;
-use kerminal_application::preferences::ProfileDraft;
+use kerminal_core::preferences::ProfileDraft;
 
 /// New, edit, and set-default all go through the production UI, then read back from the same ProfileService to confirm.
 ///
@@ -208,12 +208,12 @@ async fn verify_rescan(
                     .any(|row| row.profile.id == id && row.profile.is_default)
             });
             let mut eligible = candidates.into_iter();
-            let changed = eligible.next().ok_or_else(|| {
-                kerminal_application::AppError::not_found("验收缺少第一个系统 Shell")
-            })?;
-            let added = eligible.next().ok_or_else(|| {
-                kerminal_application::AppError::not_found("验收缺少第二个系统 Shell")
-            })?;
+            let changed = eligible
+                .next()
+                .ok_or_else(|| kerminal_core::AppError::not_found("验收缺少第一个系统 Shell"))?;
+            let added = eligible
+                .next()
+                .ok_or_else(|| kerminal_core::AppError::not_found("验收缺少第二个系统 Shell"))?;
             let added_id = added.standard_profile_id();
             if let Some(row) = rows.iter().find(|row| row.profile.id == added_id) {
                 profiles
@@ -413,7 +413,7 @@ pub(super) async fn fill_profile_field(
 pub(super) async fn read_profile(
     services: &kerminal_ui::AppServices,
     id: &str,
-) -> Result<kerminal_application::preferences::VersionedProfile, Box<dyn Error>> {
+) -> Result<kerminal_core::preferences::VersionedProfile, Box<dyn Error>> {
     let profiles = services.profiles.clone();
     let id = id.to_owned();
     services

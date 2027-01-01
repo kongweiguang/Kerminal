@@ -25,7 +25,7 @@ use ironrdp_rdpdr::{
     },
 };
 use ironrdp_svc::SvcMessage;
-use kerminal_application::{AppError, AppResult};
+use kerminal_core::{AppError, AppResult};
 
 /// Keeping the root directory descriptor alive:
 /// - Linux uses `/proc/self/fd/<fd>` as an alias for magic directories. The kernel allows for the direct concatenation of subpaths, and this does not affect the renaming of the original paths.

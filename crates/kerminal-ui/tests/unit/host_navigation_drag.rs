@@ -20,18 +20,18 @@ use gpui_kit::{
     component::{Icon, IconName},
     point, px, size,
 };
-use kerminal_application::{
+use kerminal_core::model::{
+    connections::{HostEndpoint, RemoteProtocol},
+    identity::{HostId, TabId},
+    preferences::{ConfigRevision, ConfigurationMode, ConfigurationRecoveryState},
+};
+use kerminal_core::{
     AppError, AppResult, ApplicationTaskExecutor,
     connections::management::{
         HostAuthenticationMode, HostDocumentRevision, HostDraft, HostGroup,
         HostGroupDeletionReceipt, HostGroupDraft, HostGroupSnapshot, HostManagementRepository,
         HostManagementService, ManagedHost, ManagedLocalHost,
     },
-};
-use kerminal_domain::{
-    connections::{HostEndpoint, RemoteProtocol},
-    identity::{HostId, TabId},
-    preferences::{ConfigRevision, ConfigurationMode, ConfigurationRecoveryState},
 };
 use tokio::{runtime::Runtime, sync::Notify};
 
@@ -702,7 +702,7 @@ fn saved_navigation_state_restores_only_current_groups(app: &mut TestAppContext)
         navigation.update(app, |navigation, cx| {
             navigation.restore_window_state(
                 Some(
-                    kerminal_application::platform::window_state::HostNavigationWindowState {
+                    kerminal_core::platform::window_state::HostNavigationWindowState {
                         expanded_group_ids: vec!["a".to_owned(), "removed".to_owned()],
                         scroll_offset: -100,
                     },

@@ -10,8 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::sessions::logging::SessionLogState;
-use kerminal_domain::identity::SessionId;
+use kerminal_core::model::identity::SessionId;
+use kerminal_core::sessions::logging::SessionLogState;
 use uuid::Uuid;
 
 use super::{
@@ -308,7 +308,7 @@ fn stale_completion_cannot_replace_new_active_recording() {
 /// @author kongweiguang
 #[test]
 fn export_list_and_delete_records_enforce_active_and_path_guards() {
-    use kerminal_application::sessions::logging::{
+    use kerminal_core::sessions::logging::{
         SessionLogExportRequest, SessionLogFormat, SessionLogStartRequest,
     };
     use tokio_util::sync::CancellationToken;

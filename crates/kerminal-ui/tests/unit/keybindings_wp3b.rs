@@ -8,7 +8,7 @@ use super::{
     merge_runtime_default_keybindings,
 };
 use gpui_kit::{KeyContext, Keystroke};
-use kerminal_application::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
+use kerminal_core::preferences::{KeybindingPreference, KeybindingScope, SettingsSnapshot};
 
 /// Construct a GPUI context stack that includes all necessary terminal levels. This allows for efficient reuse during the merging process, enabling accurate validation of shortcut key assignments.
 ///

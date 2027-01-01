@@ -5,7 +5,7 @@
 use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{Context, EventEmitter, Task};
-use kerminal_application::{
+use kerminal_core::{
     AppError, ApplicationTaskExecutor, PublicErrorCode,
     platform::{DesktopNotificationEvent, DesktopNotificationService, NotificationDisposition},
     updates::{
@@ -225,7 +225,7 @@ pub struct UpdatesPanel {
     progress: UpdateProgress,
     status: Option<UpdateStatusMessage>,
     notification_error_detail: Option<String>,
-    pending_notification: Option<(u64, kerminal_application::updates::UpdateCandidateId)>,
+    pending_notification: Option<(u64, kerminal_core::updates::UpdateCandidateId)>,
     active_cancel: Option<CancellationToken>,
     cancel_requested: bool,
     /// Single-step install in the settings page awaits the current download receipt; only after signature verification succeeds does it continue to Root's install protection.
@@ -732,7 +732,7 @@ impl UpdatesPanel {
     /// @author kongweiguang
     fn finish_check(
         &mut self,
-        result: kerminal_application::AppResult<Option<UpdateCandidate>>,
+        result: kerminal_core::AppResult<Option<UpdateCandidate>>,
         was_cancelled: bool,
         check_generation: u64,
         cx: &mut Context<Self>,
@@ -861,8 +861,8 @@ impl UpdatesPanel {
     fn finish_update_notification(
         &mut self,
         check_generation: u64,
-        candidate_id: kerminal_application::updates::UpdateCandidateId,
-        result: kerminal_application::AppResult<NotificationDisposition>,
+        candidate_id: kerminal_core::updates::UpdateCandidateId,
+        result: kerminal_core::AppResult<NotificationDisposition>,
         cx: &mut Context<Self>,
     ) {
         let pending = self.pending_notification;
@@ -881,7 +881,7 @@ impl UpdatesPanel {
     /// Updates download progress only for the same candidate still displayed, ignoring stale subscription notifications.
     fn set_download_progress(
         &mut self,
-        candidate_id: kerminal_application::updates::UpdateCandidateId,
+        candidate_id: kerminal_core::updates::UpdateCandidateId,
         progress: UpdateProgress,
         cx: &mut Context<Self>,
     ) {
@@ -896,7 +896,7 @@ impl UpdatesPanel {
     fn finish_download(
         &mut self,
         candidate: UpdateCandidate,
-        result: kerminal_application::AppResult<DownloadedUpdate>,
+        result: kerminal_core::AppResult<DownloadedUpdate>,
         was_cancelled: bool,
         cx: &mut Context<Self>,
     ) {
@@ -937,7 +937,7 @@ impl UpdatesPanel {
     fn finish_discard(
         &mut self,
         update: DownloadedUpdate,
-        result: kerminal_application::AppResult<()>,
+        result: kerminal_core::AppResult<()>,
         cx: &mut Context<Self>,
     ) {
         match result {
@@ -1007,7 +1007,7 @@ fn take_check_operation(
 
 /// Only an uncancelled check that actually returns a candidate may produce one update notification.
 fn notification_candidate_for_check(
-    result: &kerminal_application::AppResult<Option<UpdateCandidate>>,
+    result: &kerminal_core::AppResult<Option<UpdateCandidate>>,
     was_cancelled: bool,
 ) -> Option<UpdateCandidate> {
     if was_cancelled {
@@ -1020,7 +1020,7 @@ fn notification_candidate_for_check(
 async fn notify_update_available(
     notifications: &DesktopNotificationService,
     version: &str,
-) -> kerminal_application::AppResult<NotificationDisposition> {
+) -> kerminal_core::AppResult<NotificationDisposition> {
     let visibility = notifications.window_visibility()?;
     notifications
         .notify(
@@ -1036,10 +1036,10 @@ async fn notify_update_available(
 
 /// Keeps notification errors only for the same candidate still displayed, leaving check results and candidate state read-only.
 fn update_notification_diagnostic(
-    pending: Option<(u64, kerminal_application::updates::UpdateCandidateId)>,
+    pending: Option<(u64, kerminal_core::updates::UpdateCandidateId)>,
     requested_generation: u64,
-    candidate_id: kerminal_application::updates::UpdateCandidateId,
-    result: &kerminal_application::AppResult<NotificationDisposition>,
+    candidate_id: kerminal_core::updates::UpdateCandidateId,
+    result: &kerminal_core::AppResult<NotificationDisposition>,
 ) -> Option<String> {
     if pending != Some((requested_generation, candidate_id)) {
         return None;
@@ -1103,7 +1103,7 @@ fn settings_install_step(state: &UpdatePanelState) -> SettingsInstallStep {
 fn take_settings_auto_install_after_download(
     settings_install_requested: &mut bool,
     cancellation_requested: bool,
-    result: &kerminal_application::AppResult<DownloadedUpdate>,
+    result: &kerminal_core::AppResult<DownloadedUpdate>,
 ) -> bool {
     std::mem::take(settings_install_requested) && !cancellation_requested && result.is_ok()
 }

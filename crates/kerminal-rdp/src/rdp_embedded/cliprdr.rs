@@ -13,7 +13,7 @@ use ironrdp_cliprdr::{
     },
 };
 use ironrdp_core::{IntoOwned, impl_as_any};
-use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpInputCommand};
+use kerminal_core::{AppError, AppResult, connections::rdp_session::RdpInputCommand};
 
 mod file_state;
 mod text;

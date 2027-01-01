@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use kerminal_application::{AppError, AppResult};
-use kerminal_domain::plugins::{PluginId, PluginVersion};
+use kerminal_core::model::plugins::{PluginId, PluginVersion};
+use kerminal_core::{AppError, AppResult};
 use kerminal_plugin_protocol::{
     InitializeParams, InitializeResult, PROTOCOL_VERSION, PluginIdentity,
 };

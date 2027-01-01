@@ -261,14 +261,14 @@ fn two_pane_terminal_with_live_second(
             pane_a_persisted.title = "second".to_owned();
             let pane_a = pane_a_persisted.id.clone();
             snapshot.terminal_panes.push(pane_a_persisted);
-            let layout = kerminal_domain::workspace::TerminalLayoutNode::Split {
+            let layout = kerminal_core::model::workspace::TerminalLayoutNode::Split {
                 id: "tab-close-retry-split".to_owned(),
                 direction: SplitDirection::Horizontal,
                 children: vec![
-                    kerminal_domain::workspace::TerminalLayoutNode::Pane {
+                    kerminal_core::model::workspace::TerminalLayoutNode::Pane {
                         pane_id: pane_b.clone(),
                     },
-                    kerminal_domain::workspace::TerminalLayoutNode::Pane {
+                    kerminal_core::model::workspace::TerminalLayoutNode::Pane {
                         pane_id: pane_a.clone(),
                     },
                 ],
@@ -756,11 +756,11 @@ mod sidebar_context;
 
 use std::{collections::BTreeMap, ffi::OsString};
 
-use kerminal_application::sessions::{
-    SessionChange, SessionChangeKind, TerminalCommandAvailability, TerminalCommandUnavailableReason,
-};
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::RemoteShellDialect, sessions::SessionLifecycle, workspace::SplitDirection,
+};
+use kerminal_core::sessions::{
+    SessionChange, SessionChangeKind, TerminalCommandAvailability, TerminalCommandUnavailableReason,
 };
 use kerminal_terminal::{TerminalEngine, TerminalLimits};
 
@@ -864,7 +864,7 @@ fn open_live_terminal(
                 tab_group_id: None,
                 title: "fixture".into(),
                 machine_id: pane.machine_id.clone(),
-                layout: kerminal_domain::workspace::TerminalLayoutNode::pane(pane_id.clone()),
+                layout: kerminal_core::model::workspace::TerminalLayoutNode::pane(pane_id.clone()),
             }];
             workspace.terminal_panes = vec![pane];
             controller.synchronize_snapshot(workspace).unwrap();
@@ -1051,7 +1051,7 @@ fn failed_and_cancelled_reconnect_rebind_original_session_directory(app: &mut Te
                         tab_id,
                         event: WorkspacePaneEvent::Split {
                             pane_id: pane_id.clone(),
-                            direction: kerminal_domain::workspace::SplitDirection::Horizontal,
+                            direction: kerminal_core::model::workspace::SplitDirection::Horizontal,
                             before: false,
                         },
                     },

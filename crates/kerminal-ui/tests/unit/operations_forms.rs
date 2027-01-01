@@ -6,7 +6,7 @@ use super::{
     ForwardBindScope, ForwardFormDrafts, ForwardFormTransition, OperationsFormError,
     container_command, default_forward_name, forward_config, next_forward_form_open,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     identity::HostId,
     operations::{ForwardKind, ProxyApplyScope, ProxyProtocol, RemoteAccessScope},
 };

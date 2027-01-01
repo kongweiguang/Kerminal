@@ -14,7 +14,10 @@ use gpui_kit::{
         slider::{SliderEvent, SliderState, SliderValue},
     },
 };
-use kerminal_application::{
+use kerminal_core::model::preferences::{
+    ConfigRevision, ConfigurationIssueKind, ConfigurationRecoveryState, TerminalProfile,
+};
+use kerminal_core::{
     AppError, ApplicationTaskExecutor, PublicErrorCode,
     configuration_changes::ConfigurationChangeService,
     configuration_directory::ConfigurationDirectoryService,
@@ -27,9 +30,6 @@ use kerminal_application::{
         SettingsSnapshot, TerminalColorScheme, ThemeImportFileLoader, ToolRailToolId,
         VersionedProfile, VersionedSettings, WorkbenchLayoutSettings,
     },
-};
-use kerminal_domain::preferences::{
-    ConfigRevision, ConfigurationIssueKind, ConfigurationRecoveryState, TerminalProfile,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -490,8 +490,7 @@ pub struct PreferencesPanel {
     pub(super) configuration_sync: Option<ConfigurationSyncService>,
     pub(super) configuration_changes: Option<ConfigurationChangeService>,
     pub(super) external_protocol: Option<ExternalProtocolService>,
-    pub(super) external_protocol_status:
-        Option<kerminal_application::platform::ExternalProtocolStatus>,
+    pub(super) external_protocol_status: Option<kerminal_core::platform::ExternalProtocolStatus>,
     pub(super) external_protocol_loading: bool,
     pub(super) external_protocol_error: Option<String>,
     pub(super) external_protocol_error_is_operation: bool,
@@ -609,7 +608,7 @@ pub(crate) struct PreferencesPanelServices {
     pub(crate) configuration_directory: Option<ConfigurationDirectoryService>,
     pub(crate) mcp_runtime_available: bool,
     pub(crate) mcp_runtime:
-        Option<std::sync::Arc<dyn kerminal_application::mcp_runtime::McpRuntimeControl>>,
+        Option<std::sync::Arc<dyn kerminal_core::mcp_runtime::McpRuntimeControl>>,
     pub(crate) executor: ApplicationTaskExecutor,
 }
 

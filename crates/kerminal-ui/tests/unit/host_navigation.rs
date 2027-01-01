@@ -2,18 +2,18 @@
 //!
 //! @author kongweiguang
 
-use kerminal_application::connections::management::{
+use kerminal_core::connections::management::{
     HostAuthenticationMode, HostGroup, HostRouteSettings, ManagedHost,
 };
-use kerminal_domain::{
+use kerminal_core::model::{
     connections::{HostEndpoint, RemoteProtocol},
     identity::HostId,
     operations::{ContainerRuntime, ContainerTarget},
     preferences::{ConfigRevision, TerminalProfile},
 };
 
-use kerminal_application::preferences::VersionedProfile;
-use kerminal_application::workspace::WorkspacePinnedContainer;
+use kerminal_core::preferences::VersionedProfile;
+use kerminal_core::workspace::WorkspacePinnedContainer;
 
 use super::{
     GroupNavigationItem, HostContextMenuActions, HostNavigationEvent, HostPrimaryAction,
@@ -64,7 +64,7 @@ fn navigation_rows_leave_hover_style_to_kit_render() {
         let theme = crate::theme::ThemeTokens::for_appearance(appearance);
         for selected in [false, true] {
             let metrics = super::host_navigation_layout_metrics(
-                kerminal_application::preferences::InterfaceDensity::Compact,
+                kerminal_core::preferences::InterfaceDensity::Compact,
                 gpui_kit::px(16.),
             );
             let _ =
@@ -78,7 +78,7 @@ fn navigation_rows_leave_hover_style_to_kit_render() {
 /// @author kongweiguang
 #[test]
 fn sidebar_density_matches_main_navigation_geometry() {
-    use kerminal_application::preferences::InterfaceDensity;
+    use kerminal_core::preferences::InterfaceDensity;
 
     let compact = host_navigation_layout_metrics(InterfaceDensity::Compact, gpui_kit::px(16.));
     assert_eq!(
@@ -126,7 +126,7 @@ fn sidebar_density_matches_main_navigation_geometry() {
 /// @author kongweiguang
 #[test]
 fn sidebar_density_scales_geometry_with_interface_text() {
-    use kerminal_application::preferences::InterfaceDensity;
+    use kerminal_core::preferences::InterfaceDensity;
 
     let normal = host_navigation_layout_metrics(InterfaceDensity::Compact, gpui_kit::px(16.));
     let enlarged = host_navigation_layout_metrics(InterfaceDensity::Compact, gpui_kit::px(24.));
@@ -340,18 +340,12 @@ fn global_group_toggle_projects_saved_groups_only() {
 #[test]
 fn group_row_hit_area_does_not_increase_navigation_density() {
     for (density, expected_group_height) in [
+        (kerminal_core::preferences::InterfaceDensity::Compact, 32.0),
         (
-            kerminal_application::preferences::InterfaceDensity::Compact,
+            kerminal_core::preferences::InterfaceDensity::Comfortable,
             32.0,
         ),
-        (
-            kerminal_application::preferences::InterfaceDensity::Comfortable,
-            32.0,
-        ),
-        (
-            kerminal_application::preferences::InterfaceDensity::Spacious,
-            32.0,
-        ),
+        (kerminal_core::preferences::InterfaceDensity::Spacious, 32.0),
     ] {
         let metrics = super::host_navigation_layout_metrics(density, gpui_kit::px(16.));
         assert_eq!(metrics.group_header_height, expected_group_height);

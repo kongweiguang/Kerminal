@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use super::{CargoPackagerUpdater, finalize_install_outcome, lock_or_cancel};
-use kerminal_application::updates::{
+use kerminal_core::updates::{
     UpdateAvailability, UpdateCandidateId, UpdatePort, UpdateProgress, UpdateRecoveryId,
     UpdateRecoveryState,
 };
@@ -71,14 +71,14 @@ async fn missing_update_source_keeps_recovery_available() {
     ));
     assert!(matches!(
         adapter.check(CancellationToken::new()).await,
-        Err(kerminal_application::AppError::Unsupported { .. })
+        Err(kerminal_core::AppError::Unsupported { .. })
     ));
     let (progress, _) = watch::channel(UpdateProgress::default());
     assert!(matches!(
         adapter
             .download(UpdateCandidateId::new(), CancellationToken::new(), progress,)
             .await,
-        Err(kerminal_application::AppError::Unsupported { .. })
+        Err(kerminal_core::AppError::Unsupported { .. })
     ));
 
     let records = adapter
@@ -119,7 +119,7 @@ fn appimage_sdk_error_with_identical_target_is_retryable() {
 
     assert!(matches!(
         result.result,
-        kerminal_application::UpdateInstallResult::FailedNoEffect(_)
+        kerminal_core::UpdateInstallResult::FailedNoEffect(_)
     ));
     assert_eq!(
         appimage_snapshot(&target).expect("read retained target"),
@@ -163,7 +163,7 @@ fn malformed_appimage_archive_never_reaches_sdk_install() {
     let result = super::perform_install(plan, vec![0x1f, 0x8b, 0x08]);
     assert!(matches!(
         result.result,
-        kerminal_application::UpdateInstallResult::NotStarted(_)
+        kerminal_core::UpdateInstallResult::NotStarted(_)
     ));
     assert_eq!(
         appimage_snapshot(&target).expect("read retained target"),
@@ -194,8 +194,8 @@ fn appimage_success_requires_executable_target() {
 
     assert!(matches!(
         result.result,
-        kerminal_application::UpdateInstallResult::Installed(
-            kerminal_application::UpdateInstallDisposition::RestartRequired
+        kerminal_core::UpdateInstallResult::Installed(
+            kerminal_core::UpdateInstallDisposition::RestartRequired
         )
     ));
     fs::set_permissions(&target, fs::Permissions::from_mode(0o644))
@@ -203,14 +203,14 @@ fn appimage_success_requires_executable_target() {
     let invalid = reconcile_appimage_install::<std::io::Error>(Ok(()), &target, before);
     assert!(matches!(
         invalid.result,
-        kerminal_application::UpdateInstallResult::OutcomeUnknown(_)
+        kerminal_core::UpdateInstallResult::OutcomeUnknown(_)
     ));
 }
 
 /// When cache-path anomalies make cleanup fail, the confirmed install result must still be handed to the host for restart.
 #[test]
 fn successful_install_remains_successful_when_cache_cleanup_fails() {
-    use kerminal_application::{UpdateInstallDisposition, UpdateInstallResult};
+    use kerminal_core::{UpdateInstallDisposition, UpdateInstallResult};
 
     let root = tempfile::tempdir().expect("create isolated updater root");
     let recovery = super::super::recovery::RecoveryStore::new(root.path().join("recovery"), 1024)
@@ -251,6 +251,6 @@ fn appimage_sdk_error_after_target_change_is_unknown() {
 
     assert!(matches!(
         result.result,
-        kerminal_application::UpdateInstallResult::OutcomeUnknown(_)
+        kerminal_core::UpdateInstallResult::OutcomeUnknown(_)
     ));
 }

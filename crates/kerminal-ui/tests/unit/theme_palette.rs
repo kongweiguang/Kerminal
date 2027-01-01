@@ -3,7 +3,7 @@
 //! @author kongweiguang
 
 use gpui_kit::{Hsla, Rgba, WindowAppearance};
-use kerminal_application::preferences::{AppColorScheme, TerminalColorScheme, ThemeMode};
+use kerminal_core::preferences::{AppColorScheme, TerminalColorScheme, ThemeMode};
 use kerminal_terminal::snapshot::{TerminalPalette, TerminalRgb};
 
 use super::terminal::{contrast_ratio, relative_luminance, terminal_selection_style};

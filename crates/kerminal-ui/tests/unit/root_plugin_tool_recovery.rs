@@ -7,7 +7,7 @@ use crate::plugins::tools::{
     ToolCloseFuture, ToolContext, ToolFactory, ToolInstance, ToolPresentation, ToolScope,
 };
 use gpui_kit::{AnyView, App, Context, IntoElement, ParentElement as _, Render, Window, div};
-use kerminal_application::plugins::{
+use kerminal_core::plugins::{
     PluginDescriptor, PluginId, PluginRegistryBuilder, ToolDescriptor, ToolId,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -109,8 +109,7 @@ fn redraw_does_not_retry_failed_tool_creation(app: &mut TestAppContext) {
         window.focus(&root.read(app).focus_handle.clone(), app);
     });
     visual.run_until_parked();
-    let tool =
-        kerminal_application::preferences::ToolRailToolId::from_id("fixture.retry-tool").unwrap();
+    let tool = kerminal_core::preferences::ToolRailToolId::from_id("fixture.retry-tool").unwrap();
     visual.update(|window, app| {
         root.update(app, |root, cx| {
             // The simulation restores the opened slots, but no instances are created yet. The process does not bypass the usual creation process for these slots.

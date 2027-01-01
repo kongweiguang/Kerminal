@@ -13,13 +13,13 @@ use super::{
     forward_topology_arrow, localized_text, missing_forward_recovery_action,
 };
 use gpui_kit::assets::IconName;
-use kerminal_application::PublicErrorCode;
-use kerminal_application::operations::ManagedPortForwardSnapshot;
-use kerminal_domain::identity::HostId;
-use kerminal_domain::operations::{
+use kerminal_core::PublicErrorCode;
+use kerminal_core::model::identity::HostId;
+use kerminal_core::model::operations::{
     ForwardEndpoint, ForwardKind, ForwardState, PortForward, PortForwardConfig, ProxyApplyScope,
     ProxyProtocol,
 };
+use kerminal_core::operations::ManagedPortForwardSnapshot;
 
 /// Use the saved name as the visible host tag; if there is no name or only an ID, fallback to a
 /// neutral description, and remove the existing SSH display prefix. This is only used for testing

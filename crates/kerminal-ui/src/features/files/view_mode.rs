@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use kerminal_domain::files::FileEntryKind;
+use kerminal_core::model::files::FileEntryKind;
 
 /// The list shares file endpoints and transmission queues with the lazy tree, without copying any business state data.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

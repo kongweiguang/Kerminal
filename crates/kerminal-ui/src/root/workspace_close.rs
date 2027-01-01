@@ -5,18 +5,16 @@
 use gpui_kit::{
     AppContext as _, Context, FocusHandle, SharedString, Window, component::WindowExt as _,
 };
-use kerminal_application::platform::external_launch::ExternalTargetLease;
-use kerminal_application::sessions::{
-    DEFAULT_SESSION_CLOSE_BUDGET, SessionDeadline, UiSessionBinding,
-};
-use kerminal_application::transfers::{TransferOrigin, TransferService};
-use kerminal_application::workspace::WorkspaceSessionTab;
-use kerminal_domain::{
+use kerminal_core::model::{
     files::FileEndpoint,
     identity::{PaneId, SessionId, TabId},
     sessions::{SessionOwner, SessionTarget, TerminalSize},
     workspace::TerminalLayoutNode,
 };
+use kerminal_core::platform::external_launch::ExternalTargetLease;
+use kerminal_core::sessions::{DEFAULT_SESSION_CLOSE_BUDGET, SessionDeadline, UiSessionBinding};
+use kerminal_core::transfers::{TransferOrigin, TransferService};
+use kerminal_core::workspace::WorkspaceSessionTab;
 use tokio_util::sync::CancellationToken;
 
 /// The resource descriptor retains the persistent identity of the pane/tab. The source of the queue is verified separately from the descriptor.
@@ -191,7 +189,7 @@ async fn query_transfer_close_blockers(
     transfers: &TransferService,
     targets: &[TransferCloseTarget],
     cancellation: &CancellationToken,
-) -> kerminal_application::AppResult<Vec<TransferCloseTarget>> {
+) -> kerminal_core::AppResult<Vec<TransferCloseTarget>> {
     let mut blockers = Vec::new();
     for target in targets {
         if transfers
@@ -219,7 +217,7 @@ fn should_start_transfer_close_guard(
 ///
 /// @author kongweiguang
 fn transfer_close_guard_decision(
-    result: kerminal_application::AppResult<Vec<TransferCloseTarget>>,
+    result: kerminal_core::AppResult<Vec<TransferCloseTarget>>,
 ) -> TransferCloseGuardDecision {
     match result {
         Ok(blockers) if blockers.is_empty() => TransferCloseGuardDecision::Allow,
@@ -233,7 +231,7 @@ fn transfer_close_guard_decision(
 enum TransferCloseGuardDecision {
     Allow,
     Blocked(Vec<TransferCloseTarget>),
-    QueryFailed(kerminal_application::AppError),
+    QueryFailed(kerminal_core::AppError),
 }
 
 use kerminal_terminal::snapshot::RenderSnapshot;
@@ -2008,7 +2006,7 @@ impl RootView {
     fn finish_transfer_close_guard(
         &mut self,
         generation: u64,
-        result: kerminal_application::AppResult<Vec<TransferCloseTarget>>,
+        result: kerminal_core::AppResult<Vec<TransferCloseTarget>>,
         window: Option<&mut Window>,
         cx: &mut Context<RootView>,
     ) {
@@ -2162,7 +2160,7 @@ impl RootView {
     ///
     /// @author kongweiguang
     fn reveal_sftp_tool_if_needed(&mut self, window: &mut Window, cx: &mut Context<RootView>) {
-        let tool = kerminal_application::preferences::ToolRailToolId::Sftp;
+        let tool = kerminal_core::preferences::ToolRailToolId::Sftp;
         if self.tool_rail_state.attached_tool() != Some(tool) {
             self.activate_tool_rail_panel_from_shortcut(tool, window, cx);
         }
@@ -4931,10 +4929,8 @@ impl RootView {
                 .terminal_tabs
                 .iter()
                 .find_map(|tab| match tab {
-                    kerminal_application::workspace::WorkspaceSessionTab::Terminal {
-                        id,
-                        layout,
-                        ..
+                    kerminal_core::workspace::WorkspaceSessionTab::Terminal {
+                        id, layout, ..
                     } if id == tab_id => Some(layout.clone()),
                     _ => None,
                 })

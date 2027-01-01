@@ -14,8 +14,8 @@ use gpui_kit::{
     App, Bounds, Entity, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, Window, point,
     size,
 };
-use kerminal_application::preferences::TerminalRightClickBehavior;
-use kerminal_application::sessions::UiSessionBinding;
+use kerminal_core::preferences::TerminalRightClickBehavior;
+use kerminal_core::sessions::UiSessionBinding;
 use kerminal_terminal::input::{
     InputModifiers, TerminalInputEvent, TerminalMouseAction, TerminalMouseButton,
     TerminalMouseEvent,

@@ -56,7 +56,7 @@ impl RootView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         self.open_plugin_page("commands", window, cx)
     }
 
@@ -67,7 +67,7 @@ impl RootView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         self.move_snippets_host(
             crate::features::commands::SnippetHostMoveRequested::ToolRail,
             window,
@@ -82,7 +82,7 @@ impl RootView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         self.move_snippets_host(
             crate::features::commands::SnippetHostMoveRequested::Center,
             window,
@@ -170,16 +170,16 @@ impl RootView {
         type_id: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let panel = self
             .connections_panel
             .clone()
-            .ok_or_else(|| kerminal_application::AppError::not_found("连接面板不可用"))?;
+            .ok_or_else(|| kerminal_core::AppError::not_found("连接面板不可用"))?;
         panel.update(cx, |panel, cx| {
             panel.acceptance_activate_plugin_form(type_id, window, cx)
         });
         if !self.prepare_connection_editor_modal(window, cx) {
-            return Err(kerminal_application::AppError::conflict("连接编辑器未打开"));
+            return Err(kerminal_core::AppError::conflict("连接编辑器未打开"));
         }
         Ok(())
     }
@@ -206,11 +206,11 @@ impl RootView {
         value: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let panel = self
             .connections_panel
             .clone()
-            .ok_or_else(|| kerminal_application::AppError::not_found("连接面板不可用"))?;
+            .ok_or_else(|| kerminal_core::AppError::not_found("连接面板不可用"))?;
         panel.update(cx, |panel, cx| {
             panel.acceptance_plugin_form_set_field(path, value, window, cx)
         })
@@ -222,11 +222,11 @@ impl RootView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let panel = self
             .connections_panel
             .clone()
-            .ok_or_else(|| kerminal_application::AppError::not_found("连接面板不可用"))?;
+            .ok_or_else(|| kerminal_core::AppError::not_found("连接面板不可用"))?;
         panel.update(cx, |panel, cx| {
             panel.acceptance_plugin_form_test(window, cx)
         });
@@ -239,11 +239,11 @@ impl RootView {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> kerminal_application::AppResult<()> {
+    ) -> kerminal_core::AppResult<()> {
         let panel = self
             .connections_panel
             .clone()
-            .ok_or_else(|| kerminal_application::AppError::not_found("连接面板不可用"))?;
+            .ok_or_else(|| kerminal_core::AppError::not_found("连接面板不可用"))?;
         panel.update(cx, |panel, cx| {
             panel.acceptance_plugin_form_save(window, cx)
         });

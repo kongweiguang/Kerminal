@@ -9,11 +9,11 @@ use std::{
     time::Duration,
 };
 
-use kerminal_application::{
+use kerminal_core::model::sessions::{SerialDisplayOptions, SerialLineControl, SerialLineEnding};
+use kerminal_core::{
     AppError, AppResult,
     sessions::{SessionOpenCleanupOwner, SessionTransport},
 };
-use kerminal_domain::sessions::{SerialDisplayOptions, SerialLineControl, SerialLineEnding};
 use kerminal_session::connections::serial::{
     apply_line_ending, format_hex_dump, parse_hex_payload, prepend_line_timestamps,
 };
