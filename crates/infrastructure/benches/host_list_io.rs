@@ -22,8 +22,10 @@ use std::{
 use kerminal_application::connections::management::{
     HostManagementRepository, HostManagementService,
 };
+use kerminal_application::preferences::{ProfileRepository, SettingsRepository};
 use kerminal_infrastructure::{
-    configuration::ConfigurationStore, connections::management::HostConfigurationRepository,
+    configuration::ConfigurationStore, configuration_changes::ConfigurationChangeWatcher,
+    connections::management::HostConfigurationRepository,
 };
 use tempfile::tempdir;
 
@@ -150,24 +152,73 @@ fn report(scale: usize, label: &str, samples: &[Duration]) {
     );
 }
 
-/// 单一入口覆盖 10/100/500 台主机的单列表、串行链和目录快照；初始化与建文件不计时。
+/// 单独计时分组读取，验证内存索引同样覆盖 `load_groups`。
+async fn measure_groups(
+    repository: &HostConfigurationRepository,
+    iterations: usize,
+) -> Vec<Duration> {
+    let mut samples = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let started = Instant::now();
+        let groups = repository.load_groups().await.expect("读取主机分组");
+        assert!(groups.groups.is_empty(), "基准根默认无分组");
+        timed(&mut samples, started);
+    }
+    samples
+}
+
+/// 单独计时 profile 列表读取，验证内存索引覆盖 `list_profiles`。
+async fn measure_profiles(store: &ConfigurationStore, iterations: usize) -> Vec<Duration> {
+    let mut samples = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let started = Instant::now();
+        let profiles = store.list_profiles().await.expect("读取 profile 列表");
+        assert!(profiles.is_empty(), "基准根默认无 profile");
+        timed(&mut samples, started);
+    }
+    samples
+}
+
+/// 单独计时设置读取，验证内存索引覆盖 `load_settings`。
+async fn measure_settings(store: &ConfigurationStore, iterations: usize) -> Vec<Duration> {
+    let mut samples = Vec::with_capacity(iterations);
+    for _ in 0..iterations {
+        let started = Instant::now();
+        let settings = store.load_settings().await.expect("读取设置");
+        assert!(settings.revision.is_none(), "基准根默认无 settings.toml");
+        timed(&mut samples, started);
+    }
+    samples
+}
+
+/// 覆盖 10/100/500/5,000 台主机的冷扫盘与热内存索引（含 watcher 活跃模式）对照基准。
 ///
 /// 保留断言是为了避免基准在错误结果上给出漂亮数字；任何列表分类或条数异常都会
 /// 直接终止运行，不会静默产出不可比较的样本。
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() {
-    for scale in [10usize, 100, 500] {
+    for scale in [10usize, 100, 500, 5_000] {
         let root = tempdir().expect("创建隔离配置根");
         seed_hosts(root.path(), scale);
         let store = ConfigurationStore::initialize(root.path()).expect("初始化隔离配置仓储");
-        let repository = HostConfigurationRepository::new(store);
+        let mut watcher = ConfigurationChangeWatcher::start(store.clone()).expect("启动配置监听");
+        let repository = HostConfigurationRepository::new(store.clone());
         let service = HostManagementService::new(Arc::new(repository.clone()));
 
-        // 预热一次，避免把首次读取的元数据缓存成本计入稳态样本。
-        let _ = repository.list_hosts().await.expect("预热远程列表");
-        let _ = repository.list_local_hosts().await.expect("预热本地列表");
-        let _ = service.list_plugin_hosts().await.expect("预热扩展列表");
-        let _ = service.list_catalog().await.expect("预热目录快照");
+        // 冷启动首次目录扫盘 + 单轮解码耗时，作为索引热路径的对照基准。
+        let cold_started = Instant::now();
+        let cold_catalog = service.list_catalog().await.expect("冷启动读取主机目录");
+        assert_eq!(
+            cold_catalog.hosts.len(),
+            scale,
+            "冷启动远程列表条数必须保持完整"
+        );
+        report(scale, "cold_catalog", &[cold_started.elapsed()]);
+
+        // 预热其余槽位。
+        let _ = repository.load_groups().await.expect("预热分组");
+        let _ = store.list_profiles().await.expect("预热 profile");
+        let _ = store.load_settings().await.expect("预热设置");
 
         let remote = measure_remote(&repository, scale, ITERATIONS).await;
         report(scale, "remote", &remote);
@@ -177,5 +228,17 @@ async fn main() {
         report(scale, "serial_remote_plugin_local", &chain);
         let catalog = measure_catalog(&service, scale, ITERATIONS).await;
         report(scale, "catalog", &catalog);
+        let groups = measure_groups(&repository, ITERATIONS).await;
+        report(scale, "groups", &groups);
+        let profiles = measure_profiles(&store, ITERATIONS).await;
+        report(scale, "profiles", &profiles);
+        let settings = measure_settings(&store, ITERATIONS).await;
+        report(scale, "settings", &settings);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        watcher
+            .shutdown_until(deadline)
+            .await
+            .expect("关闭基准配置监听");
     }
 }

@@ -183,23 +183,12 @@ impl HostConfigurationRepository {
         })
     }
 
-    /// 列表逐项校验外部编辑；只有合法文档才能参与任一目录投影。
-    ///
-    /// 原始文档复用与远程/本地列表相同的单次锁内快照，插件 codec 仍在锁外执行，
-    /// 避免按文件重复获取跨进程锁，同时保持未知提供方和坏文档的原有分类。
+    /// 列表逐项校验外部编辑；命中写穿内存索引时直接返回扩展主机投影。
     ///
     /// @author kongweiguang
     pub(super) async fn list_plugin_host_records(&self) -> AppResult<Vec<PluginHost>> {
-        let snapshot = self.host_document_snapshot().await?;
-        let mut hosts = Vec::with_capacity(snapshot.len());
-        for (id, document) in snapshot {
-            self.store
-                .validate_host_document(id.as_str(), &document.source)?;
-            if Self::document_is_plugin(&document)? {
-                hosts.push(self.decode_plugin_host(document, &id)?);
-            }
-        }
-        Ok(hosts)
+        let cached = self.cached_host_catalog().await?;
+        Ok(cached.plugin_hosts.clone())
     }
 
     /// 以主机 ID 精确回读，其他类型不会被解释为扩展主机。

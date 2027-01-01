@@ -88,27 +88,12 @@ impl HostConfigurationRepository {
         })
     }
 
-    /// 同一目录中任何损坏条目都必须显式失败，不能把损坏远程主机伪装成空列表。
-    ///
-    /// 与远程列表共用一次锁内快照：本地投影只做锁外筛选，避免每份文档重复获取
-    /// 跨进程存储锁，同时保留远程/插件条目的原有校验顺序。
+    /// 同一目录中任何损坏条目都必须显式失败；命中内存索引时直接返回本地投影。
     ///
     /// @author kongweiguang
     pub(super) async fn list_local_host_records(&self) -> AppResult<Vec<ManagedLocalHost>> {
-        let snapshot = self.host_document_snapshot().await?;
-        let mut hosts = Vec::with_capacity(snapshot.len());
-        for (id, document) in snapshot {
-            self.store
-                .validate_host_document(id.as_str(), &document.source)?;
-            if Self::document_is_local(&document)? {
-                hosts.push(Self::decode_local_host(document, &id)?);
-            } else if Self::document_is_plugin(&document)? {
-                self.decode_plugin_host(document, &id)?;
-            } else {
-                Self::decode_host(document, &id)?;
-            }
-        }
-        Ok(hosts)
+        let cached = self.cached_host_catalog().await?;
+        Ok(cached.local_hosts.clone())
     }
 
     /// 按主机 ID 分流本地和远程文档，远程条目不能被本地启动路径误用。

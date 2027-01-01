@@ -15,7 +15,7 @@ use kerminal_application::{AppError, AppResult};
 use notify::event::{AccessKind, AccessMode};
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
-use crate::configuration::ConfigurationStore;
+use crate::configuration::{ConfigurationStore, WatcherRegistration};
 
 const EVENT_QUEUE_CAPACITY: usize = 256;
 const DEBOUNCE_WINDOW: Duration = Duration::from_millis(120);
@@ -31,6 +31,7 @@ pub struct ConfigurationChangeWatcher {
     stop: Arc<AtomicBool>,
     watcher: Option<RecommendedWatcher>,
     worker: Option<JoinHandle<()>>,
+    _registration: WatcherRegistration,
 }
 
 impl ConfigurationChangeWatcher {
@@ -59,6 +60,7 @@ impl ConfigurationChangeWatcher {
             .watch(&root, RecursiveMode::Recursive)
             .map_err(|source| AppError::infrastructure_with_source("无法监听配置目录", source))?;
 
+        let registration = configuration.register_watcher();
         let worker_stop = Arc::clone(&stop);
         let worker_overflow = Arc::clone(&overflowed);
         let worker = thread::Builder::new()
@@ -81,6 +83,7 @@ impl ConfigurationChangeWatcher {
             stop,
             watcher: Some(watcher),
             worker: Some(worker),
+            _registration: registration,
         })
     }
 
@@ -253,7 +256,8 @@ fn is_relevant_path(relative: &Path, full_rescan: &mut bool) -> bool {
         .collect::<Vec<_>>();
     match components.as_slice() {
         ["settings.toml"] | ["hosts", "groups.toml"] => true,
-        [".storage-transactions", "profile-default.json"] => true,
+        [".storage-transactions", "profile-default.json"]
+        | [".storage-transactions", "host-group.json"] => true,
         [directory] if is_configuration_directory(directory) => {
             *full_rescan = true;
             true

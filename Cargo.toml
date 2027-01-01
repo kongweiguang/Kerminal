@@ -54,6 +54,7 @@ kerminal-mcp = { path = "crates/kerminal-mcp", version = "0.4.29" }
 
 async-trait = "0.1"
 anyhow = "1"
+arc-swap = "=1.9.2"
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 alacritty_terminal = "0.26"
 axum = "0.8"
@@ -61,6 +62,7 @@ base64 = "0.23"
 chacha20poly1305 = "=0.11.0"
 cargo_packager_updater = { package = "cargo-packager-updater", version = "=0.2.3" }
 chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
+criterion = "=0.8.2"
 dirs = "7"
 fast-socks5 = "=1.0.0"
 getrandom = "=0.4.3"
@@ -96,6 +98,7 @@ gpui_kit = { package = "gpui-kit", version = "=1.2.0" }
 gpui = { package = "gpui", version = "=0.3.0" }
 keyring = "=4.2.0"
 libc = "0.2"
+parking_lot = "=0.12.5"
 portable-pty = "=0.9.0"
 percent-encoding = "=2.3.2"
 process-wrap = { version = "=10.0.2", default-features = false, features = ["std", "tokio1", "job-object", "creation-flags", "kill-on-drop", "process-group"] }
@@ -104,6 +107,7 @@ rfd = { version = "=0.18.0", default-features = false, features = ["xdg-portal"]
 rmcp = "=3.12.0"
 rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "=2.2.0"
+rustc-hash = "=2.1.3"
 single_application = { package = "single-application", version = "=0.1.1", features = ["tokio"] }
 socket2 = "=0.6.5"
 tokio-socks = "=0.5.3"
@@ -119,6 +123,7 @@ sysinfo = "=0.40.4"
 tar = "=0.4.46"
 tempfile = "=3.27.0"
 sha2 = "0.11"
+smallvec = "=1.16.3"
 toml = "1.2"
 thiserror = "=2.0.21"
 tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }

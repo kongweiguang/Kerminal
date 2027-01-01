@@ -90,6 +90,7 @@ impl ConfigurationStore {
                     ProfileDefaultRecoveryFailure { original, recovery },
                 ));
             }
+            self.inner.index.invalidate_profiles();
         }
         self.get_profile_document_unlocked(id)?
             .ok_or_else(|| AppError::not_found("终端 profile 不存在"))

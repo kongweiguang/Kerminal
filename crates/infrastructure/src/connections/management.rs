@@ -381,38 +381,58 @@ impl HostConfigurationRepository {
         })
     }
 
-    /// 在一个阻塞任务和一次共享锁内枚举并读取全部主机原始文档。
+    /// 读出 `hosts/` 目录的 mtime 供无活跃 watcher 模式下廉价检测外部增删/重命名。
+    fn hosts_dir_modified_at(root: &Path) -> Option<std::time::SystemTime> {
+        fs::symlink_metadata(root.join("hosts"))
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+    }
+
+    /// 读取或构建写穿内存主机目录缓存；命中时跳过跨进程锁、目录遍历与 TOML 解析。
     ///
-    /// 逐文件调用 `read` 会重复获取跨进程 `StorageLock`，每次都要发布 owner 元数据、
-    /// 同步目录并复核清理。把枚举和原始字节读取放在同一锁域可减少开销，并在协作
-    /// 写入之间取得一致视图。校验和解码留在锁外，避免占用写入通道做 TOML 解析。
+    /// - 活跃 watcher 期间直接信任事件驱动的增量失效；
+    /// - 无 watcher 时做一次轻量 `.storage-transactions` 与 `hosts/` mtime 检查，兼顾独立测试中的外部增删。
+    /// - 任何损坏文档或未完成事务都不会写入缓存，确保修复后下一次查询立即可见。
     ///
     /// @author kongweiguang
-    async fn host_document_snapshot(&self) -> AppResult<Vec<(HostId, ConfigDocument)>> {
+    pub(super) async fn cached_host_catalog(
+        &self,
+    ) -> AppResult<Arc<crate::configuration::CachedHostCatalog>> {
+        self.store.ensure_transactions_absent_fast()?;
+        let has_watcher = self.store.has_active_watcher();
+        if let Some(cached) = self.store.cached_hosts() {
+            let fresh = if has_watcher && cached.cached_with_watcher {
+                true
+            } else {
+                let current_mtime = Self::hosts_dir_modified_at(&self.root);
+                current_mtime == cached.directory_modified
+            };
+            if fresh {
+                return Ok(cached);
+            }
+        }
+
         let repository = self.clone();
-        task::spawn_blocking(move || repository.host_document_snapshot_locked())
+        task::spawn_blocking(move || repository.rebuild_host_catalog_index(has_watcher))
             .await
             .map_err(|source| {
                 AppError::infrastructure_with_source("主机目录扫描任务意外终止", source)
             })?
     }
 
-    /// 锁内只收集原始文档；任一文件缺失或读取失败仍按原语义显式报冲突。
-    ///
-    /// 空目录也必须先通过事务门禁：此时没有单文件读取可以顺带检查 journal，
-    /// 不能把并发的未完成分组事务误报成空列表。门禁只在快照开始时执行一次；
-    /// 协作写入受同一把锁约束，锁内不会再创建事务，逐文件重查无法覆盖不遵守锁的
-    /// 外部写入（它们也可能在最后一次检查后出现）。外部编辑仍由逐文档 validator
-    /// 和 revision 校验暴露。
-    ///
-    /// @author kongweiguang
-    fn host_document_snapshot_locked(&self) -> AppResult<Vec<(HostId, ConfigDocument)>> {
+    /// 在单次共享锁内枚举并单轮解码全部主机文档，成功后原子替换写穿缓存。
+    fn rebuild_host_catalog_index(
+        &self,
+        has_watcher: bool,
+    ) -> AppResult<Arc<crate::configuration::CachedHostCatalog>> {
         let storage = self.store.storage_coordinator();
         let lock = storage.lock().map_err(|source| {
             AppError::infrastructure_with_source("无法锁定主机配置目录", source)
         })?;
         self.store.ensure_host_documents_readable_locked(&lock)?;
-        let ids = enumerate_host_ids(&self.root.join("hosts"))?;
+        let hosts_dir = self.root.join("hosts");
+        let directory_modified = Self::hosts_dir_modified_at(&self.root);
+        let ids = enumerate_host_ids(&hosts_dir)?;
         let mut documents = Vec::with_capacity(ids.len());
         for id in ids {
             let document = self
@@ -421,7 +441,37 @@ impl HostConfigurationRepository {
                 .ok_or_else(|| AppError::conflict("主机目录在读取期间发生变化，请刷新后重试"))?;
             documents.push((id, document));
         }
-        Ok(documents)
+        drop(lock);
+
+        let mut catalog = HostCatalog::default();
+        for (id, document) in documents {
+            self.store
+                .validate_host_document(id.as_str(), &document.source)?;
+            // 仅解析一次协议字段决定类型分发，避免原先对同一文件反复解析 3-5 次 TOML。
+            let value = toml::from_str::<toml::Value>(&document.source).map_err(corrupt_host)?;
+            let protocol = value
+                .get("protocol")
+                .and_then(toml::Value::as_str)
+                .ok_or_else(|| AppError::configuration_corrupt("主机配置"))?;
+            if protocol == "local" {
+                catalog
+                    .local_hosts
+                    .push(Self::decode_local_host(document, &id)?);
+            } else if !matches!(protocol, "ssh" | "sftp" | "rdp" | "telnet" | "serial") {
+                catalog
+                    .plugin_hosts
+                    .push(self.decode_plugin_host(document, &id)?);
+            } else {
+                catalog.hosts.push(Self::decode_host(document, &id)?);
+            }
+        }
+        let cached = Arc::new(crate::configuration::CachedHostCatalog::from_catalog(
+            catalog,
+            directory_modified,
+            has_watcher,
+        ));
+        self.store.set_cached_hosts(Arc::clone(&cached));
+        Ok(cached)
     }
 
     /// 编辑 TOML 前读取现有文档，并验证调用方提交的精确 CAS revision。
@@ -460,54 +510,20 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(())
     }
 
-    /// 完整返回所有普通 schema v3 主机；任一条目损坏都整体失败，避免误报为缺失。
-    ///
-    /// 原始文档在同一次锁内批量取得，解码仍在锁外逐条执行，保持原有错误与分类语义。
+    /// 完整返回所有普通 schema v3 主机；命中内存索引时直接返回，任一条目损坏均整体失败。
     ///
     /// @author kongweiguang
     async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        let snapshot = self.host_document_snapshot().await?;
-        let mut hosts = Vec::with_capacity(snapshot.len());
-        for (id, document) in snapshot {
-            self.store
-                .validate_host_document(id.as_str(), &document.source)?;
-            if Self::document_is_local(&document)? {
-                Self::decode_local_host(document, &id)?;
-            } else if Self::document_is_plugin(&document)? {
-                self.decode_plugin_host(document, &id)?;
-            } else {
-                hosts.push(Self::decode_host(document, &id)?);
-            }
-        }
-        Ok(hosts)
+        let cached = self.cached_host_catalog().await?;
+        Ok(cached.hosts.clone())
     }
 
-    /// 侧栏一次加载共用目录的远程、扩展与本地投影。
-    ///
-    /// 与三次独立列表不同，这里每个文档只读取一次，校验与解析只发生一轮，再按原有
-    /// 协议分类写入对应列表；不再让三类列表各自完整扫描同一目录三次。排序和失败
-    /// 语义由应用层沿用原方法，仓储不改变可见顺序。
+    /// 侧栏一次加载共用目录的远程、扩展与本地投影；热路径直接从写穿内存索引返回。
     ///
     /// @author kongweiguang
     async fn list_catalog(&self) -> AppResult<HostCatalog> {
-        let snapshot = self.host_document_snapshot().await?;
-        let mut catalog = HostCatalog::default();
-        for (id, document) in snapshot {
-            self.store
-                .validate_host_document(id.as_str(), &document.source)?;
-            if Self::document_is_local(&document)? {
-                catalog
-                    .local_hosts
-                    .push(Self::decode_local_host(document, &id)?);
-            } else if Self::document_is_plugin(&document)? {
-                catalog
-                    .plugin_hosts
-                    .push(self.decode_plugin_host(document, &id)?);
-            } else {
-                catalog.hosts.push(Self::decode_host(document, &id)?);
-            }
-        }
-        Ok(catalog)
+        let cached = self.cached_host_catalog().await?;
+        Ok(cached.catalog.clone())
     }
 
     /// 按稳定 ID 读取主机，文件路径推导留在基础设施边界。
@@ -781,20 +797,28 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(host)
     }
 
-    /// 读取完整分组文档；文件缺失代表空目录，不为读取而合成写入。
+    /// 读取完整分组文档；优先命中写穿内存索引，文件缺失代表空目录。
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
+        self.store.ensure_transactions_absent_fast()?;
+        if let Some(cached) = self.store.cached_groups() {
+            return Ok((*cached).clone());
+        }
         let Some(document) = self
             .configuration
             .read(ConfigDocumentPath::HostGroups)
             .await?
         else {
-            return Ok(HostGroupSnapshot::default());
+            let empty = HostGroupSnapshot::default();
+            self.store.set_cached_groups(Arc::new(empty.clone()));
+            return Ok(empty);
         };
         let groups = parse_groups(&document.source)?;
-        Ok(HostGroupSnapshot {
+        let snapshot = HostGroupSnapshot {
             groups,
             revision: Some(document.revision),
-        })
+        };
+        self.store.set_cached_groups(Arc::new(snapshot.clone()));
+        Ok(snapshot)
     }
 
     /// 以整文件 CAS 新建或重命名分组，同时保留其他分组条目。

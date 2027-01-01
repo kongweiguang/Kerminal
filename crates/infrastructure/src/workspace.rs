@@ -2,8 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
@@ -13,13 +12,11 @@ use kerminal_application::workspace::{
 };
 use kerminal_application::{AppError, AppResult};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use tokio::task;
 use tokio_util::sync::CancellationToken;
 
-use crate::storage::{
-    AtomicCommitError, CommitMode, StorageCoordinator, commit_staged_file_with_replace_retry,
-};
+use crate::configuration::toml_store;
+use crate::storage::{CommitMode, StorageCoordinator};
 
 const SESSION_RELATIVE_PATH: &str = "workspace/session.json";
 
@@ -223,124 +220,46 @@ fn commit_mode_for_expected(
     }
 }
 
-/// 将完整 staging 文件交给共享平台原语提交，统一保持 no-clobber、替换与目录同步语义。
+/// 将完整 staging 文件交给共享 `toml_store` 原子提交原语，统一保持 no-clobber、替换与 1175 窄重试语义。
 fn stage_and_commit(
     destination: &Path,
     bytes: &[u8],
     cancellation: &CancellationToken,
     before_commit: impl Fn() -> AppResult<CommitMode>,
 ) -> AppResult<()> {
-    let parent = destination
-        .parent()
-        .ok_or_else(|| AppError::invalid("工作区 session 路径无效"))?;
-    fs::create_dir_all(parent)
-        .map_err(|source| AppError::infrastructure_with_source("创建工作区目录失败", source))?;
-    let mut temp_name = destination
-        .file_name()
-        .ok_or_else(|| AppError::invalid("工作区 session 路径无效"))?
-        .to_os_string();
-    temp_name.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
-    let temp_path = parent.join(temp_name);
-    let result = (|| {
-        #[cfg(unix)]
-        let mut file = {
-            use std::os::unix::fs::OpenOptionsExt;
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temp_path)
-        }
-        .map_err(|source| AppError::infrastructure_with_source("创建工作区暂存文件失败", source))?;
-        #[cfg(not(unix))]
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)
-            .map_err(|source| {
-                AppError::infrastructure_with_source("创建工作区暂存文件失败", source)
-            })?;
-
-        file.write_all(bytes).map_err(|source| {
-            AppError::infrastructure_with_source("写入工作区暂存文件失败", source)
-        })?;
-        file.sync_all().map_err(|source| {
-            AppError::infrastructure_with_source("同步工作区暂存文件失败", source)
-        })?;
-        drop(file);
-        let mode = before_commit()?;
-        // 在原子替换调用前最后检查取消；之后必须等待完整 commit receipt 或 unknown。
-        if cancellation.is_cancelled() {
-            return Err(AppError::cancelled("工作区写入已在提交前取消"));
-        }
-        commit_staged_file_with_replace_retry(&temp_path, destination, mode, bytes, || {
-            // 复用提交前的同一 CAS 闭包：等待后紧贴提交重新读回并确认目标仍是原 revision；
-            // 读回或复核无法确定时返回 false，让首个未知结果走既有回读恢复。
-            before_commit().is_ok_and(|retried| retried == mode)
-        })
-        .map_err(|source| match source {
-            AtomicCommitError::NotCommitted(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound
-                ) =>
-            {
-                AppError::conflict("工作区 session 文件状态已变化，请重新读取后保存")
-                    .with_source(error)
+    toml_store::atomic_write_bytes(
+        destination,
+        bytes,
+        toml_store::AtomicWriteOptions {
+            replace_retry: true,
+            verify_unknown_by_readback: false,
+            owner_only_permissions: true,
+        },
+        || {
+            let mode = before_commit()?;
+            // 在原子替换调用前最后检查取消；之后必须等待完整 commit receipt 或 unknown。
+            if cancellation.is_cancelled() {
+                return Err(AppError::cancelled("工作区写入已在提交前取消"));
             }
-            AtomicCommitError::NotCommitted(error) => {
-                AppError::infrastructure_with_source("提交工作区 session 失败", error)
-            }
-            AtomicCommitError::CommitUnknown(error) => AppError::outcome_unknown_with_source(
-                "工作区 session 提交结果未知，请重新读取",
-                error,
-            ),
-        })
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
-    result
+            Ok(mode)
+        },
+        "工作区 session",
+    )
 }
 
 /// 读取普通文件并跟随目标 symlink，保持现行 workspace 配置路径可读语义。
 fn read_regular_file_following_symlink(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let link_metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let metadata = if link_metadata.file_type().is_symlink() {
-        fs::metadata(path)?
-    } else {
-        link_metadata
-    };
-    if !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "workspace session target is not a regular file",
-        ));
-    }
-    fs::read(path).map(Some)
+    toml_store::read_regular_file_bytes(path, None, true)
 }
 
 /// 写入时只拒绝最终路径 symlink，不收紧父目录 symlink 的既有用法。
 fn final_path_is_symlink(path: &Path) -> io::Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => Ok(metadata.file_type().is_symlink()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    }
+    toml_store::final_path_is_symlink(path)
 }
 
 /// Revision 绑定实际文件字节，保留 comments/空白不参与解码造成的内容差异。
 fn revision_for_bytes(bytes: &[u8]) -> WorkspaceSessionRevision {
-    let digest = Sha256::digest(bytes);
-    let value = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    WorkspaceSessionRevision::new(value)
+    WorkspaceSessionRevision::new(toml_store::sha256_hex(bytes))
 }
 
 /// 将不可展示的 workspace 格式错误留在应用安全码下，不向 UI 暴露原始 JSON 字段。

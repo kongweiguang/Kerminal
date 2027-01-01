@@ -1029,56 +1029,14 @@ pub(crate) fn build_conflict_copy_entity(
 fn write_journal_file(root: &Path, bytes: &[u8]) -> AppResult<()> {
     ensure_no_symlink_ancestors(root, SYNC_APPLY_JOURNAL_REL)?;
     let journal_abs = root.join(SYNC_APPLY_JOURNAL_REL);
-    if let Some(parent) = journal_abs.parent() {
-        fs::create_dir_all(parent).map_err(|source| {
-            AppError::infrastructure_with_source("创建事务日志目录失败", source)
-        })?;
-    }
     ensure_no_symlink_ancestors(root, SYNC_APPLY_JOURNAL_REL)?;
-    let staged_rel = format!("{}.{}.tmp", SYNC_APPLY_JOURNAL_REL, Uuid::new_v4());
-    let staged = root.join(&staged_rel);
-    let write_res = (|| -> io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged)?;
-        io::Write::write_all(&mut file, bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(source) = write_res {
-        if fs::remove_file(&staged).is_err() {
-            // 临时日志文件可能未创建或已被清理，不覆盖原始写入错误。
-        }
-        return Err(AppError::infrastructure_with_source(
-            "写入同步恢复日志失败",
-            source,
-        ));
-    }
-    let mode = if journal_abs.exists() {
-        CommitMode::ReplaceExisting
-    } else {
-        CommitMode::CreateNew
-    };
-    match commit_staged_file(&staged, &journal_abs, mode) {
-        Ok(()) => Ok(()),
-        Err(AtomicCommitError::NotCommitted(source)) => {
-            if fs::remove_file(&staged).is_err() {
-                // 日志未提交，残留临时文件不参与恢复读取。
-            }
-            Err(AppError::infrastructure_with_source(
-                "提交同步恢复日志失败",
-                source,
-            ))
-        }
-        Err(AtomicCommitError::CommitUnknown(source)) => match fs::read(&journal_abs) {
-            Ok(written) if written == bytes => Ok(()),
-            _ => Err(AppError::outcome_unknown_with_source(
-                "提交同步恢复日志结果未知",
-                source,
-            )),
-        },
-    }
+    crate::configuration::toml_store::atomic_write_simple(
+        &journal_abs,
+        bytes,
+        true,
+        true,
+        "同步恢复日志",
+    )
 }
 
 fn scan_toml_directory(

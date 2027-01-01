@@ -17,12 +17,10 @@ use chacha20poly1305::{
 };
 use kerminal_application::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
-    configuration_sync::crypto::sha256_hex,
-    storage::{AtomicCommitError, CommitMode, commit_staged_file},
+    configuration::toml_store, configuration_sync::crypto::sha256_hex, storage::CommitMode,
     vault::VaultStore,
 };
 
@@ -208,66 +206,34 @@ impl LocalSyncSecretStore {
         frame.extend_from_slice(&nonce);
         frame.extend_from_slice(&ciphertext);
 
-        let dir = self.root.join("secrets");
-        fs::create_dir_all(&dir)
-            .map_err(|source| AppError::infrastructure_with_source("创建凭据目录失败", source))?;
         let destination = self.encrypted_file_path();
-        let exists = match fs::symlink_metadata(&destination) {
-            Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
-                return Err(AppError::conflict("同步凭据文件路径不安全"));
-            }
-            Ok(_) => true,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(source) => {
-                return Err(AppError::infrastructure_with_source(
+        toml_store::atomic_write_bytes_with_hook(
+            &destination,
+            &frame,
+            toml_store::AtomicWriteOptions {
+                replace_retry: false,
+                verify_unknown_by_readback: true,
+                owner_only_permissions: true,
+            },
+            |staged| {
+                // 提交前即施加 Unix 0600 / Windows SID DACL，避免密文文件出现短暂过宽权限窗口。
+                let _ = VaultStore::apply_owner_only_permissions(staged);
+            },
+            || match fs::symlink_metadata(&destination) {
+                Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
+                    Err(AppError::conflict("同步凭据文件路径不安全"))
+                }
+                Ok(_) => Ok(CommitMode::ReplaceExisting),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(CommitMode::CreateNew),
+                Err(source) => Err(AppError::infrastructure_with_source(
                     "检查本机同步凭据路径失败",
-                    source,
-                ));
-            }
-        };
-        let staged = dir.join(format!(".sync-secrets.{}.tmp", Uuid::new_v4()));
-        let write_res = (|| -> io::Result<()> {
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&staged)?;
-            io::Write::write_all(&mut file, &frame)?;
-            file.sync_all()?;
-            Ok(())
-        })();
-        if let Err(source) = write_res {
-            let _ = fs::remove_file(&staged);
-            return Err(AppError::infrastructure_with_source(
-                "暂存本机同步凭据文件失败",
-                source,
-            ));
-        }
-        let _ = VaultStore::apply_owner_only_permissions(&staged);
-        let mode = if exists {
-            CommitMode::ReplaceExisting
-        } else {
-            CommitMode::CreateNew
-        };
-        match commit_staged_file(&staged, &destination, mode) {
-            Ok(()) => {
-                let _ = VaultStore::apply_owner_only_permissions(&destination);
-                Ok(())
-            }
-            Err(AtomicCommitError::NotCommitted(source)) => {
-                let _ = fs::remove_file(&staged);
-                Err(AppError::infrastructure_with_source(
-                    "提交本机同步凭据文件失败",
-                    source,
-                ))
-            }
-            Err(AtomicCommitError::CommitUnknown(source)) => match fs::read(&destination) {
-                Ok(actual) if actual == frame => Ok(()),
-                _ => Err(AppError::outcome_unknown_with_source(
-                    "提交本机同步凭据结果未知",
                     source,
                 )),
             },
-        }
+            "本机同步凭据",
+        )?;
+        let _ = VaultStore::apply_owner_only_permissions(&destination);
+        Ok(())
     }
 
     fn remove_encrypted_file(&self) -> AppResult<()> {

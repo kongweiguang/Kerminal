@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsStr;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -27,25 +27,25 @@ use kerminal_domain::preferences::{
     ConfigurationMode, ConfigurationRecoveryState, TerminalProfile,
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tokio::sync::broadcast;
 use tokio::task;
 
-use crate::storage::{
-    AtomicCommitError, CommitMode, StorageCoordinator, StorageLock, commit_staged_file,
-};
+use crate::storage::{CommitMode, StorageCoordinator, StorageLock};
 
 mod host_group_transaction;
 mod host_types;
+pub(crate) mod index;
 mod local_host_recovery;
 mod plugin_settings;
 mod profile_default_transaction;
 mod settings;
 pub mod theme_import_fs;
+pub(crate) mod toml_store;
 mod validation;
 
 pub(crate) use host_types::ensure_builtin_types;
 pub use host_types::host_configuration_catalog;
+pub(crate) use index::{CachedHostCatalog, WatcherRegistration};
 
 pub(crate) const CONFIG_GUIDE_MARKER_PREFIX: &str =
     "<!-- kerminal-generated-config-guide revision=";
@@ -63,6 +63,7 @@ struct ConfigurationStoreInner {
     guide_status: ConfigurationGuideStatus,
     storage: StorageCoordinator,
     host_types: Arc<HostConfigurationCatalog>,
+    index: Arc<index::ConfigurationIndex>,
 }
 
 /// 用户数据根不可用时返回启动错误；源错误保留给桌面启动诊断，文案不含绝对路径。
@@ -172,6 +173,7 @@ impl ConfigurationStore {
                 guide_status,
                 storage,
                 host_types,
+                index: Arc::new(index::ConfigurationIndex::new()),
             }),
         })
     }
@@ -211,6 +213,72 @@ impl ConfigurationStore {
     /// 暴露同一个已解析根目录，供 vault、SQLite 与其它文件 adapter 共用路径布局。
     pub fn root(&self) -> &Path {
         &self.inner.root
+    }
+
+    /// 登记一个活跃的 `ConfigurationChangeWatcher`，使其生命周期内信任事件驱动失效。
+    pub(crate) fn register_watcher(&self) -> WatcherRegistration {
+        self.inner.index.register_watcher()
+    }
+
+    /// 返回当前是否已有活跃 `ConfigurationChangeWatcher`。
+    pub(crate) fn has_active_watcher(&self) -> bool {
+        self.inner.index.has_active_watcher()
+    }
+
+    /// 在热读路径快速确认未完成事务目录不存在；目录存在时回落到精确 journal 校验。
+    pub(crate) fn ensure_transactions_absent_fast(&self) -> AppResult<()> {
+        if self.has_active_watcher() && self.recovery_state().mode == ConfigurationMode::ReadWrite {
+            return Ok(());
+        }
+        let dir = self.inner.root.join(".storage-transactions");
+        match fs::symlink_metadata(&dir) {
+            Ok(_) => self.ensure_configuration_transactions_absent(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(source) => Err(AppError::infrastructure_with_source(
+                "检查配置事务目录失败",
+                source,
+            )),
+        }
+    }
+
+    /// 读取写穿内存索引中的主机目录缓存。
+    pub(crate) fn cached_hosts(&self) -> Option<Arc<CachedHostCatalog>> {
+        self.inner.index.get_hosts()
+    }
+
+    /// 写入已完整校验的主机目录快照。
+    pub(crate) fn set_cached_hosts(&self, catalog: Arc<CachedHostCatalog>) {
+        self.inner.index.set_hosts(catalog);
+    }
+
+    /// 读取写穿内存索引中的主机分组快照；无活跃 watcher 时核对 `hosts/groups.toml` 元数据戳。
+    pub(crate) fn cached_groups(
+        &self,
+    ) -> Option<Arc<kerminal_application::connections::management::HostGroupSnapshot>> {
+        let entry = self.inner.index.get_groups()?;
+        let fresh = (self.has_active_watcher() && entry.cached_with_watcher)
+            || index::EntryStamp::read(&self.inner.root.join("hosts/groups.toml")) == entry.stamp;
+        fresh.then(|| Arc::clone(&entry.value))
+    }
+
+    /// 写穿更新主机分组快照。
+    pub(crate) fn set_cached_groups(
+        &self,
+        groups: Arc<kerminal_application::connections::management::HostGroupSnapshot>,
+    ) {
+        let has_watcher = self.has_active_watcher();
+        let stamp = index::EntryStamp::read(&self.inner.root.join("hosts/groups.toml"));
+        self.inner.index.set_groups(groups, stamp, has_watcher);
+    }
+
+    /// 精确失效主机目录缓存。
+    pub(crate) fn invalidate_hosts_index(&self) {
+        self.inner.index.invalidate_hosts();
+    }
+
+    /// 精确失效分组缓存。
+    pub(crate) fn invalidate_groups_index(&self) {
+        self.inner.index.invalidate_groups();
     }
 
     /// 返回安全可展示的启动恢复状态，不泄露原始 TOML、字段值或根目录绝对路径。
@@ -268,6 +336,14 @@ impl ConfigurationStore {
             .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
         if !recovery.issues.is_empty() {
             recovery.mode = ConfigurationMode::ReadOnlyRecovery;
+        }
+        // 在释放锁前按变更路径失效内存索引，确保后续查询绝不读取已过期的快照。
+        if recovery.mode == ConfigurationMode::ReadOnlyRecovery {
+            self.inner.index.invalidate_all();
+        } else {
+            self.inner
+                .index
+                .invalidate_paths(&changed_paths, full_rescan_required);
         }
         let snapshot = recovery.clone();
         match self.inner.recovery.write() {
@@ -401,16 +477,6 @@ impl ConfigurationStore {
             revision: revision_for(&source),
             source,
         }))
-    }
-
-    /// 只解码启动恢复态允许列出的 profile；坏文件由恢复报告定位，不以临时默认值覆盖。
-    fn list_profiles_document(&self) -> AppResult<Vec<TerminalProfile>> {
-        let _lock =
-            self.inner.storage.lock().map_err(|source| {
-                AppError::infrastructure_with_source("无法锁定配置存储", source)
-            })?;
-        self.ensure_configuration_transactions_absent()?;
-        self.list_profiles_document_unlocked()
     }
 
     /// 在调用方持有共享锁时枚举 profile 文件，提供同一事务中的一致视图。
@@ -630,6 +696,7 @@ impl ConfigurationStore {
         }
         let source = updated.to_string();
         let revision = self.write_document(path, source, expected_revision)?;
+        self.inner.index.invalidate_profiles();
         let profile = payload.into_profile();
         Ok(VersionedProfile { profile, revision })
     }
@@ -662,10 +729,12 @@ impl ConfigurationStore {
         }
         fs::remove_file(path)
             .map_err(|source| AppError::infrastructure_with_source("删除 profile 失败", source))?;
+        self.inner.index.invalidate_profiles();
         Ok(true)
     }
 
-    /// 校验快照与打开时 revision，在原 TOML 上 patch 后交回配置根的原子写入门禁。
+    /// 校验快照与打开时 revision，通过统一 `VersionedTomlStore<SettingsSnapshot, _>`
+    /// 在原 TOML 上保留式 patch 并以原子 CAS 提交，同时写穿更新内存索引。
     fn save_settings_document(
         &self,
         settings: SettingsSnapshot,
@@ -673,22 +742,33 @@ impl ConfigurationStore {
     ) -> AppResult<VersionedSettings> {
         self.ensure_writable()?;
         let settings = settings.validated()?;
-        let current = self.read_document(ConfigDocumentPath::Settings)?;
-        match (expected_revision.as_ref(), current.as_ref()) {
-            (None, None) => {}
-            (Some(expected), Some(document)) if expected == &document.revision => {}
-            _ => return Err(AppError::conflict("设置已被其它操作修改，请重新读取后保存")),
-        }
-        let source = settings::patch_settings_document(
-            current.as_ref().map(|document| document.source.as_str()),
+        let _lock =
+            self.inner.storage.lock().map_err(|source| {
+                AppError::infrastructure_with_source("无法锁定配置存储", source)
+            })?;
+        self.ensure_writable()?;
+        self.ensure_configuration_transactions_absent()?;
+        let store = toml_store::VersionedTomlStore::new(
+            &self.inner.root,
+            SettingsTomlCodec,
+            toml_store::AtomicWriteOptions::default(),
+            "设置",
+        );
+        let revision = store.save(
+            Path::new("settings.toml"),
             &settings,
+            expected_revision.as_ref(),
         )?;
-        let revision =
-            self.write_document(ConfigDocumentPath::Settings, source, expected_revision)?;
-        Ok(VersionedSettings {
+        let versioned = VersionedSettings {
             settings,
             revision: Some(revision),
-        })
+        };
+        let has_watcher = self.has_active_watcher();
+        let stamp = index::EntryStamp::read(&self.inner.root.join("settings.toml"));
+        self.inner
+            .index
+            .set_settings(Arc::new(versioned.clone()), stamp, has_watcher);
+        Ok(versioned)
     }
 
     /// 主机分组归属与 CAS 在同一存储锁内复核，避免并发删除分组后写出悬空引用。
@@ -775,6 +855,13 @@ impl ConfigurationStore {
                 _ => Err(AppError::conflict("配置已被其它操作修改，请重新读取后保存")),
             }
         })?;
+        match &path {
+            ConfigDocumentPath::Settings => self.inner.index.invalidate_settings(),
+            ConfigDocumentPath::HostGroups => self.inner.index.invalidate_groups(),
+            ConfigDocumentPath::Host(_) => self.inner.index.invalidate_hosts(),
+            ConfigDocumentPath::Profile(_) => self.inner.index.invalidate_profiles(),
+            _ => self.inner.index.invalidate_all(),
+        }
         Ok(revision_for(&source))
     }
 }
@@ -793,24 +880,46 @@ impl ConfigurationChangeRepository for ConfigurationStore {
 
 #[async_trait::async_trait]
 impl SettingsRepository for ConfigurationStore {
-    /// 把文件读取、revision 计算和 TOML 解码放在同一阻塞池任务中完成。
+    /// 把文件读取、revision 计算和 TOML 解码放在同一阻塞池任务中完成；命中内存索引时直接返回。
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
+        if self.ensure_transactions_absent_fast().is_ok()
+            && let Some(entry) = self.inner.index.get_settings()
+        {
+            let fresh = (self.has_active_watcher() && entry.cached_with_watcher)
+                || index::EntryStamp::read(&self.inner.root.join("settings.toml")) == entry.stamp;
+            if fresh {
+                return Ok((*entry.value).clone());
+            }
+        }
         let store = self.clone();
         task::spawn_blocking(move || {
-            let Some(document) = store.read_document(ConfigDocumentPath::Settings)? else {
-                return Ok(VersionedSettings {
+            let _lock = store.inner.storage.lock().map_err(|source| {
+                AppError::infrastructure_with_source("无法锁定配置存储", source)
+            })?;
+            store.ensure_configuration_transactions_absent()?;
+            let toml_store = toml_store::VersionedTomlStore::new(
+                &store.inner.root,
+                SettingsTomlCodec,
+                toml_store::AtomicWriteOptions::default(),
+                "设置",
+            );
+            let stamp = index::EntryStamp::read(&store.inner.root.join("settings.toml"));
+            let has_watcher = store.has_active_watcher();
+            let versioned = match toml_store.load(Path::new("settings.toml"))? {
+                None => VersionedSettings {
                     settings: SettingsSnapshot::default(),
                     revision: None,
-                });
+                },
+                Some(document) => VersionedSettings {
+                    settings: document.value.validated()?,
+                    revision: Some(document.revision),
+                },
             };
-            validation::validate_document(&document.path, &document.source)
-                .map_err(|source| AppError::configuration_corrupt("设置").with_source(source))?;
-            let settings = settings::decode_settings(&document.source)
-                .map_err(|source| AppError::configuration_corrupt("设置").with_source(source))?;
-            Ok(VersionedSettings {
-                settings: settings.validated()?,
-                revision: Some(document.revision),
-            })
+            store
+                .inner
+                .index
+                .set_settings(Arc::new(versioned.clone()), stamp, has_watcher);
+            Ok(versioned)
         })
         .await
         .map_err(|source| AppError::infrastructure_with_source("读取设置任务意外终止", source))?
@@ -866,24 +975,64 @@ impl ConfigurationRepository for ConfigurationStore {
 
 #[async_trait::async_trait]
 impl ProfileRepository for ConfigurationStore {
-    /// 在 Tokio 阻塞池扫描 schema 1 profile，保持 UI 不接触磁盘格式与平台 shell 规则。
+    /// 优先从写穿内存索引返回已校验的 profile 列表；未命中时在阻塞池扫描并回填。
     async fn list_profiles(&self) -> AppResult<Vec<TerminalProfile>> {
+        if self.ensure_transactions_absent_fast().is_ok()
+            && let Some(entry) = self.inner.index.get_profiles()
+        {
+            let fresh = (self.has_active_watcher() && entry.cached_with_watcher)
+                || index::EntryStamp::read(&self.inner.root.join("profiles")) == entry.stamp;
+            if fresh {
+                return Ok(entry
+                    .value
+                    .iter()
+                    .map(|item| item.profile.clone())
+                    .collect());
+            }
+        }
         let store = self.clone();
-        task::spawn_blocking(move || store.list_profiles_document())
-            .await
-            .map_err(|source| {
-                AppError::infrastructure_with_source("读取 profile 任务意外终止", source)
-            })?
+        task::spawn_blocking(move || {
+            let stamp = index::EntryStamp::read(&store.inner.root.join("profiles"));
+            let has_watcher = store.has_active_watcher();
+            let versioned = store.list_versioned_profiles_document()?;
+            store
+                .inner
+                .index
+                .set_profiles(Arc::new(versioned.clone()), stamp, has_watcher);
+            Ok(versioned.into_iter().map(|entry| entry.profile).collect())
+        })
+        .await
+        .map_err(|source| {
+            AppError::infrastructure_with_source("读取 profile 任务意外终止", source)
+        })?
     }
 
-    /// 返回配置页所需的 profile/revision 对，阻塞扫描放到 Tokio 专用阻塞池执行。
+    /// 返回配置页所需的 profile/revision 对；命中内存索引时免除重复扫盘。
     async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
+        if self.ensure_transactions_absent_fast().is_ok()
+            && let Some(entry) = self.inner.index.get_profiles()
+        {
+            let fresh = (self.has_active_watcher() && entry.cached_with_watcher)
+                || index::EntryStamp::read(&self.inner.root.join("profiles")) == entry.stamp;
+            if fresh {
+                return Ok((*entry.value).clone());
+            }
+        }
         let store = self.clone();
-        task::spawn_blocking(move || store.list_versioned_profiles_document())
-            .await
-            .map_err(|source| {
-                AppError::infrastructure_with_source("读取 profile 列表任务意外终止", source)
-            })?
+        task::spawn_blocking(move || {
+            let stamp = index::EntryStamp::read(&store.inner.root.join("profiles"));
+            let has_watcher = store.has_active_watcher();
+            let versioned = store.list_versioned_profiles_document()?;
+            store
+                .inner
+                .index
+                .set_profiles(Arc::new(versioned.clone()), stamp, has_watcher);
+            Ok(versioned)
+        })
+        .await
+        .map_err(|source| {
+            AppError::infrastructure_with_source("读取 profile 列表任务意外终止", source)
+        })?
     }
 
     /// 通过应用 ID 映射读取 profile，绝不让调用方传入任意相对路径。
@@ -1079,50 +1228,29 @@ pub(crate) fn managed_config_guide() -> Vec<u8> {
 /// @author kongweiguang
 pub(crate) fn config_guide_digest(source: &str) -> String {
     let normalized = source.replace("\r\n", "\n").replace('\r', "\n");
-    let digest = Sha256::digest(normalized.as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    toml_store::sha256_hex(normalized.as_bytes())
 }
 
 /// 通过同目录 staging + CreateNew 播种指南，竞争创建时不覆盖先到的用户文件。
 fn create_config_guide(root: &Path, destination: &Path) -> ConfigurationGuideStatus {
     let content = managed_config_guide();
-    match commit_config_guide(root, destination, &content, CommitMode::CreateNew) {
+    let _ = root;
+    match toml_store::atomic_write_bytes(
+        destination,
+        &content,
+        toml_store::AtomicWriteOptions {
+            owner_only_permissions: false,
+            ..Default::default()
+        },
+        || Ok(CommitMode::CreateNew),
+        "配置指南",
+    ) {
         Ok(()) => ConfigurationGuideStatus::Created,
-        Err(AtomicCommitError::NotCommitted(error))
-            if error.kind() == io::ErrorKind::AlreadyExists =>
-        {
+        Err(error) if error.public_code() == kerminal_application::PublicErrorCode::Conflict => {
             ConfigurationGuideStatus::UserModified
         }
-        Err(AtomicCommitError::NotCommitted(_) | AtomicCommitError::CommitUnknown(_)) => {
-            ConfigurationGuideStatus::Unavailable
-        }
+        Err(_) => ConfigurationGuideStatus::Unavailable,
     }
-}
-
-/// 完整写入并同步同目录 staging 文件，再由统一平台原语实施 no-clobber 或原子替换。
-fn commit_config_guide(
-    root: &Path,
-    destination: &Path,
-    content: &[u8],
-    mode: CommitMode,
-) -> Result<(), AtomicCommitError> {
-    let staging = root.join(format!(".kerminal-config-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staging)
-            .map_err(AtomicCommitError::NotCommitted)?;
-        file.write_all(content)
-            .map_err(AtomicCommitError::NotCommitted)?;
-        file.sync_all().map_err(AtomicCommitError::NotCommitted)?;
-        drop(file);
-        commit_staged_file(&staging, destination, mode)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&staging);
-    }
-    result
 }
 
 /// 将受限文档 ID 转成固定配置相对路径，并拒绝任何逃逸组件。
@@ -1188,23 +1316,9 @@ pub(crate) fn validate_current_configuration_document_with_host_types(
 
 /// 读取配置文件时遵循旧工作区的链接语义；破损链接仍作为不可读错误暴露。
 fn read_configuration_file(path: &Path) -> io::Result<Option<String>> {
-    let link_metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
+    let Some(bytes) = toml_store::read_regular_file_bytes(path, None, true)? else {
+        return Ok(None);
     };
-    let metadata = if link_metadata.file_type().is_symlink() {
-        fs::metadata(path)?
-    } else {
-        link_metadata
-    };
-    if !metadata.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "configuration target must be a regular file",
-        ));
-    }
-    let bytes = fs::read(path)?;
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|source| io::Error::new(io::ErrorKind::InvalidData, source))
@@ -1212,9 +1326,7 @@ fn read_configuration_file(path: &Path) -> io::Result<Option<String>> {
 
 /// 以内容字节计算 revision，避免 TOML 重新序列化丢失注释或未知字段后误判冲突。
 fn revision_for(source: &str) -> ConfigRevision {
-    let digest = Sha256::digest(source.as_bytes());
-    let hex = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    ConfigRevision::from_sha256(hex)
+    toml_store::revision_for_bytes(source.as_bytes())
 }
 
 /// 把扫描失败压缩成不带绝对路径的相对恢复项。
@@ -1272,81 +1384,47 @@ fn atomic_replace(
     before_commit: impl FnOnce() -> AppResult<CommitMode>,
 ) -> AppResult<()> {
     let path = root.join(relative);
-    let parent = path
-        .parent()
-        .ok_or_else(|| AppError::invalid("配置文档路径无效"))?;
-    fs::create_dir_all(parent)
-        .map_err(|source| AppError::infrastructure_with_source("创建配置目录失败", source))?;
-
-    let mut temp_name = path
-        .file_name()
-        .ok_or_else(|| AppError::invalid("配置文档路径无效"))?
-        .to_os_string();
-    temp_name.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
-    let temp_path = parent.join(temp_name);
-    let write_result = (|| -> AppResult<()> {
-        #[cfg(unix)]
-        let mut temp_file = {
-            use std::os::unix::fs::OpenOptionsExt;
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temp_path)
-        }
-        .map_err(|source| AppError::infrastructure_with_source("创建配置暂存文件失败", source))?;
-        #[cfg(not(unix))]
-        let mut temp_file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)
-            .map_err(|source| {
-                AppError::infrastructure_with_source("创建配置暂存文件失败", source)
-            })?;
-
-        use std::io::Write;
-        temp_file.write_all(contents).map_err(|source| {
-            AppError::infrastructure_with_source("写入配置暂存文件失败", source)
-        })?;
-        temp_file.sync_all().map_err(|source| {
-            AppError::infrastructure_with_source("同步配置暂存文件失败", source)
-        })?;
-        drop(temp_file);
-        let mode = before_commit()?;
-        commit_staged_file(&temp_path, &path, mode).map_err(|error| match error {
-            AtomicCommitError::NotCommitted(source) => {
-                if final_path_is_symlink(&path).unwrap_or(false) {
-                    AppError::conflict("符号链接配置可以读取，但不能通过编辑器覆盖")
-                        .with_source(source)
-                } else if matches!(
-                    source.kind(),
-                    io::ErrorKind::AlreadyExists | io::ErrorKind::NotFound
-                ) {
-                    AppError::conflict("配置文件状态已变化，请重新读取后保存").with_source(source)
-                } else {
-                    AppError::infrastructure_with_source("原子保存配置文档失败", source)
-                }
-            }
-            AtomicCommitError::CommitUnknown(source) => {
-                AppError::outcome_unknown_with_source("配置保存结果未知，请重新读取后确认", source)
-            }
-        })?;
-        Ok(())
-    })();
-    if write_result.as_ref().is_err_and(|error| {
-        error.public_code() != kerminal_application::PublicErrorCode::OutcomeUnknown
-    }) {
-        let _ = fs::remove_file(&temp_path);
-    }
-    write_result
+    let before_commit = std::cell::RefCell::new(Some(before_commit));
+    toml_store::atomic_write_bytes(
+        &path,
+        contents,
+        toml_store::AtomicWriteOptions::default(),
+        || {
+            let callback = before_commit
+                .borrow_mut()
+                .take()
+                .ok_or_else(|| AppError::infrastructure("原子提交前置检查重复执行"))?;
+            callback()
+        },
+        "配置文档",
+    )
 }
 
 /// 仅识别最终文件名上的链接，父目录链接仍按当前工作区的路径用法正常读取和写入。
 fn final_path_is_symlink(path: &Path) -> io::Result<bool> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) => Ok(metadata.file_type().is_symlink()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+    toml_store::final_path_is_symlink(path)
+}
+
+/// `settings.toml` 对应的 `VersionedTomlStore` 编解码器，复用统一 schema 校验与保留式 patch。
+struct SettingsTomlCodec;
+
+impl toml_store::TomlDocumentCodec<SettingsSnapshot> for SettingsTomlCodec {
+    /// 先执行统一文档 validator，再解码为应用层设置快照。
+    fn decode(&self, _relative: &Path, source: &str) -> AppResult<SettingsSnapshot> {
+        validation::validate_document(&ConfigDocumentPath::Settings, source)
+            .map_err(|source| AppError::configuration_corrupt("设置").with_source(source))?;
+        settings::decode_settings(source)
+            .map_err(|source| AppError::configuration_corrupt("设置").with_source(source))
+    }
+
+    /// 复用保留未知字段与注释的 patch 逻辑生成写回文本。
+    fn encode(
+        &self,
+        _relative: &Path,
+        existing: Option<&str>,
+        value: &SettingsSnapshot,
+    ) -> AppResult<String> {
+        settings::patch_settings_document(existing, value)
     }
 }
 

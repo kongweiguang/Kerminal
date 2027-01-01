@@ -106,7 +106,10 @@ impl ConfigurationStore {
         }
 
         match remove_file_with_parent_sync(&absolute) {
-            Ok(()) => Ok(true),
+            Ok(()) => {
+                self.invalidate_hosts_index();
+                Ok(true)
+            }
             Err(AtomicCommitError::NotCommitted(source))
                 if source.kind() == io::ErrorKind::NotFound =>
             {
@@ -239,6 +242,8 @@ impl ConfigurationStore {
         if remove_host_group_journal(&self.inner.root).is_err() {
             mark_recovery_required(self, HOST_GROUP_JOURNAL);
         }
+        self.invalidate_hosts_index();
+        self.invalidate_groups_index();
         Ok(HostGroupTransactionResult {
             groups: ConfigDocument {
                 path: ConfigDocumentPath::HostGroups,
@@ -351,6 +356,8 @@ impl ConfigurationStore {
         if remove_host_group_journal(&self.inner.root).is_err() {
             mark_recovery_required(self, HOST_GROUP_JOURNAL);
         }
+        self.invalidate_hosts_index();
+        self.invalidate_groups_index();
         Ok(HostGroupCascadeTransactionResult {
             groups: ConfigDocument {
                 path: ConfigDocumentPath::HostGroups,

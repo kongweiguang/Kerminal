@@ -230,28 +230,22 @@ fn read_recovery_document(root: &Path) -> AppResult<Option<LocalHostSaveRecovery
         }
     }
     let path = root.join(RECOVERY_PATH);
-    let metadata = match fs::symlink_metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => {
-            return Err(AppError::infrastructure_with_source(
-                "检查本地主机恢复记录失败",
-                source,
-            ));
+    let Some(bytes) = crate::configuration::toml_store::read_regular_file_bytes(
+        &path,
+        Some(MAX_RECOVERY_BYTES),
+        false,
+    )
+    .map_err(|source| match source.kind() {
+        io::ErrorKind::InvalidInput
+        | io::ErrorKind::InvalidData
+        | io::ErrorKind::PermissionDenied => {
+            AppError::configuration_corrupt("本地主机恢复记录无效")
         }
+        _ => AppError::infrastructure_with_source("读取本地主机恢复记录失败", source),
+    })?
+    else {
+        return Ok(None);
     };
-    if metadata.file_type().is_symlink()
-        || !metadata.is_file()
-        || metadata.len() > MAX_RECOVERY_BYTES
-    {
-        return Err(AppError::configuration_corrupt("本地主机恢复记录无效"));
-    }
-    let bytes = fs::read(&path).map_err(|source| {
-        AppError::infrastructure_with_source("读取本地主机恢复记录失败", source)
-    })?;
-    if bytes.len() as u64 > MAX_RECOVERY_BYTES {
-        return Err(AppError::configuration_corrupt("本地主机恢复记录无效"));
-    }
     let document: RecoveryDocument = serde_json::from_slice(&bytes)
         .map_err(|_| AppError::configuration_corrupt("本地主机恢复记录无效"))?;
     if document.schema_version != 1 {

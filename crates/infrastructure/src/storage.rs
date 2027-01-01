@@ -2,11 +2,12 @@
 //!
 //! @author kongweiguang
 
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -30,6 +31,79 @@ const WINDOWS_LOCK_SENTINEL_OFFSET_HIGH: u32 = 0x4000_0000;
 pub(crate) struct RootLease {
     // 关闭句柄即释放 OS 租约；无需另一套可能失败的 unlock 协议。
     _file: File,
+}
+
+/// 进程内按数据根路径共享的条件变量槽位，消除同进程多协调器竞争时的盲目轮询睡眠。
+struct RootWaitSlot {
+    generation: Mutex<u64>,
+    condvar: Condvar,
+}
+
+impl RootWaitSlot {
+    /// 新建唤醒槽位；代数单调递增，避免释放通知在等待前丢失。
+    fn new() -> Self {
+        Self {
+            generation: Mutex::new(0),
+            condvar: Condvar::new(),
+        }
+    }
+
+    /// 记录当前代数快照，用于后续带截止时间的条件等待。
+    fn current_generation(&self) -> u64 {
+        match self.generation.lock() {
+            Ok(guard) => *guard,
+            Err(poisoned) => *poisoned.into_inner(),
+        }
+    }
+
+    /// 唤醒所有等待同一数据根锁释放的本进程线程。
+    fn notify_all(&self) {
+        let mut guard = match self.generation.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = guard.wrapping_add(1);
+        self.condvar.notify_all();
+    }
+
+    /// 等待代数变化或达到超时；即使通知来自外部进程未触发，也能按有界退避重新探测。
+    fn wait_until_changed_or_timeout(&self, seen_generation: u64, timeout: Duration) {
+        let guard = match self.generation.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if *guard != seen_generation {
+            return;
+        }
+        let _ = self.condvar.wait_timeout(guard, timeout);
+    }
+}
+
+/// 获取指定数据根对应的进程内唤醒槽位；槽位数量只随本进程打开过的根数增长。
+fn root_wait_slot(root: &Path) -> Arc<RootWaitSlot> {
+    static SLOTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<RootWaitSlot>>>> = OnceLock::new();
+    let key = canonical_root_identity(root).unwrap_or_else(|_| root.to_path_buf());
+    let slots = SLOTS.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let mut map = match slots.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    Arc::clone(
+        map.entry(key)
+            .or_insert_with(|| Arc::new(RootWaitSlot::new())),
+    )
+}
+
+/// RAII 唤醒守卫；必须作为 `StorageLock` 最后一个字段声明，确保 OS 锁与租约完全释放后才通知。
+struct RootLockNotifier {
+    slot: Arc<RootWaitSlot>,
+}
+
+impl Drop for RootLockNotifier {
+    /// 锁、租约和进程互斥全部释放后再广播唤醒，减少等待线程无谓的二次抢锁。
+    fn drop(&mut self) {
+        self.slot.notify_all();
+    }
 }
 
 /// 多个持久化 adapter 共用一个锁文件，避免配置、vault 与数据库迁移互相踩写。
@@ -89,13 +163,21 @@ impl StorageCoordinator {
         // 回收与发布还会让锁路径短暂进入 Windows delete-pending，其他协调器此时按名打开
         // 会收到 ERROR_ACCESS_DENIED；这类瞬时冲突单独计数，耗尽后原样返回，避免把真实
         // 权限或磁盘故障伪装成 Locked。
-        let mut contention_attempts = 0;
-        let mut transient_attempts = 0;
+        let wait_slot = root_wait_slot(self.root());
+        let mut contention_attempts = 0u32;
+        let mut transient_attempts = 0u32;
+        let contention_deadline = Instant::now() + Duration::from_secs(1);
         let file = loop {
+            let seen_generation = wait_slot.current_generation();
             match ensure_safe_lock_path(&path) {
                 Ok(()) => {}
                 Err(StorageLockError::Io(error)) if is_transient_path_conflict(&error) => {
-                    retry_transient_lock_conflict(&mut transient_attempts, error)?;
+                    retry_transient_lock_conflict(
+                        &wait_slot,
+                        seen_generation,
+                        &mut transient_attempts,
+                        error,
+                    )?;
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -107,19 +189,34 @@ impl StorageCoordinator {
                         StaleLockRecovery::Acquired(file) => break file,
                         StaleLockRecovery::Retry => continue,
                         StaleLockRecovery::RetryTransient(error) => {
-                            retry_transient_lock_conflict(&mut transient_attempts, error)?;
+                            retry_transient_lock_conflict(
+                                &wait_slot,
+                                seen_generation,
+                                &mut transient_attempts,
+                                error,
+                            )?;
                         }
                         StaleLockRecovery::Locked => {
                             contention_attempts += 1;
-                            if contention_attempts >= 100 {
+                            let now = Instant::now();
+                            if contention_attempts >= 100 || now >= contention_deadline {
                                 return Err(StorageLockError::Locked);
                             }
-                            std::thread::sleep(Duration::from_millis(10));
+                            let backoff_ms = (1u64 << contention_attempts.min(4)).min(16);
+                            let timeout = contention_deadline
+                                .saturating_duration_since(now)
+                                .min(Duration::from_millis(backoff_ms));
+                            wait_slot.wait_until_changed_or_timeout(seen_generation, timeout);
                         }
                     }
                 }
                 Err(error) if is_transient_path_conflict(&error) => {
-                    retry_transient_lock_conflict(&mut transient_attempts, error)?;
+                    retry_transient_lock_conflict(
+                        &wait_slot,
+                        seen_generation,
+                        &mut transient_attempts,
+                        error,
+                    )?;
                 }
                 Err(error) => return Err(StorageLockError::Io(error)),
             }
@@ -139,6 +236,8 @@ impl StorageCoordinator {
             _process_guard: process_guard,
             path,
             nonce: owner.nonce,
+            // 放在最后字段：Drop 顺序保证先释放 OS 锁、租约和进程互斥，再唤醒等待者。
+            _notifier: RootLockNotifier { slot: wait_slot },
         })
     }
 }
@@ -366,12 +465,13 @@ fn acquire_root_lease(root: &Path, shared: bool) -> Result<RootLease, StorageLoc
 
 /// 持有期间阻止本进程与其他使用同一锁文件的进程执行存储写事务。
 pub struct StorageLock<'a> {
-    // 先声明 OS 锁句柄，Drop 体完成后先释放跨进程锁，再释放根外租约和进程锁。
+    // 先声明 OS 锁句柄，Drop 体完成后按顺序释放跨进程锁、根外租约和进程锁，最后唤醒同进程等待者。
     file: LockedStorageFile,
     _root_lease: Option<RootLease>,
     _process_guard: MutexGuard<'a, ()>,
     path: PathBuf,
     nonce: String,
+    _notifier: RootLockNotifier,
 }
 
 impl Drop for StorageLock<'_> {
@@ -696,20 +796,24 @@ enum TargetPidStatus {
 /// 在 sysinfo 快照未列出 PID 时进行有限的系统探测，未知结果保持锁定以避免误删活 owner。
 #[cfg(windows)]
 fn probe_target_pid(pid: u32) -> TargetPidStatus {
-    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+    use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     // SAFETY: OpenProcess 只获取有限查询权限的句柄；成功后立即关闭，不读写目标进程。
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
-        return classify_windows_open_process_error(unsafe { GetLastError() });
+        let error_code = io::Error::last_os_error()
+            .raw_os_error()
+            .and_then(|code| u32::try_from(code).ok())
+            .unwrap_or(0);
+        return classify_windows_open_process_error(error_code);
     }
 
     // SAFETY: 该句柄刚由 OpenProcess 返回且只在本函数内使用。
     if unsafe { CloseHandle(handle) } == 0 {
         tracing::warn!(
             event = "storage_lock_pid_probe_close_failed",
-            os_error_code = unsafe { GetLastError() },
+            os_error_code = io::Error::last_os_error().raw_os_error(),
         );
     }
     TargetPidStatus::Running
@@ -809,8 +913,10 @@ fn is_transient_path_conflict(error: &io::Error) -> bool {
     }
 }
 
-/// 对瞬时路径竞争做有界退避；耗尽后返回原始 I/O 错误，避免把真实故障伪装成锁竞争。
+/// 对瞬时路径竞争做有界条件等待退避；耗尽后返回原始 I/O 错误，避免把真实故障伪装成锁竞争。
 fn retry_transient_lock_conflict(
+    wait_slot: &RootWaitSlot,
+    seen_generation: u64,
     attempts: &mut u32,
     error: io::Error,
 ) -> Result<(), StorageLockError> {
@@ -819,7 +925,9 @@ fn retry_transient_lock_conflict(
     if *attempts >= MAX_TRANSIENT_ATTEMPTS {
         return Err(StorageLockError::Io(error));
     }
-    std::thread::sleep(Duration::from_millis(1));
+    // 同进程锁释放会立刻唤醒条件变量；跨进程 delete-pending 则按 1ms–4ms 短退避重试。
+    let backoff_ms = (1u64 << (*attempts).saturating_sub(1).min(2)).min(4);
+    wait_slot.wait_until_changed_or_timeout(seen_generation, Duration::from_millis(backoff_ms));
     Ok(())
 }
 
@@ -1244,7 +1352,7 @@ pub(crate) fn commit_staged_file_with_replace_retry(
             expected_staged,
             revalidate,
             commit_staged_file,
-            wait_for_replace_retry,
+            || wait_for_replace_retry(destination),
         )
     }
     #[cfg(not(windows))]
@@ -1335,13 +1443,21 @@ fn staging_still_matches(source: &Path, expected_staged: &[u8]) -> bool {
     }
 }
 
-/// 1175 通常来自目标文件的短暂句柄占用；等待小段时间让系统释放句柄，
-/// 但固定上限避免把一次瞬时占用拖成长时间阻塞。
+/// 1175 通常来自目标文件的短暂句柄占用；借助目标父目录的等待槽位做单次有界等待，
+/// 本进程释锁时可提前唤醒，外部杀毒/索引器占锁时最多等待 50ms，避免无限阻塞。
+///
+/// 约束：此函数仅在同步阻塞 I/O（`spawn_blocking` 或启动阶段）的 Windows 1175 重试分支调用，
+/// 不得在异步 Tokio worker 线程直接调用。
 ///
 /// @author kongweiguang
 #[cfg(windows)]
-fn wait_for_replace_retry() {
-    std::thread::sleep(Duration::from_millis(50));
+fn wait_for_replace_retry(destination: &Path) {
+    let slot = destination
+        .parent()
+        .map(root_wait_slot)
+        .unwrap_or_else(|| root_wait_slot(destination));
+    let seen = slot.current_generation();
+    slot.wait_until_changed_or_timeout(seen, Duration::from_millis(50));
 }
 
 /// 删除已由调用方校验并持锁的普通文件；Unix 父目录同步失败按提交结果未知返回。
@@ -1526,7 +1642,8 @@ fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
 
         let source = windows_api_path(source)?;
         let destination = windows_api_path(destination)?;
-        // 未传 REPLACE_EXISTING，目标已存在时由系统原子拒绝。
+        // SAFETY: `source` 与 `destination` 均为本函数内校验并附加 NUL 结尾的 UTF-16 缓冲区，
+        // 生命周期覆盖整个 MoveFileExW 调用；未传 REPLACE_EXISTING，目标已存在时由系统原子拒绝。
         let result = unsafe {
             MoveFileExW(
                 source.as_ptr(),
@@ -1548,7 +1665,8 @@ fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
         let destination = CString::new(destination.as_os_str().as_bytes())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
-        // RENAME_NOREPLACE 使检查与移动由一个内核调用完成。
+        // SAFETY: `source` 与 `destination` 均为有效的 NUL 结尾 CString 且在调用期间存活；
+        // `AT_FDCWD` 与 `RENAME_NOREPLACE` 为合法常量，检查与移动由单个内核调用完成。
         let result = unsafe {
             libc::renameat2(
                 libc::AT_FDCWD,
@@ -1572,7 +1690,8 @@ fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
         let destination = CString::new(destination.as_os_str().as_bytes())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
-        // renamex_np(RENAME_EXCL) 是 macOS 的原子 no-clobber rename。
+        // SAFETY: `source` 与 `destination` 均为有效的 NUL 结尾 CString 且在调用期间存活；
+        // `renamex_np(RENAME_EXCL)` 是 macOS 的原子 no-clobber rename。
         let result =
             unsafe { libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL) };
         if result == 0 {
@@ -1602,7 +1721,8 @@ fn replace_existing_file(source: &Path, destination: &Path) -> io::Result<()> {
 
         let destination = windows_api_path(destination)?;
         let source = windows_api_path(source)?;
-        // ReplaceFileW 保留被替换目标的 ACL；source 已在同目录完成写入和同步。
+        // SAFETY: `destination` 与 `source` 均为校验并附加 NUL 结尾的 UTF-16 缓冲区，在调用期间保持有效；
+        // 备份与保留参数按 Win32 文档传 null。ReplaceFileW 保留目标 ACL；source 已在同目录完成写入与同步。
         let result = unsafe {
             ReplaceFileW(
                 destination.as_ptr(),

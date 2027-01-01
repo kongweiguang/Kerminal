@@ -15,6 +15,7 @@ acceptance = []
 node-semver = "=2.2.0"
 kerminal-plugin-protocol.workspace = true
 anyhow.workspace = true
+arc-swap.workspace = true
 argon2.workspace = true
 async-trait.workspace = true
 base64.workspace = true
@@ -53,6 +54,7 @@ justelnet_core.workspace = true
 minisign_verify.workspace = true
 notify_rust.workspace = true
 notify.workspace = true
+parking_lot.workspace = true
 percent-encoding.workspace = true
 portable-pty.workspace = true
 process-wrap.workspace = true
@@ -103,6 +105,12 @@ path = "../../tests/acceptance/session_runtime.rs"
 [[bench]]
 name = "host_list_io"
 path = "benches/host_list_io.rs"
+harness = false
+
+# 手动会话管线基准：度量高吞吐输出解析与并发快照读取延迟。
+[[bench]]
+name = "session_pipeline"
+path = "benches/session_pipeline.rs"
 harness = false
 
 [target.'cfg(unix)'.dependencies]

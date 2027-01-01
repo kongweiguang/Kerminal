@@ -7,7 +7,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -19,9 +19,8 @@ use kerminal_application::{
     },
 };
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
-use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
+use crate::configuration::toml_store;
 
 pub(crate) const SYNC_DIR_NAME: &str = "sync";
 pub(crate) const SYNC_CONFIG_FILE: &str = "config.toml";
@@ -273,80 +272,27 @@ pub(crate) fn dismiss_legacy_git_notice(root: &Path) -> AppResult<()> {
     write_atomic_sync_file(root, LEGACY_GIT_NOTICE_FILE, &updated)
 }
 
-/// 使用共享原子替换原语在 `<root>/sync/` 下安全落盘文件。
+/// 使用统一 `toml_store` 原子替换原语在 `<root>/sync/` 下安全落盘文件。
 fn write_atomic_sync_file(root: &Path, file_name: &str, bytes: &[u8]) -> AppResult<()> {
-    let dir = sync_dir(root);
-    fs::create_dir_all(&dir)
-        .map_err(|source| AppError::infrastructure_with_source("创建同步元数据目录失败", source))?;
-    let destination = dir.join(file_name);
-    let exists = match fs::symlink_metadata(&destination) {
-        Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
-            return Err(AppError::conflict("同步元数据目标路径不是普通文件"));
-        }
-        Ok(_) => true,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-        Err(source) => {
-            return Err(AppError::infrastructure_with_source(
-                "检查同步元数据路径失败",
-                source,
-            ));
-        }
-    };
-    let staged = dir.join(format!(".{file_name}.{}.tmp", Uuid::new_v4()));
-    let write_res = (|| -> io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged)?;
-        io::Write::write_all(&mut file, bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(source) = write_res {
-        let _ = fs::remove_file(&staged);
-        return Err(AppError::infrastructure_with_source(
-            "写入同步元数据暂存文件失败",
-            source,
-        ));
-    }
-    let mode = if exists {
-        CommitMode::ReplaceExisting
-    } else {
-        CommitMode::CreateNew
-    };
-    match commit_staged_file(&staged, &destination, mode) {
-        Ok(()) => Ok(()),
-        Err(AtomicCommitError::NotCommitted(source)) => {
-            let _ = fs::remove_file(&staged);
-            Err(AppError::infrastructure_with_source(
-                "提交同步元数据文件失败",
-                source,
-            ))
-        }
-        Err(AtomicCommitError::CommitUnknown(source)) => match fs::read(&destination) {
-            Ok(actual) if actual == bytes => Ok(()),
-            _ => Err(AppError::outcome_unknown_with_source(
-                "同步元数据提交结果未知",
-                source,
-            )),
-        },
-    }
+    let destination = sync_dir(root).join(file_name);
+    crate::configuration::toml_store::atomic_write_simple(
+        &destination,
+        bytes,
+        true,
+        true,
+        "同步元数据",
+    )
 }
 
 /// 限量安全读取普通文件，拒绝符号链接和超大文件。
 fn read_regular_file_if_exists(path: &Path, message: &'static str) -> AppResult<Option<Vec<u8>>> {
-    let metadata = match fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(source) => return Err(AppError::infrastructure_with_source(message, source)),
-    };
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(AppError::conflict("同步元数据路径存在不安全符号链接或目录"));
-    }
-    if metadata.len() > MAX_LOCAL_SYNC_FILE_BYTES {
-        return Err(AppError::invalid("同步元数据文件超出安全大小限制"));
-    }
-    fs::read(path)
-        .map(Some)
-        .map_err(|source| AppError::infrastructure_with_source(message, source))
+    toml_store::read_regular_file_bytes(path, Some(MAX_LOCAL_SYNC_FILE_BYTES), false).map_err(
+        |source| match source.kind() {
+            io::ErrorKind::InvalidInput => {
+                AppError::conflict("同步元数据路径存在不安全符号链接或目录")
+            }
+            io::ErrorKind::InvalidData => AppError::invalid("同步元数据文件超出安全大小限制"),
+            _ => AppError::infrastructure_with_source(message, source),
+        },
+    )
 }
