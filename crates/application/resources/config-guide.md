@@ -22,7 +22,7 @@
 | `secrets/vault-key.toml` | 本机解密密钥，绝不以明文同步、也不复制到聊天和日志；跨设备同步时经同步口令信封加密包裹传输。 |
 | `sync/` | 本机同步连接配置、状态基线与备份；仅限本机维护，不参与跨设备同步。 |
 
-普通 TOML 文件使用 `schema_version = 1`；`hosts/*.toml` 使用 `schema_version = 3` 并显式写 `protocol`。当前 schema 不匹配或字段损坏时，应用保留原件并进入只读恢复；validator 不会自动迁移或修复文件。0.4 以前的 host 格式只通过一次性迁移转换，普通读取不会猜测旧字段或补默认值。
+普通 TOML 文件使用 `schema_version = 1`；`hosts/*.toml` 使用 `schema_version = 3` 并显式写 `protocol`。当前 schema 不匹配或字段损坏时，应用保留原件并进入只读恢复或根保护窗口（`.kerminal-recovery/`）；validator 不会自动修改或修复文件。普通读取只接受当前格式，不会猜测旧字段或补默认值。
 
 ## Settings
 
@@ -68,7 +68,7 @@
 
 `binding` 是通用回退键位；Windows 的 `windowsBinding` 和 macOS 的 `macBinding` 为空时回退到 `binding`。`linuxBinding` 缺省时沿用旧 Linux 行为：先使用 `windowsBinding`，该字段为空时再回退到 `binding`；写成空字符串则显式禁用 Linux 绑定。每个动作在每个平台只有一个有效绑定。
 
-内置 `terminal.paste` 默认只作用于终端：Windows 为 `Ctrl+V`，Linux 为 `Ctrl+Shift+V`，macOS 为 `Cmd+V`。它的通用 `binding` 刻意留空；这样用户清空一个平台的覆盖值时，不会意外继承其他平台的键位。一次性旧格式迁移只会为已有的非空快捷键列表补入缺失的退出和粘贴动作；已有行及其空绑定保持不变，明确的 `keybindings = []` 也保持为空。补入粘贴动作时，若已有行占用了某个平台的默认粘贴键，只清空新粘贴行对应平台的冲突绑定。正常读取和保存不会恢复缺失动作。设置页的「恢复缺失动作」可显式补回缺少的内置行，已有自定义、空绑定和未知动作行会保留。
+内置 `terminal.paste` 默认只作用于终端：Windows 为 `Ctrl+V`，Linux 为 `Ctrl+Shift+V`，macOS 为 `Cmd+V`。它的通用 `binding` 刻意留空；这样用户清空一个平台的覆盖值时，不会意外继承其他平台的键位。正常读取和保存保留用户当前配置的动作集合（包括明确的 `keybindings = []` 与空绑定），不会自动补回缺失动作。设置页的「恢复缺失动作」可显式补回缺少的内置行，已有自定义、空绑定和未知动作行会保留。
 
 设置页录制时保留 Tab 和 Shift+Tab 的焦点导航。macOS 的 Cmd+C，以及各平台的 Ctrl+C、Ctrl+Shift+C 由终端复制/中断优先消费，不可绑定到 `terminal` 作用域；其它作用域中使用这些键会提示终端焦点下的优先级。Windows/Linux 的 `Ctrl+Insert`、`Shift+Insert` 和 Windows 的 `Ctrl+Shift+V` 可以绑定到 `terminal` 作用域。有匹配配置（包括多段序列）时优先执行配置动作。没有匹配配置时，`Ctrl+Insert` 复制终端选区，其余上述手势粘贴系统剪贴板。清空 `terminal.paste` 的平台键位仍保留这些标准手势。各平台按生效键位（含回退）校验。
 
@@ -148,7 +148,7 @@ containers = "attached"
 
 `id`、`name`、`shell`、`is_default`、`sort_order`、`created_at` 和 `updated_at` 是必需项。`shell` 是本机 shell 可执行文件，`args` 为启动参数，`cwd` 为可选工作目录，`env` 为进程环境覆盖；省略 `args` 或 `env` 时分别为空数组或空表。`is_default` 表示本地新会话的默认 Profile，`sort_order` 控制列表顺序，`created_at` / `updated_at` 是保留的时间戳字符串。Profile 本身没有分组，不接受 `sidebar_group_id`；`env` 保存在 Profile 配置文件中，不要在其中写入凭据。
 
-全新配置根初始化时会发现当前系统可用的 Shell 并生成标准 Profile，优先把系统默认 Shell 对应项设为默认；没有可用候选时不生成。已存在或迁移的配置根即使 Profile 为空，也不会在后续启动时自动补建。
+全新配置根初始化时会发现当前系统可用的 Shell 并生成标准 Profile，优先把系统默认 Shell 对应项设为默认；没有可用候选时不生成。已存在的配置根即使 Profile 为空，也不会在后续启动时自动补建。
 
 设置页管理 Profile 模板；在添加主机时选择模板，会把启动设置复制成本地主机快照。本地主机保存后出现在侧栏，并可单独修改和分组；之后编辑或删除模板不会改变已有主机。
 
@@ -175,7 +175,7 @@ updated_at = "<preserve-existing-timestamp>"
 
 `auth_type` 只能是 `"agent"`、`"password"`、`"key"` 或 `"none"`。SSH/SFTP 支持全部四种认证方式；RDP 只支持 `"agent"` 和 `"password"`；Telnet 与串口只支持 `"agent"`。`auth_type = "none"` 表示显式无认证登录，仅允许 SSH/SFTP，不读取本机 SSH Agent；连接时先尝试无认证登录，只有服务器声明支持密码认证时才在同一连接预算内尝试一次空密码。无认证主机不能声明 `credential_ref`、`secret_ref` 或 `key_passphrase_ref`，也不能与密码或私钥同时配置。`"agent"` 不接受凭据引用；`"password"` 只使用 `secret_ref`，不能携带 `credential_ref` 或 `key_passphrase_ref`；只有 `"key"` 使用 `credential_ref`（私钥路径）、`secret_ref` 与 `key_passphrase_ref`。省略引用表示尚未配置对应凭据，不等同于无认证。
 
-本地主机使用 `protocol = "local"` 和 `[local]` 表，`shell`、`args` 为启动程序及参数，`cwd` 为可选工作目录。主机环境变量快照由应用写入加密 vault，`environment_ref` 仅保存绑定该主机的引用；没有环境覆盖时可省略。不要在主机文件的根表或 `[local]` 中写入 `env`、`environment` 或远程 endpoint 字段，也不要手工伪造环境引用。`migration_origin` 是应用管理的旧数据迁移去重标识，普通编辑不需要填写。
+本地主机使用 `protocol = "local"` 和 `[local]` 表，`shell`、`args` 为启动程序及参数，`cwd` 为可选工作目录。主机环境变量快照由应用写入加密 vault，`environment_ref` 仅保存绑定该主机的引用；没有环境覆盖时可省略。不要在主机文件的根表或 `[local]` 中写入 `env`、`environment` 或远程 endpoint 字段，也不要手工伪造环境引用。
 
 <!-- example:local-host -->
 ```toml
@@ -211,7 +211,7 @@ path = 'C:\Users\demo\Downloads'
 read_only = false
 ```
 
-旧 camelCase 字段只在一次性迁移入口转换，不在普通读取时作为别名。
+旧 camelCase 字段不被普通读取识别或作为别名。
 
 <!-- example:groups -->
 ```toml

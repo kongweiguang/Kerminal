@@ -40,7 +40,7 @@ xattr -dr com.apple.quarantine /Applications/Kerminal.app
 
 如果权限不足可在前面加 `sudo`；若在 Apple Silicon 上仍提示签名无效或闪退，可补执行 `codesign --force --deep --sign - /Applications/Kerminal.app`。
 
-**从 0.3.x 升级与版本更新。** 安装前完全退出旧版（包括托盘进程）并备份原数据目录。0.4 正式版首次启动会检查并迁移 `~/.kerminal` 中受支持的旧格式，无法识别或损坏的旧残留会先备份到 `.kerminal-recovery/` 再按新状态启动，仅在严重目录冲突时进入原生恢复窗口；请保留 `.kerminal-recovery/`（以及早期版本遗留的 `.kerminal-migration/`）下的备份（旧版无法读取迁移后的数据）。开发版和 Beta 默认使用 `~/.kerminal-gpui`，不会自动合并正式数据。应用同时支持后台静默更新检查与标题栏更新提示。
+**数据根目录、升级与版本更新。** 升级前请完全退出旧版（包括托盘进程）并备份原数据目录。正式发行版默认使用 `~/.kerminal`，并随包分发 **3 个可执行文件**（`kerminal`、`kerminal-mcp`、`kerminal-plugin`）；开发版与 Beta 默认使用 `~/.kerminal-gpui`。启动时的纯当前格式根守卫会自动初始化空目录（`data_format = 4, migration_contract = 5`），不再在运行期执行旧版 0.3.x 原地格式转换。若检测到旧格式、不受支持、未来版本、损坏的标记或非空未知目录，Kerminal 绝不覆写用户原文件，而是进入受保护的原生恢复窗口，提供**备份至 `.kerminal-recovery/` 并初始化全新数据根**或**打开隔离工作区**两种安全恢复方式；可隔离的插件残留也会安全归档到 `.kerminal-recovery/`。应用同时支持后台静默更新检查与标题栏更新提示。
 
 ## 快速开始
 
@@ -113,7 +113,7 @@ Kerminal 内置**零 WebView 的纯 GPUI 原生插件系统**，让扩展与主�
 
 ![Kerminal 系统架构总览，展示 7 个 Rust crate 的模块化单体分层、MCP 双入口、插件隔离与本地数据根边界](docs/assets/readme/architecture.svg)
 
-Kerminal 采用 7 个产品 crate 的 Rust 模块化单体架构：`kerminal-desktop` 作为唯一组合根负责单实例、数据迁移门禁与共享运行时装配；`kerminal-ui` 与 `kerminal-mcp`（桌面 Streamable HTTP `:37657` 与独立无头 stdio）统一通过 `kerminal-application` 编排用例；`kerminal-domain` 零运行时依赖，`kerminal-terminal` 零 I/O 依赖并分别维护桌面渲染与 MCP 消费双快照。外部插件由 `ProcessSupervisor` 以 Sidecar / Oneshot 子进程经双向 JSON-RPC 隔离运行；本地 TOML 配置、SQLite WAL 命令历史与 `XChaCha20-Poly1305` 加密 Vault 共用根目录 `.storage.lock` 互斥锁。
+Kerminal 采用 7 个产品 crate 的 Rust 模块化单体架构，分发 `kerminal`、`kerminal-mcp`、`kerminal-plugin` 三个二进制：`kerminal-desktop` 作为唯一组合根负责单实例、纯当前格式根守卫（`.kerminal-recovery/` 备份初始化 / 隔离工作区）与共享运行时装配；`kerminal-ui` 与 `kerminal-mcp`（桌面 Streamable HTTP `:37657` 与独立无头 stdio）统一通过 `kerminal-application` 编排用例。在热路径上，`kerminal-infrastructure` 将会话管理拆分为模块化子结构，并通过无锁 `ArcSwapOption<PublishedFrame>` 原子槽位配合 8ms 节拍合批发布不可变终端帧；`kerminal-ui` 通过独立 `TerminalPaneView` 与零分配 `RowLayoutCache` 隔离单窗格重绘、光标闪烁与视觉响铃，对大规模主机树与文件浏览器提供 O(visible) 缓存虚拟化，并直接从 `ConfigurationIndex` 零克隆读取预排序的 `Arc<HostCatalogSnapshot>`。`kerminal-domain` 零运行时依赖，`kerminal-terminal` 零 I/O 依赖并分别维护桌面渲染与 MCP 消费双快照。外部插件由 `ProcessSupervisor` 以 Sidecar / Oneshot 子进程经双向 JSON-RPC 隔离运行（`plugins/state.toml` 纯 schema 3）；本地 TOML 配置、精简 4 表 SQLite WAL v4 数据库（`command_history`、`command_suggestion_feedback`、`snippet_preferences`、`snippet_usage_receipts`，驱动接受提升/忽略降权的建议反馈闭环）与 `XChaCha20-Poly1305` 加密 Vault 共用根目录 `.storage.lock` 互斥锁。
 
 ## 从源码运行
 
