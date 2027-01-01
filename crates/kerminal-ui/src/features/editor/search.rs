@@ -16,7 +16,7 @@ use super::search_model::{
     EditorSearchIndex, EditorSearchMatcher, EditorSearchOption, SearchWorkError,
 };
 use super::workspace::{EditorStatus, FileEditorWorkspace};
-use crate::theme::ThemeTokens;
+use crate::{primitives::RequestTicket, theme::ThemeTokens};
 
 const SEARCH_DEBOUNCE: Duration = Duration::from_millis(70);
 
@@ -492,7 +492,7 @@ impl FileEditorWorkspace {
         cx: &mut Context<Self>,
     ) {
         if !self.search_ticket_is_current(&ticket)
-            || self.search_operation_generation != operation_generation
+            || !self.search_gate.matches(operation_generation)
         {
             return;
         }
@@ -513,23 +513,8 @@ impl FileEditorWorkspace {
                 }
             }
             Ok(Err(SearchWorkError::Cancelled)) | Err(AppError::Cancelled { .. }) => {}
-            Ok(Err(SearchWorkError::InvalidCapture)) => {
-                self.search_error = Some(
-                    crate::locale::text(
-                        "搜索结果无法定位，请修改查询后重试。",
-                        "A search result could not be located. Change the query and try again.",
-                    )
-                    .to_string(),
-                );
-            }
-            Ok(Err(SearchWorkError::InvalidPattern(error))) => {
-                self.search_error = Some(error);
-            }
-            Ok(Err(
-                error @ (SearchWorkError::ReplacementLimitExceeded
-                | SearchWorkError::OutputAllocationFailed),
-            )) => {
-                self.search_error = Some(search_work_error_message(&error));
+            Ok(Err(error)) => {
+                self.search_error = Some(search_work_error_message(&error, SearchErrorKind::Scan));
             }
             Err(error) => self.search_error = Some(error.to_string()),
         }
@@ -546,7 +531,7 @@ impl FileEditorWorkspace {
         cx: &mut Context<Self>,
     ) {
         if !self.search_ticket_is_current(&ticket)
-            || self.search_operation_generation != operation_generation
+            || !self.search_gate.matches(operation_generation)
         {
             return;
         }
@@ -566,16 +551,13 @@ impl FileEditorWorkspace {
                 self.search_match_index = None;
                 self.clear_search_decorations(cx);
             }
-            Ok(Err(SearchWorkError::InvalidPattern(error))) => {
-                self.search_error = Some(error);
-            }
-            Ok(Err(
-                error @ (SearchWorkError::ReplacementLimitExceeded
-                | SearchWorkError::OutputAllocationFailed),
-            )) => {
-                self.search_error = Some(search_work_error_message(&error));
-            }
             Ok(Err(SearchWorkError::Cancelled)) | Err(AppError::Cancelled { .. }) => {}
+            Ok(Err(error)) => {
+                self.search_error = Some(search_work_error_message(
+                    &error,
+                    SearchErrorKind::Navigation,
+                ));
+            }
             Err(error) => self.search_error = Some(error.to_string()),
         }
         cx.notify();
@@ -598,7 +580,7 @@ impl FileEditorWorkspace {
             result,
         } = completion;
         if !self.search_ticket_is_current(&ticket)
-            || self.search_operation_generation != operation_generation
+            || !self.search_gate.matches(operation_generation)
         {
             return;
         }
@@ -623,23 +605,11 @@ impl FileEditorWorkspace {
             }
             Ok(Ok(None)) => self.start_search(false, cx),
             Ok(Err(SearchWorkError::Cancelled)) | Err(AppError::Cancelled { .. }) => {}
-            Ok(Err(SearchWorkError::InvalidCapture)) => {
-                self.search_error = Some(
-                    crate::locale::text(
-                        "当前匹配已变化，请重新查找。",
-                        "The selected match changed. Search again before replacing.",
-                    )
-                    .to_string(),
-                );
-            }
-            Ok(Err(SearchWorkError::InvalidPattern(error))) => {
-                self.search_error = Some(error);
-            }
-            Ok(Err(
-                error @ (SearchWorkError::ReplacementLimitExceeded
-                | SearchWorkError::OutputAllocationFailed),
-            )) => {
-                self.search_error = Some(search_work_error_message(&error));
+            Ok(Err(error)) => {
+                self.search_error = Some(search_work_error_message(
+                    &error,
+                    SearchErrorKind::ReplaceCurrent,
+                ));
             }
             Err(error) => self.status = Some(EditorStatus::Message(error.to_string())),
         }
@@ -663,7 +633,7 @@ impl FileEditorWorkspace {
             result,
         } = completion;
         if !self.search_ticket_is_current(&ticket)
-            || self.search_operation_generation != operation_generation
+            || !self.search_gate.matches(operation_generation)
         {
             return;
         }
@@ -684,23 +654,11 @@ impl FileEditorWorkspace {
             }
             Ok(Ok(_)) => self.start_search(false, cx),
             Ok(Err(SearchWorkError::Cancelled)) | Err(AppError::Cancelled { .. }) => {}
-            Ok(Err(SearchWorkError::InvalidCapture)) => {
-                self.search_error = Some(
-                    crate::locale::text(
-                        "替换计划无效，正文保持不变。",
-                        "The replacement plan was invalid. The document was not changed.",
-                    )
-                    .to_string(),
-                );
-            }
-            Ok(Err(SearchWorkError::InvalidPattern(error))) => {
-                self.search_error = Some(error);
-            }
-            Ok(Err(
-                error @ (SearchWorkError::ReplacementLimitExceeded
-                | SearchWorkError::OutputAllocationFailed),
-            )) => {
-                self.search_error = Some(search_work_error_message(&error));
+            Ok(Err(error)) => {
+                self.search_error = Some(search_work_error_message(
+                    &error,
+                    SearchErrorKind::ReplaceAll,
+                ));
             }
             Err(error) => self.status = Some(EditorStatus::Message(error.to_string())),
         }
@@ -759,7 +717,6 @@ impl FileEditorWorkspace {
         self.search_match_index = Some(target_index);
         self.search_current_range = Some(range.clone());
         self.search_activity = SearchActivity::Idle;
-        self.search_operation_cancellation = None;
         self.search_operation_task = None;
         self.apply_search_decorations(cx);
         if let Some(editor) = self.active_tab().and_then(|tab| tab.editor.clone()) {
@@ -781,29 +738,23 @@ impl FileEditorWorkspace {
             })
     }
 
-    /// 新操作先取消旧 token 并丢弃 UI 等待句柄，应用监督器仍负责旧 future 的真实收尾。
+    /// 新操作通过共享 `RequestGate` 取消旧令牌并推进代次，确保迟到回执无法覆写新搜索。
     fn begin_search_operation(&mut self, activity: SearchActivity) -> (u64, CancellationToken) {
-        self.cancel_search_operation();
-        let generation = self.search_operation_generation;
-        let cancellation = CancellationToken::new();
-        self.search_operation_cancellation = Some(cancellation.clone());
+        self.search_operation_task = None;
+        let ticket: RequestTicket = self.search_gate.begin();
         self.search_activity = activity;
-        (generation, cancellation)
+        (ticket.generation(), ticket.clone_token())
     }
 
-    /// 取消协作任务但不伪造计算完成；迟到结果因 operation generation 不匹配而失效。
+    /// 取消协作任务但不伪造计算完成；迟到结果因 `RequestGate` 代次不匹配而失效。
     fn cancel_search_operation(&mut self) {
-        if let Some(cancellation) = self.search_operation_cancellation.take() {
-            cancellation.cancel();
-        }
+        self.search_gate.cancel();
         self.search_operation_task = None;
-        self.search_operation_generation = next_generation(self.search_operation_generation);
         self.search_activity = SearchActivity::Idle;
     }
 
     /// 当前任务完成后释放 UI owner；ApplicationTaskExecutor 仍持有取消/等待期间的后台工作。
     fn finish_search_operation(&mut self) {
-        self.search_operation_cancellation = None;
         self.search_operation_task = None;
         self.search_activity = SearchActivity::Idle;
     }
@@ -831,23 +782,63 @@ impl FileEditorWorkspace {
     }
 }
 
-/// 将后台替换安全边界映射为可见说明，避免超限或分配失败只留在任务日志中。
-fn search_work_error_message(error: &SearchWorkError) -> String {
-    let (zh, en) = match error {
-        SearchWorkError::ReplacementLimitExceeded => (
-            "替换结果超过编辑器 10 MiB 上限，正文未更改。",
-            "The replacement would exceed the editor's 10 MiB limit. The document was not changed.",
-        ),
-        SearchWorkError::OutputAllocationFailed => (
-            "无法为替换结果分配内存，正文未更改。",
-            "Memory for the replacement result could not be allocated. The document was not changed.",
-        ),
-        _ => (
-            "替换失败，正文未更改。",
-            "Replacement failed. The document was not changed.",
-        ),
-    };
-    crate::locale::text(zh, en).to_string()
+/// 区分扫描、导航、单项和全量替换上下文，避免同一错误分支在四个回调中重复拼接文案。
+#[derive(Clone, Copy)]
+enum SearchErrorKind {
+    Scan,
+    Navigation,
+    ReplaceCurrent,
+    ReplaceAll,
+}
+
+/// 将后台搜索/替换错误映射为可见说明，避免超限、失效捕获或分配失败只留在任务日志中。
+///
+/// @author kongweiguang
+fn search_work_error_message(error: &SearchWorkError, kind: SearchErrorKind) -> String {
+    match error {
+        SearchWorkError::InvalidPattern(message) => return message.clone(),
+        SearchWorkError::ReplacementLimitExceeded => {
+            return crate::locale::text(
+                "替换结果超过编辑器 10 MiB 上限，正文未更改。",
+                "The replacement would exceed the editor's 10 MiB limit. The document was not changed.",
+            )
+            .to_string();
+        }
+        SearchWorkError::OutputAllocationFailed => {
+            return crate::locale::text(
+                "无法为替换结果分配内存，正文未更改。",
+                "Memory for the replacement result could not be allocated. The document was not changed.",
+            )
+            .to_string();
+        }
+        SearchWorkError::InvalidCapture => {
+            let (zh, en) = match kind {
+                SearchErrorKind::Scan => (
+                    "搜索结果无法定位，请修改查询后重试。",
+                    "A search result could not be located. Change the query and try again.",
+                ),
+                SearchErrorKind::Navigation => (
+                    "搜索索引已失效，请重新输入查询。",
+                    "The search index is no longer valid. Re-enter the query.",
+                ),
+                SearchErrorKind::ReplaceCurrent => (
+                    "当前匹配已变化，请重新查找。",
+                    "The selected match changed. Search again before replacing.",
+                ),
+                SearchErrorKind::ReplaceAll => (
+                    "替换计划无效，正文保持不变。",
+                    "The replacement plan was invalid. The document was not changed.",
+                ),
+            };
+            return crate::locale::text(zh, en).to_string();
+        }
+        SearchWorkError::Cancelled => {}
+    }
+    crate::locale::text(
+        "替换失败，正文未更改。",
+        "Replacement failed. The document was not changed.",
+    )
+    .to_string()
 }
 
 /// 递增非零工作代次，避免回绕到“尚未启动”的初始值。

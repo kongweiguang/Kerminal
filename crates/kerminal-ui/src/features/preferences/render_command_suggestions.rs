@@ -139,6 +139,45 @@ impl PreferencesPanel {
             false,
         );
 
+        let policy_toggles = [
+            (
+                "suggestion-partial-accept",
+                None,
+                crate::locale::text(
+                    "允许 Alt+Right 分段接受",
+                    "Allow partial acceptance with Alt+Right",
+                ),
+                crate::locale::text(
+                    "允许分段接受命令建议",
+                    "Allow partial command suggestion acceptance",
+                ),
+                suggestion.partial_accept,
+                false,
+            ),
+            (
+                "suggestion-tab-opens-menu",
+                None,
+                crate::locale::text(
+                    "允许 Tab 打开候选列表",
+                    "Allow Tab to open the suggestion list",
+                ),
+                crate::locale::text(
+                    "允许 Tab 打开命令建议列表",
+                    "Allow Tab to open command suggestions",
+                ),
+                suggestion.tab_opens_menu,
+                false,
+            ),
+            (
+                "suggestion-remote-probe",
+                Some(IconName::Network),
+                crate::locale::text("允许远端只读探测", "Allow read-only remote probes"),
+                crate::locale::text("允许远端只读探测", "Allow read-only remote probes"),
+                suggestion.remote_probe_enabled,
+                true,
+            ),
+        ];
+
         let policy_block = settings_block()
             .id("settings-command-suggestions-policy-panel")
             .gap(theme.metrics.gap * 1.5)
@@ -167,10 +206,7 @@ impl PreferencesPanel {
                         settings_group(theme)
                             .child(settings_row(
                                 Some(IconName::Sparkles),
-                                crate::locale::text(
-                                    "启用命令灰色提示",
-                                    "Enable command suggestions",
-                                ),
+                                crate::locale::text("启用命令灰色提示", "Enable command suggestions"),
                                 Some(crate::locale::text(
                                     "在终端输入时显示行内灰色补全与候选建议。",
                                     "Show inline ghost completions and candidate suggestions while typing.",
@@ -185,108 +221,63 @@ impl PreferencesPanel {
                                     .border_color(theme.border)
                                     .child(select_grid),
                             )
-                            .child(settings_row(
-                                None,
-                                crate::locale::text(
-                                    "允许 Alt+Right 分段接受",
-                                    "Allow partial acceptance with Alt+Right",
-                                ),
-                                None,
-                                Switch::new("suggestion-partial-accept")
-                                    .small()
-                                    .checked(suggestion.partial_accept)
-                                    .disabled(locked)
-                                    .accessibility_label(crate::locale::text(
-                                        "允许分段接受命令建议",
-                                        "Allow partial command suggestion acceptance",
-                                    ))
-                                    .flex_shrink_0()
-                                    .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
-                                        panel.edit_settings(
-                                            |settings| {
-                                                settings
-                                                    .terminal
-                                                    .inline_suggestion
-                                                    .partial_accept = *enabled;
-                                            },
-                                            cx,
-                                        );
-                                    })),
-                                true,
-                                theme,
-                            ))
-                            .child(settings_row(
-                                None,
-                                crate::locale::text(
-                                    "允许 Tab 打开候选列表",
-                                    "Allow Tab to open the suggestion list",
-                                ),
-                                None,
-                                Switch::new("suggestion-tab-opens-menu")
-                                    .small()
-                                    .checked(suggestion.tab_opens_menu)
-                                    .disabled(locked)
-                                    .accessibility_label(crate::locale::text(
-                                        "允许 Tab 打开命令建议列表",
-                                        "Allow Tab to open command suggestions",
-                                    ))
-                                    .flex_shrink_0()
-                                    .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
-                                        panel.edit_settings(
-                                            |settings| {
-                                                settings
-                                                    .terminal
-                                                    .inline_suggestion
-                                                    .tab_opens_menu = *enabled;
-                                            },
-                                            cx,
-                                        );
-                                    })),
-                                true,
-                                theme,
-                            ))
-                            .child(settings_row(
-                                Some(IconName::Network),
-                                crate::locale::text(
-                                    "允许远端只读探测",
-                                    "Allow read-only remote probes",
-                                ),
-                                None,
-                                Switch::new("suggestion-remote-probe")
-                                    .small()
-                                    .checked(suggestion.remote_probe_enabled)
-                                    .disabled(locked)
-                                    .accessibility_label(crate::locale::text(
-                                        "允许远端只读探测",
-                                        "Allow read-only remote probes",
-                                    ))
-                                    .flex_shrink_0()
-                                    .on_change(cx.listener(|panel, enabled: &bool, window, cx| {
-                                        panel.edit_settings(
-                                            |settings| {
-                                                let suggestion =
-                                                    &mut settings.terminal.inline_suggestion;
-                                                suggestion.remote_probe_enabled = *enabled;
-                                                suggestion.remote_refresh = if *enabled {
-                                                    TerminalCommandSuggestionRemoteRefresh::Safe
-                                                } else {
-                                                    TerminalCommandSuggestionRemoteRefresh::Off
-                                                };
-                                            },
-                                            cx,
-                                        );
-                                        if let Some(settings) = panel
-                                            .settings
-                                            .as_ref()
-                                            .map(|draft| draft.value().clone())
-                                        {
-                                            panel
-                                                .suggestion_selects
-                                                .sync_from_settings(&settings, window, cx);
-                                        }
-                                    })),
-                                true,
-                                theme,
+                            .children(policy_toggles.into_iter().map(
+                                |(id, icon, label, a11y, checked, sync_remote)| {
+                                    settings_row(
+                                        icon,
+                                        label,
+                                        None,
+                                        Switch::new(id)
+                                            .small()
+                                            .checked(checked)
+                                            .disabled(locked)
+                                            .accessibility_label(a11y)
+                                            .flex_shrink_0()
+                                            .on_change(cx.listener(
+                                                move |panel, enabled: &bool, window, cx| {
+                                                    panel.edit_settings(
+                                                        |settings| {
+                                                            let s = &mut settings
+                                                                .terminal
+                                                                .inline_suggestion;
+                                                            match id {
+                                                                "suggestion-partial-accept" => {
+                                                                    s.partial_accept = *enabled
+                                                                }
+                                                                "suggestion-tab-opens-menu" => {
+                                                                    s.tab_opens_menu = *enabled
+                                                                }
+                                                                _ => {
+                                                                    s.remote_probe_enabled =
+                                                                        *enabled;
+                                                                    s.remote_refresh = if *enabled {
+                                                                        TerminalCommandSuggestionRemoteRefresh::Safe
+                                                                    } else {
+                                                                        TerminalCommandSuggestionRemoteRefresh::Off
+                                                                    };
+                                                                }
+                                                            }
+                                                        },
+                                                        cx,
+                                                    );
+                                                    if sync_remote
+                                                        && let Some(settings) = panel
+                                                            .settings
+                                                            .as_ref()
+                                                            .map(|d| d.value().clone())
+                                                    {
+                                                        panel
+                                                            .suggestion_selects
+                                                            .sync_from_settings(
+                                                                &settings, window, cx,
+                                                            );
+                                                    }
+                                                },
+                                            )),
+                                        true,
+                                        theme,
+                                    )
+                                },
                             )),
                     ),
             );

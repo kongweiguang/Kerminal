@@ -10,10 +10,10 @@ use kerminal_domain::{
 };
 
 use super::{
-    DropDirectorySnapshot, DropRejection, FileTransferDrag, copy_target_rejection,
-    drop_directory_is_current, drop_targets_are_current, external_drop_directory_ready,
-    external_paths_drop_is_allowed, internal_drop_is_allowed, plan_copy_entries,
-    plan_internal_drop, validate_drop_entry,
+    DropDirectorySnapshot, DropRejection, FileTransferDrag, InternalDropCheck,
+    copy_target_rejection, drop_directory_is_current, drop_targets_are_current,
+    external_drop_directory_ready, external_paths_drop_is_allowed, internal_drop_is_allowed,
+    plan_copy_entries, plan_internal_drop, validate_drop_entry,
 };
 use crate::features::files::action_test_support as support;
 
@@ -208,94 +208,75 @@ fn rejects_same_side_busy_and_unloaded_internal_drop() {
         listing_directory: Some(&source_root),
     };
 
+    let check = |current_pane_id, current_source, destination_side, destination_ready, busy| {
+        InternalDropCheck {
+            current_pane_id,
+            current_source_side: 0,
+            current_source,
+            destination_side,
+            destination_directory: &target,
+            destination_ready,
+            busy,
+        }
+    };
     assert!(!internal_drop_is_allowed(
         &drag,
-        17,
-        0,
-        source_snapshot,
-        0,
-        &target,
-        true,
-        false
+        check(17, source_snapshot, 0, true, false)
     ));
     assert!(!internal_drop_is_allowed(
         &drag,
-        17,
-        0,
-        source_snapshot,
-        1,
-        &target,
-        false,
-        false
+        check(17, source_snapshot, 1, false, false)
     ));
     assert!(!internal_drop_is_allowed(
         &drag,
-        17,
-        0,
-        source_snapshot,
-        1,
-        &target,
-        true,
-        true
+        check(17, source_snapshot, 1, true, true)
     ));
     assert!(internal_drop_is_allowed(
         &drag,
-        17,
-        0,
-        source_snapshot,
-        1,
-        &target,
-        true,
-        false
+        check(17, source_snapshot, 1, true, false)
     ));
     assert!(!internal_drop_is_allowed(
         &drag,
-        18,
-        0,
-        source_snapshot,
-        1,
-        &target,
-        true,
-        false
+        check(18, source_snapshot, 1, true, false)
     ));
     assert!(!internal_drop_is_allowed(
         &drag,
-        17,
-        0,
-        DropDirectorySnapshot {
-            generation: 4,
-            ..source_snapshot
-        },
-        1,
-        &target,
-        true,
-        false,
+        check(
+            17,
+            DropDirectorySnapshot {
+                generation: 4,
+                ..source_snapshot
+            },
+            1,
+            true,
+            false,
+        )
     ));
     assert!(!internal_drop_is_allowed(
         &drag,
-        17,
-        0,
-        DropDirectorySnapshot {
-            loading: true,
-            ..source_snapshot
-        },
-        1,
-        &target,
-        true,
-        false,
+        check(
+            17,
+            DropDirectorySnapshot {
+                loading: true,
+                ..source_snapshot
+            },
+            1,
+            true,
+            false,
+        )
     ));
     assert!(!internal_drop_is_allowed(
         &drag,
-        17,
-        0,
-        DropDirectorySnapshot {
-            listing_directory: None,
-            ..source_snapshot
-        },
-        1,
-        &target,
-        true,
-        false,
+        check(
+            17,
+            DropDirectorySnapshot {
+                listing_directory: None,
+                ..source_snapshot
+            },
+            1,
+            true,
+            false,
+        )
     ));
 }
 

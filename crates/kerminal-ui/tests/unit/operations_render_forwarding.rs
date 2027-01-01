@@ -6,11 +6,11 @@ use super::{
     ForwardBindScope, ForwardListViewState, ForwardProxyAction, ForwardScenarioCard,
     ProxyForwardActionState, SectionPhase, bind_scope_mode, compact_endpoint_label,
     forward_copy_address, forward_direction_labels, forward_failure_reason,
-    forward_host_endpoint_label, forward_host_id_detail, forward_host_label, forward_kind_badge,
-    forward_kind_for_scenario, forward_list_view_state, forward_matches_host, forward_proxy_url,
-    forward_route_summary, forward_route_tooltip, forward_scenario_card, forward_session_endpoints,
+    forward_host_endpoint_label, forward_kind_badge, forward_kind_for_scenario,
+    forward_list_view_state, forward_matches_host, forward_proxy_url, forward_route_summary,
+    forward_route_tooltip, forward_scenario_card, forward_session_endpoints,
     forward_socks_preview_port, forward_socks_proxy_preview, forward_state_sort_rank,
-    forward_topology_arrow, missing_forward_recovery_action,
+    forward_topology_arrow, localized_text, missing_forward_recovery_action,
 };
 use gpui_kit::assets::IconName;
 use kerminal_application::PublicErrorCode;
@@ -20,6 +20,29 @@ use kerminal_domain::operations::{
     ForwardEndpoint, ForwardKind, ForwardState, PortForward, PortForwardConfig, ProxyApplyScope,
     ProxyProtocol,
 };
+
+/// 以保存名称作为可见主机标签；无名称或仅有 ID 时回退为中性文案，并去掉已有 SSH 展示前缀。
+/// 仅用于测试校验主机名脱敏回退契约，不再留在生产模块中占用 dead_code 豁免。
+///
+/// @author kongweiguang
+fn forward_host_label(host_id: &HostId, display_name: Option<&str>) -> String {
+    let display_name = display_name.map(str::trim).filter(|name| !name.is_empty());
+    let display_name = display_name
+        .and_then(|name| name.strip_prefix("SSH ·").map(str::trim).or(Some(name)))
+        .filter(|name| !name.is_empty() && *name != host_id.as_str());
+    display_name.map_or_else(|| localized_text("SSH 主机", "SSH host"), str::to_owned)
+}
+
+/// 完整 HostId 仅用于单测或专用身份详情，不进入列表或表单的可见主标题和 Tooltip。
+///
+/// @author kongweiguang
+fn forward_host_id_detail(host_id: &HostId) -> String {
+    crate::locale::text(
+        format!("主机 ID：{}", host_id.as_str()),
+        format!("Host ID: {}", host_id.as_str()),
+    )
+    .to_string()
+}
 
 /// 规范化已有目标标签的 SSH 前缀，避免方向摘要再重复协议标识。
 ///

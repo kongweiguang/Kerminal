@@ -360,7 +360,7 @@ pub(super) fn render_host_container(
         .flex_col()
         .gap(theme.metrics.gap)
         .child(top_chrome)
-        .children(view.compact_operation_feedback(theme));
+        .children(view.compact_operation_feedback(theme, cx));
 
     if container.is_none() {
         if view.containers.phase() != SectionPhase::Loading {

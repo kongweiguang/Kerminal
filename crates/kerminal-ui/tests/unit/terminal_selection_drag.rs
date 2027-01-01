@@ -112,12 +112,13 @@ fn terminal_point_projection_keeps_its_viewport_metadata() {
         prompt_markers: Default::default(),
     };
 
-    let (point, viewport) = terminal_point_and_viewport_from_cell(
+    let (point, viewport) = terminal_point_and_viewport_from_cell_with_side(
         &snapshot,
         ViewportCell {
             row: 2,
             column: u16::MAX,
         },
+        None,
     )
     .expect("the sparse snapshot contains the requested row");
 

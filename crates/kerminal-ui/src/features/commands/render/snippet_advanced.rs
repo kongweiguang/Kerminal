@@ -13,7 +13,6 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
 };
 use kerminal_domain::commands::{
     SnippetContextBindingKind, SnippetDefaultAction, SnippetRisk, SnippetScope,
@@ -100,13 +99,13 @@ impl CommandsView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap_4()
+                .gap(theme.metrics.section_gap)
                 .child(
                     div()
                         .w_full()
                         .flex()
                         .flex_wrap()
-                        .gap_3()
+                        .gap(theme.metrics.panel_padding)
                         .child(compact_field_label(
                             crate::locale::text("分类", "Category"),
                             compact_snippet_field(
@@ -168,13 +167,13 @@ impl CommandsView {
                 .w_full()
                 .flex()
                 .flex_col()
-                .gap_3()
+                .gap(theme.metrics.panel_padding)
                 .child(
                     div()
                         .w_full()
                         .flex()
                         .flex_wrap()
-                        .gap_3()
+                        .gap(theme.metrics.panel_padding)
                         .child(field_label(
                             crate::locale::text("分类", "Category"),
                             Input::new(&self.snippet_category)
@@ -218,7 +217,7 @@ impl CommandsView {
             .w_full()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(theme.metrics.panel_padding)
             .child(field_label(
                 crate::locale::text("说明", "Description"),
                 Input::new(&self.snippet_description)
@@ -262,7 +261,7 @@ impl CommandsView {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap(theme.metrics.gap)
             .text_color(theme.foreground)
             .child(
                 Button::new("snippet-risk-cycle")
@@ -376,7 +375,7 @@ impl CommandsView {
                 .w_full()
                 .flex()
                 .flex_wrap()
-                .gap_3()
+                .gap(theme.metrics.panel_padding)
                 .child(compact_field_label(
                     crate::locale::text("上下文绑定", "Context binding"),
                     compact_snippet_field(
@@ -410,7 +409,7 @@ impl CommandsView {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .child(
                         Button::new(format!("snippet-context-binding-kind-{index}"))
                             .compact()
@@ -446,13 +445,13 @@ impl CommandsView {
             .w_full()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(theme.metrics.gap)
             .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .child(
                         div()
                             .flex_1()
@@ -500,22 +499,9 @@ fn field_label(
     theme: ThemeTokens,
     compact_layout: bool,
 ) -> impl IntoElement {
-    div()
+    super::super::ui_helpers::command_labeled_control(label, input, theme, compact_layout)
         .flex_1()
-        .min_w(px(180.))
-        .flex()
-        .flex_col()
-        .gap(theme.metrics.gap / 2.)
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .when(compact_layout, |label| {
-                    label.font_weight(gpui_kit::FontWeight::NORMAL)
-                })
-                .text_color(theme.field_label)
-                .child(label),
-        )
-        .child(input)
+        .min_w(super::super::ui_helpers::SNIPPET_ADVANCED_FIELD_MIN_WIDTH)
 }
 
 /// Compact 元数据固定两列，最窄字段宽度保护标签，最大宽度也让单独的 Global 控件保持半行。
@@ -526,21 +512,10 @@ fn compact_field_label(
     input: impl IntoElement,
     theme: ThemeTokens,
 ) -> impl IntoElement {
-    div()
+    super::super::ui_helpers::command_labeled_control(label, input, theme, true)
         .flex_1()
-        .min_w(px(250.))
-        .max_w(px(310.))
-        .flex()
-        .flex_col()
-        .gap(theme.metrics.gap / 2.)
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .font_weight(gpui_kit::FontWeight::NORMAL)
-                .text_color(theme.field_label)
-                .child(label),
-        )
-        .child(input)
+        .min_w(super::super::ui_helpers::SNIPPET_ADVANCED_WIDE_MIN_WIDTH)
+        .max_w(super::super::ui_helpers::SNIPPET_ADVANCED_WIDE_MAX_WIDTH)
 }
 
 /// 来源标签仅映射领域枚举，未知值不会被伪装成通用范围。

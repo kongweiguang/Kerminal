@@ -283,6 +283,7 @@ impl<T: Clone + 'static> HostPickerList<T> {
 }
 
 /// 结果列表与外置搜索框共用过滤和分组顺序，避免键盘选中与可见结果错位。
+/// 预解析查询词并单次 O(N) 按组归桶，避免大目录按键筛选退化为 O(G * N) 重复扫描与分配。
 ///
 /// @author kongweiguang
 pub(crate) fn grouped_host_picker_options<T: Clone>(
@@ -290,35 +291,36 @@ pub(crate) fn grouped_host_picker_options<T: Clone>(
     groups: &[HostPickerGroup],
     query: &str,
 ) -> Vec<(String, SharedString, Vec<HostPickerOption<T>>)> {
-    let known_ids = groups
+    let terms = query
+        .split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>();
+    let group_index = groups
         .iter()
-        .map(|group| group.id.as_str())
-        .collect::<std::collections::HashSet<_>>();
-    let mut result = Vec::new();
-    for group in groups {
-        let options = all_options
-            .iter()
-            .filter(|option| {
-                option.group_id.as_deref() == Some(group.id.as_str())
-                    && option_matches_query(option, query, Some(&group.title))
-            })
-            .cloned()
-            .collect::<Vec<_>>();
+        .enumerate()
+        .map(|(index, group)| (group.id.as_str(), index))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut grouped: Vec<Vec<HostPickerOption<T>>> = vec![Vec::new(); groups.len()];
+    let mut ungrouped = Vec::new();
+    for option in all_options {
+        if let Some(&index) = option
+            .group_id
+            .as_deref()
+            .and_then(|group_id| group_index.get(group_id))
+        {
+            if option_matches_terms(option, &terms, Some(&groups[index].title)) {
+                grouped[index].push(option.clone());
+            }
+        } else if option_matches_terms(option, &terms, None) {
+            ungrouped.push(option.clone());
+        }
+    }
+    let mut result = Vec::with_capacity(groups.len() + usize::from(!ungrouped.is_empty()));
+    for (group, options) in groups.iter().zip(grouped) {
         if !options.is_empty() {
             result.push((format!("group:{}", group.id), group.title.clone(), options));
         }
     }
-    let ungrouped = all_options
-        .iter()
-        .filter(|option| {
-            option
-                .group_id
-                .as_deref()
-                .is_none_or(|group_id| !known_ids.contains(group_id))
-                && option_matches_query(option, query, None)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
     if !ungrouped.is_empty() {
         result.push((
             "ungrouped".to_owned(),
@@ -413,13 +415,13 @@ fn host_picker_check_slot(
     div()
         .id(id)
         .debug_selector(move || debug_id.clone())
-        .w(px(22.))
-        .h(px(22.))
+        .w(gpui_kit::rems(1.375))
+        .h(gpui_kit::rems(1.375))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(theme.radius_sm)
         .text_color(color)
         .role(gpui_kit::Role::CheckBox)
         .aria_label(accessible)
@@ -502,18 +504,14 @@ pub(crate) fn handle_external_host_picker_key<T: Clone>(
     }
 }
 
-/// 按全部 query 词匹配名称、目标摘要、稳定身份和分组标题，减少不同入口的搜索差异。
+/// 按预解析查询词匹配名称、目标摘要、稳定身份和分组标题，避免单次筛选反复分词与转小写。
 ///
 /// @author kongweiguang
-fn option_matches_query<T>(
+fn option_matches_terms<T>(
     option: &HostPickerOption<T>,
-    query: &str,
+    terms: &[String],
     group_title: Option<&SharedString>,
 ) -> bool {
-    let terms = query
-        .split_whitespace()
-        .map(str::to_lowercase)
-        .collect::<Vec<_>>();
     if terms.is_empty() {
         return true;
     }

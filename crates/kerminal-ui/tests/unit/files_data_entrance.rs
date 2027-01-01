@@ -40,11 +40,10 @@ impl FilesPane {
     }
 
     /// 真实右栏回归需要确定性的“系统允许动效”前提，避免测试依赖运行机器的桌面设置。
-    /// 注入方法放在外置测试模块，`src` 只保留常驻字段与 `cfg!(test)` 读取分支。
     ///
     /// @author kongweiguang
     fn set_motion_allowed_for_test(&mut self, allowed: bool) {
-        self.motion_allowed_for_test = Some(allowed);
+        self.motion_override = Some(allowed);
     }
 }
 
@@ -1117,9 +1116,9 @@ fn tree_mode_entrance_fades_data_layer_too(app: &mut TestAppContext) {
     app.update(|cx| {
         pane.update(cx, |pane, _| {
             assert!(
-                pane.started_entrances_for_test == 1,
+                pane.started_entrances() == 1,
                 "tree mode must play the same entrance as the list mode, got {}",
-                pane.started_entrances_for_test
+                pane.started_entrances()
             );
         })
     });

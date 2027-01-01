@@ -527,7 +527,6 @@ pub struct PreferencesPanel {
     pub(super) navigation_search: Entity<InputState>,
     pub(super) navigation_search_query: String,
     pub(super) selected_navigation_target: Option<String>,
-    pub(super) pending_navigation_search_scroll: Option<usize>,
     pub(super) _navigation_search_subscription: Subscription,
     pub(super) interface_language_select: Entity<SelectState<Vec<InterfaceLanguageOption>>>,
     pub(super) background_opacity_slider: Entity<SliderState>,
@@ -542,6 +541,7 @@ pub struct PreferencesPanel {
     pub(super) profile_reload_confirmation_focus: LeaveConfirmationFocus,
     pub(super) profile_delete_confirmation_focus: LeaveConfirmationFocus,
     pub(super) quit_confirmation_focus: LeaveConfirmationFocus,
+    pub(super) confirm_host: crate::primitives::ConfirmHost,
     pub(super) sftp_advanced_open: bool,
     pub(super) vault_availability: Option<VaultKeyAvailability>,
     pub(super) vault_loading: bool,
@@ -763,7 +763,6 @@ impl PreferencesPanel {
             navigation_search,
             navigation_search_query: String::new(),
             selected_navigation_target: None,
-            pending_navigation_search_scroll: None,
             _navigation_search_subscription: navigation_search_subscription,
             interface_language_select,
             background_opacity_slider,
@@ -778,6 +777,7 @@ impl PreferencesPanel {
             profile_reload_confirmation_focus: LeaveConfirmationFocus::new(cx),
             profile_delete_confirmation_focus: LeaveConfirmationFocus::new(cx),
             quit_confirmation_focus: LeaveConfirmationFocus::new(cx),
+            confirm_host: crate::primitives::ConfirmHost::new(),
             sftp_advanced_open: false,
             vault_availability: None,
             vault_loading: false,
@@ -862,7 +862,7 @@ impl PreferencesPanel {
     }
 
     /// 按需同时读取 settings 与 profile typed 快照；页面不在 GPUI 线程访问文件或仓储。
-    pub(super) fn ensure_loaded(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn ensure_loaded(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if !self.settings_load_started {
             self.settings_load_started = true;
             self.spawn_settings_load(cx);
@@ -888,20 +888,6 @@ impl PreferencesPanel {
             self.navigation_search_query = query;
             cx.notify();
         }
-    }
-
-    /// 搜索投影不改变正在浏览的页面和草稿，避免每次键入时正文跳动或失焦。
-    /// @author kongweiguang
-    pub(super) fn reconcile_navigation_search_selection(
-        &mut self,
-    ) -> super::render::NavigationSearchSelection {
-        super::render::resolve_navigation_search_selection(
-            &self.navigation_search_query,
-            self.section,
-            self.selected_navigation_target.as_deref(),
-            self.settings.as_ref().map(|draft| draft.value()),
-            self.mcp_runtime_available,
-        )
     }
 
     /// Root 的 settings.keybindings 动作复用面板导航；只切换显示，不保存或丢弃任一草稿，关闭仍走双草稿保护。
@@ -1104,7 +1090,6 @@ impl PreferencesPanel {
         self.section = PreferencesSection::Appearance;
         self.navigation_search_query.clear();
         self.selected_navigation_target = None;
-        self.pending_navigation_search_scroll = None;
         self.profile_advanced_open = false;
         set_input(&self.navigation_search, String::new(), window, cx);
         self.reset_page_disclosures();
@@ -1205,7 +1190,6 @@ impl PreferencesPanel {
             if self.section == PreferencesSection::Extensions {
                 self.extensions.deactivate(cx);
             }
-            self.pending_navigation_search_scroll = None;
             self.content_scroll = gpui_kit::ScrollHandle::new();
         }
         self.section = section;

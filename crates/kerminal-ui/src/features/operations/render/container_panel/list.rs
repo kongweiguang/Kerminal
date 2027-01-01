@@ -69,10 +69,9 @@ pub(super) fn render_host_list(
         include_stopped,
     );
     let groups = host_container_groups(filtered.clone(), &retained_projects, group_mode);
-    let inputs = view
-        .inputs
-        .as_ref()
-        .expect("inputs initialized before render");
+    let Some(inputs) = view.inputs.as_ref() else {
+        return div().into_any_element();
+    };
     let loading = matches!(
         view.containers.phase(),
         SectionPhase::NotLoaded | SectionPhase::Loading
@@ -308,7 +307,7 @@ pub(super) fn render_host_list(
         .flex_col()
         .gap(theme.metrics.gap)
         .child(header_and_controls)
-        .children(view.compact_operation_feedback(theme));
+        .children(view.compact_operation_feedback(theme, cx));
 
     if view.containers.data().is_none() {
         if let Some(error) = view.containers.error().map(str::to_owned) {
@@ -623,6 +622,55 @@ pub(super) fn render_host_list(
     .into_any_element()
 }
 
+/// 统一渲染“刷新/重试 + 切换另一运行时”恢复按钮组，避免错误态与空态重复拼接。
+///
+/// @author kongweiguang
+fn render_host_runtime_recovery_actions(
+    id_prefix: &'static str,
+    primary_label: SharedString,
+    runtime: ContainerRuntime,
+    ticket: &super::super::super::container_panel::ContainerPanelActionTicket,
+    busy: bool,
+    theme: ThemeTokens,
+    cx: &mut Context<OperationsView>,
+) -> AnyElement {
+    let other_runtime = alternate_container_runtime(runtime);
+    let other_label = container_runtime_label(other_runtime);
+    let retry_ticket = ticket.clone();
+    let switch_ticket = ticket.clone();
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_center()
+        .gap(theme.metrics.gap)
+        .child(
+            Button::new(format!("{id_prefix}-retry"))
+                .compact()
+                .outline()
+                .icon(IconName::RefreshCw)
+                .label(primary_label)
+                .disabled(busy)
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    view.request_container_panel_refresh(runtime, &retry_ticket, cx);
+                })),
+        )
+        .child(
+            Button::new(format!("{id_prefix}-switch-runtime"))
+                .compact()
+                .ghost()
+                .label(crate::locale::text(
+                    format!("切换至 {other_label}"),
+                    format!("Switch to {other_label}"),
+                ))
+                .disabled(busy)
+                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    view.request_container_panel_refresh(other_runtime, &switch_ticket, cx);
+                })),
+        )
+        .into_any_element()
+}
+
 /// 无可用快照且读取失败时展示清晰错误原因，并提供重试与切换另一运行时的直接恢复入口。
 ///
 /// @author kongweiguang
@@ -634,10 +682,6 @@ fn render_host_read_error_state(
     theme: ThemeTokens,
     cx: &mut Context<OperationsView>,
 ) -> AnyElement {
-    let other_runtime = alternate_container_runtime(runtime);
-    let other_label = container_runtime_label(other_runtime);
-    let retry_ticket = ticket.clone();
-    let switch_ticket = ticket.clone();
     crate::ui_surface::panel_empty_state(
         theme,
         IconName::CircleAlert,
@@ -650,38 +694,15 @@ fn render_host_read_error_state(
         ),
         Some(super::super::add_container_detail_soft_breaks(error).into()),
     )
-    .child(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .gap(theme.metrics.gap)
-            .child(
-                Button::new("container-empty-error-retry")
-                    .compact()
-                    .outline()
-                    .icon(IconName::RefreshCw)
-                    .label(crate::locale::text("重试", "Retry"))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                        view.request_container_panel_refresh(runtime, &retry_ticket, cx);
-                    })),
-            )
-            .child(
-                Button::new("container-empty-error-switch-runtime")
-                    .compact()
-                    .ghost()
-                    .label(crate::locale::text(
-                        format!("切换至 {other_label}"),
-                        format!("Switch to {other_label}"),
-                    ))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                        view.request_container_panel_refresh(other_runtime, &switch_ticket, cx);
-                    })),
-            ),
-    )
+    .child(render_host_runtime_recovery_actions(
+        "container-empty-error",
+        crate::locale::text("重试", "Retry"),
+        runtime,
+        ticket,
+        busy,
+        theme,
+        cx,
+    ))
     .into_any_element()
 }
 
@@ -756,10 +777,6 @@ fn render_host_empty_state(
         .into_any_element();
     }
 
-    let other_runtime = alternate_container_runtime(runtime);
-    let other_label = container_runtime_label(other_runtime);
-    let refresh_ticket = ticket.clone();
-    let switch_ticket = ticket.clone();
     crate::ui_surface::panel_empty_state(
         theme,
         IconName::Container,
@@ -775,38 +792,15 @@ fn render_host_empty_state(
             ),
         )),
     )
-    .child(
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .gap(theme.metrics.gap)
-            .child(
-                Button::new("container-empty-refresh")
-                    .compact()
-                    .outline()
-                    .icon(IconName::RefreshCw)
-                    .label(crate::locale::text("刷新", "Refresh"))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                        view.request_container_panel_refresh(runtime, &refresh_ticket, cx);
-                    })),
-            )
-            .child(
-                Button::new("container-empty-switch-runtime")
-                    .compact()
-                    .ghost()
-                    .label(crate::locale::text(
-                        format!("切换至 {other_label}"),
-                        format!("Switch to {other_label}"),
-                    ))
-                    .disabled(busy)
-                    .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                        view.request_container_panel_refresh(other_runtime, &switch_ticket, cx);
-                    })),
-            ),
-    )
+    .child(render_host_runtime_recovery_actions(
+        "container-empty",
+        crate::locale::text("刷新", "Refresh"),
+        runtime,
+        ticket,
+        busy,
+        theme,
+        cx,
+    ))
     .into_any_element()
 }
 
@@ -1184,15 +1178,7 @@ pub(super) fn render_host_container_row(
     let info_project_detail = project_detail;
     let info_origin = project_origin.clone();
     let row_selector = format!("rr-container-row-{}", target.container_id);
-    let accessibility_label = if project_detail {
-        crate::locale::text(
-            format!("容器 {}，{}，单击查看详情", container.name, status_label),
-            format!(
-                "Container {}; {}; click for details",
-                container.name, status_label
-            ),
-        )
-    } else if container.status == ContainerStatus::Running {
+    let accessibility_label = if !project_detail && container.status == ContainerStatus::Running {
         crate::locale::text(
             format!(
                 "容器 {}，{}，单击或按空格查看详情，按 Enter 进入终端",

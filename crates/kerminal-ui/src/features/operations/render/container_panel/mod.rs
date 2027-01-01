@@ -629,8 +629,8 @@ pub(super) fn segmented_tab_button(
     selected: bool,
     theme: ThemeTokens,
 ) -> Button {
-    // 光学微调：与 `segmented_tab_bar` 的 2px 外槽内距配对，保持同心圆角与紧凑高度。
-    let segment_height = theme.metrics.control_height - px(4.);
+    // 随密度缩放并与 `segmented_tab_bar` 的外槽内距配对，保持同心圆角与紧凑高度。
+    let segment_height = theme.metrics.control_height - theme.metrics.gap * 0.5;
     Button::new(id)
         .compact()
         .ghost()

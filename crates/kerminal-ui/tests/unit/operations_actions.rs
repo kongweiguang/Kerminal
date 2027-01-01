@@ -58,11 +58,11 @@ fn compact_tmux_feedback_keeps_unconfirmed_results_visible() {
         },
         refresh_required: false,
     };
-    assert!(tmux_mutation_feedback(Ok(receipt.clone()), false, true).is_none());
-    assert!(tmux_mutation_feedback(Ok(receipt.clone()), false, false).is_some());
+    assert!(tmux_mutation_feedback(&Ok(receipt.clone()), false, true).is_none());
+    assert!(tmux_mutation_feedback(&Ok(receipt.clone()), false, false).is_some());
     assert!(
         tmux_mutation_feedback(
-            Ok(TmuxMutationReceipt {
+            &Ok(TmuxMutationReceipt {
                 refresh_required: true,
                 ..receipt
             }),
@@ -74,7 +74,7 @@ fn compact_tmux_feedback_keeps_unconfirmed_results_visible() {
     let unknown = AppError::outcome_unknown("tmux result lost");
     let expected = unknown.public_message().to_owned();
     assert_eq!(
-        tmux_mutation_feedback(Err(unknown), true, true).as_deref(),
+        tmux_mutation_feedback(&Err(unknown), true, true).as_deref(),
         Some(expected.as_str())
     );
 }

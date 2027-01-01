@@ -411,9 +411,7 @@ impl CommandsView {
             .iter()
             .enumerate()
             .map(|(index, editor)| {
-                let title = editor
-                    .title
-                    .update(cx, |input, _| input.value().to_string());
+                let title = editor.title.read(cx).value().to_string();
                 let command = editor
                     .command
                     .update(cx, |input, _| input.text().to_string());
@@ -459,9 +457,7 @@ impl CommandsView {
         let Some(saved) = self.selected_workflow.as_ref() else {
             return false;
         };
-        let title = self
-            .workflow_title
-            .update(cx, |input, _| input.value().to_string());
+        let title = self.workflow_title.read(cx).value().to_string();
         if title.trim() != saved.definition.title.as_str() {
             return false;
         }
@@ -490,7 +486,7 @@ impl CommandsView {
             return true;
         }
         let step = &self.workflow_steps[0];
-        let title = step.title.update(cx, |input, _| input.value().to_string());
+        let title = step.title.read(cx).value().to_string();
         let command = step.command.update(cx, |input, _| input.text().to_string());
         !matches!(title.as_str(), "步骤 1" | "Step 1")
             || !command.is_empty()
@@ -614,9 +610,7 @@ impl CommandsView {
             cx.notify();
             return;
         }
-        let title = self
-            .workflow_title
-            .update(cx, |input, _| input.value().to_string());
+        let title = self.workflow_title.read(cx).value().to_string();
         if title.trim().is_empty() || title.chars().count() > 80 {
             self.pending_workflow_transition = None;
             self.status = Some(super::command_message(

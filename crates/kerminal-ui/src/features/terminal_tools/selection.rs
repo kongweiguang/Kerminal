@@ -696,17 +696,6 @@ pub fn terminal_point_from_cell(
     })
 }
 
-/// 从同一快照映射 endpoint、viewport 代次和行证据，避免异步选择把旧坐标配给新内容。
-///
-/// @author kongweiguang
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn terminal_point_and_viewport_from_cell(
-    snapshot: &RenderSnapshot,
-    cell: ViewportCell,
-) -> Option<(TerminalPoint, SelectionViewport)> {
-    terminal_point_and_viewport_from_cell_with_side(snapshot, cell, None)
-}
-
 /// 从同一快照映射 endpoint、viewport 代次、行证据及指针水平半区，供 Canvas 框选传入引擎。
 ///
 /// @author kongweiguang

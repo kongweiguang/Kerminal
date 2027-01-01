@@ -23,6 +23,8 @@ use super::{
     eligible_socks_forwards, unavailable_reason_text,
 };
 
+const PROXY_SCRIPT_MAX_HEIGHT: gpui_kit::Pixels = px(120.);
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct CurrentRecoveryActions {
     restore: bool,
@@ -230,7 +232,7 @@ impl Render for ProxyApplicationPanel {
             div()
                 // 操作行必须采用卡片实际宽度并允许换行，避免窄栏把后续操作裁出可视区。
                 .w_full()
-                .min_w(px(0.))
+                .min_w_0()
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -632,7 +634,7 @@ impl ProxyApplicationPanel {
             .child(
                 div()
                     .w_full()
-                    .max_h(px(120.))
+                    .max_h(PROXY_SCRIPT_MAX_HEIGHT)
                     .overflow_y_scrollbar()
                     .p_2()
                     .rounded(theme.radius_sm)

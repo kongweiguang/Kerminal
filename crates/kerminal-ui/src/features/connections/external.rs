@@ -11,7 +11,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
+    rems,
 };
 use kerminal_application::platform::external_launch::{
     ExternalLaunchIntent, ExternalLaunchOutcome, ExternalLaunchRequest, ExternalRoutedTarget,
@@ -227,8 +227,8 @@ impl ConnectionsPanel {
             }
         };
 
-        self.external_username_generation = self.external_username_generation.wrapping_add(1);
-        let generation = self.external_username_generation;
+        let ticket = self.external_username_gate.begin();
+        let generation = ticket.generation();
         self.external_username_submitting = true;
         self.set_external_prompt_progress(crate::locale::text(
             "正在解析目标…",
@@ -259,7 +259,7 @@ impl ConnectionsPanel {
                 let _ = this.update(app, |panel, cx| {
                     let Some(result) = take_current_external_username_result(
                         generation,
-                        panel.external_username_generation,
+                        panel.external_username_gate.generation(),
                         result,
                     ) else {
                         return;
@@ -322,7 +322,7 @@ impl ConnectionsPanel {
         cx: &mut Context<Self>,
     ) {
         self.cancel_connection_request(cx);
-        self.external_username_generation = self.external_username_generation.wrapping_add(1);
+        self.external_username_gate.cancel();
         self.external_username_submitting = false;
         self.pending_external_username.take();
         self.clear_external_prompt_message();
@@ -471,8 +471,7 @@ impl ConnectionsPanel {
         }
 
         super::form::clear_input(&self.external_password_input, window, cx);
-        self.external_auth_generation = self.external_auth_generation.wrapping_add(1);
-        let generation = self.external_auth_generation;
+        let auth_ticket = self.external_auth_gate.begin();
         self.external_authenticating = true;
         self.set_external_prompt_progress(crate::locale::text(
             "正在验证凭据…",
@@ -493,7 +492,7 @@ impl ConnectionsPanel {
                 .await;
             cx.update(|app| {
                 let _ = this.update(app, |panel, cx| {
-                    if panel.external_auth_generation != generation {
+                    if !panel.external_auth_gate.accepts(&auth_ticket) {
                         return;
                     }
                     panel.external_authenticating = false;
@@ -540,7 +539,7 @@ impl ConnectionsPanel {
             return;
         }
         self.cancel_connection_request(cx);
-        self.external_auth_generation = self.external_auth_generation.wrapping_add(1);
+        self.external_auth_gate.cancel();
         self.external_authenticating = false;
         let host_id = self
             .pending_external_password
@@ -597,6 +596,131 @@ fn external_intent_supported(protocol: RemoteProtocol, intent: &ExternalLaunchIn
 }
 
 /// 显示未注册目标的显式用户名步骤；没有默认账户、保存凭据或临时连接目标可继承，卡片宽度受根 modal 视口约束。
+/// 外部用户名/密码弹框共享的卡片外壳参数，确保遮罩、排版、消息槽与动作区保持单一来源。
+/// @author kongweiguang
+struct ExternalPromptModal<'a> {
+    id: &'static str,
+    title: gpui_kit::SharedString,
+    subtitle: String,
+    secondary_subtitle: Option<gpui_kit::SharedString>,
+    input: &'a gpui_kit::Entity<gpui_kit::component::input::InputState>,
+    input_disabled: bool,
+    description: gpui_kit::SharedString,
+    description_before_message: bool,
+    message_selector: &'static str,
+    message: Option<super::panel::ExternalPromptMessage>,
+    cancel_id: &'static str,
+    cancel_disabled: bool,
+    submit_id: &'static str,
+    submit_label: gpui_kit::SharedString,
+    submit_disabled: bool,
+    theme: ThemeTokens,
+}
+
+/// 绘制外部凭据确认弹框共享外壳；遮罩与宽度使用主题令牌和 `rems`，
+/// 避免用户名与密码两类提示各自复制布局或散落硬编码字号。
+/// @author kongweiguang
+fn render_external_prompt_modal(
+    spec: ExternalPromptModal<'_>,
+    on_cancel: impl Fn(&mut ConnectionsPanel, &ClickEvent, &mut Window, &mut Context<ConnectionsPanel>)
+    + 'static,
+    on_submit: impl Fn(&mut ConnectionsPanel, &ClickEvent, &mut Window, &mut Context<ConnectionsPanel>)
+    + 'static,
+    cx: &mut Context<ConnectionsPanel>,
+) -> impl IntoElement {
+    let theme = spec.theme;
+    let description_node = div()
+        .text_size(theme.text_xs)
+        .text_color(theme.muted)
+        .child(spec.description);
+    let message_node = spec.message.map(|message| {
+        let selector = spec.message_selector;
+        div()
+            .debug_selector(move || selector.to_owned())
+            .text_size(theme.text_xs)
+            .text_color(if message.is_error {
+                theme.error
+            } else {
+                theme.muted
+            })
+            .child(message.text)
+    });
+    div()
+        .id(spec.id)
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(theme.dialog_scrim)
+        .child(
+            div()
+                .w_full()
+                .max_w(rems(29.375))
+                .p_5()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .bg(theme.panel)
+                .border_1()
+                .border_color(theme.accent)
+                .rounded_md()
+                .text_color(theme.foreground)
+                .child(
+                    div()
+                        .text_size(theme.text_heading)
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .child(spec.title),
+                )
+                .child(
+                    div()
+                        .text_size(theme.text_sm)
+                        .text_color(theme.muted)
+                        .child(spec.subtitle),
+                )
+                .children(spec.secondary_subtitle.map(|text| {
+                    div()
+                        .text_size(theme.text_xs)
+                        .text_color(theme.muted)
+                        .child(text)
+                }))
+                .child(
+                    Input::new(spec.input)
+                        .disabled(spec.input_disabled)
+                        .w_full(),
+                )
+                .map(|card| {
+                    if spec.description_before_message {
+                        card.child(description_node).children(message_node)
+                    } else {
+                        card.children(message_node).child(description_node)
+                    }
+                })
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .child(
+                            Button::new(spec.cancel_id)
+                                .compact()
+                                .disabled(spec.cancel_disabled)
+                                .label(crate::locale::text("取消", "Cancel"))
+                                .on_click(cx.listener(on_cancel)),
+                        )
+                        .child(
+                            Button::new(spec.submit_id)
+                                .compact()
+                                .primary()
+                                .disabled(spec.submit_disabled)
+                                .label(spec.submit_label)
+                                .on_click(cx.listener(on_submit)),
+                        ),
+                ),
+        )
+}
+
 /// 遮罩使用应用决策层令牌，保持浅深和自定义内置色板中的一致层次。
 /// 续接期间冻结账号编辑，保留原输入供明确失败后继续；取消仍使该请求代次失效。
 ///
@@ -607,108 +731,38 @@ pub(super) fn render_external_username_prompt(
     cx: &mut Context<ConnectionsPanel>,
 ) -> Option<impl IntoElement> {
     let request = panel.pending_external_username.as_ref()?;
-    let prompt_message = panel.external_prompt_message.clone();
     let address = format!("{}:{}", request.target.host, request.target.port);
     let protocol = match request.target.protocol {
         RemoteProtocol::Ssh => "SSH",
         RemoteProtocol::Sftp => "SFTP",
         _ => "Remote",
     };
-    Some(
-        div()
-            .id("connections-external-username")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.dialog_scrim)
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(470.))
-                    .p_5()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .bg(theme.panel)
-                    .border_1()
-                    .border_color(theme.accent)
-                    .rounded_md()
-                    .text_color(theme.foreground)
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .font_weight(gpui_kit::FontWeight::BOLD)
-                            .child(crate::locale::text(
-                                "需要连接用户名",
-                                "Connection username required",
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme.muted)
-                            .child(format!("{protocol} · {address}")),
-                    )
-                    .child(
-                        Input::new(&panel.external_username_input)
-                            .disabled(panel.external_username_submitting)
-                            .w_full(),
-                    )
-                    .child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(crate::locale::text(
-                                "请明确输入远端登录用户名。系统不会猜测当前用户；输入前尚未创建临时连接目标。",
-                                "Enter the remote login username. The current account is never guessed; no temporary target exists before submission.",
-                            )),
-                    )
-                    .children(prompt_message.map(|message| {
-                        div()
-                            .debug_selector(|| {
-                                "connections-external-username-message".to_owned()
-                            })
-                            .text_size(theme.text_xs)
-                            .text_color(if message.is_error {
-                                theme.error
-                            } else {
-                                theme.muted
-                            })
-                            .child(message.text)
-                    }))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                Button::new("connections-external-username-cancel")
-                                    .compact()
-                                    .label(crate::locale::text("取消", "Cancel"))
-                                    .on_click(cx.listener(
-                                        |panel, _: &ClickEvent, window, cx| {
-                                            panel.cancel_external_username(window, cx)
-                                        },
-                                    )),
-                            )
-                            .child(
-                                Button::new("connections-external-username-submit")
-                                    .compact()
-                                    .primary()
-                                    .disabled(panel.external_username_submitting)
-                                    .label(crate::locale::text("继续", "Continue"))
-                                    .on_click(cx.listener(
-                                        |panel, _: &ClickEvent, window, cx| {
-                                            panel.submit_external_username(window, cx)
-                                        },
-                                    )),
-                            ),
-                    ),
+    Some(render_external_prompt_modal(
+        ExternalPromptModal {
+            id: "connections-external-username",
+            title: crate::locale::text("需要连接用户名", "Connection username required"),
+            subtitle: format!("{protocol} · {address}"),
+            secondary_subtitle: None,
+            input: &panel.external_username_input,
+            input_disabled: panel.external_username_submitting,
+            description: crate::locale::text(
+                "请明确输入远端登录用户名。系统不会猜测当前用户；输入前尚未创建临时连接目标。",
+                "Enter the remote login username. The current account is never guessed; no temporary target exists before submission.",
             ),
-    )
+            description_before_message: true,
+            message_selector: "connections-external-username-message",
+            message: panel.external_prompt_message.clone(),
+            cancel_id: "connections-external-username-cancel",
+            cancel_disabled: false,
+            submit_id: "connections-external-username-submit",
+            submit_label: crate::locale::text("继续", "Continue"),
+            submit_disabled: panel.external_username_submitting,
+            theme,
+        },
+        |panel, _, window, cx| panel.cancel_external_username(window, cx),
+        |panel, _, window, cx| panel.submit_external_username(window, cx),
+        cx,
+    ))
 }
 
 /// 绘制一次性密码提示并说明保存匹配分类仅用于安全提示、不继承旧 Vault 凭据；卡片宽度受根 modal 视口约束。
@@ -721,115 +775,35 @@ pub(super) fn render_external_password_prompt(
     cx: &mut Context<ConnectionsPanel>,
 ) -> Option<impl IntoElement> {
     let target = panel.pending_external_password.as_ref()?;
-    let prompt_message = panel.external_prompt_message.clone();
     let endpoint = &target.identity.endpoint;
     let address = format!("{}@{}:{}", endpoint.username, endpoint.host, endpoint.port);
     let classification = external_classification_text(&target.classification);
-    Some(
-        div()
-            .id("connections-external-password")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.dialog_scrim)
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(470.))
-                    .p_5()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .bg(theme.panel)
-                    .border_1()
-                    .border_color(theme.accent)
-                    .rounded_md()
-                    .text_color(theme.foreground)
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .font_weight(gpui_kit::FontWeight::BOLD)
-                            .child(crate::locale::text(
-                                "外部连接需要密码",
-                                "External connection password",
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(theme.muted)
-                            .child(address),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.muted)
-                            .child(classification),
-                    )
-                    .child(
-                        Input::new(&panel.external_password_input)
-                            .disabled(panel.external_authenticating)
-                            .w_full(),
-                    )
-                    .children(prompt_message.map(|message| {
-                        div()
-                            .debug_selector(|| {
-                                "connections-external-password-message".to_owned()
-                            })
-                            .text_size(theme.text_xs)
-                            .text_color(if message.is_error {
-                                theme.error
-                            } else {
-                                theme.muted
-                            })
-                            .child(message.text)
-                    }))
-                    .child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(crate::locale::text(
-                                "密码只进入本次进程内目标，关闭全部相关终端或文件面板后会零化。",
-                                "The password is held only by this process-local target and is zeroized after its terminal and file consumers release their leases.",
-                            )),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                Button::new("connections-external-password-cancel")
-                                    .compact()
-                                    .disabled(panel.external_authenticating)
-                                    .label(crate::locale::text("取消", "Cancel"))
-                                    .on_click(cx.listener(
-                                        |panel, _: &ClickEvent, window, cx| {
-                                            panel.cancel_external_password(window, cx)
-                                        },
-                                    )),
-                            )
-                            .child(
-                                Button::new("connections-external-password-submit")
-                                    .compact()
-                                    .primary()
-                                    .disabled(panel.external_authenticating)
-                                    .label(crate::locale::text(
-                                        "验证并继续",
-                                        "Verify and continue",
-                                    ))
-                                    .on_click(cx.listener(
-                                        |panel, _: &ClickEvent, window, cx| {
-                                            panel.submit_external_password(window, cx)
-                                        },
-                                    )),
-                            ),
-                    ),
+    Some(render_external_prompt_modal(
+        ExternalPromptModal {
+            id: "connections-external-password",
+            title: crate::locale::text("外部连接需要密码", "External connection password"),
+            subtitle: address,
+            secondary_subtitle: Some(classification),
+            input: &panel.external_password_input,
+            input_disabled: panel.external_authenticating,
+            description: crate::locale::text(
+                "密码只进入本次进程内目标，关闭全部相关终端或文件面板后会零化。",
+                "The password is held only by this process-local target and is zeroized after its terminal and file consumers release their leases.",
             ),
-    )
+            description_before_message: false,
+            message_selector: "connections-external-password-message",
+            message: panel.external_prompt_message.clone(),
+            cancel_id: "connections-external-password-cancel",
+            cancel_disabled: panel.external_authenticating,
+            submit_id: "connections-external-password-submit",
+            submit_label: crate::locale::text("验证并继续", "Verify and continue"),
+            submit_disabled: panel.external_authenticating,
+            theme,
+        },
+        |panel, _, window, cx| panel.cancel_external_password(window, cx),
+        |panel, _, window, cx| panel.submit_external_password(window, cx),
+        cx,
+    ))
 }
 
 /// 把 route classification 转成不会误示为凭据授权的本地化说明。

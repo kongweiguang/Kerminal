@@ -594,12 +594,18 @@ impl PreferencesPanel {
             self.spawn_catalog_source_readback(cx);
             return;
         }
-        let candidate = {
-            let draft = self.settings.as_ref().expect("draft checked above");
-            let mut candidate = draft.value().clone();
-            candidate.plugin_catalog_url = normalized.clone();
-            candidate
+        let Some(mut candidate) = self.settings.as_ref().map(|draft| draft.value().clone()) else {
+            self.extensions.fail_catalog_source_save(
+                crate::locale::text(
+                    "设置尚未载入，请稍后重试。",
+                    "Settings are not loaded yet. Try again shortly.",
+                )
+                .to_string(),
+                cx,
+            );
+            return;
         };
+        candidate.plugin_catalog_url = normalized.clone();
         if !self.replace_settings_draft_value(candidate) {
             self.extensions.fail_catalog_source_save(
                 crate::locale::text(

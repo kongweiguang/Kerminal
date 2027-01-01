@@ -59,13 +59,16 @@ impl Render for LogsView {
 
         let mono_font = cx.theme().mono_font_family.clone();
         let now = Instant::now();
-        if cx.reduce_motion() {
-            self.data_entrance.settle();
-        }
-        if self.active && !cx.reduce_motion() && self.data_entrance.is_running(now) {
+        let reduce_motion = cx.reduce_motion();
+        // render 保持纯函数：减动效开启时直接以 1.0 不透明度绘制并跳过帧调度，不在渲染期回写状态。
+        if self.active && !reduce_motion && self.data_entrance.is_running(now) {
             window.request_animation_frame();
         }
-        let data_opacity = self.data_entrance.opacity(now);
+        let data_opacity = if reduce_motion {
+            1.0
+        } else {
+            self.data_entrance.opacity(now)
+        };
         let geometry = HistoryGeometry::from_metrics(theme.metrics);
         let target = self.target.clone();
         let selected_source = self.source;
@@ -134,7 +137,7 @@ impl Render for LogsView {
             }
             menu
         })
-        .offset(px(6.));
+        .offset(crate::features::commands::ui_helpers::POPUP_OFFSET_Y);
 
         let available = matches!(
             self.commands.history_availability(),
@@ -360,7 +363,7 @@ impl Render for LogsView {
                             .flex()
                             .flex_shrink_0()
                             .items_center()
-                            .gap_1()
+                            .gap(theme.metrics.gap / 2.)
                             .child(
                                 icon_button(
                                     format!("logs-history-fill-{entry_id}"),
@@ -604,7 +607,7 @@ impl Render for LogsView {
                                     .flex()
                                     .flex_shrink_0()
                                     .items_center()
-                                    .gap_1()
+                                    .gap(theme.metrics.gap / 2.)
                                     .child(
                                         div()
                                             .id("logs-history-count")
@@ -887,7 +890,7 @@ impl Render for LogsView {
                                     .flex()
                                     .items_center()
                                     .justify_end()
-                                    .gap_1()
+                                    .gap(theme.metrics.gap / 2.)
                                     .px(theme.metrics.gap)
                                     .border_t_1()
                                     .border_color(theme.border)
@@ -896,7 +899,7 @@ impl Render for LogsView {
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap_1()
+                                            .gap(theme.metrics.gap / 2.)
                                             .child(
                                                 icon_button(
                                                     "logs-page-previous",

@@ -3,8 +3,10 @@
 //! @author kongweiguang
 
 use super::{
-    TransferRefreshScope, begin_panel_load_request, completed_transfer_refresh_directories,
-    finish_panel_load_request, panel_needs_transfer_refresh, panel_refresh_target,
+    begin_panel_load_request, finish_panel_load_request, panel_refresh_target,
+    transfer_refresh::{
+        TransferRefreshScope, completed_transfer_refresh_directories, panel_needs_transfer_refresh,
+    },
 };
 use kerminal_domain::{
     files::{

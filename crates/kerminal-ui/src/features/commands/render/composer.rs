@@ -44,10 +44,10 @@ impl CommandsView {
                     .flex()
                     .when(self.compact_layout, |row| row.flex_wrap())
                     .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
+                    .gap(theme.metrics.gap)
+                    .px(theme.metrics.panel_padding)
+                    .py(theme.metrics.gap / 2.)
+                    .rounded(theme.control_radius)
                     .bg(theme.background)
                     .child(
                         Button::new(format!("command-suggestion-{id}"))
@@ -100,7 +100,7 @@ impl CommandsView {
                     .child(
                         Button::new("commands-send")
                             .compact()
-                            .w(px(88.))
+                            .w(super::super::ui_helpers::COMPOSER_ACTION_WIDTH)
                             .h(theme.metrics.control_height)
                             .primary()
                             .label(crate::locale::text(
@@ -189,7 +189,13 @@ impl CommandsView {
             .iter()
             .any(|candidate| !candidate.allowed_presentations.is_empty())
         {
-            panel = panel.child(div().flex().flex_col().gap_1().children(suggestions));
+            panel = panel.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme.metrics.gap / 2.)
+                    .children(suggestions),
+            );
         }
 
         if let Some((command, targets)) = pending {
@@ -219,7 +225,7 @@ impl CommandsView {
                         div()
                             .flex()
                             .when(self.compact_layout, |row| row.flex_wrap())
-                            .gap_2()
+                            .gap(theme.metrics.gap)
                             .child(
                                 Button::new("commands-broadcast-confirm")
                                     .compact()

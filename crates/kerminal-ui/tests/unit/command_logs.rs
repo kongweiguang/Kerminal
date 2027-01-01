@@ -69,7 +69,7 @@ impl LogsView {
     ///
     /// @author kongweiguang
     pub(crate) fn set_motion_allowed_for_test(&mut self, allowed: bool) {
-        self.motion_allowed_for_test = Some(allowed);
+        self.motion_override = Some(allowed);
     }
 }
 
@@ -1387,7 +1387,8 @@ fn hidden_first_result_consumes_entrance_before_same_target_refresh(app: &mut Te
             "a current hidden success must consume the target entrance"
         );
         assert_eq!(
-            logs.started_entrances_for_test, 0,
+            logs.telemetry().started_entrances,
+            0,
             "a hidden success must consume without starting a frame-driven entrance"
         );
         assert!(!logs.data_entrance.is_running(Instant::now()));
@@ -1424,7 +1425,8 @@ fn hidden_first_result_consumes_entrance_before_same_target_refresh(app: &mut Te
         );
         assert_eq!(logs.data_entrance.opacity(now), 1.0);
         assert_eq!(
-            logs.started_entrances_for_test, 0,
+            logs.telemetry().started_entrances,
+            0,
             "a re-show refresh must not start a suppressed hidden entrance"
         );
     });
@@ -2449,7 +2451,7 @@ fn visible_target_change_starts_one_entrance_and_refresh_does_not_replay(app: &m
     });
     visual.update(|_, app| {
         let logs = view.read(app);
-        assert_eq!(logs.started_entrances_for_test, 0);
+        assert_eq!(logs.telemetry().started_entrances, 0);
         assert!(!logs.data_entrance.awaiting_result());
         assert!(logs.history_snapshot_is_current());
     });
@@ -2480,7 +2482,8 @@ fn visible_target_change_starts_one_entrance_and_refresh_does_not_replay(app: &m
         assert_eq!(logs.displayed_entries().len(), 2);
         assert!(logs.history_snapshot_is_current());
         assert_eq!(
-            logs.started_entrances_for_test, 1,
+            logs.telemetry().started_entrances,
+            1,
             "the first visible result of the new target must start one entrance"
         );
         assert!(!logs.data_entrance.awaiting_result());
@@ -2501,7 +2504,8 @@ fn visible_target_change_starts_one_entrance_and_refresh_does_not_replay(app: &m
         assert!(logs.error.is_none());
         assert!(logs.history_snapshot_is_current());
         assert_eq!(
-            logs.started_entrances_for_test, 1,
+            logs.telemetry().started_entrances,
+            1,
             "an ordinary same-target refresh must not replay the entrance"
         );
         assert!(!logs.data_entrance.awaiting_result());
@@ -2730,7 +2734,7 @@ fn stale_previous_target_response_cannot_replace_current_rows_count_or_target(
     let reads_before_release = history_calls.load(Ordering::Acquire);
     a_gate.add_permits(1);
     wait_until(&runtime, visual, "stale A receipt rejected", |visual| {
-        visual.update(|_, app| view.read(app).stale_responses_rejected_for_test >= 1)
+        visual.update(|_, app| view.read(app).telemetry().stale_responses_rejected >= 1)
     });
     // 拒绝分支之后再多推进几次，确认迟到的状态更新没有在下一次回调中回写 B。
     for _ in 0..4 {
@@ -2758,7 +2762,8 @@ fn stale_previous_target_response_cannot_replace_current_rows_count_or_target(
             "a stale receipt must not start another read"
         );
         assert_eq!(
-            logs.stale_responses_rejected_for_test, 1,
+            logs.telemetry().stale_responses_rejected,
+            1,
             "exactly the released A receipt should be rejected; B stays current"
         );
     });
@@ -2878,7 +2883,7 @@ fn reduce_motion_target_success_does_not_start_entrance(app: &mut TestAppContext
         assert!(logs.error.is_none());
         assert!(!logs.data_entrance.awaiting_result());
         assert_eq!(
-            logs.started_entrances_for_test, 0,
+            logs.telemetry().started_entrances, 0,
             "reduce motion must suppress the entrance even when the injected system preference allows it"
         );
         assert!(!logs.data_entrance.is_running(now));

@@ -10,7 +10,8 @@ use super::{localized_text, section_page};
 use crate::theme::ThemeTokens;
 use crate::ui_button::icon_button;
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, ElementId, Entity, Hsla, IntoElement, SharedString, Window,
+    AnyElement, ClickEvent, Context, ElementId, Entity, Hsla, IntoElement, Pixels, SharedString,
+    Window,
     assets::IconName,
     base::Button as BaseButton,
     component::{
@@ -73,49 +74,7 @@ fn copy_forward_text(value: &str, cx: &mut Context<OperationsView>) {
     }
 }
 
-/// 隧道名称输入框占位文案；提示留空可自动命名，减少首次创建时的填写负担。
-///
-/// @author kongweiguang
-fn forward_name_placeholder() -> SharedString {
-    crate::locale::text("可选，留空自动命名", "Optional, auto-named if empty")
-}
-
-/// 在点击打开添加/编辑表单时设置名称占位文案，不干扰草稿与焦点。
-///
-/// @author kongweiguang
-fn apply_forward_name_placeholder(
-    view: &OperationsView,
-    window: &mut Window,
-    cx: &mut Context<OperationsView>,
-) {
-    if let Some(inputs) = view.inputs.as_ref() {
-        inputs.forward_name.update(cx, |state, cx| {
-            state.set_placeholder(forward_name_placeholder(), window, cx);
-        });
-    }
-}
-
-/// 同步已初始化名称输入框的占位文案，按当前语言缓存已写入值避免重复触发重绘。
-///
-/// @author kongweiguang
-fn sync_forward_name_placeholder(
-    view: &OperationsView,
-    window: &mut Window,
-    cx: &mut Context<OperationsView>,
-) {
-    let expected = forward_name_placeholder();
-    let applied = window.use_keyed_state("operations-forward-name-placeholder", cx, |_, _| {
-        SharedString::default()
-    });
-    if applied.read(cx) != &expected
-        && let Some(inputs) = view.inputs.as_ref()
-    {
-        inputs.forward_name.update(cx, |state, cx| {
-            state.set_placeholder(expected.clone(), window, cx);
-        });
-        applied.update(cx, |stored, _| *stored = expected);
-    }
-}
+use super::super::forms::forward_name_placeholder;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ForwardProxyAction {
@@ -150,6 +109,58 @@ fn forward_proxy_action_icon(action: ForwardProxyAction) -> IconName {
         ForwardProxyAction::Restore => IconName::Undo2,
         ForwardProxyAction::Reconcile => IconName::RefreshCw,
     }
+}
+
+/// 统一构建“按 Shell 方言查看脚本”菜单项，消除远端/本地 SOCKS 两处重复构建。
+///
+/// @author kongweiguang
+fn forward_profile_script_menu_item(
+    entity: gpui_kit::Entity<OperationsView>,
+    expected: ManagedPortForwardSnapshot,
+    menu_generation: u64,
+    disabled: bool,
+) -> PopupMenuItem {
+    PopupMenuItem::new(crate::locale::text(
+        "按 Shell 方言查看脚本",
+        "View script by shell dialect",
+    ))
+    .icon(IconName::FileCode)
+    .disabled(disabled)
+    .on_click(move |_, _, app| {
+        entity.update(app, |view, cx| {
+            if !forward_menu_target_is_current(view, &expected, menu_generation) || view.busy {
+                return;
+            }
+            if let Some(panel) = view.proxy_panel.clone() {
+                panel.update(cx, |panel, cx| {
+                    panel.request_profile_script_for_forward(expected.forward.id.clone(), cx);
+                });
+            }
+        });
+    })
+}
+
+/// 统一构建“取消进行中代理”菜单项，保证远端/本地 SOCKS 取消文案与禁用态同源。
+///
+/// @author kongweiguang
+fn forward_cancel_proxy_menu_item(
+    entity: gpui_kit::Entity<OperationsView>,
+    proxy_cancel_requested: bool,
+) -> PopupMenuItem {
+    PopupMenuItem::new(if proxy_cancel_requested {
+        crate::locale::text("正在取消代理…", "Cancelling proxy…")
+    } else {
+        crate::locale::text("取消进行中代理", "Cancel proxy operation")
+    })
+    .icon(IconName::X)
+    .disabled(proxy_cancel_requested)
+    .on_click(move |_, _, app| {
+        entity.update(app, |view, cx| {
+            if let Some(panel) = view.proxy_panel.clone() {
+                panel.update(cx, |panel, cx| panel.request_cancel(cx));
+            }
+        });
+    })
 }
 
 /// 菜单可在终端或代理状态变化期间保持打开，点击时重核原绑定与动作资格，避免改投其它事务。
@@ -567,7 +578,6 @@ impl OperationsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        sync_forward_name_placeholder(self, window, cx);
         let mono_font = cx.theme().mono_font_family.clone();
         let selected_host = super::super::resolve_forward_add_host(
             self.tool_rail_target.as_ref(),
@@ -716,7 +726,6 @@ impl OperationsView {
                                     )
                                     .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                                         view.prepare_forward_add(window, cx);
-                                        apply_forward_name_placeholder(view, window, cx);
                                     })),
                                 )
                                 .child(
@@ -944,7 +953,6 @@ impl OperationsView {
                             )
                             .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
                                 view.prepare_forward_add(window, cx);
-                                apply_forward_name_placeholder(view, window, cx);
                             })),
                     ),
                 );
@@ -1340,8 +1348,8 @@ impl OperationsView {
             )
             .debug_selector(move || menu_selector.clone())
             .dropdown_menu(move |menu, _, _| {
-                let mut menu = crate::ui_popup::context_menu(menu, theme, Some(px(280.)))
-                    .max_h(px(400.))
+                let mut menu = crate::ui_popup::context_menu(menu, theme, Some(FORWARD_MENU_WIDTH))
+                    .max_h(FORWARD_MENU_MAX_HEIGHT)
                     .scrollable(true);
                 menu = menu.item(
                     PopupMenuItem::new(crate::locale::text("编辑隧道", "Edit tunnel"))
@@ -1358,7 +1366,6 @@ impl OperationsView {
                                         menu_generation,
                                     ) {
                                         view.prepare_forward_edit(expected.clone(), window, cx);
-                                        apply_forward_name_placeholder(view, window, cx);
                                     }
                                 });
                             }
@@ -1476,38 +1483,12 @@ impl OperationsView {
                     );
                     menu = menu.item(PopupMenuItem::separator());
                     if has_proxy_panel {
-                        menu = menu.item(
-                            PopupMenuItem::new(crate::locale::text(
-                                "按 Shell 方言查看脚本",
-                                "View script by shell dialect",
-                            ))
-                            .icon(IconName::FileCode)
-                            .disabled(!profile_script_enabled || menu_busy)
-                            .on_click({
-                                let entity = entity.clone();
-                                let expected = menu_forward.clone();
-                                move |_, _, app| {
-                                    entity.update(app, |view, cx| {
-                                        if !forward_menu_target_is_current(
-                                            view,
-                                            &expected,
-                                            menu_generation,
-                                        ) || view.busy
-                                        {
-                                            return;
-                                        }
-                                        if let Some(panel) = view.proxy_panel.clone() {
-                                            panel.update(cx, |panel, cx| {
-                                                panel.request_profile_script_for_forward(
-                                                    expected.forward.id.clone(),
-                                                    cx,
-                                                );
-                                            });
-                                        }
-                                    });
-                                }
-                            }),
-                        );
+                        menu = menu.item(forward_profile_script_menu_item(
+                            entity.clone(),
+                            menu_forward.clone(),
+                            menu_generation,
+                            !profile_script_enabled || menu_busy,
+                        ));
                     }
                     for (script, icon, label) in [
                         (
@@ -1541,85 +1522,25 @@ impl OperationsView {
                     }
                     if proxy_can_cancel || proxy_cancel_requested {
                         menu = menu.item(PopupMenuItem::separator());
-                        menu = menu.item(
-                            PopupMenuItem::new(if proxy_cancel_requested {
-                                crate::locale::text("正在取消代理…", "Cancelling proxy…")
-                            } else {
-                                crate::locale::text("取消进行中代理", "Cancel proxy operation")
-                            })
-                            .icon(IconName::X)
-                            .disabled(proxy_cancel_requested)
-                            .on_click({
-                                let entity = entity.clone();
-                                move |_, _, app| {
-                                    entity.update(app, |view, cx| {
-                                        if let Some(panel) = view.proxy_panel.clone() {
-                                            panel.update(cx, |panel, cx| {
-                                                panel.request_cancel(cx);
-                                            });
-                                        }
-                                    });
-                                }
-                            }),
-                        );
+                        menu = menu.item(forward_cancel_proxy_menu_item(
+                            entity.clone(),
+                            proxy_cancel_requested,
+                        ));
                     }
                 } else if is_local_socks && has_proxy_panel {
                     menu = menu.item(PopupMenuItem::separator());
-                    menu = menu.item(
-                        PopupMenuItem::new(crate::locale::text(
-                            "按 Shell 方言查看脚本",
-                            "View script by shell dialect",
-                        ))
-                        .icon(IconName::FileCode)
-                        .disabled(!profile_script_enabled || menu_busy)
-                        .on_click({
-                            let entity = entity.clone();
-                            let expected = menu_forward.clone();
-                            move |_, _, app| {
-                                entity.update(app, |view, cx| {
-                                    if !forward_menu_target_is_current(
-                                        view,
-                                        &expected,
-                                        menu_generation,
-                                    ) || view.busy
-                                    {
-                                        return;
-                                    }
-                                    if let Some(panel) = view.proxy_panel.clone() {
-                                        panel.update(cx, |panel, cx| {
-                                            panel.request_profile_script_for_forward(
-                                                expected.forward.id.clone(),
-                                                cx,
-                                            );
-                                        });
-                                    }
-                                });
-                            }
-                        }),
-                    );
+                    menu = menu.item(forward_profile_script_menu_item(
+                        entity.clone(),
+                        menu_forward.clone(),
+                        menu_generation,
+                        !profile_script_enabled || menu_busy,
+                    ));
                     if proxy_can_cancel || proxy_cancel_requested {
                         menu = menu.item(PopupMenuItem::separator());
-                        menu = menu.item(
-                            PopupMenuItem::new(if proxy_cancel_requested {
-                                crate::locale::text("正在取消代理…", "Cancelling proxy…")
-                            } else {
-                                crate::locale::text("取消进行中代理", "Cancel proxy operation")
-                            })
-                            .icon(IconName::X)
-                            .disabled(proxy_cancel_requested)
-                            .on_click({
-                                let entity = entity.clone();
-                                move |_, _, app| {
-                                    entity.update(app, |view, cx| {
-                                        if let Some(panel) = view.proxy_panel.clone() {
-                                            panel.update(cx, |panel, cx| {
-                                                panel.request_cancel(cx);
-                                            });
-                                        }
-                                    });
-                                }
-                            }),
-                        );
+                        menu = menu.item(forward_cancel_proxy_menu_item(
+                            entity.clone(),
+                            proxy_cancel_requested,
+                        ));
                     }
                 }
 
@@ -2282,45 +2203,8 @@ impl OperationsView {
             ForwardKind::Dynamic => (bind_fields, host_socks_hint),
             ForwardKind::RemoteDynamic => (local_socks_hint, bind_fields),
         };
-        let (local_title, host_title) = match kind {
-            ForwardKind::Local => (
-                crate::locale::text("本机监听", "Local listener"),
-                crate::locale::text("主机目标服务", "Host destination service"),
-            ),
-            ForwardKind::Remote => (
-                crate::locale::text("本机目标服务", "Local target service"),
-                crate::locale::text("主机监听", "Host listener"),
-            ),
-            ForwardKind::Dynamic => (
-                crate::locale::text("本机 SOCKS 监听", "Local SOCKS listener"),
-                crate::locale::text("主机网络出口", "Host network egress"),
-            ),
-            ForwardKind::RemoteDynamic => (
-                crate::locale::text("本机网络出口", "Local network egress"),
-                crate::locale::text("主机 SOCKS 监听", "Host SOCKS listener"),
-            ),
-        };
-        let (local_description, host_description) = match kind {
-            ForwardKind::Local => (
-                crate::locale::text("本机应用连接此端口", "Local apps connect here"),
-                crate::locale::text("SSH 主机侧实际目标", "Target reachable from SSH host"),
-            ),
-            ForwardKind::Remote => (
-                crate::locale::text("本机真实运行的服务", "Service running on this device"),
-                crate::locale::text("远端设备访问此端口", "Remote clients connect here"),
-            ),
-            ForwardKind::Dynamic => (
-                crate::locale::text(
-                    "本机应用配置此 SOCKS5 代理",
-                    "Configure local apps with SOCKS5",
-                ),
-                crate::locale::text("经由 SSH 主机转发流量", "Traffic exits via SSH host"),
-            ),
-            ForwardKind::RemoteDynamic => (
-                crate::locale::text("经由本机网络访问外部", "Traffic exits via this device"),
-                crate::locale::text("远端终端使用此代理端口", "Remote shell uses this proxy"),
-            ),
-        };
+        let (local_title, host_title, local_description, host_description) =
+            forward_endpoint_panel_copy(kind);
 
         let local_panel = endpoint_panel(
             crate::locale::text("本机", "Local"),
@@ -2345,7 +2229,9 @@ impl OperationsView {
             .justify_center()
             .gap(theme.metrics.gap)
             .when(compact_layout, |view| view.w_full())
-            .when(!compact_layout, |view| view.min_w(px(56.)))
+            .when(!compact_layout, |view| {
+                view.min_w(FORWARD_DIRECTION_ARROW_MIN_WIDTH)
+            })
             .child(
                 div()
                     .flex()
@@ -2465,137 +2351,129 @@ impl OperationsView {
         let mut footer_actions = crate::ui_surface::dialog_actions(theme).w_full();
         if self.busy && can_cancel_mutation {
             footer_actions = footer_actions.child(
-                Button::new("forward-cancel-mutation")
-                    .h(theme.metrics.control_height)
-                    .text_size(theme.text_sm)
-                    .line_height(relative(1.4))
-                    .rounded(theme.control_radius)
-                    .ghost()
-                    .label(if cancel_mutation_requested {
+                forward_dialog_button(
+                    "forward-cancel-mutation",
+                    if cancel_mutation_requested {
                         crate::locale::text("正在取消…", "Cancelling…")
                     } else {
                         crate::locale::text("取消操作", "Cancel operation")
-                    })
-                    .disabled(cancel_mutation_requested)
-                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                        view.cancel_operation_mutation(cx);
-                    })),
+                    },
+                    theme,
+                )
+                .ghost()
+                .disabled(cancel_mutation_requested)
+                .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.cancel_operation_mutation(cx);
+                })),
             );
         }
 
         if self.forward_save_pending.is_none() {
             footer_actions = footer_actions.child(
-                Button::new("forward-cancel")
-                    .h(theme.metrics.control_height)
-                    .text_size(theme.text_sm)
-                    .line_height(relative(1.4))
-                    .rounded(theme.control_radius)
-                    .ghost()
-                    .label(crate::locale::text("取消", "Cancel"))
-                    .disabled(cancel_disabled)
-                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                        view.cancel_forward_form(cx);
-                    })),
+                forward_dialog_button(
+                    "forward-cancel",
+                    crate::locale::text("取消", "Cancel"),
+                    theme,
+                )
+                .ghost()
+                .disabled(cancel_disabled)
+                .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                    view.cancel_forward_form(cx);
+                })),
             );
         }
 
         if self.forward_save_pending.is_some() {
             footer_actions = footer_actions
                 .child(
-                    Button::new("forward-archive-review")
-                        .h(theme.metrics.control_height)
-                        .text_size(theme.text_sm)
-                        .line_height(relative(1.4))
-                        .rounded(theme.control_radius)
-                        .secondary()
-                        .label(crate::locale::text("结束核对", "Dismiss review"))
-                        .disabled(self.busy)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.archive_forward_save_review(cx);
-                        })),
+                    forward_dialog_button(
+                        "forward-archive-review",
+                        crate::locale::text("结束核对", "Dismiss review"),
+                        theme,
+                    )
+                    .secondary()
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.archive_forward_save_review(cx);
+                    })),
                 )
                 .child(
-                    Button::new("forward-start")
-                        .h(theme.metrics.control_height)
-                        .text_size(theme.text_sm)
-                        .line_height(relative(1.4))
-                        .rounded(theme.control_radius)
-                        .primary()
-                        .icon(IconName::RefreshCw)
-                        .loading(self.busy)
-                        .loading_icon(IconName::RefreshCw)
-                        .label(crate::locale::text("核对保存状态", "Check save status"))
-                        .disabled(submit_disabled)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.reconcile_forward_save(cx);
-                        })),
+                    forward_dialog_button(
+                        "forward-start",
+                        crate::locale::text("核对保存状态", "Check save status"),
+                        theme,
+                    )
+                    .primary()
+                    .icon(IconName::RefreshCw)
+                    .loading(self.busy)
+                    .loading_icon(IconName::RefreshCw)
+                    .disabled(submit_disabled)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.reconcile_forward_save(cx);
+                    })),
                 );
         } else if default_start {
             // 新建或编辑运行中隧道：默认主动作「保存并启动」，并提供「仅保存」次动作。
             footer_actions = footer_actions
                 .child(
-                    Button::new("forward-save-only")
-                        .h(theme.metrics.control_height)
-                        .text_size(theme.text_sm)
-                        .line_height(relative(1.4))
-                        .rounded(theme.control_radius)
-                        .secondary()
-                        .label(crate::locale::text("仅保存", "Save only"))
-                        .disabled(submit_disabled)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.save_forward(false, cx);
-                        })),
+                    forward_dialog_button(
+                        "forward-save-only",
+                        crate::locale::text("仅保存", "Save only"),
+                        theme,
+                    )
+                    .secondary()
+                    .disabled(submit_disabled)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.save_forward(false, cx);
+                    })),
                 )
                 .child(
-                    Button::new("forward-start")
-                        .h(theme.metrics.control_height)
-                        .text_size(theme.text_sm)
-                        .line_height(relative(1.4))
-                        .rounded(theme.control_radius)
-                        .primary()
-                        .icon(if is_edit {
-                            IconName::Check
-                        } else {
-                            IconName::Play
-                        })
-                        .loading(self.busy)
-                        .label(crate::locale::text("保存并启动", "Save & start"))
-                        .disabled(submit_disabled)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.save_forward(true, cx);
-                        })),
+                    forward_dialog_button(
+                        "forward-start",
+                        crate::locale::text("保存并启动", "Save & start"),
+                        theme,
+                    )
+                    .primary()
+                    .icon(if is_edit {
+                        IconName::Check
+                    } else {
+                        IconName::Play
+                    })
+                    .loading(self.busy)
+                    .disabled(submit_disabled)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.save_forward(true, cx);
+                    })),
                 );
         } else {
             // 编辑已停止或异常隧道：默认主动作「保存修改」不强启，次动作提供「保存并启动」。
             footer_actions = footer_actions
                 .child(
-                    Button::new("forward-save-and-start")
-                        .h(theme.metrics.control_height)
-                        .text_size(theme.text_sm)
-                        .line_height(relative(1.4))
-                        .rounded(theme.control_radius)
-                        .secondary()
-                        .icon(IconName::Play)
-                        .label(crate::locale::text("保存并启动", "Save & start"))
-                        .disabled(submit_disabled)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.save_forward(true, cx);
-                        })),
+                    forward_dialog_button(
+                        "forward-save-and-start",
+                        crate::locale::text("保存并启动", "Save & start"),
+                        theme,
+                    )
+                    .secondary()
+                    .icon(IconName::Play)
+                    .disabled(submit_disabled)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.save_forward(true, cx);
+                    })),
                 )
                 .child(
-                    Button::new("forward-start")
-                        .h(theme.metrics.control_height)
-                        .text_size(theme.text_sm)
-                        .line_height(relative(1.4))
-                        .rounded(theme.control_radius)
-                        .primary()
-                        .icon(IconName::Check)
-                        .loading(self.busy)
-                        .label(crate::locale::text("保存修改", "Save changes"))
-                        .disabled(submit_disabled)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.save_forward(false, cx);
-                        })),
+                    forward_dialog_button(
+                        "forward-start",
+                        crate::locale::text("保存修改", "Save changes"),
+                        theme,
+                    )
+                    .primary()
+                    .icon(IconName::Check)
+                    .loading(self.busy)
+                    .disabled(submit_disabled)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.save_forward(false, cx);
+                    })),
                 );
         }
 
@@ -2613,7 +2491,7 @@ impl OperationsView {
             .id("forward-form-modal")
             .w_full()
             .max_h(px(available_height))
-            .min_h(px(0.))
+            .min_h_0()
             .flex()
             .flex_col()
             .text_color(theme.foreground)
@@ -2626,7 +2504,7 @@ impl OperationsView {
                     .id("forward-form-modal-content")
                     .w_full()
                     .flex_1()
-                    .min_h(px(0.))
+                    .min_h_0()
                     .overflow_y_scroll()
                     .child(content),
             )
@@ -2634,6 +2512,97 @@ impl OperationsView {
             .child(footer)
             .into_any_element()
     }
+}
+
+/// 转发菜单与表单的命名布局常量，统一收束单一定义源。
+const FORWARD_MENU_WIDTH: Pixels = px(280.);
+const FORWARD_MENU_MAX_HEIGHT: Pixels = px(400.);
+const FORWARD_DIRECTION_ARROW_MIN_WIDTH: Pixels = px(56.);
+const FORWARD_REVIEW_SCRIPT_MAX_HEIGHT: Pixels = px(140.);
+
+/// 统一构建“标签 + 控件”垂直字段单元，减少端面板表单重复包装。
+///
+/// @author kongweiguang
+fn forward_labeled_field(
+    label: impl IntoElement,
+    control: impl IntoElement,
+    theme: ThemeTokens,
+) -> impl IntoElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(field_label(label, theme))
+        .child(control)
+}
+
+/// 单次映射四种转发类型的端面板标题与说明文案，避免表单内散落多组重复 `match kind`。
+///
+/// @author kongweiguang
+fn forward_endpoint_panel_copy(
+    kind: ForwardKind,
+) -> (SharedString, SharedString, SharedString, SharedString) {
+    let (lt_zh, lt_en, ht_zh, ht_en, ld_zh, ld_en, hd_zh, hd_en) = match kind {
+        ForwardKind::Local => (
+            "本机监听",
+            "Local listener",
+            "主机目标服务",
+            "Host destination service",
+            "本机应用连接此端口",
+            "Local apps connect here",
+            "SSH 主机侧实际目标",
+            "Target reachable from SSH host",
+        ),
+        ForwardKind::Remote => (
+            "本机目标服务",
+            "Local target service",
+            "主机监听",
+            "Host listener",
+            "本机真实运行的服务",
+            "Service running on this device",
+            "远端设备访问此端口",
+            "Remote clients connect here",
+        ),
+        ForwardKind::Dynamic => (
+            "本机 SOCKS 监听",
+            "Local SOCKS listener",
+            "主机网络出口",
+            "Host network egress",
+            "本机应用配置此 SOCKS5 代理",
+            "Configure local apps with SOCKS5",
+            "经由 SSH 主机转发流量",
+            "Traffic exits via SSH host",
+        ),
+        ForwardKind::RemoteDynamic => (
+            "本机网络出口",
+            "Local network egress",
+            "主机 SOCKS 监听",
+            "Host SOCKS listener",
+            "经由本机网络访问外部",
+            "Traffic exits via this device",
+            "远端终端使用此代理端口",
+            "Remote shell uses this proxy",
+        ),
+    };
+    (
+        crate::locale::text(lt_zh, lt_en),
+        crate::locale::text(ht_zh, ht_en),
+        crate::locale::text(ld_zh, ld_en),
+        crate::locale::text(hd_zh, hd_en),
+    )
+}
+
+/// 统一构建转发表单弹框底部按钮样式，收束高度、圆角与字号避免各分支漂移。
+///
+/// @author kongweiguang
+fn forward_dialog_button(id: &'static str, label: SharedString, theme: ThemeTokens) -> Button {
+    Button::new(id)
+        .h(theme.metrics.control_height)
+        .text_size(theme.text_sm)
+        .line_height(relative(1.4))
+        .rounded(theme.control_radius)
+        .label(label)
 }
 
 /// 审阅脚本单项：标题紧邻一键复制按钮，代码区限制高度并独立滚动。
@@ -2683,7 +2652,7 @@ fn render_review_script_block(
         .child(
             div()
                 .w_full()
-                .max_h(px(140.))
+                .max_h(FORWARD_REVIEW_SCRIPT_MAX_HEIGHT)
                 .overflow_y_scrollbar()
                 .p_2()
                 .rounded(theme.radius_sm)
@@ -2741,24 +2710,16 @@ fn endpoint_fields(
         .flex()
         .flex_col()
         .gap(theme.metrics.gap)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(field_label(host_label, theme))
-                .child(forward_form_input(host_input, theme, disabled)),
-        )
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(field_label(port_label, theme))
-                .child(forward_form_input(port_input, theme, disabled)),
-        )
+        .child(forward_labeled_field(
+            host_label,
+            forward_form_input(host_input, theme, disabled),
+            theme,
+        ))
+        .child(forward_labeled_field(
+            port_label,
+            forward_form_input(port_input, theme, disabled),
+            theme,
+        ))
 }
 
 /// 同一监听端点的字段状态与动作门禁作为一个参数传递，避免调用处错配；只有自定义模式显示地址。
@@ -2789,30 +2750,26 @@ fn bind_address_fields(fields: BindAddressFieldSpec<'_>, theme: ThemeTokens) -> 
         id_prefix,
         disabled,
     } = fields;
-    let scope_field = div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(field_label(scope_label.clone(), theme))
-        .child(
-            Select::new(scope_select)
-                .w_full()
-                .h(theme.metrics.control_height)
-                .rounded(theme.control_radius)
-                .border_1()
-                .border_color(theme.strong_border())
-                .bg(theme.field_surface())
-                .text_size(theme.text_sm)
-                .line_height(relative(1.4))
-                .when(!disabled, |select| {
-                    select.hover_style(
-                        gpui_kit::StyleRefinement::default().bg(theme.field_hover_surface()),
-                    )
-                })
-                .disabled(disabled)
-                .accessibility_label(scope_label),
-        );
+    let scope_field = forward_labeled_field(
+        scope_label.clone(),
+        Select::new(scope_select)
+            .w_full()
+            .h(theme.metrics.control_height)
+            .rounded(theme.control_radius)
+            .border_1()
+            .border_color(theme.strong_border())
+            .bg(theme.field_surface())
+            .text_size(theme.text_sm)
+            .line_height(relative(1.4))
+            .when(!disabled, |select| {
+                select.hover_style(
+                    gpui_kit::StyleRefinement::default().bg(theme.field_hover_surface()),
+                )
+            })
+            .disabled(disabled)
+            .accessibility_label(scope_label),
+        theme,
+    );
     let mut address = div()
         .w_full()
         .flex()
@@ -2820,18 +2777,11 @@ fn bind_address_fields(fields: BindAddressFieldSpec<'_>, theme: ThemeTokens) -> 
         .gap(theme.metrics.gap)
         .child(scope_field);
     if selected_scope == ForwardBindScope::Custom {
-        address = address.child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(field_label(
-                    crate::locale::text("自定义监听地址", "Custom listen address"),
-                    theme,
-                ))
-                .child(forward_form_input(host_input, theme, disabled)),
-        );
+        address = address.child(forward_labeled_field(
+            crate::locale::text("自定义监听地址", "Custom listen address"),
+            forward_form_input(host_input, theme, disabled),
+            theme,
+        ));
     }
 
     div()
@@ -2841,15 +2791,11 @@ fn bind_address_fields(fields: BindAddressFieldSpec<'_>, theme: ThemeTokens) -> 
         .flex_col()
         .gap(theme.metrics.gap)
         .child(address)
-        .child(
-            div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(field_label(port_label, theme))
-                .child(forward_form_input(port_input, theme, disabled)),
-        )
+        .child(forward_labeled_field(
+            port_label,
+            forward_form_input(port_input, theme, disabled),
+            theme,
+        ))
         .into_any_element()
 }
 
@@ -3003,38 +2949,11 @@ fn field_label(label: impl IntoElement, theme: ThemeTokens) -> impl IntoElement 
         .child(label)
 }
 
-/// 以保存名称作为可见主机标签；无名称或仅有 ID 时回退为中性文案，并去掉已有 SSH 展示前缀。
-///
-/// @author kongweiguang
-#[cfg_attr(not(test), allow(dead_code, reason = "由单测覆盖主机名脱敏回退行为"))]
-fn forward_host_label(
-    host_id: &kerminal_domain::identity::HostId,
-    display_name: Option<&str>,
-) -> String {
-    let display_name = display_name.map(str::trim).filter(|name| !name.is_empty());
-    let display_name = display_name
-        .and_then(|name| name.strip_prefix("SSH ·").map(str::trim).or(Some(name)))
-        .filter(|name| !name.is_empty() && *name != host_id.as_str());
-    display_name.map_or_else(|| localized_text("SSH 主机", "SSH host"), str::to_owned)
-}
-
 /// 主机导航的 SSH 副标题已带协议后缀；隧道 UI 只显示连接端点。
 ///
 /// @author kongweiguang
 fn forward_host_endpoint_label(subtitle: &str) -> &str {
     subtitle.strip_suffix(" · SSH").unwrap_or(subtitle)
-}
-
-/// 完整 HostId 仅用于单测或专用身份详情，不进入列表或表单的可见主标题和 Tooltip。
-///
-/// @author kongweiguang
-#[cfg_attr(not(test), allow(dead_code, reason = "保留供单测校验内部 ID 隔离策略"))]
-fn forward_host_id_detail(host_id: &kerminal_domain::identity::HostId) -> String {
-    crate::locale::text(
-        format!("主机 ID：{}", host_id.as_str()),
-        format!("Host ID: {}", host_id.as_str()),
-    )
-    .to_string()
 }
 
 /// 非回环或无法判定的绑定地址默认提示风险；不会替用户改写监听目标。

@@ -3,9 +3,9 @@
 //! @author kongweiguang
 
 use gpui_kit::{
-    ClickEvent, Context, Focusable as _, IntoElement, KeyDownEvent, Render, Window,
+    ClickEvent, Context, Focusable as _, IntoElement, Render, Window,
     assets::IconName,
-    base::{FocusTrapElement as _, Selectable},
+    base::Selectable,
     component::{
         Disableable, Icon,
         button::{Button, ButtonVariants},
@@ -16,6 +16,7 @@ use gpui_kit::{
 };
 use kerminal_domain::preferences::{ConfigurationMode, ConfigurationRecoveryState};
 
+use crate::primitives::ModalBoundary;
 use crate::theme::ThemeTokens;
 use crate::ui_surface::dialog_actions;
 
@@ -42,6 +43,8 @@ struct NavigationTarget {
 }
 
 /// 搜索栏过滤后的正文选择；无匹配时保留原 section 并呈现空态，外部目标独立投影。
+/// 保留供 `tests/unit/preferences_navigation.rs` 回归调用，避免 `xtask` 禁止 `#[cfg(test)]` 函数。
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct NavigationSearchSelection {
     pub(super) section: PreferencesSection,
@@ -77,8 +80,10 @@ fn matching_navigation_targets(
 }
 
 /// 搜索优先选择具体设置字段，避免分类关键词遮住更精确的字段命中；空查询保留当前页。
+/// 保留供 `tests/unit/preferences_navigation.rs` 回归调用，避免在渲染路径中保留无消费调用。
 ///
 /// @author kongweiguang
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn resolve_navigation_search_selection(
     query: &str,
     current_section: PreferencesSection,
@@ -550,23 +555,13 @@ impl Render for PreferencesPanel {
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_loaded(window, cx);
-        let _search_selection = self.reconcile_navigation_search_selection();
-        if let Some(index) = self.pending_navigation_search_scroll.take() {
-            let scroll = self.content_scroll.clone();
-            window.on_next_frame(move |_, _| scroll.scroll_to_top_of_item(index));
-        }
         let theme = ThemeTokens::current(window, cx).for_settings();
-        // 同一帧只读取一次写入状态，用于清理旧提示和决定是否显示当前提示。
-        let extension_writing = self.extensions.is_writing(cx);
-        if !extension_writing {
-            self.extensions.clear_notice();
-        }
-        let extension_notice = if extension_writing {
-            self.extensions.notice().map(str::to_owned)
-        } else {
-            None
-        };
+        // 渲染阶段保持纯读取：仅在写入进行中呈现退出拒绝原因，清理动作由 WriteFinished 事件处理。
+        let extension_notice = self
+            .extensions
+            .is_writing(cx)
+            .then(|| self.extensions.notice().map(str::to_owned))
+            .flatten();
         let content = if let Some(page) = self
             .external_plugins
             .selected
@@ -703,24 +698,9 @@ impl Render for PreferencesPanel {
                         ),
                 )
                 .when_some(
-                    self.render_close_confirmation(theme, cx),
+                    self.render_active_confirmation(theme, cx),
                     |root, overlay| root.child(overlay),
-                )
-                .when_some(
-                    self.render_profile_switch_confirmation(theme, cx),
-                    |root, overlay| root.child(overlay),
-                )
-                .when_some(
-                    self.render_profile_reload_confirmation(theme, cx),
-                    |root, overlay| root.child(overlay),
-                )
-                .when_some(
-                    self.render_profile_delete_confirmation(theme, cx),
-                    |root, overlay| root.child(overlay),
-                )
-                .when_some(self.render_quit_confirmation(theme, cx), |root, overlay| {
-                    root.child(overlay)
-                }),
+                ),
         )
     }
 }
@@ -1398,459 +1378,212 @@ impl PreferencesPanel {
         })
     }
 
-    /// 只为最上层确认注册焦点范围；Escape 保留当前草稿并回到原面板控件。
+    /// 统一渲染当前处于最顶层的离开/删除/退出确认框，避免五份重复遮罩与焦点陷阱样板。
+    /// 优先级为：退出 > 删除 Profile > 重读 Profile > 切换 Profile > 返回工作区。
     ///
     /// @author kongweiguang
-    fn render_close_confirmation(
-        &mut self,
+    fn render_active_confirmation(
+        &self,
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        (self.close_confirmation
-            && !self.profile_switch_confirmation
-            && !self.profile_reload_confirmation
-            && !self.profile_delete_confirmation
-            && !self.quit_confirmation)
-            .then(|| {
-                div()
-                    .id("preferences-close-confirmation-overlay")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(theme.metrics.panel_padding)
-                    .bg(theme.dialog_scrim)
-                    .on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key.eq_ignore_ascii_case("escape")
-                            && !event.keystroke.modifiers.modified()
-                            && !event.is_held
-                        {
-                            panel.cancel_close(cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(420.))
-                            .p(theme.metrics.dialog_padding)
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .bg(theme.panel)
-                            .border_1()
-                            .border_color(theme.border)
-                            .rounded(theme.radius_dialog)
-                            .child(crate::locale::text(
-                                crate::locale::text(
-                                    "设置尚有未保存修改",
-                                    "Settings contain unsaved changes",
-                                ),
-                                "Preferences contain unsaved changes",
-                            ))
-                            .child(
-                                dialog_actions(theme)
-                                    .child(
-                                        Button::new("preferences-close-cancel")
-                                            .track_focus(
-                                                &self.close_confirmation_focus.keep_editing,
-                                            )
-                                            .compact()
-                                            .label(crate::locale::text("继续编辑", "Keep editing"))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, _, cx| {
-                                                    panel.cancel_close(cx)
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        Button::new("preferences-close-discard")
-                                            .track_focus(&self.close_confirmation_focus.discard)
-                                            .compact()
-                                            .label(crate::locale::text(
-                                                crate::locale::text(
-                                                    "丢弃并返回",
-                                                    "Discard and return",
-                                                ),
-                                                "Discard and return",
-                                            ))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, window, cx| {
-                                                    panel.discard_and_close(window, cx)
-                                                },
-                                            )),
-                                    ),
-                            )
-                            .focus_trap(
-                                "preferences-close-confirmation-focus",
-                                &self.close_confirmation_focus.container,
-                            ),
-                    )
-            })
-    }
+        #[derive(Clone, Copy)]
+        enum ActiveConfirmation {
+            Quit,
+            ProfileDelete,
+            ProfileReload,
+            ProfileSwitch,
+            Close,
+        }
+        let kind = if self.quit_confirmation {
+            ActiveConfirmation::Quit
+        } else if self.profile_delete_confirmation {
+            ActiveConfirmation::ProfileDelete
+        } else if self.profile_reload_confirmation {
+            ActiveConfirmation::ProfileReload
+        } else if self.profile_switch_confirmation {
+            ActiveConfirmation::ProfileSwitch
+        } else if self.close_confirmation {
+            ActiveConfirmation::Close
+        } else {
+            return None;
+        };
 
-    /// 切换确认只在顶层注册焦点范围；取消保留草稿并恢复本次弹层之前的焦点。
-    ///
-    /// @author kongweiguang
-    fn render_profile_switch_confirmation(
-        &mut self,
-        theme: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        (self.profile_switch_confirmation
-            && !self.profile_reload_confirmation
-            && !self.profile_delete_confirmation
-            && !self.quit_confirmation)
-            .then(|| {
-                div()
-                    .id("profile-switch-confirmation-overlay")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(theme.metrics.panel_padding)
-                    .bg(theme.dialog_scrim)
-                    .on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key.eq_ignore_ascii_case("escape")
-                            && !event.keystroke.modifiers.modified()
-                            && !event.is_held
-                        {
-                            panel.cancel_profile_switch(cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(420.))
-                            .p(theme.metrics.dialog_padding)
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .bg(theme.panel)
-                            .border_1()
-                            .border_color(theme.border)
-                            .rounded(theme.radius_dialog)
-                            .child(crate::locale::text(
-                                crate::locale::text(
-                                    "当前 Profile 有未保存修改",
-                                    "This profile has unsaved changes",
-                                ),
-                                "This profile has unsaved changes",
-                            ))
-                            .child(
-                                dialog_actions(theme)
-                                    .child(
-                                        Button::new("profile-switch-cancel")
-                                            .track_focus(
-                                                &self
-                                                    .profile_switch_confirmation_focus
-                                                    .keep_editing,
-                                            )
-                                            .compact()
-                                            .label(crate::locale::text("继续编辑", "Keep editing"))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, _, cx| {
-                                                    panel.cancel_profile_switch(cx);
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        Button::new("profile-switch-discard")
-                                            .track_focus(
-                                                &self.profile_switch_confirmation_focus.discard,
-                                            )
-                                            .compact()
-                                            .label(crate::locale::text(
-                                                crate::locale::text(
-                                                    "丢弃并切换",
-                                                    "Discard and switch",
-                                                ),
-                                                "Discard and switch",
-                                            ))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, window, cx| {
-                                                    panel.confirm_profile_discard(window, cx)
-                                                },
-                                            )),
-                                    ),
-                            )
-                            .focus_trap(
-                                "profile-switch-confirmation-focus",
-                                &self.profile_switch_confirmation_focus.container,
-                            ),
-                    )
-            })
-    }
-
-    /// 重读确认只在顶层注册焦点范围；窄窗口允许动作换行而不裁掉结果。
-    ///
-    /// @author kongweiguang
-    fn render_profile_reload_confirmation(
-        &mut self,
-        theme: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        (self.profile_reload_confirmation
-            && !self.profile_delete_confirmation
-            && !self.quit_confirmation)
-            .then(|| {
-                div()
-                    .id("profile-reload-confirmation-overlay")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(theme.metrics.panel_padding)
-                    .bg(theme.dialog_scrim)
-                    .on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key.eq_ignore_ascii_case("escape")
-                            && !event.keystroke.modifiers.modified()
-                            && !event.is_held
-                        {
-                            panel.cancel_profile_reload(cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(420.))
-                            .p(theme.metrics.dialog_padding)
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .bg(theme.panel)
-                            .border_1()
-                            .border_color(theme.border)
-                            .rounded(theme.radius_dialog)
-                            .child(crate::locale::text(
-                                crate::locale::text(
-                                    "重新读取会放弃当前 Profile 草稿",
-                                    "Reloading will discard this profile draft",
-                                ),
-                                "Reloading will discard this profile draft",
-                            ))
-                            .child(
-                                dialog_actions(theme)
-                                    .child(
-                                        Button::new("profile-reload-cancel")
-                                            .track_focus(
-                                                &self
-                                                    .profile_reload_confirmation_focus
-                                                    .keep_editing,
-                                            )
-                                            .compact()
-                                            .label(crate::locale::text("继续编辑", "Keep editing"))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, _, cx| {
-                                                    panel.cancel_profile_reload(cx)
-                                                },
-                                            )),
-                                    )
-                                    .child(
-                                        Button::new("profile-reload-confirm")
-                                            .track_focus(
-                                                &self.profile_reload_confirmation_focus.discard,
-                                            )
-                                            .compact()
-                                            .label(crate::locale::text(
-                                                crate::locale::text(
-                                                    "丢弃并重新读取",
-                                                    "Discard and reload",
-                                                ),
-                                                "Discard and reload",
-                                            ))
-                                            .on_click(cx.listener(
-                                                |panel, _: &ClickEvent, _, cx| {
-                                                    panel.confirm_profile_reload(cx)
-                                                },
-                                            )),
-                                    ),
-                            )
-                            .focus_trap(
-                                "profile-reload-confirmation-focus",
-                                &self.profile_reload_confirmation_focus.container,
-                            ),
-                    )
-            })
-    }
-
-    /// 删除确认在顶层显示具体模板并先聚焦取消，避免隐藏陷阱与退出确认争夺焦点。
-    ///
-    /// @author kongweiguang
-    fn render_profile_delete_confirmation(
-        &mut self,
-        theme: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        (self.profile_delete_confirmation && !self.quit_confirmation).then(|| {
-            let name = self
-                .pending_profile_delete
-                .as_ref()
-                .map(|pending| pending.name.as_str())
-                .filter(|name| !name.is_empty())
-                .unwrap_or("Profile");
-            let title = crate::locale::text(
-                format!("删除 Profile“{name}”？"),
-                format!("Delete profile ‘{name}’?"),
-            );
-            div()
-                .id("profile-delete-confirmation-overlay")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(theme.metrics.panel_padding)
-                .bg(theme.dialog_scrim)
-                .on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key.eq_ignore_ascii_case("escape")
-                        && !event.keystroke.modifiers.modified()
-                        && !event.is_held
-                    {
-                        panel.cancel_delete_profile(cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(
-                    div()
-                        .w_full()
-                        .max_w(px(420.))
-                        .p(theme.metrics.dialog_padding)
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .bg(theme.panel)
-                        .border_1()
-                        .border_color(theme.border)
-                        .rounded(theme.radius_dialog)
-                        .child(title)
-                        .child(crate::locale::text(
-                            "删除后无法从设置面板撤销。",
-                            "This cannot be undone from Preferences.",
-                        ))
-                        .child(
-                            dialog_actions(theme)
-                                .child(
-                                    Button::new("profile-delete-cancel")
-                                        .track_focus(
-                                            &self.profile_delete_confirmation_focus.keep_editing,
-                                        )
-                                        .compact()
-                                        .label(crate::locale::text("取消", "Cancel"))
-                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                            panel.cancel_delete_profile(cx)
-                                        })),
-                                )
-                                .child(
-                                    Button::new("profile-delete-confirm")
-                                        .track_focus(
-                                            &self.profile_delete_confirmation_focus.discard,
-                                        )
-                                        .compact()
-                                        .danger()
-                                        .label(crate::locale::text(
-                                            "删除 Profile",
-                                            "Delete profile",
-                                        ))
-                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                            panel.confirm_delete_profile(cx)
-                                        })),
-                                ),
-                        )
-                        .focus_trap(
-                            "profile-delete-confirmation-focus",
-                            &self.profile_delete_confirmation_focus.container,
-                        ),
+        let (
+            overlay_id,
+            trap_id,
+            max_w,
+            focus,
+            title,
+            body,
+            cancel_id,
+            cancel_label,
+            confirm_id,
+            confirm_label,
+            destructive,
+        ) = match kind {
+            ActiveConfirmation::Quit => (
+                "preferences-quit-confirmation-overlay",
+                "preferences-quit-confirmation-focus",
+                px(440.),
+                &self.quit_confirmation_focus,
+                crate::locale::text(
+                    "偏好设置有未保存修改",
+                    "Preferences contain unsaved changes",
+                ),
+                Some(crate::locale::text(
+                    "退出将丢弃未保存的设置、Profile、关键词规则和临时输入。",
+                    "Quitting will discard unsaved settings, profiles, keyword rules, and pending inputs.",
+                )),
+                "preferences-quit-cancel",
+                crate::locale::text("继续编辑", "Keep editing"),
+                "preferences-quit-confirm",
+                crate::locale::text("丢弃并退出", "Discard and quit"),
+                false,
+            ),
+            ActiveConfirmation::ProfileDelete => {
+                let name = self
+                    .pending_profile_delete
+                    .as_ref()
+                    .map(|pending| pending.name.as_str())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("Profile");
+                (
+                    "profile-delete-confirmation-overlay",
+                    "profile-delete-confirmation-focus",
+                    px(420.),
+                    &self.profile_delete_confirmation_focus,
+                    crate::locale::text(
+                        format!("删除 Profile“{name}”？"),
+                        format!("Delete profile ‘{name}’?"),
+                    ),
+                    Some(crate::locale::text(
+                        "删除后无法从设置面板撤销。",
+                        "This cannot be undone from Preferences.",
+                    )),
+                    "profile-delete-cancel",
+                    crate::locale::text("取消", "Cancel"),
+                    "profile-delete-confirm",
+                    crate::locale::text("删除 Profile", "Delete profile"),
+                    true,
                 )
-        })
-    }
+            }
+            ActiveConfirmation::ProfileReload => (
+                "profile-reload-confirmation-overlay",
+                "profile-reload-confirmation-focus",
+                px(420.),
+                &self.profile_reload_confirmation_focus,
+                crate::locale::text(
+                    "重新读取会放弃当前 Profile 草稿",
+                    "Reloading will discard this profile draft",
+                ),
+                None,
+                "profile-reload-cancel",
+                crate::locale::text("继续编辑", "Keep editing"),
+                "profile-reload-confirm",
+                crate::locale::text("丢弃并重新读取", "Discard and reload"),
+                false,
+            ),
+            ActiveConfirmation::ProfileSwitch => (
+                "profile-switch-confirmation-overlay",
+                "profile-switch-confirmation-focus",
+                px(420.),
+                &self.profile_switch_confirmation_focus,
+                crate::locale::text(
+                    "当前 Profile 有未保存修改",
+                    "This profile has unsaved changes",
+                ),
+                None,
+                "profile-switch-cancel",
+                crate::locale::text("继续编辑", "Keep editing"),
+                "profile-switch-discard",
+                crate::locale::text("丢弃并切换", "Discard and switch"),
+                false,
+            ),
+            ActiveConfirmation::Close => (
+                "preferences-close-confirmation-overlay",
+                "preferences-close-confirmation-focus",
+                px(420.),
+                &self.close_confirmation_focus,
+                crate::locale::text("设置尚有未保存修改", "Settings contain unsaved changes"),
+                None,
+                "preferences-close-cancel",
+                crate::locale::text("继续编辑", "Keep editing"),
+                "preferences-close-discard",
+                crate::locale::text("丢弃并返回", "Discard and return"),
+                false,
+            ),
+        };
 
-    /// 退出确认独占焦点范围并保留取消语义，避免键盘落到遮罩后的设置页。
-    ///
-    /// @author kongweiguang
-    fn render_quit_confirmation(
-        &mut self,
-        theme: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
-        self.quit_confirmation.then(|| {
-            div()
-                .id("preferences-quit-confirmation-overlay")
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .items_center()
-                .justify_center()
-                .p(theme.metrics.panel_padding)
-                .bg(theme.dialog_scrim)
-                .on_key_down(cx.listener(|panel, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key.eq_ignore_ascii_case("escape")
-                        && !event.keystroke.modifiers.modified()
-                        && !event.is_held
-                    {
-                        panel.cancel_quit(cx);
-                        cx.stop_propagation();
-                    }
-                }))
+        let cancel_action = move |panel: &mut Self, cx: &mut Context<Self>| match kind {
+            ActiveConfirmation::Quit => panel.cancel_quit(cx),
+            ActiveConfirmation::ProfileDelete => panel.cancel_delete_profile(cx),
+            ActiveConfirmation::ProfileReload => panel.cancel_profile_reload(cx),
+            ActiveConfirmation::ProfileSwitch => panel.cancel_profile_switch(cx),
+            ActiveConfirmation::Close => panel.cancel_close(cx),
+        };
+        let confirm_action =
+            move |panel: &mut Self, window: &mut Window, cx: &mut Context<Self>| match kind {
+                ActiveConfirmation::Quit => panel.confirm_quit(window, cx),
+                ActiveConfirmation::ProfileDelete => panel.confirm_delete_profile(cx),
+                ActiveConfirmation::ProfileReload => panel.confirm_profile_reload(cx),
+                ActiveConfirmation::ProfileSwitch => panel.confirm_profile_discard(window, cx),
+                ActiveConfirmation::Close => panel.discard_and_close(window, cx),
+            };
+        let esc_cancel = match kind {
+            ActiveConfirmation::Quit => Self::cancel_quit,
+            ActiveConfirmation::ProfileDelete => Self::cancel_delete_profile,
+            ActiveConfirmation::ProfileReload => Self::cancel_profile_reload,
+            ActiveConfirmation::ProfileSwitch => Self::cancel_profile_switch,
+            ActiveConfirmation::Close => Self::cancel_close,
+        };
+
+        let weak_panel = cx.weak_entity();
+        Some(
+            ModalBoundary::new(overlay_id, &focus.container, theme)
+                .trap_id(trap_id)
+                .max_width(max_w)
+                .overlay_closable(false)
+                .on_dismiss(move |_, cx| {
+                    let _ = weak_panel.update(cx, esc_cancel);
+                })
                 .child(
                     div()
                         .w_full()
-                        .max_w(px(440.))
                         .p(theme.metrics.dialog_padding)
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .bg(theme.panel)
-                        .border_1()
-                        .border_color(theme.border)
-                        .rounded(theme.radius_dialog)
-                        .child(crate::locale::text(
-                            crate::locale::text("偏好设置有未保存修改", "Preferences contain unsaved changes"),
-                            "Preferences contain unsaved changes",
-                        ))
-                        .child(crate::locale::text(
-                            crate::locale::text("退出将丢弃未保存的设置、Profile、关键词规则和临时输入。", "Quitting will discard unsaved settings, profiles, keyword rules, and pending inputs."),
-                            "Quitting will discard unsaved settings, profiles, keyword rules, and pending inputs.",
-                        ))
+                        .child(title)
+                        .when_some(body, |card, text| card.child(text))
                         .child(
                             dialog_actions(theme)
                                 .child(
-                                    Button::new("preferences-quit-cancel")
-                                        .track_focus(&self.quit_confirmation_focus.keep_editing)
+                                    Button::new(cancel_id)
+                                        .track_focus(&focus.keep_editing)
                                         .compact()
-                                        .label(crate::locale::text("继续编辑", "Keep editing"))
-                                        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
-                                            panel.cancel_quit(cx)
-                                        })),
+                                        .label(cancel_label)
+                                        .on_click(cx.listener(
+                                            move |panel, _: &ClickEvent, _, cx| {
+                                                cancel_action(panel, cx);
+                                            },
+                                        )),
                                 )
                                 .child(
-                                    Button::new("preferences-quit-confirm")
-                                        .track_focus(&self.quit_confirmation_focus.discard)
+                                    Button::new(confirm_id)
+                                        .track_focus(&focus.discard)
                                         .compact()
-                                        .label(crate::locale::text(
-                                            crate::locale::text("丢弃并退出", "Discard and quit"),
-                                            "Discard and quit",
-                                        ))
+                                        .when(destructive, |button| button.danger())
+                                        .label(confirm_label)
                                         .on_click(cx.listener(
-                                            |panel, _: &ClickEvent, window, cx| {
-                                                panel.confirm_quit(window, cx)
+                                            move |panel, _: &ClickEvent, window, cx| {
+                                                confirm_action(panel, window, cx);
                                             },
                                         )),
                                 ),
-                        )
-                        .focus_trap("preferences-quit-confirmation-focus", &self.quit_confirmation_focus.container),
-                )
-        })
+                        ),
+                ),
+        )
     }
 }
 

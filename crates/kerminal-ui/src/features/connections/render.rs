@@ -37,7 +37,6 @@ impl ConnectionsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.start_configuration_watch(cx);
         let theme = ThemeTokens::current(window, cx);
         let layers = confirmation_layers(self, theme, true, cx);
         (!layers.is_empty()).then(|| {
@@ -183,8 +182,6 @@ impl Render for ConnectionsPanel {
     /// 主机与分组的删除确认同样挂在面板最上层，以居中弹层出现，不参与内容流排版。
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.start_configuration_watch(cx);
-        self.refresh_clean_editor(window, cx);
         let theme = ThemeTokens::current(window, cx);
         let readonly = self.recovery.mode == ConfigurationMode::ReadOnlyRecovery;
         let editing = self.editor_open();
@@ -331,13 +328,13 @@ fn render_local_host_details(
                         .gap_1()
                         .child(
                             div()
-                                .text_size(px(23.))
+                                .text_size(theme.text_title)
                                 .font_weight(gpui_kit::FontWeight::BOLD)
                                 .child(profile.name.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(13.))
+                                .text_size(theme.text_sm)
                                 .text_color(theme.muted)
                                 .child(crate::locale::text("本地主机", "Local host")),
                         ),
@@ -504,7 +501,7 @@ fn local_host_configuration_card(
         .bg(theme.panel)
         .child(
             div()
-                .text_size(px(14.))
+                .text_size(theme.text_body)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(crate::locale::text("启动设置", "Launch settings")),
         )
@@ -605,7 +602,7 @@ fn local_host_detail_label(
 ) -> impl IntoElement {
     let label: gpui_kit::SharedString = label.into();
     div()
-        .w(px(112.))
+        .w(rems(7.0))
         .flex_shrink_0()
         .text_size(theme.text_xs)
         .text_color(theme.muted)
@@ -659,9 +656,7 @@ fn render_group_rename_editor(
             )
             .into_any_element(),
         super::panel::GroupSaveReconciliation::AwaitingUserDecision => {
-            let draft_name = panel
-                .group_name_input
-                .update(cx, |input, _| input.value().to_string());
+            let draft_name = panel.group_name_input.read(cx).value().to_string();
             let review_facts = super::panel::group_save_review_facts(
                 &panel.groups,
                 panel.editing_group_id.as_deref(),
@@ -706,7 +701,7 @@ fn render_group_rename_editor(
         .child(
             div()
                 .w_full()
-                .max_w(px(560.))
+                .max_w(rems(35.0))
                 .flex()
                 .flex_col()
                 .gap_4()
@@ -818,6 +813,28 @@ fn deletion_confirmation_overlay(
         .into_any_element()
 }
 
+/// 删除确认卡片统一骨架，避免远端主机、分组与本地主机重复编写同一布局与标题排版。
+/// @author kongweiguang
+fn confirmation_card_shell(
+    id: &'static str,
+    title: impl Into<gpui_kit::SharedString>,
+    theme: ThemeTokens,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    div()
+        .id(id)
+        .w_full()
+        .p(theme.metrics.dialog_padding)
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .text_size(theme.text_heading)
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+}
+
 /// 分组删除确认按真实组内主机总数展示影响范围：非空分组默认勾选连同主机一并删除，
 /// 并允许用户明确取消勾选以仅删除分组并将主机归入未分组；失败错误直接呈现在确认卡内。
 /// @author kongweiguang
@@ -878,22 +895,14 @@ fn render_group_deletion_confirmation(
     } else {
         crate::locale::text("仅删除分组", "Delete group only")
     };
-    let mut card = div()
-        .id("connections-delete-group-confirmation")
-        .w_full()
-        .p(theme.metrics.dialog_padding)
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(
-            div()
-                .text_size(theme.text_heading)
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .child(crate::locale::text(
-                    format!("删除分组“{group_name}”？"),
-                    format!("Delete group “{group_name}”?"),
-                )),
-        );
+    let mut card = confirmation_card_shell(
+        "connections-delete-group-confirmation",
+        crate::locale::text(
+            format!("删除分组“{group_name}”？"),
+            format!("Delete group “{group_name}”?"),
+        ),
+        theme,
+    );
     if affected > 0 {
         let include_label = crate::locale::text(
             format!("同时删除组内 {affected} 台主机"),
@@ -986,23 +995,15 @@ fn render_host_deletion_confirmation(
         .pending_host_deletion
         .as_ref()
         .and_then(|pending| pending.error.clone());
-    let mut card = div()
-        .id("connections-delete-host-confirmation")
-        .w_full()
-        .p(theme.metrics.dialog_padding)
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(
-            div()
-                .text_size(theme.text_heading)
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .child(crate::locale::text(
-                    format!("删除主机“{}”？", host.name),
-                    format!("Delete host “{}”?", host.name),
-                )),
-        )
-        .child(
+    let mut card = confirmation_card_shell(
+        "connections-delete-host-confirmation",
+        crate::locale::text(
+            format!("删除主机“{}”？", host.name),
+            format!("Delete host “{}”?", host.name),
+        ),
+        theme,
+    )
+    .child(
             div()
                 .text_size(theme.text_sm)
                 .text_color(theme.muted)
@@ -1092,37 +1093,29 @@ fn render_local_host_deletion_confirmation(
             "Only the local host configuration is deleted; already-open terminals are not closed.",
         )
     };
-    let card = div()
-        .id("connections-delete-local-host-confirmation")
-        .w_full()
-        .p(theme.metrics.dialog_padding)
-        .flex()
-        .flex_col()
-        .gap_3()
-        .child(
-            div()
-                .text_size(theme.text_heading)
-                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                .child(crate::locale::text(
-                    format!("删除本地主机“{}”？", pending.profile.name),
-                    format!("Delete local host “{}”?", pending.profile.name),
-                )),
-        )
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .text_color(theme.muted)
-                .child(crate::locale::text(
-                    format!("精确目标：{}", profile_id),
-                    format!("Exact target: {}", profile_id),
-                )),
-        )
-        .child(
-            div()
-                .text_size(theme.text_sm)
-                .text_color(theme.muted)
-                .child(detail),
-        );
+    let card = confirmation_card_shell(
+        "connections-delete-local-host-confirmation",
+        crate::locale::text(
+            format!("删除本地主机“{}”？", pending.profile.name),
+            format!("Delete local host “{}”?", pending.profile.name),
+        ),
+        theme,
+    )
+    .child(
+        div()
+            .text_size(theme.text_xs)
+            .text_color(theme.muted)
+            .child(crate::locale::text(
+                format!("精确目标：{}", profile_id),
+                format!("Exact target: {}", profile_id),
+            )),
+    )
+    .child(
+        div()
+            .text_size(theme.text_sm)
+            .text_color(theme.muted)
+            .child(detail),
+    );
 
     let mut actions = crate::ui_surface::dialog_actions(theme).w_full().child(
         Button::new("connections-delete-local-host-cancel")
@@ -1192,13 +1185,13 @@ fn empty_selection(theme: ThemeTokens) -> impl IntoElement {
         .bg(theme.background)
         .child(
             div()
-                .text_size(px(17.))
+                .text_size(theme.text_heading)
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .child(crate::locale::text("选择一台主机", "Select a host")),
         )
         .child(
             div()
-                .text_size(px(12.))
+                .text_size(theme.text_xs)
                 .text_color(theme.muted)
                 .child(crate::locale::text(
                     "新建连接后可在左侧分组中查找和管理。",
@@ -1212,7 +1205,7 @@ fn render_status(status: Option<String>, theme: ThemeTokens) -> impl IntoElement
     match status {
         Some(status) => div()
             .w_full()
-            .min_h(px(30.))
+            .min_h(theme.metrics.row_height)
             .px_4()
             .py_1()
             .bg(theme.panel)

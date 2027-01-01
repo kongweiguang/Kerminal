@@ -5,6 +5,7 @@
 //!
 //! @author kongweiguang
 
+use crate::primitives::{RequestGate, RequestTicket};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Context, Entity, PathPromptOptions, Window,
     component::input::InputState,
@@ -18,7 +19,6 @@ use kerminal_application::{
         SyncRunReport, SyncSetupRequest, SyncStatusSnapshot, WebDavBackendConfig,
     },
 };
-use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use super::{PreferencesPanel, set_input};
@@ -63,7 +63,8 @@ pub(in crate::features::preferences) struct SyncPanelState {
     pub(in crate::features::preferences) probing: bool,
     pub(in crate::features::preferences) probe_result: Option<SyncProbeResult>,
     pub(in crate::features::preferences) probe_error: Option<String>,
-    pub(in crate::features::preferences) active_cancellation: Option<CancellationToken>,
+    pub(in crate::features::preferences) request_gate: RequestGate,
+    pub(in crate::features::preferences) active_ticket: Option<RequestTicket>,
     pub(in crate::features::preferences) resolving_conflict_id: Option<String>,
     pub(in crate::features::preferences) passphrase_changing: bool,
     pub(in crate::features::preferences) passphrase_message: Option<String>,
@@ -169,7 +170,8 @@ impl SyncPanelState {
             probing: false,
             probe_result: None,
             probe_error: None,
-            active_cancellation: None,
+            request_gate: RequestGate::new(),
+            active_ticket: None,
             resolving_conflict_id: None,
             passphrase_changing: false,
             passphrase_message: None,
@@ -323,6 +325,16 @@ impl PreferencesPanel {
         .detach();
     }
 
+    /// 统一清除后端配置或目录变更后已过期的探测与提交反馈，避免不同入口遗漏残留状态。
+    ///
+    /// @author kongweiguang
+    fn clear_sync_setup_feedback(&mut self) {
+        self.sync_panel.probe_result = None;
+        self.sync_panel.probe_error = None;
+        self.sync_error = None;
+        self.connectivity.sync_run_result = None;
+    }
+
     /// 切换同步提供方（WebDAV / S3 / 同步文件夹）并清除上一个后端残留的探测与提交反馈。
     ///
     /// @author kongweiguang
@@ -335,10 +347,7 @@ impl PreferencesPanel {
             return;
         }
         self.sync_panel.selected_kind = kind;
-        self.sync_panel.probe_result = None;
-        self.sync_panel.probe_error = None;
-        self.sync_error = None;
-        self.connectivity.sync_run_result = None;
+        self.clear_sync_setup_feedback();
         cx.notify();
     }
 
@@ -355,10 +364,7 @@ impl PreferencesPanel {
             return;
         }
         self.sync_panel.s3_force_path_style = enabled;
-        self.sync_panel.probe_result = None;
-        self.sync_panel.probe_error = None;
-        self.sync_error = None;
-        self.connectivity.sync_run_result = None;
+        self.clear_sync_setup_feedback();
         cx.notify();
     }
 
@@ -400,10 +406,7 @@ impl PreferencesPanel {
                         return;
                     };
                     set_input(&panel.sync_panel.folder_path, path, window, cx);
-                    panel.sync_panel.probe_result = None;
-                    panel.sync_panel.probe_error = None;
-                    panel.sync_error = None;
-                    panel.connectivity.sync_run_result = None;
+                    panel.clear_sync_setup_feedback();
                     cx.notify();
                 }
                 Ok(Ok(None)) => {}
@@ -450,8 +453,9 @@ impl PreferencesPanel {
             return;
         };
         let (backend, credentials) = self.sync_panel.build_backend_and_credentials(cx);
-        let cancel = CancellationToken::new();
-        self.sync_panel.active_cancellation = Some(cancel.clone());
+        let ticket = self.sync_panel.request_gate.begin();
+        let cancel = ticket.clone_token();
+        self.sync_panel.active_ticket = Some(ticket.clone());
         self.sync_panel.probing = true;
         self.sync_panel.probe_result = None;
         self.sync_panel.probe_error = None;
@@ -475,8 +479,11 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update(cx, |panel, cx| {
+                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                    return;
+                }
                 panel.sync_panel.probing = false;
-                panel.sync_panel.active_cancellation = None;
+                panel.sync_panel.active_ticket = None;
                 match result {
                     Ok(probe) => {
                         panel.sync_panel.probe_result = Some(probe);
@@ -504,11 +511,10 @@ impl PreferencesPanel {
         .detach();
     }
 
-    /// 生成一条高熵 24 位分组恢复码，自动填入并临时明文展示以便核对与复制。
-    pub(in crate::features::preferences) fn generate_sync_recovery_code(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) {
+    /// 共享恢复码生成与剪贴板写入流程：区分首次配置与修改口令两处表单，避免重复异步任务样板。
+    ///
+    /// @author kongweiguang
+    fn spawn_recovery_code(&mut self, for_passphrase_change: bool, cx: &mut Context<Self>) {
         let Some(service) = self.configuration_sync.clone() else {
             return;
         };
@@ -520,26 +526,53 @@ impl PreferencesPanel {
             let _ = this.update_in(cx, |panel, window, cx| {
                 match result {
                     Ok(code) => {
-                        set_input(
-                            &panel.sync_panel.passphrase,
-                            code.as_str().to_owned(),
-                            window,
-                            cx,
-                        );
-                        panel
-                            .sync_panel
-                            .passphrase
-                            .update(cx, |state, cx| state.set_masked(false, window, cx));
-                        panel.sync_panel.generated_recovery_code = Some(code);
-                        panel.sync_panel.copied_recovery_code = false;
-                        panel.sync_error = None;
+                        let text = code.as_str().to_owned();
+                        if for_passphrase_change {
+                            set_input(&panel.sync_panel.new_passphrase, text.clone(), window, cx);
+                            set_input(&panel.sync_panel.confirm_new_passphrase, text, window, cx);
+                            panel
+                                .sync_panel
+                                .new_passphrase
+                                .update(cx, |state, cx| state.set_masked(false, window, cx));
+                            panel
+                                .sync_panel
+                                .confirm_new_passphrase
+                                .update(cx, |state, cx| state.set_masked(false, window, cx));
+                            panel.sync_panel.generated_new_recovery_code = Some(code);
+                            panel.sync_panel.copied_new_recovery_code = false;
+                            panel.sync_panel.passphrase_error = None;
+                        } else {
+                            set_input(&panel.sync_panel.passphrase, text, window, cx);
+                            panel
+                                .sync_panel
+                                .passphrase
+                                .update(cx, |state, cx| state.set_masked(false, window, cx));
+                            panel.sync_panel.generated_recovery_code = Some(code);
+                            panel.sync_panel.copied_recovery_code = false;
+                            panel.sync_error = None;
+                        }
                     }
-                    Err(error) => panel.sync_error = Some(super::localized_error(&error)),
+                    Err(error) => {
+                        let message = Some(super::localized_error(&error));
+                        if for_passphrase_change {
+                            panel.sync_panel.passphrase_error = message;
+                        } else {
+                            panel.sync_error = message;
+                        }
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// 生成一条高熵 24 位分组恢复码，自动填入并临时明文展示以便核对与复制。
+    pub(in crate::features::preferences) fn generate_sync_recovery_code(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        self.spawn_recovery_code(false, cx);
     }
 
     /// 复制刚生成的恢复码到系统剪贴板。
@@ -560,49 +593,7 @@ impl PreferencesPanel {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        let Some(service) = self.configuration_sync.clone() else {
-            return;
-        };
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run(|_| async move { service.generate_recovery_code().await })
-                .await;
-            let _ = this.update_in(cx, |panel, window, cx| {
-                match result {
-                    Ok(code) => {
-                        set_input(
-                            &panel.sync_panel.new_passphrase,
-                            code.as_str().to_owned(),
-                            window,
-                            cx,
-                        );
-                        set_input(
-                            &panel.sync_panel.confirm_new_passphrase,
-                            code.as_str().to_owned(),
-                            window,
-                            cx,
-                        );
-                        panel
-                            .sync_panel
-                            .new_passphrase
-                            .update(cx, |state, cx| state.set_masked(false, window, cx));
-                        panel
-                            .sync_panel
-                            .confirm_new_passphrase
-                            .update(cx, |state, cx| state.set_masked(false, window, cx));
-                        panel.sync_panel.generated_new_recovery_code = Some(code);
-                        panel.sync_panel.copied_new_recovery_code = false;
-                        panel.sync_panel.passphrase_error = None;
-                    }
-                    Err(error) => {
-                        panel.sync_panel.passphrase_error = Some(super::localized_error(&error));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.spawn_recovery_code(true, cx);
     }
 
     /// 复制修改口令时生成的新恢复码到系统剪贴板。
@@ -642,8 +633,9 @@ impl PreferencesPanel {
             .map(|s| s.preferences.clone())
             .unwrap_or_default();
 
-        let cancel = CancellationToken::new();
-        self.sync_panel.active_cancellation = Some(cancel.clone());
+        let ticket = self.sync_panel.request_gate.begin();
+        let cancel = ticket.clone_token();
+        self.sync_panel.active_ticket = Some(ticket.clone());
         self.connectivity.sync_running = true;
         self.connectivity.sync_run_result = None;
         // 提交时保留 `probe_result` 以维持 `remote_initialized` 口令提示语义，仅清掉过期错误。
@@ -668,8 +660,11 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update_in(cx, |panel, window, cx| {
+                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                    return;
+                }
                 panel.connectivity.sync_running = false;
-                panel.sync_panel.active_cancellation = None;
+                panel.sync_panel.active_ticket = None;
                 match result {
                     Ok(report) => {
                         panel.sync_outcome_unknown = report.outcome == SyncOutcome::OutcomeUnknown;
@@ -709,6 +704,32 @@ impl PreferencesPanel {
         .detach();
     }
 
+    /// 统一收敛同步写操作回执：同步 `OutcomeUnknown` 保护态、回填报告或错误，并在安全时触发只读回读。
+    ///
+    /// @author kongweiguang
+    fn apply_sync_report_result(
+        &mut self,
+        result: Result<SyncRunReport, kerminal_application::AppError>,
+        on_error: fn(&mut Self, String),
+        on_success: impl FnOnce(&mut Self, &SyncRunReport),
+    ) {
+        self.connectivity.sync_running = false;
+        self.sync_panel.active_ticket = None;
+        match result {
+            Ok(report) => {
+                self.sync_outcome_unknown = report.outcome == SyncOutcome::OutcomeUnknown;
+                on_success(self, &report);
+                self.connectivity.sync_run_result = Some(report);
+            }
+            Err(error) => {
+                if error.public_code() == PublicErrorCode::OutcomeUnknown {
+                    self.sync_outcome_unknown = true;
+                }
+                on_error(self, super::localized_error(&error));
+            }
+        }
+    }
+
     /// 执行一次显式同步；若当前处于结果未知状态则先执行只读核对。
     ///
     /// @author kongweiguang
@@ -736,8 +757,9 @@ impl PreferencesPanel {
             return;
         };
 
-        let cancel = CancellationToken::new();
-        self.sync_panel.active_cancellation = Some(cancel.clone());
+        let ticket = self.sync_panel.request_gate.begin();
+        let cancel = ticket.clone_token();
+        self.sync_panel.active_ticket = Some(ticket.clone());
         self.connectivity.sync_running = true;
         self.connectivity.sync_run_result = None;
         self.sync_error = None;
@@ -750,20 +772,14 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update(cx, |panel, cx| {
-                panel.connectivity.sync_running = false;
-                panel.sync_panel.active_cancellation = None;
-                match result {
-                    Ok(report) => {
-                        panel.sync_outcome_unknown = report.outcome == SyncOutcome::OutcomeUnknown;
-                        panel.connectivity.sync_run_result = Some(report);
-                    }
-                    Err(error) => {
-                        if error.public_code() == PublicErrorCode::OutcomeUnknown {
-                            panel.sync_outcome_unknown = true;
-                        }
-                        panel.sync_error = Some(super::localized_error(&error));
-                    }
+                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                    return;
                 }
+                panel.apply_sync_report_result(
+                    result,
+                    |panel, msg| panel.sync_error = Some(msg),
+                    |_, _| {},
+                );
                 cx.notify();
                 let workspace_outcome_unknown = panel.sync_outcome_unknown;
                 panel.connectivity.resume_pending_documents(
@@ -785,8 +801,8 @@ impl PreferencesPanel {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        if let Some(token) = self.sync_panel.active_cancellation.as_ref() {
-            token.cancel();
+        if let Some(ticket) = self.sync_panel.active_ticket.as_ref() {
+            ticket.cancellation().cancel();
             cx.notify();
         }
     }
@@ -796,8 +812,9 @@ impl PreferencesPanel {
         let Some(service) = self.configuration_sync.clone() else {
             return;
         };
-        let cancel = CancellationToken::new();
-        self.sync_panel.active_cancellation = Some(cancel.clone());
+        let ticket = self.sync_panel.request_gate.begin();
+        let cancel = ticket.clone_token();
+        self.sync_panel.active_ticket = Some(ticket.clone());
         self.connectivity.sync_running = true;
         self.sync_error = None;
         let executor = self.executor.clone();
@@ -809,8 +826,11 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update(cx, |panel, cx| {
+                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                    return;
+                }
                 panel.connectivity.sync_running = false;
-                panel.sync_panel.active_cancellation = None;
+                panel.sync_panel.active_ticket = None;
                 match result {
                     Ok(status) => {
                         panel.sync_outcome_unknown = status.outcome_unknown;
@@ -853,8 +873,9 @@ impl PreferencesPanel {
         let Some(service) = self.configuration_sync.clone() else {
             return;
         };
-        let cancel = CancellationToken::new();
-        self.sync_panel.active_cancellation = Some(cancel.clone());
+        let ticket = self.sync_panel.request_gate.begin();
+        let cancel = ticket.clone_token();
+        self.sync_panel.active_ticket = Some(ticket.clone());
         self.sync_panel.resolving_conflict_id = Some(entity_id.clone());
         self.connectivity.sync_running = true;
         self.sync_error = None;
@@ -869,21 +890,15 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update(cx, |panel, cx| {
-                panel.connectivity.sync_running = false;
-                panel.sync_panel.active_cancellation = None;
-                panel.sync_panel.resolving_conflict_id = None;
-                match result {
-                    Ok(report) => {
-                        panel.sync_outcome_unknown = report.outcome == SyncOutcome::OutcomeUnknown;
-                        panel.connectivity.sync_run_result = Some(report);
-                    }
-                    Err(error) => {
-                        if error.public_code() == PublicErrorCode::OutcomeUnknown {
-                            panel.sync_outcome_unknown = true;
-                        }
-                        panel.sync_error = Some(super::localized_error(&error));
-                    }
+                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                    return;
                 }
+                panel.sync_panel.resolving_conflict_id = None;
+                panel.apply_sync_report_result(
+                    result,
+                    |panel, msg| panel.sync_error = Some(msg),
+                    |_, _| {},
+                );
                 cx.notify();
                 if !panel.sync_outcome_unknown {
                     panel.refresh_configuration_sync_inner(false, cx);
@@ -968,8 +983,9 @@ impl PreferencesPanel {
             cx.notify();
             return;
         }
-        let cancel = CancellationToken::new();
-        self.sync_panel.active_cancellation = Some(cancel.clone());
+        let ticket = self.sync_panel.request_gate.begin();
+        let cancel = ticket.clone_token();
+        self.sync_panel.active_ticket = Some(ticket.clone());
         self.sync_panel.passphrase_changing = true;
         self.sync_panel.passphrase_error = None;
         self.sync_panel.passphrase_message = None;
@@ -983,9 +999,12 @@ impl PreferencesPanel {
                 })
                 .await;
             let _ = this.update_in(cx, |panel, window, cx| {
+                if !panel.sync_panel.request_gate.matches(ticket.generation()) {
+                    return;
+                }
                 panel.sync_panel.passphrase_changing = false;
                 panel.connectivity.sync_running = false;
-                panel.sync_panel.active_cancellation = None;
+                panel.sync_panel.active_ticket = None;
                 match result {
                     Ok(report) => {
                         panel.sync_outcome_unknown = report.outcome == SyncOutcome::OutcomeUnknown;

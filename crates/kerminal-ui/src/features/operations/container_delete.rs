@@ -134,14 +134,14 @@ impl OperationsView {
                 )
                 .to_string(),
             );
+            self.status_is_success = false;
             cx.emit(OperationsEvent::RootConfirmationChanged);
             cx.notify();
             return;
         }
-        let confirmation = self
-            .container_delete_confirmation
-            .take()
-            .expect("checked confirmation");
+        let Some(confirmation) = self.container_delete_confirmation.take() else {
+            return;
+        };
         self.request_container_mutation(
             ContainerMutationRequest {
                 target: confirmation.target,

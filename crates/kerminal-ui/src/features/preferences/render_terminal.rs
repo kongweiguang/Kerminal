@@ -14,7 +14,6 @@ use gpui_kit::{
         radio::{Radio, RadioGroup},
         searchable_list::SearchableVec,
         select::{Select, SelectEvent, SelectState},
-        switch::Switch,
     },
     div,
     prelude::*,
@@ -38,14 +37,15 @@ use crate::{
 use super::{
     DraftStatus, SettingsIssueKind,
     layout::{
-        SETTINGS_CONTENT_MAX_WIDTH_REMS, SETTINGS_PAGE_PAD_X_REMS, settings_block, settings_field,
+        SETTINGS_CONTENT_MAX_WIDTH_REMS, SETTINGS_PAGE_PAD_X_REMS, SettingsSwitchRowSpec,
+        settings_block, settings_choice_style, settings_field, settings_field_label,
         settings_group, settings_group_body, settings_inline_notice, settings_page_header,
         settings_readable_width, settings_row, settings_scroll_page, settings_section_heading,
+        settings_switch_row,
     },
     panel::{PreferencesPanel, SettingsInputs, SettingsSuccessStatus},
     render_settings::{
-        SettingsGridGap, issue_row, settings_choice_variant_fill, settings_grid_rows,
-        settings_input, settings_issue_row,
+        SettingsGridGap, issue_row, settings_grid_rows, settings_input, settings_issue_row,
     },
 };
 
@@ -651,149 +651,75 @@ impl PreferencesPanel {
                                 false,
                             )),
                     )
-                    .child(policy_switch(
-                        PolicySwitchSpec {
-                            id: "terminal-selection-copy",
-                            label: crate::locale::text("选中即复制", "Copy on selection"),
-                            description: Some(crate::locale::text(
-                                "选中的文本自动复制到剪贴板。",
-                                "Automatically copy selected text to the clipboard.",
-                            )),
-                            checked: terminal.selection_copy,
-                            disabled: locked,
-                            divider: true,
-                        },
-                        theme,
-                        cx.listener(|panel, enabled: &bool, _, cx| {
-                            panel.edit_settings(
-                                |settings| settings.terminal.selection_copy = *enabled,
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(policy_switch(
-                        PolicySwitchSpec {
-                            id: "terminal-confirm-multiline-paste",
-                            label: crate::locale::text(
-                                "多行粘贴安全确认",
-                                "Confirm multiline paste",
+                    .children({
+                        type ToggleSetter = fn(&mut kerminal_application::preferences::TerminalSettings, bool);
+                        let toggles: [(
+                            &'static str,
+                            SharedString,
+                            Option<SharedString>,
+                            bool,
+                            ToggleSetter,
+                        ); 7] = [
+                            (
+                                "terminal-selection-copy",
+                                crate::locale::text("选中即复制", "Copy on selection"),
+                                Some(crate::locale::text("选中的文本自动复制到剪贴板。", "Automatically copy selected text to the clipboard.")),
+                                terminal.selection_copy,
+                                |t, v| t.selection_copy = v,
                             ),
-                            description: None,
-                            checked: terminal.confirm_multiline_paste,
-                            disabled: locked,
-                            divider: true,
-                        },
-                        theme,
-                        cx.listener(|panel, enabled: &bool, _, cx| {
-                            panel.edit_settings(
-                                |settings| settings.terminal.confirm_multiline_paste = *enabled,
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(policy_switch(
-                        PolicySwitchSpec {
-                            id: "terminal-osc52-clipboard",
-                            label: crate::locale::text(
-                                "允许 OSC 52 写入系统剪贴板",
-                                "Allow OSC 52 clipboard writes",
+                            (
+                                "terminal-confirm-multiline-paste",
+                                crate::locale::text("多行粘贴安全确认", "Confirm multiline paste"),
+                                None,
+                                terminal.confirm_multiline_paste,
+                                |t, v| t.confirm_multiline_paste = v,
                             ),
-                            description: None,
-                            checked: terminal.osc52_clipboard_write,
-                            disabled: locked,
-                            divider: true,
-                        },
-                        theme,
-                        cx.listener(|panel, enabled: &bool, _, cx| {
-                            panel.edit_settings(
-                                |settings| settings.terminal.osc52_clipboard_write = *enabled,
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(policy_switch(
-                        PolicySwitchSpec {
-                            id: "terminal-show-tab-numbers",
-                            label: crate::locale::text("显示标签序号", "Show tab numbers"),
-                            description: None,
-                            checked: terminal.show_tab_numbers,
-                            disabled: locked,
-                            divider: true,
-                        },
-                        theme,
-                        cx.listener(|panel, enabled: &bool, _, cx| {
-                            panel.edit_settings(
-                                |settings| settings.terminal.show_tab_numbers = *enabled,
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(policy_switch(
-                        PolicySwitchSpec {
-                            id: "terminal-confirm-close",
-                            label: crate::locale::text(
-                                "关闭终端标签前确认",
-                                "Confirm before closing terminal tab",
+                            (
+                                "terminal-osc52-clipboard",
+                                crate::locale::text("允许 OSC 52 写入系统剪贴板", "Allow OSC 52 clipboard writes"),
+                                None,
+                                terminal.osc52_clipboard_write,
+                                |t, v| t.osc52_clipboard_write = v,
                             ),
-                            description: Some(crate::locale::text(
-                                "关闭终端标签或批量关闭包含终端的标签时弹出确认框；关闭后直接关闭，不再提示。",
-                                "Show a confirmation dialog when closing a terminal tab or a batch containing terminals. Turn off to close immediately.",
-                            )),
-                            checked: terminal.confirm_close_tab,
-                            disabled: locked,
-                            divider: true,
-                        },
-                        theme,
-                        cx.listener(|panel, enabled: &bool, _, cx| {
-                            panel.edit_settings(
-                                |settings| settings.terminal.confirm_close_tab = *enabled,
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(policy_switch(
-                        PolicySwitchSpec {
-                            id: "terminal-auto-reconnect",
-                            label: crate::locale::text(
-                                "SSH 断线自动重连",
-                                "Reconnect SSH automatically",
+                            (
+                                "terminal-show-tab-numbers",
+                                crate::locale::text("显示标签序号", "Show tab numbers"),
+                                None,
+                                terminal.show_tab_numbers,
+                                |t, v| t.show_tab_numbers = v,
                             ),
-                            description: None,
-                            checked: terminal.auto_reconnect,
-                            disabled: locked,
-                            divider: true,
-                        },
-                        theme,
-                        cx.listener(|panel, enabled: &bool, _, cx| {
-                            panel.edit_settings(
-                                |settings| settings.terminal.auto_reconnect = *enabled,
-                                cx,
-                            );
-                        }),
-                    ))
-                    .child(policy_switch(
-                        PolicySwitchSpec {
-                            id: "terminal-agent-commands-in-terminal",
-                            label: crate::locale::text(
-                                "在终端标签页显示助手命令",
-                                "Show sidebar assistant commands in the terminal tab",
+                            (
+                                "terminal-confirm-close",
+                                crate::locale::text("关闭终端标签前确认", "Confirm before closing terminal tab"),
+                                Some(crate::locale::text("关闭终端标签或批量关闭包含终端的标签时弹出确认框；关闭后直接关闭，不再提示。", "Show a confirmation dialog when closing a terminal tab or a batch containing terminals. Turn off to close immediately.")),
+                                terminal.confirm_close_tab,
+                                |t, v| t.confirm_close_tab = v,
                             ),
-                            description: Some(crate::locale::text(
-                                "开启后，右栏助手通过 Kerminal 执行的命令和输出显示在绑定的终端标签页。关闭后走后台。",
-                                "Kerminal commands from the sidebar assistant appear with their output in the linked terminal tab. Turn off to run in the background.",
-                            )),
-                            checked: terminal.agent_commands_in_terminal,
-                            disabled: locked,
-                            divider: true,
-                        },
-                        theme,
-                        cx.listener(|panel, enabled: &bool, _, cx| {
-                            panel.edit_settings(
-                                |settings| settings.terminal.agent_commands_in_terminal = *enabled,
-                                cx,
-                            );
-                        }),
-                    ))
+                            (
+                                "terminal-auto-reconnect",
+                                crate::locale::text("SSH 断线自动重连", "Reconnect SSH automatically"),
+                                None,
+                                terminal.auto_reconnect,
+                                |t, v| t.auto_reconnect = v,
+                            ),
+                            (
+                                "terminal-agent-commands-in-terminal",
+                                crate::locale::text("在终端标签页显示助手命令", "Show sidebar assistant commands in the terminal tab"),
+                                Some(crate::locale::text("开启后，右栏助手通过 Kerminal 执行的命令和输出显示在绑定的终端标签页。关闭后走后台。", "Kerminal commands from the sidebar assistant appear with their output in the linked terminal tab. Turn off to run in the background.")),
+                                terminal.agent_commands_in_terminal,
+                                |t, v| t.agent_commands_in_terminal = v,
+                            ),
+                        ];
+                        toggles.into_iter().map(|(id, label, description, checked, setter)| {
+                            policy_switch(
+                                PolicySwitchSpec { id, label, description, checked, disabled: locked, divider: true },
+                                theme,
+                                cx.listener(move |panel, enabled: &bool, _, cx| {
+                                    panel.edit_settings(|settings| setter(&mut settings.terminal, *enabled), cx);
+                                }),
+                            )
+                        })
+                    })
                     .when(cfg!(target_os = "macos"), |group| {
                         group.child(policy_switch(
                             PolicySwitchSpec {
@@ -1065,11 +991,7 @@ fn configure_number(
 ///
 /// @author kongweiguang
 fn field_label(label: SharedString, theme: ThemeTokens) -> gpui_kit::Div {
-    div()
-        .text_size(theme.text_xs)
-        .font_weight(theme.settings_medium_font_weight())
-        .text_color(theme.field_label)
-        .child(label)
+    settings_field_label(label, theme)
 }
 
 /// 单一主题按当前应用明暗显示实际色样；使用固定等宽网格并在末行补空槽，
@@ -1099,12 +1021,7 @@ fn scheme_picker(
                     colors.green,
                     colors.cyan,
                 ];
-                let fill = if selected {
-                    theme.surface_selected()
-                } else {
-                    theme.muted_surface()
-                };
-                let fg = theme.settings_choice_foreground(selected);
+                let (border, fg, variant) = settings_choice_style(selected, theme, cx);
                 Button::new(format!("{id_prefix}-{}", option.id))
                     .w_full()
                     .min_w(px(0.))
@@ -1114,26 +1031,8 @@ fn scheme_picker(
                     .rounded(theme.control_radius)
                     .outline()
                     .border_1()
-                    .border_color(if selected {
-                        theme.accent.opacity(0.45)
-                    } else {
-                        theme.border
-                    })
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .color(settings_choice_variant_fill(fill))
-                            .foreground(fg)
-                            .hover(if selected {
-                                theme.surface_selected()
-                            } else {
-                                theme.surface_hover()
-                            })
-                            .active(if selected {
-                                theme.surface_selected()
-                            } else {
-                                theme.muted_surface()
-                            }),
-                    )
+                    .border_color(border)
+                    .custom(variant)
                     .selected(selected)
                     .toggled(selected)
                     .tab_stop(true)
@@ -1222,22 +1121,16 @@ fn custom_scheme_picker(
         let selected = terminal.custom_color_scheme_id.as_deref() == Some(scheme.id.as_str());
         let select_id = scheme.id.clone();
         let delete_id = scheme.id.clone();
-        let colors = [
+        let swatches = [
             &scheme.background,
             &scheme.foreground,
             &scheme.ansi[2],
             &scheme.ansi[6],
-        ];
-        let swatches = colors
-            .into_iter()
-            .filter_map(|color| preview_rgb(color))
-            .collect::<Vec<_>>();
-        let fill = if selected {
-            theme.surface_selected()
-        } else {
-            theme.muted_surface()
-        };
-        let fg = theme.settings_choice_foreground(selected);
+        ]
+        .into_iter()
+        .filter_map(|color| preview_rgb(color))
+        .collect::<Vec<_>>();
+        let (border, fg, variant) = settings_choice_style(selected, theme, cx);
         list = list.child(
             div()
                 .w_full()
@@ -1253,26 +1146,8 @@ fn custom_scheme_picker(
                         .outline()
                         .rounded(theme.control_radius)
                         .border_1()
-                        .border_color(if selected {
-                            theme.accent.opacity(0.45)
-                        } else {
-                            theme.border
-                        })
-                        .custom(
-                            ButtonCustomVariant::new(cx)
-                                .color(settings_choice_variant_fill(fill))
-                                .foreground(fg)
-                                .hover(if selected {
-                                    theme.surface_selected()
-                                } else {
-                                    theme.surface_hover()
-                                })
-                                .active(if selected {
-                                    theme.surface_selected()
-                                } else {
-                                    theme.muted_surface()
-                                }),
-                        )
+                        .border_color(border)
+                        .custom(variant)
                         .selected(selected)
                         .toggled(selected)
                         .focus_ring(true)
@@ -1692,133 +1567,54 @@ pub(in crate::features::preferences) fn terminal_preview_colors(
     scheme: TerminalColorScheme,
     is_dark: bool,
 ) -> TerminalPreviewColors {
+    let c = |background, foreground, green, cyan, cursor| TerminalPreviewColors {
+        background,
+        foreground,
+        green,
+        cyan,
+        cursor,
+    };
     match (scheme, is_dark) {
-        (TerminalColorScheme::Kerminal, false) => TerminalPreviewColors {
-            background: 0xf7f7fa,
-            foreground: 0x1d1d1f,
-            green: 0x248a3d,
-            cyan: 0x007aff,
-            cursor: 0x1d1d1f,
-        },
-        (TerminalColorScheme::Kerminal, true) => TerminalPreviewColors {
-            background: 0x1f1f21,
-            foreground: 0xe4e4e7,
-            green: 0x4ade80,
-            cyan: 0x22d3ee,
-            cursor: 0xf8fafc,
-        },
-        (TerminalColorScheme::TokyoNight, false) => TerminalPreviewColors {
-            background: 0xe1e2e7,
-            foreground: 0x343b58,
-            green: 0x485e30,
-            cyan: 0x166775,
-            cursor: 0x343b58,
-        },
-        (TerminalColorScheme::TokyoNight, true) => TerminalPreviewColors {
-            background: 0x1a1b26,
-            foreground: 0xc0caf5,
-            green: 0x9ece6a,
-            cyan: 0x2ac3de,
-            cursor: 0xc0caf5,
-        },
-        (TerminalColorScheme::Solarized, false) => TerminalPreviewColors {
-            background: 0xfdf6e3,
-            foreground: 0x657b83,
-            green: 0x859900,
-            cyan: 0x2aa198,
-            cursor: 0x586e75,
-        },
-        (TerminalColorScheme::Solarized, true) => TerminalPreviewColors {
-            background: 0x002b36,
-            foreground: 0x839496,
-            green: 0x859900,
-            cyan: 0x2aa198,
-            cursor: 0x93a1a1,
-        },
-        (TerminalColorScheme::Github, false) => TerminalPreviewColors {
-            background: 0xffffff,
-            foreground: 0x24292f,
-            green: 0x1a7f37,
-            cyan: 0x1b7c83,
-            cursor: 0x24292f,
-        },
-        (TerminalColorScheme::Github, true) => TerminalPreviewColors {
-            background: 0x0d1117,
-            foreground: 0xc9d1d9,
-            green: 0x3fb950,
-            cyan: 0x39c5cf,
-            cursor: 0xf0f6fc,
-        },
-        (TerminalColorScheme::Catppuccin, false) => TerminalPreviewColors {
-            background: 0xeff1f5,
-            foreground: 0x4c4f69,
-            green: 0x40a02b,
-            cyan: 0x179299,
-            cursor: 0x4c4f69,
-        },
-        (TerminalColorScheme::Catppuccin, true) => TerminalPreviewColors {
-            background: 0x1e1e2e,
-            foreground: 0xcdd6f4,
-            green: 0xa6e3a1,
-            cyan: 0x94e2d5,
-            cursor: 0xf5e0dc,
-        },
-        (TerminalColorScheme::Dracula, false) => TerminalPreviewColors {
-            background: 0xf8f8f2,
-            foreground: 0x282a36,
-            green: 0x2b8a5e,
-            cyan: 0x087f8c,
-            cursor: 0x6272a4,
-        },
-        (TerminalColorScheme::Dracula, true) => TerminalPreviewColors {
-            background: 0x282a36,
-            foreground: 0xf8f8f2,
-            green: 0x50fa7b,
-            cyan: 0x8be9fd,
-            cursor: 0xf8f8f2,
-        },
-        (TerminalColorScheme::Nord, false) => TerminalPreviewColors {
-            background: 0xeceff4,
-            foreground: 0x2e3440,
-            green: 0x6b8055,
-            cyan: 0x528b91,
-            cursor: 0x4c566a,
-        },
-        (TerminalColorScheme::Nord, true) => TerminalPreviewColors {
-            background: 0x2e3440,
-            foreground: 0xd8dee9,
-            green: 0xa3be8c,
-            cyan: 0x88c0d0,
-            cursor: 0xd8dee9,
-        },
-        (TerminalColorScheme::Gruvbox, false) => TerminalPreviewColors {
-            background: 0xfbf1c7,
-            foreground: 0x3c3836,
-            green: 0x98971a,
-            cyan: 0x689d6a,
-            cursor: 0x3c3836,
-        },
-        (TerminalColorScheme::Gruvbox, true) => TerminalPreviewColors {
-            background: 0x282828,
-            foreground: 0xebdbb2,
-            green: 0x98971a,
-            cyan: 0x689d6a,
-            cursor: 0xebdbb2,
-        },
-        (TerminalColorScheme::OneDark, false) => TerminalPreviewColors {
-            background: 0xfafafa,
-            foreground: 0x383a42,
-            green: 0x50a14f,
-            cyan: 0x0184bc,
-            cursor: 0x526fff,
-        },
-        (TerminalColorScheme::OneDark, true) => TerminalPreviewColors {
-            background: 0x282c34,
-            foreground: 0xabb2bf,
-            green: 0x98c379,
-            cyan: 0x56b6c2,
-            cursor: 0x528bff,
-        },
+        (TerminalColorScheme::Kerminal, false) => {
+            c(0xf7f7fa, 0x1d1d1f, 0x248a3d, 0x007aff, 0x1d1d1f)
+        }
+        (TerminalColorScheme::Kerminal, true) => {
+            c(0x1f1f21, 0xe4e4e7, 0x4ade80, 0x22d3ee, 0xf8fafc)
+        }
+        (TerminalColorScheme::TokyoNight, false) => {
+            c(0xe1e2e7, 0x343b58, 0x485e30, 0x166775, 0x343b58)
+        }
+        (TerminalColorScheme::TokyoNight, true) => {
+            c(0x1a1b26, 0xc0caf5, 0x9ece6a, 0x2ac3de, 0xc0caf5)
+        }
+        (TerminalColorScheme::Solarized, false) => {
+            c(0xfdf6e3, 0x657b83, 0x859900, 0x2aa198, 0x586e75)
+        }
+        (TerminalColorScheme::Solarized, true) => {
+            c(0x002b36, 0x839496, 0x859900, 0x2aa198, 0x93a1a1)
+        }
+        (TerminalColorScheme::Github, false) => c(0xffffff, 0x24292f, 0x1a7f37, 0x1b7c83, 0x24292f),
+        (TerminalColorScheme::Github, true) => c(0x0d1117, 0xc9d1d9, 0x3fb950, 0x39c5cf, 0xf0f6fc),
+        (TerminalColorScheme::Catppuccin, false) => {
+            c(0xeff1f5, 0x4c4f69, 0x40a02b, 0x179299, 0x4c4f69)
+        }
+        (TerminalColorScheme::Catppuccin, true) => {
+            c(0x1e1e2e, 0xcdd6f4, 0xa6e3a1, 0x94e2d5, 0xf5e0dc)
+        }
+        (TerminalColorScheme::Dracula, false) => {
+            c(0xf8f8f2, 0x282a36, 0x2b8a5e, 0x087f8c, 0x6272a4)
+        }
+        (TerminalColorScheme::Dracula, true) => c(0x282a36, 0xf8f8f2, 0x50fa7b, 0x8be9fd, 0xf8f8f2),
+        (TerminalColorScheme::Nord, false) => c(0xeceff4, 0x2e3440, 0x6b8055, 0x528b91, 0x4c566a),
+        (TerminalColorScheme::Nord, true) => c(0x2e3440, 0xd8dee9, 0xa3be8c, 0x88c0d0, 0xd8dee9),
+        (TerminalColorScheme::Gruvbox, false) => {
+            c(0xfbf1c7, 0x3c3836, 0x98971a, 0x689d6a, 0x3c3836)
+        }
+        (TerminalColorScheme::Gruvbox, true) => c(0x282828, 0xebdbb2, 0x98971a, 0x689d6a, 0xebdbb2),
+        (TerminalColorScheme::OneDark, false) => {
+            c(0xfafafa, 0x383a42, 0x50a14f, 0x0184bc, 0x526fff)
+        }
+        (TerminalColorScheme::OneDark, true) => c(0x282c34, 0xabb2bf, 0x98c379, 0x56b6c2, 0x528bff),
     }
 }
 
@@ -1854,12 +1650,7 @@ fn cursor_section(
                 TerminalCursorStyle::Underline => "terminal-cursor-preview-underline",
             };
             let selected = terminal.cursor_style == style;
-            let fill = if selected {
-                theme.surface_selected()
-            } else {
-                theme.muted_surface()
-            };
-            let fg = theme.settings_choice_foreground(selected);
+            let (border, fg, variant) = settings_choice_style(selected, theme, cx);
             Button::new(format!("terminal-{id}"))
                 .compact()
                 .w(rems(8.25))
@@ -1870,26 +1661,8 @@ fn cursor_section(
                 .rounded(theme.control_radius)
                 .outline()
                 .border_1()
-                .border_color(if selected {
-                    theme.accent.opacity(0.45)
-                } else {
-                    theme.border
-                })
-                .custom(
-                    ButtonCustomVariant::new(cx)
-                        .color(settings_choice_variant_fill(fill))
-                        .foreground(fg)
-                        .hover(if selected {
-                            theme.surface_selected()
-                        } else {
-                            theme.surface_hover()
-                        })
-                        .active(if selected {
-                            theme.surface_selected()
-                        } else {
-                            theme.muted_surface()
-                        }),
-                )
+                .border_color(border)
+                .custom(variant)
                 .selected(selected)
                 .toggled(selected)
                 .tab_stop(true)
@@ -2037,62 +1810,22 @@ fn policy_switch(
         disabled,
         divider,
     } = spec;
-    let switch_label = label.clone();
-    let listener = std::rc::Rc::new(listener);
-    let switch_listener = listener.clone();
-    div()
-        .id(format!("{id}-row"))
-        .debug_selector(move || format!("{id}-row"))
-        .w_full()
-        .min_w(px(0.))
-        .min_h(rems(2.75))
-        .when(divider, |row| row.border_t_1().border_color(theme.border))
-        .px(theme.metrics.panel_padding)
-        .py(theme.metrics.gap * 1.1)
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap(theme.metrics.gap)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(theme.text_sm)
-                        .font_weight(theme.settings_medium_font_weight())
-                        .whitespace_normal()
-                        .text_left()
-                        .text_color(theme.foreground)
-                        .child(label),
-                )
-                .when_some(description, |column, description| {
-                    column.child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.muted)
-                            .child(description),
-                    )
-                }),
-        )
-        .child(
-            Switch::new(id)
-                .small()
-                .checked(checked)
-                .disabled(disabled)
-                .accessibility_label(switch_label)
-                .flex_shrink_0()
-                .on_change(move |next, window, cx| {
-                    cx.stop_propagation();
-                    switch_listener(next, window, cx);
-                }),
-        )
-        .when(!disabled, |row| {
-            row.on_click(move |_, window, cx| {
-                listener(&!checked, window, cx);
-            })
-        })
+    let row_id: SharedString = format!("{id}-row").into();
+    settings_switch_row(
+        SettingsSwitchRowSpec {
+            id: id.into(),
+            row_id: row_id.clone(),
+            debug_selector: Some(row_id),
+            icon: None,
+            label,
+            description,
+            checked,
+            disabled,
+            divider,
+            first: false,
+            last: false,
+        },
+        theme,
+        move |next, window, cx| listener(&next, window, cx),
+    )
 }

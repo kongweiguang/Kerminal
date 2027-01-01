@@ -6,33 +6,27 @@ use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{Context, Entity, Window, component::color_picker::ColorPickerState};
 use kerminal_application::preferences::color_sampler::{ColorSampleOutcome, ScreenColorSampler};
-use tokio_util::sync::CancellationToken;
+
+use crate::primitives::RequestGate;
 
 use super::PreferencesPanel;
 
 #[derive(Default)]
 pub(super) struct ScreenColorSamplingState {
     service: Option<Arc<dyn ScreenColorSampler>>,
-    cancellation: Option<CancellationToken>,
-    generation: u64,
+    gate: RequestGate,
 }
 
 impl ScreenColorSamplingState {
-    /// 取消只撤销当前临时采样，代际号阻止已排队的旧结果写入新规则。
+    /// 取消只撤销当前临时采样，复用 `RequestGate` 递增代次以拒绝迟到结果写入新规则。
+    ///
+    /// @author kongweiguang
     pub(super) fn cancel(&mut self) -> bool {
-        let Some(cancellation) = self.cancellation.take() else {
+        if !self.gate.has_active() {
             return false;
-        };
-        cancellation.cancel();
-        self.generation = self.generation.wrapping_add(1);
+        }
+        self.gate.cancel();
         true
-    }
-}
-
-impl Drop for ScreenColorSamplingState {
-    /// 面板销毁也必须结束后台轮询；平台仍有独立超时作为最终资源边界。
-    fn drop(&mut self) {
-        self.cancel();
     }
 }
 
@@ -74,12 +68,8 @@ impl PreferencesPanel {
             cx.notify();
             return;
         };
-        self.screen_color_sampling.cancel();
-        let cancellation = CancellationToken::new();
-        self.screen_color_sampling.generation =
-            self.screen_color_sampling.generation.wrapping_add(1);
-        let generation = self.screen_color_sampling.generation;
-        self.screen_color_sampling.cancellation = Some(cancellation.clone());
+        let ticket = self.screen_color_sampling.gate.begin();
+        let cancellation = ticket.clone_token();
         picker.update(cx, |picker, cx| picker.set_open(false, cx));
         let executor = self.executor.clone();
         cx.spawn(async move |this, cx| {
@@ -90,10 +80,10 @@ impl PreferencesPanel {
                     })
                     .await;
             let _ = this.update_in(cx, |panel, window, cx| {
-                if generation != panel.screen_color_sampling.generation {
+                if !panel.screen_color_sampling.gate.accepts(&ticket) {
                     return;
                 }
-                panel.screen_color_sampling.cancellation = None;
+                panel.screen_color_sampling.gate.cancel();
                 if panel
                     .keyword_editor
                     .session

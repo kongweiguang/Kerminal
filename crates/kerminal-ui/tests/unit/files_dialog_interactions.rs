@@ -8,7 +8,10 @@ use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, MouseButton, ParentElement as _, Render,
     Styled as _, Subscription, TestAppContext, VisualTestContext, Window, div, px, size,
 };
-use kerminal_domain::{files::FileEntryKind, identity::HostId};
+use kerminal_domain::{
+    files::{ConflictPolicy, FileEntryKind, TransferKind, TransferRequest},
+    identity::HostId,
+};
 use tokio::runtime::Runtime;
 
 use super::{FileTargetNameLookup, FilesPane, action_test_support as support};
@@ -16,9 +19,8 @@ use super::{FileTargetNameLookup, FilesPane, action_test_support as support};
 /// 冲突计划只引用隔离端点，保留真实批次闩锁和目录代次，让策略按钮经过正常受理边界。
 fn seed_conflict(pane: &mut FilesPane, cx: &mut Context<FilesPane>) {
     use super::{
-        BatchEnqueueLabels, ConflictPolicy, PendingTransferConflict, TransferBatchPlan,
-        TransferConflict, TransferConflictKind, TransferEnqueueItem, TransferKind, TransferRequest,
-        TransferTargetSnapshot,
+        BatchEnqueueLabels, PendingTransferConflict, TransferBatchPlan, TransferConflict,
+        TransferConflictKind, TransferEnqueueItem, TransferTargetSnapshot,
     };
 
     let directory = pane.panels[1].endpoint.clone();
@@ -402,7 +404,7 @@ fn transfer_conflict_buttons_release_the_dialog_without_entity_reentry(app: &mut
             let pane = pane.read(cx);
             assert!(pane.pending_transfer_conflict.is_none(), "{action}");
             assert_eq!(pane.transfer_submission_busy, action != "cancel");
-            assert_eq!(pane.queue.conflict_policy, super::ConflictPolicy::Rename);
+            assert_eq!(pane.queue.conflict_policy, ConflictPolicy::Rename);
         });
         settle(&runtime, visual);
         visual.update(|_, cx| assert!(!pane.read(cx).transfer_submission_busy, "{action}"));

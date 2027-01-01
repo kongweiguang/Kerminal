@@ -209,14 +209,7 @@ impl OperationsInputs {
             select.set_selected_value(&bind_scope, window, cx);
         });
         self.container_search.update(cx, |state, cx| {
-            state.set_placeholder(
-                crate::locale::text(
-                    "搜索名称、镜像或 Compose 项目",
-                    "Search name, image, or Compose project",
-                ),
-                window,
-                cx,
-            );
+            state.set_placeholder(container_search_placeholder(), window, cx);
         });
         self.tmux_name.update(cx, |state, cx| {
             state.set_placeholder(
@@ -240,13 +233,26 @@ impl OperationsInputs {
             );
         });
         self.forward_name.update(cx, |state, cx| {
-            state.set_placeholder(
-                crate::locale::text("例如 PostgreSQL 隧道", "e.g. PostgreSQL tunnel"),
-                window,
-                cx,
-            );
+            state.set_placeholder(forward_name_placeholder(), window, cx);
         });
     }
+}
+
+/// 容器搜索输入框占位文案，单一定义源防止初始化与语言切换产生文案漂移。
+///
+/// @author kongweiguang
+pub(super) fn container_search_placeholder() -> SharedString {
+    crate::locale::text(
+        "搜索应用、服务、镜像、端口或 ID",
+        "Search projects, services, images, ports, or IDs",
+    )
+}
+
+/// 隧道名称输入框占位文案；提示留空可自动命名，减少首次创建时的填写负担。
+///
+/// @author kongweiguang
+pub(super) fn forward_name_placeholder() -> SharedString {
+    crate::locale::text("可选，留空自动命名", "Optional, auto-named if empty")
 }
 
 /// 表单字段错误以稳定短信息返回，避免把未校验输入交给远程用例。
@@ -336,12 +342,8 @@ impl OperationsView {
         if self.inputs.is_some() {
             return;
         }
-        let container_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::locale::text(
-                "搜索应用、服务、镜像、端口或 ID",
-                "Search projects, services, images, ports, or IDs",
-            ))
-        });
+        let container_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(container_search_placeholder()));
         let search_subscription = cx.subscribe(&container_search, |view, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 view.container_search = input.read(cx).value().to_string();
@@ -437,12 +439,8 @@ impl OperationsView {
                 InputState::new(window, cx)
                     .placeholder(crate::locale::text("新的 session 名称", "New session name"))
             }),
-            forward_name: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(crate::locale::text(
-                    "例如 PostgreSQL 隧道",
-                    "e.g. PostgreSQL tunnel",
-                ))
-            }),
+            forward_name: cx
+                .new(|cx| InputState::new(window, cx).placeholder(forward_name_placeholder())),
             forward_bind_scope,
             forward_bind_host,
             forward_bind_port: cx.new(|cx| InputState::new(window, cx)),

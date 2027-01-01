@@ -83,8 +83,11 @@ impl ExtensionsPreferencesState {
                     ExtensionsEvent::RestartRequested => {
                         cx.emit(PreferencesEvent::ExtensionsRestartRequested)
                     }
-                    // 写入结束可能清除退出提示，父面板需要重新计算正文包装。
-                    ExtensionsEvent::WriteFinished => cx.notify(),
+                    // 写入结束时清除退出拒绝原因并通知父面板重新计算正文包装，避免在 render() 中产生副作用。
+                    ExtensionsEvent::WriteFinished => {
+                        panel.extensions.clear_notice();
+                        cx.notify();
+                    }
                     // 来源保存必须复用设置草稿的 CAS 与权威回读；页面只发意图，
                     // 面板负责替换 URL 字段并启动单飞保存。
                     ExtensionsEvent::CatalogSourceSaveRequested { url } => {

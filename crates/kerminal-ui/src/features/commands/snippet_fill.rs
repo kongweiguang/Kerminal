@@ -13,7 +13,6 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px,
 };
 use kerminal_application::{
     ApplicationTaskExecutor, PublicErrorCode,
@@ -184,20 +183,15 @@ impl Render for SnippetRunConfirmationView {
                 format!("Snippet: {title} · Target: {target}"),
             )))
             .child(
-                div()
-                    .id("snippet-run-confirmation-preview")
-                    .w_full()
-                    .max_h(px(160.))
-                    .overflow_y_scroll()
-                    .rounded(theme.radius_sm)
-                    .border_l_2()
-                    .border_color(theme.warning)
-                    .bg(theme.code_surface())
-                    .px(theme.metrics.panel_padding)
-                    .py(theme.metrics.gap)
-                    .font_family(mono_font)
-                    .text_size(theme.text_xs)
-                    .children(command_lines),
+                super::ui_helpers::command_code_box(
+                    "snippet-run-confirmation-preview",
+                    theme,
+                    mono_font,
+                    super::ui_helpers::SNIPPET_RUN_PREVIEW_MAX_HEIGHT,
+                )
+                .border_l_2()
+                .border_color(theme.warning)
+                .children(command_lines),
             );
         if self.requires_strong_confirmation {
             body = body.child(
@@ -206,15 +200,13 @@ impl Render for SnippetRunConfirmationView {
                     .flex()
                     .flex_col()
                     .gap(theme.metrics.gap / 2.)
-                    .child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.field_label)
-                            .child(crate::locale::text(
-                                format!("输入目标名称“{target}”以确认"),
-                                format!("Enter the target name “{target}” to confirm"),
-                            )),
-                    )
+                    .child(super::ui_helpers::command_field_label(
+                        theme,
+                        crate::locale::text(
+                            format!("输入目标名称“{target}”以确认"),
+                            format!("Enter the target name “{target}” to confirm"),
+                        ),
+                    ))
                     .child(Input::new(&self.target_confirmation).w_full()),
             );
         }
@@ -1192,7 +1184,7 @@ impl CommandsView {
             return;
         }
 
-        self.pending_snippet_run = Some(PendingSnippetRun {
+        let pending = PendingSnippetRun {
             command: rendered.command,
             sensitive: rendered.sensitive || self.selected_snippet_sensitive,
             key,
@@ -1207,24 +1199,25 @@ impl CommandsView {
             snippet_generation: self.snippet_generation,
             session_view_generation: self.session_view_generation,
             snippet_editor_generation: self.snippet_editor_generation,
-        });
-        let pending = self
-            .pending_snippet_run
-            .as_ref()
-            .expect("pending run was set");
+        };
         let preview = if pending.sensitive {
             command_message("[敏感命令已隐藏]", "[Sensitive command hidden]")
         } else {
             pending.command.clone()
         };
+        let dialog_title = pending.title.clone();
+        let dialog_target = pending.target_label.clone();
+        let dialog_requires_strong = pending.requires_strong_confirmation;
+        // 先提取弹框快照再落盘，消除冗余 panic 分支并在所有分支保持状态一致。
+        self.pending_snippet_run = Some(pending);
         let parent = cx.entity().clone();
         let dialog_content = cx.new(|cx| {
             SnippetRunConfirmationView::new(
                 parent.clone(),
-                pending.title.clone(),
-                pending.target_label.clone(),
+                dialog_title,
+                dialog_target,
                 preview,
-                pending.requires_strong_confirmation,
+                dialog_requires_strong,
                 window,
                 cx,
             )
@@ -1242,8 +1235,8 @@ impl CommandsView {
                 .bg(dialog_theme.floating_surface)
                 .rounded(dialog_theme.radius_dialog)
                 .title(crate::locale::text("确认运行命令", "Confirm command run"))
-                .width(px(480.))
-                .max_w(px(480.))
+                .width(super::ui_helpers::SNIPPET_RUN_DIALOG_WIDTH)
+                .max_w(super::ui_helpers::SNIPPET_RUN_DIALOG_WIDTH)
                 .keyboard(true)
                 .overlay_closable(true)
                 .close_button(true)

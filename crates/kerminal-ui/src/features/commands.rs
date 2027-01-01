@@ -9,7 +9,6 @@ use gpui_kit::{
     Window,
     component::{
         input::{InputEvent, InputState, TextareaState},
-        searchable_list::SearchableListItem,
         select::{SelectEvent, SelectState},
     },
 };
@@ -63,10 +62,22 @@ mod snippet_browser;
 mod snippet_fill;
 #[path = "commands/snippet_transfer_ui.rs"]
 mod snippet_transfer_ui;
+#[path = "commands/ui_helpers.rs"]
+mod ui_helpers;
 #[path = "commands/workflow_editor.rs"]
 mod workflow_editor;
 
+use crate::primitives::AsyncSlot;
 use send_state::{SendOperationKind, SendOperationState, SendOperationToken};
+use ui_helpers::LabeledOption;
+
+/// 单调非零代次门禁；供无取消令牌的请求（如编辑器切换/工作流代次）统一推进版本。
+///
+/// @author kongweiguang
+pub(super) fn next_generation(generation: &mut u64) -> u64 {
+    *generation = generation.wrapping_add(1).max(1);
+    *generation
+}
 
 #[cfg(feature = "right-rail-acceptance")]
 pub use logs::right_rail_acceptance::{
@@ -137,57 +148,15 @@ pub(super) struct SnippetVariableInput {
 
 /// 变量类型下拉保存稳定领域枚举，显示文字仅用于本地化搜索与选择。
 ///
+/// 下拉选项统一复用 `ui_helpers::LabeledOption`，避免为每个枚举重复实现 `SearchableListItem`。
+///
 /// @author kongweiguang
-#[derive(Clone)]
-pub(super) struct SnippetVariableKindOption {
-    kind: SnippetVariableKind,
-    label: SharedString,
-}
-
-impl SearchableListItem for SnippetVariableKindOption {
-    type Value = SnippetVariableKind;
-
-    /// 标题单独表达类型含义，保证下拉搜索与辅助技术读到的都是可理解文案。
-    ///
-    /// @author kongweiguang
-    fn title(&self) -> SharedString {
-        self.label.clone()
-    }
-
-    /// 选择结果使用领域类型，不从本地化标签反解析业务值。
-    ///
-    /// @author kongweiguang
-    fn value(&self) -> &Self::Value {
-        &self.kind
-    }
-}
+pub(super) type SnippetVariableKindOption = LabeledOption<SnippetVariableKind>;
 
 /// 渲染策略菜单只包含当前类型可安全使用的选项。
 ///
 /// @author kongweiguang
-#[derive(Clone)]
-pub(super) struct SnippetVariableRenderStrategyOption {
-    strategy: SnippetVariableRenderStrategy,
-    label: SharedString,
-}
-
-impl SearchableListItem for SnippetVariableRenderStrategyOption {
-    type Value = SnippetVariableRenderStrategy;
-
-    /// 用明确策略名称解释插值安全边界，不显示难以区分的缩写。
-    ///
-    /// @author kongweiguang
-    fn title(&self) -> SharedString {
-        self.label.clone()
-    }
-
-    /// 选择结果直接携带领域策略枚举。
-    ///
-    /// @author kongweiguang
-    fn value(&self) -> &Self::Value {
-        &self.strategy
-    }
-}
+pub(super) type SnippetVariableRenderStrategyOption = LabeledOption<SnippetVariableRenderStrategy>;
 
 /// 片段编辑器各类下拉项使用领域枚举值，避免从当前语言的显示文案反解析状态。
 ///
@@ -203,105 +172,86 @@ pub(super) enum SnippetEditorSelection {
 /// Select 展示本地化标题，但提交稳定的领域值供表单和保存逻辑共用。
 ///
 /// @author kongweiguang
-#[derive(Clone)]
-pub(super) struct SnippetEditorSelectionOption {
-    selection: SnippetEditorSelection,
-    label: SharedString,
-}
+pub(super) type SnippetEditorSelectionOption = LabeledOption<SnippetEditorSelection>;
 
-impl SearchableListItem for SnippetEditorSelectionOption {
-    type Value = SnippetEditorSelection;
-
-    /// 选项文案单独说明选中含义，供弹层行与辅助技术共用。
-    ///
-    /// @author kongweiguang
-    fn title(&self) -> SharedString {
-        self.label.clone()
-    }
-
-    /// 选择结果保留领域枚举，不依赖可能变化的翻译文案。
-    ///
-    /// @author kongweiguang
-    fn value(&self) -> &Self::Value {
-        &self.selection
-    }
+/// 按固定顺序构造本地化下拉选项，统一复用 `LabeledOption` 以消除重复映射样板。
+///
+/// @author kongweiguang
+fn selection_options<T: Copy + 'static>(
+    items: impl IntoIterator<Item = (T, &'static str, &'static str)>,
+    wrap: impl Fn(T) -> SnippetEditorSelection,
+) -> Vec<SnippetEditorSelectionOption> {
+    items
+        .into_iter()
+        .map(|(value, zh_cn, en_us)| {
+            LabeledOption::new(wrap(value), crate::locale::text(zh_cn, en_us))
+        })
+        .collect()
 }
 
 /// 作用域候选与 main V2 保持同一固定顺序，并用领域枚举作为稳定提交值。
 ///
 /// @author kongweiguang
 fn snippet_scope_options() -> Vec<SnippetEditorSelectionOption> {
-    [
-        (SnippetScope::Any, "通用", "Any"),
-        (SnippetScope::Local, "本地", "Local"),
-        (SnippetScope::Ssh, "SSH", "SSH"),
-    ]
-    .into_iter()
-    .map(|(scope, zh_cn, en_us)| SnippetEditorSelectionOption {
-        selection: SnippetEditorSelection::Scope(scope),
-        label: crate::locale::text(zh_cn, en_us),
-    })
-    .collect()
+    selection_options(
+        [
+            (SnippetScope::Any, "通用", "Any"),
+            (SnippetScope::Local, "本地", "Local"),
+            (SnippetScope::Ssh, "SSH", "SSH"),
+        ],
+        SnippetEditorSelection::Scope,
+    )
 }
 
 /// 风险候选名称与 main V2 一致，未知状态仍可被明确选择和保存。
 ///
 /// @author kongweiguang
 fn snippet_risk_options() -> Vec<SnippetEditorSelectionOption> {
-    [
-        (SnippetRisk::Inspect, "只读检查", "Read-only inspection"),
-        (SnippetRisk::Change, "可能变更", "May change state"),
-        (SnippetRisk::Destructive, "破坏性", "Destructive"),
-        (SnippetRisk::Unknown, "未知", "Unknown"),
-    ]
-    .into_iter()
-    .map(|(risk, zh_cn, en_us)| SnippetEditorSelectionOption {
-        selection: SnippetEditorSelection::Risk(risk),
-        label: crate::locale::text(zh_cn, en_us),
-    })
-    .collect()
+    selection_options(
+        [
+            (SnippetRisk::Inspect, "只读检查", "Read-only inspection"),
+            (SnippetRisk::Change, "可能变更", "May change state"),
+            (SnippetRisk::Destructive, "破坏性", "Destructive"),
+            (SnippetRisk::Unknown, "未知", "Unknown"),
+        ],
+        SnippetEditorSelection::Risk,
+    )
 }
 
 /// 默认动作只保存显式选项；选择“运行前确认”不会直接触发执行。
 ///
 /// @author kongweiguang
 fn snippet_default_action_options() -> Vec<SnippetEditorSelectionOption> {
-    [
-        (
-            SnippetDefaultAction::Insert,
-            "填入终端",
-            "Insert into terminal",
-        ),
-        (
-            SnippetDefaultAction::Run,
-            "运行前确认",
-            "Confirm before running",
-        ),
-    ]
-    .into_iter()
-    .map(|(action, zh_cn, en_us)| SnippetEditorSelectionOption {
-        selection: SnippetEditorSelection::DefaultAction(action),
-        label: crate::locale::text(zh_cn, en_us),
-    })
-    .collect()
+    selection_options(
+        [
+            (
+                SnippetDefaultAction::Insert,
+                "填入终端",
+                "Insert into terminal",
+            ),
+            (
+                SnippetDefaultAction::Run,
+                "运行前确认",
+                "Confirm before running",
+            ),
+        ],
+        SnippetEditorSelection::DefaultAction,
+    )
 }
 
 /// 上下文选项直接映射 main V2 的单选值，不将显示文案带入目标身份。
 ///
 /// @author kongweiguang
 fn snippet_context_binding_options() -> Vec<SnippetEditorSelectionOption> {
-    [
-        (SnippetContextBindingKind::Global, "全局", "Global"),
-        (SnippetContextBindingKind::Workspace, "工作区", "Workspace"),
-        (SnippetContextBindingKind::Host, "主机", "Host"),
-        (SnippetContextBindingKind::HostGroup, "主机组", "Host group"),
-    ]
-    .into_iter()
-    .map(|(kind, zh_cn, en_us)| SnippetEditorSelectionOption {
-        selection: SnippetEditorSelection::ContextBinding(kind),
-        label: crate::locale::text(zh_cn, en_us),
-    })
-    .collect()
+    selection_options(
+        [
+            (SnippetContextBindingKind::Global, "全局", "Global"),
+            (SnippetContextBindingKind::Workspace, "工作区", "Workspace"),
+            (SnippetContextBindingKind::Host, "主机", "Host"),
+            (SnippetContextBindingKind::HostGroup, "主机组", "Host group"),
+        ],
+        SnippetEditorSelection::ContextBinding,
+    )
 }
 
 /// 绑定项单独保存目标输入，编辑类型时保留所有其它绑定和未知元数据。
@@ -541,19 +491,16 @@ pub struct CommandsView {
     /// 列表行快捷运行工作流时暂存的目标 ID；仅在对应工作流读取成功且无冲突时自动启动。
     pub(super) pending_workflow_quick_run: Option<String>,
     /// 只保留最近一次显式复制请求，避免较慢的旧结果覆盖用户后续剪贴板选择。
-    pub(super) snippet_copy_generation: u64,
-    pub(super) snippet_copy_cancellation: Option<CancellationToken>,
+    pub(super) snippet_copy_request: AsyncSlot<()>,
     /// 片段创建结果未知时保留原 ID 与正文，后续只能精确读回，不能生成新 ID 重试。
     pending_builtin_copy: Option<snippet_browser::PendingBuiltinSnippetCopy>,
     snippet_import_review: Option<snippet_transfer_ui::SnippetImportReview>,
     pub(super) snippet_transfer_busy: bool,
-    pub(super) snippet_transfer_generation: u64,
-    pub(super) snippet_transfer_cancellation: Option<CancellationToken>,
+    pub(super) snippet_transfer_request: AsyncSlot<()>,
     pub(super) snippet_library_manager_open: bool,
     pub(super) snippet_validation_running: bool,
     pub(super) snippet_directory_request_pending: bool,
-    pub(super) snippet_manager_generation: u64,
-    pub(super) snippet_manager_cancellation: Option<CancellationToken>,
+    pub(super) snippet_manager_request: AsyncSlot<()>,
     pub(super) snippet_usage_clear_confirm: bool,
     pub(super) snippet_usage_clear_running: bool,
     pub(super) snippet_usage_clear_generation: u64,
@@ -561,8 +508,7 @@ pub struct CommandsView {
     pub(super) snippet_history_entries: Vec<CommandHistoryEntry>,
     pub(super) snippet_history_loading: bool,
     pub(super) snippet_history_loaded: bool,
-    pub(super) snippet_history_generation: u64,
-    pub(super) snippet_history_cancellation: Option<CancellationToken>,
+    pub(super) snippet_history_request: AsyncSlot<()>,
     pub(super) workflows: Vec<CommandWorkflow>,
     /// 全局工作流目录是否至少成功读取过；失败后的下一次会话切换仍会重试。
     pub(super) workflows_loaded: bool,
@@ -639,8 +585,7 @@ pub struct CommandsView {
     pending_snippet_command_request: Option<u64>,
     history_read: history_query::HistoryReadState,
     pub(super) panel_generation: u64,
-    pub(super) suggestion_generation: u64,
-    pub(super) suggestion_cancellation: Option<CancellationToken>,
+    pub(super) suggestion_request: AsyncSlot<()>,
     pub(super) workflow_generation: u64,
 }
 
@@ -756,7 +701,7 @@ impl CommandsView {
             || self.snippet_directory_request_pending
             || self.snippet_usage_clear_running
             || !self.snippet_favorite_pending.is_empty()
-            || self.snippet_copy_cancellation.is_some()
+            || self.snippet_copy_request.is_busy()
             || self.snippet_terminal_fill.cancellation.is_some()
             || self.snippet_terminal_fill.unknown_target.is_some()
             || self.pending_snippet_command_request.is_some()
@@ -921,18 +866,15 @@ impl CommandsView {
             snippet_editor_status: None,
             snippet_manager_status: None,
             pending_workflow_quick_run: None,
-            snippet_copy_generation: 0,
-            snippet_copy_cancellation: None,
+            snippet_copy_request: AsyncSlot::new(),
             pending_builtin_copy: None,
             snippet_import_review: None,
             snippet_transfer_busy: false,
-            snippet_transfer_generation: 0,
-            snippet_transfer_cancellation: None,
+            snippet_transfer_request: AsyncSlot::new(),
             snippet_library_manager_open: false,
             snippet_validation_running: false,
             snippet_directory_request_pending: false,
-            snippet_manager_generation: 0,
-            snippet_manager_cancellation: None,
+            snippet_manager_request: AsyncSlot::new(),
             snippet_usage_clear_confirm: false,
             snippet_usage_clear_running: false,
             snippet_usage_clear_generation: 0,
@@ -940,8 +882,7 @@ impl CommandsView {
             snippet_history_entries: Vec::new(),
             snippet_history_loading: false,
             snippet_history_loaded: false,
-            snippet_history_generation: 0,
-            snippet_history_cancellation: None,
+            snippet_history_request: AsyncSlot::new(),
             workflows: Vec::new(),
             workflows_loaded: false,
             ui_sessions: Vec::new(),
@@ -998,8 +939,7 @@ impl CommandsView {
             pending_snippet_command_request: None,
             history_read: history_query::HistoryReadState::default(),
             panel_generation: 0,
-            suggestion_generation: 0,
-            suggestion_cancellation: None,
+            suggestion_request: AsyncSlot::new(),
             workflow_generation: 0,
         };
         let scope_select = view.snippet_scope_select.clone();
@@ -1410,10 +1350,10 @@ impl CommandsView {
                     };
                     let builtin = commands.get_snippet_catalog_item(builtin_key.clone()).await?;
                     if cancel.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(cancelled_error(
                             "片段目录查询已取消",
                             "Snippet catalog lookup was cancelled",
-                        )));
+                        ));
                     }
                     let user = commands.get_snippet_catalog_item(user_key.clone()).await?;
                     Ok(match (builtin, user) {
@@ -1486,7 +1426,7 @@ impl CommandsView {
         self.session_view_generation = self.session_view_generation.wrapping_add(1).max(1);
         self.history_read.cancel();
         if !run_is_in_flight {
-            self.workflow_generation = self.workflow_generation.wrapping_add(1);
+            next_generation(&mut self.workflow_generation);
             if let Some(run) = self.workflow_run.as_mut()
                 && run.state() == WorkflowRunState::AwaitingConfirmation
             {
@@ -1699,10 +1639,7 @@ impl CommandsView {
         if self.snippet_history_target == target {
             return;
         }
-        if let Some(cancellation) = self.snippet_history_cancellation.take() {
-            cancellation.cancel();
-        }
-        self.snippet_history_generation = self.snippet_history_generation.wrapping_add(1).max(1);
+        self.snippet_history_request.cancel();
         self.snippet_history_target = target;
         self.snippet_history_entries.clear();
         self.snippet_history_loading = false;
@@ -1732,9 +1669,7 @@ impl CommandsView {
         let service = self.commands.clone();
         let executor = self.executor.clone();
         let session_id = self.session_id.clone();
-        let query = self
-            .history_query
-            .update(cx, |input, _| input.value().to_string());
+        let query = self.history_query.read(cx).value().to_string();
         let load_workflows = matches!(reload, PanelReload::Catalogs) || !self.workflows_loaded;
         self.loading = true;
         self.loading_includes_workflows = load_workflows;
@@ -1755,10 +1690,10 @@ impl CommandsView {
                     };
                     let ui_sessions = service.list_ui_sessions().await;
                     if cancellation.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(cancelled_error(
                             "命令面板读取已取消",
                             "Command panel loading was cancelled",
-                        )));
+                        ));
                     }
                     Ok((session, history, workflows, ui_sessions))
                 })
@@ -1840,7 +1775,7 @@ impl CommandsView {
     ///
     /// @author kongweiguang
     pub(super) fn search_history(&mut self, cx: &mut Context<Self>) {
-        if self.loading || self.history_read.is_loading() {
+        if self.loading || self.history_read.is_busy() {
             return;
         }
         // 用户主动搜索是新交互，允许替换旧提示；自动回读则只结算自己写过的提示。
@@ -1863,30 +1798,28 @@ impl CommandsView {
         policy: HistoryReloadStatusPolicy,
         cx: &mut Context<Self>,
     ) {
-        let (generation, cancellation) = self.history_read.begin();
+        let ticket = self.history_read.begin();
         let service = self.commands.clone();
         let executor = self.executor.clone();
         let session_id = self.session_id.clone();
-        let query = self
-            .history_query
-            .update(cx, |input, _| input.value().to_string());
+        let query = self.history_query.read(cx).value().to_string();
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation, move |cancellation| async move {
+                .run_cancellable(ticket.clone_token(), move |cancellation| async move {
                     let request = history_query::HistoryScope::session(session_id)
                         .list_request(query, None, 100);
                     let result = service.list_history(request).await?;
                     if cancellation.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(cancelled_error(
                             "命令历史查询已取消",
                             "History search was cancelled",
-                        )));
+                        ));
                     }
                     Ok(result)
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if !view.history_read.finish(generation) {
+                if !view.history_read.finish_ok(&ticket, ()) {
                     return;
                 }
                 match result {
@@ -1941,10 +1874,10 @@ impl CommandsView {
             let result = executor
                 .run(move |cancel| async move {
                     if cancel.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(cancelled_error(
                             "命令历史删除已取消",
                             "History deletion was cancelled",
-                        )));
+                        ));
                     }
                     service.delete_history(entry_id).await
                 })
@@ -1984,10 +1917,10 @@ impl CommandsView {
             let result = executor
                 .run(move |cancel| async move {
                     if cancel.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(cancelled_error(
                             "命令历史清理已取消",
                             "History cleanup was cancelled",
-                        )));
+                        ));
                     }
                     let request = history_query::HistoryScope::session(session_id).clear_request();
                     service.clear_history(request).await
@@ -2037,9 +1970,7 @@ impl CommandsView {
             cx.notify();
             return;
         };
-        let command = self
-            .command_input
-            .update(cx, |input, _| input.value().to_string());
+        let command = self.command_input.read(cx).value().to_string();
         if command.trim().is_empty() {
             self.status = Some(command_message("命令不能为空", "Command cannot be empty"));
             cx.notify();
@@ -2198,55 +2129,51 @@ impl CommandsView {
     pub(super) fn load_suggestions(&mut self, cx: &mut Context<Self>) {
         self.clear_suggestions();
         let Some(session_id) = self.session_id.clone() else {
-            self.status = Some(command_message(
+            self.set_status_message(
                 "建议需要明确的活动终端会话",
                 "Suggestions need an explicit active terminal session",
-            ));
-            cx.notify();
+                cx,
+            );
             return;
         };
-        let input = self
-            .command_input
-            .update(cx, |input, _| input.value().to_string());
-        let generation = self.suggestion_generation;
+        let input = self.command_input.read(cx).value().to_string();
+        let ticket = self.suggestion_request.begin();
+        let generation = ticket.generation();
         let request_input = input.clone();
         let service_session_id = session_id.clone();
         let callback_session_id = session_id.clone();
-        let cancellation = CancellationToken::new();
-        self.suggestion_cancellation = Some(cancellation.clone());
         let service = self.commands.clone();
         let executor = self.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation, move |cancellation| async move {
+                .run_cancellable(ticket.clone_token(), move |cancellation| async move {
                     let info = service.session_info(service_session_id).await?;
                     if cancellation.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(cancelled_error(
                             "命令建议查询已取消",
                             "Command suggestions were cancelled",
-                        )));
+                        ));
                     }
                     let request = suggestion_request(&info, input, generation);
                     let suggestions = service.suggestions(request, cancellation.clone()).await?;
                     if cancellation.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(cancelled_error(
                             "命令建议查询已取消",
                             "Command suggestions were cancelled",
-                        )));
+                        ));
                     }
                     Ok(suggestions)
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.suggestion_generation != generation
+                if !view.suggestion_request.gate().accepts(&ticket)
                     || view.session_id.as_ref() != Some(&callback_session_id)
                 {
                     return;
                 }
-                view.suggestion_cancellation = None;
-                let draft_matches = view.command_input.update(cx, |input, _| {
-                    input.value().as_ref() == request_input.as_str()
-                });
+                view.suggestion_request.finish_ok(&ticket, ());
+                let draft_matches =
+                    view.command_input.read(cx).value().as_ref() == request_input.as_str();
                 if !draft_matches {
                     return;
                 }
@@ -2265,8 +2192,7 @@ impl CommandsView {
 
     /// 清除建议时同时取消 service 查询并推进代次，防止迟到结果重新填充旧目标候选。
     fn clear_suggestions(&mut self) {
-        cancel_owned_suggestion_request(&mut self.suggestion_cancellation);
-        self.suggestion_generation = self.suggestion_generation.wrapping_add(1).max(1);
+        self.suggestion_request.cancel();
         self.suggestions.clear();
     }
 
@@ -2744,9 +2670,7 @@ impl CommandsView {
             .update(cx, |input, _| input.text().to_string())
             .trim()
             .to_owned();
-        let description = self
-            .snippet_description
-            .update(cx, |input, _| input.value().to_string());
+        let description = self.snippet_description.read(cx).value().to_string();
         let description = (!description.trim().is_empty()).then(|| description.trim().to_owned());
         let tags: Vec<String> = self
             .snippet_tags
@@ -2761,9 +2685,7 @@ impl CommandsView {
                 }
                 tags
             });
-        let sort_order_text = self
-            .snippet_sort_order
-            .update(cx, |input, _| input.value().to_string());
+        let sort_order_text = self.snippet_sort_order.read(cx).value().to_string();
         let sort_order = sort_order_text
             .trim()
             .parse::<i64>()
@@ -2803,12 +2725,8 @@ impl CommandsView {
                 variable.label = field
                     .label
                     .update(cx, |input, _| input.value().trim().to_owned());
-                variable.description = field
-                    .description
-                    .update(cx, |input, _| input.value().to_string());
-                let default_value = field
-                    .default_value
-                    .update(cx, |input, _| input.value().to_string());
+                variable.description = field.description.read(cx).value().to_string();
+                let default_value = field.default_value.read(cx).value().to_string();
                 variable.default_value = (!default_value.is_empty()).then_some(default_value);
                 variable.suggestions = field
                     .suggestions
@@ -2818,9 +2736,7 @@ impl CommandsView {
                     .filter(|value| !value.is_empty())
                     .map(str::to_owned)
                     .collect();
-                let validation = field
-                    .validation
-                    .update(cx, |input, _| input.value().to_string());
+                let validation = field.validation.read(cx).value().to_string();
                 variable.validation =
                     (!validation.trim().is_empty()).then(|| validation.trim().to_owned());
                 if variable.sensitive || variable.kind == SnippetVariableKind::Secret {
@@ -3143,10 +3059,10 @@ impl CommandsView {
                 .run(move |cancellation| async move {
                     let saved = service.save_snippet_versioned(definition, revision).await?;
                     if cancellation.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(cancelled_error(
                             "命令片段保存已取消",
                             "Snippet save was cancelled",
-                        )));
+                        ));
                     }
                     Ok(saved)
                 })
@@ -3260,10 +3176,10 @@ impl CommandsView {
                 .run(move |cancellation| async move {
                     let removed = service.delete_snippet_versioned(id, revision).await?;
                     if cancellation.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(cancelled_error(
                             "命令片段删除已取消",
                             "Snippet deletion was cancelled",
-                        )));
+                        ));
                     }
                     Ok(removed)
                 })
@@ -3830,9 +3746,7 @@ impl CommandsView {
             cx.notify();
             return;
         }
-        let command = self
-            .command_input
-            .update(cx, |input, _| input.value().to_string());
+        let command = self.command_input.read(cx).value().to_string();
         let targets = self
             .ui_sessions
             .iter()
@@ -4308,6 +4222,28 @@ fn workflow_progress_status(progress: &WorkflowRunProgress) -> String {
     }
 }
 
+/// 统一构造取消错误，消除各异步用例中重复的 `AppError::cancelled(command_error_context(...))` 样板。
+///
+/// @author kongweiguang
+pub(super) fn cancelled_error(zh_cn: &'static str, en_us: &'static str) -> AppError {
+    AppError::cancelled(command_error_context(zh_cn, en_us))
+}
+
+/// 统一构造并写入本地化状态栏消息，避免分散重复 `Some(command_message(...))`。
+///
+/// @author kongweiguang
+impl CommandsView {
+    pub(super) fn set_status_message(
+        &mut self,
+        zh_cn: impl Into<SharedString>,
+        en_us: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.status = Some(command_message(zh_cn, en_us));
+        cx.notify();
+    }
+}
+
 /// 应用错误只接受静态安全文案，因此在构造时按 Kit locale 选择静态字面量。
 pub(super) fn command_error_context(zh_cn: &'static str, en_us: &'static str) -> &'static str {
     match crate::locale::current_language() {
@@ -4391,10 +4327,7 @@ fn snippet_variable_kind_options() -> Vec<SnippetVariableKindOption> {
         (SnippetVariableKind::Raw, "原始文本", "Raw text"),
     ]
     .into_iter()
-    .map(|(kind, zh_cn, en_us)| SnippetVariableKindOption {
-        kind,
-        label: crate::locale::text(zh_cn, en_us),
-    })
+    .map(|(kind, zh_cn, en_us)| LabeledOption::new(kind, crate::locale::text(zh_cn, en_us)))
     .collect()
 }
 
@@ -4418,20 +4351,22 @@ fn snippet_variable_render_strategy_options(
     };
     strategies
         .into_iter()
-        .map(|strategy| SnippetVariableRenderStrategyOption {
-            strategy,
-            label: crate::locale::text(
-                match strategy {
-                    SnippetVariableRenderStrategy::ShellArg => "Shell 参数转义",
-                    SnippetVariableRenderStrategy::ValidatedRaw => "验证后原样插入",
-                    SnippetVariableRenderStrategy::Literal => "模板字面量",
-                },
-                match strategy {
-                    SnippetVariableRenderStrategy::ShellArg => "Shell argument quoting",
-                    SnippetVariableRenderStrategy::ValidatedRaw => "Validated raw insertion",
-                    SnippetVariableRenderStrategy::Literal => "Template literal",
-                },
-            ),
+        .map(|strategy| {
+            LabeledOption::new(
+                strategy,
+                crate::locale::text(
+                    match strategy {
+                        SnippetVariableRenderStrategy::ShellArg => "Shell 参数转义",
+                        SnippetVariableRenderStrategy::ValidatedRaw => "验证后原样插入",
+                        SnippetVariableRenderStrategy::Literal => "模板字面量",
+                    },
+                    match strategy {
+                        SnippetVariableRenderStrategy::ShellArg => "Shell argument quoting",
+                        SnippetVariableRenderStrategy::ValidatedRaw => "Validated raw insertion",
+                        SnippetVariableRenderStrategy::Literal => "Template literal",
+                    },
+                ),
+            )
         })
         .collect()
 }
@@ -4758,26 +4693,16 @@ impl Drop for CommandsView {
     /// @author kongweiguang
     fn drop(&mut self) {
         self.history_read.cancel();
-        cancel_owned_suggestion_request(&mut self.suggestion_cancellation);
+        self.suggestion_request.cancel();
         snippet_browser::cancel_snippet_page_request(&mut self.snippet_page_cancellation);
         snippet_browser::cancel_snippet_copy(self);
-        if let Some(cancellation) = self.snippet_transfer_cancellation.take() {
-            cancellation.cancel();
-        }
-        if let Some(cancellation) = self.snippet_manager_cancellation.take() {
-            cancellation.cancel();
-        }
+        self.snippet_transfer_request.cancel();
+        self.snippet_manager_request.cancel();
+        self.snippet_history_request.cancel();
         self.cancel_terminal_fill();
         if let Some(cancellation) = self.command_send_cancellation.take() {
             cancellation.cancel();
         }
-    }
-}
-
-/// 从 view 所有权槽取出并取消 token，确保下一代查询不会被旧取消源误伤。
-fn cancel_owned_suggestion_request(cancellation: &mut Option<CancellationToken>) {
-    if let Some(cancellation) = cancellation.take() {
-        cancellation.cancel();
     }
 }
 

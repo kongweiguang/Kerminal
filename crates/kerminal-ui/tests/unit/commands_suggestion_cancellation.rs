@@ -1,20 +1,19 @@
-//! CommandsView 建议查询的协作取消边界。
+//! CommandsView 建议查询的协作取消边界（基于共享原语 `AsyncSlot<()>`）。
 //!
 //! @author kongweiguang
 
-use tokio_util::sync::CancellationToken;
-
-use super::cancel_owned_suggestion_request;
+use super::AsyncSlot;
 
 /// 释放 view 所有的请求时必须通知 provider 并清空槽位，避免旧代次仍占用资源。
 #[test]
 fn cancelling_owned_request_notifies_provider_and_releases_slot() {
-    let request = CancellationToken::new();
-    let provider = request.clone();
-    let mut owned = Some(request);
+    let mut slot: AsyncSlot<()> = AsyncSlot::new();
+    let ticket = slot.begin();
+    let provider = ticket.clone_token();
 
-    cancel_owned_suggestion_request(&mut owned);
+    slot.cancel();
 
     assert!(provider.is_cancelled());
-    assert!(owned.is_none());
+    assert!(!slot.is_busy());
+    assert!(!slot.finish_ok(&ticket, ()));
 }

@@ -101,48 +101,35 @@ impl CommandsView {
             .text_color(theme.foreground)
             .track_focus(&self.snippet_manager_focus)
             .child(
-                div()
-                    .id("snippet-library-manager-header")
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(theme.metrics.gap)
-                    .px(theme.metrics.dialog_padding)
-                    .py(theme.metrics.panel_padding)
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_size(theme.text_heading)
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(crate::locale::text("片段库管理", "Snippet library")),
+                super::super::super::ui_helpers::command_dialog_header(
+                    "snippet-library-manager-header",
+                    theme,
+                    crate::locale::text("片段库管理", "Snippet library"),
+                )
+                .child(
+                    crate::ui_button::icon_button(
+                        "snippet-manager-close",
+                        IconName::X,
+                        crate::locale::text(
+                            "关闭片段库管理",
+                            "Close snippet library manager",
+                        ),
                     )
-                    .child(
-                        crate::ui_button::icon_button(
-                            "snippet-manager-close",
-                            IconName::X,
-                            crate::locale::text(
-                                "关闭片段库管理",
-                                "Close snippet library manager",
-                            ),
-                        )
-                        .compact()
-                        .w(theme.metrics.control_height)
-                        .h(theme.metrics.control_height)
-                        .rounded(theme.control_radius)
-                        .disabled(manager_busy)
-                        .tooltip(crate::locale::text("关闭", "Close"))
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            if view.snippet_validation_running
-                                || view.snippet_directory_request_pending
-                            {
-                                view.snippet_manager_status = None;
-                            }
-                            view.close_snippet_library_manager(cx);
-                        })),
-                    ),
+                    .compact()
+                    .w(theme.metrics.control_height)
+                    .h(theme.metrics.control_height)
+                    .rounded(theme.control_radius)
+                    .disabled(manager_busy)
+                    .tooltip(crate::locale::text("关闭", "Close"))
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        if view.snippet_validation_running
+                            || view.snippet_directory_request_pending
+                        {
+                            view.snippet_manager_status = None;
+                        }
+                        view.close_snippet_library_manager(cx);
+                    })),
+                ),
             )
             .child(
                 div()
@@ -344,7 +331,7 @@ impl CommandsView {
                                             div()
                                                 .id("snippet-manager-history-empty")
                                                 .w_full()
-                                                .py_2()
+                                                .py(theme.metrics.gap)
                                                 .text_size(theme.text_xs)
                                                 .text_color(theme.muted)
                                                 .child(crate::locale::text(
@@ -374,7 +361,7 @@ impl CommandsView {
                                                 .id("snippet-manager-usage-clear-confirm")
                                                 .flex()
                                                 .items_center()
-                                                .gap_2()
+                                                .gap(theme.metrics.gap)
                                                 .child(
                                                     Button::new("snippet-manager-usage-clear-cancel")
                                                         .compact()
@@ -424,7 +411,7 @@ impl CommandsView {
                                     div()
                                         .id("snippet-manager-status")
                                         .w_full()
-                                        .py_2()
+                                        .py(theme.metrics.gap)
                                         .text_size(theme.text_xs)
                                         .text_color(theme.foreground)
                                         .child(status),
@@ -434,16 +421,10 @@ impl CommandsView {
                     ),
             )
             .child(
-                crate::ui_surface::dialog_actions(theme)
-                    .id("snippet-library-manager-footer")
-                    .w_full()
-                    .px(theme.metrics.dialog_padding)
-                    .py(theme.metrics.panel_padding)
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .bg(theme.materials.chrome)
-                    .rounded_b(theme.radius_dialog)
-                    .child(
+                super::super::super::ui_helpers::command_dialog_footer(
+                    "snippet-library-manager-footer",
+                    theme,
+                    crate::ui_surface::dialog_actions(theme).w_full().child(
                         Button::new("snippet-manager-done")
                             .compact()
                             .secondary()
@@ -457,6 +438,8 @@ impl CommandsView {
                                 view.finish_snippet_library_manager(cx);
                             })),
                     ),
+                )
+                .rounded_b(theme.radius_dialog),
             )
     }
 }

@@ -13,14 +13,13 @@ use super::{
     compare_server_processes, dynamic_rate_max, filtered_disks, filtered_network_rates,
     format_plot_sample_value, has_plottable_series, is_virtual_disk_filesystem,
     nearest_valid_sample_index, network_interface_role, network_peak_label,
-    operations_target_label, percentage_label, preferred_host_display_name, server_bytes_label,
-    server_device_count_label, server_disk_percent, server_gpu_utilization,
-    server_header_primary_title, server_header_status_tooltip, server_load_pair_label,
-    server_page_title, server_panel_control_state, server_process_summary_label,
-    server_processes_for_display, server_rate_label, server_refresh_disabled, server_root_disk,
-    server_sampling_status, server_ssh_endpoint_subtitle, server_target_label,
-    server_target_subtitle, server_timestamp_label, server_uptime_label,
-    should_render_server_feedback,
+    operations_target_label, percentage_label, server_bytes_label, server_device_count_label,
+    server_disk_percent, server_gpu_utilization, server_header_primary_title,
+    server_header_status_tooltip, server_load_pair_label, server_page_title,
+    server_panel_control_state, server_process_summary_label, server_processes_for_display,
+    server_rate_label, server_refresh_disabled, server_root_disk, server_sampling_status,
+    server_ssh_endpoint_subtitle, server_target_label, server_target_subtitle,
+    server_timestamp_label, server_uptime_label, should_render_server_feedback,
 };
 use crate::locale::UiLanguage;
 use kerminal_domain::identity::HostId;
@@ -29,6 +28,20 @@ use kerminal_domain::operations::{
     ServerInfoProbeStatus, ServerInfoTarget,
 };
 use std::collections::HashMap;
+
+/// 仅用于本测试文件核对名称缺省时回退到稳定 HostId 的投影口径。
+///
+/// @author kongweiguang
+fn preferred_host_display_name<'a>(
+    host_id: &'a HostId,
+    names: &'a HashMap<HostId, gpui_kit::SharedString>,
+) -> &'a str {
+    names
+        .get(host_id)
+        .map(gpui_kit::SharedString::as_ref)
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| host_id.as_str())
+}
 
 /// 固定窄栏复用页头并摊平正文，完整工作台仍保留独立区块卡片。
 ///

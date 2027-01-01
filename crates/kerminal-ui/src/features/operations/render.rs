@@ -14,7 +14,7 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, relative,
+    relative,
 };
 use std::time::Instant;
 use unicode_segmentation::UnicodeSegmentation;
@@ -38,9 +38,6 @@ impl Render for OperationsView {
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.self_entity.is_none() {
-            self.self_entity = Some(cx.entity().downgrade());
-        }
         self.ensure_inputs(window, cx);
         if self.proxy_panel_observer.is_none()
             && let Some(panel) = self.proxy_panel.clone()
@@ -132,7 +129,7 @@ impl Render for OperationsView {
                             && !self.status_is_success
                             && self.section_selection.active() != OperationsSection::ServerInfo
                     })
-                    .map(|message| self.dismissible_error_banner(message, theme)),
+                    .map(|message| self.dismissible_error_banner(message, theme, cx)),
                 |view, banner| view.child(banner),
             )
             .when(
@@ -311,9 +308,14 @@ impl OperationsView {
     /// 可关闭的错误/待核验反馈条；点击关闭按钮立即清除当前状态，避免红字永久占屏。
     ///
     /// @author kongweiguang
-    fn dismissible_error_banner(&self, message: &str, theme: ThemeTokens) -> gpui_kit::AnyElement {
-        let weak = self.self_entity.clone();
-        let mut row = div()
+    fn dismissible_error_banner(
+        &self,
+        message: &str,
+        theme: ThemeTokens,
+        cx: &Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let weak = cx.entity().downgrade();
+        div()
             .id("operations-dismissible-feedback")
             .w_full()
             .min_w_0()
@@ -332,9 +334,8 @@ impl OperationsView {
                     .text_size(theme.text_xs)
                     .text_color(theme.error)
                     .child(message.to_owned()),
-            );
-        if let Some(weak) = weak {
-            row = row.child(
+            )
+            .child(
                 Button::new("operations-feedback-dismiss")
                     .compact()
                     .ghost()
@@ -343,15 +344,18 @@ impl OperationsView {
                     .on_click(move |_: &ClickEvent, _, cx| {
                         let _ = weak.update(cx, |view, cx| view.clear_status(cx));
                     }),
-            );
-        }
-        row.into_any_element()
+            )
+            .into_any_element()
     }
 
     /// 右栏反馈属于当前工具正文，只读系统监控区不渲染此条；错误与待核验消息支持手动关闭。
     ///
     /// @author kongweiguang
-    fn compact_operation_feedback(&self, theme: ThemeTokens) -> Option<gpui_kit::AnyElement> {
+    fn compact_operation_feedback(
+        &self,
+        theme: ThemeTokens,
+        cx: &Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
         if !self.compact_layout
             || self.status_is_success
             || self.section_selection.active() == OperationsSection::ServerInfo
@@ -360,7 +364,7 @@ impl OperationsView {
         }
         self.status
             .as_ref()
-            .map(|message| self.dismissible_error_banner(message, theme))
+            .map(|message| self.dismissible_error_banner(message, theme, cx))
     }
 
     /// 将各领域区块作为明确导航项展示，活动状态不影响其共享的请求与连接生命周期。
@@ -602,7 +606,7 @@ fn container_inspect(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(theme.metrics.gap * 0.75)
                 .child(container_detail_row(
                     &localized_text("镜像", "Image"),
                     details.image.clone(),
@@ -738,7 +742,7 @@ fn container_detail_value(
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(2.))
+        .gap(theme.metrics.gap * 0.25)
         .child(
             div()
                 .w_full()

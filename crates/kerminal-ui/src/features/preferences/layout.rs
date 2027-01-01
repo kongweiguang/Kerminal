@@ -96,13 +96,13 @@ pub(super) fn settings_scroll_page(
         .gap(theme.metrics.section_gap)
 }
 
-/// 表单页滚动画布中的单个直接分段包装器，约束最大可读宽度并与同页其他分段共用同一前缘导线。
+/// 表单页滚动画布中的单个直接分段包装器，复用 `primitives::SETTINGS_CONTENT_MAX_WIDTH` 约束最大可读宽度。
 ///
 /// @author kongweiguang
 pub(crate) fn settings_block() -> Div {
     div()
         .w_full()
-        .max_w(rems(SETTINGS_CONTENT_MAX_WIDTH_REMS))
+        .max_w(crate::primitives::SETTINGS_CONTENT_MAX_WIDTH)
         .min_w(px(0.))
         .flex()
         .flex_col()
@@ -312,15 +312,7 @@ pub(super) fn settings_field(
         .flex()
         .flex_col()
         .gap_1()
-        .child(
-            div()
-                .w_full()
-                .min_w(px(0.))
-                .text_size(theme.text_xs)
-                .font_weight(theme.settings_medium_font_weight())
-                .text_color(theme.field_label)
-                .child(label.into()),
-        )
+        .child(settings_field_label(label, theme))
         .child(div().w_full().min_w(px(0.)).child(control))
         .when_some(help, |col, help| {
             col.child(
@@ -473,27 +465,7 @@ pub(super) fn settings_choice_tile(
         selected,
         disabled,
     } = spec;
-    let fill = if selected {
-        theme.surface_selected()
-    } else {
-        theme.muted_surface()
-    };
-    let border = if selected {
-        theme.accent.opacity(0.45)
-    } else {
-        theme.border
-    };
-    let hover = if selected {
-        theme.surface_selected()
-    } else {
-        theme.surface_hover()
-    };
-    let active = if selected {
-        theme.surface_selected()
-    } else {
-        theme.muted_surface()
-    };
-    let fg = theme.settings_choice_foreground(selected);
+    let (border, fg, variant) = settings_choice_style(selected, theme, cx);
 
     Button::new(id)
         .flex_1()
@@ -514,13 +486,7 @@ pub(super) fn settings_choice_tile(
         .focus_ring(true)
         .disabled(disabled)
         .on_click(on_click)
-        .custom(
-            ButtonCustomVariant::new(cx)
-                .color(settings_choice_variant_fill(fill))
-                .foreground(fg)
-                .hover(hover)
-                .active(active),
-        )
+        .custom(variant)
         .child(
             div()
                 .w_full()
@@ -622,4 +588,194 @@ pub(super) fn settings_inline_notice(
                 .text_color(tone)
                 .child(message.into()),
         )
+}
+
+/// 统一设置页字段标签样式，确保表单控件前缘与字重保持同一定义源。
+///
+/// @author kongweiguang
+pub(super) fn settings_field_label(label: impl Into<SharedString>, theme: ThemeTokens) -> Div {
+    div()
+        .w_full()
+        .min_w(px(0.))
+        .text_size(theme.text_xs)
+        .font_weight(theme.settings_medium_font_weight())
+        .text_color(theme.field_label)
+        .child(label.into())
+}
+
+/// 统一设置页中性与语义状态胶囊徽标，替代各页重复的圆角描边徽标构建。
+///
+/// @author kongweiguang
+pub(super) fn settings_badge(
+    label: impl Into<SharedString>,
+    tone: Option<Hsla>,
+    monospace: bool,
+    theme: ThemeTokens,
+) -> Div {
+    let mut badge = div()
+        .px_2()
+        .py(px(2.))
+        .rounded_full()
+        .border_1()
+        .text_size(theme.text_xs);
+    if let Some(tone) = tone {
+        badge = badge
+            .border_color(tone.opacity(0.25))
+            .bg(tone.opacity(0.1))
+            .text_color(tone);
+    } else {
+        badge = badge
+            .border_color(theme.border)
+            .bg(theme.muted_surface())
+            .text_color(theme.muted);
+    }
+    if monospace {
+        badge = badge.font_family("monospace");
+    }
+    badge.child(label.into())
+}
+
+/// 计算互斥选择卡/按钮的统一填充、边框与前景配色，避免各模块各自重复 `opacity(0.45)` 与补偿逻辑。
+///
+/// @author kongweiguang
+pub(super) fn settings_choice_style(
+    selected: bool,
+    theme: ThemeTokens,
+    cx: &gpui_kit::App,
+) -> (Hsla, Hsla, ButtonCustomVariant) {
+    let (fill, border, hover, active) = if selected {
+        (
+            theme.surface_selected(),
+            theme.accent.opacity(0.45),
+            theme.surface_selected(),
+            theme.surface_selected(),
+        )
+    } else {
+        (
+            theme.muted_surface(),
+            theme.border,
+            theme.surface_hover(),
+            theme.muted_surface(),
+        )
+    };
+    let fg = theme.settings_choice_foreground(selected);
+    let variant = ButtonCustomVariant::new(cx)
+        .color(settings_choice_variant_fill(fill))
+        .foreground(fg)
+        .hover(hover)
+        .active(active);
+    (border, fg, variant)
+}
+
+/// 统一扁平分组内的整行开关规格，支持可选前导图标、说明文案、调试选择器及同心首尾圆角。
+///
+/// @author kongweiguang
+pub(super) struct SettingsSwitchRowSpec {
+    pub(super) id: SharedString,
+    pub(super) row_id: SharedString,
+    pub(super) debug_selector: Option<SharedString>,
+    pub(super) icon: Option<IconName>,
+    pub(super) label: SharedString,
+    pub(super) description: Option<SharedString>,
+    pub(super) checked: bool,
+    pub(super) disabled: bool,
+    pub(super) divider: bool,
+    pub(super) first: bool,
+    pub(super) last: bool,
+}
+
+/// 扁平分组整行开关：整行与 Switch 共用回调并阻断冒泡，禁用时不注册行点击，
+/// 避免重复提交与焦点误落。
+///
+/// @author kongweiguang
+pub(super) fn settings_switch_row(
+    spec: SettingsSwitchRowSpec,
+    theme: ThemeTokens,
+    on_change: impl Fn(bool, &mut Window, &mut gpui_kit::App) + 'static,
+) -> Stateful<Div> {
+    let SettingsSwitchRowSpec {
+        id,
+        row_id,
+        debug_selector,
+        icon,
+        label,
+        description,
+        checked,
+        disabled,
+        divider,
+        first,
+        last,
+    } = spec;
+    let inner_radius = settings_group_inner_radius(theme);
+    let switch_label = label.clone();
+    let on_change = std::rc::Rc::new(on_change);
+    let switch_cb = std::rc::Rc::clone(&on_change);
+    let row = div()
+        .id(row_id)
+        .when_some(debug_selector, |row, sel| {
+            row.debug_selector(move || sel.to_string())
+        })
+        .w_full()
+        .min_w(px(0.))
+        .min_h(theme.metrics.toolbar_height)
+        .when(divider, |row| row.border_t_1().border_color(theme.border))
+        .when(first, |row| row.rounded_t(inner_radius))
+        .when(last, |row| row.rounded_b(inner_radius))
+        .px(theme.metrics.panel_padding)
+        .py(theme.metrics.gap * 1.1)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(theme.metrics.gap)
+        .when_some(icon, |row, icon| {
+            row.child(
+                Icon::new(icon)
+                    .size(theme.metrics.icon_size)
+                    .text_color(theme.muted)
+                    .flex_shrink_0(),
+            )
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(theme.text_sm)
+                        .font_weight(theme.settings_medium_font_weight())
+                        .whitespace_normal()
+                        .text_left()
+                        .text_color(theme.foreground)
+                        .child(label),
+                )
+                .when_some(description, |col, description| {
+                    col.child(
+                        div()
+                            .text_size(theme.text_xs)
+                            .text_color(theme.muted)
+                            .child(description),
+                    )
+                }),
+        )
+        .child(
+            gpui_kit::component::switch::Switch::new(id)
+                .track_size(theme.metrics.icon_size * 2.5, theme.metrics.icon_size * 1.5)
+                .checked(checked)
+                .disabled(disabled)
+                .accessibility_label(switch_label)
+                .flex_shrink_0()
+                .on_change(move |next, window, cx| {
+                    cx.stop_propagation();
+                    switch_cb(*next, window, cx);
+                }),
+        );
+    if disabled {
+        row
+    } else {
+        row.hover(move |style| style.bg(theme.surface_hover()))
+            .on_click(move |_, window, cx| on_change(!checked, window, cx))
+    }
 }

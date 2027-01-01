@@ -15,8 +15,6 @@ use super::localized_text;
 use crate::theme::ThemeTokens;
 pub(in crate::features::operations) use format::ServerProcessSort;
 pub(super) use format::operations_target_label;
-#[allow(unused_imports, reason = "保留供运维兄弟渲染模块与单元测试复用")]
-pub(super) use format::preferred_host_display_name;
 use format::{
     dynamic_rate_max, memory_pair, network_peak_label, percent, percentage_label,
     server_bytes_label, server_disk_percent, server_gpu_utilization, server_header_primary_title,
@@ -48,6 +46,47 @@ use plot::{
 use resources::server_resource_line;
 
 const HEADER_STATUS_DOT_SIZE_PX: f32 = 7.0;
+
+/// 服务器页签与筛选分段按钮的共享高度，随密度缩放替代散落的 `px(4.0)` 字面量。
+///
+/// @author kongweiguang
+pub(super) fn server_segment_height(theme: ThemeTokens) -> gpui_kit::Pixels {
+    theme.metrics.control_height - theme.metrics.gap * 0.5
+}
+
+/// 统一构建服务器分段页签与筛选按钮，避免多处复制选中态、圆角与字号样式。
+///
+/// @author kongweiguang
+pub(super) fn server_segment_button(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    selected: bool,
+    is_tab: bool,
+    theme: ThemeTokens,
+) -> Button {
+    let button = Button::new(id)
+        .compact()
+        .ghost()
+        .flex_1()
+        .h(server_segment_height(theme))
+        .rounded(theme.radius_sm)
+        .text_size(theme.text_xs)
+        .line_height(relative(1.4));
+    let button = if is_tab {
+        button.selected(selected)
+    } else {
+        button.toggled(selected)
+    };
+    button
+        .when(selected, |button| {
+            button
+                .bg(theme.panel)
+                .text_color(theme.foreground)
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+        })
+        .when(!selected, |button| button.text_color(theme.muted))
+        .label(label)
+}
 
 impl OperationsView {
     /// 页头在右栏与完整页使用同一目标和固定高度状态槽；已有快照时不挂载额外反馈条，
@@ -895,37 +934,27 @@ impl OperationsView {
             (ServerInfoPanel::Processes, "进程", "Processes", "processes"),
         ] {
             let selected = self.server_info_panel == panel;
-            let button = Button::new(format!("operations-server-tab-{id}"))
-                .compact()
-                .ghost()
-                .flex_1()
-                .h(theme.metrics.control_height - px(4.0))
-                .rounded(theme.radius_sm)
-                .text_size(theme.text_xs)
-                .line_height(relative(1.4))
-                .selected(selected)
-                .when(selected, |button| {
-                    button
-                        .bg(theme.panel)
-                        .text_color(theme.foreground)
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                })
-                .when(!selected, |button| button.text_color(theme.muted))
-                .label(crate::locale::text(zh, en))
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    if view.server_info_panel != panel {
-                        let (network_filter, process_sort) = server_panel_control_state(
-                            view.server_info_panel,
-                            panel,
-                            view.server_network_filter,
-                            view.server_process_sort,
-                        );
-                        view.server_info_panel = panel;
-                        view.server_network_filter = network_filter;
-                        view.server_process_sort = process_sort;
-                        cx.notify();
-                    }
-                }));
+            let button = server_segment_button(
+                format!("operations-server-tab-{id}"),
+                crate::locale::text(zh, en),
+                selected,
+                true,
+                theme,
+            )
+            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                if view.server_info_panel != panel {
+                    let (network_filter, process_sort) = server_panel_control_state(
+                        view.server_info_panel,
+                        panel,
+                        view.server_network_filter,
+                        view.server_process_sort,
+                    );
+                    view.server_info_panel = panel;
+                    view.server_network_filter = network_filter;
+                    view.server_process_sort = process_sort;
+                    cx.notify();
+                }
+            }));
             row = row.child(button);
         }
         row

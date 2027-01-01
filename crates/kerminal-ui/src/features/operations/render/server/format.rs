@@ -824,17 +824,6 @@ pub(super) fn server_target_host_id(target: &ServerInfoTarget) -> Option<&HostId
     }
 }
 
-/// 保持用户可读主机名优先，同时在缺少目录投影时退回稳定 HostId。
-///
-/// @author kongweiguang
-#[allow(dead_code, reason = "保留供运维兄弟渲染模块与单元测试复用")]
-pub(in crate::features::operations::render) fn preferred_host_display_name<'a>(
-    host_id: &'a HostId,
-    names: &'a HashMap<HostId, SharedString>,
-) -> &'a str {
-    saved_host_display_name(host_id, names).unwrap_or_else(|| host_id.as_str())
-}
-
 /// 标题保留已保存名称原样；仅在名称缺省时退回协议与稳定 ID。
 ///
 /// @author kongweiguang

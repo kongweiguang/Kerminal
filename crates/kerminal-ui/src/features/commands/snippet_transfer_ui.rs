@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::primitives::RequestTicket;
 use gpui_kit::{Context, PathPromptOptions, Window};
 use kerminal_application::{
     AppError, PublicErrorCode,
@@ -15,7 +16,6 @@ use kerminal_application::{
     preferences::ConfigurationValidationScope,
 };
 use kerminal_domain::commands::CommandHistoryListRequest;
-use tokio_util::sync::CancellationToken;
 
 use super::CommandsView;
 
@@ -114,26 +114,23 @@ impl CommandsView {
                 "Choose a JSON v1 snippet file to preview",
             )),
         });
-        let (generation, cancellation) = self.begin_snippet_transfer();
+        let ticket = self.begin_snippet_transfer();
         self.status = Some(transfer_message(
             "请选择片段文件…",
             "Choose a snippet file…",
         ));
-        let cancellation_for_picker = cancellation.clone();
         cx.spawn(async move |this, cx| {
             let selected = selected.await;
             let _ = this.update(cx, |view, cx| {
-                if view.snippet_transfer_generation != generation
-                    || cancellation_for_picker.is_cancelled()
-                {
+                if !view.snippet_transfer_request.gate().accepts(&ticket) {
                     return;
                 }
                 match selected {
                     Ok(Ok(Some(mut paths))) => {
                         if let Some(path) = paths.pop() {
-                            view.read_snippet_import(path, generation, cancellation, cx);
+                            view.read_snippet_import(path, ticket, cx);
                         } else {
-                            view.finish_snippet_transfer(generation);
+                            view.finish_snippet_transfer(&ticket);
                             view.status = Some(transfer_message(
                                 "文件选择器未返回文件路径。",
                                 "The file picker returned no file path.",
@@ -142,12 +139,12 @@ impl CommandsView {
                         }
                     }
                     Ok(Ok(None)) => {
-                        view.finish_snippet_transfer(generation);
+                        view.finish_snippet_transfer(&ticket);
                         view.status = None;
                         cx.notify();
                     }
                     Ok(Err(_)) | Err(_) => {
-                        view.finish_snippet_transfer(generation);
+                        view.finish_snippet_transfer(&ticket);
                         view.status = Some(transfer_message(
                             "无法读取所选文件路径，请重试。",
                             "Could not read the selected file path. Try again.",
@@ -200,8 +197,8 @@ impl CommandsView {
             ));
         }
 
-        let (generation, cancellation) = self.begin_snippet_transfer();
-        self.read_snippet_import(path, generation, cancellation, cx);
+        let ticket = self.begin_snippet_transfer();
+        self.read_snippet_import(path, ticket, cx);
         cx.notify();
         Ok(true)
     }
@@ -341,20 +338,20 @@ impl CommandsView {
             ));
         }
 
-        let (generation, cancellation) = self.begin_snippet_transfer();
+        let ticket = self.begin_snippet_transfer();
         let commands = self.commands.clone();
         let executor = self.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation.clone(), move |_| async move {
+                .run_cancellable(ticket.clone_token(), move |_| async move {
                     commands.import_snippet_batch(request).await
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if !view.finish_snippet_transfer(generation) {
+                if !view.finish_snippet_transfer(&ticket) {
                     return;
                 }
-                view.apply_snippet_import_result(result, generation, cx);
+                view.apply_snippet_import_result(result, ticket.generation(), cx);
             });
         })
         .detach();
@@ -374,7 +371,7 @@ impl CommandsView {
         let Some(batch_id) = review.batch_id.clone() else {
             return;
         };
-        let (generation, cancellation) = self.begin_snippet_transfer();
+        let ticket = self.begin_snippet_transfer();
         let commands = self.commands.clone();
         let executor = self.executor.clone();
         if let Some(review) = self.snippet_import_review.as_mut() {
@@ -385,15 +382,15 @@ impl CommandsView {
         }
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation.clone(), move |_| async move {
+                .run_cancellable(ticket.clone_token(), move |_| async move {
                     commands.snippet_import_batch_status(batch_id).await
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if !view.finish_snippet_transfer(generation) {
+                if !view.finish_snippet_transfer(&ticket) {
                     return;
                 }
-                view.apply_snippet_import_result(result, generation, cx);
+                view.apply_snippet_import_result(result, ticket.generation(), cx);
             });
         })
         .detach();
@@ -439,12 +436,11 @@ impl CommandsView {
             return;
         }
         let selected = cx.prompt_for_new_path(Path::new("."), Some("kerminal-snippets.json"));
-        let (generation, cancellation) = self.begin_snippet_transfer();
-        let cancellation_for_picker = cancellation.clone();
+        let ticket = self.begin_snippet_transfer();
         let executor = self.executor.clone();
         let commands = self.commands.clone();
         let Some(files) = self.snippet_transfer_files.clone() else {
-            self.finish_snippet_transfer(generation);
+            self.finish_snippet_transfer(&ticket);
             self.status = Some(transfer_message(
                 "片段文件服务尚未装配。",
                 "The snippet file service is unavailable.",
@@ -458,7 +454,7 @@ impl CommandsView {
                 Ok(Ok(Some(path))) => path,
                 Ok(Ok(None)) => {
                     let _ = this.update(cx, |view, cx| {
-                        if view.finish_snippet_transfer(generation) {
+                        if view.finish_snippet_transfer(&ticket) {
                             cx.notify();
                         }
                     });
@@ -466,7 +462,7 @@ impl CommandsView {
                 }
                 Ok(Err(_)) | Err(_) => {
                     let _ = this.update(cx, |view, cx| {
-                        if view.finish_snippet_transfer(generation) {
+                        if view.finish_snippet_transfer(&ticket) {
                             view.status = Some(transfer_message(
                                 "无法读取导出文件路径，请重试。",
                                 "Could not read the export path. Try again.",
@@ -477,11 +473,11 @@ impl CommandsView {
                     return;
                 }
             };
-            if cancellation_for_picker.is_cancelled() {
+            if ticket.is_cancelled() {
                 return;
             }
             let result = executor
-                .run_cancellable(cancellation.clone(), move |operation_cancel| async move {
+                .run_cancellable(ticket.clone_token(), move |operation_cancel| async move {
                     let source = commands.export_user_snippets().await?;
                     if operation_cancel.is_cancelled() {
                         return Err(AppError::cancelled("片段导出已取消"));
@@ -490,7 +486,7 @@ impl CommandsView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if !view.finish_snippet_transfer(generation) {
+                if !view.finish_snippet_transfer(&ticket) {
                     return;
                 }
                 match result {
@@ -572,12 +568,7 @@ impl CommandsView {
         }
         let target = self.snippet_history_target.clone();
 
-        if let Some(previous) = self.snippet_history_cancellation.take() {
-            previous.cancel();
-        }
-        self.snippet_history_generation = self.snippet_history_generation.wrapping_add(1).max(1);
-        let generation = self.snippet_history_generation;
-        let cancellation = CancellationToken::new();
+        let ticket = self.snippet_history_request.begin();
         let request = target.as_ref().map_or_else(
             || CommandHistoryListRequest {
                 limit: Some(SNIPPET_HISTORY_LIMIT),
@@ -587,25 +578,23 @@ impl CommandsView {
         );
         let service = self.commands.clone();
         let executor = self.executor.clone();
-        self.snippet_history_cancellation = Some(cancellation.clone());
         self.snippet_history_entries.clear();
         self.snippet_history_loaded = false;
         self.snippet_history_loading = true;
         self.snippet_manager_status = None;
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation.clone(), move |_| async move {
+                .run_cancellable(ticket.clone_token(), move |_| async move {
                     service.list_history(request).await
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.snippet_history_generation != generation
+                if !view.snippet_history_request.gate().accepts(&ticket)
                     || view.snippet_history_target != target
-                    || cancellation.is_cancelled()
                 {
                     return;
                 }
-                view.snippet_history_cancellation = None;
+                view.snippet_history_request.finish_ok(&ticket, ());
                 view.snippet_history_loading = false;
                 match result {
                     Ok(entries) => {
@@ -793,18 +782,12 @@ impl CommandsView {
         if !allow_busy && self.snippet_library_manager_busy() {
             return false;
         }
-        if let Some(cancellation) = self.snippet_manager_cancellation.take() {
-            cancellation.cancel();
-        }
-        if let Some(cancellation) = self.snippet_history_cancellation.take() {
-            cancellation.cancel();
-        }
-        self.snippet_history_generation = self.snippet_history_generation.wrapping_add(1).max(1);
+        self.snippet_manager_request.cancel();
+        self.snippet_history_request.cancel();
         self.snippet_history_loading = false;
         self.snippet_history_loaded = false;
         self.snippet_history_entries.clear();
         self.snippet_usage_clear_confirm = false;
-        self.snippet_manager_generation = self.snippet_manager_generation.wrapping_add(1).max(1);
         self.snippet_validation_running = false;
         self.snippet_directory_request_pending = false;
         self.snippet_library_manager_open = false;
@@ -824,20 +807,20 @@ impl CommandsView {
             cx.notify();
             return;
         };
-        let (generation, cancellation) = self.begin_snippet_manager_operation();
+        let ticket = self.begin_snippet_manager_operation();
         self.snippet_validation_running = true;
         self.snippet_manager_status = None;
         let executor = self.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation.clone(), move |_| async move {
+                .run_cancellable(ticket.clone_token(), move |_| async move {
                     validation
                         .validate(ConfigurationValidationScope::Snippets)
                         .await
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if !view.finish_snippet_manager_operation(generation) {
+                if !view.finish_snippet_manager_operation(&ticket) {
                     return;
                 }
                 view.snippet_validation_running = false;
@@ -878,20 +861,20 @@ impl CommandsView {
             cx.notify();
             return;
         };
-        let (generation, cancellation) = self.begin_snippet_manager_operation();
+        let ticket = self.begin_snippet_manager_operation();
         self.snippet_directory_request_pending = true;
         self.snippet_manager_status = None;
         let executor = self.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation.clone(), move |operation_cancel| async move {
+                .run_cancellable(ticket.clone_token(), move |operation_cancel| async move {
                     directory
                         .open(ConfigurationDirectoryKind::Snippets, operation_cancel)
                         .await
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if !view.finish_snippet_manager_operation(generation) {
+                if !view.finish_snippet_manager_operation(&ticket) {
                     return;
                 }
                 view.snippet_directory_request_pending = false;
@@ -915,12 +898,11 @@ impl CommandsView {
     fn read_snippet_import(
         &mut self,
         path: PathBuf,
-        generation: u64,
-        cancellation: CancellationToken,
+        ticket: RequestTicket,
         cx: &mut Context<Self>,
     ) {
         let Some(files) = self.snippet_transfer_files.clone() else {
-            self.finish_snippet_transfer(generation);
+            self.finish_snippet_transfer(&ticket);
             self.status = Some(transfer_message(
                 "片段文件服务尚未装配。",
                 "The snippet file service is unavailable.",
@@ -942,7 +924,7 @@ impl CommandsView {
         ));
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation.clone(), move |operation_cancel| async move {
+                .run_cancellable(ticket.clone_token(), move |operation_cancel| async move {
                     let source = files
                         .read_import_file(path, operation_cancel.clone())
                         .await?;
@@ -954,10 +936,10 @@ impl CommandsView {
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if !view.finish_snippet_transfer(generation) {
+                if !view.finish_snippet_transfer(&ticket) {
                     return;
                 }
-                if cancellation.is_cancelled() {
+                if ticket.is_cancelled() {
                     view.status = None;
                     cx.notify();
                     return;
@@ -1020,7 +1002,7 @@ impl CommandsView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
-        if self.snippet_transfer_generation != generation {
+        if self.snippet_transfer_request.generation() != generation {
             return;
         }
         let mut imported_count = None;
@@ -1052,18 +1034,10 @@ impl CommandsView {
                     ));
                 }
                 Ok(SnippetImportBatchState::OutcomeUnknown) => {
-                    review.phase = SnippetImportPhase::OutcomeUnknown;
-                    review.status = Some(transfer_message(
-                        "提交结果未知；只能查询批次状态，不能重新提交。",
-                        "The commit result is unknown. Query this batch; do not resubmit it.",
-                    ));
+                    mark_import_outcome_unknown(review);
                 }
                 Err(error) if error.public_code() == PublicErrorCode::OutcomeUnknown => {
-                    review.phase = SnippetImportPhase::OutcomeUnknown;
-                    review.status = Some(transfer_message(
-                        "提交结果未知；只能查询批次状态，不能重新提交。",
-                        "The commit result is unknown. Query this batch; do not resubmit it.",
-                    ));
+                    mark_import_outcome_unknown(review);
                 }
                 Err(error) => {
                     review.phase = SnippetImportPhase::NotCommitted;
@@ -1087,63 +1061,54 @@ impl CommandsView {
     /// 新文件操作替换旧 UI 请求并推进代次；已提交的应用任务仍由 executor 跟踪。
     ///
     /// @author kongweiguang
-    fn begin_snippet_transfer(&mut self) -> (u64, CancellationToken) {
-        if let Some(previous) = self.snippet_transfer_cancellation.take() {
-            previous.cancel();
-        }
-        self.snippet_transfer_generation = self.snippet_transfer_generation.wrapping_add(1).max(1);
-        let generation = self.snippet_transfer_generation;
-        let cancellation = CancellationToken::new();
-        self.snippet_transfer_cancellation = Some(cancellation.clone());
+    fn begin_snippet_transfer(&mut self) -> RequestTicket {
         self.snippet_transfer_busy = true;
-        (generation, cancellation)
+        self.snippet_transfer_request.begin()
     }
 
     /// 只释放当前操作代次，防止迟到的 picker/future 清除新操作的 busy 状态。
     ///
     /// @author kongweiguang
-    fn finish_snippet_transfer(&mut self, generation: u64) -> bool {
-        if self.snippet_transfer_generation != generation {
+    fn finish_snippet_transfer(&mut self, ticket: &RequestTicket) -> bool {
+        if !self.snippet_transfer_request.finish_ok(ticket, ()) {
             return false;
         }
         self.snippet_transfer_busy = false;
-        self.snippet_transfer_cancellation = None;
         true
     }
 
     /// validator 与目录启动共用一个代次，使关闭管理层能取消并隔离迟到结果。
     ///
     /// @author kongweiguang
-    fn begin_snippet_manager_operation(&mut self) -> (u64, CancellationToken) {
-        if let Some(previous) = self.snippet_manager_cancellation.take() {
-            previous.cancel();
-        }
-        self.snippet_manager_generation = self.snippet_manager_generation.wrapping_add(1).max(1);
-        let generation = self.snippet_manager_generation;
-        let cancellation = CancellationToken::new();
-        self.snippet_manager_cancellation = Some(cancellation.clone());
-        (generation, cancellation)
+    fn begin_snippet_manager_operation(&mut self) -> RequestTicket {
+        self.snippet_manager_request.begin()
     }
 
     /// 仅当前 manager 操作可释放它自己的 token 槽。
     ///
     /// @author kongweiguang
-    fn finish_snippet_manager_operation(&mut self, generation: u64) -> bool {
-        if self.snippet_manager_generation != generation {
-            return false;
-        }
-        self.snippet_manager_cancellation = None;
-        true
+    fn finish_snippet_manager_operation(&mut self, ticket: &RequestTicket) -> bool {
+        self.snippet_manager_request.finish_ok(ticket, ())
     }
 }
 
-/// 统一使用当前 Kit locale；不把绝对路径、命令正文或变量值拼入状态消息。
-/// UI 状态统一使用当前 locale，并避免把路径、命令正文或变量值拼入说明。
+/// 统一标记批次提交结果为未知，禁止重提交并保留查询状态所需的原批次信息。
+///
+/// @author kongweiguang
+fn mark_import_outcome_unknown(review: &mut SnippetImportReview) {
+    review.phase = SnippetImportPhase::OutcomeUnknown;
+    review.status = Some(transfer_message(
+        "提交结果未知；只能查询批次状态，不能重新提交。",
+        "The commit result is unknown. Query this batch; do not resubmit it.",
+    ));
+}
+
+/// 复用命令工作区统一 locale 消息 helper，避免跨子模块维护两份相同包装。
 ///
 /// @author kongweiguang
 fn transfer_message(
     zh_cn: impl Into<gpui_kit::SharedString>,
     en_us: impl Into<gpui_kit::SharedString>,
 ) -> String {
-    crate::locale::text(zh_cn, en_us).to_string()
+    super::command_message(zh_cn, en_us)
 }

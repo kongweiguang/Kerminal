@@ -808,7 +808,7 @@ fn sync_setup_card_shows_submit_error_inline_above_actions_and_clears_stale_stat
         let state = panel.read(cx);
         assert!(!state.sync_panel.probing);
         assert!(state.sync_panel.probe_error.is_none());
-        assert!(state.sync_panel.active_cancellation.is_none());
+        assert!(state.sync_panel.active_ticket.is_none());
         assert!(
             window
                 .debug_selector_bounds("sync-setup-feedback-error")

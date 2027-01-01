@@ -223,7 +223,6 @@ pub(in crate::features::operations) enum ServerNetworkFilter {
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code, reason = "供 Wave 3-A 系统监控磁盘筛选消费")]
 pub(in crate::features::operations) enum ServerDiskFilter {
     #[default]
     Primary,
@@ -233,7 +232,6 @@ pub(in crate::features::operations) enum ServerDiskFilter {
 /// 判断文件系统是否为虚拟、内存或环回设备，默认磁盘视图过滤以突出真实存储卷。
 ///
 /// @author kongweiguang
-#[allow(dead_code, reason = "供 Wave 3-A 系统监控磁盘筛选消费")]
 pub(super) fn is_virtual_disk_filesystem(filesystem: &str, mount: &str) -> bool {
     let fs = filesystem.trim().to_ascii_lowercase();
     let mount_lower = mount.trim().to_ascii_lowercase();
@@ -273,7 +271,6 @@ pub(super) fn filtered_disks(
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code, reason = "供 Wave 3-D Compose YAML 来源返回消费")]
 pub(in crate::features::operations) enum ComposeYamlOrigin {
     #[default]
     Overview,
@@ -585,7 +582,10 @@ impl ServerInfoHistory {
     /// 返回磁盘慢采样时间序列供图表悬停提示读取。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "供 operations_monitor 回归测试核对采样重置")
+    )]
     pub(super) fn disk_samples(&self) -> &VecDeque<ServerInfoMetricSample> {
         &self.disk_samples
     }
@@ -593,7 +593,6 @@ impl ServerInfoHistory {
     /// 返回 GPU 采样时间序列供图表悬停提示读取。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
     pub(super) fn gpu_samples(&self) -> &VecDeque<ServerInfoMetricSample> {
         &self.gpu_samples
     }
@@ -601,7 +600,10 @@ impl ServerInfoHistory {
     /// 返回当前磁盘历史曲线对应的挂载点名称。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "供 operations_monitor 回归测试核对采样重置")
+    )]
     pub(super) fn disk_mount(&self) -> Option<&str> {
         self.disk_mount.as_deref()
     }
@@ -609,7 +611,10 @@ impl ServerInfoHistory {
     /// 返回最近一次磁盘慢采样时间戳（Unix 毫秒）。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "供 operations_monitor 回归测试核对采样重置")
+    )]
     pub(super) fn last_disk_at_unix_ms(&self) -> Option<u64> {
         self.last_disk_at_unix_ms
     }
@@ -617,7 +622,10 @@ impl ServerInfoHistory {
     /// 返回最近一次 GPU 采样时间戳（Unix 毫秒）。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控图表悬停提示消费")]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "供 operations_monitor 回归测试核对采样重置")
+    )]
     pub(super) fn last_gpu_at_unix_ms(&self) -> Option<u64> {
         self.last_gpu_at_unix_ms
     }
@@ -936,26 +944,32 @@ pub(super) struct LoadTicket {
 }
 
 /// section 内的数据与失败状态分离，失败时不把未能读取误报成空结果。
+/// 底层复用 `primitives::RequestGate` 维护单调非零代次与析构取消，不再重复手写令牌管理。
+///
+/// @author kongweiguang
 pub(super) struct SectionState<T> {
     data: Option<T>,
     phase: SectionPhase,
     background_loading: bool,
     error: Option<String>,
     target_generation: u64,
-    request_id: u64,
-    cancellation: Option<CancellationToken>,
+    gate: crate::primitives::RequestGate,
 }
 
 /// 共享详情面板只接受最近一次点击的回执，并在新请求到来时取消旧操作。
+/// 直接复用 `primitives::RequestGate` 维护单调非零代次与析构取消，不再重复手写令牌状态机。
+///
+/// @author kongweiguang
+#[derive(Default)]
 pub(super) struct LatestRequestState {
-    request_id: u64,
-    cancellation: Option<CancellationToken>,
+    gate: crate::primitives::RequestGate,
+    in_flight: bool,
 }
 
 /// 单次详情请求的票据；取消令牌同时传入 application 用例。
 #[derive(Clone)]
 pub(super) struct LatestRequestTicket {
-    request_id: u64,
+    inner: crate::primitives::RequestTicket,
     pub(super) cancellation: CancellationToken,
 }
 
@@ -1081,58 +1095,51 @@ impl DirtyOperationTargets {
 
 impl LatestRequestState {
     /// 开始新请求时先取消上一请求，避免迟到的网络结果覆盖用户刚选中的对象。
+    ///
+    /// @author kongweiguang
     pub(super) fn begin(&mut self) -> LatestRequestTicket {
-        self.cancel_pending();
-        self.request_id = self.request_id.wrapping_add(1).max(1);
-        let cancellation = CancellationToken::new();
-        self.cancellation = Some(cancellation.clone());
+        let inner = self.gate.begin();
+        let cancellation = inner.clone_token();
+        self.in_flight = true;
         LatestRequestTicket {
-            request_id: self.request_id,
+            inner,
             cancellation,
         }
     }
 
     /// 只接受当前仍在执行的请求票据，防止关闭、重试或目标切换后的旧结果回写。
+    ///
+    /// @author kongweiguang
     pub(super) fn is_current(&self, ticket: &LatestRequestTicket) -> bool {
-        self.request_id == ticket.request_id && self.cancellation.is_some()
+        self.in_flight && self.gate.accepts(&ticket.inner)
     }
 
-    /// 完成当前请求并释放令牌；已经过期的回执不会影响当前操作。
+    /// 完成当前请求并释放活跃标记；不误取消已正常返回的令牌，避免混淆取消态观测。
+    ///
+    /// @author kongweiguang
     pub(super) fn complete(&mut self, ticket: &LatestRequestTicket) -> bool {
         if !self.is_current(ticket) {
             return false;
         }
-        self.cancellation = None;
+        self.in_flight = false;
         true
     }
 
     /// 目标上下文变化时撤销进行中的请求，且让其票据立即失效。
+    ///
+    /// @author kongweiguang
     pub(super) fn cancel_pending(&mut self) {
-        if let Some(cancellation) = self.cancellation.take() {
-            cancellation.cancel();
+        if self.in_flight || self.gate.has_active() {
+            self.gate.cancel();
+            self.in_flight = false;
         }
-    }
-}
-
-impl Default for LatestRequestState {
-    /// 尚无用户选择时，详情面板不存在有效请求。
-    fn default() -> Self {
-        Self {
-            request_id: 0,
-            cancellation: None,
-        }
-    }
-}
-
-impl Drop for LatestRequestState {
-    /// 面板销毁时撤销最后一个详情请求，避免后台结果持有过期目标。
-    fn drop(&mut self) {
-        self.cancel_pending();
     }
 }
 
 impl<T> SectionState<T> {
     /// 创建尚未读取的能力区块；没有数据时 UI 必须展示待加载而非成功空列表。
+    ///
+    /// @author kongweiguang
     pub(super) fn new() -> Self {
         Self {
             data: None,
@@ -1140,25 +1147,23 @@ impl<T> SectionState<T> {
             background_loading: false,
             error: None,
             target_generation: 0,
-            request_id: 0,
-            cancellation: None,
+            gate: crate::primitives::RequestGate::new(),
         }
     }
 
     /// 开始新请求并撤销旧刷新，保留同一目标上次成功数据供明确的 stale 状态呈现。
+    ///
+    /// @author kongweiguang
     pub(super) fn begin(&mut self, target_generation: u64) -> LoadTicket {
-        self.cancel_pending();
+        let ticket = self.gate.begin();
         self.target_generation = target_generation;
-        self.request_id = self.request_id.wrapping_add(1).max(1);
         self.phase = SectionPhase::Loading;
         self.background_loading = false;
         self.error = None;
-        let cancellation = CancellationToken::new();
-        self.cancellation = Some(cancellation.clone());
         LoadTicket {
             target_generation,
-            request_id: self.request_id,
-            cancellation,
+            request_id: ticket.generation(),
+            cancellation: ticket.clone_token(),
         }
     }
 
@@ -1170,27 +1175,23 @@ impl<T> SectionState<T> {
         if self.data.is_none() {
             return self.begin(target_generation);
         }
-        if let Some(cancellation) = self.cancellation.take() {
-            cancellation.cancel();
-        }
+        let ticket = self.gate.begin();
         self.target_generation = target_generation;
-        self.request_id = self.request_id.wrapping_add(1).max(1);
         self.background_loading = true;
-        let cancellation = CancellationToken::new();
-        self.cancellation = Some(cancellation.clone());
         LoadTicket {
             target_generation,
-            request_id: self.request_id,
-            cancellation,
+            request_id: ticket.generation(),
+            cancellation: ticket.clone_token(),
         }
     }
 
     /// 只接收当前目标和当前请求的回执，较晚结束的旧请求不能覆盖新结果。
+    ///
+    /// @author kongweiguang
     pub(super) fn complete(&mut self, ticket: &LoadTicket, result: Result<T, String>) -> bool {
         if !self.is_current(ticket) {
             return false;
         }
-        self.cancellation = None;
         self.background_loading = false;
         match result {
             Ok(data) => {
@@ -1214,7 +1215,7 @@ impl<T> SectionState<T> {
         if !self.is_current(ticket) {
             return false;
         }
-        self.cancellation = None;
+        self.gate.cancel();
         let was_background = std::mem::replace(&mut self.background_loading, false);
         if !was_background || self.data.is_none() {
             self.phase = SectionPhase::Cancelled;
@@ -1224,10 +1225,11 @@ impl<T> SectionState<T> {
     }
 
     /// 目标切换时取消未完成读取并清除旧目标数据，避免错误目标被展示成当前状态。
+    ///
+    /// @author kongweiguang
     pub(super) fn reset(&mut self, target_generation: u64) {
-        self.cancel_pending();
+        self.gate.cancel();
         self.target_generation = target_generation;
-        self.request_id = self.request_id.wrapping_add(1).max(1);
         self.data = None;
         self.phase = SectionPhase::NotLoaded;
         self.background_loading = false;
@@ -1254,7 +1256,6 @@ impl<T> SectionState<T> {
     /// 判断区块是否处于后台静默刷新中，供渲染层决定是否保持安静状态点。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控页头静默状态消费")]
     pub(super) const fn is_background_loading(&self) -> bool {
         self.background_loading
     }
@@ -1262,8 +1263,8 @@ impl<T> SectionState<T> {
     /// 验收与单元测试只读请求代次，以真实生产读取判断折叠或换 pane 是否意外发起刷新。
     /// @author kongweiguang
     #[cfg(any(test, feature = "right-rail-acceptance"))]
-    pub(super) const fn acceptance_request_id(&self) -> u64 {
-        self.request_id
+    pub(super) fn acceptance_request_id(&self) -> u64 {
+        self.gate.generation()
     }
 
     /// 返回最后一次读取失败的脱敏展示文本。
@@ -1272,9 +1273,11 @@ impl<T> SectionState<T> {
     }
 
     /// 判断回执是否仍属于最近一次请求，防止切目标后晚到结果污染当前面板。
+    ///
+    /// @author kongweiguang
     pub(super) fn is_current(&self, ticket: &LoadTicket) -> bool {
         self.target_generation == ticket.target_generation
-            && self.request_id == ticket.request_id
+            && self.gate.matches(ticket.request_id)
             && (self.phase == SectionPhase::Loading || self.background_loading)
     }
 
@@ -1283,9 +1286,8 @@ impl<T> SectionState<T> {
     ///
     /// @author kongweiguang
     pub(super) fn cancel_pending(&mut self) {
-        if let Some(cancellation) = self.cancellation.take() {
-            cancellation.cancel();
-            self.request_id = self.request_id.wrapping_add(1).max(1);
+        if self.gate.has_active() {
+            self.gate.cancel();
             let was_background = std::mem::replace(&mut self.background_loading, false);
             if !was_background || self.data.is_none() {
                 self.phase = SectionPhase::Cancelled;
@@ -1299,13 +1301,6 @@ impl<T> Default for SectionState<T> {
     /// 新 section 与显式未读取状态一致，不用默认空集合冒充一次成功查询。
     fn default() -> Self {
         Self::new()
-    }
-}
-
-impl<T> Drop for SectionState<T> {
-    /// 面板离开工作区时撤销未完成的 section 请求，避免目标仍被后台任务持有。
-    fn drop(&mut self) {
-        self.cancel_pending();
     }
 }
 

@@ -391,7 +391,7 @@ fn render_transfer_conflict_previews(
         .id("files-transfer-conflict-previews")
         .w_full()
         .max_h(theme.metrics.control_height * 2.)
-        .min_h(px(0.))
+        .min_h_0()
         .overflow_y_scroll()
         .flex()
         .flex_col()
@@ -467,6 +467,75 @@ fn render_transfer_conflict_previews(
         })
 }
 
+/// 名称与权限输入弹框的统一描述符，消除两份几乎完全相同的表单外框、输入、错误区与底栏。
+struct InputDialogSpec<'a> {
+    id: &'static str,
+    title: gpui_kit::SharedString,
+    detail: String,
+    readonly_field: Option<(&'static str, gpui_kit::SharedString, String)>,
+    field_label: gpui_kit::SharedString,
+    confirm_label: gpui_kit::SharedString,
+    input: Option<&'a gpui_kit::Entity<gpui_kit::component::input::InputState>>,
+    busy: bool,
+    error: Option<String>,
+}
+
+/// 统一渲染单项文本输入弹框（新建目录、重命名、修改权限），确保焦点、忙态与错误展示一致。
+///
+/// @author kongweiguang
+fn render_input_dialog(
+    spec: InputDialogSpec<'_>,
+    theme: ThemeTokens,
+    close_focus: &FocusHandle,
+    cx: &mut Context<FilesPane>,
+) -> AnyElement {
+    let system_font = cx.theme().font_family.clone();
+    let mono_font = cx.theme().mono_font_family.clone();
+    let has_input = spec.input.is_some();
+    let input = spec
+        .input
+        .map(|input| dialog_text_input(input, theme, system_font));
+    dialog_surface(theme)
+        .id(spec.id)
+        .child(dialog_header(
+            spec.title,
+            spec.detail,
+            dialog_close_button(spec.busy, close_focus, theme, cx),
+            theme,
+        ))
+        .child(
+            dialog_body(theme)
+                .when_some(spec.readonly_field, |body, (id, label, value)| {
+                    body.child(dialog_readonly_field(id, label, value, theme, mono_font))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(dialog_field_label(spec.field_label, theme))
+                        .when_some(input, |field, input| field.child(input)),
+                )
+                .children(spec.error.map(|error| dialog_error(error, theme))),
+        )
+        .child(dialog_footer(
+            dialog_cancel_button(spec.busy, cx),
+            dialog_confirm_button(
+                false,
+                spec.busy || !has_input,
+                if spec.busy {
+                    locale::text("处理中…", "Working…")
+                } else {
+                    spec.confirm_label
+                },
+                gpui_kit::assets::IconName::Check,
+                cx,
+            ),
+            theme,
+        ))
+        .into_any_element()
+}
+
 /// 新建与重命名共用受限名称输入，但标题和已冻结目标明确区分两种动作。
 /// 按钮沿用 listener 提供的唯一实体借用，保持鼠标提交与输入框 Enter 使用同一操作入口。
 ///
@@ -478,75 +547,40 @@ fn render_name_dialog(
     close_focus: &FocusHandle,
     cx: &mut Context<FilesPane>,
 ) -> AnyElement {
-    let target = pane.name_action_target.as_ref();
-    let busy = pane.name_action_busy;
-    let (title, detail, field_label, confirm_label) = match action {
+    let detail = pane
+        .name_action_target
+        .as_ref()
+        .map(endpoint_path_label)
+        .unwrap_or_default();
+    let (title, field_label, confirm_label) = match action {
         NameAction::CreateDirectory => (
             locale::text("新建目录", "New folder"),
-            target.map(endpoint_path_label).unwrap_or_default(),
             locale::text("文件夹名称", "Folder name"),
             locale::text("创建", "Create"),
         ),
         NameAction::Rename => (
             locale::text("重命名", "Rename"),
-            target.map(endpoint_path_label).unwrap_or_default(),
             locale::text("新名称", "New name"),
             locale::text("重命名", "Rename"),
         ),
     };
-    let input = pane
-        .name_input
-        .as_ref()
-        .map(|input| dialog_text_input(input, theme, cx.theme().font_family.clone()));
-    let has_input = input.is_some();
-    let error = (!busy).then(|| pane.status.clone()).flatten();
-    dialog_surface(theme)
-        .id("files-global-name-dialog")
-        .child(dialog_header(
+    let busy = pane.name_action_busy;
+    render_input_dialog(
+        InputDialogSpec {
+            id: "files-global-name-dialog",
             title,
             detail,
-            dialog_close_button(busy, close_focus, theme, cx),
-            theme,
-        ))
-        .child(
-            dialog_body(theme)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(dialog_field_label(field_label, theme))
-                        .when_some(input, |field, input| field.child(input)),
-                )
-                .children(error.map(|error| dialog_error(error, theme))),
-        )
-        .child(dialog_footer(
-            dialog_button_label(
-                Button::new("files-global-dialog-cancel").compact().ghost(),
-                locale::text("取消", "Cancel"),
-            )
-            .disabled(busy)
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
-                pane.cancel_global_dialog(cx);
-            })),
-            dialog_button_label(
-                Button::new("files-global-dialog-confirm")
-                    .compact()
-                    .primary()
-                    .icon(gpui_kit::assets::IconName::Check),
-                if busy {
-                    locale::text("处理中…", "Working…")
-                } else {
-                    confirm_label
-                },
-            )
-            .disabled(busy || !has_input)
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
-                pane.confirm_global_dialog(cx);
-            })),
-            theme,
-        ))
-        .into_any_element()
+            readonly_field: None,
+            field_label,
+            confirm_label,
+            input: pane.name_input.as_ref(),
+            busy,
+            error: (!busy).then(|| pane.status.clone()).flatten(),
+        },
+        theme,
+        close_focus,
+        cx,
+    )
 }
 
 /// POSIX mode 弹框展示路径和真实权限，不把 Windows ACL 或缺失 metadata 伪装成八进制值。
@@ -561,85 +595,39 @@ fn render_permission_dialog(
     close_focus: &FocusHandle,
     cx: &mut Context<FilesPane>,
 ) -> AnyElement {
-    let selected = pane
+    let mode = pane
         .panels
         .get(side)
-        .and_then(|panel| panel.selected.as_ref());
-    let mode = selected
+        .and_then(|panel| panel.selected.as_ref())
         .filter(|entry| entry.endpoint == *endpoint)
         .and_then(|entry| entry.permissions)
         .map(super::permissions::format_octal_mode)
         .unwrap_or_default();
     let busy = pane.permissions.busy;
-    let mono_font_family = cx.theme().mono_font_family.clone();
-    let input = pane
-        .permissions
-        .input
-        .as_ref()
-        .map(|input| dialog_text_input(input, theme, cx.theme().font_family.clone()));
-    let has_input = input.is_some();
-    let error = (!busy).then(|| pane.status.clone()).flatten();
-    dialog_surface(theme)
-        .id("files-global-permissions-dialog")
-        .child(dialog_header(
-            locale::text("修改权限", "Change permissions"),
-            endpoint_path_label(endpoint),
-            dialog_close_button(busy, close_focus, theme, cx),
-            theme,
-        ))
-        .child(
-            dialog_body(theme)
-                .child(dialog_readonly_field(
-                    "files-global-dialog-mode",
-                    locale::text("当前权限", "Current mode"),
-                    if mode.is_empty() {
-                        locale::text("不可用", "Unavailable").to_string()
-                    } else {
-                        mode
-                    },
-                    theme,
-                    mono_font_family,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(dialog_field_label(
-                            locale::text("权限模式", "Permission mode"),
-                            theme,
-                        ))
-                        .when_some(input, |field, input| field.child(input)),
-                )
-                .children(error.map(|error| dialog_error(error, theme))),
-        )
-        .child(dialog_footer(
-            dialog_button_label(
-                Button::new("files-global-dialog-cancel").compact().ghost(),
-                locale::text("取消", "Cancel"),
-            )
-            .disabled(busy)
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
-                pane.cancel_global_dialog(cx);
-            })),
-            dialog_button_label(
-                Button::new("files-global-dialog-confirm")
-                    .compact()
-                    .primary()
-                    .icon(gpui_kit::assets::IconName::Check),
-                if busy {
-                    locale::text("处理中…", "Working…")
+    render_input_dialog(
+        InputDialogSpec {
+            id: "files-global-permissions-dialog",
+            title: locale::text("修改权限", "Change permissions"),
+            detail: endpoint_path_label(endpoint),
+            readonly_field: Some((
+                "files-global-dialog-mode",
+                locale::text("当前权限", "Current mode"),
+                if mode.is_empty() {
+                    locale::text("不可用", "Unavailable").to_string()
                 } else {
-                    locale::text("保存权限", "Save permissions")
+                    mode
                 },
-            )
-            .disabled(busy || !has_input)
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
-                pane.confirm_global_dialog(cx);
-            })),
-            theme,
-        ))
-        .into_any_element()
+            )),
+            field_label: locale::text("权限模式", "Permission mode"),
+            confirm_label: locale::text("保存权限", "Save permissions"),
+            input: pane.permissions.input.as_ref(),
+            busy,
+            error: (!busy).then(|| pane.status.clone()).flatten(),
+        },
+        theme,
+        close_focus,
+        cx,
+    )
 }
 
 /// 删除弹框冻结目标类型，以短标题说明动作，完整对象路径和递归范围留在正文。
@@ -718,7 +706,7 @@ fn render_delete_dialog(
                         div()
                             .id("files-global-delete-targets")
                             .max_h(px(160.))
-                            .min_h(px(0.))
+                            .min_h_0()
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
@@ -726,7 +714,7 @@ fn render_delete_dialog(
                             .children(labels.into_iter().map(|label| {
                                 div()
                                     .w_full()
-                                    .min_w(px(0.))
+                                    .min_w_0()
                                     .px_3()
                                     .py_2()
                                     .rounded_md()
@@ -762,27 +750,18 @@ fn render_delete_dialog(
                 }),
         )
         .child(dialog_footer(
-            dialog_button_label(
-                Button::new("files-global-dialog-cancel").compact().ghost(),
-                locale::text("取消", "Cancel"),
-            )
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
-                pane.cancel_global_dialog(cx);
-            })),
-            dialog_button_label(
-                Button::new("files-global-dialog-confirm")
-                    .compact()
-                    .danger()
-                    .icon(gpui_kit::assets::IconName::Trash),
+            dialog_cancel_button(false, cx),
+            dialog_confirm_button(
+                true,
+                false,
                 if total > 1 {
                     locale::text(format!("删除 {total} 项"), format!("Delete {total} items"))
                 } else {
                     locale::text("删除", "Delete")
                 },
-            )
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
-                pane.confirm_global_dialog(cx);
-            })),
+                gpui_kit::assets::IconName::Trash,
+                cx,
+            ),
             theme,
         ))
         .into_any_element()
@@ -821,7 +800,7 @@ fn dialog_header(
         .py(theme.metrics.section_gap)
         .child(
             div()
-                .min_w(px(0.))
+                .min_w_0()
                 .flex_1()
                 .flex()
                 .flex_col()
@@ -882,7 +861,7 @@ fn dialog_button_label(button: Button, label: impl Into<gpui_kit::SharedString>)
 fn dialog_body(theme: ThemeTokens) -> gpui_kit::Div {
     div()
         .w_full()
-        .min_h(px(0.))
+        .min_h_0()
         .flex()
         .flex_col()
         .gap(theme.metrics.panel_padding)
@@ -941,7 +920,7 @@ fn dialog_readonly_field(
             div()
                 .id(id)
                 .w_full()
-                .min_w(px(0.))
+                .min_w_0()
                 .px_3()
                 .py_2()
                 .rounded_md()
@@ -1020,6 +999,44 @@ fn dialog_footer(cancel: Button, confirm: Button, theme: ThemeTokens) -> impl In
         .py(theme.metrics.section_gap)
         .child(cancel)
         .child(confirm)
+}
+
+/// 名称、权限与删除弹框共用同一取消按钮，提交忙态下统一禁用。
+///
+/// @author kongweiguang
+fn dialog_cancel_button(busy: bool, cx: &mut Context<FilesPane>) -> Button {
+    dialog_button_label(
+        Button::new("files-global-dialog-cancel").compact().ghost(),
+        locale::text("取消", "Cancel"),
+    )
+    .disabled(busy)
+    .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
+        pane.cancel_global_dialog(cx);
+    }))
+}
+
+/// 名称、权限与删除弹框共用确认按钮构造，按危险/主提交区分语义色。
+///
+/// @author kongweiguang
+fn dialog_confirm_button(
+    destructive: bool,
+    disabled: bool,
+    label: impl Into<gpui_kit::SharedString>,
+    icon: gpui_kit::assets::IconName,
+    cx: &mut Context<FilesPane>,
+) -> Button {
+    dialog_button_label(
+        Button::new("files-global-dialog-confirm")
+            .compact()
+            .when(destructive, Button::danger)
+            .when(!destructive, Button::primary)
+            .icon(icon),
+        label,
+    )
+    .disabled(disabled)
+    .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
+        pane.confirm_global_dialog(cx);
+    }))
 }
 
 /// 文件对话框和 main 一样显示纯路径；执行目标仍由冻结的 endpoint 持有。

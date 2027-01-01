@@ -364,35 +364,26 @@ impl CommandsView {
             message,
             is_error,
         } = notice;
-        div()
-            .id(id)
-            .w_full()
-            .flex()
-            .items_start()
-            .gap_2()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.border)
-            .bg(theme.materials.panel)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .text_size(theme.text_xs)
-                    .text_color(if is_error { theme.warning } else { theme.muted })
-                    .child(message),
-            )
-            .child(
-                Button::new("snippet-catalog-retry")
-                    .compact()
-                    .secondary()
-                    .label(crate::locale::text("重试", "Retry"))
-                    .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
-                        view.retry_snippet_page(window, cx);
-                    })),
-            )
-            .into_any_element()
+        super::super::ui_helpers::command_notice_bar(
+            id,
+            theme,
+            if is_error {
+                super::super::ui_helpers::NoticeTone::Warning
+            } else {
+                super::super::ui_helpers::NoticeTone::Error
+            },
+            message,
+        )
+        .child(
+            Button::new("snippet-catalog-retry")
+                .compact()
+                .secondary()
+                .label(crate::locale::text("重试", "Retry"))
+                .on_click(cx.listener(|view, _: &ClickEvent, window, cx| {
+                    view.retry_snippet_page(window, cx);
+                })),
+        )
+        .into_any_element()
     }
 
     /// Root 提供唯一模态表面；按 main 实窗的 17px 标题和紧邻两行候选排版，Unknown 只开放原批次查询。
@@ -449,7 +440,7 @@ impl CommandsView {
                                     .min_w(px(0.))
                                     .flex()
                                     .flex_col()
-                                    .gap_0()
+                                    .gap(px(0.))
                                     .child(
                                         div()
                                             .w_full()
@@ -540,44 +531,29 @@ impl CommandsView {
             .overflow_hidden()
             .text_color(theme.foreground)
             .child(
-                div()
-                    .id("snippet-import-review-header")
-                    .w_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .gap(theme.metrics.gap)
-                    .px(theme.metrics.dialog_padding)
-                    .py(theme.metrics.panel_padding)
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_size(theme.text_heading)
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(crate::locale::text("导入命令片段", "Import snippets")),
+                super::super::ui_helpers::command_dialog_header(
+                    "snippet-import-review-header",
+                    theme,
+                    crate::locale::text("导入命令片段", "Import snippets"),
+                )
+                .flex_shrink_0()
+                .child(
+                    crate::ui_button::icon_button(
+                        "snippet-import-review-close",
+                        IconName::X,
+                        crate::locale::text("关闭", "Close"),
                     )
-                    .child(
-                        crate::ui_button::icon_button(
-                            "snippet-import-review-close",
-                            IconName::X,
-                            crate::locale::text("关闭", "Close"),
-                        )
-                        .compact()
-                        .track_focus(&self.snippet_manager_focus)
-                        .w(theme.metrics.control_height)
-                        .h(theme.metrics.control_height)
-                        .rounded(theme.control_radius)
-                        .tooltip(crate::locale::text("关闭", "Close"))
-                        .disabled(!can_close)
-                        .on_click(cx.listener(
-                            |view, _: &ClickEvent, _, cx| {
-                                view.cancel_snippet_import_review(cx);
-                            },
-                        )),
-                    ),
+                    .compact()
+                    .track_focus(&self.snippet_manager_focus)
+                    .w(theme.metrics.control_height)
+                    .h(theme.metrics.control_height)
+                    .rounded(theme.control_radius)
+                    .tooltip(crate::locale::text("关闭", "Close"))
+                    .disabled(!can_close)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.cancel_snippet_import_review(cx);
+                    })),
+                ),
             )
             .child(
                 div()
@@ -627,7 +603,7 @@ impl CommandsView {
                             div()
                                 .id("snippet-import-review-list")
                                 .w_full()
-                                .max_h(px(288.))
+                                .max_h(super::super::ui_helpers::SNIPPET_IMPORT_LIST_MAX_HEIGHT)
                                 .overflow_y_scroll()
                                 .border_y_1()
                                 .border_color(theme.border)
@@ -739,18 +715,11 @@ impl CommandsView {
                     .tooltip(move |window, cx| {
                         Tooltip::new(target_tooltip.clone()).build(window, cx)
                     })
-                    .child(
-                        div()
-                            .w(px(6.))
-                            .h(px(6.))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(if bound {
-                                theme.ready_connection_indicator()
-                            } else {
-                                theme.subtle
-                            }),
-                    )
+                    .child(super::super::ui_helpers::status_dot(if bound {
+                        theme.ready_connection_indicator()
+                    } else {
+                        theme.subtle
+                    }))
                     .child(
                         div()
                             .id("snippet-current-target-name")
@@ -1303,7 +1272,7 @@ impl CommandsView {
                             .min_w(px(0.))
                             .flex()
                             .flex_col()
-                            .gap_0()
+                            .gap(px(0.))
                             .child(
                                 div()
                                     .w_full()

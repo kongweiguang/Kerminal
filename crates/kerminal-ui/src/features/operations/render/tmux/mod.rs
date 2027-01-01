@@ -40,6 +40,45 @@ pub(super) use quickref::{
 #[cfg(test)]
 pub(super) use tree::tmux_pane_summary;
 
+/// 统一构建会话窗口与客户端计数文本，消除工具栏与完整运维页两处重复拼接。
+///
+/// @author kongweiguang
+fn tmux_session_counts_label(session: &TmuxSession) -> String {
+    let windows_unit = localized_text(
+        "个窗口",
+        if session.windows == 1 {
+            "window"
+        } else {
+            "windows"
+        },
+    );
+    let clients_unit = localized_text(
+        "个客户端",
+        if session.clients == 1 {
+            "client"
+        } else {
+            "clients"
+        },
+    );
+    format!(
+        "{} {} · {} {}",
+        session.windows, windows_unit, session.clients, clients_unit
+    )
+}
+
+/// 统一映射会话语义状态指示色，保证紧凑栏与完整页使用同一视觉口径。
+///
+/// @author kongweiguang
+fn tmux_session_status_color(current: bool, attached: bool, theme: ThemeTokens) -> gpui_kit::Hsla {
+    if current {
+        theme.active_connection_indicator()
+    } else if attached {
+        theme.ready_connection_indicator()
+    } else {
+        theme.muted
+    }
+}
+
 /// 会话更多菜单的基准逻辑宽度，按当前正文字号比例缩放以适配 200% 缩放。
 const TMUX_SESSION_MENU_BASE_WIDTH: f32 = 216.;
 
@@ -260,7 +299,7 @@ impl OperationsView {
             .flex_col()
             .gap(theme.metrics.gap * 1.5)
             .child(self.render_tmux_tool_rail_header(theme, create_enabled, cx))
-            .children(self.compact_operation_feedback(theme));
+            .children(self.compact_operation_feedback(theme, cx));
 
         if !self.tmux_target_available() {
             body = body.child(crate::ui_surface::panel_empty_state(
@@ -737,13 +776,7 @@ impl OperationsView {
                 format!("Expand {display_name} details"),
             )
         };
-        let status_color = if current {
-            theme.active_connection_indicator()
-        } else if session.attached {
-            theme.ready_connection_indicator()
-        } else {
-            theme.muted
-        };
+        let status_color = tmux_session_status_color(current, session.attached, theme);
         let mono_font_family = cx.theme().mono_font_family.clone();
         let state_id = session.id.clone();
         let expand_name = display_name.clone();
@@ -884,29 +917,11 @@ impl OperationsView {
                                             .child(crate::locale::text(status_zh, status_en)),
                                     )
                                     .child(
-                                        div().min_w_0().truncate().text_color(theme.muted).child(
-                                            format!(
-                                                "{} {} · {} {}",
-                                                session.windows,
-                                                localized_text(
-                                                    "个窗口",
-                                                    if session.windows == 1 {
-                                                        "window"
-                                                    } else {
-                                                        "windows"
-                                                    },
-                                                ),
-                                                session.clients,
-                                                localized_text(
-                                                    "个客户端",
-                                                    if session.clients == 1 {
-                                                        "client"
-                                                    } else {
-                                                        "clients"
-                                                    },
-                                                ),
-                                            ),
-                                        ),
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(theme.muted)
+                                            .child(tmux_session_counts_label(&session)),
                                     ),
                             ),
                     ),
@@ -1286,13 +1301,7 @@ impl OperationsView {
         let attach_session_name = display_name.clone();
         let rename_session_id = session.id.clone();
         let kill_session_id = session.id.clone();
-        let state_color = if current {
-            theme.active_connection_indicator()
-        } else if session.attached {
-            theme.ready_connection_indicator()
-        } else {
-            theme.muted
-        };
+        let state_color = tmux_session_status_color(current, session.attached, theme);
         let window_count = format!(
             "{} {}",
             session.windows,

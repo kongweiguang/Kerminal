@@ -382,11 +382,11 @@ impl KeywordColorTarget {
         matches!(self, Self::LightForeground | Self::LightBackground)
     }
 
-    fn fallback(self) -> &'static str {
+    fn fallback_color(self) -> gpui_kit::Hsla {
         if self.is_foreground() {
-            "#E5E7EB"
+            rgb(0xE5E7EB).into()
         } else {
-            "#374151"
+            rgb(0x374151).into()
         }
     }
 
@@ -534,7 +534,6 @@ pub(in crate::features::preferences) struct KeywordEditorState {
     pub(in crate::features::preferences) undo_receipt: Option<KeywordDeleteUndoReceipt>,
     pub(in crate::features::preferences) list_scroll: ScrollHandle,
     pub(in crate::features::preferences) editor_scroll: ScrollHandle,
-    pub(in crate::features::preferences) wide_layout: Option<bool>,
     parked_sessions: BTreeMap<String, KeywordEditSession>,
     session_generation: u64,
     _subscriptions: Vec<Subscription>,
@@ -595,10 +594,8 @@ impl KeywordEditorState {
         let mut colors = Vec::with_capacity(KeywordColorTarget::ALL.len());
         for target in KeywordColorTarget::ALL {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("#RRGGBB"));
-            let picker = cx.new(|cx| {
-                ColorPickerState::new(window, cx)
-                    .default_value(parse_hex_color(target.fallback()).unwrap())
-            });
+            let picker = cx
+                .new(|cx| ColorPickerState::new(window, cx).default_value(target.fallback_color()));
             subscriptions.push(cx.subscribe_in(
                 &input,
                 window,
@@ -663,7 +660,6 @@ impl KeywordEditorState {
             undo_receipt: None,
             list_scroll: ScrollHandle::default(),
             editor_scroll: ScrollHandle::default(),
-            wide_layout: None,
             parked_sessions: BTreeMap::new(),
             session_generation: 0,
             _subscriptions: subscriptions,
@@ -997,7 +993,7 @@ impl PreferencesPanel {
             let picker_value = value
                 .as_deref()
                 .and_then(parse_hex_color)
-                .unwrap_or_else(|| parse_hex_color(color.target.fallback()).unwrap());
+                .unwrap_or_else(|| color.target.fallback_color());
             color
                 .picker
                 .update(cx, |state, cx| state.set_value(picker_value, window, cx));
@@ -1747,14 +1743,14 @@ impl PreferencesPanel {
         cx.notify();
     }
 
-    /// 切换规则启用状态同步已暂存草稿，避免恢复旧草稿时回滚列表操作。
+    /// 统一在列表、当前打开草稿与暂存草稿三处同步单个规则字段变更，避免列表操作在保存编辑草稿时被回滚。
     ///
     /// @author kongweiguang
-    pub(in crate::features::preferences) fn toggle_keyword_rule(
+    fn mutate_keyword_rule(
         &mut self,
         id: &str,
-        enabled: bool,
         cx: &mut Context<Self>,
+        apply: impl Fn(&mut TerminalKeywordHighlightRule),
     ) {
         if self.settings_controls_locked() || self.keyword_editor.save_pending.is_some() {
             return;
@@ -1769,28 +1765,36 @@ impl PreferencesPanel {
                     .iter_mut()
                     .find(|rule| rule.id == id)
                 {
-                    rule.enabled = enabled;
+                    apply(rule);
                 }
             },
             cx,
         );
-        if let Some(session) = self
+        for session in self
             .keyword_editor
             .session
             .as_mut()
             .filter(|session| session.draft.id == id)
+            .into_iter()
+            .chain(self.keyword_editor.parked_sessions.get_mut(id))
         {
-            session.draft.enabled = enabled;
+            apply(&mut session.draft);
             if let Some(base) = session.base.as_mut() {
-                base.enabled = enabled;
+                apply(base);
             }
         }
-        if let Some(session) = self.keyword_editor.parked_sessions.get_mut(id) {
-            session.draft.enabled = enabled;
-            if let Some(base) = session.base.as_mut() {
-                base.enabled = enabled;
-            }
-        }
+    }
+
+    /// 切换规则启用状态同步已暂存草稿，避免恢复旧草稿时回滚列表操作。
+    ///
+    /// @author kongweiguang
+    pub(in crate::features::preferences) fn toggle_keyword_rule(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.mutate_keyword_rule(id, cx, |rule| rule.enabled = enabled);
     }
 
     /// 列表动作与打开或暂存的同一规则同步，避免之后保存编辑草稿覆盖用户刚选择的动作。
@@ -1801,41 +1805,7 @@ impl PreferencesPanel {
         action: TerminalKeywordTriggerAction,
         cx: &mut Context<Self>,
     ) {
-        if self.settings_controls_locked() || self.keyword_editor.save_pending.is_some() {
-            return;
-        }
-        self.keyword_editor.preset_notice = None;
-        self.edit_settings(
-            |settings| {
-                if let Some(rule) = settings
-                    .terminal
-                    .keyword_highlights
-                    .rules
-                    .iter_mut()
-                    .find(|rule| rule.id == id)
-                {
-                    rule.trigger_action = action;
-                }
-            },
-            cx,
-        );
-        if let Some(session) = self
-            .keyword_editor
-            .session
-            .as_mut()
-            .filter(|session| session.draft.id == id)
-        {
-            session.draft.trigger_action = action;
-            if let Some(base) = session.base.as_mut() {
-                base.trigger_action = action;
-            }
-        }
-        if let Some(session) = self.keyword_editor.parked_sessions.get_mut(id) {
-            session.draft.trigger_action = action;
-            if let Some(base) = session.base.as_mut() {
-                base.trigger_action = action;
-            }
-        }
+        self.mutate_keyword_rule(id, cx, |rule| rule.trigger_action = action);
     }
 
     /// 保存期间禁止重排，避免列表操作和待确认的规则快照相互覆盖。

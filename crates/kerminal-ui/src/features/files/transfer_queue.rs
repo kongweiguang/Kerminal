@@ -47,7 +47,7 @@ pub(super) struct TransferQueueUi {
     pending_recovery_dismissals: BTreeSet<TransferId>,
     pub(super) recovery_list_loading: bool,
     pub(super) recovery_list_error: Option<String>,
-    refresh_generation: u64,
+    refresh_gate: crate::primitives::RequestGate,
     uncertain_refresh_pending: bool,
 }
 
@@ -67,7 +67,7 @@ impl Default for TransferQueueUi {
             pending_recovery_dismissals: BTreeSet::new(),
             recovery_list_loading: false,
             recovery_list_error: None,
-            refresh_generation: 0,
+            refresh_gate: crate::primitives::RequestGate::new(),
             uncertain_refresh_pending: false,
         }
     }
@@ -88,18 +88,18 @@ impl TransferQueueUi {
         std::mem::take(&mut self.uncertain_refresh_pending)
     }
 
-    /// 手动刷新和队列事件共用代次，新读取使旧活任务与恢复材料回执同时失效。
+    /// 手动刷新和队列事件共用共享 `RequestGate` 代次，新读取使旧活任务与恢复材料回执同时失效。
     /// @author kongweiguang
     pub(super) fn begin_transfer_refresh(&mut self) -> u64 {
-        self.refresh_generation = self.refresh_generation.wrapping_add(1);
+        let ticket = self.refresh_gate.begin();
         self.recovery_list_loading = true;
-        self.refresh_generation
+        ticket.generation()
     }
 
     /// 一次读取的活队列、恢复材料及错误提示共用同一道门禁，不能分开接受旧快照。
     /// @author kongweiguang
     pub(super) fn accepts_transfer_refresh(&self, generation: u64) -> bool {
-        self.refresh_generation == generation
+        self.refresh_gate.matches(generation)
     }
 
     /// 恢复列表错误独立于文件目录状态；只接受当前读取回执，成功后才清除旧错误。

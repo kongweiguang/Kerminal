@@ -117,6 +117,7 @@ use super::{
         host_key_issue_from_error, open_host_key_dialog, record_and_verify_unknown_host_key,
     },
 };
+use crate::primitives::RequestGate;
 
 /// 字段类别与真实输入句柄一一对应，宽高和目录错误不得都落到分区首项。
 /// @author kongweiguang
@@ -1137,6 +1138,7 @@ pub(super) struct ExternalPromptMessage {
 /// 主机目录和分组快照通过 application 读取；UI 状态只含可安全展示的类型数据。
 pub struct ConnectionsPanel {
     pub(super) hosts: HostManagementService,
+    window_handle: gpui_kit::AnyWindowHandle,
     pub(super) ssh_config_import_service: Option<Arc<dyn SshConfigImportService>>,
     pub(super) ssh_config_import_dialog:
         Option<Entity<super::ssh_config_import_dialog::SshConfigImportDialog>>,
@@ -1203,11 +1205,11 @@ pub struct ConnectionsPanel {
     pub(super) external_username_input: Entity<InputState>,
     pub(super) pending_external_username: Option<ExternalLaunchRequest>,
     pub(super) external_username_submitting: bool,
-    pub(super) external_username_generation: u64,
+    pub(super) external_username_gate: RequestGate,
     pub(super) external_password_input: Entity<InputState>,
     pub(super) pending_external_password: Option<ExternalRoutedTarget>,
     pub(super) external_authenticating: bool,
-    pub(super) external_auth_generation: u64,
+    pub(super) external_auth_gate: RequestGate,
     /// Root prompt-only 仅渲染确认层，凭据失败/进度必须随卡片自己的专用字段发布。
     pub(super) external_prompt_message: Option<ExternalPromptMessage>,
     pub(super) loading: bool,
@@ -1223,17 +1225,17 @@ pub struct ConnectionsPanel {
     editor_credentials_cancellation: ConnectionRequestCancellation,
     editor_credentials_generation: u64,
     rdp_status_launch_id: Option<RdpLaunchId>,
-    rdp_request_generation: u64,
+    rdp_request_gate: RequestGate,
     reload_pending: bool,
     host_snapshot_generation: HostSnapshotReadGeneration,
     external_conflict: bool,
     pending_conflict_reload_after_discard: Option<ConflictReloadTarget>,
     pub(super) conflict_reload_in_progress: Option<ConflictReloadTarget>,
-    conflict_reload_generation: u64,
+    conflict_reload_gate: RequestGate,
     editor_group_revision: Option<kerminal_domain::preferences::ConfigRevision>,
     /// 最近一次由用户显式选定的主机分组；新建主机表单只把它当默认值，不写配置、不标记脏状态。
     last_selected_group: Option<String>,
-    host_file_picker_generation: u64,
+    host_file_picker_gate: RequestGate,
     pending_host_file_picker: Option<(u64, HostFilePickerTarget)>,
 }
 
@@ -1273,6 +1275,7 @@ impl ConnectionsPanel {
         );
         let mut panel = Self {
             hosts,
+            window_handle: window.window_handle(),
             ssh_config_import_service: None,
             ssh_config_import_dialog: None,
             ssh_config_import_subscription: None,
@@ -1333,11 +1336,11 @@ impl ConnectionsPanel {
             external_username_input,
             pending_external_username: None,
             external_username_submitting: false,
-            external_username_generation: 0,
+            external_username_gate: RequestGate::new(),
             external_password_input,
             pending_external_password: None,
             external_authenticating: false,
-            external_auth_generation: 0,
+            external_auth_gate: RequestGate::new(),
             external_prompt_message: None,
             loading: false,
             saving: false,
@@ -1352,19 +1355,25 @@ impl ConnectionsPanel {
             editor_credentials_cancellation: ConnectionRequestCancellation::new(),
             editor_credentials_generation: 0,
             rdp_status_launch_id: None,
-            rdp_request_generation: 0,
+            rdp_request_gate: RequestGate::new(),
             reload_pending: false,
             host_snapshot_generation: HostSnapshotReadGeneration::default(),
             external_conflict: false,
             pending_conflict_reload_after_discard: None,
             conflict_reload_in_progress: None,
-            conflict_reload_generation: 0,
+            conflict_reload_gate: RequestGate::new(),
             editor_group_revision: None,
             last_selected_group: None,
-            host_file_picker_generation: 0,
+            host_file_picker_gate: RequestGate::new(),
             pending_host_file_picker: None,
         };
         panel.reload(cx);
+        let this = cx.entity().downgrade();
+        cx.defer(move |app| {
+            let _ = this.update(app, |panel, cx| {
+                panel.start_configuration_watch(cx);
+            });
+        });
         panel
     }
 
@@ -1522,8 +1531,8 @@ impl ConnectionsPanel {
         if !self.host_file_target_is_available(target) {
             return None;
         }
-        self.host_file_picker_generation = self.host_file_picker_generation.wrapping_add(1);
-        let generation = self.host_file_picker_generation;
+        let ticket = self.host_file_picker_gate.begin();
+        let generation = ticket.generation();
         self.pending_host_file_picker = Some((generation, target));
         cx.emit(ConnectionsEvent::PickHostFile { generation, target });
         Some(generation)
@@ -1642,7 +1651,7 @@ impl ConnectionsPanel {
         target: HostFilePickerTarget,
     ) -> bool {
         self.pending_host_file_picker == Some((generation, target))
-            && generation == self.host_file_picker_generation
+            && self.host_file_picker_gate.matches(generation)
             && self.host_file_target_is_available(target)
     }
 
@@ -1680,7 +1689,7 @@ impl ConnectionsPanel {
     /// 关闭、替换或切换编辑器时使 native dialog 的迟到结果立即失效。
     /// @author kongweiguang
     pub(super) fn invalidate_host_file_picker(&mut self) {
-        self.host_file_picker_generation = self.host_file_picker_generation.wrapping_add(1);
+        self.host_file_picker_gate.cancel();
         self.pending_host_file_picker = None;
     }
 
@@ -2162,7 +2171,7 @@ impl ConnectionsPanel {
     /// 清除确认/读取意图并推进代次；关闭编辑器后旧回执不能重开或替换新目标。
     /// @author kongweiguang
     fn invalidate_conflicted_host_reload(&mut self) {
-        self.conflict_reload_generation = self.conflict_reload_generation.wrapping_add(1);
+        self.conflict_reload_gate.cancel();
         self.pending_conflict_reload_after_discard = None;
         self.conflict_reload_in_progress = None;
     }
@@ -2189,8 +2198,8 @@ impl ConnectionsPanel {
             cx.notify();
             return;
         }
-        self.conflict_reload_generation = self.conflict_reload_generation.wrapping_add(1);
-        let generation = self.conflict_reload_generation;
+        let ticket = self.conflict_reload_gate.begin();
+        let generation = ticket.generation();
         let target = ConflictReloadTarget::Remote(host_id.clone());
         self.conflict_reload_in_progress = Some(target.clone());
         self.reset_connection_probe();
@@ -2231,7 +2240,7 @@ impl ConnectionsPanel {
             .map(|host| &host.id);
         if !conflict_reload_response_matches(
             generation,
-            self.conflict_reload_generation,
+            self.conflict_reload_gate.generation(),
             self.conflict_reload_in_progress.as_ref(),
             &target,
         ) || self.active_editor_kind != Some(ConnectionsEditorKind::Remote)
@@ -2397,6 +2406,7 @@ impl ConnectionsPanel {
                 })
                 .await;
             cx.update(|app| {
+                let mut refresh_window_handle = None;
                 let _ = this.update(app, |panel, cx| {
                     panel.loading = false;
                     match result {
@@ -2449,6 +2459,9 @@ impl ConnectionsPanel {
                             } else if !panel.external_conflict && !panel.save_outcome_unknown {
                                 panel.status = None;
                             }
+                            if panel.editor.is_some() {
+                                refresh_window_handle = Some(panel.window_handle);
+                            }
                         }
                         Err(error) => {
                             if !panel.host_snapshot_generation.accepts(read_generation) {
@@ -2477,6 +2490,13 @@ impl ConnectionsPanel {
                         panel.reload(cx);
                     }
                 });
+                if let Some(window_handle) = refresh_window_handle {
+                    let _ = window_handle.update(app, |_, window, app| {
+                        let _ = this.update(app, |panel, cx| {
+                            panel.refresh_clean_editor(window, cx);
+                        });
+                    });
+                }
             });
         })
         .detach();
@@ -4260,8 +4280,7 @@ impl ConnectionsPanel {
                     cx.notify();
                     return;
                 };
-                self.rdp_request_generation = self.rdp_request_generation.wrapping_add(1);
-                let request_generation = self.rdp_request_generation;
+                let rdp_ticket = self.rdp_request_gate.begin();
                 self.rdp_status_cancellation.cancel();
                 self.rdp_status_cancellation = CancellationToken::new();
                 self.rdp_status_launch_id = None;
@@ -4284,7 +4303,7 @@ impl ConnectionsPanel {
                         .await;
                     cx.update(|app| {
                         let _ = this.update(app, |panel, cx| {
-                            if panel.rdp_request_generation != request_generation {
+                            if !panel.rdp_request_gate.accepts(&rdp_ticket) {
                                 return;
                             }
                             match result {
@@ -5309,10 +5328,17 @@ impl ConnectionsPanel {
             cx.notify();
             return;
         }
-        if draft.id.is_none() {
-            let host_id = self.pending_new_host_id.get_or_insert_with(HostId::new);
-            draft.id = Some(host_id.clone());
-        }
+        let host_id = match draft.id.clone() {
+            Some(id) => id,
+            None => {
+                let id = self
+                    .pending_new_host_id
+                    .get_or_insert_with(HostId::new)
+                    .clone();
+                draft.id = Some(id.clone());
+                id
+            }
+        };
         let changes = editor.credential_changes(cx);
         if let Some(message) = host_authentication_save_issue(&draft, &changes) {
             self.set_editor_validation_error(&AppError::invalid(message), window, cx);
@@ -5321,10 +5347,7 @@ impl ConnectionsPanel {
         }
         let revision = editor.original.as_ref().map(|host| host.revision.clone());
         let recovery = PendingHostSaveRecovery {
-            host_id: draft
-                .id
-                .clone()
-                .expect("remote host save always has a preallocated stable ID"),
+            host_id,
             candidate: draft.clone(),
             baseline_revision: revision.clone(),
             credential_changes: host_credential_recovery_actions(&changes),
@@ -6347,7 +6370,12 @@ impl Drop for ConnectionsPanel {
         self.connection_request.cancel();
         self.probe_request.cancel();
         self.serial_port_scan_cancellation.cancel();
-        self.external_username_generation = self.external_username_generation.wrapping_add(1);
+        self.editor_credentials_cancellation.cancel();
+        self.external_username_gate.cancel();
+        self.external_auth_gate.cancel();
+        self.rdp_request_gate.cancel();
+        self.conflict_reload_gate.cancel();
+        self.host_file_picker_gate.cancel();
         self.pending_external_username.take();
     }
 }

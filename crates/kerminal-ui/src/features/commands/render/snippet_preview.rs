@@ -50,60 +50,47 @@ impl CommandsView {
                 key: failed_key,
                 message,
             } if failed_key == *key => Some(
-                div()
-                    .id(format!(
+                super::super::super::ui_helpers::command_notice_bar(
+                    format!(
                         "snippet-preview-failed-{}-{}",
                         preview_origin(key),
                         key.snippet_id
+                    ),
+                    theme,
+                    super::super::super::ui_helpers::NoticeTone::Error,
+                    message,
+                )
+                .child(
+                    Button::new(format!(
+                        "snippet-preview-retry-{}-{}",
+                        preview_origin(key),
+                        key.snippet_id
                     ))
-                    .w_full()
-                    .px_3()
-                    .pb_2()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_size(theme.text_xs)
-                            .text_color(theme.error)
-                            .child(message),
-                    )
-                    .child(
-                        Button::new(format!(
-                            "snippet-preview-retry-{}-{}",
-                            preview_origin(key),
-                            key.snippet_id
-                        ))
-                        .compact()
-                        .secondary()
-                        .label(crate::locale::text("重试", "Retry"))
-                        .on_click(cx.listener({
-                            let key = key.clone();
-                            move |view, _: &ClickEvent, window, cx| {
-                                view.retry_snippet_preview(key.clone(), window, cx);
-                            }
-                        })),
-                    )
-                    .into_any_element(),
+                    .compact()
+                    .secondary()
+                    .label(crate::locale::text("重试", "Retry"))
+                    .on_click(cx.listener({
+                        let key = key.clone();
+                        move |view, _: &ClickEvent, window, cx| {
+                            view.retry_snippet_preview(key.clone(), window, cx);
+                        }
+                    })),
+                )
+                .into_any_element(),
             ),
             SnippetInlinePreview::Ready(ready_key) if ready_key == *key => {
                 if !self.selected_snippet_matches_key(key) {
                     return Some(
-                        div()
-                            .id("snippet-preview-selection-mismatch")
-                            .w_full()
-                            .px_3()
-                            .pb_2()
-                            .text_size(theme.text_xs)
-                            .text_color(theme.warning)
-                            .child(crate::locale::text(
+                        super::super::super::ui_helpers::command_notice_bar(
+                            "snippet-preview-selection-mismatch",
+                            theme,
+                            super::super::super::ui_helpers::NoticeTone::Warning,
+                            crate::locale::text(
                                 "详情来源已变化。请收起并重新展开此条目。",
                                 "The detail source changed. Collapse and reopen this entry.",
-                            ))
-                            .into_any_element(),
+                            ),
+                        )
+                        .into_any_element(),
                     );
                 }
 
@@ -171,7 +158,7 @@ impl CommandsView {
                     div()
                         .id("snippet-preview-runtime-variables")
                         .w_full()
-                        .max_h(px(180.))
+                        .max_h(super::super::super::ui_helpers::SNIPPET_PREVIEW_MAX_HEIGHT)
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
@@ -194,20 +181,14 @@ impl CommandsView {
                         .flex_col()
                         .gap(theme.metrics.gap)
                         .child(
-                            div()
-                                .id("snippet-preview-command-template")
-                                .w_full()
-                                .max_h(px(96.))
-                                .overflow_x_scroll()
-                                .overflow_y_scroll()
-                                .px(theme.metrics.gap)
-                                .py(theme.metrics.gap)
-                                .rounded(theme.control_radius)
-                                .bg(theme.code_surface())
-                                .font_family(mono_font)
-                                .text_size(theme.text_xs)
-                                .text_color(theme.foreground)
-                                .child(preview_command),
+                            super::super::super::ui_helpers::command_code_box(
+                                "snippet-preview-command-template",
+                                theme,
+                                mono_font,
+                                super::super::super::ui_helpers::SNIPPET_PREVIEW_SCROLL_MAX_HEIGHT,
+                            )
+                            .overflow_x_scroll()
+                            .child(preview_command),
                         )
                         .when_some(variable_body, |panel, variables| panel.child(variables))
                         .when(terminal_fill_multiline, |panel| {

@@ -36,18 +36,8 @@ impl Render for FilesPane {
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.ensure_name_input(window, cx);
-        self.ensure_host_search_input(super::FilePaneSide::Left, window, cx);
-        self.ensure_host_search_input(super::FilePaneSide::Right, window, cx);
-        self.permissions.ensure_input(window, cx);
-        let visible_side = if self.compact_layout {
-            1
-        } else {
-            self.active_side
-        };
-        let selected = self.panels[visible_side].selected.clone();
-        self.permissions
-            .sync_selection(selected.as_ref(), window, cx);
+        // 名称与权限输入框统一在 prepare_* 事件处理器内按需创建与同步，render 不再写入子实体。
+        // 首次挂载仍需启动目录读取与传输队列监听，通过一次性方法保持幂等。
         self.initialize(cx);
         self.watch_transfer_queue(cx);
         // 只有真实可见的紧凑右栏需要数据入场；隐藏、中央工作区和减少动效都立即落位，
@@ -87,7 +77,7 @@ impl Render for FilesPane {
                 div()
                     .id("files-browser-area-compact")
                     .flex_1()
-                    .min_h(px(0.))
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
@@ -157,7 +147,7 @@ impl Render for FilesPane {
                 div()
                     .id("files-right-workbench")
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .h_full()
                     .flex()
                     .flex_col()
@@ -168,7 +158,7 @@ impl Render for FilesPane {
                 div()
                     .id("files-right-workbench")
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .h_full()
                     .flex()
                     .flex_col()
@@ -189,8 +179,8 @@ impl Render for FilesPane {
                 .id("files-browser-area-wide")
                 .debug_selector(|| "files-browser-area-wide".to_owned())
                 .flex_1()
-                .min_w(px(0.))
-                .min_h(px(0.))
+                .min_w_0()
+                .min_h_0()
                 .flex()
                 .px(area_padding)
                 .py(area_padding)
@@ -304,7 +294,7 @@ fn render_header(
             div()
                 .id("files-workbench-endpoint-pair")
                 .flex_1()
-                .min_w(px(0.))
+                .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -338,7 +328,7 @@ fn render_compact_no_terminal_target(theme: ThemeTokens) -> AnyElement {
     div()
         .id("files-no-current-terminal-target")
         .flex_1()
-        .min_h(px(0.))
+        .min_h_0()
         .flex()
         .flex_col()
         .items_center()
@@ -458,7 +448,7 @@ fn render_status(
                 div()
                     .id("files-operation-status-summary")
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .overflow_hidden()
                     .text_ellipsis()
                     .tooltip(move |window, cx| {

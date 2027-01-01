@@ -58,21 +58,21 @@ pub(super) fn settings_ghost_variant(
         .active(theme.surface_hover())
 }
 
-/// 同一组密度选项共用标签、值与稳定 ID，避免横向选择卡和保存回调各自维护不同顺序。
+/// 外观设置互斥选项的通用静态规格，避免密度、背景效果与铺放方式各维护一份重复结构体。
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
-struct DensityChoiceSpec {
+struct ChoiceSpec<T> {
     id: &'static str,
-    value: InterfaceDensity,
+    value: T,
     label_zh: &'static str,
     label_en: &'static str,
     description_zh: &'static str,
     description_en: &'static str,
 }
 
-const DENSITY_CHOICES: [DensityChoiceSpec; 3] = [
-    DensityChoiceSpec {
+const DENSITY_CHOICES: [ChoiceSpec<InterfaceDensity>; 3] = [
+    ChoiceSpec {
         id: "density-compact",
         value: InterfaceDensity::Compact,
         label_zh: "紧凑",
@@ -80,7 +80,7 @@ const DENSITY_CHOICES: [DensityChoiceSpec; 3] = [
         description_zh: "更紧凑，适合小屏。",
         description_en: "More compact for smaller screens.",
     },
-    DensityChoiceSpec {
+    ChoiceSpec {
         id: "density-comfortable",
         value: InterfaceDensity::Comfortable,
         label_zh: "舒适",
@@ -88,7 +88,7 @@ const DENSITY_CHOICES: [DensityChoiceSpec; 3] = [
         description_zh: "默认留白。",
         description_en: "Default spacing.",
     },
-    DensityChoiceSpec {
+    ChoiceSpec {
         id: "density-spacious",
         value: InterfaceDensity::Spacious,
         label_zh: "宽松",
@@ -98,21 +98,8 @@ const DENSITY_CHOICES: [DensityChoiceSpec; 3] = [
     },
 ];
 
-/// 窗口背景效果选项与底层 `WindowBackdrop` 枚举一一对应，仅在窗口透明度低于 100% 时生效。
-///
-/// @author kongweiguang
-#[derive(Clone, Copy)]
-struct WindowBackdropChoiceSpec {
-    id: &'static str,
-    value: WindowBackdrop,
-    label_zh: &'static str,
-    label_en: &'static str,
-    description_zh: &'static str,
-    description_en: &'static str,
-}
-
-const WINDOW_BACKDROP_CHOICES: [WindowBackdropChoiceSpec; 2] = [
-    WindowBackdropChoiceSpec {
+const WINDOW_BACKDROP_CHOICES: [ChoiceSpec<WindowBackdrop>; 2] = [
+    ChoiceSpec {
         id: "backdrop-blurred",
         value: WindowBackdrop::Blurred,
         label_zh: "磨砂模糊",
@@ -120,7 +107,7 @@ const WINDOW_BACKDROP_CHOICES: [WindowBackdropChoiceSpec; 2] = [
         description_zh: "透出桌面并叠加系统模糊。",
         description_en: "Reveal the desktop with system blur.",
     },
-    WindowBackdropChoiceSpec {
+    ChoiceSpec {
         id: "backdrop-transparent",
         value: WindowBackdrop::Transparent,
         label_zh: "纯透明",
@@ -130,21 +117,8 @@ const WINDOW_BACKDROP_CHOICES: [WindowBackdropChoiceSpec; 2] = [
     },
 ];
 
-/// 背景适配选项与既有标签、说明和稳定身份保持同一顺序。
-///
-/// @author kongweiguang
-#[derive(Clone, Copy)]
-struct BackgroundFitChoiceSpec {
-    id: &'static str,
-    value: BackgroundFit,
-    label_zh: &'static str,
-    label_en: &'static str,
-    description_zh: &'static str,
-    description_en: &'static str,
-}
-
-const BACKGROUND_FIT_CHOICES: [BackgroundFitChoiceSpec; 3] = [
-    BackgroundFitChoiceSpec {
+const BACKGROUND_FIT_CHOICES: [ChoiceSpec<BackgroundFit>; 3] = [
+    ChoiceSpec {
         id: "fit-cover",
         value: BackgroundFit::Cover,
         label_zh: "填充画布",
@@ -152,7 +126,7 @@ const BACKGROUND_FIT_CHOICES: [BackgroundFitChoiceSpec; 3] = [
         description_zh: "铺满工作台。",
         description_en: "Fill the workbench.",
     },
-    BackgroundFitChoiceSpec {
+    ChoiceSpec {
         id: "fit-contain",
         value: BackgroundFit::Contain,
         label_zh: "完整显示",
@@ -160,7 +134,7 @@ const BACKGROUND_FIT_CHOICES: [BackgroundFitChoiceSpec; 3] = [
         description_zh: "完整显示，避免裁切。",
         description_en: "Show the whole image without cropping.",
     },
-    BackgroundFitChoiceSpec {
+    ChoiceSpec {
         id: "fit-tile",
         value: BackgroundFit::Tile,
         label_zh: "平铺纹理",
@@ -169,6 +143,47 @@ const BACKGROUND_FIT_CHOICES: [BackgroundFitChoiceSpec; 3] = [
         description_en: "Repeat the image as a tile.",
     },
 ];
+
+/// 将一组互斥外观规格渲染为等权卡片，统一文案、选中态与点击回写。
+///
+/// @author kongweiguang
+fn settings_choice_cards<T: Copy + PartialEq + 'static>(
+    choices: impl IntoIterator<Item = ChoiceSpec<T>>,
+    current: T,
+    disabled: bool,
+    theme: ThemeTokens,
+    cx: &mut Context<PreferencesPanel>,
+    apply: fn(&mut kerminal_application::preferences::SettingsSnapshot, T),
+) -> Vec<gpui_kit::AnyElement> {
+    choices
+        .into_iter()
+        .map(|choice| {
+            let label = crate::locale::text(choice.label_zh, choice.label_en);
+            let description = crate::locale::text(choice.description_zh, choice.description_en);
+            let value = choice.value;
+            settings_choice_tile(
+                SettingsChoiceTileSpec {
+                    id: choice.id,
+                    icon: None,
+                    accessibility_label: crate::locale::text(
+                        format!("{label}：{description}"),
+                        format!("{label}: {description}"),
+                    ),
+                    label,
+                    description: Some(description),
+                    selected: current == value,
+                    disabled,
+                },
+                theme,
+                cx.listener(move |panel, _: &ClickEvent, _, cx| {
+                    panel.edit_settings(|settings| apply(settings, value), cx)
+                }),
+                cx,
+            )
+            .into_any_element()
+        })
+        .collect()
+}
 
 impl PreferencesPanel {
     /// MCP 应用占用同一 CAS 基线时锁定其它表单；普通保存中继续保留连续输入体验。
@@ -265,92 +280,34 @@ impl PreferencesPanel {
         })
         .collect::<Vec<_>>();
 
-        let density_cards = DENSITY_CHOICES
-            .into_iter()
-            .map(|choice| {
-                let label = crate::locale::text(choice.label_zh, choice.label_en);
-                let description = crate::locale::text(choice.description_zh, choice.description_en);
-                settings_choice_tile(
-                    SettingsChoiceTileSpec {
-                        id: choice.id,
-                        icon: None,
-                        accessibility_label: crate::locale::text(
-                            format!("{label}：{description}"),
-                            format!("{label}: {description}"),
-                        ),
-                        label,
-                        description: Some(description),
-                        selected: density == choice.value,
-                        disabled: controls_locked,
-                    },
-                    theme,
-                    cx.listener(move |panel, _: &ClickEvent, _, cx| {
-                        panel
-                            .edit_settings(|settings| settings.interface_density = choice.value, cx)
-                    }),
-                    cx,
-                )
-                .into_any_element()
-            })
-            .collect::<Vec<_>>();
+        let density_cards = settings_choice_cards(
+            DENSITY_CHOICES,
+            density,
+            controls_locked,
+            theme,
+            cx,
+            |s, v| s.interface_density = v,
+        );
 
         let window_backdrop = settings.window_backdrop;
         let window_opaque = settings.window_opacity >= 100;
-        let window_backdrop_cards = WINDOW_BACKDROP_CHOICES
-            .into_iter()
-            .map(|choice| {
-                let label = crate::locale::text(choice.label_zh, choice.label_en);
-                let description = crate::locale::text(choice.description_zh, choice.description_en);
-                settings_choice_tile(
-                    SettingsChoiceTileSpec {
-                        id: choice.id,
-                        icon: None,
-                        accessibility_label: crate::locale::text(
-                            format!("{label}：{description}"),
-                            format!("{label}: {description}"),
-                        ),
-                        label,
-                        description: Some(description),
-                        selected: window_backdrop == choice.value,
-                        disabled: controls_locked,
-                    },
-                    theme,
-                    cx.listener(move |panel, _: &ClickEvent, _, cx| {
-                        panel.edit_settings(|settings| settings.window_backdrop = choice.value, cx)
-                    }),
-                    cx,
-                )
-                .into_any_element()
-            })
-            .collect::<Vec<_>>();
+        let window_backdrop_cards = settings_choice_cards(
+            WINDOW_BACKDROP_CHOICES,
+            window_backdrop,
+            controls_locked,
+            theme,
+            cx,
+            |s, v| s.window_backdrop = v,
+        );
 
-        let background_fit_cards = BACKGROUND_FIT_CHOICES
-            .into_iter()
-            .map(|choice| {
-                let label = crate::locale::text(choice.label_zh, choice.label_en);
-                let description = crate::locale::text(choice.description_zh, choice.description_en);
-                settings_choice_tile(
-                    SettingsChoiceTileSpec {
-                        id: choice.id,
-                        icon: None,
-                        accessibility_label: crate::locale::text(
-                            format!("{label}：{description}"),
-                            format!("{label}: {description}"),
-                        ),
-                        label,
-                        description: Some(description),
-                        selected: background_fit == choice.value,
-                        disabled: controls_locked,
-                    },
-                    theme,
-                    cx.listener(move |panel, _: &ClickEvent, _, cx| {
-                        panel.edit_settings(|settings| settings.background_fit = choice.value, cx)
-                    }),
-                    cx,
-                )
-                .into_any_element()
-            })
-            .collect::<Vec<_>>();
+        let background_fit_cards = settings_choice_cards(
+            BACKGROUND_FIT_CHOICES,
+            background_fit,
+            controls_locked,
+            theme,
+            cx,
+            |s, v| s.background_fit = v,
+        );
 
         let top_row_items = vec![
             settings_field(

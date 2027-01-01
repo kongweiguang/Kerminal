@@ -242,7 +242,8 @@ fn disabled_rdp_never_reaches_launcher(app: &mut TestAppContext) {
         panel.select_host(host_id, cx);
         panel.connect_selected(false, cx);
         assert_eq!(
-            panel.rdp_request_generation, 0,
+            panel.rdp_request_gate.generation(),
+            0,
             "禁用协议不得生成新的 RDP 请求代次"
         );
         assert!(

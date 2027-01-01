@@ -11,7 +11,6 @@ use gpui_kit::{
     component::{IconName, menu::ContextMenuExt as _, scroll::ScrollableElement as _},
     div,
     prelude::*,
-    px,
 };
 use kerminal_domain::files::{DirectoryListing, FileEndpoint, FileEntry, FileEntryKind};
 
@@ -155,7 +154,7 @@ pub(super) fn render_tree_content(
         .id(format!("files-tree-content-{side}"))
         .flex_1()
         .w_full()
-        .min_h(px(0.))
+        .min_h_0()
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -458,7 +457,7 @@ fn render_entry_row(view: TreeEntryRowView<'_>) -> AnyElement {
         .child(
             div()
                 .flex_1()
-                .min_w(px(0.))
+                .min_w_0()
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
@@ -565,7 +564,7 @@ fn render_retry_row(
         .child(
             div()
                 .flex_1()
-                .min_w(px(0.))
+                .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
                 .child(label),
@@ -609,7 +608,7 @@ fn render_placeholder_row(tree_entry: &TreeEntry, theme: ThemeTokens) -> AnyElem
         .child(
             div()
                 .flex_1()
-                .min_w(px(0.))
+                .min_w_0()
                 .overflow_hidden()
                 .text_ellipsis()
                 .child(label),

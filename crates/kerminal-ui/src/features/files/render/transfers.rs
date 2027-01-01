@@ -96,7 +96,7 @@ pub(super) fn render_transfers(
         .id("files-transfer-list")
         .debug_selector(|| "rr-files-transfer-list".into())
         .w_full()
-        .min_h(px(0.))
+        .min_h_0()
         .flex()
         .flex_col()
         .overflow_y_scroll()
@@ -112,7 +112,7 @@ pub(super) fn render_transfers(
         div()
             .id("files-transfer-queue-meta")
             .flex_1()
-            .min_w(px(0.))
+            .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
@@ -124,7 +124,7 @@ pub(super) fn render_transfers(
     };
     let mut history_content = div()
         .w_full()
-        .min_w(px(0.))
+        .min_w_0()
         .flex()
         .items_center()
         .gap(theme.metrics.gap)
@@ -170,7 +170,7 @@ pub(super) fn render_transfers(
     let history_control: AnyElement = if empty_queue {
         div()
             .flex_1()
-            .min_w(px(0.))
+            .min_w_0()
             .h_full()
             .flex()
             .items_center()
@@ -182,7 +182,7 @@ pub(super) fn render_transfers(
             .ghost()
             .px_0()
             .flex_1()
-            .min_w(px(0.))
+            .min_w_0()
             .h_full()
             .debug_selector(|| "rr-files-transfer-history".into())
             .accessibility_label(if pane.queue.history_expanded {
@@ -245,22 +245,21 @@ pub(super) fn render_transfers(
         );
     }
     if clearing_history {
-        header = header.child(
-            Button::new("files-transfer-clear-completed-cancel")
-                .compact()
-                .ghost()
-                .size(action_btn_size)
-                .flex_shrink_0()
-                .icon(IconName::Close)
-                .tooltip(locale::text(
-                    "正在清理，点击取消",
-                    "Clearing; click to cancel",
-                ))
-                .accessibility_label(locale::text("取消清理", "Cancel cleanup"))
+        header =
+            header.child(
+                transfer_action_button(
+                    "files-transfer-clear-completed-cancel",
+                    action_btn_size,
+                    IconName::Close,
+                    locale::text("正在清理，点击取消", "Clearing; click to cancel"),
+                    locale::text("取消清理", "Cancel cleanup"),
+                    false,
+                    false,
+                )
                 .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
                     pane.cancel_completed_transfer_history(cx)
                 })),
-        );
+            );
     } else if !matches!(
         pane.transfer_query_scope,
         kerminal_application::transfers::TransferQueryScope::All
@@ -271,25 +270,24 @@ pub(super) fn render_transfers(
             "清理已结束记录（保留暂停与待核对项）",
             "Clear finished transfers (keeps paused and pending items)",
         );
-        header = header.child(
-            Button::new("files-transfer-clear-completed")
-                .compact()
-                .ghost()
-                .size(action_btn_size)
-                .flex_shrink_0()
-                .debug_selector(|| "rr-files-transfer-clear".into())
-                .icon(gpui_kit::assets::IconName::Trash)
-                .tooltip(clear_label.clone())
-                .accessibility_label(clear_label)
-                .disabled(
+        header =
+            header.child(
+                transfer_action_button(
+                    "files-transfer-clear-completed",
+                    action_btn_size,
+                    gpui_kit::assets::IconName::Trash,
+                    clear_label.clone(),
+                    clear_label,
+                    false,
                     pane.queue.has_pending_retry()
                         || pane.queue.has_pending_discard()
                         || pane.queue.is_clearing_history(),
                 )
+                .debug_selector(|| "rr-files-transfer-clear".into())
                 .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| {
                     pane.clear_completed_transfer_history(cx)
                 })),
-        );
+            );
     }
     let mut rendered_item_count = 0usize;
     if let Some(error) = &pane.queue.recovery_list_error {
@@ -335,7 +333,7 @@ pub(super) fn render_transfers(
                     div()
                         .id("files-transfer-recovery-list-error-message")
                         .flex_1()
-                        .min_w(px(0.))
+                        .min_w_0()
                         .overflow_hidden()
                         .text_ellipsis()
                         .text_color(theme.warning)
@@ -479,7 +477,7 @@ pub(super) fn render_transfers(
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap_1()
@@ -488,7 +486,7 @@ pub(super) fn render_transfers(
                     .child(
                         div()
                             .id(format!("files-transfer-source-{}", summary.id))
-                            .min_w(px(0.))
+                            .min_w_0()
                             .flex_1()
                             .overflow_hidden()
                             .text_ellipsis()
@@ -503,7 +501,7 @@ pub(super) fn render_transfers(
                             .child(
                                 div()
                                     .id(format!("files-transfer-destination-{}", summary.id))
-                                    .min_w(px(0.))
+                                    .min_w_0()
                                     .flex_1()
                                     .overflow_hidden()
                                     .text_ellipsis()
@@ -597,23 +595,22 @@ pub(super) fn render_transfers(
                 locale::text("重试传输", "Retry transfer")
             };
             title = title.child(
-                Button::new(format!("files-retry-{}", summary.id))
-                    .compact()
-                    .ghost()
-                    .size(action_btn_size)
-                    .flex_shrink_0()
-                    .icon(if resume {
+                transfer_action_button(
+                    format!("files-retry-{}", summary.id),
+                    action_btn_size,
+                    if resume {
                         IconName::Play
                     } else {
                         IconName::RefreshCw
-                    })
-                    .tooltip(retry_label.clone())
-                    .accessibility_label(retry_label)
-                    .loading(retrying)
-                    .disabled(retrying || discarding || pane.queue.is_clearing_history())
-                    .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
-                        pane.retry_transfer(retry_id.clone(), resume, cx)
-                    })),
+                    },
+                    retry_label.clone(),
+                    retry_label,
+                    retrying,
+                    retrying || discarding || pane.queue.is_clearing_history(),
+                )
+                .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
+                    pane.retry_transfer(retry_id.clone(), resume, cx)
+                })),
             );
         }
         if paused && summary.retry_successor.is_none() && !drag_staging && !commit_unknown {
@@ -627,20 +624,19 @@ pub(super) fn render_transfers(
             };
             let discard_selector = format!("rr-files-transfer-discard-{}", summary.id);
             title = title.child(
-                Button::new(format!("files-discard-{}", summary.id))
-                    .compact()
-                    .ghost()
-                    .size(action_btn_size)
-                    .flex_shrink_0()
-                    .debug_selector(move || discard_selector.clone())
-                    .icon(gpui_kit::assets::IconName::Trash)
-                    .tooltip(discard_label.clone())
-                    .accessibility_label(discard_label)
-                    .loading(discarding)
-                    .disabled(discarding || retrying || pane.queue.is_clearing_history())
-                    .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
-                        pane.discard_paused_transfer(discard_id.clone(), cx)
-                    })),
+                transfer_action_button(
+                    format!("files-discard-{}", summary.id),
+                    action_btn_size,
+                    gpui_kit::assets::IconName::Trash,
+                    discard_label.clone(),
+                    discard_label,
+                    discarding,
+                    discarding || retrying || pane.queue.is_clearing_history(),
+                )
+                .debug_selector(move || discard_selector.clone())
+                .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
+                    pane.discard_paused_transfer(discard_id.clone(), cx)
+                })),
             );
         }
         if !is_terminal(summary.status) {
@@ -679,7 +675,7 @@ pub(super) fn render_transfers(
             item = item.child(
                 div()
                     .ml(detail_indent)
-                    .min_w(px(0.))
+                    .min_w_0()
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -737,13 +733,13 @@ pub(super) fn render_transfers(
             item = item.child(
                 div()
                     .w_full()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .flex()
                     .child(div().w(detail_indent).flex_shrink_0())
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w_0()
                             .h(px(3.))
                             .rounded_full()
                             .bg(theme.muted.opacity(0.16))
@@ -758,27 +754,25 @@ pub(super) fn render_transfers(
             );
         }
         if summary.partial_commit {
-            item = item.child(
-                div()
-                    .ml(detail_indent)
-                    .text_size(theme.text_xs)
-                    .text_color(theme.warning)
-                    .child(format!(
-                        "{} {} · {}",
-                        locale::text("已确认目标项", "Confirmed target items"),
-                        summary.commit_summary.committed_entries(),
-                        format_size(Some(summary.commit_summary.committed_bytes()))
-                    )),
-            );
+            item = item.child(transfer_detail_line(
+                detail_indent,
+                theme.text_xs,
+                theme.warning,
+                format!(
+                    "{} {} · {}",
+                    locale::text("已确认目标项", "Confirmed target items"),
+                    summary.commit_summary.committed_entries(),
+                    format_size(Some(summary.commit_summary.committed_bytes()))
+                ),
+            ));
         }
         if !safe_error.is_empty() {
-            item = item.child(
-                div()
-                    .ml(detail_indent)
-                    .text_size(theme.text_xs)
-                    .text_color(theme.error)
-                    .child(safe_error),
-            );
+            item = item.child(transfer_detail_line(
+                detail_indent,
+                theme.text_xs,
+                theme.error,
+                safe_error,
+            ));
         }
         if summary.cleanup_pending
             && !matches!(
@@ -787,16 +781,15 @@ pub(super) fn render_transfers(
             )
             && recovery.is_none_or(|recovery| !recovery.commit_unknown)
         {
-            item = item.child(
-                div()
-                    .ml(detail_indent)
-                    .text_size(theme.text_xs)
-                    .text_color(theme.warning)
-                    .child(locale::text(
-                        "数据状态已确定，资源仍待清理。",
-                        "Data result is final; resource cleanup is pending.",
-                    )),
-            );
+            item = item.child(transfer_detail_line(
+                detail_indent,
+                theme.text_xs,
+                theme.warning,
+                locale::text(
+                    "数据状态已确定，资源仍待清理。",
+                    "Data result is final; resource cleanup is pending.",
+                ),
+            ));
         }
         list = list.child(item);
     }
@@ -832,23 +825,22 @@ pub(super) fn render_transfers(
             )
         };
         // 人工删除只收起单条证据，未知提交、断点和待清理事实仍留在冷档；运行中 owner 由应用层拒绝。
-        let dismiss_button = Button::new(format!("files-transfer-dismiss-{id}"))
-            .compact()
-            .ghost()
-            .size(action_btn_size)
-            .flex_shrink_0()
-            .debug_selector({
-                let selector = format!("rr-files-transfer-dismiss-{id}");
-                move || selector.clone()
-            })
-            .icon(gpui_kit::assets::IconName::Trash)
-            .tooltip(dismiss_label.clone())
-            .accessibility_label(dismiss_label)
-            .loading(dismissing)
-            .disabled(dismissing)
-            .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
-                pane.dismiss_transfer_recovery(dismiss_id.clone(), cx)
-            }));
+        let dismiss_button = transfer_action_button(
+            format!("files-transfer-dismiss-{id}"),
+            action_btn_size,
+            gpui_kit::assets::IconName::Trash,
+            dismiss_label.clone(),
+            dismiss_label,
+            dismissing,
+            dismissing,
+        )
+        .debug_selector({
+            let selector = format!("rr-files-transfer-dismiss-{id}");
+            move || selector.clone()
+        })
+        .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
+            pane.dismiss_transfer_recovery(dismiss_id.clone(), cx)
+        }));
         let has_top_border = rendered_item_count > 0;
         rendered_item_count += 1;
         list = list.child(
@@ -865,7 +857,7 @@ pub(super) fn render_transfers(
                 .child(
                     div()
                         .w_full()
-                        .min_w(px(0.))
+                        .min_w_0()
                         .flex()
                         .items_center()
                         .gap(theme.metrics.gap)
@@ -879,7 +871,7 @@ pub(super) fn render_transfers(
                             div()
                                 .id(format!("recovery-destination-{id}"))
                                 .flex_1()
-                                .min_w(px(0.))
+                                .min_w_0()
                                 .overflow_hidden()
                                 .text_ellipsis()
                                 .tooltip(move |window, cx| {
@@ -909,7 +901,7 @@ pub(super) fn render_transfers(
         .relative()
         .flex_1()
         .w_full()
-        .min_h(px(0.))
+        .min_h_0()
         .flex()
         .overflow_hidden()
         .child(list)
@@ -920,7 +912,7 @@ pub(super) fn render_transfers(
         .debug_selector(|| "files-transfer-queue".into())
         .w_full()
         .max_h(relative(0.35))
-        .min_h(px(0.))
+        .min_h_0()
         .flex()
         .flex_col()
         .overflow_hidden()
@@ -929,6 +921,46 @@ pub(super) fn render_transfers(
         .child(header)
         .when(expanded_with_content, |queue| queue.child(scrollable_list))
         .into_any_element()
+}
+
+/// 统一传输队列与单行图标动作按钮的紧凑尺寸、tooltip、无障碍名和忙态禁用规则。
+///
+/// @author kongweiguang
+fn transfer_action_button(
+    id: impl Into<gpui_kit::ElementId>,
+    size: gpui_kit::Pixels,
+    icon: impl Into<gpui_kit::component::Icon>,
+    tooltip: SharedString,
+    accessibility_label: SharedString,
+    loading: bool,
+    disabled: bool,
+) -> Button {
+    Button::new(id)
+        .compact()
+        .ghost()
+        .size(size)
+        .flex_shrink_0()
+        .icon(icon)
+        .tooltip(tooltip)
+        .accessibility_label(accessibility_label)
+        .loading(loading)
+        .disabled(disabled)
+}
+
+/// 统一缩进后的传输详情/警告/错误单行文本，保证所有附加状态与标题正文左缘对齐。
+///
+/// @author kongweiguang
+fn transfer_detail_line(
+    indent: gpui_kit::Pixels,
+    text_size: gpui_kit::Pixels,
+    color: gpui_kit::Hsla,
+    text: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .ml(indent)
+        .text_size(text_size)
+        .text_color(color)
+        .child(text)
 }
 
 /// 共享传输台的范围切换按钮，配合 `ui_surface::segmented_tab_bar` 实现同心圆角、居中留白与统一字号。
@@ -1005,36 +1037,20 @@ fn transfer_queue_count_label(summaries: &[TransferSummary]) -> SharedString {
             _ => active += 1,
         }
     }
-    let mut parts = Vec::new();
-    if active > 0 {
-        parts
-            .push(locale::text(format!("{active} 进行中"), format!("{active} active")).to_string());
-    }
-    if failed > 0 {
-        parts.push(locale::text(format!("{failed} 失败"), format!("{failed} failed")).to_string());
-    }
-    if paused > 0 {
-        parts
-            .push(locale::text(format!("{paused} 已暂停"), format!("{paused} paused")).to_string());
-    }
-    if cancelled > 0 {
-        parts.push(
-            locale::text(
-                format!("{cancelled} 已取消"),
-                format!("{cancelled} canceled"),
-            )
-            .to_string(),
-        );
-    }
-    if completed > 0 {
-        parts.push(
-            locale::text(
-                format!("{completed} 已完成"),
-                format!("{completed} completed"),
-            )
-            .to_string(),
-        );
-    }
+    let counts = [
+        (active, "进行中", "active"),
+        (failed, "失败", "failed"),
+        (paused, "已暂停", "paused"),
+        (cancelled, "已取消", "canceled"),
+        (completed, "已完成", "completed"),
+    ];
+    let parts = counts
+        .into_iter()
+        .filter(|(count, _, _)| *count > 0)
+        .map(|(count, zh, en)| {
+            locale::text(format!("{count} {zh}"), format!("{count} {en}")).to_string()
+        })
+        .collect::<Vec<_>>();
     if parts.is_empty() {
         locale::text("暂无任务", "No tasks")
     } else {

@@ -22,8 +22,7 @@ use super::{
     host_context_menu_actions, host_group_accessibility_label, host_navigation_layout_metrics,
     is_group_pinned, is_open_gesture, local_host_accessibility_label, merge_session_status,
     navigation_group_ids, pinned_container_matches_query, primary_host_action,
-    profile_group_is_ungrouped, should_render_saved_group_header, split_target_hosts,
-    unique_default_profile_name,
+    should_render_saved_group_header, split_target_hosts, unique_default_profile_name,
 };
 use crate::features::connections::HostSessionStatus;
 
@@ -390,6 +389,10 @@ fn unfiltered_navigation_keeps_all_hosts_in_the_group_tree() {
 
     assert_eq!(filtered_hosts(&hosts, &groups, "").len(), 4);
     assert_eq!(filtered_hosts(&hosts, &groups, "production group").len(), 2);
+}
+
+fn profile_group_is_ungrouped(group_id: Option<&str>, groups: &[HostGroup]) -> bool {
+    group_id.is_none_or(|id| !groups.iter().any(|group| group.id == id))
 }
 
 /// 已删除分组的 Profile 归入未分组投影；菜单新建沿用相同归一化，不能发出悬空组 ID。

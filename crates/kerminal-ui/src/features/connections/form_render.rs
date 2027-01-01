@@ -172,6 +172,78 @@ pub(super) fn render_editor(
     }
 }
 
+/// 四个编辑器入口共用的固定底栏容器，统一高度、内距与边界令牌。
+/// @author kongweiguang
+fn editor_footer_bar(theme: ThemeTokens) -> gpui_kit::Div {
+    crate::ui_surface::dialog_actions(theme)
+        .w_full()
+        .min_h(theme.metrics.toolbar_height)
+        .px(theme.metrics.panel_padding)
+        .py(theme.metrics.gap / 2.)
+        .border_t_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+}
+
+/// 四个编辑器入口共用的外框骨架：头部、可选协议栏、主内容区、底栏与放弃确认覆盖层。
+/// @author kongweiguang
+struct EditorFrame {
+    id: &'static str,
+    title: gpui_kit::SharedString,
+    header_busy: bool,
+    short: bool,
+    protocol_bar: Option<gpui_kit::AnyElement>,
+    body: gpui_kit::AnyElement,
+    footer: gpui_kit::AnyElement,
+}
+
+/// 渲染统一的主机编辑器外框，避免插件/远端/本地/加载中四个入口各自复制相同布局树。
+/// @author kongweiguang
+fn render_editor_frame(
+    panel: &mut ConnectionsPanel,
+    frame: EditorFrame,
+    theme: ThemeTokens,
+    include_discard_overlay: bool,
+    cx: &mut Context<ConnectionsPanel>,
+) -> gpui_kit::AnyElement {
+    let mut form = div()
+        .id(frame.id)
+        .size_full()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .bg(theme.background)
+        .text_color(theme.foreground)
+        .child(editor_header(
+            frame.title,
+            frame.header_busy,
+            theme,
+            frame.short,
+            cx,
+        ));
+    if let Some(protocol_bar) = frame.protocol_bar {
+        form = form.child(
+            div()
+                .w_full()
+                .flex_shrink_0()
+                .px_5()
+                .py_1()
+                .flex()
+                .items_center()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(protocol_bar),
+        );
+    }
+    form = form.child(frame.body).child(frame.footer).relative();
+    if include_discard_overlay && panel.pending_editor_discard {
+        form.child(render_discard_confirmation(panel, theme, cx))
+            .into_any_element()
+    } else {
+        form.into_any_element()
+    }
+}
+
 /// 插件只提供稳定视图，读取、测试、保存及未知结果恢复仍由统一编辑器管理。
 /// @author kongweiguang
 fn render_plugin_host_editor(
@@ -214,14 +286,7 @@ fn render_plugin_host_editor(
     } else if let Some(view) = panel.plugin_forms.view() {
         page = page.child(view);
     }
-    let mut footer = crate::ui_surface::dialog_actions(theme)
-        .w_full()
-        .min_h(theme.metrics.toolbar_height)
-        .px(theme.metrics.panel_padding)
-        .py(theme.metrics.gap / 2.)
-        .border_t_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
+    let mut footer = editor_footer_bar(theme)
         .child(
             div()
                 .id("connections-plugin-status-lane")
@@ -308,46 +373,27 @@ fn render_plugin_host_editor(
                 })),
         );
     }
-    let mut form = div()
-        .id("connections-plugin-host-editor")
-        .size_full()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .bg(theme.background)
-        .text_color(theme.foreground)
-        .child(editor_header(
-            if loading || panel.plugin_forms.active_is_existing() {
+    render_editor_frame(
+        panel,
+        EditorFrame {
+            id: "connections-plugin-host-editor",
+            title: if loading || panel.plugin_forms.active_is_existing() {
                 crate::locale::text("编辑主机", "Edit host")
             } else {
                 crate::locale::text("新建主机", "New host")
             },
-            blocked,
-            theme,
+            header_busy: blocked,
             short,
-            cx,
-        ));
-    if !loading {
-        form = form.child(
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .px_5()
-                .py_1()
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(protocol_picker(panel, None, blocked, theme, short, cx)),
-        );
-    }
-    form = form.child(page).child(footer).relative();
-    if panel.pending_editor_discard {
-        form.child(render_discard_confirmation(panel, theme, cx))
-            .into_any_element()
-    } else {
-        form.into_any_element()
-    }
+            protocol_bar: (!loading).then(|| {
+                protocol_picker(panel, None, blocked, theme, short, cx).into_any_element()
+            }),
+            body: page.into_any_element(),
+            footer: footer.into_any_element(),
+        },
+        theme,
+        true,
+        cx,
+    )
 }
 
 /// 将滚动条叠在正文视口外侧，避免滚动句柄把全高的滚动条和正文内边距一起计入滚动范围。
@@ -450,14 +496,7 @@ fn render_remote_host_editor(
         .items_stretch()
         .child(editor_content);
 
-    let footer = crate::ui_surface::dialog_actions(theme)
-        .w_full()
-        .min_h(theme.metrics.toolbar_height)
-        .px(theme.metrics.panel_padding)
-        .py(theme.metrics.gap / 2.)
-        .border_t_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
+    let footer = editor_footer_bar(theme)
         .child(
             div()
                 .id("connections-editor-status-lane")
@@ -559,62 +598,36 @@ fn render_remote_host_editor(
                 })),
         );
 
-    let form = div()
-        .id("connections-host-editor")
-        .size_full()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .bg(theme.background)
-        .text_color(theme.foreground)
-        .child(editor_header(
-            if is_new {
+    render_editor_frame(
+        panel,
+        EditorFrame {
+            id: "connections-host-editor",
+            title: if is_new {
                 crate::locale::text("新建主机", "New host")
             } else {
                 crate::locale::text("编辑主机", "Edit host")
             },
-            saving || reloading,
-            theme,
+            header_busy: saving || reloading,
             short,
-            cx,
-        ))
-        .child(
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .px_5()
-                .py_1()
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(protocol_picker(
-                    panel,
-                    Some(protocol),
-                    disabled,
-                    theme,
-                    short,
-                    cx,
-                )),
-        )
-        .child(
-            div()
+            protocol_bar: Some(
+                protocol_picker(panel, Some(protocol), disabled, theme, short, cx)
+                    .into_any_element(),
+            ),
+            body: div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_hidden()
-                .child(content),
-        )
-        .child(footer)
-        .relative();
-    if panel.pending_editor_discard {
-        form.child(render_discard_confirmation(panel, theme, cx))
-            .into_any_element()
-    } else {
-        form.into_any_element()
-    }
+                .child(content)
+                .into_any_element(),
+            footer: footer.into_any_element(),
+        },
+        theme,
+        true,
+        cx,
+    )
 }
 
 /// 本地主机沿用远端正文滚动层和固定底栏；Profile 读取期间允许编辑和取消，避免提交未投影的参数。
@@ -808,14 +821,7 @@ fn render_local_host_editor(
         .justify_center()
         .items_stretch()
         .child(editor_content);
-    let footer = crate::ui_surface::dialog_actions(theme)
-        .w_full()
-        .min_h(theme.metrics.toolbar_height)
-        .px(theme.metrics.panel_padding)
-        .py(theme.metrics.gap / 2.)
-        .border_t_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
+    let footer = editor_footer_bar(theme)
         .child(
             div()
                 .id("connections-local-editor-status-lane")
@@ -856,45 +862,31 @@ fn render_local_host_editor(
                     panel.save_local_host(window, cx);
                 })),
         );
-    let form = div()
-        .id("connections-local-host-editor")
-        .size_full()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .bg(theme.background)
-        .text_color(theme.foreground)
-        .child(editor_header(title, saving || reloading, theme, short, cx))
-        .child(
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .px_5()
-                .py_1()
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(protocol_picker(panel, None, disabled, theme, short, cx)),
-        )
-        .child(
-            div()
+    render_editor_frame(
+        panel,
+        EditorFrame {
+            id: "connections-local-host-editor",
+            title,
+            header_busy: saving || reloading,
+            short,
+            protocol_bar: Some(
+                protocol_picker(panel, None, disabled, theme, short, cx).into_any_element(),
+            ),
+            body: div()
                 .w_full()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h(px(0.))
                 .overflow_hidden()
-                .child(content),
-        )
-        .child(footer)
-        .relative();
-    if panel.pending_editor_discard {
-        form.child(render_discard_confirmation(panel, theme, cx))
-            .into_any_element()
-    } else {
-        form.into_any_element()
-    }
+                .child(content)
+                .into_any_element(),
+            footer: footer.into_any_element(),
+        },
+        theme,
+        true,
+        cx,
+    )
 }
 
 /// 候选按程序与 argv 标识；菜单由弹性容器定宽，内容变化不挤动相邻操作。
@@ -1267,44 +1259,29 @@ fn render_local_host_editor_load(
             cx,
         ))
         .child(page);
-    let footer = crate::ui_surface::dialog_actions(theme)
-        .w_full()
-        .min_h(theme.metrics.toolbar_height)
-        .px(theme.metrics.panel_padding)
-        .py(theme.metrics.gap / 2.)
-        .border_t_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
-        .child(
-            editor_cancel_button("connections-local-editor-load-cancel", false, cx)
-                .w(rems(10.0))
-                .h(theme.metrics.control_height)
-                .label(crate::locale::text("取消", "Cancel")),
-        );
-    div()
-        .id("connections-local-editor-load")
-        .size_full()
-        .flex()
-        .flex_col()
-        .overflow_hidden()
-        .bg(theme.background)
-        .text_color(theme.foreground)
-        .child(editor_header(title, false, theme, short, cx))
-        .child(
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .px_5()
-                .py_1()
-                .flex()
-                .items_center()
-                .border_b_1()
-                .border_color(theme.border)
-                .child(protocol_picker(panel, None, disabled, theme, short, cx)),
-        )
-        .child(content)
-        .child(footer)
-        .into_any_element()
+    let footer = editor_footer_bar(theme).child(
+        editor_cancel_button("connections-local-editor-load-cancel", false, cx)
+            .w(rems(10.0))
+            .h(theme.metrics.control_height)
+            .label(crate::locale::text("取消", "Cancel")),
+    );
+    render_editor_frame(
+        panel,
+        EditorFrame {
+            id: "connections-local-editor-load",
+            title,
+            header_busy: false,
+            short,
+            protocol_bar: Some(
+                protocol_picker(panel, None, disabled, theme, short, cx).into_any_element(),
+            ),
+            body: content.into_any_element(),
+            footer: footer.into_any_element(),
+        },
+        theme,
+        false,
+        cx,
+    )
 }
 
 /// 本地启动项保留独立分类，窄窗的标题入口与远端共用同一菜单样式。
@@ -1654,7 +1631,7 @@ fn render_probe_action(
             .debug_selector(|| "connections-editor-probe".to_owned())
             .outline()
             .when(running, |button| {
-                button.child(Spinner::new().with_size(px(14.)).color(theme.muted))
+                button.child(Spinner::new().small().color(theme.muted))
             })
             .label(if running {
                 crate::locale::text("取消测试", "Cancel test")
@@ -3797,7 +3774,7 @@ fn render_jump(
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(13.))
+                        .text_size(theme.text_sm)
                         .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                         .child(crate::locale::text(
                             format!("跳板 {}", index + 1),

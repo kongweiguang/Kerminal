@@ -852,15 +852,10 @@ pub struct OperationsView {
     server_network_filter: render::server::ServerNetworkFilter,
     server_process_sort: render::server::ServerProcessSort,
     /// 系统监控面板默认折叠的明细区域与磁盘筛选状态，供渲染层直接消费。
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
     pub(in crate::features::operations) server_cpu_cores_expanded: bool,
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
     pub(in crate::features::operations) server_system_details_expanded: bool,
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
     pub(in crate::features::operations) server_disk_filter: state::ServerDiskFilter,
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
     pub(in crate::features::operations) server_net_expanded: bool,
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠与筛选状态消费")]
     pub(in crate::features::operations) server_processes_expanded: bool,
     server_refresh_interval: ServerInfoRefreshInterval,
     server_monitor_revision: u64,
@@ -897,8 +892,6 @@ pub struct OperationsView {
     container_mutations: container_mutation::ContainerMutationTracker,
     /// 确认内容拥有独立焦点句柄，根层负责保存及恢复原工作区焦点。
     confirmation_focus: Option<gpui_kit::FocusHandle>,
-    /// 视图自身弱引用，供紧凑错误条关闭按钮清除状态而无需改动调用方签名。
-    self_entity: Option<gpui_kit::WeakEntity<Self>>,
     tmux: SectionState<TmuxSnapshot>,
     forwards: SectionState<Vec<kerminal_application::operations::ManagedPortForwardSnapshot>>,
     /// 未显示目标的写操作回执要求返回时重新读取权威状态。
@@ -1071,7 +1064,6 @@ impl OperationsView {
             confirmed_compose_down: None,
             container_mutations: Default::default(),
             confirmation_focus: None,
-            self_entity: None,
             tmux: SectionState::new(),
             forwards: SectionState::new(),
             dirty_targets: DirtyOperationTargets::default(),
@@ -1159,7 +1151,6 @@ impl OperationsView {
     /// 查询服务器监控是否正处于后台静默刷新中，已有快照时不将页头状态点闪灰。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控页头静默状态消费")]
     pub(in crate::features::operations) fn server_background_refreshing(&self) -> bool {
         self.server.is_background_loading()
     }
@@ -1167,7 +1158,6 @@ impl OperationsView {
     /// 切换系统监控 CPU 每核占用明细展开状态。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠控制消费")]
     pub(in crate::features::operations) fn toggle_server_cpu_cores_expanded(
         &mut self,
         cx: &mut Context<Self>,
@@ -1179,7 +1169,6 @@ impl OperationsView {
     /// 切换系统监控系统详情折叠状态。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠控制消费")]
     pub(in crate::features::operations) fn toggle_server_system_details_expanded(
         &mut self,
         cx: &mut Context<Self>,
@@ -1191,7 +1180,6 @@ impl OperationsView {
     /// 切换系统监控磁盘筛选范围（主卷 / 全部挂载）。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控磁盘筛选消费")]
     pub(in crate::features::operations) fn set_server_disk_filter(
         &mut self,
         filter: state::ServerDiskFilter,
@@ -1207,7 +1195,6 @@ impl OperationsView {
     /// 切换系统监控网络接口详情展开状态。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠控制消费")]
     pub(in crate::features::operations) fn toggle_server_net_expanded(
         &mut self,
         cx: &mut Context<Self>,
@@ -1219,7 +1206,6 @@ impl OperationsView {
     /// 切换系统监控进程列表展开状态。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-A 系统监控折叠控制消费")]
     pub(in crate::features::operations) fn toggle_server_processes_expanded(
         &mut self,
         cx: &mut Context<Self>,
@@ -1231,7 +1217,6 @@ impl OperationsView {
     /// 记录 Compose YAML 页内预览的进入来源，支持返回按钮与 Escape 一次回到来源位置。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-D Compose YAML 导航来源记录消费")]
     pub(in crate::features::operations) fn set_compose_yaml_origin(
         &mut self,
         origin: state::ComposeYamlOrigin,
@@ -1242,7 +1227,6 @@ impl OperationsView {
     /// 读取当前 Compose YAML 预览的进入来源。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-D Compose YAML 导航来源展示消费")]
     pub(in crate::features::operations) fn compose_yaml_origin(&self) -> state::ComposeYamlOrigin {
         self.compose_yaml_origin
     }
@@ -1283,7 +1267,6 @@ impl OperationsView {
     /// 读取当前转发表单的可见内联错误信息。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-C 转发表单错误展示消费")]
     pub(in crate::features::operations) fn forward_form_error(&self) -> Option<&str> {
         self.forward_form_error.as_deref()
     }
@@ -1374,7 +1357,6 @@ impl OperationsView {
     /// 当前聚焦终端确实已附着到 tmux 会话且可接收分离按键时才允许发送 `Ctrl-b d`。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-B tmux 页头分离按钮消费")]
     pub(in crate::features::operations) fn tmux_detach_ready(&self) -> bool {
         self.current_tmux_attach_intent().is_some()
     }

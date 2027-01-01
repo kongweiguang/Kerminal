@@ -10,7 +10,7 @@ use super::{
     append_shared_sftp_workbench_projection, capture_workspace_name_edit_key, group_color_presets,
     group_header_drop_event, hsla_to_custom_hex, invalidate_tab_reveal_for_group_change,
     minimal_active_tab_reveal_offset, next_tab_drag_scroll_offset,
-    partition_shared_sftp_workbench_close_batch, reconcile_active_tab_reveal_projection,
+    partition_transient_tabs_close_batch, reconcile_active_tab_reveal_projection,
     should_enable_ungrouped_drop_target, should_show_workspace_group_header, tab_drop_event,
     tab_drop_placement, take_workspace_name_edit_key_action, trailing_tab_drop_event,
     validate_group_title, workspace_file_context_action_events, workspace_name_edit_event,
@@ -220,6 +220,18 @@ fn shared_sftp_workbench_close_batch_filters_only_the_temporary_target() {
         &WorkspaceTabEvent::CloseBatch(invalid_anchor),
         &workbench,
     ));
+}
+
+/// 批量关闭可以包含临时工作台，但 reducer 只接收持久标签；分组成员和锚点仍必须真实存在。
+/// 仅由外置单测验证临时工作台拆分契约，避免生产代码保留 `allow(dead_code)` 包装。
+///
+/// @author kongweiguang
+fn partition_shared_sftp_workbench_close_batch(
+    intent: &WorkspaceCloseBatchIntent,
+    workbench_tab_id: &TabId,
+) -> Option<(bool, WorkspaceCloseBatchIntent)> {
+    let (removed, filtered) = partition_transient_tabs_close_batch(intent, &[workbench_tab_id])?;
+    Some((!removed.is_empty(), filtered))
 }
 
 /// 实测 bounds 只移动遮挡距离；已可见标签不动，过宽标签以左边缘对齐。

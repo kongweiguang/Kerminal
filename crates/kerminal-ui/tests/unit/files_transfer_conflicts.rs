@@ -5,7 +5,11 @@
 use std::{collections::HashSet, path::PathBuf};
 
 use gpui_kit::TestAppContext;
-use kerminal_domain::identity::HostId;
+use kerminal_domain::{
+    files::{ConflictPolicy, DirectoryListing, FileEntryKind, TransferKind, TransferRequest},
+    identity::HostId,
+};
+use tokio_util::sync::CancellationToken;
 
 use super::{action_test_support as support, *};
 

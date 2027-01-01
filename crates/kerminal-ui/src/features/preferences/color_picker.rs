@@ -123,11 +123,18 @@ impl ColorPickerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // 固定数字正则只编译一次，避免每次打开取色器重复构建或依赖 `expect`。
+        static NUMERIC_PATTERN: std::sync::LazyLock<Option<regex::Regex>> =
+            std::sync::LazyLock::new(|| regex::Regex::new(r"^[0-9]{0,3}$").ok());
         let numeric_inputs = (0..3)
             .map(|_| {
+                let pattern = NUMERIC_PATTERN.clone();
                 cx.new(|cx| {
-                    InputState::new(window, cx)
-                        .pattern(regex::Regex::new(r"^[0-9]{0,3}$").expect("fixed numeric pattern"))
+                    let input = InputState::new(window, cx);
+                    match pattern {
+                        Some(pattern) => input.pattern(pattern),
+                        None => input,
+                    }
                 })
             })
             .collect::<Vec<_>>();

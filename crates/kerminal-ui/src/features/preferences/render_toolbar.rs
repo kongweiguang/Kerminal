@@ -42,6 +42,19 @@ const PLACEMENT_CONTROL_WIDTH_REMS: f32 = 6.25;
 /// 拖放预览卡片最小宽度，防止拖动短名称项时浮层过窄抖动。
 const DRAG_PREVIEW_MIN_WIDTH_REMS: f32 = 9.0;
 
+/// 单条工具栏项渲染规格，成组传递位置、排序与状态以避免长参数列表错位。
+///
+/// @author kongweiguang
+struct ToolbarRowSpec<'a> {
+    item: ToolbarItemId,
+    bucket: ToolbarBucket,
+    index: usize,
+    bucket_len: usize,
+    tool_rail: &'a ToolRailSettings,
+    locked: bool,
+    theme: ThemeTokens,
+}
+
 /// 工具栏编辑页的七个分区容器：六个可见工作台锚点区 + 一个已隐藏区。
 ///
 /// @author kongweiguang
@@ -243,13 +256,15 @@ impl PreferencesPanel {
                 .enumerate()
                 .map(|(index, item)| {
                     self.render_toolbar_row(
-                        item,
-                        bucket,
-                        index,
-                        items.len(),
-                        tool_rail,
-                        locked,
-                        theme,
+                        ToolbarRowSpec {
+                            item,
+                            bucket,
+                            index,
+                            bucket_len: items.len(),
+                            tool_rail,
+                            locked,
+                            theme,
+                        },
                         cx,
                     )
                 })
@@ -277,18 +292,16 @@ impl PreferencesPanel {
     /// 首尾行应用同心内圆角，保证隐藏底色与拖拽悬停高亮严格贴合外框圆角。
     ///
     /// @author kongweiguang
-    #[allow(clippy::too_many_arguments)]
-    fn render_toolbar_row(
-        &self,
-        item: ToolbarItemId,
-        bucket: ToolbarBucket,
-        index: usize,
-        bucket_len: usize,
-        tool_rail: &ToolRailSettings,
-        locked: bool,
-        theme: ThemeTokens,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_toolbar_row(&self, spec: ToolbarRowSpec<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let ToolbarRowSpec {
+            item,
+            bucket,
+            index,
+            bucket_len,
+            tool_rail,
+            locked,
+            theme,
+        } = spec;
         let presentation = toolbar_item_presentation(item, &self.registered_plugin_tools);
         let label = presentation.label();
         let description = presentation.description();

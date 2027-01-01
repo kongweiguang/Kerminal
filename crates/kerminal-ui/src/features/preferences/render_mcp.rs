@@ -18,9 +18,9 @@ use kerminal_application::{mcp_runtime::McpRuntimeState, preferences::settings::
 
 use super::{
     layout::{
-        settings_block, settings_disclosure, settings_group, settings_group_body,
-        settings_inline_notice, settings_page_header, settings_row, settings_scroll_page,
-        settings_section_heading,
+        settings_badge, settings_block, settings_disclosure, settings_field_label, settings_group,
+        settings_group_body, settings_inline_notice, settings_page_header, settings_row,
+        settings_scroll_page, settings_section_heading,
     },
     panel::{
         McpAccessMode, McpConfigTarget, McpStdioClient, PreferencesPanel,
@@ -1036,16 +1036,7 @@ fn mcp_runtime_status_badge(state: McpRuntimeState, theme: ThemeTokens) -> (Shar
 ///
 /// @author kongweiguang
 fn mcp_status_pill(label: SharedString, tone: Hsla, theme: ThemeTokens) -> impl IntoElement {
-    div()
-        .px_2()
-        .py(px(2.))
-        .rounded_full()
-        .border_1()
-        .border_color(tone.opacity(0.25))
-        .bg(tone.opacity(0.1))
-        .text_size(theme.text_xs)
-        .text_color(tone)
-        .child(label)
+    settings_badge(label, Some(tone), false, theme)
 }
 
 /// 长地址保留独立行，避免压缩端口和操作按钮；文本同时作为可观察的无障碍标签。
@@ -1062,12 +1053,7 @@ fn info_row(
         .flex()
         .flex_col()
         .gap_1()
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .text_color(theme.field_label)
-                .child(label),
-        )
+        .child(settings_field_label(label, theme))
         .child(
             div()
                 .id(id)

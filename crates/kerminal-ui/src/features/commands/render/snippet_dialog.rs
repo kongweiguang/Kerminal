@@ -164,7 +164,7 @@ impl CommandsView {
                     .id("snippet-editor-status-fixed")
                     .w_full()
                     .flex_shrink_0()
-                    .max_h(px(96.))
+                    .max_h(super::super::super::ui_helpers::SNIPPET_PREVIEW_SCROLL_MAX_HEIGHT)
                     .overflow_y_scroll()
                     .px(theme.metrics.panel_padding)
                     .py(theme.metrics.gap / 2.)
@@ -209,43 +209,28 @@ impl CommandsView {
             .overflow_hidden()
             .text_color(theme.foreground)
             .child(
-                div()
-                    .id("snippet-editor-header")
-                    .w_full()
-                    .flex_shrink_0()
-                    .px(theme.metrics.dialog_padding)
-                    .py(theme.metrics.panel_padding)
-                    .flex()
-                    .items_center()
-                    .gap(theme.metrics.gap)
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .text_size(theme.text_heading)
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .child(selected_title),
+                super::super::super::ui_helpers::command_dialog_header(
+                    "snippet-editor-header",
+                    theme,
+                    selected_title,
+                )
+                .flex_shrink_0()
+                .child(
+                    crate::ui_button::icon_button(
+                        "snippet-editor-close",
+                        IconName::X,
+                        crate::locale::text("关闭片段编辑器", "Close snippet editor"),
                     )
-                    .child(
-                        crate::ui_button::icon_button(
-                            "snippet-editor-close",
-                            IconName::X,
-                            crate::locale::text("关闭片段编辑器", "Close snippet editor"),
-                        )
-                        .compact()
-                        .w(theme.metrics.control_height)
-                        .h(theme.metrics.control_height)
-                        .rounded(theme.control_radius)
-                        .tooltip(crate::locale::text("关闭", "Close"))
-                        .disabled(locked)
-                        .on_click(cx.listener(
-                            |view, _: &ClickEvent, _, cx| {
-                                view.close_snippet_editor(cx);
-                            },
-                        )),
-                    ),
+                    .compact()
+                    .w(theme.metrics.control_height)
+                    .h(theme.metrics.control_height)
+                    .rounded(theme.control_radius)
+                    .tooltip(crate::locale::text("关闭", "Close"))
+                    .disabled(locked)
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.close_snippet_editor(cx);
+                    })),
+                ),
             )
             .child(
                 div()
@@ -282,7 +267,11 @@ impl CommandsView {
                             )
                             .child(
                                 div()
-                                    .w(px(if compact_layout { 144. } else { 180. }))
+                                    .w(if compact_layout {
+                                        super::super::super::ui_helpers::SNIPPET_EDITOR_META_WIDTH_COMPACT
+                                    } else {
+                                        super::super::super::ui_helpers::SNIPPET_EDITOR_META_WIDTH_WIDE
+                                    })
                                     .flex_shrink_0()
                                     .child(field_label(
                                         crate::locale::text("作用域", "Scope"),
@@ -299,7 +288,7 @@ impl CommandsView {
                         Textarea::new(&self.snippet_command)
                             .disabled(!writable || self.snippet_saving || send_in_flight)
                             .w_full()
-                            .h(px(128.))
+                            .h(super::super::super::ui_helpers::SNIPPET_EDITOR_COMMAND_HEIGHT)
                             .when(compact_layout, |field| {
                                 compact_snippet_control(field, theme)
                             }),
@@ -840,13 +829,13 @@ impl CommandsView {
                             .flex()
                             .flex_wrap()
                             .gap(theme.metrics.gap)
-                            .child(div().flex_1().min_w(px(220.)).child(field_label(
+                            .child(div().flex_1().min_w(super::super::super::ui_helpers::SNIPPET_DIALOG_FIELD_MIN_WIDTH).child(field_label(
                                 crate::locale::text("类型", "Kind"),
                                 kind_selector,
                                 theme,
                                 compact_layout,
                             )))
-                            .child(div().flex_1().min_w(px(220.)).child(field_label(
+                            .child(div().flex_1().min_w(super::super::super::ui_helpers::SNIPPET_DIALOG_FIELD_MIN_WIDTH).child(field_label(
                                 crate::locale::text("插值方式", "Rendering"),
                                 strategy_selector,
                                 theme,
@@ -884,7 +873,7 @@ impl CommandsView {
                             .w_full()
                             .flex()
                             .items_end()
-                            .gap_3()
+                            .gap(theme.metrics.panel_padding)
                             .when_some(suggestions, |row, suggestions| {
                                 row.child(div().flex_1().min_w(px(0.)).child(suggestions))
                             })
@@ -911,7 +900,7 @@ impl CommandsView {
                             div()
                                 .flex()
                                 .flex_wrap()
-                                .gap_2()
+                                .gap(theme.metrics.gap)
                                 .child(
                                     Button::new(format!("snippet-variable-required-{index}"))
                                         .compact()
@@ -976,10 +965,10 @@ impl CommandsView {
             .id("snippet-transition-decision")
             .w_full()
             .flex_shrink_0()
-            .p_3()
+            .p(theme.metrics.panel_padding)
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(theme.metrics.gap)
             .rounded_md()
             .bg(theme.materials.chrome)
             .child(crate::locale::text(
@@ -990,7 +979,7 @@ impl CommandsView {
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap_2()
+                    .gap(theme.metrics.gap)
                     .child(
                         Button::new("snippet-transition-save")
                             .compact()
@@ -1097,21 +1086,8 @@ fn field_label(
     theme: ThemeTokens,
     compact_layout: bool,
 ) -> impl IntoElement {
-    div()
+    super::super::super::ui_helpers::command_labeled_control(label, input, theme, compact_layout)
         .w_full()
-        .flex()
-        .flex_col()
-        .gap(theme.metrics.gap / 2.)
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .when(compact_layout, |label| {
-                    label.font_weight(gpui_kit::FontWeight::NORMAL)
-                })
-                .text_color(theme.field_label)
-                .child(label),
-        )
-        .child(input)
 }
 
 /// 紧凑右栏字段统一使用主题字号与稳定实色表面，避免在浅深主题或透明窗口中字形漂移。

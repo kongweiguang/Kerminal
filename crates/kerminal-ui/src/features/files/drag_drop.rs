@@ -330,38 +330,44 @@ fn endpoint_is_same_or_descendant(candidate: &FileEndpoint, ancestor: &FileEndpo
     false
 }
 
+/// 内部跨面板拖放校验上下文，收拢来源/目标快照与忙态，避免长参数列表掩盖字段含义。
+///
+/// @author kongweiguang
+pub(super) struct InternalDropCheck<'a> {
+    pub(super) current_pane_id: u64,
+    pub(super) current_source_side: usize,
+    pub(super) current_source: DropDirectorySnapshot<'a>,
+    pub(super) destination_side: usize,
+    pub(super) destination_directory: &'a FileEndpoint,
+    pub(super) destination_ready: bool,
+    pub(super) busy: bool,
+}
+
 /// 只有至少一个安全复制项、跨面板且两侧目录都已读取时，GPUI 才把内部拖动标成可放置。
 /// 资格函数显式接收来源身份与两侧渲染快照，不为一次拖放增加另一份可变状态。
 ///
 /// @author kongweiguang
-#[allow(clippy::too_many_arguments)]
 pub(super) fn internal_drop_is_allowed(
     drag: &FileTransferDrag,
-    current_pane_id: u64,
-    current_source_side: usize,
-    current_source: DropDirectorySnapshot<'_>,
-    destination_side: usize,
-    destination_directory: &FileEndpoint,
-    destination_ready: bool,
-    busy: bool,
+    check: InternalDropCheck<'_>,
 ) -> bool {
-    if busy
-        || !destination_ready
-        || drag.source_pane_id != current_pane_id
-        || drag.source_side != current_source_side
+    if check.busy
+        || !check.destination_ready
+        || drag.source_pane_id != check.current_pane_id
+        || drag.source_side != check.current_source_side
         || !drop_directory_is_current(
             &drag.source_directory,
             drag.source_generation,
-            current_source,
+            check.current_source,
         )
-        || drag.source_side == destination_side
+        || drag.source_side == check.destination_side
         || drag.copy_entries().is_empty()
     {
         return false;
     }
 
     drag.copy_entries().iter().any(|entry| {
-        validate_drop_entry(entry, &drag.source_directory, destination_directory).is_ok()
+        validate_drop_entry(entry, &drag.source_directory, check.destination_directory).is_ok()
     })
 }
 

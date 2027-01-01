@@ -502,7 +502,7 @@ impl CommandsView {
                     .child(
                         Textarea::new(&step.command)
                             .disabled(editor_locked)
-                            .h(px(120.))
+                            .h(super::super::ui_helpers::WORKFLOW_STEP_EDITOR_HEIGHT)
                             .w_full(),
                     )
             })
@@ -513,7 +513,8 @@ impl CommandsView {
                 list.w_full().flex_1().min_h(px(0.))
             })
             .when(!self.compact_layout, |list| {
-                list.w(px(260.)).flex_shrink_0()
+                list.w(super::super::ui_helpers::WORKFLOW_LIST_WIDTH)
+                    .flex_shrink_0()
             })
             .flex()
             .flex_col()
@@ -863,19 +864,17 @@ impl CommandsView {
                                     ),
                             )
                             .child(
-                                div()
-                                    .id("workflow-approval-script")
-                                    .w_full()
-                                    .max_h(px(200.))
-                                    .p(theme.metrics.gap)
-                                    .rounded(theme.control_radius)
-                                    .border_l_2()
-                                    .border_color(theme.warning)
-                                    .bg(theme.code_surface())
-                                    .overflow_y_scroll()
-                                    .flex()
-                                    .flex_col()
-                                    .children(approval_script_lines),
+                                super::super::ui_helpers::command_code_box(
+                                    "workflow-approval-script",
+                                    theme,
+                                    mono_font.clone(),
+                                    super::super::ui_helpers::WORKFLOW_PREVIEW_MAX_HEIGHT,
+                                )
+                                .border_l_2()
+                                .border_color(theme.warning)
+                                .flex()
+                                .flex_col()
+                                .children(approval_script_lines),
                             )
                     })
             })

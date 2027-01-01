@@ -310,7 +310,7 @@ pub(super) fn render_host_project(
             body.flex_1().min_h_0()
         })
         .child(top_chrome)
-        .children(view.compact_operation_feedback(theme));
+        .children(view.compact_operation_feedback(theme, cx));
 
     match (selected_tab, project) {
         (_, None) if view.containers.phase() == SectionPhase::Loading => {}

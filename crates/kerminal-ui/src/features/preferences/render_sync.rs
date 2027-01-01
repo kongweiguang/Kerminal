@@ -11,8 +11,8 @@ use gpui_kit::{
     assets::IconName,
     canvas,
     component::{
-        Disableable, Icon, Selectable as _, WindowExt as _,
-        button::{Button, ButtonGroup, ButtonVariant, ButtonVariants},
+        Disableable, Icon, Selectable as _,
+        button::{Button, ButtonGroup, ButtonVariants},
         input::{InputContentType, Textarea},
         switch::Switch,
     },
@@ -29,8 +29,9 @@ use crate::theme::ThemeTokens;
 
 use super::{
     layout::{
-        settings_block, settings_group, settings_inline_notice, settings_page_header,
-        settings_readable_width, settings_row, settings_scroll_page, settings_section_heading,
+        settings_block, settings_field, settings_field_label, settings_group,
+        settings_inline_notice, settings_page_header, settings_readable_width, settings_row,
+        settings_scroll_page, settings_section_heading,
     },
     panel::{PreferencesPanel, RecoveryDirectoryStatus},
     render_settings::settings_input,
@@ -413,30 +414,33 @@ impl PreferencesPanel {
                                 .outline()
                                 .label(crate::locale::text("停用…", "Disable…"))
                                 .disabled(busy)
-                                .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
-                                    let entity = panel_entity.clone();
-                                    window.open_alert_dialog(cx, move |alert, _, _| {
-                                        let entity = entity.clone();
-                                        alert
-                                            .confirm()
-                                            .title(crate::locale::text(
-                                                "停用数据同步？",
-                                                "Disable data sync?",
-                                            ))
-                                            .description(crate::locale::text(
-                                                "停用后将暂停本机自动同步并清除本机保存的同步口令，不会删除您的任何本地配置或远端已同步备份。",
-                                                "Disabling pauses automatic sync and clears saved sync credentials on this device. Local and remote data remain intact.",
-                                            ))
-                                            .ok_text(crate::locale::text("停用同步", "Disable sync"))
-                                            .ok_variant(ButtonVariant::Danger)
-                                            .cancel_text(crate::locale::text("取消", "Cancel"))
-                                            .on_ok(move |_, _, app| {
-                                                let _ = entity.update(app, |panel, cx| {
+                                .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
+                                    let request = crate::primitives::ConfirmRequest::new(
+                                        crate::locale::text(
+                                            "停用数据同步？",
+                                            "Disable data sync?",
+                                        ),
+                                        crate::locale::text(
+                                            "停用后将暂停本机自动同步并清除本机保存的同步口令，不会删除您的任何本地配置或远端已同步备份。",
+                                            "Disabling pauses automatic sync and clears saved sync credentials on this device. Local and remote data remain intact.",
+                                        ),
+                                        crate::locale::text("停用同步", "Disable sync"),
+                                    )
+                                    .object_key("sync-disable");
+                                    let weak_confirm = panel_entity.clone();
+                                    let callbacks = crate::primitives::confirm_host::ConfirmCallbacks::new(
+                                        panel_entity.clone(),
+                                        |panel: &mut PreferencesPanel| &mut panel.confirm_host,
+                                        move |_, _, cx| {
+                                            let weak = weak_confirm.clone();
+                                            cx.defer(move |cx| {
+                                                let _ = weak.update(cx, |panel, cx| {
                                                     panel.disable_workspace_sync(true, cx);
                                                 });
-                                                true
-                                            })
-                                    });
+                                            });
+                                        },
+                                    );
+                                    panel.confirm_host.present(request, callbacks, window, cx);
                                 })),
                         )
                         .child(if self.connectivity.sync_running {
@@ -683,10 +687,52 @@ impl PreferencesPanel {
         let interval = prefs.schedule.interval_minutes;
 
         let prefs_auto = prefs.clone();
-        let prefs_hosts = prefs.clone();
-        let prefs_snippets = prefs.clone();
-        let prefs_settings = prefs.clone();
-        let prefs_local = prefs.clone();
+
+        type ScopeSetter =
+            fn(&mut kerminal_application::configuration_sync::SyncScopeSettings, bool);
+        type ScopeToggleSpec = (&'static str, SharedString, SharedString, bool, ScopeSetter);
+        let scope_toggles: [ScopeToggleSpec; 4] = [
+            (
+                "sync-scope-hosts",
+                crate::locale::text("主机、分组与加密凭据", "Hosts, groups & credentials"),
+                crate::locale::text(
+                    "凭据按单条记录自动并集合并，双机新增零冲突。",
+                    "Credentials merge per entry with zero conflicts across devices.",
+                ),
+                prefs.scope.hosts_and_credentials,
+                |s, v| s.hosts_and_credentials = v,
+            ),
+            (
+                "sync-scope-snippets",
+                crate::locale::text("片段与工作流", "Snippets & workflows"),
+                crate::locale::text(
+                    "同步所有自定义命令片段与多步工作流。",
+                    "Syncs reusable command snippets and multi-step workflows.",
+                ),
+                prefs.scope.snippets_and_workflows,
+                |s, v| s.snippets_and_workflows = v,
+            ),
+            (
+                "sync-scope-settings",
+                crate::locale::text("外观与终端设置", "Appearance & terminal settings"),
+                crate::locale::text(
+                    "自动跳过窗口布局、背景图路径与本机 MCP 监听配置，跨系统不互踩。",
+                    "Automatically skips local window layout, wallpaper path, and MCP bind settings.",
+                ),
+                prefs.scope.settings,
+                |s, v| s.settings = v,
+            ),
+            (
+                "sync-scope-local-profiles",
+                crate::locale::text("本地终端模板与本地主机", "Local profiles & local hosts"),
+                crate::locale::text(
+                    "包含操作系统专属 Shell 路径，建议仅在同系统设备间开启。",
+                    "Contains OS-specific shell paths; recommended only between same-OS devices.",
+                ),
+                prefs.scope.local_profiles_and_hosts,
+                |s, v| s.local_profiles_and_hosts = v,
+            ),
+        ];
 
         settings_block()
             .gap(theme.metrics.gap)
@@ -743,96 +789,27 @@ impl PreferencesPanel {
                             theme,
                         ))
                     })
-                    .child(settings_row(
-                        None,
-                        crate::locale::text("主机、分组与加密凭据", "Hosts, groups & credentials"),
-                        Some(crate::locale::text(
-                            "凭据按单条记录自动并集合并，双机新增零冲突。",
-                            "Credentials merge per entry with zero conflicts across devices.",
-                        )),
-                        Switch::new("sync-scope-hosts")
-                            .checked(prefs.scope.hosts_and_credentials)
-                            .disabled(busy)
-                            .accessibility_label(crate::locale::text(
-                                "主机、分组与加密凭据",
-                                "Hosts, groups & credentials",
-                            ))
-                            .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
-                                let mut next = prefs_hosts.clone();
-                                next.scope.hosts_and_credentials = *checked;
-                                panel.update_sync_preferences(next, cx);
-                            })),
-                        true,
-                        theme,
-                    ))
-                    .child(settings_row(
-                        None,
-                        crate::locale::text("片段与工作流", "Snippets & workflows"),
-                        Some(crate::locale::text(
-                            "同步所有自定义命令片段与多步工作流。",
-                            "Syncs reusable command snippets and multi-step workflows.",
-                        )),
-                        Switch::new("sync-scope-snippets")
-                            .checked(prefs.scope.snippets_and_workflows)
-                            .disabled(busy)
-                            .accessibility_label(crate::locale::text(
-                                "片段与工作流",
-                                "Snippets & workflows",
-                            ))
-                            .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
-                                let mut next = prefs_snippets.clone();
-                                next.scope.snippets_and_workflows = *checked;
-                                panel.update_sync_preferences(next, cx);
-                            })),
-                        true,
-                        theme,
-                    ))
-                    .child(settings_row(
-                        None,
-                        crate::locale::text("外观与终端设置", "Appearance & terminal settings"),
-                        Some(crate::locale::text(
-                            "自动跳过窗口布局、背景图路径与本机 MCP 监听配置，跨系统不互踩。",
-                            "Automatically skips local window layout, wallpaper path, and MCP bind settings.",
-                        )),
-                        Switch::new("sync-scope-settings")
-                            .checked(prefs.scope.settings)
-                            .disabled(busy)
-                            .accessibility_label(crate::locale::text(
-                                "外观与终端设置",
-                                "Appearance & terminal settings",
-                            ))
-                            .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
-                                let mut next = prefs_settings.clone();
-                                next.scope.settings = *checked;
-                                panel.update_sync_preferences(next, cx);
-                            })),
-                        true,
-                        theme,
-                    ))
-                    .child(settings_row(
-                        None,
-                        crate::locale::text(
-                            "本地终端模板与本地主机",
-                            "Local profiles & local hosts",
-                        ),
-                        Some(crate::locale::text(
-                            "包含操作系统专属 Shell 路径，建议仅在同系统设备间开启。",
-                            "Contains OS-specific shell paths; recommended only between same-OS devices.",
-                        )),
-                        Switch::new("sync-scope-local-profiles")
-                            .checked(prefs.scope.local_profiles_and_hosts)
-                            .disabled(busy)
-                            .accessibility_label(crate::locale::text(
-                                "本地终端模板与本地主机",
-                                "Local profiles & local hosts",
-                            ))
-                            .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
-                                let mut next = prefs_local.clone();
-                                next.scope.local_profiles_and_hosts = *checked;
-                                panel.update_sync_preferences(next, cx);
-                            })),
-                        true,
-                        theme,
+                    .children(scope_toggles.into_iter().map(
+                        |(id, label, description, checked, setter)| {
+                            let prefs_item = prefs.clone();
+                            let a11y = label.clone();
+                            settings_row(
+                                None,
+                                label,
+                                Some(description),
+                                Switch::new(id)
+                                    .checked(checked)
+                                    .disabled(busy)
+                                    .accessibility_label(a11y)
+                                    .on_click(cx.listener(move |panel, checked: &bool, _, cx| {
+                                        let mut next = prefs_item.clone();
+                                        setter(&mut next.scope, *checked);
+                                        panel.update_sync_preferences(next, cx);
+                                    })),
+                                true,
+                                theme,
+                            )
+                        },
                     )),
             )
     }
@@ -1386,11 +1363,7 @@ pub(super) fn sync_card(theme: ThemeTokens) -> gpui_kit::Div {
 ///
 /// @author kongweiguang
 pub(super) fn field_label(text: impl Into<SharedString>, theme: ThemeTokens) -> impl IntoElement {
-    div()
-        .text_size(theme.text_xs)
-        .font_weight(theme.settings_medium_font_weight())
-        .text_color(theme.field_label)
-        .child(text.into())
+    settings_field_label(text, theme)
 }
 
 /// 带标签的同步表单输入框包装，保证与多列网格内其他字段严格对齐。
@@ -1401,13 +1374,7 @@ pub(super) fn labeled_input(
     input: impl IntoElement,
     theme: ThemeTokens,
 ) -> impl IntoElement {
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(field_label(label, theme))
-        .child(input)
+    settings_field(label, input, None, theme)
 }
 
 /// 内嵌于表单体中的轻量开关行（供向导页 S3 Path-Style 等单条开关复用，避免重复内边距）。

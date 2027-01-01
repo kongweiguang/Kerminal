@@ -11,14 +11,15 @@ use kerminal_application::{
     preferences::{ProfileScanConflict, ProfileScanReport},
 };
 use kerminal_domain::preferences::ConfigurationMode;
-use tokio_util::sync::CancellationToken;
 
 use super::{PreferencesEvent, PreferencesPanel};
 use crate::features::preferences::DraftStatus;
+use crate::primitives::{RequestGate, RequestTicket};
 
 #[derive(Default)]
 pub(in crate::features::preferences) struct ProfileScanState {
-    cancellation: Option<CancellationToken>,
+    gate: RequestGate,
+    active_ticket: Option<RequestTicket>,
     pub(in crate::features::preferences) conflicts: Vec<ProfileScanConflict>,
     pub(in crate::features::preferences) requires_readback: bool,
 }
@@ -46,7 +47,7 @@ impl PreferencesPanel {
     /// 仅扫描按钮呈现忙碌；Profile 的其它写入共享操作门禁，不另建执行器。
     /// @author kongweiguang
     pub(in crate::features::preferences) fn rescan_profiles_running(&self) -> bool {
-        self.profile_scan.cancellation.is_some()
+        self.profile_scan.active_ticket.is_some()
     }
 
     /// 扫描与配置写入在共享执行器中完成；离开页面只请求取消，不丢弃已提交回执。
@@ -55,8 +56,9 @@ impl PreferencesPanel {
         if !self.can_rescan_profiles() {
             return;
         }
-        let cancellation = CancellationToken::new();
-        self.profile_scan.cancellation = Some(cancellation.clone());
+        let ticket = self.profile_scan.gate.begin();
+        let cancellation = ticket.clone_token();
+        self.profile_scan.active_ticket = Some(ticket);
         self.profile_scan.conflicts.clear();
         self.profile_operation_running = true;
         let service = self.profiles.clone();
@@ -78,8 +80,8 @@ impl PreferencesPanel {
     /// 取消只阻止尚未开始的写入，已进入仓储的操作仍必须读到真实结果。
     /// @author kongweiguang
     pub(super) fn cancel_profile_scan(&self) {
-        if let Some(cancellation) = &self.profile_scan.cancellation {
-            cancellation.cancel();
+        if let Some(ticket) = &self.profile_scan.active_ticket {
+            ticket.cancellation().cancel();
         }
     }
 
@@ -93,9 +95,9 @@ impl PreferencesPanel {
     ) {
         let cancelled = self
             .profile_scan
-            .cancellation
+            .active_ticket
             .take()
-            .is_some_and(|token| token.is_cancelled());
+            .is_some_and(|ticket| ticket.is_cancelled());
         self.profile_operation_running = false;
         let (added, skipped, conflicts, stopped) = match result {
             Ok(report) => {

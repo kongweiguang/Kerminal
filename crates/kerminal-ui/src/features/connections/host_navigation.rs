@@ -489,6 +489,12 @@ impl HostNavigation {
             host_drag_generation: 0,
         };
         navigation.reload(cx);
+        let this = cx.entity().downgrade();
+        cx.defer(move |app| {
+            let _ = this.update(app, |navigation, cx| {
+                navigation.start_configuration_watch(cx);
+            });
+        });
         navigation
     }
 
@@ -623,7 +629,7 @@ impl HostNavigation {
                                 Ok((catalog, groups)) => {
                                     navigation.rows = catalog.hosts;
                                     navigation.plugin_rows = catalog.plugin_hosts;
-                                    navigation.reconcile_groups(groups.groups);
+                                    navigation.reconcile_groups(groups.groups, cx);
                                     navigation.group_revision = groups.revision;
                                     navigation.status = None;
                                     navigation.profile_rows = catalog
@@ -2014,7 +2020,7 @@ impl HostNavigation {
 
     /// 已知分组保留用户选择，新分组默认收起；首次只有一个分组时直接展示内容。
     /// @author kongweiguang
-    fn reconcile_groups(&mut self, groups: Vec<HostGroup>) {
+    fn reconcile_groups(&mut self, groups: Vec<HostGroup>, cx: &mut Context<Self>) {
         let previous = self
             .groups
             .iter()
@@ -2039,13 +2045,13 @@ impl HostNavigation {
         }
         self.groups = groups;
         if let Some(state) = self.restored_navigation_state.take() {
-            self.apply_window_state(state);
+            self.apply_window_state(state, cx);
         }
     }
 
     /// 恢复只应用已存在的身份，过期分组不会凭空出现在侧栏中。
     /// @author kongweiguang
-    fn apply_window_state(&mut self, state: HostNavigationWindowState) {
+    fn apply_window_state(&mut self, state: HostNavigationWindowState, cx: &mut Context<Self>) {
         let expanded = state.expanded_group_ids.into_iter().collect::<HashSet<_>>();
         self.collapsed_groups = self
             .groups
@@ -2054,6 +2060,21 @@ impl HostNavigation {
             .map(|group| group.id.clone())
             .collect();
         self.pending_restored_scroll = Some(state.scroll_offset.min(0));
+        // 延迟到当前状态落定后再应用滚动偏移，避免在 `render()` 中派发窗口帧回调。
+        let this = cx.entity().downgrade();
+        cx.defer(move |app| {
+            let _ = this.update(app, |navigation, cx| {
+                if navigation.group_state_initialized
+                    && navigation.search.trim().is_empty()
+                    && let Some(offset) = navigation.pending_restored_scroll.take()
+                {
+                    navigation
+                        .host_tree_scroll_handle
+                        .set_offset(Point::new(px(0.), px(offset as f32)));
+                    cx.notify();
+                }
+            });
+        });
     }
 
     /// 先等待真实目录快照，防止异步加载前把保存的状态误判为过期。
@@ -2065,7 +2086,7 @@ impl HostNavigation {
     ) {
         if let Some(state) = state {
             if self.group_state_initialized {
-                self.apply_window_state(state);
+                self.apply_window_state(state, cx);
             } else {
                 self.restored_navigation_state = Some(state);
             }
@@ -2214,23 +2235,6 @@ impl Render for HostNavigation {
     /// 背景菜单提供无分组的新建入口，不从当前选中行推断目标。
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.group_state_initialized
-            && self.pending_restored_scroll.is_some()
-            && self.search.trim().is_empty()
-        {
-            let navigation = cx.entity().downgrade();
-            window.on_next_frame(move |_, cx| {
-                let _ = navigation.update(cx, |navigation, cx| {
-                    if let Some(offset) = navigation.pending_restored_scroll.take() {
-                        navigation
-                            .host_tree_scroll_handle
-                            .set_offset(Point::new(px(0.), px(offset as f32)));
-                        cx.notify();
-                    }
-                });
-            });
-        }
-        self.start_configuration_watch(cx);
         let theme = ThemeTokens::current(window, cx).for_workbench();
         let metrics = host_navigation_layout_metrics(self.density, window.rem_size());
         let search_focused = self
@@ -2526,18 +2530,26 @@ fn effective_navigation_group(group_id: Option<&str>, groups: &[HostGroup]) -> O
         .map(str::to_owned)
 }
 
+/// 仅在非空搜索时预计算小写分组名索引，空查询短路跳过全部字符串分配与哈希构建。
+/// @author kongweiguang
+fn lowercase_group_names(groups: &[HostGroup]) -> HashMap<&str, String> {
+    groups
+        .iter()
+        .map(|group| (group.id.as_str(), group.name.to_lowercase()))
+        .collect()
+}
+
 /// 搜索只裁剪当前分组树，未知分组引用归入未分组，不附加伪分组筛选。
 /// @author kongweiguang
 fn filtered_hosts(rows: &[ManagedHost], groups: &[HostGroup], query: &str) -> Vec<ManagedHost> {
     let query = query.trim().to_lowercase();
-    let group_names = groups
-        .iter()
-        .map(|group| (group.id.as_str(), group.name.to_lowercase()))
-        .collect::<std::collections::HashMap<_, _>>();
+    if query.is_empty() {
+        return rows.to_vec();
+    }
+    let group_names = lowercase_group_names(groups);
     rows.iter()
         .filter(|host| {
-            query.is_empty()
-                || host.name.to_lowercase().contains(&query)
+            host.name.to_lowercase().contains(&query)
                 || host.endpoint.host.to_lowercase().contains(&query)
                 || host
                     .tags
@@ -2589,15 +2601,12 @@ fn filtered_profiles(
     query: &str,
 ) -> Vec<VersionedProfile> {
     let query = query.trim().to_lowercase();
-    let group_names = groups
-        .iter()
-        .map(|group| (group.id.as_str(), group.name.to_lowercase()))
-        .collect::<std::collections::HashMap<_, _>>();
+    if query.is_empty() {
+        return rows.to_vec();
+    }
+    let group_names = lowercase_group_names(groups);
     rows.iter()
         .filter(|row| {
-            if query.is_empty() {
-                return true;
-            }
             row.profile.name.to_lowercase().contains(&query)
                 || row.profile.shell.to_lowercase().contains(&query)
                 || row
@@ -2612,22 +2621,26 @@ fn filtered_profiles(
 }
 
 /// 插件主机按名称、类型和所属组搜索，不把配置正文或凭据引用用于搜索。
+/// @author kongweiguang
 fn filtered_plugin_hosts(
     rows: &[PluginHost],
     groups: &[HostGroup],
     query: &str,
 ) -> Vec<PluginHost> {
     let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return rows.to_vec();
+    }
+    let group_names = lowercase_group_names(groups);
     rows.iter()
         .filter(|host| {
-            query.is_empty()
-                || host.name.to_lowercase().contains(&query)
+            host.name.to_lowercase().contains(&query)
                 || host.type_id.to_lowercase().contains(&query)
                 || host
                     .group_id
                     .as_deref()
-                    .and_then(|id| groups.iter().find(|group| group.id == id))
-                    .is_some_and(|group| group.name.to_lowercase().contains(&query))
+                    .and_then(|id| group_names.get(id))
+                    .is_some_and(|name| name.contains(&query))
         })
         .cloned()
         .collect()
@@ -2641,6 +2654,31 @@ enum GroupNavigationItem {
     LocalHost(Box<VersionedProfile>),
     PluginHost(Box<PluginHost>),
     PinnedContainer(Box<WorkspacePinnedContainer>),
+}
+
+/// 归并四种导航条目的排序键，避免 `sort_by` 两侧重复编写同一套匹配分支。
+/// @author kongweiguang
+fn navigation_sort_key(item: &GroupNavigationItem) -> (i64, &str, u8, &str) {
+    match item {
+        GroupNavigationItem::RemoteHost(host) => {
+            (host.sort_order, host.name.as_str(), 1_u8, host.id.as_str())
+        }
+        GroupNavigationItem::LocalHost(profile) => (
+            profile.profile.sort_order,
+            profile.profile.name.as_str(),
+            0_u8,
+            profile.profile.id.as_str(),
+        ),
+        GroupNavigationItem::PluginHost(host) => {
+            (host.sort_order, host.name.as_str(), 2_u8, host.id.as_str())
+        }
+        GroupNavigationItem::PinnedContainer(container) => (
+            0,
+            container.name.as_str(),
+            2_u8,
+            container.target.container_id.as_str(),
+        ),
+    }
 }
 
 /// 主机和本地主机按相同的 order/name 排序，快照装箱以控制枚举体积，再以稳定身份消除并列。
@@ -2670,46 +2708,8 @@ fn group_navigation_items(
         )
         .collect::<Vec<_>>();
     items.sort_by(|left, right| {
-        let (left_order, left_name, left_kind, left_id) = match left {
-            GroupNavigationItem::RemoteHost(host) => {
-                (host.sort_order, host.name.as_str(), 1_u8, host.id.as_str())
-            }
-            GroupNavigationItem::LocalHost(profile) => (
-                profile.profile.sort_order,
-                profile.profile.name.as_str(),
-                0_u8,
-                profile.profile.id.as_str(),
-            ),
-            GroupNavigationItem::PluginHost(host) => {
-                (host.sort_order, host.name.as_str(), 2_u8, host.id.as_str())
-            }
-            GroupNavigationItem::PinnedContainer(container) => (
-                0,
-                container.name.as_str(),
-                2_u8,
-                container.target.container_id.as_str(),
-            ),
-        };
-        let (right_order, right_name, right_kind, right_id) = match right {
-            GroupNavigationItem::RemoteHost(host) => {
-                (host.sort_order, host.name.as_str(), 1_u8, host.id.as_str())
-            }
-            GroupNavigationItem::LocalHost(profile) => (
-                profile.profile.sort_order,
-                profile.profile.name.as_str(),
-                0_u8,
-                profile.profile.id.as_str(),
-            ),
-            GroupNavigationItem::PluginHost(host) => {
-                (host.sort_order, host.name.as_str(), 2_u8, host.id.as_str())
-            }
-            GroupNavigationItem::PinnedContainer(container) => (
-                0,
-                container.name.as_str(),
-                2_u8,
-                container.target.container_id.as_str(),
-            ),
-        };
+        let (left_order, left_name, left_kind, left_id) = navigation_sort_key(left);
+        let (right_order, right_name, right_kind, right_id) = navigation_sort_key(right);
         left_order
             .cmp(&right_order)
             .then_with(|| left_name.cmp(right_name))
@@ -2778,12 +2778,6 @@ fn local_profile_action_event(
             HostNavigationEvent::DeleteLocalProfileRequested { profile_id }
         }
     }
-}
-
-/// 缺失分组引用仍作为未分组项显示，确保删除组不会让既有本地 Profile 消失。
-/// @author kongweiguang
-fn profile_group_is_ungrouped(group_id: Option<&str>, groups: &[HostGroup]) -> bool {
-    group_id.is_none_or(|id| !groups.iter().any(|group| group.id == id))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3074,26 +3068,71 @@ fn render_tree_groups(
     mut tree: gpui_kit::Stateful<gpui_kit::Div>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
     let (filtered, filtered_profiles, filtered_plugins) = filtered_items;
-    for group in navigation.groups.clone() {
-        let hosts = filtered
-            .iter()
-            .filter(|host| host.group_id.as_deref() == Some(&group.id))
-            .cloned()
-            .collect::<Vec<_>>();
-        let profiles = filtered_profiles
-            .iter()
-            .filter(|row| row.profile.sidebar_group_id.as_deref() == Some(&group.id))
-            .cloned()
-            .collect::<Vec<_>>();
-        let plugins = filtered_plugins
-            .iter()
-            .filter(|host| host.group_id.as_deref() == Some(&group.id))
-            .cloned()
-            .collect::<Vec<_>>();
+    // 单次 O(N) 按组归桶，消除原先每个分组重复全表扫描导致的 O(G * N) 卡顿。
+    let group_index: HashMap<&str, usize> = navigation
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(idx, group)| (group.id.as_str(), idx))
+        .collect();
+    let group_count = navigation.groups.len();
+    let mut group_hosts: Vec<Vec<ManagedHost>> = vec![Vec::new(); group_count];
+    let mut ungrouped_hosts = Vec::new();
+    for host in filtered {
+        if let Some(&idx) = host.group_id.as_deref().and_then(|id| group_index.get(id)) {
+            group_hosts[idx].push(host.clone());
+        } else {
+            ungrouped_hosts.push(host.clone());
+        }
+    }
+    let mut group_profiles: Vec<Vec<VersionedProfile>> = vec![Vec::new(); group_count];
+    let mut ungrouped_profiles = Vec::new();
+    for row in filtered_profiles {
+        if let Some(&idx) = row
+            .profile
+            .sidebar_group_id
+            .as_deref()
+            .and_then(|id| group_index.get(id))
+        {
+            group_profiles[idx].push(row.clone());
+        } else {
+            ungrouped_profiles.push(row.clone());
+        }
+    }
+    let mut group_plugins: Vec<Vec<PluginHost>> = vec![Vec::new(); group_count];
+    let mut ungrouped_plugins = Vec::new();
+    for host in filtered_plugins {
+        if let Some(&idx) = host.group_id.as_deref().and_then(|id| group_index.get(id)) {
+            group_plugins[idx].push(host.clone());
+        } else {
+            ungrouped_plugins.push(host.clone());
+        }
+    }
+    // 根据当前滚动视口计算可视区间（含 overscan）；小列表或首帧未测量时全量渲染以保几何精确。
+    const VIRTUALIZE_THRESHOLD: usize = 64;
+    const OVERSCAN_ROWS: usize = 6;
+    let active_scroll = if navigation.search.trim().is_empty() {
+        &navigation.host_tree_scroll_handle
+    } else {
+        &navigation.search_tree_scroll_handle
+    };
+    let scroll_bounds = active_scroll.bounds();
+    let scroll_offset_y = (-active_scroll.offset().y.as_f32()).max(0.0);
+    let viewport_h = scroll_bounds.size.height.as_f32();
+    let total_entries = filtered.len() + filtered_profiles.len() + filtered_plugins.len();
+    let virtualize = total_entries > VIRTUALIZE_THRESHOLD && viewport_h > 1.0;
+    let overscan_px = (metrics.row_height + metrics.section_gap) * OVERSCAN_ROWS as f32;
+    let view_top = (scroll_offset_y - overscan_px).max(0.0);
+    let view_bottom = scroll_offset_y + viewport_h + overscan_px;
+    let mut cursor_y = 0.0_f32;
+    let row_stride = metrics.row_height + metrics.section_gap;
+
+    let groups_snapshot = navigation.groups.clone();
+    for (idx, group) in groups_snapshot.iter().enumerate() {
         let items = group_navigation_items(
-            &hosts,
-            &profiles,
-            &plugins,
+            &group_hosts[idx],
+            &group_profiles[idx],
+            &group_plugins[idx],
             &navigation.pinned_containers,
             navigation.search.as_str(),
         );
@@ -3105,12 +3144,36 @@ fn render_tree_groups(
         ) {
             continue;
         }
+        let collapsed = navigation.active_collapsed_groups().contains(&group.id);
+        let visible_rows = if collapsed { 0 } else { items.len() };
+        let section_h = metrics.group_header_height
+            + if visible_rows > 0 {
+                visible_rows as f32 * row_stride
+            } else {
+                0.0
+            };
+        let section_top = cursor_y;
+        let section_bottom = section_top + section_h;
+        cursor_y = section_bottom + metrics.tree_gap;
+        if virtualize && (section_bottom < view_top || section_top > view_bottom) {
+            tree = tree.child(div().w_full().h(px(section_h)).flex_shrink_0());
+            continue;
+        }
+        let row_slice = if virtualize && !collapsed && visible_rows > 0 {
+            let rows_start_y = section_top + metrics.group_header_height + metrics.section_gap;
+            let first = ((view_top - rows_start_y) / row_stride).floor().max(0.0) as usize;
+            let last = ((view_bottom - rows_start_y) / row_stride).ceil().max(0.0) as usize;
+            Some((first.min(visible_rows), last.min(visible_rows)))
+        } else {
+            None
+        };
         tree = render_host_group(
             navigation,
             HostGroupRenderItems {
                 group_id: group.id.clone(),
                 label: crate::locale::text(group.name.clone(), group.name.clone()),
                 items,
+                row_slice,
             },
             theme,
             metrics,
@@ -3120,37 +3183,8 @@ fn render_tree_groups(
         );
     }
 
-    let ungrouped = filtered
-        .iter()
-        .filter(|host| {
-            host.group_id.is_none()
-                || !navigation
-                    .groups
-                    .iter()
-                    .any(|group| Some(group.id.as_str()) == host.group_id.as_deref())
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let ungrouped_profiles = filtered_profiles
-        .iter()
-        .filter(|row| {
-            profile_group_is_ungrouped(row.profile.sidebar_group_id.as_deref(), &navigation.groups)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let ungrouped_plugins = filtered_plugins
-        .iter()
-        .filter(|host| {
-            host.group_id.is_none()
-                || !navigation
-                    .groups
-                    .iter()
-                    .any(|group| Some(group.id.as_str()) == host.group_id.as_deref())
-        })
-        .cloned()
-        .collect::<Vec<_>>();
     let ungrouped_items = group_navigation_items(
-        &ungrouped,
+        &ungrouped_hosts,
         &ungrouped_profiles,
         &ungrouped_plugins,
         &navigation.pinned_containers,
@@ -3159,6 +3193,20 @@ fn render_tree_groups(
     if !ungrouped_items.is_empty() {
         // 未分组主机直接挂在目录根层，不生成“未分组”目录行：用户未选分组时目标就在最外层，
         // 不会凭空多出一层目录，也不参与分组折叠和分组右键菜单。
+        let count = ungrouped_items.len();
+        let section_h = count as f32 * metrics.row_height
+            + count.saturating_sub(1) as f32 * metrics.section_gap;
+        let section_top = cursor_y;
+        let section_bottom = section_top + section_h;
+        let (first, last) = if virtualize {
+            let first = ((view_top - section_top) / row_stride).floor().max(0.0) as usize;
+            let last = ((view_bottom - section_top) / row_stride).ceil().max(0.0) as usize;
+            (first.min(count), last.min(count))
+        } else {
+            (0, count)
+        };
+        let (top_spacer, bottom_spacer) =
+            virtualized_row_spacers(first, last, count, row_stride, metrics.section_gap);
         let mut section = div()
             .id("host-navigation-section-ungrouped")
             .w_full()
@@ -3166,10 +3214,26 @@ fn render_tree_groups(
             .flex()
             .flex_col()
             .gap(px(metrics.section_gap));
-        for item in ungrouped_items {
-            section = section.child(navigation_item_row(
-                navigation, item, theme, metrics, window, cx,
-            ));
+        if virtualize && (section_bottom < view_top || section_top > view_bottom) {
+            section = section.child(div().w_full().h(px(section_h)).flex_shrink_0());
+        } else {
+            if top_spacer > 0.0 {
+                section = section.child(div().w_full().h(px(top_spacer)).flex_shrink_0());
+            }
+            if first < last {
+                for item in ungrouped_items
+                    .into_iter()
+                    .skip(first)
+                    .take(last.saturating_sub(first))
+                {
+                    section = section.child(navigation_item_row(
+                        navigation, item, theme, metrics, window, cx,
+                    ));
+                }
+            }
+            if bottom_spacer > 0.0 {
+                section = section.child(div().w_full().h(px(bottom_spacer)).flex_shrink_0());
+            }
         }
         let section = host_drop_target(section, cx.entity().clone(), None, theme);
         tree = tree.child(section);
@@ -3203,6 +3267,36 @@ fn render_tree_groups(
         theme,
     ));
     tree
+}
+
+/// 计算带 `flex` `gap` 容器内虚拟化切片的上下占位高度，扣除由 `gap` 自动补齐的一份间距，
+/// 保证裁剪后的总高度与全量渲染完全一致，避免滚动时出现 `+2 * section_gap` 抖动。
+/// 当切片为空（`first >= last`）时，仅返回单个覆盖全部行的占位高度。
+/// @author kongweiguang
+fn virtualized_row_spacers(
+    first: usize,
+    last: usize,
+    total: usize,
+    row_stride: f32,
+    section_gap: f32,
+) -> (f32, f32) {
+    if total == 0 {
+        return (0.0, 0.0);
+    }
+    if first >= last {
+        return ((total as f32 * row_stride - section_gap).max(0.0), 0.0);
+    }
+    let top = if first > 0 {
+        (first as f32 * row_stride - section_gap).max(0.0)
+    } else {
+        0.0
+    };
+    let bottom = if last < total {
+        (total.saturating_sub(last) as f32 * row_stride - section_gap).max(0.0)
+    } else {
+        0.0
+    };
+    (top, bottom)
 }
 
 /// 分组行统一由单个按钮承载点击、焦点与 hover，避免 chevron、标题和计数各自形成窄命中区。
@@ -3247,6 +3341,8 @@ struct HostGroupRenderItems {
     group_id: String,
     label: gpui_kit::SharedString,
     items: Vec<GroupNavigationItem>,
+    /// 视口虚拟化裁剪区间 `[first, last)`；`None` 表示全量渲染。
+    row_slice: Option<(usize, usize)>,
 }
 
 /// 分组 section 和根层留白共用唯一类型化落点；无效目标只结束手势，不向祖先冒泡成未分组。
@@ -3311,6 +3407,7 @@ fn render_host_group(
         group_id,
         label,
         items,
+        row_slice,
     } = items;
     let count = items.len();
     let collapsed = navigation.active_collapsed_groups().contains(&group_id);
@@ -3437,11 +3534,28 @@ fn render_host_group(
         .gap(px(metrics.section_gap))
         .child(header);
     if !collapsed {
-        for item in items {
-            // 分组成员缩进一级，根层未分组行保持最左侧，目录层次不依赖分组标题本身。
-            section = section.child(div().w_full().pl(px(metrics.child_indent)).child(
-                navigation_item_row(navigation, item, theme, metrics, window, cx),
-            ));
+        let total = items.len();
+        let row_stride = metrics.row_height + metrics.section_gap;
+        let (first, last) = row_slice.unwrap_or((0, total));
+        let (top_spacer, bottom_spacer) =
+            virtualized_row_spacers(first, last, total, row_stride, metrics.section_gap);
+        if top_spacer > 0.0 {
+            section = section.child(div().w_full().h(px(top_spacer)).flex_shrink_0());
+        }
+        if first < last {
+            for item in items
+                .into_iter()
+                .skip(first)
+                .take(last.saturating_sub(first))
+            {
+                // 分组成员缩进一级，根层未分组行保持最左侧，目录层次不依赖分组标题本身。
+                section = section.child(div().w_full().pl(px(metrics.child_indent)).child(
+                    navigation_item_row(navigation, item, theme, metrics, window, cx),
+                ));
+            }
+        }
+        if bottom_spacer > 0.0 {
+            section = section.child(div().w_full().h(px(bottom_spacer)).flex_shrink_0());
         }
     }
     let section = host_drop_target(section, cx.entity().clone(), Some(group_id), theme);
@@ -3526,6 +3640,80 @@ fn navigation_row_button(
             theme.sidebar.opacity(0.)
         })
         .text_color(theme.foreground)
+}
+
+/// 导航行统一的选中/悬停按钮色变体，避免多类主机行各自复制同一配置。
+/// @author kongweiguang
+fn navigation_row_variant(
+    selected: bool,
+    theme: ThemeTokens,
+    cx: &mut Context<HostNavigation>,
+) -> ButtonCustomVariant {
+    ButtonCustomVariant::new(cx)
+        .color(if selected {
+            theme.selected
+        } else {
+            theme.sidebar.opacity(0.)
+        })
+        .foreground(theme.foreground)
+        .hover(if selected {
+            theme.selected
+        } else {
+            theme.hover
+        })
+        .active(theme.selected)
+}
+
+/// 导航行统一双行文字栈（标题 + 截断副标题），保持本地/远端/插件/容器行基线对齐。
+/// @author kongweiguang
+fn navigation_row_text_stack(
+    title: impl Into<gpui_kit::SharedString>,
+    subtitle: impl Into<gpui_kit::SharedString>,
+    title_medium: bool,
+    subtitle_color: gpui_kit::Hsla,
+    theme: ThemeTokens,
+) -> gpui_kit::Div {
+    div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(1.))
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.))
+                .truncate()
+                .text_size(theme.text_sm)
+                .when(title_medium, |el| {
+                    el.font_weight(gpui_kit::FontWeight::MEDIUM)
+                })
+                .text_color(theme.foreground)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.))
+                .truncate()
+                .text_size(theme.text_xs)
+                .text_color(subtitle_color)
+                .child(subtitle.into()),
+        )
+}
+
+/// 导航行右侧固定宽度忙态指示槽，避免刷新/移动时文字左右抖动。
+/// @author kongweiguang
+fn navigation_row_pending_slot(pending: bool, theme: ThemeTokens) -> gpui_kit::Div {
+    div()
+        .w_4()
+        .flex_shrink_0()
+        .flex()
+        .justify_center()
+        .when(pending, |slot| {
+            slot.child(Spinner::new().small().color(theme.muted))
+        })
 }
 
 /// 本地主机的副标题只保留 shell 名：终端图标与分组已说明“本地”，
@@ -3616,43 +3804,14 @@ fn local_profile_row(
         host_row_icon_container(selected, true, theme, metrics)
             .child(host_icon(HostIconKind::Local).size(theme.metrics.icon_size)),
     )
-    .child(
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .flex_col()
-            .items_start()
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(px(13.))
-                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .text_color(theme.foreground)
-                    .child(name),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.muted)
-                    .child(local_shell_label(&shell)),
-            ),
-    )
-    .child(
-        div()
-            .w_4()
-            .flex_shrink_0()
-            .flex()
-            .justify_center()
-            .when(pending, |slot| {
-                slot.child(Spinner::new().small().color(theme.muted))
-            }),
-    )
+    .child(navigation_row_text_stack(
+        name,
+        local_shell_label(&shell),
+        true,
+        theme.muted,
+        theme,
+    ))
+    .child(navigation_row_pending_slot(pending, theme))
     .accessibility_label({
         let label = local_host_accessibility_label(&accessible_name);
         if can_drag {
@@ -3846,61 +4005,19 @@ fn plugin_host_row(
     )
     .track_focus(&focus_handle)
     .min_w(px(0.))
-    .custom(
-        ButtonCustomVariant::new(cx)
-            .color(if selected {
-                theme.selected
-            } else {
-                theme.sidebar.opacity(0.)
-            })
-            .foreground(theme.foreground)
-            .hover(if selected {
-                theme.selected
-            } else {
-                theme.hover
-            })
-            .active(theme.selected),
-    )
+    .custom(navigation_row_variant(selected, theme, cx))
     .child(
         host_row_icon_container(selected, openable, theme, metrics)
             .child(host_icon(HostIconKind::Plugin).size(theme.metrics.icon_size)),
     )
-    .child(
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .flex_col()
-            .items_start()
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(px(13.))
-                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.muted)
-                    .child(subtitle),
-            ),
-    )
-    .child(
-        div()
-            .w_4()
-            .flex_shrink_0()
-            .flex()
-            .justify_center()
-            .when(pending, |slot| {
-                slot.child(Spinner::new().small().color(theme.muted))
-            }),
-    )
+    .child(navigation_row_text_stack(
+        name.clone(),
+        subtitle,
+        true,
+        theme.muted,
+        theme,
+    ))
+    .child(navigation_row_pending_slot(pending, theme))
     .accessibility_label(if openable {
         crate::locale::text(
             format!("{name}，单击选择，双击或按 Enter 打开"),
@@ -4198,33 +4315,13 @@ fn pinned_container_row(
         host_row_icon_container(selected, true, theme, metrics)
             .child(Icon::new(gpui_kit::assets::IconName::Box).size(theme.metrics.icon_size)),
     )
-    .child(
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(1.))
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(theme.text_sm)
-                    .text_color(theme.foreground)
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(theme.text_xs)
-                    .text_color(theme.subtle)
-                    .child(description),
-            ),
-    )
+    .child(navigation_row_text_stack(
+        name.clone(),
+        description,
+        false,
+        theme.subtle,
+        theme,
+    ))
     .accessibility_label(crate::locale::text(
         format!("容器：{name}，单击选择，按 Enter 或双击打开终端"),
         format!(
@@ -4418,68 +4515,25 @@ fn host_row(
     )
     .track_focus(&focus_handle)
     .min_w(px(0.))
-    .custom(
-        ButtonCustomVariant::new(cx)
-            .color(if selected {
-                theme.selected
-            } else {
-                theme.sidebar.opacity(0.)
-            })
-            .foreground(theme.foreground)
-            .hover(if selected {
-                theme.selected
-            } else {
-                theme.hover
-            })
-            .active(theme.selected),
-    )
+    .custom(navigation_row_variant(selected, theme, cx))
     .child(
         host_row_icon_container(selected, protocol_enabled, theme, metrics)
             .relative()
             .child(host_icon(HostIconKind::Remote(protocol)).size(theme.metrics.icon_size))
             .child(session_status_dot(session_status, selected, theme)),
     )
-    .child(
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(1.))
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(px(13.))
-                    .font_weight(gpui_kit::FontWeight::MEDIUM)
-                    .child(name.clone()),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(theme.text_xs)
-                    .text_color(if protocol_enabled {
-                        theme.subtle
-                    } else {
-                        theme.muted
-                    })
-                    .child(endpoint),
-            ),
-    )
-    .child(
-        div()
-            .w_4()
-            .flex_shrink_0()
-            .flex()
-            .justify_center()
-            .when(pending, |slot| {
-                slot.child(Spinner::new().small().color(theme.muted))
-            }),
-    )
+    .child(navigation_row_text_stack(
+        name.clone(),
+        endpoint,
+        true,
+        if protocol_enabled {
+            theme.subtle
+        } else {
+            theme.muted
+        },
+        theme,
+    ))
+    .child(navigation_row_pending_slot(pending, theme))
     .accessibility_label({
         let label = if !protocol_enabled {
             crate::locale::text(

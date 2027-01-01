@@ -25,8 +25,8 @@ use kerminal_domain::{
     identity::{PaneId, SessionId, TabId},
     sessions::SessionOwner,
 };
-use tokio_util::sync::CancellationToken;
 
+use crate::primitives::AsyncSlot;
 use crate::{theme::ThemeTokens, ui_button::icon_button};
 
 use super::{HistoryGeometry, LogsView};
@@ -88,8 +88,7 @@ pub(super) struct RecordingsTabState {
     pub(super) copied_file: Option<String>,
     pub(super) error: Option<String>,
     pub(super) status: Option<String>,
-    pub(super) generation: u64,
-    pub(super) cancellation: Option<CancellationToken>,
+    pub(super) read_request: AsyncSlot<()>,
 }
 
 impl RecordingsTabState {
@@ -104,9 +103,7 @@ impl RecordingsTabState {
     ///
     /// @author kongweiguang
     pub(super) fn cancel_read(&mut self) {
-        if let Some(cancel) = self.cancellation.take() {
-            cancel.cancel();
-        }
+        self.read_request.cancel();
     }
 
     /// 切换页签或隐藏面板时清理瞬态提示、局部复制标记与待确认删除态，避免切回后残留过期反馈。
@@ -213,25 +210,23 @@ impl LogsView {
         let Some(service) = self.recordings.service.clone() else {
             return;
         };
-        self.recordings.cancel_read();
-        self.recordings.generation = self.recordings.generation.wrapping_add(1).max(1);
-        let generation = self.recordings.generation;
-        let cancellation = CancellationToken::new();
-        self.recordings.cancellation = Some(cancellation.clone());
+        let ticket = self.recordings.read_request.begin();
         self.recordings.loading = true;
         self.recordings.error = None;
         let executor = self.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation, move |operation_cancellation| async move {
-                    service.list_records(operation_cancellation).await
-                })
+                .run_cancellable(
+                    ticket.clone_token(),
+                    move |operation_cancellation| async move {
+                        service.list_records(operation_cancellation).await
+                    },
+                )
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.recordings.generation != generation {
+                if !view.recordings.read_request.finish_ok(&ticket, ()) {
                     return;
                 }
-                view.recordings.cancellation = None;
                 view.recordings.loading = false;
                 match result {
                     Ok(records) => {
@@ -466,7 +461,8 @@ impl LogsView {
         let history_selected = active_tab == LogsPanelTab::History;
         let recordings_selected = active_tab == LogsPanelTab::Recordings;
         // 光学微调：与 `segmented_tab_bar` 的 2px 外槽内距配对，保持同心圆角与紧凑高度。
-        let segment_height = theme.metrics.control_height - px(4.);
+        let segment_height =
+            theme.metrics.control_height - crate::features::commands::ui_helpers::SEGMENT_INSET;
         crate::ui_surface::segmented_tab_bar(theme)
             .id("logs-panel-tab-switcher")
             .w_full()
@@ -521,15 +517,9 @@ impl LogsView {
                             .justify_center()
                             .gap(theme.metrics.gap / 2.)
                             .when(has_active_recording, |row| {
-                                row.child(
-                                    // 6px 光学状态圆点，用于表达正在录制中的活动会话。
-                                    div()
-                                        .w(px(6.))
-                                        .h(px(6.))
-                                        .rounded_full()
-                                        .flex_shrink_0()
-                                        .bg(theme.error),
-                                )
+                                row.child(crate::features::commands::ui_helpers::status_dot(
+                                    theme.error,
+                                ))
                             })
                             .child(
                                 div()
@@ -592,7 +582,11 @@ impl LogsView {
             crate::locale::text("终端录制", "Recordings")
         };
 
-        let mut toolbar_actions = div().flex().flex_shrink_0().items_center().gap_1();
+        let mut toolbar_actions = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(theme.metrics.gap / 2.);
         if let Some((tab_id, pane_id, session_id)) = active_terminal {
             if active_target_recording {
                 let stop_session = session_id.clone();
@@ -968,12 +962,9 @@ impl LogsView {
                                     .when(is_active, |row| {
                                         row.child(
                                             // 6px 光学状态圆点，配合文字明确活动录制状态。
-                                            div()
-                                                .w(px(6.))
-                                                .h(px(6.))
-                                                .rounded_full()
-                                                .flex_shrink_0()
-                                                .bg(theme.error),
+                                            crate::features::commands::ui_helpers::status_dot(
+                                                theme.error,
+                                            ),
                                         )
                                     })
                                     .child(
@@ -1039,7 +1030,7 @@ impl LogsView {
                             .flex()
                             .flex_shrink_0()
                             .items_center()
-                            .gap_1()
+                            .gap(theme.metrics.gap / 2.)
                             .child(primary_action)
                             .child(more_menu),
                     )
@@ -1174,7 +1165,7 @@ fn render_recording_badge(
         .items_center()
         .justify_center()
         .px(theme.metrics.gap / 2.)
-        .py_0p5()
+        .py(theme.metrics.gap / 4.)
         .rounded(theme.radius_sm)
         .bg(background)
         .text_color(foreground)

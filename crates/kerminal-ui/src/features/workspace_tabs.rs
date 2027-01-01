@@ -365,18 +365,6 @@ pub(crate) fn partition_transient_tabs_close_batch(
     Some((removed_transient_ids, filtered))
 }
 
-/// 批量关闭可以包含临时工作台，但 reducer 只接收持久标签；分组成员和锚点仍必须真实存在。
-///
-/// @author kongweiguang
-#[allow(dead_code)]
-pub(crate) fn partition_shared_sftp_workbench_close_batch(
-    intent: &WorkspaceCloseBatchIntent,
-    workbench_tab_id: &TabId,
-) -> Option<(bool, WorkspaceCloseBatchIntent)> {
-    let (removed, filtered) = partition_transient_tabs_close_batch(intent, &[workbench_tab_id])?;
-    Some((!removed.is_empty(), filtered))
-}
-
 /// 标识需要由 Root 临时视图处理的事件目标，避免 reducer 对 synthetic Tab 伪报成功或无关失败。
 ///
 /// @author kongweiguang

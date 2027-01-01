@@ -7,7 +7,7 @@ use gpui_kit::{
     assets::IconName,
     component::{
         Disableable, FocusableExt as _,
-        button::{Button, ButtonCustomVariant, ButtonVariants},
+        button::{Button, ButtonVariants},
         switch::Switch,
     },
     div,
@@ -20,12 +20,13 @@ use crate::theme::ThemeTokens;
 
 use super::{
     layout::{
-        settings_block, settings_disclosure, settings_group, settings_group_body,
-        settings_group_inner_radius, settings_inline_notice, settings_page_header,
-        settings_readable_width, settings_row, settings_scroll_page, settings_section_heading,
+        settings_block, settings_choice_style, settings_disclosure, settings_group,
+        settings_group_body, settings_group_inner_radius, settings_inline_notice,
+        settings_page_header, settings_readable_width, settings_row, settings_scroll_page,
+        settings_section_heading,
     },
     panel::PreferencesPanel,
-    render_settings::{settings_choice_variant_fill, settings_ghost_variant},
+    render_settings::settings_ghost_variant,
 };
 
 const LAUNCH_COMMANDS: [(&str, &str); 9] = [
@@ -183,27 +184,7 @@ impl PreferencesPanel {
             .map(|(tool, label, description)| {
                 let enabled = !launch.disabled_tools.contains(tool);
                 let selected = *tool;
-                let fill = if enabled {
-                    theme.surface_selected()
-                } else {
-                    theme.muted_surface()
-                };
-                let border = if enabled {
-                    theme.accent.opacity(0.45)
-                } else {
-                    theme.border
-                };
-                let hover = if enabled {
-                    theme.surface_selected()
-                } else {
-                    theme.surface_hover()
-                };
-                let active = if enabled {
-                    theme.surface_selected()
-                } else {
-                    theme.muted_surface()
-                };
-                let fg = theme.settings_choice_foreground(enabled);
+                let (border, fg, variant) = settings_choice_style(enabled, theme, cx);
 
                 Button::new(format!("external-source-{selected:?}"))
                     .role(gpui_kit::Role::Switch)
@@ -225,13 +206,7 @@ impl PreferencesPanel {
                     .border_1()
                     .border_color(border)
                     .disabled(locked)
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .color(settings_choice_variant_fill(fill))
-                            .foreground(fg)
-                            .hover(hover)
-                            .active(active),
-                    )
+                    .custom(variant)
                     .child(
                         div()
                             .w_full()

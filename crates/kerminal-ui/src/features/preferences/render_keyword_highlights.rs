@@ -30,6 +30,9 @@ use crate::theme::ThemeTokens;
 
 use super::{
     DraftStatus,
+    layout::{
+        settings_content_width, settings_field, settings_field_label, settings_inline_notice,
+    },
     panel::PreferencesPanel,
     panel::terminal::{KEYWORD_RULE_LIMIT, KeywordPresetNotice, parse_hex_color},
 };
@@ -112,6 +115,39 @@ impl Render for KeywordRuleDragPreview {
             .rounded(theme.control_radius)
             .child(self.pattern.clone())
     }
+}
+
+/// 带右上角字数计数的规则编辑字段容器，保持与标准 `settings_field` 相同的标签层级与前缘。
+///
+/// @author kongweiguang
+fn keyword_counter_field(
+    label: gpui_kit::SharedString,
+    counter: String,
+    control: impl IntoElement,
+    theme: ThemeTokens,
+) -> gpui_kit::Div {
+    div()
+        .w_full()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .text_size(theme.text_xs)
+                .child(
+                    div()
+                        .font_weight(theme.settings_medium_font_weight())
+                        .text_color(theme.field_label)
+                        .child(label),
+                )
+                .child(div().text_color(theme.muted).child(counter)),
+        )
+        .child(control)
 }
 
 /// 动作选项固定顺序，显示文本与持久化枚举分离。
@@ -248,13 +284,10 @@ fn trigger_draft_picker(
         .flex()
         .flex_col()
         .gap_1()
-        .child(
-            div()
-                .text_size(theme.text_xs)
-                .font_weight(theme.settings_medium_font_weight())
-                .text_color(theme.field_label)
-                .child(crate::locale::text("命中动作", "Trigger action")),
-        )
+        .child(settings_field_label(
+            crate::locale::text("命中动作", "Trigger action"),
+            theme,
+        ))
         .child(
             Button::new("keyword-trigger-draft")
                 .compact()
@@ -298,21 +331,9 @@ impl PreferencesPanel {
             return self.render_settings_loading(theme);
         };
 
-        let wide = self.keyword_editor.wide_layout.unwrap_or(false);
-        let panel = cx.weak_entity();
-        window.on_next_frame(move |window, app| {
-            let wide_breakpoint = window.rem_size() * KEYWORD_WIDE_BREAKPOINT_REMS;
-            let _ = panel.update(app, |panel, cx| {
-                let width = panel.content_scroll.bounds().size.width;
-                if width > px(0.) {
-                    let measured_wide = width >= wide_breakpoint;
-                    if panel.keyword_editor.wide_layout != Some(measured_wide) {
-                        panel.keyword_editor.wide_layout = Some(measured_wide);
-                        cx.notify();
-                    }
-                }
-            });
-        });
+        // 直接复用 `settings_content_width` 同步判定宽度断点，避免每帧注册 `on_next_frame` 回调导致首帧抖动与 render 副作用。
+        let wide = settings_content_width(&self.content_scroll, window)
+            >= window.rem_size().as_f32() * KEYWORD_WIDE_BREAKPOINT_REMS;
         let keyword_settings = settings.terminal.keyword_highlights;
         let locked = self.settings_controls_locked();
         let query = self.keyword_editor.query.trim().to_lowercase();
@@ -420,7 +441,7 @@ impl PreferencesPanel {
                                             .border_1()
                                             .border_color(theme.border)
                                             .bg(theme.muted_surface())
-                                            .text_size(px(11.))
+                                            .text_size(theme.text_xs)
                                             .text_color(theme.muted)
                                             .child(format!("{rule_count} / {KEYWORD_RULE_LIMIT}")),
                                     )
@@ -483,7 +504,10 @@ impl PreferencesPanel {
                             .gap(theme.metrics.gap * 1.25)
                             .child(
                                 Switch::new("keyword-highlights-enabled")
-                                    .track_size(px(40.), px(24.))
+                                    .track_size(
+                                        theme.metrics.icon_size * 2.5,
+                                        theme.metrics.icon_size * 1.5,
+                                    )
                                     .label_side(gpui_kit::component::Side::Left)
                                     .checked(keyword_settings.enabled)
                                     .disabled(locked)
@@ -538,7 +562,7 @@ impl PreferencesPanel {
                     .id("keyword-delete-undo-status")
                     .w_full()
                     .flex_shrink_0()
-                    .min_h(px(40.))
+                    .min_h(theme.metrics.toolbar_height)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -705,21 +729,11 @@ impl PreferencesPanel {
                     route_keyword_scroll(event, &list_scroll, list_line_height.get(), cx);
                 })
                 .vertical_scrollbar(&self.keyword_editor.list_scroll);
+            let no_matches = !query.is_empty() && visible_rules.is_empty();
             for row in visible_rules {
                 list_content = list_content.child(row);
             }
-            if !query.is_empty()
-                && !keyword_settings.rules.iter().any(|rule| {
-                    [
-                        rule.pattern.as_str(),
-                        rule.note.as_str(),
-                        match_mode_label(rule.match_mode),
-                    ]
-                    .join(" ")
-                    .to_lowercase()
-                    .contains(&query)
-                })
-            {
+            if no_matches {
                 list_content = list_content.child(
                     div()
                         .id("keyword-no-results")
@@ -1007,7 +1021,7 @@ impl PreferencesPanel {
             )
             .child(
                 Switch::new(format!("keyword-rule-enabled-{id}"))
-                    .track_size(px(40.), px(24.))
+                    .track_size(theme.metrics.icon_size * 2.5, theme.metrics.icon_size * 1.5)
                     .checked(rule.enabled)
                     .disabled(mutation_locked)
                     .accessibility_label(crate::locale::text(
@@ -1171,7 +1185,7 @@ impl PreferencesPanel {
                     )
                     .child(
                         Switch::new("keyword-rule-enabled-draft")
-                            .track_size(px(40.), px(24.))
+                            .track_size(theme.metrics.icon_size * 2.5, theme.metrics.icon_size * 1.5)
                             .label_side(gpui_kit::component::Side::Left)
                             .flex_shrink_0()
                             .checked(draft.enabled)
@@ -1182,93 +1196,54 @@ impl PreferencesPanel {
                             })),
                     ),
             )
-            .child(
+            .child(keyword_counter_field(
+                crate::locale::text("关键词或表达式", "Keyword or expression"),
+                format!("{pattern_count} / 256"),
                 div()
+                    .id("keyword-pattern-field")
+                    .debug_selector(|| "keyword-pattern-field".into())
                     .w_full()
                     .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .text_size(theme.text_xs)
-                            .child(
-                                div()
-                                    .font_weight(theme.settings_medium_font_weight())
-                                    .text_color(theme.field_label)
-                                    .child(crate::locale::text(
-                                        "关键词或表达式",
-                                        "Keyword or expression",
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .text_color(theme.muted)
-                                    .child(format!("{pattern_count} / 256")),
+                        gpui_kit::Styled::h(
+                            super::render_settings::settings_input(
+                                &self.keyword_editor.pattern_input,
+                                theme,
                             ),
-                    )
-                    .child(
-                        div()
-                            .id("keyword-pattern-field")
-                            .debug_selector(|| "keyword-pattern-field".into())
-                            .w_full()
-                            .min_w(px(0.))
-                            .child(
-                                gpui_kit::Styled::h(
-                                    super::render_settings::settings_input(
-                                        &self.keyword_editor.pattern_input,
-                                        theme,
-                                    ),
-                                    theme.metrics.control_height,
-                                )
-                                .accessibility_id("keyword-pattern")
-                                .disabled(locked || pending)
-                                .w_full(),
-                            ),
+                            theme.metrics.control_height,
+                        )
+                        .accessibility_id("keyword-pattern")
+                        .disabled(locked || pending)
+                        .w_full(),
                     ),
-            )
-            .child(
+                theme,
+            ))
+            .child(settings_field(
+                crate::locale::text("匹配模式", "Match mode"),
                 div()
+                    .id("keyword-match-mode")
                     .w_full()
-                    .min_w(px(0.))
                     .flex()
-                    .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .font_weight(theme.settings_medium_font_weight())
-                            .text_color(theme.field_label)
-                            .child(crate::locale::text("匹配模式", "Match mode")),
-                    )
-                    .child(
-                        div()
-                            .id("keyword-match-mode")
-                            .w_full()
-                            .flex()
-                            .gap_1()
-                            .p_1()
-                            .bg(theme.muted_surface())
-                            .border_1()
-                            .border_color(theme.border)
-                            .rounded(theme.control_radius)
-                            .children([
-                                mode_button(TerminalKeywordHighlightMatchMode::Literal, "keyword-mode-Literal", crate::locale::text("文本", "Literal"), draft.match_mode, locked || pending, theme, cx),
-                                mode_button(TerminalKeywordHighlightMatchMode::WholeWord, "keyword-mode-WholeWord", crate::locale::text("整词", "Whole word"), draft.match_mode, locked || pending, theme, cx),
-                                mode_button(TerminalKeywordHighlightMatchMode::Regex, "keyword-mode-Regex", crate::locale::text("正则", "Regex"), draft.match_mode, locked || pending, theme, cx),
-                            ]),
-                    ),
-            )
+                    .p_1()
+                    .bg(theme.muted_surface())
+                    .border_1()
+                    .border_color(theme.border)
+                    .rounded(theme.control_radius)
+                    .children([
+                        mode_button(TerminalKeywordHighlightMatchMode::Literal, "keyword-mode-Literal", crate::locale::text("文本", "Literal"), draft.match_mode, locked || pending, theme, cx),
+                        mode_button(TerminalKeywordHighlightMatchMode::WholeWord, "keyword-mode-WholeWord", crate::locale::text("整词", "Whole word"), draft.match_mode, locked || pending, theme, cx),
+                        mode_button(TerminalKeywordHighlightMatchMode::Regex, "keyword-mode-Regex", crate::locale::text("正则", "Regex"), draft.match_mode, locked || pending, theme, cx),
+                    ]),
+                None,
+                theme,
+            ))
             .child(trigger_draft_picker(draft.trigger_action, locked || pending, theme, cx))
             .child(
                 div()
                     .id("keyword-case-sensitive-row")
                     .w_full()
-                    .min_h(px(40.))
+                    .min_h(theme.metrics.toolbar_height)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -1304,94 +1279,57 @@ impl PreferencesPanel {
                             ),
                     )
                     .child(Switch::new("keyword-case-sensitive")
-                    .track_size(px(40.), px(24.))
-                    .checked(draft.case_sensitive)
-                    .disabled(locked || pending)
-                    .accessibility_label(crate::locale::text("区分关键词大小写", "Case sensitive keyword matching"))
-                    .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
-                        cx.stop_propagation();
-                        panel.update_keyword_rule_draft(|rule| rule.case_sensitive = *enabled, cx);
-                    })))
-                    .when(!(locked || pending), |row| row.cursor_pointer().hover(|style| style.bg(theme.surface_hover())).on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
+                        .track_size(theme.metrics.icon_size * 2.5, theme.metrics.icon_size * 1.5)
+                        .checked(draft.case_sensitive)
+                        .disabled(locked || pending)
+                        .accessibility_label(crate::locale::text("区分关键词大小写", "Case sensitive keyword matching"))
+                        .on_change(cx.listener(|panel, enabled: &bool, _, cx| {
+                            cx.stop_propagation();
+                            panel.update_keyword_rule_draft(|rule| rule.case_sensitive = *enabled, cx);
+                        })))
+                    .when(!(locked || pending), |row| row.hover(|style| style.bg(theme.surface_hover())).on_click(cx.listener(|panel, _: &ClickEvent, _, cx| {
                         panel.update_keyword_rule_draft(|rule| rule.case_sensitive = !rule.case_sensitive, cx);
                     }))),
             )
-            .child(
+            .child(keyword_counter_field(
+                crate::locale::text("备注", "Note"),
+                format!("{note_count} / 160"),
                 div()
+                    .id("keyword-note-field")
+                    .debug_selector(|| "keyword-note-field".into())
                     .w_full()
                     .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_2()
-                            .text_size(theme.text_xs)
-                            .child(
-                                div()
-                                    .font_weight(theme.settings_medium_font_weight())
-                                    .text_color(theme.field_label)
-                                    .child(crate::locale::text("备注", "Note")),
-                            )
-                            .child(
-                                div()
-                                    .text_color(theme.muted)
-                                    .child(format!("{note_count} / 160")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("keyword-note-field")
-                            .debug_selector(|| "keyword-note-field".into())
-                            .w_full()
-                            .min_w(px(0.))
-                            .child(
-                                Textarea::new(&self.keyword_editor.note_input)
-                                    .bg(theme.field_surface())
-                                    .border_color(theme.strong_border())
-                                    .rounded(theme.control_radius)
-                                    .accessibility_id("keyword-note")
-                                    .disabled(locked || pending)
-                                    .h(px(56.))
-                                    .w_full(),
-                            ),
+                        Textarea::new(&self.keyword_editor.note_input)
+                            .bg(theme.field_surface())
+                            .border_color(theme.strong_border())
+                            .rounded(theme.control_radius)
+                            .accessibility_id("keyword-note")
+                            .disabled(locked || pending)
+                            .h(rems(3.5))
+                            .w_full(),
                     ),
-            )
-            .child(
+                theme,
+            ))
+            .child(settings_field(
+                crate::locale::text("自适应色板", "Adaptive palette"),
                 div()
                     .w_full()
-                    .min_w(px(0.))
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(theme.text_xs)
-                            .font_weight(theme.settings_medium_font_weight())
-                            .text_color(theme.field_label)
-                            .child(crate::locale::text("自适应色板", "Adaptive palette")),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .children(PRESET_STYLES.into_iter().map(|style| {
-                                let selected = draft.style == style;
-                                let (_, light_bg, _, dark_bg) = style_palette(style);
-                                let background = if cx.theme().is_dark() { dark_bg } else { light_bg };
-                                Button::new(format!("keyword-style-{style:?}"))
-                                    .compact()
-                                    .size(px(36.))
-                                    .p(px(6.))
-                                    .outline()
-                                    .rounded(theme.control_radius)
-                                    .border_color(if selected { theme.accent } else { theme.border })
-                                    .tooltip(style_label(style))
+                    .flex_wrap()
+                    .gap_2()
+                    .children(PRESET_STYLES.into_iter().map(|style| {
+                        let selected = draft.style == style;
+                        let (_, light_bg, _, dark_bg) = style_palette(style);
+                        let background = if cx.theme().is_dark() { dark_bg } else { light_bg };
+                        Button::new(format!("keyword-style-{style:?}"))
+                            .compact()
+                            .size(theme.metrics.control_height)
+                            .p(theme.metrics.gap * 0.75)
+                            .outline()
+                            .rounded(theme.control_radius)
+                            .border_color(if selected { theme.accent } else { theme.border })
+                            .tooltip(style_label(style))
                                     .accessibility_label(crate::locale::text(
                                         format!("使用{}高亮色板", style_label(style)),
                                         format!("Use {} highlight palette", style_label(style)),
@@ -1405,7 +1343,7 @@ impl PreferencesPanel {
                             .child(
                                 Button::new("keyword-style-Custom")
                                     .compact()
-                                    .h(px(36.))
+                                    .h(theme.metrics.control_height)
                                     .outline()
                                     .rounded(theme.control_radius)
                                     .label(crate::locale::text("自定义", "Custom"))
@@ -1416,8 +1354,9 @@ impl PreferencesPanel {
                                         panel.set_keyword_rule_style(TerminalKeywordHighlightStyle::Custom, window, cx);
                                     })),
                             ),
-                    ),
-            );
+                None,
+                theme,
+            ));
 
         if custom_enabled {
             let groups = [true, false].into_iter().map(|light| {
@@ -1458,21 +1397,26 @@ impl PreferencesPanel {
                         let selector = picker_id.clone();
                         let input_id = format!("keyword-color-field-{id}");
                         let input_selector = input_id.clone();
-                        let picker =
-                            if locked || pending {
-                                Button::new(format!("keyword-color-disabled-{id}"))
-                                    .outline()
-                                    .disabled(true)
-                                    .w(px(32.))
-                                    .h(px(32.))
-                                    .accessibility_label(color_label.clone())
-                                    .child(div().size(px(20.)).rounded(theme.radius_sm).bg(
-                                        field.picker.read(cx).value().unwrap_or(theme.foreground),
-                                    ))
-                                    .into_any_element()
-                            } else {
-                                field.picker_view.clone().into_any_element()
-                            };
+                        let picker = if locked || pending {
+                            Button::new(format!("keyword-color-disabled-{id}"))
+                                .outline()
+                                .disabled(true)
+                                .size(theme.metrics.control_height)
+                                .accessibility_label(color_label.clone())
+                                .child(
+                                    div()
+                                        .size(theme.metrics.icon_size)
+                                        .rounded(theme.radius_sm)
+                                        .bg(field
+                                            .picker
+                                            .read(cx)
+                                            .value()
+                                            .unwrap_or(theme.foreground)),
+                                )
+                                .into_any_element()
+                        } else {
+                            field.picker_view.clone().into_any_element()
+                        };
                         div()
                             .id(format!("keyword-color-row-{id}"))
                             .w_full()
@@ -1516,8 +1460,7 @@ impl PreferencesPanel {
                                     .custom(super::render_settings::settings_ghost_variant(
                                         theme, cx,
                                     ))
-                                    .w(px(32.))
-                                    .h(px(32.))
+                                    .size(theme.metrics.control_height)
                                     .icon(gpui_kit::assets::IconName::RotateCcw)
                                     .accessibility_label(crate::locale::text(
                                         format!("重置{color_label}"),
@@ -1635,20 +1578,14 @@ impl PreferencesPanel {
         );
 
         if let Some(error) = error {
-            editor = editor.child(
-                div()
-                    .id("keyword-editor-error")
-                    .w_full()
-                    .px(theme.metrics.panel_padding)
-                    .py(theme.metrics.gap)
-                    .bg(theme.error.opacity(0.08))
-                    .border_1()
-                    .border_color(theme.error.opacity(0.24))
-                    .text_color(theme.error)
-                    .rounded(theme.control_radius)
-                    .text_size(theme.text_xs)
-                    .child(error),
-            );
+            editor = editor.child(div().id("keyword-editor-error").w_full().child(
+                settings_inline_notice(
+                    gpui_kit::assets::IconName::TriangleAlert,
+                    error,
+                    theme.error,
+                    theme,
+                ),
+            ));
         }
 
         let delete_button = if is_new {

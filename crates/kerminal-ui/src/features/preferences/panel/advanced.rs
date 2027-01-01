@@ -650,7 +650,6 @@ impl PreferencesPanel {
         }
         self.section = PreferencesSection::Integrations;
         self.selected_navigation_target = None;
-        self.pending_navigation_search_scroll = None;
         let scroll = self.content_scroll.clone();
         window.on_next_frame(move |_, _| scroll.scroll_to_top_of_item(4));
         cx.notify();

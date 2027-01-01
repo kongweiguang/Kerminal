@@ -412,6 +412,7 @@ impl OperationsView {
                     )
                     .to_string(),
                 );
+                self.status_is_success = false;
                 cx.emit(OperationsEvent::RootConfirmationChanged);
                 cx.notify();
                 return;

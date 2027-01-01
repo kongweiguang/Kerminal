@@ -35,7 +35,33 @@ use gpui_kit::{
 };
 use kerminal_domain::operations::{ServerInfoProbeStatus, ServerInfoSnapshot};
 
+use super::{server_segment_button, server_segment_height};
+
 const PROCESS_METRIC_COLUMN_WIDTH_PX: f32 = 64.0;
+
+/// 统一构建资源卡内折叠/展开触发按钮，共用紧凑高度与次要文字层级。
+///
+/// @author kongweiguang
+fn server_expand_toggle_button(
+    id: &'static str,
+    icon: IconName,
+    label: impl Into<SharedString>,
+    centered: bool,
+    theme: ThemeTokens,
+) -> Button {
+    Button::new(id)
+        .compact()
+        .ghost()
+        .w_full()
+        .h(server_segment_height(theme))
+        .px_0()
+        .when(centered, |button| button.justify_center())
+        .when(!centered, |button| button.justify_start())
+        .icon(icon)
+        .text_size(theme.text_xs)
+        .text_color(theme.muted)
+        .label(label.into())
+}
 
 impl OperationsView {
     /// 资源页按“CPU → 内存 → 磁盘 → 网络 → GPU/NPU”分级排序；有 GPU/NPU 设备时前置展示，
@@ -214,24 +240,20 @@ impl OperationsView {
                 .open(expanded)
                 .w_full()
                 .child(
-                    Button::new("operations-server-cpu-cores-toggle")
-                        .compact()
-                        .ghost()
-                        .w_full()
-                        .h(theme.metrics.control_height - px(4.0))
-                        .px_0()
-                        .justify_start()
-                        .icon(if expanded {
+                    server_expand_toggle_button(
+                        "operations-server-cpu-cores-toggle",
+                        if expanded {
                             IconName::ChevronDown
                         } else {
                             IconName::ChevronRight
-                        })
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .label(trigger_label)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.toggle_server_cpu_cores_expanded(cx);
-                        })),
+                        },
+                        trigger_label,
+                        false,
+                        theme,
+                    )
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.toggle_server_cpu_cores_expanded(cx);
+                    })),
                 )
                 .content(cores_grid);
             cpu_body = cpu_body.child(collapsible);
@@ -369,26 +391,18 @@ impl OperationsView {
                     crate::locale::text(zh, en)
                 };
                 filter_bar = filter_bar.child(
-                    Button::new(format!("operations-server-disk-filter-{id}"))
-                        .compact()
-                        .ghost()
-                        .flex_1()
-                        .h(theme.metrics.control_height - px(4.0))
-                        .rounded(theme.radius_sm)
-                        .text_size(theme.text_xs)
-                        .line_height(relative(1.4))
-                        .toggled(is_selected)
-                        .when(is_selected, |button| {
-                            button
-                                .bg(theme.panel)
-                                .text_color(theme.foreground)
-                                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        })
-                        .when(!is_selected, |button| button.text_color(theme.muted))
-                        .label(label)
-                        .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                    server_segment_button(
+                        format!("operations-server-disk-filter-{id}"),
+                        label,
+                        is_selected,
+                        false,
+                        theme,
+                    )
+                    .on_click(cx.listener(
+                        move |view, _: &ClickEvent, _, cx| {
                             view.set_server_disk_filter(filter, cx);
-                        })),
+                        },
+                    )),
                 );
             }
             disk_body = disk_body.child(filter_bar);
@@ -511,27 +525,17 @@ impl OperationsView {
             (ServerNetworkFilter::Virtual, "虚拟", "Virtual", "virtual"),
         ] {
             let is_selected = selected_filter == filter;
-            let option = Button::new(format!("operations-server-network-filter-{id}"))
-                .compact()
-                .ghost()
-                .flex_1()
-                .h(theme.metrics.control_height - px(4.0))
-                .rounded(theme.radius_sm)
-                .text_size(theme.text_xs)
-                .line_height(relative(1.4))
-                .toggled(is_selected)
-                .when(is_selected, |button| {
-                    button
-                        .bg(theme.panel)
-                        .text_color(theme.foreground)
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                })
-                .when(!is_selected, |button| button.text_color(theme.muted))
-                .label(crate::locale::text(zh, en))
-                .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
-                    view.server_network_filter = filter;
-                    cx.notify();
-                }));
+            let option = server_segment_button(
+                format!("operations-server-network-filter-{id}"),
+                crate::locale::text(zh, en),
+                is_selected,
+                false,
+                theme,
+            )
+            .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
+                view.server_network_filter = filter;
+                cx.notify();
+            }));
             filter_control = filter_control.child(option);
         }
 
@@ -609,24 +613,20 @@ impl OperationsView {
                     )
                 };
                 network_body = network_body.child(
-                    Button::new("operations-server-net-expand-toggle")
-                        .compact()
-                        .ghost()
-                        .w_full()
-                        .h(theme.metrics.control_height - px(4.0))
-                        .px_0()
-                        .justify_center()
-                        .icon(if expanded {
+                    server_expand_toggle_button(
+                        "operations-server-net-expand-toggle",
+                        if expanded {
                             IconName::ChevronUp
                         } else {
                             IconName::ChevronDown
-                        })
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .label(toggle_label)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.toggle_server_net_expanded(cx);
-                        })),
+                        },
+                        toggle_label,
+                        true,
+                        theme,
+                    )
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.toggle_server_net_expanded(cx);
+                    })),
                 );
             }
         }
@@ -952,24 +952,20 @@ impl OperationsView {
                     )
                 };
                 rows = rows.child(
-                    Button::new("operations-server-processes-expand-toggle")
-                        .compact()
-                        .ghost()
-                        .w_full()
-                        .h(theme.metrics.control_height - px(4.0))
-                        .px_0()
-                        .justify_center()
-                        .icon(if expanded {
+                    server_expand_toggle_button(
+                        "operations-server-processes-expand-toggle",
+                        if expanded {
                             IconName::ChevronUp
                         } else {
                             IconName::ChevronDown
-                        })
-                        .text_size(theme.text_xs)
-                        .text_color(theme.muted)
-                        .label(toggle_label)
-                        .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                            view.toggle_server_processes_expanded(cx);
-                        })),
+                        },
+                        toggle_label,
+                        true,
+                        theme,
+                    )
+                    .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                        view.toggle_server_processes_expanded(cx);
+                    })),
                 );
             }
         }

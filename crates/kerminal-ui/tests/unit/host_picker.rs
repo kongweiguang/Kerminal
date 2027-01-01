@@ -128,6 +128,14 @@ fn host_picker_search_matches_identity_details_and_group_title() {
         group_id: Some("group-1".to_owned()),
     };
     let group_title = SharedString::from("Production Database Hosts");
+    let option_matches_query =
+        |opt: &HostPickerOption<()>, query: &str, title: Option<&SharedString>| {
+            let terms = query
+                .split_whitespace()
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>();
+            option_matches_terms(opt, &terms, title)
+        };
 
     assert!(option_matches_query(&option, "build", Some(&group_title)));
     assert!(option_matches_query(&option, "HOST-ID", Some(&group_title)));

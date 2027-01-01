@@ -129,6 +129,299 @@ impl OperationsView {
         self.busy = false;
     }
 
+    /// 统一写入错误/待核验提示并清除成功样式标志，防止前次成功状态污染本次失败提示。
+    ///
+    /// @author kongweiguang
+    fn set_error_status(&mut self, message: impl Into<String>) {
+        self.status = Some(message.into());
+        self.status_is_success = false;
+    }
+
+    /// 统一编排容器/Compose 变更任务生命周期：共用取消令牌、脏目标登记、回执收敛与写后刷新。
+    ///
+    /// @author kongweiguang
+    fn spawn_container_mutation<T, F, Fut, M>(
+        &mut self,
+        operation: ContainerOperation,
+        target_host: Option<HostId>,
+        target_runtime: ContainerRuntime,
+        run: F,
+        map_outcome: M,
+        cx: &mut Context<Self>,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(
+                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                CancellationToken,
+            ) -> Fut
+            + Send
+            + 'static,
+        Fut: std::future::Future<Output = Result<T, AppError>> + Send + 'static,
+        M: FnOnce(Result<T, AppError>, bool) -> ContainerOperationOutcome + 'static,
+    {
+        self.busy = true;
+        let request_cancellation = self.begin_operation_mutation();
+        let cancellation_status = request_cancellation.clone();
+        let operations = self.operations.clone();
+        let executor = self.executor.clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .run_cancellable(request_cancellation, move |cancel| run(operations, cancel))
+                .await;
+            let cancellation_requested = cancellation_status.is_cancelled();
+            cx.update(|app| {
+                let _ = this.update(app, |view, cx| {
+                    view.finish_operation_mutation();
+                    let current_host = view.host_target.clone();
+                    let current_runtime = view.runtime;
+                    let target_is_current = view.dirty_targets.container_mutation_completed(
+                        target_host.clone(),
+                        target_runtime,
+                        &current_host,
+                        current_runtime,
+                    );
+                    let outcome = map_outcome(result, cancellation_requested);
+                    view.container_mutations.complete(&operation, outcome);
+                    view.refresh_container_after_mutation(
+                        target_is_current,
+                        target_host,
+                        target_runtime,
+                        cx,
+                    );
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 统一编排 tmux 写操作生命周期：冻结完整目标与视图代次，回执按目标归属投递或有界暂存。
+    ///
+    /// @author kongweiguang
+    fn spawn_tmux_mutation<T, F, Fut, A>(
+        &mut self,
+        frozen_target: TmuxTarget,
+        identity: TmuxMutationIdentity,
+        run: F,
+        apply_result: A,
+        cx: &mut Context<Self>,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(
+                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                TmuxTarget,
+                CancellationToken,
+            ) -> Fut
+            + Send
+            + 'static,
+        Fut: std::future::Future<Output = Result<T, AppError>> + Send + 'static,
+        A: FnOnce(
+                &mut Self,
+                &Result<T, AppError>,
+                bool,
+                bool,
+                &mut Context<Self>,
+            ) -> Option<String>
+            + 'static,
+    {
+        self.busy = true;
+        let request_cancellation = self.begin_operation_mutation();
+        let cancellation_status = request_cancellation.clone();
+        let task_target = frozen_target.clone();
+        let tmux_view_generation = self.tmux_view_generation;
+        let operations = self.operations.clone();
+        let executor = self.executor.clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .run_cancellable(request_cancellation, move |cancel| {
+                    run(operations, task_target, cancel)
+                })
+                .await;
+            let cancellation_requested = cancellation_status.is_cancelled();
+            cx.update(|app| {
+                let _ = this.update(app, |view, cx| {
+                    view.finish_operation_mutation();
+                    let current_target = view.tmux_target();
+                    let current_view_generation = view.tmux_view_generation;
+                    let disposition = view.dirty_targets.tmux_mutation_completed(
+                        frozen_target.clone(),
+                        &current_target,
+                        tmux_view_generation,
+                        current_view_generation,
+                    );
+                    let receipt = apply_result(
+                        view,
+                        &result,
+                        cancellation_requested,
+                        disposition.update_current_view,
+                        cx,
+                    );
+                    view.apply_tmux_mutation_receipt(&frozen_target, identity, receipt);
+                    if disposition.refresh_current_target {
+                        view.load_tmux(cx);
+                    }
+                });
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 统一编排容器详情/日志/资源只读请求：共用宿主代次、面板上下文、请求票据与取消收尾。
+    ///
+    /// @author kongweiguang
+    fn spawn_container_detail_read<T, F, Fut, A>(
+        &mut self,
+        ticket: super::state::LatestRequestTicket,
+        is_inspect: bool,
+        run: F,
+        apply_result: A,
+        cx: &mut Context<Self>,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(
+                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                CancellationToken,
+            ) -> Fut
+            + Send
+            + 'static,
+        Fut: std::future::Future<Output = kerminal_application::AppResult<T>> + Send + 'static,
+        A: FnOnce(&mut Self, kerminal_application::AppResult<Option<T>>) + 'static,
+    {
+        let host_generation = self.target_generation;
+        let container_generation = self.container_generation;
+        let panel_context = self.container_panel_context.clone();
+        let operation_cancellation = ticket.cancellation.clone();
+        let operations = self.operations.clone();
+        let executor = self.executor.clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .run(move |app_cancel| {
+                    run_cancellable_request(app_cancel, operation_cancellation, move |cancel| {
+                        run(operations, cancel)
+                    })
+                })
+                .await;
+            cx.update(|app| {
+                let _ = this.update(app, |view, cx| {
+                    let request_state = if is_inspect {
+                        &mut view.container_inspect_request
+                    } else {
+                        &mut view.container_output_request
+                    };
+                    if view.target_generation != host_generation
+                        || view.container_generation != container_generation
+                        || !super::container_panel::same_read_context_scope(
+                            view.container_panel_context.as_ref(),
+                            panel_context.as_ref(),
+                        )
+                        || !request_state.is_current(&ticket)
+                    {
+                        return;
+                    }
+                    request_state.complete(&ticket);
+                    apply_result(view, result);
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 统一编排 tmux 窗口/分屏只读请求：共用 `tmux_details.generation` 门禁、取消令牌与错误收尾。
+    ///
+    /// @author kongweiguang
+    fn spawn_tmux_detail_read<T, F, Fut, A>(
+        &mut self,
+        generation: u64,
+        cancellation: CancellationToken,
+        run: F,
+        apply_result: A,
+        cx: &mut Context<Self>,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(
+                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                TmuxTarget,
+                CancellationToken,
+            ) -> Fut
+            + Send
+            + 'static,
+        Fut: std::future::Future<Output = kerminal_application::AppResult<T>> + Send + 'static,
+        A: FnOnce(&mut Self, kerminal_application::AppResult<Option<T>>) + 'static,
+    {
+        let target = self.tmux_target();
+        let operations = self.operations.clone();
+        let executor = self.executor.clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .run(move |app_cancel| {
+                    run_cancellable_request(app_cancel, cancellation, move |cancel| {
+                        run(operations, target, cancel)
+                    })
+                })
+                .await;
+            cx.update(|app| {
+                let _ = this.update(app, |view, cx| {
+                    if view.tmux_details.generation != generation {
+                        return;
+                    }
+                    view.tmux_details.cancellation = None;
+                    apply_result(view, result);
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 统一编排端口转发启停/重试/删除操作：共享取消令牌、错误样式重置与写后列表刷新。
+    ///
+    /// @author kongweiguang
+    fn spawn_forward_action<T, F, Fut, M>(&mut self, run: F, map_outcome: M, cx: &mut Context<Self>)
+    where
+        T: Send + 'static,
+        F: FnOnce(
+                std::sync::Arc<kerminal_application::operations::OperationsService>,
+                CancellationToken,
+            ) -> Fut
+            + Send
+            + 'static,
+        Fut: std::future::Future<Output = Result<T, AppError>> + Send + 'static,
+        M: FnOnce(Result<T, AppError>, bool) -> Result<String, String> + 'static,
+    {
+        self.busy = true;
+        let cancellation = self.begin_operation_mutation();
+        let target_generation = self.target_generation;
+        let cancellation_status = cancellation.clone();
+        let operations = self.operations.clone();
+        let executor = self.executor.clone();
+        cx.spawn(async move |this, cx| {
+            let result = executor
+                .run_cancellable(cancellation, move |cancel| run(operations, cancel))
+                .await;
+            let cancellation_requested = cancellation_status.is_cancelled();
+            cx.update(|app| {
+                let _ = this.update(app, |view, cx| {
+                    view.finish_operation_mutation();
+                    match map_outcome(result, cancellation_requested) {
+                        Ok(message) => view.set_forward_success_notice(message),
+                        Err(message) => {
+                            view.set_error_status(message.clone());
+                            view.notify_forward_error(message, target_generation, cx);
+                        }
+                    }
+                    view.load_forwards(cx);
+                });
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// 常规成功由列表行状态直接体现，不再在底部或正文插入常驻成功卡片挤动布局。
     ///
     /// @author kongweiguang
@@ -1065,53 +1358,26 @@ impl OperationsView {
         if !self.container_mutations.begin(operation.clone()) {
             return;
         }
-        self.busy = true;
-        let request_cancellation = self.begin_operation_mutation();
-        let cancellation_status = request_cancellation.clone();
         let target_host = target.host_id.clone();
         let target_runtime = target.runtime;
         self.container_delete_confirmation = None;
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run_cancellable(request_cancellation, move |cancel| async move {
-                    operations
-                        .containers
-                        .mutate_with_force(target, action, force, cancel)
-                        .await
-                })
-                .await;
-            let cancellation_requested = cancellation_status.is_cancelled();
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.finish_operation_mutation();
-                    let current_host = view.host_target.clone();
-                    let current_runtime = view.runtime;
-                    let target_is_current = view.dirty_targets.container_mutation_completed(
-                        target_host.clone(),
-                        target_runtime,
-                        &current_host,
-                        current_runtime,
-                    );
-                    let outcome = match result {
-                        Ok(receipt) if receipt.applied => ContainerOperationOutcome::Applied,
-                        Ok(_) => ContainerOperationOutcome::NoChange,
-                        Err(error) => container_operation_error(error, cancellation_requested),
-                    };
-                    view.container_mutations.complete(&operation, outcome);
-                    view.refresh_container_after_mutation(
-                        target_is_current,
-                        target_host,
-                        target_runtime,
-                        cx,
-                    );
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+        self.spawn_container_mutation(
+            operation,
+            target_host,
+            target_runtime,
+            move |operations, cancel| async move {
+                operations
+                    .containers
+                    .mutate_with_force(target, action, force, cancel)
+                    .await
+            },
+            |result, cancellation_requested| match result {
+                Ok(receipt) if receipt.applied => ContainerOperationOutcome::Applied,
+                Ok(_) => ContainerOperationOutcome::NoChange,
+                Err(error) => container_operation_error(error, cancellation_requested),
+            },
+            cx,
+        );
     }
 
     /// inspect 按容器身份保存最后成功投影；刷新、失败或隐藏取消时保留可辨识的数据。
@@ -1121,66 +1387,35 @@ impl OperationsView {
         if !self.active || !self.container_read_allowed(&target) {
             return;
         }
-        let host_generation = self.target_generation;
-        let container_generation = self.container_generation;
-        let panel_context = self.container_panel_context.clone();
         let detail_target = target.clone();
         let ticket = self.container_inspect_request.begin();
-        let operation_cancellation = ticket.cancellation.clone();
-        let completed_ticket = ticket.clone();
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
         self.container_inspect.begin(detail_target.clone());
-        cx.spawn(async move |this, cx| {
-            let result =
-                executor
-                    .run(move |app_cancel| {
-                        run_cancellable_request(
-                            app_cancel,
-                            operation_cancellation,
-                            move |cancel| async move {
-                                operations.containers.inspect(target, cancel).await
-                            },
+        self.spawn_container_detail_read(
+            ticket,
+            true,
+            move |operations, cancel| async move {
+                operations.containers.inspect(target, cancel).await
+            },
+            move |view, result| match result {
+                Ok(Some(details)) => {
+                    view.container_inspect.complete(&detail_target, Ok(details));
+                }
+                Ok(None) => {
+                    view.container_inspect.cancel(
+                        crate::locale::text(
+                            "读取已取消，可再次点击“概览”重试。",
+                            "Read cancelled; click Overview to retry.",
                         )
-                    })
-                    .await;
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    if view.target_generation != host_generation
-                        || view.container_generation != container_generation
-                        || !super::container_panel::same_read_context_scope(
-                            view.container_panel_context.as_ref(),
-                            panel_context.as_ref(),
-                        )
-                        || !view.container_inspect_request.is_current(&completed_ticket)
-                    {
-                        return;
-                    }
-                    view.container_inspect_request.complete(&completed_ticket);
-                    match result {
-                        Ok(Some(details)) => {
-                            view.container_inspect.complete(&detail_target, Ok(details));
-                        }
-                        Ok(None) => {
-                            view.container_inspect.cancel(
-                                crate::locale::text(
-                                    "读取已取消，可再次点击“概览”重试。",
-                                    "Read cancelled; click Overview to retry.",
-                                )
-                                .to_string(),
-                            );
-                        }
-                        Err(error) => {
-                            view.container_inspect
-                                .complete(&detail_target, Err(error.public_message().to_owned()));
-                        }
-                    }
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+                        .to_string(),
+                    );
+                }
+                Err(error) => {
+                    view.container_inspect
+                        .complete(&detail_target, Err(error.public_message().to_owned()));
+                }
+            },
+            cx,
+        );
     }
 
     /// 日志和 stats 按精确容器与查询类型保留最近快照，防止切换类型时展示错对象。
@@ -1210,9 +1445,6 @@ impl OperationsView {
             },
             container_output_target_label(&target, name),
         ));
-        let host_generation = self.target_generation;
-        let container_generation = self.container_generation;
-        let panel_context = self.container_panel_context.clone();
         let output_target = super::ContainerOutputTarget {
             target: target.clone(),
             kind: if logs {
@@ -1222,84 +1454,51 @@ impl OperationsView {
             },
         };
         let ticket = self.container_output_request.begin();
-        let operation_cancellation = ticket.cancellation.clone();
-        let completed_ticket = ticket.clone();
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
         self.container_output.begin(output_target.clone());
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run(move |app_cancel| {
-                    run_cancellable_request(
-                        app_cancel,
-                        operation_cancellation,
-                        move |cancel| async move {
-                            if logs {
-                                let output: ContainerLogs =
-                                    operations.containers.logs(target, 200, cancel).await?;
-                                let truncation = if output.truncated {
-                                    crate::locale::text(
-                                        "\n（日志输出已截断）",
-                                        "\n(Log output truncated)",
-                                    )
-                                    .to_string()
-                                } else {
-                                    String::new()
-                                };
-                                Ok(super::ContainerOutputData::Logs(
-                                    super::render::bounded_text(
-                                        &format!(
-                                            "{}\n{}{}",
-                                            output.stdout, output.stderr, truncation
-                                        ),
-                                        24_000,
-                                    ),
-                                ))
-                            } else {
-                                let stats = operations.containers.stats(target, cancel).await?;
-                                Ok(super::ContainerOutputData::Stats(stats))
-                            }
-                        },
-                    )
-                })
-                .await;
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    if view.target_generation != host_generation
-                        || view.container_generation != container_generation
-                        || !super::container_panel::same_read_context_scope(
-                            view.container_panel_context.as_ref(),
-                            panel_context.as_ref(),
+        self.spawn_container_detail_read(
+            ticket,
+            false,
+            move |operations, cancel| async move {
+                if logs {
+                    let output: ContainerLogs =
+                        operations.containers.logs(target, 200, cancel).await?;
+                    let truncation = if output.truncated {
+                        crate::locale::text("\n（日志输出已截断）", "\n(Log output truncated)")
+                            .to_string()
+                    } else {
+                        String::new()
+                    };
+                    Ok(super::ContainerOutputData::Logs(
+                        super::render::bounded_text(
+                            &format!("{}\n{}{}", output.stdout, output.stderr, truncation),
+                            24_000,
+                        ),
+                    ))
+                } else {
+                    let stats = operations.containers.stats(target, cancel).await?;
+                    Ok(super::ContainerOutputData::Stats(stats))
+                }
+            },
+            move |view, result| match result {
+                Ok(Some(details)) => {
+                    view.container_output.complete(&output_target, Ok(details));
+                }
+                Ok(None) => {
+                    view.container_output.cancel(
+                        crate::locale::text(
+                            "读取已取消，可再次点击日志或资源按钮重试。",
+                            "Read cancelled; click Logs or Resources to retry.",
                         )
-                        || !view.container_output_request.is_current(&completed_ticket)
-                    {
-                        return;
-                    }
-                    view.container_output_request.complete(&completed_ticket);
-                    match result {
-                        Ok(Some(details)) => {
-                            view.container_output.complete(&output_target, Ok(details));
-                        }
-                        Ok(None) => {
-                            view.container_output.cancel(
-                                crate::locale::text(
-                                    "读取已取消，可再次点击日志或资源按钮重试。",
-                                    "Read cancelled; click Logs or Resources to retry.",
-                                )
-                                .to_string(),
-                            );
-                        }
-                        Err(error) => {
-                            view.container_output
-                                .complete(&output_target, Err(error.public_message().to_owned()));
-                        }
-                    }
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+                        .to_string(),
+                    );
+                }
+                Err(error) => {
+                    view.container_output
+                        .complete(&output_target, Err(error.public_message().to_owned()));
+                }
+            },
+            cx,
+        );
     }
 
     /// 按钮/分页读取在容器面板中先发事件，由 Root 刷新 pane/session 身份后再提交读取。
@@ -1345,57 +1544,29 @@ impl OperationsView {
         if !self.container_mutations.begin(operation.clone()) {
             return;
         }
-        self.busy = true;
-        let request_cancellation = self.begin_operation_mutation();
-        let cancellation_status = request_cancellation.clone();
         let target_host = target.host_id.clone();
         let target_runtime = target.runtime;
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run_cancellable(request_cancellation, move |cancel| async move {
-                    operations
-                        .containers
-                        .compose_action(target, action, cancel)
-                        .await
-                })
-                .await;
-            let cancellation_requested = cancellation_status.is_cancelled();
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.finish_operation_mutation();
-                    let current_host = view.host_target.clone();
-                    let current_runtime = view.runtime;
-                    let target_is_current = view.dirty_targets.container_mutation_completed(
-                        target_host.clone(),
-                        target_runtime,
-                        &current_host,
-                        current_runtime,
-                    );
-                    let outcome = match result {
-                        Ok(_) => ContainerOperationOutcome::Applied,
-                        Err(error) => container_operation_error(error, cancellation_requested),
-                    };
-                    view.container_mutations.complete(&operation, outcome);
-                    view.refresh_container_after_mutation(
-                        target_is_current,
-                        target_host,
-                        target_runtime,
-                        cx,
-                    );
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+        self.spawn_container_mutation(
+            operation,
+            target_host,
+            target_runtime,
+            move |operations, cancel| async move {
+                operations
+                    .containers
+                    .compose_action(target, action, cancel)
+                    .await
+            },
+            |result, cancellation_requested| match result {
+                Ok(_) => ContainerOperationOutcome::Applied,
+                Err(error) => container_operation_error(error, cancellation_requested),
+            },
+            cx,
+        );
     }
 
     /// 在中央只读文件标签页中打开 Compose 配置文件；Root 保持 `WorkspaceFileAccess::Readonly` 策略。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-D Compose YAML 只读标签页入口消费")]
     pub(super) fn request_compose_config(
         &mut self,
         host_id: Option<kerminal_domain::identity::HostId>,
@@ -1439,7 +1610,6 @@ impl OperationsView {
     /// 请求在共享文件面板中打开指定容器文件系统目录；仅对当前有效且可读的容器目标放行。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-D 容器面板文件入口消费")]
     pub(super) fn request_open_container_files(
         &mut self,
         target: ContainerTarget,
@@ -1475,25 +1645,19 @@ impl OperationsView {
             return;
         }
         if item.kind == super::TmuxQuickrefKind::Shortcut && !self.tmux_detach_ready() {
-            self.status = Some(
-                crate::locale::text(
-                    "当前终端未连接 tmux 会话，不能发送 tmux 快捷键。",
-                    "The active terminal is not attached to a tmux session; tmux shortcuts cannot be sent.",
-                )
-                .to_string(),
-            );
+            self.set_error_status(crate::locale::text(
+                "当前终端未连接 tmux 会话，不能发送 tmux 快捷键。",
+                "The active terminal is not attached to a tmux session; tmux shortcuts cannot be sent.",
+            ));
             cx.notify();
             return;
         }
         let session_id = self.tmux_current_session_id.clone().unwrap_or_default();
         let Some(binding) = self.tmux_quickref_binding.clone() else {
-            self.status = Some(
-                crate::locale::text(
-                    "没有已确认的 tmux 终端目标；可以复制内容后自行粘贴。",
-                    "No confirmed tmux pane is available; copy the item and paste it yourself.",
-                )
-                .to_string(),
-            );
+            self.set_error_status(crate::locale::text(
+                "没有已确认的 tmux 终端目标；可以复制内容后自行粘贴。",
+                "No confirmed tmux pane is available; copy the item and paste it yourself.",
+            ));
             cx.notify();
             return;
         };
@@ -1633,62 +1797,37 @@ impl OperationsView {
             cx.notify();
             return;
         }
-        self.busy = true;
-        let request_cancellation = self.begin_operation_mutation();
-        let cancellation_status = request_cancellation.clone();
-        let target = self.tmux_target();
         let working_directory = resolve_tmux_create_working_directory(
             &working_directory,
             frozen_working_directory.as_deref(),
         );
-        let request = TmuxCreateRequest {
-            target,
-            name,
-            working_directory,
-        };
         // 写入回执归属打开表单时冻结的完整 tmux 查询目标，而不是完成时的 host 投影。
-        let frozen_target = request.target.clone();
-        let tmux_view_generation = self.tmux_view_generation;
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run_cancellable(request_cancellation, move |cancel| async move {
-                    operations.tmux.create_session(request, cancel).await
-                })
-                .await;
-            let cancellation_requested = cancellation_status.is_cancelled();
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.finish_operation_mutation();
-                    let current_target = view.tmux_target();
-                    let current_view_generation = view.tmux_view_generation;
-                    let disposition = view.dirty_targets.tmux_mutation_completed(
-                        frozen_target.clone(),
-                        &current_target,
-                        tmux_view_generation,
-                        current_view_generation,
-                    );
-                    if disposition.update_current_view && result.is_ok() {
-                        view.clear_tmux_dialog();
-                        cx.emit(OperationsEvent::RootConfirmationChanged);
-                    }
-                    // 反馈按冻结的完整目标投递：当前同目标立即显示，其它目标有界暂存，
-                    // 不因 pane 换焦点或隐藏而丢失失败、取消和未知结果。紧凑成功返回
-                    // None 也必须保留旧代码的清 status 语义，避免取消等待提示残留。
-                    view.apply_tmux_mutation_receipt(
-                        &frozen_target,
-                        TmuxMutationIdentity::Create,
-                        tmux_mutation_feedback(result, cancellation_requested, view.compact_layout),
-                    );
-                    if disposition.refresh_current_target {
-                        view.load_tmux(cx);
-                    }
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+        let frozen_target = self.tmux_target();
+        self.spawn_tmux_mutation(
+            frozen_target,
+            TmuxMutationIdentity::Create,
+            move |operations, target, cancel| async move {
+                operations
+                    .tmux
+                    .create_session(
+                        TmuxCreateRequest {
+                            target,
+                            name,
+                            working_directory,
+                        },
+                        cancel,
+                    )
+                    .await
+            },
+            |view, result, cancellation_requested, update_current_view, cx| {
+                if update_current_view && result.is_ok() {
+                    view.clear_tmux_dialog();
+                    cx.emit(OperationsEvent::RootConfirmationChanged);
+                }
+                tmux_mutation_feedback(result, cancellation_requested, view.compact_layout)
+            },
+            cx,
+        );
     }
 
     /// 同一 session 重试保留已有窗口、pane 和 capture 快照；切换 session 才清空旧目标数据。
@@ -1722,59 +1861,50 @@ impl OperationsView {
         self.tmux_details.windows_error = None;
         let cancellation = CancellationToken::new();
         self.tmux_details.cancellation = Some(cancellation.clone());
-        let target = self.tmux_target();
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run(move |app_cancel| {
-                    run_cancellable_request(app_cancel, cancellation, move |cancel| async move {
-                        operations.tmux.list_windows(target, session_id, cancel).await
-                    })
-                })
-                .await;
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    if view.tmux_details.generation != generation {
-                        return;
-                    }
-                    view.tmux_details.windows_loading = false;
-                    view.tmux_details.cancellation = None;
-                    match result {
-                        Ok(Some(windows)) => {
-                            let selected_window_exists = view
-                                .tmux_details
-                                .pane_target_window_id
-                                .as_ref()
-                                .is_none_or(|target_id| windows.iter().any(|window| &window.id == target_id));
-                            if !selected_window_exists {
-                                view.tmux_details.pane_target_window_id = None;
-                                view.tmux_details.panes = None;
-                                view.tmux_details.panes_error = None;
-                                view.tmux_details.capture_target_pane_id = None;
-                                view.tmux_details.capture = None;
-                                view.tmux_details.capture_error = None;
-                            }
-                            view.tmux_details.windows = Some(windows);
-                            view.tmux_details.windows_error = None;
+        self.spawn_tmux_detail_read(
+            generation,
+            cancellation,
+            move |operations, target, cancel| async move {
+                operations.tmux.list_windows(target, session_id, cancel).await
+            },
+            |view, result| {
+                view.tmux_details.windows_loading = false;
+                match result {
+                    Ok(Some(windows)) => {
+                        let selected_window_exists = view
+                            .tmux_details
+                            .pane_target_window_id
+                            .as_ref()
+                            .is_none_or(|target_id| {
+                                windows.iter().any(|window| &window.id == target_id)
+                            });
+                        if !selected_window_exists {
+                            view.tmux_details.pane_target_window_id = None;
+                            view.tmux_details.panes = None;
+                            view.tmux_details.panes_error = None;
+                            view.tmux_details.capture_target_pane_id = None;
+                            view.tmux_details.capture = None;
+                            view.tmux_details.capture_error = None;
                         }
-                        Ok(None) => {
-                            view.tmux_details.windows_error = Some(crate::locale::text(
+                        view.tmux_details.windows = Some(windows);
+                        view.tmux_details.windows_error = None;
+                    }
+                    Ok(None) => {
+                        view.tmux_details.windows_error = Some(
+                            crate::locale::text(
                                 "读取已取消，可再次点击当前 session 的“窗口 / 分屏”重试。",
                                 "Read cancelled; click this session's Windows / panes action to retry.",
-                            ).to_string());
-                        }
-                        Err(error) => {
-                            view.tmux_details.windows_error =
-                                Some(error.public_message().to_owned());
-                        }
+                            )
+                            .to_string(),
+                        );
                     }
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+                    Err(error) => {
+                        view.tmux_details.windows_error = Some(error.public_message().to_owned());
+                    }
+                }
+            },
+            cx,
+        );
     }
 
     /// 同一窗口重试保留上次 pane/capture；窗口改变时清空旧快照并绑定新的窗口 ID。
@@ -1802,59 +1932,44 @@ impl OperationsView {
         self.tmux_details.panes_loading = true;
         self.tmux_details.panes_error = None;
         self.tmux_details.capture_loading = false;
-        let target = self.tmux_target();
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run(move |app_cancel| {
-                    run_cancellable_request(app_cancel, cancellation, move |cancel| async move {
-                        operations.tmux.list_panes(target, target_id, cancel).await
-                    })
-                })
-                .await;
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    if view.tmux_details.generation != generation {
-                        return;
+        self.spawn_tmux_detail_read(
+            generation,
+            cancellation,
+            move |operations, target, cancel| async move {
+                operations.tmux.list_panes(target, target_id, cancel).await
+            },
+            |view, result| {
+                view.tmux_details.panes_loading = false;
+                match result {
+                    Ok(Some(panes)) => {
+                        let selected_pane_exists = view
+                            .tmux_details
+                            .capture_target_pane_id
+                            .as_ref()
+                            .is_none_or(|target_id| panes.iter().any(|pane| &pane.id == target_id));
+                        if !selected_pane_exists {
+                            view.tmux_details.capture_target_pane_id = None;
+                            view.tmux_details.capture = None;
+                            view.tmux_details.capture_error = None;
+                        }
+                        view.tmux_details.panes = Some(panes);
                     }
-                    view.tmux_details.panes_loading = false;
-                    view.tmux_details.cancellation = None;
-                    match result {
-                        Ok(Some(panes)) => {
-                            let selected_pane_exists = view
-                                .tmux_details
-                                .capture_target_pane_id
-                                .as_ref()
-                                .is_none_or(|target_id| {
-                                    panes.iter().any(|pane| &pane.id == target_id)
-                                });
-                            if !selected_pane_exists {
-                                view.tmux_details.capture_target_pane_id = None;
-                                view.tmux_details.capture = None;
-                                view.tmux_details.capture_error = None;
-                            }
-                            view.tmux_details.panes = Some(panes);
-                        }
-                        Ok(None) => {
-                            view.tmux_details.panes_error = Some(
-                                crate::locale::text(
-                                    "分屏读取已取消，可再次点击当前窗口重试。",
-                                    "Pane list cancelled; click the current window to retry.",
-                                )
-                                .to_string(),
-                            );
-                        }
-                        Err(error) => {
-                            view.tmux_details.panes_error = Some(error.public_message().to_owned())
-                        }
+                    Ok(None) => {
+                        view.tmux_details.panes_error = Some(
+                            crate::locale::text(
+                                "分屏读取已取消，可再次点击当前窗口重试。",
+                                "Pane list cancelled; click the current window to retry.",
+                            )
+                            .to_string(),
+                        );
                     }
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+                    Err(error) => {
+                        view.tmux_details.panes_error = Some(error.public_message().to_owned());
+                    }
+                }
+            },
+            cx,
+        );
     }
 
     /// Capture 不自动补发；同一 pane 刷新时保留上次结果，切换 pane 才移除旧输出。
@@ -1948,60 +2063,31 @@ impl OperationsView {
             cx.notify();
             return;
         }
-        self.busy = true;
-        let request_cancellation = self.begin_operation_mutation();
-        let cancellation_status = request_cancellation.clone();
+        let frozen_target = self.tmux_target();
         let renamed_session_id = session_id.clone();
-        let target = self.tmux_target();
-        let frozen_target = target.clone();
-        let tmux_view_generation = self.tmux_view_generation;
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run_cancellable(request_cancellation, move |cancel| async move {
-                    operations
-                        .tmux
-                        .rename_session(target, session_id, name, cancel)
-                        .await
-                })
-                .await;
-            let cancellation_requested = cancellation_status.is_cancelled();
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.finish_operation_mutation();
-                    let current_target = view.tmux_target();
-                    let current_view_generation = view.tmux_view_generation;
-                    let disposition = view.dirty_targets.tmux_mutation_completed(
-                        frozen_target.clone(),
-                        &current_target,
-                        tmux_view_generation,
-                        current_view_generation,
-                    );
-                    if disposition.update_current_view
-                        && result.is_ok()
-                        && view.tmux_rename_target.as_deref() == Some(renamed_session_id.as_str())
-                    {
-                        view.clear_tmux_dialog();
-                        cx.emit(OperationsEvent::RootConfirmationChanged);
-                    }
-                    // 改名反馈同样绑定冻结目标和会话身份，换 pane 或离开目标都不静默丢弃；
-                    // 紧凑成功为 None 时仍按旧语义清当前 status，不让取消等待提示残留。
-                    view.apply_tmux_mutation_receipt(
-                        &frozen_target,
-                        TmuxMutationIdentity::Rename {
-                            session_id: renamed_session_id.clone(),
-                        },
-                        tmux_mutation_feedback(result, cancellation_requested, view.compact_layout),
-                    );
-                    if disposition.refresh_current_target {
-                        view.load_tmux(cx);
-                    }
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+        self.spawn_tmux_mutation(
+            frozen_target,
+            TmuxMutationIdentity::Rename {
+                session_id: renamed_session_id.clone(),
+            },
+            move |operations, target, cancel| async move {
+                operations
+                    .tmux
+                    .rename_session(target, session_id, name, cancel)
+                    .await
+            },
+            move |view, result, cancellation_requested, update_current_view, cx| {
+                if update_current_view
+                    && result.is_ok()
+                    && view.tmux_rename_target.as_deref() == Some(renamed_session_id.as_str())
+                {
+                    view.clear_tmux_dialog();
+                    cx.emit(OperationsEvent::RootConfirmationChanged);
+                }
+                tmux_mutation_feedback(result, cancellation_requested, view.compact_layout)
+            },
+            cx,
+        );
     }
 
     /// kill 复核冻结的完整目标与会话身份；失败保留确认，回读期间禁重复提交。
@@ -2016,13 +2102,8 @@ impl OperationsView {
         {
             return;
         }
-        self.busy = true;
-        let request_cancellation = self.begin_operation_mutation();
-        let cancellation_status = request_cancellation.clone();
-        let target = self.tmux_target();
-        let frozen_target = target.clone();
+        let frozen_target = self.tmux_target();
         let killed_session_id = session_id.clone();
-        let tmux_view_generation = self.tmux_view_generation;
         // 换 pane 时回执不能写新视图，但已确认删除的旧详情仍需清理；冻结最小身份门禁，
         // 只清提交时展示的原会话，不碰新 pane 的 status、确认或后续选择。
         let killed_detail_guard = TmuxKilledDetailGuard::freeze(
@@ -2031,86 +2112,58 @@ impl OperationsView {
             &self.tmux_details,
             self.tmux_dialog_session.as_ref(),
         );
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run_cancellable(request_cancellation, move |cancel| async move {
-                    operations
-                        .tmux
-                        .kill_session(target, session_id, cancel)
-                        .await
-                })
-                .await;
-            let cancellation_requested = cancellation_status.is_cancelled();
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.finish_operation_mutation();
-                    let current_target = view.tmux_target();
-                    let current_view_generation = view.tmux_view_generation;
-                    let disposition = view.dirty_targets.tmux_mutation_completed(
-                        frozen_target.clone(),
-                        &current_target,
-                        tmux_view_generation,
-                        current_view_generation,
-                    );
-                    let killed = matches!(&result, Ok(true));
-                    // 已确认删除时，即使换 pane 抑制了状态回执，也可在身份仍可核对时
-                    // 清掉原会话的旧详情；列表刷新失败后不能再向用户展示其窗口/capture。
-                    let confirmed_killed_details =
-                        killed_detail_guard.as_ref().is_some_and(|guard| {
-                            guard.can_clear(
-                                killed,
-                                &view.tmux_target(),
-                                view.target_generation,
-                                &view.tmux_details,
-                                view.tmux
-                                    .data()
-                                    .map(|snapshot| snapshot.sessions.as_slice())
-                                    .unwrap_or(&[]),
-                            )
-                        });
-                    if disposition.update_current_view && result.is_ok() {
-                        view.clear_tmux_dialog();
-                        cx.emit(OperationsEvent::RootConfirmationChanged);
-                    }
-                    // kill 的成功、已不存在、失败与取消都要有归属：当前同目标立即显示，
-                    // 已离开的目标暂存一次，避免换 pane 后提示随代次抑制一起消失。
-                    // 紧凑成功为 None 时仍按旧语义清当前 status，让取消等待提示随真实
-                    // 成功回执一起消失，而不是永久残留与终态矛盾。
-                    let kill_receipt = match &result {
-                        Ok(true) if view.compact_layout => None,
-                        Ok(killed) => Some(kill_session_result_message(Ok(*killed))),
-                        Err(error) => Some(mutation_error_message(
-                            error.clone(),
-                            cancellation_requested,
-                        )),
-                    };
-                    view.apply_tmux_mutation_receipt(
-                        &frozen_target,
-                        TmuxMutationIdentity::Kill {
-                            session_id: killed_session_id.clone(),
-                        },
-                        kill_receipt,
-                    );
-                    if confirmed_killed_details {
-                        // 只重置经身份门禁确认的旧会话详情；新 pane 的状态、确认、当前
-                        // 选择与会话列表保持原样，快速重选或同 ID 新会话走保守保留。
-                        view.tmux_details.cancel_pending_reads();
-                        let generation = view.tmux_details.generation.wrapping_add(1).max(1);
-                        view.tmux_details = TmuxDetailState {
-                            generation,
-                            ..TmuxDetailState::default()
-                        };
-                    }
-                    if disposition.refresh_current_target {
-                        view.load_tmux(cx);
-                    }
+        self.spawn_tmux_mutation(
+            frozen_target,
+            TmuxMutationIdentity::Kill {
+                session_id: killed_session_id,
+            },
+            move |operations, target, cancel| async move {
+                operations
+                    .tmux
+                    .kill_session(target, session_id, cancel)
+                    .await
+            },
+            move |view, result, cancellation_requested, update_current_view, cx| {
+                let killed = matches!(result, Ok(true));
+                // 已确认删除时，即使换 pane 抑制了状态回执，也可在身份仍可核对时
+                // 清掉原会话的旧详情；列表刷新失败后不能再向用户展示其窗口/capture。
+                let confirmed_killed_details = killed_detail_guard.as_ref().is_some_and(|guard| {
+                    guard.can_clear(
+                        killed,
+                        &view.tmux_target(),
+                        view.target_generation,
+                        &view.tmux_details,
+                        view.tmux
+                            .data()
+                            .map(|snapshot| snapshot.sessions.as_slice())
+                            .unwrap_or(&[]),
+                    )
                 });
-            });
-        })
-        .detach();
-        cx.notify();
+                if update_current_view && result.is_ok() {
+                    view.clear_tmux_dialog();
+                    cx.emit(OperationsEvent::RootConfirmationChanged);
+                }
+                if confirmed_killed_details {
+                    // 只重置经身份门禁确认的旧会话详情；新 pane 的状态、确认、当前
+                    // 选择与会话列表保持原样，快速重选或同 ID 新会话走保守保留。
+                    view.tmux_details.cancel_pending_reads();
+                    let generation = view.tmux_details.generation.wrapping_add(1).max(1);
+                    view.tmux_details = TmuxDetailState {
+                        generation,
+                        ..TmuxDetailState::default()
+                    };
+                }
+                match result {
+                    Ok(true) if view.compact_layout => None,
+                    Ok(killed) => Some(kill_session_result_message(Ok(*killed))),
+                    Err(error) => Some(mutation_error_message(
+                        error.clone(),
+                        cancellation_requested,
+                    )),
+                }
+            },
+            cx,
+        );
     }
 
     /// detach 只分离选定 session 的客户端；同查询目标迟到回执刷新列表，不改写新 pane 状态。
@@ -2120,63 +2173,31 @@ impl OperationsView {
         if self.busy || !self.tmux_target_available() {
             return;
         }
-        self.busy = true;
-        let request_cancellation = self.begin_operation_mutation();
-        let cancellation_status = request_cancellation.clone();
-        let target = self.tmux_target();
-        let frozen_target = target.clone();
+        let frozen_target = self.tmux_target();
         let detached_session_id = session_id.clone();
-        let tmux_view_generation = self.tmux_view_generation;
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run_cancellable(request_cancellation, move |cancel| async move {
-                    operations
-                        .tmux
-                        .detach_session(target, session_id, cancel)
-                        .await
-                })
-                .await;
-            let cancellation_requested = cancellation_status.is_cancelled();
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.finish_operation_mutation();
-                    let current_target = view.tmux_target();
-                    let current_view_generation = view.tmux_view_generation;
-                    let disposition = view.dirty_targets.tmux_mutation_completed(
-                        frozen_target.clone(),
-                        &current_target,
-                        tmux_view_generation,
-                        current_view_generation,
-                    );
-                    // detach 的成功与失败同样需要归属：离开原目标后暂存，返回时显示一次；
-                    // 紧凑成功为 None 时仍按旧语义清当前 status，不让取消等待提示残留。
-                    let detach_receipt = match &result {
-                        Ok(()) if view.compact_layout => None,
-                        Ok(()) => Some(
-                            crate::locale::text("客户端已分离。", "Client detached.").to_string(),
-                        ),
-                        Err(error) => Some(mutation_error_message(
-                            error.clone(),
-                            cancellation_requested,
-                        )),
-                    };
-                    view.apply_tmux_mutation_receipt(
-                        &frozen_target,
-                        TmuxMutationIdentity::Detach {
-                            session_id: detached_session_id.clone(),
-                        },
-                        detach_receipt,
-                    );
-                    if disposition.refresh_current_target {
-                        view.load_tmux(cx);
-                    }
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+        self.spawn_tmux_mutation(
+            frozen_target,
+            TmuxMutationIdentity::Detach {
+                session_id: detached_session_id,
+            },
+            move |operations, target, cancel| async move {
+                operations
+                    .tmux
+                    .detach_session(target, session_id, cancel)
+                    .await
+            },
+            |view, result, cancellation_requested, _, _| match result {
+                Ok(()) if view.compact_layout => None,
+                Ok(()) => {
+                    Some(crate::locale::text("客户端已分离。", "Client detached.").to_string())
+                }
+                Err(error) => Some(mutation_error_message(
+                    error.clone(),
+                    cancellation_requested,
+                )),
+            },
+            cx,
+        );
     }
 
     /// 历史行只供浏览；入口再次核对当前就绪快照，避免刷新期间旧点击仍排入连接命令。
@@ -2592,7 +2613,6 @@ impl OperationsView {
     /// 若运行表中仍残留失败记录，先停止清理后再按原定义或配置重新启动，避免冲突报错。
     ///
     /// @author kongweiguang
-    #[allow(dead_code, reason = "供 Wave 3-C 端口转发 Failed 态重试入口消费")]
     pub(super) fn retry_forward(&mut self, id: String, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -2610,58 +2630,35 @@ impl OperationsView {
             ),
             None => (true, None, true),
         };
-        self.busy = true;
-        let cancellation = self.begin_operation_mutation();
-        let target_generation = self.target_generation;
-        let cancellation_status = cancellation.clone();
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run_cancellable(cancellation, move |cancel| async move {
-                    if needs_stop
-                        && let Err(error) = operations.port_forwards.stop(&id).await
-                        && error.public_code() != PublicErrorCode::NotFound
-                    {
-                        return Err(error);
-                    }
-                    if cancel.is_cancelled() {
-                        return Err(AppError::cancelled("重试端口转发已取消"));
-                    }
-                    if persistent {
-                        operations.port_forwards.start_definition(&id, cancel).await
-                    } else if let Some(config) = transient_config {
-                        operations.port_forwards.start(config, cancel).await
-                    } else {
-                        Err(AppError::not_found("端口转发定义不存在"))
-                    }
-                })
-                .await;
-            let cancellation_requested = cancellation_status.is_cancelled();
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.finish_operation_mutation();
-                    match result {
-                        Ok(snapshot) => view.set_forward_success_notice(
-                            crate::locale::text(
-                                format!("转发已重新启动：{}", snapshot.actual_bind),
-                                format!("Forward restarted: {}", snapshot.actual_bind),
-                            )
-                            .to_string(),
-                        ),
-                        Err(error) => {
-                            let message = mutation_error_message(error, cancellation_requested);
-                            view.status = Some(message.clone());
-                            view.status_is_success = false;
-                            view.notify_forward_error(message, target_generation, cx);
-                        }
-                    }
-                    view.load_forwards(cx);
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+        self.spawn_forward_action(
+            move |operations, cancel| async move {
+                if needs_stop
+                    && let Err(error) = operations.port_forwards.stop(&id).await
+                    && error.public_code() != PublicErrorCode::NotFound
+                {
+                    return Err(error);
+                }
+                if cancel.is_cancelled() {
+                    return Err(AppError::cancelled("重试端口转发已取消"));
+                }
+                if persistent {
+                    operations.port_forwards.start_definition(&id, cancel).await
+                } else if let Some(config) = transient_config {
+                    operations.port_forwards.start(config, cancel).await
+                } else {
+                    Err(AppError::not_found("端口转发定义不存在"))
+                }
+            },
+            |result, cancellation_requested| match result {
+                Ok(snapshot) => Ok(crate::locale::text(
+                    format!("转发已重新启动：{}", snapshot.actual_bind),
+                    format!("Forward restarted: {}", snapshot.actual_bind),
+                )
+                .to_string()),
+                Err(error) => Err(mutation_error_message(error, cancellation_requested)),
+            },
+            cx,
+        );
     }
 
     /// 使用原 ID 启动并按目标代次报告错误，停止定义仍可显式重试。
@@ -2671,42 +2668,20 @@ impl OperationsView {
         if self.busy {
             return;
         }
-        self.busy = true;
-        let cancellation = self.begin_operation_mutation();
-        let target_generation = self.target_generation;
-        let cancellation_status = cancellation.clone();
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run_cancellable(cancellation, move |cancel| async move {
-                    operations.port_forwards.start_definition(&id, cancel).await
-                })
-                .await;
-            let cancellation_requested = cancellation_status.is_cancelled();
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.finish_operation_mutation();
-                    match result {
-                        Ok(snapshot) => view.set_forward_success_notice(
-                            crate::locale::text(
-                                format!("转发已启动：{}", snapshot.actual_bind),
-                                format!("Forward started: {}", snapshot.actual_bind),
-                            )
-                            .to_string(),
-                        ),
-                        Err(error) => {
-                            let message = mutation_error_message(error, cancellation_requested);
-                            view.status = Some(message.clone());
-                            view.notify_forward_error(message, target_generation, cx);
-                        }
-                    }
-                    view.load_forwards(cx);
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+        self.spawn_forward_action(
+            move |operations, cancel| async move {
+                operations.port_forwards.start_definition(&id, cancel).await
+            },
+            |result, cancellation_requested| match result {
+                Ok(snapshot) => Ok(crate::locale::text(
+                    format!("转发已启动：{}", snapshot.actual_bind),
+                    format!("Forward started: {}", snapshot.actual_bind),
+                )
+                .to_string()),
+                Err(error) => Err(mutation_error_message(error, cancellation_requested)),
+            },
+            cx,
+        );
     }
 
     /// 删除入口先冻结当前可见的持久定义和目标代次，由根模态收集明确确认。
@@ -2762,60 +2737,36 @@ impl OperationsView {
             )
         {
             self.forward_pending_delete = None;
-            self.status = Some(
-                crate::locale::text(
-                    "隧道目标或定义已变化，请刷新后重新选择。",
-                    "The tunnel target or definition changed. Refresh and select it again.",
-                )
-                .to_string(),
-            );
-            self.notify_forward_error(
-                self.status.clone().unwrap_or_default(),
-                self.target_generation,
-                cx,
-            );
+            let message = crate::locale::text(
+                "隧道目标或定义已变化，请刷新后重新选择。",
+                "The tunnel target or definition changed. Refresh and select it again.",
+            )
+            .to_string();
+            self.set_error_status(message.clone());
+            self.notify_forward_error(message, self.target_generation, cx);
             cx.emit(OperationsEvent::RootConfirmationChanged);
             cx.notify();
             return;
         }
-        self.busy = true;
         self.forward_pending_delete = None;
-        self.status = None;
         cx.emit(OperationsEvent::RootConfirmationChanged);
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        let target_generation = self.target_generation;
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run(move |_| async move {
-                    operations
-                        .port_forwards
-                        .stop_definition_instance(&expected)
-                        .await?;
-                    operations.port_forwards.delete_definition(expected).await
-                })
-                .await;
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.busy = false;
-                    let succeeded = result.is_ok();
-                    let message = simple_result_message(
-                        result,
-                        "转发定义已删除。",
-                        "Forward definition deleted.",
-                    );
-                    if succeeded {
-                        view.set_forward_success_notice(message);
-                    } else {
-                        view.status = Some(message.clone());
-                        view.notify_forward_error(message, target_generation, cx);
-                    }
-                    view.load_forwards(cx);
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+        self.spawn_forward_action(
+            move |operations, _| async move {
+                operations
+                    .port_forwards
+                    .stop_definition_instance(&expected)
+                    .await?;
+                operations.port_forwards.delete_definition(expected).await
+            },
+            |result, _| match result {
+                Ok(_) => Ok(
+                    crate::locale::text("转发定义已删除。", "Forward definition deleted.")
+                        .to_string(),
+                ),
+                Err(error) => Err(error.public_message().to_owned()),
+            },
+            cx,
+        );
     }
 
     /// 只停止指定转发，并在原目标仍可见时报告失败；成功由行状态体现。
@@ -2825,33 +2776,16 @@ impl OperationsView {
         if self.busy {
             return;
         }
-        self.busy = true;
-        self.status = None;
-        let operations = self.operations.clone();
-        let executor = self.executor.clone();
-        let target_generation = self.target_generation;
-        cx.spawn(async move |this, cx| {
-            let result = executor
-                .run(move |_| async move { operations.port_forwards.stop(&id).await })
-                .await;
-            cx.update(|app| {
-                let _ = this.update(app, |view, cx| {
-                    view.busy = false;
-                    let succeeded = result.is_ok();
-                    let message =
-                        simple_result_message(result, "端口转发已关闭。", "Port forward stopped.");
-                    if succeeded {
-                        view.set_forward_success_notice(message);
-                    } else {
-                        view.status = Some(message.clone());
-                        view.notify_forward_error(message, target_generation, cx);
-                    }
-                    view.load_forwards(cx);
-                });
-            });
-        })
-        .detach();
-        cx.notify();
+        self.spawn_forward_action(
+            move |operations, _| async move { operations.port_forwards.stop(&id).await },
+            |result, _| match result {
+                Ok(_) => Ok(
+                    crate::locale::text("端口转发已关闭。", "Port forward stopped.").to_string(),
+                ),
+                Err(error) => Err(error.public_message().to_owned()),
+            },
+            cx,
+        );
     }
 }
 
@@ -3249,7 +3183,7 @@ fn container_operation_refresh_feedback(
 }
 
 /// application 错误统一通过脱敏 public_message 呈现，成功时保留刷新是否待重试的信息。
-fn mutation_message<T>(result: Result<T, AppError>) -> String
+fn mutation_message<T>(result: Result<&T, &AppError>) -> String
 where
     T: HasRefreshRequired,
 {
@@ -3266,14 +3200,17 @@ where
 
 /// tmux 右栏以会话列表展示确定成功，仅保留刷新失败、执行错误和未知结果的恢复提示。
 fn tmux_mutation_feedback(
-    result: Result<TmuxMutationReceipt, AppError>,
+    result: &Result<TmuxMutationReceipt, AppError>,
     cancellation_requested: bool,
     compact: bool,
 ) -> Option<String> {
     match result {
         Ok(receipt) if compact && !receipt.refresh_required => None,
         Ok(receipt) => Some(mutation_message(Ok(receipt))),
-        Err(error) => Some(mutation_error_message(error, cancellation_requested)),
+        Err(error) => Some(mutation_error_message(
+            error.clone(),
+            cancellation_requested,
+        )),
     }
 }
 
@@ -3288,14 +3225,6 @@ impl HasRefreshRequired for TmuxMutationReceipt {
     fn refresh_required(&self) -> bool {
         self.refresh_required
     }
-}
-
-/// 无回执的端口/会话动作只报告应用用例实际返回的结果。
-fn simple_result_message<T>(result: Result<T, AppError>, zh: &str, en: &str) -> String {
-    result.map_or_else(
-        |error| error.public_message().to_owned(),
-        |_| crate::locale::text(zh, en).to_string(),
-    )
 }
 
 /// kill 返回 false 表示目标已不存在，不能把“未执行删除”包装成成功回执。

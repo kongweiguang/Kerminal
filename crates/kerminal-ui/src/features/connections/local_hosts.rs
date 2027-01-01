@@ -1401,17 +1401,16 @@ impl ConnectionsPanel {
             );
             return;
         }
-        let (draft, revision, profile_id) =
-            match self.local_hosts.editor.as_ref().unwrap().draft(cx) {
-                Ok(draft) => {
-                    let editor = self.local_hosts.editor.as_ref().unwrap();
-                    (draft, editor.revision.clone(), editor.profile_id.clone())
-                }
-                Err((field, message)) => {
-                    self.set_local_host_validation(message, Some(field), window, cx);
-                    return;
-                }
-            };
+        let Some(editor) = self.local_hosts.editor.as_ref() else {
+            return;
+        };
+        let (draft, revision, profile_id) = match editor.draft(cx) {
+            Ok(draft) => (draft, editor.revision.clone(), editor.profile_id.clone()),
+            Err((field, message)) => {
+                self.set_local_host_validation(message, Some(field), window, cx);
+                return;
+            }
+        };
         if self.local_hosts.default_target_request.is_some() {
             self.local_hosts.status = Some(
                 crate::locale::text(

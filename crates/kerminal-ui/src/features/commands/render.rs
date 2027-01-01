@@ -211,7 +211,11 @@ impl CommandsView {
                 |header| {
                     header.child(
                         div()
-                            .max_w(px(if self.compact_layout { 150. } else { 340. }))
+                            .max_w(if self.compact_layout {
+                                super::ui_helpers::HEADER_TARGET_MAX_WIDTH_COMPACT
+                            } else {
+                                super::ui_helpers::HEADER_TARGET_MAX_WIDTH_WIDE
+                            })
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()

@@ -203,7 +203,16 @@ impl Render for FileEditorWorkspace {
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = ThemeTokens::current(window, cx);
-        self.update_search_decoration_theme(theme, cx);
+        let desired_styles = super::search::SearchDecorationStyles::from_theme(theme);
+        if self.search_decoration_styles != desired_styles {
+            // 不在 render() 内直接 update 子实体；主题变化通过弱引用延后同步搜索装饰。
+            let weak = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = weak.update(cx, |workspace, cx| {
+                    workspace.update_search_decoration_theme(theme, cx);
+                });
+            });
+        }
         if !self.embedded_navigation {
             schedule_active_tab_reveal_probe(
                 window,
@@ -286,7 +295,7 @@ impl Render for FileEditorWorkspace {
                         div()
                             .id(format!("file-editor-tab-title-{index}"))
                             .flex_1()
-                            .min_w(px(0.))
+                            .min_w_0()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
@@ -417,11 +426,11 @@ impl Render for FileEditorWorkspace {
                 div()
                     .w_full()
                     .h(px(28.))
-                    .px_3()
+                    .px(theme.metrics.panel_padding)
                     .flex()
                     .items_center()
                     .bg(theme.panel)
-                    .text_size(px(12.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .child(status.to_owned()),
             );
@@ -607,11 +616,11 @@ impl FileEditorWorkspace {
                 div()
                     .id("file-editor-directory-path-label")
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(px(12.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .aria_label(tooltip_label.clone())
                     .tooltip(move |window, cx| {
@@ -719,11 +728,11 @@ impl FileEditorWorkspace {
                 div()
                     .id("file-editor-path-label")
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(px(12.))
+                    .text_size(theme.text_xs)
                     .text_color(theme.muted)
                     .aria_label(target_accessibility_label)
                     .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
@@ -733,7 +742,7 @@ impl FileEditorWorkspace {
             .when(saving && cancel_requested, |toolbar| {
                 toolbar.child(
                     div()
-                        .text_size(px(11.))
+                        .text_size(theme.text_xs)
                         .text_color(theme.muted)
                         .child(crate::locale::text(
                             "取消请求已发送；系统仍等待文件操作的真实结果。",
@@ -984,6 +993,36 @@ impl FileEditorWorkspace {
             }))
     }
 
+    /// 错误、冲突和未知保存结果共用同一条可换行恢复横幅壳，确保窄面板中操作入口始终可达。
+    ///
+    /// @author kongweiguang
+    fn render_notice_banner(
+        message: impl IntoElement,
+        theme: ThemeTokens,
+        actions: Vec<Button>,
+    ) -> impl IntoElement {
+        div()
+            .w_full()
+            .px(theme.metrics.panel_padding)
+            .py(theme.metrics.gap)
+            .flex()
+            .flex_col()
+            .items_start()
+            .flex_shrink_0()
+            .gap(theme.metrics.gap)
+            .bg(theme.panel)
+            .text_color(theme.error)
+            .child(div().w_full().min_w_0().child(message))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .gap(theme.metrics.gap)
+                    .children(actions),
+            )
+    }
+
     /// 错误说明与操作分行布局，让窄面板中的重试/关闭始终可达，避免长路径挤出恢复按钮。
     fn render_error_banner(
         &mut self,
@@ -993,46 +1032,29 @@ impl FileEditorWorkspace {
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let retry_endpoint = endpoint.clone();
-        div()
-            .w_full()
-            .px_3()
-            .py_2()
-            .flex()
-            .flex_col()
-            .items_start()
-            .flex_shrink_0()
-            .gap_2()
-            .bg(theme.panel)
-            .text_color(theme.error)
-            .child(div().w_full().min_w(px(0.)).child(message))
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .when(can_retry, |actions| {
-                        actions.child(
-                            Button::new("file-editor-retry-open")
-                                .compact()
-                                .flex_shrink_0()
-                                .label(crate::locale::text("重试", "Retry"))
-                                .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
-                                    workspace.open_file(retry_endpoint.clone(), cx);
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new("file-editor-close-failed")
-                            .compact()
-                            .flex_shrink_0()
-                            .label(crate::locale::text("关闭文件", "Close file"))
-                            .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
-                                workspace.request_close(endpoint.clone(), cx);
-                            })),
-                    ),
-            )
+        let mut actions = Vec::with_capacity(2);
+        if can_retry {
+            let retry_endpoint = endpoint.clone();
+            actions.push(
+                Button::new("file-editor-retry-open")
+                    .compact()
+                    .flex_shrink_0()
+                    .label(crate::locale::text("重试", "Retry"))
+                    .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
+                        workspace.open_file(retry_endpoint.clone(), cx);
+                    })),
+            );
+        }
+        actions.push(
+            Button::new("file-editor-close-failed")
+                .compact()
+                .flex_shrink_0()
+                .label(crate::locale::text("关闭文件", "Close file"))
+                .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
+                    workspace.request_close(endpoint.clone(), cx);
+                })),
+        );
+        Self::render_notice_banner(message, theme, actions)
     }
 
     /// 冲突操作独立成可换行按钮组，保证窄面板中重载和二次确认覆盖均可达；定位沿用真实处理器。
@@ -1045,47 +1067,30 @@ impl FileEditorWorkspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let reload_endpoint = endpoint.clone();
-        div()
-            .w_full()
-            .px_3()
-            .py_2()
-            .flex()
-            .flex_col()
-            .items_start()
-            .flex_shrink_0()
-            .gap_2()
-            .bg(theme.panel)
-            .text_color(theme.error)
-            .child(div().w_full().min_w(px(0.)).child(crate::locale::text(
+        Self::render_notice_banner(
+            crate::locale::text(
                 "远端文件已变化；先重载远端版本，或确认覆盖远端内容。",
                 "The remote file changed. Reload the latest version or explicitly confirm an overwrite.",
-            )))
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        Button::new("file-editor-reload-conflict")
-                            .debug_selector(|| "rr-file-editor-reload-conflict".to_owned())
-                            .compact()
-                            .flex_shrink_0()
-                            .label(crate::locale::text("重载远端", "Reload remote"))
-                            .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
-                                workspace.request_reload(reload_endpoint.clone(), cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("file-editor-overwrite-conflict")
-                            .compact()
-                            .flex_shrink_0()
-                            .label(crate::locale::text("确认覆盖…", "Confirm overwrite…"))
-                            .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
-                                workspace.request_overwrite(endpoint.clone(), cx);
-                            })),
-                    ),
-            )
+            ),
+            theme,
+            vec![
+                Button::new("file-editor-reload-conflict")
+                    .debug_selector(|| "rr-file-editor-reload-conflict".to_owned())
+                    .compact()
+                    .flex_shrink_0()
+                    .label(crate::locale::text("重载远端", "Reload remote"))
+                    .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
+                        workspace.request_reload(reload_endpoint.clone(), cx);
+                    })),
+                Button::new("file-editor-overwrite-conflict")
+                    .compact()
+                    .flex_shrink_0()
+                    .label(crate::locale::text("确认覆盖…", "Confirm overwrite…"))
+                    .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
+                        workspace.request_overwrite(endpoint.clone(), cx);
+                    })),
+            ],
+        )
     }
 
     /// 未知提交只提供显式读回入口并与说明分行，避免窄面板隐藏恢复操作或诱导重复写入。
@@ -1095,22 +1100,13 @@ impl FileEditorWorkspace {
         theme: ThemeTokens,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        div()
-            .w_full()
-            .px_3()
-            .py_2()
-            .flex()
-            .flex_col()
-            .items_start()
-            .flex_shrink_0()
-            .gap_2()
-            .bg(theme.panel)
-            .text_color(theme.error)
-            .child(div().w_full().min_w(px(0.)).child(crate::locale::text(
+        Self::render_notice_banner(
+            crate::locale::text(
                 "保存结果尚未确认；重新读取可确认文件当前内容，期间不会自动重试保存。",
                 "The save result is unconfirmed. Reload the file to check its current contents; saving will not be retried automatically.",
-            )))
-            .child(
+            ),
+            theme,
+            vec![
                 Button::new("file-editor-readback-unknown-save")
                     .compact()
                     .flex_shrink_0()
@@ -1118,7 +1114,8 @@ impl FileEditorWorkspace {
                     .on_click(cx.listener(move |workspace, _: &ClickEvent, _, cx| {
                         workspace.request_reload(endpoint.clone(), cx);
                     })),
-            )
+            ],
+        )
     }
 
     /// 待确认期间正文只读作为根焦点挂载前防线；不改变文件权限或取消后的编辑能力。
@@ -1164,7 +1161,7 @@ impl FileEditorWorkspace {
                 .debug_selector(|| "file-editor-document".into())
                 .flex_1()
                 .w_full()
-                .min_h(px(0.))
+                .min_h_0()
                 .flex()
                 .flex_col()
                 .bg(theme.code_surface())

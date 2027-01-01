@@ -80,7 +80,7 @@ fn render_trigger(
         .id(format!("files-sftp-host-picker-input-{index}"))
         .prefix(IconName::Search)
         .w_full()
-        .min_w(px(0.))
+        .min_w_0()
         .h(trigger_height)
         .text_size(theme.text_xs)
         .when(pending, |input| {
@@ -309,7 +309,7 @@ pub(super) fn render_selector_header(
             .focus_ring(false)
             .h(tab_button_height)
             .max_w(px(180.))
-            .min_w(px(0.))
+            .min_w_0()
             .flex_shrink_1()
             .text_size(theme.text_xs)
             .font_weight(if selected {
@@ -359,7 +359,7 @@ pub(super) fn render_selector_header(
             })
             .child(
                 div()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .flex_shrink_1()
                     .debug_selector(move || activate_debug_selector)
                     .child(activate),
@@ -583,7 +583,7 @@ pub(super) fn render_selector_header(
                         ),
                     )
                     .w_full()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .h(trigger_height)
                     .offset(px(6.))
                     .open(expanded)
@@ -758,7 +758,7 @@ pub(super) fn render_empty_target(
     div()
         .id(format!("files-unselected-remote-target-{side}"))
         .flex_1()
-        .min_w(px(0.))
+        .min_w_0()
         .h_full()
         .flex()
         .flex_col()
@@ -771,7 +771,7 @@ pub(super) fn render_empty_target(
         .child(
             div()
                 .flex_1()
-                .min_h(px(0.))
+                .min_h_0()
                 .flex()
                 .flex_col()
                 .items_center()

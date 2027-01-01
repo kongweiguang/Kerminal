@@ -58,7 +58,7 @@ impl CommandsView {
             }
         };
         let available = unavailable_message.is_none();
-        let history_busy = self.loading || self.history_read.is_loading();
+        let history_busy = self.loading || self.history_read.is_busy();
         let row_count = self.history.len();
         let rows = self.history.iter().enumerate().map(|(index, entry)| {
             let entry_id = entry.id.clone();
@@ -118,7 +118,7 @@ impl CommandsView {
                         .disabled(!available || history_busy)
                         .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            if view.loading || view.history_read.is_loading() {
+                            if view.loading || view.history_read.is_busy() {
                                 return;
                             }
                             view.delete_history_entry(entry_id.clone(), cx);
@@ -281,7 +281,7 @@ impl CommandsView {
                             .label(crate::locale::text("确认清理", "Confirm clear"))
                             .disabled(history_busy)
                             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                                if view.loading || view.history_read.is_loading() {
+                                if view.loading || view.history_read.is_busy() {
                                     return;
                                 }
                                 view.clear_history(cx);

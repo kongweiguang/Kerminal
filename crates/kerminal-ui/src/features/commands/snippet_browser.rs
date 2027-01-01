@@ -443,9 +443,7 @@ impl CommandsView {
     ///
     /// @author kongweiguang
     pub(super) fn schedule_snippet_query(&mut self, query: String, cx: &mut Context<Self>) {
-        let current_query = self
-            .snippet_query
-            .update(cx, |input, _| input.value().to_string());
+        let current_query = self.snippet_query.read(cx).value().to_string();
         if current_query != query {
             return;
         }
@@ -519,9 +517,7 @@ impl CommandsView {
             return;
         };
         let request_cancel = ticket.cancellation.clone();
-        let query = self
-            .snippet_query
-            .update(cx, |input, _| input.value().to_string());
+        let query = self.snippet_query.read(cx).value().to_string();
         let request_section = self.snippet_catalog_section;
         let request_query = query.clone();
         let request = SnippetCatalogPageRequest {
@@ -540,10 +536,10 @@ impl CommandsView {
             let result = executor
                 .run_cancellable(request_cancel.clone(), move |cancellation| async move {
                     if cancellation.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(super::cancelled_error(
                             "片段目录查询已取消",
                             "Snippet catalog query was cancelled",
-                        )));
+                        ));
                     }
                     commands.list_snippet_page(request).await
                 })
@@ -632,9 +628,7 @@ impl CommandsView {
         if self.snippet_page_loading || self.snippet_page_error.is_some() {
             return;
         }
-        let query = self
-            .snippet_query
-            .update(cx, |input, _| input.value().to_string());
+        let query = self.snippet_query.read(cx).value().to_string();
         if !snippet_page_matches_filter(
             self.snippet_page_loaded_section,
             self.snippet_page_loaded_query.as_deref(),
@@ -677,9 +671,7 @@ impl CommandsView {
         if self.snippet_page_loading {
             return;
         }
-        let query = self
-            .snippet_query
-            .update(cx, |input, _| input.value().to_string());
+        let query = self.snippet_query.read(cx).value().to_string();
         let page_matches = snippet_page_matches_filter(
             self.snippet_page_loaded_section,
             self.snippet_page_loaded_query.as_deref(),
@@ -727,12 +719,12 @@ impl CommandsView {
         }
         let expected_definition = selected.definition.clone();
         let expected_revision = selected.revision.clone();
-        let (generation, cancellation) = self.begin_snippet_copy();
+        let ticket = self.begin_snippet_copy();
         let commands = self.commands.clone();
         let executor = self.executor.clone();
         cx.spawn(async move |this, cx| {
             let result = executor
-                .run_cancellable(cancellation.clone(), move |operation_cancel| async move {
+                .run_cancellable(ticket.clone_token(), move |operation_cancel| async move {
                     let snapshot = commands
                         .get_snippet_execution_snapshot(key.clone())
                         .await?
@@ -754,19 +746,18 @@ impl CommandsView {
                         )));
                     }
                     if operation_cancel.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(super::cancelled_error(
                             "片段复制已取消",
                             "Snippet copy was cancelled",
-                        )));
+                        ));
                     }
                     Ok(snapshot.definition.command)
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                if view.snippet_copy_generation != generation || cancellation.is_cancelled() {
+                if !view.snippet_copy_request.finish_ok(&ticket, ()) {
                     return;
                 }
-                view.snippet_copy_cancellation = None;
                 match result {
                     Ok(template) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(template));
@@ -1133,11 +1124,8 @@ impl CommandsView {
     /// 替换复制请求时取消旧任务，防止迟到结果覆盖更近的用户选择。
     ///
     /// @author kongweiguang
-    fn begin_snippet_copy(&mut self) -> (u64, CancellationToken) {
-        cancel_snippet_copy(self);
-        let cancellation = CancellationToken::new();
-        self.snippet_copy_cancellation = Some(cancellation.clone());
-        (self.snippet_copy_generation, cancellation)
+    fn begin_snippet_copy(&mut self) -> crate::primitives::RequestTicket {
+        self.snippet_copy_request.begin()
     }
 
     /// 收藏写入按 origin+ID 独立排重，完成后刷新当前筛选，不因查询切换丢弃真实回执。
@@ -1396,10 +1384,10 @@ impl CommandsView {
                         }
                     };
                     if cancel.is_cancelled() {
-                        return Err(AppError::cancelled(command_error_context(
+                        return Err(super::cancelled_error(
                             "片段读取已取消",
                             "Snippet loading was cancelled",
-                        )));
+                        ));
                     }
                     Ok((definition, item.sensitive))
                 })
@@ -1773,10 +1761,7 @@ pub(super) fn cancel_snippet_page_request(cancellation: &mut Option<Cancellation
 ///
 /// @author kongweiguang
 pub(super) fn cancel_snippet_copy(view: &mut CommandsView) {
-    view.snippet_copy_generation = view.snippet_copy_generation.wrapping_add(1).max(1);
-    if let Some(cancellation) = view.snippet_copy_cancellation.take() {
-        cancellation.cancel();
-    }
+    view.snippet_copy_request.cancel();
 }
 
 impl gpui_kit::EventEmitter<SnippetEditorVisibilityChanged> for CommandsView {}

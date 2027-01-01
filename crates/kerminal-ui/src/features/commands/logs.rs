@@ -368,6 +368,15 @@ impl HistoryFillFeedback {
     }
 }
 
+/// 历史视图运行态观测计数，用于诊断与测试核验入场动画启动与过期回执拒绝次数。
+///
+/// @author kongweiguang
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LogsTelemetry {
+    pub started_entrances: usize,
+    pub stale_responses_rejected: usize,
+}
+
 /// 独立 Logs Entity；只持有筛选与展示状态，所有历史数据仍由共享 CommandsService 读取。
 pub struct LogsView {
     pub(super) commands: Arc<CommandsService>,
@@ -382,18 +391,10 @@ pub struct LogsView {
     pub(super) active: bool,
     /// 数据区入场只响应“目标变化 + 首个已接纳结果”，普通刷新与迟到响应不重放。
     pub(super) data_entrance: TargetDataEntrance,
-    /// 测试只替换系统侧动效结论，应用内 reduce_motion 仍由生产门禁优先判定。
-    /// 常驻字段配合 `cfg!(test)` 读取，避免 `src` 出现测试专属属性；生产构建恒为 None。
-    #[cfg_attr(not(test), allow(dead_code))]
-    motion_allowed_for_test: Option<bool>,
-    /// 记录 `ready` 真正启动入场的次数，避免用时序或渲染采样碰运气。
-    /// 生产不读取该计数，保留常驻字段只为让外置测试能直接观察真实分支。
-    #[cfg_attr(not(test), allow(dead_code))]
-    started_entrances_for_test: usize,
-    /// 记录旧代次/旧目标回执真正走到拒绝分支的次数；测试据此确认回执已被处理，
-    /// 而不是只证明仓储 future 已完成或固定次数泵循环碰巧跑完。
-    #[cfg_attr(not(test), allow(dead_code))]
-    stale_responses_rejected_for_test: usize,
+    /// 可选的系统侧动效覆写；生产默认 `None` 并回退系统查询，应用内 `reduce_motion` 始终优先。
+    motion_override: Option<bool>,
+    /// 运行期可观测计数：入场启动与过期回执拒绝，供诊断与回归直接读取。
+    telemetry: LogsTelemetry,
     pub(super) source: Option<CommandHistorySource>,
     pub(super) page: usize,
     pub(super) page_size: usize,
@@ -466,9 +467,8 @@ impl LogsView {
             theme_mode: ThemeMode::System,
             active: false,
             data_entrance: TargetDataEntrance::default(),
-            motion_allowed_for_test: None,
-            started_entrances_for_test: 0,
-            stale_responses_rejected_for_test: 0,
+            motion_override: None,
+            telemetry: LogsTelemetry::default(),
             source: None,
             page: 1,
             page_size: PAGE_SIZE,
@@ -686,18 +686,21 @@ impl LogsView {
         cx.notify();
     }
 
-    /// 动效判断始终让应用内 reduce_motion 优先；测试注入只替换系统侧结论，
-    /// 既不改变生产分支，也不能据此宣称真实 Windows SPI 或原生视觉已经验证。
+    /// 返回历史视图运行期观测计数快照，供诊断与回归核验真实状态分支。
+    ///
+    /// @author kongweiguang
+    pub fn telemetry(&self) -> LogsTelemetry {
+        self.telemetry
+    }
+
+    /// 动效判断始终让应用内 reduce_motion 优先；存在显式覆写时采用覆写值，否则查询系统偏好。
     ///
     /// @author kongweiguang
     fn data_motion_allowed(&self, reduce_motion: bool) -> bool {
         if reduce_motion {
             return false;
         }
-        // 生产构建该字段恒为 None；用 cfg! 常量分支而非条件编译属性，保持 src 无测试专属项。
-        if cfg!(test)
-            && let Some(allowed) = self.motion_allowed_for_test
-        {
+        if let Some(allowed) = self.motion_override {
             return allowed;
         }
         motion_allowed(false)
@@ -1059,12 +1062,8 @@ impl LogsView {
                 .await;
             let _ = this.update(cx, |view, cx| {
                 if !view.response_is_current(generation, &request_key) {
-                    // 测试用可观察计数确认旧回执确实被拒绝，而不是固定泵次数下的假通过。
-                    // 用 cfg! 常量分支代替条件编译属性，生产构建不会执行该计数。
-                    if cfg!(test) {
-                        view.stale_responses_rejected_for_test =
-                            view.stale_responses_rejected_for_test.saturating_add(1);
-                    }
+                    view.telemetry.stale_responses_rejected =
+                        view.telemetry.stale_responses_rejected.saturating_add(1);
                     return;
                 }
                 view.loading = false;
@@ -1094,10 +1093,9 @@ impl LogsView {
                         let entrance_started =
                             view.data_entrance
                                 .ready(entrance_epoch, Instant::now(), animate);
-                        // 计数只在测试构建生效；cfg! 常量分支让生产代码保持普通语句。
-                        if cfg!(test) && entrance_started {
-                            view.started_entrances_for_test =
-                                view.started_entrances_for_test.saturating_add(1);
+                        if entrance_started {
+                            view.telemetry.started_entrances =
+                                view.telemetry.started_entrances.saturating_add(1);
                         }
                         #[cfg(feature = "right-rail-acceptance")]
                         {

@@ -25,6 +25,37 @@ use kerminal_application::connections::{
     SshConfigImportConflict, SshConfigImportEntry, SshConfigImportPreview, SshConfigImportSkipped,
 };
 
+/// 列表内容卡片渲染参数，避免主视图与内容卡片之间散落超长位置参数。
+/// @author kongweiguang
+struct ImportListView<'a> {
+    theme: ThemeTokens,
+    mono_font: SharedString,
+    list_height: Pixels,
+    scanning: bool,
+    locked: bool,
+    has_preview: bool,
+    preview: &'a SshConfigImportPreview,
+    visible_candidates: &'a [&'a SshConfigImportEntry],
+    visible_names: Vec<String>,
+    all_visible_selected: bool,
+    issues_count: usize,
+    query: &'a str,
+}
+
+/// 列表视口渲染参数，按状态机共享同一套预览快照与筛选上下文。
+/// @author kongweiguang
+struct ImportListViewport<'a> {
+    theme: ThemeTokens,
+    mono_font: SharedString,
+    scanning: bool,
+    locked: bool,
+    has_preview: bool,
+    preview: &'a SshConfigImportPreview,
+    visible_candidates: &'a [&'a SshConfigImportEntry],
+    issues_count: usize,
+    query: &'a str,
+}
+
 impl Render for SshConfigImportDialog {
     /// 保持来源条与固定高度内容框的稳定骨架；扫描只触发按钮局部旋转，不清空列表也不改变弹框高度。
     /// @author kongweiguang
@@ -67,18 +98,20 @@ impl Render for SshConfigImportDialog {
             .gap(theme.metrics.gap * 1.25)
             .child(self.render_source_bar(theme, scanning, locked, cx))
             .child(self.render_content_card(
-                theme,
-                mono_font,
-                list_height,
-                scanning,
-                locked,
-                has_preview,
-                &preview,
-                &visible_candidates,
-                visible_names,
-                all_visible_selected,
-                issues_count,
-                &query,
+                ImportListView {
+                    theme,
+                    mono_font,
+                    list_height,
+                    scanning,
+                    locked,
+                    has_preview,
+                    preview: &preview,
+                    visible_candidates: &visible_candidates,
+                    visible_names,
+                    all_visible_selected,
+                    issues_count,
+                    query: &query,
+                },
                 cx,
             ))
             .when(show_inline_feedback, |body| {
@@ -147,23 +180,25 @@ impl SshConfigImportDialog {
 
     /// 固定高度主内容卡：顶部承载页签切换、筛选与全选，下方统一视口呈现列表或状态说明。
     /// @author kongweiguang
-    #[allow(clippy::too_many_arguments)]
     fn render_content_card(
         &self,
-        theme: ThemeTokens,
-        mono_font: SharedString,
-        list_height: Pixels,
-        scanning: bool,
-        locked: bool,
-        has_preview: bool,
-        preview: &SshConfigImportPreview,
-        visible_candidates: &[&SshConfigImportEntry],
-        visible_names: Vec<String>,
-        all_visible_selected: bool,
-        issues_count: usize,
-        query: &str,
+        view: ImportListView<'_>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let ImportListView {
+            theme,
+            mono_font,
+            list_height,
+            scanning,
+            locked,
+            has_preview,
+            preview,
+            visible_candidates,
+            visible_names,
+            all_visible_selected,
+            issues_count,
+            query,
+        } = view;
         let can_select = has_preview && !locked && !visible_names.is_empty();
         let has_any_items = has_preview && (!preview.candidates.is_empty() || issues_count > 0);
         div()
@@ -253,15 +288,17 @@ impl SshConfigImportDialog {
                     .track_scroll(&self.list_scroll)
                     .overflow_y_scrollbar()
                     .child(self.render_list_viewport(
-                        theme,
-                        mono_font,
-                        scanning,
-                        locked,
-                        has_preview,
-                        preview,
-                        visible_candidates,
-                        issues_count,
-                        query,
+                        ImportListViewport {
+                            theme,
+                            mono_font,
+                            scanning,
+                            locked,
+                            has_preview,
+                            preview,
+                            visible_candidates,
+                            issues_count,
+                            query,
+                        },
                         cx,
                     )),
             )
@@ -354,20 +391,22 @@ impl SshConfigImportDialog {
 
     /// 列表视口状态机：区分首次加载、未扫描/报错、可导入列表、筛选无匹配与冲突/忽略详情。
     /// @author kongweiguang
-    #[allow(clippy::too_many_arguments)]
     fn render_list_viewport(
         &self,
-        theme: ThemeTokens,
-        mono_font: SharedString,
-        scanning: bool,
-        locked: bool,
-        has_preview: bool,
-        preview: &SshConfigImportPreview,
-        visible_candidates: &[&SshConfigImportEntry],
-        issues_count: usize,
-        query: &str,
+        view: ImportListViewport<'_>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let ImportListViewport {
+            theme,
+            mono_font,
+            scanning,
+            locked,
+            has_preview,
+            preview,
+            visible_candidates,
+            issues_count,
+            query,
+        } = view;
         if !has_preview {
             return self
                 .render_unloaded_viewport(theme, scanning, cx)

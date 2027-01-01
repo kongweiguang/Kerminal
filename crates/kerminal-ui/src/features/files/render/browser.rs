@@ -31,9 +31,9 @@ use super::super::context_menu::{FileMenuSnapshot, FileMenuTarget, build_file_co
 #[cfg(test)]
 use super::super::context_menu::{select_context_entry, select_context_selection};
 use super::super::drag_drop::{
-    DropDirectorySnapshot, DropRejection, FileDragPreview, FileTransferDrag, copy_target_rejection,
-    drop_rejection_message, external_drop_directory_ready, external_paths_drop_is_allowed,
-    internal_drop_is_allowed,
+    DropDirectorySnapshot, DropRejection, FileDragPreview, FileTransferDrag, InternalDropCheck,
+    copy_target_rejection, drop_rejection_message, external_drop_directory_ready,
+    external_paths_drop_is_allowed, internal_drop_is_allowed,
 };
 use super::super::{FileListNavigation, FileSort, FileSortColumn};
 use super::{FilesPane, asset_icon_button, icon_button};
@@ -194,15 +194,24 @@ struct SortableHeadingView {
     theme: ThemeTokens,
 }
 
+/// 文件浏览表头与目录行共用的列宽与显示断点，集中维护以防止两处错位。
+const MENU_OFFSET_PX: f32 = 6.;
+const COL_MODIFIED_MIN_PANEL_WIDTH: f32 = 320.;
+const COL_SIZE_MIN_PANEL_WIDTH: f32 = 400.;
+const COL_PERMISSIONS_MIN_PANEL_WIDTH: f32 = 540.;
+const COL_PERMISSIONS_WIDTH: f32 = 76.;
+const COL_SIZE_WIDTH: f32 = 68.;
+const COL_MODIFIED_WIDTH: f32 = 92.;
+
 impl FileTableColumns {
     /// 极窄面板隐藏时间以保留文件名，较宽时沿用 main 的大小和权限列断点。
     ///
     /// @author kongweiguang
     fn for_width(width: Pixels) -> Self {
         Self {
-            size: width >= px(400.),
-            modified: width >= px(320.),
-            permissions: width >= px(540.),
+            size: width >= px(COL_SIZE_MIN_PANEL_WIDTH),
+            modified: width >= px(COL_MODIFIED_MIN_PANEL_WIDTH),
+            permissions: width >= px(COL_PERMISSIONS_MIN_PANEL_WIDTH),
         }
     }
 }
@@ -232,11 +241,30 @@ fn entry_checkbox_width(theme: ThemeTokens) -> Pixels {
     theme.metrics.icon_size * (18. / 16.)
 }
 
-/// 轻量化工具栏图标按钮：采用无重描边方框的 `ghost` 形态，仅在禁用时柔和降透明。
+/// 轻量化工具栏图标按钮：采用无重描边方框的 `ghost` 形态，统一尺寸与不折行，仅在禁用时柔和降透明。
 ///
 /// @author kongweiguang
-fn toolbar_icon_button(button: Button, disabled: bool) -> Button {
-    button.ghost().when(disabled, |button| button.opacity(0.45))
+fn toolbar_icon_button(button: Button, size: Pixels, disabled: bool) -> Button {
+    button
+        .ghost()
+        .size(size)
+        .flex_shrink_0()
+        .when(disabled, |button| button.opacity(0.45))
+}
+
+/// 工具栏动作组之间的细竖分隔线，统一线宽、高度、水平留白与语义边框色。
+///
+/// @author kongweiguang
+fn toolbar_divider(id: String, height: Pixels, theme: ThemeTokens) -> impl IntoElement {
+    let selector = format!("files-{id}");
+    div()
+        .id(selector.clone())
+        .debug_selector(move || selector.clone())
+        .w(px(1.))
+        .h(height)
+        .mx(theme.metrics.gap / 4.)
+        .flex_shrink_0()
+        .bg(theme.border)
 }
 
 /// 视图、类型筛选和窄栏次要动作共享菜单，保证目录栏缩窄时命令仍可访问。
@@ -290,10 +318,9 @@ fn render_file_more_menu(
     let button_size = toolbar_button_size(theme);
     toolbar_icon_button(
         Button::new(format!("files-more-menu-{side}")).compact(),
+        button_size,
         false,
     )
-    .size(button_size)
-    .flex_shrink_0()
     .debug_selector(move || format!("rr-files-more-menu-{side}"))
     .icon(IconName::Ellipsis)
     .tooltip(locale::text("更多文件操作", "More file actions"))
@@ -434,7 +461,7 @@ fn render_file_more_menu(
             menu
         },
     )
-    .offset(px(6.))
+    .offset(px(MENU_OFFSET_PX))
     .into_any_element()
 }
 
@@ -560,12 +587,10 @@ pub(super) fn render_browser(
             .map(|entry| entry.name.clone())
             .collect::<Vec<_>>(),
     );
-    let list_focus_handle = panel
-        .list_focus_handle
-        .clone()
-        .expect("FilesPane::initialize creates one focus owner per browser panel");
+    let list_focus_handle = panel.list_focus_handle.clone();
     let keyboard_active_name = list_focus_handle
-        .is_focused(window)
+        .as_ref()
+        .is_some_and(|handle| handle.is_focused(window))
         .then(|| {
             panel
                 .keyboard_focus
@@ -629,7 +654,7 @@ pub(super) fn render_browser(
         .id(format!("files-browser-{side}"))
         .debug_selector(move || format!("rr-files-browser-{side}"))
         .flex_1()
-        .min_w(px(0.))
+        .min_w_0()
         .h_full()
         .relative()
         .flex()
@@ -675,18 +700,20 @@ pub(super) fn render_browser(
             } else if let Some(drag) = payload.downcast_ref::<FileTransferDrag>() {
                 internal_drop_is_allowed(
                     drag,
-                    pane_id_for_drop,
-                    source_side_for_drop,
-                    DropDirectorySnapshot {
-                        endpoint: &source_endpoint_for_validation,
-                        generation: source_generation_for_drop,
-                        loading: source_loading_for_drop,
-                        listing_directory: source_listing_for_validation.as_ref(),
+                    InternalDropCheck {
+                        current_pane_id: pane_id_for_drop,
+                        current_source_side: source_side_for_drop,
+                        current_source: DropDirectorySnapshot {
+                            endpoint: &source_endpoint_for_validation,
+                            generation: source_generation_for_drop,
+                            loading: source_loading_for_drop,
+                            listing_directory: source_listing_for_validation.as_ref(),
+                        },
+                        destination_side: side,
+                        destination_directory: &drop_endpoint_for_validation,
+                        destination_ready: directory_ready,
+                        busy: transfer_submission_busy,
                     },
-                    side,
-                    &drop_endpoint_for_validation,
-                    directory_ready,
-                    transfer_submission_busy,
                 )
             } else {
                 false
@@ -707,18 +734,20 @@ pub(super) fn render_browser(
         .drag_over::<FileTransferDrag>(move |style, drag, _, _| {
             if internal_drop_is_allowed(
                 drag,
-                pane_id_for_drop,
-                source_side_for_drop,
-                DropDirectorySnapshot {
-                    endpoint: &source_endpoint_for_feedback,
-                    generation: source_generation_for_drop,
-                    loading: source_loading_for_drop,
-                    listing_directory: source_listing_for_feedback.as_ref(),
+                InternalDropCheck {
+                    current_pane_id: pane_id_for_drop,
+                    current_source_side: source_side_for_drop,
+                    current_source: DropDirectorySnapshot {
+                        endpoint: &source_endpoint_for_feedback,
+                        generation: source_generation_for_drop,
+                        loading: source_loading_for_drop,
+                        listing_directory: source_listing_for_feedback.as_ref(),
+                    },
+                    destination_side: side,
+                    destination_directory: &drop_endpoint_for_internal_feedback,
+                    destination_ready: directory_ready,
+                    busy: transfer_submission_busy,
                 },
-                side,
-                &drop_endpoint_for_internal_feedback,
-                directory_ready,
-                transfer_submission_busy,
             ) {
                 style.border_2().border_color(theme.accent)
             } else {
@@ -805,18 +834,13 @@ pub(super) fn render_browser(
     let mut path_bar = Some(path_bar);
     let mut actions_bar = Some(actions_bar);
     for row in toolbar_projection.rows {
-        panel_view = match row {
-            FileBrowserToolbarRow::Path => panel_view.child(
-                path_bar
-                    .take()
-                    .expect("path toolbar row is projected exactly once"),
-            ),
-            FileBrowserToolbarRow::Actions => panel_view.child(
-                actions_bar
-                    .take()
-                    .expect("actions toolbar row is projected exactly once"),
-            ),
+        let element = match row {
+            FileBrowserToolbarRow::Path => path_bar.take(),
+            FileBrowserToolbarRow::Actions => actions_bar.take(),
         };
+        if let Some(element) = element {
+            panel_view = panel_view.child(element);
+        }
     }
     // 根目录读取失败时树没有可展示节点；沿用列表内联错误卡，保持同一错误文案与唯一重试入口。
     // 树形模式不渲染无交互的纯文字「名称」表头，节省垂直空间并与列表平铺分隔线风格保持统一。
@@ -832,7 +856,7 @@ pub(super) fn render_browser(
         let tree = div()
             .id(format!("files-browser-tree-{side}"))
             .flex_1()
-            .min_h(px(0.))
+            .min_h_0()
             .flex()
             .flex_col()
             .when(
@@ -885,12 +909,14 @@ pub(super) fn render_browser(
         .id(format!("files-browser-list-{side}"))
         .debug_selector(move || list_debug_selector.clone())
         .flex_1()
-        .min_h(px(0.))
+        .min_h_0()
         .flex()
         .flex_col()
         .overflow_hidden()
         .tab_group()
-        .track_focus(&list_focus_handle)
+        .when_some(list_focus_handle.as_ref(), |el, handle| {
+            el.track_focus(handle)
+        })
         .tab_stop(true)
         .role(gpui_kit::Role::List)
         .aria_label(locale::text("文件列表", "File list"))
@@ -1160,7 +1186,7 @@ fn render_endpoint_heading(
             div()
                 .flex_1()
                 .text_size(theme.text_xs)
-                .min_w(px(0.))
+                .min_w_0()
                 .overflow_hidden()
                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                 .text_color(if active {
@@ -1286,10 +1312,9 @@ fn render_path_bar(view: FilePathBarView<'_>, cx: &mut Context<FilesPane>) -> im
     let btn_size = toolbar_button_size(theme);
     let jump = toolbar_icon_button(
         Button::new(format!("files-path-jump-{side}")).compact(),
+        btn_size,
         false,
     )
-    .size(btn_size)
-    .flex_shrink_0()
     .icon(IconName::ArrowRight)
     .tooltip(locale::text(
         "跳转到输入路径（Enter）",
@@ -1299,10 +1324,9 @@ fn render_path_bar(view: FilePathBarView<'_>, cx: &mut Context<FilesPane>) -> im
     .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.commit_path_edit(side, cx)));
     let bookmark_toggle = toolbar_icon_button(
         Button::new(format!("files-bookmark-toggle-{side}")).compact(),
+        btn_size,
         !current_path_bookmarkable,
     )
-    .size(btn_size)
-    .flex_shrink_0()
     .when(current_path_is_bookmarked, |button| {
         button.bg(theme.surface_selected()).text_color(theme.accent)
     })
@@ -1379,12 +1403,12 @@ fn render_path_bar(view: FilePathBarView<'_>, cx: &mut Context<FilesPane>) -> im
                                 let path = display_path.clone();
                                 div()
                                     .flex()
-                                    .min_w(px(0.))
+                                    .min_w_0()
                                     .items_center()
                                     .gap_1()
                                     .child(
                                         div()
-                                            .min_w(px(0.))
+                                            .min_w_0()
                                             .flex_1()
                                             .overflow_hidden()
                                             .text_ellipsis()
@@ -1431,15 +1455,14 @@ fn render_path_bar(view: FilePathBarView<'_>, cx: &mut Context<FilesPane>) -> im
             }
             menu
         })
-        .offset(px(6.));
+        .offset(px(MENU_OFFSET_PX));
 
     let follow = show_terminal_follow.then(|| {
         toolbar_icon_button(
             Button::new(format!("files-follow-terminal-{side}")).compact(),
+            btn_size,
             false,
         )
-        .size(btn_size)
-        .flex_shrink_0()
         .when(follow_terminal_directory, |button| {
             button.bg(theme.surface_selected()).text_color(theme.accent)
         })
@@ -1626,10 +1649,9 @@ fn render_file_actions(
     };
     let view_switcher = toolbar_icon_button(
         Button::new(format!("files-view-mode-{side}")).compact(),
+        button_size,
         false,
     )
-    .size(button_size)
-    .flex_shrink_0()
     .icon(Icon::new(view_mode_icon))
     .tooltip(match view_mode {
         super::super::view_mode::FilesViewMode::List => locale::text(
@@ -1679,7 +1701,7 @@ fn render_file_actions(
         }
         menu
     })
-    .offset(px(6.));
+    .offset(px(MENU_OFFSET_PX));
     let more = render_file_more_menu(more_view, theme, cx);
 
     let parent_disabled = super::super::parent_endpoint(endpoint).is_none();
@@ -1690,10 +1712,9 @@ fn render_file_actions(
             locale::text("上级目录", "Parent directory"),
             parent_disabled,
         ),
+        button_size,
         parent_disabled,
     )
-    .size(button_size)
-    .flex_shrink_0()
     .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.navigate_parent(side, cx)));
     let refresh_disabled = loading;
     let refresh = toolbar_icon_button(
@@ -1703,10 +1724,9 @@ fn render_file_actions(
             locale::text("刷新目录", "Refresh directory"),
             refresh_disabled,
         ),
+        button_size,
         false,
     )
-    .size(button_size)
-    .flex_shrink_0()
     .loading(refresh_disabled)
     .loading_icon(IconName::RefreshCw)
     .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.refresh_panel(side, cx)));
@@ -1756,25 +1776,19 @@ fn render_file_actions(
                     },
                     false,
                 ),
+                button_size,
                 false,
             )
-            .size(button_size)
-            .flex_shrink_0()
             .when(show_hidden_files, |button| {
                 button.bg(theme.surface_selected()).text_color(theme.accent)
             })
             .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.toggle_hidden_files(cx))),
         )
-        .child(
-            div()
-                .id(format!("files-navigation-divider-{side}"))
-                .debug_selector(move || format!("files-navigation-divider-{side}"))
-                .w(px(1.))
-                .h(divider_height)
-                .mx(px(2.))
-                .flex_shrink_0()
-                .bg(theme.border),
-        );
+        .child(toolbar_divider(
+            format!("navigation-divider-{side}"),
+            divider_height,
+            theme,
+        ));
     if can_upload {
         let upload_files_entity = cx.entity().clone();
         let upload_directories_entity = cx.entity().clone();
@@ -1786,10 +1800,9 @@ fn render_file_actions(
                     locale::text("从本机选择并上传", "Choose local files and upload"),
                     transfer_submission_busy,
                 ),
+                button_size,
                 transfer_submission_busy,
             )
-            .size(button_size)
-            .flex_shrink_0()
             .debug_selector(|| "rr-files-upload-menu".into())
             .dropdown_menu(move |menu, _, _| {
                 let menu = crate::ui_popup::file_upload_menu(menu, theme);
@@ -1820,7 +1833,7 @@ fn render_file_actions(
                     },
                 ))
             })
-            .offset(px(6.)),
+            .offset(px(MENU_OFFSET_PX)),
         );
     }
     actions = actions.child(
@@ -1831,10 +1844,9 @@ fn render_file_actions(
                 locale::text("在当前目录新建文件夹", "Create a folder in this directory"),
                 false,
             ),
+            button_size,
             false,
         )
-        .size(button_size)
-        .flex_shrink_0()
         .debug_selector(move || format!("files-new-folder-{side}"))
         .on_click(cx.listener(move |pane, _: &ClickEvent, window, cx| {
             pane.activate_side(side, cx);
@@ -1858,10 +1870,9 @@ fn render_file_actions(
                 delete_label,
                 delete_disabled,
             ),
+            button_size,
             delete_disabled,
         )
-        .size(button_size)
-        .flex_shrink_0()
         .debug_selector(move || format!("rr-files-delete-{side}"))
         .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
             pane.activate_side(side, cx);
@@ -1870,16 +1881,11 @@ fn render_file_actions(
     );
     if compact_layout {
         if can_upload {
-            actions = actions.child(
-                div()
-                    .id(format!("files-download-divider-{side}"))
-                    .debug_selector(move || format!("files-download-divider-{side}"))
-                    .w(px(1.))
-                    .h(divider_height)
-                    .mx(px(2.))
-                    .flex_shrink_0()
-                    .bg(theme.border),
-            );
+            actions = actions.child(toolbar_divider(
+                format!("download-divider-{side}"),
+                divider_height,
+                theme,
+            ));
             actions = actions.child(
                 toolbar_icon_button(
                     icon_button(
@@ -1888,10 +1894,9 @@ fn render_file_actions(
                         locale::text("下载所选项目", "Download selected items"),
                         transfer_submission_busy || !has_remote_selection,
                     ),
+                    button_size,
                     transfer_submission_busy || !has_remote_selection,
                 )
-                .size(button_size)
-                .flex_shrink_0()
                 .debug_selector(move || format!("files-download-{side}"))
                 .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
                     pane.activate_side(side, cx);
@@ -1917,16 +1922,11 @@ fn render_file_actions(
             || copy_target_rejection.is_some()
             || !has_transferable_selection
             || transfer_submission_busy;
-        actions = actions.child(
-            div()
-                .id(format!("files-transfer-divider-{side}"))
-                .debug_selector(move || format!("files-transfer-divider-{side}"))
-                .w(px(1.))
-                .h(divider_height)
-                .mx(px(2.))
-                .flex_shrink_0()
-                .bg(theme.border),
-        );
+        actions = actions.child(toolbar_divider(
+            format!("transfer-divider-{side}"),
+            divider_height,
+            theme,
+        ));
         actions = actions.child(
             toolbar_icon_button(
                 icon_button(
@@ -1943,10 +1943,9 @@ fn render_file_actions(
                     },
                     copy_disabled,
                 ),
+                button_size,
                 copy_disabled,
             )
-            .size(button_size)
-            .flex_shrink_0()
             .debug_selector(move || format!("files-copy-to-other-{side}"))
             .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
                 pane.activate_side(side, cx);
@@ -1961,7 +1960,7 @@ fn render_file_actions(
         .id(format!("files-toolbar-count-{side}"))
         .debug_selector(move || format!("files-toolbar-count-{side}"))
         .flex_shrink_1()
-        .min_w(px(0.))
+        .min_w_0()
         .flex()
         .items_center()
         .justify_end()
@@ -1974,7 +1973,7 @@ fn render_file_actions(
         .child(
             div()
                 .id(format!("files-toolbar-visible-count-{side}"))
-                .min_w(px(0.))
+                .min_w_0()
                 .flex_shrink_1()
                 .overflow_hidden()
                 .whitespace_nowrap()
@@ -2050,7 +2049,7 @@ fn upload_menu_item(
             .child(
                 div()
                     .flex_1()
-                    .min_w(px(0.))
+                    .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
@@ -2095,7 +2094,7 @@ fn render_table_heading(
     };
     let name_heading = div()
         .flex_1()
-        .min_w(px(0.))
+        .min_w_0()
         .flex()
         .items_center()
         .child(name_label);
@@ -2117,7 +2116,7 @@ fn render_table_heading(
     if columns.permissions {
         heading = heading.child(
             div()
-                .w(px(76.))
+                .w(px(COL_PERMISSIONS_WIDTH))
                 .flex_shrink_0()
                 .text_right()
                 .text_size(theme.text_xs)
@@ -2131,7 +2130,7 @@ fn render_table_heading(
                 column: FileSortColumn::Size,
                 label: locale::text("大小", "Size"),
                 sort,
-                width: Some(px(68.)),
+                width: Some(px(COL_SIZE_WIDTH)),
                 right_aligned: true,
                 theme,
             },
@@ -2145,7 +2144,7 @@ fn render_table_heading(
                 column: FileSortColumn::Modified,
                 label: locale::text("时间", "Time"),
                 sort,
-                width: Some(px(92.)),
+                width: Some(px(COL_MODIFIED_WIDTH)),
                 right_aligned: true,
                 theme,
             },
@@ -2182,7 +2181,7 @@ fn sortable_heading(view: SortableHeadingView, cx: &mut Context<FilesPane>) -> i
     let hover_pad = theme.metrics.gap / 2.;
     div()
         .id(format!("files-sort-{side}-{:?}", column))
-        .when(width.is_none(), |this| this.flex_1().min_w(px(0.)))
+        .when(width.is_none(), |this| this.flex_1().min_w_0())
         .when_some(width, |this, width| this.w(width).flex_shrink_0())
         .flex()
         .items_center()
@@ -2414,7 +2413,7 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
             div()
                 .id(format!("files-entry-name-{name}"))
                 .flex_1()
-                .min_w(px(0.))
+                .min_w_0()
                 .overflow_hidden()
                 .text_size(theme.text_body)
                 .font_weight(gpui_kit::FontWeight::MEDIUM)
@@ -2461,7 +2460,7 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
     if columns.permissions {
         let mut cell = div()
             .id(format!("files-permissions-{side}-{index}"))
-            .w(px(76.))
+            .w(px(COL_PERMISSIONS_WIDTH))
             .flex_shrink_0()
             .text_right()
             .text_size(theme.text_xs)
@@ -2476,7 +2475,7 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
     if columns.size {
         row = row.child(
             div()
-                .w(px(68.))
+                .w(px(COL_SIZE_WIDTH))
                 .flex_shrink_0()
                 .text_right()
                 .text_size(theme.text_xs)
@@ -2489,7 +2488,7 @@ fn render_entry(view: FileEntryRowView, cx: &mut Context<FilesPane>) -> AnyEleme
         row = row.child(
             div()
                 .id(format!("files-modified-{side}-{index}"))
-                .w(px(92.))
+                .w(px(COL_MODIFIED_WIDTH))
                 .flex_shrink_0()
                 .overflow_hidden()
                 .text_right()
@@ -2665,7 +2664,7 @@ pub(super) fn render_directory_state(
         .child(
             div()
                 .w_full()
-                .min_w(px(0.))
+                .min_w_0()
                 .text_center()
                 .text_size(theme.text_xs)
                 .text_color(theme.subtle)
