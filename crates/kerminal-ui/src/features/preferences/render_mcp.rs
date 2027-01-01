@@ -724,7 +724,8 @@ impl PreferencesPanel {
                         div()
                             .id("mcp-json-preview")
                             .w_full()
-                            .max_h(rems(12.))
+                            // 预留足够高度完整展示带 headers 的 HTTP 配置（11 行含滚动条余量），更长内容仍纵向滚动。
+                            .max_h(rems(18.))
                             .overflow_y_scroll()
                             .overflow_x_scroll()
                             .p_3()
@@ -996,7 +997,8 @@ impl PreferencesPanel {
                                         .id("mcp-stdio-config-preview")
                                         .aria_label(config_display.clone())
                                         .w_full()
-                                        .max_h(rems(12.))
+                                        // 完整容纳含 env.KERMINAL_CONFIG_ROOT 的 10 行 JSON 预览，避免末尾闭合大括号被截断。
+                                        .max_h(rems(18.))
                                         .overflow_y_scroll()
                                         .overflow_x_scroll()
                                         .p_3()

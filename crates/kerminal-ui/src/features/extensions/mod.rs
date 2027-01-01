@@ -684,7 +684,9 @@ impl Render for ExtensionsPage {
         let inner: AnyElement = if narrow {
             div()
                 .flex_1()
+                .min_w(px(0.))
                 .min_h(px(0.))
+                .overflow_hidden()
                 .flex()
                 .child(if detail_visible { detail } else { list })
                 .into_any_element()
@@ -705,7 +707,9 @@ impl Render for ExtensionsPage {
         let entity_id = cx.entity_id();
         let body = div()
             .flex_1()
+            .min_w(px(0.))
             .min_h(px(0.))
+            .overflow_hidden()
             .flex()
             .child(inner)
             .on_children_prepainted(move |bounds, _, cx| {

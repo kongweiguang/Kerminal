@@ -2080,7 +2080,7 @@ fn render_properties(
             multiline_field(
                 crate::locale::text("备注", "Notes"),
                 Textarea::new(&editor.inputs.note)
-                    .h(rems(7.0))
+                    .h(rems(5.0))
                     .disabled(disabled)
                     .w_full(),
                 theme,

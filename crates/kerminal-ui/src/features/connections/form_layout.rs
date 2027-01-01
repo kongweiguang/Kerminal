@@ -10,7 +10,8 @@ use gpui_kit::{
 use crate::theme::ThemeTokens;
 
 const EDITOR_WIDTH_REM: f32 = 54.0;
-const EDITOR_HEIGHT_REM: f32 = 38.0;
+// 1280×800 默认窗口下完整容纳常规分区（含备注框底边与底部留白），更矮窗口由 viewport 钳制并纵向滚动。
+const EDITOR_HEIGHT_REM: f32 = 42.0;
 const COMPACT_WINDOW_WIDTH_REM: f32 = 54.0;
 const STACKED_FIELD_WINDOW_WIDTH_REM: f32 = 36.0;
 

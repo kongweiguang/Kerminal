@@ -45,6 +45,7 @@ pub(super) fn extension_scroll_viewport(
         .flex_1()
         .min_w(px(0.))
         .min_h(px(0.))
+        .overflow_hidden()
         .flex()
         .child(content)
         .vertical_scrollbar(scroll)
@@ -767,6 +768,8 @@ fn render_extension_row(
             move || selector
         })
         .w_full()
+        .min_w(px(0.))
+        .overflow_hidden()
         .min_h(theme.metrics.row_height * 1.75)
         .flex_shrink_0()
         .px(theme.metrics.gap)
@@ -814,6 +817,7 @@ fn render_extension_row(
                 .child(
                     div()
                         .w_full()
+                        .min_w(px(0.))
                         .flex()
                         .items_center()
                         .gap(theme.metrics.gap)
