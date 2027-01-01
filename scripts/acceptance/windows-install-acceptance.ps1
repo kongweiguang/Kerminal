@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 # @author kongweiguang
 <#
 .SYNOPSIS
@@ -531,58 +531,6 @@ function Invoke-Installer {
     }
 }
 
-function Invoke-MigrationDryRun {
-    <#
-    用新安装的 migration helper 对夹具执行只读 dry-run；受保护根必须以非零退出和结构化 disposition 返回。
-    @author kongweiguang
-    #>
-    param(
-        [Parameter(Mandatory = $true)][string]$Executable,
-        [Parameter(Mandatory = $true)][string]$Root,
-        [int]$TimeoutSeconds = 60
-    )
-
-    Assert-True (Test-Path -LiteralPath $Executable -PathType Leaf) "迁移 helper 不存在：$Executable"
-    $startInfo = [Diagnostics.ProcessStartInfo]::new()
-    $startInfo.FileName = $Executable
-    $startInfo.ArgumentList.Add('--dry-run')
-    $startInfo.ArgumentList.Add('--root')
-    $startInfo.ArgumentList.Add($Root)
-    $startInfo.WorkingDirectory = Split-Path -Parent $Executable
-    $startInfo.UseShellExecute = $false
-    $startInfo.CreateNoWindow = $true
-    $startInfo.RedirectStandardOutput = $true
-    $startInfo.RedirectStandardError = $true
-    $startInfo.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
-    $startInfo.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
-    $process = [Diagnostics.Process]::new()
-    $process.StartInfo = $startInfo
-    $stdoutTask = $null
-    $stderrTask = $null
-    try {
-        if (-not $process.Start()) { throw "无法启动迁移 helper：$Executable" }
-        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
-        $stderrTask = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
-            try { $process.Kill($true) } catch { }
-            [void]$process.WaitForExit(10000)
-            throw "迁移 dry-run 超时（${TimeoutSeconds}s）：$Executable"
-        }
-        $stdout = Limit-Text (Get-CompletedText $stdoutTask)
-        $stderr = Limit-Text (Get-CompletedText $stderrTask)
-        $document = $null
-        try { $document = $stdout | ConvertFrom-Json -Depth 30 } catch { }
-        return [pscustomobject]@{
-            ExitCode = $process.ExitCode
-            Stdout   = $stdout
-            Stderr   = $stderr
-            Document = $document
-        }
-    } finally {
-        $process.Dispose()
-    }
-}
-
 function Assert-ProtocolRegistration {
     <#
     协议必须指向本次安装目录的 kerminal.exe，且保留 URL Protocol 和 %1 参数；
@@ -621,14 +569,14 @@ function Assert-ProtocolRegistration {
 
 function Assert-Installation {
     <#
-    统一核对真实 HKCU 版本/路径/卸载器、主程序版本和协议；新版额外核对迁移资源与厂商路径键。
+    统一核对真实 HKCU 版本/路径/卸载器、主程序版本和协议；新版额外核对随包许可证资源与厂商路径键。
     @author kongweiguang
     #>
     param(
         [Parameter(Mandatory = $true)][string]$ExpectedVersion,
         [Parameter(Mandatory = $true)][string]$ExpectedPath,
         [switch]$RequireProtocol,
-        [switch]$RequireMigrationResources,
+        [switch]$RequireShippedResources,
         [switch]$VerifyManufacturerKey
     )
 
@@ -657,11 +605,8 @@ function Assert-Installation {
     Assert-True (Test-PathEqual -Path $entry.UninstallString -Expected $uninstaller) "UninstallString 不是 $uninstaller：$($entry.RawUninstallString)"
     Assert-True (Test-PathEqual -Path $entry.DisplayIcon -Expected $exe) "DisplayIcon 未指向主程序：$($entry.RawDisplayIcon)"
 
-    if ($RequireMigrationResources) {
+    if ($RequireShippedResources) {
         foreach ($relative in @(
-                'migration\kerminal-migrate.exe',
-                'migration\kerminal-migrate.ps1',
-                'migration\kerminal-migrate.sh',
                 'licenses\LICENSE',
                 'licenses\THIRD_PARTY_NOTICES.md',
                 'licenses\THIRD_PARTY_DEPENDENCIES.html',
@@ -1485,7 +1430,7 @@ try {
             $entries = @(Get-InstalledKerminal -Hive HKCU)
             return ($entries.Count -eq 1 -and [string]$entries[0].DisplayVersion -eq $ExpectedNewVersion)
         }
-        $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $script:DefaultInstallDir -RequireProtocol -RequireMigrationResources -VerifyManufacturerKey
+        $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $script:DefaultInstallDir -RequireProtocol -RequireShippedResources -VerifyManufacturerKey
         return $entry
     }
 
@@ -1505,7 +1450,7 @@ try {
             $entries = @(Get-InstalledKerminal -Hive HKCU)
             return ($entries.Count -eq 1 -and [string]$entries[0].DisplayVersion -eq $ExpectedNewVersion)
         }
-        $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $script:DefaultInstallDir -RequireProtocol -RequireMigrationResources -VerifyManufacturerKey
+        $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $script:DefaultInstallDir -RequireProtocol -RequireShippedResources -VerifyManufacturerKey
         Assert-DirectorySnapshotUnchanged -Path $legacyRoot -Before $legacyBefore -Label 'legacy-data-install'
         Remove-Installation -InstallDir $script:DefaultInstallDir -Label 'legacy-data-uninstall'
         Assert-NoCleanupErrors
@@ -1531,7 +1476,7 @@ try {
         $oldPath = [string]$entries[0].InstallLocation
         Assert-True (-not [string]::IsNullOrWhiteSpace($oldPath)) '旧版安装器未写 InstallLocation'
         Assert-True (Test-PathEqual -Path $oldPath -Expected $script:DefaultInstallDir) "旧版安装路径 $oldPath 与当前用户默认路径 $script:DefaultInstallDir 不一致"
-        $entry = Assert-Installation -ExpectedVersion $ExpectedOldVersion -ExpectedPath $oldPath -RequireProtocol:$false -RequireMigrationResources:$false -VerifyManufacturerKey:$false
+        $entry = Assert-Installation -ExpectedVersion $ExpectedOldVersion -ExpectedPath $oldPath -RequireProtocol:$false -RequireShippedResources:$false -VerifyManufacturerKey:$false
         # old-install 自身不启动旧版应用；若旧安装器仍自动拉起，只终止本安装目录的进程。
         # 后续运行中锁定场景才会在独立隔离根下短暂启动旧版，不执行旧版完整应用验收。
         $stoppedCount = [int](Stop-KerminalProcessesForPath -ExecutablePath (Join-Path $oldPath $script:ExeName))
@@ -1652,20 +1597,10 @@ try {
             $entries = @(Get-InstalledKerminal -Hive HKCU)
             return ($entries.Count -eq 1 -and [string]$entries[0].DisplayVersion -eq $ExpectedNewVersion)
         }
-        $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $oldPath -RequireProtocol -RequireMigrationResources -VerifyManufacturerKey
+        $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $oldPath -RequireProtocol -RequireShippedResources -VerifyManufacturerKey
         $newExeHash = Get-Sha256Hex -Path (Join-Path $oldPath $script:ExeName)
         Assert-True ($newExeHash -ne [string]$script:Report.scenarios.old.exeSha256) '覆盖升级后主程序摘要未变化'
         Assert-DirectorySnapshotUnchanged -Path $blockedRoot -Before $blockedBefore -Label 'blocked-data-upgrade'
-
-        # 用刚安装的 helper 复核同一份未变夹具：未来格式必须报告 blocked/recoveryRequired，且 dry-run 只读。
-        $dryRun = Invoke-MigrationDryRun -Executable (Join-Path $oldPath 'migration\kerminal-migrate.exe') -Root $blockedRoot
-        Assert-True ($dryRun.ExitCode -ne 0) "blocked 夹具 dry-run 应以非零退出，实际：$($dryRun.ExitCode)"
-        Assert-True ($null -ne $dryRun.Document) "blocked 夹具 dry-run 未返回 JSON：$($dryRun.Stdout) $($dryRun.Stderr)"
-        $inspection = $dryRun.Document.inspection
-        Assert-True ($null -ne $inspection) 'blocked 夹具 dry-run 缺少 inspection'
-        Assert-True ((Get-PropertyString -Object $inspection -Name 'readiness') -ceq 'blocked') "blocked 夹具 readiness 不是 blocked：$($dryRun.Stdout)"
-        Assert-True ((Get-PropertyString -Object $dryRun.Document -Name 'disposition') -ceq 'recoveryRequired') "blocked 夹具 disposition 不是 recoveryRequired：$($dryRun.Stdout)"
-        Assert-DirectorySnapshotUnchanged -Path $blockedRoot -Before $blockedBefore -Label 'blocked-data-dry-run'
 
         Remove-FormalRootDataFixture
         Assert-NoCleanupErrors
@@ -1678,9 +1613,6 @@ try {
             oldVersion          = $script:Report.scenarios.old.version
             dataRootState       = 'blocked'
             dataRootUnchanged   = $true
-            dryRunExitCode      = $dryRun.ExitCode
-            dryRunReadiness     = Get-PropertyString -Object $inspection -Name 'readiness'
-            dryRunDisposition   = Get-PropertyString -Object $dryRun.Document -Name 'disposition'
         }
     }
 
@@ -1698,7 +1630,7 @@ try {
             $entries = @(Get-InstalledKerminal -Hive HKCU)
             return ($entries.Count -eq 1 -and [string]$entries[0].DisplayVersion -eq $ExpectedOldVersion)
         }
-        $oldEntry = Assert-Installation -ExpectedVersion $ExpectedOldVersion -ExpectedPath $oldPath -RequireProtocol:$false -RequireMigrationResources:$false -VerifyManufacturerKey:$false
+        $oldEntry = Assert-Installation -ExpectedVersion $ExpectedOldVersion -ExpectedPath $oldPath -RequireProtocol:$false -RequireShippedResources:$false -VerifyManufacturerKey:$false
         [void](Stop-KerminalProcessesForPath -ExecutablePath $exePath)
         Wait-For -Description '共享删除锁场景前旧版进程全部退出' -TimeoutSeconds 60 -Condition {
             return (@(Get-KerminalProcessesForPath -ExecutablePath $exePath).Count -eq 0)
@@ -1714,7 +1646,7 @@ try {
             $installer = Invoke-Installer -Path $NewInstaller -Arguments @('/P') -AllowNonZeroExit -Label 'passive-share-delete-lock-stages-and-upgrades' -TimeoutSeconds 120
             Assert-True ($installer.exitCode -eq 0) "共享删除锁应允许暂存并完成升级，实际退出码：$($installer.exitCode)；stderr: $($installer.stderr)"
             Assert-True ($installer.timedOut -eq $false) '共享删除锁升级不能因模态对话框而超时'
-            $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $oldPath -RequireProtocol -RequireMigrationResources -VerifyManufacturerKey
+            $entry = Assert-Installation -ExpectedVersion $ExpectedNewVersion -ExpectedPath $oldPath -RequireProtocol -RequireShippedResources -VerifyManufacturerKey
             $newExeHash = Get-Sha256Hex -Path $exePath
             Assert-True ($newExeHash -ne $oldExeHash) '共享删除锁升级后主程序摘要未变化'
             $handle.Position = 0
