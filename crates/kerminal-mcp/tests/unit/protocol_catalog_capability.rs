@@ -33,23 +33,33 @@ fn frozen_catalog_matches_core_families_and_endpoint_scopes() {
     assert!(!global.contains(tool_names::KERMINAL_AGENT_TARGET_CONTEXT));
     assert!(!global.contains("ssh.exec"));
 
-    // 防回归门禁：所有暴露的内置工具名必须与 `tool_names::ALL_BUILTIN` 精确一致，
+    // 防回归门禁：所有暴露的内置工具名必须与 `BUILTIN_TOOL_FAMILIES` 精确一致，
     // 且满足跨宿主安全规则（无点号、仅 [A-Za-z0-9_-]、长度 <= 64）并映射到已知工具族。
     let catalog_names = enabled
         .iter()
         .map(|definition| definition.name.as_str())
         .collect::<BTreeSet<_>>();
-    let constant_names = tool_names::ALL_BUILTIN
+    let table_names = BUILTIN_TOOL_FAMILIES
         .iter()
-        .copied()
+        .map(|(name, _)| *name)
         .collect::<BTreeSet<_>>();
     assert_eq!(
-        catalog_names, constant_names,
-        "tool_catalog.json and protocol::tool_names::ALL_BUILTIN must stay strictly aligned"
+        catalog_names, table_names,
+        "tool_catalog.json and protocol::BUILTIN_TOOL_FAMILIES must stay strictly aligned"
+    );
+    assert_eq!(
+        BUILTIN_TOOL_FAMILIES.len(),
+        enabled.len(),
+        "BUILTIN_TOOL_FAMILIES must not contain duplicate entries"
     );
     for definition in &enabled {
+        let valid_chars = (1..=64).contains(&definition.name.len())
+            && definition
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
         assert!(
-            kerminal_plugin_protocol::is_valid_mcp_tool_name(&definition.name),
+            valid_chars && kerminal_plugin_protocol::is_valid_mcp_tool_name(&definition.name),
             "MCP tool name must satisfy cross-host pattern ^[A-Za-z0-9_-]{{1,64}}$: {}",
             definition.name
         );

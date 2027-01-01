@@ -501,17 +501,17 @@ pub(crate) async fn snapshot(
     )
 }
 
-/// 脱敏可能使标记变长；结果仍必须遵守调用方的严格 UTF-8 字节预算。
-fn truncate_utf8_to_bytes(value: &mut String, max_bytes: usize, truncated: &mut bool) {
-    if value.len() <= max_bytes {
-        return;
-    }
-    let mut boundary = max_bytes;
-    while !value.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
-    value.truncate(boundary);
-    *truncated = true;
+/// 复用共享 helpers，避免历史模块和外部引用重复维护同一份错误/解析逻辑。
+pub(crate) use crate::helpers::{
+    failure, failure_with_data, parse_args, success, success_with_hints, truncate_utf8_to_bytes,
+};
+
+/// 合并路由 scope 与显式 Agent ID；不同身份不得把会话查询扩展到另一 Agent。
+fn resolve_agent_scope(
+    services: &McpServices,
+    explicit_id: Option<&str>,
+) -> Result<Option<AgentSessionId>, AppError> {
+    crate::helpers::resolve_agent_scope(services, explicit_id, false)
 }
 
 /// 调整指定 session 的 PTY 网格；Agent 路由 scope 必须与显式 ID 一致，但不限制可操作的全局终端。
@@ -656,25 +656,6 @@ pub(crate) async fn list(
     )
 }
 
-/// 合并路由 scope 与显式 Agent ID；不同身份不得把会话查询扩展到另一 Agent。
-fn resolve_agent_scope(
-    services: &McpServices,
-    explicit_id: Option<&str>,
-) -> Result<Option<AgentSessionId>, AppError> {
-    let explicit = explicit_id
-        .map(AgentSessionId::parse)
-        .transpose()
-        .map_err(|_| AppError::invalid("agent session id"))?;
-    match (&services.agent_scope, explicit) {
-        (Some(scoped), Some(explicit)) if *scoped != explicit => Err(AppError::conflict(
-            "Agent endpoint session does not match agentSessionId",
-        )),
-        (Some(scoped), _) => Ok(Some(scoped.clone())),
-        (None, Some(explicit)) => Ok(Some(explicit)),
-        (None, None) => Ok(None),
-    }
-}
-
 /// 接受 Agent scope 前复核会话状态；未确认恢复仍可进入查询并显式返回原 owner 状态。
 pub(crate) async fn ensure_live_agent_scope(
     services: &McpServices,
@@ -717,14 +698,7 @@ pub(crate) async fn session_summary(services: &McpServices, session: &SessionInf
         SessionOwner::Mcp => ("mcp", true),
         SessionOwner::Service { .. } => ("service", true),
     };
-    let lifecycle = match session.lifecycle {
-        SessionLifecycle::Starting => "starting",
-        SessionLifecycle::Running => "running",
-        SessionLifecycle::Closing => "closing",
-        SessionLifecycle::Exited => "exited",
-        SessionLifecycle::Closed => "closed",
-        SessionLifecycle::Failed => "failed",
-    };
+    let lifecycle = crate::helpers::session_lifecycle_wire(session.lifecycle);
     let (shell, cwd) = match &session.target {
         SessionTarget::Local(target) => (
             target.program.to_string_lossy().into_owned(),
@@ -849,23 +823,10 @@ fn session_shell_integration(session: &SessionInfo, metadata: SessionRuntimeMeta
     })
 }
 
-/// 将参数映射错误降为不含原始 JSON、命令或 secret 的稳定公开应用错误。
-pub(crate) fn parse_args<T: for<'de> Deserialize<'de>>(
-    arguments: Map<String, Value>,
-) -> Result<T, AppError> {
-    serde_json::from_value(Value::Object(arguments)).map_err(|error| {
-        tracing::debug!(%error, "invalid MCP tool argument shape");
-        AppError::invalid("tool arguments")
-    })
-}
-
-/// 解析必须显式传递的 session id；MCP adapter 不从 UI 选中项猜测目标。
+/// 保留 `parse_session_id` 调用点，统一委派给共享领域 ID 解析。
 fn parse_session_id(value: Option<&str>) -> Result<SessionId, AppError> {
     let value = value.ok_or_else(|| AppError::invalid("sessionId is required"))?;
-    SessionId::parse(value).map_err(|error| {
-        tracing::debug!(%error, "MCP terminal tool received an invalid session id");
-        AppError::invalid("session id")
-    })
+    crate::helpers::parse_domain_id(value, SessionId::parse, "session id")
 }
 
 /// 创建非零的终端网格尺寸并拒绝超出协议字段宽度的请求。
@@ -1027,59 +988,6 @@ pub(crate) async fn agent_routing_hints(
             "无法读取 Agent 命令路由设置；写入可见终端前请先确认设置页中的终端命令路由状态。".to_owned(),
         ],
     }
-}
-
-/// 生成既兼容旧 MCP schema 又携带稳定 success/error 字段的结构化成功响应。
-pub(crate) fn success(summary: String, data: Value, entities: Vec<Value>) -> CallToolResult {
-    success_with_hints(summary, data, entities, Vec::new())
-}
-
-/// 在成功响应中填入实时路由提示，复用既有 nextHints 字段而不扩张 wire 外形。
-///
-/// @author kongweiguang
-pub(crate) fn success_with_hints(
-    summary: String,
-    data: Value,
-    entities: Vec<Value>,
-    next_hints: Vec<String>,
-) -> CallToolResult {
-    CallToolResult::structured(json!({
-        "summary": summary,
-        "data": data,
-        "entities": entities,
-        "nextHints": next_hints
-    }))
-}
-
-/// 映射应用错误为 MCP 可见的稳定错误码；不泄露底层错误文本或凭据。
-pub(crate) fn failure(error: AppError) -> CallToolResult {
-    failure_with_data(error, json!({}))
-}
-
-/// 生成带有可恢复查询标识的结构化错误，同时沿用 MCP 的固定安全错误外形。
-pub(crate) fn failure_with_data(error: AppError, data: Value) -> CallToolResult {
-    let code = error.public_code();
-    let recoverable = matches!(
-        code,
-        kerminal_application::PublicErrorCode::Conflict
-            | kerminal_application::PublicErrorCode::Infrastructure
-    ) && code != kerminal_application::PublicErrorCode::OutcomeUnknown;
-    let message = error.public_message();
-    CallToolResult::structured_error(json!({
-        "summary": message,
-        "error": message,
-        "data": data,
-        "entities": [],
-        "errorKind": code.as_str(),
-        "recoverable": recoverable,
-        "nextHints": if code == kerminal_application::PublicErrorCode::OutcomeUnknown {
-            vec!["先查询或读回受影响资源；确认操作未生效后再决定是否重新提交。"]
-        } else if recoverable {
-            vec!["确认目标状态后再重试。"]
-        } else {
-            Vec::<&str>::new()
-        }
-    }))
 }
 
 #[cfg(test)]

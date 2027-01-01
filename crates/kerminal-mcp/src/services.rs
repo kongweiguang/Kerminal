@@ -327,20 +327,9 @@ impl McpServices {
             .ok_or_else(|| AppError::unsupported("Configuration validation capability unavailable"))
     }
 
-    /// 要求冻结插件启用视图已装配；目录工具不能在没有启停依据时暴露协议能力。
-    ///
-    /// 当前先作为 P3 后续请求门禁的注入点保留；在此集中错误文本，避免各工具
-    /// 自行解释缺失原因或静默放行。
+    /// 在桌面启动 MCP 前一次检查所有目录工具的运行态依赖，阻止部分装配却发布完整目录。
     ///
     /// @author kongweiguang
-    #[allow(dead_code)]
-    pub(crate) fn require_plugins(&self) -> AppResult<&PluginRegistry> {
-        self.plugins
-            .as_deref()
-            .ok_or_else(|| AppError::unsupported("Plugin capability unavailable"))
-    }
-
-    /// 在桌面启动 MCP 前一次检查所有目录工具的运行态依赖，阻止部分装配却发布完整目录。
     pub fn validate_complete(&self) -> Result<(), McpServicesValidationError> {
         self.validate_dependencies(true)
     }
@@ -359,43 +348,27 @@ impl McpServices {
         &self,
         require_agents: bool,
     ) -> Result<(), McpServicesValidationError> {
-        let mut missing = Vec::new();
-        if require_agents && self.agents.is_none() {
-            missing.push("agents");
-        }
-        if self.remote_connections.is_none() {
-            missing.push("remote_connections");
-        }
-        if self.host_management.is_none() {
-            missing.push("host_management");
-        }
-        if self.credentials.is_none() {
-            missing.push("credentials");
-        }
-        if self.files.is_none() {
-            missing.push("files");
-        }
-        if self.transfers.is_none() {
-            missing.push("transfers");
-        }
-        if self.operations.is_none() {
-            missing.push("operations");
-        }
-        if self.commands.is_none() {
-            missing.push("commands");
-        }
-        if self.profiles.is_none() {
-            missing.push("profiles");
-        }
-        if self.configuration_validation.is_none() {
-            missing.push("configuration_validation");
-        }
-        if self.plugins.is_none() {
-            missing.push("plugins");
-        }
-        if self.task_executor.is_none() {
-            missing.push("task_executor");
-        }
+        let checks = [
+            ("agents", !require_agents || self.agents.is_some()),
+            ("remote_connections", self.remote_connections.is_some()),
+            ("host_management", self.host_management.is_some()),
+            ("credentials", self.credentials.is_some()),
+            ("files", self.files.is_some()),
+            ("transfers", self.transfers.is_some()),
+            ("operations", self.operations.is_some()),
+            ("commands", self.commands.is_some()),
+            ("profiles", self.profiles.is_some()),
+            (
+                "configuration_validation",
+                self.configuration_validation.is_some(),
+            ),
+            ("plugins", self.plugins.is_some()),
+            ("task_executor", self.task_executor.is_some()),
+        ];
+        let missing: Vec<&'static str> = checks
+            .into_iter()
+            .filter_map(|(name, present)| (!present).then_some(name))
+            .collect();
 
         if missing.is_empty() {
             Ok(())

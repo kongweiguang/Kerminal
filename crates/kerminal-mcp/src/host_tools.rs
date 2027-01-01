@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     McpServices,
-    terminal_tools::{failure, parse_args, success},
+    helpers::{failure, parse_args, success, trimmed_non_empty},
 };
 
 const DEFAULT_HOST_LIST_LIMIT: usize = 50;
@@ -82,23 +82,9 @@ async fn list_hosts(
             }
         },
     };
-    let query_filter = args
-        .query
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_lowercase);
-    let group_id_filter = args
-        .group_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let group_name_filter = args
-        .group_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_lowercase);
+    let query_filter = trimmed_non_empty(args.query.as_deref()).map(str::to_lowercase);
+    let group_id_filter = trimmed_non_empty(args.group_id.as_deref());
+    let group_name_filter = trimmed_non_empty(args.group_name.as_deref()).map(str::to_lowercase);
 
     let host_service = match services.require_host_management() {
         Ok(service) => service,
@@ -265,29 +251,29 @@ fn project_host(host: &ManagedHost, group_name: Option<&str>) -> Value {
     })
 }
 
+/// 远程协议与 wire 标识的单一映射表，消除 `remote_protocol_token` 与 `parse_protocol` 各自维护分支。
+const REMOTE_PROTOCOLS: &[(&str, RemoteProtocol)] = &[
+    ("ssh", RemoteProtocol::Ssh),
+    ("sftp", RemoteProtocol::Sftp),
+    ("rdp", RemoteProtocol::Rdp),
+    ("telnet", RemoteProtocol::Telnet),
+    ("serial", RemoteProtocol::Serial),
+];
+
 /// 将领域远程协议枚举映射为稳定小写 wire 标识，供主机目录与凭据工具复用。
 ///
 /// @author kongweiguang
 pub(crate) fn remote_protocol_token(protocol: RemoteProtocol) -> &'static str {
-    match protocol {
-        RemoteProtocol::Ssh => "ssh",
-        RemoteProtocol::Sftp => "sftp",
-        RemoteProtocol::Rdp => "rdp",
-        RemoteProtocol::Telnet => "telnet",
-        RemoteProtocol::Serial => "serial",
-    }
+    REMOTE_PROTOCOLS
+        .iter()
+        .find_map(|(token, item)| (*item == protocol).then_some(*token))
+        .unwrap_or("ssh")
 }
 
 /// 将外部协议筛选词映射为领域协议枚举，拒绝未知协议词避免静默返回空集。
 ///
 /// @author kongweiguang
 fn parse_protocol(value: &str) -> Option<RemoteProtocol> {
-    match value.to_ascii_lowercase().as_str() {
-        "ssh" => Some(RemoteProtocol::Ssh),
-        "sftp" => Some(RemoteProtocol::Sftp),
-        "rdp" => Some(RemoteProtocol::Rdp),
-        "telnet" => Some(RemoteProtocol::Telnet),
-        "serial" => Some(RemoteProtocol::Serial),
-        _ => None,
-    }
+    let normalized = value.to_ascii_lowercase();
+    crate::helpers::lookup_wire_enum(REMOTE_PROTOCOLS, &normalized)
 }

@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     McpServices,
-    terminal_tools::{failure, parse_args, success},
+    helpers::{check_cancelled, failure, parse_args, success},
 };
 
 #[derive(Deserialize)]
@@ -26,10 +26,10 @@ pub(crate) async fn validate(
     arguments: Map<String, Value>,
     cancellation: CancellationToken,
 ) -> CallToolResult {
-    if cancellation.is_cancelled() {
-        return failure(AppError::cancelled(
-            "Configuration validation was cancelled",
-        ));
+    if let Some(cancelled) =
+        check_cancelled(&cancellation, "Configuration validation was cancelled")
+    {
+        return cancelled;
     }
     let args = match parse_args::<ValidateArgs>(arguments) {
         Ok(args) => args,

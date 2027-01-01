@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     McpServices,
-    terminal_tools::{failure, parse_args, success},
+    helpers::{failure, lookup_wire_enum, parse_args, success},
 };
 
 #[derive(Deserialize)]
@@ -170,27 +170,38 @@ fn select_bind_host(args: &CreateArgs, is_remote: bool) -> Result<String, AppErr
         .to_owned())
 }
 
+const PROXY_APPLY_SCOPES: &[(&str, ProxyApplyScope)] = &[
+    ("none", ProxyApplyScope::None),
+    ("currentTerminal", ProxyApplyScope::CurrentTerminal),
+    ("futureTerminals", ProxyApplyScope::FutureTerminals),
+    ("userProfile", ProxyApplyScope::UserProfile),
+    ("toolOnly", ProxyApplyScope::ToolOnly),
+];
+
+const REMOTE_ACCESS_SCOPES: &[(&str, RemoteAccessScope)] = &[
+    ("loopback", RemoteAccessScope::Loopback),
+    ("privateNetwork", RemoteAccessScope::PrivateNetwork),
+    ("allInterfaces", RemoteAccessScope::AllInterfaces),
+    ("custom", RemoteAccessScope::Custom),
+];
+
+const FORWARD_KINDS: &[(&str, ForwardKind)] = &[
+    ("local", ForwardKind::Local),
+    ("remote", ForwardKind::Remote),
+    ("dynamic", ForwardKind::Dynamic),
+    ("remoteDynamic", ForwardKind::RemoteDynamic),
+];
+
 /// 把旧协议 remote+socks5 且无固定目标规范化为远端动态转发。
 fn parse_proxy_apply_scope(value: Option<&str>) -> Result<ProxyApplyScope, AppError> {
-    match value.unwrap_or("none") {
-        "none" => Ok(ProxyApplyScope::None),
-        "currentTerminal" => Ok(ProxyApplyScope::CurrentTerminal),
-        "futureTerminals" => Ok(ProxyApplyScope::FutureTerminals),
-        "userProfile" => Ok(ProxyApplyScope::UserProfile),
-        "toolOnly" => Ok(ProxyApplyScope::ToolOnly),
-        _ => Err(AppError::invalid("proxyApplyScope 无效")),
-    }
+    lookup_wire_enum(PROXY_APPLY_SCOPES, value.unwrap_or("none"))
+        .ok_or_else(|| AppError::invalid("proxyApplyScope 无效"))
 }
 
 /// 解析冻结 MCP schema 中的远端监听 scope；它作为请求元数据回显，不替代实际 bind。
 fn parse_remote_access_scope(value: &str) -> Result<RemoteAccessScope, AppError> {
-    match value {
-        "loopback" => Ok(RemoteAccessScope::Loopback),
-        "privateNetwork" => Ok(RemoteAccessScope::PrivateNetwork),
-        "allInterfaces" => Ok(RemoteAccessScope::AllInterfaces),
-        "custom" => Ok(RemoteAccessScope::Custom),
-        _ => Err(AppError::invalid("remoteAccessScope 无效")),
-    }
+    lookup_wire_enum(REMOTE_ACCESS_SCOPES, value)
+        .ok_or_else(|| AppError::invalid("remoteAccessScope 无效"))
 }
 
 /// 未显式给出范围时按绑定地址分类；动态地址解析与接口探测不由此用例臆造。
@@ -217,13 +228,7 @@ fn infer_remote_access_scope(host: &str) -> RemoteAccessScope {
 
 /// 将小写 wire 值映射为固定的四种转发方向，未知值不会降级为本地转发。
 fn parse_kind(value: &str) -> Result<ForwardKind, AppError> {
-    match value {
-        "local" => Ok(ForwardKind::Local),
-        "remote" => Ok(ForwardKind::Remote),
-        "dynamic" => Ok(ForwardKind::Dynamic),
-        "remoteDynamic" => Ok(ForwardKind::RemoteDynamic),
-        _ => Err(AppError::invalid("端口转发 kind 无效")),
-    }
+    lookup_wire_enum(FORWARD_KINDS, value).ok_or_else(|| AppError::invalid("端口转发 kind 无效"))
 }
 
 /// 把已记录实例转成稳定 JSON，保留实际分配端点和运行故障码。

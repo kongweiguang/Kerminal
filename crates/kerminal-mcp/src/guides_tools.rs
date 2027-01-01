@@ -17,6 +17,24 @@ use crate::{
     terminal_tools::{failure, session_summary, success},
 };
 
+const SHARED_CONTEXT_FILES: &[&str] = &[
+    "AGENTS.md",
+    "CLAUDE.md",
+    "context/mcp-endpoint.json",
+    "context/target-binding.json",
+    "context/terminal-snapshot.json",
+    "kerminal-config.md",
+];
+
+const EDITABLE_CONFIG_FILES: &[&str] = &[
+    "settings.toml",
+    "profiles/*.toml",
+    "hosts/groups.toml",
+    "hosts/*.toml",
+    "snippets/*.toml",
+    "workflows/*.toml",
+];
+
 const ABSENT_TOOL_FAMILIES: &[&str] = &[
     "settings_*",
     "external_launch_*",
@@ -154,15 +172,14 @@ fn reject_unexpected_topic_arguments(
         "topic=\"{topic}\" 不接受附加参数：{}。{hint}",
         keys.join(", ")
     );
-    Some(CallToolResult::structured_error(json!({
-        "summary": message,
-        "error": message,
-        "data": { "topic": topic, "unexpectedArguments": keys },
-        "entities": [],
-        "errorKind": "invalid",
-        "recoverable": true,
-        "nextHints": [hint]
-    })))
+    Some(crate::helpers::structured_error(
+        &message,
+        "invalid",
+        true,
+        json!({ "topic": topic, "unexpectedArguments": keys }),
+        Vec::new(),
+        vec![hint],
+    ))
 }
 
 /// 概览从当前 endpoint 的目录选择首呼，右栏助手先读取绑定，外部调用方保留独立执行入口。
@@ -249,8 +266,7 @@ fn capabilities(services: &McpServices, arguments: Map<String, Value>) -> CallTo
             "purpose": "帮助外部 Agent 发现 Kerminal 运行态工具、配置边界与 host 审批职责。",
             "recommendedFirstCalls": recommended_first_calls,
             "sessionWorkspace": {
-                "readFirst": ["AGENTS.md", "CLAUDE.md", "context/mcp-endpoint.json",
-                    "context/target-binding.json", "context/terminal-snapshot.json", "kerminal-config.md"],
+                "readFirst": SHARED_CONTEXT_FILES,
                 "refreshTools": refresh_tools(services),
                 "scopeRule": "Agent 会话具有全局运行态能力；targetBinding 只是内置 Agent 首选终端，不是访问权限边界。",
                 "terminalWriteRule": "外部 MCP 默认后台执行。持久或交互式 shell 使用 terminal_create 并保存其返回的 sessionId；目标失效时报错，不替换为其他 Tab。",
@@ -372,7 +388,7 @@ fn app_guide(services: &McpServices, arguments: Map<String, Value>) -> CallToolR
         "areas": areas,
         "mcpToolIds": tool_ids,
         "sessionWorkspace": {
-            "readFirst": ["AGENTS.md", "CLAUDE.md", "context/mcp-endpoint.json", "context/target-binding.json", "context/terminal-snapshot.json", "kerminal-config.md"],
+            "readFirst": SHARED_CONTEXT_FILES,
             "refreshTools": refresh_tools(services),
             "scope": "Agent endpoint 对应一个 live Agent session；普通 Tab 切换不会更新首选目标。"
         },
@@ -667,7 +683,7 @@ fn operation_guide(services: &McpServices, arguments: Map<String, Value>) -> Cal
             "recommendedFirstCalls":available.iter().take(2).collect::<Vec<_>>(),
             "workflow":workflow,
             "toolReference":refs,
-            "requiredContextFiles":["AGENTS.md","CLAUDE.md","context/mcp-endpoint.json","context/target-binding.json","context/terminal-snapshot.json","kerminal-config.md"],
+            "requiredContextFiles":SHARED_CONTEXT_FILES,
             "fileFirstConfiguration":{"readBeforeEditing":"kerminal-config.md or kerminal_help(topic=config)","guideTool": tool_names::KERMINAL_HELP,"guideArguments":{"topic":"config"},"editableFiles":editable_files(),"validator": tool_names::KERMINAL_CONFIG_VALIDATE},
             "safetyBoundaries":{
                 "hostPolicy":"The MCP host owns confirmation, approval, permissions, hooks, and audit.",
@@ -805,15 +821,8 @@ fn refresh_tools(services: &McpServices) -> Vec<&'static str> {
 }
 
 /// 为每个开放的配置文件类别返回统一路径，禁止 discovery 工具创造新的配置读写通道。
-fn editable_files() -> [&'static str; 6] {
-    [
-        "settings.toml",
-        "profiles/*.toml",
-        "hosts/groups.toml",
-        "hosts/*.toml",
-        "snippets/*.toml",
-        "workflows/*.toml",
-    ]
+fn editable_files() -> &'static [&'static str] {
+    EDITABLE_CONFIG_FILES
 }
 
 /// 给 schema 中的必填字段生成非可执行占位参数，避免帮助工具把示例误当真实目标。
@@ -862,23 +871,114 @@ fn is_sensitive_field(name: &str) -> bool {
     .any(|marker| name.contains(marker))
 }
 
+/// 以声明式表收敛 family 别名、intent 归一化和静态工具链，避免多处 `match` 各自维护产生漂移。
+const FAMILY_ALIASES: &[(&str, &str)] = &[
+    ("guide", "discovery"),
+    ("guides", "discovery"),
+    ("host", "hosts"),
+    ("hosts", "hosts"),
+    ("agent", "agent-session"),
+    ("session", "agent-session"),
+    ("ssh-command", "ssh"),
+    ("port", "port-forward"),
+    ("port-forwarding", "port-forward"),
+    ("credential", "credentials"),
+    ("vault", "credentials"),
+    ("secret", "credentials"),
+    ("plugin", "plugin"),
+    ("plugins", "plugin"),
+    ("external-plugin", "plugin"),
+    ("external-plugins", "plugin"),
+    ("plugin-tools", "plugin"),
+];
+
+const INTENT_TOOL_CHAINS: &[(&str, &[&str])] = &[
+    (
+        "terminal",
+        &[
+            tool_names::TERMINAL_CREATE,
+            tool_names::TERMINAL_SNAPSHOT,
+            tool_names::TERMINAL_WRITE,
+            tool_names::TERMINAL_CLOSE,
+        ],
+    ),
+    (
+        "session-terminal",
+        &[
+            tool_names::KERMINAL_AGENT_TARGET_CONTEXT,
+            tool_names::TERMINAL_SNAPSHOT,
+        ],
+    ),
+    (
+        "ssh-command",
+        &[tool_names::HOST_LIST, tool_names::SSH_COMMAND],
+    ),
+    (
+        "sftp",
+        &[
+            tool_names::HOST_LIST,
+            tool_names::SFTP_LIST,
+            tool_names::SFTP_TRANSFER_ENQUEUE,
+            tool_names::SFTP_TRANSFER_LIST,
+            tool_names::SFTP_TRANSFER_RETRY,
+            tool_names::SFTP_TRANSFER_CANCEL,
+        ],
+    ),
+    ("tmux", &[tool_names::HOST_LIST, tool_names::SSH_COMMAND]),
+    (
+        "container",
+        &[tool_names::HOST_LIST, tool_names::SSH_COMMAND],
+    ),
+    (
+        "port-forward",
+        &[
+            tool_names::HOST_LIST,
+            tool_names::PORT_FORWARD_LIST,
+            tool_names::PORT_FORWARD_CREATE,
+            tool_names::PORT_FORWARD_CLOSE,
+        ],
+    ),
+    (
+        "server-info",
+        &[tool_names::HOST_LIST, tool_names::SSH_COMMAND],
+    ),
+    ("history", &[tool_names::HISTORY_SEARCH]),
+    (
+        "config",
+        &[
+            tool_names::KERMINAL_HELP,
+            tool_names::KERMINAL_CONFIG_VALIDATE,
+        ],
+    ),
+    (
+        "credentials",
+        &[
+            tool_names::KERMINAL_HELP,
+            tool_names::KERMINAL_HOST_UPSERT_WITH_CREDENTIAL,
+            tool_names::KERMINAL_VAULT_ENCRYPT_SECRET,
+        ],
+    ),
+    ("diagnostics", &[tool_names::KERMINAL_RUNTIME_SNAPSHOT]),
+];
+
+const CATEGORY_LABELS: &[(&str, &str)] = &[
+    ("diagnostics", "诊断与发现"),
+    ("history", "命令历史"),
+    ("plugin", "外部插件工具"),
+    ("portForward", "端口转发"),
+    ("sftp", "文件传输"),
+    ("ssh", "SSH 命令"),
+    ("terminal", "终端"),
+];
+
 /// 匹配仍受支持的帮助族别名，且始终按当前 catalog 顺序返回结果。
 ///
 /// @author kongweiguang
 fn family_matches(requested: &str, family: &str) -> bool {
     let requested = requested.trim().to_ascii_lowercase().replace('_', "-");
-    match requested.as_str() {
-        "guide" | "guides" => family == "discovery",
-        "host" | "hosts" => family == "hosts",
-        "agent" | "session" => family == "agent-session",
-        "ssh-command" => family == "ssh",
-        "port" | "port-forwarding" => family == "port-forward",
-        "credential" | "vault" | "secret" => family == "credentials",
-        "plugin" | "plugins" | "external-plugin" | "external-plugins" | "plugin-tools" => {
-            family == "plugin"
-        }
-        _ => requested == family,
-    }
+    let canonical =
+        crate::helpers::lookup_wire_enum(FAMILY_ALIASES, &requested).unwrap_or(requested.as_str());
+    canonical == family
 }
 
 /// 将用户筛选与已移除族名统一归一化，避免点号、下划线或连字符差异掩盖缺席能力。
@@ -906,22 +1006,16 @@ fn matching_absent_families(filter: &str) -> Vec<&'static str> {
 ///
 /// @author kongweiguang
 fn normalize_intent(intent: &str) -> &'static str {
-    match intent {
-        "terminal" => "terminal",
-        "session-terminal" => "session-terminal",
-        "ssh-command" => "ssh-command",
-        "sftp" => "sftp",
-        "tmux" => "tmux",
-        "container" => "container",
-        "port-forward" => "port-forward",
-        "server-info" => "server-info",
-        "history" => "history",
-        "config" => "config",
-        "credentials" => "credentials",
-        "diagnostics" => "diagnostics",
-        "plugin" | "plugins" | "external-plugin" | "external-plugins" => "plugin",
-        _ => "overview",
+    if matches!(
+        intent,
+        "plugin" | "plugins" | "external-plugin" | "external-plugins"
+    ) {
+        return "plugin";
     }
+    INTENT_TOOL_CHAINS
+        .iter()
+        .find_map(|(name, _)| (*name == intent).then_some(*name))
+        .unwrap_or("overview")
 }
 
 /// 按 intent 提供一组真实 catalog ids；外部插件工具按当前启用目录动态聚合。
@@ -935,52 +1029,17 @@ fn intent_calls(intent: &str, catalog: &[Value]) -> Vec<String> {
             .filter_map(|tool| tool["toolId"].as_str().map(ToOwned::to_owned))
             .collect();
     }
-    let static_ids: Vec<&'static str> = match intent {
-        "terminal" => vec![
-            tool_names::TERMINAL_CREATE,
-            tool_names::TERMINAL_SNAPSHOT,
-            tool_names::TERMINAL_WRITE,
-            tool_names::TERMINAL_CLOSE,
-        ],
-        "session-terminal" => vec![
-            tool_names::KERMINAL_AGENT_TARGET_CONTEXT,
-            tool_names::TERMINAL_SNAPSHOT,
-        ],
-        "ssh-command" => vec![tool_names::HOST_LIST, tool_names::SSH_COMMAND],
-        "sftp" => vec![
-            tool_names::HOST_LIST,
-            tool_names::SFTP_LIST,
-            tool_names::SFTP_TRANSFER_ENQUEUE,
-            tool_names::SFTP_TRANSFER_LIST,
-            tool_names::SFTP_TRANSFER_RETRY,
-            tool_names::SFTP_TRANSFER_CANCEL,
-        ],
-        "tmux" | "container" | "server-info" => {
-            vec![tool_names::HOST_LIST, tool_names::SSH_COMMAND]
-        }
-        "port-forward" => vec![
-            tool_names::HOST_LIST,
-            tool_names::PORT_FORWARD_LIST,
-            tool_names::PORT_FORWARD_CREATE,
-            tool_names::PORT_FORWARD_CLOSE,
-        ],
-        "history" => vec![tool_names::HISTORY_SEARCH],
-        "config" => vec![
-            tool_names::KERMINAL_HELP,
-            tool_names::KERMINAL_CONFIG_VALIDATE,
-        ],
-        "credentials" => vec![
-            tool_names::KERMINAL_HELP,
-            tool_names::KERMINAL_HOST_UPSERT_WITH_CREDENTIAL,
-            tool_names::KERMINAL_VAULT_ENCRYPT_SECRET,
-        ],
-        "diagnostics" => vec![tool_names::KERMINAL_RUNTIME_SNAPSHOT],
-        _ => vec![
+    INTENT_TOOL_CHAINS
+        .iter()
+        .find_map(|(name, ids)| (*name == intent).then_some(*ids))
+        .unwrap_or(&[
             tool_names::KERMINAL_HELP,
             tool_names::KERMINAL_RUNTIME_SNAPSHOT,
-        ],
-    };
-    static_ids.into_iter().map(ToOwned::to_owned).collect()
+        ])
+        .iter()
+        .copied()
+        .map(ToOwned::to_owned)
+        .collect()
 }
 
 /// 为工具序列生成简洁工作步骤，并在缺少真实可用工具时不伪称成功路径存在。
@@ -1054,43 +1113,20 @@ fn required_arguments(tool_id: &str, catalog: &[Value]) -> Vec<String> {
 ///
 /// @author kongweiguang
 fn category_label(category: &str) -> &'static str {
-    match category {
-        "diagnostics" => "诊断与发现",
-        "history" => "命令历史",
-        "plugin" => "外部插件工具",
-        "portForward" => "端口转发",
-        "sftp" => "文件传输",
-        "ssh" => "SSH 命令",
-        "terminal" => "终端",
-        _ => "运行态工具",
-    }
+    crate::helpers::lookup_wire_enum(CATEGORY_LABELS, category).unwrap_or("运行态工具")
 }
 
 /// 去掉空字符串查询项；优先级由 toolHelp handler 固定为 toolId、family、query。
 fn non_empty(value: Option<String>) -> Option<String> {
-    value
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+    crate::helpers::trimmed_owned(value)
 }
 
 /// 以 MCP wire 字段返回 Agent 生命周期枚举，避免领域状态直接序列化。
 fn agent_status(status: kerminal_domain::agents::AgentSessionStatus) -> &'static str {
-    match status {
-        kerminal_domain::agents::AgentSessionStatus::Active => "active",
-        kerminal_domain::agents::AgentSessionStatus::Archived => "archived",
-        kerminal_domain::agents::AgentSessionStatus::Stale => "stale",
-    }
+    crate::helpers::agent_status_wire(status)
 }
 
 /// 以 MCP wire 字段返回 terminal lifecycle，不暴露 PTY runtime 内部细节。
 fn session_status(session: &SessionInfo) -> &'static str {
-    use kerminal_domain::sessions::SessionLifecycle;
-    match session.lifecycle {
-        SessionLifecycle::Starting => "starting",
-        SessionLifecycle::Running => "running",
-        SessionLifecycle::Closing => "closing",
-        SessionLifecycle::Exited => "exited",
-        SessionLifecycle::Closed => "closed",
-        SessionLifecycle::Failed => "failed",
-    }
+    crate::helpers::session_lifecycle_wire(session.lifecycle)
 }

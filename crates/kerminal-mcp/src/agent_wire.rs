@@ -13,8 +13,7 @@ use kerminal_application::{
     },
 };
 use kerminal_domain::agents::{
-    AgentProviderSession, AgentSessionScope, AgentSessionStatus, AgentTargetBinding,
-    AgentTargetLiveStatus,
+    AgentProviderSession, AgentSessionScope, AgentTargetBinding, AgentTargetLiveStatus,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -154,7 +153,7 @@ impl AgentSessionRecordSessionWire {
             title: projection.title.clone(),
             created_at: projection.created_at.clone(),
             updated_at: projection.updated_at.clone(),
-            status: session_status(projection.status),
+            status: crate::helpers::agent_status_wire(projection.status),
             workspace_root: projection.workspace_root.clone(),
             session_root: projection.session_root.clone(),
             launch: AgentSessionLaunchWire {
@@ -548,15 +547,6 @@ struct AgentTargetSnapshotTextWire {
     max_bytes: usize,
     truncated: bool,
     redacted: bool,
-}
-
-/// 将生命周期 enum 映射为 v0.3.45 的小写 session status。
-fn session_status(status: AgentSessionStatus) -> &'static str {
-    match status {
-        AgentSessionStatus::Active => "active",
-        AgentSessionStatus::Archived => "archived",
-        AgentSessionStatus::Stale => "stale",
-    }
 }
 
 /// 将绑定状态映射为 session.target 使用的小写 liveStatus。

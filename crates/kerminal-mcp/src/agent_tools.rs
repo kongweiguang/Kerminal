@@ -3,7 +3,6 @@
 //! @author kongweiguang
 
 use kerminal_application::{AppError, sessions::SessionFilter};
-use kerminal_domain::identity::AgentSessionId;
 use kerminal_domain::sessions::{SessionLifecycle, SessionOwner};
 use rmcp::model::CallToolResult;
 use serde::Deserialize;
@@ -44,10 +43,14 @@ pub(crate) async fn target_context(
             "maxBytes must be between 1 and 1048576",
         ));
     }
-    let agent_id = match resolve_agent_id(services, Some(&args.agent_session_id)) {
-        Ok(id) => id,
-        Err(error) => return terminal_tools::failure(error),
-    };
+    let agent_id =
+        match crate::helpers::resolve_agent_scope(services, Some(&args.agent_session_id), true) {
+            Ok(Some(id)) => id,
+            Ok(None) => {
+                return terminal_tools::failure(AppError::invalid("agentSessionId is required"));
+            }
+            Err(error) => return terminal_tools::failure(error),
+        };
     if services.agent_scope.is_some()
         && let Err(error) = terminal_tools::ensure_live_agent_scope(
             services,
@@ -150,24 +153,5 @@ pub(crate) async fn target_context(
             }
         }
         Err(error) => terminal_tools::failure(error),
-    }
-}
-
-/// 将 route scope 与显式 id 合并；session-scoped endpoint 不允许 id 歧义。
-fn resolve_agent_id(
-    services: &McpServices,
-    explicit_id: Option<&str>,
-) -> Result<AgentSessionId, AppError> {
-    let explicit = explicit_id
-        .map(AgentSessionId::parse)
-        .transpose()
-        .map_err(|_| AppError::invalid("agent session id"))?;
-    match (&services.agent_scope, explicit) {
-        (Some(scoped), Some(explicit)) if *scoped != explicit => Err(AppError::conflict(
-            "Agent endpoint session does not match agentSessionId",
-        )),
-        (Some(scoped), _) => Ok(scoped.clone()),
-        (None, Some(explicit)) => Ok(explicit),
-        (None, None) => Err(AppError::invalid("agentSessionId is required")),
     }
 }

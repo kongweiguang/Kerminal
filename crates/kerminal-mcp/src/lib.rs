@@ -8,6 +8,7 @@ mod config_tools;
 mod credentials_tools;
 mod files_tools;
 mod guides_tools;
+mod helpers;
 mod history_tools;
 mod host_tools;
 mod plugin_tools;

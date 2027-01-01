@@ -320,6 +320,12 @@ fn plugin_tool_name_roundtrip_and_validation() {
     assert!(parse_plugin_tool_name("plugin_BadUpper_tool_run").is_none());
     assert!(parse_plugin_tool_name("plugin.acme.git-tools.repo.status").is_none());
     assert!(parse_plugin_tool_name("plugin_acme_git-tools_repo.status").is_none());
+
+    // 超长插件工具名（> 64 字符）也必须被严格拒绝，防止宿主函数名校验拦截。
+    let too_long = format!("plugin_acme_git-tools_{}", "a".repeat(50));
+    assert!(too_long.len() > 64);
+    assert!(!kerminal_plugin_protocol::is_valid_mcp_tool_name(&too_long));
+    assert!(parse_plugin_tool_name(&too_long).is_none());
 }
 
 /// 验证 `convert_plugin_mcp_result` 同时兼容 `McpCallResult` 结构与普通 JSON 对象响应。

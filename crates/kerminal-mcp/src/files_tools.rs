@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     McpServices,
-    terminal_tools::{failure, parse_args},
+    helpers::{failure, parse_args, structured_error, success_with_hints},
 };
 
 #[derive(Debug, Deserialize)]
@@ -432,15 +432,16 @@ fn retry_failure(error: AppError) -> CallToolResult {
     }
     let message =
         "该传输任务暂不能继续；请按 transferId 查询最新状态，核对 retryable 和 successorId。";
-    CallToolResult::structured_error(json!({
-        "summary": message,
-        "error": message,
-        "data": {},
-        "entities": [],
-        "errorKind": "sftpTransferRetryUnavailable",
-        "recoverable": false,
-        "nextHints": ["调用 sftp_transfer_list({transferId}) 查询权威任务状态；提交结果未确认时先核对目标文件，不能直接重试。"]
-    }))
+    structured_error(
+        message,
+        "sftpTransferRetryUnavailable",
+        false,
+        json!({}),
+        Vec::new(),
+        vec![
+            "调用 sftp_transfer_list({transferId}) 查询权威任务状态；提交结果未确认时先核对目标文件，不能直接重试。",
+        ],
+    )
 }
 
 /// 按旧工具契约支持 canonical 端点和已投入使用的 flat upload/download 请求。
@@ -456,46 +457,41 @@ fn transfer_request(arguments: Map<String, Value>) -> AppResult<TransferRequest>
             "sftp_transfer_enqueue cannot mix canonical endpoints and legacy fields",
         ));
     }
-    if has_canonical {
+    let (source, destination, kind_arg, policy_arg, idle_timeout_seconds) = if has_canonical {
         let args = parse_args::<CanonicalTransferArgs>(arguments)?;
-        validate_idle_timeout(args.idle_timeout_seconds)?;
-        let source = transfer_endpoint(args.source, "source")?;
-        let destination = transfer_endpoint(args.destination, "destination")?;
-        let kind = transfer_kind(args.kind.unwrap_or(TransferKindArgs::File));
-        let policy = conflict_policy(
-            args.conflict_policy
-                .unwrap_or(ConflictPolicyArgs::Overwrite),
-        );
-        validate_directory_transfer(&source, &destination, kind)?;
-        return Ok(TransferRequest {
+        (
+            transfer_endpoint(args.source, "source")?,
+            transfer_endpoint(args.destination, "destination")?,
+            args.kind,
+            args.conflict_policy,
+            args.idle_timeout_seconds,
+        )
+    } else {
+        let args = parse_args::<LegacyTransferArgs>(arguments)?;
+        let local = local_endpoint(&args.local_path, "localPath")?;
+        let remote = remote_endpoint(&args.host_id, &args.remote_path)?;
+        let (source, destination) = match args.direction {
+            TransferDirectionArgs::Upload => (local, remote),
+            TransferDirectionArgs::Download => (remote, local),
+        };
+        (
             source,
             destination,
-            kind,
-            conflict_policy: policy,
-            idle_timeout_seconds: args.idle_timeout_seconds,
-        });
-    }
-
-    let args = parse_args::<LegacyTransferArgs>(arguments)?;
-    validate_idle_timeout(args.idle_timeout_seconds)?;
-    let local = local_endpoint(&args.local_path, "localPath")?;
-    let remote = remote_endpoint(&args.host_id, &args.remote_path)?;
-    let (source, destination) = match args.direction {
-        TransferDirectionArgs::Upload => (local, remote),
-        TransferDirectionArgs::Download => (remote, local),
+            args.kind,
+            args.conflict_policy,
+            args.idle_timeout_seconds,
+        )
     };
-    let kind = transfer_kind(args.kind.unwrap_or(TransferKindArgs::File));
-    let policy = conflict_policy(
-        args.conflict_policy
-            .unwrap_or(ConflictPolicyArgs::Overwrite),
-    );
+    validate_idle_timeout(idle_timeout_seconds)?;
+    let kind = transfer_kind(kind_arg.unwrap_or(TransferKindArgs::File));
+    let conflict_policy = conflict_policy(policy_arg.unwrap_or(ConflictPolicyArgs::Overwrite));
     validate_directory_transfer(&source, &destination, kind)?;
     Ok(TransferRequest {
         source,
         destination,
         kind,
-        conflict_policy: policy,
-        idle_timeout_seconds: args.idle_timeout_seconds,
+        conflict_policy,
+        idle_timeout_seconds,
     })
 }
 
@@ -871,23 +867,6 @@ fn transfer_list_hints(transfers: &[TransferSummary]) -> Vec<String> {
         return vec!["冲突策略已跳过目标；该任务没有写入目标文件。".to_owned()];
     }
     Vec::new()
-}
-
-/// 生成需要额外恢复提示的结构化成功结果，保持共享 helper 的标准顶层字段。
-///
-/// @author kongweiguang
-fn success_with_hints(
-    summary: String,
-    data: Value,
-    entities: Vec<Value>,
-    next_hints: Vec<String>,
-) -> CallToolResult {
-    CallToolResult::structured(json!({
-        "summary": summary,
-        "data": data,
-        "entities": entities,
-        "nextHints": next_hints
-    }))
 }
 
 #[cfg(test)]

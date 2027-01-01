@@ -91,4 +91,9 @@ fn summary_sample_masks_common_secret_assignments() {
     assert!(redacted);
     assert!(sample.contains("token=[redacted]"));
     assert!(!sample.contains("abc123"));
+
+    // 空赋值后紧跟多字节 UTF-8 文本不得越界切分字符导致 panic。
+    let (empty_utf8, empty_redacted) = redact_summary_sample("password= a中中中");
+    assert!(!empty_redacted);
+    assert_eq!(empty_utf8, "password= a中中中");
 }

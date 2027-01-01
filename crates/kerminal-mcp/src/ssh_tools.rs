@@ -198,7 +198,7 @@ pub(crate) async fn command(
     let resolved = match resolve_host(&selector, &hosts, &group_names) {
         Ok(host) => host,
         Err(TargetResolutionError::NotFound) => {
-            let candidates = host_candidates(&hosts, &group_names);
+            let candidates = host_candidates(hosts.iter(), &group_names);
             return selector_failure(
                 "未找到匹配的 SSH 主机。",
                 "targetNotFound",
@@ -206,12 +206,12 @@ pub(crate) async fn command(
                     "candidateCount": hosts.len(),
                     "candidates": candidates.iter().take(10).collect::<Vec<_>>(),
                 }),
-                candidate_entities(&hosts, &group_names),
+                candidate_entities(hosts.iter(), &group_names),
                 vec!["可先调用 host_list 查看全部已保存主机与 hostId，再重试。"],
             );
         }
         Err(TargetResolutionError::Ambiguous(matches)) => {
-            let candidates = host_candidates(&matches, &group_names);
+            let candidates = host_candidates(matches.iter().copied(), &group_names);
             return selector_failure(
                 &format!("匹配到 {} 个 SSH 主机，请补充 hostId。", matches.len()),
                 "ambiguousTarget",
@@ -219,7 +219,7 @@ pub(crate) async fn command(
                     "candidateCount": matches.len(),
                     "candidates": candidates.iter().take(10).collect::<Vec<_>>(),
                 }),
-                candidate_entities(&matches, &group_names),
+                candidate_entities(matches.iter().copied(), &group_names),
                 vec!["从 candidates 中选择一个 hostId 后重试。"],
             );
         }
@@ -238,7 +238,7 @@ pub(crate) async fn command(
     execute(
         services,
         SshCommandTarget {
-            host: &resolved,
+            host: resolved,
             group_name: group_name.as_deref(),
             include_group: true,
         },
@@ -334,24 +334,25 @@ impl HostSelector {
 
 /// 只保留非空首尾 trim 后的值，避免空白条件把 selector 误变成全匹配。
 fn trimmed(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+    crate::helpers::trimmed_non_empty(value).map(str::to_owned)
 }
 
-enum TargetResolutionError {
+enum TargetResolutionError<'a> {
     NotFound,
-    Ambiguous(Vec<ManagedHost>),
+    Ambiguous(Vec<&'a ManagedHost>),
     Invalid(AppError),
 }
 
 /// hostId 使用精确身份匹配；其它条件按旧逻辑合取并对名称、主机和用户名忽略大小写。
-fn resolve_host(
+///
+/// 返回借用引用而非克隆整个主机集合，避免大主机目录解析时重复分配认证元数据。
+///
+/// @author kongweiguang
+fn resolve_host<'a>(
     selector: &HostSelector,
-    hosts: &[ManagedHost],
+    hosts: &'a [ManagedHost],
     group_names: &HashMap<String, String>,
-) -> Result<ManagedHost, TargetResolutionError> {
+) -> Result<&'a ManagedHost, TargetResolutionError<'a>> {
     if let Some(id) = selector.host_id.as_deref() {
         let parsed = HostId::parse(id).map_err(|_| {
             TargetResolutionError::Invalid(AppError::invalid("SSH host id selector"))
@@ -359,7 +360,6 @@ fn resolve_host(
         return hosts
             .iter()
             .find(|host| host.id == parsed)
-            .cloned()
             .ok_or(TargetResolutionError::NotFound);
     }
     let matches = hosts
@@ -391,11 +391,10 @@ fn resolve_host(
                     .port
                     .is_none_or(|value| host.endpoint.port == value)
         })
-        .cloned()
         .collect::<Vec<_>>();
-    match matches.len() {
-        0 => Err(TargetResolutionError::NotFound),
-        1 => Ok(matches.into_iter().next().expect("one match")),
+    match matches.as_slice() {
+        [] => Err(TargetResolutionError::NotFound),
+        [only] => Ok(*only),
         _ => Err(TargetResolutionError::Ambiguous(matches)),
     }
 }
@@ -410,9 +409,12 @@ fn group_name_index(groups: &HostGroupSnapshot) -> HashMap<String, String> {
 }
 
 /// 返回与旧工具相同的 host/group 摘要，不把认证模式或 vault 引用带到 Agent 响应。
-fn host_candidates(hosts: &[ManagedHost], group_names: &HashMap<String, String>) -> Vec<Value> {
+fn host_candidates<'a>(
+    hosts: impl IntoIterator<Item = &'a ManagedHost>,
+    group_names: &HashMap<String, String>,
+) -> Vec<Value> {
     hosts
-        .iter()
+        .into_iter()
         .map(|host| {
             json!({
                 "hostId": host.id.as_str(),
@@ -428,9 +430,12 @@ fn host_candidates(hosts: &[ManagedHost], group_names: &HashMap<String, String>)
 }
 
 /// 让解析失败的 entities 与旧工具的候选主机引用保持一致，同时统一限制返回数量。
-fn candidate_entities(hosts: &[ManagedHost], group_names: &HashMap<String, String>) -> Vec<Value> {
+fn candidate_entities<'a>(
+    hosts: impl IntoIterator<Item = &'a ManagedHost>,
+    group_names: &HashMap<String, String>,
+) -> Vec<Value> {
     hosts
-        .iter()
+        .into_iter()
         .take(10)
         .map(|host| {
             let group_name = host
@@ -732,16 +737,14 @@ fn host_entity(host: &ManagedHost, group_name: Option<&str>, include_group: bool
 
 /// 把远程连接失败映射为冻结工具契约的 recoverable remoteFailure，保留脱敏应用错误文案。
 fn remote_failure(error: AppError, entities: Vec<Value>) -> CallToolResult {
-    let message = error.public_message();
-    CallToolResult::structured_error(json!({
-        "summary": message,
-        "error": message,
-        "data": {},
-        "entities": entities,
-        "errorKind": "remoteFailure",
-        "recoverable": true,
-        "nextHints": ["检查 SSH 主机、凭据和网络后重试。"],
-    }))
+    crate::helpers::structured_error(
+        error.public_message(),
+        "remoteFailure",
+        true,
+        json!({}),
+        entities,
+        vec!["检查 SSH 主机、凭据和网络后重试。"],
+    )
 }
 
 /// 保留旧版 target-resolution errorKind 和候选字段；输入字符串仅在 JSON 中作为数据返回。
@@ -752,15 +755,7 @@ fn selector_failure(
     entities: Vec<Value>,
     next_hints: Vec<&str>,
 ) -> CallToolResult {
-    CallToolResult::structured_error(json!({
-        "summary": message,
-        "error": message,
-        "data": data,
-        "entities": entities,
-        "errorKind": error_kind,
-        "recoverable": true,
-        "nextHints": next_hints,
-    }))
+    crate::helpers::structured_error(message, error_kind, true, data, entities, next_hints)
 }
 
 /// 按 POSIX 单引号规则安全前置远端工作目录切换；拒绝空路径或含控制字符的路径。
@@ -904,8 +899,12 @@ fn summarize_stream(label: &str, text: &str, bytes: usize, truncated: bool) -> S
 }
 
 /// 对摘要副本中 password/token/secret/authorization 等常见赋值隐藏等号后内容。
+///
+/// 在单份 `lower` 视图同步更新下扫描，避免原实现每命中一次就整串重分配 `to_ascii_lowercase`。
+///
+/// @author kongweiguang
 fn redact_summary_sample(value: &str) -> (String, bool) {
-    let markers = [
+    const MARKERS: &[&str] = &[
         "password=",
         "passwd=",
         "token=",
@@ -916,16 +915,13 @@ fn redact_summary_sample(value: &str) -> (String, bool) {
         "authorization=",
         "authorization: bearer ",
     ];
+    const REPLACEMENT: &str = "[redacted]";
     let mut output = value.to_owned();
+    let mut lower = output.to_ascii_lowercase();
     let mut redacted = false;
-    for marker in markers {
-        let marker_lower = marker.to_ascii_lowercase();
+    for marker in MARKERS {
         let mut search_from = 0;
-        loop {
-            let lower = output.to_ascii_lowercase();
-            let Some(relative) = lower[search_from..].find(&marker_lower) else {
-                break;
-            };
+        while let Some(relative) = lower[search_from..].find(marker) {
             let start = search_from + relative + marker.len();
             let end = lower[start..]
                 .find(|character: char| {
@@ -934,10 +930,14 @@ fn redact_summary_sample(value: &str) -> (String, bool) {
                 .map(|relative| start + relative)
                 .unwrap_or(output.len());
             if start < end {
-                output.replace_range(start..end, "[redacted]");
+                output.replace_range(start..end, REPLACEMENT);
+                lower.replace_range(start..end, REPLACEMENT);
                 redacted = true;
+                search_from = start + REPLACEMENT.len();
+            } else {
+                // 空值（如 "password= ..."）未发生替换时只能停在 end，避免跳过多字节 UTF-8 字符边界。
+                search_from = end;
             }
-            search_from = start + "[redacted]".len();
             if search_from >= output.len() {
                 break;
             }

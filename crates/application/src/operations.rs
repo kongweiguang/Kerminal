@@ -784,13 +784,18 @@ impl OperationsService {
         if let Err(error) = server_info_result {
             failures.push(("系统监控退出清理失败", error));
         }
-        match failures.len() {
-            0 => Ok(()),
-            1 => Err(failures.pop().expect("single failure").1),
-            _ => Err(AppError::infrastructure_with_source(
-                "多个运维模块退出清理失败",
-                OperationShutdownFailure { failures },
-            )),
+        let mut failures = failures.into_iter();
+        match (failures.next(), failures.next()) {
+            (None, _) => Ok(()),
+            (Some((_, error)), None) => Err(error),
+            (Some(first), Some(second)) => {
+                let mut all = vec![first, second];
+                all.extend(failures);
+                Err(AppError::infrastructure_with_source(
+                    "多个运维模块退出清理失败",
+                    OperationShutdownFailure { failures: all },
+                ))
+            }
         }
     }
 }

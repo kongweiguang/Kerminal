@@ -57,35 +57,37 @@ pub(crate) mod tool_names {
     pub(crate) const PORT_FORWARD_LIST: &str = "port_forward_list";
     pub(crate) const PORT_FORWARD_CLOSE: &str = "port_forward_close";
     pub(crate) const HISTORY_SEARCH: &str = "history_search";
-
-    /// 内置 MCP 工具常量总表；供目录一致性测试核对 `tool_catalog.json` 与 `tool_family` 零漂移。
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) const ALL_BUILTIN: &[&str] = &[
-        KERMINAL_HELP,
-        KERMINAL_RUNTIME_SNAPSHOT,
-        HOST_LIST,
-        TERMINAL_CREATE,
-        TERMINAL_WRITE,
-        TERMINAL_SNAPSHOT,
-        KERMINAL_AGENT_TARGET_CONTEXT,
-        KERMINAL_CONFIG_VALIDATE,
-        TERMINAL_RESIZE,
-        TERMINAL_LIST,
-        TERMINAL_CLOSE,
-        KERMINAL_HOST_UPSERT_WITH_CREDENTIAL,
-        KERMINAL_VAULT_ENCRYPT_SECRET,
-        SSH_COMMAND,
-        SFTP_LIST,
-        SFTP_TRANSFER_ENQUEUE,
-        SFTP_TRANSFER_LIST,
-        SFTP_TRANSFER_CANCEL,
-        SFTP_TRANSFER_RETRY,
-        PORT_FORWARD_CREATE,
-        PORT_FORWARD_LIST,
-        PORT_FORWARD_CLOSE,
-        HISTORY_SEARCH,
-    ];
 }
+
+/// 内置工具名与工具族的单一声明式映射表，消除 `tool_family` 分支与目录定义之间的漂移风险。
+const BUILTIN_TOOL_FAMILIES: &[(&str, &str)] = &[
+    (tool_names::KERMINAL_HELP, "discovery"),
+    (tool_names::KERMINAL_RUNTIME_SNAPSHOT, "discovery"),
+    (tool_names::HOST_LIST, "hosts"),
+    (tool_names::KERMINAL_AGENT_TARGET_CONTEXT, "agent-session"),
+    (tool_names::KERMINAL_CONFIG_VALIDATE, "config"),
+    (
+        tool_names::KERMINAL_HOST_UPSERT_WITH_CREDENTIAL,
+        "credentials",
+    ),
+    (tool_names::KERMINAL_VAULT_ENCRYPT_SECRET, "credentials"),
+    (tool_names::SSH_COMMAND, "ssh"),
+    (tool_names::SFTP_LIST, "sftp"),
+    (tool_names::SFTP_TRANSFER_ENQUEUE, "sftp"),
+    (tool_names::SFTP_TRANSFER_LIST, "sftp"),
+    (tool_names::SFTP_TRANSFER_CANCEL, "sftp"),
+    (tool_names::SFTP_TRANSFER_RETRY, "sftp"),
+    (tool_names::PORT_FORWARD_CREATE, "port-forward"),
+    (tool_names::PORT_FORWARD_LIST, "port-forward"),
+    (tool_names::PORT_FORWARD_CLOSE, "port-forward"),
+    (tool_names::HISTORY_SEARCH, "history"),
+    (tool_names::TERMINAL_CREATE, "terminal"),
+    (tool_names::TERMINAL_WRITE, "terminal"),
+    (tool_names::TERMINAL_SNAPSHOT, "terminal"),
+    (tool_names::TERMINAL_RESIZE, "terminal"),
+    (tool_names::TERMINAL_LIST, "terminal"),
+    (tool_names::TERMINAL_CLOSE, "terminal"),
+];
 
 /// 保留 legacy catalog 原始 wire 字段，避免 MCP Tool schema 与安全注解从 handler 推导。
 #[derive(Clone, Debug, Deserialize)]
@@ -188,36 +190,17 @@ pub(crate) fn tool_catalog_entries(services: &McpServices) -> Vec<Value> {
     entries
 }
 
-/// 以公开前缀归并工具族，令 help 和 guide 对外呈现同一套可发现名称。
+/// 以单一声明式表归并工具族，令 help 和 guide 对外呈现同一套可发现名称。
+///
+/// @author kongweiguang
 pub(crate) fn tool_family(tool_id: &str) -> &'static str {
     if tool_id.starts_with(plugin_tools::PLUGIN_TOOL_PREFIX) {
         return "plugin";
     }
-    match tool_id {
-        tool_names::KERMINAL_HELP | tool_names::KERMINAL_RUNTIME_SNAPSHOT => "discovery",
-        tool_names::HOST_LIST => "hosts",
-        tool_names::KERMINAL_AGENT_TARGET_CONTEXT => "agent-session",
-        tool_names::KERMINAL_CONFIG_VALIDATE => "config",
-        tool_names::KERMINAL_HOST_UPSERT_WITH_CREDENTIAL
-        | tool_names::KERMINAL_VAULT_ENCRYPT_SECRET => "credentials",
-        tool_names::SSH_COMMAND => "ssh",
-        tool_names::SFTP_LIST
-        | tool_names::SFTP_TRANSFER_ENQUEUE
-        | tool_names::SFTP_TRANSFER_LIST
-        | tool_names::SFTP_TRANSFER_CANCEL
-        | tool_names::SFTP_TRANSFER_RETRY => "sftp",
-        tool_names::PORT_FORWARD_CREATE
-        | tool_names::PORT_FORWARD_LIST
-        | tool_names::PORT_FORWARD_CLOSE => "port-forward",
-        tool_names::HISTORY_SEARCH => "history",
-        tool_names::TERMINAL_CREATE
-        | tool_names::TERMINAL_WRITE
-        | tool_names::TERMINAL_SNAPSHOT
-        | tool_names::TERMINAL_RESIZE
-        | tool_names::TERMINAL_LIST
-        | tool_names::TERMINAL_CLOSE => "terminal",
-        _ => "unknown",
-    }
+    BUILTIN_TOOL_FAMILIES
+        .iter()
+        .find_map(|(name, family)| (*name == tool_id).then_some(*family))
+        .unwrap_or("unknown")
 }
 
 /// RMCP protocol adapter；业务调用仅经注入的 application service。

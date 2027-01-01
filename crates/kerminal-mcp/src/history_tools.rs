@@ -16,7 +16,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     McpServices,
-    terminal_tools::{failure, parse_args, success},
+    helpers::{
+        collapse_whitespace, failure, lookup_wire_enum, parse_args, parse_domain_id, success,
+        truncate_chars,
+    },
 };
 
 #[derive(Deserialize)]
@@ -160,40 +163,50 @@ const fn history_source_wire(source: CommandHistorySource) -> &'static str {
 }
 
 /// 把 MCP 边界字符串解析为领域值类型，并拒绝历史工具契约未公开的过滤枚举。
+///
+/// @author kongweiguang
 fn build_history_request(args: HistorySearchArgs) -> Result<CommandHistoryListRequest, AppError> {
-    let target = match args.target.as_deref() {
-        None => None,
-        Some("local") => Some(CommandHistoryTarget::Local),
-        Some("ssh") => Some(CommandHistoryTarget::Ssh),
-        Some(_) => return Err(AppError::invalid("target must be local or ssh")),
-    };
-    let source = match args.source.as_deref() {
-        None => None,
-        Some("user") => Some(CommandHistorySource::User),
-        Some("snippet") => Some(CommandHistorySource::Snippet),
-        Some("broadcast") => Some(CommandHistorySource::Broadcast),
-        Some("tool") => Some(CommandHistorySource::Tool),
-        Some(_) => {
-            return Err(AppError::invalid(
-                "source is not supported by history_search",
-            ));
-        }
-    };
+    const ALLOWED_TARGETS: &[(&str, CommandHistoryTarget)] = &[
+        ("local", CommandHistoryTarget::Local),
+        ("ssh", CommandHistoryTarget::Ssh),
+    ];
+    const ALLOWED_SOURCES: &[(&str, CommandHistorySource)] = &[
+        ("user", CommandHistorySource::User),
+        ("snippet", CommandHistorySource::Snippet),
+        ("broadcast", CommandHistorySource::Broadcast),
+        ("tool", CommandHistorySource::Tool),
+    ];
+    let target = args
+        .target
+        .as_deref()
+        .map(|value| {
+            lookup_wire_enum(ALLOWED_TARGETS, value)
+                .ok_or_else(|| AppError::invalid("target must be local or ssh"))
+        })
+        .transpose()?;
+    let source = args
+        .source
+        .as_deref()
+        .map(|value| {
+            lookup_wire_enum(ALLOWED_SOURCES, value)
+                .ok_or_else(|| AppError::invalid("source is not supported by history_search"))
+        })
+        .transpose()?;
     Ok(CommandHistoryListRequest {
         query: args.query,
         source,
         target,
         pane_id: args
             .pane_id
-            .map(|value| PaneId::parse(&value).map_err(|_| AppError::invalid("paneId")))
+            .map(|value| parse_domain_id(&value, PaneId::parse, "paneId"))
             .transpose()?,
         remote_host_id: args
             .remote_host_id
-            .map(|value| HostId::parse(&value).map_err(|_| AppError::invalid("remoteHostId")))
+            .map(|value| parse_domain_id(&value, HostId::parse, "remoteHostId"))
             .transpose()?,
         session_id: args
             .session_id
-            .map(|value| SessionId::parse(&value).map_err(|_| AppError::invalid("sessionId")))
+            .map(|value| parse_domain_id(&value, SessionId::parse, "sessionId"))
             .transpose()?,
         limit: args.limit,
     })
@@ -215,31 +228,12 @@ fn summarize_history(entries: &[CommandHistoryEntry]) -> String {
                 CommandHistoryTarget::Serial => "Serial",
                 CommandHistoryTarget::Container => "容器",
             };
-            format!(
-                "{target}: {}",
-                truncate_summary(&collapse_whitespace(&entry.command))
-            )
+            let (summary, _) = truncate_chars(&collapse_whitespace(&entry.command), 160, true);
+            format!("{target}: {summary}")
         })
         .collect::<Vec<_>>()
         .join("；");
     format!("找到 {} 条命令历史。最近记录：{samples}。", entries.len())
-}
-
-/// 将多行命令压成单行摘要，不改变返回给旧 MCP consumer 的历史正文。
-fn collapse_whitespace(value: &str) -> String {
-    value.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// 以 Unicode 字符边界截断摘要，避免超长命令污染 Agent 上下文或破坏 UTF-8。
-fn truncate_summary(value: &str) -> String {
-    const MAX_CHARS: usize = 160;
-    let mut characters = value.chars();
-    let truncated = characters.by_ref().take(MAX_CHARS).collect::<String>();
-    if characters.next().is_some() {
-        format!("{truncated}...")
-    } else {
-        truncated
-    }
 }
 
 #[cfg(test)]

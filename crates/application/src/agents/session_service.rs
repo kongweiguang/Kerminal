@@ -1231,33 +1231,18 @@ impl AgentSessionService {
         session
             .bind_preferred_target(binding, current_timestamp())
             .map_err(domain_error)?;
-        let (resolution, target) = self
+        let (_resolution, target) = self
             .resolve_target_inner(&mut session, &mut session_revision, &cancellation)
             .await?;
-        let live = self.sessions.list(SessionFilter::default()).await?;
-        let terminal = find_agent_terminal(&live, &id);
-        let (snapshot, redacted) = self.capture_target_snapshot(target.as_ref()).await?;
-        self.persist_workspace(
-            SessionDocumentWrite {
-                session: &session,
-                expected_revision: session_revision,
-            },
-            &endpoint,
-            terminal.as_ref(),
-            WorkspaceSnapshotInput {
-                target_session_id: None,
-                output: snapshot
-                    .as_ref()
-                    .map(|snapshot| snapshot.text.as_str())
-                    .unwrap_or_default(),
-                max_bytes: DEFAULT_SNAPSHOT_BYTES,
-                truncated: snapshot.as_ref().is_some_and(|snapshot| snapshot.truncated),
-                redacted,
-            },
-            &cancellation,
-        )
-        .await?;
-        let _ = resolution;
+        let terminal = self
+            .persist_resolved_target_workspace(
+                &session,
+                session_revision,
+                &endpoint,
+                target.as_ref(),
+                &cancellation,
+            )
+            .await?;
         let resume_recovery = self
             .resume_recovery_for_view(&session, terminal.as_ref(), &cancellation)
             .await?;
@@ -1290,15 +1275,39 @@ impl AgentSessionService {
             .resolve_target_inner(&mut session, &mut session_revision, &cancellation)
             .await?;
         let endpoint = self.endpoint().await?;
+        let _terminal = self
+            .persist_resolved_target_workspace(
+                &session,
+                session_revision,
+                &endpoint,
+                target.as_ref(),
+                &cancellation,
+            )
+            .await?;
+        Ok(resolution)
+    }
+
+    /// 统一为已解析的首选目标捕获有界脱敏快照并写回工作区文档，
+    /// 避免绑定与解析路径各自维护一份快照回写逻辑导致语义漂移。
+    ///
+    /// @author kongweiguang
+    async fn persist_resolved_target_workspace(
+        &self,
+        session: &AgentSession,
+        expected_revision: AgentWorkspaceRevision,
+        endpoint: &str,
+        target: Option<&SessionInfo>,
+        cancellation: &CancellationToken,
+    ) -> AppResult<Option<SessionInfo>> {
         let live = self.sessions.list(SessionFilter::default()).await?;
         let terminal = find_agent_terminal(&live, &session.agent_session_id);
-        let (snapshot, redacted) = self.capture_target_snapshot(target.as_ref()).await?;
+        let (snapshot, redacted) = self.capture_target_snapshot(target).await?;
         self.persist_workspace(
             SessionDocumentWrite {
-                session: &session,
-                expected_revision: session_revision,
+                session,
+                expected_revision,
             },
-            &endpoint,
+            endpoint,
             terminal.as_ref(),
             WorkspaceSnapshotInput {
                 target_session_id: None,
@@ -1310,10 +1319,10 @@ impl AgentSessionService {
                 truncated: snapshot.as_ref().is_some_and(|snapshot| snapshot.truncated),
                 redacted,
             },
-            &cancellation,
+            cancellation,
         )
         .await?;
-        Ok(resolution)
+        Ok(terminal)
     }
 
     /// 按指定上限读取脱敏 terminal snapshot，并保持失效目标与 Agent CLI 状态互相独立。
@@ -2211,10 +2220,8 @@ impl AgentSessionService {
             && owner_running
             && current.revision == checkpoint.checkpoint.base_session_revision
             && provider.revision == checkpoint.checkpoint.base_provider_revision
+            && let Some(pending) = pending.as_mut()
         {
-            let pending = pending
-                .as_mut()
-                .expect("matching attempt requires its original typed resume intent");
             let committed = self
                 .await_cancellable(cancellation, |token| {
                     self.workspace.commit_resume_checkpoint(

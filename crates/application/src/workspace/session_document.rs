@@ -802,30 +802,27 @@ fn update_pinned_sidebar(
         let fields = row
             .as_object_mut()
             .ok_or(WorkspaceSessionInvalidReason::InvalidSchema)?;
-        fields.extend(
-            json!({
-                "id": id,
+        if let Value::Object(map) = json!({
+            "id": id,
+            "kind": "dockerContainer",
+            "name": container.name,
+            "description": container.description,
+            "parentMachineId": host_id_str,
+            "containerId": container.target.container_id,
+            "containerName": container.name,
+            "runtime": runtime,
+            "status": "offline",
+            "tags": ["container", runtime],
+            "target": {
                 "kind": "dockerContainer",
-                "name": container.name,
-                "description": container.description,
-                "parentMachineId": host_id_str,
+                "hostId": host_id_str,
                 "containerId": container.target.container_id,
                 "containerName": container.name,
-                "runtime": runtime,
-                "status": "offline",
-                "tags": ["container", runtime],
-                "target": {
-                    "kind": "dockerContainer",
-                    "hostId": host_id_str,
-                    "containerId": container.target.container_id,
-                    "containerName": container.name,
-                    "runtime": runtime
-                }
-            })
-            .as_object()
-            .expect("object literal")
-            .clone(),
-        );
+                "runtime": runtime
+            }
+        }) {
+            fields.extend(map);
+        }
         set_optional_string(fields, "remoteGroupId", container.group_id.as_deref());
         pins_by_host
             .entry(host_id_str.to_owned())
@@ -1301,59 +1298,101 @@ fn parse_group_id_value(
     )
 }
 
+const PANE_MODES: &[(&str, WorkspacePaneMode)] = &[
+    ("local", WorkspacePaneMode::Local),
+    ("ssh", WorkspacePaneMode::Ssh),
+    ("telnet", WorkspacePaneMode::Telnet),
+    ("serial", WorkspacePaneMode::Serial),
+    ("container", WorkspacePaneMode::Container),
+    ("preview", WorkspacePaneMode::Preview),
+];
+
+const FILE_ACCESS_MODES: &[(&str, WorkspaceFileAccess)] = &[
+    ("readonly", WorkspaceFileAccess::Readonly),
+    ("editable", WorkspaceFileAccess::Editable),
+];
+
+const FILE_SOURCES: &[(&str, WorkspaceFileSource)] = &[
+    ("sftp", WorkspaceFileSource::Sftp),
+    ("container", WorkspaceFileSource::Container),
+    ("composeYaml", WorkspaceFileSource::ComposeYaml),
+    ("workspace", WorkspaceFileSource::Workspace),
+    ("local", WorkspaceFileSource::Local),
+];
+
+const MACHINE_STATUSES: &[(&str, WorkspaceMachineStatus)] = &[
+    ("online", WorkspaceMachineStatus::Online),
+    ("offline", WorkspaceMachineStatus::Offline),
+    ("warning", WorkspaceMachineStatus::Warning),
+];
+
+const LOCAL_SCOPES: &[(&str, WorkspaceLocalMachineScope)] = &[
+    ("workspace", WorkspaceLocalMachineScope::Workspace),
+    ("sidebar", WorkspaceLocalMachineScope::Sidebar),
+];
+
+const SPLIT_DIRECTIONS: &[(&str, SplitDirection)] = &[
+    ("horizontal", SplitDirection::Horizontal),
+    ("vertical", SplitDirection::Vertical),
+];
+
+const CONTAINER_RUNTIMES: &[(&str, WorkspaceContainerRuntime)] = &[
+    ("docker", WorkspaceContainerRuntime::Docker),
+    ("podman", WorkspaceContainerRuntime::Podman),
+];
+
+/// 按单一声明式表解码 wire token，避免 decode 与 encode 各自维护枚举分支产生漂移。
+///
+/// @author kongweiguang
+fn decode_token<T: Copy>(
+    table: &[(&str, T)],
+    value: Option<&Value>,
+) -> Result<T, WorkspaceSessionInvalidReason> {
+    let raw = value
+        .and_then(Value::as_str)
+        .ok_or(WorkspaceSessionInvalidReason::InvalidSchema)?;
+    table
+        .iter()
+        .find_map(|(token, item)| (*token == raw).then_some(*item))
+        .ok_or(WorkspaceSessionInvalidReason::InvalidSchema)
+}
+
+/// 按同一声明式表反向编码领域枚举为稳定协议字符串。
+///
+/// @author kongweiguang
+fn encode_token<T: Copy + PartialEq>(table: &[(&'static str, T)], value: T) -> &'static str {
+    table
+        .iter()
+        .find_map(|(token, item)| (*item == value).then_some(*token))
+        .unwrap_or("")
+}
+
 /// 严格读取 pane mode，避免把不明协议默认为本地 shell。
 fn decode_pane_mode(
     value: Option<&Value>,
 ) -> Result<WorkspacePaneMode, WorkspaceSessionInvalidReason> {
-    match value.and_then(Value::as_str) {
-        Some("local") => Ok(WorkspacePaneMode::Local),
-        Some("ssh") => Ok(WorkspacePaneMode::Ssh),
-        Some("telnet") => Ok(WorkspacePaneMode::Telnet),
-        Some("serial") => Ok(WorkspacePaneMode::Serial),
-        Some("container") => Ok(WorkspacePaneMode::Container),
-        Some("preview") => Ok(WorkspacePaneMode::Preview),
-        _ => Err(WorkspaceSessionInvalidReason::InvalidSchema),
-    }
+    decode_token(PANE_MODES, value)
 }
 
 /// v3 access 只允许只读或编辑两种明确状态。
 fn decode_file_access(
     value: Option<&Value>,
 ) -> Result<WorkspaceFileAccess, WorkspaceSessionInvalidReason> {
-    match value.and_then(Value::as_str) {
-        Some("readonly") => Ok(WorkspaceFileAccess::Readonly),
-        Some("editable") => Ok(WorkspaceFileAccess::Editable),
-        _ => Err(WorkspaceSessionInvalidReason::InvalidSchema),
-    }
+    decode_token(FILE_ACCESS_MODES, value)
 }
 
 /// v3 文件来源白名单防止未知来源被错误路由到可写 adapter。
 fn decode_file_source(
     value: Option<&Value>,
 ) -> Result<WorkspaceFileSource, WorkspaceSessionInvalidReason> {
-    match value.and_then(Value::as_str) {
-        Some("sftp") => Ok(WorkspaceFileSource::Sftp),
-        Some("container") => Ok(WorkspaceFileSource::Container),
-        Some("composeYaml") => Ok(WorkspaceFileSource::ComposeYaml),
-        Some("workspace") => Ok(WorkspaceFileSource::Workspace),
-        Some("local") => Ok(WorkspaceFileSource::Local),
-        _ => Err(WorkspaceSessionInvalidReason::InvalidSchema),
-    }
+    decode_token(FILE_SOURCES, value)
 }
 
 /// 当前 v3 必须显式声明已知状态；旧缺省值只由一次性迁移负责补齐。
 fn decode_status(
     value: Option<&Value>,
 ) -> Result<WorkspaceMachineStatus, WorkspaceSessionInvalidReason> {
-    match value {
-        Some(Value::String(status)) => match status.as_str() {
-            "online" => Ok(WorkspaceMachineStatus::Online),
-            "offline" => Ok(WorkspaceMachineStatus::Offline),
-            "warning" => Ok(WorkspaceMachineStatus::Warning),
-            _ => Err(WorkspaceSessionInvalidReason::InvalidSchema),
-        },
-        _ => Err(WorkspaceSessionInvalidReason::InvalidSchema),
-    }
+    decode_token(MACHINE_STATUSES, value)
 }
 
 /// localMachineScope 缺失/null 表示当前可选语义，未知值不能伪装成 sidebar 权限。
@@ -1362,12 +1401,7 @@ fn decode_local_scope(
 ) -> Result<Option<WorkspaceLocalMachineScope>, WorkspaceSessionInvalidReason> {
     match value {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(scope)) => match scope.as_str() {
-            "workspace" => Ok(Some(WorkspaceLocalMachineScope::Workspace)),
-            "sidebar" => Ok(Some(WorkspaceLocalMachineScope::Sidebar)),
-            _ => Err(WorkspaceSessionInvalidReason::InvalidSchema),
-        },
-        _ => Err(WorkspaceSessionInvalidReason::InvalidSchema),
+        Some(_) => decode_token(LOCAL_SCOPES, value).map(Some),
     }
 }
 
@@ -2069,66 +2103,37 @@ fn group_color_str(color: &WorkspaceTabGroupColor) -> &str {
 
 /// 将稳定 v3 文件 tab 权限写回协议字符串。
 fn file_access_str(access: WorkspaceFileAccess) -> &'static str {
-    match access {
-        WorkspaceFileAccess::Readonly => "readonly",
-        WorkspaceFileAccess::Editable => "editable",
-    }
+    encode_token(FILE_ACCESS_MODES, access)
 }
 
 /// 将 stable source 枚举写回原始 camelCase 命名。
 fn file_source_str(source: WorkspaceFileSource) -> &'static str {
-    match source {
-        WorkspaceFileSource::Sftp => "sftp",
-        WorkspaceFileSource::Container => "container",
-        WorkspaceFileSource::ComposeYaml => "composeYaml",
-        WorkspaceFileSource::Workspace => "workspace",
-        WorkspaceFileSource::Local => "local",
-    }
+    encode_token(FILE_SOURCES, source)
 }
 
 /// 文件布局方向序列化沿用旧 v3 的小写英文 token。
 fn split_direction_str(direction: SplitDirection) -> &'static str {
-    match direction {
-        SplitDirection::Horizontal => "horizontal",
-        SplitDirection::Vertical => "vertical",
-    }
+    encode_token(SPLIT_DIRECTIONS, direction)
 }
 
 /// pane mode 写回与冻结 TS 的值完全一致。
 fn pane_mode_str(mode: WorkspacePaneMode) -> &'static str {
-    match mode {
-        WorkspacePaneMode::Local => "local",
-        WorkspacePaneMode::Ssh => "ssh",
-        WorkspacePaneMode::Telnet => "telnet",
-        WorkspacePaneMode::Serial => "serial",
-        WorkspacePaneMode::Container => "container",
-        WorkspacePaneMode::Preview => "preview",
-    }
+    encode_token(PANE_MODES, mode)
 }
 
 /// status 仅表示保存时状态，Root 恢复后仍以实际 Session 结果覆盖显示。
 fn status_str(status: WorkspaceMachineStatus) -> &'static str {
-    match status {
-        WorkspaceMachineStatus::Online => "online",
-        WorkspaceMachineStatus::Offline => "offline",
-        WorkspaceMachineStatus::Warning => "warning",
-    }
+    encode_token(MACHINE_STATUSES, status)
 }
 
 /// 本地 shell scope 写回旧 session 的稳定枚举值。
 fn local_scope_str(scope: WorkspaceLocalMachineScope) -> &'static str {
-    match scope {
-        WorkspaceLocalMachineScope::Sidebar => "sidebar",
-        WorkspaceLocalMachineScope::Workspace => "workspace",
-    }
+    encode_token(LOCAL_SCOPES, scope)
 }
 
 /// container runtime 严格映射回原始 target DTO。
 fn container_runtime_str(runtime: WorkspaceContainerRuntime) -> &'static str {
-    match runtime {
-        WorkspaceContainerRuntime::Docker => "docker",
-        WorkspaceContainerRuntime::Podman => "podman",
-    }
+    encode_token(CONTAINER_RUNTIMES, runtime)
 }
 
 /// 使用同一可选字符串策略删除缺省字段，确保 JSON 不积累空占位。

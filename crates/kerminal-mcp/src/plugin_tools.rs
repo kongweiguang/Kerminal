@@ -37,7 +37,7 @@ pub(crate) fn format_plugin_tool_name(plugin: &PluginId, tool_name: &str) -> Str
     let (publisher, name) = plugin
         .as_str()
         .split_once('.')
-        .expect("validated PluginId always contains publisher.name");
+        .unwrap_or((plugin.as_str(), ""));
     format_plugin_mcp_tool_name(publisher, name, tool_name)
 }
 
@@ -333,20 +333,23 @@ fn content_blocks_from_plugin_value(
 /// @author kongweiguang
 fn map_plugin_call_error(plugin_id: &PluginId, tool_name: &str, error: AppError) -> CallToolResult {
     if let Some(business) = plugin_business_error(&error) {
-        return CallToolResult::structured_error(json!({
-            "summary": business.message(),
-            "error": business.message(),
-            "errorCode": business.code(),
-            "errorKind": error.public_code().as_str(),
-            "recoverable": false,
-            "data": {
+        let mut result = crate::helpers::structured_error(
+            business.message(),
+            error.public_code().as_str(),
+            false,
+            json!({
                 "pluginId": plugin_id.as_str(),
                 "toolName": tool_name,
                 "pluginErrorCode": business.code(),
-            },
-            "entities": [],
-            "nextHints": []
-        }));
+            }),
+            Vec::new(),
+            Vec::<&str>::new(),
+        );
+        // 保留顶层 errorCode 字段以维持外部插件业务错误码的既有 wire 契约。
+        if let Some(Value::Object(object)) = result.structured_content.as_mut() {
+            object.insert("errorCode".to_owned(), json!(business.code()));
+        }
+        return result;
     }
     failure_with_data(
         error,
