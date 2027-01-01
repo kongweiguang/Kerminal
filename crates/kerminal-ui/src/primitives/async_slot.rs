@@ -113,11 +113,11 @@ impl RequestGate {
         generation != 0 && self.generation == generation
     }
 
-    /// 校验票据是否仍可提交结果。
+    /// 校验票据是否仍为活跃未消费状态；已完成或已释放的票据拒绝重复提交。
     ///
     /// @author kongweiguang
     pub(crate) fn accepts(&self, ticket: &RequestTicket) -> bool {
-        ticket.is_current(self)
+        self.active_token.is_some() && ticket.is_current(self)
     }
 
     /// 在票据有效时释放当前活跃令牌，防止完成后继续长期持有令牌引用。
@@ -256,7 +256,7 @@ impl<T> AsyncSlot<T> {
     ///
     /// @author kongweiguang
     pub(crate) fn finish_cancelled(&mut self, ticket: &RequestTicket) -> bool {
-        if !self.gate.matches(ticket.generation()) {
+        if self.gate.active_token.is_none() || !self.gate.matches(ticket.generation()) {
             return false;
         }
         self.gate.active_token = None;

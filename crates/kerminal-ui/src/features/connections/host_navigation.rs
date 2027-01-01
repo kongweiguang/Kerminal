@@ -401,6 +401,7 @@ pub struct HostNavigation {
     active_host_drag: Option<HostNavigationDrag>,
     host_drag_task: Option<Task<()>>,
     host_drag_generation: u64,
+    window_handle: gpui_kit::AnyWindowHandle,
 }
 
 /// 只呈现最近一次分组移动回执，避免把普通连接列表替换成错误页。
@@ -487,6 +488,7 @@ impl HostNavigation {
             active_host_drag: None,
             host_drag_task: None,
             host_drag_generation: 0,
+            window_handle: window.window_handle(),
         };
         navigation.reload(cx);
         let this = cx.entity().downgrade();
@@ -2060,19 +2062,24 @@ impl HostNavigation {
             .map(|group| group.id.clone())
             .collect();
         self.pending_restored_scroll = Some(state.scroll_offset.min(0));
-        // 延迟到当前状态落定后再应用滚动偏移，避免在 `render()` 中派发窗口帧回调。
+        // 延迟到窗口下一帧应用滚动偏移，确保真实列表完成布局后再定位且不在 `render()` 内派发帧回调。
         let this = cx.entity().downgrade();
+        let window_handle = self.window_handle;
         cx.defer(move |app| {
-            let _ = this.update(app, |navigation, cx| {
-                if navigation.group_state_initialized
-                    && navigation.search.trim().is_empty()
-                    && let Some(offset) = navigation.pending_restored_scroll.take()
-                {
-                    navigation
-                        .host_tree_scroll_handle
-                        .set_offset(Point::new(px(0.), px(offset as f32)));
-                    cx.notify();
-                }
+            let _ = window_handle.update(app, |_, window, _| {
+                window.on_next_frame(move |_, app| {
+                    let _ = this.update(app, |navigation, cx| {
+                        if navigation.group_state_initialized
+                            && navigation.search.trim().is_empty()
+                            && let Some(offset) = navigation.pending_restored_scroll.take()
+                        {
+                            navigation
+                                .host_tree_scroll_handle
+                                .set_offset(Point::new(px(0.), px(offset as f32)));
+                            cx.notify();
+                        }
+                    });
+                });
             });
         });
     }

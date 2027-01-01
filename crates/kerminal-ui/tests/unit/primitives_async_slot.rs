@@ -42,6 +42,11 @@ fn async_slot_preserves_readable_value_while_refreshing_or_failing() {
     assert!(!slot.is_busy());
     assert!(slot.has_succeeded());
     assert_eq!(slot.value(), Some(&vec![1, 2, 3]));
+    // 同一票据已完成释放，重复提交成功或失败回执必须被拒绝。
+    assert!(!slot.finish_ok(&first, vec![4, 5, 6]));
+    assert!(!slot.finish_err(&first, "duplicate"));
+    assert_eq!(slot.value(), Some(&vec![1, 2, 3]));
+    assert_eq!(slot.error(), None);
 
     let refresh = slot.begin();
     assert!(!slot.is_initial_loading());
@@ -59,6 +64,7 @@ fn async_slot_preserves_readable_value_while_refreshing_or_failing() {
 
     let cancelled = slot.begin();
     assert!(slot.finish_cancelled(&cancelled));
+    assert!(!slot.finish_cancelled(&cancelled));
     assert!(!slot.is_busy());
     assert_eq!(slot.error(), None);
     assert_eq!(slot.value(), Some(&vec![1, 2, 3]));
