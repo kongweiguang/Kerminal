@@ -1,0 +1,65 @@
+# @author kongweiguang
+[package]
+name = "kerminal-rdp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+image.workspace = true
+ironrdp-cliprdr.workspace = true
+ironrdp-connector.workspace = true
+ironrdp-core.workspace = true
+ironrdp-displaycontrol.workspace = true
+ironrdp-dvc.workspace = true
+ironrdp-egfx.workspace = true
+ironrdp-graphics.workspace = true
+ironrdp-input.workspace = true
+ironrdp-pdu.workspace = true
+ironrdp-rdpdr.workspace = true
+ironrdp-rdpdr-native.workspace = true
+ironrdp-rdpsnd.workspace = true
+ironrdp-session.workspace = true
+ironrdp-svc.workspace = true
+ironrdp-tls.workspace = true
+ironrdp-tokio.workspace = true
+kerminal-application.workspace = true
+kerminal-domain.workspace = true
+kerminal-platform.workspace = true
+kerminal-storage.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+x509-cert = { version = "=0.3.1", default-features = false, features = ["std"] }
+zeroize.workspace = true
+
+[dev-dependencies]
+rustls-pemfile.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ironrdp-egfx-native.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_UI_WindowsAndMessaging",
+] }

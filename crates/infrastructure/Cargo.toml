@@ -12,14 +12,12 @@ repository.workspace = true
 acceptance = []
 
 [dependencies]
-node-semver = "=2.2.0"
 kerminal-plugin-protocol.workspace = true
 anyhow.workspace = true
 arc-swap.workspace = true
 argon2.workspace = true
 async-trait.workspace = true
 base64.workspace = true
-cargo_packager_updater.workspace = true
 chacha20poly1305.workspace = true
 chrono.workspace = true
 dirs.workspace = true
@@ -28,31 +26,14 @@ flate2.workspace = true
 getrandom.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
-image.workspace = true
-ironrdp-core.workspace = true
-ironrdp-pdu.workspace = true
-ironrdp-connector.workspace = true
-ironrdp-session.workspace = true
-ironrdp-graphics.workspace = true
-ironrdp-egfx.workspace = true
-ironrdp-input.workspace = true
-ironrdp-svc.workspace = true
-ironrdp-dvc.workspace = true
-ironrdp-tokio.workspace = true
-ironrdp-tls.workspace = true
-ironrdp-displaycontrol.workspace = true
-ironrdp-cliprdr.workspace = true
-ironrdp-rdpdr.workspace = true
-ironrdp-rdpdr-native.workspace = true
-ironrdp-rdpsnd.workspace = true
 kerminal-application.workspace = true
 kerminal-domain.workspace = true
+kerminal-platform.workspace = true
+kerminal-plugin-host.workspace = true
 kerminal-storage.workspace = true
 kerminal-terminal.workspace = true
 keyring.workspace = true
 justelnet_core.workspace = true
-minisign_verify.workspace = true
-notify_rust.workspace = true
 notify.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
@@ -76,16 +57,13 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio-socks.workspace = true
 tokio.workspace = true
-tokio-rustls.workspace = true
 tokio_serial.workspace = true
 tokio-util.workspace = true
-tray_icon.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 url.workspace = true
-x509-cert = { version = "=0.3.1", default-features = false, features = ["std"] }
 zeroize.workspace = true
 zmodem2 = "=0.7.3"
 
@@ -93,6 +71,7 @@ zmodem2 = "=0.7.3"
 axum.workspace = true
 blake2 = "=0.11.0"
 ed25519-dalek = "=3.0.0"
+kerminal-agent.workspace = true
 rustls-pemfile.workspace = true
 tracing_subscriber.workspace = true
 
@@ -115,23 +94,12 @@ harness = false
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "=6.5.0", default-features = false, features = ["tokio", "proxy"] }
-
 [target.'cfg(windows)'.dependencies]
-ironrdp-egfx-native.workspace = true
 # Update check and download inherit the Windows system proxy, avoiding direct-connection updater timeouts when the browser can reach the network.
 reqwest = { workspace = true, features = ["system-proxy"] }
 windows.workspace = true
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
-    "Win32_Graphics_Gdi",
     "Win32_Storage_FileSystem",
-    "Win32_System_DataExchange",
-    "Win32_System_Diagnostics_ToolHelp",
-    "Win32_System_LibraryLoader",
-    "Win32_System_StationsAndDesktops",
     "Win32_System_Threading",
-    "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_WindowsAndMessaging",
 ] }

@@ -5522,6 +5522,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "kerminal-agent"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "kerminal-application",
+ "kerminal-domain",
+ "kerminal-infrastructure",
+ "kerminal-storage",
+ "kerminal-terminal",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "kerminal-application"
 version = "0.5.0"
 dependencies = [
@@ -5558,11 +5580,16 @@ dependencies = [
  "gpui-kit",
  "gpui_platform_macos",
  "gpui_platform_windows",
+ "kerminal-agent",
  "kerminal-application",
  "kerminal-domain",
  "kerminal-infrastructure",
  "kerminal-mcp",
+ "kerminal-platform",
+ "kerminal-plugin-host",
  "kerminal-plugin-protocol",
+ "kerminal-rdp",
+ "kerminal-storage",
  "kerminal-terminal",
  "kerminal-ui",
  "raw-window-handle",
@@ -5607,7 +5634,6 @@ dependencies = [
  "base64 0.23.1",
  "blake2",
  "bssh-russh-sftp",
- "cargo-packager-updater",
  "chacha20poly1305",
  "chrono",
  "dirs 7.0.0",
@@ -5617,36 +5643,18 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "hmac 0.13.0",
- "image",
- "ironrdp-cliprdr",
- "ironrdp-connector",
- "ironrdp-core",
- "ironrdp-displaycontrol",
- "ironrdp-dvc",
- "ironrdp-egfx",
- "ironrdp-egfx-native",
- "ironrdp-graphics",
- "ironrdp-input",
- "ironrdp-pdu",
- "ironrdp-rdpdr",
- "ironrdp-rdpdr-native",
- "ironrdp-rdpsnd",
- "ironrdp-session",
- "ironrdp-svc",
- "ironrdp-tls",
- "ironrdp-tokio",
  "justelnet-core",
+ "kerminal-agent",
  "kerminal-application",
  "kerminal-domain",
+ "kerminal-platform",
+ "kerminal-plugin-host",
  "kerminal-plugin-protocol",
  "kerminal-storage",
  "kerminal-terminal",
  "keyring",
  "libc",
- "minisign-verify 0.3.0",
- "node-semver",
  "notify 8.2.2",
- "notify-rust",
  "parking_lot",
  "percent-encoding",
  "portable-pty",
@@ -5668,7 +5676,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tokio-serial",
  "tokio-socks",
  "tokio-util",
@@ -5676,13 +5683,10 @@ dependencies = [
  "toml_edit 0.25.17+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
- "tray-icon",
  "url",
  "uuid",
  "windows 0.62.2",
  "windows-sys 0.61.2",
- "x509-cert",
- "zbus 6.5.0",
  "zeroize",
  "zmodem2",
 ]
@@ -5710,6 +5714,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "kerminal-platform"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "cargo-packager-updater",
+ "dirs 7.0.0",
+ "flate2",
+ "image",
+ "kerminal-application",
+ "kerminal-domain",
+ "kerminal-storage",
+ "libc",
+ "minisign-verify 0.3.0",
+ "notify-rust",
+ "portable-pty",
+ "rustls-pemfile",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "tray-icon",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zbus 6.5.0",
+]
+
+[[package]]
 name = "kerminal-plugin-cli"
 version = "1.0.0"
 dependencies = [
@@ -5721,6 +5760,38 @@ dependencies = [
  "serde_json",
  "tar",
  "tempfile",
+]
+
+[[package]]
+name = "kerminal-plugin-host"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "flate2",
+ "kerminal-application",
+ "kerminal-domain",
+ "kerminal-plugin-protocol",
+ "kerminal-storage",
+ "libc",
+ "node-semver",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo 0.40.4",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -5747,6 +5818,50 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "kerminal-rdp"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "image",
+ "ironrdp-cliprdr",
+ "ironrdp-connector",
+ "ironrdp-core",
+ "ironrdp-displaycontrol",
+ "ironrdp-dvc",
+ "ironrdp-egfx",
+ "ironrdp-egfx-native",
+ "ironrdp-graphics",
+ "ironrdp-input",
+ "ironrdp-pdu",
+ "ironrdp-rdpdr",
+ "ironrdp-rdpdr-native",
+ "ironrdp-rdpsnd",
+ "ironrdp-session",
+ "ironrdp-svc",
+ "ironrdp-tls",
+ "ironrdp-tokio",
+ "kerminal-application",
+ "kerminal-domain",
+ "kerminal-platform",
+ "kerminal-storage",
+ "libc",
+ "reqwest 0.13.5",
+ "rustls",
+ "rustls-pemfile",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+ "windows-sys 0.61.2",
+ "x509-cert",
+ "zeroize",
 ]
 
 [[package]]

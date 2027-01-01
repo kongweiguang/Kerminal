@@ -18,7 +18,7 @@ name = "kerminal-mcp"
 path = "src/bin/kerminal-mcp.rs"
 
 [features]
-acceptance = ["kerminal-infrastructure/acceptance"]
+acceptance = ["kerminal-infrastructure/acceptance", "kerminal-plugin-host/acceptance"]
 acceptance-metrics = ["kerminal-ui/acceptance-metrics"]
 right-rail-acceptance = [
     "kerminal-ui/right-rail-acceptance",
@@ -42,6 +42,11 @@ dirs.workspace = true
 kerminal-application.workspace = true
 kerminal-domain.workspace = true
 kerminal-infrastructure.workspace = true
+kerminal-agent.workspace = true
+kerminal-platform.workspace = true
+kerminal-plugin-host.workspace = true
+kerminal-rdp.workspace = true
+kerminal-storage.workspace = true
 kerminal-mcp.workspace = true
 kerminal-ui.workspace = true
 kerminal-terminal.workspace = true

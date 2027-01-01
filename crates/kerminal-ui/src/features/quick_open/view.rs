@@ -556,8 +556,8 @@ pub(super) fn local_search_entries(
             );
         }
         for action in KeybindingAction::ALL {
-            /// Disabled-tool actions and right-panel entries share one catalog view; they are skipped before copy and disabled-reason handling,
-            /// avoiding "ghost" actions in the command palette that do nothing when clicked.
+            // Disabled-tool actions and right-panel entries share one catalog view; they are skipped before copy and disabled-reason handling,
+            // avoiding "ghost" actions in the command palette that do nothing when clicked.
             if keybinding_action_tool(action)
                 .is_some_and(|tool| context.disabled_tools.contains(&tool))
             {
@@ -880,7 +880,7 @@ async fn append_command_catalogs(
 ) {
     let commands_enabled = command_catalogs_enabled(context);
     let history_enabled = command_history_enabled(context);
-    /// When both sources are disabled, even service handles are not queried, so offline/disabled hosts never show a misleading "catalog not configured" hint.
+    // When both sources are disabled, even service handles are not queried, so offline/disabled hosts never show a misleading "catalog not configured" hint.
     if !commands_enabled && !history_enabled {
         return;
     }

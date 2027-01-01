@@ -1,0 +1,62 @@
+# @author kongweiguang
+[package]
+name = "kerminal-platform"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+cargo_packager_updater.workspace = true
+dirs.workspace = true
+flate2.workspace = true
+image.workspace = true
+kerminal-application.workspace = true
+kerminal-domain.workspace = true
+kerminal-storage.workspace = true
+minisign_verify.workspace = true
+notify_rust.workspace = true
+portable-pty.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tray_icon.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+rustls-pemfile.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+tokio-rustls.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tar.workspace = true
+zbus = { version = "=6.5.0", default-features = false, features = ["tokio", "proxy"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

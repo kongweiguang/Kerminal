@@ -256,7 +256,7 @@ pub(super) fn group_action_menu(
 
         menu = menu.separator();
 
-        /// Dissolving a group keeps its tabs and is a reversible tidy action; deleting an empty group truly removes the object, so it is styled as a dangerous command.
+        // Dissolving a group keeps its tabs and is a reversible tidy action; deleting an empty group truly removes the object, so it is styled as a dangerous command.
         let ungroup = event_item(
             entity.clone(),
             if has_members {

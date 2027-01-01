@@ -12,7 +12,7 @@ use kerminal_application::{
     plugin_runtime::PluginRuntimeService,
 };
 use kerminal_domain::plugins::PluginSource;
-use kerminal_infrastructure::plugins::boot::{BootPackageValidator, ProtocolBootValidator};
+use kerminal_plugin_host::boot::{BootPackageValidator, ProtocolBootValidator};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{io::AsyncReadExt, task::JoinHandle};

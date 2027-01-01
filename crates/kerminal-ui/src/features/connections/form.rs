@@ -2366,9 +2366,9 @@ fn proxy_password_matches_route(
 
 /// Replace/Clear: Based on the previously displayed baseline, with the current input projection.
 /// - If the baseline has been updated, but the values remain unchanged: When
-/// `keep_existing_when_unchanged` is true, the original Vault reference is retained. Otherwise
-/// (e.g., if the proxy routing identifier changes), the system will use the current valid password
-/// to re-encrypt the data.
+///   `keep_existing_when_unchanged` is true, the original Vault reference is retained. Otherwise
+///   (e.g., if the proxy routing identifier changes), the system will use the current valid password
+///   to re-encrypt the data.
 /// - The baseline has been echoed, and the user has cleared the input fields. Please submit `Clear` to remove the saved credentials.
 /// - If there is already a baseline that has been reflected in the output, and the user has manually updated it to a new value; or if no baseline exists at all, and a non-empty value is entered: submit `Replace`;
 /// - No baseline is displayed, and the input is empty: No changes will be committed to avoid accidentally deleting existing references in case of parser or decryption failures.

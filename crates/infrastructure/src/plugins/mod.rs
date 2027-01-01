@@ -1,13 +1,7 @@
-//! The status of external plugins, as well as the startup of snapshots and process infrastructure.
+//! Compatibility re-exports to `kerminal-plugin-host` while `data_migration/plugins.rs` migrates in Wave 2.
+//!
 //! @author kongweiguang
 
-pub mod boot;
-pub mod browser;
-pub mod catalog;
-pub mod inspection;
-pub mod installer;
-pub mod layout;
-pub mod process;
-pub mod rpc;
-pub mod store;
-pub mod supervisor;
+pub use kerminal_plugin_host::{
+    boot, browser, catalog, inspection, installer, layout, process, rpc, store, supervisor,
+};

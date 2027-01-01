@@ -863,7 +863,7 @@ fn restart_command_for_paths(
     config_root: Option<&Path>,
 ) -> std::io::Result<Command> {
     #[cfg(target_os = "linux")]
-    if let Some(mut command) = kerminal_infrastructure::platform::appimage::restart_command(
+    if let Some(mut command) = kerminal_platform::appimage::restart_command(
         executable,
         std::env::var_os("APPIMAGE").as_deref(),
         working_directory,

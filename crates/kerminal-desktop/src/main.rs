@@ -109,7 +109,7 @@ use kerminal_application::{
         WindowStateLoad, WindowStateRepository, WindowStateUnavailableReason,
     },
 };
-use kerminal_infrastructure::platform::window_state::WindowStateStore;
+use kerminal_platform::window_state::WindowStateStore;
 use kerminal_ui::{
     AppServices, DetachedTabTransfer, QuitIntent, RootView, RootViewEvent,
     StartupRecoveryBusyState, StartupRecoveryEvent, StartupRecoveryFeedback,
@@ -324,7 +324,7 @@ fn main() {
 ///
 /// @author kongweiguang
 fn run_desktop(config_root: config_root::ConfigRoot) {
-    kerminal_infrastructure::platform::updater::cleanup_stale_helper_binaries();
+    kerminal_platform::updater::cleanup_stale_helper_binaries();
     let runtime = match ApplicationRuntime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -658,7 +658,7 @@ async fn prepare_composition_inner(
 ) -> AppResult<PreparedComposition> {
     let (options, _) = plugins::arguments::PluginStartupOptions::current()?;
     let mut builtin_plugins_only = startup_requires_builtin_plugins(&context, options.safe_mode)?;
-    let storage = kerminal_infrastructure::storage::StorageCoordinator::new(context.root.as_path());
+    let storage = kerminal_storage::storage::StorageCoordinator::new(context.root.as_path());
     let mut startup_plugins = if builtin_plugins_only {
         Arc::new(
             plugins::startup::StartupPlugins::start_builtin_only_with_storage(
@@ -802,18 +802,17 @@ fn startup_requires_builtin_plugins(context: &StartupContext, safe_mode: bool) -
     if safe_mode {
         return Ok(true);
     }
-    let inspection =
-        match kerminal_infrastructure::plugins::inspection::inspect(context.root.as_path()) {
-            Ok(inspection) => inspection,
-            Err(error) => {
-                tracing::warn!(
-                    event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
-                    code = error.public_code().as_str(),
-                    "插件启动模式检查失败，本次仅启动内置能力"
-                );
-                return Ok(true);
-            }
-        };
+    let inspection = match kerminal_plugin_host::inspection::inspect(context.root.as_path()) {
+        Ok(inspection) => inspection,
+        Err(error) => {
+            tracing::warn!(
+                event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
+                code = error.public_code().as_str(),
+                "插件启动模式检查失败，本次仅启动内置能力"
+            );
+            return Ok(true);
+        }
+    };
     if inspection.requires_builtin_only() {
         return Ok(true);
     }

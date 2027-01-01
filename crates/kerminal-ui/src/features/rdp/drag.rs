@@ -8,7 +8,6 @@ use kerminal_application::connections::rdp_session::RdpInputCommand;
 use super::{RdpSessionView, map_pointer};
 
 /// File drop positions share geometry with the viewport scaling; falls back to the latest pointer or desktop center when over the black bars or before measurement.
-
 pub(super) fn drop_files(
     view: &mut RdpSessionView,
     paths: &ExternalPaths,

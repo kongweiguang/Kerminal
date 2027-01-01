@@ -6,10 +6,10 @@
 //! - Uses `arc_swap::ArcSwapOption<PublishedFrame>` to atomically publish immutable snapshots plus UI binding validation metadata,
 //!   degrades `render_snapshot` / `render_snapshot_ui` into lock-free O(1) atomic pointer loads;
 //! - The pacing policy balances interactivity with throughput: idle data is sent immediately, while
-//! control operations such as resizing, scrolling, selection, and palette changes are also sent
-//! promptly. Continuous output bursts are combined into single packets and sent at the end of each
-//! `FRAME_PACE_INTERVAL (8ms)` segment. A flush timer is used to ensure that the last batch of
-//! output is sent properly, so that it doesn’t remain pending after the main output has stopped.
+//!   control operations such as resizing, scrolling, selection, and palette changes are also sent
+//!   promptly. Continuous output bursts are combined into single packets and sent at the end of each
+//!   `FRAME_PACE_INTERVAL (8ms)` segment. A flush timer is used to ensure that the last batch of
+//!   output is sent properly, so that it doesn’t remain pending after the main output has stopped.
 //!
 //! @author kongweiguang
 

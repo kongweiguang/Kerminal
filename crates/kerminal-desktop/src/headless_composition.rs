@@ -63,24 +63,24 @@ use kerminal_infrastructure::{
         ContainerSessionTransportFactory, ContainerTransferBackend, PortForwardDefinitionStore,
         SshPortForwardRuntime, StructuredOperationsCommandExecutor, SystemServerInfoCollector,
     },
-    platform::{
-        default_shell::SystemDefaultLocalShellProvider, local_shells::SystemLocalShellDiscovery,
-    },
-    plugins::{
-        browser::SystemExternalBrowserAdapter,
-        process::{OneshotProcessSpec, PluginProcessSpec},
-        supervisor::ProcessSupervisor,
-    },
     sessions::{
         CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
     },
-    storage::StorageCoordinator,
     vault::VaultStore,
 };
 use kerminal_mcp::{McpServices, McpTransportMode};
+use kerminal_platform::{
+    default_shell::SystemDefaultLocalShellProvider, local_shells::SystemLocalShellDiscovery,
+};
+use kerminal_plugin_host::{
+    browser::SystemExternalBrowserAdapter,
+    process::{OneshotProcessSpec, PluginProcessSpec},
+    supervisor::ProcessSupervisor,
+};
 use kerminal_plugin_protocol::{
     DEFAULT_ONESHOT_TIMEOUT_MS, Platform, PluginRuntime as RuntimeKind, error_code,
 };
+use kerminal_storage::{ensure_rustls_ring_provider, storage::StorageCoordinator};
 use serde_json::Value;
 use tokio::{runtime::Handle, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -215,7 +215,7 @@ impl HeadlessCoreComposition {
         locale: String,
         storage: StorageCoordinator,
     ) -> Result<Self, HeadlessBuildFailure> {
-        kerminal_infrastructure::ensure_rustls_ring_provider();
+        ensure_rustls_ring_provider();
         let config_root = storage.root().to_path_buf();
         let configuration = ConfigurationStore::initialize_with_host_types_and_storage(
             &config_root,

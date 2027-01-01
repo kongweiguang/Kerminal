@@ -8,7 +8,9 @@ use kerminal_application::{
     AppError, AppResult, SessionService, connections::RemoteConnectionService,
     extensions::ExtensionsService,
 };
-use kerminal_infrastructure::plugins::{catalog::CatalogClient, installer::PackageInstaller};
+use kerminal_plugin_host::{
+    browser::SystemExternalBrowserAdapter, catalog::CatalogClient, installer::PackageInstaller,
+};
 use tokio::time::Instant;
 
 use super::{
@@ -80,7 +82,7 @@ impl DesktopComposition {
             .as_deref()
             .and_then(kerminal_application::plugin_host_api::parse_endpoint_port);
         let external_browser = Arc::new(
-            kerminal_infrastructure::plugins::browser::SystemExternalBrowserAdapter::new()
+            SystemExternalBrowserAdapter::new()
                 .with_blocked_mcp_port(mcp_listen_port)
                 .with_mcp_runtime(mcp_runtime.clone()),
         );

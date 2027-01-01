@@ -45,8 +45,8 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use zeroize::Zeroizing;
 
-use super::rdp::RdpProbeAvailability;
-use super::{RusshRemoteConnectionDependencies, RusshRemoteConnectionService, rdp};
+use super::{RusshRemoteConnectionDependencies, RusshRemoteConnectionService};
+use kerminal_platform::rdp_client::{self, RdpProbeAvailability};
 
 /// Save the adapters required during detection and the owner responsible for failure cleanup. Do not register application terminal sessions.
 #[derive(Clone)]
@@ -834,7 +834,7 @@ async fn probe_rdp_connectivity(
     }
     let local_availability = match client_mode {
         RdpClientMode::Embedded => RdpLocalAvailability::EmbeddedEngineReady,
-        RdpClientMode::External => match rdp::probe_client_availability() {
+        RdpClientMode::External => match rdp_client::probe_client_availability() {
             #[cfg(target_os = "windows")]
             Ok(RdpProbeAvailability::WindowsMstsc) => {
                 RdpLocalAvailability::ClientAvailable(RdpClientKind::WindowsMstsc)

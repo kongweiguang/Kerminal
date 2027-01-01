@@ -7,7 +7,7 @@ use kerminal_application::{
     AppResult,
     platform::{PlatformAvailability, TrayAction, TrayPort},
 };
-use kerminal_infrastructure::platform::tray::NativeTrayAdapter;
+use kerminal_platform::tray::NativeTrayAdapter;
 use kerminal_ui::{QuitIntent, RootView};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;

@@ -140,7 +140,7 @@ fn restart_arguments_preserve_only_valid_plugin_startup_options() {
 #[cfg(target_os = "linux")]
 #[test]
 fn appimage_restart_targets_the_replaced_outer_file() {
-    use kerminal_infrastructure::platform::appimage::restart_command;
+    use kerminal_platform::appimage::restart_command;
     use std::{fs, path::Path};
 
     let sandbox = tempfile::tempdir().expect("创建隔离目录");

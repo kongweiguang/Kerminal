@@ -21,7 +21,14 @@ const KERNEL_PACKAGES: &[&str] = &[
     "kerminal-terminal",
 ];
 
-const SUBSYSTEM_PACKAGES: &[&str] = &["kerminal-infrastructure", "kerminal-storage"];
+const SUBSYSTEM_PACKAGES: &[&str] = &[
+    "kerminal-infrastructure",
+    "kerminal-agent",
+    "kerminal-platform",
+    "kerminal-plugin-host",
+    "kerminal-rdp",
+    "kerminal-storage",
+];
 
 const SHELL_PACKAGES: &[&str] = &["kerminal-ui", "kerminal-mcp"];
 
@@ -29,11 +36,15 @@ const COMPOSITION_PACKAGES: &[&str] = &["kerminal-desktop"];
 
 const XTASK_PACKAGE: &str = "xtask";
 
-const EXPECTED_WORKSPACE_PACKAGES: [&str; 9] = [
+const EXPECTED_WORKSPACE_PACKAGES: [&str; 13] = [
     "kerminal-domain",
     "kerminal-application",
     "kerminal-terminal",
     "kerminal-infrastructure",
+    "kerminal-agent",
+    "kerminal-platform",
+    "kerminal-plugin-host",
+    "kerminal-rdp",
     "kerminal-storage",
     "kerminal-ui",
     "kerminal-mcp",

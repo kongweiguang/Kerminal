@@ -2,7 +2,6 @@
 //!
 //! @author kongweiguang
 
-pub mod agents;
 pub mod command_history;
 pub mod commands;
 pub mod configuration;
@@ -22,6 +21,4 @@ pub mod shell_integration;
 pub mod vault;
 pub mod workspace;
 
-pub use kerminal_storage::{
-    encode_lower_hex, ensure_rustls_ring_provider, process_tree, storage,
-};
+pub use kerminal_storage::{encode_lower_hex, ensure_rustls_ring_provider, process_tree, storage};

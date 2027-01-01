@@ -66,7 +66,7 @@ enum CliAction {
 ///
 /// @author kongweiguang
 fn main() -> ExitCode {
-    kerminal_infrastructure::ensure_rustls_ring_provider();
+    kerminal_storage::ensure_rustls_ring_provider();
     let action = match parse_arguments(std::env::args_os().skip(1)) {
         Ok(action) => action,
         Err(message) => {
@@ -248,7 +248,7 @@ fn load_headless_plugins(
     crate::plugin_catalogs::PluginCatalogs,
     Vec<Arc<PreparedPlugin>>,
 )> {
-    let inspection = match kerminal_infrastructure::plugins::inspection::inspect(storage.root()) {
+    let inspection = match kerminal_plugin_host::inspection::inspect(storage.root()) {
         Ok(inspection) => inspection,
         Err(error) => {
             // The root gate has already completed before this call; a plugin catalog read failure only disables external capabilities and must not let protected roots pass.

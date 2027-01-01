@@ -11,6 +11,7 @@ use std::{
     sync::Arc,
 };
 
+use kerminal_agent::FileAgentWorkspaceRepository;
 use kerminal_application::{
     agents::{
         AgentWorkspaceDocument, AgentWorkspaceDocumentContent, AgentWorkspaceDocumentKind,
@@ -53,7 +54,6 @@ use kerminal_domain::{
     identity::{AgentSessionId, HostId, PaneId, TabId},
 };
 use kerminal_infrastructure::{
-    agents::FileAgentWorkspaceRepository,
     command_history::SqliteCommandHistoryRepository,
     commands::FileCommandCatalogRepository,
     configuration::ConfigurationStore,

@@ -7,6 +7,7 @@ use std::path::Path;
 use std::{sync::Arc, time::Duration};
 
 use crate::session_log_runtime::SessionLogRuntime;
+use kerminal_agent::{FileAgentWorkspaceRepository, PathAgentLauncherInstallationProbe};
 use kerminal_application::{
     AppError, AppResult, SessionService,
     agents::{AgentService, AgentSessionService, AgentWorkspaceRepository},
@@ -58,7 +59,6 @@ use kerminal_application::{
 };
 use kerminal_domain::{files::FileEndpoint, preferences::ConfigurationMode};
 use kerminal_infrastructure::{
-    agents::FileAgentWorkspaceRepository,
     command_history::SqliteCommandHistoryRepository,
     commands::{
         FileCommandCatalogRepository, LocalCommandSuggestionProvider,
@@ -71,10 +71,9 @@ use kerminal_infrastructure::{
     connections::{
         ExternalRuntimeRegistry, FileSshConfigImportService, KnownHostsStore,
         PooledRemoteConnectionService, RusshRemoteConnectionDependencies,
-        RusshRemoteConnectionService, SshSessionTransportFactory, SystemRdpPlatformLauncher,
+        RusshRemoteConnectionService, SshSessionTransportFactory,
         management::{AtomicHostCredentialCleanup, HostConfigurationRepository},
         probe::SystemConnectionProbe,
-        rdp_embedded::IronRdpSessionFactory,
         serial::{SerialRuntimeConfig, SerialSessionTransportFactory},
         telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
     },
@@ -88,21 +87,22 @@ use kerminal_infrastructure::{
         PortForwardDefinitionStore, SshPortForwardRuntime, StructuredOperationsCommandExecutor,
         SystemServerInfoCollector,
     },
-    platform::{
-        configuration_directory::SystemConfigurationDirectoryOpener,
-        default_shell::SystemDefaultLocalShellProvider,
-        external_launch::SystemExternalProtocolAdapter, file_clipboard::SystemFileClipboard,
-        local_shells::SystemLocalShellDiscovery, notification::NotifyRustAdapter,
-        rdp_clipboard::SystemRdpClipboard,
-    },
     sessions::{
         CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
     },
-    storage::StorageCoordinator,
     vault::VaultStore,
     workspace::WorkspaceSessionStore,
 };
 use kerminal_mcp::{McpRuntimeController, McpServices};
+use kerminal_platform::{
+    color_sampler::PlatformScreenColorSampler,
+    configuration_directory::SystemConfigurationDirectoryOpener,
+    default_shell::SystemDefaultLocalShellProvider, external_launch::SystemExternalProtocolAdapter,
+    file_clipboard::SystemFileClipboard, local_shells::SystemLocalShellDiscovery,
+    notification::NotifyRustAdapter,
+};
+use kerminal_rdp::{IronRdpSessionFactory, SystemRdpClipboard, SystemRdpPlatformLauncher};
+use kerminal_storage::{ensure_rustls_ring_provider, storage::StorageCoordinator};
 use kerminal_ui::{
     AppServices,
     plugins::{
@@ -163,7 +163,7 @@ pub struct DesktopComposition {
     runtime: Handle,
     app_services: AppServices,
     configuration: ConfigurationStore,
-    storage: kerminal_infrastructure::storage::StorageCoordinator,
+    storage: StorageCoordinator,
     preferences: PreferencesService,
     startup_plugin_settings: Option<InitialPluginSettings>,
     notifications: Arc<DesktopNotificationService>,
@@ -304,7 +304,7 @@ impl DesktopComposition {
         factories: PluginFactories,
         storage: StorageCoordinator,
     ) -> AppResult<Self> {
-        kerminal_infrastructure::ensure_rustls_ring_provider();
+        ensure_rustls_ring_provider();
         crate::plugin_catalogs::validate_host_catalog(&plugins, &host_types)?;
         builtin_plugins::validate_content_factories(&plugins, &factories.content)?;
         builtin_plugins::validate_tool_factories(&plugins, &factories.tools)?;
@@ -689,9 +689,7 @@ impl DesktopComposition {
             // another start/stop answer; injection order does not affect existing profile/launcher config.
             .with_plugins(plugins.clone())
             .with_profile_service(Arc::new(profiles.clone()))
-            .with_launcher_installation_probe(Arc::new(
-                kerminal_infrastructure::agents::PathAgentLauncherInstallationProbe,
-            )),
+            .with_launcher_installation_probe(Arc::new(PathAgentLauncherInstallationProbe)),
         );
         let agent_service: Arc<dyn AgentService> = agent_manager.clone();
 
@@ -741,9 +739,7 @@ impl DesktopComposition {
         .with_host_form_factories(host_forms)
         .with_plugin_hosts(plugin_hosts)
         .with_vault_keys(vault_keys)
-        .with_screen_color_sampler(Arc::new(
-            kerminal_infrastructure::platform::color_sampler::PlatformScreenColorSampler,
-        ))
+        .with_screen_color_sampler(Arc::new(PlatformScreenColorSampler))
         .with_workspace_sessions(workspace_sessions)
         .with_files(
             files.clone(),

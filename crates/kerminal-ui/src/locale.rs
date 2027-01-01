@@ -42,7 +42,6 @@ pub fn text(zh_cn: impl Into<SharedString>, en_us: impl Into<SharedString>) -> S
 }
 
 /// Maps settings and system language to the only two product languages currently maintained.
-
 fn resolve_language(preference: InterfaceLanguage, system_locale: &str) -> UiLanguage {
     match preference {
         InterfaceLanguage::ZhCn => UiLanguage::ZhCn,

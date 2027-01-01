@@ -47,7 +47,6 @@ impl Future for PendingOpen {
     type Output = OpenResult;
 
     /// Registration and result reads are guarded by the same short lock, resolving the race between result completion and waiter registration.
-
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
         match &mut *state {

@@ -6,6 +6,10 @@ members = [
     "crates/application",
     "crates/terminal",
     "crates/infrastructure",
+    "crates/kerminal-agent",
+    "crates/kerminal-platform",
+    "crates/kerminal-plugin-host",
+    "crates/kerminal-rdp",
     "crates/kerminal-storage",
     "crates/kerminal-ui",
     "crates/kerminal-mcp",
@@ -50,6 +54,10 @@ kerminal-domain = { path = "crates/domain", version = "0.5.0" }
 kerminal-application = { path = "crates/application", version = "0.5.0" }
 kerminal-terminal = { path = "crates/terminal", version = "0.5.0" }
 kerminal-infrastructure = { path = "crates/infrastructure", version = "0.5.0" }
+kerminal-agent = { path = "crates/kerminal-agent", version = "0.5.0" }
+kerminal-platform = { path = "crates/kerminal-platform", version = "0.5.0" }
+kerminal-plugin-host = { path = "crates/kerminal-plugin-host", version = "0.5.0" }
+kerminal-rdp = { path = "crates/kerminal-rdp", version = "0.5.0" }
 kerminal-storage = { path = "crates/kerminal-storage", version = "0.5.0" }
 kerminal-ui = { path = "crates/kerminal-ui", version = "0.5.0" }
 kerminal-mcp = { path = "crates/kerminal-mcp", version = "0.5.0" }

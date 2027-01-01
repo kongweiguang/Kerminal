@@ -1,17 +1,8 @@
-//! Native operating-system capability adapters.
+//! Compatibility re-exports to `kerminal-platform` while remaining `infrastructure` adapters migrate out.
 //!
 //! @author kongweiguang
 
-pub mod appimage;
-pub mod color_sampler;
-pub mod configuration_directory;
-pub mod default_shell;
-pub mod external_launch;
-pub mod file_clipboard;
-pub mod local_shells;
-pub mod notification;
-pub mod parent_exit;
-pub mod rdp_clipboard;
-pub mod tray;
-pub mod updater;
-pub mod window_state;
+pub use kerminal_platform::{
+    appimage, color_sampler, configuration_directory, default_shell, dropfiles, external_launch,
+    file_clipboard, local_shells, notification, parent_exit, tray, updater, window_state,
+};

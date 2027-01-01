@@ -12,8 +12,6 @@ pub mod external_runtime;
 pub mod known_hosts;
 pub mod management;
 pub mod probe;
-pub mod rdp;
-pub mod rdp_embedded;
 pub mod serial;
 pub mod ssh_config_import;
 pub mod telnet;
@@ -21,8 +19,6 @@ pub mod telnet;
 pub use external_runtime::ExternalRuntimeRegistry;
 pub use known_hosts::KnownHostsStore;
 pub use pool::{PooledRemoteConnectionConfig, PooledRemoteConnectionService};
-pub use rdp::SystemRdpPlatformLauncher;
-pub use rdp_embedded::IronRdpSessionFactory;
 pub use ssh::{
     RusshConnectionCleanupStatus, RusshRemoteConnectionDependencies, RusshRemoteConnectionService,
 };
