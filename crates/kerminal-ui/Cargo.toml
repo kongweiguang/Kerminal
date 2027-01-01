@@ -11,6 +11,12 @@ repository.workspace = true
 [lib]
 path = "src/lib.rs"
 
+# 手动终端画布性能基准：度量稳态帧复用、行缓存命中率与光标闪烁层零重塑。
+[[bench]]
+name = "terminal_paint"
+path = "benches/terminal_paint.rs"
+harness = false
+
 [features]
 acceptance-metrics = ["gpui_kit/profiler"]
 right-rail-acceptance = ["gpui/test-support", "dep:gpui_component", "gpui_component/test-support"]

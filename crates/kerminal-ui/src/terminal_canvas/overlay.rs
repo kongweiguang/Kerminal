@@ -76,17 +76,41 @@ pub(crate) fn search_result_revision_matches(
 /// 将选择与外部搜索/关键词投影裁成当前行列范围，避免滚动缓存外的坐标进入绘制阶段。
 ///
 /// @author kongweiguang
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "兼容字形裁剪单测；热路径统一调用 spans_for_row_into"
+    )
+)]
 pub(crate) fn spans_for_row(
     row: &TerminalRow,
     columns: u16,
     selection: Option<TerminalSelection>,
     overlays: &[TerminalCellOverlay],
 ) -> Vec<CellOverlaySpan> {
+    let mut spans = Vec::new();
+    spans_for_row_into(row, columns, selection, overlays, &mut spans);
+    spans
+}
+
+/// 复用调用方缓冲区写入当前行的有序覆盖区间，稳态帧避免逐行分配 `Vec`。
+///
+/// 排序规则与 `spans_for_row` 完全一致，调用方可直接用于后续背景收集与文本分段。
+///
+/// @author kongweiguang
+pub(crate) fn spans_for_row_into(
+    row: &TerminalRow,
+    columns: u16,
+    selection: Option<TerminalSelection>,
+    overlays: &[TerminalCellOverlay],
+    spans: &mut Vec<CellOverlaySpan>,
+) {
+    spans.clear();
     if columns == 0 {
-        return Vec::new();
+        return;
     }
 
-    let mut spans = Vec::new();
     if let Some(selection) = selection
         && let Some((start_column, end_column)) =
             selection_span(selection, row.absolute_line, columns)
@@ -109,8 +133,8 @@ pub(crate) fn spans_for_row(
             }
         })
     }));
-    expand_spans_to_cell_boundaries(&mut spans, row);
-    for span in &mut spans {
+    expand_spans_to_cell_boundaries(spans, row);
+    for span in spans.iter_mut() {
         span.start_column = span.start_column.min(columns);
         span.end_column = span.end_column.min(columns);
     }
@@ -123,7 +147,6 @@ pub(crate) fn spans_for_row(
             style_sort_key(span.style),
         )
     });
-    spans
 }
 
 /// 任一覆盖命中宽字符的部分列时扩展到完整 glyph，避免绘制半个字符背景或反色文本。
@@ -147,6 +170,10 @@ fn expand_spans_to_cell_boundaries(spans: &mut [CellOverlaySpan], row: &Terminal
 /// 把一段终端文本按 grapheme 和 overlay 优先级切分，宽字符命中会扩展到完整 cell 区间。
 ///
 /// @author kongweiguang
+#[allow(
+    dead_code,
+    reason = "兼容现有覆盖层单测；热路径统一调用 text_overlay_segments_into"
+)]
 pub(crate) fn text_overlay_segments(
     text: &str,
     cell_spans: &[TerminalTextCellSpan],
@@ -154,15 +181,44 @@ pub(crate) fn text_overlay_segments(
     end_column: u16,
     spans: &[CellOverlaySpan],
 ) -> Vec<CellTextSegment> {
+    let mut segments = Vec::new();
+    let mut active_spans = Vec::new();
+    text_overlay_segments_into(
+        text,
+        cell_spans,
+        start_column,
+        end_column,
+        spans,
+        &mut segments,
+        &mut active_spans,
+    );
+    segments
+}
+
+/// 复用分段与活跃区间缓冲完成 grapheme 切分，消除热路径逐 run 堆分配。
+///
+/// 纯 ASCII 且无覆盖层的常见 run 无需进入 `unicode_segmentation`，可直接走快路径；
+/// 若仍调用本函数，算法与 `text_overlay_segments` 保持 100% 等价。
+///
+/// @author kongweiguang
+pub(crate) fn text_overlay_segments_into(
+    text: &str,
+    cell_spans: &[TerminalTextCellSpan],
+    start_column: u16,
+    end_column: u16,
+    spans: &[CellOverlaySpan],
+    segments: &mut Vec<CellTextSegment>,
+    active_spans: &mut Vec<CellOverlaySpan>,
+) {
+    segments.clear();
+    active_spans.clear();
     if text.is_empty() || end_column <= start_column {
-        return Vec::new();
+        return;
     }
 
-    let mut segments = Vec::new();
     let mut next_span = 0;
     let mut next_cell_span = 0;
     let mut next_column = start_column;
-    let mut active_spans = Vec::new();
     for (byte_start, grapheme) in text.grapheme_indices(true) {
         let byte_end = byte_start + grapheme.len();
         let (column_start, column_end) = grapheme_columns(
@@ -204,7 +260,6 @@ pub(crate) fn text_overlay_segments(
             paint,
         });
     }
-    segments
 }
 
 /// 优先使用引擎给出的 UTF-8 到 cell 映射；仅对缺失映射的退化快照按 grapheme 宽度兜底。
