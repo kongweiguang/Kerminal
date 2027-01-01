@@ -431,6 +431,7 @@ impl RootView {
             if tool == ToolRailToolId::Sftp {
                 self.try_bind_files_from_active_terminal(cx);
             }
+            self.reset_pending_split_probe_layout(cx);
             cx.notify();
             return;
         }
@@ -446,6 +447,7 @@ impl RootView {
         }
         self.tool_rail_state.toggle(&settings, tool);
         let after = self.tool_rail_state.project(&settings);
+        let before_collapsed = self.right_dock_collapsed;
         if before.panels.attached != after.panels.attached {
             let next_default = after
                 .panels
@@ -457,6 +459,11 @@ impl RootView {
         }
         if after.panels.attached == Some(tool) {
             self.right_dock_collapsed = false;
+        }
+        if before.panels.attached != after.panels.attached
+            || before_collapsed != self.right_dock_collapsed
+        {
+            self.reset_pending_split_probe_layout(cx);
         }
         if tool == ToolRailToolId::Snippets
             && contains_tool(after.panels, tool)
@@ -479,6 +486,19 @@ impl RootView {
             self.complete_tool_rail_placement_focus(window, cx);
         }
         cx.notify();
+    }
+
+    /// 右栏开合改变中心终端可用宽度时，重建待测量分屏候选的布局代次与 `ResizableState`，
+    /// 避免探针沿用旧宽度或旧代次的重试预算而在并发切换后永久卡在“正在校验分屏布局”。
+    ///
+    /// @author kongweiguang
+    fn reset_pending_split_probe_layout(&mut self, cx: &mut Context<Self>) {
+        let Some((preview, _, _)) = self.pending_workspace_split_preview(cx) else {
+            return;
+        };
+        if let Some(render) = self.workspace_renders.get(&preview.tab_id).cloned() {
+            render.update(cx, |render, cx| render.reset_resizable_after_keyboard(cx));
+        }
     }
 
     /// 系统提示、上层模态和菜单先拥有 Escape；仅显式工具打开可接管正文焦点，不在重绘时迁移编辑焦点。

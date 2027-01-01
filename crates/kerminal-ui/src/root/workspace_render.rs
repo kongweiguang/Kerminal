@@ -1086,54 +1086,22 @@ fn render_placeholder_with_probe(
         tab_id,
         retry_emitter,
     } = presentation;
-    let mut body = div()
+    let body = div()
         .relative()
         .size_full()
         .child(div().absolute().inset_0().child(probe))
-        .child(render_placeholder(
-            pane_id,
-            message,
-            None,
-            tab_id,
-            retry_emitter,
+        .child(render_placeholder_body(
+            PlaceholderBody {
+                pane_id,
+                message,
+                retry_pane: None,
+                cancel,
+                tab_id,
+                retry_emitter,
+            },
             window,
             cx,
         ));
-    if let Some(cancel) = cancel {
-        let emitter = Rc::clone(cancel.emitter);
-        let tab_id = tab_id.clone();
-        body = body.child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(px(16.))
-                .flex()
-                .justify_center()
-                .child(
-                    Button::new(format!(
-                        "workspace-pane-cancel-split-{}",
-                        cancel.pane_id.as_str()
-                    ))
-                    .compact()
-                    .label(crate::locale::text("取消分屏", "Cancel split"))
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        let event = if cancel.discard_candidate {
-                            WorkspaceRenderEvent::CancelSplitCandidate {
-                                preview: cancel.preview.clone(),
-                            }
-                        } else {
-                            // 已准入的创建必须经关闭入口取消，Root 才能收回在途资源并保留关闭意图。
-                            WorkspaceRenderEvent::Pane {
-                                tab_id: tab_id.clone(),
-                                event: WorkspacePaneEvent::Close(cancel.pane_id.clone()),
-                            }
-                        };
-                        emitter(event, cx);
-                    })),
-                ),
-        );
-    }
     body.into_any_element()
 }
 
@@ -1220,6 +1188,16 @@ fn render_close_failure_placeholder(
         .into_any_element()
 }
 
+/// 占位卡片公共布局输入；测量取消按钮与普通重试共用同一组参数，避免长参数列表。
+struct PlaceholderBody<'a> {
+    pane_id: &'a PaneId,
+    message: SharedString,
+    retry_pane: Option<PaneId>,
+    cancel: Option<PlaceholderCancel<'a>>,
+    tab_id: &'a TabId,
+    retry_emitter: &'a Rc<RetryEmitter>,
+}
+
 /// 缺失或失败状态占据真实 pane 边界；背景沿用 workspace 材料以免遮住根 underlay。
 /// 仅在目标仍可恢复时发布重试意图。
 ///
@@ -1233,6 +1211,36 @@ fn render_placeholder(
     window: &mut Window,
     cx: &mut Context<WorkspacePanes>,
 ) -> AnyElement {
+    render_placeholder_body(
+        PlaceholderBody {
+            pane_id,
+            message,
+            retry_pane,
+            cancel: None,
+            tab_id,
+            retry_emitter,
+        },
+        window,
+        cx,
+    )
+}
+
+/// 占位卡片公共布局；测量取消按钮紧随居中说明文字渲染，避免固定在底部时被右下角提示浮层遮挡。
+///
+/// @author kongweiguang
+fn render_placeholder_body(
+    input: PlaceholderBody<'_>,
+    window: &mut Window,
+    cx: &mut Context<WorkspacePanes>,
+) -> AnyElement {
+    let PlaceholderBody {
+        pane_id,
+        message,
+        retry_pane,
+        cancel,
+        tab_id,
+        retry_emitter,
+    } = input;
     let theme = ThemeTokens::current(window, cx);
     let mut body = div()
         .id(format!("workspace-pane-placeholder-{}", pane_id.as_str()))
@@ -1242,11 +1250,11 @@ fn render_placeholder(
         .flex_col()
         .items_center()
         .justify_center()
-        .gap_2()
+        .gap_3()
         .px_4()
         .bg(theme.materials.workspace)
         .text_color(theme.muted)
-        .child(message);
+        .child(div().max_w(px(360.)).text_center().child(message));
 
     if let Some(retry_pane) = retry_pane {
         let retry_tab = tab_id.clone();
@@ -1258,6 +1266,32 @@ fn render_placeholder(
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     retry_action(retry_tab.clone(), retry_pane.clone(), cx);
                 })),
+        );
+    }
+    if let Some(cancel) = cancel {
+        let emitter = Rc::clone(cancel.emitter);
+        let tab_id = tab_id.clone();
+        body = body.child(
+            Button::new(format!(
+                "workspace-pane-cancel-split-{}",
+                cancel.pane_id.as_str()
+            ))
+            .compact()
+            .label(crate::locale::text("取消分屏", "Cancel split"))
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                let event = if cancel.discard_candidate {
+                    WorkspaceRenderEvent::CancelSplitCandidate {
+                        preview: cancel.preview.clone(),
+                    }
+                } else {
+                    // 已准入的创建必须经关闭入口取消，Root 才能收回在途资源并保留关闭意图。
+                    WorkspaceRenderEvent::Pane {
+                        tab_id: tab_id.clone(),
+                        event: WorkspacePaneEvent::Close(cancel.pane_id.clone()),
+                    }
+                };
+                emitter(event, cx);
+            })),
         );
     }
 

@@ -24,6 +24,8 @@ const RESIZABLE_PANEL_MINIMUM: f64 = 100.0;
 const SPLIT_PROBE_FAILURE_REPEAT_THRESHOLD: u8 = 12;
 const SPLIT_PROBE_FAILURE_CACHE_LIMIT: usize = 24;
 pub(crate) const SPLIT_PROBE_RETRY_FRAME_LIMIT: u8 = 24;
+/// 分屏期间发生真实窗口/侧栏尺寸变化时允许重置重试预算的最大次数，防止振荡无限重试。
+const SPLIT_PROBE_RETRY_GEOMETRY_RESETS: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SplitProbeRect {
@@ -80,6 +82,8 @@ struct SplitProbeFailureRecord {
     failure: SplitCandidateProbeFailure,
     consecutive_frames: u8,
     scheduled_frames: u8,
+    last_canvas_bounds: Option<SplitProbeRect>,
+    geometry_resets: u8,
     reported: bool,
 }
 
@@ -179,6 +183,7 @@ pub(crate) fn workspace_split_candidate_size_probe(
                         root,
                         &probe.preview.operation_id,
                         probe.layout_generation,
+                        Some(canvas_bounds),
                         cx,
                     );
                     return;
@@ -217,6 +222,7 @@ pub(crate) fn workspace_split_candidate_size_probe(
                         root,
                         &probe.preview.operation_id,
                         probe.layout_generation,
+                        Some(canvas_bounds),
                         cx,
                     );
                     return;
@@ -246,6 +252,7 @@ pub(crate) fn workspace_split_candidate_size_probe(
                         root,
                         &probe.preview.operation_id,
                         probe.layout_generation,
+                        Some(canvas_bounds),
                         cx,
                     );
                     return;
@@ -293,6 +300,8 @@ fn should_log_split_probe_failure(
                 failure,
                 consecutive_frames: 0,
                 scheduled_frames: 0,
+                last_canvas_bounds: None,
+                geometry_resets: 0,
                 reported: false,
             },
         );
@@ -341,10 +350,31 @@ pub(crate) fn should_log_split_root_rejection(
     )
 }
 
+/// 判断两个画布矩形是否存在超出布局容差的真实几何变化，用于区分窗口缩放与亚像素抖动。
+///
+/// @author kongweiguang
+fn split_probe_rect_changed(previous: SplitProbeRect, current: SplitProbeRect) -> bool {
+    (previous.x - current.x).abs() > SPLIT_GEOMETRY_TOLERANCE
+        || (previous.y - current.y).abs() > SPLIT_GEOMETRY_TOLERANCE
+        || (previous.width - current.width).abs() > SPLIT_GEOMETRY_TOLERANCE
+        || (previous.height - current.height).abs() > SPLIT_GEOMETRY_TOLERANCE
+}
+
 /// 为候选的自然 GPUI prepaint 收敛请求有限重绘；超过预算后交给用户取消，避免常驻轮询。
 ///
 /// @author kongweiguang
 pub(crate) fn should_request_split_probe_retry(operation_id: &str, layout_generation: u64) -> bool {
+    should_request_split_probe_retry_for_bounds(operation_id, layout_generation, None)
+}
+
+/// 当分屏期间画布真实几何发生显著变化（如窗口缩放/侧栏开合）时有界重置重试预算。
+///
+/// @author kongweiguang
+pub(crate) fn should_request_split_probe_retry_for_bounds(
+    operation_id: &str,
+    layout_generation: u64,
+    canvas_bounds: Option<SplitProbeRect>,
+) -> bool {
     let cache = SPLIT_PROBE_FAILURE_CACHE.get_or_init(Default::default);
     let Ok(mut cache) = cache.lock() else {
         return false;
@@ -364,6 +394,8 @@ pub(crate) fn should_request_split_probe_retry(operation_id: &str, layout_genera
                 failure: SplitCandidateProbeFailure::RootAdmission("measurement_pending"),
                 consecutive_frames: 0,
                 scheduled_frames: 0,
+                last_canvas_bounds: canvas_bounds,
+                geometry_resets: 0,
                 reported: false,
             },
         );
@@ -371,6 +403,22 @@ pub(crate) fn should_request_split_probe_retry(operation_id: &str, layout_genera
     let Some(record) = cache.entries.get_mut(&key) else {
         return false;
     };
+    if let Some(current) = canvas_bounds {
+        match record.last_canvas_bounds {
+            Some(previous)
+                if split_probe_rect_changed(previous, current)
+                    && record.geometry_resets < SPLIT_PROBE_RETRY_GEOMETRY_RESETS =>
+            {
+                record.last_canvas_bounds = Some(current);
+                record.scheduled_frames = 0;
+                record.geometry_resets = record.geometry_resets.saturating_add(1);
+            }
+            None => {
+                record.last_canvas_bounds = Some(current);
+            }
+            _ => {}
+        }
+    }
     if record.scheduled_frames >= SPLIT_PROBE_RETRY_FRAME_LIMIT {
         return false;
     }
@@ -385,9 +433,11 @@ fn defer_split_probe_retry(
     root: WeakEntity<RootView>,
     operation_id: &str,
     layout_generation: u64,
+    canvas_bounds: Option<SplitProbeRect>,
     cx: &mut App,
 ) {
-    if !should_request_split_probe_retry(operation_id, layout_generation) {
+    if !should_request_split_probe_retry_for_bounds(operation_id, layout_generation, canvas_bounds)
+    {
         return;
     }
     cx.defer(move |cx| {

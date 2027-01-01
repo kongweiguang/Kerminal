@@ -6,7 +6,8 @@ use kerminal_domain::workspace::SplitDirection;
 
 use super::{
     SPLIT_PROBE_RETRY_FRAME_LIMIT, SplitProbeRect, SplitResizerGeometrySnapshot,
-    clear_split_probe_failure, should_request_split_probe_retry, split_candidate_geometry_failure,
+    clear_split_probe_failure, should_request_split_probe_retry,
+    should_request_split_probe_retry_for_bounds, split_candidate_geometry_failure,
 };
 
 /// 测试用布尔适配器复用生产阶段门禁，不在 crate::src 保留 test-only symbol。
@@ -47,6 +48,56 @@ fn split_probe_retry_budget_is_bounded_per_layout_generation() {
 
     clear_split_probe_failure(operation_id, layout_generation);
     clear_split_probe_failure(operation_id, layout_generation + 1);
+}
+
+/// 真实窗口/侧栏尺寸变化会有限重置重试预算，亚像素抖动与持续振荡仍严格受上限约束。
+///
+/// @author kongweiguang
+#[test]
+fn split_probe_retry_budget_resets_boundedly_on_geometry_change() {
+    let operation_id = "unit-test-split-probe-geometry-reset";
+    let layout_generation = u64::MAX - 2;
+    let initial = rect(0.0, 0.0, 400.0, 300.0);
+    let subpixel = rect(0.0, 0.0, 400.5, 300.0);
+    let resized = rect(0.0, 0.0, 320.0, 300.0);
+
+    clear_split_probe_failure(operation_id, layout_generation);
+    for _ in 0..SPLIT_PROBE_RETRY_FRAME_LIMIT {
+        assert!(should_request_split_probe_retry_for_bounds(
+            operation_id,
+            layout_generation,
+            Some(initial),
+        ));
+    }
+    assert!(
+        !should_request_split_probe_retry_for_bounds(
+            operation_id,
+            layout_generation,
+            Some(subpixel),
+        ),
+        "亚像素抖动不应重置重试预算"
+    );
+    assert!(
+        should_request_split_probe_retry_for_bounds(operation_id, layout_generation, Some(resized),),
+        "真实几何变化应获得新一轮收敛预算"
+    );
+
+    // 即使尺寸持续交替振荡，重置次数耗尽后仍必须停止重试。
+    for step in 0..10u32 {
+        let width = if step % 2 == 0 { 400.0 } else { 300.0 };
+        let candidate = rect(0.0, 0.0, width, 300.0);
+        while should_request_split_probe_retry_for_bounds(
+            operation_id,
+            layout_generation,
+            Some(candidate),
+        ) {}
+    }
+    assert!(!should_request_split_probe_retry_for_bounds(
+        operation_id,
+        layout_generation,
+        Some(rect(0.0, 0.0, 500.0, 300.0)),
+    ));
+    clear_split_probe_failure(operation_id, layout_generation);
 }
 
 /// 创建纯数值矩形，避免几何门禁测试依赖窗口或设备状态。

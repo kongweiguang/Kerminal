@@ -74,7 +74,7 @@ use self::row_cache::TerminalCanvasPersistentState;
 #[cfg(test)]
 use self::split_probe::{
     SPLIT_PROBE_RETRY_FRAME_LIMIT, SplitProbeRect, SplitResizerGeometrySnapshot,
-    split_candidate_geometry_failure,
+    should_request_split_probe_retry_for_bounds, split_candidate_geometry_failure,
 };
 
 use std::cell::Cell;
