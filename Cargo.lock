@@ -5639,6 +5639,7 @@ dependencies = [
  "kerminal-application",
  "kerminal-domain",
  "kerminal-plugin-protocol",
+ "kerminal-storage",
  "kerminal-terminal",
  "keyring",
  "libc",
@@ -5746,6 +5747,28 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
+]
+
+[[package]]
+name = "kerminal-storage"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "dirs 7.0.0",
+ "libc",
+ "portable-pty",
+ "process-wrap",
+ "rustls",
+ "serde",
+ "sha2",
+ "sysinfo 0.40.4",
+ "tempfile",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "uuid",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

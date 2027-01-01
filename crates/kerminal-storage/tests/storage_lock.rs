@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-use kerminal_infrastructure::storage::{StorageCoordinator, StorageLockError};
+use kerminal_storage::storage::{StorageCoordinator, StorageLockError};
 use sysinfo::{Pid, System};
 
 /// Manually created ownership records, similar to those used in older versions of FileStore, are written here. These records do not contain any user data or sensitive information.

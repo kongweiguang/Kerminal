@@ -469,6 +469,70 @@ fn source_test_gate_rejects_external_module_paths_outside_tests() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// Ensures role-grouped subsystem crates remain isolated from UI/MCP/desktop and cannot be imported by UI, MCP, or kernel layers.
+///
+/// @author kongweiguang
+#[test]
+fn role_based_subsystem_boundaries_isolate_ui_mcp_and_kernel() {
+    for subsystem in super::SUBSYSTEM_PACKAGES {
+        let mut violations = Vec::new();
+        validate_internal_edges(
+            subsystem,
+            &BTreeSet::from(["kerminal-ui".into(), "gpui".into(), "rmcp".into()]),
+            &mut violations,
+        );
+        assert_eq!(violations.len(), 3, "{subsystem}: {violations:?}");
+
+        let mut ui_violations = Vec::new();
+        validate_internal_edges(
+            "kerminal-ui",
+            &BTreeSet::from([(*subsystem).into()]),
+            &mut ui_violations,
+        );
+        assert!(
+            ui_violations.contains(&format!("kerminal-ui has forbidden dependency {subsystem}")),
+            "{ui_violations:?}"
+        );
+
+        let mut app_violations = Vec::new();
+        validate_internal_edges(
+            "kerminal-application",
+            &BTreeSet::from([(*subsystem).into()]),
+            &mut app_violations,
+        );
+        assert!(
+            app_violations.contains(&format!(
+                "kerminal-application has forbidden dependency {subsystem}"
+            )),
+            "{app_violations:?}"
+        );
+    }
+
+    let mut storage_violations = Vec::new();
+    validate_internal_edges(
+        "kerminal-storage",
+        &BTreeSet::from(["kerminal-infrastructure".into()]),
+        &mut storage_violations,
+    );
+    assert_eq!(
+        storage_violations,
+        vec!["kerminal-storage has forbidden dependency kerminal-infrastructure".to_owned()]
+    );
+}
+
+/// Ensures role arrays stay aligned with EXPECTED_WORKSPACE_PACKAGES without omitting any product package.
+///
+/// @author kongweiguang
+#[test]
+fn workspace_role_groups_match_expected_packages() {
+    for name in EXPECTED_WORKSPACE_PACKAGES {
+        assert!(
+            super::is_product_package(name),
+            "{name} must belong to a declared role group"
+        );
+    }
+}
+
 /// Version equality alone is insufficient when Cargo resolves a package from two distinct sources.
 #[test]
 fn duplicate_same_version_lock_entries_are_rejected() {

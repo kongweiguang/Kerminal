@@ -6,13 +6,13 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "process_tree/spawn.rs"]
-pub(crate) mod spawn;
+pub mod spawn;
 
 #[cfg(unix)]
 const PROCESS_GROUP_GRACE: std::time::Duration = std::time::Duration::from_millis(120);
 
 /// Saves the handle of the operating system process tree and can extend the lifecycle of shell-started resources.
-pub(crate) struct ProcessTreeGuard {
+pub struct ProcessTreeGuard {
     #[cfg(unix)]
     process_group: libc::pid_t,
     #[cfg(windows)]
@@ -25,7 +25,7 @@ pub(crate) struct ProcessTreeGuard {
 ///
 /// @author kongweiguang
 #[cfg(windows)]
-pub(crate) struct PreparedWindowsJob {
+pub struct PreparedWindowsJob {
     job: std::os::windows::io::OwnedHandle,
 }
 
@@ -34,7 +34,7 @@ impl PreparedWindowsJob {
     /// Create and configure an empty Job, so that the processes added later by `PROC_THREAD_ATTRIBUTE_JOB_LIST` are protected from being closed by the handle.
     ///
     /// @author kongweiguang
-    pub(crate) fn new() -> io::Result<Self> {
+    pub fn new() -> io::Result<Self> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
         use windows_sys::Win32::System::JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -71,7 +71,7 @@ impl PreparedWindowsJob {
     /// The borrowed Job Handle has a limited lifecycle. It can be used by portable-pty to write properties related to the same process.
     ///
     /// @author kongweiguang
-    pub(crate) fn borrowed_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
+    pub fn borrowed_handle(&self) -> std::os::windows::io::BorrowedHandle<'_> {
         use std::os::windows::io::AsHandle;
         self.job.as_handle()
     }
@@ -82,7 +82,7 @@ impl PreparedWindowsJob {
     /// revert to the ordinary spawning method, as it may leave behind unresolved issues.
     ///
     /// @author kongweiguang
-    pub(crate) fn spawn_command(
+    pub fn spawn_command(
         &self,
         slave: &dyn portable_pty::SlavePty,
         command: portable_pty::CommandBuilder,
@@ -93,7 +93,7 @@ impl PreparedWindowsJob {
     /// After the PTY child has been assigned a job before making its first instruction, it is passed on to the existing tree’s “guard” component. This component is responsible for terminating and handling all aspects related to the lifecycle of the process.
     ///
     /// @author kongweiguang
-    pub(crate) fn into_guard(
+    pub fn into_guard(
         self,
         lifetime_guard: Option<Box<dyn Send + Sync + 'static>>,
     ) -> ProcessTreeGuard {
@@ -110,7 +110,7 @@ impl ProcessTreeGuard {
     ///
     /// @author kongweiguang
     #[cfg(not(windows))]
-    pub(crate) fn from_pty(
+    pub fn from_pty(
         master: &dyn portable_pty::MasterPty,
         child: &dyn portable_pty::Child,
         lifetime_guard: Option<Box<dyn Send + Sync + 'static>>,
@@ -171,7 +171,7 @@ impl ProcessTreeGuard {
     /// The caller should invoke this method within the blocking pool, and must complete the child wait/reap process within its specified deadline.
     ///
     /// @author kongweiguang
-    pub(crate) fn terminate(&self) -> io::Result<()> {
+    pub fn terminate(&self) -> io::Result<()> {
         if self.terminated.load(Ordering::Acquire) {
             return Ok(());
         }

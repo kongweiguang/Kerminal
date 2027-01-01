@@ -29,7 +29,7 @@ const WINDOWS_LOCK_SENTINEL_OFFSET_HIGH: u32 = 0x4000_0000;
 /// Handle of the root external lease; the file is located in the user's private temporary
 /// directory. Root rename does not move or release it. Shared leases allow concurrent access by
 /// ordinary storage writers, while exclusive leases exclude all holders of shared leases.
-pub(crate) struct RootLease {
+pub struct RootLease {
     // Closing the handle means releasing the OS lease; there is no need for another potentially failed unlocking protocol.
     _file: File,
 }
@@ -146,7 +146,7 @@ impl StorageCoordinator {
     /// skips shared leases to avoid self-locking in Windows. This method can only be used for
     /// internal migration of entire backup copies and must never replace the normal `lock()` lease
     /// gateways.
-    pub(crate) fn lock_under_exclusive_lease<'a>(
+    pub fn lock_under_exclusive_lease<'a>(
         &'a self,
         _exclusive_lease: &RootLease,
     ) -> Result<StorageLock<'a>, StorageLockError> {
@@ -255,7 +255,7 @@ impl StorageCoordinator {
 }
 
 /// It represents the deterministic lease path within the private temporary directories of derived users. The root identity remains stable even before the root itself is created.
-pub(crate) fn root_lease_path(root: &Path) -> Result<PathBuf, StorageLockError> {
+pub fn root_lease_path(root: &Path) -> Result<PathBuf, StorageLockError> {
     let identity = canonical_root_identity(root)?;
     Ok(root_lease_directory()?.join(root_lease_file_name(&identity)))
 }
@@ -438,12 +438,12 @@ fn ensure_root_lease_directory() -> Result<PathBuf, StorageLockError> {
 }
 
 /// Successfully obtained shared leases for resources outside the root directory. Multiple ordinary StorageCoordinators can hold these leases simultaneously. Exclusive backups cannot be used across different instances.
-pub(crate) fn acquire_root_lease_shared(root: &Path) -> Result<RootLease, StorageLockError> {
+pub fn acquire_root_lease_shared(root: &Path) -> Result<RootLease, StorageLockError> {
     acquire_root_lease(root, true)
 }
 
 /// Obtain exclusive lease rights to the root node; any existing shared or exclusive holders will cause this acquisition to fail with a “Locked” error.
-pub(crate) fn acquire_root_lease_exclusive(root: &Path) -> Result<RootLease, StorageLockError> {
+pub fn acquire_root_lease_exclusive(root: &Path) -> Result<RootLease, StorageLockError> {
     acquire_root_lease(root, false)
 }
 
@@ -1362,7 +1362,7 @@ pub fn commit_staged_file(
 /// new success.
 ///
 /// @author kongweiguang
-pub(crate) fn commit_staged_file_with_replace_retry(
+pub fn commit_staged_file_with_replace_retry(
     source: &Path,
     destination: &Path,
     mode: CommitMode,
@@ -1499,7 +1499,7 @@ fn wait_for_replace_retry(destination: &Path) {
 }
 
 /// Deletes ordinary files that have been verified and locked by the caller. If synchronization with the Unix parent directory fails, the result will be returned as unknown.
-pub(crate) fn remove_file_with_parent_sync(path: &Path) -> Result<(), AtomicCommitError> {
+pub fn remove_file_with_parent_sync(path: &Path) -> Result<(), AtomicCommitError> {
     remove_file_with_parent_sync_using(path, |parent| sync_commit_directories(None, Some(parent)))
 }
 
@@ -1805,7 +1805,7 @@ fn replace_existing_file(source: &Path, destination: &Path) -> io::Result<()> {
 ///
 /// @author kongweiguang
 #[cfg(windows)]
-pub(crate) fn windows_api_path(path: &Path) -> io::Result<Vec<u16>> {
+pub fn windows_api_path(path: &Path) -> io::Result<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;
 
     const SEPARATOR: u16 = b'\\' as u16;

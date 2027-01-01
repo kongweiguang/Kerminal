@@ -16,15 +16,15 @@ use std::{
 
 /// Subprocess platform options; the creation flags for Windows must be merged through the process-wrap wrapper, and cannot be written directly back into the Command.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) struct ProcessSpawnOptions {
+pub struct ProcessSpawnOptions {
     /// When dealing with Tokyo Child Drop, does it require the entire Windows job or Unix process group to be terminated together?
-    pub(crate) kill_on_drop: bool,
+    pub kill_on_drop: bool,
     /// For Windows platforms, the `PROCESS_CREATION_FLAGS` bit must be set; values specific to other platforms can be ignored.
-    pub(crate) windows_creation_flags: u32,
+    pub windows_creation_flags: u32,
 }
 
 /// Has a single reclaim handle that contains the Tokio child and the platform process tree wrapper.
-pub(crate) struct ManagedTokioChild {
+pub struct ManagedTokioChild {
     inner: Box<dyn process_wrap::tokio::ChildWrapper>,
     kill_on_drop: bool,
     /// Has it been confirmed that the direct child process has been reclaimed? The Drop will only be issued when it has not yet been confirmed.
@@ -59,7 +59,7 @@ impl Drop for ManagedTokioChild {
 
 impl super::ProcessTreeGuard {
     /// Configured and launched the Tokio child process. Maintain the same semantics for the “kill-on-drop” feature as well as the Windows-based creation mechanism.
-    pub(crate) fn spawn_tokio(
+    pub fn spawn_tokio(
         command: tokio::process::Command,
         options: ProcessSpawnOptions,
     ) -> io::Result<ManagedTokioChild> {
@@ -111,29 +111,29 @@ impl super::ProcessTreeGuard {
 
 impl ManagedTokioChild {
     /// The PID that is held by the wrapper is exposed for diagnostic purposes; the process tree identity remains owned by this object.
-    pub(crate) fn id(&self) -> Option<u32> {
+    pub fn id(&self) -> Option<u32> {
         self.inner.id()
     }
 
     /// Existing Tokio commands can continue to use the existing asynchronous stdin pump mechanism.
-    pub(crate) fn stdin(&mut self) -> &mut Option<tokio::process::ChildStdin> {
+    pub fn stdin(&mut self) -> &mut Option<tokio::process::ChildStdin> {
         self.inner.stdin()
     }
 
     /// Existing Tokio commands can continue to use the existing asynchronous stdout reader.
-    pub(crate) fn stdout(&mut self) -> &mut Option<tokio::process::ChildStdout> {
+    pub fn stdout(&mut self) -> &mut Option<tokio::process::ChildStdout> {
         self.inner.stdout()
     }
 
     /// Existing Tokio commands can continue to use the default asynchronous stderr reader.
-    pub(crate) fn stderr(&mut self) -> &mut Option<tokio::process::ChildStderr> {
+    pub fn stderr(&mut self) -> &mut Option<tokio::process::ChildStderr> {
         self.inner.stderr()
     }
 
     /// Check the exit status of directly subordinate processes. Wrappers that belong to certain job/process groups will not be consumed.
     ///
     /// Once the exit state is observed, record "Reclaimed Confirmed" to prevent subsequent Drop operations from killing pgids that could be reused.
-    pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         let status = self.inner.try_wait()?;
         if status.is_some() {
             self.reaped.store(true, Ordering::Release);
@@ -144,7 +144,7 @@ impl ManagedTokioChild {
     /// Return the borrowed state; when the deadline times out, only the future state is lost. The caller still holds the child state, allowing for retrying the cleanup process.
     ///
     /// After successful retrieval, the “reclaimed” flag will be set. The Drop process requires seeing this flag to avoid repeated termination attempts.
-    pub(crate) fn wait(
+    pub fn wait(
         &mut self,
     ) -> Pin<Box<dyn Future<Output = io::Result<ExitStatus>> + Send + '_>> {
         let reaped = Arc::clone(&self.reaped);
@@ -162,7 +162,7 @@ impl ManagedTokioChild {
     /// reached its bandwidth limit. Therefore, this method is only applicable when compiled for
     /// Windows.
     #[cfg(windows)]
-    pub(crate) fn start_kill_tree(&mut self) -> io::Result<()> {
+    pub fn start_kill_tree(&mut self) -> io::Result<()> {
         start_kill_tokio(&mut *self.inner)
     }
 
@@ -175,7 +175,7 @@ impl ManagedTokioChild {
     /// process has indeed been reclaimed. Before confirmation, Drop still needs to perform a
     /// fallback termination according to the platform's requirements; otherwise, the remaining
     /// process group or job may continue to occupy the pipeline.
-    pub(crate) async fn terminate_tree_until(
+    pub async fn terminate_tree_until(
         &mut self,
         deadline: tokio::time::Instant,
     ) -> io::Result<()> {

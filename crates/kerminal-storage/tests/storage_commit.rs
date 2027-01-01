@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use kerminal_infrastructure::storage::{AtomicCommitError, CommitMode, commit_staged_file};
+use kerminal_storage::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
 /// Test the writing process in the dedicated directory, then close the staging writer. This simulates the submission process after the download is completed.
 fn write_closed_stage(directory: &Path, name: &str, contents: &[u8]) -> PathBuf {

@@ -47,6 +47,7 @@ ironrdp-rdpdr-native.workspace = true
 ironrdp-rdpsnd.workspace = true
 kerminal-application.workspace = true
 kerminal-domain.workspace = true
+kerminal-storage.workspace = true
 kerminal-terminal.workspace = true
 keyring.workspace = true
 justelnet_core.workspace = true

@@ -15,16 +15,49 @@ use serde_json::Value;
 
 type CheckResult<T> = Result<T, Box<dyn Error>>;
 
-const EXPECTED_WORKSPACE_PACKAGES: [&str; 8] = [
+const KERNEL_PACKAGES: &[&str] = &[
+    "kerminal-domain",
+    "kerminal-application",
+    "kerminal-terminal",
+];
+
+const SUBSYSTEM_PACKAGES: &[&str] = &["kerminal-infrastructure", "kerminal-storage"];
+
+const SHELL_PACKAGES: &[&str] = &["kerminal-ui", "kerminal-mcp"];
+
+const COMPOSITION_PACKAGES: &[&str] = &["kerminal-desktop"];
+
+const XTASK_PACKAGE: &str = "xtask";
+
+const EXPECTED_WORKSPACE_PACKAGES: [&str; 9] = [
     "kerminal-domain",
     "kerminal-application",
     "kerminal-terminal",
     "kerminal-infrastructure",
+    "kerminal-storage",
     "kerminal-ui",
     "kerminal-mcp",
     "kerminal-desktop",
     "xtask",
 ];
+
+/// Returns whether a package belongs to the backend vertical subsystem role.
+///
+/// @author kongweiguang
+fn is_subsystem_package(name: &str) -> bool {
+    SUBSYSTEM_PACKAGES.contains(&name)
+}
+
+/// Returns whether a package belongs to the product workspace set (excluding SDK crates).
+///
+/// @author kongweiguang
+fn is_product_package(name: &str) -> bool {
+    KERNEL_PACKAGES.contains(&name)
+        || SUBSYSTEM_PACKAGES.contains(&name)
+        || SHELL_PACKAGES.contains(&name)
+        || COMPOSITION_PACKAGES.contains(&name)
+        || name == XTASK_PACKAGE
+}
 
 const SDK_WORKSPACE_PACKAGES: &[&str] = &[
     "kerminal-plugin-protocol",
@@ -215,11 +248,13 @@ fn validate_ui_webview_and_window_dependencies(package: &Value, violations: &mut
     }
 }
 
-/// The product set stays fixed; the SDK joins by stage but may only use reviewed standalone utility package names.
+/// The product set stays fixed via role groups; the SDK joins by stage but may only use reviewed standalone utility package names.
 fn validate_workspace_package_set(names: &BTreeSet<String>, violations: &mut Vec<String>) {
     let expected = EXPECTED_WORKSPACE_PACKAGES
         .iter()
-        .map(|name| (*name).to_owned())
+        .copied()
+        .filter(|name| is_product_package(name))
+        .map(str::to_owned)
         .collect::<BTreeSet<_>>();
     for missing in expected.difference(names) {
         violations.push(format!("missing workspace package: {missing}"));
@@ -700,127 +735,158 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
             }
         }
     }
+    if is_subsystem_package(name) {
+        let mut forbidden = vec![
+            "kerminal-ui",
+            "kerminal-mcp",
+            "kerminal-desktop",
+            "gpui",
+            "gpui_platform",
+            "gpui-kit",
+            "gpui-pre",
+            "gpui-pre-platform",
+            "rmcp",
+            "axum",
+        ];
+        // The storage foundation sits at the bottom of Layer 1 and must not pull in higher subsystems or GUI/protocol stacks.
+        if name == "kerminal-storage" {
+            forbidden.push("kerminal-infrastructure");
+        }
+        for dependency in forbidden {
+            if contains_forbidden_dependency(deps, dependency)
+                && !is_explicit_composition_root_dependency_allowed(name, dependency)
+            {
+                violations.push(format!("{name} has forbidden dependency {dependency}"));
+            }
+        }
+        return;
+    }
+
+    let mut dynamic_forbidden: Vec<&str> = Vec::new();
     let forbidden = match name {
-        "kerminal-domain" => &[
-            "kerminal-application",
-            "kerminal-terminal",
-            "kerminal-infrastructure",
-            "kerminal-ui",
-            "kerminal-mcp",
-            "kerminal-desktop",
-            "async-trait",
-            "tokio",
-            "tokio-util",
-            "gpui",
-            "gpui_platform",
-            "gpui-kit",
-            "gpui-pre",
-            "gpui-pre-platform",
-            "portable-pty",
-            "russh",
-            "russh_sftp",
-            "rusqlite",
-            "keyring",
-            "serialport",
-            "telnet",
-            "axum",
-            "rfd",
-            "single-application",
-        ][..],
-        "kerminal-application" => &[
-            "kerminal-infrastructure",
-            "kerminal-ui",
-            "kerminal-mcp",
-            "kerminal-desktop",
-            "gpui",
-            "gpui_platform",
-            "gpui-kit",
-            "gpui-pre",
-            "gpui-pre-platform",
-            "portable-pty",
-            "russh",
-            "russh_sftp",
-            "rusqlite",
-            "keyring",
-            "serialport",
-            "telnet",
-            "axum",
-            "rfd",
-            "single-application",
-        ][..],
-        "kerminal-terminal" => &[
-            "kerminal-application",
-            "kerminal-infrastructure",
-            "kerminal-ui",
-            "kerminal-mcp",
-            "kerminal-desktop",
-            "portable-pty",
-            "tokio",
-            "tokio-util",
-            "gpui",
-            "gpui_platform",
-            "gpui-kit",
-            "gpui-pre",
-            "gpui-pre-platform",
-            "russh",
-            "russh_sftp",
-            "rusqlite",
-            "keyring",
-            "serialport",
-            "telnet",
-            "axum",
-            "rfd",
-            "single-application",
-        ][..],
-        "kerminal-infrastructure" => &[
-            "kerminal-ui",
-            "kerminal-mcp",
-            "kerminal-desktop",
-            "gpui",
-            "gpui_platform",
-            "gpui-kit",
-            "gpui-pre",
-            "gpui-pre-platform",
-            "rmcp",
-            "axum",
-        ][..],
-        "kerminal-ui" => &[
-            "kerminal-infrastructure",
-            "kerminal-mcp",
-            "kerminal-desktop",
-            "russh",
-            "russh_sftp",
-            "rusqlite",
-            "keyring",
-            "serialport",
-            "portable-pty",
-            "telnet",
-            "tokio",
-            "rmcp",
-            "axum",
-            "rfd",
-            "single-application",
-        ][..],
-        "kerminal-mcp" => &[
-            "kerminal-infrastructure",
-            "kerminal-ui",
-            "kerminal-desktop",
-            "kerminal-terminal",
-            "gpui",
-            "gpui_platform",
-            "gpui-kit",
-            "gpui-pre",
-            "gpui-pre-platform",
-            "portable-pty",
-            "russh",
-            "russh_sftp",
-            "rusqlite",
-            "keyring",
-            "serialport",
-            "telnet",
-            "rfd",
-            "single-application",
-        ][..],
+        "kerminal-domain" => {
+            dynamic_forbidden.extend_from_slice(SUBSYSTEM_PACKAGES);
+            dynamic_forbidden.extend_from_slice(&[
+                "kerminal-application",
+                "kerminal-terminal",
+                "kerminal-ui",
+                "kerminal-mcp",
+                "kerminal-desktop",
+                "async-trait",
+                "tokio",
+                "tokio-util",
+                "gpui",
+                "gpui_platform",
+                "gpui-kit",
+                "gpui-pre",
+                "gpui-pre-platform",
+                "portable-pty",
+                "russh",
+                "russh_sftp",
+                "rusqlite",
+                "keyring",
+                "serialport",
+                "telnet",
+                "axum",
+                "rfd",
+                "single-application",
+            ]);
+            dynamic_forbidden.as_slice()
+        }
+        "kerminal-application" => {
+            dynamic_forbidden.extend_from_slice(SUBSYSTEM_PACKAGES);
+            dynamic_forbidden.extend_from_slice(&[
+                "kerminal-ui",
+                "kerminal-mcp",
+                "kerminal-desktop",
+                "gpui",
+                "gpui_platform",
+                "gpui-kit",
+                "gpui-pre",
+                "gpui-pre-platform",
+                "portable-pty",
+                "russh",
+                "russh_sftp",
+                "rusqlite",
+                "keyring",
+                "serialport",
+                "telnet",
+                "axum",
+                "rfd",
+                "single-application",
+            ]);
+            dynamic_forbidden.as_slice()
+        }
+        "kerminal-terminal" => {
+            dynamic_forbidden.extend_from_slice(SUBSYSTEM_PACKAGES);
+            dynamic_forbidden.extend_from_slice(&[
+                "kerminal-application",
+                "kerminal-ui",
+                "kerminal-mcp",
+                "kerminal-desktop",
+                "portable-pty",
+                "tokio",
+                "tokio-util",
+                "gpui",
+                "gpui_platform",
+                "gpui-kit",
+                "gpui-pre",
+                "gpui-pre-platform",
+                "russh",
+                "russh_sftp",
+                "rusqlite",
+                "keyring",
+                "serialport",
+                "telnet",
+                "axum",
+                "rfd",
+                "single-application",
+            ]);
+            dynamic_forbidden.as_slice()
+        }
+        "kerminal-ui" => {
+            dynamic_forbidden.extend_from_slice(SUBSYSTEM_PACKAGES);
+            dynamic_forbidden.extend_from_slice(&[
+                "kerminal-mcp",
+                "kerminal-desktop",
+                "russh",
+                "russh_sftp",
+                "rusqlite",
+                "keyring",
+                "serialport",
+                "portable-pty",
+                "telnet",
+                "tokio",
+                "rmcp",
+                "axum",
+                "rfd",
+                "single-application",
+            ]);
+            dynamic_forbidden.as_slice()
+        }
+        "kerminal-mcp" => {
+            dynamic_forbidden.extend_from_slice(SUBSYSTEM_PACKAGES);
+            dynamic_forbidden.extend_from_slice(&[
+                "kerminal-ui",
+                "kerminal-desktop",
+                "kerminal-terminal",
+                "gpui",
+                "gpui_platform",
+                "gpui-kit",
+                "gpui-pre",
+                "gpui-pre-platform",
+                "portable-pty",
+                "russh",
+                "russh_sftp",
+                "rusqlite",
+                "keyring",
+                "serialport",
+                "telnet",
+                "rfd",
+                "single-application",
+            ]);
+            dynamic_forbidden.as_slice()
+        }
         "kerminal-desktop" => &[
             "portable-pty",
             "russh",
@@ -833,15 +899,13 @@ fn validate_internal_edges(name: &str, deps: &BTreeSet<String>, violations: &mut
             "rmcp",
             "rfd",
         ][..],
-        "xtask" => &[
-            "kerminal-domain",
-            "kerminal-application",
-            "kerminal-terminal",
-            "kerminal-infrastructure",
-            "kerminal-ui",
-            "kerminal-mcp",
-            "kerminal-desktop",
-        ][..],
+        "xtask" => {
+            dynamic_forbidden.extend_from_slice(KERNEL_PACKAGES);
+            dynamic_forbidden.extend_from_slice(SUBSYSTEM_PACKAGES);
+            dynamic_forbidden.extend_from_slice(SHELL_PACKAGES);
+            dynamic_forbidden.extend_from_slice(COMPOSITION_PACKAGES);
+            dynamic_forbidden.as_slice()
+        }
         _ => &[],
     };
 
