@@ -66,11 +66,13 @@ class ReleaseNotesTests(unittest.TestCase):
         self.assertIn("提交：`abc123`", rendered)
 
     def test_stable_notes_describe_formal_data_and_signed_updater(self) -> None:
-        """正式包文案必须匹配双签更新与数据迁移，避免误称仍为 beta。"""
-        rendered = release_notes.render("0.4.0", {}, "abc123")
+        """正式包文案必须匹配双签更新、当前数据格式与恢复窗口契约，避免误称仍为 beta 或自动迁移旧数据。"""
+        rendered = release_notes.render("0.5.0", {}, "abc123")
 
         self.assertIn("`~/.kerminal`", rendered)
         self.assertIn("更新器密钥签名", rendered)
+        self.assertIn("data_format = 4", rendered)
+        self.assertIn(".kerminal-recovery/", rendered)
         self.assertNotIn("beta 测试包", rendered)
         self.assertNotIn("不会自动更新", rendered)
 

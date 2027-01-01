@@ -52,7 +52,7 @@ NOTICE_SECTION = (
     "",
     "- 所有包均为未签名构建。macOS 可能需要在 Finder 中右键“打开”，Windows 可能触发 SmartScreen 提示。",
     "- 本 beta 未配置更新器签名和更新 feed，不会自动更新。",
-    "- GPUI 版数据根为 `~/.kerminal-gpui`，与旧版 `~/.kerminal` 隔离；旧配置迁移见仓库 README。",
+    "- 预发布构建使用 `~/.kerminal-gpui`，与正式版 `~/.kerminal` 隔离；数据格式与恢复规则见仓库 README。",
     "- 下载后可用 `SHA256SUMS.txt` 校验安装包。",
 )
 
@@ -60,8 +60,8 @@ STABLE_NOTICE_SECTION = (
     "### 注意",
     "",
     "- 更新包已使用更新器密钥签名；系统安装包未做平台代码签名，macOS 和 Windows 可能显示安全提示。",
-    "- 正式版使用 `~/.kerminal`；首次启动会检查并迁移受支持的旧版数据。",
-    "- 迁移前请退出旧版 Kerminal，迁移后的数据不支持旧版读取。",
+    "- 正式版使用 `~/.kerminal`（当前格式 `data_format = 4` / SQLite v4 WAL）；检测到旧版或未知格式目录时绝不覆盖原文件，将进入原生恢复窗口（支持归档至 `.kerminal-recovery/` 并初始化，或使用隔离工作区）。",
+    "- 安装或升级前请先完全退出正在运行的旧版 Kerminal（含托盘进程）并确认个人数据备份。",
     "- 下载后可用发布资产中的 `SHA256SUMS.json` 校验文件。",
 )
 

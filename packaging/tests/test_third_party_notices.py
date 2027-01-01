@@ -34,7 +34,7 @@ class ThirdPartyNoticeTests(unittest.TestCase):
             ROOT / "vendor" / "cargo-packager-updater" / "UPSTREAM_PATCHES.md"
         ).read_text(encoding="utf-8")
         self.assertIn("copied from the exact 0.2.3 Cargo registry package", vendor_source)
-        self.assertIn("is narrowly patched", vendor_source)
+        self.assertIn("The following narrow patches harden installation", vendor_source)
 
     def test_cargo_about_checks_product_targets_and_transitive_dependencies(self) -> None:
         """让每个发布平台与传递依赖进入报告，并让未审许可证保持阻断。"""
