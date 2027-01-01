@@ -815,5 +815,5 @@ async fn wait(
 }
 
 #[cfg(test)]
-#[path = "../tests/support/plugin_extensions_acceptance_unit.rs"]
+#[path = "../support/plugin_extensions_acceptance_unit.rs"]
 mod tests;

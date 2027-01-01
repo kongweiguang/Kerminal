@@ -448,5 +448,5 @@ async fn wait_note_state(
 }
 
 #[cfg(test)]
-#[path = "../../tests/support/external_plugin_acceptance_unit.rs"]
+#[path = "../../support/external_plugin_acceptance_unit.rs"]
 mod tests;

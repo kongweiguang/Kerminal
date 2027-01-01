@@ -15,7 +15,7 @@ use std::{fs, path::Path};
 /// @author kongweiguang
 #[test]
 fn acceptance_activation_avoids_foreground_and_input_injection() {
-    let source = include_str!("../../src/right_rail_acceptance.rs");
+    let source = include_str!("../acceptance/right_rail_acceptance.rs");
     for forbidden in [
         "window.activate_window(",
         "SendInput",

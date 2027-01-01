@@ -44,6 +44,7 @@ const TITLE: &str = "Kerminal External Plugin Acceptance";
 const TIMEOUT: Duration = Duration::from_secs(45);
 const POLL: Duration = Duration::from_millis(120);
 
+#[path = "external_plugin_acceptance/window.rs"]
 mod window;
 use window::run_window;
 

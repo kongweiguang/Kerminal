@@ -2,10 +2,13 @@
 //!
 //! @author kongweiguang
 
+#[allow(dead_code)] // 迁移 CLI 仅使用迁移门禁子集，桌面恢复策略复用同一源码文件。
 #[path = "../bootstrap.rs"]
 mod bootstrap;
+#[allow(dead_code)] // 迁移 CLI 仅使用默认根与路径归一化，单实例身份仅桌面使用。
 #[path = "../config_root.rs"]
 mod config_root;
+#[allow(dead_code)] // 迁移 CLI 使用离线目录快照，无头运行态快照由 kerminal-mcp 调用。
 #[path = "../plugin_catalogs.rs"]
 mod plugin_catalogs;
 #[path = "../profile_import.rs"]

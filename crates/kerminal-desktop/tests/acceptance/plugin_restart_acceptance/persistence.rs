@@ -1048,5 +1048,5 @@ fn unique_tabs(tabs: &[CapturedTab]) -> bool {
 }
 
 #[cfg(test)]
-#[path = "../../tests/support/plugin_restart_persistence_unit.rs"]
+#[path = "../../support/plugin_restart_persistence_unit.rs"]
 mod tests;

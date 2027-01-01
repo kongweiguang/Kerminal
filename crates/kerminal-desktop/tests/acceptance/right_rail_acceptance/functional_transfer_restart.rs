@@ -813,5 +813,5 @@ async fn create_tab_from_host_menu(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/right_rail_transfer_restart.rs"]
+#[path = "../../unit/right_rail_transfer_restart.rs"]
 mod tests;

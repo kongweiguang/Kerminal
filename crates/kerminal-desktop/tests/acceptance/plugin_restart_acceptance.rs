@@ -22,6 +22,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::{plugins::startup::StartupPlugins, right_rail_acceptance::isolation};
 
+#[path = "plugin_restart_acceptance/persistence.rs"]
 mod persistence;
 
 const WAIT: Duration = Duration::from_secs(45);
@@ -821,5 +822,5 @@ pub(super) fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/plugin_restart_acceptance_unit.rs"]
+#[path = "../support/plugin_restart_acceptance_unit.rs"]
 mod tests;

@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-#[path = "../src/native_list_probe/protocol.rs"]
+#[path = "acceptance/native_list_probe/protocol.rs"]
 mod protocol;
 
 use serde_json::{Value, json};

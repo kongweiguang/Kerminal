@@ -320,5 +320,5 @@ fn verify_server(
 }
 
 #[cfg(test)]
-#[path = "../../tests/support/x11_isolation_unit.rs"]
+#[path = "../../support/x11_isolation_unit.rs"]
 mod tests;

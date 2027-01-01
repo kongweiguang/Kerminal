@@ -2,15 +2,9 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    error::Error,
-    fmt,
-    future::Future,
-    path::{Path, PathBuf},
-    pin::Pin,
-    sync::Arc,
-    time::Duration,
-};
+#[cfg(any(test, feature = "right-rail-acceptance"))]
+use std::path::Path;
+use std::{sync::Arc, time::Duration};
 
 use crate::session_log_runtime::SessionLogRuntime;
 use kerminal_application::{
@@ -22,14 +16,14 @@ use kerminal_application::{
         SnippetPreferenceRepository, SnippetRepository, SnippetTransferFileService,
         WorkflowRepository,
     },
-    configuration_changes::{ConfigurationChangeMessage, ConfigurationChangeService},
+    configuration_changes::ConfigurationChangeService,
     configuration_directory::ConfigurationDirectoryService,
     configuration_sync::{
         AutoSyncCoordinator, ConfigurationSyncRepository, ConfigurationSyncService,
     },
     connections::{
         CredentialResolver, HostConnectionRepository, KnownHostsRepository, RdpLaunchService,
-        RdpPlatformLauncher, RemoteConnectionService, SerialPortRepository, SerialPortService,
+        RdpPlatformLauncher, RemoteConnectionService,
         credentials::{
             CredentialService, CredentialVaultRepository, VaultKeyManagementService,
             VaultKeyRepository,
@@ -40,7 +34,6 @@ use kerminal_application::{
         rdp_session::RdpSessionService,
     },
     executor::ApplicationTaskExecutor,
-    extensions::ExtensionsService,
     files::{
         FileAccessProvider, FileBookmarkRepository, FileService,
         clipboard_download::{FileClipboardDownloadService, FileClipboardPort},
@@ -57,10 +50,6 @@ use kerminal_application::{
     preferences::{
         ConfigurationRepository, ConfigurationValidationService, PreferencesService,
         ProfileRepository, ProfileService,
-        settings::{
-            DesktopNotificationSettings, ExternalLaunchSettings, SftpPerformanceSettings,
-            TerminalSettings,
-        },
     },
     sessions::{SessionTransportFactory, logging::SessionLogService},
     transfers::{SftpTransferPolicyStore, TransferBackend, TransferQueueOptions, TransferService},
@@ -86,7 +75,7 @@ use kerminal_infrastructure::{
         management::{AtomicHostCredentialCleanup, HostConfigurationRepository},
         probe::SystemConnectionProbe,
         rdp_embedded::IronRdpSessionFactory,
-        serial::{SerialRuntimeConfig, SerialSessionTransportFactory, TokioSerialPortRepository},
+        serial::{SerialRuntimeConfig, SerialSessionTransportFactory},
         telnet::{TelnetRuntimeConfig, TelnetSessionTransportFactory},
     },
     files::{
@@ -99,7 +88,6 @@ use kerminal_infrastructure::{
         PortForwardDefinitionStore, SshPortForwardRuntime, StructuredOperationsCommandExecutor,
         SystemServerInfoCollector,
     },
-    platform::updater::CargoPackagerUpdater,
     platform::{
         configuration_directory::SystemConfigurationDirectoryOpener,
         default_shell::SystemDefaultLocalShellProvider,
@@ -107,7 +95,6 @@ use kerminal_infrastructure::{
         local_shells::SystemLocalShellDiscovery, notification::NotifyRustAdapter,
         rdp_clipboard::SystemRdpClipboard,
     },
-    plugins::{catalog::CatalogClient, installer::PackageInstaller},
     sessions::{
         CompositeSessionTransportFactory, SessionManager, SessionRuntimeConfig, SessionTargetKind,
     },
@@ -117,18 +104,14 @@ use kerminal_infrastructure::{
 };
 use kerminal_mcp::{McpRuntimeController, McpServices};
 use kerminal_ui::{
-    AppServices, McpStdioLaunchInfo,
+    AppServices,
     plugins::{
         content::ContentFactory,
         host_forms::{HostFormFactories, HostFormFactory},
         tools::ToolFactory,
     },
 };
-use tokio::{
-    runtime::Handle,
-    task::JoinHandle,
-    time::{Instant, timeout_at},
-};
+use tokio::{runtime::Handle, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 
 #[path = "notification_bridge.rs"]
@@ -138,89 +121,33 @@ use notification_bridge::NotificationBridge;
 #[path = "builtin_plugins.rs"]
 pub(crate) mod builtin_plugins;
 
+mod helpers;
+mod plugins_install;
+mod runtime_settings;
+mod shutdown;
+
+use helpers::{
+    available_file_clipboard, build_notification_service, build_rdp_platform,
+    configuration_validator_command, create_serial_port_service, default_update_service,
+    mcp_stdio_launch_info,
+};
+use runtime_settings::{
+    InitialPluginSettings, RuntimeSettingsRefreshContext, load_initial_runtime_settings,
+    refresh_runtime_settings_on_changes,
+};
+
+#[cfg(test)]
+use helpers::{mcp_config_root_override, normalized_absolute_path};
+#[cfg(test)]
+use runtime_settings::reload_runtime_settings;
+#[cfg(test)]
+use shutdown::{
+    ShutdownFailures, join_session_dependent_shutdowns, shutdown_mcp_before_agent_shutdown,
+    shutdown_mcp_then_plugins_then_core, shutdown_rdp,
+};
+
 /// 外部插件候选构造失败时，临时进程与订阅任务使用独立的短清理预算。
 const EXTERNAL_PLUGIN_CLEANUP_BUDGET: Duration = Duration::from_secs(12);
-
-/// PowerShell 单引号字面量以重复单引号转义，路径中的空格和元字符不会改变命令结构。
-///
-/// @author kongweiguang
-fn powershell_literal_argument(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
-/// 组合根无法解析当前可执行文件时隐藏 validator 复制入口，不生成可能运行错误程序的命令。
-///
-/// @author kongweiguang
-fn configuration_validator_command(executable: &Path, configuration_root: &Path) -> Option<String> {
-    let executable = executable.to_str()?;
-    let configuration_root = configuration_root.to_str()?;
-    Some(format!(
-        "& {} --validate-config {}",
-        powershell_literal_argument(executable),
-        powershell_literal_argument(configuration_root),
-    ))
-}
-
-/// 将词法路径转为绝对路径，避免外部 MCP 子进程因工作目录不同而回落到原配置根。
-///
-/// @author kongweiguang
-fn normalized_absolute_path(path: &Path) -> Option<PathBuf> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir().ok()?.join(path)
-    };
-    Some(crate::config_root::normalize_path(&absolute))
-}
-
-/// 默认根且没有显式环境覆盖时省略环境变量；独立根或显式覆盖一律携带当前实际根。
-///
-/// @author kongweiguang
-fn mcp_config_root_override(
-    configuration_root: &Path,
-    default_root: Option<&Path>,
-    environment_override: bool,
-) -> Option<String> {
-    let is_default = default_root.is_some_and(|default_root| {
-        crate::config_root::paths_match(configuration_root, default_root)
-    });
-    if !environment_override && is_default {
-        return None;
-    }
-    normalized_absolute_path(configuration_root)?
-        .to_str()
-        .map(str::to_owned)
-}
-
-/// 由主程序同目录推导随包分发的 `kerminal-mcp` 绝对路径，并闭环传递当前实际配置根。
-///
-/// 统一移除 Windows `\\?\` verbatim 前缀，避免外部 AI 客户端把 verbatim 路径直接传给子进程失败。
-///
-/// @author kongweiguang
-fn mcp_stdio_launch_info(configuration_root: &Path) -> Option<McpStdioLaunchInfo> {
-    let executable = std::env::current_exe().ok()?;
-    let sibling =
-        crate::config_root::normalize_path(&executable.parent()?.join(if cfg!(windows) {
-            "kerminal-mcp.exe"
-        } else {
-            "kerminal-mcp"
-        }));
-    let executable_exists = sibling.is_file();
-    let command = sibling.to_str()?.to_owned();
-    let environment_override = std::env::var_os(crate::config_root::CONFIG_ROOT_ENV)
-        .is_some_and(|value| !value.is_empty());
-    let default_root = crate::config_root::ConfigRoot::default_root().ok();
-    let config_root_override = mcp_config_root_override(
-        configuration_root,
-        default_root.as_deref(),
-        environment_override,
-    );
-    Some(McpStdioLaunchInfo {
-        command,
-        config_root_override,
-        executable_exists,
-    })
-}
 
 /// 将静态扩展的窗口工厂集中传入，目录和实际实例仍各自保持独立生命周期。
 #[derive(Default)]
@@ -238,6 +165,7 @@ pub struct DesktopComposition {
     configuration: ConfigurationStore,
     storage: kerminal_infrastructure::storage::StorageCoordinator,
     preferences: PreferencesService,
+    startup_plugin_settings: Option<InitialPluginSettings>,
     notifications: Arc<DesktopNotificationService>,
     notification_bridge: Option<NotificationBridge>,
     configuration_changes: ConfigurationChangeService,
@@ -298,10 +226,6 @@ impl DesktopComposition {
     }
 
     /// 测试或静态扩展可注入完整冻结目录；两者先双向核对，再允许首次配置扫描。
-    /// 配置、会话和 UI 继续共享原来的运行服务，目录本身不拥有后台资源。
-    /// 恢复仓储与主机信任共用 coordinator；连接测试复用正式认证与 transport。
-    /// 命令历史、建议反馈和片段偏好共享 SQLite，本地建议缓存不创建第二套执行器。
-    /// 该入口只为测试与验收从路径创建隔离协调器；正式启动使用共享协调器版本。
     ///
     /// @author kongweiguang
     #[cfg(any(test, feature = "right-rail-acceptance"))]
@@ -323,9 +247,7 @@ impl DesktopComposition {
         .await
     }
 
-    /// 正式启动由主入口先创建唯一存储协调器，使插件启动事务与配置仓储共享同一把
-    /// 进程内根锁；否则同进程两个协调器只能依靠有等待上限的跨进程锁重试衔接，
-    /// 后台首帧写入可能被误报为锁定失败。根目录直接取自协调器，避免路径与锁根漂移。
+    /// 正式启动由主入口先创建唯一存储协调器，使插件启动事务与配置仓储共享同一把进程内根锁。
     ///
     /// @author kongweiguang
     pub async fn build_with_plugin_catalogs_and_storage(
@@ -347,7 +269,6 @@ impl DesktopComposition {
     }
 
     /// 工厂只在所有应用服务准备后注入 UI；扫描前先核对工厂的声明与唯一身份。
-    /// 该入口只服务右栏验收进程，普通测试构建不会引用，避免验收专用代码进入默认链路。
     ///
     /// @author kongweiguang
     #[cfg(feature = "right-rail-acceptance")]
@@ -372,7 +293,7 @@ impl DesktopComposition {
     }
 
     /// 存储协调器与工厂一起注入，保证输入校验、配置恢复与后续仓储使用同一根锁。
-    /// 内置 RDP 服务与系统启动器共用保存的主机和凭据，服务另持同一冻结插件门禁。
+    /// 独立的本地主机恢复与初始 `settings.toml` 读取并行执行，建议数据过期清理改为受执行器追踪的后台任务。
     ///
     /// @author kongweiguang
     pub async fn build_with_plugin_factories_and_storage(
@@ -467,9 +388,36 @@ impl DesktopComposition {
         let plugin_hosts =
             PluginHostService::new(host_management.clone(), configuration.host_types().clone())
                 .with_plugins(plugins.clone());
-        if writable {
-            // 恢复失败保留本地主机写门禁；整个工作台仍可启动，并由主机面板展示重试入口。
-            match host_management.recover_pending_local_host_save().await {
+
+        let saved_target_lookup: Arc<dyn SavedExternalTargetLookup> = saved_host_repository.clone();
+        let temporary_target_registry: Arc<dyn ExternalTemporaryTargetRegistry> =
+            external_runtime_registry.clone();
+        // 本地主机待恢复日志与 settings.toml 读取互不依赖，并行执行以缩短冷启动临界路径。
+        let (
+            recovery_result,
+            (
+                (
+                    external_launch_settings,
+                    notification_settings,
+                    terminal_notification_settings,
+                    remote_suggestion_policy,
+                    sftp_settings,
+                    auto_reconnect_enabled,
+                ),
+                startup_plugin_settings,
+            ),
+        ) = tokio::join!(
+            async {
+                if writable {
+                    Some(host_management.recover_pending_local_host_save().await)
+                } else {
+                    None
+                }
+            },
+            load_initial_runtime_settings(&preferences, writable),
+        );
+        if let Some(result) = recovery_result {
+            match result {
                 Ok(CredentialCleanupStatus::Complete) => {}
                 Ok(CredentialCleanupStatus::Deferred { remaining }) => {
                     tracing::warn!(event = "LOCAL_HOST_RECOVERY_DEFERRED", remaining);
@@ -482,18 +430,6 @@ impl DesktopComposition {
                 }
             }
         }
-
-        let saved_target_lookup: Arc<dyn SavedExternalTargetLookup> = saved_host_repository.clone();
-        let temporary_target_registry: Arc<dyn ExternalTemporaryTargetRegistry> =
-            external_runtime_registry.clone();
-        let (
-            external_launch_settings,
-            notification_settings,
-            terminal_notification_settings,
-            remote_suggestion_policy,
-            sftp_settings,
-            auto_reconnect_enabled,
-        ) = initial_runtime_settings(&preferences, writable).await?;
         let sftp_transfer_policy = SftpTransferPolicyStore::new(sftp_settings)?;
         let external_launch = ExternalLaunchService::new(
             saved_target_lookup,
@@ -876,6 +812,7 @@ impl DesktopComposition {
             configuration,
             storage,
             preferences,
+            startup_plugin_settings,
             notifications,
             notification_bridge: Some(notification_bridge),
             configuration_changes,
@@ -924,7 +861,7 @@ impl DesktopComposition {
             composition.configuration_changes.clone(),
             &composition.runtime,
         ));
-        composition.prune_old_suggestion_data().await;
+        composition.spawn_suggestion_data_prune();
         Ok(composition)
     }
 
@@ -933,159 +870,11 @@ impl DesktopComposition {
         self.app_services.clone()
     }
 
-    /// 基础服务就绪后装配插件与扩展市场，二者共享状态仓储、设置事务和信任目录；
-    /// 可失败的目录准备先于后台任务，任务启动后立即保留 owner，后续失败仍可统一收尾。
-    pub async fn install_external_plugins(
-        &mut self,
-        startup: Arc<crate::plugins::startup::StartupPlugins>,
-    ) -> AppResult<()> {
-        if self.external_plugins.is_some() {
-            return Err(AppError::conflict("外部插件服务已装配"));
-        }
-        let hosts = self
-            .app_services
-            .hosts
-            .clone()
-            .ok_or_else(|| AppError::not_found("主机服务"))?;
-        let locale = self
-            .app_services
-            .system_locale
-            .clone()
-            .unwrap_or_else(|| "en".into());
-        // 一次读取同时供主题和插件目录来源使用，避免两次加载之间设置被改写后
-        // 组合根拿到不一致的配置。
-        let settings = match self.preferences.load_settings().await {
-            Ok(loaded) => loaded.settings,
-            Err(error) => {
-                // 设置读取失败不能让已经打开的主工作台回退到恢复窗口；不装配外部插件，
-                // 比用默认目录地址误启动外置代码更安全，原文件仍由仓储 CAS/恢复门禁保护。
-                tracing::warn!(
-                    event = "DESKTOP_SETTINGS_LOAD_FALLBACK",
-                    code = error.public_code().as_str(),
-                );
-                return Ok(());
-            }
-        };
-        let theme = match settings.theme_mode {
-            kerminal_application::preferences::settings::ThemeMode::Dark => "dark",
-            kerminal_application::preferences::settings::ThemeMode::Light => "light",
-            kerminal_application::preferences::settings::ThemeMode::System => "system",
-        };
-        let catalog = Arc::new(CatalogClient::for_runtime(
-            self.storage.clone(),
-            &settings.plugin_catalog_url,
-        )?);
-        let platform = crate::plugins::startup::current_platform()?;
-        let session_service: Arc<dyn SessionService> = self.sessions.clone();
-        let profiles = self.app_services.profiles.clone();
-        let remote_connections: Arc<dyn RemoteConnectionService> =
-            self.pooled_remote_connections.clone();
-        let files = self.app_services.files.clone();
-        let port_forwards = self.operations.port_forwards.clone();
-        let mcp_runtime = self.mcp_runtime.clone();
-        let mcp_listen_port = mcp_runtime
-            .snapshot()
-            .endpoint
-            .as_deref()
-            .and_then(kerminal_application::plugin_host_api::parse_endpoint_port);
-        let external_browser = Arc::new(
-            kerminal_infrastructure::plugins::browser::SystemExternalBrowserAdapter::new()
-                .with_blocked_mcp_port(mcp_listen_port)
-                .with_mcp_runtime(mcp_runtime.clone()),
-        );
-        let workspace_context = Arc::new(DesktopWorkspaceContextAdapter {
-            workspace_sessions: self.app_services.workspace_sessions.clone(),
-            sessions: session_service.clone(),
-        });
-        let mut plugins = crate::plugins::assembly::DesktopPlugins::new_with(
-            startup.clone(),
-            self.configuration.clone(),
-            self._vault.clone(),
-            hosts,
-            self.task_executor.clone(),
-            locale.clone(),
-            theme.into(),
-            move |mut api| {
-                api = api
-                    .with_workspace_context(workspace_context)
-                    .with_sessions(session_service)
-                    .with_profiles(profiles)
-                    .with_remote_connections(remote_connections)
-                    .with_port_forwards(port_forwards)
-                    .with_external_browser(external_browser)
-                    .with_mcp_runtime(mcp_runtime);
-                if let Some(files) = files {
-                    api = api.with_files(files);
-                }
-                api
-            },
-        )
-        .await?;
-        let installer = Arc::new(
-            PackageInstaller::new(
-                startup.store.clone(),
-                catalog.clone(),
-                Arc::new(plugins.settings.clone()),
-                crate::plugins::startup::HOST_API.into(),
-                platform,
-            )
-            // 显式绑定受监督进程端口，确保删除插件数据前可核查 Sidecar/Oneshot 活跃进程状态。
-            .with_process_port(plugins.process_port()),
-        );
-        use kerminal_application::extensions::ExternalPluginStartupMode;
-        // 安装偏好不会随安全模式改变，界面需要本次冻结的实际加载状态。
-        let startup_mode = match (
-            startup.snapshot.safe_mode,
-            startup.restart_options().safe_mode,
-        ) {
-            (false, _) => ExternalPluginStartupMode::Normal,
-            (true, false) => ExternalPluginStartupMode::AutomaticSafeMode,
-            (true, true) => ExternalPluginStartupMode::ExplicitSafeMode,
-        };
-        // 候选服务只在局部克隆上累积外部字段；任何失败都不会污染正在运行的内置组合根。
-        let mut candidate_services = self.app_services.clone();
-        candidate_services.extensions = Some(Arc::new(
-            ExtensionsService::new(catalog, installer).with_startup_mode(startup_mode),
-        ));
-        candidate_services.plugin_ui = Some(plugins.ui.clone());
-        candidate_services.external_plugin_runtime = Some(plugins.runtime.clone());
-        candidate_services.external_plugin_settings = Some(plugins.settings.clone());
-        candidate_services.external_plugins = startup.enabled.clone();
-        candidate_services.plugin_events = Some(plugins.events.clone());
-        let installation = async {
-            crate::plugins::native_ui::install(&mut candidate_services, &plugins, &locale)?;
-            plugins.activate_startup().await?;
-            plugins.bind_host_providers()
-        }
-        .await;
-        if let Err(error) = installation {
-            let deadline = Instant::now() + EXTERNAL_PLUGIN_CLEANUP_BUDGET;
-            if let Err(cleanup) = plugins.shutdown_until(deadline.into_std()).await {
-                tracing::warn!(
-                    event = "PLUGIN_STARTUP_CLEANUP_FAILED",
-                    code = cleanup.public_code().as_str(),
-                );
-            }
-            return Err(error);
-        }
-        // 所有可失败步骤均已完成，最后才发布共享 runtime 和候选服务，形成单一提交点。
-        self.mcp_controller
-            .set_plugin_runtime(plugins.runtime.clone(), locale.clone());
-        self.app_services = candidate_services;
-        self.external_plugins = Some(plugins);
-        Ok(())
-    }
-
     /// 返回外部插件是否已完整装配；设置读取失败时主入口据此抑制首帧标记和外置运行态。
     ///
     /// @author kongweiguang
     pub fn has_external_plugins(&self) -> bool {
         self.external_plugins.is_some()
-    }
-
-    /// 返回与所有持久化适配器共用的配置根协调器，供桌面侧安全装配后续能力。
-    pub fn storage_coordinator(&self) -> kerminal_infrastructure::storage::StorageCoordinator {
-        self.storage.clone()
     }
 
     /// 返回同一更新服务；无 feed 仍保留恢复记录能力，恢复目录不可用时显式返回 None。
@@ -1113,154 +902,8 @@ impl DesktopComposition {
         }
     }
 
-    /// 按「1. MCP -> 2. Plugins -> 3. Core Services」顺序使用同一绝对 `deadline` 优雅关闭全部桌面服务。
-    ///
-    /// - 第 1 阶段先停止 MCP listener 与在途请求并随后关闭 Agent intake，确保不再有新外部插件调用进入；
-    /// - 第 2 阶段再停止外部插件运行时（Sidecar 与在途 Oneshot 进程及插件后台任务），保证其仍可使用共享执行器清理；
-    /// - 第 3 阶段最后回收 Core Services（执行器、会话、SSH、传输、RDP 与日志），任何子系统超时或失败均如实返回。
-    ///
-    /// @author kongweiguang
-    pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
-        let mcp_runtime = &self.mcp_runtime;
-        let agent_manager = &self.agent_manager;
-        let external_plugins = &mut self.external_plugins;
-        let settings_refresh_cancellation = &self.settings_refresh_cancellation;
-        let notification_bridge = &mut self.notification_bridge;
-        let task_executor = &self.task_executor;
-        let operations = &self.operations;
-        let transfers = &self.transfers;
-        let watcher = &mut self.watcher;
-        let settings_refresh_task = &mut self.settings_refresh_task;
-        let remote_command_suggestions = &self.remote_command_suggestions;
-        let auto_sync = &mut self.auto_sync;
-        let remote_connection_backend = &self.remote_connection_backend;
-        let pooled_remote_connections = &self.pooled_remote_connections;
-        let connection_probe_backend = &self.connection_probe_backend;
-        let sessions = &self.sessions;
-        let rdp_platform = self.rdp_platform.as_deref();
-        let rdp_embedded_factory = &self.rdp_embedded_factory;
-        let session_logs = &self.session_logs;
-
-        shutdown_mcp_then_plugins_then_core(
-            async move {
-                mcp_runtime.begin_shutdown();
-                shutdown_mcp_before_agent_shutdown(mcp_runtime.shutdown_until(deadline), || {
-                    agent_manager.begin_shutdown()
-                })
-                .await
-            },
-            async move {
-                match external_plugins.as_mut() {
-                    Some(plugins) => plugins.shutdown_until(deadline.into_std()).await,
-                    None => Ok(()),
-                }
-            },
-            async move {
-                settings_refresh_cancellation.cancel();
-                if let Some(bridge) = notification_bridge.as_ref() {
-                    bridge.begin_shutdown();
-                }
-                let mut core_failures = Vec::new();
-                record_shutdown_result(
-                    &mut core_failures,
-                    "task_executor",
-                    task_executor.begin_shutdown(),
-                );
-                operations.begin_shutdown(deadline);
-
-                let (
-                    agent_result,
-                    operations_result,
-                    notification_result,
-                    transfer_result,
-                    watcher_result,
-                    suggestion_result,
-                    auto_sync_result,
-                    (ssh_pool_result, ssh_result),
-                    connection_probe_result,
-                    (task_executor_result, session_result, rdp_result, embedded_rdp_result),
-                ) = tokio::join!(
-                    agent_manager.wait_for_shutdown_operations_until(deadline),
-                    operations.shutdown_until(deadline),
-                    stop_notification_bridge(notification_bridge, deadline),
-                    transfers.shutdown_until(deadline),
-                    stop_configuration_watcher(watcher, settings_refresh_task, deadline),
-                    remote_command_suggestions.shutdown_until(deadline),
-                    async {
-                        match auto_sync.as_mut() {
-                            Some(coordinator) => {
-                                coordinator.shutdown_until(deadline.into_std()).await
-                            }
-                            None => Ok(()),
-                        }
-                    },
-                    // 先完成连接池收尾（取消在途 single-flight 并关闭池化连接），再由底层 SSH 统一排空清理队列。
-                    async {
-                        let pool_result = pooled_remote_connections.shutdown_until(deadline).await;
-                        let backend_result =
-                            remote_connection_backend.shutdown_until(deadline).await;
-                        (pool_result, backend_result)
-                    },
-                    connection_probe_backend.shutdown_until(deadline),
-                    join_session_dependent_shutdowns(
-                        task_executor.shutdown_until(deadline),
-                        sessions.close_all_until(deadline),
-                        shutdown_rdp(rdp_platform, deadline),
-                        async {
-                            rdp_embedded_factory
-                                .shutdown_until(deadline)
-                                .await
-                                .map(|_| ())
-                        },
-                    ),
-                );
-                for (resource, result) in [
-                    ("agent", agent_result),
-                    ("operations", operations_result),
-                    ("notifications", notification_result),
-                    ("transfer", transfer_result),
-                    ("configuration_watcher", watcher_result),
-                    ("command_suggestions", suggestion_result),
-                    ("auto_sync", auto_sync_result),
-                    ("ssh_pool", ssh_pool_result),
-                    ("ssh", ssh_result),
-                    ("connection_probe", connection_probe_result),
-                    ("task_executor", task_executor_result),
-                    ("terminal_sessions", session_result),
-                    ("rdp", rdp_result),
-                    ("embedded_rdp", embedded_rdp_result),
-                    (
-                        "session_logs",
-                        session_logs.shutdown_until(deadline.into_std()).await,
-                    ),
-                ] {
-                    record_shutdown_result(&mut core_failures, resource, result);
-                }
-                core_failures
-            },
-        )
-        .await?;
-
-        // 只在 MCP、插件与所有核心服务都已干净退出后才清除暂存密码，失败时保留仍需重试的 owner。
-        let mut final_failures = Vec::new();
-        record_shutdown_result(
-            &mut final_failures,
-            "temporary_targets",
-            self.external_launch
-                .clear_temporary_targets_on_shutdown()
-                .await,
-        );
-        if final_failures.is_empty() {
-            Ok(())
-        } else {
-            Err(AppError::infrastructure_with_source(
-                "桌面退出时有资源未能完成收尾",
-                ShutdownFailures(final_failures),
-            ))
-        }
-    }
-
     /// 仅在 MCP 与所有基础设施构造成功后订阅变更，避免启动失败留下脱离 owner 的任务。
+    ///
     /// @author kongweiguang
     fn start_settings_refresh_worker(&mut self) {
         let changes = self.configuration_changes.clone();
@@ -1289,794 +932,24 @@ impl DesktopComposition {
         }));
     }
 
-    /// 通过统一任务执行器清理过期建议反馈；数据库不可用只影响此清理，不阻止桌面启动。
-    async fn prune_old_suggestion_data(&self) {
-        let commands = self.commands.clone();
-        if let Err(error) = self
-            .task_executor
-            .run(move |_| async move { commands.prune_suggestion_data().await.map(|_| ()) })
-            .await
-        {
-            tracing::warn!(
-                event = "COMMAND_SUGGESTION_RETENTION_CLEANUP_UNAVAILABLE",
-                code = error.public_code().as_str()
-            );
-        }
-    }
-}
-
-/// RDP 外部启动器失败时返回 None，调用方保留内置 RDP 会话并跳过对应关闭资源。
-///
-/// @author kongweiguang
-fn build_rdp_platform(
-    runtime_directory: Option<PathBuf>,
-) -> Option<Arc<SystemRdpPlatformLauncher>> {
-    let Some(runtime_directory) = runtime_directory else {
-        tracing::warn!(
-            event = "RDP_PLATFORM_UNAVAILABLE",
-            code = "capability_not_supported",
-        );
-        return None;
-    };
-    match SystemRdpPlatformLauncher::new(runtime_directory) {
-        Ok(platform) => Some(Arc::new(platform)),
-        Err(error) => {
-            tracing::warn!(
-                event = "RDP_PLATFORM_UNAVAILABLE",
-                code = error.public_code().as_str(),
-            );
-            None
-        }
-    }
-}
-
-/// 文件剪贴板构造失败只撤销该可选适配器，错误码保留在脱敏日志中。
-///
-/// @author kongweiguang
-fn available_file_clipboard(
-    clipboard: AppResult<SystemFileClipboard>,
-) -> Option<SystemFileClipboard> {
-    match clipboard {
-        Ok(clipboard) => Some(clipboard),
-        Err(error) => {
-            tracing::warn!(
-                event = "FILE_CLIPBOARD_UNAVAILABLE",
-                code = error.public_code().as_str(),
-            );
-            None
-        }
-    }
-}
-
-/// 更新源或恢复目录不可用时只关闭更新能力，不把可选目录故障升级为整窗恢复。
-///
-/// @author kongweiguang
-fn default_update_service(config_root: &Path) -> Option<UpdateService> {
-    let settings = match crate::update_configuration::production_updater_settings() {
-        Ok(settings) => settings,
-        Err(error) => {
-            tracing::warn!(
-                event = "UPDATER_BUILD_CONFIGURATION_UNAVAILABLE",
-                code = error.public_code().as_str(),
-            );
-            None
-        }
-    };
-    match CargoPackagerUpdater::new(settings, config_root.join("updates").join("recovery")) {
-        Ok(updater) => Some(UpdateService::new(Arc::new(updater))),
-        Err(error) => {
-            tracing::warn!(
-                event = "UPDATER_RECOVERY_UNAVAILABLE",
-                code = error.public_code().as_str(),
-            );
-            None
-        }
-    }
-}
-
-/// 串口枚举复用唯一成熟平台 adapter，service 本身不创建 runtime 或线程池。
-fn create_serial_port_service() -> Arc<SerialPortService> {
-    let repository: Arc<dyn SerialPortRepository> = Arc::new(TokioSerialPortRepository);
-    Arc::new(SerialPortService::new(repository))
-}
-
-/// 一次读取已验证设置；只读恢复态不向通知服务提供终端策略。
-///
-/// 用户来源偏好按 application 请求筛选，恢复态仍由 application、composition 和 provider 关闭远端 I/O。
-///
-/// @author kongweiguang
-async fn initial_runtime_settings(
-    preferences: &PreferencesService,
-    writable: bool,
-) -> AppResult<(
-    ExternalLaunchSettings,
-    DesktopNotificationSettings,
-    Option<TerminalSettings>,
-    RemoteSuggestionPolicy,
-    SftpPerformanceSettings,
-    bool,
-)> {
-    if !writable {
-        return Ok((
-            disabled_external_launch_settings(),
-            disabled_notification_settings(),
-            None,
-            disabled_remote_suggestion_policy(),
-            SftpPerformanceSettings::default(),
-            false,
-        ));
-    }
-    let settings = match preferences.load_settings().await {
-        Ok(loaded) => loaded.settings,
-        Err(error) => {
-            // 只使用禁用外发、通知和自动重连的安全默认策略；不构造保存请求，
-            // 因而不会把默认快照覆盖回受限或损坏的原 settings 文件。
-            tracing::warn!(
-                event = "DESKTOP_SETTINGS_LOAD_FALLBACK",
-                code = error.public_code().as_str(),
-            );
-            return Ok((
-                disabled_external_launch_settings(),
-                disabled_notification_settings(),
-                None,
-                disabled_remote_suggestion_policy(),
-                SftpPerformanceSettings::default(),
-                false,
-            ));
-        }
-    };
-    let remote_suggestion_policy = RemoteSuggestionPolicy::new(true);
-    let sftp_settings = settings.sftp;
-    let auto_reconnect_enabled = settings.terminal.auto_reconnect;
-    Ok((
-        settings.external_launch,
-        settings.desktop_notifications,
-        Some(settings.terminal),
-        remote_suggestion_policy,
-        sftp_settings,
-        auto_reconnect_enabled,
-    ))
-}
-
-/// 启动时在桥接订阅前注入已验证的终端策略，避免首批事件使用缺省策略。
-///
-/// @author kongweiguang
-fn build_notification_service(
-    port: Arc<dyn NotificationPort>,
-    settings: DesktopNotificationSettings,
-    terminal: Option<&TerminalSettings>,
-) -> AppResult<DesktopNotificationService> {
-    let notifications = DesktopNotificationService::new(port, settings);
-    if let Some(terminal) = terminal {
-        notifications.update_terminal_settings(terminal)?;
-    }
-    Ok(notifications)
-}
-
-/// 使恢复态或损坏设置不能意外继续接收第三方启动参数。
-fn disabled_external_launch_settings() -> ExternalLaunchSettings {
-    ExternalLaunchSettings {
-        enabled: false,
-        accept_vendor_args: false,
-        auto_open_sftp: false,
-        disabled_tools: Vec::new(),
-    }
-}
-
-/// 在只读恢复和解析失败时使用禁用状态，不让旧通知偏好继续触发系统弹窗。
-fn disabled_notification_settings() -> DesktopNotificationSettings {
-    DesktopNotificationSettings::default()
-}
-
-/// 配置恢复或校验失败时关闭远端补全，避免损坏配置继续触发 SSH/SFTP 探测。
-fn disabled_remote_suggestion_policy() -> RemoteSuggestionPolicy {
-    RemoteSuggestionPolicy::new(false)
-}
-
-/// 配置刷新 worker 共享同一份依赖快照，避免函数参数列表掩盖这些策略的协同关系。
-/// @author kongweiguang
-struct RuntimeSettingsRefreshContext {
-    preferences: PreferencesService,
-    sessions: Arc<dyn SessionService>,
-    external_launch: ExternalLaunchService,
-    notifications: Arc<DesktopNotificationService>,
-    remote_suggestion_policy: RemoteSuggestionPolicy,
-    sftp_transfer_policy: SftpTransferPolicyStore,
-}
-
-/// 在唯一配置订阅上刷新所有依赖 settings.toml 的桌面策略。
-///
-/// 每次有效变更只加载一份经过 PreferencesService 校验的快照，避免消费者对磁盘各自解析或短暂分歧。
-/// @author kongweiguang
-async fn refresh_runtime_settings_on_changes(
-    changes: ConfigurationChangeService,
-    context: RuntimeSettingsRefreshContext,
-    cancellation: CancellationToken,
-) {
-    let RuntimeSettingsRefreshContext {
-        preferences,
-        sessions,
-        external_launch,
-        notifications,
-        remote_suggestion_policy,
-        sftp_transfer_policy,
-    } = context;
-    let mut subscription = changes.subscribe();
-    let mut current_mode = changes.recovery_state().mode;
-    loop {
-        let message = subscription.recv(cancellation.child_token()).await;
-        match message {
-            ConfigurationChangeMessage::Changed(event) => {
-                let mode_changed = event.recovery_state.mode != current_mode;
-                current_mode = event.recovery_state.mode;
-                let settings_changed = event.full_rescan_required
-                    || event
-                        .relative_paths
-                        .iter()
-                        .any(|path| path.replace('\\', "/") == "settings.toml");
-                if current_mode != ConfigurationMode::ReadWrite {
-                    update_auto_reconnect_safely(sessions.as_ref(), false).await;
-                    update_external_launch_safely(
-                        &external_launch,
-                        disabled_external_launch_settings(),
-                    );
-                    update_notification_settings_safely(
-                        &notifications,
-                        disabled_notification_settings(),
-                        None,
-                    );
-                    update_remote_suggestion_policy_safely(
-                        &remote_suggestion_policy,
-                        disabled_remote_suggestion_policy(),
-                    );
-                } else if mode_changed || settings_changed {
-                    reload_runtime_settings(
-                        &preferences,
-                        sessions.as_ref(),
-                        &external_launch,
-                        &notifications,
-                        &remote_suggestion_policy,
-                        &sftp_transfer_policy,
-                    )
-                    .await;
-                }
-            }
-            ConfigurationChangeMessage::RescanRequired => {
-                current_mode = changes.recovery_state().mode;
-                if current_mode == ConfigurationMode::ReadWrite {
-                    reload_runtime_settings(
-                        &preferences,
-                        sessions.as_ref(),
-                        &external_launch,
-                        &notifications,
-                        &remote_suggestion_policy,
-                        &sftp_transfer_policy,
-                    )
-                    .await;
-                } else {
-                    update_auto_reconnect_safely(sessions.as_ref(), false).await;
-                    update_external_launch_safely(
-                        &external_launch,
-                        disabled_external_launch_settings(),
-                    );
-                    update_notification_settings_safely(
-                        &notifications,
-                        disabled_notification_settings(),
-                        None,
-                    );
-                    update_remote_suggestion_policy_safely(
-                        &remote_suggestion_policy,
-                        disabled_remote_suggestion_policy(),
-                    );
-                }
-            }
-            ConfigurationChangeMessage::Cancelled | ConfigurationChangeMessage::Closed => return,
-        }
-    }
-}
-
-/// 外部变更只应用当前可读的有效快照；读取失败或恢复态不继续沿用终端通知策略。
-///
-/// @author kongweiguang
-async fn reload_runtime_settings(
-    preferences: &PreferencesService,
-    sessions: &dyn SessionService,
-    external_launch: &ExternalLaunchService,
-    notifications: &DesktopNotificationService,
-    remote_suggestion_policy: &RemoteSuggestionPolicy,
-    sftp_transfer_policy: &SftpTransferPolicyStore,
-) {
-    match preferences.load_settings().await {
-        Ok(snapshot) => {
-            let writable = preferences.recovery_state().mode == ConfigurationMode::ReadWrite;
-            update_auto_reconnect_safely(
-                sessions,
-                writable && snapshot.settings.terminal.auto_reconnect,
-            )
-            .await;
-            // 异步应用期间可能已进入恢复态；旧快照不得重新启用通知或外部入口。
-            let writable =
-                writable && preferences.recovery_state().mode == ConfigurationMode::ReadWrite;
-            update_external_launch_safely(
-                external_launch,
-                if writable {
-                    snapshot.settings.external_launch
-                } else {
-                    disabled_external_launch_settings()
-                },
-            );
-            update_notification_settings_safely(
-                notifications,
-                if writable {
-                    snapshot.settings.desktop_notifications
-                } else {
-                    disabled_notification_settings()
-                },
-                writable.then_some(&snapshot.settings.terminal),
-            );
-            update_remote_suggestion_policy_safely(
-                remote_suggestion_policy,
-                RemoteSuggestionPolicy::new(writable),
-            );
-            if writable {
-                update_sftp_transfer_policy_safely(sftp_transfer_policy, snapshot.settings.sftp);
-            }
-        }
-        Err(error) => {
-            update_auto_reconnect_safely(sessions, false).await;
-            tracing::warn!(
-                event = "DESKTOP_SETTINGS_RELOAD_FAILED",
-                code = error.public_code().as_str()
-            );
-            tracing::warn!(
-                event = "SFTP_POLICY_REMAINS_LAST_VALID",
-                code = error.public_code().as_str()
-            );
-            update_external_launch_safely(external_launch, disabled_external_launch_settings());
-            update_notification_settings_safely(
-                notifications,
-                disabled_notification_settings(),
-                None,
-            );
-            update_remote_suggestion_policy_safely(
-                remote_suggestion_policy,
-                disabled_remote_suggestion_policy(),
-            );
-        }
-    }
-}
-
-/// 将完整有效的 SFTP 参数快照提交给队列共享 store，失败时保留可诊断原因。
-fn update_sftp_transfer_policy_safely(
-    policy: &SftpTransferPolicyStore,
-    settings: SftpPerformanceSettings,
-) {
-    if let Err(error) = policy.update(settings) {
-        tracing::error!(
-            event = "SFTP_TRANSFER_POLICY_UPDATE_FAILED",
-            code = error.public_code().as_str()
-        );
-    }
-}
-
-/// 配置不可用时异步关闭自动重连，并等待策略应用后再处理下一次配置变化。
-async fn update_auto_reconnect_safely(sessions: &dyn SessionService, enabled: bool) {
-    if let Err(error) = sessions.set_auto_reconnect_enabled(enabled).await {
-        tracing::error!(
-            event = "TERMINAL_AUTO_RECONNECT_POLICY_UPDATE_FAILED",
-            code = error.public_code().as_str()
-        );
-    }
-}
-
-/// 将新的恢复态硬门禁复制到 provider 持有的共享原子值，不改写用户来源偏好。
-fn update_remote_suggestion_policy_safely(
-    policy: &RemoteSuggestionPolicy,
-    updated: RemoteSuggestionPolicy,
-) {
-    policy.set_runtime_available(updated.runtime_available());
-}
-
-/// 同一设置快照更新全局与终端策略；终端策略无法更新时保守关闭全局通知。
-///
-/// @author kongweiguang
-fn update_notification_settings_safely(
-    notifications: &DesktopNotificationService,
-    settings: DesktopNotificationSettings,
-    terminal: Option<&TerminalSettings>,
-) {
-    let terminal_result = match terminal {
-        Some(terminal) => notifications.update_terminal_settings(terminal),
-        None => notifications.clear_terminal_settings(),
-    };
-    let settings = if let Err(error) = terminal_result {
-        tracing::error!(
-            event = "TERMINAL_NOTIFICATION_SETTINGS_UPDATE_FAILED",
-            code = error.public_code().as_str()
-        );
-        disabled_notification_settings()
-    } else {
-        settings
-    };
-    if let Err(error) = notifications.update_settings(settings) {
-        tracing::error!(
-            event = "DESKTOP_NOTIFICATION_SETTINGS_UPDATE_FAILED",
-            code = error.public_code().as_str()
-        );
-    }
-}
-
-/// 把策略更新失败写入安全诊断，避免 watcher 线程静默保持过期的启动行为。
-fn update_external_launch_safely(
-    external_launch: &ExternalLaunchService,
-    settings: ExternalLaunchSettings,
-) {
-    if let Err(error) = external_launch.update_settings(settings) {
-        tracing::error!(
-            event = "EXTERNAL_LAUNCH_SETTINGS_UPDATE_FAILED",
-            code = error.public_code().as_str()
-        );
-    }
-}
-
-/// 超时保留 notification worker handle，后续退出重试继续等待同一桥接任务。
-async fn stop_notification_bridge(
-    bridge: &mut Option<NotificationBridge>,
-    deadline: Instant,
-) -> AppResult<()> {
-    match bridge.as_mut() {
-        Some(bridge) => bridge.shutdown_until(deadline).await,
-        None => Ok(()),
-    }
-}
-
-/// 停止 watcher 并等待 settings 消费者；超时保留仍在运行的 join owner。
-async fn stop_configuration_watcher(
-    watcher: &mut Option<ConfigurationChangeWatcher>,
-    settings_task: &mut Option<JoinHandle<AppResult<()>>>,
-    deadline: Instant,
-) -> AppResult<()> {
-    let (watcher_result, task_result) = tokio::join!(
-        stop_watcher(watcher, deadline),
-        join_settings_refresh_task(settings_task, deadline),
-    );
-    let mut failures = Vec::new();
-    append_failure(&mut failures, watcher_result);
-    append_failure(&mut failures, task_result);
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(AppError::infrastructure_with_source(
-            "配置变更监听器未能全部退出",
-            ShutdownFailures(failures),
-        ))
-    }
-}
-
-/// 停止系统文件观察并保留超时 worker 的句柄，便于共享截止时间内的重试收尾。
-async fn stop_watcher(
-    watcher: &mut Option<ConfigurationChangeWatcher>,
-    deadline: Instant,
-) -> AppResult<()> {
-    let Some(active) = watcher.as_mut() else {
-        return Ok(());
-    };
-    active.shutdown_until(deadline.into_std()).await?;
-    *watcher = None;
-    Ok(())
-}
-
-/// 等待 settings refresh task 真正完成；超时时不丢弃其 JoinHandle。
-async fn join_settings_refresh_task(
-    task: &mut Option<JoinHandle<AppResult<()>>>,
-    deadline: Instant,
-) -> AppResult<()> {
-    let Some(active) = task.as_mut() else {
-        return Ok(());
-    };
-    let result = match timeout_at(deadline, active).await {
-        Ok(result) => result,
-        Err(_) => return Err(AppError::timeout("等待配置策略刷新任务退出")),
-    };
-    *task = None;
-    result.map_err(|source| {
-        AppError::infrastructure_with_source("配置策略刷新任务异常终止", source)
-    })?
-}
-
-/// 将 RDP 正在监管的客户端进程纳入与其它服务相同的绝对退出预算；未构造时无资源可回收。
-async fn shutdown_rdp(rdp: Option<&SystemRdpPlatformLauncher>, deadline: Instant) -> AppResult<()> {
-    match rdp {
-        Some(rdp) => rdp.shutdown_until(deadline).await.map(|_| ()),
-        None => Ok(()),
-    }
-}
-
-/// 并行等待依赖同一会话资源的后台任务、PTY 和两种 RDP owner，避免互相等待导致超时。
-///
-/// @author kongweiguang
-async fn join_session_dependent_shutdowns<E, S, R, I>(
-    task_executor_shutdown: E,
-    session_shutdown: S,
-    rdp_shutdown: R,
-    embedded_rdp_shutdown: I,
-) -> (AppResult<()>, AppResult<()>, AppResult<()>, AppResult<()>)
-where
-    E: Future<Output = AppResult<()>>,
-    S: Future<Output = AppResult<()>>,
-    R: Future<Output = AppResult<()>>,
-    I: Future<Output = AppResult<()>>,
-{
-    tokio::join!(
-        task_executor_shutdown,
-        session_shutdown,
-        rdp_shutdown,
-        embedded_rdp_shutdown
-    )
-}
-
-/// MCP listener 停止并清除活动 endpoint 后才关闭 Agent 写入口，失败时保留可重试顺序。
-async fn shutdown_mcp_before_agent_shutdown<F, B>(
-    mcp_shutdown: F,
-    begin_agent_shutdown: B,
-) -> AppResult<()>
-where
-    F: Future<Output = AppResult<()>>,
-    B: FnOnce(),
-{
-    mcp_shutdown.await?;
-    begin_agent_shutdown();
-    Ok(())
-}
-
-/// 严格按「1. MCP -> 2. Plugins -> 3. Core Services」三段顺序推进优雅关闭，共享同一绝对截止时间。
-///
-/// 第 1 阶段 MCP 失败或超时时提前返回，保留 Agent endpoint 清理与重试能力，禁止在 MCP 未排空前关闭插件；
-/// 第 2 阶段插件失败或超时时记录真实错误并继续关闭第 3 阶段核心服务，避免核心 PTY/SSH 句柄泄漏，且不伪造成功。
-///
-/// @author kongweiguang
-async fn shutdown_mcp_then_plugins_then_core<M, P, C>(
-    mcp_phase: M,
-    plugins_phase: P,
-    core_phase: C,
-) -> AppResult<()>
-where
-    M: Future<Output = AppResult<()>>,
-    P: Future<Output = AppResult<()>>,
-    C: Future<Output = Vec<AppError>>,
-{
-    let mut failures = Vec::new();
-    if let Err(mcp_error) = mcp_phase.await {
-        record_shutdown_result(&mut failures, "mcp", Err(mcp_error));
-        return Err(AppError::infrastructure_with_source(
-            "MCP 运行时尚未完成退出，保留 Agent endpoint 清理能力以供重试",
-            ShutdownFailures(failures),
-        ));
-    }
-    record_shutdown_result(&mut failures, "plugins", plugins_phase.await);
-    failures.extend(core_phase.await);
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(AppError::infrastructure_with_source(
-            "桌面退出时有资源未能完成收尾",
-            ShutdownFailures(failures),
-        ))
-    }
-}
-
-/// 收尾失败时保留原始错误，同时留下可用于定位的固定资源名。
-fn record_shutdown_result(
-    failures: &mut Vec<AppError>,
-    resource: &'static str,
-    result: AppResult<()>,
-) {
-    if let Err(error) = &result {
-        log_shutdown_failure(resource, error);
-    }
-    append_failure(failures, result);
-}
-
-/// 诊断只公开产品定义的资源名和错误码，避免写入路径、会话身份或底层错误正文。
-fn log_shutdown_failure(resource: &'static str, error: &AppError) {
-    tracing::warn!(
-        event = "HOST_RESOURCE_STOP_FAILED",
-        shutdown_resource = resource,
-        code = error.public_code().as_str(),
-    );
-}
-
-/// 记录一个子系统错误并继续关闭其余资源，避免首个失败跳过后续清理。
-fn append_failure(failures: &mut Vec<AppError>, result: AppResult<()>) {
-    if let Err(error) = result {
-        failures.push(error);
-    }
-}
-
-/// 保留全部异步退出错误作为单一安全错误的 source，供诊断继续检查原始 cause。
-#[derive(Debug)]
-struct ShutdownFailures(Vec<AppError>);
-
-impl fmt::Display for ShutdownFailures {
-    /// 只展示失败数量，不把协议端点、文件路径或底层错误文本写入用户提示。
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} 个桌面资源清理步骤失败", self.0.len())
-    }
-}
-
-impl Error for ShutdownFailures {
-    /// 将首个有类型的失败保留在标准错误链中；其余失败仍留在聚合 source 中。
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        self.0.first().map(|error| error as &(dyn Error + 'static))
-    }
-}
-
-/// 聚合桌面持久工作区文档与共享会话计数，为插件 `workspace.context` 提供脱敏只读摘要。
-///
-/// @author kongweiguang
-struct DesktopWorkspaceContextAdapter {
-    workspace_sessions: Option<WorkspaceSessionService>,
-    sessions: Arc<dyn SessionService>,
-}
-
-impl kerminal_application::plugin_host_api::PluginWorkspaceContextPort
-    for DesktopWorkspaceContextAdapter
-{
-    /// 按需读取当前工作区与活跃会话计数；严格排除凭据、环境变量或命令行正文。
+    /// 将过期建议反馈清理交由统一任务执行器异步执行，避免 SQLite 维护查询阻塞首帧启动；
+    /// 退出时仍受 `task_executor.shutdown_until(deadline)` 追踪回收。
     ///
     /// @author kongweiguang
-    fn snapshot<'life0, 'life1, 'life2, 'async_trait>(
-        &'life0 self,
-        _plugin: &'life1 kerminal_domain::plugins::PluginId,
-        _instance: Option<&'life2 kerminal_application::plugin_ports::PluginViewIdentity>,
-        cancellation: CancellationToken,
-    ) -> Pin<
-        Box<
-            dyn Future<
-                    Output = AppResult<
-                        kerminal_application::plugin_host_api::PluginWorkspaceContextSummary,
-                    >,
-                > + Send
-                + 'async_trait,
-        >,
-    >
-    where
-        'life0: 'async_trait,
-        'life1: 'async_trait,
-        'life2: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            if cancellation.is_cancelled() {
-                return Err(AppError::cancelled("上下文读取已取消"));
-            }
-            let session_count = self
-                .sessions
-                .list(kerminal_application::sessions::SessionFilter {
-                    owner: None,
-                    target: None,
-                })
+    fn spawn_suggestion_data_prune(&self) {
+        let commands = self.commands.clone();
+        let executor = self.task_executor.clone();
+        self.runtime.spawn(async move {
+            if let Err(error) = executor
+                .run(move |_| async move { commands.prune_suggestion_data().await.map(|_| ()) })
                 .await
-                .map(|sessions| sessions.len())
-                .unwrap_or(0);
-            let mut summary =
-                kerminal_application::plugin_host_api::PluginWorkspaceContextSummary {
-                    summary: Some(format!("sessions={session_count}")),
-                    ..Default::default()
-                };
-            let Some(workspace_sessions) = self.workspace_sessions.as_ref() else {
-                return Ok(summary);
-            };
-            let kerminal_application::workspace::WorkspaceSessionLoad::Loaded { document, .. } =
-                workspace_sessions.load(cancellation.clone()).await?
-            else {
-                return Ok(summary);
-            };
-            let Ok(snapshot) = document.workspace_snapshot() else {
-                return Ok(summary);
-            };
-            let active_tab = snapshot
-                .active_tab_id
-                .as_ref()
-                .and_then(|tab_id| snapshot.terminal_tabs.iter().find(|tab| tab.id() == tab_id));
-            let focused_pane = snapshot
-                .focused_pane_id
-                .as_ref()
-                .and_then(|pane_id| {
-                    snapshot
-                        .terminal_panes
-                        .iter()
-                        .find(|pane| &pane.id == pane_id)
-                })
-                .or_else(|| {
-                    active_tab
-                        .and_then(|tab| tab.terminal_layout())
-                        .and_then(|layout| layout.pane_ids().into_iter().next())
-                        .and_then(|pane_id| {
-                            snapshot
-                                .terminal_panes
-                                .iter()
-                                .find(|pane| pane.id == pane_id)
-                        })
-                });
-            let target_host_id = |target: &kerminal_application::workspace::WorkspaceTargetRef| {
-                match target {
-                    kerminal_application::workspace::WorkspaceTargetRef::Ssh { host_id }
-                    | kerminal_application::workspace::WorkspaceTargetRef::Telnet { host_id }
-                    | kerminal_application::workspace::WorkspaceTargetRef::Serial { host_id }
-                    | kerminal_application::workspace::WorkspaceTargetRef::DockerContainer {
-                        host_id,
-                        ..
-                    }
-                    | kerminal_application::workspace::WorkspaceTargetRef::PluginHost { host_id } => {
-                        Some(host_id.as_str().to_owned())
-                    }
-                    kerminal_application::workspace::WorkspaceTargetRef::Local { .. }
-                    | kerminal_application::workspace::WorkspaceTargetRef::Unavailable { .. } => {
-                        None
-                    }
-                }
-            };
-            let active_host_id = focused_pane
-                .and_then(|pane| {
-                    pane.remote_host_id
-                        .as_ref()
-                        .map(|host_id| host_id.as_str().to_owned())
-                        .or_else(|| pane.target.as_ref().and_then(target_host_id))
-                })
-                .or_else(|| {
-                    active_tab.and_then(|tab| match tab {
-                        kerminal_application::workspace::WorkspaceSessionTab::FileWorkspace {
-                            target,
-                            ..
-                        }
-                        | kerminal_application::workspace::WorkspaceSessionTab::WorkspaceFile {
-                            target,
-                            ..
-                        } => target_host_id(target),
-                        kerminal_application::workspace::WorkspaceSessionTab::SftpTransfer {
-                            left_host_id,
-                            right_host_id,
-                            ..
-                        } => left_host_id
-                            .as_ref()
-                            .or(right_host_id.as_ref())
-                            .map(|host_id| host_id.as_str().to_owned()),
-                        _ => None,
-                    })
-                });
-            let selected_directory = focused_pane
-                .and_then(|pane| pane.current_cwd.clone().or_else(|| pane.cwd.clone()))
-                .or_else(|| {
-                    active_tab.and_then(|tab| match tab {
-                        kerminal_application::workspace::WorkspaceSessionTab::FileWorkspace {
-                            state,
-                            ..
-                        } => state.active_path().map(str::to_owned),
-                        kerminal_application::workspace::WorkspaceSessionTab::WorkspaceFile {
-                            path,
-                            ..
-                        } => Some(path.clone()),
-                        _ => None,
-                    })
-                });
-            summary.active_tab_id = snapshot
-                .active_tab_id
-                .as_ref()
-                .map(|id| id.as_str().to_owned());
-            summary.active_tab_title = active_tab.map(|tab| tab.title().to_owned());
-            summary.bound_target_id = focused_pane
-                .map(|pane| pane.machine_id.clone())
-                .or_else(|| snapshot.selected_machine_id.clone())
-                .or_else(|| active_host_id.clone());
-            summary.active_host_id = active_host_id;
-            summary.selected_directory = selected_directory;
-            summary.summary = Some(format!(
-                "tabs={}, sessions={session_count}",
-                snapshot.terminal_tabs.len()
-            ));
-            Ok(summary)
-        })
+            {
+                tracing::warn!(
+                    event = "COMMAND_SUGGESTION_RETENTION_CLEANUP_UNAVAILABLE",
+                    code = error.public_code().as_str()
+                );
+            }
+        });
     }
 }
 

@@ -45,12 +45,9 @@ pub(crate) fn migration_service(
 /// 迁移服务及其最终 host codec；外部插件目录只有根与 marker 通过门禁后才允许读取。
 pub(crate) struct PreparedMigrationService {
     pub service: DataMigrationService,
-    // 主程序读取该字段；MCP/migrate 通过 #[path = "../bootstrap.rs"] 共享本文件但只使用 service。
-    #[allow(dead_code)]
+    // 主程序读取这些字段；MCP/migrate 通过 `#[path]` 共享模块并在各自 mod 声明处标注 dead_code。
     pub host_types: Arc<HostConfigurationCatalog>,
-    #[allow(dead_code)]
     pub inspection: Option<DataMigrationInspection>,
-    #[allow(dead_code)]
     pub inspection_error: Option<AppError>,
 }
 
@@ -101,19 +98,17 @@ pub(crate) fn prepare_migration_service(
 /// 预检本身失败时保留 `None`，原始迁移错误仍是唯一失败原因，不能被二次读取错误覆盖。
 ///
 /// @author kongweiguang
-#[allow(dead_code)]
-// 主程序与维护 bin 各自编译这份共享模块，部分字段只由桌面恢复窗口消费。
 #[derive(Clone, Debug)]
 pub(crate) struct StartupMigrationError {
     pub inspection: Option<DataMigrationInspection>,
     pub error: AppError,
 }
 
-#[allow(dead_code)]
 impl StartupMigrationError {
     /// 保留稳定错误码与安全文案，让 CLI 和桌面入口共用同一份失败契约。
     ///
     /// @author kongweiguang
+    #[allow(dead_code)] // 仅供 kerminal-migrate CLI 与单元测试读取错误码，主程序直接读取 error 字段。
     pub fn public_code(&self) -> kerminal_application::PublicErrorCode {
         self.error.public_code()
     }
@@ -155,7 +150,7 @@ pub(crate) fn run_startup_migration(
 /// 新桌面与维护代码应使用 `run_startup_migration` 以保留完整失败预检。
 ///
 /// @author kongweiguang
-#[allow(dead_code)]
+#[cfg(feature = "right-rail-acceptance")]
 pub(crate) fn run_after_migration<T>(
     service: &DataMigrationService,
     _legacy_compatibility_argument: bool,
@@ -171,7 +166,7 @@ pub(crate) fn run_after_migration<T>(
 /// 先由仓储在锁内归档或前滚再重检；Fresh 在写入前再次读取状态，避免把并发旧数据当成全新初始化。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 桌面主程序不使用无头门禁，维护 bin 仍共享同一份源码。
+#[allow(dead_code)] // 桌面主程序不使用无头门禁，由 kerminal-mcp 二进制与单元测试调用。
 pub(crate) fn ensure_headless_ready(service: &DataMigrationService) -> AppResult<()> {
     let inspection = service.inspect()?;
     ensure_headless_inspection(service, inspection)
@@ -180,7 +175,7 @@ pub(crate) fn ensure_headless_ready(service: &DataMigrationService) -> AppResult
 /// 对单次预检结果执行无头门禁，重新检查分支只接受仍可证明安全的状态。
 ///
 /// @author kongweiguang
-#[allow(dead_code)]
+#[allow(dead_code)] // 仅供 kerminal-mcp 无头门禁使用。
 fn ensure_headless_inspection(
     service: &DataMigrationService,
     inspection: DataMigrationInspection,
@@ -290,7 +285,7 @@ fn headless_blocker_requires_recovery(blocker: &DataMigrationBlocker) -> bool {
 /// 受保护根或无法确认事务的无头错误统一指向显式维护命令，stdout 仍留给 JSON-RPC。
 ///
 /// @author kongweiguang
-#[allow(dead_code)]
+#[allow(dead_code)] // 仅供 kerminal-mcp 无头门禁使用。
 fn headless_recovery_conflict() -> AppError {
     AppError::conflict(
         "数据目录存在受保护、未来格式或无法确认的活动事务，请先启动 Kerminal 桌面，或运行 kerminal-migrate --dry-run 核对、--apply 显式迁移",
@@ -301,7 +296,6 @@ fn headless_recovery_conflict() -> AppError {
 /// 默认根与已有格式/Kerminal 文件证据二选一；符号链接、文件系统根和非目录一律拒绝。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅桌面恢复窗口使用，MCP/migrate 编译共享模块时不引入 UI 策略。
 pub(crate) fn allow_backup_and_initialize(
     root: &Path,
     inspection: Option<&DataMigrationInspection>,
@@ -336,7 +330,6 @@ pub(crate) fn allow_backup_and_initialize(
 /// 仅识别 Kerminal 特有的文件与目录结构，通用文件名或任意非空目录不构成所有权证据。
 ///
 /// @author kongweiguang
-#[allow(dead_code)]
 fn has_kerminal_ownership_evidence(root: &Path) -> bool {
     const OWNERSHIP_FILES: &[&str] = &[
         ".kerminal-format.toml",

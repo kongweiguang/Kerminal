@@ -2,28 +2,50 @@
 //!
 //! @author kongweiguang
 
+#[path = "right_rail_acceptance/container_presentation.rs"]
 mod container_presentation;
 #[cfg(windows)]
+#[path = "right_rail_acceptance/drag.rs"]
 mod drag;
+#[path = "right_rail_acceptance/functional.rs"]
 mod functional;
+#[path = "right_rail_acceptance/functional_agent.rs"]
 mod functional_agent;
+#[path = "right_rail_acceptance/functional_compose.rs"]
 mod functional_compose;
+#[path = "right_rail_acceptance/functional_containers.rs"]
 mod functional_containers;
+#[path = "right_rail_acceptance/functional_follow.rs"]
 mod functional_follow;
+#[path = "right_rail_acceptance/functional_forwarding.rs"]
 mod functional_forwarding;
+#[path = "right_rail_acceptance/functional_logs.rs"]
 mod functional_logs;
+#[path = "right_rail_acceptance/functional_sidebar.rs"]
 mod functional_sidebar;
+#[path = "right_rail_acceptance/functional_snippets.rs"]
 mod functional_snippets;
+#[path = "right_rail_acceptance/functional_tmux_attach.rs"]
 mod functional_tmux_attach;
+#[path = "right_rail_acceptance/functional_transfer_restart.rs"]
 mod functional_transfer_restart;
+#[path = "right_rail_acceptance/functional_transfer_workspace.rs"]
 mod functional_transfer_workspace;
+#[path = "right_rail_acceptance/functional_transfers.rs"]
 mod functional_transfers;
+#[path = "right_rail_acceptance/functional_zmodem.rs"]
 mod functional_zmodem;
+#[path = "right_rail_acceptance/isolation.rs"]
 pub(crate) mod isolation;
+#[path = "right_rail_acceptance/menus.rs"]
 mod menus;
+#[path = "right_rail_acceptance/shell.rs"]
 mod shell;
+#[path = "right_rail_acceptance/snippet_feedback.rs"]
 mod snippet_feedback;
+#[path = "right_rail_acceptance/snippet_import.rs"]
 mod snippet_import;
+#[path = "right_rail_acceptance/tmux_presentation.rs"]
 mod tmux_presentation;
 
 use std::{
@@ -3197,7 +3219,7 @@ async fn wait_for_stable_frame_with_candidates_and_validation(
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/right_rail_frame_stability.rs"]
+#[path = "../unit/right_rail_frame_stability.rs"]
 mod frame_stability_tests;
 
 /// 核对实际栅格与当前逻辑视口，避免离屏 GPU 初始 1×1 目标被当作有效的稳定帧。
@@ -3373,9 +3395,9 @@ fn set_failure(failure: &Mutex<Option<String>>, message: String) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/right_rail_acceptance_args.rs"]
+#[path = "../unit/right_rail_acceptance_args.rs"]
 mod option_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/right_rail_acceptance_outcome.rs"]
+#[path = "../unit/right_rail_acceptance_outcome.rs"]
 mod outcome_tests;

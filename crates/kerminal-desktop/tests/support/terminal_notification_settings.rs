@@ -30,8 +30,25 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     DesktopComposition, RuntimeSettingsRefreshContext, build_notification_service,
-    initial_runtime_settings, refresh_runtime_settings_on_changes, reload_runtime_settings,
+    load_initial_runtime_settings, refresh_runtime_settings_on_changes, reload_runtime_settings,
 };
+
+/// 兼容既有通知接线测试签名，直接复用生产 `load_initial_runtime_settings` 读取逻辑。
+///
+/// @author kongweiguang
+async fn initial_runtime_settings(
+    preferences: &PreferencesService,
+    writable: bool,
+) -> AppResult<(
+    kerminal_application::preferences::settings::ExternalLaunchSettings,
+    kerminal_application::preferences::settings::DesktopNotificationSettings,
+    Option<kerminal_application::preferences::settings::TerminalSettings>,
+    kerminal_infrastructure::commands::RemoteSuggestionPolicy,
+    kerminal_application::preferences::settings::SftpPerformanceSettings,
+    bool,
+)> {
+    Ok(load_initial_runtime_settings(preferences, writable).await.0)
+}
 
 struct TestNotificationPort;
 

@@ -2,6 +2,7 @@
 //!
 //! @author kongweiguang
 
+#[path = "native_list_probe/protocol.rs"]
 mod protocol;
 
 use std::{

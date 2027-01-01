@@ -141,8 +141,11 @@ fn builtin_only_startup_performs_zero_plugin_writes() {
     std::fs::write(plugins.join("state.toml"), "schema = 4\n").expect("未来 schema");
 
     let before = snapshot(root);
-    let startup = StartupPlugins::start_builtin_only(root, PluginStartupOptions::default())
-        .expect("内置模式启动");
+    let startup = StartupPlugins::start_builtin_only_with_storage(
+        StorageCoordinator::new(root),
+        PluginStartupOptions::default(),
+    )
+    .expect("内置模式启动");
     assert!(startup.builtin_only);
     assert!(startup.snapshot.builtin_only);
     assert!(startup.enabled.is_empty());

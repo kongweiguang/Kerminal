@@ -1,4 +1,4 @@
-# 只验证列表验收的纯证据门禁，不启动候选进程或写入用户目录。
+﻿# 只验证列表验收的纯证据门禁，不启动候选进程或写入用户目录。
 # @author kongweiguang
 #Requires -Version 7.0
 Set-StrictMode -Version Latest
@@ -521,7 +521,7 @@ Assert-True ($null -eq (Get-CleanupFailureMessage $null @())) 'Successful cleanu
 
 # 驱动实现必须保留动态步距、请求前后范围、预暖观测、摘要规则和同一实例/代次契约，脚本门禁不能独立漂移。
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$acceptance = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/src/plugin_list_performance_acceptance.rs')
+$acceptance = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/tests/acceptance/plugin_list_performance_acceptance.rs')
 Assert-True ($acceptance.Contains('const CONTINUOUS_TARGETS: usize = 500') -and $acceptance.Contains('const ROUNDTRIP_TARGETS: [usize; 15]')) 'Acceptance driver must declare the counted target stages.'
 Assert-True ($acceptance.Contains('baselineVisibleStart') -and $acceptance.Contains('target_observed') -and $acceptance.Contains('same_instance') -and $acceptance.Contains('samplingFinishedUnixMs')) 'Acceptance driver must record new ranges, real rows, identity and sampling window.'
 Assert-True ($acceptance.Contains((Get-PluginDigestRule)) -and $acceptance.Contains('warmupObservations') -and $acceptance.Contains('require_contiguous_baseline') -and $acceptance.Contains('MIN_FRAME_SAMPLES: usize = 100')) 'Acceptance driver must share the digest rule, warmup chain and frame floor.'

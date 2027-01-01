@@ -73,6 +73,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(120);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[cfg(target_os = "linux")]
+#[path = "plugin_acceptance/x11_isolation.rs"]
 mod x11_isolation;
 
 #[derive(Clone, Default)]

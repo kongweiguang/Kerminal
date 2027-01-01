@@ -1,7 +1,9 @@
 //! 单实例取得所有权后冻结插件版本；开发目录不进入正式安装状态。
 //! @author kongweiguang
 
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+#[cfg(any(test, feature = "right-rail-acceptance"))]
+use std::path::Path;
+use std::{collections::BTreeMap, sync::Arc};
 
 use kerminal_application::{AppError, AppResult, external_contributions::PreparedPlugin};
 use kerminal_domain::plugins::{PluginBootPhase, PluginId, PluginSource, PluginVersion};
@@ -153,15 +155,6 @@ impl StartupPlugins {
         })
     }
 
-    /// 明确进入真正内置模式：完全绕过 `PluginStore::begin_startup()`，不写
-    /// `.staging/`、`.trash/`、`.pending/`、`state.toml` 或 `.boot.toml`，
-    /// 只保留内置插件与 codec，供保护/未来插件布局下的桌面继续工作。
-    ///
-    /// @author kongweiguang
-    pub fn start_builtin_only(root: &Path, options: PluginStartupOptions) -> AppResult<Self> {
-        Self::start_builtin_only_with_storage(StorageCoordinator::new(root), options)
-    }
-
     /// 与正式启动共享唯一存储协调器的内置模式入口；构造只校验路径，不触碰磁盘。
     ///
     /// @author kongweiguang
@@ -172,33 +165,6 @@ impl StartupPlugins {
         let store = PluginStore::new(storage)
             .map_err(|source| AppError::infrastructure_with_source("初始化插件存储失败", source))?;
         Ok(Self::builtin_only_from_store(store, options))
-    }
-
-    /// 与 `start_builtin_only` 等价的兼容命名，方便调用方按 load 语义选择入口。
-    ///
-    /// @author kongweiguang
-    #[allow(dead_code)]
-    pub fn load_builtin_only(root: &Path, options: PluginStartupOptions) -> AppResult<Self> {
-        Self::start_builtin_only(root, options)
-    }
-
-    /// 与 `start_builtin_only_with_storage` 等价的兼容命名。
-    ///
-    /// @author kongweiguang
-    #[allow(dead_code)]
-    pub fn load_builtin_only_with_storage(
-        storage: StorageCoordinator,
-        options: PluginStartupOptions,
-    ) -> AppResult<Self> {
-        Self::start_builtin_only_with_storage(storage, options)
-    }
-
-    /// 返回本次启动是否为真正内置模式，便于组合根记录降级事实。
-    ///
-    /// @author kongweiguang
-    #[allow(dead_code)]
-    pub fn is_builtin_only(&self) -> bool {
-        self.builtin_only
     }
 
     /// 内置模式统一清空外部插件与开发目录目标，且不调用任何存储锁或启动事务。

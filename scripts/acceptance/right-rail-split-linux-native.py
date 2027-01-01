@@ -79,7 +79,7 @@ QUIT_TIMEOUT_SECONDS = 15.0
 SANDBOX_TIMEOUT_SECONDS = 300.0
 PROCESS_TERM_TIMEOUT_SECONDS = 5.0
 PROCESS_KILL_TIMEOUT_SECONDS = 2.0
-# 像素内容门禁阈值与 crates/kerminal-desktop/src/settings_acceptance/
+# 像素内容门禁阈值与 crates/kerminal-desktop/tests/acceptance/settings_acceptance/
 # workbench_right_rail_split_switch.rs 的 PixelContentEvidence 同源：
 # 全黑帧、纯色帧、均匀渐变帧的 distinct RGB 或亮度跨度都低于阈值，据此拒绝。
 # 阈值是防伪门禁而不是"看到目标"的证据；右栏内容仍需人工复核截图。

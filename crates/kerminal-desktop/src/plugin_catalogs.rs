@@ -189,7 +189,6 @@ fn absolute_root(root: &Path) -> AppResult<std::path::PathBuf> {
 }
 
 /// 只读取当前生效包并复核状态；相对路径按调用进程当前目录解释，不创建目录。
-#[allow(dead_code)] // 仅主程序与迁移入口使用，无头 MCP 使用带内置开关的只读快照。
 pub(crate) fn offline_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
     let absolute = absolute_root(root)?;
     let store = PluginStore::new(StorageCoordinator::new(absolute))
@@ -215,39 +214,6 @@ pub(crate) fn offline_catalogs(root: &Path) -> AppResult<PluginCatalogs> {
         &[],
         "en",
     )
-}
-
-/// 无窗口运行态只读冻结插件目录：加载内置目录与已生效外部主机声明，
-/// 绝不写入桌面启动事务、boot_phase 或崩溃安全模式状态。
-///
-/// @author kongweiguang
-#[allow(dead_code)] // 由无窗口 kerminal-mcp 二进制调用，桌面主程序沿用 StartupPlugins 事务路径。
-pub(crate) fn readonly_runtime_catalogs(
-    storage: StorageCoordinator,
-    locale: &str,
-) -> AppResult<PluginCatalogs> {
-    let absolute = absolute_root(storage.root())?;
-    let store = PluginStore::new(if storage.root().is_absolute() {
-        storage
-    } else {
-        StorageCoordinator::new(absolute)
-    })
-    .map_err(|source| AppError::infrastructure_with_source("读取插件存储失败", source))?;
-    let platform = kerminal_plugin_protocol::Platform::current()
-        .ok_or_else(|| AppError::unsupported("当前平台不支持独立插件"))?;
-    let snapshot = store
-        .read_static_catalog(&ProtocolBootValidator {
-            host_api: HOST_API_VERSION.into(),
-            platform,
-        })
-        .map_err(|source| AppError::infrastructure_with_source("读取插件只读快照失败", source))?;
-    let all_plugins = snapshot
-        .plugins
-        .iter()
-        .map(|plugin| Arc::new(plugin.manifest.clone()))
-        .collect::<Vec<_>>();
-    // 无窗口 MCP 只加载静态主机 codec 与内置目录，不拉起外部插件 sidecar。
-    catalogs_for_plugins(&all_plugins, &[], locale)
 }
 
 /// 只接受双向对应的声明和 codec，避免扫描后才发现孤立或错误提供方。

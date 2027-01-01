@@ -2598,9 +2598,9 @@ fn set_failure(failure: &Arc<Mutex<Option<String>>>, message: String) {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/settings_acceptance_args.rs"]
+#[path = "../unit/settings_acceptance_args.rs"]
 mod args_tests;
 
 #[cfg(test)]
-#[path = "../tests/unit/settings_acceptance_selectors.rs"]
+#[path = "../unit/settings_acceptance_selectors.rs"]
 mod selector_tests;

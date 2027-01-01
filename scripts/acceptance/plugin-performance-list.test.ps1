@@ -1,4 +1,4 @@
-# 只验证共同列表回执门禁，不启动候选进程或写入验收材料。
+﻿# 只验证共同列表回执门禁，不启动候选进程或写入验收材料。
 # @author kongweiguang
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -308,7 +308,7 @@ fontSize = 15
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $main = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/src/main.rs')
 $catalogs = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/src/plugin_catalogs.rs')
-$acceptance = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/src/plugin_performance_acceptance.rs')
+$acceptance = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-desktop/tests/acceptance/plugin_performance_acceptance.rs')
 $uiAcceptance = Get-Content -Raw -LiteralPath (Join-Path $repository 'crates/kerminal-ui/src/root/plugin_list_performance_acceptance.rs')
 $performance = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'plugin-performance.ps1')
 $caseFunctions=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Invoke-PerformanceCase'},$true))

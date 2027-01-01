@@ -1360,5 +1360,5 @@ fn isolation_evidence() -> Result<Value, io::Error> {
 }
 
 #[cfg(test)]
-#[path = "../tests/support/plugin_list_performance_acceptance_unit.rs"]
+#[path = "../support/plugin_list_performance_acceptance_unit.rs"]
 mod tests;

@@ -1,4 +1,4 @@
-# @author kongweiguang
+﻿# @author kongweiguang
 # 只解析脚本、编译内存探针并使用合成回执；不创建桌面、不启动进程、不读取用户窗口。
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
@@ -540,7 +540,7 @@ Assert-True ($sourceFunction.Contains('source_error') -and $sourceFunction.Conta
 $unifiedFunction=@($ast.FindAll({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq 'Assert-ExtensionsUnifiedPage'},$true))[0].Extent.Text
 Assert-True ($unifiedFunction.Contains('Get-ExtensionsStringSet') -and $unifiedFunction.Contains('batch_items')) 'The unified page gate no longer rejects non-empty batch items.'
 
-$rust=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../crates/kerminal-desktop/src/plugin_extensions_acceptance.rs'))
+$rust=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../crates/kerminal-desktop/tests/acceptance/plugin_extensions_acceptance.rs'))
 foreach($required in @('"resourcesShutdownComplete"','"runtimeShutdownObserved"','"shutdownScope"','"isolationScope"','"quitReceipt"','"pendingPluginIds"','"frameEvidence"','"featurePixelsChecked": false','"systemComposition": "not-observed"','KERMINAL_PLUGIN_EXTENSIONS_DESKTOP','combine_acceptance_results','validate_pending_install','validate_private_desktop','"unifiedList"','"groups"','"update_candidates"','extensions-group-builtin','unified-list','builtin-expanded','builtin-collapsed','narrow-list-returned','"installedGroupObserved"','"batchUpdateNativeCovered"','"batchUpdateNotCoveredReason"','"source_url"','"source_dialog_open"','"source_saving"','"source_error"','extensions-source-save','source-dialog.png','"configUrl"','"runtimeUrl"','"configMatchesRuntime"','load_settings','KERMINAL_PLUGIN_CATALOG_URL')){
     Assert-True ($rust.Contains($required)) "The candidate no longer preserves honest P5 evidence: $required"
 }

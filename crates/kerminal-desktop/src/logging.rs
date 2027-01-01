@@ -225,13 +225,11 @@ const SAFE_NUMERIC_FIELDS: &[&str] = &[
 ];
 
 /// 持有后台日志 worker，直到 desktop 完成宿主清理后显式 flush。
-#[allow(dead_code)] // 桌面文件日志专用，无窗口 kerminal-mcp 仅使用 stderr 脱敏日志。
 #[must_use = "日志 worker guard 必须保留到宿主退出并显式 flush"]
 pub struct DesktopLogGuard {
     worker: WorkerGuard,
 }
 
-#[allow(dead_code)] // 同上，避免无窗口二进制编译共享 logging 模块时触发 dead_code。
 impl DesktopLogGuard {
     /// 在应用 runtime 和会话资源停止后消费 guard，让 appender 排空有界日志队列。
     pub fn flush(self) {
@@ -240,7 +238,6 @@ impl DesktopLogGuard {
 }
 
 /// 初始化进程唯一的文件日志 subscriber；失败由桌面入口降级到 stderr，不阻断工作台。
-#[allow(dead_code)] // 桌面进程使用文件日志；无窗口 stdio MCP 改走 stderr 脱敏日志。
 pub fn initialize(config_root: &Path) -> Result<DesktopLogGuard, Box<dyn Error + Send + Sync>> {
     let log_directory = config_root.join(LOG_DIRECTORY);
     fs::create_dir_all(&log_directory)?;
@@ -278,7 +275,6 @@ pub fn initialize(config_root: &Path) -> Result<DesktopLogGuard, Box<dyn Error +
 /// 为无窗口 stdio MCP 或桌面文件日志失败回退初始化脱敏 stderr 日志，绝不写入 stdout。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 无窗口入口与桌面日志失败回退共用此函数。
 pub fn initialize_stderr() -> Result<(), Box<dyn Error + Send + Sync>> {
     let filter = std::env::var("KERMINAL_MCP_LOG")
         .ok()

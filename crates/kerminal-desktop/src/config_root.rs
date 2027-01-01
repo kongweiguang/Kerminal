@@ -40,7 +40,6 @@ impl ConfigRoot {
     /// 返回当前构建未受环境变量影响时的默认根，供导出配置比较实际生效根。
     ///
     /// @author kongweiguang
-    #[allow(dead_code)] // 仅桌面组合根使用，维护 bin 共享编译此模块。
     pub(crate) fn default_root() -> Result<PathBuf, ConfigRootError> {
         let formal_build = Self::uses_formal_default();
         let home = if formal_build {
@@ -64,7 +63,6 @@ impl ConfigRoot {
     /// 恢复成功后切换到隔离根时保留同一类型边界，不把任意路径隐式当成已验证配置。
     ///
     /// @author kongweiguang
-    #[allow(dead_code)] // 仅主程序恢复隔离根时使用，维护 bin 共享编译此模块。
     pub(crate) fn from_path(path: PathBuf) -> Self {
         Self(path)
     }
@@ -80,7 +78,6 @@ impl ConfigRoot {
     /// 正式与开发默认根都认可，且整个过程只读取现存路径元数据。
     ///
     /// @author kongweiguang
-    #[allow(dead_code)] // 备份策略仅由桌面主程序消费。
     pub(crate) fn points_to_default(path: &Path) -> bool {
         let current_dir = env::current_dir().ok();
         points_to_named_default(path, dirs::home_dir(), current_dir.as_deref(), ".kerminal")
@@ -157,7 +154,6 @@ fn points_to_formal_default_from_inputs(
 /// 严格比较某个命名默认根；与旧实例检查的保守 true 分支不同，这里不确定就禁止高风险操作。
 ///
 /// @author kongweiguang
-#[allow(dead_code)]
 fn points_to_named_default(
     path: &Path,
     home_dir: Option<PathBuf>,
@@ -258,7 +254,6 @@ pub(crate) fn resolved_path_identity(path: &Path, current_dir: Option<&Path>) ->
 /// 已存在组件继续 canonicalize；缺失后缀按最近既有父目录的 case flag 归一，避免首次创建前后换身份。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 桌面主程序使用；维护 bin 共享编译此模块。
 pub(crate) fn resolved_instance_identity(
     path: &Path,
     current_dir: Option<&Path>,
@@ -275,7 +270,6 @@ pub(crate) fn resolved_instance_identity(
 /// 最终哈希前统一前缀；解析失败时也只做保守的词法归一，不猜测目录大小写。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 桌面主程序使用；维护 bin 共享编译此模块。
 pub(crate) fn normalize_instance_identity(path: PathBuf) -> PathBuf {
     #[cfg(windows)]
     {
@@ -291,7 +285,6 @@ pub(crate) fn normalize_instance_identity(path: PathBuf) -> PathBuf {
 /// 若文件系统在两次读取间改变了父目录，返回保守原文，不追赶不断变化的链接。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅桌面单实例身份调用。
 #[cfg(windows)]
 fn normalize_windows_instance_identity(path: &Path) -> Option<PathBuf> {
     let mut current = PathBuf::new();
@@ -344,7 +337,6 @@ fn normalize_windows_instance_identity(path: &Path) -> Option<PathBuf> {
 /// 以只读方式打开目录并读取 Windows 的逐目录大小写标志；不创建文件、不修改重解析点。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅桌面单实例身份调用。
 #[cfg(windows)]
 fn directory_case_sensitive(path: &Path) -> Option<bool> {
     use std::{
@@ -379,7 +371,6 @@ fn directory_case_sensitive(path: &Path) -> Option<bool> {
 /// 映射无法证明时保留原文，避免把 Windows 认为不同的名称合并。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅桌面单实例身份调用。
 #[cfg(windows)]
 fn identity_component(component: &OsStr, case_sensitive: bool) -> OsString {
     if case_sensitive {
@@ -394,7 +385,6 @@ fn identity_component(component: &OsStr, case_sensitive: bool) -> OsString {
 /// 生成大写候选后，只接受 Windows Ordinal 忽略大小写比较确认等价的映射。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅桌面单实例身份调用。
 #[cfg(windows)]
 fn windows_case_key(component: &OsStr) -> Option<OsString> {
     use std::os::windows::ffi::OsStrExt;
@@ -428,7 +418,6 @@ fn windows_case_key(component: &OsStr) -> Option<OsString> {
 /// 盘符和 UNC 服务器/共享名本身不随目录 case flag 变化，单独统一其 ASCII 大小写与前缀形式。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅桌面单实例身份调用。
 #[cfg(windows)]
 fn normalize_instance_prefix(path: PathBuf) -> PathBuf {
     let normalized = normalize_path(&path);
@@ -457,7 +446,6 @@ fn normalize_instance_prefix(path: PathBuf) -> PathBuf {
 /// 只在能够证明两个路径身份相同时返回 true；未知身份按不同路径处理，导出时保守携带实际根。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 仅桌面组合根使用，维护 bin 共享编译此模块。
 pub(crate) fn paths_match(left: &Path, right: &Path) -> bool {
     let current_dir = env::current_dir().ok();
     let Some(left) = resolved_path_identity(left, current_dir.as_deref()) else {

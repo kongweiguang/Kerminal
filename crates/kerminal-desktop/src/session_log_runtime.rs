@@ -60,7 +60,6 @@ impl SessionLogRuntime {
     /// 返回给桌面录制用例的读写端口；无头入口不需要该端口。
     ///
     /// @author kongweiguang
-    #[allow(dead_code)] // 无头二进制只消费 recorder，桌面二进制消费 repository。
     pub(crate) fn repository(&self) -> Arc<dyn SessionLogRepository> {
         self.repository.clone()
     }

@@ -4506,9 +4506,9 @@ fn continuity_render_text(snapshot: &RenderSnapshot) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/right_rail_continuity_stage.rs"]
+#[path = "../../unit/right_rail_continuity_stage.rs"]
 mod continuity_stage_tests;
 
 #[cfg(test)]
-#[path = "../../tests/unit/right_rail_continuity_reclaim.rs"]
+#[path = "../../unit/right_rail_continuity_reclaim.rs"]
 mod continuity_reclaim_tests;

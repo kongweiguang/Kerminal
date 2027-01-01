@@ -385,7 +385,11 @@ async fn wait_for_runtime(
 ) -> Result<McpRuntimeSnapshot, Box<dyn Error>> {
     let deadline = Instant::now() + ACTION_TIMEOUT;
     loop {
-        let snapshot = services.mcp_runtime.as_ref().unwrap().snapshot();
+        let snapshot = services
+            .mcp_runtime
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing MCP runtime service"))?
+            .snapshot();
         let toggle = button(cx, window, "mcp-settings-toggle")?;
         let expected_label = match expected {
             McpRuntimeState::Running => ["停止", "Stop"],
@@ -584,7 +588,11 @@ async fn verify_draft_start(
     wait_for_runtime(cx, window, services, McpRuntimeState::Stopped).await?;
     click_selector(cx, window, "mcp-settings-toggle")?;
     cx.background_executor().timer(POLL_INTERVAL).await;
-    let state = services.mcp_runtime.as_ref().unwrap().snapshot();
+    let state = services
+        .mcp_runtime
+        .as_ref()
+        .ok_or_else(|| io::Error::other("missing MCP runtime service"))?
+        .snapshot();
     if state.state != McpRuntimeState::Stopped
         || load_persisted_settings(services).await?.settings.mcp.port != port
     {

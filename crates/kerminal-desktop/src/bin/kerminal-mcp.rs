@@ -4,18 +4,24 @@
 //!
 //! @author kongweiguang
 
+#[allow(dead_code)] // 无头 MCP 仅使用迁移门禁子集，桌面入口复用同一源码文件。
 #[path = "../bootstrap.rs"]
 mod bootstrap;
+#[allow(dead_code)] // 无头 MCP 仅使用默认根与路径归一化，单实例与备份策略仅桌面使用。
 #[path = "../config_root.rs"]
 mod config_root;
+#[allow(dead_code)] // 共享无头组合模块同时服务组合测试与 MCP 入口。
 #[path = "../headless_composition.rs"]
 mod headless_composition;
+#[allow(dead_code)] // 无头 MCP 仅使用 stderr 脱敏日志，文件日志守卫仅桌面使用。
 #[path = "../logging.rs"]
 mod logging;
+#[allow(dead_code)] // 无头 MCP 使用只读快照目录，离线目录仅桌面与迁移入口使用。
 #[path = "../plugin_catalogs.rs"]
 mod plugin_catalogs;
 #[path = "../runtime.rs"]
 mod runtime;
+#[allow(dead_code)] // 无头 MCP 仅消费 recorder，repository 由桌面二进制消费。
 #[path = "../session_log_runtime.rs"]
 mod session_log_runtime;
 

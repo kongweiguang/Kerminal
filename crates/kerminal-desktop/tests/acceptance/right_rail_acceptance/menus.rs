@@ -401,5 +401,5 @@ fn menu_focus_diagnostic(window: &gpui::Window, app: &gpui::App) -> serde_json::
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/right_rail_menu_geometry.rs"]
+#[path = "../../unit/right_rail_menu_geometry.rs"]
 mod tests;

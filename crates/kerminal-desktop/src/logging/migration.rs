@@ -87,7 +87,6 @@ fn log_count(value: usize) -> u64 {
 /// 迁移完成后只输出脱敏统计；文件日志不可用时使用相同的固定字段回退到 stderr。
 ///
 /// @author kongweiguang
-#[allow(dead_code)] // 无窗口 MCP 编译共享日志模块，但只有桌面主程序输出迁移摘要。
 pub(crate) fn report_migration(report: &DataMigrationReport, tracing_ready: bool) {
     let counts = MigrationLogCounts::from_report(report);
     let summary = report.recovery_summary.as_ref();
