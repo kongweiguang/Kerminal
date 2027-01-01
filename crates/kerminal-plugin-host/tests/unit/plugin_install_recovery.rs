@@ -2,8 +2,8 @@
 //! @author kongweiguang
 
 use super::*;
-use crate::layout;
 use kerminal_core::PublicErrorCode;
+use kerminal_storage::plugin_store::layout;
 
 /// Uses real local archives and isolated config roots, keeping recovery tests independent of the network and the user's existing plugins.
 fn fixture() -> (

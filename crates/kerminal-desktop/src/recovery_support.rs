@@ -101,7 +101,7 @@ pub(crate) fn presentation_for_parts_with_state(
     .unwrap_or_else(|_| "{\"error\":\"diagnostic serialization unavailable\"}".to_owned());
     StartupRecoveryPresentation {
         data_root_display: data_root_display(root),
-        allow_backup_and_initialize: crate::bootstrap::allow_backup_and_initialize(
+        allow_backup_and_initialize: kerminal_storage::bootstrap::allow_backup_and_initialize(
             root,
             inspection.as_ref(),
         ),
@@ -422,7 +422,7 @@ pub(crate) fn normalized_active_root(root: &Path) -> Result<PathBuf, String> {
             .map_err(|_| "无法解析当前数据根的绝对路径".to_owned())?
             .join(root)
     };
-    Ok(crate::config_root::normalize_path(&absolute))
+    Ok(kerminal_storage::config_root::normalize_path(&absolute))
 }
 
 /// The directory open policy accepts only ordinary directories, preventing links in summaries from taking the action outside the data root.

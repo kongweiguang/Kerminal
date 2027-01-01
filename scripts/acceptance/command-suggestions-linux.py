@@ -309,7 +309,7 @@ def shell_fixture(root: Path, shell: str, conflict: bool = False,
                   bash_keymap: str = "emacs-standard", bash_installation_failure: bool = False,
                   bash_prompt: str | None = None, bash_prompt_setup: str | None = None) -> tuple[list[str], dict[str, str]]:
     """Prepare the isolated startup file from the product script; set edit mode and existing prompt state per scenario, without inheriting user config."""
-    scripts = Path(__file__).resolve().parents[2] / "crates/infrastructure/src/shell_integration/scripts"
+    scripts = Path(__file__).resolve().parents[2] / "crates/kerminal-session/src/shell_integration/scripts"
     source = {"bash": "bash.sh", "zsh": "zsh_hook.sh", "fish": "fish.fish"}[shell]
     content = (scripts / source).read_text(encoding="utf-8").replace("__KERMINAL_EDIT_NONCE__", NONCE)
     environment = isolated_environment(root)

@@ -2,10 +2,10 @@
 //! @author kongweiguang
 
 use super::*;
-use crate::boot::BootPackageError;
-use crate::layout::LayoutError;
 use kerminal_core::model::plugins::{PluginBootPhase, PluginStoreState};
 use kerminal_core::{PublicErrorCode, extensions::CatalogIdentity, extensions::CatalogSource};
+use kerminal_storage::plugin_store::boot::BootPackageError;
+use kerminal_storage::plugin_store::layout::LayoutError;
 use std::{
     collections::BTreeMap,
     sync::{

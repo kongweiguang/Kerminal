@@ -1,8 +1,10 @@
 //! Perform fault injection tests on the independently compiled storage modules, to avoid triggering any desktop applications or causing issues with the entire infrastructure system.
 //! @author kongweiguang
 
-use kerminal_plugin_host::{boot as boot_under_test, store};
-use kerminal_storage::storage;
+use kerminal_storage::{
+    plugin_store::{boot as boot_under_test, store},
+    storage,
+};
 
 struct NoPackages;
 

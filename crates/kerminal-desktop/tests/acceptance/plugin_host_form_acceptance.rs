@@ -25,12 +25,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    bootstrap,
     composition::DesktopComposition,
     plugin_acceptance::{capture_frame, checked_isolation, draw},
     plugins::{arguments::PluginStartupOptions, startup::StartupPlugins},
-    runtime::ApplicationRuntime,
 };
+use kerminal_storage::{bootstrap, runtime::ApplicationRuntime};
 
 const PLUGIN_ID: &str = "kerminal.http-check";
 const HOST_TYPE: &str = "kerminal.http-check/http-endpoint";

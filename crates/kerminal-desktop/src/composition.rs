@@ -6,7 +6,6 @@
 use std::path::Path;
 use std::{sync::Arc, time::Duration};
 
-use crate::session_log_runtime::SessionLogRuntime;
 use kerminal_agent::AgentSessionService;
 use kerminal_core::model::{files::FileEndpoint, preferences::ConfigurationMode};
 use kerminal_core::{
@@ -79,11 +78,11 @@ use kerminal_ops::{
 use kerminal_platform::{
     color_sampler::PlatformScreenColorSampler,
     configuration_directory::SystemConfigurationDirectoryOpener,
-    default_shell::SystemDefaultLocalShellProvider, external_launch::SystemExternalProtocolAdapter,
-    file_clipboard::SystemFileClipboard, local_shells::SystemLocalShellDiscovery,
+    external_launch::SystemExternalProtocolAdapter, file_clipboard::SystemFileClipboard,
     notification::NotifyRustAdapter,
 };
 use kerminal_rdp::{IronRdpSessionFactory, SystemRdpClipboard, SystemRdpPlatformLauncher};
+use kerminal_session::session_logs::SessionLogRuntime;
 use kerminal_session::{
     connections::{
         ExternalRuntimeRegistry, FileSshConfigImportService, KnownHostsStore,
@@ -100,9 +99,16 @@ use kerminal_session::{
     },
 };
 use kerminal_storage::{
-    configuration::ConfigurationStore, configuration_changes::ConfigurationChangeWatcher,
-    configuration_sync::EntitySyncRepository, ensure_rustls_ring_provider,
-    storage::StorageCoordinator, vault::VaultStore, workspace::WorkspaceSessionStore,
+    configuration::ConfigurationStore,
+    configuration_changes::ConfigurationChangeWatcher,
+    configuration_sync::EntitySyncRepository,
+    ensure_rustls_ring_provider,
+    os_env::{
+        default_shell::SystemDefaultLocalShellProvider, local_shells::SystemLocalShellDiscovery,
+    },
+    storage::StorageCoordinator,
+    vault::VaultStore,
+    workspace::WorkspaceSessionStore,
 };
 use kerminal_ui::{
     AppServices,

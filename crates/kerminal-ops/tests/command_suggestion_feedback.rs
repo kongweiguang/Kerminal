@@ -364,3 +364,52 @@ async fn unavailable_future_schema_rejects_feedback_operations() -> TestResult {
     assert_eq!(version, 5);
     Ok(())
 }
+
+/// Verifies feedback writes enforce the 50,000-row cap on the first write so long-lived desktop/MCP sessions cannot grow unbounded.
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn record_feedback_enforces_row_cap_on_first_write() -> TestResult {
+    let root = TestRoot::new()?;
+    let repository =
+        SqliteCommandHistoryRepository::open(StorageCoordinator::new(root.path().to_path_buf()))?;
+    let connection = Connection::open(root.database_file())?;
+    let now = now_unix_millis()?;
+    connection.execute_batch("BEGIN IMMEDIATE")?;
+    {
+        let mut stmt = connection.prepare(
+            "INSERT INTO command_suggestion_feedback (
+                id, action, provider, target, replacement_text, input, created_at_unix_ms
+             ) VALUES (?1, 'accepted', 'history', 'local', 'echo ok', 'echo', ?2)",
+        )?;
+        for index in 0..50_005_i64 {
+            stmt.execute(params![format!("seed-{index:06}"), now - (50_010 - index),])?;
+        }
+    }
+    connection.execute_batch("COMMIT")?;
+    drop(connection);
+
+    repository
+        .record_feedback(request(
+            CommandSuggestionFeedbackAction::Accepted,
+            SuggestionProviderKind::History,
+            "git st",
+            "git status",
+        ))
+        .await?;
+
+    let connection = Connection::open(root.database_file())?;
+    let count: i64 = connection.query_row(
+        "SELECT count(*) FROM command_suggestion_feedback",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(count, 50_000);
+    let oldest_kept: i64 = connection.query_row(
+        "SELECT count(*) FROM command_suggestion_feedback WHERE id = 'seed-000000'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(oldest_kept, 0);
+    Ok(())
+}

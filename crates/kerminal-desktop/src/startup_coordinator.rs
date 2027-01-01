@@ -24,7 +24,7 @@ use kerminal_ui::{
     StartupRecoveryPresentation, StartupRecoveryView,
 };
 
-use crate::{bootstrap::StartupMigrationError, config_root::ConfigRoot};
+use kerminal_storage::{bootstrap::StartupMigrationError, config_root::ConfigRoot};
 
 pub(crate) use crate::recovery_directory::{RecoveryOpenError, open_directory_in_background};
 pub(crate) use crate::recovery_support::{RecoveryContextState, presentation_for_parts_with_state};

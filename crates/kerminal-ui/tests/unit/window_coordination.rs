@@ -1154,13 +1154,7 @@ fn secondary_window_seeds_initial_settings_without_clobbering_global_locale(
 ) {
     use kerminal_core::preferences::{InterfaceLanguage, ThemeMode};
 
-    struct LocaleRestoreGuard(String);
-    impl Drop for LocaleRestoreGuard {
-        fn drop(&mut self) {
-            gpui_kit::component::set_locale(&self.0);
-        }
-    }
-    let _restore_locale = LocaleRestoreGuard(gpui_kit::component::locale().to_string());
+    // Test builds isolate `apply_interface_language` per thread, so no process-global locale guard is needed.
 
     let (_runtime, primary, visual) =
         crate::root::external_auth::tests::host_file_workspace_fixture(app, |services| {

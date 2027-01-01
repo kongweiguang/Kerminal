@@ -54,11 +54,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    bootstrap,
-    composition::{DesktopComposition, PluginFactories},
-    runtime::ApplicationRuntime,
-};
+use crate::composition::{DesktopComposition, PluginFactories};
+use kerminal_storage::{bootstrap, runtime::ApplicationRuntime};
 
 const PROVIDER_ID: &str = "test.provider";
 const HOST_TYPE_ID: &str = "test.host";

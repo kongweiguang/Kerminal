@@ -1193,7 +1193,7 @@ fn startup_system_locale() -> String {
             }
         }
     }
-    let current = gpui_kit::component::locale().to_string();
+    let current = crate::locale::current_locale_tag();
     if current.trim().is_empty() {
         "en-US".to_owned()
     } else {

@@ -2,13 +2,11 @@
 //! @author kongweiguang
 
 use crate::{
-    bootstrap,
     composition::DesktopComposition,
     plugin_acceptance::{
         capture_frame, checked_isolation, click_selector, draw, viewport_evidence, wait_selector,
     },
     plugins::{arguments::PluginStartupOptions, startup::StartupPlugins},
-    runtime::ApplicationRuntime,
 };
 use gpui::{Bounds, TitlebarOptions, WindowBounds, px, size};
 use gpui_kit::{
@@ -16,6 +14,7 @@ use gpui_kit::{
     component::TitleBar,
 };
 use kerminal_core::preferences::ThemeMode;
+use kerminal_storage::{bootstrap, runtime::ApplicationRuntime};
 use kerminal_ui::{AppServices, QuitIntent, RootView, RootViewEvent};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};

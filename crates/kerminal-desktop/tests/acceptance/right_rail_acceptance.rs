@@ -72,7 +72,8 @@ use kerminal_ui::RootView;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{composition::DesktopComposition, runtime::ApplicationRuntime};
+use crate::composition::DesktopComposition;
+use kerminal_storage::runtime::ApplicationRuntime;
 
 const ACCEPTANCE_POLL: Duration = Duration::from_millis(150);
 const FIXTURE_READY_TIMEOUT: Duration = Duration::from_secs(60);

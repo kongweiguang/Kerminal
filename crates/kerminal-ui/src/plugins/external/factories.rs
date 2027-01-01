@@ -234,7 +234,7 @@ impl ToolFactory for ExternalToolFactory {
     }
     /// Every time the title is read, the current language is checked. The language used does not depend on the static text provided during instance creation.
     fn presentation(&self) -> ToolPresentation {
-        let locale = gpui_kit::component::locale();
+        let locale = crate::locale::current_locale_tag();
         let label = title(&self.prepared, &locale, &self.contribution.title);
         // For tool icons, a contribution statement should be used first, followed by the fallback
         // plugin list. When neither option is available or cannot be resolved, "external

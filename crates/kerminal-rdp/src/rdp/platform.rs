@@ -99,11 +99,11 @@ pub(super) async fn build_launch_plan(
 }
 
 #[cfg(all(test, any(windows, target_os = "linux")))]
-pub(super) use kerminal_platform::rdp_client::find_executable_in;
+pub(super) use kerminal_storage::os_env::rdp_client::find_executable_in;
 #[cfg(target_os = "linux")]
-use kerminal_platform::rdp_client::resolve_freerdp_client;
+use kerminal_storage::os_env::rdp_client::resolve_freerdp_client;
 #[cfg(target_os = "windows")]
-use kerminal_platform::rdp_client::resolve_windows_client;
+use kerminal_storage::os_env::rdp_client::resolve_windows_client;
 
 /// First, the MSTSC system is used for detection. Then, a DPAPI file is created in the background, thereby avoiding the need for the UI or runtime workers to handle the disk synchronization operations.
 ///

@@ -13,10 +13,8 @@ use windows_sys::Win32::System::{
     Memory::GlobalSize,
 };
 
-use super::{
-    dropfiles::decode_dropfiles,
-    image::{MAX_IMAGE_BYTES, decode_png, dib_to_png, png_to_dib},
-};
+use super::image::{MAX_IMAGE_BYTES, decode_png, dib_to_png, png_to_dib};
+use kerminal_platform::dropfiles::decode_dropfiles;
 use kerminal_platform::file_clipboard::{
     GlobalLockGuard, OpenClipboardGuard, OwnedGlobal, write_windows_file_clipboard,
 };

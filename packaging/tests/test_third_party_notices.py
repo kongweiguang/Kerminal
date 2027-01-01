@@ -57,14 +57,24 @@ class ThirdPartyNoticeTests(unittest.TestCase):
         self.assertNotIn("GPL-3.0-or-later", configuration["accepted"])
         self.assertIn("Unlicense", configuration["accepted"])
         for package in (
-            "kerminal-domain",
-            "kerminal-application",
+            "kerminal-core",
             "kerminal-terminal",
-            "kerminal-infrastructure",
+            "kerminal-agent",
+            "kerminal-files",
+            "kerminal-ops",
+            "kerminal-platform",
+            "kerminal-plugin-host",
+            "kerminal-rdp",
+            "kerminal-session",
+            "kerminal-storage",
             "kerminal-ui",
             "kerminal-mcp",
+            "kerminal-mcp-bin",
             "kerminal-desktop",
             "xtask",
+            "kerminal-plugin-protocol",
+            "kerminal-plugin-sdk",
+            "kerminal-plugin-cli",
         ):
             self.assertIn("GPL-3.0-or-later", configuration[package]["accepted"])
 

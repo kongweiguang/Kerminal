@@ -21,7 +21,12 @@ use kerminal_core::{
 use rusqlite::{TransactionBehavior, params};
 use uuid::Uuid;
 
-use super::{SqliteCommandHistoryRepository, target_as_str, unix_timestamp_millis};
+use super::{
+    SqliteCommandHistoryRepository, should_check_row_cap, target_as_str, unix_timestamp_millis,
+};
+
+/// Maximum number of newest feedback rows retained in a single command database; prevents unbounded growth in long-lived desktop or headless MCP sessions.
+const MAX_FEEDBACK_ROWS: i64 = 50_000;
 
 const MAX_RETENTION_DAYS: u32 = 3_650;
 const MILLIS_PER_DAY: i64 = 86_400_000;
@@ -118,6 +123,11 @@ impl SqliteCommandHistoryRepository {
                     now,
                 ])
                 .map_err(|source| sqlite_error("保存命令建议反馈失败", source))?;
+        }
+
+        if should_check_row_cap(&inner.feedback_inserts_since_prune) {
+            prune_feedback_over_cap(&transaction, MAX_FEEDBACK_ROWS)
+                .map_err(|source| sqlite_error("裁剪超限命令建议反馈失败", source))?;
         }
 
         transaction
@@ -349,6 +359,23 @@ const fn provider_as_str(provider: SuggestionProviderKind) -> &'static str {
         SuggestionProviderKind::Spec => "spec",
         SuggestionProviderKind::Snippet => "snippet",
     }
+}
+
+/// Retain only the newest `max_rows` feedback rows ordered by timestamp and id descending, matching history and receipt caps.
+///
+/// @author kongweiguang
+fn prune_feedback_over_cap(
+    connection: &rusqlite::Connection,
+    max_rows: i64,
+) -> Result<usize, rusqlite::Error> {
+    let mut statement = connection.prepare_cached(
+        "DELETE FROM command_suggestion_feedback WHERE rowid IN ( \
+             SELECT rowid FROM command_suggestion_feedback \
+             ORDER BY created_at_unix_ms DESC, id DESC \
+             LIMIT -1 OFFSET ?1 \
+         )",
+    )?;
+    statement.execute([max_rows])
 }
 
 /// Wrap SQLite errors into stable errors that never echo SQL parameters or candidate bodies.

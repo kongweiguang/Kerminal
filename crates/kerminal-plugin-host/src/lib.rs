@@ -8,5 +8,3 @@ pub mod installer;
 pub mod process;
 pub mod rpc;
 pub mod supervisor;
-
-pub use kerminal_storage::plugin_store::{boot, inspection, layout, store};

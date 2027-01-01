@@ -140,7 +140,7 @@ fn restart_arguments_preserve_only_valid_plugin_startup_options() {
 #[cfg(target_os = "linux")]
 #[test]
 fn appimage_restart_targets_the_replaced_outer_file() {
-    use kerminal_platform::appimage::restart_command;
+    use kerminal_storage::os_env::appimage::restart_command;
     use std::{fs, path::Path};
 
     let sandbox = tempfile::tempdir().expect("创建隔离目录");
@@ -395,7 +395,7 @@ fn macos_bundle_restart_command_preserves_env_and_args() {
     assert_eq!(command.get_program(), OsStr::new("/usr/bin/open"));
     let expected_env = format!(
         "{}={}",
-        crate::config_root::CONFIG_ROOT_ENV,
+        kerminal_storage::config_root::CONFIG_ROOT_ENV,
         Path::new("/work/kerminal").join("isolated-root").display()
     );
     let args: Vec<OsString> = command.get_args().map(OsStr::to_os_string).collect();
@@ -426,7 +426,7 @@ fn restart_command_carries_active_isolated_config_root() {
     set_restart_config_root(&mut command, &root, Path::new("unused-working-directory"));
     assert!(
         command.get_envs().any(|(key, value)| {
-            key == OsStr::new(crate::config_root::CONFIG_ROOT_ENV)
+            key == OsStr::new(kerminal_storage::config_root::CONFIG_ROOT_ENV)
                 && value == Some(root.as_os_str())
         }),
         "restart command must contain KERMINAL_CONFIG_ROOT=<isolated_root>"
@@ -442,7 +442,7 @@ fn restart_command_carries_active_isolated_config_root() {
         .expect("build Windows restart command without spawning");
         assert!(
             command.get_envs().any(|(key, value)| {
-                key == OsStr::new(crate::config_root::CONFIG_ROOT_ENV)
+                key == OsStr::new(kerminal_storage::config_root::CONFIG_ROOT_ENV)
                     && value == Some(root.as_os_str())
             }),
             "Windows restart must preserve the isolated root"

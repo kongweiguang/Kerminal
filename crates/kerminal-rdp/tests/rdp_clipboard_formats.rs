@@ -3,9 +3,9 @@
 //! @author kongweiguang
 
 use image::{Rgba, RgbaImage};
-use kerminal_rdp::rdp_clipboard::{
-    dropfiles::{decode_dropfiles, encode_dropfiles},
-    image::{MAX_IMAGE_BYTES, decode_png, dib_to_png, encode_png, png_to_dib},
+use kerminal_platform::dropfiles::{decode_dropfiles, encode_dropfiles};
+use kerminal_rdp::rdp_clipboard::image::{
+    MAX_IMAGE_BYTES, decode_png, dib_to_png, encode_png, png_to_dib,
 };
 
 /// The order in which files and Chinese pathnames are stored is important. If a pathname lacks certain components at the end, it cannot be considered a complete path.

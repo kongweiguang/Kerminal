@@ -1130,7 +1130,7 @@ opened. The complete license is preserved in
         <rect width="100%" height="100%" fill="url(#grid)"/>
 
         <!-- Boundaries (behind everything) -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)" x="10" y="144" width="874" height="418" rx="12" class="c-region" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="region" data-composition-frame-id="0" data-composition-frame-label="Kerminal 垂直子系统模块化单体 · 14 Crates" x="10" y="144" width="874" height="418" rx="12" class="c-region" stroke-width="1"/>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="1" data-composition-frame-label="本地数据根 (~/.kerminal · .storage.lock)" x="930" y="260" width="236" height="222" rx="8" class="c-security-group" stroke-width="1"/>
 
@@ -1145,15 +1145,15 @@ opened. The complete license is preserved in
         </g>
         <g data-graph-role="automatic-crossover" style="--step:2">
           <path data-graph-role="automatic-crossover-underlay" d="M 366 200.95 L 220 200.95" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="desktop_root" data-edge-to="gpui_ui" data-edge-label="注入 AppServices" data-edge-key="2" data-edge-id="root-to-ui" data-composition-points="366,200.95;220,200.95" data-composition-crossover="halo" data-composition-independent="true" d="M 366 200.95 L 220 200.95" class="a-default" data-animate="edge" style="--step: 2;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="desktop_root" data-edge-to="gpui_ui" data-edge-label="注入桌面服务" data-edge-key="2" data-edge-id="root-to-ui" data-composition-points="366,200.95;220,200.95" data-composition-crossover="halo" data-composition-independent="true" d="M 366 200.95 L 220 200.95" class="a-default" data-animate="edge" style="--step: 2;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:3">
           <path data-graph-role="automatic-crossover-underlay" d="M 534 200.95 L 670 200.95" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="desktop_root" data-edge-to="mcp_adapter" data-edge-label="托管 MCP 运行态" data-edge-key="3" data-edge-id="root-to-mcp" data-composition-points="534,200.95;670,200.95" data-composition-crossover="halo" data-composition-independent="true" d="M 534 200.95 L 670 200.95" class="a-default" data-animate="edge" style="--step: 3;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="desktop_root" data-edge-to="mcp_adapter" data-edge-label="桌面 / 无头 MCP" data-edge-key="3" data-edge-id="root-to-mcp" data-composition-points="534,200.95;670,200.95" data-composition-crossover="halo" data-composition-independent="true" d="M 534 200.95 L 670 200.95" class="a-default" data-animate="edge" style="--step: 3;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:4">
           <path data-graph-role="automatic-crossover-underlay" d="M 220 216 L 282 216 Q 290 216 290 224 L 290 346 Q 290 354 298 354 L 360 354" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="gpui_ui" data-edge-to="app_core" data-edge-label="调用应用用例" data-edge-key="4" data-edge-id="ui-to-app" data-composition-points="220,216;290,216;290,354;360,354" data-composition-crossover="halo" data-composition-independent="true" d="M 220 216 L 282 216 Q 290 216 290 224 L 290 346 Q 290 354 298 354 L 360 354" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-edge-from="gpui_ui" data-edge-to="app_core" data-edge-label="调用核心契约" data-edge-key="4" data-edge-id="ui-to-app" data-composition-points="220,216;290,216;290,354;360,354" data-composition-crossover="halo" data-composition-independent="true" d="M 220 216 L 282 216 Q 290 216 290 224 L 290 346 Q 290 354 298 354 L 360 354" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:5">
           <path data-graph-role="automatic-crossover-underlay" d="M 686 244 L 686 252 Q 686 260 678 260 L 516.95 260 Q 508.95 260 508.95 268 L 508.95 326" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1161,11 +1161,11 @@ opened. The complete license is preserved in
         </g>
         <g data-graph-role="automatic-crossover" style="--step:6">
           <path data-graph-role="automatic-crossover-underlay" d="M 450 396 L 450 472" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="app_core" data-edge-to="domain_core" data-edge-label="领域规则与模型" data-edge-key="6" data-edge-id="app-to-domain" data-composition-points="450,396;450,472" data-composition-crossover="halo" data-composition-independent="true" d="M 450 396 L 450 472" class="a-default" data-animate="edge" style="--step: 6;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+          <path data-edge-from="app_core" data-edge-to="domain_core" data-edge-label="存储 / 平台 / Agent" data-edge-key="6" data-edge-id="app-to-domain" data-composition-points="450,396;450,472" data-composition-crossover="halo" data-composition-independent="true" d="M 450 396 L 450 472" class="a-default" data-animate="edge" style="--step: 6;" stroke-width="1.5" marker-end="url(#arrowhead)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:7">
           <path data-graph-role="automatic-crossover-underlay" d="M 360 370.1 L 298 370.1 Q 290 370.1 290 378.1 L 290 499 Q 290 507 282 507 L 220 507" fill="none" stroke="var(--mask)" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
-          <path data-edge-from="app_core" data-edge-to="infra_transports" data-edge-label="会话 / 文件 / 运维端口" data-edge-key="7" data-edge-id="app-to-transports" data-composition-points="360,370.1;290,370.1;290,507;220,507" data-composition-crossover="halo" data-composition-independent="true" d="M 360 370.1 L 298 370.1 Q 290 370.1 290 378.1 L 290 499 Q 290 507 282 507 L 220 507" class="a-emphasis" data-animate="edge" style="--step: 7;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
+          <path data-edge-from="app_core" data-edge-to="infra_transports" data-edge-label="会话 / 文件 / 运维 / RDP" data-edge-key="7" data-edge-id="app-to-transports" data-composition-points="360,370.1;290,370.1;290,507;220,507" data-composition-crossover="halo" data-composition-independent="true" d="M 360 370.1 L 298 370.1 Q 290 370.1 290 378.1 L 290 499 Q 290 507 282 507 L 220 507" class="a-emphasis" data-animate="edge" style="--step: 7;" stroke-width="1.8" marker-end="url(#arrowhead-emphasis)"/>
         </g>
         <g data-graph-role="automatic-crossover" style="--step:8">
           <path data-graph-role="automatic-crossover-underlay" d="M 524 396 L 524 426 Q 524 434 532 434 L 678 434 Q 686 434 686 442 L 686 472" fill="none" stroke="var(--mask)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
@@ -1221,8 +1221,8 @@ opened. The complete license is preserved in
         <text x="762" y="80" class="t-muted" font-size="10.5" text-anchor="middle">Codex / Claude / Host</text>
         </g>
 
-        <g id="node-gpui_ui" data-node-id="gpui_ui" data-node-label="GPUI 原生界面层" tabindex="0" role="button" aria-label="聚焦GPUI 原生界面层，kerminal-ui · GPUI Kit, Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="kerminal-ui · GPUI Kit" data-node-context="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)">
-          <title>GPUI 原生界面层 · kerminal-ui · GPUI Kit · Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)</title>
+        <g id="node-gpui_ui" data-node-id="gpui_ui" data-node-label="GPUI 原生界面层" tabindex="0" role="button" aria-label="聚焦GPUI 原生界面层，kerminal-ui · GPUI Kit, Kerminal 垂直子系统模块化单体 · 14 Crates" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="kerminal-ui · GPUI Kit" data-node-context="Kerminal 垂直子系统模块化单体 · 14 Crates">
+          <title>GPUI 原生界面层 · kerminal-ui · GPUI Kit · Kerminal 垂直子系统模块化单体 · 14 Crates</title>
           <rect x="40" y="178" width="180" height="62" rx="8" class="c-mask"/>
           <rect x="40" y="178" width="180" height="62" rx="8" class="c-frontend" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(46 184) scale(0.6875)">
@@ -1235,20 +1235,20 @@ opened. The complete license is preserved in
         <text x="130" y="223" class="t-muted" font-size="10.5" text-anchor="middle">kerminal-ui · GPUI Kit</text>
         </g>
 
-        <g id="node-desktop_root" data-node-id="desktop_root" data-node-label="桌面组合根" tabindex="0" role="button" aria-label="聚焦桌面组合根，kerminal-desktop, Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="kerminal-desktop" data-node-tag="唯一组合根" data-node-context="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)">
-          <title>桌面组合根 · kerminal-desktop · Kerminal 核心进程 (Rust 模块化单体 · 7 Crates) · 唯一组合根</title>
+        <g id="node-desktop_root" data-node-id="desktop_root" data-node-label="双薄组合根" tabindex="0" role="button" aria-label="聚焦双薄组合根，kerminal-desktop · mcp-bin, Kerminal 垂直子系统模块化单体 · 14 Crates" aria-pressed="false" data-node-kind="cloud" data-node-sublabel="kerminal-desktop · mcp-bin" data-node-tag="桌面 GUI / 无头 stdio" data-node-context="Kerminal 垂直子系统模块化单体 · 14 Crates">
+          <title>双薄组合根 · kerminal-desktop · mcp-bin · Kerminal 垂直子系统模块化单体 · 14 Crates · 桌面 GUI / 无头 stdio</title>
           <rect x="366" y="174" width="168" height="70" rx="8" class="c-mask"/>
           <rect x="366" y="174" width="168" height="70" rx="8" class="c-cloud" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="cloud" class="semantic-sigil s-cloud" transform="translate(372 180) scale(0.6875)">
             <path d="M4.3 12.5h7.3a2.4 2.4 0 0 0 .2-4.8 4 4 0 0 0-7.5-1.3A3.1 3.1 0 0 0 4.3 12.5Z"/>
           </g>
-          <text data-node-label="" x="450" y="207" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">桌面组合根</text>
-        <text x="450" y="223" class="t-muted" font-size="9" text-anchor="middle">kerminal-desktop</text>
-        <text x="450" y="236" class="t-cloud" font-size="7" text-anchor="middle">唯一组合根</text>
+          <text data-node-label="" x="450" y="207" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">双薄组合根</text>
+        <text x="450" y="223" class="t-muted" font-size="9" text-anchor="middle">kerminal-desktop · mcp-bin</text>
+        <text x="450" y="236" class="t-cloud" font-size="7" text-anchor="middle">桌面 GUI / 无头 stdio</text>
         </g>
 
-        <g id="node-mcp_adapter" data-node-id="mcp_adapter" data-node-label="MCP 运行态适配层" tabindex="0" role="button" aria-label="聚焦MCP 运行态适配层，kerminal-mcp · RMCP, Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="kerminal-mcp · RMCP" data-node-tag="HTTP / stdio" data-node-context="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)">
-          <title>MCP 运行态适配层 · kerminal-mcp · RMCP · Kerminal 核心进程 (Rust 模块化单体 · 7 Crates) · HTTP / stdio</title>
+        <g id="node-mcp_adapter" data-node-id="mcp_adapter" data-node-label="MCP 运行态适配层" tabindex="0" role="button" aria-label="聚焦MCP 运行态适配层，kerminal-mcp · RMCP, Kerminal 垂直子系统模块化单体 · 14 Crates" aria-pressed="false" data-node-kind="backend" data-node-sublabel="kerminal-mcp · RMCP" data-node-tag="HTTP / stdio" data-node-context="Kerminal 垂直子系统模块化单体 · 14 Crates">
+          <title>MCP 运行态适配层 · kerminal-mcp · RMCP · Kerminal 垂直子系统模块化单体 · 14 Crates · HTTP / stdio</title>
           <rect x="670" y="174" width="184" height="70" rx="8" class="c-mask"/>
           <rect x="670" y="174" width="184" height="70" rx="8" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(676 180) scale(0.6875)">
@@ -1259,8 +1259,8 @@ opened. The complete license is preserved in
         <text x="762" y="236" class="t-backend" font-size="7" text-anchor="middle">HTTP / stdio</text>
         </g>
 
-        <g id="node-terminal_engine" data-node-id="terminal_engine" data-node-label="终端仿真引擎" tabindex="0" role="button" aria-label="聚焦终端仿真引擎，kerminal-terminal, Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="kerminal-terminal" data-node-tag="双快照契约" data-node-context="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)">
-          <title>终端仿真引擎 · kerminal-terminal · Kerminal 核心进程 (Rust 模块化单体 · 7 Crates) · 双快照契约</title>
+        <g id="node-terminal_engine" data-node-id="terminal_engine" data-node-label="纯终端仿真引擎" tabindex="0" role="button" aria-label="聚焦纯终端仿真引擎，kerminal-terminal, Kerminal 垂直子系统模块化单体 · 14 Crates" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="kerminal-terminal" data-node-tag="零内部依赖 · 双快照" data-node-context="Kerminal 垂直子系统模块化单体 · 14 Crates">
+          <title>纯终端仿真引擎 · kerminal-terminal · Kerminal 垂直子系统模块化单体 · 14 Crates · 零内部依赖 · 双快照</title>
           <rect x="40" y="326" width="180" height="70" rx="8" class="c-mask"/>
           <rect x="40" y="326" width="180" height="70" rx="8" class="c-messagebus" data-animate="node" style="--step: 10; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(46 332) scale(0.6875)">
@@ -1269,48 +1269,48 @@ opened. The complete license is preserved in
             <circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
-          <text data-node-label="" x="130" y="359" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">终端仿真引擎</text>
+          <text data-node-label="" x="130" y="359" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">纯终端仿真引擎</text>
         <text x="130" y="375" class="t-muted" font-size="9" text-anchor="middle">kerminal-terminal</text>
-        <text x="130" y="388" class="t-messagebus" font-size="7" text-anchor="middle">双快照契约</text>
+        <text x="130" y="388" class="t-messagebus" font-size="7" text-anchor="middle">零内部依赖 · 双快照</text>
         </g>
 
-        <g id="node-app_core" data-node-id="app_core" data-node-label="应用用例与编排层" tabindex="0" role="button" aria-label="聚焦应用用例与编排层，kerminal-application, Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="kerminal-application" data-node-tag="共享执行器" data-node-context="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)">
-          <title>应用用例与编排层 · kerminal-application · Kerminal 核心进程 (Rust 模块化单体 · 7 Crates) · 共享执行器</title>
+        <g id="node-app_core" data-node-id="app_core" data-node-label="共享契约与模型内核" tabindex="0" role="button" aria-label="聚焦共享契约与模型内核，kerminal-core, Kerminal 垂直子系统模块化单体 · 14 Crates" aria-pressed="false" data-node-kind="backend" data-node-sublabel="kerminal-core" data-node-tag="model + 门面 + 多态端口" data-node-context="Kerminal 垂直子系统模块化单体 · 14 Crates">
+          <title>共享契约与模型内核 · kerminal-core · Kerminal 垂直子系统模块化单体 · 14 Crates · model + 门面 + 多态端口</title>
           <rect x="360" y="326" width="180" height="70" rx="8" class="c-mask"/>
           <rect x="360" y="326" width="180" height="70" rx="8" class="c-backend" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(366 332) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="450" y="359" class="t-primary" font-size="13.7" font-weight="600" text-anchor="middle">应用用例与编排层</text>
-        <text x="450" y="375" class="t-muted" font-size="9" text-anchor="middle">kerminal-application</text>
-        <text x="450" y="388" class="t-backend" font-size="7" text-anchor="middle">共享执行器</text>
+          <text data-node-label="" x="450" y="359" class="t-primary" font-size="13.7" font-weight="600" text-anchor="middle">共享契约与模型内核</text>
+        <text x="450" y="375" class="t-muted" font-size="9" text-anchor="middle">kerminal-core</text>
+        <text x="450" y="388" class="t-backend" font-size="7" text-anchor="middle">model + 门面 + 多态端口</text>
         </g>
 
-        <g id="node-infra_transports" data-node-id="infra_transports" data-node-label="传输与会话适配器" tabindex="0" role="button" aria-label="聚焦传输与会话适配器，kerminal-infrastructure, Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="kerminal-infrastructure" data-node-context="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)">
-          <title>传输与会话适配器 · kerminal-infrastructure · Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)</title>
+        <g id="node-infra_transports" data-node-id="infra_transports" data-node-label="会话 / 文件 / 运维 / RDP" tabindex="0" role="button" aria-label="聚焦会话 / 文件 / 运维 / RDP，session · files · ops · rdp, Kerminal 垂直子系统模块化单体 · 14 Crates" aria-pressed="false" data-node-kind="backend" data-node-sublabel="session · files · ops · rdp" data-node-context="Kerminal 垂直子系统模块化单体 · 14 Crates">
+          <title>会话 / 文件 / 运维 / RDP · session · files · ops · rdp · Kerminal 垂直子系统模块化单体 · 14 Crates</title>
           <rect x="40" y="476" width="180" height="62" rx="8" class="c-mask"/>
           <rect x="40" y="476" width="180" height="62" rx="8" class="c-backend" data-animate="node" style="--step: 8; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(46 482) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="130" y="505" class="t-primary" font-size="13.7" font-weight="600" text-anchor="middle">传输与会话适配器</text>
-        <text x="130" y="521" class="t-muted" font-size="10.5" text-anchor="middle">kerminal-infrastructure</text>
+          <text data-node-label="" x="130" y="505" class="t-primary" font-size="13" font-weight="600" text-anchor="middle">会话 / 文件 / 运维 / RDP</text>
+        <text x="130" y="521" class="t-muted" font-size="9.5" text-anchor="middle">session · files · ops · rdp</text>
         </g>
 
-        <g id="node-domain_core" data-node-id="domain_core" data-node-label="领域模型与规则" tabindex="0" role="button" aria-label="聚焦领域模型与规则，kerminal-domain, Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)" aria-pressed="false" data-node-kind="backend" data-node-sublabel="kerminal-domain" data-node-tag="零外部运行时" data-node-context="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)">
-          <title>领域模型与规则 · kerminal-domain · Kerminal 核心进程 (Rust 模块化单体 · 7 Crates) · 零外部运行时</title>
+        <g id="node-domain_core" data-node-id="domain_core" data-node-label="存储底座与平台 / Agent" tabindex="0" role="button" aria-label="聚焦存储底座与平台 / Agent，storage · platform · agent, Kerminal 垂直子系统模块化单体 · 14 Crates" aria-pressed="false" data-node-kind="backend" data-node-sublabel="storage · platform · agent" data-node-tag="TOML · Vault · 引导门禁" data-node-context="Kerminal 垂直子系统模块化单体 · 14 Crates">
+          <title>存储底座与平台 / Agent · storage · platform · agent · Kerminal 垂直子系统模块化单体 · 14 Crates · TOML · Vault · 引导门禁</title>
           <rect x="360" y="472" width="180" height="70" rx="8" class="c-mask"/>
           <rect x="360" y="472" width="180" height="70" rx="8" class="c-backend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(366 478) scale(0.6875)">
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="450" y="505" class="t-primary" font-size="14" font-weight="600" text-anchor="middle">领域模型与规则</text>
-        <text x="450" y="521" class="t-muted" font-size="9" text-anchor="middle">kerminal-domain</text>
-        <text x="450" y="534" class="t-backend" font-size="7" text-anchor="middle">零外部运行时</text>
+          <text data-node-label="" x="450" y="505" class="t-primary" font-size="13" font-weight="600" text-anchor="middle">存储底座与平台 / Agent</text>
+        <text x="450" y="521" class="t-muted" font-size="9" text-anchor="middle">storage · platform · agent</text>
+        <text x="450" y="534" class="t-backend" font-size="7" text-anchor="middle">TOML · Vault · 引导门禁</text>
         </g>
 
-        <g id="node-plugin_supervisor" data-node-id="plugin_supervisor" data-node-label="插件监督与 RPC 宿主" tabindex="0" role="button" aria-label="聚焦插件监督与 RPC 宿主，ProcessSupervisor, Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="ProcessSupervisor" data-node-tag="Sidecar / Oneshot" data-node-context="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)">
-          <title>插件监督与 RPC 宿主 · ProcessSupervisor · Kerminal 核心进程 (Rust 模块化单体 · 7 Crates) · Sidecar / Oneshot</title>
+        <g id="node-plugin_supervisor" data-node-id="plugin_supervisor" data-node-label="插件监督与 RPC 宿主" tabindex="0" role="button" aria-label="聚焦插件监督与 RPC 宿主，kerminal-plugin-host, Kerminal 垂直子系统模块化单体 · 14 Crates" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="kerminal-plugin-host" data-node-tag="Sidecar / Oneshot" data-node-context="Kerminal 垂直子系统模块化单体 · 14 Crates">
+          <title>插件监督与 RPC 宿主 · kerminal-plugin-host · Kerminal 垂直子系统模块化单体 · 14 Crates · Sidecar / Oneshot</title>
           <rect x="670" y="472" width="184" height="70" rx="8" class="c-mask"/>
           <rect x="670" y="472" width="184" height="70" rx="8" class="c-messagebus" data-animate="node" style="--step: 9; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(676 478) scale(0.6875)">
@@ -1320,7 +1320,7 @@ opened. The complete license is preserved in
             <circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
           </g>
           <text data-node-label="" x="762" y="505" class="t-primary" font-size="11.9" font-weight="600" text-anchor="middle">插件监督与 RPC 宿主</text>
-        <text x="762" y="521" class="t-muted" font-size="9" text-anchor="middle">ProcessSupervisor</text>
+        <text x="762" y="521" class="t-muted" font-size="9" text-anchor="middle">kerminal-plugin-host</text>
         <text x="762" y="534" class="t-messagebus" font-size="7" text-anchor="middle">Sidecar / Oneshot</text>
         </g>
 
@@ -1381,29 +1381,29 @@ opened. The complete license is preserved in
           <rect x="669.2" y="128" width="86.8" height="14" rx="3" class="c-mask"/>
           <text x="712.6" y="138" class="t-edge-emphasis" font-size="10" font-weight="500" textLength="82.8" lengthAdjust="spacingAndGlyphs" text-anchor="middle">MCP HTTP / stdio</text>
         </g>
-        <g data-edge-from="desktop_root" data-edge-to="gpui_ui" data-edge-label="注入 AppServices" data-edge-key="2" data-edge-id="root-to-ui">
+        <g data-edge-from="desktop_root" data-edge-to="gpui_ui" data-edge-label="注入桌面服务" data-edge-key="2" data-edge-id="root-to-ui">
           <rect x="249.6" y="180.95" width="86.8" height="14" rx="3" class="c-mask"/>
-          <text x="293" y="190.95" class="t-edge-default" font-size="8.8" font-weight="500" text-anchor="middle">注入 AppServices</text>
+          <text x="293" y="190.95" class="t-edge-default" font-size="8.8" font-weight="500" text-anchor="middle">注入桌面服务</text>
         </g>
-        <g data-edge-from="desktop_root" data-edge-to="mcp_adapter" data-edge-label="托管 MCP 运行态" data-edge-key="3" data-edge-id="root-to-mcp">
+        <g data-edge-from="desktop_root" data-edge-to="mcp_adapter" data-edge-label="桌面 / 无头 MCP" data-edge-key="3" data-edge-id="root-to-mcp">
           <rect x="561" y="180.95" width="82" height="14" rx="3" class="c-mask"/>
-          <text x="602" y="190.95" class="t-edge-default" font-size="9.1" font-weight="500" text-anchor="middle">托管 MCP 运行态</text>
+          <text x="602" y="190.95" class="t-edge-default" font-size="9.1" font-weight="500" text-anchor="middle">桌面 / 无头 MCP</text>
         </g>
-        <g data-edge-from="gpui_ui" data-edge-to="app_core" data-edge-label="调用应用用例" data-edge-key="4" data-edge-id="ui-to-app">
+        <g data-edge-from="gpui_ui" data-edge-to="app_core" data-edge-label="调用核心契约" data-edge-key="4" data-edge-id="ui-to-app">
           <rect x="256.2" y="265" width="67.6" height="14" rx="3" class="c-mask"/>
-          <text x="290" y="275" class="t-edge-emphasis" font-size="9.6" font-weight="500" text-anchor="middle">调用应用用例</text>
+          <text x="290" y="275" class="t-edge-emphasis" font-size="9.6" font-weight="500" text-anchor="middle">调用核心契约</text>
         </g>
         <g data-edge-from="mcp_adapter" data-edge-to="app_core" data-edge-label="运行态工具分派" data-edge-key="5" data-edge-id="mcp-to-app">
           <rect x="558.875" y="240" width="77.2" height="14" rx="3" class="c-mask"/>
           <text x="597.475" y="250" class="t-edge-emphasis" font-size="9.5" font-weight="500" text-anchor="middle">运行态工具分派</text>
         </g>
-        <g data-edge-from="app_core" data-edge-to="domain_core" data-edge-label="领域规则与模型" data-edge-key="6" data-edge-id="app-to-domain">
-          <rect x="366.79999999999995" y="427" width="77.2" height="14" rx="3" class="c-mask"/>
-          <text x="405.4" y="437" class="t-edge-default" font-size="9.5" font-weight="500" text-anchor="middle">领域规则与模型</text>
+        <g data-edge-from="app_core" data-edge-to="domain_core" data-edge-label="存储 / 平台 / Agent" data-edge-key="6" data-edge-id="app-to-domain">
+          <rect x="357.8" y="427" width="95.2" height="14" rx="3" class="c-mask"/>
+          <text x="405.4" y="437" class="t-edge-default" font-size="9.2" font-weight="500" text-anchor="middle">存储 / 平台 / Agent</text>
         </g>
-        <g data-edge-from="app_core" data-edge-to="infra_transports" data-edge-label="会话 / 文件 / 运维端口" data-edge-key="7" data-edge-id="app-to-transports">
-          <rect x="232.2" y="418.55" width="115.6" height="14" rx="3" class="c-mask"/>
-          <text x="290" y="428.55" class="t-edge-emphasis" font-size="9" font-weight="500" text-anchor="middle">会话 / 文件 / 运维端口</text>
+        <g data-edge-from="app_core" data-edge-to="infra_transports" data-edge-label="会话 / 文件 / 运维 / RDP" data-edge-key="7" data-edge-id="app-to-transports">
+          <rect x="230.2" y="418.55" width="119.6" height="14" rx="3" class="c-mask"/>
+          <text x="290" y="428.55" class="t-edge-emphasis" font-size="8.8" font-weight="500" text-anchor="middle">会话 / 文件 / 运维 / RDP</text>
         </g>
         <g data-edge-from="app_core" data-edge-to="plugin_supervisor" data-edge-label="插件运行时端口" data-edge-key="8" data-edge-id="app-to-plugins">
           <rect x="566.4" y="414" width="77.2" height="14" rx="3" class="c-mask"/>
@@ -1435,9 +1435,9 @@ opened. The complete license is preserved in
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)">
-          <rect data-graph-role="structural-frame-label-mask" x="138" y="154" width="258.4" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="142" y="167" class="t-cloud" font-size="9" font-weight="600">Kerminal 核心进程 (Rust 模块化单体 · 7 Crates)</text>
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="region" data-composition-frame-label="Kerminal 垂直子系统模块化单体 · 14 Crates">
+          <rect data-graph-role="structural-frame-label-mask" x="138" y="154" width="230" height="16" rx="3" class="c-mask"/>
+          <text data-boundary-label="" x="142" y="167" class="t-cloud" font-size="9" font-weight="600">Kerminal 垂直子系统模块化单体 · 14 Crates</text>
         </g>
 
         <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="security-group" data-composition-frame-label="本地数据根 (~/.kerminal · .storage.lock)">

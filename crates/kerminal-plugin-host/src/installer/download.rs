@@ -763,7 +763,7 @@ async fn ensure_single_link(file: &tokio::fs::File, metadata: &std::fs::Metadata
         // Reuse the unified handle-level hard link check for `layout::is_single_link_handle`, to
         // avoid duplicates and ensure non-blocking responses during single Win32 synchronization
         // queries, with nanosecond-level response times.
-        crate::layout::is_single_link_handle(file).unwrap_or(false)
+        kerminal_storage::plugin_store::layout::is_single_link_handle(file).unwrap_or(false)
     }
     #[cfg(not(any(unix, windows)))]
     {

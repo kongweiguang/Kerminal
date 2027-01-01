@@ -20,7 +20,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::layout;
+use kerminal_storage::plugin_store::layout;
 use kerminal_storage::storage::{
     AtomicCommitError, CommitMode, StorageCoordinator, commit_staged_file,
 };

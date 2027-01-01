@@ -75,8 +75,7 @@ mod settings_acceptance;
 mod startup_coordinator;
 mod update_configuration;
 
-pub(crate) use kerminal_session::session_logs::runtime as session_log_runtime;
-pub(crate) use kerminal_storage::{bootstrap, config_root, logging, runtime};
+use kerminal_storage::{bootstrap, config_root, logging};
 
 use std::{
     cell::RefCell,
@@ -122,7 +121,6 @@ use tokio::{
 };
 
 use crate::composition::DesktopComposition;
-use crate::config_root::ConfigRoot;
 use crate::external_activation::{
     ActivationQueueSender, ActivationRequest, activation_from_os, activation_queue, encode_message,
 };
@@ -132,7 +130,6 @@ use crate::host_coordinator::{
     HostCommand, HostCoordinator, HostCoordinatorSender, HostResponse, PrimaryListener,
     UpdateHostAction,
 };
-use crate::runtime::ApplicationRuntime;
 use crate::startup_coordinator::{
     DesktopStartupCoordinator, DesktopStartupPhase, RecoveryOpenError, RecoveryWindow,
     StartupContext, busy_state_for, localized_app_error, open_directory_in_background,
@@ -143,6 +140,8 @@ use crate::startup_coordinator::{
 use gpui_kit::{
     KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, NoAction, OsAction, SystemMenuType,
 };
+use kerminal_storage::config_root::ConfigRoot;
+use kerminal_storage::runtime::ApplicationRuntime;
 
 const APPLICATION_ID: &str = "io.github.kongweiguang.kerminal";
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(12);
@@ -797,17 +796,18 @@ fn startup_requires_builtin_plugins(context: &StartupContext, safe_mode: bool) -
     if safe_mode {
         return Ok(true);
     }
-    let inspection = match kerminal_plugin_host::inspection::inspect(context.root.as_path()) {
-        Ok(inspection) => inspection,
-        Err(error) => {
-            tracing::warn!(
-                event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
-                code = error.public_code().as_str(),
-                "插件启动模式检查失败，本次仅启动内置能力"
-            );
-            return Ok(true);
-        }
-    };
+    let inspection =
+        match kerminal_storage::plugin_store::inspection::inspect(context.root.as_path()) {
+            Ok(inspection) => inspection,
+            Err(error) => {
+                tracing::warn!(
+                    event = "PLUGIN_STARTUP_BUILTIN_FALLBACK",
+                    code = error.public_code().as_str(),
+                    "插件启动模式检查失败，本次仅启动内置能力"
+                );
+                return Ok(true);
+            }
+        };
     if inspection.requires_builtin_only() {
         return Ok(true);
     }

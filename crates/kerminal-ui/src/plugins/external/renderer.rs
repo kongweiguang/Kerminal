@@ -1342,7 +1342,7 @@ impl Render for NativeRenderer {
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let locale = gpui_kit::component::locale().to_string();
+        let locale = crate::locale::current_locale_tag();
         if self.locale != locale {
             self.locale = locale.clone();
             self.projection.set_locale(locale);

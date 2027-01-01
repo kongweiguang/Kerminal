@@ -26,7 +26,8 @@ use kerminal_ui::{RootView, SettingsAcceptanceState};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::{composition::DesktopComposition, runtime::ApplicationRuntime};
+use crate::composition::DesktopComposition;
+use kerminal_storage::runtime::ApplicationRuntime;
 
 #[path = "settings_acceptance/app_theme.rs"]
 mod app_theme;

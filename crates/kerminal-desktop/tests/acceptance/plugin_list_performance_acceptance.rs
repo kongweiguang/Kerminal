@@ -2,10 +2,8 @@
 //! @author kongweiguang
 
 use crate::{
-    bootstrap,
     composition::DesktopComposition,
     plugins::{arguments::PluginStartupOptions, startup::StartupPlugins},
-    runtime::ApplicationRuntime,
 };
 use gpui::{Bounds, WindowBounds, px, size};
 use gpui_kit::{
@@ -15,6 +13,7 @@ use gpui_kit::{
 };
 use kerminal_core::model::identity::TabId;
 use kerminal_core::preferences::ThemeMode;
+use kerminal_storage::{bootstrap, runtime::ApplicationRuntime};
 use kerminal_ui::{
     AppServices, QuitIntent, RootView, RootViewEvent,
     acceptance_metrics::{FrameMetricsEnvironment, RendererKind, capture_window_frame_metrics},

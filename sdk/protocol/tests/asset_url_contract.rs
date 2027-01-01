@@ -5,7 +5,7 @@
 //! `sdk/cli/tests/asset_url.rs`; when either side adjusts samples, the other side must be updated
 //! in sync, ensuring the parser, installer network adapter, and CLI reach the same conclusion for
 //! the same input. This only covers pure syntax: address classification, DNS, and redirect policy
-//! are handled by `crates/infrastructure/tests/unit/plugin_install_network.rs`.
+//! are handled by `crates/kerminal-plugin-host/tests/unit/plugin_install_network.rs`.
 //!
 //! @author kongweiguang
 

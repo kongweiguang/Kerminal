@@ -10,7 +10,6 @@ use kerminal_core::{
     connections::rdp_session::{RdpClipboardContent, RdpSystemClipboardPort},
 };
 
-pub use kerminal_platform::dropfiles;
 pub mod image;
 #[cfg(windows)]
 mod windows;

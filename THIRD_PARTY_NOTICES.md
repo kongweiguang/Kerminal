@@ -25,7 +25,7 @@
 | 本地 PTY | [portable-pty 0.9.0，上游包记录的 WezTerm revision `f8921727a11b9f8b073e8c24821d72fd41283500`](https://github.com/wezterm/wezterm/tree/f8921727a11b9f8b073e8c24821d72fd41283500/pty) | `vendor/portable-pty` 保留上游 crate 并增加 Windows 原子 Job Object 启动适配；来源及局部改动见 [UPSTREAM.md](vendor/portable-pty/UPSTREAM.md)。 | MIT；保留原 [LICENSE.md](vendor/portable-pty/LICENSE.md)。 |
 | 单实例 listener 生命周期 | [single-application 0.1.1，上游包记录的 revision `f38a3f11e2cc56addca76e70d580dace0b974ec1`](https://github.com/mengyou1024/single-application/tree/f38a3f11e2cc56addca76e70d580dace0b974ec1) | `vendor/single-application` 保留原 crate，为 Tokio primary listener 增加有界连接/128 KiB frame、取消和 deadline-aware join，并新增可返回传输错误的发送 API；消息 JSON framing 未改变。来源与补丁范围见 [VENDOR_SOURCE.md](vendor/single-application/VENDOR_SOURCE.md)。 | MIT；保留上游 [LICENSE](vendor/single-application/LICENSE)。 |
 | 更新 SDK | [cargo-packager-updater 0.2.3，commit `2e71af6d882157e706062b99f978c1723c9c5c64`](https://github.com/crabnebula-dev/cargo-packager/tree/2e71af6d882157e706062b99f978c1723c9c5c64/crates/updater) | `vendor/cargo-packager-updater` 沿用精确发布包，局部修正 Windows NSIS 的 PowerShell 启动参数；保留 SDK 的下载、签验、解包和其它平台实现。来源与边界见 [UPSTREAM_PATCHES.md](vendor/cargo-packager-updater/UPSTREAM_PATCHES.md)。补丁仍在整合验收，不能视作实际升级通过。 | Apache-2.0 OR MIT；保留原 [LICENSE_APACHE-2.0](vendor/cargo-packager-updater/LICENSE_APACHE-2.0) 与 [LICENSE_MIT](vendor/cargo-packager-updater/LICENSE_MIT)。 |
-| Zed terminal 键位映射 | [keys.rs，commit `80f1bb45fa5b8f278a98a6e38a016c2f89c7eb12`](https://github.com/zed-industries/zed/blob/80f1bb45fa5b8f278a98a6e38a016c2f89c7eb12/crates/terminal/src/mappings/keys.rs) | `crates/terminal/src/input.rs` 是本项目独立实现，仅参考传统终端键位行为；没有移植 Zed 的类型、函数或代码片段。该实现另按 Kitty/xterm 协议处理完整键盘模式、IME 与粘贴。 | 被参考的 Zed terminal crate 在该提交的 manifest 标为 GPL-3.0-or-later；其 [LICENSE-GPL](https://github.com/zed-industries/zed/blob/80f1bb45fa5b8f278a98a6e38a016c2f89c7eb12/LICENSE-GPL) 仅作为来源许可证记录。本项目没有复制该 crate 的代码。 |
+| Zed terminal 键位映射 | [keys.rs，commit `80f1bb45fa5b8f278a98a6e38a016c2f89c7eb12`](https://github.com/zed-industries/zed/blob/80f1bb45fa5b8f278a98a6e38a016c2f89c7eb12/crates/terminal/src/mappings/keys.rs) | `crates/kerminal-terminal/src/input.rs` 是本项目独立实现，仅参考传统终端键位行为；没有移植 Zed 的类型、函数或代码片段。该实现另按 Kitty/xterm 协议处理完整键盘模式、IME 与粘贴。 | 被参考的 Zed terminal crate 在该提交的 manifest 标为 GPL-3.0-or-later；其 [LICENSE-GPL](https://github.com/zed-industries/zed/blob/80f1bb45fa5b8f278a98a6e38a016c2f89c7eb12/LICENSE-GPL) 仅作为来源许可证记录。本项目没有复制该 crate 的代码。 |
 | 其他 GPUI 终端项目与 shell-rs | 各上游仓库仅用于产品与实现调研 | 包括调研过的 11 个 GPUI 终端项目；仅作设计参考，不作为依赖，未复制其源码或资源。 | 不产生本项目的源码复用声明。 |
 | 命令规格 TOML | 冻结旧版 Kerminal 基线 `17c5d4be46172ca508f92546bfae5fe5ef477f11` 中的 49 个 `src-tauri/command-specs/v1/**` 文件 | `crates/kerminal-ops/resources/command-specs/v1/**` 是项目维护的命令元数据；旧版与本次基线逐文件一致。条目中的手册、Git 文档等 URL 是信息来源链接，不表示复制了对应上游说明文本。 | 由 Kerminal 项目维护；不是随包带入的上游命令手册或源码。 |
 | MCP 工具目录与 fixture | 同一冻结旧版 Kerminal 基线 `17c5d4be46172ca508f92546bfae5fe5ef477f11` 的运行态工具契约 | `crates/kerminal-mcp/resources/tool_catalog.json` 与测试 fixture 是 Kerminal 自有版本化契约数据；Agent 配置模板也是本项目编写。它们不含 Codex、Claude、Pi 或其他 Agent 产品的源码/资源。 | 由 Kerminal 项目维护，不是第三方静态资源。 |
@@ -67,7 +67,7 @@
 - [SPDX：Unlicense 标识及正文](https://spdx.org/licenses/Unlicense.html)
 - [GNU：各类许可证及其评论（Unlicense 与 GPL 兼容性）](https://www.gnu.org/licenses/license-list.zh-cn.html)
 
-`crates/infrastructure/src/platform/updater/{metadata,download,runtime,settings}.rs` 调用固定版本 `cargo-packager-updater 0.2.3` 的公开 API。业务适配逻辑由 Kerminal 编写；SDK 原始源码及 Windows 启动补丁单独登记于上表，不混入业务实现。发布包元数据声明 `Apache-2.0 OR MIT`，完整依赖许可证正文由自动报告提供。上游信息见 [crabnebula-dev/cargo-packager](https://github.com/crabnebula-dev/cargo-packager)。
+`crates/kerminal-platform/src/updater/{metadata,download,runtime,settings}.rs` 调用固定版本 `cargo-packager-updater 0.2.3` 的公开 API。业务适配逻辑由 Kerminal 编写；SDK 原始源码及 Windows 启动补丁单独登记于上表，不混入业务实现。发布包元数据声明 `Apache-2.0 OR MIT`，完整依赖许可证正文由自动报告提供。上游信息见 [crabnebula-dev/cargo-packager](https://github.com/crabnebula-dev/cargo-packager)。
 
 ## 锁定依赖许可证报告
 
@@ -77,7 +77,7 @@
 cargo about generate licenses/third-party-dependencies.hbs > licenses/THIRD_PARTY_DEPENDENCIES.html
 ```
 
-报告覆盖 Windows x64、macOS x64/arm64、Linux x64 目标，包含传递依赖与构建依赖，并排除仅用于测试的开发依赖。配置只接受已列入审查的 SPDX 许可证标识；不能解析、未列入允许集或需要例外的依赖必须使生成失败，待检查该锁定版本的原始许可证后再明确处理，禁止为使构建通过而静默放宽。`Unlicense` 是为已核实的 `ksni 0.3.6` 依赖单独纳入；GPL-3.0-or-later 仍只对本工作区自有 crate（8 个产品/构建 crate 及 `kerminal-plugin-protocol`、`kerminal-plugin-sdk`、`kerminal-plugin-cli`）按包名接受。
+报告覆盖 Windows x64、macOS x64/arm64、Linux x64 目标，包含传递依赖与构建依赖，并排除仅用于测试的开发依赖。配置只接受已列入审查的 SPDX 许可证标识；不能解析、未列入允许集或需要例外的依赖必须使生成失败，待检查该锁定版本的原始许可证后再明确处理，禁止为使构建通过而静默放宽。`Unlicense` 是为已核实的 `ksni 0.3.6` 依赖单独纳入；GPL-3.0-or-later 仍只对本工作区自有 crate（14 个产品 crate、`xtask` 及 `kerminal-plugin-protocol`、`kerminal-plugin-sdk`、`kerminal-plugin-cli`）按包名接受。
 
 每份候选安装包都必须携带根目录本说明、生成的 `licenses/THIRD_PARTY_DEPENDENCIES.html`，以及依赖包单独提供且未由 crate 元数据报告覆盖的补充许可文件（当前包括 `licenses/GPUI_KIT_LUCIDE_LICENSE.txt`；Linux 发行包另随附 `licenses/NOTO-CJK-SIL-OFL-1.1.txt`）。当前 worktree 已在私有工具目录安装 `cargo-about 0.9.2` 与 `cargo-packager 0.11.8`，并以 `generate licenses/third-party-dependencies.hbs --config about.toml --workspace --locked --fail` 实际生成报告、验证必需 HTML 标记后原子写回。
 

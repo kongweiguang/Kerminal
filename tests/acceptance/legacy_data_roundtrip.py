@@ -8,7 +8,7 @@
 各阶段用本机 SSH `true` 命令验证 vault 解密；只接受认证失败，若命令执行成功则验收失败。
 探针仅连接私有 loopback sshd，不依赖公网或真实账号。
 
-静态 vault 契约测试仍由 crates/infrastructure/tests/vault.rs 负责；本流程不复制
+静态 vault 契约测试仍由 crates/kerminal-storage/tests/vault.rs 负责；本流程不复制
 tests/fixtures/vault，而由 v0.3.45 实际创建文件，再由 GPUI 与旧版进程交替读取。
 
 推荐顺序（每次只运行一个 Kerminal 实例；launch 所在终端会一直占用，阶段命令从另一终端运行）：
@@ -30,7 +30,7 @@ tests/fixtures/vault，而由 v0.3.45 实际创建文件，再由 GPUI 与旧版
 旧版来源：src-tauri/src/paths.rs 的 KERMINAL_CONFIG_ROOT；
 src-tauri/src/services/mcp_streamable_http_server.rs 的 loopback /mcp endpoint；
 src-tauri/src/app_tray.rs 与 src-tauri/src/lib.rs 的退出/托盘生命周期。
-新版来源：crates/kerminal-desktop/src/config_root.rs、main.rs 与 composition.rs。
+新版来源：crates/kerminal-storage/src/config_root.rs、crates/kerminal-desktop/src/main.rs 与 composition.rs。
 旧版必须使用官方 v0.3.45 Linux AppImage（基线 commit
 `17c5d4be46172ca508f92546bfae5fe5ef477f11`，SHA-256
 `0185f18d8361386580d0c1c9b1b1d7f4d469f94f701ff340ab258d5caac72d09`）；当前准备目录保留

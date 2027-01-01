@@ -11,7 +11,3 @@ pub mod notification;
 pub mod tray;
 pub mod updater;
 pub mod window_state;
-
-pub use kerminal_storage::os_env::{
-    appimage, default_shell, local_shells, parent_exit, rdp_client,
-};

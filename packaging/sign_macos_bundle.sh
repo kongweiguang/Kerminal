@@ -17,7 +17,7 @@ for name in kerminal-plugin kerminal-mcp kerminal; do
   codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$executable"
   codesign --verify --strict --verbose=2 "$executable"
 done
-# The migration helper is also a Mach-O inside the app bundle; do not rely on --deep signing to find it for us.
+# Sign any additional Mach-O binaries inside Contents/Resources explicitly instead of relying on --deep discovery.
 while IFS= read -r -d '' executable; do
   if file "$executable" | grep -q 'Mach-O'; then
     codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$executable"

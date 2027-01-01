@@ -24,4 +24,4 @@
      channel, drops any unsent pending data per GHSA-m6v5-wqxv-mffh, and replies with
      `CHANNEL_CLOSE` only if `!local_close_sent`).
    - Verification:
-     - `cargo test -p kerminal-infrastructure --test ssh_connections`
+     - `cargo test -p kerminal-session --test ssh_connections`

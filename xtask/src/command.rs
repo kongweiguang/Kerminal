@@ -402,7 +402,7 @@ fn prepare_packager_config(
 }
 
 /// Writes the Cargo package name explicitly, avoiding cargo-packager probing the package name from the temp config file path.
-/// The migration helper is added as a package resource only from this target's release directory; when missing, refuse to fall back to PATH or an old package.
+/// Target-specific binaries are referenced only from this target's release directory; when missing, refuse to fall back to PATH or an old package.
 ///
 /// @author kongweiguang
 pub(super) fn prepare_packager_config_at(

@@ -1642,7 +1642,7 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
             cx.notify();
         });
     });
-    let original_locale = gpui_kit::component::locale().to_string();
+    let original_language = crate::locale::current_language();
     // Both Chinese and English versions have been verified. The English phrase “Check recovery
     // metadata” is longer, which makes it easier for the metadata to be displayed within the narrow
     // column boundaries or beyond the edges of the window. 240px represents the starting point of
@@ -1784,7 +1784,11 @@ fn history_title_keeps_readable_width_in_narrow_rem_scaled_rows(app: &mut TestAp
             draw(visual);
         }
     }
-    gpui_kit::component::set_locale(&original_locale);
+    let restore_pref = match original_language {
+        crate::locale::UiLanguage::ZhCn => InterfaceLanguage::ZhCn,
+        crate::locale::UiLanguage::EnUs => InterfaceLanguage::EnUs,
+    };
+    crate::locale::apply_interface_language(restore_pref, "");
     // The completion marker is only output after all assertions are passed. The parent use case thus distinguishes between "actual execution" and "filtered to empty".
     println!("{}", LOCALE_LAYOUT_CHILD_MARKER);
 }

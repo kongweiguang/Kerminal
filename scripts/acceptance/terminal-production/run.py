@@ -379,7 +379,7 @@ def run_session_runtime(
     ):
         raise AcceptanceFailure(
             "预构建 session-acceptance runner 缺失；请先运行 "
-            "cargo build --locked --release -p kerminal-infrastructure --example session-acceptance"
+            "cargo build --locked --release -p kerminal-session --example session-acceptance"
         )
     try:
         provenance = verify_runner_provenance(root, runner_executable)

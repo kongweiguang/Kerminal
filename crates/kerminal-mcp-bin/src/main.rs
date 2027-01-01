@@ -226,7 +226,7 @@ fn load_headless_plugins(
     storage: StorageCoordinator,
     locale: &str,
 ) -> AppResult<(plugin_catalogs::PluginCatalogs, Vec<Arc<PreparedPlugin>>)> {
-    let inspection = match kerminal_plugin_host::inspection::inspect(storage.root()) {
+    let inspection = match kerminal_storage::plugin_store::inspection::inspect(storage.root()) {
         Ok(inspection) => inspection,
         Err(error) => {
             // The root gate has already completed before this call; a plugin catalog read failure only disables external capabilities and must not let protected roots pass.

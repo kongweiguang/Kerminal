@@ -863,7 +863,7 @@ fn restart_command_for_paths(
     config_root: Option<&Path>,
 ) -> std::io::Result<Command> {
     #[cfg(target_os = "linux")]
-    if let Some(mut command) = kerminal_platform::appimage::restart_command(
+    if let Some(mut command) = kerminal_storage::os_env::appimage::restart_command(
         executable,
         std::env::var_os("APPIMAGE").as_deref(),
         working_directory,
@@ -871,7 +871,7 @@ fn restart_command_for_paths(
         if let Some(root) = config_root {
             set_restart_config_root(&mut command, root, working_directory);
         } else if let Some(inherited_root) =
-            std::env::var_os(crate::config_root::CONFIG_ROOT_ENV).map(PathBuf::from)
+            std::env::var_os(kerminal_storage::config_root::CONFIG_ROOT_ENV).map(PathBuf::from)
             && inherited_root.is_relative()
         {
             command.env(
@@ -886,7 +886,7 @@ fn restart_command_for_paths(
     if let Some(bundle_path) = macos_app_bundle_path(executable) {
         let config_root = config_root
             .map(|root| root.as_os_str().to_os_string())
-            .or_else(|| std::env::var_os(crate::config_root::CONFIG_ROOT_ENV));
+            .or_else(|| std::env::var_os(kerminal_storage::config_root::CONFIG_ROOT_ENV));
         return macos_bundle_restart_command(
             &bundle_path,
             &arguments,
@@ -911,7 +911,10 @@ fn set_restart_config_root(command: &mut Command, root: &Path, working_directory
     } else {
         working_directory.join(root)
     };
-    command.env(crate::config_root::CONFIG_ROOT_ENV, absolute_root);
+    command.env(
+        kerminal_storage::config_root::CONFIG_ROOT_ENV,
+        absolute_root,
+    );
 }
 
 /// Recognize the standard macOS `<App>.app/Contents/MacOS/<bin>` bundle root from the executable path; return `None` for non-bundle forms.
@@ -955,7 +958,7 @@ fn macos_bundle_restart_command(
         } else {
             working_directory.join(root_path)
         };
-        let mut env_assignment = OsString::from(crate::config_root::CONFIG_ROOT_ENV);
+        let mut env_assignment = OsString::from(kerminal_storage::config_root::CONFIG_ROOT_ENV);
         env_assignment.push("=");
         env_assignment.push(absolute_root.as_os_str());
         command.arg("--env").arg(env_assignment);

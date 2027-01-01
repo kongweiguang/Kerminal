@@ -122,10 +122,7 @@ impl SqliteCommandHistoryRepository {
         }
 
         let (sql, values) = build_batch_preferences_query(&user_ids, &builtin_ids);
-        let _storage_guard = inner
-            .storage
-            .lock()
-            .map_err(|_| AppError::infrastructure("命令数据库存储锁不可用"))?;
+        // Rely on SQLite WAL concurrent reads here, matching history list and suggestion score queries.
         let connection = inner
             .connection
             .lock()

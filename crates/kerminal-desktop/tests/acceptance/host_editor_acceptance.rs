@@ -39,7 +39,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use crate::{composition::DesktopComposition, runtime::ApplicationRuntime};
+use crate::composition::DesktopComposition;
+use kerminal_storage::runtime::ApplicationRuntime;
 
 const ACTION_TIMEOUT: Duration = Duration::from_secs(8);
 const LONG_PROBE_ERROR: &str = "连接测试未能完成：这是隔离验收使用的合成错误，不涉及真实服务器。请检查主机地址、端口、代理与跳板配置，并确认身份认证材料有效。错误详情应在独立弹层中换行显示，长文本不得挤压主机表单、测试按钮或保存按钮；取消、修改参数和重新测试后也不应残留旧结果。";

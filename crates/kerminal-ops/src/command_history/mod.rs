@@ -39,6 +39,7 @@ pub(super) struct SqliteCommandHistoryInner {
     pub storage: StorageCoordinator,
     pub history_inserts_since_prune: AtomicU64,
     pub receipt_inserts_since_prune: AtomicU64,
+    pub feedback_inserts_since_prune: AtomicU64,
 }
 
 /// Before opening an existing database, read-only preflight the version and structure; mismatched databases are rejected before any write or WAL initialization; new databases create tables directly.
@@ -55,10 +56,13 @@ pub(super) fn open_inner(
     let connection = if database_file.try_exists()? {
         let preflight =
             Connection::open_with_flags(&database_file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        // Set busy_timeout before preflight schema reads so concurrent WAL writers do not fail startup with transient SQLITE_BUSY.
+        preflight.busy_timeout(Duration::from_secs(5))?;
         schema::require_current(&preflight)?;
         drop(preflight);
         let connection =
             Connection::open_with_flags(&database_file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        connection.busy_timeout(Duration::from_secs(5))?;
         schema::require_current(&connection)?;
         connection
     } else {
@@ -71,6 +75,7 @@ pub(super) fn open_inner(
         );
         let mut connection =
             Connection::open_with_flags(&database_file, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        connection.busy_timeout(Duration::from_secs(5))?;
         schema::initialize_current(&mut connection)?;
         connection
     };
@@ -81,6 +86,7 @@ pub(super) fn open_inner(
         storage,
         history_inserts_since_prune: AtomicU64::new(0),
         receipt_inserts_since_prune: AtomicU64::new(0),
+        feedback_inserts_since_prune: AtomicU64::new(0),
     }))
 }
 

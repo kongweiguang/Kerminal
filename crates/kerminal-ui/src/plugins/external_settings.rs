@@ -267,10 +267,10 @@ pub(super) fn localized(prepared: &PreparedPlugin, text: &str) -> String {
     else {
         return text.to_owned();
     };
-    let locale = gpui_kit::component::locale();
+    let locale = crate::locale::current_locale_tag();
     prepared
         .localizations
-        .get(&*locale)
+        .get(&locale)
         .and_then(|items| items.get(key))
         .or_else(|| {
             prepared
@@ -346,7 +346,7 @@ impl SettingsForm {
             busy: false,
             dirty: false,
             require_readback: None,
-            locale: gpui_kit::component::locale().to_string(),
+            locale: crate::locale::current_locale_tag(),
             error: None,
         };
         form.init_controls(window, cx);
@@ -738,7 +738,7 @@ impl Render for SettingsForm {
     ///
     /// @author kongweiguang
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let locale = gpui_kit::component::locale().to_string();
+        let locale = crate::locale::current_locale_tag();
         if locale != self.locale {
             self.locale = locale;
             self.refresh_translations(window, cx);

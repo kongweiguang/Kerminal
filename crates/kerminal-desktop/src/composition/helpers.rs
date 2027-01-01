@@ -55,7 +55,7 @@ pub(super) fn normalized_absolute_path(path: &Path) -> Option<PathBuf> {
     } else {
         std::env::current_dir().ok()?.join(path)
     };
-    Some(crate::config_root::normalize_path(&absolute))
+    Some(kerminal_storage::config_root::normalize_path(&absolute))
 }
 
 /// Omit the env var for the default root with no explicit env override; a standalone root or explicit override always carries the current actual root.
@@ -67,7 +67,7 @@ pub(super) fn mcp_config_root_override(
     environment_override: bool,
 ) -> Option<String> {
     let is_default = default_root.is_some_and(|default_root| {
-        crate::config_root::paths_match(configuration_root, default_root)
+        kerminal_storage::config_root::paths_match(configuration_root, default_root)
     });
     if !environment_override && is_default {
         return None;
@@ -84,17 +84,18 @@ pub(super) fn mcp_config_root_override(
 /// @author kongweiguang
 pub(super) fn mcp_stdio_launch_info(configuration_root: &Path) -> Option<McpStdioLaunchInfo> {
     let executable = std::env::current_exe().ok()?;
-    let sibling =
-        crate::config_root::normalize_path(&executable.parent()?.join(if cfg!(windows) {
+    let sibling = kerminal_storage::config_root::normalize_path(&executable.parent()?.join(
+        if cfg!(windows) {
             "kerminal-mcp.exe"
         } else {
             "kerminal-mcp"
-        }));
+        },
+    ));
     let executable_exists = sibling.is_file();
     let command = sibling.to_str()?.to_owned();
-    let environment_override = std::env::var_os(crate::config_root::CONFIG_ROOT_ENV)
+    let environment_override = std::env::var_os(kerminal_storage::config_root::CONFIG_ROOT_ENV)
         .is_some_and(|value| !value.is_empty());
-    let default_root = crate::config_root::ConfigRoot::default_root().ok();
+    let default_root = kerminal_storage::config_root::ConfigRoot::default_root().ok();
     let config_root_override = mcp_config_root_override(
         configuration_root,
         default_root.as_deref(),

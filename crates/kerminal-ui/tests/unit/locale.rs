@@ -31,3 +31,27 @@ fn system_language_uses_platform_locale_prefix() {
         UiLanguage::EnUs
     );
 }
+
+/// Parallel test threads must not observe each other's locale overrides, preventing cross-thread layout races.
+///
+/// @author kongweiguang
+#[test]
+fn apply_interface_language_is_thread_local_in_tests() {
+    let previous = super::current_language();
+    super::apply_interface_language(InterfaceLanguage::EnUs, "en-US");
+    let sibling = std::thread::spawn(|| {
+        super::apply_interface_language(InterfaceLanguage::ZhCn, "zh-CN");
+        super::current_language()
+    })
+    .join()
+    .expect("sibling locale thread should finish cleanly");
+    assert_eq!(sibling, UiLanguage::ZhCn);
+    assert_eq!(super::current_language(), UiLanguage::EnUs);
+    super::apply_interface_language(
+        match previous {
+            UiLanguage::ZhCn => InterfaceLanguage::ZhCn,
+            UiLanguage::EnUs => InterfaceLanguage::EnUs,
+        },
+        "",
+    );
+}

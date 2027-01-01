@@ -2,12 +2,14 @@
 //! @author kongweiguang
 
 use kerminal_core::model::plugins::{PluginId, PluginSource, PluginVersion};
-use kerminal_plugin_host::{
-    boot::{BootPackageError, BootPackageValidator},
-    layout,
-    store::PluginStore,
+use kerminal_storage::{
+    plugin_store::{
+        boot::{BootPackageError, BootPackageValidator},
+        layout,
+        store::PluginStore,
+    },
+    storage::StorageCoordinator,
 };
-use kerminal_storage::storage::StorageCoordinator;
 use std::{fs, path::Path};
 
 struct Validator;
@@ -118,6 +120,6 @@ fn changed_state_rejects_inconsistent_snapshot() {
     let other = PluginStore::new(StorageCoordinator::new(temp.path())).unwrap();
     assert!(matches!(
         store.read_static_plugins(&ConcurrentValidator(other)),
-        Err(kerminal_plugin_host::store::PluginStoreError::Conflict)
+        Err(kerminal_storage::plugin_store::store::PluginStoreError::Conflict)
     ));
 }

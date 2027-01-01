@@ -32,16 +32,18 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{
-    boot::{
-        BootPackageError, BootPackageValidator, ProtocolBootValidator, is_reserved_plugin_entry,
-        probe_manifest,
+use super::catalog::CatalogClient;
+use kerminal_storage::{
+    plugin_store::{
+        boot::{
+            BootPackageError, BootPackageValidator, ProtocolBootValidator,
+            is_reserved_plugin_entry, probe_manifest,
+        },
+        layout::{self, LayoutError},
+        store::{PluginStore, PluginStoreError},
     },
-    catalog::CatalogClient,
-    layout::{self, LayoutError},
-    store::{PluginStore, PluginStoreError},
+    storage::{AtomicCommitError, CommitMode, commit_staged_file},
 };
-use kerminal_storage::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
 /// All entries share the same directory for storing credentials, status information, and settings.
 #[derive(Clone)]
@@ -476,7 +478,7 @@ mod test_hooks {
     pub(in crate::installer) mod after_move {
         use super::registry;
         use super::{AFTER_MOVE, Arc, Path};
-        use crate::layout::LayoutError;
+        use kerminal_storage::plugin_store::layout::LayoutError;
 
         type AfterMoveHook = Box<dyn Fn(&mut Result<(), LayoutError>) + Send + Sync>;
 
@@ -825,7 +827,7 @@ fn inspect_installed_entry(
 /// @author kongweiguang
 fn remove_missing_record(
     store: &PluginStore,
-    expected: &crate::store::PluginStoreSnapshot,
+    expected: &kerminal_storage::plugin_store::store::PluginStoreSnapshot,
     id: &PluginId,
 ) -> AppResult<ExtensionReceipt> {
     if !expected.state.enabled.contains_key(id) && !expected.state.dev_links.contains_key(id) {
@@ -949,11 +951,11 @@ impl PluginPackageStore for PackageInstaller {
                 Ok(IconReference::Builtin) => Some(ExtensionIcon::Builtin(path.to_owned())),
                 Ok(IconReference::PackagePath) if path.to_ascii_lowercase().ends_with(".svg") => {
                     package.files.get(path).and_then(|file| {
-                        super::boot::read_snapshot_file(
+                        kerminal_storage::plugin_store::boot::read_snapshot_file(
                             &directory,
                             path,
                             file.size,
-                            super::boot::MAX_UI_RESOURCE_BYTES,
+                            kerminal_storage::plugin_store::boot::MAX_UI_RESOURCE_BYTES,
                         )
                         .ok()
                         .filter(|bytes| super::catalog::valid_catalog_svg(bytes))

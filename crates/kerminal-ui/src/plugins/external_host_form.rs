@@ -187,7 +187,7 @@ impl ExternalHostFormFactory {
             raw_title,
             title,
             preferred_locale: locale.to_owned(),
-            initial_kit_locale: gpui_kit::component::locale().to_string(),
+            initial_kit_locale: crate::locale::current_locale_tag(),
             schema,
             secrets,
         })
@@ -197,9 +197,9 @@ impl ExternalHostFormFactory {
     ///
     /// @author kongweiguang
     fn active_locale(&self) -> String {
-        let kit_locale = gpui_kit::component::locale();
-        if *kit_locale != self.initial_kit_locale {
-            kit_locale.to_string()
+        let kit_locale = crate::locale::current_locale_tag();
+        if kit_locale != self.initial_kit_locale {
+            kit_locale
         } else {
             self.preferred_locale.clone()
         }
@@ -217,8 +217,8 @@ impl HostFormFactory for ExternalHostFormFactory {
     }
     /// Uses the manifest localized name, avoiding exposure of internal protocol identifiers as labels.
     fn display_name(&self) -> SharedString {
-        let kit_locale = gpui_kit::component::locale();
-        if *kit_locale != self.initial_kit_locale {
+        let kit_locale = crate::locale::current_locale_tag();
+        if kit_locale != self.initial_kit_locale {
             resolve_localized(&self.plugin, &self.raw_title, &kit_locale).into()
         } else {
             self.title.clone().into()
@@ -412,9 +412,9 @@ impl HostFormView {
     ///
     /// @author kongweiguang
     fn active_locale(&self) -> String {
-        let kit_locale = gpui_kit::component::locale();
-        if *kit_locale != self.initial_kit_locale {
-            kit_locale.to_string()
+        let kit_locale = crate::locale::current_locale_tag();
+        if kit_locale != self.initial_kit_locale {
+            kit_locale
         } else {
             self.preferred_locale.clone()
         }
