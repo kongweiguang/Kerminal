@@ -14,10 +14,6 @@ name = "kerminal"
 path = "src/main.rs"
 
 [[bin]]
-name = "kerminal-migrate"
-path = "src/bin/kerminal-migrate.rs"
-
-[[bin]]
 name = "kerminal-mcp"
 path = "src/bin/kerminal-mcp.rs"
 
@@ -59,7 +55,6 @@ tracing_subscriber.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml = { workspace = true, optional = true }
-rfd.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
@@ -68,6 +63,9 @@ rmcp = { workspace = true, features = ["client", "transport-streamable-http-clie
 
 [build-dependencies]
 embed-resource = "=3.0.12"
+
+[target.'cfg(not(windows))'.dependencies]
+rfd.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform_macos = { package = "gpui_platform_macos", path = "../../vendor/gpui_platform_macos", optional = true }

@@ -90,11 +90,6 @@ const LEGACY_WEB_FILENAMES: &[&str] = &[
     "yarn.lock",
 ];
 
-const PINNED_LEGACY_READBACK_COMMIT: &str = "17c5d4be46172ca508f92546bfae5fe5ef477f11";
-const PINNED_LEGACY_READBACK_SCRIPT: &str = "scripts/acceptance/legacy-readback.ps1";
-const PINNED_LEGACY_WORKSPACE_DECODER: &str =
-    "scripts/acceptance/legacy-readback/legacy_workspace_readback.mjs";
-
 /// 读取 Cargo 元数据并验证固定的 DDD 包边界和工具链契约。
 pub fn check(root: &Path) -> CheckResult<()> {
     let output = Command::new("cargo")
@@ -236,7 +231,7 @@ fn validate_workspace_package_set(names: &BTreeSet<String>, violations: &mut Vec
     }
 }
 
-/// 扫描产品输入，同时仅豁免固定 17c 旧版回读脚本实际调用的 workspace decoder。
+/// 扫描产品输入，拒绝任何遗留 Tauri/React 或旧 Web 前端构建入口回流。
 fn validate_legacy_web_inputs(root: &Path, violations: &mut Vec<String>) {
     for legacy_path in [
         "src",
@@ -257,42 +252,11 @@ fn validate_legacy_web_inputs(root: &Path, violations: &mut Vec<String>) {
         return;
     }
     for candidate in candidates {
-        if is_pinned_legacy_workspace_decoder(root, &candidate) {
-            continue;
-        }
         violations.push(format!(
             "legacy web build input remains: {}",
             candidate.strip_prefix(root).unwrap_or(&candidate).display()
         ));
     }
-}
-
-/// 只放行路径、冻结基线和调用关系均匹配的旧版回读 decoder，避免豁免扩散到脚本目录。
-fn is_pinned_legacy_workspace_decoder(root: &Path, candidate: &Path) -> bool {
-    let Some(relative) = candidate.strip_prefix(root).ok() else {
-        return false;
-    };
-    if relative != Path::new(PINNED_LEGACY_WORKSPACE_DECODER) {
-        return false;
-    }
-
-    let Ok(helper) = fs::read_to_string(candidate) else {
-        return false;
-    };
-    if !helper.contains("decodeWorkspaceSessionSnapshot")
-        || !helper.contains("assert.equal(source.version, 3")
-        || !helper.contains("decoded.session.activeTabId")
-    {
-        return false;
-    }
-
-    let Ok(runner) = fs::read_to_string(root.join(PINNED_LEGACY_READBACK_SCRIPT)) else {
-        return false;
-    };
-    runner.contains(&format!(
-        "$script:BaselineCommit = '{PINNED_LEGACY_READBACK_COMMIT}'"
-    )) && runner.contains("legacy_workspace_readback.mjs")
-        && runner.contains("& $nodeExe $nodeTest")
 }
 
 /// 旧 Web 前端仍禁止回流；独立 SDK 的脚本与网页属于进程外插件资源。

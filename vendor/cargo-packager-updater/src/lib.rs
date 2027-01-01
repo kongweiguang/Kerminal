@@ -314,18 +314,6 @@ fn is_nsis_install_directory_argument(argument: &str) -> bool {
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case("/D="))
 }
 
-/// 将路径和每个 NSIS 参数分别编码为安全的 PowerShell 字面量。
-///
-/// 无父进程身份时保留原有命令形式；需要等待时由下方扩展 helper 添加前置逻辑。
-// @author kongweiguang
-#[cfg(windows)]
-fn nsis_start_process_script(
-    executable: &std::ffi::OsStr,
-    installer_args: &[&str],
-) -> crate::Result<std::ffi::OsString> {
-    nsis_start_process_script_with_parent_wait(executable, installer_args, None, 0)
-}
-
 /// 构造 NSIS 启动脚本，可选地先等待指定 PID 且创建时间匹配的父进程退出。
 ///
 /// 等待循环仅使用 PowerShell 5.1 支持的单行语句：进程消失、身份不匹配或读取时间失败时

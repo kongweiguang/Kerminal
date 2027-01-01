@@ -344,39 +344,22 @@ fn legacy_web_scan_is_recursive_and_keeps_non_product_assets() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// 固定 17c 回读 harness 可使用旧 workspace decoder，但同目录普通 Web 入口仍须被拒绝。
+/// 移除旧版回读豁免后，脚本目录中的 `.mjs` 文件均须被旧 Web 入口检查拒绝。
 #[test]
-fn legacy_web_scan_allows_only_the_pinned_workspace_decoder_helper() {
+fn legacy_web_scan_rejects_script_mjs_files() {
     let root = fixture_root("legacy-readback-decoder");
     write_fixture(
         &root,
         "scripts/acceptance/legacy-readback/legacy_workspace_readback.mjs",
-        "const decoded = decodeWorkspaceSessionSnapshot(source);\nassert.equal(source.version, 3);\nassert.equal(decoded.session.activeTabId, expected.workspace.activeTabId);\n",
+        "export {};\n",
     );
     write_fixture(
         &root,
         "scripts/acceptance/legacy-readback/ordinary_entry.mjs",
         "export {};\n",
     );
-    write_fixture(
-        &root,
-        "scripts/acceptance/legacy-readback.ps1",
-        "$script:BaselineCommit = '17c5d4be46172ca508f92546bfae5fe5ef477f11'\n$nodeTest = Join-Path $PSScriptRoot 'legacy-readback\\legacy_workspace_readback.mjs'\n& $nodeExe $nodeTest\n",
-    );
 
     let mut violations = Vec::new();
-    validate_legacy_web_inputs(&root, &mut violations);
-
-    assert_eq!(violations.len(), 1);
-    assert!(violations[0].contains("ordinary_entry.mjs"));
-    assert!(!violations[0].contains("legacy_workspace_readback.mjs"));
-
-    write_fixture(
-        &root,
-        "scripts/acceptance/legacy-readback.ps1",
-        "$script:BaselineCommit = 'different-commit'\n$nodeTest = Join-Path $PSScriptRoot 'legacy-readback\\legacy_workspace_readback.mjs'\n& $nodeExe $nodeTest\n",
-    );
-    violations.clear();
     validate_legacy_web_inputs(&root, &mut violations);
 
     assert_eq!(violations.len(), 2);

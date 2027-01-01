@@ -29,18 +29,14 @@ impl Drop for TemporaryPackageRoot {
     }
 }
 
-/// 静态平台配置把两个 wrapper 放入同一资源目录，便于脚本按自身位置找到 Rust helper。
+/// 静态平台配置只随包分发 3 个核心二进制（kerminal / kerminal-plugin / kerminal-mcp），不再打包独立迁移脚本。
 ///
 /// @author kongweiguang
 #[test]
-fn platform_configs_package_migration_wrappers_together() {
+fn platform_configs_exclude_legacy_migration_wrappers() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask crate is under the workspace root");
-    let expected = [
-        ("kerminal-migrate.ps1", "migration/kerminal-migrate.ps1"),
-        ("kerminal-migrate.sh", "migration/kerminal-migrate.sh"),
-    ];
 
     for config_name in [
         "Packager.windows.toml",
@@ -57,77 +53,15 @@ fn platform_configs_package_migration_wrappers_together() {
             .and_then(toml::Value::as_array)
             .expect("platform resource list");
 
-        for (source, target) in expected {
-            assert!(
-                resources.iter().any(|resource| {
-                    resource.get("src").and_then(toml::Value::as_str) == Some(source)
-                        && resource.get("target").and_then(toml::Value::as_str) == Some(target)
-                }),
-                "{config_name} must map {source} to {target}"
-            );
-        }
-    }
-}
-
-/// 每个受支持 target 使用自己的 Rust release helper 文件名，且安装位置与 wrapper 约定一致。
-///
-/// @author kongweiguang
-#[test]
-fn migration_helper_resource_name_matches_target_platform() {
-    let temporary_root = TemporaryPackageRoot::create();
-    let release_directory = temporary_root.0.join("release");
-    fs::create_dir_all(&release_directory).expect("create release fixture directory");
-
-    for (target, binary_name, package_path) in [
-        (
-            "x86_64-pc-windows-msvc",
-            "kerminal-migrate.exe",
-            "migration/kerminal-migrate.exe",
-        ),
-        (
-            "x86_64-unknown-linux-gnu",
-            "kerminal-migrate",
-            "migration/kerminal-migrate",
-        ),
-        (
-            "x86_64-apple-darwin",
-            "kerminal-migrate",
-            "migration/kerminal-migrate",
-        ),
-        (
-            "aarch64-apple-darwin",
-            "kerminal-migrate",
-            "migration/kerminal-migrate",
-        ),
-    ] {
-        fs::write(release_directory.join(binary_name), "fixture helper")
-            .expect("write target helper fixture");
-        let mut config = toml::map::Map::new();
-        config.insert("resources".to_owned(), toml::Value::Array(Vec::new()));
-
-        command::append_migration_helper_resource(&mut config, target, &release_directory)
-            .expect("append target helper resource");
-        let resources = config
-            .get("resources")
-            .and_then(toml::Value::as_array)
-            .expect("helper resource list");
-        assert_eq!(resources.len(), 1);
-        assert_eq!(
-            resources[0].get("src").and_then(toml::Value::as_str),
-            Some(
-                release_directory
-                    .join(binary_name)
-                    .to_str()
-                    .expect("fixture path is UTF-8")
-            )
+        assert!(
+            !resources.iter().any(|resource| {
+                resource
+                    .get("src")
+                    .and_then(toml::Value::as_str)
+                    .is_some_and(|src| src.contains("kerminal-migrate"))
+            }),
+            "{config_name} must not bundle removed kerminal-migrate wrappers"
         );
-        assert_eq!(
-            resources[0].get("target").and_then(toml::Value::as_str),
-            Some(package_path)
-        );
-
-        fs::remove_file(release_directory.join(binary_name))
-            .expect("remove helper before the next target case");
     }
 }
 
@@ -155,28 +89,6 @@ fn macos_targets_select_macos_configuration() {
 #[test]
 fn unsupported_targets_are_rejected() {
     assert!(command::packaging_config("x86_64-pc-windows-gnu").is_err());
-}
-
-/// 打包前必须按显式 target 构建锁定的 release 迁移程序，不能依赖磁盘上残留的 helper。
-///
-/// @author kongweiguang
-#[test]
-fn migration_helper_build_uses_selected_locked_release_binary() {
-    assert_eq!(
-        command::migration_helper_build_arguments("x86_64-pc-windows-msvc").unwrap(),
-        vec![
-            "--locked",
-            "build",
-            "--release",
-            "--package",
-            "kerminal-desktop",
-            "--bin",
-            "kerminal-migrate",
-            "--target",
-            "x86_64-pc-windows-msvc",
-        ]
-    );
-    assert!(command::migration_helper_build_arguments("unsupported-target").is_err());
 }
 
 /// 打包前必须按显式 target 构建锁定的 release stdio MCP 程序，不能遗漏或沿用旧产物。
@@ -802,13 +714,6 @@ fn generated_packager_config_resolves_workspace_inputs_and_target_binary() {
         "Lucide license",
     )
     .expect("write Lucide license fixture");
-    fs::write(
-        root.join("packaging/kerminal-migrate.ps1"),
-        "# PowerShell wrapper",
-    )
-    .expect("write Windows migration wrapper fixture");
-    fs::write(root.join("packaging/kerminal-migrate.sh"), "#!/bin/sh\n")
-        .expect("write Unix migration wrapper fixture");
     let external_target = TemporaryPackageRoot::create();
     let release_directory = external_target.0.join("x86_64-pc-windows-msvc/release");
     fs::create_dir_all(&release_directory).expect("create target release directory");
@@ -825,11 +730,6 @@ fn generated_packager_config_resolves_workspace_inputs_and_target_binary() {
     )
     .expect("write built stdio mcp helper fixture");
     fs::write(
-        release_directory.join("kerminal-migrate.exe"),
-        "migration helper",
-    )
-    .expect("write built migration helper fixture");
-    fs::write(
         root.join("packaging/Packager.windows.toml"),
         r#"
 product-name = "Kerminal"
@@ -839,8 +739,6 @@ resources = [
   { src = "../THIRD_PARTY_NOTICES.md", target = "licenses/THIRD_PARTY_NOTICES.md" },
   { src = "../licenses/THIRD_PARTY_DEPENDENCIES.html", target = "licenses/THIRD_PARTY_DEPENDENCIES.html" },
   { src = "../licenses/GPUI_KIT_LUCIDE_LICENSE.txt", target = "licenses/GPUI_KIT_LUCIDE_LICENSE.txt" },
-  { src = "kerminal-migrate.ps1", target = "migration/kerminal-migrate.ps1" },
-  { src = "kerminal-migrate.sh", target = "migration/kerminal-migrate.sh" },
 ]
 
 [[binaries]]
@@ -973,46 +871,13 @@ role = "viewer"
             .and_then(toml::Value::as_str),
         Some("kerminal")
     );
-    let resources = generated
-        .get("resources")
-        .and_then(toml::Value::as_array)
-        .expect("generated resources");
-    for (target, source) in [
-        (
-            "migration/kerminal-migrate.ps1",
-            "packaging/kerminal-migrate.ps1",
-        ),
-        (
-            "migration/kerminal-migrate.sh",
-            "packaging/kerminal-migrate.sh",
-        ),
-    ] {
-        let resource = resources
-            .iter()
-            .find(|resource| resource.get("target").and_then(toml::Value::as_str) == Some(target))
-            .expect("migration resource mapping");
-        assert_eq!(
-            resource.get("src").and_then(toml::Value::as_str),
-            Some(absolute(source).as_str())
-        );
-    }
-    let helper_resource = resources
-        .iter()
-        .find(|resource| {
-            resource.get("target").and_then(toml::Value::as_str)
-                == Some("migration/kerminal-migrate.exe")
-        })
-        .expect("target migration helper mapping");
     assert_eq!(
-        helper_resource.get("src").and_then(toml::Value::as_str),
-        Some(
-            release_directory
-                .join("kerminal-migrate.exe")
-                .canonicalize()
-                .expect("canonical helper in external target directory")
-                .to_str()
-                .expect("helper path is UTF-8")
-        )
+        generated
+            .get("resources")
+            .and_then(toml::Value::as_array)
+            .map(Vec::len),
+        Some(3),
+        "only the 3 license resources should remain"
     );
     assert_eq!(
         generated
@@ -1094,21 +959,6 @@ role = "viewer"
         "stdio mcp helper",
     )
     .expect("restore stdio mcp helper fixture");
-    fs::remove_file(release_directory.join("kerminal-migrate.exe"))
-        .expect("remove helper fixture for fail-closed check");
-    let error = match command::prepare_packager_config_at(
-        root,
-        "x86_64-pc-windows-msvc",
-        "Packager.windows.toml",
-        &release_directory,
-    ) {
-        Ok(_) => panic!("packaging must reject a missing target helper"),
-        Err(error) => error,
-    };
-    assert!(
-        error.to_string().contains("migration helper is missing"),
-        "missing helper should be diagnosed at its exact release path"
-    );
 }
 
 /// 仅对 macOS 目标上由 hdiutil/create-dmg 引发的瞬时卷锁与挂载失败触发重试，
@@ -1244,20 +1094,15 @@ fn windows_packaging_requires_static_crt_and_rejects_dynamic_vcruntime_imports()
     assert!(command::validate_windows_binary_crt_imports(&invalid_pe).is_err());
 }
 
-/// Windows 发行目录的四个可执行文件都必须通过静态 CRT 校验，任一动态依赖都必须阻止打包。
+/// Windows 发行目录的三个可执行文件都必须通过静态 CRT 校验，任一动态依赖都必须阻止打包。
 ///
 /// @author kongweiguang
 #[test]
-fn windows_release_crt_validation_covers_all_four_executables() {
+fn windows_release_crt_validation_covers_all_three_executables() {
     let temporary_root = TemporaryPackageRoot::create();
     let release_directory = temporary_root.0.join("release");
     fs::create_dir_all(&release_directory).expect("create Windows release fixture directory");
-    let names = [
-        "kerminal.exe",
-        "kerminal-mcp.exe",
-        "kerminal-plugin.exe",
-        "kerminal-migrate.exe",
-    ];
+    let names = ["kerminal.exe", "kerminal-mcp.exe", "kerminal-plugin.exe"];
     let clean = build_minimal_pe64_with_imports(&["KERNEL32.dll", "ntdll.dll"]);
     let dynamic = build_minimal_pe64_with_imports(&["KERNEL32.dll", "VCRUNTIME140.dll"]);
     for name in names {

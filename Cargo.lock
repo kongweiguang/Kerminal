@@ -4983,18 +4983,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ironrdp-echo"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8547c5dc41c32c5fe6abda0d97f97b02bccc0c306b12c9e166016023feec016"
-dependencies = [
- "ironrdp-core",
- "ironrdp-dvc",
- "ironrdp-pdu",
- "tracing",
-]
-
-[[package]]
 name = "ironrdp-egfx"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5635,7 +5623,6 @@ dependencies = [
  "ironrdp-core",
  "ironrdp-displaycontrol",
  "ironrdp-dvc",
- "ironrdp-echo",
  "ironrdp-egfx",
  "ironrdp-egfx-native",
  "ironrdp-graphics",
@@ -5665,7 +5652,6 @@ dependencies = [
  "process-wrap",
  "regex",
  "reqwest 0.13.5",
- "rfd",
  "rusqlite",
  "russh",
  "rustls",

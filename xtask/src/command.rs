@@ -181,25 +181,6 @@ pub(super) fn packaging_config(target: &str) -> Result<&'static str, Box<dyn Err
     }
 }
 
-/// 为所选平台构造迁移 helper 的锁定 release 构建参数。
-/// package 必须先完成此构建，避免把 target 目录中残留的旧 helper 当作本次产物。
-///
-/// @author kongweiguang
-pub(super) fn migration_helper_build_arguments(target: &str) -> Result<Vec<&str>, Box<dyn Error>> {
-    packaging_config(target)?;
-    Ok(vec![
-        "--locked",
-        "build",
-        "--release",
-        "--package",
-        "kerminal-desktop",
-        "--bin",
-        "kerminal-migrate",
-        "--target",
-        target,
-    ])
-}
-
 /// 插件作者工具随应用分发，但保持 SDK 自己的版本；每次打包重建，拒绝旧缓存产物。
 ///
 /// @author kongweiguang
@@ -236,7 +217,7 @@ pub(super) fn mcp_helper_build_arguments(target: &str) -> Result<Vec<&str>, Box<
 }
 
 /// 在 desktop crate 目录用指定平台配置打包，隔离 workspace 虚拟根的包发现行为。
-/// 先构建当前源码和 target 的迁移、插件及 stdio MCP helper，再组装资源，防止打包磁盘旧文件。
+/// 先构建当前源码和 target 的插件及 stdio MCP helper（共 3 个分发二进制），再组装资源，防止打包磁盘旧文件。
 /// 许可证报告仍由锁文件生成；本地候选包不读取或传入签名私钥。
 ///
 /// @author kongweiguang
@@ -244,9 +225,6 @@ pub fn package(root: &Path, target: &str) -> Result<(), Box<dyn Error>> {
     let config = packaging_config(target)?;
     run_package_candidate_collector(root, target, "prepare")?;
     generate_third_party_report(root)?;
-    let helper_build_arguments = migration_helper_build_arguments(target)?;
-    cargo(root, &helper_build_arguments)
-        .map_err(|error| format!("build migration helper for {target}: {error}"))?;
     cargo(root, &plugin_helper_build_arguments(target)?)
         .map_err(|error| format!("build plugin helpers for {target}: {error}"))?;
     cargo(root, &mcp_helper_build_arguments(target)?)
@@ -479,7 +457,6 @@ pub(super) fn prepare_packager_config_at(
     );
 
     absolutize_packager_input_paths(table, &root, config_directory)?;
-    append_migration_helper_resource(table, target, &release_directory)?;
     configure_windows_installer(
         table,
         target,
@@ -546,67 +523,6 @@ pub(super) fn configure_windows_installer(
         "preinstallSection".to_owned(),
         toml::Value::String(section.to_owned()),
     );
-    Ok(())
-}
-
-/// 将当前 target 的 Rust 迁移可执行文件放在 wrapper 同目录，避免运行时从 PATH 选错程序。
-///
-/// 迁移器是独立 console binary，资源映射不改变桌面主程序身份；Windows 保留 `.exe` 后缀，
-/// 其它受支持平台使用无后缀文件名。release 目录允许位于 workspace 外的 CARGO_TARGET_DIR。
-///
-/// @author kongweiguang
-pub(super) fn append_migration_helper_resource(
-    config: &mut toml::map::Map<String, toml::Value>,
-    target: &str,
-    release_directory: &Path,
-) -> Result<(), Box<dyn Error>> {
-    let (binary_name, package_path) = match target {
-        "x86_64-pc-windows-msvc" => ("kerminal-migrate.exe", "migration/kerminal-migrate.exe"),
-        "x86_64-unknown-linux-gnu" | "x86_64-apple-darwin" | "aarch64-apple-darwin" => {
-            ("kerminal-migrate", "migration/kerminal-migrate")
-        }
-        _ => return Err(format!("unsupported migration helper target: {target}").into()),
-    };
-
-    let resources = config
-        .get_mut("resources")
-        .and_then(toml::Value::as_array_mut)
-        .ok_or("packager resources must be an array")?;
-    if resources
-        .iter()
-        .any(|resource| resource.get("target").and_then(toml::Value::as_str) == Some(package_path))
-    {
-        return Err(
-            format!("migration helper resource target already exists: {package_path}").into(),
-        );
-    }
-    validate_relative_package_path(package_path)?;
-
-    let source = release_directory.join(binary_name);
-    let metadata = fs::symlink_metadata(&source).map_err(|error| {
-        format!(
-            "migration helper is missing from this target release directory: {} ({error})",
-            source.display()
-        )
-    })?;
-    if !metadata.file_type().is_file() {
-        return Err(format!(
-            "migration helper must be a regular file: {}",
-            source.display()
-        )
-        .into());
-    }
-
-    let mut resource = toml::map::Map::new();
-    resource.insert(
-        "src".to_owned(),
-        toml::Value::String(path_to_utf8(&source)?.to_owned()),
-    );
-    resource.insert(
-        "target".to_owned(),
-        toml::Value::String(package_path.to_owned()),
-    );
-    resources.push(toml::Value::Table(resource));
     Ok(())
 }
 
@@ -762,19 +678,14 @@ fn validate_packager_binary(
     Ok(())
 }
 
-/// 校验 Windows 发行目录中的全部 4 个可执行文件均未动态链接 VC++ 运行库（如 VCRUNTIME140.dll），
+/// 校验 Windows 发行目录中的全部 3 个可执行文件均未动态链接 VC++ 运行库（如 VCRUNTIME140.dll），
 /// 防止未预装 Visual C++ Redistributable 的全新 Windows 电脑在安装或启动时直接报 0xC0000135。
 ///
 /// @author kongweiguang
 pub(super) fn validate_windows_release_binaries_crt(
     release_directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
-    for binary in [
-        "kerminal.exe",
-        "kerminal-mcp.exe",
-        "kerminal-plugin.exe",
-        "kerminal-migrate.exe",
-    ] {
+    for binary in ["kerminal.exe", "kerminal-mcp.exe", "kerminal-plugin.exe"] {
         validate_windows_binary_crt_imports(&release_directory.join(binary))?;
     }
     Ok(())
