@@ -1,4 +1,4 @@
-//! 供桌面 renderer 与 MCP 分别消费的终端快照模型。
+//! Terminal snapshot model consumed separately by the desktop renderer and MCP.
 //!
 //! @author kongweiguang
 
@@ -8,10 +8,10 @@ use std::sync::Arc;
 use kerminal_domain::identity::SessionId;
 use kerminal_domain::sessions::TerminalSize;
 
-/// 引擎与 UI 快照共享的状态版本；手势起点用它拒绝已经失效的网格坐标。
+/// State version shared by the engine and UI snapshot; gesture starts use it to reject already-invalid grid coordinates.
 pub type OutputRevision = u64;
 
-/// 终端颜色保留调色板语义，避免 UI 把默认前景色固化为 RGB。
+/// Terminal color keeps palette semantics, avoiding the UI solidifying the default foreground into RGB.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum TerminalColor {
     DefaultForeground,
@@ -25,7 +25,7 @@ pub enum TerminalColor {
     Rgb { red: u8, green: u8, blue: u8 },
 }
 
-/// 引擎与 renderer 共用的精确颜色值，避免 ANSI 和 OSC 查询各维护一套常量。
+/// Exact color values shared by the engine and renderer, avoiding ANSI and OSC queries maintaining separate constant sets.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct TerminalRgb {
     pub red: u8,
@@ -33,7 +33,7 @@ pub struct TerminalRgb {
     pub blue: u8,
 }
 
-/// 语义颜色和 xterm 256 色索引的唯一解析表；UI 只负责转换到 GPUI 颜色类型。
+/// The single resolution table for semantic colors and xterm 256-color indices; the UI only converts to GPUI color types.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalPalette {
     pub foreground: TerminalRgb,
@@ -43,12 +43,12 @@ pub struct TerminalPalette {
     pub dim_ansi: [TerminalRgb; 8],
     pub bright_foreground: TerminalRgb,
     pub dim_foreground: TerminalRgb,
-    /// OSC 动态覆盖的 xterm 256 索引；None 时回退到 ANSI/xterm 算法基色。
+    /// xterm 256 indices dynamically overridden by OSC; falls back to the ANSI/xterm algorithm base colors when None.
     indexed_overrides: [Option<TerminalRgb>; 256],
 }
 
 impl Default for TerminalPalette {
-    /// 提供与现有 Kerminal 终端样式兼容的默认前景、背景和 xterm ANSI 调色板。
+    /// Provides the default foreground, background, and xterm ANSI palette compatible with the existing Kerminal terminal style.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -61,7 +61,7 @@ impl Default for TerminalPalette {
 }
 
 impl TerminalRgb {
-    /// 构造跨平台 RGB 值，不将 GPUI 类型引入纯终端模型。
+    /// Constructs a cross-platform RGB value without introducing GPUI types into the pure terminal model.
     ///
     /// @author kongweiguang
     pub const fn new(red: u8, green: u8, blue: u8) -> Self {
@@ -70,7 +70,7 @@ impl TerminalRgb {
 }
 
 impl TerminalPalette {
-    /// 用窗口主题传入的默认色生成同一 ANSI/Dim/Indexed 解析表供绘制和 OSC 回答共享。
+    /// Uses the default colors from the window theme to generate the same ANSI/Dim/Indexed resolution table shared by drawing and OSC answers.
     ///
     /// @author kongweiguang
     pub fn with_defaults(
@@ -99,7 +99,7 @@ impl TerminalPalette {
         Self::from_ansi(foreground, background, cursor, ansi)
     }
 
-    /// 由 renderer 或偏好设置提供完整 ANSI 色组，再统一派生 dim 与语义前景色供 OSC/绘制共用。
+    /// The renderer or preferences provide the full ANSI color set, then dim and semantic foreground colors are uniformly derived for OSC/drawing.
     ///
     /// @author kongweiguang
     pub fn from_ansi(
@@ -123,7 +123,7 @@ impl TerminalPalette {
         }
     }
 
-    /// 将 engine style 的语义颜色解析为真实 RGB，UI 不需要了解 Alacritty enum 序号。
+    /// Resolves the semantic color of an engine style into real RGB; the UI does not need to know Alacritty enum indices.
     ///
     /// @author kongweiguang
     pub fn resolve(&self, color: TerminalColor) -> TerminalRgb {
@@ -140,7 +140,7 @@ impl TerminalPalette {
         }
     }
 
-    /// 在临时有效色盘上覆盖 OSC 编号；engine 每次快照都从用户 base palette 重算，reset 自动恢复主题色。
+    /// Overrides OSC indices on a temporary effective palette; the engine recomputes from the user base palette on every snapshot, and reset automatically restores theme colors.
     ///
     /// @author kongweiguang
     pub(crate) fn apply_named_override(&mut self, index: usize, color: TerminalRgb) -> bool {
@@ -158,7 +158,7 @@ impl TerminalPalette {
         true
     }
 
-    /// 解析 OSC 10/11/12 等 Alacritty NamedColor 查询索引，回用当前同一套语义色。
+    /// Parses OSC 10/11/12 and other Alacritty NamedColor query indices, reusing the same current semantic color set.
     ///
     /// @author kongweiguang
     pub fn named_index(&self, index: usize) -> Option<TerminalRgb> {
@@ -175,7 +175,7 @@ impl TerminalPalette {
         }
     }
 
-    /// 按 xterm 256 色标准解析 ANSI、6×6×6 色立方和灰阶区间。
+    /// Parses ANSI, the 6x6x6 color cube, and the grayscale range per the xterm 256-color standard.
     ///
     /// @author kongweiguang
     fn indexed(&self, index: u8) -> TerminalRgb {
@@ -208,7 +208,7 @@ impl TerminalPalette {
     }
 }
 
-/// 依照终端 dim 语义压低 RGB 强度，不依赖渲染器的透明度合成行为。
+/// Lowers RGB intensity per the terminal dim semantics, not relying on the renderer's alpha compositing behavior.
 ///
 /// @author kongweiguang
 fn dim_rgb(color: TerminalRgb) -> TerminalRgb {
@@ -219,7 +219,7 @@ fn dim_rgb(color: TerminalRgb) -> TerminalRgb {
     )
 }
 
-/// 将前景按比例混合到背景上，保证 DimForeground 有一个稳定的实际颜色。
+/// Blends the foreground onto the background proportionally, ensuring DimForeground has a stable actual color.
 ///
 /// @author kongweiguang
 fn blend_rgb(
@@ -239,7 +239,7 @@ fn blend_rgb(
     )
 }
 
-/// 终端字符样式；使用显式字段跨越 Alacritty 与 GPUI 边界。
+/// Terminal character style; uses explicit fields to cross the Alacritty and GPUI boundary.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub struct TerminalAttributes {
     pub bold: bool,
@@ -251,7 +251,7 @@ pub struct TerminalAttributes {
     pub strikethrough: bool,
 }
 
-/// 终端可表达的下划线样式。
+/// Underline styles the terminal can express.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
 pub enum UnderlineStyle {
     #[default]
@@ -263,7 +263,7 @@ pub enum UnderlineStyle {
     Dashed,
 }
 
-/// 按可绘制的相同属性合并相邻单元格，供 GPUI 一次 shape 多个字形。
+/// Merges adjacent cells with identical drawable attributes, for the GPUI to shape multiple glyphs at once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct TerminalStyle {
     pub foreground: TerminalColor,
@@ -272,37 +272,37 @@ pub struct TerminalStyle {
     pub attributes: TerminalAttributes,
 }
 
-/// OSC 8 超链接标记；URI 由终端内容提供，打开动作仍由 UI 安全策略决定。
+/// OSC 8 hyperlink marker; the URI comes from terminal content, and the open action is still decided by UI security policy.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct TerminalHyperlink {
     pub id: Arc<str>,
     pub uri: Arc<str>,
 }
 
-/// 一行中连续、同样式的可见文本区间。
+/// A contiguous, same-style visible text interval within a row.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalRun {
     pub start_column: u16,
     pub end_column: u16,
     pub text: Arc<str>,
-    /// 把每段 UTF-8 文本精确映射到 Alacritty cell 列，供搜索高亮等功能使用。
+    /// Maps each UTF-8 text segment precisely to Alacritty cell columns, for search highlighting and similar features.
     pub cell_spans: Arc<[TerminalTextCellSpan]>,
     pub style: TerminalStyle,
     pub hyperlink: Option<TerminalHyperlink>,
 }
 
-/// run 文本中的一个 UTF-8 范围及其真实终端列范围，两个 Range 均为半开区间。
+/// A UTF-8 range within the run text and its real terminal column range; both ranges are half-open.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalTextCellSpan {
-    /// 相对所属 `TerminalRun::text` 的字节边界，保证落在 UTF-8 字符边界。
+    /// Byte boundary relative to the owning `TerminalRun::text`, guaranteed to fall on a UTF-8 character boundary.
     pub byte_range: Range<usize>,
-    /// 所属行中的 cell 列边界；宽字字符映射两个列，组合字符沿用基字符列。
+    /// Cell column boundary within the owning row; wide characters map two columns, combining characters keep the base character column.
     pub column_range: Range<u16>,
 }
 
-/// 已合并样式 run 的可见终端行。
+/// A visible terminal row with merged style runs.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalRow {
     pub viewport_row: u16,
@@ -311,7 +311,7 @@ pub struct TerminalRow {
     pub runs: Arc<[TerminalRun]>,
 }
 
-/// 终端行的精确文字坐标证据；省略样式和超链接，避免仅视觉变化使旧手势失效。
+/// Exact text coordinate evidence of a terminal row; omits style and hyperlinks so purely visual changes do not invalidate old gestures.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalRowWitness {
     pub wrapped: bool,
@@ -320,7 +320,7 @@ pub struct TerminalRowWitness {
 }
 
 impl TerminalRow {
-    /// 从当前行已缓存的 runs 生成共享证据，只为正在操作的端点分配，不复制 scrollback。
+    /// Generates shared evidence from the current row's cached runs; allocates only for the endpoint being operated on, not copying scrollback.
     ///
     /// @author kongweiguang
     pub fn witness(&self) -> Arc<TerminalRowWitness> {
@@ -329,10 +329,10 @@ impl TerminalRow {
 }
 
 impl TerminalRowWitness {
-    /// 将样式分段的行 runs 归一成连续文本和绝对 cell span，作为稳定坐标校验依据。
+    /// Normalizes style-segmented row runs into continuous text and absolute cell spans, as the basis for stable coordinate validation.
     ///
-    /// 拼接时重定位每个 byte range，保留 Alacritty 实际列宽与软换行信息；不纳入 style/link，
-    /// 因此主题变化和 run 合并边界不会改变同一行的坐标证据。
+    /// Relocates each byte range when concatenating, keeping Alacritty's actual column width and soft-wrap info; excludes style/link,
+    /// so theme changes and run merge boundaries do not change the coordinate evidence of the same row.
     ///
     /// @author kongweiguang
     pub fn from_runs(wrapped: bool, runs: &[TerminalRun]) -> Self {
@@ -356,7 +356,7 @@ impl TerminalRowWitness {
     }
 }
 
-/// 终端光标形状，visible 为 false 时仍保留位置但不绘制。
+/// Terminal cursor shape; when visible is false the position is kept but not drawn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalCursorShape {
     Block,
@@ -364,39 +364,39 @@ pub enum TerminalCursorShape {
     Beam,
 }
 
-/// 光标 viewport 坐标。
+/// Cursor viewport coordinates.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalCursor {
     pub row: u16,
     pub column: u16,
     pub shape: TerminalCursorShape,
-    /// 自上次 RIS 或 DECSTR 以来是否实际观察到 DECSCUSR；false 时 UI 可用用户默认形状。
+    /// Whether DECSCUSR was actually observed since the last RIS or DECSTR; when false the UI may use the user default shape.
     pub style_from_terminal: bool,
-    /// 是否由 DECSCUSR 或 DEC 私有模式 12 显式指定闪烁；否则使用用户默认值。
+    /// Whether blink was explicitly specified by DECSCUSR or DEC private mode 12; otherwise use the user default.
     pub blink_from_terminal: bool,
-    /// 当前终端协议所要求的闪烁状态；用户关闭闪烁时 UI 保持常亮。
+    /// Blink state required by the current terminal protocol; when the user turns off blink the UI stays solid.
     pub blinking: bool,
     pub visible: bool,
 }
 
-/// 光标所在的终端字符及其真实列宽，供 renderer 按原样反色而不估算 Unicode 宽度。
+/// The terminal character at the cursor and its real column width, for the renderer to invert as-is without estimating Unicode width.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalCursorCell {
-    /// 已包含组合字符的 grapheme 文本；空白单元格显式存为一个空格。
+    /// Grapheme text already including combining characters; a blank cell is explicitly stored as one space.
     pub text: Arc<str>,
-    /// 字符在终端网格中占用的列数，由 Alacritty cell flags 决定。
+    /// Number of columns the character occupies in the terminal grid, decided by Alacritty cell flags.
     pub columns: u8,
-    /// 宽字符尾部 spacer 将此列指向真实 glyph 的起始列。
+    /// A wide-character trailing spacer points this column to the starting column of the real glyph.
     pub start_column: u16,
     pub style: TerminalStyle,
 }
 
-/// 仿真器当前启用的输入协议状态，GPUI 不需要重新解析控制字节。
+/// Input protocol state currently enabled by the emulator; GPUI does not need to reparse control bytes.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct TerminalModes {
-    /// 只标识屏幕切换或终端复位；避免输出和滚动使排队手势无故失效。
+    /// Identifies only screen switches or terminal resets; avoids output and scrolling needlessly invalidating queued gestures.
     pub screen_epoch: u64,
     pub alternate_screen: bool,
     pub application_cursor: bool,
@@ -405,13 +405,13 @@ pub struct TerminalModes {
     pub mouse_tracking: MouseTrackingMode,
     pub sgr_mouse: bool,
     pub focus_reporting: bool,
-    /// Kitty protocol progressive-enhancement flags；各 bit 与协议规范一致。
+    /// Kitty protocol progressive-enhancement flags; each bit matches the protocol spec.
     pub kitty_keyboard_flags: u8,
-    /// ConPTY 下同一备用屏会话已观察到窄鼠标能力协商组合，可按 SGR 恢复纵向滚轮。
+    /// Under ConPTY, the same alternate-screen session has observed the narrow mouse capability negotiation combination, so the vertical wheel can be restored as SGR.
     pub conpty_mouse_recovery: bool,
 }
 
-/// DEC 鼠标跟踪方式；分离模式才能拒绝不受支持的 move/drag 事件。
+/// DEC mouse tracking mode; only separated modes can reject unsupported move/drag events.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -423,14 +423,14 @@ pub enum MouseTrackingMode {
     AnyMotion,
 }
 
-/// 终端网格中的稳定逻辑坐标；line 为含 scrollback 的绝对行号。
+/// Stable logical coordinates in the terminal grid; line is the absolute line number including scrollback.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct TerminalPoint {
     pub line: i64,
     pub column: u16,
 }
 
-/// 选择区域类型。
+/// Selection region type.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalSelectionKind {
     Character,
@@ -439,7 +439,7 @@ pub enum TerminalSelectionKind {
     Word,
 }
 
-/// 鼠标指针在单个终端单元格内的水平半区，供 Alacritty 选择模型区分单元格左右边界。
+/// Horizontal half-cell of the mouse pointer within a single terminal cell, for the Alacritty selection model to distinguish cell left/right boundaries.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -448,7 +448,7 @@ pub enum TerminalSelectionSide {
     Right,
 }
 
-/// 终端文本选择的逻辑端点。
+/// Logical endpoint of a terminal text selection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalSelection {
     pub start: TerminalPoint,
@@ -456,38 +456,38 @@ pub struct TerminalSelection {
     pub kind: TerminalSelectionKind,
 }
 
-/// 描述终端点坐标所属快照的网格与历史偏移，供异步手势在 engine 锁内映射到当前视口。
+/// Describes the grid and history offset of the snapshot the terminal point coordinates belong to, for async gestures to map into the current viewport under the engine lock.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectionViewport {
     pub size: TerminalSize,
     pub scrollback_offset: usize,
-    /// 当前活动 grid 的累计全屏上滚行数；history 满时仍递增。
+    /// Cumulative full-screen scroll-up rows of the current active grid; still increases when history is full.
     pub scroll_origin: u64,
-    /// resize、屏幕切换、部分滚动或历史重置后的坐标代次。
+    /// Coordinate epoch after resize, screen switch, partial scroll, or history reset.
     pub grid_epoch: u64,
-    /// endpoint 所属快照行的精确文字/宽度/wrap 证据；缺失时引擎拒绝猜测坐标。
+    /// Exact text/width/wrap evidence of the snapshot row the endpoint belongs to; when missing the engine refuses to guess coordinates.
     pub endpoint_row_witness: Option<Arc<TerminalRowWitness>>,
-    /// Canvas 指针命中的单元格水平半区；None 表示按包含式单元格端点解释（兼容旧调用路径）。
+    /// Horizontal half-cell of the Canvas pointer hit; None means interpret as an inclusive cell endpoint (legacy call path).
     pub endpoint_side: Option<TerminalSelectionSide>,
 }
 
-/// 搜索命中在终端网格中的坐标范围。
+/// Coordinate range of a search match in the terminal grid.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalSearchMatch {
     pub range: Range<TerminalPoint>,
 }
 
-/// 快照读取引擎当前视口；显式滚动命令负责改变 viewport，不复制完整 scrollback。
+/// The snapshot reads the engine current viewport; explicit scroll commands change the viewport, without copying the full scrollback.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RenderSnapshotRequest {
-    /// 仅返回该 UI view 自上次提交后的 dirty rows；None 表示首次绘制全视口。
+    /// Returns only the dirty rows of this UI view since the last commit; None means first draw of the whole viewport.
     pub since_revision: Option<OutputRevision>,
 }
 
 impl Default for RenderSnapshotRequest {
-    /// 默认从当前 screen 初次绘制，调用方随后用返回 revision 做增量读取。
+    /// By default draws initially from the current screen; the caller then uses the returned revision for incremental reads.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -497,7 +497,7 @@ impl Default for RenderSnapshotRequest {
     }
 }
 
-/// 可映射到当前活动网格的 prompt 起始行；退出码来自同一命令块的完成标记。
+/// Prompt start line mappable to the current active grid; the exit code comes from the completion marker of the same command block.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -506,7 +506,7 @@ pub struct TerminalPromptMarker {
     pub exit_code: Option<i32>,
 }
 
-/// RenderSnapshot 是 engine 到 UI 的 typed view model，不包含 GPU/GPUI 对象。
+/// RenderSnapshot is the typed view model from engine to UI, containing no GPU/GPUI objects.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -515,38 +515,38 @@ pub struct RenderSnapshot {
     pub revision: OutputRevision,
     pub size: TerminalSize,
     pub scrollback_offset: usize,
-    /// 当前活动 grid 可滚动历史的总行数，同时也是 viewport offset 的最大有效值。
+    /// Total scrollable history rows of the current active grid, also the maximum valid viewport offset.
     pub history_size: usize,
-    /// 当前活动 grid 的累计全屏上滚行数；与历史容量无关，供旧快照点映射。
+    /// Cumulative full-screen scroll-up rows of the current active grid; independent of history capacity, for mapping old snapshot points.
     pub scroll_origin: u64,
-    /// 坐标拓扑变化水位；跨 resize、备用屏切换或不可平移的历史操作后递增。
+    /// Coordinate topology change watermark; increments after resize, alternate-screen switch, or non-translatable history operations.
     pub grid_epoch: u64,
     pub title: Option<Arc<str>>,
-    /// 同一 engine 最近收到的合法 OSC7 绝对路径；无通知或重连后为 None，不能当作路由主机。
+    /// The last valid OSC7 absolute path received by the same engine; None when there is no notification or after reconnect, and cannot be treated as a routing host.
     pub current_working_directory: Option<Arc<str>>,
     pub cursor: TerminalCursor,
     pub cursor_cell: Option<TerminalCursorCell>,
     pub modes: TerminalModes,
     pub palette: TerminalPalette,
     pub rows: Arc<[TerminalRow]>,
-    /// 坐标与 `rows` 共用当前 grid 和 scroll origin；被裁剪或失效的标记不会返回。
+    /// Coordinates and `rows` share the current grid and scroll origin; trimmed or invalid markers are not returned.
     pub prompt_markers: Arc<[TerminalPromptMarker]>,
     pub dirty_rows: Arc<[u16]>,
     pub selection: Option<TerminalSelection>,
     pub search_matches: Arc<[TerminalSearchMatch]>,
 }
 
-/// 请求明确指定文本快照窗口与上限，MCP 无需推断 render rows 的解码方式。
+/// The request explicitly specifies the text snapshot window and limit, so MCP need not infer how to decode render rows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PlainTextSnapshotRequest {
     pub include_scrollback: bool,
     pub max_lines: usize,
-    /// 可选 UTF-8 输出字节上限；限制 MCP 大响应内存，不切断终端底层数据流。
+    /// Optional UTF-8 output byte limit; bounds memory for large MCP responses without cutting the underlying terminal data stream.
     pub max_bytes: Option<usize>,
 }
 
 impl Default for PlainTextSnapshotRequest {
-    /// 以屏幕文本作为安全默认值，MCP 必须显式选择是否包含 scrollback。
+    /// Uses screen text as a safe default; MCP must explicitly choose whether to include scrollback.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -558,7 +558,7 @@ impl Default for PlainTextSnapshotRequest {
     }
 }
 
-/// MCP/自动化消费的纯文本结果，明确给出窗口和是否截断。
+/// Plain-text result consumed by MCP/automation, explicitly giving the window and whether truncated.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -571,7 +571,7 @@ pub struct PlainTextSnapshot {
     pub truncated: bool,
 }
 
-/// 终端搜索选项。
+/// Terminal search options.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalSearchRequest {
     pub query: String,
@@ -581,18 +581,18 @@ pub struct TerminalSearchRequest {
     pub max_matches: usize,
 }
 
-/// 搜索结果及当前选中的命中位置。
+/// Search results and the currently selected match position.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TerminalSearchResult {
     pub matches: Arc<[TerminalSearchMatch]>,
     pub selected_match: Option<usize>,
     pub truncated: bool,
-    /// 仅供桌面视图把已提交命中投影到后续快照；MCP 适配不得暴露此内部证据。
+    /// Only for the desktop view to project committed matches into later snapshots; the MCP adapter must not expose this internal evidence.
     #[doc(hidden)]
     pub projection: Option<Arc<TerminalSearchProjection>>,
 }
 
-/// 搜索时冻结的网格水位及有界逻辑行证据；字段留在 crate 内避免形成外部坐标契约。
+/// Grid watermark and bounded logical line evidence frozen at search time; fields stay within the crate to avoid forming an external coordinate contract.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -606,7 +606,7 @@ pub struct TerminalSearchProjection {
     pub(crate) logical_lines: Arc<[TerminalSearchLogicalLineWitness]>,
 }
 
-/// 一条已命中的完整逻辑行及其原结果序号；多命中共享行证据以限制 scrollback 内存。
+/// A matched complete logical line and its original result index; multiple matches share line evidence to limit scrollback memory.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -615,7 +615,7 @@ pub(crate) struct TerminalSearchLogicalLineWitness {
     pub(crate) matches: Arc<[(usize, TerminalSearchMatch)]>,
 }
 
-/// 搜索时某个物理网格行的绝对坐标与字形、列宽、软换行证据。
+/// Absolute coordinates and glyph, column width, and soft-wrap evidence of a physical grid row at search time.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -625,7 +625,7 @@ pub(crate) struct TerminalSearchRowWitness {
 }
 
 impl TerminalSearchResult {
-    /// 读取当前投影记录的快照代次，供测试和同锁视口滚动核对对齐关系。
+    /// Reads the snapshot epoch recorded by the current projection, for tests and same-lock viewport scrolling to verify alignment.
     ///
     /// @author kongweiguang
     pub fn projection_revision(&self) -> Option<OutputRevision> {
@@ -634,7 +634,7 @@ impl TerminalSearchResult {
             .map(|projection| projection.revision)
     }
 
-    /// 同锁 Reveal 滚动只改变视口偏移而不改写网格内容；仅允许 crate 内由引擎纯滚动入口推进投影代次。
+    /// Same-lock Reveal scrolling only changes the viewport offset without rewriting grid content; only the crate-internal pure-scroll engine entry may advance the projection epoch.
     ///
     /// @author kongweiguang
     pub(crate) fn advance_projection_revision_for_viewport_scroll(
@@ -652,11 +652,11 @@ impl TerminalSearchResult {
         }
     }
 
-    /// 将已提交命中安全投影到当前 viewport，并保留原索引供 UI 继续标识选中项。
+    /// Safely projects committed matches into the current viewport and keeps the original index for the UI to keep marking the selected item.
     ///
-    /// 同代快照直接使用搜索坐标；后续快照按 scroll origin 平移，且要求整条闭合逻辑行的
-    /// 每个物理行仍可见并与搜索时的文字、cell span 和 wrap 证据一致。越过 trim、resize、
-    /// grid epoch 或证据预算的命中会被隐藏，等待用户显式重新搜索，避免猜测或重扫历史。
+    /// Same-epoch snapshots use the search coordinates directly; later snapshots translate by scroll origin, and require every physical row of the whole closed logical line
+    /// to still be visible and consistent with the search-time text, cell span, and wrap evidence. Matches crossing trim, resize,
+    /// grid epoch, or the evidence budget are hidden, waiting for the user to explicitly re-search, avoiding guessing or rescanning history.
     ///
     /// @author kongweiguang
     pub fn project_visible_matches(
@@ -724,7 +724,7 @@ impl TerminalSearchResult {
     }
 }
 
-/// 只接受搜索时已经闭合的逻辑行；尾部 WRAPLINE 仍可能在后续输出中接入新上下文。
+/// Accepts only logical lines already closed at search time; a trailing WRAPLINE may still join new context in subsequent output.
 ///
 /// @author kongweiguang
 fn search_logical_line_is_closed(line: &TerminalSearchLogicalLineWitness) -> bool {
@@ -734,7 +734,7 @@ fn search_logical_line_is_closed(line: &TerminalSearchLogicalLineWitness) -> boo
     !last.witness.wrapped && preceding.iter().all(|row| row.witness.wrapped)
 }
 
-/// 在 viewport 的绝对行坐标中判断半开终端范围是否至少有一个物理行可见。
+/// Determines in the viewport's absolute row coordinates whether at least one physical row of a half-open terminal range is visible.
 ///
 /// @author kongweiguang
 fn search_range_intersects_snapshot(
@@ -751,7 +751,7 @@ fn search_range_intersects_snapshot(
         })
 }
 
-/// 把完整逻辑行映射到新 scroll origin，并拒绝缺行、裁剪、重排或任何 cell 证据变化。
+/// Maps a complete logical line to the new scroll origin, rejecting missing rows, trimming, reordering, or any cell evidence change.
 ///
 /// @author kongweiguang
 fn search_logical_line_matches_snapshot(
@@ -792,9 +792,9 @@ fn search_logical_line_matches_snapshot(
     true
 }
 
-/// 零分配核对快照行 runs 与已冻结行证据是否完全一致（忽略样式与超链接）。
+/// Zero-allocation check that snapshot row runs exactly match the frozen line evidence (ignoring style and hyperlinks).
 ///
-/// 避免 `project_visible_matches` 在每次输出帧为每个可见命中行分配 String、Vec 与 Arc。
+/// Avoids `project_visible_matches` allocating String, Vec, and Arc for every visible matching row on every output frame.
 ///
 /// @author kongweiguang
 fn row_matches_witness(row: &TerminalRow, witness: &TerminalRowWitness) -> bool {
@@ -831,7 +831,7 @@ fn row_matches_witness(row: &TerminalRow, witness: &TerminalRowWitness) -> bool 
     byte_offset == witness_bytes.len() && span_index == witness.cell_spans.len()
 }
 
-/// 通过 snapshot 的 offset 直接定位行，避免每次输出都在线性扫描 viewport 中查找证据。
+/// Locates rows directly through the snapshot offset, avoiding a linear scan of the viewport for evidence on every output.
 ///
 /// @author kongweiguang
 pub(crate) fn snapshot_row_for_absolute_line(
@@ -846,7 +846,7 @@ pub(crate) fn snapshot_row_for_absolute_line(
         .filter(|row| row.absolute_line == absolute_line)
 }
 
-/// 将搜索命中行按选择 anchor 的累计 scroll-origin 公式映射，且不把被裁掉的坐标夹回网格。
+/// Maps search match rows by the selection anchor's cumulative scroll-origin formula, without clamping trimmed coordinates back into the grid.
 ///
 /// @author kongweiguang
 fn map_search_range(
@@ -878,7 +878,7 @@ fn map_search_range(
     Some(start..end)
 }
 
-/// 将任意行按 selection anchor 已验证的 scroll-origin 差值映射到目标网格坐标。
+/// Maps any row to the target grid coordinates by the selection anchor's verified scroll-origin difference.
 ///
 /// @author kongweiguang
 fn map_search_line(line: i64, source_scroll_origin: u64, target_scroll_origin: u64) -> Option<i64> {

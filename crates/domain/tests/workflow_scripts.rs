@@ -2,7 +2,7 @@
 
 use kerminal_domain::commands::{WorkflowStepInput, WorkflowValidationError, validate_workflow};
 
-/// 使用单步骤领域输入验证脚本边界，不通过 UI 或存储层掩盖领域规则。
+/// Uses single-step domain input to verify script boundaries, without masking domain rules through the UI or storage layer.
 fn validate_script(command: &str) -> Result<(), WorkflowValidationError> {
     validate_workflow(
         "脚本测试",
@@ -19,7 +19,7 @@ fn validate_script(command: &str) -> Result<(), WorkflowValidationError> {
     )
 }
 
-/// 多行脚本、单引号、heredoc 与中文都保留为合法工作流输入。
+/// Multiline scripts, single quotes, heredocs, and CJK are all preserved as valid workflow input.
 #[test]
 fn workflow_accepts_multiline_shell_source_without_rewriting() {
     let script = "cat <<'EOF'\n单引号 ' 与双引号 \"\nEOF\nprintf '%s\\n' '重庆'";
@@ -28,7 +28,7 @@ fn workflow_accepts_multiline_shell_source_without_rewriting() {
     assert_eq!(script.lines().count(), 4);
 }
 
-/// 八千个四字节 Unicode scalar 正好达到 32,000 字节边界，不能截断有效脚本。
+/// Eight thousand four-byte Unicode scalars land exactly on the 32,000-byte boundary; valid scripts must not be truncated.
 #[test]
 fn workflow_accepts_exact_character_and_utf8_byte_limits() {
     let script = "😀".repeat(8_000);
@@ -37,7 +37,7 @@ fn workflow_accepts_exact_character_and_utf8_byte_limits() {
     assert_eq!(validate_script(&script), Ok(()));
 }
 
-/// 超过领域字符上限时拒绝整个脚本，防止终端包装时静默裁剪。
+/// Rejects the whole script when it exceeds the domain character limit, preventing silent clipping during terminal wrapping.
 #[test]
 fn workflow_rejects_scripts_over_character_limit() {
     assert_eq!(
@@ -46,7 +46,7 @@ fn workflow_rejects_scripts_over_character_limit() {
     );
 }
 
-/// 不支持的注入控制字符在保存前拒绝，避免运行时无法可靠关联 shell 结果。
+/// Unsupported injection control characters are rejected before saving, avoiding the inability to reliably correlate shell results at runtime.
 #[test]
 fn workflow_rejects_cr_nul_and_escape() {
     for script in ["echo one\recho two", "echo \0", "echo \u{1b}"] {

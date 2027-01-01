@@ -1,11 +1,11 @@
-//! OSC 过滤器的有界内存与跨块 VT 字节契约。
+//! Bounded memory and cross-chunk VT byte contract of the OSC filter.
 //!
 //! @author kongweiguang
 
 use super::{MAX_OSC_BYTES, OscInputFilter};
 use vte::{Parser, Perform};
 
-/// 记录真正到达 VTE 的 OSC 派发和可打印内容，避免仅断言过滤器自身状态。
+/// Records OSC dispatches and printable content that actually reach VTE, avoiding asserting only the filter's own state.
 #[derive(Default)]
 struct Recorder {
     osc: usize,
@@ -13,14 +13,14 @@ struct Recorder {
 }
 
 impl Perform for Recorder {
-    /// 只累计可见字符，便于确认终止符后的正常流恢复。
+    /// Accumulates only visible characters, making it easy to confirm normal stream recovery after the terminator.
     ///
     /// @author kongweiguang
     fn print(&mut self, character: char) {
         self.text.push(character);
     }
 
-    /// 计数任何 OSC 派发，超长序列不能以截断前缀触发宿主操作。
+    /// Counts any OSC dispatch; an overlong sequence must not trigger host actions with a truncated prefix.
     ///
     /// @author kongweiguang
     fn osc_dispatch(&mut self, _params: &[&[u8]], _bell_terminated: bool) {
@@ -28,7 +28,7 @@ impl Perform for Recorder {
     }
 }
 
-/// 不同命令和终止符都必须保持固定缓存，且不能向 VTE 派发截断后的危险前缀。
+/// Different commands and terminators must all keep a fixed cache, and must not dispatch a dangerous truncated prefix to VTE.
 ///
 /// @author kongweiguang
 #[test]
@@ -64,7 +64,7 @@ fn oversized_unterminated_osc_is_bounded_and_never_dispatched() {
     }
 }
 
-/// 载荷恰好达到上限仍可派发，增加一个字节后必须无派发地丢弃。
+/// A payload exactly at the limit is still dispatchable; adding one byte must drop it without dispatch.
 ///
 /// @author kongweiguang
 #[test]
@@ -86,7 +86,7 @@ fn exact_osc_budget_is_accepted_but_one_extra_byte_is_discarded() {
     }
 }
 
-/// VTE 在 ESC 后会保持控制字符和 DEL；过滤器必须同步该状态才能拦住随后出现的 OSC。
+/// VTE keeps control characters and DEL after ESC; the filter must sync that state to catch an OSC that appears afterward.
 ///
 /// @author kongweiguang
 #[test]
@@ -114,7 +114,7 @@ fn escape_intervening_controls_cannot_bypass_the_budget() {
     }
 }
 
-/// 合法序列的每一个分块点都必须重放原始字节，保持 OSC、颜色和 UTF-8 语义。
+/// Every split point of a valid sequence must replay the original bytes, keeping OSC, color, and UTF-8 semantics.
 ///
 /// @author kongweiguang
 #[test]
@@ -128,7 +128,7 @@ fn legal_sequences_preserve_bytes_at_every_chunk_boundary() {
     }
 }
 
-/// 超限后嵌入 ESC、取消字节和伪 OSC 不得提前恢复，只有真实 BEL/ST 可结束隔离。
+/// After over-limit, embedded ESC, cancel bytes, and fake OSC must not recover early; only a real BEL/ST can end isolation.
 ///
 /// @author kongweiguang
 #[test]

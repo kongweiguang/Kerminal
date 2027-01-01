@@ -1,4 +1,4 @@
-//! 连接域模型：描述连接目标与协议能力，不持有任何运行态凭据。
+//! Connection domain model: describes connection targets and protocol capabilities, holding no runtime credentials.
 //!
 //! @author kongweiguang
 
@@ -11,27 +11,27 @@ use std::{
 
 use crate::identity::HostId;
 
-/// 私钥文件路径的共享结构约束：非空、非纯空白且不含控制字符。
+/// Shared structural constraint for a private key file path: non-empty, not purely whitespace, and containing no control characters.
 ///
-/// 配置校验、历史元数据解码、联网前预检和 MCP 更新共用这一入口，避免仅凭 `Some`
-/// 放行空白路径而在真正读取文件时才失败；尚未配置路径时仍由调用方保留 `None` 语义。
+/// Config validation, historical metadata decoding, pre-connection checks, and MCP updates all share this entry point, avoiding relying on `Some`
+/// alone to allow a blank path and only failing when actually reading the file; when no path is configured, the caller still keeps `None` semantics.
 pub fn is_valid_private_key_path_str(value: &str) -> bool {
     !value.trim().is_empty() && !value.chars().any(char::is_control)
 }
 
-/// [`is_valid_private_key_path_str`] 的路径形态封装；非 UTF-8 路径无法稳定写入 TOML。
+/// Path-shape wrapper for [`is_valid_private_key_path_str`]; non-UTF-8 paths cannot be reliably written to TOML.
 pub fn is_valid_private_key_path(path: &Path) -> bool {
     path.to_str().is_some_and(is_valid_private_key_path_str)
 }
 
-/// 新建或导入 SSH 主机未显式配置心跳时采用的默认秒数（30 秒），
-/// 以穿透常见内网 NAT、VPN 与防火墙的 30~60 秒空闲回收边界。
+/// Default seconds (30s) used when a new or imported SSH host does not explicitly configure a keepalive,
+/// chosen to penetrate the 30-60s idle-reclaim boundary of common intranet NAT, VPN, and firewalls.
 pub const DEFAULT_SSH_KEEPALIVE_SECONDS: u16 = 30;
 
-/// 与 [`DEFAULT_SSH_KEEPALIVE_SECONDS`] 对应的毫秒常量，作为全仓默认心跳单一定义源。
+/// Millisecond constant corresponding to [`DEFAULT_SSH_KEEPALIVE_SECONDS`], as the single definition source for the repo-wide default keepalive.
 pub const DEFAULT_SSH_KEEPALIVE_MS: u64 = (DEFAULT_SSH_KEEPALIVE_SECONDS as u64) * 1000;
 
-/// 远程主机协议。SFTP 仍走 SSH transport，但权限边界没有 shell 能力。
+/// Remote host protocol. SFTP still uses the SSH transport, but the permission boundary has no shell capability.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RemoteProtocol {
     Ssh,
@@ -41,7 +41,7 @@ pub enum RemoteProtocol {
     Rdp,
 }
 
-/// 协议对应的可执行能力，供应用层在联网前拒绝越权请求。
+/// Executable capabilities corresponding to a protocol, for the application layer to reject unauthorized requests before connecting.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ConnectionCapabilities {
     pub terminal: bool,
@@ -52,7 +52,7 @@ pub struct ConnectionCapabilities {
 }
 
 impl ConnectionCapabilities {
-    /// 保持纯 SFTP 主机不能被误用作 shell 主机，能力由协议唯一推导。
+    /// Keeps a pure-SFTP host from being misused as a shell host; capabilities are derived uniquely from the protocol.
     pub const fn for_protocol(protocol: RemoteProtocol) -> Self {
         match protocol {
             RemoteProtocol::Ssh => Self {
@@ -87,7 +87,7 @@ impl ConnectionCapabilities {
     }
 }
 
-/// SSH channel 的资源隔离类别；bulk 传输使用独立 channel，避免阻塞交互输入。
+/// Resource isolation class of an SSH channel; bulk transfers use a dedicated channel to avoid blocking interactive input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChannelLane {
     Interactive,
@@ -96,7 +96,7 @@ pub enum ChannelLane {
     Tunnel,
 }
 
-/// 远端 exec 前必须明确平台 shell 方言，避免把结构化参数未经转义拼成命令。
+/// The platform shell dialect must be explicit before a remote exec, avoiding splicing structured arguments into a command without escaping.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RemoteShellDialect {
     Posix,
@@ -105,7 +105,7 @@ pub enum RemoteShellDialect {
     Unknown,
 }
 
-/// 不含认证材料的网络端点。
+/// Network endpoint without authentication material.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostEndpoint {
     pub host: String,
@@ -114,7 +114,7 @@ pub struct HostEndpoint {
 }
 
 impl HostEndpoint {
-    /// 拒绝控制字符与空字段，避免连接标识和协议握手出现歧义。
+    /// Rejects control characters and empty fields, avoiding ambiguity in the connection identifier and protocol handshake.
     pub fn validate(&self) -> Result<(), String> {
         if self.host.trim().is_empty() || self.username.trim().is_empty() || self.port == 0 {
             return Err("host, username and nonzero port are required".to_owned());
@@ -131,12 +131,12 @@ impl HostEndpoint {
     }
 }
 
-/// Vault 引用只用于解析凭据；Debug 有意隐藏引用本身，避免日志暴露 vault 索引。
+/// Vault references are only used to resolve credentials; Debug intentionally hides the reference itself to avoid logs exposing the vault index.
 #[derive(Clone, Eq, PartialEq)]
 pub struct CredentialRef(String);
 
 impl CredentialRef {
-    /// 只接受非空、无控制字符的 opaque 引用，不在领域层解释 vault 格式。
+    /// Accepts only non-empty opaque references without control characters; does not interpret the vault format at the domain layer.
     pub fn new(value: impl Into<String>) -> Result<Self, String> {
         let value = value.into();
         if value.trim().is_empty() || value.chars().any(char::is_control) {
@@ -145,20 +145,20 @@ impl CredentialRef {
         Ok(Self(value))
     }
 
-    /// 返回给 vault adapter 使用的 opaque token；调用方不得将该值写入普通日志。
+    /// Returns the opaque token used by the vault adapter; callers must not write this value to ordinary logs.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
 impl fmt::Debug for CredentialRef {
-    /// 隐藏 vault 索引，防止诊断输出泄露关联关系。
+    /// Hides the vault index, preventing diagnostic output from leaking the association.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("CredentialRef([redacted])")
     }
 }
 
-/// SSH 认证类型与凭据位置；实际秘密只能由 vault/agent adapter 在运行时解析。
+/// SSH authentication type and credential location; the actual secret can only be resolved at runtime by the vault/agent adapter.
 #[derive(Clone, Eq, PartialEq)]
 pub enum SshAuthentication {
     Password {
@@ -170,12 +170,12 @@ pub enum SshAuthentication {
         passphrase: Option<CredentialRef>,
     },
     Agent,
-    /// 显式无认证登录；与 `None` 的未配置/缺凭据语义严格区分。
+    /// Explicit no-auth login; strictly distinguished from the unconfigured/missing-credential semantics of `None`.
     NoAuth,
 }
 
 impl fmt::Debug for SshAuthentication {
-    /// 隐藏私钥路径和所有凭据引用，避免连接 profile 被诊断日志展开。
+    /// Hides the private key path and all credential references, preventing a connection profile from being expanded into diagnostic logs.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Password { .. } => formatter.write_str("Password([redacted])"),
@@ -186,7 +186,7 @@ impl fmt::Debug for SshAuthentication {
     }
 }
 
-/// HTTP CONNECT 或 SOCKS5 代理配置，不内嵌密码。
+/// HTTP CONNECT or SOCKS5 proxy configuration, without an embedded password.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProxyProfile {
     pub protocol: ProxyProtocol,
@@ -200,21 +200,21 @@ pub enum ProxyProtocol {
     Socks5,
 }
 
-/// 一条跳板上的 SSH endpoint 与凭据引用。
+/// SSH endpoint and credential reference on one jump host.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshJumpHost {
     pub endpoint: HostEndpoint,
     pub authentication: SshAuthentication,
 }
 
-/// 显式网络路径，顺序为 proxy → jump_hosts[0..n] → target。
+/// Explicit network path, ordered proxy -> jump_hosts[0..n] -> target.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SshRoute {
     pub proxy: Option<ProxyProfile>,
     pub jump_hosts: Vec<SshJumpHost>,
 }
 
-/// SSH 主机密钥策略作为纯领域契约，配置缺省时保持当前自动信任行为。
+/// SSH host key policy as a pure domain contract; when configuration is absent, keeps the current auto-trust behavior.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SshHostKeyPolicy {
@@ -223,22 +223,22 @@ pub enum SshHostKeyPolicy {
     Strict,
 }
 
-/// 经 repository 解析的连接目标。该值只有配置与引用，不能保存秘密。
+/// Connection target resolved by the repository. This value holds only configuration and references and cannot store secrets.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostConnectionProfile {
     pub host_id: HostId,
     pub protocol: RemoteProtocol,
     pub endpoint: HostEndpoint,
     pub authentication: Option<SshAuthentication>,
-    /// RDP 密码只保留 vault 引用；运行时 launcher 才能短暂解析明文秘密。
+    /// RDP passwords keep only a vault reference; the runtime launcher can briefly resolve the plaintext secret.
     pub rdp_password: Option<CredentialRef>,
     pub route: SshRoute,
     pub shell_dialect: RemoteShellDialect,
     pub connect_timeout_ms: u64,
     pub keepalive_interval_ms: Option<u64>,
-    /// SSH Agent 转发默认关闭；连接适配器按显式策略决定是否启用。
+    /// SSH Agent forwarding is off by default; the connection adapter decides whether to enable it per explicit policy.
     pub forward_agent: bool,
-    /// 主机密钥策略随主机配置传递，缺省兼容既有自动信任行为。
+    /// Host key policy is passed along with the host configuration; absence stays compatible with the existing auto-trust behavior.
     pub host_key_policy: SshHostKeyPolicy,
 }
 

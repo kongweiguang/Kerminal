@@ -1,4 +1,4 @@
-//! 单次有界扫描追踪光标形状来源与 ConPTY 丢失鼠标模式后的窄能力协商信号。
+//! Single bounded scan tracking cursor shape source and the narrow capability negotiation signal after ConPTY loses mouse mode.
 //!
 //! @author kongweiguang
 
@@ -6,9 +6,9 @@ const MAX_CSI_PARAMETERS: usize = 64;
 const MAX_CSI_INTERMEDIATES: usize = 8;
 const MAX_OSC_QUERY_BYTES: usize = 16;
 
-/// 只在同一备用屏会话内累积 Pi 1.10.0 实测会发出的 VT 协商信号；
-/// 显式 1007、显式关闭鼠标、退出备用屏或 RIS 都会撤销恢复资格，
-/// 避免把普通无鼠标全屏工具的滚轮改写成 SGR。
+/// Accumulates VT negotiation signals observed from Pi 1.10.0 only within the same alternate-screen session;
+/// explicit 1007, explicit mouse disable, leaving the alternate screen, or RIS all revoke resume eligibility,
+/// avoiding rewriting the wheel of ordinary mouse-less fullscreen tools to SGR.
 #[derive(Default)]
 struct ConPtyMouseCapability {
     alt_screen: bool,
@@ -21,8 +21,8 @@ struct ConPtyMouseCapability {
 }
 
 impl ConPtyMouseCapability {
-    /// 进入备用屏时开始新一段能力观察，旧会话的协商特征不能泄漏到下一个工具，
-    /// 但主屏阶段显式关闭过的 1007/鼠标仍须保持用户选择。
+    /// Starts a new capability observation when entering the alternate screen; negotiation features of an old session must not leak to the next tool,
+    /// but a 1007/mouse explicitly disabled during the primary screen phase must still keep the user's choice.
     fn enter_alt_screen(&mut self) {
         *self = Self {
             alt_screen: true,
@@ -32,12 +32,12 @@ impl ConPtyMouseCapability {
         };
     }
 
-    /// 退出备用屏或 RIS 同时清掉能力与显式退出标记，下次应用重新协商。
+    /// Leaving the alternate screen or RIS also clears the capability and explicit-exit flags, so the next application renegotiates.
     fn clear(&mut self) {
         *self = Self::default();
     }
 
-    /// 只有完整协商组合且未被显式关闭时才恢复隐藏鼠标滚轮。
+    /// Restores the hidden mouse wheel only when the full negotiation combination is present and it was not explicitly disabled.
     fn recovery_eligible(&self) -> bool {
         self.alt_screen
             && self.bracketed_paste
@@ -48,7 +48,7 @@ impl ConPtyMouseCapability {
             && !self.explicit_mouse_disable
     }
 
-    /// OSC 4 调色板查询是当前 Pi 启动主题协商的稳定可观察特征，限制恢复不代表普遍鼠标能力。
+    /// The OSC 4 palette query is a stable observable feature of the current Pi startup theme negotiation; limiting restore does not mean general mouse capability.
     fn observe_osc(&mut self, payload: &[u8]) {
         if self.alt_screen && is_osc4_palette_query(payload) {
             self.osc4_palette_query = true;
@@ -56,7 +56,7 @@ impl ConPtyMouseCapability {
     }
 }
 
-/// 只接受完整的 `4;<1..=3 digits>;?` 查询形态，颜色回复或普通 OSC 文本不会误匹配。
+/// Accepts only the complete `4;<1..=3 digits>;?` query form; color replies or ordinary OSC text do not match falsely.
 fn is_osc4_palette_query(payload: &[u8]) -> bool {
     let Some(middle) = payload
         .strip_prefix(b"4;")
@@ -80,7 +80,7 @@ enum ScanState {
     ControlStringEscape,
 }
 
-/// 有界扫描 VT 光标序列与窄能力协商，避免文本与 OSC 内容误设输入协议状态。
+/// Bounded scan of VT cursor sequences and narrow capability negotiation, avoiding text and OSC content falsely setting input protocol state.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -99,10 +99,10 @@ pub(crate) struct CursorStyleTracker {
 }
 
 impl CursorStyleTracker {
-    /// 按原始字节顺序跨 PTY 分块识别光标协议及复位；序列缓冲固定有界。
+    /// Recognizes cursor protocol and reset in raw byte order across PTY chunks; the sequence buffer is fixed and bounded.
     ///
-    /// Ground 状态批量跳过不含 ESC 的连续字节以降低大流量扫描开销；
-    /// ControlString 与 Osc 内遵守 ECMA-48 CAN/SUB 取消语义，防止畸形 DCS/OSC 吞掉后续协议追踪。
+    /// In the Ground state, batch-skips consecutive bytes without ESC to reduce scanning cost on high-volume traffic;
+    /// inside ControlString and Osc, follows ECMA-48 CAN/SUB cancellation semantics, preventing malformed DCS/OSC from swallowing subsequent protocol tracking.
     ///
     /// @author kongweiguang
     pub(crate) fn advance(&mut self, bytes: &[u8]) {
@@ -185,35 +185,35 @@ impl CursorStyleTracker {
         }
     }
 
-    /// 暴露终端最近一次 reset 后是否显式设置了 cursor shape。
+    /// Exposes whether a cursor shape was explicitly set after the most recent terminal reset.
     ///
     /// @author kongweiguang
     pub(crate) const fn is_terminal_styled(&self) -> bool {
         self.terminal_styled
     }
 
-    /// 与形状分开追踪 DEC 模式 12；未显式指定闪烁时允许界面使用用户默认值。
+    /// Tracks DEC mode 12 separately from shape; when blink is not explicitly specified, the UI may use the user default.
     ///
     /// @author kongweiguang
     pub(crate) const fn is_terminal_blink_styled(&self) -> bool {
         self.terminal_blink_styled
     }
 
-    /// 暴露当前备用屏会话是否满足 ConPTY 隐藏鼠标滚轮的窄能力协商组合。
+    /// Exposes whether the current alternate-screen session satisfies the ConPTY hidden-mouse-wheel narrow capability negotiation combination.
     ///
     /// @author kongweiguang
     pub(crate) fn conpty_mouse_recovery(&self) -> bool {
         self.conpty_mouse.recovery_eligible()
     }
 
-    /// 屏幕代次只随真实备用屏切换（1049）或 RIS 复位变化，不受普通输出干扰。
+    /// The screen epoch changes only with a real alternate-screen switch (1049) or RIS reset, unaffected by ordinary output.
     ///
     /// @author kongweiguang
     pub(crate) fn screen_epoch(&self) -> u64 {
         self.screen_epoch
     }
 
-    /// 同 session 位重连重建引擎时延续并推进屏幕代次，避免屏幕水印倒退或重复旧事件。
+    /// Reconnecting and rebuilding the engine for the same session continues and advances the screen epoch, avoiding screen watermark regression or duplicate old events.
     ///
     /// @author kongweiguang
     pub(crate) fn restore_screen_epoch_after_reconnect(&mut self, next_epoch: u64) {
@@ -221,7 +221,7 @@ impl CursorStyleTracker {
         self.screen_alt = false;
     }
 
-    /// 初始化一个全新 CSI 候选并清空上次有界参数缓存。
+    /// Initializes a fresh CSI candidate and clears the previous bounded parameter cache.
     ///
     /// @author kongweiguang
     fn begin_csi(&mut self) {
@@ -231,7 +231,7 @@ impl CursorStyleTracker {
         self.state = ScanState::Csi;
     }
 
-    /// 初始化 OSC 观察缓存；超长载荷只标记溢出，不做全文保存。
+    /// Initializes the OSC observation cache; an overlong payload only marks overflow without storing the full text.
     ///
     /// @author kongweiguang
     fn begin_osc(&mut self) {
@@ -240,7 +240,7 @@ impl CursorStyleTracker {
         self.state = ScanState::Osc;
     }
 
-    /// 仅在完整 OSC 终止后判断是否为 OSC 4 调色板查询，避免回复内容误触发能力。
+    /// Decides whether it is an OSC 4 palette query only after a complete OSC terminator, avoiding reply content falsely triggering capability.
     ///
     /// @author kongweiguang
     fn finish_osc(&mut self) {
@@ -251,7 +251,7 @@ impl CursorStyleTracker {
         self.osc_query_overflow = false;
     }
 
-    /// 解析 CSI 参数/中间字节直到 final，交由有界规则判断光标来源与复位。
+    /// Parses CSI parameter/intermediate bytes up to final, letting bounded rules decide the cursor source and reset.
     ///
     /// @author kongweiguang
     fn advance_csi(&mut self, byte: u8, in_intermediate: bool) {
@@ -288,7 +288,7 @@ impl CursorStyleTracker {
         }
     }
 
-    /// 只接受有效光标形态或 DEC 私有模式 12；重置序列恢复用户默认优先级。
+    /// Accepts only a valid cursor shape or DEC private mode 12; reset sequences restore user default priority.
     ///
     /// @author kongweiguang
     fn finish_csi(&mut self, final_byte: u8) {
@@ -330,7 +330,7 @@ impl CursorStyleTracker {
         }
     }
 
-    /// 在已完成的 CSI 上收集窄能力组合与显式退出信号，不为鼠标问题再运行第二个 VT 解析器。
+    /// Collects the narrow capability combination and explicit-exit signal on a completed CSI, without running a second VT parser for the mouse issue.
     ///
     /// @author kongweiguang
     fn observe_input_capability(&mut self, final_byte: u8) {
@@ -361,8 +361,8 @@ impl CursorStyleTracker {
                 continue;
             };
             match (mode, final_byte) {
-                // vte/Alacritty 0.26 仅实现 1049：47/1047 会被当作未知私有模式忽略，
-                // DECRQM 也回报 NotSupported；扫描器不得把它们当作备用屏或协商能力信号。
+                // vte/Alacritty 0.26 implements only 1049: 47/1047 are ignored as unknown private modes,
+                // and DECRQM also reports NotSupported; the scanner must not treat them as alternate-screen or capability negotiation signals.
                 (1049, b'h') => {
                     if !self.screen_alt {
                         self.screen_epoch = self.screen_epoch.wrapping_add(1);

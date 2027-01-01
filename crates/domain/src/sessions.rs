@@ -1,6 +1,6 @@
-//! 终端会话的领域类型。
+//! Domain types for terminal sessions.
 //!
-//! 这里仅描述会话身份、目标、所有者和生命周期，不持有窗口、PTY 或 SSH 资源。
+//! This describes only session identity, target, owner, and lifecycle; it holds no window, PTY, or SSH resources.
 //!
 //! @author kongweiguang
 
@@ -17,10 +17,10 @@ pub mod ssh_command;
 pub use lifecycle::{SessionLifecycleEvent, SessionLifecycleTransitionError};
 pub use ssh_command::SshInitialCommand;
 
-/// 终端单元格与可选像素尺寸。
+/// Terminal cell and optional pixel dimensions.
 ///
 /// @author kongweiguang
-/// 保持列行尺寸为非零值，避免 PTY 和仿真网格在最小化窗口时进入无效状态。
+/// Keeps column/row dimensions non-zero, preventing the PTY and emulation grid from entering an invalid state when the window is minimized.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct TerminalSize {
     columns: u16,
@@ -30,7 +30,7 @@ pub struct TerminalSize {
 }
 
 impl TerminalSize {
-    /// 校验并创建终端尺寸；像素尺寸允许为零，因为部分 PTY transport 不支持像素度量。
+    /// Validates and creates terminal dimensions; pixel dimensions may be zero because some PTY transports do not support pixel metrics.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -50,28 +50,28 @@ impl TerminalSize {
         })
     }
 
-    /// 提供网格列数，供 PTY resize 与终端渲染共享同一尺寸来源。
+    /// Provides the grid column count, so PTY resize and terminal rendering share the same dimension source.
     ///
     /// @author kongweiguang
     pub const fn columns(self) -> u16 {
         self.columns
     }
 
-    /// 提供网格行数，避免调用方绕过非零尺寸校验。
+    /// Provides the grid row count, preventing callers from bypassing the non-zero dimension check.
     ///
     /// @author kongweiguang
     pub const fn rows(self) -> u16 {
         self.rows
     }
 
-    /// 提供像素宽度；零表示 transport 未提供像素精度。
+    /// Provides the pixel width; zero means the transport did not provide pixel precision.
     ///
     /// @author kongweiguang
     pub const fn pixel_width(self) -> u16 {
         self.pixel_width
     }
 
-    /// 提供像素高度；零表示 transport 未提供像素精度。
+    /// Provides the pixel height; zero means the transport did not provide pixel precision.
     ///
     /// @author kongweiguang
     pub const fn pixel_height(self) -> u16 {
@@ -80,7 +80,7 @@ impl TerminalSize {
 }
 
 impl Default for TerminalSize {
-    /// 生成兼容大多数命令行程序的初始网格，避免服务创建时依赖 UI 窗口尺寸。
+    /// Generates an initial grid compatible with most command-line programs, avoiding dependence on the UI window size when the service is created.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -93,12 +93,12 @@ impl Default for TerminalSize {
     }
 }
 
-/// 尺寸无效时返回的轻量领域错误。
+/// Lightweight domain error returned when dimensions are invalid.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalSizeError;
 
 impl fmt::Display for TerminalSizeError {
-    /// 使用稳定短消息表达领域约束，避免把终端实现细节泄露到调用层。
+    /// Uses a stable short message to express the domain constraint, avoiding leaking terminal implementation details to the caller layer.
     ///
     /// @author kongweiguang
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -108,7 +108,7 @@ impl fmt::Display for TerminalSizeError {
 
 impl std::error::Error for TerminalSizeError {}
 
-/// 会话由谁拥有；所有者决定 UI 是否创建 Tab，但不改变终端连接目标。
+/// Who owns the session; the owner decides whether the UI creates a Tab but does not change the terminal connection target.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -119,7 +119,7 @@ pub enum SessionOwner {
     Service { name: String },
 }
 
-/// 本地命令的完整启动参数，避免 Agent、WSL 与 mock CLI 被折叠成隐式 shell 选择。
+/// Full launch arguments for a local command, avoiding collapsing Agent, WSL, and mock CLI into an implicit shell choice.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
@@ -131,7 +131,7 @@ pub struct LocalSessionTarget {
 }
 
 impl fmt::Debug for LocalSessionTarget {
-    /// 环境快照在启动时已解密，诊断只能显示数量，避免上层派生 Debug 意外泄露凭据。
+    /// The environment snapshot is decrypted at launch; diagnostics can only show the count, avoiding upper-layer derived Debug accidentally leaking credentials.
     ///
     /// @author kongweiguang
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -144,26 +144,26 @@ impl fmt::Debug for LocalSessionTarget {
     }
 }
 
-/// SSH 连接目标只保存主机引用和可选命令，不把任何凭据放进会话请求。
+/// An SSH connection target keeps only the host reference and optional command, not putting any credentials into the session request.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshSessionTarget {
     pub host_id: HostId,
-    /// 请求在远端指定工作目录；SSH provider 负责拒绝不可安全表达的路径。
+    /// The request specifies a working directory on the remote; the SSH provider is responsible for rejecting paths that cannot be safely expressed.
     pub working_directory: Option<PathBuf>,
-    /// 初始 shell 文本或结构化程序调用；两种解释语义由单一枚举保持互斥。
+    /// Initial shell text or a structured program invocation; the single enum keeps the two interpretation semantics mutually exclusive.
     pub command: Option<SshInitialCommand>,
 }
 
-/// 预留的 Telnet 传输目标；具体连接与认证由后续基础设施适配器实现。
+/// Reserved Telnet transport target; the concrete connection and authentication are implemented by a later infrastructure adapter.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TelnetSessionTarget {
     pub host: String,
     pub port: u16,
 }
 
-/// 串口数据位；值与常见串口驱动的 5–8 位域一一对应。
+/// Serial data bits; the values correspond one-to-one with the 5-8 bit fields of common serial drivers.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -175,7 +175,7 @@ pub enum SerialDataBits {
     Eight,
 }
 
-/// 串口停止位；不使用浮点数表达 1.5 位，避免跨平台驱动舍入差异。
+/// Serial stop bits; does not use a float to express 1.5 bits, avoiding cross-platform driver rounding differences.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -185,7 +185,7 @@ pub enum SerialStopBits {
     Two,
 }
 
-/// 串口奇偶校验模式。
+/// Serial parity mode.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -196,7 +196,7 @@ pub enum SerialParity {
     Odd,
 }
 
-/// 串口流控模式；Software 表示 XON/XOFF，Hardware 表示 RTS/CTS。
+/// Serial flow control mode; Software means XON/XOFF, Hardware means RTS/CTS.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -207,7 +207,7 @@ pub enum SerialFlowControl {
     Hardware,
 }
 
-/// 串口发送换行方式与平台无关，默认使用单个 LF。
+/// Serial send newline mode is platform-independent, defaulting to a single LF.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SerialLineEnding {
     #[default]
@@ -216,7 +216,7 @@ pub enum SerialLineEnding {
     CrLf,
 }
 
-/// 调试显示与发送选项仅表达用户意图，不持有串口资源或触发实际发送。
+/// Debug display and send options express only user intent, holding no serial resources or triggering actual sending.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SerialDisplayOptions {
     pub hex_view: bool,
@@ -226,14 +226,14 @@ pub struct SerialDisplayOptions {
     pub line_ending: SerialLineEnding,
 }
 
-/// `None` 表示保持原线路状态，避免仅修改一路时意外重置另一路。
+/// `None` means keep the original line state, avoiding accidentally resetting the other line when modifying only one.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SerialLineControl {
     pub dtr: Option<bool>,
     pub rts: Option<bool>,
 }
 
-/// 串口目标与线制配置；保留既有字段语义并显式表达 8N1/无流控等冻结配置。
+/// Serial target and line configuration; preserves existing field semantics and explicitly expresses frozen settings such as 8N1/no flow control.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -247,7 +247,7 @@ pub struct SerialSessionTarget {
 }
 
 impl SerialSessionTarget {
-    /// 按冻结配置创建串口目标：9600 baud、8 data bits、1 stop bit、无校验与无流控。
+    /// Creates a serial target from the frozen configuration: 9600 baud, 8 data bits, 1 stop bit, no parity, and no flow control.
     ///
     /// @author kongweiguang
     pub fn new(device: PathBuf) -> Self {
@@ -262,18 +262,18 @@ impl SerialSessionTarget {
     }
 }
 
-/// 预留的容器 exec 目标；不隐式创建或选择本机 shell。
+/// Reserved container exec target; does not implicitly create or select a local shell.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ContainerSessionTarget {
-    /// 可选远程宿主引用；缺省时由本地容器运行时执行。
+    /// Optional remote host reference; when absent, it is executed by the local container runtime.
     pub host_id: Option<HostId>,
-    /// 运行时类型显式化，避免 Docker 与 Podman 参数被隐式混用。
+    /// The runtime type is made explicit, avoiding implicit mixing of Docker and Podman arguments.
     pub runtime: ContainerRuntime,
     pub container_id: String,
     pub command: Vec<OsString>,
 }
 
-/// 终端 transport 的实际目标，与会话所有者和是否显示 Tab 解耦。
+/// The actual target of the terminal transport, decoupled from session ownership and whether the Tab is shown.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -285,7 +285,7 @@ pub enum SessionTarget {
     Container(ContainerSessionTarget),
 }
 
-/// 进程退出结果；signal 在无法跨平台标准化时保留为可读文本。
+/// Process exit result; signal is kept as readable text when it cannot be standardized across platforms.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SessionExitStatus {
     pub code: Option<i32>,
@@ -293,7 +293,7 @@ pub struct SessionExitStatus {
     pub success: bool,
 }
 
-/// 会话 runtime 的可观察生命周期。
+/// Observable lifecycle of the session runtime.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionLifecycle {
     Starting,
@@ -304,7 +304,7 @@ pub enum SessionLifecycle {
     Failed,
 }
 
-/// 稳定的会话描述；多个视图共享同一 ID，不会因切换 Tab 重建连接。
+/// Stable session description; multiple views share the same ID and do not rebuild the connection when switching Tabs.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]

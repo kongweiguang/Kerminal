@@ -1,4 +1,4 @@
-//! 行缓存回归覆盖：保留完整快照 DTO，同时验证干净 runs 真正跨 revision 复用。
+//! Row cache regression coverage: keeps the complete snapshot DTO while verifying clean runs are truly reused across revisions.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_terminal::snapshot::{
     TerminalRgb, TerminalSearchRequest, TerminalSelection, TerminalSelectionKind,
 };
 
-/// 创建小型真实 VT 网格，让缓存命中和各类失效行为保持可读且确定。
+/// Creates a small real VT grid, keeping cache hits and various invalidation behaviors readable and deterministic.
 ///
 /// @author kongweiguang
 fn engine(columns: u16, rows: u16) -> TerminalEngine {
@@ -20,7 +20,7 @@ fn engine(columns: u16, rows: u16) -> TerminalEngine {
     TerminalEngine::new(SessionId::new(), size, TerminalLimits::default()).expect("bounded engine")
 }
 
-/// 读取每行已合并的 UTF-8 文本，避免测试依赖 UI 字体和渲染器。
+/// Reads the merged UTF-8 text of each row, avoiding tests depending on UI fonts and the renderer.
 ///
 /// @author kongweiguang
 fn row_text(snapshot: &RenderSnapshot, row: usize) -> String {
@@ -34,7 +34,7 @@ fn row_text(snapshot: &RenderSnapshot, row: usize) -> String {
         .to_owned()
 }
 
-/// 验证一次只改一行时，干净行复用原 runs Arc，修改行重新解析并冻结 runs。
+/// Verifies that when only one row changes at a time, clean rows reuse the original runs Arc and modified rows are reparsed and frozen.
 ///
 /// @author kongweiguang
 #[test]
@@ -59,7 +59,7 @@ fn partial_damage_rebuilds_only_the_changed_row_runs() {
     assert!(after.dirty_rows.contains(&1));
 }
 
-/// 验证 cursor-only 更新仍使用 Alacritty 的 damage 行刷新，同时快照光标与屏幕文本保持同步。
+/// Verifies cursor-only updates still use Alacritty's damage row refresh while snapshot cursor and screen text stay in sync.
 ///
 /// @author kongweiguang
 #[test]
@@ -83,7 +83,7 @@ fn cursor_movement_refreshes_cursor_without_changing_screen_text() {
     assert!(after.dirty_rows.contains(&0));
 }
 
-/// 验证 selection/theme/search 元数据变更会照常出现在快照，但不重建独立的 cell runs。
+/// Verifies selection/theme/search metadata changes appear in the snapshot as usual, without rebuilding separate cell runs.
 ///
 /// @author kongweiguang
 #[test]
@@ -121,7 +121,7 @@ fn selection_palette_and_search_keep_cached_cell_runs() {
     assert!(Arc::ptr_eq(&before.rows[0].runs, &after.rows[0].runs));
 }
 
-/// 重复应用相同主题色盘不推进 revision，也不伪造全屏 damage 或重建语义 cell runs。
+/// Repeatedly applying the same theme palette does not advance revision, nor fake full-screen damage or rebuild semantic cell runs.
 ///
 /// @author kongweiguang
 #[test]
@@ -141,7 +141,7 @@ fn identical_palette_does_not_advance_revision_or_damage_rows() {
     assert!(Arc::ptr_eq(&before.rows[0].runs, &after.rows[0].runs));
 }
 
-/// 真正改变主题色仍推进一次 revision 并标记全屏 damage，同时让语义色解析到新 RGB。
+/// Actually changing theme color still advances revision once and marks full-screen damage, while semantic colors resolve to the new RGB.
 ///
 /// @author kongweiguang
 #[test]
@@ -169,7 +169,7 @@ fn changed_palette_advances_revision_damages_all_rows_and_updates_resolved_color
     assert!(Arc::ptr_eq(&before.rows[0].runs, &after.rows[0].runs));
 }
 
-/// 验证 OSC override/reset 与主题切换共享一份有效色盘，cell run 只保存稳定语义色。
+/// Verifies OSC override/reset and theme switching share one effective palette; cell runs keep only stable semantic colors.
 ///
 /// @author kongweiguang
 #[test]
@@ -245,7 +245,7 @@ fn osc_palette_and_theme_changes_keep_effective_colors_consistent() {
     assert_eq!(reset_run.style.foreground, original_style);
 }
 
-/// 验证滚动、resize 与备用屏切换不会把另一 viewport 或 screen 的缓存内容重放出来。
+/// Verifies scrolling, resize, and alternate-screen switching do not replay cached content from another viewport or screen.
 ///
 /// @author kongweiguang
 #[test]
@@ -300,7 +300,7 @@ fn scroll_resize_and_alternate_screen_invalidate_viewport_cache() {
     );
 }
 
-/// 已离开底部的视口在持续输出时保持同一阅读锚点，快照刷新只读引擎当前 offset。
+/// A viewport that has left the bottom keeps the same reading anchor during continuous output; snapshot refresh only reads the engine's current offset.
 ///
 /// @author kongweiguang
 #[test]
@@ -334,7 +334,7 @@ fn scrolled_snapshot_stays_anchored_while_output_continues() {
     );
 }
 
-/// 验证 damage 后宽字符、组合字符和 OSC 8 超链接都从当前 cell 重建，而不是命中旧 runs。
+/// Verifies that after damage, wide characters, combining characters, and OSC 8 hyperlinks are rebuilt from the current cells rather than hitting old runs.
 ///
 /// @author kongweiguang
 #[test]
@@ -366,7 +366,7 @@ fn damaged_wide_combining_and_hyperlink_cells_are_rebuilt() {
     assert!(!Arc::ptr_eq(&before.rows[0].runs, &after.rows[0].runs));
 }
 
-/// 验证稳态 0 脏行快照直接复用冻结的 rows/prompt_markers/dirty_rows Arc，且 `render_snapshot_if_changed` 短路返回 None。
+/// Verifies a steady-state 0-dirty-row snapshot directly reuses the frozen rows/prompt_markers/dirty_rows Arc, and `render_snapshot_if_changed` short-circuits to None.
 ///
 /// @author kongweiguang
 #[test]
@@ -398,7 +398,7 @@ fn steady_state_snapshot_reuses_frozen_arcs_and_short_circuits() {
     assert!(!Arc::ptr_eq(&third.rows[1].runs, &updated.rows[1].runs));
 }
 
-/// 验证空输出不推进 revision 也不作废稳态缓存；畸形 DCS 遇到 CAN/SUB 后恢复协议追踪。
+/// Verifies empty output does not advance revision or invalidate the steady-state cache; a malformed DCS resumes protocol tracking after CAN/SUB.
 ///
 /// @author kongweiguang
 #[test]
@@ -410,21 +410,21 @@ fn empty_output_is_noop_and_malformed_dcs_recovers_on_cancel() {
     assert_eq!(engine.revision(), before.revision);
     assert!(engine.render_snapshot_if_changed(before.revision).is_none());
 
-    // 未闭合 DCS 含 CAN (0x18) 终止后，后续备用屏切换必须被 CursorStyleTracker 正确追踪。
+    // After an unclosed DCS terminates with CAN (0x18), subsequent alternate-screen switches must be correctly tracked by CursorStyleTracker.
     let initial_epoch = engine.input_modes().screen_epoch;
     engine.process_output(b"\x1bPqbroken-dcs\x18\x1b[?1049h");
     assert!(engine.input_modes().alternate_screen);
     assert_ne!(engine.input_modes().screen_epoch, initial_epoch);
 }
 
-/// 验证 O(1) cursor_cell 下标读取能正确回退宽字符尾部 spacer 到左侧基字形。
+/// Verifies O(1) cursor_cell index reading correctly falls back from a wide-character trailing spacer to the left base glyph.
 ///
 /// @author kongweiguang
 #[test]
 fn direct_cursor_cell_handles_wide_char_and_spacer() {
     let mut engine = engine(12, 2);
     engine.process_output("界x".as_bytes());
-    // 移动光标到宽字符“界”的第 2 列（WIDE_CHAR_SPACER，1-based 列 2）。
+    // Moves the cursor to column 2 of the wide character (WIDE_CHAR_SPACER, 1-based column 2).
     engine.process_output(b"\x1b[1;2H");
     let snapshot = engine.render_snapshot(RenderSnapshotRequest::default());
     let cursor_cell = snapshot.cursor_cell.expect("visible cursor cell");
@@ -433,7 +433,7 @@ fn direct_cursor_cell_handles_wide_char_and_spacer() {
     assert_eq!(cursor_cell.start_column, 0);
 }
 
-/// 验证二分 span 表在含宽字符的行上仍能返回准确的 QuickSelect 单元格范围。
+/// Verifies the binary-search span table still returns accurate QuickSelect cell ranges on rows containing wide characters.
 ///
 /// @author kongweiguang
 #[test]
@@ -445,7 +445,7 @@ fn quick_select_maps_wide_prefix_coordinates_accurately() {
         .expect("quick select succeeds");
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].text, "https://example.com/ok");
-    // “中文 ” = 2*2 + 1 = 5 列。
+    // Two wide characters plus a space = 2*2 + 1 = 5 columns.
     assert_eq!(hits[0].range.start.column, 5);
     assert_eq!(
         hits[0].range.end.column,
@@ -453,7 +453,7 @@ fn quick_select_maps_wide_prefix_coordinates_accurately() {
     );
 }
 
-/// 验证拖选手势进入 tombstone 清除选区时会推进 revision 并使 `render_snapshot_if_changed` 返回新快照。
+/// Verifies that when a drag gesture enters the tombstone and clears the selection, it advances revision and makes `render_snapshot_if_changed` return a new snapshot.
 ///
 /// @author kongweiguang
 #[test]
@@ -473,8 +473,8 @@ fn selection_tombstone_advances_revision_and_invalidates_snapshot_cache() {
     assert!(before.selection.is_some());
     assert!(engine.render_snapshot_if_changed(before.revision).is_none());
 
-    // clear_history 会递增 grid_epoch，使后续同 gesture_id 进入 anchor_epoch_stale tombstone 路径；
-    // 先重新制造一次未清除的选区以验证 tombstone 自身会推进 revision 并刷新缓存。
+    // clear_history increments grid_epoch, so a later same gesture_id enters the anchor_epoch_stale tombstone path;
+    // first recreate an uncleared selection to verify the tombstone itself advances revision and refreshes the cache.
     engine.clear_history();
     let after_clear = engine.render_snapshot(RenderSnapshotRequest::default());
     assert!(after_clear.selection.is_none());
@@ -490,7 +490,7 @@ fn selection_tombstone_advances_revision_and_invalidates_snapshot_cache() {
     ));
     let selected = engine.render_snapshot(RenderSnapshotRequest::default());
     assert!(selected.selection.is_some());
-    // 模拟历史裁剪后选区失效但旧手势继续推进：engine 必须清选区并推进 revision。
+    // Simulates history trimming invalidating the selection while the old gesture continues: the engine must clear the selection and advance revision.
     engine.set_scrollback_limit(0);
     engine.process_output(b"line1\r\nline2\r\nline3\r\nline4\r\nline5");
     let after_scroll = engine.render_snapshot(RenderSnapshotRequest::default());
@@ -509,7 +509,7 @@ fn selection_tombstone_advances_revision_and_invalidates_snapshot_cache() {
     assert!(updated.selection.is_none());
 }
 
-/// 验证零历史边界上的显式 `scroll(1)` 仍推进 revision（回执契约），同时复用行缓存避免全屏重建。
+/// Verifies an explicit `scroll(1)` at the zero-history boundary still advances revision (receipt contract), while reusing the row cache to avoid a full-screen rebuild.
 ///
 /// @author kongweiguang
 #[test]

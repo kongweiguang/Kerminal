@@ -1,4 +1,4 @@
-//! 工作流失败重试只接受明确的非零执行结果。
+//! Workflow failure retry accepts only an explicit non-zero execution result.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_domain::commands::{
     WorkflowStepState,
 };
 
-/// 显式重试会复用失败步骤并保留之前步骤记录，不会重跑整条工作流。
+/// Explicit retry reuses the failed step and preserves the previous step records, without rerunning the entire workflow.
 #[test]
 fn retry_resets_only_the_known_failed_step() {
     let workflow = CommandWorkflow {
@@ -37,7 +37,7 @@ fn retry_resets_only_the_known_failed_step() {
     assert_eq!(run.results()[1].exit_code, None);
 }
 
-/// 工作流没有已知非零退出状态时禁止重试，避免把未知结果当作安全失败。
+/// Retry is forbidden when the workflow has no known non-zero exit status, avoiding treating an unknown result as a safe failure.
 #[test]
 fn retry_rejects_non_failed_workflow() {
     let workflow = CommandWorkflow {
@@ -56,7 +56,7 @@ fn retry_rejects_non_failed_workflow() {
     assert!(run.retry_failed_current_step().is_err());
 }
 
-/// 运行中取消保留未知结果，用户不能把未知副作用步骤当作已知失败直接重试。
+/// Cancellation while running preserves an unknown result; the user cannot directly retry an unknown-side-effect step as a known failure.
 #[test]
 fn cancellation_marks_running_step_unknown_and_not_retryable() {
     let workflow = CommandWorkflow {
@@ -80,7 +80,7 @@ fn cancellation_marks_running_step_unknown_and_not_retryable() {
     assert!(run.retry_failed_current_step().is_err());
 }
 
-/// 缺少终端完成证据时产生未知结果，只有带非零退出码的失败才进入显式重试路径。
+/// A missing terminal completion evidence produces an unknown result; only a failure with a non-zero exit code enters the explicit retry path.
 #[test]
 fn unknown_result_cannot_be_retried() {
     let workflow = CommandWorkflow {
@@ -104,7 +104,7 @@ fn unknown_result_cannot_be_retried() {
     assert!(run.retry_failed_current_step().is_err());
 }
 
-/// 写入前被拒绝的步骤允许显式重试，但不会伪造退出码或把未知结果归入该路径。
+/// A step rejected before writing allows explicit retry but does not fake an exit code or classify the unknown result into that path.
 #[test]
 fn explicit_retry_accepts_only_a_known_not_started_step() {
     let workflow = CommandWorkflow {
@@ -131,7 +131,7 @@ fn explicit_retry_accepts_only_a_known_not_started_step() {
     assert_eq!(run.results()[0].exit_code, None);
 }
 
-/// 为领域状态测试构造最小、显式排序的工作流步骤。
+/// Builds a minimal, explicitly ordered workflow step for domain state tests.
 fn step(id: &str, sort_order: i64) -> CommandWorkflowStep {
     CommandWorkflowStep {
         id: id.to_owned(),

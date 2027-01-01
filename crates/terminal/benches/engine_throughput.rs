@@ -1,9 +1,9 @@
-//! 终端 VT 引擎、增量快照、流式吞吐及搜索/QuickSelect 的可重复基准。
+//! Repeatable benchmark for the terminal VT engine, incremental snapshot, streaming throughput, and search/QuickSelect.
 //!
-//! 使用 `harness = false` 直接运行，默认输出每项 min/median/max 与 MB/s 原始样本，
-//! 便于在修改前后用同一优化级别对照（不要混用 dev 与 release 数字）。
+//! Runs directly with `harness = false`, outputting raw samples of min/median/max and MB/s per item by default,
+//! for before/after comparison at the same optimization level (do not mix dev and release numbers).
 //!
-//! 运行方式（仅手动）：
+//! How to run (manual only):
 //! `cargo bench -p kerminal-terminal --bench engine_throughput`
 //! `cargo bench -p kerminal-terminal --bench engine_throughput --profile dev`
 //!
@@ -27,7 +27,7 @@ const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 const STREAM_SAMPLES: usize = 3;
 const PROJECTION_SAMPLES: usize = 5;
 
-/// 构造指定网格尺寸的真实引擎实例，并预填充可读内容模拟活跃会话。
+/// Builds a real engine instance of the given grid size and prefills readable content to simulate an active session.
 ///
 /// @author kongweiguang
 fn seeded_engine(columns: u16, rows: u16, history_rows: usize) -> TerminalEngine {
@@ -47,7 +47,7 @@ fn seeded_engine(columns: u16, rows: u16, history_rows: usize) -> TerminalEngine
     engine
 }
 
-/// 构造 64KB 混合 VT + ANSI SGR + OSC 133/7 的合成输出块，用于 50MB 流吞吐基准。
+/// Builds a 64KB synthetic output block mixing VT + ANSI SGR + OSC 133/7 for the 50MB streaming throughput benchmark.
 ///
 /// @author kongweiguang
 fn make_vt_chunk() -> Vec<u8> {
@@ -59,7 +59,7 @@ fn make_vt_chunk() -> Vec<u8> {
     chunk
 }
 
-/// 输出单次基准的原始样本与 min/median/max（纳秒）。
+/// Outputs raw samples and min/median/max (nanoseconds) for a single benchmark run.
 ///
 /// @author kongweiguang
 fn report_ns(label: &str, samples: &[Duration], divisor: u128) {
@@ -76,7 +76,7 @@ fn report_ns(label: &str, samples: &[Duration], divisor: u128) {
     );
 }
 
-/// 测量稳态 0 脏行 `render_snapshot`：覆盖 `since_revision: Some(rev)` 与 `None`。
+/// Measures steady-state 0-dirty-row `render_snapshot`: covers `since_revision: Some(rev)` and `None`.
 ///
 /// @author kongweiguang
 fn bench_steady_snapshot(columns: u16, rows: u16) {
@@ -86,7 +86,7 @@ fn bench_steady_snapshot(columns: u16, rows: u16) {
         since_revision: Some(initial.revision),
     };
 
-    // 预热行缓存与快照缓存。
+    // Warms up the row cache and snapshot cache.
     black_box(engine.render_snapshot(known));
 
     let mut known_samples = Vec::with_capacity(SNAPSHOT_SAMPLES);
@@ -118,7 +118,7 @@ fn bench_steady_snapshot(columns: u16, rows: u16) {
     );
 }
 
-/// 测量单字符输入导致的 1 脏行增量快照开销。
+/// Measures the 1-dirty-row incremental snapshot cost caused by single-character input.
 ///
 /// @author kongweiguang
 fn bench_single_char_typing(columns: u16, rows: u16) {
@@ -132,7 +132,7 @@ fn bench_single_char_typing(columns: u16, rows: u16) {
     for _ in 0..TYPING_SAMPLES {
         let started = Instant::now();
         for step in 0..TYPING_INNER_ITERS {
-            // 每 32 字符回到行首覆盖，保证始终只脏一行且不触发全屏滚动。
+            // Overwrites back to the line start every 32 characters, ensuring only one row stays dirty and full-screen scroll is not triggered.
             if step % 32 == 0 {
                 engine.process_output(b"\r$ ");
             }
@@ -152,7 +152,7 @@ fn bench_single_char_typing(columns: u16, rows: u16) {
     );
 }
 
-/// 测量 50MB 混合 VT + ANSI + OSC133 流式解析吞吐量（MB/s）。
+/// Measures 50MB mixed VT + ANSI + OSC133 streaming parse throughput (MB/s).
 ///
 /// @author kongweiguang
 fn bench_stream_throughput() {
@@ -183,7 +183,7 @@ fn bench_stream_throughput() {
     );
 }
 
-/// 测量 1,000 行历史下的正则/字面搜索、投影匹配与 QuickSelect 实体提取耗时。
+/// Measures regex/literal search, projection match, and QuickSelect entity extraction time over 1,000 lines of history.
 ///
 /// @author kongweiguang
 fn bench_search_and_quick_select() {
@@ -225,7 +225,7 @@ fn bench_search_and_quick_select() {
     report_ns("quick_select_120x40", &qs_samples, 1);
 }
 
-/// 顺序运行全部终端引擎基准，输出机器可读原始数据供前后对比。
+/// Runs all terminal engine benchmarks in order, outputting machine-readable raw data for before/after comparison.
 ///
 /// @author kongweiguang
 fn main() {

@@ -1,4 +1,4 @@
-//! 运维领域类型与生命周期规则。
+//! Operations domain types and lifecycle rules.
 //!
 //! @author kongweiguang
 

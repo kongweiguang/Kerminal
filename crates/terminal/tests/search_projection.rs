@@ -1,4 +1,4 @@
-//! 回归搜索结果在后续快照中的绝对坐标映射与完整逻辑行证据校验。
+//! Regression for absolute coordinate mapping of search results in later snapshots and full logical line evidence validation.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_domain::sessions::TerminalSize;
 use kerminal_terminal::engine::{TerminalEngine, TerminalLimits};
 use kerminal_terminal::snapshot::{RenderSnapshot, RenderSnapshotRequest, TerminalSearchRequest};
 
-/// 小网格使历史滚动、软折行和裁剪能在固定的行坐标中直接断言。
+/// A small grid lets history scrolling, soft wrapping, and trimming be asserted directly in fixed row coordinates.
 ///
 /// @author kongweiguang
 fn engine(columns: u16, rows: u16) -> TerminalEngine {
@@ -16,7 +16,7 @@ fn engine(columns: u16, rows: u16) -> TerminalEngine {
         .expect("bounded terminal engine")
 }
 
-/// 显式保留正则和方向参数，避免投影回归把匹配逻辑与导航选择混在一起。
+/// Explicitly keeps regex and direction parameters, avoiding projection regression mixing match logic with navigation selection.
 ///
 /// @author kongweiguang
 fn request(query: &str, regex: bool, backwards: bool) -> TerminalSearchRequest {
@@ -29,14 +29,14 @@ fn request(query: &str, regex: bool, backwards: bool) -> TerminalSearchRequest {
     }
 }
 
-/// 统一从 engine 当前 viewport 取完整行集，投影不读取 UI 保存的旧坐标。
+/// Uniformly takes the full row set from the engine's current viewport; projection does not read old coordinates saved by the UI.
 ///
 /// @author kongweiguang
 fn snapshot(engine: &mut TerminalEngine) -> RenderSnapshot {
     engine.render_snapshot(RenderSnapshotRequest::default())
 }
 
-/// 输出把旧命中移入 scrollback 后按 origin 平移；方向反转时仍保留原 match index。
+/// After output moves an old match into scrollback, it translates by origin; reversing direction still keeps the original match index.
 ///
 /// @author kongweiguang
 #[test]
@@ -83,7 +83,7 @@ fn output_and_scroll_project_cached_matches_with_original_indices() {
     );
 }
 
-/// history limit 裁掉旧命中后即使用户滚到历史顶部，也不把它 clamp 到新内容。
+/// After the history limit trims an old match, even if the user scrolls to the top of history, it is not clamped to new content.
 ///
 /// @author kongweiguang
 #[test]
@@ -102,7 +102,7 @@ fn trimmed_search_hit_is_not_projected_into_replacement_history() {
     assert!(projected.is_none_or(|matches| matches.is_empty()));
 }
 
-/// 第 300 个常规结果仍保留可验证证据，避免投影预算小于 UI 的常用导航区间。
+/// The 300th ordinary result still keeps verifiable evidence, avoiding a projection budget smaller than the UI's common navigation range.
 ///
 /// @author kongweiguang
 #[test]
@@ -129,7 +129,7 @@ fn projection_budget_keeps_matches_beyond_the_first_256_lines() {
     assert!(found, "a hit after index 256 remains projectable");
 }
 
-/// 中文宽字、组合字符和 ASCII 命中在后续 scroll origin 变化时保留真实 cell range。
+/// CJK wide characters, combining characters, and ASCII matches keep their real cell range when the scroll origin changes later.
 ///
 /// @author kongweiguang
 #[test]
@@ -156,7 +156,7 @@ fn unicode_search_range_survives_output_and_scroll() {
     assert_eq!(projected[0].1.range.end.column, 7);
 }
 
-/// 超过单条逻辑行证据上限时仍返回完整搜索；同 revision 可画，后续 revision 安全隐藏。
+/// Still returns the complete search when a single logical line's evidence exceeds the limit; drawable in the same revision and safely hidden in later revisions.
 ///
 /// @author kongweiguang
 #[test]
@@ -184,7 +184,7 @@ fn over_budget_soft_wrap_search_remains_complete_but_is_not_reprojected() {
     assert!(later_revision.is_empty());
 }
 
-/// 同一行被覆写时 origin 不变，因此必须靠 cell 与文本 witness 隐藏旧坐标。
+/// When the same row is overwritten the origin does not change, so old coordinates must be hidden via cell and text witness.
 ///
 /// @author kongweiguang
 #[test]
@@ -202,7 +202,7 @@ fn overwritten_hit_is_hidden_even_without_scrollback_movement() {
     assert!(projected.is_empty());
 }
 
-/// resize 和 alternate screen 都改变坐标拓扑，旧的 typed projection 必须整体失效。
+/// Both resize and alternate screen change the coordinate topology; the old typed projection must be fully invalidated.
 ///
 /// @author kongweiguang
 #[test]
@@ -234,7 +234,7 @@ fn resize_and_alternate_screen_reject_old_search_coordinates() {
     );
 }
 
-/// regex 锚点依赖完整软换行逻辑行；续写同一行后，不能只因匹配子串仍在就保留高亮。
+/// A regex anchor depends on the complete soft-wrapped logical line; after continuing the same line, highlights must not be kept just because the matched substring remains.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 用户片段定义、模板变量和安全元数据约束。
+//! User snippet definitions, template variables, and security metadata constraints.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use crate::connections::RemoteShellDialect;
 
-/// 片段面向的终端范围。
+/// Terminal scope a snippet targets.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetScope {
@@ -17,7 +17,7 @@ pub enum SnippetScope {
     Ssh,
 }
 
-/// 片段在目录中的来源。
+/// Source of a snippet in the catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetCatalogOrigin {
@@ -25,7 +25,7 @@ pub enum SnippetCatalogOrigin {
     Builtin,
 }
 
-/// 片段偏好按来源和稳定 ID 隔离，避免用户片段与内置片段互相覆盖。
+/// Snippet preferences are isolated by source and stable ID, preventing user snippets and built-in snippets from overwriting each other.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetPreferenceKey {
@@ -33,7 +33,7 @@ pub struct SnippetPreferenceKey {
     pub snippet_id: String,
 }
 
-/// 收藏和使用历史只记录用户实际完成的动作类型，不包含渲染后的命令正文。
+/// Favorites and usage history record only the action types the user actually completed, not the rendered command body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetUsageAction {
@@ -42,7 +42,7 @@ pub enum SnippetUsageAction {
     CopyRendered,
 }
 
-/// 目录偏好投影与片段定义分离，统计缺失不应改变模板内容。
+/// The catalog preference projection is separate from snippet definitions; missing statistics must not change template content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetPreference {
@@ -53,7 +53,7 @@ pub struct SnippetPreference {
     pub last_used_at_unix_ms: Option<i64>,
 }
 
-/// 一次用户确认完成的片段动作使用稳定 receipt，取消后的重试不会重复累计。
+/// A snippet action completed by one user confirmation uses a stable receipt, so retries after cancellation do not double count.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetUsageRecordRequest {
@@ -62,7 +62,7 @@ pub struct SnippetUsageRecordRequest {
     pub action: SnippetUsageAction,
 }
 
-/// 已提交的使用记录回执不携带敏感变量或展开后的命令文本。
+/// A committed usage receipt does not carry sensitive variables or expanded command text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetUsageReceipt {
@@ -72,7 +72,7 @@ pub struct SnippetUsageReceipt {
     pub occurred_at_unix_ms: i64,
 }
 
-/// 清理使用轨迹时保留用户收藏，并分别返回删除的回执数和重置的偏好数。
+/// Cleaning usage traces preserves user favorites and returns the deleted receipt count and the reset preference count separately.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetUsageClearResult {
@@ -80,7 +80,7 @@ pub struct SnippetUsageClearResult {
     pub preferences_reset: u64,
 }
 
-/// 风险级别由片段元数据显式给出，不从标题、标签或主机名推断。
+/// The risk level is given explicitly by snippet metadata, not inferred from the title, tags, or hostname.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetRisk {
@@ -90,7 +90,7 @@ pub enum SnippetRisk {
     Unknown,
 }
 
-/// 插入或执行的默认交互。
+/// Default interaction for insert or execute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetDefaultAction {
@@ -98,7 +98,7 @@ pub enum SnippetDefaultAction {
     Run,
 }
 
-/// 用户可见上下文绑定类型。
+/// User-visible context binding type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetContextBindingKind {
@@ -108,7 +108,7 @@ pub enum SnippetContextBindingKind {
     HostGroup,
 }
 
-/// 片段可用范围绑定；非 global 必须指定目标。
+/// Snippet applicability binding; non-global must specify a target.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetContextBinding {
@@ -116,7 +116,7 @@ pub struct SnippetContextBinding {
     pub target_id: Option<String>,
 }
 
-/// 支持的变量类型；解析模板时不接受任意未知类型。
+/// Supported variable types; template parsing does not accept arbitrary unknown types.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetVariableKind {
@@ -133,7 +133,7 @@ pub enum SnippetVariableKind {
     Raw,
 }
 
-/// 变量写入 shell 命令时采用的转义策略。
+/// Escaping strategy applied when a variable is written into a shell command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetVariableRenderStrategy {
@@ -142,7 +142,7 @@ pub enum SnippetVariableRenderStrategy {
     Literal,
 }
 
-/// 模板变量；敏感变量不能把默认值或建议值持久化在目录文件。
+/// Template variable; sensitive variables must not persist default or suggested values in the catalog file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetVariable {
@@ -158,7 +158,7 @@ pub struct SnippetVariable {
     pub sensitive: bool,
 }
 
-/// 可写入 `.kerminal/snippets` 的用户维护定义。
+/// User-maintained definition that can be written to `.kerminal/snippets`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetDefinition {
@@ -167,7 +167,7 @@ pub struct SnippetDefinition {
     pub command: String,
     pub description: Option<String>,
     pub tags: Vec<String>,
-    /// 目录顺序由用户维护；编辑正文时应和定义一起通过版本化端口往返。
+    /// The catalog order is user-maintained; editing the body should round-trip with the definition through the versioned port.
     pub sort_order: i64,
     pub scope: SnippetScope,
     pub category: Option<String>,
@@ -179,7 +179,7 @@ pub struct SnippetDefinition {
 }
 
 impl SnippetDefinition {
-    /// 在保存文件前一次性校验字段、变量策略和模板占位符，避免运行时猜测。
+    /// Validates fields, variable policies, and template placeholders all at once before saving the file, avoiding runtime guessing.
     pub fn validate(&self) -> Result<(), SnippetValidationError> {
         if self.title.trim().is_empty() {
             return Err(SnippetValidationError::EmptyTitle);
@@ -253,7 +253,7 @@ impl SnippetDefinition {
     }
 }
 
-/// 目录展示投影。统计和收藏不改变片段模板内容。
+/// Catalog display projection. Statistics and favorites do not change snippet template content.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetCatalogItem {
@@ -275,14 +275,14 @@ pub struct SnippetCatalogItem {
     pub default_action: SnippetDefaultAction,
     pub variables: Vec<SnippetVariable>,
     pub context_bindings: Vec<SnippetContextBinding>,
-    /// 用户片段从内置模板派生时保留的源身份，供 JSON v1 导出往返。
+    /// Source identity a user snippet keeps when derived from a built-in template, for JSON v1 export round-trip.
     pub derived_from: Option<String>,
     pub catalog_version: Option<String>,
-    /// 来自冻结 V2 目录的命令规范标识；用户片段没有该字段。
+    /// Canonical command identifier from the frozen V2 catalog; user snippets do not have this field.
     pub command_spec: Option<String>,
-    /// 内置片段的维护方元数据；不据此推断信任或执行权限。
+    /// Maintainer metadata for built-in snippets; trust or execution permission is not inferred from it.
     pub owner: Option<String>,
-    /// 内置片段声明的验证版本，仅用于目录信息展示。
+    /// Verification version declared by a built-in snippet, used only for catalog information display.
     pub tested_version: Option<String>,
     pub source_name: Option<String>,
     pub source_url: Option<String>,
@@ -294,7 +294,7 @@ pub struct SnippetCatalogItem {
     pub updated_at: String,
 }
 
-/// 片段运行适用性规则的粗粒度结果；平台未被可信运行时报告时不能标成兼容。
+/// Coarse-grained result of a snippet's runtime applicability rule; cannot be marked compatible when the platform is not reported by a trusted runtime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetApplicabilityStatus {
@@ -304,7 +304,7 @@ pub enum SnippetApplicabilityStatus {
     Incompatible,
 }
 
-/// 适用性结果只说明当前可证明的约束，不把缺少平台或精确 shell 名称当成匹配。
+/// The applicability result states only currently provable constraints, not treating a missing platform or exact shell name as a match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SnippetApplicabilityReason {
@@ -314,7 +314,7 @@ pub enum SnippetApplicabilityReason {
     ShellDialectMismatch,
 }
 
-/// 供应用和 UI 共用的纯适用性判断结果。
+/// Pure applicability judgment result shared by the application and UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetApplicabilityAssessment {
@@ -322,10 +322,10 @@ pub struct SnippetApplicabilityAssessment {
     pub reason: Option<SnippetApplicabilityReason>,
 }
 
-/// 依目录声明和可信运行时方言判断内置片段是否明确不兼容。
+/// Determines whether a built-in snippet is clearly incompatible based on catalog declarations and the trusted runtime dialect.
 ///
-/// POSIX 只代表一类转义协议，不能据此断定具体是 Bash 或 Zsh；平台也必须来自与当前会话绑定的可信来源，
-/// 因此无法证明的部分返回 Unknown。用户片段不会继承内置目录的限制。
+/// POSIX represents only one class of escaping protocol and cannot be used to determine whether it is Bash or Zsh; the platform must also come from a trusted source bound to the current session,
+/// so the unprovable parts return Unknown. User snippets do not inherit the built-in catalog's restrictions.
 ///
 /// @author kongweiguang
 pub fn assess_snippet_applicability(
@@ -369,7 +369,7 @@ pub fn assess_snippet_applicability(
     }
 }
 
-/// 把可信 shell dialect 与声明的 shell 家族比较；POSIX 无法区分 Bash/Zsh，未知声明也不足以证明冲突。
+/// Compares the trusted shell dialect with the declared shell family; POSIX cannot distinguish Bash/Zsh, and an unknown declaration is not enough to prove a conflict.
 ///
 /// @author kongweiguang
 fn assess_shell_dialect(shells: &[String], dialect: RemoteShellDialect) -> ShellApplicability {
@@ -398,7 +398,7 @@ fn assess_shell_dialect(shells: &[String], dialect: RemoteShellDialect) -> Shell
     }
 }
 
-/// 只有目录中明确声明当前 shell 家族时才返回匹配；未知名称阻止否定式兼容判断。
+/// Returns a match only when the catalog explicitly declares the current shell family; an unknown name blocks negative compatibility judgments.
 fn assess_named_shell_family(
     families: &[DeclaredShellFamily],
     has_unknown_name: bool,
@@ -413,7 +413,7 @@ fn assess_named_shell_family(
     }
 }
 
-/// 归一化冻结目录中的 shell 名称；无法识别的标签保留为 Unknown，而不是猜测其语义。
+/// Normalizes shell names in the frozen catalog; unrecognizable labels stay Unknown rather than having their semantics guessed.
 fn declared_shell_family(shell: &str) -> Option<DeclaredShellFamily> {
     let normalized = shell
         .chars()
@@ -429,7 +429,7 @@ fn declared_shell_family(shell: &str) -> Option<DeclaredShellFamily> {
     }
 }
 
-/// 构造显式 Unknown，统一保留无法核实的原因供 UI 展示。
+/// Constructs an explicit Unknown, uniformly preserving the unverifiable reason for the UI to display.
 fn unknown_applicability(reason: SnippetApplicabilityReason) -> SnippetApplicabilityAssessment {
     SnippetApplicabilityAssessment {
         status: SnippetApplicabilityStatus::Unknown,
@@ -452,7 +452,7 @@ enum ShellApplicability {
     Incompatible,
 }
 
-/// 列出用户或内置片段时使用的查询条件。
+/// Query conditions used when listing user or built-in snippets.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SnippetCatalogListRequest {
@@ -462,7 +462,7 @@ pub struct SnippetCatalogListRequest {
     pub limit: Option<usize>,
 }
 
-/// 片段文件在进入目录前的领域校验错误。
+/// Domain validation error before a snippet file enters the catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnippetValidationError {
     EmptyTitle,
@@ -480,7 +480,7 @@ pub enum SnippetValidationError {
     TooManyVariables,
 }
 
-/// 限制变量名为模板标识符，防止占位符语法被 shell 片段或路径分隔符混淆。
+/// Restricts variable names to template identifiers, preventing the placeholder syntax from being confused by shell fragments or path separators.
 fn valid_variable_name(name: &str) -> bool {
     let mut characters = name.chars();
     characters
@@ -489,7 +489,7 @@ fn valid_variable_name(name: &str) -> bool {
         && characters.all(|character| character == '_' || character.is_ascii_alphanumeric())
 }
 
-/// 确认每个双花括号占位符都闭合且引用已声明变量，避免保存后运行时才发现模板残缺。
+/// Confirms that each double-brace placeholder is closed and references a declared variable, avoiding discovering a broken template at runtime after saving.
 fn placeholders_are_declared(command: &str, declared: &HashSet<&str>) -> bool {
     let mut remaining = command;
     loop {
@@ -511,7 +511,7 @@ fn placeholders_are_declared(command: &str, declared: &HashSet<&str>) -> bool {
     }
 }
 
-/// 限制校验表达式能力，避免配置文件引入高风险回溯特性。
+/// Restricts validation expression capabilities, preventing configuration files from introducing high-risk backtracking features.
 fn invalid_validation_pattern(pattern: &str) -> bool {
     pattern.len() > 128
         || pattern

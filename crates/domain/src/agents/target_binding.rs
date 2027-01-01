@@ -1,4 +1,4 @@
-//! Agent 会话的首选终端绑定值对象。
+//! Preferred terminal binding value object for Agent sessions.
 //!
 //! @author kongweiguang
 
@@ -8,59 +8,59 @@ use crate::identity::{PaneId, SessionId, TabId};
 
 use super::AgentDomainError;
 
-/// 首选用户终端绑定的 live 状态。
+/// Live state of the preferred user terminal binding.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentTargetLiveStatus {
-    /// 尚未绑定终端。
+    /// No terminal bound yet.
     Unbound,
-    /// session id 已显式解析并确认可用。
+    /// session id has been explicitly resolved and confirmed usable.
     Ready,
-    /// 绑定存在，但目标当前无法确认。
+    /// A binding exists, but the target currently cannot be confirmed.
     Stale,
-    /// 用户终端已关闭。
+    /// The user terminal has been closed.
     Closed,
 }
 
-/// 当前右栏 Agent 的首选用户终端；绑定只提供默认目标，不表示授权边界。
+/// Preferred user terminal of the current right-column Agent; the binding only provides a default target and does not represent an authorization boundary.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AgentTargetBinding {
-    /// 对一次绑定关系做稳定标识，供 UI 对照持久化上下文。
+    /// Stable identifier for a binding relationship, for the UI to correlate with persisted context.
     #[serde(default)]
     pub binding_id: Option<String>,
-    /// 单调递增的绑定版本，防止异步旧 UI 状态覆盖新目标。
+    /// Monotonically increasing binding version, preventing stale async UI state from overwriting a new target.
     #[serde(default)]
     pub generation: u64,
-    /// 可见终端所在的 Pane。
+    /// Pane containing the visible terminal.
     #[serde(default)]
     pub pane_id: Option<PaneId>,
-    /// 右栏助手归属的 Tab。
+    /// Tab that owns the right-column assistant.
     #[serde(default)]
     pub tab_id: Option<TabId>,
-    /// 首选用户终端的显式运行时 id。
+    /// Explicit runtime id of the preferred user terminal.
     #[serde(default)]
     pub terminal_session_id: Option<SessionId>,
-    /// 目标稳定引用，供工作区上下文解释连接类型。
+    /// Stable target reference, for the workspace context to interpret the connection type.
     #[serde(default)]
     pub target_ref: Option<String>,
-    /// 目标类型，例如 local、ssh 或 dockerContainer。
+    /// Target type, e.g. local, ssh, or dockerContainer.
     #[serde(default)]
     pub target_kind: Option<String>,
-    /// 绑定时观察到的工作目录。
+    /// Working directory observed when binding.
     #[serde(default)]
     pub cwd: Option<String>,
-    /// 绑定时观察到的 shell 标签。
+    /// Shell label observed when binding.
     #[serde(default)]
     pub shell: Option<String>,
-    /// 绑定状态；只有 Ready 且带 session id 时可解析为首选终端。
+    /// Binding state; it can be resolved as the preferred terminal only when Ready with a session id.
     pub live_status: AgentTargetLiveStatus,
-    /// 最近一次确认目标仍可用的时间戳。
+    /// Timestamp of the most recent confirmation that the target is still usable.
     #[serde(default)]
     pub last_seen_at: Option<String>,
 }
 
 impl AgentTargetBinding {
-    /// 创建无目标绑定，避免缺失上下文被解释为任意可见终端。
+    /// Creates a target-less binding, preventing missing context from being interpreted as any visible terminal.
     pub fn unbound(generation: u64) -> Self {
         Self {
             binding_id: None,
@@ -77,7 +77,7 @@ impl AgentTargetBinding {
         }
     }
 
-    /// 仅接受已校验的显式 session id；失效目标返回错误，不查找其它 Tab。
+    /// Accepts only a validated explicit session id; an invalid target returns an error instead of looking up another Tab.
     pub fn preferred_session_id(&self) -> Result<Option<&SessionId>, AgentDomainError> {
         match self.live_status {
             AgentTargetLiveStatus::Unbound => Ok(None),
@@ -92,7 +92,7 @@ impl AgentTargetBinding {
         }
     }
 
-    /// 拒绝不能解析的 Ready 绑定，避免持久化后才发现缺少显式 session id。
+    /// Rejects an unresolvable Ready binding, avoiding discovering a missing explicit session id only after persisting.
     pub fn validate(&self) -> Result<(), AgentDomainError> {
         if self.live_status == AgentTargetLiveStatus::Ready && self.terminal_session_id.is_none() {
             return Err(AgentDomainError::PreferredTargetUnavailable);
@@ -100,7 +100,7 @@ impl AgentTargetBinding {
         Ok(())
     }
 
-    /// 判断两条绑定是否指向相同显式终端，以便只允许相同 generation 的幂等重放。
+    /// Determines whether two bindings point to the same explicit terminal, so only idempotent replays with the same generation are allowed.
     pub fn points_to_same_session(&self, other: &Self) -> bool {
         self.terminal_session_id == other.terminal_session_id
             && self.pane_id == other.pane_id

@@ -10,14 +10,14 @@ use kerminal_domain::{
     identity::{HostId, TransferId},
 };
 
-/// 构造隔离的本机路径样本，避免领域测试依赖真实用户目录。
+/// Constructs an isolated local path sample, avoiding domain tests depending on the real user directory.
 fn local(path: &str) -> FileEndpoint {
     FileEndpoint::Local {
         path: PathBuf::from(path),
     }
 }
 
-/// 每个状态机测试使用全新传输聚合，避免测试间共享可变状态。
+/// Each state machine test uses a fresh transfer aggregate, avoiding shared mutable state between tests.
 fn task() -> TransferTask {
     let request = TransferRequest {
         source: local("source.txt"),
@@ -29,7 +29,7 @@ fn task() -> TransferTask {
     TransferTask::queued(TransferId::new(), request).expect("test fixture uses distinct endpoints")
 }
 
-/// 验证远端路径父级只按 POSIX 分隔符解析，Windows 盘符语义不能改变 SFTP 导航。
+/// Verifies remote path parents are parsed only by POSIX separators; Windows drive semantics cannot change SFTP navigation.
 #[test]
 fn remote_parent_uses_posix_segments_on_windows() {
     assert_eq!(
@@ -67,7 +67,7 @@ fn remote_parent_uses_posix_segments_on_windows() {
     assert_eq!(RemotePath::parse("/").unwrap().parent(), None);
 }
 
-/// 验证目录项名称不能借助点段或分隔符逃离当前目录。
+/// Verifies a directory entry name cannot escape the current directory via dot segments or separators.
 #[test]
 fn join_name_rejects_parent_segments_and_separators() {
     let root = RemotePath::parse("/home/user").unwrap();
@@ -83,7 +83,7 @@ fn join_name_rejects_parent_segments_and_separators() {
     );
 }
 
-/// 同一名称在远端必须无损表示，在本机按平台规则处理，不能因宿主路径解释改变层级。
+/// The same name must be losslessly represented on the remote and handled per platform rules locally, without hierarchy changes from host path interpretation.
 ///
 /// @author kongweiguang
 #[test]
@@ -136,7 +136,7 @@ fn endpoint_child_names_preserve_posix_names_and_enforce_local_boundaries() {
     }
 }
 
-/// 容器路径固定以容器根为基准，并拒绝折叠后仍越过根目录的输入。
+/// Container paths are anchored to the container root and reject input that still escapes the root after collapsing.
 #[test]
 fn container_path_normalizes_separators_and_rejects_root_escape() {
     assert_eq!(
@@ -160,7 +160,7 @@ fn container_path_normalizes_separators_and_rejects_root_escape() {
     );
 }
 
-/// 验证遗漏本次 total 时仍沿用先前总量，避免进度帧绕过大小边界。
+/// Verifies a progress frame missing this round total still uses the prior total, avoiding bypassing the size boundary.
 #[test]
 fn progress_without_total_still_checks_previous_total() {
     let mut task = task();
@@ -173,7 +173,7 @@ fn progress_without_total_still_checks_previous_total() {
     );
 }
 
-/// 首次排队没有可信断点，直接取消后不得获得重试或续传资格。
+/// A first enqueue has no trusted checkpoint; cancelling directly must not gain retry or resume eligibility.
 ///
 /// @author kongweiguang
 #[test]
@@ -189,7 +189,7 @@ fn initial_queued_cancellation_is_not_resumable() {
     );
 }
 
-/// 续传仍在排队时取消应保留断点；连接后则必须等待 worker 确认资格。
+/// Cancelling while the resume is still queued should keep the checkpoint; after connecting it must wait for the worker to confirm eligibility.
 ///
 /// @author kongweiguang
 #[test]
@@ -235,7 +235,7 @@ fn queued_resume_cancellation_preserves_checkpoint_for_next_resume() {
     assert!(!task.summary().resumable);
 }
 
-/// 自动恢复回退到旧断点后，后端报告断点偏移不能被当成进度倒退。
+/// After auto-resume rolls back to an old checkpoint, the backend-reported checkpoint offset must not be treated as progress regression.
 ///
 /// @author kongweiguang
 #[test]
@@ -263,7 +263,7 @@ fn automatic_recovery_restarts_progress_at_checkpoint() {
     task.record_progress(40, Some(100)).unwrap();
 }
 
-/// 取消收尾可推进可信断点，但必须保持确认进度单调且不能越过总量。
+/// Cancel finalization can advance the trusted checkpoint, but confirmed progress must stay monotonic and not exceed the total.
 ///
 /// @author kongweiguang
 #[test]
@@ -298,7 +298,7 @@ fn cancellation_checkpoint_progress_respects_state_and_bounds() {
     assert!(summary.resumable);
 }
 
-/// 从可信断点继续必须保留原身份与目标，并允许确认进度回退到最后持久化前缀。
+/// Continuing from a trusted checkpoint must keep the original identity and target and allow confirmed progress to roll back to the last persisted prefix.
 ///
 /// @author kongweiguang
 #[test]
@@ -331,7 +331,7 @@ fn resume_reuses_identity_and_resets_attempt_at_checkpoint() {
     task.record_progress(100, Some(100)).unwrap();
 }
 
-/// 暂停曾发生在无副作用提交期间时，新一轮必须清除旧提交协议的取消标志。
+/// If a pause occurred during a no-side-effect commit, the new round must clear the old commit protocol cancellation flag.
 ///
 /// @author kongweiguang
 #[test]
@@ -351,7 +351,7 @@ fn resume_clears_deferred_cancellation_before_next_commit() {
     task.begin_commit(destination).unwrap();
 }
 
-/// 可信断点失败与暂停共用同一原任务迁移，并清除上一轮的错误展示。
+/// A trusted checkpoint failure shares the same original-task migration as a pause and clears the previous round error display.
 ///
 /// @author kongweiguang
 #[test]
@@ -376,7 +376,7 @@ fn resume_reopens_resumable_failure_on_same_task() {
     assert!(summary.failure_kind.is_none() && summary.safe_error.is_none());
 }
 
-/// 已有后继、未确认提交或越界断点都不能重新打开原始任务。
+/// An existing follow-up, an unconfirmed commit, or an out-of-range checkpoint cannot reopen the original task.
 ///
 /// @author kongweiguang
 #[test]
@@ -418,7 +418,7 @@ fn resume_rejects_invalid_state_successor_and_checkpoint_size() {
     );
 }
 
-/// 验证提交项期间只登记取消意图，缺少回执时仍必须落为 CommitUnknown。
+/// Verifies that during a committed item only cancellation intent is registered; a missing receipt must still result in CommitUnknown.
 #[test]
 fn commit_item_defers_cancel_until_receipt_or_unknown_result() {
     let mut task = task();
@@ -440,7 +440,7 @@ fn commit_item_defers_cancel_until_receipt_or_unknown_result() {
     assert_eq!(task.summary().commit_summary.committed_entries(), 0);
 }
 
-/// 已确认的目录项在项间取消时保留部分结果，并禁止将重试重复应用到目标。
+/// A confirmed directory item preserves a partial result on between-item cancellation and forbids applying the retry repeatedly to the target.
 #[test]
 fn cancellation_between_items_preserves_summary_and_blocks_retry() {
     let mut task = task();
@@ -461,7 +461,7 @@ fn cancellation_between_items_preserves_summary_and_blocks_retry() {
     assert!(!summary.retryable);
 }
 
-/// 最后一项收到回执后即使取消迟到，最终屏障仍能发布完整成功结果。
+/// After the last item receives a receipt, even a late cancel cannot prevent the final barrier from publishing a complete success result.
 #[test]
 fn final_receipt_barrier_wins_over_late_cancel() {
     let mut task = task();
@@ -481,7 +481,7 @@ fn final_receipt_barrier_wins_over_late_cancel() {
     assert!(!summary.partial_commit);
 }
 
-/// 最终回执屏障只能发布一次，屏障后不得再接纳额外文件项。
+/// The final receipt barrier can publish only once; no additional file item is accepted after the barrier.
 #[test]
 fn final_commit_barrier_rejects_duplicate_finalize_and_late_item() {
     let mut task = task();
@@ -495,11 +495,11 @@ fn final_commit_barrier_rejects_duplicate_finalize_and_late_item() {
     assert!(task.begin_commit(local("destination.txt")).is_err());
 }
 
-/// 目录遍历后无目标改动可显式完成，但不能伪造回执、跳过未完成流程或覆盖取消。
+/// After a directory traversal with no target changes it can complete explicitly, but must not fake a receipt, skip an unfinished flow, or override cancellation.
 #[test]
 fn unchanged_directory_requires_complete_transfer_without_receipts_or_cancellation() {
     let mut directory = task();
-    // 用有效目录请求替换测试工厂的文件类型，保留同一隔离端点与状态路径。
+    // Replace the test factory file type with a valid directory request, keeping the same isolated endpoint and state path.
     let mut request = directory.request().clone();
     request.kind = TransferKind::Directory;
     directory = TransferTask::queued(TransferId::new(), request).unwrap();
@@ -529,7 +529,7 @@ fn unchanged_directory_requires_complete_transfer_without_receipts_or_cancellati
     assert!(cancelled.finish_no_changes().is_err());
 }
 
-/// 已经确认目录项后不能再声称整次遍历没有产生变化。
+/// After confirming a directory item, it can no longer claim the whole traversal produced no changes.
 #[test]
 fn unchanged_directory_rejects_existing_commit_receipt() {
     let mut request = task().request().clone();
@@ -543,7 +543,7 @@ fn unchanged_directory_rejects_existing_commit_receipt() {
     assert!(task.finish_no_changes().is_err());
 }
 
-/// 单项目标明确未改动时释放提交许可，不增加 receipt 且仍可完成整次无变更遍历。
+/// Releases the commit permission when a single target is explicitly unchanged, adding no receipt and still completing a no-change traversal.
 #[test]
 fn explicit_no_effect_item_releases_commit_without_receipt() {
     let mut request = task().request().clone();
@@ -562,7 +562,7 @@ fn explicit_no_effect_item_releases_commit_without_receipt() {
     assert_eq!(task.status(), TransferStatus::Unchanged);
 }
 
-/// 固定同一目录目标根来验证后续无副作用项保留 receipt，避免把子项路径误当任务目标。
+/// Fixes the same directory target root to verify follow-up no-side-effect items keep the receipt, avoiding mistaking a child-item path for the task target.
 #[test]
 fn explicit_no_effect_item_preserves_previous_receipts_and_deferred_cancel() {
     let mut request = task().request().clone();
@@ -585,7 +585,7 @@ fn explicit_no_effect_item_preserves_previous_receipts_and_deferred_cancel() {
     assert!(!task.retryable());
 }
 
-/// 验证仅同一 SSH 主机或同一容器内可重命名，不能混淆连接和文件系统边界。
+/// Verifies rename is only possible on the same SSH host or within the same container, not confusing connection and filesystem boundaries.
 #[test]
 fn rename_scope_tracks_filesystem_identity() {
     let first_host = HostId::new();

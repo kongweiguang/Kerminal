@@ -1,4 +1,4 @@
-//! Vi 词运动的跨视口扫描及 cell 映射。
+//! Cross-viewport scanning and cell mapping for Vi word motion.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::{CopyModeState, RenderSnapshot, TerminalPoint, TerminalRowWitness, row_witness};
 
-/// 词运动跨视口时保留扫描阶段，等待调用方提供滚动后的新快照。
+/// Keeps the scan phase when word motion crosses the viewport, waiting for the caller to provide a new snapshot after scrolling.
 #[derive(Clone)]
 pub(super) struct PendingWord {
     pub(super) phase: WordPhase,
@@ -15,7 +15,7 @@ pub(super) struct PendingWord {
 }
 
 impl PendingWord {
-    /// 词扫描可能跨屏；保存候选行的原始证据，以便目标重新可见时拒绝覆盖。
+    /// Word scanning may cross screens; saves the raw evidence of candidate lines so overwrite is rejected when the target is visible again.
     ///
     /// @author kongweiguang
     fn remember(&mut self, snapshot: &RenderSnapshot, point: TerminalPoint) {
@@ -26,7 +26,7 @@ impl PendingWord {
     }
 }
 
-/// 前进、后退和词尾查找需要保留各自的空白与词类边界。
+/// Forward, backward, and word-end search need to preserve their respective whitespace and word-class boundaries.
 #[derive(Clone, Copy)]
 pub(super) enum WordPhase {
     ForwardRun(u8),
@@ -38,7 +38,7 @@ pub(super) enum WordPhase {
 }
 
 impl WordPhase {
-    /// 扫描方向决定视口边界和新快照的起始单元格。
+    /// Scan direction determines the viewport boundary and the starting cell of the new snapshot.
     ///
     /// @author kongweiguang
     pub(super) fn backwards(self) -> bool {
@@ -47,7 +47,7 @@ impl WordPhase {
 }
 
 impl CopyModeState {
-    /// 初始化词扫描并跳过当前 cell；未完成的扫描可跨多个快照继续。
+    /// Initializes a word scan and skips the current cell; an unfinished scan can continue across multiple snapshots.
     ///
     /// @author kongweiguang
     pub(super) fn start_word(&mut self, snapshot: &RenderSnapshot, direction: char) {
@@ -81,7 +81,7 @@ impl CopyModeState {
         );
     }
 
-    /// 使用 cell 而非字节列定位光标，宽字符和空行不会生成非法索引。
+    /// Locates the cursor using cells rather than byte columns; wide characters and empty lines do not produce illegal indices.
     ///
     /// @author kongweiguang
     pub(super) fn word_cursor_index(
@@ -100,7 +100,7 @@ impl CopyModeState {
         }
     }
 
-    /// 按词类和空白推进；触及视口边界时保留阶段，由下一张真实快照决定后续字符。
+    /// Advances by word class and whitespace; on reaching the viewport boundary, keeps the phase for the next real snapshot to decide subsequent characters.
     ///
     /// @author kongweiguang
     pub(super) fn scan_word(
@@ -203,7 +203,7 @@ impl CopyModeState {
     }
 }
 
-/// 将可见 span 投影成字符首 cell；无效 span 直接跳过，组合字符不生成额外光标位置。
+/// Projects a visible span to the character first cell; invalid spans are skipped and combining characters generate no extra cursor position.
 ///
 /// @author kongweiguang
 pub(super) fn visible_cells(snapshot: &RenderSnapshot) -> Vec<(TerminalPoint, char)> {
@@ -239,7 +239,7 @@ pub(super) fn visible_cells(snapshot: &RenderSnapshot) -> Vec<(TerminalPoint, ch
     cells
 }
 
-/// 空格、单词字符和标点分组，令中英文单词与符号边界可预测。
+/// Groups whitespace, word characters, and punctuation so CJK and English word and symbol boundaries are predictable.
 ///
 /// @author kongweiguang
 fn word_class(character: char) -> u8 {

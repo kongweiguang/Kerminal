@@ -1,20 +1,20 @@
-//! 目录传输在多项独立提交时的已确认结果摘要；不把暂存字节误作目标已改变。
+//! Confirmed result summary for directory transfers with multiple independent commits; staging bytes are not mistaken for changed targets.
 //!
 //! @author kongweiguang
 
-/// 只统计获得明确提交回执的目标项；不确定回执必须由调用方另报 CommitUnknown。
+/// Counts only target items that received an explicit commit receipt; uncertain receipts must be reported separately by the caller as CommitUnknown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TransferCommitSummary {
     committed_entries: u64,
     committed_bytes: u64,
 }
 
-/// 计数溢出表示调用方生命周期或计数来源异常，不能饱和后伪造精确摘要。
+/// Count overflow indicates an abnormal caller lifecycle or count source; must not saturate and fake a precise summary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransferCommitSummaryOverflow;
 
 impl TransferCommitSummary {
-    /// 创建空摘要，适用于尚未进入任何目标提交的任务。
+    /// Creates an empty summary, suitable for a task that has not entered any target commit.
     pub const fn empty() -> Self {
         Self {
             committed_entries: 0,
@@ -22,7 +22,7 @@ impl TransferCommitSummary {
         }
     }
 
-    /// 在单项提交已明确完成后递增计数；目录项传入零字节，文件项传入其确认大小。
+    /// Increments the count after a single commit is explicitly completed; directory items pass zero bytes, file items pass their confirmed size.
     pub fn record_confirmed_entry(
         &mut self,
         committed_bytes: u64,
@@ -40,7 +40,7 @@ impl TransferCommitSummary {
         Ok(())
     }
 
-    /// 合并另一个已确认摘要，用于把多个传输阶段的终态信息统一投影。
+    /// Merges another confirmed summary, to uniformly project terminal information across multiple transfer phases.
     pub fn merge(&mut self, other: Self) -> Result<(), TransferCommitSummaryOverflow> {
         let entries = self
             .committed_entries
@@ -55,17 +55,17 @@ impl TransferCommitSummary {
         Ok(())
     }
 
-    /// 返回已经明确提交的文件和目录项数量，不包含 staging 文件或未知回执。
+    /// Returns the number of files and directory items explicitly committed, excluding staging files or unknown receipts.
     pub const fn committed_entries(self) -> u64 {
         self.committed_entries
     }
 
-    /// 返回上述已提交文件的字节数；目录项本身不增加字节统计。
+    /// Returns the byte count of the above committed files; directory items themselves add no byte statistics.
     pub const fn committed_bytes(self) -> u64 {
         self.committed_bytes
     }
 
-    /// 空摘要可安全映射为尚无已确认目标变更。
+    /// An empty summary maps safely to no confirmed target changes yet.
     pub const fn is_empty(self) -> bool {
         self.committed_entries == 0 && self.committed_bytes == 0
     }

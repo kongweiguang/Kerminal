@@ -1,9 +1,9 @@
-//! 将 UI 无关的键盘、鼠标、焦点和粘贴事件编码为终端协议字节。
-//! 键盘序列遵循 Kitty keyboard protocol 的 progressive enhancement 规则，并参考 Zed 冻结版
-//! 的传统键位映射；这里只保留由当前平台事件模型能够准确表达的信息。
-//! 规范：https://sw.kovidgoyal.net/kitty/keyboard-protocol/
-//! Zed 参考：https://github.com/zed-industries/zed/blob/80f1bb45fa5b8f278a98a6e38a016c2f89c7eb12/crates/terminal/src/mappings/keys.rs
-//! 粘贴边界参考 Alacritty 与同一冻结版 Zed 的实现，按本项目事件模型独立编码：
+//! Encodes UI-independent keyboard, mouse, focus, and paste events into terminal protocol bytes.
+//! Keyboard sequences follow the Kitty keyboard protocol progressive enhancement rules, and reference Zed's frozen
+//! legacy key mapping; here we keep only information the current platform event model can accurately express.
+//! Spec: https://sw.kovidgoyal.net/kitty/keyboard-protocol/
+//! Zed reference: https://github.com/zed-industries/zed/blob/80f1bb45fa5b8f278a98a6e38a016c2f89c7eb12/crates/terminal/src/mappings/keys.rs
+//! Paste boundaries reference Alacritty and the same frozen Zed implementation, encoded independently per this project's event model:
 //! https://github.com/alacritty/alacritty/blob/master/alacritty/src/event.rs
 //! https://github.com/zed-industries/zed/blob/80f1bb45fa5b8f278a98a6e38a016c2f89c7eb12/crates/terminal/src/terminal.rs
 //!
@@ -11,7 +11,7 @@
 
 use crate::snapshot::{MouseTrackingMode, TerminalModes};
 
-/// 修饰键状态；不依赖 GPUI 或操作系统事件类型。
+/// Modifier key state; independent of GPUI or OS event types.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct InputModifiers {
     pub shift: bool,
@@ -21,7 +21,7 @@ pub struct InputModifiers {
 }
 
 impl InputModifiers {
-    /// 计算 xterm/Kitty 协议共用的 1-based 修饰键掩码。
+    /// Computes the 1-based modifier mask shared by the xterm/Kitty protocols.
     ///
     /// @author kongweiguang
     const fn protocol_value(self) -> u8 {
@@ -32,7 +32,7 @@ impl InputModifiers {
     }
 }
 
-/// Kitty keyboard 和普通键盘都可表示的键标识。
+/// Key identifiers representable by both Kitty keyboard and ordinary keyboards.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalKey {
     Character(char),
@@ -54,7 +54,7 @@ pub enum TerminalKey {
     Function(u8),
 }
 
-/// 按键阶段；只在 Kitty 协议启用时发送 release/repeat 事件。
+/// Key phase; sends release/repeat events only when the Kitty protocol is enabled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum KeyPhase {
     Press,
@@ -62,7 +62,7 @@ pub enum KeyPhase {
     Release,
 }
 
-/// 与平台无关的键盘输入。
+/// Platform-independent keyboard input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalKeyEvent {
     pub key: TerminalKey,
@@ -70,10 +70,10 @@ pub struct TerminalKeyEvent {
     pub modifiers: InputModifiers,
 }
 
-/// 单次滚轮事件允许入队的最大鼠标报告或方向键数，避免单事件占满输入 FIFO。
+/// Maximum number of mouse reports or arrow keys queued for a single wheel event, avoiding a single event filling the input FIFO.
 const MAX_WHEEL_STEPS_PER_AXIS: i32 = 32;
 
-/// 滚轮的统一路由结果：本地 scrollback 由 UI 执行，其余变体由终端输入编码器写入。
+/// Unified wheel routing result: local scrollback is performed by the UI, and the other variants are written by the terminal input encoder.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WheelDispatch {
     Scrollback { lines: i32 },
@@ -82,8 +82,8 @@ pub enum WheelDispatch {
     Ignore,
 }
 
-/// 按当前终端模式决定滚轮路由；ConPTY 隐藏鼠标恢复必须先于备用屏方向键回退，
-/// 显式鼠标跟踪、显式 1007 与普通无鼠标备用屏仍保持原优先级。
+/// Decides wheel routing by current terminal mode; ConPTY hidden-mouse restore must precede the alternate-screen arrow-key fallback,
+/// while explicit mouse tracking, explicit 1007, and ordinary mouse-less alternate screens keep their original priority.
 ///
 /// @author kongweiguang
 pub fn route_wheel(
@@ -93,7 +93,7 @@ pub fn route_wheel(
     shift: bool,
 ) -> WheelDispatch {
     if shift {
-        // Windows 与 Linux 的 GPUI 后端会把 Shift+竖向滚轮映射到 x 轴。
+        // The GPUI backends on Windows and Linux map Shift+vertical wheel to the x axis.
         let lines = if vertical != 0 { vertical } else { horizontal };
         return if lines != 0 {
             WheelDispatch::Scrollback { lines }
@@ -133,7 +133,7 @@ pub fn route_wheel(
     WheelDispatch::Ignore
 }
 
-/// 鼠标按钮和滚轮方向。
+/// Mouse buttons and wheel directions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalMouseButton {
     Left,
@@ -145,7 +145,7 @@ pub enum TerminalMouseButton {
     WheelRight,
 }
 
-/// 鼠标动作；坐标从零开始，编码时统一转换成终端的一基坐标。
+/// Mouse action; coordinates start from zero and are uniformly converted to one-based terminal coordinates on encoding.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalMouseAction {
     Press,
@@ -154,19 +154,19 @@ pub enum TerminalMouseAction {
     Scroll,
 }
 
-/// 与终端窗口大小无关的鼠标事件。
+/// Mouse event independent of the terminal window size.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalMouseEvent {
     pub button: TerminalMouseButton,
     pub action: TerminalMouseAction,
-    /// Motion 是否发生在按键持续按下期间；1002 只报告这种移动。
+    /// Whether Motion occurred while a button is held down; 1002 reports only this kind of movement.
     pub button_down: bool,
     pub column: u16,
     pub row: u16,
     pub modifiers: InputModifiers,
 }
 
-/// Kitty 协议可报告的备用键码；来源未知时留空，避免伪造键盘布局信息。
+/// Alternate key codes the Kitty protocol can report; left empty when the source is unknown, avoiding faking keyboard layout info.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -175,20 +175,20 @@ pub struct TerminalKeyAlternates {
     pub base_layout: Option<char>,
 }
 
-/// 滚轮的两种协议路径保持独立，避免把普通键盘按键混入延迟滚轮队列。
+/// The two protocol paths for the wheel stay separate, avoiding mixing ordinary keyboard keys into the delayed wheel queue.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WheelInput {
     Mouse(TerminalMouseEvent),
     Alternate(TerminalKey),
 }
 
-/// UI 到终端输入层的事件；仅显式关联的按键与文本合并，其余 IME commit 保持独立。
+/// Events from the UI to the terminal input layer; only explicitly associated key and text are merged, and other IME commits stay independent.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TerminalInputEvent {
     Key(TerminalKeyEvent),
-    /// GPUI 同一次 keystroke 明确提供的文本；调用方随后不得再发相同的 Text 事件。
+    /// Text explicitly provided by the same GPUI keystroke; the caller must not subsequently send a duplicate Text event.
     KeyWithText {
         event: TerminalKeyEvent,
         text: String,
@@ -197,7 +197,7 @@ pub enum TerminalInputEvent {
     Text(String),
     Paste(String),
     Mouse(TerminalMouseEvent),
-    /// 滚轮来源与捕获模式必须留到编码时，避免过期输入被解释成普通按键。
+    /// Wheel source and capture mode must be kept until encoding, avoiding stale input being interpreted as an ordinary key.
     Wheel {
         event: WheelInput,
         modes: TerminalModes,
@@ -205,7 +205,7 @@ pub enum TerminalInputEvent {
     Focus(bool),
 }
 
-/// 根据当前仿真器模式编码输入；普通字符由文本/IME commit 通道单独送入。
+/// Encodes input per the current emulator mode; ordinary characters are fed separately through the text/IME commit channel.
 ///
 /// @author kongweiguang
 pub fn encode_input(event: &TerminalInputEvent, modes: TerminalModes) -> Option<Vec<u8>> {
@@ -275,11 +275,11 @@ pub fn encode_input(event: &TerminalInputEvent, modes: TerminalModes) -> Option<
     }
 }
 
-/// 依终端当前粘贴模式规范化换行，并隔离 bracketed-paste 的结束控制序列。
+/// Normalizes newlines per the terminal current paste mode and isolates the bracketed-paste end control sequence.
 ///
-/// 普通模式把 CRLF/LF 归一为 Enter 的 CR，保留已有 CR；bracketed 模式保留行尾，
-/// 但过滤 ESC 与 ETX，避免粘贴内容伪造结束标记或被部分 shell 提前解释为中断。
-/// 空内容仍返回空字节或完整空 bracketed 帧，以保持 `Paste` 事件现有的 `Some` 语义。
+/// Normal mode normalizes CRLF/LF to the Enter CR, keeping existing CR; bracketed mode keeps line endings,
+/// but filters ESC and ETX, preventing pasted content from forging the end marker or being prematurely interpreted as an interrupt by some shells.
+/// Empty content still returns empty bytes or a complete empty bracketed frame, keeping the existing `Some` semantics of the `Paste` event.
 ///
 /// @author kongweiguang
 fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
@@ -307,7 +307,7 @@ fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
     bytes
 }
 
-/// 按 Kitty 的全键模式处理未与物理按键关联的 IME 文本，并保留普通 UTF-8 路径。
+/// Handles IME text not associated with a physical key per Kitty's full-key mode, while keeping the ordinary UTF-8 path.
 ///
 /// @author kongweiguang
 fn encode_text(text: &str, modes: TerminalModes) -> Option<Vec<u8>> {
@@ -324,7 +324,7 @@ fn encode_text(text: &str, modes: TerminalModes) -> Option<Vec<u8>> {
     encode_text_only_kitty_event(text)
 }
 
-/// 纯 IME 文本没有可证明的物理键来源，故使用 Kitty 协议约定的 key code 0。
+/// Pure IME text has no provable physical key source, so it uses the key code 0 defined by the Kitty protocol.
 ///
 /// @author kongweiguang
 fn encode_text_only_kitty_event(text: &str) -> Option<Vec<u8>> {
@@ -332,7 +332,7 @@ fn encode_text_only_kitty_event(text: &str) -> Option<Vec<u8>> {
     Some(format!("\x1b[0;;{text_codes}u").into_bytes())
 }
 
-/// 编码一个没有关联文本的按键，按模式只回退到规范 legacy 序列。
+/// Encodes a key with no associated text, falling back only to the canonical legacy sequence per mode.
 ///
 /// @author kongweiguang
 fn encode_key(event: TerminalKeyEvent, modes: TerminalModes) -> Option<Vec<u8>> {
@@ -343,7 +343,7 @@ fn encode_key(event: TerminalKeyEvent, modes: TerminalModes) -> Option<Vec<u8>> 
     encode_legacy_key(event, modes, None)
 }
 
-/// 编码 host 明确关联到同一按键的文本；release 只报告键状态，避免重复提交字符。
+/// Encodes text the host explicitly associates with the same key; release only reports key state, avoiding duplicate character commits.
 ///
 /// @author kongweiguang
 fn encode_key_with_text(
@@ -362,7 +362,7 @@ fn encode_key_with_text(
     encode_legacy_key(event, modes, Some(text))
 }
 
-/// 按 Kitty progressive-enhancement flags 选取 CSI-u 或规范功能键序列。
+/// Selects CSI-u or the canonical function-key sequence per the Kitty progressive-enhancement flags.
 ///
 /// @author kongweiguang
 fn encode_kitty_key(
@@ -403,7 +403,7 @@ fn encode_kitty_key(
             TerminalKey::Character(_) => {
                 disambiguate && character_needs_disambiguation(event, modifiers)
             }
-            // 即使 Ctrl+Tab 的按下需要消歧，非全键模式也不发送 release。
+            // Even if a Ctrl+Tab press needs disambiguation, non-full-key mode does not send release.
             TerminalKey::Tab | TerminalKey::BackTab => {
                 event.phase != KeyPhase::Release && (modifiers.control || modifiers.super_key)
             }
@@ -435,7 +435,7 @@ fn encode_kitty_key(
     ))
 }
 
-/// 在无全键模式时遵守终端常用字节、Alt 前缀与 Kitty 兼容键组合。
+/// In non-full-key mode, follows common terminal bytes, Alt prefixes, and Kitty-compatible key combinations.
 ///
 /// @author kongweiguang
 fn encode_legacy_key(
@@ -480,7 +480,7 @@ fn encode_legacy_key(
             }
             if has_alt {
                 let fallback = associated_text.map(str::to_owned).unwrap_or_else(|| {
-                    // 缺少平台 text 时只对 ASCII 字母使用确定的 Shift 变换。
+                    // When platform text is missing, uses a deterministic Shift transform only for ASCII letters.
                     if has_shift && character.is_ascii_lowercase() {
                         character.to_ascii_uppercase().to_string()
                     } else {
@@ -549,7 +549,7 @@ fn encode_legacy_key(
     }
 }
 
-/// 只在功能键编码路径中把 BackTab 的固有 Shift 纳入 Kitty modifier 位。
+/// Includes BackTab's inherent Shift in the Kitty modifier bits only on the function-key encoding path.
 ///
 /// @author kongweiguang
 fn effective_modifiers(event: TerminalKeyEvent) -> InputModifiers {
@@ -560,7 +560,7 @@ fn effective_modifiers(event: TerminalKeyEvent) -> InputModifiers {
     modifiers
 }
 
-/// 判断字符按键是否会与 legacy 控制字节或终端快捷键产生歧义。
+/// Determines whether a character key would be ambiguous with a legacy control byte or a terminal shortcut.
 ///
 /// @author kongweiguang
 fn character_needs_disambiguation(event: TerminalKeyEvent, modifiers: InputModifiers) -> bool {
@@ -573,8 +573,8 @@ fn character_needs_disambiguation(event: TerminalKeyEvent, modifiers: InputModif
         )
 }
 
-/// 对齐 Kitty `key_encoding.c` 的功能键表与默认参数省略规则，包含全键模式。
-/// F3 固定用 `13~`，避免与光标位置报告冲突，F13 起才使用 PUA 编号。
+/// Matches the Kitty `key_encoding.c` function-key table and default parameter omission rules, including full-key mode.
+/// F3 is fixed to `13~` to avoid colliding with cursor position reports; PUA numbering starts at F13.
 ///
 /// @author kongweiguang
 fn kitty_functional_sequence(
@@ -611,7 +611,7 @@ fn kitty_functional_sequence(
     })
 }
 
-/// 根据当前 flag 组合构造规范 CSI-u；仅在需要后续字段时显式保留默认 modifier=1。
+/// Constructs canonical CSI-u from the current flag combination; keeps the default modifier=1 explicitly only when later fields are needed.
 ///
 /// @author kongweiguang
 fn kitty_csi_u(
@@ -637,7 +637,7 @@ fn kitty_csi_u(
     sequence.into_bytes()
 }
 
-/// 只把 Kitty 允许的非控制 Unicode code point 放进 associated-text 字段。
+/// Puts only non-control Unicode code points allowed by Kitty into the associated-text field.
 ///
 /// @author kongweiguang
 fn associated_text_codes(text: &str) -> Option<String> {
@@ -649,14 +649,14 @@ fn associated_text_codes(text: &str) -> Option<String> {
     (!codes.is_empty()).then(|| codes.join(":"))
 }
 
-/// 排除 Kitty associated-text 明确禁止的 C0、DEL 与 C1 控制码。
+/// Excludes the C0, DEL, and C1 control codes explicitly forbidden in Kitty associated-text.
 ///
 /// @author kongweiguang
 fn is_protocol_control(character: char) -> bool {
     matches!(character as u32, 0x00..=0x1f | 0x7f..=0x9f)
 }
 
-/// 生成 Kitty CSI-u 的 shifted/base-layout 子字段，仅使用 host 确认提供的数据。
+/// Generates the shifted/base-layout subfields of Kitty CSI-u, using only data the host confirms it provides.
 ///
 /// @author kongweiguang
 fn append_alternate_keys(
@@ -678,7 +678,7 @@ fn append_alternate_keys(
     }
 }
 
-/// 把 press/repeat/release 映射为 Kitty 协议事件编号。
+/// Maps press/repeat/release to Kitty protocol event numbers.
 ///
 /// @author kongweiguang
 const fn phase_code(phase: KeyPhase) -> u8 {
@@ -689,7 +689,7 @@ const fn phase_code(phase: KeyPhase) -> u8 {
     }
 }
 
-/// 只取普通 CSI-u 键码，导航和功能键保留各自的协议终止符。
+/// Takes only the ordinary CSI-u key code; navigation and function keys keep their respective protocol terminators.
 ///
 /// @author kongweiguang
 fn kitty_key_code(key: TerminalKey) -> Option<u32> {
@@ -703,7 +703,7 @@ fn kitty_key_code(key: TerminalKey) -> Option<u32> {
     })
 }
 
-/// 方向键和 Home/End 共用 DECCKM；带修饰键时保留 xterm 的 CSI 1;m，供应用区分组合键。
+/// Arrow keys and Home/End share DECCKM; with modifiers keeps xterm's CSI 1;m, for the application to distinguish combinations.
 ///
 /// @author kongweiguang
 fn cursor_sequence(final_byte: u8, application_cursor: bool, modifier: u8) -> Vec<u8> {
@@ -717,9 +717,9 @@ fn cursor_sequence(final_byte: u8, application_cursor: bool, modifier: u8) -> Ve
     }
 }
 
-/// 编码 Insert/Delete/PageUp/PageDown 的 tilde 序列。
+/// Encodes the tilde sequences for Insert/Delete/PageUp/PageDown.
 ///
-/// 编号由键位固定，修饰键只追加 1-based 掩码；它们不受 DECCKM 影响。
+/// Numbers are fixed by key position and modifiers only append a 1-based mask; they are unaffected by DECCKM.
 ///
 /// @author kongweiguang
 fn tilde_sequence(number: u8, modifier: u8) -> Vec<u8> {
@@ -730,10 +730,10 @@ fn tilde_sequence(number: u8, modifier: u8) -> Vec<u8> {
     }
 }
 
-// Kitty 和 legacy 对 F5–F12 使用相同编号，避免两条编码路径各自维护。
+// Kitty and legacy use the same numbers for F5-F12, avoiding maintaining each encoding path separately.
 const FUNCTION_TILDE_CODES: [u8; 8] = [15, 17, 18, 19, 20, 21, 23, 24];
 
-/// 保留旧应用依赖的 SS3 和 tilde 序列，F21–F35 无传统编号时使用 Kitty 码点。
+/// Keeps the SS3 and tilde sequences old applications rely on; uses Kitty code points for F21-F35 when there is no legacy number.
 ///
 /// @author kongweiguang
 fn function_key_sequence(number: u8, modifier: u8) -> Option<Vec<u8>> {
@@ -759,10 +759,10 @@ fn function_key_sequence(number: u8, modifier: u8) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// 把可被传统终端表达的 Ctrl+ASCII 组合映射到 VT 控制字节。
+/// Maps Ctrl+ASCII combinations expressible by legacy terminals to VT control bytes.
 ///
-/// 字母由连续区间覆盖；方括号与反斜杠必须显式列出，否则会落到可打印 ASCII
-/// 回退分支，向应用发送字面字符而不是 VT 控制码。
+/// Letters are covered by a contiguous range; bracket and backslash must be listed explicitly, otherwise they fall into the printable ASCII
+/// fallback branch and send literal characters to the application instead of VT control codes.
 ///
 /// @author kongweiguang
 fn control_character(character: char) -> Option<u8> {
@@ -781,8 +781,8 @@ fn control_character(character: char) -> Option<u8> {
     })
 }
 
-/// 根据应用鼠标模式选择 SGR 或传统 X10 编码；只有窄能力信号允许的 ConPTY 备用屏纵向滚轮
-/// 才在鼠标模式为空时强制复用 SGR 编码，其余未启用鼠标报告的事件留给 UI 选择或忽略。
+/// Selects SGR or legacy X10 encoding per the application mouse mode; only the ConPTY alternate-screen vertical wheel allowed by the narrow capability signal
+/// forces SGR encoding when the mouse mode is empty; other events without mouse reporting enabled are left for the UI to choose or ignore.
 ///
 /// @author kongweiguang
 fn encode_mouse(event: TerminalMouseEvent, modes: TerminalModes) -> Option<Vec<u8>> {
@@ -834,8 +834,8 @@ fn encode_mouse(event: TerminalMouseEvent, modes: TerminalModes) -> Option<Vec<u
     )
 }
 
-/// ConPTY 仅在已观察到窄能力协商组合、处于备用屏且未被显式关闭时恢复纵向滚轮为 SGR；
-/// 普通无鼠标备用屏继续由 1007/RIS 路由决定方向键。
+/// ConPTY restores the vertical wheel to SGR only when the narrow capability negotiation combination has been observed, in the alternate screen, and not explicitly disabled;
+/// ordinary mouse-less alternate screens still have arrow keys decided by the 1007/RIS routing.
 ///
 /// @author kongweiguang
 fn conpty_mouse_wheel_recovery(event: TerminalMouseEvent, modes: TerminalModes) -> bool {
@@ -849,7 +849,7 @@ fn conpty_mouse_wheel_recovery(event: TerminalMouseEvent, modes: TerminalModes) 
         )
 }
 
-/// 编码鼠标按钮基础码；普通事件与隐藏滚轮恢复共用这一映射和 SGR/X10 终结逻辑。
+/// Encodes the mouse button base code; ordinary events and hidden-wheel restore share this mapping and the SGR/X10 termination logic.
 ///
 /// @author kongweiguang
 const fn mouse_button_code(button: TerminalMouseButton) -> u32 {
@@ -864,7 +864,7 @@ const fn mouse_button_code(button: TerminalMouseButton) -> u32 {
     }
 }
 
-/// 提取鼠标修饰键位掩码，保持 X10 与 SGR 对 modifiers 的相同定义。
+/// Extracts the mouse modifier bit mask, keeping the same definition of modifiers for X10 and SGR.
 ///
 /// @author kongweiguang
 const fn modifier_bits(modifiers: InputModifiers) -> u32 {
@@ -872,7 +872,7 @@ const fn modifier_bits(modifiers: InputModifiers) -> u32 {
 }
 
 impl TerminalMouseEvent {
-    /// 将 wheel 事件从按键拖动路径中排除，避免伪造按钮移动序列。
+    /// Excludes wheel events from the button drag path, avoiding forging button-motion sequences.
     ///
     /// @author kongweiguang
     const fn button_is_wheel(self) -> bool {
@@ -886,8 +886,8 @@ impl TerminalMouseEvent {
     }
 }
 
-/// 按统一终结规则输出鼠标事件，保留 SGR 真实 button 编码与释放小写 `m` 终结符；
-/// 隐藏滚轮恢复也走此处，避免维护第二份 SGR 格式。
+/// Outputs mouse events per the unified termination rule, keeping SGR's real button encoding and the release lowercase `m` terminator;
+/// hidden-wheel restore also goes through here, avoiding maintaining a second SGR format.
 ///
 /// @author kongweiguang
 fn encode_mouse_code(

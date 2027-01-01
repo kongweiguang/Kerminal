@@ -1,4 +1,4 @@
-//! 终端协议、命令索引、复制模式和可见文本提示的契约回归。
+//! Contract regression for terminal protocol, command index, copy mode, and visible text hints.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_terminal::{
     },
 };
 
-/// 使用真实解析器和小型网格，让滚动及坐标失效都能在固定输入中复现。
+/// Uses a real parser and a small grid, so scrolling and coordinate invalidation can be reproduced with fixed input.
 ///
 /// @author kongweiguang
 fn engine(columns: u16, rows: u16) -> TerminalEngine {
@@ -25,14 +25,14 @@ fn engine(columns: u16, rows: u16) -> TerminalEngine {
     .unwrap()
 }
 
-/// 快照读取不修改视口，测试因此能把滚动动作与坐标查询分开。
+/// Snapshot reads do not modify the viewport, so the test can separate scroll actions from coordinate queries.
 ///
 /// @author kongweiguang
 fn snapshot(engine: &mut TerminalEngine) -> RenderSnapshot {
     engine.render_snapshot(RenderSnapshotRequest::default())
 }
 
-/// 跨块 OSC、截断和控制字符清理同时保持通知与真实 VT 宿主回调的顺序。
+/// Cross-chunk OSC, truncation, and control character cleanup keep notifications and real VT host callbacks in order.
 ///
 /// @author kongweiguang
 #[test]
@@ -63,7 +63,7 @@ fn notification_protocol_is_bounded_fragmented_and_ordered() {
     );
 }
 
-/// 同一 PTY 块内多个命令必须在各自的 VT 光标位置记录，输出捕获不受分段影响。
+/// Multiple commands in the same PTY block must be recorded at their respective VT cursor positions; output capture is unaffected by splitting.
 ///
 /// @author kongweiguang
 #[test]
@@ -93,7 +93,7 @@ fn prompt_navigation_and_completed_output_follow_wire_positions() {
     assert_eq!(term.last_command_output(99).as_deref(), Some("猫x"));
 }
 
-/// 已裁剪、重排或重连的旧标记不能映射到新行；标记数量也不能超过固定预算。
+/// Old markers that were trimmed, reordered, or reconnected cannot map to new lines; the marker count also cannot exceed the fixed budget.
 ///
 /// @author kongweiguang
 #[test]
@@ -119,7 +119,7 @@ fn prompt_history_is_bounded_and_invalidated_by_grid_changes() {
     assert_eq!(term.last_command_output(32), None);
 }
 
-/// 即使所有 prompt 落在同一可见行，索引也必须保持 256 条硬上限。
+/// Even if all prompts fall on the same visible row, the index must keep the hard limit of 256 entries.
 ///
 /// @author kongweiguang
 #[test]
@@ -131,7 +131,7 @@ fn prompt_index_has_a_fixed_capacity_without_scrollback() {
     assert_eq!(snapshot(&mut term).prompt_markers.len(), 256);
 }
 
-/// 清屏同时清历史并推进坐标代次，选择、缓存和增量 damage 均不能沿用旧状态。
+/// Clearing the screen also clears history and advances the coordinate epoch; selection, cache, and incremental damage must not keep old state.
 ///
 /// @author kongweiguang
 #[test]
@@ -169,7 +169,7 @@ fn clear_history_resets_grid_selection_markers_and_damage() {
     );
 }
 
-/// 备用屏活动时也要清掉隐藏主屏的滚动历史，且不得切换屏幕或丢失主屏光标。
+/// While the alternate screen is active, also clear the hidden primary screen's scroll history, without switching screens or losing the primary cursor.
 ///
 /// @author kongweiguang
 #[test]
@@ -189,7 +189,7 @@ fn clear_history_purges_primary_history_while_alternate_screen_is_active() {
     assert_eq!(primary.cursor.column, original.cursor.column);
 }
 
-/// Vi 光标、单词边界、三种选择及复制/退出均使用纯状态与终端选择坐标。
+/// Vi cursor, word boundaries, three selection types, and copy/exit all use pure state and terminal selection coordinates.
 ///
 /// @author kongweiguang
 #[test]
@@ -246,7 +246,7 @@ fn copy_mode_moves_selects_and_copies_without_ui() {
     );
 }
 
-/// 绝对滚动动作由调用方执行，代次变化和已裁剪锚点必须中止旧复制会话。
+/// The caller performs absolute scroll actions; epoch changes and trimmed anchors must abort the old copy session.
 ///
 /// @author kongweiguang
 #[test]
@@ -272,7 +272,7 @@ fn copy_mode_scroll_and_stale_coordinates_are_explicit() {
     );
 }
 
-/// 单次词运动跨越视口时保留扫描状态，滚动后可继续同一次前进或回退。
+/// A single word motion crossing the viewport keeps the scan state; after scrolling it can continue the same forward or backward motion.
 ///
 /// @author kongweiguang
 #[test]
@@ -308,7 +308,7 @@ fn copy_mode_resumes_word_motion_across_viewports() {
     assert_eq!(mode.resume(&third), CopyModeAction::None);
 }
 
-/// 高优先级 URL 不被路径或哈希拆开，其他实体校验真实性并对重复内容去重。
+/// A high-priority URL is not split by a path or hash; other entities validate authenticity and deduplicate duplicate content.
 ///
 /// @author kongweiguang
 #[test]
@@ -346,7 +346,7 @@ fn quick_select_detects_distinct_entities_and_resolves_overlaps() {
     );
 }
 
-/// 宽字和跨样式的软换行使用原始 cell span，命中范围不可退化为 UTF-8 字节列。
+/// Wide characters and cross-style soft wraps use the original cell span; the match range must not degrade to UTF-8 byte columns.
 ///
 /// @author kongweiguang
 #[test]
@@ -369,7 +369,7 @@ fn quick_select_maps_wrapped_url_after_wide_characters() {
     );
 }
 
-/// 宽字无法放入行尾时，占位 cell 不属于 URL 内容，也不能截断跨行命中。
+/// When a wide character cannot fit at the line end, the placeholder cell is not URL content and must not truncate the cross-line match.
 ///
 /// @author kongweiguang
 #[test]
@@ -386,7 +386,7 @@ fn quick_select_skips_leading_wide_spacer_on_wrap() {
     assert_eq!(url.range.end, TerminalPoint { line: 1, column: 7 });
 }
 
-/// 即使可见区域包含更多实体，也只分配 128 个无前缀冲突的双字母提示。
+/// Even if the visible area contains more entities, only 128 prefix-conflict-free two-letter hints are assigned.
 ///
 /// @author kongweiguang
 #[test]
@@ -401,7 +401,7 @@ fn quick_select_limits_large_visible_batches() {
     assert!(hits.iter().all(|hit| hit.hint.len() == 2));
 }
 
-/// 超过 26 条时全部使用双字母，确保没有任一标签是另一个标签的前缀。
+/// Over 26 entries all use two letters, ensuring no label is a prefix of another.
 ///
 /// @author kongweiguang
 #[test]

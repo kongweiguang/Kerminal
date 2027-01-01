@@ -1,4 +1,4 @@
-//! 列宽重排只调整可见折行，不把历史空行变成 Shell 正文上方的额外留白。
+//! Column reflow only adjusts visible wrapping, not turning blank history lines into extra blank space above the Shell body.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_terminal::{
 
 const SHELL_OUTPUT: &[u8] = b"root@pkuai01:~# sss\r\nCommand 'sss' not found, but there are 17 similar ones.\r\nroot@pkuai01:~# \r\nroot@pkuai01:~# \r\nroot@pkuai01:~# ";
 
-/// 固定窄网格让同一报错恰好折成三行，避免依赖机器字体或窗口尺寸。
+/// Fixes a narrow grid so the same error wraps into exactly three lines, avoiding dependence on machine fonts or window size.
 fn narrow_terminal() -> TerminalEngine {
     TerminalEngine::new(
         SessionId::new(),
@@ -20,7 +20,7 @@ fn narrow_terminal() -> TerminalEngine {
     .unwrap()
 }
 
-/// 用真实换行建立空历史，避免直接改私有网格而绕过 parser 和快照缓存。
+/// Establishes empty history with real newlines, avoiding directly mutating the private grid and bypassing the parser and snapshot cache.
 fn shell_with_blank_history(leading_blank_line: bool) -> TerminalEngine {
     let mut terminal = narrow_terminal();
     terminal.process_output("\r\n".repeat(40).as_bytes());
@@ -32,7 +32,7 @@ fn shell_with_blank_history(leading_blank_line: bool) -> TerminalEngine {
     terminal
 }
 
-/// 只去掉行尾的网格填充，保留行首与整行空白，以免断言自行掩盖留白。
+/// Strips only grid padding at line ends, keeping leading and whole-line whitespace, so the assertion does not hide whitespace itself.
 fn row_text(snapshot: &RenderSnapshot, row: usize) -> String {
     snapshot.rows[row]
         .runs
@@ -43,7 +43,7 @@ fn row_text(snapshot: &RenderSnapshot, row: usize) -> String {
         .to_owned()
 }
 
-/// 同时回读历史与正文，确认修复没有通过丢弃命令或历史换取视觉结果。
+/// Reads back both history and body, confirming the fix did not trade away commands or history for the visual result.
 fn all_text(terminal: &TerminalEngine) -> String {
     terminal
         .plaintext_snapshot(PlainTextSnapshotRequest {
@@ -55,7 +55,7 @@ fn all_text(terminal: &TerminalEngine) -> String {
         .replace('\n', "")
 }
 
-/// 折行合并释放的行应补在底部；原历史空行仍在历史中，不出现在 Shell 首行之前。
+/// Rows freed by wrap merging should be added at the bottom; the original blank history lines remain in history, not appearing before the Shell first line.
 #[test]
 fn growing_columns_does_not_pull_blank_history_above_shell_output() {
     let mut terminal = shell_with_blank_history(false);
@@ -80,7 +80,7 @@ fn growing_columns_does_not_pull_blank_history_above_shell_output() {
     assert_eq!(all_text(&terminal), text_before);
 }
 
-/// Shell 主动输出的首行空白必须保留，不能用统一 trim 修掉历史拉回造成的空白。
+/// The first-line whitespace actively output by the Shell must be preserved; a uniform trim must not remove whitespace caused by history pull-in.
 #[test]
 fn growing_columns_keeps_explicit_visible_blank_lines() {
     let mut terminal = shell_with_blank_history(true);
@@ -93,7 +93,7 @@ fn growing_columns_keeps_explicit_visible_blank_lines() {
     assert_eq!(row_text(&after, 1), "root@pkuai01:~# sss");
 }
 
-/// 没有历史时继续按折行内容移动光标，不为新门禁创建额外历史或填充。
+/// With no history, continues moving the cursor by wrapped content, not creating extra history or padding for the new gate.
 #[test]
 fn growing_columns_without_history_keeps_the_first_line() {
     let mut terminal = narrow_terminal();
@@ -107,7 +107,7 @@ fn growing_columns_without_history_keeps_the_first_line() {
     assert_eq!((after.cursor.row, after.cursor.column), (4, 16));
 }
 
-/// 有内容的历史沿用上游拉回行为，不能把旧输出当成空白抹掉。
+/// History with content follows the upstream pull-in behavior; old output must not be erased as whitespace.
 #[test]
 fn growing_columns_preserves_nonblank_history_rows() {
     let mut terminal = narrow_terminal();
@@ -127,7 +127,7 @@ fn growing_columns_preserves_nonblank_history_rows() {
     assert_eq!(all_text(&terminal), before);
 }
 
-/// 带背景色的空格也是终端内容，严格默认 cell 门禁不能把它作为无意义留白归还历史。
+/// A space with a background color is also terminal content; the strict default cell gate must not return it to history as meaningless whitespace.
 #[test]
 fn growing_columns_preserves_styled_blank_history() {
     let mut terminal = narrow_terminal();
@@ -149,7 +149,7 @@ fn growing_columns_preserves_styled_blank_history() {
     assert_eq!(after.history_size, before_history - 2);
 }
 
-/// 用户正在阅读历史时保留上游视口，不自动把历史中的空行赶回不可见区。
+/// Keeps the upstream viewport while the user is reading history, not automatically pushing blank history lines back into the invisible area.
 #[test]
 fn growing_columns_does_not_reposition_a_scrolled_viewport() {
     let mut terminal = shell_with_blank_history(false);
@@ -165,7 +165,7 @@ fn growing_columns_does_not_reposition_a_scrolled_viewport() {
     assert_eq!(all_text(&terminal), before);
 }
 
-/// 保存光标遵循 DEC 屏幕坐标；不能把活动光标的内容移动量误施加到另一个保存点。
+/// Saved cursor follows DEC screen coordinates; the content movement of the active cursor must not be wrongly applied to another saved point.
 #[test]
 fn growing_columns_preserves_saved_cursor_screen_coordinates() {
     let mut terminal = shell_with_blank_history(false);
@@ -177,7 +177,7 @@ fn growing_columns_preserves_saved_cursor_screen_coordinates() {
     assert_eq!(terminal.diagnostic_cursor_position(), (4, 6));
 }
 
-/// 备用屏不参与列重排，后台 primary 仍按同一安全规则保留文本与历史。
+/// The alternate screen does not participate in column reflow; the background primary still keeps text and history under the same safety rule.
 #[test]
 fn growing_columns_keeps_alternate_screen_and_inactive_primary_separate() {
     let mut terminal = shell_with_blank_history(false);
@@ -195,7 +195,7 @@ fn growing_columns_keeps_alternate_screen_and_inactive_primary_separate() {
     assert_eq!(all_text(&terminal), primary_text);
 }
 
-/// 多次往返不累积顶部空行或损失历史文本，覆盖光标所在行也参与合并的情况。
+/// Multiple round trips do not accumulate top blank lines or lose history text, including when the cursor line participates in merging.
 #[test]
 fn repeated_column_reflow_keeps_shell_text_and_does_not_accumulate_blank_rows() {
     let mut terminal = shell_with_blank_history(false);
@@ -210,7 +210,7 @@ fn repeated_column_reflow_keeps_shell_text_and_does_not_accumulate_blank_rows() 
     }
 }
 
-/// 首行是历史软折行的续行时沿用原路径；与历史阅读后回底的同流结果逐格一致。
+/// When the first line is a continuation of a soft-wrapped history line, uses the original path; cell-by-cell identical to the same-stream result after returning to the bottom from reading history.
 #[test]
 fn growing_columns_keeps_soft_wrap_across_the_history_boundary() {
     let mut active = narrow_terminal();
@@ -235,7 +235,7 @@ fn growing_columns_keeps_soft_wrap_across_the_history_boundary() {
     assert_eq!(active.history_size, reading.history_size);
 }
 
-/// 当前光标自身所在折行被合并时仍落在原文字末尾，不能因尾部截断重复移动。
+/// When the line containing the current cursor is merged, it still lands at the end of the original text and must not move repeatedly due to tail truncation.
 #[test]
 fn growing_columns_reflows_the_cursor_with_its_own_line() {
     let mut terminal = narrow_terminal();
@@ -258,7 +258,7 @@ fn growing_columns_reflows_the_cursor_with_its_own_line() {
     assert_eq!(after.history_size, history);
 }
 
-/// 混合历史中只归还最前面的默认空行；逐行比较同时保护真实历史和 Shell 的硬换行。
+/// In mixed history, returns only the leading default blank lines; line-by-line comparison protects both real history and the Shell hard newline.
 #[test]
 fn growing_columns_preserves_mixed_history_and_visible_blank_line_order() {
     let mut terminal = narrow_terminal();
@@ -299,7 +299,7 @@ fn growing_columns_preserves_mixed_history_and_visible_blank_line_order() {
     );
 }
 
-/// 行列同时变化仍遵守各 transport 的扩行策略，历史满载或不足两行时不能越界或增生。
+/// Simultaneous row and column changes still follow each transport row-expansion policy; must not go out of bounds or proliferate when history is full or under two lines.
 #[test]
 fn simultaneous_row_and_column_growth_respects_saturated_history_limits() {
     for policy in [TerminalResizePolicy::Generic, TerminalResizePolicy::ConPty] {

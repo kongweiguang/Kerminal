@@ -12,7 +12,7 @@ use kerminal_terminal::{
     snapshot::MouseTrackingMode,
 };
 
-/// 仅打开测试指定的 Kitty flags，避免默认模式掩盖未协商能力。
+/// Enables only the Kitty flags specified by the test, avoiding default modes masking unnegotiated capabilities.
 /// @author kongweiguang
 fn modes(flags: u8) -> TerminalModes {
     TerminalModes {
@@ -21,7 +21,7 @@ fn modes(flags: u8) -> TerminalModes {
     }
 }
 
-/// 统一构造按键事件，使协议断言只表达按键与 modifier 差异。
+/// Uniformly constructs key events, so protocol assertions express only key and modifier differences.
 /// @author kongweiguang
 fn key(key: TerminalKey, modifiers: InputModifiers, phase: KeyPhase) -> TerminalInputEvent {
     TerminalInputEvent::Key(TerminalKeyEvent {
@@ -31,7 +31,7 @@ fn key(key: TerminalKey, modifiers: InputModifiers, phase: KeyPhase) -> Terminal
     })
 }
 
-/// 消歧模式仍使用功能键的指定 CSI 格式，并为冲突的字符组合提供独立编码。
+/// Disambiguation mode still uses the specified CSI format for function keys and provides separate encoding for conflicting character combinations.
 /// @author kongweiguang
 #[test]
 fn disambiguation_keeps_canonical_navigation_and_function_sequences() {
@@ -103,7 +103,7 @@ fn disambiguation_keeps_canonical_navigation_and_function_sequences() {
     );
 }
 
-/// 验证方向键的默认按下与显式重复、释放能被区分，同时覆盖 Escape 和 Ctrl 字母。
+/// Verifies default press, explicit repeat, and release of arrow keys can be distinguished, while covering Escape and Ctrl letters.
 /// @author kongweiguang
 #[test]
 fn event_types_are_reported_for_navigation_and_modified_text_keys() {
@@ -160,7 +160,7 @@ fn event_types_are_reported_for_navigation_and_modified_text_keys() {
     );
 }
 
-/// Kitty 的导航键即使全键报告也保留独立 CSI 格式，避免客户端误解键身份。
+/// Kitty navigation keys keep a separate CSI format even under full-key reporting, avoiding clients misreading key identity.
 /// @author kongweiguang
 #[test]
 fn kitty_navigation_keeps_dedicated_sequences_across_enhancements() {
@@ -204,7 +204,7 @@ fn kitty_navigation_keeps_dedicated_sequences_across_enhancements() {
     }
 }
 
-/// 全键模式仍按键类型选择专用序列或 CSI-u，并避免额外抄送原始文本。
+/// Full-key mode still chooses dedicated sequences or CSI-u by key type, and avoids additionally echoing the raw text.
 /// @author kongweiguang
 #[test]
 fn report_all_uses_dedicated_key_formats_without_leaking_raw_text() {
@@ -255,7 +255,7 @@ fn report_all_uses_dedicated_key_formats_without_leaking_raw_text() {
     );
 }
 
-/// 按键关联文本与已知备用键码合并为一条 CSI-u，不猜测键盘布局信息。
+/// Key-associated text and a known alternate key code merge into one CSI-u, not guessing keyboard layout info.
 /// @author kongweiguang
 #[test]
 fn key_with_text_reports_codepoints_and_available_shifted_key() {
@@ -293,7 +293,7 @@ fn key_with_text_reports_codepoints_and_available_shifted_key() {
     );
 }
 
-/// 独立 IME commit 使用 key=0；协议禁止的 C0/C1 控制字符不会进入文本字段。
+/// Independent IME commit uses key=0; protocol-forbidden C0/C1 control characters do not enter the text field.
 /// @author kongweiguang
 #[test]
 fn text_only_and_associated_text_respect_kitty_codepoint_rules() {
@@ -323,7 +323,7 @@ fn text_only_and_associated_text_respect_kitty_codepoint_rules() {
     );
 }
 
-/// Legacy Ctrl、Alt、Shift 组合保留 VT 字节语义，歧义的 Ctrl+Shift 使用 CSI-u。
+/// Legacy Ctrl, Alt, and Shift combinations keep VT byte semantics; the ambiguous Ctrl+Shift uses CSI-u.
 /// @author kongweiguang
 #[test]
 fn legacy_modifiers_follow_vt_and_kitty_mappings() {
@@ -470,7 +470,7 @@ fn legacy_kitty_compatible_character_keys_use_unicode_codepoints() {
     }
 }
 
-/// Bracketed paste 保持独立事件，Kitty 全键 flags 不改写粘贴边界。
+/// Bracketed paste stays an independent event; Kitty full-key flags do not rewrite paste boundaries.
 /// @author kongweiguang
 #[test]
 fn paste_keeps_bracketed_paste_framing_in_kitty_modes() {
@@ -488,7 +488,7 @@ fn paste_keeps_bracketed_paste_framing_in_kitty_modes() {
     );
 }
 
-/// 普通模式把 CRLF/LF 变成一个 Enter，并保留孤立 CR，防止双重换行。
+/// Normal mode turns CRLF/LF into one Enter and keeps isolated CR, preventing double newlines.
 /// @author kongweiguang
 #[test]
 fn ordinary_paste_normalizes_line_endings_without_duplicate_carriage_returns() {
@@ -499,7 +499,7 @@ fn ordinary_paste_normalizes_line_endings_without_duplicate_carriage_returns() {
     );
 }
 
-/// Bracketed paste 保留 Unicode 和原始 CR/LF 组合，由终端应用自行解释粘贴内容。
+/// Bracketed paste keeps Unicode and original CR/LF combinations, letting the terminal application interpret the pasted content itself.
 /// @author kongweiguang
 #[test]
 fn bracketed_paste_preserves_unicode_and_line_endings() {
@@ -516,7 +516,7 @@ fn bracketed_paste_preserves_unicode_and_line_endings() {
     );
 }
 
-/// Bracketed payload 移除 ESC 与 ETX，伪造的结束序列不能在真实帧结束前逃逸。
+/// Bracketed payload removes ESC and ETX, so a forged end sequence cannot escape before the real frame ends.
 /// @author kongweiguang
 #[test]
 fn bracketed_paste_filters_escape_and_interrupt_bytes_from_payload() {
@@ -540,7 +540,7 @@ fn bracketed_paste_filters_escape_and_interrupt_bytes_from_payload() {
     );
 }
 
-/// 空粘贴维持既有 Some 语义，bracketed 模式仍发送成对 framing 标记。
+/// Empty paste keeps the existing Some semantics; bracketed mode still sends paired framing markers.
 /// @author kongweiguang
 #[test]
 fn empty_paste_keeps_existing_mode_dependent_encoding() {
@@ -563,7 +563,7 @@ fn empty_paste_keeps_existing_mode_dependent_encoding() {
     );
 }
 
-/// 普通 Text 仍按原 UTF-8 字节直传，不套用 Paste 的换行和边界过滤规则。
+/// Ordinary Text still passes through the original UTF-8 bytes directly, not applying Paste's newline and boundary filtering rules.
 /// @author kongweiguang
 #[test]
 fn text_input_keeps_raw_bytes_independent_of_bracketed_paste_mode() {
@@ -580,10 +580,10 @@ fn text_input_keeps_raw_bytes_independent_of_bracketed_paste_mode() {
     );
 }
 
-/// Kitty legacy Ctrl 表把 `[ \ ]` 与数字键映射到同一组 VT 控制字节。
+/// The Kitty legacy Ctrl table maps `[ \ ]` and digit keys to the same set of VT control bytes.
 ///
-/// 这些标点不在字母区间内，必须显式映射，否则会以可打印字符发送；
-/// 同时确认 Ctrl+Shift 的歧义编码仍走 CSI-u，不会被 VT 字节覆盖。
+/// These punctuation marks are outside the letter range and must be mapped explicitly, otherwise they are sent as printable characters;
+/// also confirms the ambiguous Ctrl+Shift encoding still goes through CSI-u and is not overridden by VT bytes.
 /// @author kongweiguang
 #[test]
 fn legacy_ctrl_brackets_map_to_vt_control_bytes() {
@@ -645,9 +645,9 @@ fn legacy_ctrl_brackets_map_to_vt_control_bytes() {
     );
 }
 
-/// DECCKM 只改变未修饰 Home/End 的终结形式；组合键保持 CSI 以便应用区分。
+/// DECCKM only changes the terminator form of unmodified Home/End; combinations keep CSI so the application can distinguish.
 ///
-/// 方向键继续沿用原有 SS3 行为，Insert/PageUp 等 tilde 键不受该模式影响。
+/// Arrow keys continue the existing SS3 behavior; tilde keys such as Insert/PageUp are unaffected by this mode.
 /// @author kongweiguang
 #[test]
 fn application_cursor_home_end_use_ss3_only_without_modifiers() {
@@ -712,9 +712,9 @@ fn application_cursor_home_end_use_ss3_only_without_modifiers() {
     );
 }
 
-/// Kitty progressive 模式用 CSI 13~ 代替会被误认成光标位置报告的 F3 序列。
+/// Kitty progressive mode uses CSI 13~ instead of the F3 sequence that could be mistaken for a cursor position report.
 ///
-/// 全键模式同样遵循 F3 的专用格式，旧模式保留应用依赖的 SS3 R。
+/// Full-key mode also follows F3's dedicated format; old mode keeps the SS3 R applications rely on.
 /// @author kongweiguang
 #[test]
 fn kitty_f3_avoids_cursor_position_report_in_progressive_modes() {
@@ -812,7 +812,7 @@ fn kitty_f3_avoids_cursor_position_report_in_progressive_modes() {
     );
 }
 
-/// 非全键模式下保留重置终端所需的输入语义，连带修饰键也不报告这些键的释放。
+/// In non-full-key mode, keeps the input semantics needed to reset the terminal; even with modifiers these keys do not report release.
 /// @author kongweiguang
 #[test]
 fn tab_enter_and_backspace_release_require_report_all_keys_flag() {
@@ -894,9 +894,9 @@ fn tab_enter_and_backspace_release_require_report_all_keys_flag() {
     );
 }
 
-/// disambiguate 模式按 Kitty 功能键表把 F13–F35 提升为 PUA 码，传统 CSI 25~ 只留给 legacy。
+/// disambiguate mode promotes F13-F35 to PUA codes per the Kitty function-key table; traditional CSI 25~ is left only for legacy.
 ///
-/// 增强标志组合不应改变功能键身份，F12 仍保留规范的 tilde 编号。
+/// The enhancement flag combination should not change function-key identity; F12 still keeps the canonical tilde number.
 /// @author kongweiguang
 #[test]
 fn disambiguation_promotes_f13_and_above_to_kitty_pua_codes() {
@@ -958,8 +958,8 @@ fn disambiguation_promotes_f13_and_above_to_kitty_pua_codes() {
     );
 }
 
-/// ConPTY 窄能力恢复只作用于备用屏纵向滚轮；即使默认 1007 仍开启也优先 SGR，
-/// 普通屏幕、显式追踪和未获批备用屏保持原语义，点击不会被恢复路径误发。
+/// ConPTY narrow capability restore applies only to the alternate-screen vertical wheel; SGR takes priority even if the default 1007 is still on,
+/// ordinary screens, explicit tracking, and unapproved alternate screens keep the original semantics, and clicks are not mis-sent by the restore path.
 /// @author kongweiguang
 #[test]
 fn conpty_recovery_encodes_only_vertical_wheel_in_alternate_screen() {
@@ -1074,7 +1074,7 @@ fn conpty_recovery_encodes_only_vertical_wheel_in_alternate_screen() {
     );
 }
 
-/// 异步队列中的滚轮在输入模式改变后不得成为新的 shell 按键或鼠标报告，普通键盘不受影响。
+/// A wheel in the async queue must not become a new shell key or mouse report after the input mode changes; ordinary keyboard is unaffected.
 ///
 /// @author kongweiguang
 #[test]

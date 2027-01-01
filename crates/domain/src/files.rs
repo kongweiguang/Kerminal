@@ -11,7 +11,7 @@ pub mod transfer_outcome;
 use self::transfer_commit_protocol::{TransferCommitProtocol, TransferCommitTransitionError};
 pub use self::transfer_outcome::TransferCommitSummary;
 
-/// 容器运行时标识沿用基础设施层已验证的产品枚举，避免在文件目标中接收任意命令文本。
+/// The container runtime identifier reuses the product enum already validated by the infrastructure layer, avoiding accepting arbitrary command text in file targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ContainerRuntime {
@@ -19,11 +19,11 @@ pub enum ContainerRuntime {
     Podman,
 }
 
-/// 规范化的 POSIX 远端路径；不保存用户名、认证材料或 SSH 连接选项。
+/// Normalized POSIX remote path; does not store usernames, authentication material, or SSH connection options.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RemotePath(String);
 
-/// 文件路径拒绝原因，保持领域层不依赖应用层错误或协议 SDK。
+/// File path rejection reason, keeping the domain layer independent of application-layer errors or protocol SDKs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FilePathError {
     Empty,
@@ -32,7 +32,7 @@ pub enum FilePathError {
 }
 
 impl RemotePath {
-    /// 统一分隔符并移除无意义的斜杠和当前目录段；保留相对路径及父目录语义以兼容 SFTP 服务端。
+    /// Unifies separators and removes meaningless slashes and current-directory segments; preserves relative paths and parent-directory semantics for SFTP server compatibility.
     pub fn parse(value: &str) -> Result<Self, FilePathError> {
         if value.is_empty() {
             return Err(FilePathError::Empty);
@@ -65,7 +65,7 @@ impl RemotePath {
         Ok(Self(normalized))
     }
 
-    /// 将容器用户路径锚定到容器根，并折叠内部父段；通用 SFTP 路径仍保留原有相对语义。
+    /// Anchors a container user path to the container root and collapses internal parent segments; generic SFTP paths still keep their original relative semantics.
     ///
     /// @author kongweiguang
     pub fn parse_container(value: &str) -> Result<Self, FilePathError> {
@@ -98,12 +98,12 @@ impl RemotePath {
         Self::parse(&normalized)
     }
 
-    /// 返回规范路径文本，供协议适配器在调用边界编码。
+    /// Returns the canonical path text, for the protocol adapter to encode at the call boundary.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 
-    /// 按 POSIX 斜杠计算父目录；相对单段路径的父目录是当前目录，不借用宿主系统路径规则。
+    /// Computes the parent directory by POSIX slash; the parent of a single relative segment is the current directory, not borrowing the host system's path rules.
     pub fn parent(&self) -> Option<Self> {
         if self.0 == "/" || self.0 == "." {
             return None;
@@ -118,7 +118,7 @@ impl RemotePath {
         Self::parse(&path[..separator]).ok()
     }
 
-    /// 跨平台名称入口保持拒绝两种分隔符；SFTP 原始目录项使用明确的 POSIX 入口。
+    /// The cross-platform name entry point keeps rejecting both separators; raw SFTP directory entries use the explicit POSIX entry point.
     pub fn join_name(&self, name: &str) -> Result<Self, FilePathError> {
         if name.contains('\\') {
             return Err(FilePathError::InvalidName);
@@ -126,7 +126,7 @@ impl RemotePath {
         self.join_posix_name(name)
     }
 
-    /// POSIX 仅将斜杠视作分隔符，保留合法反斜杠；该结果不能直接作为本机文件名。
+    /// POSIX treats only the slash as a separator and preserves a legal backslash; the result cannot be used directly as a local file name.
     ///
     /// @author kongweiguang
     pub fn join_posix_name(&self, name: &str) -> Result<Self, FilePathError> {
@@ -152,13 +152,13 @@ impl RemotePath {
 }
 
 impl std::fmt::Display for RemotePath {
-    /// 显示已规范化的路径，避免每个界面和日志调用方重复清理字符串。
+    /// Displays the normalized path, avoiding each UI and log caller re-cleaning the string.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.0)
     }
 }
 
-/// 文件操作目标统一表达本机、SSH/SFTP 和容器文件系统，连接凭据只由连接领域解析。
+/// File operation targets uniformly express local, SSH/SFTP, and container filesystems; connection credentials are resolved only by the connection domain.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum FileEndpoint {
     Local {
@@ -169,7 +169,7 @@ pub enum FileEndpoint {
         path: RemotePath,
     },
     Container {
-        /// None 表示本机容器 CLI，Some 表示已保存主机上的容器运行时。
+        /// None means the local container CLI; Some means the container runtime on a saved host.
         host_id: Option<HostId>,
         runtime: ContainerRuntime,
         container_id: String,
@@ -178,7 +178,7 @@ pub enum FileEndpoint {
 }
 
 impl FileEndpoint {
-    /// 为远端目标构造连接引用；只接受已保存主机 ID，不让文件用例接触 secret。
+    /// Builds a connection reference for a remote target; accepts only a saved host ID, keeping secrets out of file use cases.
     pub fn remote(host_id: HostId, path: &str) -> Result<Self, FilePathError> {
         Ok(Self::Remote {
             host_id,
@@ -186,8 +186,8 @@ impl FileEndpoint {
         })
     }
 
-    /// 按目标文件系统校验单层名称，避免把远端反斜杠或 Windows 数据流解释为本机路径。
-    /// 容器仍沿用严格名称契约，不改变其用户输入路径的规范化规则。
+    /// Validates a single name against the target filesystem, avoiding interpreting a remote backslash or Windows data stream as a local path.
+    /// Containers still follow the strict name contract, not changing the normalization rules for their user-input paths.
     ///
     /// @author kongweiguang
     pub fn join_name(&self, name: &str) -> Result<Self, FilePathError> {
@@ -229,7 +229,7 @@ impl FileEndpoint {
         }
     }
 
-    /// 返回远端路径文本，本机端点由 PathBuf 单独处理。
+    /// Returns the remote path text; local endpoints are handled separately by PathBuf.
     pub fn remote_path(&self) -> Option<&RemotePath> {
         match self {
             Self::Remote { path, .. } | Self::Container { path, .. } => Some(path),
@@ -237,7 +237,7 @@ impl FileEndpoint {
         }
     }
 
-    /// 返回连接并发分组所需的主机身份，跨目标复制因此可按稳定顺序申请连接配额。
+    /// Returns the host identity needed for connection concurrency grouping, so cross-target copies can request connection quotas in stable order.
     pub fn host_id(&self) -> Option<&HostId> {
         match self {
             Self::Remote { host_id, .. } => Some(host_id),
@@ -246,12 +246,12 @@ impl FileEndpoint {
         }
     }
 
-    /// 判断两个端点是否指向同一逻辑对象，用于拒绝自覆盖和空操作复制。
+    /// Determines whether two endpoints point to the same logical object, used to reject self-overwrite and no-op copies.
     pub fn same_object(&self, other: &Self) -> bool {
         self == other
     }
 
-    /// Rename 必须留在同一物理文件系统，容器和 SSH 主机即使共用连接也不可互换。
+    /// Rename must stay on the same physical filesystem; a container and an SSH host cannot be interchanged even if they share a connection.
     pub fn same_filesystem(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Local { .. }, Self::Local { .. }) => true,
@@ -277,7 +277,7 @@ impl FileEndpoint {
     }
 }
 
-/// Windows 会规范化尾点、尾空格并解释设备名和数据流，必须在 join 前拒绝这些别名。
+/// Windows normalizes trailing dots and spaces and interprets device names and data streams, so these aliases must be rejected before join.
 ///
 /// @author kongweiguang
 fn windows_file_name_is_safe(name: &str) -> bool {
@@ -308,7 +308,7 @@ fn windows_file_name_is_safe(name: &str) -> bool {
         })
 }
 
-/// 目录条目类型保留符号链接身份，递归删除和传输不得默默跟随链接。
+/// Directory entry type preserves symbolic link identity; recursive deletion and transfer must not silently follow links.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileEntryKind {
     File,
@@ -317,7 +317,7 @@ pub enum FileEntryKind {
     Other,
 }
 
-/// 目录行是 UI/MCP 可共享的只读投影，不暴露底层 SSH/SFTP metadata 类型。
+/// A directory row is a read-only projection shareable by UI/MCP, not exposing the underlying SSH/SFTP metadata type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     pub endpoint: FileEndpoint,
@@ -326,20 +326,20 @@ pub struct FileEntry {
     pub size: Option<u64>,
     pub modified: Option<String>,
     pub permissions: Option<u32>,
-    /// 来源报告的隐藏属性；领域对象不参与 serde 序列化，协议投影由各 adapter 显式维护。
+    /// Hidden attribute reported by the source; domain objects do not participate in serde serialization, and protocol projections are maintained explicitly by each adapter.
     pub is_hidden: bool,
-    /// 协议原文或仅由已收到属性生成的稳定列表行；不可得的值必须显式留空。
+    /// Protocol raw text or a stable list row generated only from received attributes; unavailable values must be left empty explicitly.
     pub raw: Option<String>,
 }
 
-/// 文件列表携带当前规范路径，避免请求完成时 UI 误将旧目录结果写入新选择。
+/// The file list carries the current canonical path, preventing the UI from writing an old directory's result into a new selection when a request completes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectoryListing {
     pub directory: FileEndpoint,
     pub entries: Vec<FileEntry>,
 }
 
-/// 用元数据和可选内容摘要标识编辑时读到的版本。
+/// Identifies the version read at edit time using metadata and an optional content digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileRevision {
     pub size: u64,
@@ -348,7 +348,7 @@ pub struct FileRevision {
     pub content_digest: Option<String>,
 }
 
-/// 预览只返回有界内容，total_size 和 truncated 使 UI 不会误把截断结果当成完整文件。
+/// Preview returns only bounded content; total_size and truncated keep the UI from mistaking a truncated result for a complete file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FilePreview {
     pub endpoint: FileEndpoint,
@@ -359,7 +359,7 @@ pub struct FilePreview {
     pub revision: Option<FileRevision>,
 }
 
-/// 文本编辑器读取结果保留原始行尾和 revision，保存时可做冲突判断与稳定往返。
+/// The text editor read result preserves the original line ending and revision, enabling conflict checks and stable round-trip on save.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextDocument {
     pub endpoint: FileEndpoint,
@@ -370,7 +370,7 @@ pub struct TextDocument {
     pub truncated: bool,
 }
 
-/// 仅支持编辑器明确处理的行尾类型，混合行尾在保存前保持不变。
+/// Supports only line ending types the editor explicitly handles; mixed line endings stay unchanged before saving.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LineEnding {
     Lf,
@@ -378,18 +378,18 @@ pub enum LineEnding {
     Mixed,
 }
 
-/// 写入策略将并发校验、新建与用户明确覆盖分开，避免用伪造 revision 绕过冲突确认。
+/// The write policy separates concurrency checks, creation, and explicit user overwrite, avoiding bypassing conflict confirmation with a forged revision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteTextStrategy {
-    /// 按编辑器打开时的 revision 做乐观并发检查。
+    /// Performs an optimistic concurrency check against the revision from when the editor opened.
     CompareRevision(FileRevision),
-    /// 仅当路径不存在时创建，已有路径必须保持原样。
+    /// Creates only when the path does not exist; an existing path must stay unchanged.
     CreateNew,
-    /// 用户已明确确认覆盖当前内容，不声称执行 revision CAS。
+    /// The user has explicitly confirmed overwriting the current content; does not claim to perform a revision CAS.
     ExplicitOverwrite,
 }
 
-/// 编辑写入命令携带明确策略，适配器不能自行猜测是否允许丢弃并发修改。
+/// The edit-write command carries an explicit policy; the adapter cannot guess on its own whether discarding concurrent modifications is allowed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriteTextRequest {
     pub endpoint: FileEndpoint,
@@ -397,21 +397,21 @@ pub struct WriteTextRequest {
     pub strategy: WriteTextStrategy,
 }
 
-/// 保存成功后返回新 revision，编辑器据此推进基线并保持 dirty 状态闭环。
+/// Returns the new revision after a successful save; the editor advances its baseline accordingly and keeps the dirty state closed-loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WriteTextResult {
     pub bytes_written: u64,
     pub revision: FileRevision,
 }
 
-/// 目录删除策略明确拒绝跟随符号链接，避免递归删除越出用户选定的目录树。
+/// The directory delete policy explicitly refuses to follow symbolic links, preventing recursive deletion from escaping the user-selected directory tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeleteTargetKind {
     File,
     Directory,
 }
 
-/// 文件冲突策略只表达复制，不会因上传/下载删除源文件。
+/// The file conflict policy expresses copy only and never deletes the source file due to an upload/download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictPolicy {
     Overwrite,
@@ -419,25 +419,25 @@ pub enum ConflictPolicy {
     Rename,
 }
 
-/// 上传、下载、同主机复制和跨主机复制共用同一任务契约。
+/// Upload, download, same-host copy, and cross-host copy share the same task contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferKind {
     File,
     Directory,
 }
 
-/// 队列请求只携带主机引用及路径，不接受密码、私钥正文或 passphrase。
+/// A queue request carries only host references and paths, accepting no password, private key body, or passphrase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferRequest {
     pub source: FileEndpoint,
     pub destination: FileEndpoint,
     pub kind: TransferKind,
     pub conflict_policy: ConflictPolicy,
-    /// 覆盖全局连续无进度阈值；重试沿用入队时选定的值。
+    /// Overrides the global continuous no-progress threshold; retries reuse the value selected at enqueue time.
     pub idle_timeout_seconds: Option<u16>,
 }
 
-/// 任务状态是显式生命周期，UI 可以区分等待、恢复、提交、取消和最终结果。
+/// Task state is an explicit lifecycle; the UI can distinguish waiting, restoring, committing, cancelling, and final results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferStatus {
     Queued,
@@ -447,15 +447,15 @@ pub enum TransferStatus {
     Committing,
     Cancelling,
     Succeeded,
-    /// 冲突策略明确选择 Skip 时形成独立终态，不计为成功传输或失败。
+    /// An explicit Skip conflict policy forms an independent terminal state, counted as neither a successful transfer nor a failure.
     Skipped,
-    /// 完整目录遍历确认目标无需改动时结束，不计入任何目标提交回执。
+    /// Ends when a full directory traversal confirms the target needs no changes, not counted in any target commit receipt.
     Unchanged,
     Failed,
     Cancelled,
 }
 
-/// 后端运行阶段只参与当前进程内的传输展示，不进入持久化或外部协议。
+/// The backend run phase only participates in in-process transfer display, not entering persistence or external protocols.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferPhase {
     Preparing,
@@ -464,7 +464,7 @@ pub enum TransferPhase {
     Committing,
 }
 
-/// 失败类别供界面和 MCP 决定恢复动作；原始网络错误只写脱敏日志。
+/// Failure categories let the UI and MCP decide the recovery action; raw network errors are written only to redacted logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferFailureKind {
     IdleTimeout,
@@ -477,7 +477,7 @@ pub enum TransferFailureKind {
     Internal,
 }
 
-/// 单一传输任务聚合维护状态迁移和可信检查点，不把队列 DTO 当领域对象使用。
+/// A single transfer task aggregate maintains state transitions and trusted checkpoints, not using the queue DTO as a domain object.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferTask {
     id: TransferId,
@@ -487,7 +487,7 @@ pub struct TransferTask {
     total_bytes: Option<u64>,
     retryable: bool,
     resumable: bool,
-    /// 仅续传重新排队持有可信断点；首次入队不能凭零进度获得续传资格。
+    /// Only a resume re-enqueue holds a trusted checkpoint; a first enqueue cannot obtain resume eligibility from zero progress.
     queued_from_checkpoint: bool,
     failure_kind: Option<TransferFailureKind>,
     safe_error: Option<String>,
@@ -497,21 +497,21 @@ pub struct TransferTask {
     commit_protocol: TransferCommitProtocol,
 }
 
-/// 队列只向 UI/MCP 返回此不可变视图，避免调用方直接修改聚合生命周期。
+/// The queue returns only this immutable view to UI/MCP, preventing callers from directly modifying the aggregate lifecycle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferSummary {
     pub id: TransferId,
     pub request: TransferRequest,
     pub status: TransferStatus,
-    /// 当前运行阶段；终态与等待恢复状态必须为空，确认字节仍由 bytes_transferred 表示。
+    /// Current run phase; terminal and waiting-for-resume states must be empty, and confirmed bytes are still represented by bytes_transferred.
     pub phase: Option<TransferPhase>,
     pub bytes_transferred: u64,
     pub total_bytes: Option<u64>,
-    /// 基于本次新增确认字节和采样间隔计算的吞吐量；恢复前缀不计入。
+    /// Throughput computed from the newly confirmed bytes this round and the sampling interval; the resume prefix is not counted.
     pub speed_bytes_per_second: u64,
-    /// 最近一次确认字节增长的 Unix epoch 毫秒时间戳。
+    /// Unix epoch millisecond timestamp of the most recent confirmed-byte increase.
     pub last_progress_at: Option<u64>,
-    /// 应用队列在创建任务时固定的无进度保护秒数；裸领域聚合没有运行策略时为空。
+    /// The no-progress protection seconds fixed by the application queue when creating the task; empty when the bare domain aggregate has no run policy.
     pub effective_idle_timeout_seconds: Option<u64>,
     pub retryable: bool,
     pub resumable: bool,
@@ -522,11 +522,11 @@ pub struct TransferSummary {
     pub retry_successor: Option<TransferId>,
     pub commit_summary: TransferCommitSummary,
     pub partial_commit: bool,
-    /// 数据结果已终结，但队列仍保留需要显式重试的资源清理 owner。
+    /// The data result is finalized, but the queue still retains a resource-cleanup owner requiring explicit retry.
     pub cleanup_pending: bool,
 }
 
-/// 队列状态错误使调用方能将非法迁移和外部操作失败分别呈现。
+/// Queue state errors let callers present illegal transitions and external operation failures separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferTransitionError {
     InvalidTransition,
@@ -538,7 +538,7 @@ pub enum TransferTransitionError {
 }
 
 impl TransferTask {
-    /// 入队时拒绝源目标相同的复制，避免依赖传输后端解释覆盖自身的行为。
+    /// Rejects a copy where source and target are the same at enqueue, avoiding relying on the transfer backend to interpret overwriting itself.
     pub fn queued(
         id: TransferId,
         request: TransferRequest,
@@ -564,7 +564,7 @@ impl TransferTask {
         })
     }
 
-    /// Connecting 只允许从队列或一次安全恢复等待进入，连接后由 worker 确认取消结果。
+    /// Connecting can only be entered from the queue or one safe resume wait; after connecting, the worker confirms the cancellation result.
     ///
     /// @author kongweiguang
     pub fn begin_connecting(&mut self) -> Result<(), TransferTransitionError> {
@@ -580,62 +580,62 @@ impl TransferTask {
         }
     }
 
-    /// 队列 worker 读取不可变身份时不暴露聚合字段写入口。
+    /// Reads the immutable identity in the queue worker without exposing aggregate field write entries.
     pub fn id(&self) -> &TransferId {
         &self.id
     }
 
-    /// 执行后继任务时复用已校验请求，避免 UI 伪造重试参数。
+    /// Reuses the validated request when executing a follow-up task, preventing the UI from forging retry parameters.
     pub fn request(&self) -> &TransferRequest {
         &self.request
     }
 
-    /// 队列调度读取状态以决定是否可启动或释放并发槽。
+    /// Queue scheduling reads the state to decide whether it can start or release a concurrency slot.
     pub const fn status(&self) -> TransferStatus {
         self.status
     }
 
-    /// 查询确认字节数用于进度投影和断点诊断。
+    /// Queries the confirmed byte count for progress projection and checkpoint diagnostics.
     pub const fn bytes_transferred(&self) -> u64 {
         self.bytes_transferred
     }
 
-    /// 查询文件大小上界；目录传输允许未知总量。
+    /// Queries the file size upper bound; directory transfers allow an unknown total.
     pub const fn total_bytes(&self) -> Option<u64> {
         self.total_bytes
     }
 
-    /// 仅在用户触发重试时读取此判断，提交结果不明会被领域规则禁止。
+    /// This decision is read only when the user triggers a retry; an unknown commit result is forbidden by domain rules.
     pub const fn retryable(&self) -> bool {
         self.retryable
     }
 
-    /// 续传 UI 只能展示可信服务端断点，不能根据 partial 文件长度自行推测。
+    /// The resume UI may only show a trusted server-side checkpoint, not guessing from the partial file length.
     pub const fn resumable(&self) -> bool {
         self.resumable
     }
 
-    /// 读取自动恢复标记以确保 idle timeout 最多重连一次。
+    /// Reads the auto-resume flag to ensure the idle timeout reconnects at most once.
     pub const fn automatic_recovery_used(&self) -> bool {
         self.automatic_recovery_used
     }
 
-    /// 后继任务继承稳定目标，rename 策略不会在重试时挑选另一个名字。
+    /// A follow-up task inherits a stable target; the rename policy does not pick another name on retry.
     pub fn actual_destination(&self) -> Option<&FileEndpoint> {
         self.actual_destination.as_ref()
     }
 
-    /// 读取 retry 子任务以实现对同一旧任务的幂等响应。
+    /// Reads the retry subtask to provide an idempotent response to the same old task.
     pub fn retry_successor(&self) -> Option<&TransferId> {
         self.retry_successor.as_ref()
     }
 
-    /// 队列按目标能力检查错误恢复策略，错误文本始终通过只读摘要公开。
+    /// The queue checks the error recovery policy by target capability; the error text is always exposed through a read-only summary.
     pub fn failure_kind(&self) -> Option<TransferFailureKind> {
         self.failure_kind
     }
 
-    /// 断点恢复可从已确认偏移初始化后继任务，未经校验的 partial 大小不得调用此方法。
+    /// Checkpoint resume can initialize a follow-up task from a confirmed offset; an unverified partial size must not call this method.
     pub fn restore_confirmed_progress(
         &mut self,
         bytes: u64,
@@ -649,7 +649,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 原任务仅能从可信断点重新排队；保留排队阶段的断点身份以支持再次取消。
+    /// The original task can only re-enqueue from a trusted checkpoint; keeps the checkpoint identity from the queued phase to support cancelling again.
     ///
     /// @author kongweiguang
     pub fn resume_from_checkpoint(
@@ -683,7 +683,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 传输阶段重置当次速度统计，但累计字节不得回退到已确认检查点之前。
+    /// The transfer phase resets the current speed statistics, but accumulated bytes must not roll back before the confirmed checkpoint.
     pub fn begin_transferring(
         &mut self,
         total_bytes: Option<u64>,
@@ -696,7 +696,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 一旦后端选定实际目标便固定它，重连或人工重试不能重新选择另一个 rename 名称。
+    /// Once the backend selects the actual target it is fixed; reconnect or manual retry cannot pick another rename name.
     pub fn select_actual_destination(
         &mut self,
         destination: FileEndpoint,
@@ -718,7 +718,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 只接受单调递增的已确认字节数，未确认缓冲区不能成为断点。
+    /// Accepts only monotonically increasing confirmed bytes; an unconfirmed buffer cannot become a checkpoint.
     pub fn record_progress(
         &mut self,
         bytes: u64,
@@ -739,7 +739,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 每次目标项原子替换前申请提交许可，项间继续使用同一任务状态。
+    /// Requests commit permission before each atomic target-item replacement; the same task state continues between items.
     pub fn begin_commit(
         &mut self,
         actual_destination: FileEndpoint,
@@ -765,7 +765,7 @@ impl TransferTask {
         }
     }
 
-    /// 在当前项目取得明确回执后累计目标变化，避免把 staging 进度误报为已提交。
+    /// Accumulates target changes after the current item receives an explicit receipt, avoiding misreporting staging progress as committed.
     pub fn record_committed_entry(
         &mut self,
         committed_bytes: u64,
@@ -783,7 +783,7 @@ impl TransferTask {
         Ok(summary)
     }
 
-    /// 目标项收到明确无副作用回执时释放提交许可，不增加已提交项目数或字节数。
+    /// Releases the commit permission when a target item receives an explicit no-side-effect receipt, without increasing the committed item count or bytes.
     pub fn confirm_commit_item_unchanged(
         &mut self,
     ) -> Result<TransferCommitSummary, TransferTransitionError> {
@@ -802,7 +802,7 @@ impl TransferTask {
         Ok(summary)
     }
 
-    /// 全部目标项收到回执后进入只等待最终结果的保护区，不启动额外目标提交。
+    /// After all target items receive receipts, enters the protected zone waiting only for the final result, starting no extra target commits.
     pub fn finish_commit(&mut self) -> Result<TransferCommitSummary, TransferTransitionError> {
         if !matches!(
             self.status,
@@ -815,22 +815,22 @@ impl TransferTask {
             .map_err(map_commit_protocol_error)
     }
 
-    /// 查询当前目标项是否还没有回执，队列据此区分 Unknown 与已知部分结果。
+    /// Queries whether the current target item still has no receipt; the queue uses this to distinguish Unknown from a known partial result.
     pub const fn commit_item_in_progress(&self) -> bool {
         self.commit_protocol.item_in_progress()
     }
 
-    /// 查询已收到上一项目标回执的可取消窗口。
+    /// Queries the cancellable window after a receipt for the previous target item.
     pub const fn commit_between_items(&self) -> bool {
         self.commit_protocol.between_items()
     }
 
-    /// 查询后端是否需要在当前项收到回执后停止后续目标修改。
+    /// Queries whether the backend needs to stop subsequent target modifications after the current item receives a receipt.
     pub const fn commit_cancel_requested(&self) -> bool {
         self.commit_protocol.cancellation_requested()
     }
 
-    /// 撤销尚未送达后端的提交许可；仅在可靠控制通道证明发送失败时调用。
+    /// Revokes a commit permission not yet delivered to the backend; called only when a reliable control channel proves the send failed.
     pub fn abort_unacknowledged_commit_item(&mut self) -> Result<(), TransferTransitionError> {
         let summary = self
             .commit_protocol
@@ -844,7 +844,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 兼容旧的单项领域入口，并将其显式收敛为 begin、receipt 和最终屏障。
+    /// Compatible with the old single-item domain entry and explicitly converges it into begin, receipt, and the final barrier.
     pub fn confirm_commit(
         &mut self,
         actual_destination: FileEndpoint,
@@ -855,7 +855,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 只有所有目标项的明确回执越过最终屏障后才能标记成功。
+    /// Can only mark success after the explicit receipts of all target items cross the final barrier.
     pub fn complete(&mut self) -> Result<(), TransferTransitionError> {
         if !matches!(
             self.status,
@@ -870,7 +870,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 完整检查后确认没有目标变化时结束；拒绝取消中、已有回执或进行中的提交。
+    /// Ends after a full check confirms no target changes; rejects cancelling, already-receipted, or in-progress commits.
     pub fn finish_no_changes(&mut self) -> Result<TransferCommitSummary, TransferTransitionError> {
         if self.status != TransferStatus::Transferring
             || self.request.kind != TransferKind::Directory
@@ -889,7 +889,7 @@ impl TransferTask {
         Ok(summary)
     }
 
-    /// 仅当冲突策略在开始写入前跳过目标时结束任务，防止部分复制被伪装为跳过。
+    /// Ends the task only when the conflict policy skips the target before writing begins, preventing a partial copy from being disguised as a skip.
     pub fn skip(&mut self) -> Result<(), TransferTransitionError> {
         if self.status != TransferStatus::Transferring || self.bytes_transferred != 0 {
             return Err(TransferTransitionError::InvalidTransition);
@@ -900,7 +900,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 排队续传保留可信断点资格；提交时只登记取消意图，避免打断原子替换。
+    /// Queued resume retains trusted-checkpoint eligibility; committing only registers cancellation intent, avoiding interrupting an atomic replacement.
     ///
     /// @author kongweiguang
     pub fn request_cancel(&mut self) -> bool {
@@ -938,7 +938,7 @@ impl TransferTask {
         }
     }
 
-    /// 只有 worker 收到取消并释放本任务资源后才可确认取消终态。
+    /// The cancel terminal state can be confirmed only after the worker receives the cancel and releases this task's resources.
     pub fn confirm_cancelled(&mut self, resumable: bool) -> Result<(), TransferTransitionError> {
         if self.status != TransferStatus::Cancelling
             || self.commit_protocol.item_in_progress()
@@ -952,7 +952,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 取消期间只接纳 worker 最终确认的检查点进度，避免把未完成提交当作可恢复数据。
+    /// During cancellation, accepts only the checkpoint progress finally confirmed by the worker, avoiding treating an unfinished commit as recoverable data.
     ///
     /// @author kongweiguang
     pub fn record_cancellation_checkpoint_progress(
@@ -985,7 +985,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 仅允许一次带可信断点的 idle 自动恢复，避免循环重连和无休止占用连接槽。
+    /// Allows only one idle auto-resume with a trusted checkpoint, avoiding reconnect loops and endless occupation of connection slots.
     pub fn begin_automatic_recovery(
         &mut self,
         resumable: bool,
@@ -1004,7 +1004,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 自动重连只能回退到调用方已校验的断点，保持新一轮进度从实际续传偏移开始。
+    /// Auto-reconnect can only roll back to a checkpoint validated by the caller, keeping the new round's progress starting from the actual resume offset.
     ///
     /// @author kongweiguang
     pub fn begin_automatic_recovery_from_checkpoint(
@@ -1028,7 +1028,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 失败时 commitUnknown 永远禁止自动 retry；其它失败由后端可信断点能力决定。
+    /// On failure, commitUnknown always forbids auto-retry; other failures are decided by the backend's trusted-checkpoint capability.
     pub fn fail(
         &mut self,
         kind: TransferFailureKind,
@@ -1062,7 +1062,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 保存后继 ID 使重复 retry 请求能返回同一任务，而不会复制 partial 或并发提交。
+    /// Saves the follow-up ID so a repeated retry request returns the same task, without duplicating the partial or committing concurrently.
     pub fn set_retry_successor(
         &mut self,
         successor: TransferId,
@@ -1086,7 +1086,7 @@ impl TransferTask {
         Ok(())
     }
 
-    /// 为消费端创建只读投影，领域状态迁移与展示字段保持单一来源。
+    /// Creates a read-only projection for consumers, keeping domain state transitions and display fields from a single source.
     ///
     /// @author kongweiguang
     pub fn summary(&self) -> TransferSummary {
@@ -1121,12 +1121,12 @@ impl TransferTask {
     }
 }
 
-/// 把内部提交协议状态错误折叠为领域迁移错误，避免调用方依赖协议实现细节。
+/// Collapses internal commit-protocol state errors into domain transition errors, preventing callers from depending on protocol implementation details.
 fn map_commit_protocol_error(_error: TransferCommitTransitionError) -> TransferTransitionError {
     TransferTransitionError::InvalidTransition
 }
 
-/// 书签作用域隔离本机、SSH 主机和容器，避免不同远端的同名路径串用。
+/// Bookmark scopes isolate local, SSH host, and container, preventing same-named paths on different remotes from being crossed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BookmarkTarget {
@@ -1137,7 +1137,7 @@ pub enum BookmarkTarget {
     },
     #[serde(rename = "dockerContainer")]
     Container {
-        /// None 表示本机 CLI 的收藏作用域，避免构造虚假的持久主机身份。
+        /// None means the favorite scope of the local CLI, avoiding constructing a false persistent host identity.
         #[serde(skip_serializing_if = "Option::is_none")]
         host_id: Option<HostId>,
         runtime: ContainerRuntime,
@@ -1145,7 +1145,7 @@ pub enum BookmarkTarget {
     },
 }
 
-/// 路径收藏是用户数据，不因路径暂时不存在而随目录刷新被删除。
+/// Path favorites are user data and are not removed with a directory refresh just because the path temporarily does not exist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileBookmark {

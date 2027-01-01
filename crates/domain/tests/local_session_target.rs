@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, ffi::OsString};
 
 use kerminal_domain::sessions::{LocalSessionTarget, SessionTarget};
 
-/// 同时覆盖直接和嵌套诊断，保证调用方无需记住额外脱敏步骤。
+/// Covers both direct and nested diagnostics, ensuring callers need not remember extra redaction steps.
 #[test]
 fn debug_redacts_decrypted_environment_names_and_values() {
     let target = LocalSessionTarget {

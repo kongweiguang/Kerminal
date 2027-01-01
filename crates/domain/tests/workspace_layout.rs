@@ -270,7 +270,7 @@ fn removing_leaf_rekeys_weight_after_nested_split_collapses() {
     assert_eq!(sizes.get("p3"), Some(&0.4));
 }
 
-/// 平铺追加必须复用同方向父 split 并保留既有比例，新 pane 获得平均值权重。
+/// Tiled append must reuse the same-direction parent split and preserve existing ratios; the new pane gets the average weight.
 #[test]
 fn appending_sibling_keeps_flat_split_and_average_weight() {
     let p1 = pane_id("p1");
@@ -313,7 +313,7 @@ fn appending_sibling_keeps_flat_split_and_average_weight() {
     assert_eq!(sizes.get(&p3.to_string()), Some(&0.5));
 }
 
-/// 父 split 方向不一致时只能由调用方退回普通分屏，避免跨方向拼接改变几何语义。
+/// When the parent split direction differs, only the caller can fall back to an ordinary split, avoiding cross-direction splicing changing geometry semantics.
 #[test]
 fn appending_sibling_requires_matching_parent_direction() {
     let p1 = pane_id("p1");
@@ -345,7 +345,7 @@ fn appending_sibling_requires_matching_parent_direction() {
     );
 }
 
-/// 根节点只有单个 pane 时没有可复用的父 split。
+/// When the root has only a single pane, there is no reusable parent split.
 #[test]
 fn appending_sibling_from_single_pane_returns_none() {
     let p1 = pane_id("p1");

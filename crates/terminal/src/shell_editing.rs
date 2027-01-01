@@ -1,17 +1,17 @@
-//! 在会话输出分流前剥离专用编辑快照帧，防止正文进入日志与终端网格。
+//! Strips private edit snapshot frames before session output is split, preventing their body from entering logs and the terminal grid.
 //!
 //! @author kongweiguang
 
-/// 先按命名空间隔离，再由上层检查版本，未知版本也不能进入日志或终端网格。
+/// Isolates by namespace first, then the upper layer checks the version; unknown versions also cannot enter logs or the terminal grid.
 pub const SHELL_EDITING_FRAME_PREFIX: &[u8] = b"\x1b]6977;Kerminal;";
 
-/// 输入、目录和编码开销都受限；超限帧保持丢弃直到结束符，不能泄露其后半段。
+/// Input, directory, and encoding costs are all bounded; an over-limit frame stays dropped until the terminator, and its latter half must not leak.
 pub const MAX_SHELL_EDITING_FRAME_BYTES: usize = 128 * 1024;
-/// 快照与追加后的输入共享 Unicode 标量上限，避免按 UTF-8 字节误拒绝多字节字符。
+/// Snapshot and appended input share the Unicode scalar limit, avoiding mistakenly rejecting multibyte characters by UTF-8 bytes.
 pub const MAX_SHELL_EDITING_INPUT_CHARACTERS: usize = 4_000;
 const MAX_FRAMES_PER_CHUNK: usize = 32;
 
-/// 只在当前 reader 内保存有界的未完成帧；每次重连都必须新建过滤器。
+/// Keeps a bounded unfinished frame only within the current reader; each reconnect must create a new filter.
 #[derive(Default)]
 pub struct ShellEditingFrameFilter {
     prefix_len: usize,
@@ -21,21 +21,21 @@ pub struct ShellEditingFrameFilter {
     payload: Vec<u8>,
 }
 
-/// 专用帧可能包含尚未提交的敏感文本，因此整个值刻意不实现 Debug。
+/// A private frame may contain sensitive text not yet committed, so the whole value deliberately does not implement Debug.
 pub struct FilteredShellEditingOutput {
     pub visible: Vec<u8>,
     pub frames: Vec<ShellEditingFrame>,
-    /// 一旦超限由 reader 明确使能力不可用，不能将未结束帧的剩余字节当作普通输出。
+    /// Once over the limit, the reader explicitly disables the capability; the remaining bytes of an unfinished frame cannot be treated as ordinary output.
     pub overflowed: bool,
 }
 
-/// 帧的位置以剥离后的可见字节数表示，确保 prompt 标记与快照按原始 PTY 顺序处理。
+/// Frame positions are expressed as visible bytes after stripping, ensuring prompt markers and snapshots are processed in original PTY order.
 pub struct ShellEditingFrame {
     pub visible_offset: usize,
     pub payload: Vec<u8>,
 }
 
-/// 精确 Shell 种类由 bootstrap 声明，不把通用 POSIX 方言解释成某个具体实现。
+/// The exact Shell kind is declared by bootstrap, not interpreting a generic POSIX dialect as a specific implementation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EditingShell {
     Bash,
@@ -44,7 +44,7 @@ pub enum EditingShell {
     PowerShell,
 }
 
-/// 只接受本版本的有界消息；尚未提交的正文和目录不得通过 Debug 暴露。
+/// Accepts only bounded messages of this version; uncommitted body and directory must not be exposed through Debug.
 pub enum EditingMessage {
     Hello {
         nonce: String,
@@ -68,12 +68,12 @@ pub enum EditingMessage {
     },
 }
 
-/// 解析经过私有过滤器剥离的帧；任意编码错误都直接拒绝，不回显原始正文。
+/// Parses a frame stripped by the private filter; any encoding error is rejected outright, without echoing the raw body.
 ///
-/// 格式为 `1;H;nonce;shell;installed;version` 或
-/// `1;S;nonce;shell;unit;cursor;version;cwd;input;prediction`，或无正文超限响应
+/// Format is `1;H;nonce;shell;installed;version` or
+/// `1;S;nonce;shell;unit;cursor;version;cwd;input;prediction`, or an over-limit response without a body
 /// `1;R;nonce;shell;input_too_long;version`。
-/// 文本字段以百分号编码的 UTF-8 字节传输；`-` 表示目录未知。
+/// Text fields are transmitted as percent-encoded UTF-8 bytes; `-` means the directory is unknown.
 ///
 /// @author kongweiguang
 pub fn parse_editing_message(payload: &[u8]) -> Option<EditingMessage> {
@@ -168,7 +168,7 @@ pub fn parse_editing_message(payload: &[u8]) -> Option<EditingMessage> {
     }
 }
 
-/// 严格验证百分号编码和 UTF-8，避免不同编码或分号逃逸改变字段边界。
+/// Strictly validates percent encoding and UTF-8, avoiding different encodings or semicolon escapes changing field boundaries.
 ///
 /// @author kongweiguang
 fn decode_field(field: &str, max_bytes: usize) -> Option<String> {
@@ -197,7 +197,7 @@ fn decode_field(field: &str, max_bytes: usize) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-/// 每个编码数字只允许 ASCII 十六进制，拒绝截断及其他字符。
+/// Each encoded digit allows only ASCII hex, rejecting truncation and other characters.
 ///
 /// @author kongweiguang
 fn hex_digit(byte: u8) -> Option<u8> {
@@ -208,7 +208,7 @@ fn hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
-/// 只接受完整 UTF-8 字节或 UTF-16 code unit 边界，统一转换为 Unicode 标量偏移。
+/// Accepts only complete UTF-8 byte or UTF-16 code unit boundaries, uniformly converting to Unicode scalar offsets.
 ///
 /// @author kongweiguang
 fn normalize_cursor(input: &str, unit: &str, position: usize) -> Option<usize> {
@@ -235,7 +235,7 @@ fn normalize_cursor(input: &str, unit: &str, position: usize) -> Option<usize> {
 }
 
 impl ShellEditingFrameFilter {
-    /// 连续消费原始 reader chunk；只延迟可能属于专用前缀的少数字节，不改变其余顺序。
+    /// Consumes raw reader chunks continuously; delays only the few bytes that may belong to the private prefix, not changing the rest of the order.
     ///
     /// @author kongweiguang
     pub fn advance(&mut self, bytes: &[u8]) -> FilteredShellEditingOutput {
@@ -248,7 +248,7 @@ impl ShellEditingFrameFilter {
         output
     }
 
-    /// 分段追加到同一交付批次，让帧偏移与每批帧数上限不受底层读取边界影响。
+    /// Appends segments to the same delivery batch, so frame offsets and the per-batch frame count limit are unaffected by the underlying read boundary.
     ///
     /// @author kongweiguang
     pub fn advance_into(&mut self, bytes: &[u8], output: &mut FilteredShellEditingOutput) {
@@ -263,7 +263,7 @@ impl ShellEditingFrameFilter {
         }
     }
 
-    /// 前缀不匹配时完整退还普通输出；重复 ESC 可立即成为下一次候选前缀。
+    /// When the prefix does not match, returns the full ordinary output; repeated ESC can immediately become the next candidate prefix.
     ///
     /// @author kongweiguang
     fn consume_visible_byte(&mut self, byte: u8, visible: &mut Vec<u8>) {
@@ -287,7 +287,7 @@ impl ShellEditingFrameFilter {
         }
     }
 
-    /// BEL 和 ST 均结束私有帧；不完整或非法的帧正文始终留在过滤边界内。
+    /// Both BEL and ST end a private frame; incomplete or illegal frame bodies always stay within the filter boundary.
     ///
     /// @author kongweiguang
     fn consume_frame_byte(
@@ -311,7 +311,7 @@ impl ShellEditingFrameFilter {
         }
     }
 
-    /// 超限后不继续分配内存，但仍屏蔽后续正文直到当前 OSC 真正结束。
+    /// After exceeding the limit, no further memory is allocated, but subsequent body is still masked until the current OSC actually ends.
     ///
     /// @author kongweiguang
     fn push_payload(&mut self, byte: u8) {
@@ -326,7 +326,7 @@ impl ShellEditingFrameFilter {
         self.payload.push(byte);
     }
 
-    /// 单个 chunk 的帧数也有上限，恶意 shell 输出不能积累无限事件对象。
+    /// The number of frames per chunk is also limited, so malicious shell output cannot accumulate unlimited event objects.
     ///
     /// @author kongweiguang
     fn finish_frame(&mut self, visible_offset: usize, frames: &mut Vec<ShellEditingFrame>) {
@@ -343,7 +343,7 @@ impl ShellEditingFrameFilter {
         self.overflowed = false;
     }
 
-    /// 在 reader 关闭时只释放尚未匹配的普通前缀；私有帧残片不得进入日志。
+    /// On reader close, releases only an unmatched ordinary prefix; private frame fragments must not enter logs.
     ///
     /// @author kongweiguang
     pub fn finish(&mut self) -> Vec<u8> {

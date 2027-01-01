@@ -1,4 +1,4 @@
-//! 不同领域上下文共享的不透明标识。
+//! Opaque identifiers shared across different domain contexts.
 //!
 //! @author kongweiguang
 
@@ -16,12 +16,12 @@ macro_rules! opaque_identity {
         pub struct $name(String);
 
         impl $name {
-            /// 新实体使用 UUID 生成稳定标识；旧标识读取不绑定 UUID 格式，保留磁盘兼容性。
+            /// New entities use UUID to generate stable identifiers; reading old identifiers is not bound to UUID format, preserving on-disk compatibility.
             pub fn new() -> Self {
                 Self(Uuid::new_v4().to_string())
             }
 
-            /// 解析持久化的不透明标识，只拒绝空值与控制字符；路径安全由存储适配器编码负责。
+            /// Parses a persisted opaque identifier, rejecting only empty values and control characters; path safety is handled by storage adapter encoding.
             pub fn parse(value: &str) -> Result<Self, DomainError> {
                 if value.is_empty() {
                     return Err(DomainError::EmptyIdentity);
@@ -32,28 +32,28 @@ macro_rules! opaque_identity {
                 Ok(Self(value.to_owned()))
             }
 
-            /// 返回原样持久化标识，避免在 UI、MCP 与仓储边界重复归一化。
+            /// Returns the persisted identifier as-is, avoiding repeated normalization at UI, MCP, and repository boundaries.
             pub fn as_str(&self) -> &str {
                 &self.0
             }
         }
 
         impl Default for $name {
-            /// 新实体默认创建新标识，不能用固定空值表示尚未分配的 ID。
+            /// New entities create a new identifier by default; a fixed empty value cannot represent an unassigned ID.
             fn default() -> Self {
                 Self::new()
             }
         }
 
         impl Display for $name {
-            /// 仅格式化原始标识；调用方应避免把其直接拼入文件系统路径。
+            /// Only formats the raw identifier; callers should avoid splicing it directly into filesystem paths.
             fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
                 formatter.write_str(&self.0)
             }
         }
 
         impl Serialize for $name {
-            /// 继续以历史纯字符串形态序列化，兼容 workspace v3 等现有 JSON 数据。
+            /// Continues to serialize as the historical plain string form, compatible with existing JSON data such as workspace v3.
             fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
             where
                 S: Serializer,
@@ -63,7 +63,7 @@ macro_rules! opaque_identity {
         }
 
         impl<'de> Deserialize<'de> for $name {
-            /// 反序列化时重新执行轻量不变量校验，但不猜测旧标识的格式或语义。
+            /// Re-runs lightweight invariant validation on deserialize, but does not guess the format or semantics of an old identifier.
             fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
             where
                 D: Deserializer<'de>,

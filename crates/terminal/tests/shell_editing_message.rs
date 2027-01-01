@@ -1,4 +1,4 @@
-//! 私有快照的字符索引与有界解码必须在进入会话状态前一致。
+//! Character indexing and bounded decoding of private snapshots must be consistent before entering session state.
 //!
 //! @author kongweiguang
 
@@ -6,10 +6,10 @@ use kerminal_terminal::shell_editing::{EditingMessage, EditingShell, parse_editi
 
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
 
-/// 同一行横跨 UTF-8、UTF-16 与标量协议时，光标只能落在完整字符边界。
+/// When the same line spans UTF-8, UTF-16, and scalar protocols, the cursor may only fall on complete character boundaries.
 #[test]
 fn unicode_cursor_units_resolve_to_the_same_scalar_position() {
-    // A、中文、emoji、组合字符都保留原文，协议不擅自做 Unicode 规范化。
+    // A, CJK, emoji, and combining characters all keep the original text; the protocol does not arbitrarily do Unicode normalization.
     let text = "A中😀e\u{301}";
     let encoded = "A%E4%B8%AD%F0%9F%98%80e%CC%81";
     for (unit, end) in [("byte", text.len()), ("utf16", 6), ("scalar", 5)] {
@@ -41,7 +41,7 @@ fn unicode_cursor_units_resolve_to_the_same_scalar_position() {
     }
 }
 
-/// 错误编码、字段注入、超限或未经协商的版本不得建立可接受输入。
+/// Bad encoding, field injection, over-limit, or unnegotiated versions must not establish acceptable input.
 #[test]
 fn invalid_or_oversized_messages_are_rejected() {
     for payload in [
@@ -62,7 +62,7 @@ fn invalid_or_oversized_messages_are_rejected() {
     }
 }
 
-/// 未知目录和预测状态必须保留未知；绑定冲突也不能被解码成已启用。
+/// Unknown directory and prediction state must stay unknown; binding conflicts also must not be decoded as enabled.
 #[test]
 fn capability_and_unknown_fields_keep_their_meaning() {
     let hello = format!("1;H;{NONCE};fish;0;4.0");
@@ -86,7 +86,7 @@ fn capability_and_unknown_fields_keep_their_meaning() {
     ));
 }
 
-/// 超长响应只携带身份和固定原因，不允许附加正文或用未知原因伪装完成探测。
+/// An overlong response carries only identity and a fixed reason, not allowing appended body or an unknown reason to disguise a completed probe.
 ///
 /// @author kongweiguang
 #[test]
@@ -104,7 +104,7 @@ fn oversized_refusal_has_strict_authenticated_envelope_without_input() {
     }
 }
 
-/// 长度边界按 Unicode 标量而非 UTF-8 字节或 UTF-16 单元验证，避免拒绝合法 emoji 输入。
+/// Length bounds are validated by Unicode scalars rather than UTF-8 bytes or UTF-16 units, avoiding rejecting valid emoji input.
 ///
 /// @author kongweiguang
 #[test]

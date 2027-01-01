@@ -1,4 +1,4 @@
-//! 从当前可见终端文本中提取可直接操作的实体，不访问文件、网络或界面。
+//! Extracts directly actionable entities from the current visible terminal text, without accessing files, network, or UI.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use regex::Regex;
 
 use crate::snapshot::{RenderSnapshot, TerminalPoint};
 
-/// 按 URL、UUID、地址、路径和提交哈希区分实体，方便调用方选择后续动作。
+/// Distinguishes entities by URL, UUID, address, path, and commit hash, so callers can choose subsequent actions.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum QuickSelectKind {
     Url,
@@ -20,7 +20,7 @@ pub enum QuickSelectKind {
     Uuid,
 }
 
-/// 坐标范围与终端搜索相同，起点包含、终点不包含，可跨软换行。
+/// The coordinate range matches terminal search: start inclusive, end exclusive, and can cross soft wraps.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QuickSelectMatch {
     pub hint: String,
@@ -29,7 +29,7 @@ pub struct QuickSelectMatch {
     pub range: Range<TerminalPoint>,
 }
 
-/// 前缀过滤同时表达精确命中和尚需输入的候选；空候选表示没有匹配。
+/// Prefix filtering expresses both exact hits and candidates still needing input; an empty candidate means no match.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QuickSelectFilter {
     Exact(QuickSelectMatch),
@@ -44,12 +44,12 @@ struct SpanEntry {
 
 struct LogicalLine {
     text: String,
-    /// 按结束字节单调递增存储 span，以二分查替代按 UTF-8 字节展开的 32B/byte 映射表。
+    /// Stores spans in monotonically increasing order of end byte, using binary search instead of a 32B/byte map expanded over UTF-8 bytes.
     spans: Vec<SpanEntry>,
 }
 
 impl LogicalLine {
-    /// 以二分查定位指定字节所在的真实终端单元格范围。
+    /// Uses binary search to locate the real terminal cell range containing the specified byte.
     ///
     /// @author kongweiguang
     fn cell_at(&self, byte_index: usize) -> Option<(TerminalPoint, TerminalPoint)> {
@@ -68,8 +68,8 @@ struct Candidate {
     range: Range<TerminalPoint>,
 }
 
-/// 对可见逻辑行按优先级选择不重叠实体，同文去重后最多分配 128 个无前缀冲突标签。
-/// 固定表达式若编译失败则明确返回错误，调用方不能把配置缺陷误认为没有实体。
+/// Selects non-overlapping entities by priority over visible logical lines; after deduplicating identical text, assigns at most 128 prefix-conflict-free labels.
+/// If a fixed expression fails to compile, returns an explicit error; callers cannot mistake a configuration defect for no entities.
 ///
 /// @author kongweiguang
 pub fn find_quick_select(snapshot: &RenderSnapshot) -> Result<Vec<QuickSelectMatch>, regex::Error> {
@@ -161,7 +161,7 @@ pub fn find_quick_select(snapshot: &RenderSnapshot) -> Result<Vec<QuickSelectMat
         .collect())
 }
 
-/// 精确标签立即返回命中；其余输入只筛选原列表，允许调用方维持自己的提示会话。
+/// An exact label immediately returns the hit; other input only filters the original list, allowing the caller to keep its own hint session.
 ///
 /// @author kongweiguang
 pub fn filter_quick_select(matches: &[QuickSelectMatch], typed_prefix: &str) -> QuickSelectFilter {
@@ -177,7 +177,7 @@ pub fn filter_quick_select(matches: &[QuickSelectMatch], typed_prefix: &str) -> 
     )
 }
 
-/// 正则集中初始化一次；固定表达式若无效则向调用方返回错误而非静默漏报。
+/// Regexes are initialized once centrally; an invalid fixed expression returns an error to the caller rather than silently missing matches.
 ///
 /// @author kongweiguang
 fn patterns() -> Result<&'static [(QuickSelectKind, Regex)], regex::Error> {
@@ -192,7 +192,7 @@ fn patterns() -> Result<&'static [(QuickSelectKind, Regex)], regex::Error> {
     ].into_iter().map(|(kind, pattern)| Regex::new(pattern).map(|regex| (kind, regex))).collect()).as_deref().map_err(Clone::clone)
 }
 
-/// 根据真实 span 拼接软换行，插入未覆盖列的空白，避免跨样式或宽字错映射。
+/// Joins soft wraps per the real span and inserts spaces for uncovered columns, avoiding mis-mapping across styles or wide characters.
 ///
 /// @author kongweiguang
 fn logical_lines(snapshot: &RenderSnapshot) -> Vec<LogicalLine> {
@@ -261,7 +261,7 @@ fn logical_lines(snapshot: &RenderSnapshot) -> Vec<LogicalLine> {
     lines
 }
 
-/// 使用解析器与邻接边界排除非法 IPv4、纯数字哈希和长标识符的子串。
+/// Uses a parser and adjacency boundaries to exclude substrings of invalid IPv4, all-digit hashes, and long identifiers.
 ///
 /// @author kongweiguang
 fn valid_match(kind: QuickSelectKind, line: &str, start: usize, end: usize, value: &str) -> bool {

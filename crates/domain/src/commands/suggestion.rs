@@ -1,4 +1,4 @@
-//! 命令建议的查询和展示契约。
+//! Query and display contract for command suggestions.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::history::CommandHistoryTarget;
 
-/// 命令建议的来源 provider。
+/// Source provider of a command suggestion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SuggestionProviderKind {
@@ -20,7 +20,7 @@ pub enum SuggestionProviderKind {
     Snippet,
 }
 
-/// 每个已请求来源的独立状态，不携带可能包含路径或输入正文的底层错误。
+/// Independent status of each requested source, carrying no underlying error that may contain paths or input text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionSourceState {
     Pending,
@@ -28,21 +28,21 @@ pub enum SuggestionSourceState {
     Failed,
 }
 
-/// 按来源报告查询进度，使无结果与来源故障可以被调用方区分。
+/// Reports query progress per source, letting callers distinguish no results from a source failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuggestionSourceStatus {
     pub provider: SuggestionProviderKind,
     pub state: SuggestionSourceState,
 }
 
-/// 一次查询的当前聚合快照；后续快照可继续补充候选或来源状态。
+/// Current aggregate snapshot of one query; later snapshots can keep filling in candidates or source status.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CommandSuggestionResult {
     pub candidates: Vec<CommandSuggestionCandidate>,
     pub sources: Vec<SuggestionSourceStatus>,
 }
 
-/// 接受建议后需要由界面完成的动作。
+/// Action the UI needs to perform after accepting a suggestion.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CommandSuggestionActivation {
@@ -51,7 +51,7 @@ pub enum CommandSuggestionActivation {
     OpenSnippetPanel,
 }
 
-/// 候选敏感度决定可进入的展示位置。
+/// Candidate sensitivity determines which display locations it may enter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CommandSuggestionSensitivity {
@@ -61,7 +61,7 @@ pub enum CommandSuggestionSensitivity {
     Dangerous,
 }
 
-/// UI 可将普通候选用于 inline 或 menu，危险候选只允许进入 menu。
+/// The UI may use normal candidates inline or in a menu; dangerous candidates may only appear in the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SuggestionPresentation {
@@ -69,7 +69,7 @@ pub enum SuggestionPresentation {
     Menu,
 }
 
-/// 建议替换范围按 Unicode 标量偏移表达，避免中日韩文本偏移错位。
+/// The suggestion replacement range is expressed as Unicode scalar offsets, avoiding offset drift in CJK text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandSuggestionReplacementRange {
@@ -77,7 +77,7 @@ pub struct CommandSuggestionReplacementRange {
     pub end: usize,
 }
 
-/// 可展示的命令建议。
+/// A displayable command suggestion.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandSuggestionCandidate {
@@ -100,7 +100,7 @@ pub struct CommandSuggestionCandidate {
 }
 
 impl CommandSuggestionCandidate {
-    /// 避免敏感候选被展示，危险命令只允许用户主动打开的菜单呈现。
+    /// Prevents sensitive candidates from being shown; dangerous commands may only appear in a menu the user explicitly opens.
     pub fn allowed_for(sensitivity: CommandSuggestionSensitivity) -> Vec<SuggestionPresentation> {
         match sensitivity {
             CommandSuggestionSensitivity::Normal => {
@@ -112,7 +112,7 @@ impl CommandSuggestionCandidate {
     }
 }
 
-/// 查询模式区分低干扰 inline 与主动菜单。
+/// Query mode distinguishes low-disturbance inline from an active menu.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SuggestionQueryMode {
@@ -121,7 +121,7 @@ pub enum SuggestionQueryMode {
     Menu,
 }
 
-/// 建议查询上下文；context key 仅用于缓存/过期响应关联，不是权限依据。
+/// Suggestion query context; the context key is only used to correlate cached/expired responses, not as an authorization basis.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandSuggestionRequest {
@@ -141,7 +141,7 @@ pub struct CommandSuggestionRequest {
     pub context_key: Option<String>,
 }
 
-/// 用户反馈用于本地排序信号，不保存秘密或完整命令上下文以外的凭据。
+/// User feedback serves as a local ranking signal, not storing secrets or credentials beyond the full command context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CommandSuggestionFeedbackAction {
@@ -149,7 +149,7 @@ pub enum CommandSuggestionFeedbackAction {
     Dismissed,
 }
 
-/// 用户反馈写入请求。
+/// User feedback write request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandSuggestionFeedbackRequest {

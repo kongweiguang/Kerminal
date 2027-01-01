@@ -1,4 +1,4 @@
-//! OSC 133 命令边界内的有界文本转录；不试图重建终端网格或原始 stdout。
+//! Bounded text transcript within OSC 133 command boundaries; does not try to rebuild the terminal grid or raw stdout.
 //!
 //! @author kongweiguang
 
@@ -10,36 +10,36 @@ use vte::{Parser, Perform};
 
 use crate::shell_integration::ShellIntegrationMarker;
 
-/// 保留命令块的数量上限；被移出的 ID 仍会以 `Evicted` 明确反馈。
+/// Upper limit on the number of retained command blocks; evicted IDs are still explicitly reported as `Evicted`.
 ///
 /// @author kongweiguang
 pub const TRANSCRIPT_BLOCK_LIMIT: usize = 128;
 
-/// 单块保留的净化文本字节上限，避免一条命令长期占用过多内存。
+/// Byte limit for the sanitized text retained per block, avoiding one command occupying too much memory for long.
 ///
 /// @author kongweiguang
 pub const TRANSCRIPT_BLOCK_BYTES_LIMIT: usize = 256 * 1024;
 
-/// 同一引擎内所有已保留转录的净化文本总预算。
+/// Total budget of sanitized text for all retained transcripts within the same engine.
 ///
 /// @author kongweiguang
 pub const TRANSCRIPT_SESSION_BYTES_LIMIT: usize = 2 * 1024 * 1024;
 
-/// 单块 parser 接受的原始 PTY 输入上限；额外余量容纳 OSC 133 结束标记。
+/// Raw PTY input limit accepted by the parser for a single block; extra margin accommodates the OSC 133 end marker.
 ///
 /// @author kongweiguang
 const TRANSCRIPT_INPUT_BYTES_LIMIT: usize = TRANSCRIPT_BLOCK_BYTES_LIMIT + 512;
 
-/// 当前 TerminalEngine 生命周期内不透明的转录句柄。
+/// Opaque transcript handle within the current TerminalEngine lifecycle.
 ///
-/// 应用层应将它与 session generation 和自己的 CommandBlockId 关联，不能单独持久化或跨重连代次复用。
+/// The application layer should associate it with the session generation and its own CommandBlockId; it must not be persisted alone or reused across reconnect epochs.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TranscriptCaptureId(u64);
 
 impl TranscriptCaptureId {
-    /// 暴露只用于同一终端生命周期内关联事件的序号，不将它定义为跨 session 的业务 ID。
+    /// Exposes a sequence number only for correlating events within the same terminal lifecycle, not defined as a cross-session business ID.
     ///
     /// @author kongweiguang
     pub const fn get(self) -> u64 {
@@ -47,7 +47,7 @@ impl TranscriptCaptureId {
     }
 }
 
-/// 转录采集结束但没有完整观察到 OSC 133 D 的原因。
+/// Reason the transcript capture ended without fully observing OSC 133 D.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -58,7 +58,7 @@ pub enum TranscriptIncompleteReason {
     Reconnected,
 }
 
-/// 转录当前的运行态；文本始终只是去控制序列后的字节流投影。
+/// Current run state of the transcript; text is always just a byte-stream projection with control sequences stripped.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,7 +68,7 @@ pub enum TerminalTranscriptState {
     Incomplete(TranscriptIncompleteReason),
 }
 
-/// 查询结果因为当前引擎不再持有对应 ID 而不可用。
+/// The query result is unavailable because the current engine no longer holds the corresponding ID.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -78,7 +78,7 @@ pub enum TranscriptUnavailableReason {
 }
 
 impl fmt::Display for TranscriptUnavailableReason {
-    /// 返回稳定且不含终端内容的查询失败说明。
+    /// Returns a stable query failure description containing no terminal content.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -91,9 +91,9 @@ impl fmt::Display for TranscriptUnavailableReason {
 
 impl std::error::Error for TranscriptUnavailableReason {}
 
-/// 一次有界的转录快照；`truncated` 同时反映采集截断或本次读取预算截断。
+/// A bounded transcript snapshot; `truncated` reflects both capture truncation and this read's budget truncation.
 ///
-/// `captured_bytes` 是引擎仍保留的净化 UTF-8 文本长度，`returned_bytes` 是本次返回长度。
+/// `captured_bytes` is the sanitized UTF-8 text length the engine still retains, and `returned_bytes` is the length returned this time.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -107,9 +107,9 @@ pub struct TerminalTranscriptSnapshot {
     pub truncated: bool,
 }
 
-/// 同一 PTY read 中按 wire 顺序报告的 shell 边界和转录变更。
+/// Shell boundaries and transcript changes reported in wire order within the same PTY read.
 ///
-/// C 与其匹配的 D 携带同一个 capture ID；旧 `shell_integration` 字段只是 marker 兼容投影。
+/// C and its matching D carry the same capture ID; the old `shell_integration` field is only a marker compatibility projection.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -127,7 +127,7 @@ pub enum TerminalOutputEvent {
     },
 }
 
-/// 已缓存的一条转录；仅一个活动记录额外持有流式 VTE parser。
+/// A cached transcript; only one active record additionally holds a streaming VTE parser.
 struct TranscriptRecord {
     id: TranscriptCaptureId,
     revision: u64,
@@ -137,14 +137,14 @@ struct TranscriptRecord {
     truncated: bool,
 }
 
-/// 单个活动 capture 的增量 UTF-8/ANSI parser 状态。
+/// Incremental UTF-8/ANSI parser state for a single active capture.
 struct ActiveTranscript {
     id: TranscriptCaptureId,
     parser: Parser,
     pending_carriage_return: bool,
 }
 
-/// 有界的命令输出文本缓存；保留前缀并明确截断，保证复制结果稳定可重复。
+/// Bounded command output text cache; keeps the prefix and explicitly truncates, ensuring the copy result is stable and repeatable.
 pub(crate) struct OutputCapture {
     records: VecDeque<TranscriptRecord>,
     active: Option<ActiveTranscript>,
@@ -153,7 +153,7 @@ pub(crate) struct OutputCapture {
 }
 
 impl Default for OutputCapture {
-    /// 以空记录表开始，所有容量由固定预算约束而非 PTY 输出规模决定。
+    /// Starts with an empty record table; all capacity is bounded by fixed budgets, not by PTY output size.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -167,7 +167,7 @@ impl Default for OutputCapture {
 }
 
 impl OutputCapture {
-    /// 在真实 C 标记处开启新 capture；若旧命令仍未收到 D，则保留其部分文本并标记 superseded。
+    /// Opens a new capture at a real C marker; if the old command has not yet received D, keeps its partial text and marks it superseded.
     ///
     /// @author kongweiguang
     pub(crate) fn start(&mut self) -> (TranscriptCaptureId, Vec<TerminalOutputEvent>) {
@@ -199,16 +199,16 @@ impl OutputCapture {
         (id, events)
     }
 
-    /// 返回当前尚未收到 D 的 capture ID，供边界 marker 事件关联同一命令块。
+    /// Returns the capture ID that has not yet received D, for the boundary marker event to associate the same command block.
     ///
     /// @author kongweiguang
     pub(crate) fn active_id(&self) -> Option<TranscriptCaptureId> {
         self.active.as_ref().map(|active| active.id)
     }
 
-    /// 仅将活动 C..D 片段送入 VTE tokenizer，并在 raw/text/session 预算内追加可打印文本。
+    /// Feeds only the active C..D fragment to the VTE tokenizer, appending printable text within the raw/text/session budgets.
     ///
-    /// 单次定位活动记录索引并优先命中队尾，避免每块输出重复三次线性扫描 records。
+    /// Locates the active record index once and prefers hitting the tail, avoiding three repeated linear scans of records per output block.
     ///
     /// @author kongweiguang
     pub(crate) fn advance(&mut self, bytes: &[u8]) -> Vec<TerminalOutputEvent> {
@@ -247,7 +247,7 @@ impl OutputCapture {
         events
     }
 
-    /// 优先检查队尾记录（活动 capture 几乎总在末尾），回退线性扫描。
+    /// Checks the tail record first (the active capture is almost always last), falling back to a linear scan.
     ///
     /// @author kongweiguang
     fn find_record_index(&self, id: TranscriptCaptureId) -> Option<usize> {
@@ -259,7 +259,7 @@ impl OutputCapture {
         self.records.iter().position(|record| record.id == id)
     }
 
-    /// 在观察到完整 D 后封口当前转录；退出码仍由 shell integration 原样提供。
+    /// Seals the current transcript after observing a complete D; the exit code is still provided as-is by shell integration.
     ///
     /// @author kongweiguang
     pub(crate) fn finish(&mut self, exit_code: Option<i32>) -> Vec<TerminalOutputEvent> {
@@ -283,7 +283,7 @@ impl OutputCapture {
         events
     }
 
-    /// EOF、关闭或重连时将未完成命令转成明确不完整状态，不把部分文本伪装成成功输出。
+    /// Turns an unfinished command into an explicitly incomplete state on EOF, close, or reconnect, not disguising partial text as successful output.
     ///
     /// @author kongweiguang
     pub(crate) fn invalidate_active(
@@ -311,7 +311,7 @@ impl OutputCapture {
         events
     }
 
-    /// 读取一条转录的 UTF-8 安全前缀；超出保留期与未知 ID 使用不同错误，不返回含糊空文本。
+    /// Reads a UTF-8-safe prefix of a transcript; expired retention and unknown ID use different errors, not returning vague empty text.
     ///
     /// @author kongweiguang
     pub(crate) fn snapshot(
@@ -341,7 +341,7 @@ impl OutputCapture {
         })
     }
 
-    /// 把回车、换行与制表符投影为可复制文本，并按字符边界执行块/会话容量裁剪。
+    /// Projects carriage return, newline, and tab into copyable text, and trims block/session capacity at character boundaries.
     ///
     /// @author kongweiguang
     fn append_text(&mut self, id: TranscriptCaptureId, text: &str) -> Vec<TerminalOutputEvent> {
@@ -393,7 +393,7 @@ impl OutputCapture {
         events
     }
 
-    /// 将 chunk 末尾未配对的 CR 变成一个换行，避免完成或中断快照丢失最后一行。
+    /// Turns an unpaired CR at the end of a chunk into a newline, avoiding losing the last line in a completed or interrupted snapshot.
     ///
     /// @author kongweiguang
     fn flush_pending_carriage_return(
@@ -407,7 +407,7 @@ impl OutputCapture {
         self.append_text(id, "\n")
     }
 
-    /// 记录因为 raw 输入或文本预算触顶而发生的截断，避免把前缀误报为完整转录。
+    /// Records truncation caused by hitting the raw input or text budget, avoiding misreporting a prefix as a complete transcript.
     ///
     /// @author kongweiguang
     fn mark_truncated(&mut self, id: TranscriptCaptureId) -> Option<TerminalOutputEvent> {
@@ -423,14 +423,14 @@ impl OutputCapture {
         })
     }
 
-    /// 仅移出已完成/不完整的最旧记录；活动命令不会被预算整理动作移除。
+    /// Removes only the oldest completed/incomplete record; the active command is not removed by budget cleanup.
     ///
     /// @author kongweiguang
     fn evict_oldest_completed(&mut self) -> Option<TranscriptCaptureId> {
         self.evict_oldest_completed_except(TranscriptCaptureId(0))
     }
 
-    /// 为追加文本保留活动 ID，其余最旧完成记录可被总预算或块数预算驱逐。
+    /// Keeps the active ID for appended text; other oldest completed records can be evicted by the total budget or block-count budget.
     ///
     /// @author kongweiguang
     fn evict_oldest_completed_except(
@@ -446,7 +446,7 @@ impl OutputCapture {
     }
 }
 
-/// 只收集 VTE parser 已判定为 printable 的字符，并保留 parser 状态跨 PTY chunk。
+/// Collects only characters the VTE parser has deemed printable, and keeps parser state across PTY chunks.
 struct PlainTextCollector {
     text: String,
     remaining_bytes: usize,
@@ -455,7 +455,7 @@ struct PlainTextCollector {
 }
 
 impl PlainTextCollector {
-    /// 按活动记录剩余预算构造输出 sink，避免 tokenizer 产生无界文本临时值。
+    /// Builds an output sink from the active record remaining budget, avoiding unbounded temporary text values from the tokenizer.
     ///
     /// @author kongweiguang
     fn new(remaining_bytes: usize, pending_carriage_return: bool) -> Self {
@@ -467,7 +467,7 @@ impl PlainTextCollector {
         }
     }
 
-    /// 追加完整 Unicode scalar；不拆分 UTF-8 码点，超限后仅记录截断状态。
+    /// Appends a complete Unicode scalar; does not split UTF-8 code points, only records truncation after exceeding the limit.
     ///
     /// @author kongweiguang
     fn push_char(&mut self, character: char) {
@@ -480,7 +480,7 @@ impl PlainTextCollector {
         self.remaining_bytes -= bytes;
     }
 
-    /// 在后续可打印字符不是 LF 时将先前 CR 映射为换行，保留文本复制的行边界。
+    /// Maps a preceding CR to a newline when the next printable character is not LF, preserving line boundaries for text copy.
     ///
     /// @author kongweiguang
     fn flush_carriage_return(&mut self) {
@@ -492,7 +492,7 @@ impl PlainTextCollector {
 }
 
 impl Perform for PlainTextCollector {
-    /// 保存 tokenizer 确认的普通 Unicode 文本，不模拟光标覆盖和屏幕擦除。
+    /// Saves ordinary Unicode text confirmed by the tokenizer, without simulating cursor overwrite or screen erasure.
     ///
     /// @author kongweiguang
     fn print(&mut self, character: char) {
@@ -511,7 +511,7 @@ impl Perform for PlainTextCollector {
         }
     }
 
-    /// 仅保留文本需要的换行和制表符，其余控制功能不会伪装成可见输出。
+    /// Keeps only newlines and tabs needed by text; other control functions do not masquerade as visible output.
     ///
     /// @author kongweiguang
     fn execute(&mut self, byte: u8) {

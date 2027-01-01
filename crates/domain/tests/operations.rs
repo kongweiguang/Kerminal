@@ -11,7 +11,7 @@ use kerminal_domain::{
     },
 };
 
-/// 只允许本地 tmux 目标引用 profile，避免把本机 cwd/env 误注入远端 SSH。
+/// Allows only a local tmux target to reference a profile, avoiding injecting the local cwd/env into a remote SSH.
 #[test]
 fn tmux_profile_is_scoped_to_a_local_target() {
     let local = TmuxTarget {
@@ -31,7 +31,7 @@ fn tmux_profile_is_scoped_to_a_local_target() {
     );
 }
 
-/// 空白 profile id 不得降级为默认 profile 或被静默忽略。
+/// A blank profile id must not degrade to the default profile or be silently ignored.
 #[test]
 fn tmux_profile_rejects_empty_identifier() {
     let target = TmuxTarget {
@@ -41,7 +41,7 @@ fn tmux_profile_rejects_empty_identifier() {
     assert_eq!(target.validate(), Err(TmuxTargetError::InvalidProfileId));
 }
 
-/// 验证活动期连接断开能进入 Failed，随后仍可通过 Closing 完整释放转发资源。
+/// Verifies that a connection drop during the active phase can enter Failed and then still fully release forwarding resources through Closing.
 #[test]
 fn active_forward_failure_can_be_closed() {
     let config = PortForwardConfig {
@@ -64,7 +64,7 @@ fn active_forward_failure_can_be_closed() {
     assert_eq!(forward.state, ForwardState::Stopped);
 }
 
-/// 验证终态不会被重复标成运行故障，防止 close 完成后的异步通知回滚状态。
+/// Verifies a terminal state is not repeatedly marked as a runtime failure, preventing async notifications from rolling back the state after close completes.
 #[test]
 fn stopped_forward_rejects_late_failure() {
     let config = PortForwardConfig {
@@ -91,7 +91,7 @@ fn stopped_forward_rejects_late_failure() {
     );
 }
 
-/// 旧快照缺少 uptime 字段时仍可读取；未知值不扩张 MCP JSON，实测值使用 camelCase 输出。
+/// Old snapshots missing the uptime field can still be read; unknown values do not expand the MCP JSON, and measured values are output in camelCase.
 ///
 /// @author kongweiguang
 #[test]
@@ -116,7 +116,7 @@ fn server_info_uptime_is_optional_and_serde_compatible() {
     );
 }
 
-/// Cached 只有采到真实值才进入 JSON；缺字段的旧快照仍可读且未知值不扩张 MCP 输出。
+/// Cached enters the JSON only when a real value is sampled; old snapshots missing the field remain readable and unknown values do not expand the MCP output.
 ///
 /// @author kongweiguang
 #[test]
@@ -146,7 +146,7 @@ fn server_info_cached_memory_is_optional_and_serde_compatible() {
     );
 }
 
-/// 统一构造最小 ServerInfo 快照，让序列化回归仅关注新字段的兼容语义。
+/// Uniformly constructs a minimal ServerInfo snapshot, so serialization regressions focus only on the compatibility semantics of new fields.
 ///
 /// @author kongweiguang
 fn server_info_snapshot(uptime_seconds: Option<u64>) -> ServerInfoSnapshot {
@@ -177,14 +177,14 @@ fn server_info_snapshot(uptime_seconds: Option<u64>) -> ServerInfoSnapshot {
     }
 }
 
-/// 验证结构化端点输出对 IPv6 使用括号，避免地址和端口边界含混。
+/// Verifies structured endpoint output brackets IPv6, avoiding ambiguity in the address and port boundary.
 #[test]
 fn forward_endpoint_formats_ipv6_without_ambiguity() {
     let endpoint = ForwardEndpoint::new("2001:db8::1", 443).unwrap();
     assert_eq!(endpoint.to_string(), "[2001:db8::1]:443");
 }
 
-/// 旧配置缺少新增 scope 字段时仍可读取，新请求则保存明确的代理意图元数据。
+/// Old configurations missing the newly added scope field can still be read; new requests save explicit proxy-intent metadata.
 #[test]
 fn port_forward_scope_metadata_is_backward_compatible() {
     let config = PortForwardConfig {

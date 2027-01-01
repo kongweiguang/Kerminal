@@ -1,4 +1,4 @@
-//! 外部 Agent 会话的领域模型与状态约束。
+//! Domain model and state constraints for external Agent sessions.
 //!
 //! @author kongweiguang
 
@@ -18,10 +18,10 @@ pub use types::{AgentDomainError, AgentProvider, AgentSessionScope};
 
 use crate::identity::AgentSessionId;
 
-/// 从已验证的全局 MCP 基地址派生 Agent 专属入口。
+/// Derives an Agent-specific entry from the validated global MCP base address.
 ///
-/// provider 配置、context 文件和 HTTP server 路由必须使用同一格式；集中在这里
-/// 可以避免各写入点各拼一次字符串，导致 CLI 连到全局端点而绕过会话目标隔离。
+/// Provider config, context files, and HTTP server routes must use the same format; centralizing it here
+/// avoids each write site assembling its own string and connecting the CLI to the global endpoint, bypassing session target isolation.
 ///
 /// @author kongweiguang
 pub fn agent_mcp_endpoint(base: &str, agent_session_id: &AgentSessionId) -> String {

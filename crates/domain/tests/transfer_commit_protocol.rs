@@ -1,5 +1,5 @@
-//! 多项提交的 receipt、取消边界和最终结果屏障回归测试。
-//! 通过领域库已公开的协议 API 验证状态边界，避免在集成测试中重复编译实现。
+//! Regression test for multi-item commit receipts, cancellation boundaries, and the final result barrier.
+//! Validates state boundaries through the protocol API already exposed by the domain library, avoiding recompiling the implementation in integration tests.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_domain::files::transfer_commit_protocol::{
     TransferCommitProtocol, TransferCommitTransitionError,
 };
 
-/// 提交未决时暂缓取消，回执明确后允许在下一项之前取消并保留已确认统计。
+/// Holds cancellation while a commit is pending; once the receipt is clear, allows cancellation before the next item while preserving confirmed statistics.
 #[test]
 fn confirmed_receipt_opens_cancellation_window_between_items() {
     let mut protocol = TransferCommitProtocol::default();
@@ -22,7 +22,7 @@ fn confirmed_receipt_opens_cancellation_window_between_items() {
     assert_eq!(protocol.summary().committed_bytes(), 64);
 }
 
-/// 当前项收到取消后等待 receipt，确认项完成即开放取消并拒绝开始下一项。
+/// After the current item receives a cancel, waits for the receipt; once the item completes, opens cancellation and rejects starting the next item.
 #[test]
 fn cancel_waits_for_current_item_then_stops_following_items() {
     let mut protocol = TransferCommitProtocol::default();
@@ -42,7 +42,7 @@ fn cancel_waits_for_current_item_then_stops_following_items() {
     assert_eq!(protocol.summary().committed_bytes(), 11);
 }
 
-/// 最后一项已回执后 finalize 声明所有目标改动完成，迟到取消不能改写成功状态。
+/// After the last item is receipted, finalize declares all target changes complete; a late cancel cannot rewrite the success state.
 #[test]
 fn final_receipts_win_over_late_cancellation() {
     let mut protocol = TransferCommitProtocol::default();
@@ -60,7 +60,7 @@ fn final_receipts_win_over_late_cancellation() {
     assert_eq!(protocol.summary().committed_bytes(), 23);
 }
 
-/// 最终屏障只在有明确回执后关闭目录项接纳并保护最终结果。
+/// The final barrier closes directory-item admission only after an explicit receipt and protects the final result.
 #[test]
 fn final_receipt_barrier_rejects_empty_and_late_items() {
     let mut empty = TransferCommitProtocol::default();
@@ -89,7 +89,7 @@ fn final_receipt_barrier_rejects_empty_and_late_items() {
     );
 }
 
-/// 未知回执保留之前已知的部分摘要，但当前项不计数且不能安全自动重试。
+/// An unknown receipt preserves the previously known partial summary, but the current item is not counted and cannot be safely auto-retried.
 #[test]
 fn unknown_receipt_does_not_count_current_item_or_allow_retry() {
     let mut protocol = TransferCommitProtocol::default();
@@ -112,7 +112,7 @@ fn unknown_receipt_does_not_count_current_item_or_allow_retry() {
     );
 }
 
-/// 未获得提交许可或已结束当前项时，receipt 请求不能伪造领域结果。
+/// When no commit permission is obtained or the current item has ended, a receipt request cannot fake a domain result.
 #[test]
 fn receipt_requires_an_open_item_and_cannot_be_repeated() {
     let mut protocol = TransferCommitProtocol::default();
@@ -130,7 +130,7 @@ fn receipt_requires_an_open_item_and_cannot_be_repeated() {
     );
 }
 
-/// 控制通道确认后端尚未收到许可时，回滚 reservation 不应伪造未知提交。
+/// When the control channel confirms the backend has not yet received the permission, rolling back the reservation must not fake an unknown commit.
 #[test]
 fn undelivered_commit_permission_can_be_aborted_without_unknown_result() {
     let mut protocol = TransferCommitProtocol::default();
@@ -144,7 +144,7 @@ fn undelivered_commit_permission_can_be_aborted_without_unknown_result() {
     assert_eq!(protocol.summary().committed_entries(), 0);
 }
 
-/// 许可送达失败期间收到取消时，回滚 reservation 后保留取消并拒绝重试。
+/// If a cancel is received while permission delivery fails, preserve the cancel after rolling back the reservation and reject retry.
 #[test]
 fn undelivered_permission_abort_preserves_racing_cancellation() {
     let mut protocol = TransferCommitProtocol::default();
@@ -160,7 +160,7 @@ fn undelivered_permission_abort_preserves_racing_cancellation() {
     assert_eq!(protocol.summary().committed_entries(), 0);
 }
 
-/// 同一时刻只能有一项进入不可取消提交区。
+/// Only one item at a time can enter the non-cancellable commit zone.
 #[test]
 fn concurrent_item_commit_is_rejected() {
     let mut protocol = TransferCommitProtocol::default();

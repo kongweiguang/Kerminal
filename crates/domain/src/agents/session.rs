@@ -1,4 +1,4 @@
-//! Agent 会话聚合及生命周期转换。
+//! Agent session aggregate and lifecycle transitions.
 //!
 //! @author kongweiguang
 
@@ -13,34 +13,34 @@ use super::{
     AgentSessionScope, AgentTargetBinding, AgentTargetLiveStatus,
 };
 
-/// 归档状态不会删除历史文件，恢复动作会重新产生运行时 terminal session。
+/// Archived state does not delete history files; a restore action recreates a runtime terminal session.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentSessionStatus {
-    /// 可从历史列表继续的会话。
+    /// A session that can be continued from the history list.
     Active,
-    /// 用户已归档的只读历史。
+    /// Read-only history archived by the user.
     Archived,
-    /// 元数据可读，但当前运行目标不再能确认。
+    /// Metadata is readable, but the current run target can no longer be confirmed.
     Stale,
 }
 
-/// 已验证的实际 CLI 启动快照，供恢复时避免受后续 Custom 设置变化影响。
+/// Verified actual CLI launch snapshot, used during restore to avoid being affected by later Custom setting changes.
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AgentSessionLaunch {
-    /// 用户可见的命令标签。
+    /// User-visible command label.
     pub command_label: String,
-    /// CLI 可执行文件或启动程序。
+    /// CLI executable or launch program.
     pub shell: String,
-    /// 精确传递给 CLI 的参数。
+    /// Arguments passed exactly to the CLI.
     #[serde(default)]
     pub args: Vec<String>,
-    /// 该 Agent 会话的稳定工作目录。
+    /// Stable working directory for this Agent session.
     pub cwd: String,
 }
 
 impl fmt::Debug for AgentSessionLaunch {
-    /// 调试时只展示参数数量，避免启动参数和工作路径泄露命令行中的敏感信息。
+    /// Debug output shows only the argument count, avoiding launch arguments and work paths leaking sensitive command-line info.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AgentSessionLaunch")
@@ -51,7 +51,7 @@ impl fmt::Debug for AgentSessionLaunch {
 }
 
 impl AgentSessionLaunch {
-    /// 校验可恢复启动所需的最小快照，避免空值在 PTY 创建阶段变成含糊失败。
+    /// Validates the minimal snapshot required for a resumable launch, avoiding empty values becoming ambiguous failures during PTY creation.
     pub fn validate(&self) -> Result<(), AgentDomainError> {
         if self.command_label.trim().is_empty() {
             return Err(AgentDomainError::InvalidLaunchSpec("commandLabel"));
@@ -66,44 +66,44 @@ impl AgentSessionLaunch {
     }
 }
 
-/// Agent 会话的持久业务身份；进程和 PTY 属于运行时，不伪装成可跨重启对象。
+/// Persistent business identity of an Agent session; processes and PTYs are runtime concerns and are not disguised as cross-restart objects.
 #[derive(Clone, Serialize, PartialEq, Eq)]
 pub struct AgentSession {
-    /// 当前受支持的历史文件 schema。
+    /// Currently supported history file schema.
     pub schema_version: u32,
-    /// Kerminal 内部 Agent 会话主键。
+    /// Kerminal-internal primary key for the Agent session.
     pub agent_session_id: AgentSessionId,
-    /// 外部 Agent provider。
+    /// External Agent provider.
     pub agent_id: AgentProvider,
-    /// 区分同 provider 的不同 Custom 定义。
+    /// Distinguishes different Custom definitions of the same provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launcher_key: Option<AgentLauncherKey>,
-    /// 权限模式兼容字段；旧 schema 由实际 launch argv 推断，避免权限升级误复用。
+    /// Permission mode compatibility field; older schemas infer it from the actual launch argv to avoid reuse after a permission upgrade.
     pub permission_mode: AgentLaunchPermissionMode,
-    /// 用户可见标题。
+    /// User-visible title.
     pub title: String,
-    /// 创建时间。
+    /// Creation time.
     pub created_at: String,
-    /// 最近一次业务状态变化时间。
+    /// Time of the most recent business-state change.
     pub updated_at: String,
-    /// 生命周期状态。
+    /// Lifecycle state.
     pub status: AgentSessionStatus,
-    /// Kerminal 全局配置与 MCP workspace 根路径。
+    /// Kerminal global config and MCP workspace root path.
     pub workspace_root: String,
-    /// 当前受管 Agent 的隔离 cwd。
+    /// Isolated cwd for the current managed Agent.
     pub session_root: String,
-    /// 恢复所用的实际命令快照。
+    /// Actual command snapshot used for restore.
     pub launch: AgentSessionLaunch,
-    /// 仅作为右栏会话归属信息；运行时工具范围恒为 global。
+    /// Only right-column session ownership info; the runtime tool scope is always global.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<AgentSessionScope>,
-    /// 首选用户终端，不是 Agent TUI 所在的 terminal session。
+    /// Preferred user terminal, not the terminal session where the Agent TUI runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<AgentTargetBinding>,
 }
 
 impl AgentSession {
-    /// 建立自包含的会话元数据，拒绝没有工作区、启动命令或 provider 身份的半成品。
+    /// Builds self-contained session metadata, rejecting half-built state lacking a workspace, launch command, or provider identity.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         agent_session_id: AgentSessionId,
@@ -152,7 +152,7 @@ impl AgentSession {
         })
     }
 
-    /// 从已解码的持久化字段恢复历史状态，仍由领域规则校验版本与生命周期数据。
+    /// Restores historical state from decoded persisted fields; domain rules still validate version and lifecycle data.
     #[allow(clippy::too_many_arguments)]
     pub fn restore(
         schema_version: u32,
@@ -192,12 +192,12 @@ impl AgentSession {
         Ok(session)
     }
 
-    /// 保留 tab 作为历史归属，同时固定工具授权投影为 global。
+    /// Keeps the tab as history ownership while fixing the tool authorization projection to global.
     pub const fn effective_scope(&self) -> AgentSessionScope {
         AgentSessionScope::Global
     }
 
-    /// 绑定显式目标并以 generation 拒绝乱序 UI 更新，普通 Tab 切换不调用该方法。
+    /// Binds an explicit target and uses generation to reject out-of-order UI updates; normal Tab switching does not call this method.
     pub fn bind_preferred_target(
         &mut self,
         requested: AgentTargetBinding,
@@ -224,7 +224,7 @@ impl AgentSession {
         Ok(())
     }
 
-    /// 标记绑定目标已失效；保留旧 id 供用户显式重连，不选择其它可见终端。
+    /// Marks the bound target as invalid; keeps the old id for the user to reconnect explicitly, without choosing another visible terminal.
     pub fn mark_target_stale(
         &mut self,
         status: AgentTargetLiveStatus,
@@ -245,19 +245,19 @@ impl AgentSession {
         Ok(())
     }
 
-    /// 仅在关联 CLI 进程确实结束或不可恢复时标记 Agent 会话失活。
+    /// Marks the Agent session inactive only when the associated CLI process has actually ended or cannot recover.
     pub fn mark_cli_stale(&mut self, updated_at: String) {
         self.status = AgentSessionStatus::Stale;
         self.updated_at = updated_at;
     }
 
-    /// 归档保留历史和受管目录；重复归档可安全重试。
+    /// Archiving preserves history and the managed directory; repeated archiving can be retried safely.
     pub fn archive(&mut self, updated_at: String) {
         self.status = AgentSessionStatus::Archived;
         self.updated_at = updated_at;
     }
 
-    /// 只有显式恢复成功后才回到 Active，阻止无效目标被静默当成当前 Tab。
+    /// Returns to Active only after an explicit restore succeeds, preventing an invalid target from being silently treated as the current Tab.
     pub fn mark_resumed(
         &mut self,
         launch: AgentSessionLaunch,
@@ -273,7 +273,7 @@ impl AgentSession {
 }
 
 impl fmt::Debug for AgentSession {
-    /// 日志可识别会话身份和状态，但不输出启动快照、环境变量或本机路径。
+    /// Logs can identify session identity and state, but do not output launch snapshots, environment variables, or local paths.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AgentSession")

@@ -1,8 +1,8 @@
-//! 识别 DEC 私有光标可见性（`?25h/l` 与 RIS）在每段输入前后的状态。
+//! Recognizes DEC private cursor visibility (`?25h/l` and RIS) state before and after each input segment.
 //!
-//! ConPTY 在普通输入后先发送 `ESC[?25l`、再发送重绘和 `ESC[?25h`，两次读取只相隔十几毫秒。
-//! 合批只关心片段结尾是否可见，以及是否留下新的隐藏周期。跟踪真实切换可以区分同一
-//! 片段内的 `show→hide` 和重复隐藏，避免在持续隐藏的输出上重复等待。
+//! After ordinary input, ConPTY first sends `ESC[?25l`, then the redraw and `ESC[?25h`; the two reads are only a dozen milliseconds apart.
+//! Batching only cares whether the end of the segment is visible and whether a new hidden cycle was left. Tracking real transitions distinguishes `show->hide`
+//! and repeated hide within the same segment, avoiding repeated waits on continuously hidden output.
 //!
 //! @author kongweiguang
 
@@ -10,22 +10,22 @@ use vte::{Params, Perform};
 
 use crate::osc_filter::OscInputFilter;
 
-/// 一段输入处理后的可见性结果。
+/// Visibility result after processing one segment of input.
 ///
-/// `newly_hidden` 只由真实的可见→隐藏转换产生，并保证片段结尾仍隐藏；重复的 `?25l`
-/// 不会触发它。因此隐藏超时释放后，同一片段里的 `show→hide` 仍会被识别为新周期，
-/// 而单纯重复隐藏不会重新开始等待。`after_visible` 用于判断等待中的隐藏是否已被
-/// show 或 RIS 闭合，从而立即放行。
+/// `newly_hidden` is produced only by a real visible->hidden transition and guarantees the segment ends hidden; a repeated `?25l`
+/// does not trigger it. Therefore, after a hide timeout releases, `show->hide` within the same segment is still recognized as a new cycle,
+/// while pure repeated hide does not restart the wait. `after_visible` is used to determine whether a waiting hide has been closed by
+/// show or RIS, releasing immediately.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CursorVisibilityChange {
     pub after_visible: bool,
     pub newly_hidden: bool,
 }
 
-/// 跨 chunk 保持 vte 状态机与可见性状态；分包位置不影响结果。
+/// Keeps the vte state machine and visibility state across chunks; split positions do not affect the result.
 ///
-/// 使用真实 CSI 解析而不是字节搜索，OSC/DCS/APC 字符串中的同样文本不会被误判；
-/// 未完成的转义序列会保留到下一次 `advance`。
+/// Uses real CSI parsing rather than byte search, so the same text in OSC/DCS/APC strings is not misjudged;
+/// an unfinished escape sequence is kept for the next `advance`.
 pub struct CursorVisibilityTracker {
     osc_filter: OscInputFilter,
     parser: vte::Parser,
@@ -33,7 +33,7 @@ pub struct CursorVisibilityTracker {
 }
 
 impl Default for CursorVisibilityTracker {
-    /// 终端默认显示光标，首个 `?25l` 才会形成一次真实隐藏。
+    /// The terminal shows the cursor by default; the first `?25l` forms a real hide.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -46,7 +46,7 @@ impl Default for CursorVisibilityTracker {
 }
 
 impl CursorVisibilityTracker {
-    /// 在解析前隔离超长 OSC，避免合批跟踪器绕过主引擎的内存边界。
+    /// Isolates overlong OSC before parsing, avoiding the batching tracker bypassing the main engine memory boundary.
     ///
     /// @author kongweiguang
     pub fn advance(&mut self, bytes: &[u8]) -> CursorVisibilityChange {
@@ -66,15 +66,15 @@ impl CursorVisibilityTracker {
     }
 }
 
-/// 只关心 CSI 私有模式 25 与 RIS 的 vte 回调；其余控制序列交给解析器正常跳过。
+/// Only cares about CSI private mode 25 and RIS vte callbacks; other control sequences are normally skipped by the parser.
 struct VisibilityPerformer<'a> {
     visible: &'a mut bool,
     hid: bool,
 }
 
 impl Perform for VisibilityPerformer<'_> {
-    /// `?25` 可能和其他私有模式写在同一个 CSI 中；与 vte ansi 的 DECSET/DECRST
-    /// 处理一致，逐参数识别 25，因此 `?25;1049h` 也会正常关闭一次隐藏。
+    /// `?25` may be written in the same CSI as other private modes; consistent with vte ansi DECSET/DECRST
+    /// handling, recognizes 25 per parameter, so `?25;1049h` also correctly closes a hide.
     ///
     /// @author kongweiguang
     fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
@@ -89,9 +89,9 @@ impl Perform for VisibilityPerformer<'_> {
         self.set_visible(action == 'h');
     }
 
-    /// ESC c 是 RIS；它把终端恢复默认状态，其中光标可见。
+    /// ESC c is RIS; it restores the terminal to default state, in which the cursor is visible.
     ///
-    /// 隐藏期间的 RIS 必须被识别为恢复，否则已经关闭的等待无法结束。
+    /// RIS during hiding must be recognized as a restore, otherwise an already-closed wait cannot end.
     ///
     /// @author kongweiguang
     fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
@@ -102,7 +102,7 @@ impl Perform for VisibilityPerformer<'_> {
 }
 
 impl VisibilityPerformer<'_> {
-    /// 记录真实转换；只有隐藏方向算作新周期，重复序列保持幂等。
+    /// Records real transitions; only the hidden direction counts as a new cycle, and repeated sequences stay idempotent.
     ///
     /// @author kongweiguang
     fn set_visible(&mut self, visible: bool) {

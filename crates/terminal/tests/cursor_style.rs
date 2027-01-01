@@ -1,4 +1,4 @@
-//! 验证终端 cursor shape 来源位跨 PTY 分块和 reset 序列保持准确。
+//! Verifies terminal cursor shape source bits stay accurate across PTY chunks and reset sequences.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_domain::sessions::TerminalSize;
 use kerminal_terminal::engine::{TerminalEngine, TerminalLimits};
 use kerminal_terminal::snapshot::RenderSnapshotRequest;
 
-/// 创建受限网格，使测试直接检查真实 parser 输出而非暴露私有扫描器。
+/// Creates a bounded grid, so the test directly checks real parser output without exposing the private scanner.
 ///
 /// @author kongweiguang
 fn engine() -> TerminalEngine {
@@ -16,7 +16,7 @@ fn engine() -> TerminalEngine {
         .expect("bounded terminal engine")
 }
 
-/// 只有完整有效的 DECSCUSR 可置位来源，且 RIS/DECSTR 均恢复用户默认优先级。
+/// Only a complete, valid DECSCUSR can set the source, and both RIS/DECSTR restore user default priority.
 ///
 /// @author kongweiguang
 #[test]
@@ -77,7 +77,7 @@ fn cursor_style_source_tracks_fragmented_decscusr_and_resets() {
     );
 }
 
-/// 忽略 OSC 中伪造的 CSI 字节和超出 DEC 标准范围的光标参数。
+/// Ignores forged CSI bytes in OSC and cursor parameters beyond the DEC standard range.
 ///
 /// @author kongweiguang
 #[test]
@@ -95,7 +95,7 @@ fn cursor_style_source_ignores_osc_payload_and_invalid_parameters() {
     );
 }
 
-/// 分块的 DEC 模式 12 与 DECSCUSR 均应更新闪烁来源，复位后回到用户默认行为。
+/// Chunked DEC mode 12 and DECSCUSR should both update the blink source, returning to user default behavior after reset.
 ///
 /// @author kongweiguang
 #[test]

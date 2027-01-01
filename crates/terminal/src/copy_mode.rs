@@ -1,4 +1,4 @@
-//! 仅依赖渲染快照的 Vi 复制状态机；滚动和剪贴板操作由调用方执行。
+//! Render-snapshot-only Vi copy state machine; scrolling and clipboard operations are performed by the caller.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use crate::snapshot::{
 mod word;
 use word::{PendingWord, visible_cells};
 
-/// 不绑定任何 UI 键盘类型，调用方负责将实际按键转换为协议值。
+/// Binds to no UI keyboard type; the caller converts actual keys into protocol values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CopyModeKey {
     Character(char),
@@ -26,7 +26,7 @@ pub enum CopyModeKey {
     Escape,
 }
 
-/// 选择类型独立于终端内部状态，切换时重新固定当前光标作为锚点。
+/// Selection type is independent of internal terminal state; switching re-fixes the current cursor as the anchor.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum CopyModeSelectionMode {
     #[default]
@@ -36,7 +36,7 @@ pub enum CopyModeSelectionMode {
     Block,
 }
 
-/// 一次按键的主要外部效果；滚动后调用方可通过 `selection()` 同步当前选区。
+/// Main external effect of one key press; after scrolling the caller can sync the current selection via `selection()`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CopyModeAction {
     None,
@@ -47,7 +47,7 @@ pub enum CopyModeAction {
     Exit,
 }
 
-/// 退出原因供宿主区分用户取消与失效证据，并在后者向用户说明。
+/// Exit reason lets the host distinguish user cancellation from invalidation evidence, and explain the latter to the user.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CopyModeExitReason {
     User,
@@ -56,7 +56,7 @@ pub enum CopyModeExitReason {
     UnverifiedPosition,
 }
 
-/// 光标和锚点绑定同一网格代次及行证据；普通上滚按 origin 平移，覆盖或裁剪后退出。
+/// Cursor and anchor are bound to the same grid epoch and line evidence; ordinary scroll-up translates by origin, and overwrite or trim exits.
 pub struct CopyModeState {
     session_id: SessionId,
     cursor: TerminalPoint,
@@ -72,7 +72,7 @@ pub struct CopyModeState {
 }
 
 impl CopyModeState {
-    /// 从快照中可见的光标位置开始，不读取网格或改变用户的 viewport。
+    /// Starts from the visible cursor position in the snapshot, without reading the grid or changing the user viewport.
     ///
     /// @author kongweiguang
     pub fn new(snapshot: &RenderSnapshot) -> Self {
@@ -99,28 +99,28 @@ impl CopyModeState {
         }
     }
 
-    /// 暴露状态中的光标，调用方在收到 MoveCursor 或 ScrollTo 后绘制它。
+    /// Exposes the cursor in the state; the caller draws it after receiving MoveCursor or ScrollTo.
     ///
     /// @author kongweiguang
     pub fn cursor(&self) -> TerminalPoint {
         self.cursor
     }
 
-    /// 提供当前选择模式，使界面无需自行推断切换状态。
+    /// Provides the current selection mode so the UI need not infer switching state.
     ///
     /// @author kongweiguang
     pub fn selection_mode(&self) -> CopyModeSelectionMode {
         self.mode
     }
 
-    /// 退出动作后提供可显示的原因，避免宿主把内容被覆盖误认为普通取消。
+    /// Provides a displayable reason after an exit action, avoiding the host mistaking overwritten content for an ordinary cancel.
     ///
     /// @author kongweiguang
     pub fn exit_reason(&self) -> Option<CopyModeExitReason> {
         self.exit_reason
     }
 
-    /// 端点为包含式终端坐标，与 `TerminalEngine::set_selection` 使用相同契约。
+    /// Endpoints are inclusive terminal coordinates, using the same contract as `TerminalEngine::set_selection`.
     ///
     /// @author kongweiguang
     pub fn selection(&self) -> Option<TerminalSelection> {
@@ -137,7 +137,7 @@ impl CopyModeState {
         })
     }
 
-    /// 使用最新快照处理按键；词运动跨视口时返回滚动请求并由 `resume` 继续。
+    /// Handles a key with the latest snapshot; word motion crossing the viewport returns a scroll request and continues via `resume`.
     ///
     /// @author kongweiguang
     pub fn handle_key(&mut self, key: CopyModeKey, snapshot: &RenderSnapshot) -> CopyModeAction {
@@ -220,7 +220,7 @@ impl CopyModeState {
         self.movement_action(old, snapshot)
     }
 
-    /// 对滚动后的新快照继续尚未完成的词运动；普通滚动或无待续动作时返回 None。
+    /// Continues an unfinished word motion on the new snapshot after scrolling; returns None for ordinary scrolling or no pending action.
     ///
     /// @author kongweiguang
     pub fn resume(&mut self, snapshot: &RenderSnapshot) -> CopyModeAction {
@@ -246,7 +246,7 @@ impl CopyModeState {
         self.movement_action(old, snapshot)
     }
 
-    /// 先报告必要的绝对滚动，再报告可见光标或选区变化，避免一个动作承载多个副作用。
+    /// Reports required absolute scrolls first, then visible cursor or selection changes, avoiding one action carrying multiple side effects.
     ///
     /// @author kongweiguang
     fn movement_action(&self, old: TerminalPoint, snapshot: &RenderSnapshot) -> CopyModeAction {
@@ -273,7 +273,7 @@ impl CopyModeState {
         }
     }
 
-    /// 切换相同模式时清除选择，切换不同模式时以当前光标建立新锚点。
+    /// Switching to the same mode clears the selection; switching to a different mode establishes a new anchor at the current cursor.
     ///
     /// @author kongweiguang
     fn toggle(&mut self, mode: CopyModeSelectionMode) -> CopyModeAction {
@@ -287,7 +287,7 @@ impl CopyModeState {
         CopyModeAction::UpdateSelection(self.selection())
     }
 
-    /// 退出时撤销未完成的选择及词扫描，同时保留可供界面提示的失效原因。
+    /// On exit, cancels the unfinished selection and word scan while preserving the invalidation reason for the UI hint.
     ///
     /// @author kongweiguang
     fn exit(&mut self, reason: CopyModeExitReason) -> CopyModeAction {
@@ -301,7 +301,7 @@ impl CopyModeState {
         CopyModeAction::Exit
     }
 
-    /// 按 origin 映射后核对可见行证据，拒绝同一网格中原地覆盖导致的过期端点。
+    /// After mapping by origin, verifies visible line evidence, rejecting stale endpoints caused by in-place overwrite in the same grid.
     ///
     /// @author kongweiguang
     fn rebase(&mut self, snapshot: &RenderSnapshot) -> Result<(), CopyModeExitReason> {
@@ -346,16 +346,16 @@ impl CopyModeState {
     }
 }
 
-/// 只为可见端点构造行证据；离屏时保留原证据，待重新可见后再核验。
+/// Builds line evidence only for visible endpoints; keeps the original evidence while off-screen and re-verifies once visible again.
 ///
-/// 复用快照的 O(1) viewport offset 索引，避免每次按键线性扫描整屏行表。
+/// Reuses the snapshot O(1) viewport offset index, avoiding a linear scan of the whole screen row table on every key press.
 ///
 /// @author kongweiguang
 fn row_witness(snapshot: &RenderSnapshot, line: i64) -> Option<Arc<TerminalRowWitness>> {
     crate::snapshot::snapshot_row_for_absolute_line(snapshot, line).map(|row| row.witness())
 }
 
-/// 已有证据必须与新行的文字、列宽及软换行完全一致；不可见行不能伪造新证据。
+/// Existing evidence must exactly match the new line's text, column width, and soft wrap; invisible lines cannot fake new evidence.
 ///
 /// @author kongweiguang
 fn check_witness(
@@ -381,7 +381,7 @@ fn check_witness(
     Ok(())
 }
 
-/// 查找行首非空 cell；不可见或空行安全退回列零。
+/// Finds the first non-empty cell at line start; falls back to column zero safely for invisible or empty lines.
 ///
 /// @author kongweiguang
 fn first_nonblank(snapshot: &RenderSnapshot, line: i64) -> u16 {
@@ -391,7 +391,7 @@ fn first_nonblank(snapshot: &RenderSnapshot, line: i64) -> u16 {
         .map_or(0, |(point, _)| point.column)
 }
 
-/// 查找行尾非空 cell；不可见或空行安全退回列零。
+/// Finds the last non-empty cell at line end; falls back to column zero safely for invisible or empty lines.
 ///
 /// @author kongweiguang
 fn last_nonblank(snapshot: &RenderSnapshot, line: i64) -> u16 {

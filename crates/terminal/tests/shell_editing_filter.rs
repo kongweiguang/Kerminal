@@ -1,4 +1,4 @@
-//! 验证私有编辑快照在日志和终端解析之前可跨任意输出分包安全剥离。
+//! Verifies private edit snapshots can be safely stripped across arbitrary output splits before logging and terminal parsing.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use kerminal_terminal::shell_editing::{
     MAX_SHELL_EDITING_FRAME_BYTES, SHELL_EDITING_FRAME_PREFIX, ShellEditingFrameFilter,
 };
 
-/// 每个分割点均保持普通输出顺序，且私有正文只出现在显式帧结果中。
+/// Every split point keeps ordinary output order, and private body appears only in explicit frame results.
 ///
 /// @author kongweiguang
 #[test]
@@ -33,7 +33,7 @@ fn private_frame_is_removed_across_every_two_chunk_split() {
     }
 }
 
-/// 普通 OSC 和重复 ESC 与专用前缀相邻时都必须逐字节退回。
+/// Ordinary OSC and repeated ESC adjacent to the private prefix must both fall back byte by byte.
 ///
 /// @author kongweiguang
 #[test]
@@ -50,7 +50,7 @@ fn ordinary_escape_sequences_and_incomplete_prefix_are_preserved() {
     assert_eq!(visible, wire);
 }
 
-/// 超限内容和未闭合帧即使没有解码成功也不能泄露到普通输出。
+/// Over-limit content and unclosed frames must not leak into ordinary output even without successful decoding.
 ///
 /// @author kongweiguang
 #[test]
@@ -72,7 +72,7 @@ fn oversized_and_unterminated_frames_are_dropped_without_leaking() {
     assert!(filter.finish().is_empty());
 }
 
-/// ST 可以跨 chunk，非法 ESC 仅作为私有帧正文，不会串入终端输出。
+/// ST can span chunks; an illegal ESC is only private frame body and does not mix into terminal output.
 ///
 /// @author kongweiguang
 #[test]
@@ -89,7 +89,7 @@ fn split_st_and_embedded_escape_stay_inside_the_private_frame() {
     assert_eq!(second.frames[0].payload, b"a\x1bXb");
 }
 
-/// 可见内容与多个私有帧交错时必须保留相对位置，避免把旧 prompt 快照关联到新 prompt。
+/// When visible content and multiple private frames interleave, relative positions must be preserved, avoiding associating an old prompt snapshot with a new prompt.
 ///
 /// @author kongweiguang
 #[test]
@@ -106,7 +106,7 @@ fn frame_offsets_preserve_original_order() {
     assert_eq!(output.frames[1].visible_offset, 3);
 }
 
-/// 未知或损坏的版本仍属于私有命名空间，正文绝不能透传到日志与显示路径。
+/// Unknown or corrupted versions still belong to the private namespace; their body must never pass through to logs and display paths.
 ///
 /// @author kongweiguang
 #[test]

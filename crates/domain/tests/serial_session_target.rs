@@ -1,4 +1,4 @@
-//! 串口目标的冻结默认线制回归测试。
+//! Regression test for the frozen default line configuration of the serial target.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::sessions::{
     SerialDataBits, SerialFlowControl, SerialParity, SerialSessionTarget, SerialStopBits,
 };
 
-/// 固定旧连接配置未填写线制时的兼容默认值，避免新枚举改变既有串口行为。
+/// Fixes the compatible default when an old connection config does not fill in the line configuration, avoiding the new enum changing existing serial behavior.
 ///
 /// @author kongweiguang
 #[test]

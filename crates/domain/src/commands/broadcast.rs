@@ -1,4 +1,4 @@
-//! 多终端广播的风险说明；确认界面由调用方负责。
+//! Risk description for multi-terminal broadcast; the confirmation UI is the caller's responsibility.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::history::CommandHistoryTarget;
 use crate::identity::PaneId;
 
-/// 广播风险维度。
+/// Broadcast risk dimension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BroadcastRisk {
@@ -16,7 +16,7 @@ pub enum BroadcastRisk {
     Destructive,
 }
 
-/// 一个可发送目标；只有支持终端输入的目标可以进入广播集合。
+/// A sendable target; only targets that support terminal input can enter the broadcast set.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BroadcastTarget {
@@ -25,7 +25,7 @@ pub struct BroadcastTarget {
     pub target: CommandHistoryTarget,
 }
 
-/// 分析结果只包含待发送字节和确认理由，不执行任何写操作。
+/// The analysis result contains only the bytes to send and the confirmation rationale; it performs no writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BroadcastAnalysis {
@@ -38,7 +38,7 @@ pub struct BroadcastAnalysis {
 }
 
 impl BroadcastAnalysis {
-    /// 统一加入终端回车并计算批量/远程/破坏性风险。
+    /// Uniformly appends the terminal carriage return and computes batch/remote/destructive risk.
     pub fn analyze(command: &str, targets: Vec<BroadcastTarget>) -> Self {
         let command = command.trim().to_owned();
         let mut risks = Vec::new();
@@ -71,13 +71,13 @@ impl BroadcastAnalysis {
         }
     }
 
-    /// 空命令或无目标时不启动部分广播任务。
+    /// Does not start a partial broadcast task on an empty command or with no targets.
     pub fn is_sendable(&self) -> bool {
         !self.command.is_empty() && !self.targets.is_empty()
     }
 }
 
-/// 识别常见不可逆命令，提示用户确认而不尝试解析任意 shell 语法。
+/// Recognizes common irreversible commands and prompts the user to confirm without trying to parse arbitrary shell syntax.
 fn destructive_reasons(command: &str) -> Vec<String> {
     let lower = command.to_ascii_lowercase();
     let checks = [

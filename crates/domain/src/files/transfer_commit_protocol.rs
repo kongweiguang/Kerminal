@@ -1,10 +1,10 @@
-//! 多项目传输的逐项提交状态；回执、可取消窗口与最终结果屏障由领域规则约束。
+//! Per-item commit state for multi-item transfers; receipts, cancellable windows, and the final result barrier are constrained by domain rules.
 //!
 //! @author kongweiguang
 
 use crate::files::transfer_outcome::{TransferCommitSummary, TransferCommitSummaryOverflow};
 
-/// 单个 atomic commit 的 receipt 或最终结果尚未形成。
+/// A single atomic commit receipt or final result has not yet formed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CommitPhase {
     Ready,
@@ -14,7 +14,7 @@ enum CommitPhase {
     OutcomeUnknown,
 }
 
-/// 不符合提交边界的状态迁移必须拒绝，不能依靠调用顺序约定伪造结果。
+/// State transitions violating commit boundaries must be rejected; ordering conventions must not be used to fake results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransferCommitTransitionError {
     ItemAlreadyInProgress,
@@ -27,7 +27,7 @@ pub enum TransferCommitTransitionError {
     SummaryOverflow,
 }
 
-/// 目录合并逐项保留确认计数；未知项不计数且不能安全自动重试。
+/// Directory merge keeps a confirmation count item by item; unknown items are not counted and cannot be safely auto-retried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransferCommitProtocol {
     phase: CommitPhase,
@@ -36,7 +36,7 @@ pub struct TransferCommitProtocol {
 }
 
 impl Default for TransferCommitProtocol {
-    /// 新任务从尚未启动目标提交的阶段开始。
+    /// A new task starts from the phase where no target commit has begun.
     fn default() -> Self {
         Self {
             phase: CommitPhase::Ready,
@@ -47,7 +47,7 @@ impl Default for TransferCommitProtocol {
 }
 
 impl TransferCommitProtocol {
-    /// 只有未完成的多项任务能开始下一项提交，阻止最终屏障后再次写目标。
+    /// Only an unfinished multi-item task can begin the next commit, preventing writes to the target after the final barrier.
     pub fn begin_item(&mut self) -> Result<(), TransferCommitTransitionError> {
         if self.cancel_requested {
             return Err(TransferCommitTransitionError::CancellationRequested);
@@ -65,7 +65,7 @@ impl TransferCommitProtocol {
         }
     }
 
-    /// 记录用户取消意图；当前原子项等待明确回执，项间则阻止后续目标修改。
+    /// Records the user cancellation intent; the current atomic item awaits an explicit receipt, and between items subsequent target modifications are blocked.
     pub fn request_cancel(&mut self) {
         if !matches!(
             self.phase,
@@ -75,7 +75,7 @@ impl TransferCommitProtocol {
         }
     }
 
-    /// 获得单项目标提交明确回执后更新摘要并开放项间取消窗口。
+    /// After receiving an explicit receipt for a single target commit, updates the summary and opens the between-item cancellation window.
     pub fn record_confirmed_receipt(
         &mut self,
         committed_bytes: u64,
@@ -93,7 +93,7 @@ impl TransferCommitProtocol {
         Ok(self.summary)
     }
 
-    /// 服务端明确拒绝了无副作用的当前项时释放许可，不把已存在目标伪装成提交回执。
+    /// Releases the permission when the server explicitly rejects the current item with no side effects, not disguising an existing target as a commit receipt.
     pub fn confirm_item_unchanged(
         &mut self,
     ) -> Result<TransferCommitSummary, TransferCommitTransitionError> {
@@ -108,7 +108,7 @@ impl TransferCommitProtocol {
         Ok(self.summary)
     }
 
-    /// 撤销尚未送达后端的提交许可；只有控制通道能证明调用方未收到许可时才可调用。
+    /// Revokes a commit permission not yet delivered to the backend; callable only when the control channel can prove the caller did not receive the permission.
     pub fn abort_unacknowledged_item(
         &mut self,
     ) -> Result<TransferCommitSummary, TransferCommitTransitionError> {
@@ -123,7 +123,7 @@ impl TransferCommitProtocol {
         Ok(self.summary)
     }
 
-    /// 后端确认所有目标项均已回执后进入最终保护区，允许最终 receipt 与迟到取消竞态收敛。
+    /// After the backend confirms all target items are receipted, enters the final protection zone, allowing the final receipt and a late cancellation race to converge.
     pub fn finish_receipts(
         &mut self,
     ) -> Result<TransferCommitSummary, TransferCommitTransitionError> {
@@ -143,7 +143,7 @@ impl TransferCommitProtocol {
         }
     }
 
-    /// 完整目录遍历没有产生目标改动时结束任务，不伪造 receipt 或额外修改目标属性。
+    /// Ends the task when a full directory traversal produced no target changes, without faking a receipt or modifying extra target attributes.
     pub fn finish_no_changes(
         &mut self,
     ) -> Result<TransferCommitSummary, TransferCommitTransitionError> {
@@ -166,7 +166,7 @@ impl TransferCommitProtocol {
         }
     }
 
-    /// 提交期间无法取得回执时结束重试资格，并保留此前明确完成项目的统计。
+    /// Ends retry eligibility when no receipt can be obtained during commit, preserving statistics of previously explicitly completed items.
     pub fn mark_outcome_unknown(
         &mut self,
     ) -> Result<TransferCommitSummary, TransferCommitTransitionError> {
@@ -177,7 +177,7 @@ impl TransferCommitProtocol {
         Ok(self.summary)
     }
 
-    /// 项间允许取消，提交回执未决、最终结果等待及结果未知状态不能被取消覆盖。
+    /// Cancellation is allowed between items; a pending commit receipt, final-result wait, and unknown result cannot be overridden by cancellation.
     pub const fn cancellation_is_deferred(self) -> bool {
         matches!(
             self.phase,
@@ -185,22 +185,22 @@ impl TransferCommitProtocol {
         )
     }
 
-    /// 查询取消是否已提出；后端据此在项间结束而不丢弃当前原子提交。
+    /// Queries whether cancellation has been requested; the backend ends between items accordingly without discarding the current atomic commit.
     pub const fn cancellation_requested(self) -> bool {
         self.cancel_requested
     }
 
-    /// 只在目标操作尚未取得明确回执时返回 true，供应用队列仲裁取消时机。
+    /// Returns true only when the target operation has not yet received an explicit receipt, for the application queue to arbitrate cancellation timing.
     pub const fn item_in_progress(self) -> bool {
         matches!(self.phase, CommitPhase::ItemInProgress)
     }
 
-    /// 已收到上一项回执且还没有最终屏障时可取消或开始下一项。
+    /// Cancellable or able to start the next item once the previous item receipt is received and no final barrier is present.
     pub const fn between_items(self) -> bool {
         matches!(self.phase, CommitPhase::BetweenItems)
     }
 
-    /// 只有没有任何已提交项且当前结果不确定性已排除时才可安全自动重试。
+    /// Safe auto-retry is possible only when there are no committed items and the current result uncertainty has been ruled out.
     pub const fn can_retry_safely(self) -> bool {
         !self.cancel_requested
             && !matches!(
@@ -210,17 +210,17 @@ impl TransferCommitProtocol {
             && self.summary.is_empty()
     }
 
-    /// 读取已确认目标结果，失败或取消状态也可继续投影这一摘要。
+    /// Reads the confirmed target result; failure or cancelled states can also continue to project this summary.
     pub const fn summary(self) -> TransferCommitSummary {
         self.summary
     }
 
-    /// 结果屏障完成后不允许再次提交，保证成功与晚到取消有唯一裁决。
+    /// After the result barrier completes, no further commit is allowed, ensuring success and late cancellation have a single verdict.
     pub const fn is_finalized(self) -> bool {
         matches!(self.phase, CommitPhase::Finalized)
     }
 
-    /// 未确认项结果未知时，状态机拒绝自动重试并要求目标 readback 或人工检查。
+    /// When an unconfirmed item result is unknown, the state machine rejects auto-retry and requires a target readback or manual inspection.
     pub const fn is_outcome_unknown(self) -> bool {
         matches!(self.phase, CommitPhase::OutcomeUnknown)
     }

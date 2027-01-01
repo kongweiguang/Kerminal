@@ -1,4 +1,4 @@
-//! 几何导航和分屏比例调整的独立领域回归。
+//! Independent domain regression for geometric navigation and split ratio adjustment.
 //!
 //! @author kongweiguang
 
@@ -14,12 +14,12 @@ use kerminal_domain::{
     },
 };
 
-/// 使用稳定身份构造布局，避免测试依赖随机 UUID。
+/// Builds a layout with stable identities, avoiding tests depending on random UUIDs.
 fn pane(id: &str) -> Node {
     Node::pane(PaneId::parse(id).expect("valid test pane"))
 }
 
-/// 显式构造嵌套方向及权重，覆盖同层与跨层计算。
+/// Explicitly constructs nested directions and weights, covering same-level and cross-level computation.
 fn split(id: &str, axis: Axis, children: Vec<Node>, weights: &[(&str, f64)]) -> Node {
     Node::Split {
         id: id.to_owned(),
@@ -34,7 +34,7 @@ fn split(id: &str, axis: Axis, children: Vec<Node>, weights: &[(&str, f64)]) -> 
     }
 }
 
-/// 从指定布局提取权重，允许验证不变项和原权重尺度。
+/// Extracts weights from a specified layout, allowing verification of invariants and original weight scale.
 fn sizes(layout: &Node) -> &BTreeMap<String, f64> {
     let Node::Split {
         sizes: Some(sizes), ..
@@ -45,7 +45,7 @@ fn sizes(layout: &Node) -> &BTreeMap<String, f64> {
     sizes
 }
 
-/// 不等高的嵌套列必须按真实重叠选相邻 pane，不能只按树遍历顺序选择。
+/// Unequal-height nested columns must select the adjacent pane by real overlap, not merely by tree traversal order.
 #[test]
 fn navigation_projects_nested_weighted_layout_in_all_directions() {
     let layout = split(
@@ -77,7 +77,7 @@ fn navigation_projects_nested_weighted_layout_in_all_directions() {
     assert_eq!(layout.adjacent_pane(&id("missing"), Nav::Left), None);
 }
 
-/// 先调整最近同轴祖先，边缘无兄弟时继续向上寻找对应方向的分隔线。
+/// Adjusts the nearest same-axis ancestor first; when an edge has no sibling, continues upward to find a divider in the corresponding direction.
 #[test]
 fn adjustment_uses_nearest_available_ancestor_and_preserves_weight_sums() {
     let layout = split(
@@ -121,7 +121,7 @@ fn adjustment_uses_nearest_available_ancestor_and_preserves_weight_sums() {
     );
 }
 
-/// 极端调整会夹住两侧，非法权重与缺失 pane 则不会伪装为成功。
+/// Extreme adjustments clamp both sides; illegal weights and missing panes are not disguised as success.
 #[test]
 fn adjustment_clamps_and_rejects_impossible_or_invalid_inputs() {
     let id = |value| PaneId::parse(value).expect("valid test pane");
@@ -159,7 +159,7 @@ fn adjustment_clamps_and_rejects_impossible_or_invalid_inputs() {
     );
 }
 
-/// 权重允许使用极大有限值，投影不应因求和溢出丢失邻接关系。
+/// Weights may use very large finite values; projection must not lose adjacency from summation overflow.
 #[test]
 fn navigation_normalizes_large_weights_and_rejects_invalid_layout() {
     let id = |value| PaneId::parse(value).expect("valid test pane");
@@ -178,7 +178,7 @@ fn navigation_normalizes_large_weights_and_rejects_invalid_layout() {
     assert_eq!(duplicate.adjacent_pane(&id("a"), Nav::Right), None);
 }
 
-/// 主机密钥策略的持久化名称与默认值固定，便于后续配置适配器复用。
+/// Persisted names and defaults of the host key policy are fixed, for later configuration adapters to reuse.
 #[test]
 fn ssh_host_key_policy_has_stable_defaults_and_names() {
     assert_eq!(SshHostKeyPolicy::default(), SshHostKeyPolicy::AutoTrust);
@@ -193,7 +193,7 @@ fn ssh_host_key_policy_has_stable_defaults_and_names() {
     assert!(serde_json::from_str::<SshHostKeyPolicy>("\"unknown\"").is_err());
 }
 
-/// 缺省串口控制保持线路状态，显示行为采用无附加处理的 LF。
+/// Default serial control keeps the line state; display behavior uses LF with no extra processing.
 #[test]
 fn serial_debug_contract_has_safe_defaults() {
     let display = SerialDisplayOptions::default();

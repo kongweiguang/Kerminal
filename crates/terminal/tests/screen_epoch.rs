@@ -1,4 +1,4 @@
-//! 验证备用屏协议语义、DECRQM 回报、重复/混合切换与屏幕复位的统一代次行为。
+//! Verifies unified epoch behavior for alternate-screen protocol semantics, DECRQM reports, repeated/mixed switches, and screen resets.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_domain::sessions::TerminalSize;
 use kerminal_terminal::engine::{TerminalEngine, TerminalLimits, TerminalResizePolicy};
 use kerminal_terminal::snapshot::{RenderSnapshotRequest, TerminalRow};
 
-/// 创建可观察网格与屏幕代次的最小终端。
+/// Creates a minimal terminal with observable grid and screen epoch.
 fn engine() -> TerminalEngine {
     TerminalEngine::new(
         SessionId::new(),
@@ -17,7 +17,7 @@ fn engine() -> TerminalEngine {
     .expect("bounded terminal engine")
 }
 
-/// 读取 ASCII 测试单元格，验证主屏、备用屏与保存光标写回的真实列位置。
+/// Reads ASCII test cells, verifying the real column positions of primary screen, alternate screen, and saved-cursor write-back.
 fn ascii_cell(row: &TerminalRow, column: u16) -> Option<char> {
     row.runs.iter().find_map(|run| {
         if column < run.start_column || column >= run.end_column {
@@ -27,14 +27,14 @@ fn ascii_cell(row: &TerminalRow, column: u16) -> Option<char> {
     })
 }
 
-/// 触发一次 DECRQM 私有模式查询，返回解析器写给 PTY 的原始回报。
+/// Triggers one DECRQM private mode query and returns the raw report the parser writes to the PTY.
 fn decrqm(terminal: &mut TerminalEngine, mode: u16) -> String {
     let query = format!("\x1b[?{mode}$p");
     let output = terminal.process_output(query.as_bytes());
     String::from_utf8(output.pty_writes.concat()).expect("DECRQM reply is ASCII")
 }
 
-/// 47/1047 与引擎原生能力保持一致：忽略模式、不换屏、不动保存光标且 DECRQM 回报不支持。
+/// 47/1047 stay consistent with the engine's native capability: ignore the mode, do not switch screens, do not move the saved cursor, and DECRQM reports unsupported.
 ///
 /// @author kongweiguang
 #[test]
@@ -63,7 +63,7 @@ fn unsupported_47_and_1047_do_not_fake_switch_or_corrupt_saved_cursor() {
         assert_eq!(ascii_cell(&entered.rows[0], 0), Some('m'));
         assert_eq!(ascii_cell(&entered.rows[0], 8), Some('e'));
 
-        // 重复进入与退出都必须幂等，DECRQM 始终回报 NotSupported(0)。
+        // Repeated enter and exit must be idempotent; DECRQM always reports NotSupported(0).
         terminal.process_output(format!("\x1b[?{mode}h\x1b[?{mode}l").as_bytes());
         assert_eq!(decrqm(&mut terminal, mode), format!("\x1b[?{mode};0$y"));
         let repeated = terminal.render_snapshot(RenderSnapshotRequest::default());
@@ -71,7 +71,7 @@ fn unsupported_47_and_1047_do_not_fake_switch_or_corrupt_saved_cursor() {
         assert_eq!(repeated.modes.screen_epoch, initial_epoch);
         assert_eq!(repeated.grid_epoch, initial_grid_epoch);
 
-        // 忽略的 47/1047 不得覆盖 DECSC 保存位置：恢复后写入应落在原保存的 (row1, col5)。
+        // The ignored 47/1047 must not overwrite the DECSC saved position: after restoring, writes should land at the original saved (row1, col5).
         terminal.process_output(b"\x1b8X");
         let restored = terminal.render_snapshot(RenderSnapshotRequest::default());
         assert_eq!(ascii_cell(&restored.rows[1], 5), Some('X'));
@@ -80,7 +80,7 @@ fn unsupported_47_and_1047_do_not_fake_switch_or_corrupt_saved_cursor() {
     }
 }
 
-/// 1049 真实切换备用屏，保留主屏内容与光标位置，重复进入不破坏备用屏内容。
+/// 1049 truly switches the alternate screen, preserving primary content and cursor position; repeated entry does not damage alternate-screen content.
 ///
 /// @author kongweiguang
 #[test]
@@ -109,14 +109,14 @@ fn supported_1049_switches_screen_preserves_contents_and_reports_state() {
     assert_eq!(decrqm(&mut terminal, 47), "\x1b[?47;0$y");
     assert_eq!(decrqm(&mut terminal, 1047), "\x1b[?1047;0$y");
 
-    // 重复进入已激活的备用屏不换屏、不清空备用屏内容，也不推进任何代次。
+    // Repeated entry into an already active alternate screen does not switch screens, clear alternate-screen content, or advance any epoch.
     terminal.process_output(b"\x1b[?1049h");
     let repeated = terminal.render_snapshot(RenderSnapshotRequest::default());
     assert_eq!(repeated.modes.screen_epoch, entered.modes.screen_epoch);
     assert_eq!(repeated.grid_epoch, entered.grid_epoch);
     assert_eq!(ascii_cell(&repeated.rows[0], 0), Some('a'));
 
-    // 47/1047 的退出指令在备用屏中同样被忽略，不能把 1049 会话切回主屏。
+    // The exit command of 47/1047 is likewise ignored in the alternate screen and must not switch a 1049 session back to primary.
     terminal.process_output(b"\x1b[?47l\x1b[?1047l");
     alt = terminal.render_snapshot(RenderSnapshotRequest::default());
     assert!(alt.modes.alternate_screen);
@@ -134,10 +134,10 @@ fn supported_1049_switches_screen_preserves_contents_and_reports_state() {
     assert_eq!(decrqm(&mut terminal, 1049), "\x1b[?1049;2$y");
     assert_eq!(ascii_cell(&exited.rows[0], 0), Some('m'));
     assert_eq!(ascii_cell(&exited.rows[0], 8), Some('e'));
-    // 主屏光标在进入前位于 (row1, col3)，退出后必须恢复原位。
+    // The primary cursor is at (row1, col3) before entry and must be restored after exit.
     assert_eq!((exited.cursor.row, exited.cursor.column), (1, 3));
 
-    // 重复退出主屏不推进代次，也不影响主屏内容。
+    // Repeated exit from the primary screen does not advance the epoch or affect primary content.
     terminal.process_output(b"\x1b[?1049l");
     let repeated_exit = terminal.render_snapshot(RenderSnapshotRequest::default());
     assert_eq!(repeated_exit.modes.screen_epoch, exited.modes.screen_epoch);
@@ -145,7 +145,7 @@ fn supported_1049_switches_screen_preserves_contents_and_reports_state() {
     assert_eq!(ascii_cell(&repeated_exit.rows[0], 0), Some('m'));
 }
 
-/// 同一 CSI 中混合 47/1047/1049 或多个 1049 参数时，代次只按真实 1049 切换次数推进。
+/// When one CSI mixes 47/1047/1049 or multiple 1049 parameters, the epoch advances only by the real 1049 switch count.
 ///
 /// @author kongweiguang
 #[test]
@@ -161,7 +161,7 @@ fn mixed_and_repeated_sequential_switches_advance_only_on_real_1049_transitions(
         initial.modes.screen_epoch.wrapping_add(1)
     );
 
-    // 同块退出再进入：真实切换两次，代次必须递增两次，即使最终模式与进入时相同。
+    // Exit then enter in the same block: two real switches, so the epoch must increment twice even if the final mode equals the entry mode.
     terminal.process_output(b"\x1b[?1049l\x1b[?1049h");
     let reentered = terminal.render_snapshot(RenderSnapshotRequest::default());
     assert!(reentered.modes.alternate_screen);
@@ -170,7 +170,7 @@ fn mixed_and_repeated_sequential_switches_advance_only_on_real_1049_transitions(
         entered.modes.screen_epoch.wrapping_add(2)
     );
 
-    // 混合仅含 47/1047 的退出参数不会改变真实 1049 状态。
+    // An exit parameter mixing only 47/1047 does not change the real 1049 state.
     terminal.process_output(b"\x1b[?47;1047l");
     let ignored_exit = terminal.render_snapshot(RenderSnapshotRequest::default());
     assert!(ignored_exit.modes.alternate_screen);
@@ -188,7 +188,7 @@ fn mixed_and_repeated_sequential_switches_advance_only_on_real_1049_transitions(
     );
 }
 
-/// RIS 清零两张网格与保存光标并推进代次；DECSTR 不改变屏幕身份或内容。
+/// RIS clears both grids and the saved cursor and advances the epoch; DECSTR does not change screen identity or content.
 ///
 /// @author kongweiguang
 #[test]
@@ -200,7 +200,7 @@ fn ris_resets_both_screens_while_decstr_keeps_screen_state() {
     assert!(entered.modes.alternate_screen);
     assert_eq!(decrqm(&mut terminal, 1049), "\x1b[?1049;1$y");
 
-    // DECSTR（CSI ! p）不切换网格也不清空备用屏，屏幕代次与内容保持稳定。
+    // DECSTR (CSI ! p) neither switches the grid nor clears the alternate screen; screen epoch and content stay stable.
     terminal.process_output(b"\x1b[!p");
     let after_decstr = terminal.render_snapshot(RenderSnapshotRequest::default());
     assert!(after_decstr.modes.alternate_screen);
@@ -226,7 +226,7 @@ fn ris_resets_both_screens_while_decstr_keeps_screen_state() {
             .all(|row| row.runs.iter().all(|run| run.text.trim().is_empty()))
     );
 
-    // 主屏上的 RIS 仍是真实全量复位，必须继续推进屏幕与网格代次；保存光标也被清除。
+    // RIS on the primary screen is still a real full reset and must continue advancing the screen and grid epochs; the saved cursor is also cleared.
     terminal.process_output(b"\x1bc");
     let repeated_ris = terminal.render_snapshot(RenderSnapshotRequest::default());
     assert_eq!(
@@ -239,7 +239,7 @@ fn ris_resets_both_screens_while_decstr_keeps_screen_state() {
     assert_eq!(ascii_cell(&written.rows[0], 0), Some('Q'));
 }
 
-/// ConPTY 窄能力协商只认引擎真实支持的 1049；47/1047 不得进入或撤销备用屏恢复资格。
+/// ConPTY narrow capability negotiation only recognizes the 1049 the engine truly supports; 47/1047 must not enter or revoke alternate-screen restore eligibility.
 ///
 /// @author kongweiguang
 #[test]
@@ -266,13 +266,13 @@ fn unsupported_47_and_1047_do_not_touch_conpty_alternate_screen_capability() {
     supported.process_output(b"\x1b[?1049h");
     supported.process_output(signals);
     assert!(supported.input_modes().conpty_mouse_recovery);
-    // 47/1047 的退出序列不得到达真实 1049 会话或清掉已协商恢复资格。
+    // The exit sequence of 47/1047 must not reach a real 1049 session or clear the negotiated restore eligibility.
     supported.process_output(b"\x1b[?47l\x1b[?1047l");
     assert!(supported.input_modes().alternate_screen);
     assert!(supported.input_modes().conpty_mouse_recovery);
 }
 
-/// 同代重连重建引擎必须延续并推进屏幕代次，不能把旧水位误当成新代。
+/// Rebuilding the engine for the same-epoch reconnect must continue and advance the screen epoch, not mistaking the old watermark for a new epoch.
 ///
 /// @author kongweiguang
 #[test]

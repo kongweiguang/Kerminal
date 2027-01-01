@@ -1,4 +1,4 @@
-//! 终端入口的超长 OSC 隔离、恢复与宿主事件顺序回归。
+//! Regression for overlong OSC isolation, recovery, and host event order at the terminal entry.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use kerminal_terminal::{
     TerminalEngine, TerminalHostEvent, TerminalLimits, snapshot::PlainTextSnapshotRequest,
 };
 
-/// 使用真实 Alacritty Processor，覆盖接入层而不只测试过滤器本身。
+/// Uses a real Alacritty Processor, covering the integration layer and not just the filter itself.
 ///
 /// @author kongweiguang
 fn engine() -> TerminalEngine {
@@ -19,7 +19,7 @@ fn engine() -> TerminalEngine {
     .expect("bounded engine")
 }
 
-/// 超长通知、剪贴板和未知 OSC 在 BEL/ST 之前均不得触发宿主动作或泄漏正文。
+/// Overlong notifications, clipboard, and unknown OSC must not trigger host actions or leak their body before BEL/ST.
 ///
 /// @author kongweiguang
 #[test]
@@ -61,7 +61,7 @@ fn oversized_osc_is_discarded_and_next_events_are_preserved() {
     }
 }
 
-/// 重连必须丢弃前一代尚未结束的超长 OSC，避免屏蔽新会话的普通输出。
+/// Reconnect must discard an overlong OSC not yet finished in the previous epoch, avoiding masking ordinary output of the new session.
 ///
 /// @author kongweiguang
 #[test]

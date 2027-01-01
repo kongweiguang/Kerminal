@@ -1,4 +1,4 @@
-//! 文件编辑聚合的保存、冲突和关闭状态契约。
+//! Save, conflict, and close state contract of the file edit aggregate.
 //!
 //! @author kongweiguang
 
@@ -12,12 +12,12 @@ use kerminal_domain::files::{
     FileEndpoint, FileRevision, LineEnding, TextDocument, WriteTextResult, WriteTextStrategy,
 };
 
-/// 用无 I/O 的本机端点构造文本文档，让领域状态测试不接触用户文件系统。
+/// Builds a text document with a no-I/O local endpoint, so domain state tests do not touch the user filesystem.
 fn document(content: &str, readonly: bool, truncated: bool, revision: u64) -> TextDocument {
     document_with_line_ending(content, LineEnding::Lf, readonly, truncated, revision)
 }
 
-/// 为换行契约测试注入真实文件行尾，不依赖宿主操作系统默认格式。
+/// Injects a real file line ending for newline contract tests, not relying on the host OS default format.
 fn document_with_line_ending(
     content: &str,
     line_ending: LineEnding,
@@ -42,7 +42,7 @@ fn document_with_line_ending(
     }
 }
 
-/// 生成适合当前保存的确认结果，模拟 application adapter 返回的新 revision。
+/// Generates a confirmation result suitable for the current save, simulating the new revision returned by the application adapter.
 fn write_result(revision: u64) -> WriteTextResult {
     WriteTextResult {
         bytes_written: revision,
@@ -55,7 +55,7 @@ fn write_result(revision: u64) -> WriteTextResult {
     }
 }
 
-/// CompareRevision 保存成功后推进基线，后续编辑仍由当前缓冲计算 dirty。
+/// After a successful CompareRevision save, the baseline advances; later edits still compute dirty from the current buffer.
 #[test]
 fn confirmed_save_advances_baseline_and_keeps_later_edits_dirty() {
     let mut session = FileEditorSession::open(document("before", false, false, 6));
@@ -78,7 +78,7 @@ fn confirmed_save_advances_baseline_and_keeps_later_edits_dirty() {
     assert!(session.is_dirty("new text typed while saving"));
 }
 
-/// CRLF 文件保存时将 GPUI 新插入的 LF 转回 CRLF，BOM 与编辑器 dirty 基线保持原样。
+/// When saving a CRLF file, newly inserted LF from the GPUI is converted back to CRLF; BOM and editor dirty baseline stay unchanged.
 #[test]
 fn crlf_save_preserves_bom_and_resets_dirty_to_the_editor_snapshot() {
     let initial = "\u{feff}first\r\nsecond";
@@ -106,7 +106,7 @@ fn crlf_save_preserves_bom_and_resets_dirty_to_the_editor_snapshot() {
     assert!(session.is_dirty("\u{feff}first\r\nsecond\nthird!"));
 }
 
-/// Mixed 文件保留原有 CRLF/LF 分隔，不为新增文本静默重写整个文件格式。
+/// A Mixed file preserves its existing CRLF/LF separators, not silently rewriting the whole file format for new text.
 #[test]
 fn mixed_line_endings_are_not_globally_normalized() {
     let initial = "first\r\nsecond\nthird";
@@ -132,7 +132,7 @@ fn mixed_line_endings_are_not_globally_normalized() {
     assert!(!session.is_dirty(edited));
 }
 
-/// LF 是空文件及 LF 文档的默认风格，编辑器粘贴的 CRLF 不应改变其保存格式。
+/// LF is the default style for empty files and LF documents; a CRLF pasted into the editor should not change its save format.
 #[test]
 fn lf_documents_keep_lf_as_the_default_saved_style() {
     let mut session = FileEditorSession::open(document_with_line_ending(
@@ -150,7 +150,7 @@ fn lf_documents_keep_lf_as_the_default_saved_style() {
     assert_eq!(command.content, "first\nsecond");
 }
 
-/// CRLF 扩展会增加磁盘字节数，仍必须在生成写命令前执行 10 MiB 上限。
+/// A CRLF extension increases on-disk bytes and must still enforce the 10 MiB limit before generating a write command.
 #[test]
 fn serialized_crlf_expansion_cannot_exceed_editor_byte_limit() {
     let mut session = FileEditorSession::open(document_with_line_ending(
@@ -169,7 +169,7 @@ fn serialized_crlf_expansion_cannot_exceed_editor_byte_limit() {
     assert_eq!(session.phase(), EditorPhase::Ready);
 }
 
-/// 冲突后必须走显式覆盖分支，避免把同一旧 revision 静默重试。
+/// After a conflict, the explicit overwrite branch must be used, avoiding silently retrying the same old revision.
 #[test]
 fn conflict_requires_explicit_overwrite_or_reload() {
     let mut session = FileEditorSession::open(document("before", false, false, 6));
@@ -190,7 +190,7 @@ fn conflict_requires_explicit_overwrite_or_reload() {
     assert_eq!(overwrite.strategy, WriteTextStrategy::ExplicitOverwrite);
 }
 
-/// 未知提交保持 dirty 并禁止再次比较或覆盖，只有重新加载可同步真实 revision。
+/// An unknown commit stays dirty and forbids further compare or overwrite; only reload can sync the real revision.
 #[test]
 fn unknown_save_result_requires_readback_before_any_new_write() {
     let mut session = FileEditorSession::open(document("before", false, false, 6));
@@ -219,7 +219,7 @@ fn unknown_save_result_requires_readback_before_any_new_write() {
     assert!(!session.is_dirty("possibly committed"));
 }
 
-/// 只读和截断文档不可进入保存态，长度上限在创建写命令前强制执行。
+/// Read-only and truncated documents cannot enter the save state; the length limit is enforced before creating a write command.
 #[test]
 fn readonly_truncated_and_oversized_documents_cannot_be_saved() {
     let mut readonly = FileEditorSession::open(document("before", true, false, 6));
@@ -243,7 +243,7 @@ fn readonly_truncated_and_oversized_documents_cannot_be_saved() {
     assert_eq!(editable.phase(), EditorPhase::Ready);
 }
 
-/// 脏状态由正文比较驱动；保存中拒绝并行保存，关闭等待异步事务结束。
+/// Dirty state is driven by body comparison; a parallel save is rejected while saving, and close waits for the async transaction to finish.
 #[test]
 fn dirty_close_and_save_in_progress_have_explicit_decisions() {
     let mut session = FileEditorSession::open(document("before", false, false, 6));
@@ -266,7 +266,7 @@ fn dirty_close_and_save_in_progress_have_explicit_decisions() {
     );
 }
 
-/// 显式重载用新读取文档整体替换基线并清除冲突，不能把脏内容自动带入新 revision。
+/// Explicit reload replaces the baseline with the newly read document and clears the conflict, without automatically carrying dirty content into a new revision.
 #[test]
 fn reload_replaces_conflicted_baseline_and_clears_dirty_state() {
     let mut session = FileEditorSession::open(document("before", false, false, 6));

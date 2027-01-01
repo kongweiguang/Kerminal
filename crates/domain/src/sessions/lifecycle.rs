@@ -1,4 +1,4 @@
-//! 会话生命周期的单一状态转移规则。
+//! The single state transition rule for the session lifecycle.
 //!
 //! @author kongweiguang
 
@@ -6,14 +6,14 @@ use std::fmt;
 
 use super::SessionLifecycle;
 
-/// 会话运行时可报告的生命周期事件。
+/// Lifecycle events the session runtime can report.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionLifecycleEvent {
     CloseRequested,
     CloseSucceeded,
-    /// Close 清理失败后只恢复本次关闭前已结束的历史态。
+    /// After a Close cleanup failure, restores only the historical state that had ended before this close.
     CloseFailedToHistory {
         previous: SessionLifecycle,
     },
@@ -25,7 +25,7 @@ pub enum SessionLifecycleEvent {
     ReconnectFailed,
 }
 
-/// 拒绝非法状态转换时保留原状态和触发事件，供基础设施决定是否忽略过期回执。
+/// Keeps the original state and triggering event when rejecting an illegal transition, for the infrastructure to decide whether to ignore a stale receipt.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,11 +35,11 @@ pub struct SessionLifecycleTransitionError {
 }
 
 impl SessionLifecycle {
-    /// 通过明确的领域事件推进生命周期，避免基础设施直接赋值绕开重连与关闭约束。
+    /// Advances the lifecycle through explicit domain events, preventing the infrastructure from assigning directly and bypassing reconnect/close constraints.
     ///
-    /// Starting 同时代表启动、重连或主动重启中的状态；RestartStarted 单独允许运行态进入该状态，
-    /// 不放宽 ReconnectStarted 的原有门禁。transport 回执只允许影响有效运行实例，因此 Closing
-    /// 和 Closed 上的迟到事件会被拒绝，而不会覆盖关闭结果。
+    /// Starting represents starting, reconnecting, or actively restarting; RestartStarted separately allows the running state to enter it,
+    /// without loosening the original gate of ReconnectStarted. A transport receipt can only affect a valid running instance, so Closing
+    /// and Closed reject late events instead of overriding the close result.
     ///
     /// @author kongweiguang
     pub const fn transition(
@@ -79,7 +79,7 @@ impl SessionLifecycle {
 }
 
 impl fmt::Display for SessionLifecycleTransitionError {
-    /// 输出不含会话标识或运行时数据的稳定诊断，避免领域错误泄露连接信息。
+    /// Outputs stable diagnostics without session identifiers or runtime data, avoiding domain errors leaking connection information.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

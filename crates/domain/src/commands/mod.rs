@@ -1,4 +1,4 @@
-//! 命令目录、历史、建议和批量执行的领域规则。
+//! Domain rules for the command catalog, history, suggestions, and batch execution.
 //!
 //! @author kongweiguang
 

@@ -1,4 +1,4 @@
-//! 命令历史的记录规则与查询条件。
+//! Recording rules and query conditions for command history.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ const MAX_ID_CHARS: usize = 160;
 const MAX_PATH_CHARS: usize = 1_000;
 const MAX_SHELL_CHARS: usize = 400;
 
-/// 命令是从终端、片段、工作流还是内部工具进入执行链。
+/// Whether a command enters the execution chain from the terminal, a snippet, a workflow, or an internal tool.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CommandHistorySource {
@@ -23,7 +23,7 @@ pub enum CommandHistorySource {
     Tool,
 }
 
-/// 执行命令的目标协议。
+/// Target protocol for executing the command.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CommandHistoryTarget {
@@ -36,7 +36,7 @@ pub enum CommandHistoryTarget {
     Container,
 }
 
-/// 一条已脱敏的命令历史记录。
+/// A single redacted command history record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandHistoryEntry {
@@ -54,7 +54,7 @@ pub struct CommandHistoryEntry {
     pub created_at: String,
 }
 
-/// 查询历史时可组合使用的筛选条件。
+/// Filter conditions that can be combined when querying history.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandHistoryListRequest {
@@ -67,7 +67,7 @@ pub struct CommandHistoryListRequest {
     pub limit: Option<usize>,
 }
 
-/// 记录请求保留 `record=false`，因为用户和会话偏好需要阻止持久化。
+/// The record request keeps `record=false` because user and session preferences need to block persistence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandHistoryRecordRequest {
@@ -84,7 +84,7 @@ pub struct CommandHistoryRecordRequest {
     pub shell: Option<String>,
 }
 
-/// 记录操作区分已写入与按策略跳过，调用方不能把跳过当作持久化成功。
+/// The record operation distinguishes written entries from policy-skipped ones; callers must not treat a skip as persistence success.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandHistoryRecordResult {
@@ -93,13 +93,13 @@ pub struct CommandHistoryRecordResult {
     pub skip_reason: Option<String>,
 }
 
-/// 经规范化且符合记录策略的历史写入值。
+/// A normalized history write value that complies with the recording policy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedCommandHistory {
     pub command: String,
 }
 
-/// 历史字段超限或空命令时拒绝写入。
+/// Rejects writes when history fields exceed limits or the command is empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandHistoryValidationError {
     EmptyCommand,
@@ -108,7 +108,7 @@ pub enum CommandHistoryValidationError {
 }
 
 impl NormalizedCommandHistory {
-    /// CRLF 与 CR 归一为 LF，使历史搜索不受终端平台换行影响。
+    /// Normalizes CRLF and CR to LF, so history search is unaffected by the terminal platform's newlines.
     pub fn new(command: &str) -> Result<Self, CommandHistoryValidationError> {
         let command = command.replace("\r\n", "\n").replace('\r', "\n");
         let command = command.trim().to_owned();
@@ -121,7 +121,7 @@ impl NormalizedCommandHistory {
         Ok(Self { command })
     }
 
-    /// 在任何存储调用前跳过敏感凭据命令，避免数据库成为秘密副本。
+    /// Skips sensitive credential commands before any storage call, preventing the database from becoming a copy of secrets.
     pub fn sensitive_skip_reason(&self) -> Option<&'static str> {
         let lower = self.command.to_ascii_lowercase();
         let markers = [
@@ -147,7 +147,7 @@ impl NormalizedCommandHistory {
     }
 }
 
-/// 检查可选上下文字段长度，防止损坏或异常请求撑大存储记录。
+/// Checks optional context field lengths, preventing corrupted or unusual requests from inflating stored records.
 pub fn validate_history_context(
     cwd: Option<&str>,
     shell: Option<&str>,

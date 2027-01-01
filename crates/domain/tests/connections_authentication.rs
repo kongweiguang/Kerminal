@@ -1,4 +1,4 @@
-//! 无认证 SSH 领域值及其与原“未配置凭据”语义的区分回归。
+//! Regression for the no-auth SSH domain value and its distinction from the original missing-credentials semantics.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_domain::connections::{
     is_valid_private_key_path_str,
 };
 
-/// 显式无认证在诊断输出中保持独立可读名称，不与密码/私钥脱敏标签混淆。
+/// Explicit no-auth keeps a separate readable name in diagnostic output, not confused with password/private-key redaction labels.
 #[test]
 fn no_auth_debug_is_distinct_and_does_not_leak_credentials() {
     assert_eq!(format!("{:?}", SshAuthentication::NoAuth), "NoAuth");
@@ -23,7 +23,7 @@ fn no_auth_debug_is_distinct_and_does_not_leak_credentials() {
     assert_eq!(format!("{password:?}"), "Password([redacted])");
 }
 
-/// 共享私钥路径校验拒绝空白、空串与控制字符，同时接受正常绝对或相对路径。
+/// The shared private key path validation rejects whitespace, empty strings, and control characters, while accepting normal absolute or relative paths.
 #[test]
 fn private_key_path_structure_validation_rejects_blank_and_control_characters() {
     assert!(is_valid_private_key_path_str(
@@ -38,7 +38,7 @@ fn private_key_path_structure_validation_rejects_blank_and_control_characters() 
     assert!(!is_valid_private_key_path(Path::new("   ")));
 }
 
-/// 跳板认证保持显式枚举值，无认证可以作为独立跳板认证配置保存。
+/// Jump host authentication keeps explicit enum values; no-auth can be saved as an independent jump host auth configuration.
 #[test]
 fn jump_host_holds_explicit_no_auth_authentication() {
     let jump = SshJumpHost {

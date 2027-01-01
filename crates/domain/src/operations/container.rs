@@ -1,4 +1,4 @@
-//! Docker/Podman 的领域投影；命令行和 SSH 传输留在基础设施层。
+//! Domain projection of Docker/Podman; command lines and SSH transport stay in the infrastructure layer.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use crate::identity::HostId;
 
 pub use crate::files::ContainerRuntime;
 
-/// 容器生命周期状态的稳定 UI/接口值。
+/// Stable UI/interface value for the container lifecycle state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ContainerStatus {
@@ -21,7 +21,7 @@ pub enum ContainerStatus {
     Unknown,
 }
 
-/// 容器目标按宿主、运行时和容器标识构成精确身份，可作为键使用，且不拼接 shell 命令。
+/// A container target forms a precise identity from host, runtime, and container identifier, usable as a key, without splicing a shell command.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerTarget {
@@ -30,7 +30,7 @@ pub struct ContainerTarget {
     pub container_id: String,
 }
 
-/// Compose 标签在列表与检查结果之间统一后的元数据。
+/// Metadata unified between the list and inspect results for Compose labels.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposeMetadata {
@@ -43,7 +43,7 @@ pub struct ComposeMetadata {
     pub oneoff: bool,
 }
 
-/// 停止保留容器，拆除移除项目容器与网络；两者都不隐式删除持久卷。
+/// Stop preserves the container; teardown removes the project containers and networks; neither implicitly deletes persistent volumes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ComposeAction {
@@ -53,7 +53,7 @@ pub enum ComposeAction {
     Restart,
 }
 
-/// 由容器标签提取的 Compose 项目执行目标，不承载任意命令文本。
+/// Compose project execution target extracted from container labels, carrying no arbitrary command text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposeProjectTarget {
@@ -64,7 +64,7 @@ pub struct ComposeProjectTarget {
     pub config_files: Vec<String>,
 }
 
-/// Compose 操作成功只表示命令已完成，后续列表刷新由调用方独立执行。
+/// A successful Compose operation only means the command completed; subsequent list refreshes are performed independently by the caller.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposeActionReceipt {
@@ -73,7 +73,7 @@ pub struct ComposeActionReceipt {
     pub refresh_required: bool,
 }
 
-/// 列表行是查询投影，不强行承担容器聚合根职责。
+/// A list row is a query projection and does not force the responsibility of a container aggregate root.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerSummary {
@@ -88,7 +88,7 @@ pub struct ContainerSummary {
     pub compose: Option<ComposeMetadata>,
 }
 
-/// 容器 inspect 结果，仅保留界面、排障和 MCP 需要的字段。
+/// Container inspect result, keeping only the fields needed by the UI, troubleshooting, and MCP.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerInspect {
@@ -107,12 +107,12 @@ pub struct ContainerInspect {
     pub user: Option<String>,
     pub ports: Vec<String>,
     pub networks: Vec<String>,
-    /// 详情展示来自本次 inspect；保持既有 MCP/持久化序列化投影，避免 UI 补齐字段改变外部契约。
+    /// Detail display comes from this inspect; keeps the existing MCP/persistence serialization projection, preventing UI field completion from changing the external contract.
     #[serde(skip)]
     pub labels: Vec<(String, String)>,
 }
 
-/// 容器资源快照；原始文本仅用于展示，计算字段继续保持可空。
+/// Container resource snapshot; raw text is for display only, and computed fields stay nullable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerStats {
@@ -126,7 +126,7 @@ pub struct ContainerStats {
     pub raw: String,
 }
 
-/// 容器文件浏览中的节点类型。
+/// Node type in container file browsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ContainerFileKind {
@@ -136,7 +136,7 @@ pub enum ContainerFileKind {
     Other,
 }
 
-/// 容器目录的一项；路径保持目标机原样，UI 不自行拼接路径。
+/// An item in a container directory; the path stays as on the target machine, and the UI does not splice paths itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerFileEntry {
@@ -149,7 +149,7 @@ pub struct ContainerFileEntry {
     pub permissions_mode: Option<u32>,
 }
 
-/// 容器列表筛选条件。
+/// Container list filter conditions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerListQuery {
@@ -158,7 +158,7 @@ pub struct ContainerListQuery {
     pub include_stopped: bool,
 }
 
-/// 容器可执行的有限生命周期动作。
+/// The limited lifecycle actions a container can perform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ContainerAction {
@@ -168,7 +168,7 @@ pub enum ContainerAction {
     Remove,
 }
 
-/// 一个成功的远端写操作与后续摘要刷新分开表示，避免刷新失败伪装成写入失败。
+/// A successful remote write and the subsequent summary refresh are represented separately, avoiding a refresh failure being disguised as a write failure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerMutationReceipt {

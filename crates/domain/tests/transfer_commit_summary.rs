@@ -1,4 +1,4 @@
-//! 已确认提交摘要只反映目标项回执，和传输/暂存进度分开统计。
+//! The confirmed commit summary reflects only target-item receipts, counted separately from transfer/staging progress.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ mod transfer_outcome;
 
 use transfer_outcome::{TransferCommitSummary, TransferCommitSummaryOverflow};
 
-/// 目录创建和空文件都计入已提交项，只有文件内容增加字节数。
+/// Directory creation and empty files both count as committed items; only file content increases bytes.
 #[test]
 fn confirmed_entries_and_bytes_are_distinct() {
     let mut summary = TransferCommitSummary::empty();
@@ -26,7 +26,7 @@ fn confirmed_entries_and_bytes_are_distinct() {
     assert!(!summary.is_empty());
 }
 
-/// 摘要合并只增加已明确回执的计数。
+/// Summary merging only increases the count of explicitly receipted items.
 #[test]
 fn merge_adds_only_confirmed_summaries() {
     let mut previous = TransferCommitSummary::empty();
@@ -39,7 +39,7 @@ fn merge_adds_only_confirmed_summaries() {
     assert_eq!(previous.committed_bytes(), 12);
 }
 
-/// 溢出不能饱和后伪装成精确的部分提交结果。
+/// Overflow must not saturate and masquerade as an exact partial commit result.
 #[test]
 fn overflow_is_reported_without_saturating() {
     let mut summary = TransferCommitSummary::empty();

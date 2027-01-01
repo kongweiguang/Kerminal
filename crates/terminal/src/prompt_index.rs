@@ -1,4 +1,4 @@
-//! OSC 133 命令块的受界行索引；行号以累计上滚 origin 为基准保存。
+//! Bounded line index for OSC 133 command blocks; line numbers are stored relative to the cumulative scroll origin.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use crate::shell_integration::ShellIntegrationMarker;
 use crate::snapshot::TerminalPromptMarker;
 
-/// 每个 prompt 保留命令起止位置；网格重排由引擎清除整个索引。
+/// Each prompt keeps the command start/end positions; the engine clears the whole index on grid reordering.
 struct PromptRecord {
     prompt_line: i128,
     command_line: Option<i128>,
@@ -15,14 +15,14 @@ struct PromptRecord {
     exit_code: Option<i32>,
 }
 
-/// 与引擎活动网格同代的 prompt 索引，数量和有效行范围均受界。
+/// Prompt index in the same epoch as the engine active grid; both count and valid line range are bounded.
 #[derive(Default)]
 pub(crate) struct PromptHistory {
     records: VecDeque<PromptRecord>,
 }
 
 impl PromptHistory {
-    /// 在真实标记位置记录生命周期；缺少 prompt 或 command start 时不猜测命令关联。
+    /// Records the lifecycle at real marker positions; does not guess command association when a prompt or command start is missing.
     ///
     /// @author kongweiguang
     pub(crate) fn record(&mut self, marker: ShellIntegrationMarker, line: i64, origin: u64) {
@@ -60,7 +60,7 @@ impl PromptHistory {
         }
     }
 
-    /// 历史满后 origin 继续递增，因此按真实网格上下界淘汰过期 prompt。
+    /// Origin keeps increasing after history is full, so stale prompts are evicted by the real grid upper/lower bounds.
     ///
     /// @author kongweiguang
     pub(crate) fn prune(&mut self, origin: u64, top: i64, bottom: i64) {
@@ -70,7 +70,7 @@ impl PromptHistory {
             .retain(|record| record.prompt_line >= oldest && record.prompt_line <= newest);
     }
 
-    /// 将稳定行平移到当前网格；被裁剪或无法表示的坐标不进入公开快照。
+    /// Translates stable lines to the current grid; trimmed or unrepresentable coordinates do not enter the public snapshot.
     ///
     /// @author kongweiguang
     pub(crate) fn markers(&self, origin: u64, top: i64, bottom: i64) -> Vec<TerminalPromptMarker> {
@@ -89,14 +89,14 @@ impl PromptHistory {
             .collect()
     }
 
-    /// 网格拓扑变化后不能平移旧行，必须一次性放弃全部命令块。
+    /// After a grid topology change old lines cannot be translated; all command blocks must be abandoned at once.
     ///
     /// @author kongweiguang
     pub(crate) fn clear(&mut self) {
         self.records.clear();
     }
 
-    /// 供引擎在无 prompt 标记时跳过无谓的边界裁剪调用。
+    /// Lets the engine skip unnecessary boundary-trim calls when there are no prompt markers.
     ///
     /// @author kongweiguang
     pub(crate) fn is_empty(&self) -> bool {

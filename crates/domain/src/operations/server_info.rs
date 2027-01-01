@@ -1,4 +1,4 @@
-//! 只读主机资源快照和值得比较的网络计数。
+//! Read-only host resource snapshots and network counters worth comparing.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::HostId;
 
-/// 监控目标可以是 SSH 主机或其容器。
+/// The monitoring target can be an SSH host or one of its containers.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ServerInfoTarget {
@@ -21,7 +21,7 @@ pub enum ServerInfoTarget {
     },
 }
 
-/// CPU 总体和每核的只读使用率。
+/// Read-only usage of total and per-core CPU.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CpuSnapshot {
@@ -31,21 +31,21 @@ pub struct CpuSnapshot {
     pub model: Option<String>,
 }
 
-/// 内存与 Swap 容量，单位为字节。
+/// Memory and Swap capacity, in bytes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemorySnapshot {
     pub total_bytes: Option<u64>,
     pub used_bytes: Option<u64>,
     pub available_bytes: Option<u64>,
-    /// Linux meminfo 的真实 Cached 容量；本机/容器来源未知时保持空值。
+    /// The real Cached capacity from Linux meminfo; stays empty when the local/container source is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cached_bytes: Option<u64>,
     pub swap_total_bytes: Option<u64>,
     pub swap_used_bytes: Option<u64>,
 }
 
-/// 文件系统容量摘要，单位为字节。
+/// Filesystem capacity summary, in bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiskSnapshot {
@@ -56,7 +56,7 @@ pub struct DiskSnapshot {
     pub available_bytes: Option<u64>,
 }
 
-/// 网卡累计计数；速率只在两个有效样本之间计算。
+/// Cumulative NIC counters; the rate is computed only between two valid samples.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkCounterSnapshot {
@@ -65,7 +65,7 @@ pub struct NetworkCounterSnapshot {
     pub tx_bytes: u64,
 }
 
-/// 采样差值结果；计数重置时速率为空，不能显示负速率。
+/// Sample delta result; the rate is empty when counters reset, never showing a negative rate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkRateSnapshot {
@@ -75,7 +75,7 @@ pub struct NetworkRateSnapshot {
     pub counter_reset: bool,
 }
 
-/// 服务器快照中各类字段最近一次真实采样时间；未采样时保留 None。
+/// The most recent real sample time for each field group in the server snapshot; keeps None when not sampled.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfoSampleTimes {
@@ -86,7 +86,7 @@ pub struct ServerInfoSampleTimes {
     pub npu_at_unix_ms: Option<u64>,
 }
 
-/// 设备探针不能仅靠空列表表达，否则 UI 无法区分未采样、无设备和权限失败。
+/// A device probe cannot be expressed by an empty list alone, otherwise the UI cannot distinguish not-sampled, no-device, and permission failure.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", content = "reason", rename_all = "camelCase")]
 pub enum ServerInfoProbeStatus {
@@ -96,7 +96,7 @@ pub enum ServerInfoProbeStatus {
     Unavailable(ServerInfoProbeFailure),
 }
 
-/// 可选设备探针的脱敏失败类别，不把本机命令输出或路径放进领域契约。
+/// Redacted failure categories for optional device probes, not putting local command output or paths into the domain contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ServerInfoProbeFailure {
@@ -108,7 +108,7 @@ pub enum ServerInfoProbeFailure {
     InvalidData,
 }
 
-/// 进程摘要；采集不到的数值保持为空。
+/// Process summary; values that cannot be collected stay empty.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessSnapshot {
@@ -119,7 +119,7 @@ pub struct ProcessSnapshot {
     pub memory_bytes: Option<u64>,
 }
 
-/// GPU 设备摘要。
+/// GPU device summary.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuSnapshot {
@@ -134,7 +134,7 @@ pub struct GpuSnapshot {
     pub power_watts: Option<f64>,
 }
 
-/// Ascend 等 NPU 设备独立于 GPU 展示。
+/// NPU devices such as Ascend are displayed independently of the GPU.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NpuSnapshot {
@@ -150,7 +150,7 @@ pub struct NpuSnapshot {
     pub bus_id: Option<String>,
 }
 
-/// 监控快照按目标和采样层级合并；缺失字段不伪造为零。
+/// Monitoring snapshots are merged by target and sampling tier; missing fields are not faked as zero.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerInfoSnapshot {
@@ -158,7 +158,7 @@ pub struct ServerInfoSnapshot {
     pub captured_at_unix_ms: u64,
     #[serde(default)]
     pub sample_times: ServerInfoSampleTimes,
-    /// Fast 样本的启动时长；容器或探针未知时保持 None，而不是借用宿主机值。
+    /// Uptime of a Fast sample; stays None when the container or probe is unknown, rather than borrowing the host value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uptime_seconds: Option<u64>,
     pub hostname: Option<String>,
@@ -187,7 +187,7 @@ pub struct ServerInfoSnapshot {
     pub npus: Vec<NpuSnapshot>,
 }
 
-/// 仅对计数单调的采样窗口生成速率，避免重启/计数回绕显示负值。
+/// Produces rates only for monotonically counting sample windows, avoiding negative values from restart/counter wrap.
 pub fn derive_network_rate(
     previous: &NetworkCounterSnapshot,
     current: &NetworkCounterSnapshot,

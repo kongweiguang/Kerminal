@@ -1,4 +1,4 @@
-//! OSC 133 受界文本转录的事件关联、分块边界、失败和容量合同。
+//! Event association, chunk boundaries, failure, and capacity contract of bounded OSC 133 text transcription.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_terminal::output_capture::{
     TranscriptUnavailableReason,
 };
 
-/// 创建小型但真实的 Alacritty engine；测试仍走生产的 OSC scanner 与 PTY parser 入口。
+/// Creates a small but real Alacritty engine; the test still goes through the production OSC scanner and PTY parser entry.
 ///
 /// @author kongweiguang
 fn engine() -> TerminalEngine {
@@ -19,7 +19,7 @@ fn engine() -> TerminalEngine {
     TerminalEngine::new(SessionId::new(), size, TerminalLimits::default()).expect("bounded engine")
 }
 
-/// 从有序 output event 中读取 C/D 所关联的 opaque capture ID。
+/// Reads the opaque capture ID associated with C/D from the ordered output events.
 ///
 /// @author kongweiguang
 fn capture_id(events: &[TerminalOutputEvent], start: bool) -> TranscriptCaptureId {
@@ -39,7 +39,7 @@ fn capture_id(events: &[TerminalOutputEvent], start: bool) -> TranscriptCaptureI
         .expect("capture ID attached to real OSC 133 marker")
 }
 
-/// OSC C..D 之外的文本不进入转录，VT control sequences 被过滤且事件保持 wire 顺序。
+/// Text outside OSC C..D does not enter the transcript, VT control sequences are filtered, and events keep wire order.
 ///
 /// @author kongweiguang
 #[test]
@@ -109,7 +109,7 @@ fn fragmented_markers_and_utf8_keep_the_same_capture() {
     );
 }
 
-/// 一个 PTY read 内多条命令按 marker 顺序获得不同 ID，不把前一条内容关联给后一条。
+/// Multiple commands within one PTY read get different IDs in marker order, not associating the previous content with the next.
 ///
 /// @author kongweiguang
 #[test]
@@ -160,7 +160,7 @@ fn multiple_commands_in_one_read_keep_ordered_ids() {
     );
 }
 
-/// 生命周期中断与无 D 的新 C 都保留部分文本并显式标记 incomplete。
+/// A lifecycle interruption and a new C without D both keep partial text and explicitly mark it incomplete.
 ///
 /// @author kongweiguang
 #[test]
@@ -184,7 +184,7 @@ fn missing_finished_marker_is_never_reported_complete() {
     );
 }
 
-/// 重连使活动块不完整但保留旧完成内容，以免旧 CommandBlock ID 变成空成功。
+/// Reconnect makes the active block incomplete but keeps the old completed content, avoiding the old CommandBlock ID becoming an empty success.
 ///
 /// @author kongweiguang
 #[test]
@@ -208,7 +208,7 @@ fn reconnect_preserves_old_captures_and_marks_active_incomplete() {
     );
 }
 
-/// 单块、会话总预算和显式读取上限都按 UTF-8 安全边界截断。
+/// Single block, session total budget, and explicit read limit all truncate at UTF-8 safe boundaries.
 ///
 /// @author kongweiguang
 #[test]
@@ -237,7 +237,7 @@ fn transcript_budgets_truncate_and_evict_explicitly() {
     assert!(retained.truncated, "the output exceeded the block byte cap");
 }
 
-/// 命令块数量超过 128 时移除最旧条目，查询返回 Evicted 而不是空快照。
+/// When command blocks exceed 128, removes the oldest entry; the query returns Evicted instead of an empty snapshot.
 ///
 /// @author kongweiguang
 #[test]
@@ -266,7 +266,7 @@ fn transcript_retention_is_bounded_to_128_blocks() {
     );
 }
 
-/// 输出查询的 max_bytes 不切断多字节字形，并报告本次响应是否较完整转录短。
+/// The output query max_bytes does not cut multibyte glyphs, and reports whether this response is shorter than the complete transcript.
 ///
 /// @author kongweiguang
 #[test]

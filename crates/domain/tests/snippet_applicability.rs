@@ -1,4 +1,4 @@
-//! 内置片段适用性只按目录声明与可信 shell 方言判断。
+//! Built-in snippet applicability is judged only by catalog declarations and the trusted shell dialect.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_domain::{
     connections::RemoteShellDialect,
 };
 
-/// 固定轻量目录声明，避免规则测试依赖运行环境或完整片段目录。
+/// Fixes a lightweight catalog declaration, avoiding rule tests depending on the runtime environment or a full snippet catalog.
 fn declarations(platforms: &[&str], shells: &[&str]) -> (Vec<String>, Vec<String>) {
     (
         platforms.iter().map(|value| (*value).to_owned()).collect(),

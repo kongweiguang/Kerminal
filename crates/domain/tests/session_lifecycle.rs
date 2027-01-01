@@ -1,10 +1,10 @@
-//! 会话生命周期领域规则的外部契约测试。
+//! External contract test for the session lifecycle domain rules.
 //!
 //! @author kongweiguang
 
 use kerminal_domain::sessions::{SessionLifecycle, SessionLifecycleEvent};
 
-/// 校验退出后必须经过重连状态，且只有清理成功后才进入终态。
+/// Verifies that exit must pass through a reconnect state and enters the terminal state only after cleanup succeeds.
 #[test]
 fn reconnect_and_close_follow_explicit_transitions() {
     let exited = SessionLifecycle::Running
@@ -28,7 +28,7 @@ fn reconnect_and_close_follow_explicit_transitions() {
     assert_eq!(closed, SessionLifecycle::Closed);
 }
 
-/// 验证关闭请求可安全重试，并且失败重连仍可由关闭流程回收。
+/// Verifies a close request can be retried safely and a failed reconnect can still be reclaimed by the close flow.
 #[test]
 fn close_request_is_idempotent_and_failed_reconnect_can_close() {
     let closing = SessionLifecycle::Starting
@@ -56,7 +56,7 @@ fn close_request_is_idempotent_and_failed_reconnect_can_close() {
     assert_eq!(closed, SessionLifecycle::Closed);
 }
 
-/// Close 失败只恢复明确捕获的 Exited/Failed 历史态，不能使运行中或已关闭 session 复活。
+/// Close failure restores only the explicitly captured Exited/Failed historical state and must not revive a running or already-closed session.
 ///
 /// @author kongweiguang
 #[test]
@@ -92,7 +92,7 @@ fn close_failure_restores_only_captured_ended_lifecycle() {
     );
 }
 
-/// 拒绝跳过重连或从 Closing 直接恢复，避免未完成清理的 transport 复活。
+/// Rejects skipping reconnect or restoring directly from Closing, avoiding reviving a transport whose cleanup is unfinished.
 #[test]
 fn reconnect_requires_an_exited_or_failed_session() {
     for lifecycle in [
@@ -109,7 +109,7 @@ fn reconnect_requires_an_exited_or_failed_session() {
     }
 }
 
-/// 显式重启接受运行中或断开态，并拒绝启动中、关闭中和已关闭的 session。
+/// Explicit restart accepts running or disconnected states and rejects starting, closing, and already-closed sessions.
 ///
 /// @author kongweiguang
 #[test]
@@ -140,7 +140,7 @@ fn restart_started_accepts_running_or_disconnected_sessions() {
     }
 }
 
-/// 迟到的 transport 回执不得覆盖关闭中的状态或终态。
+/// A late transport receipt must not override the closing state or the terminal state.
 ///
 /// @author kongweiguang
 #[test]
@@ -174,7 +174,7 @@ fn late_transport_events_cannot_override_closing_or_closed() {
     }
 }
 
-/// 确认传输失败和重连失败采用不同事件但都进入可回收的 Failed 状态。
+/// Confirming transfer failure and reconnect failure use different events but both enter the reclaimable Failed state.
 #[test]
 fn transport_failure_and_reconnect_failure_are_recoverable() {
     let transport_failed = SessionLifecycle::Running

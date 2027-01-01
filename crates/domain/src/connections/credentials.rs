@@ -1,4 +1,4 @@
-//! 已加密连接凭据的引用格式与值对象。
+//! Reference format and value objects for encrypted connection credentials.
 //!
 //! @author kongweiguang
 
@@ -10,15 +10,15 @@ const REF_PREFIX: &str = "credential:kerminal";
 const REF_VERSION: &str = "v1";
 const MAX_COMPONENT_CHARS: usize = 128;
 
-/// 凭据所属协议上下文；使用受校验的新类型保留旧版扩展 kind。
+/// Protocol context a credential belongs to; uses a validated newtype while preserving the legacy extension kind.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct CredentialKind(String);
 
-/// target 或 jump-N 作用域，避免把跳板秘密绑定到错误连接层。
+/// target or jump-N scope, preventing a jump host secret from being bound to the wrong connection layer.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct CredentialScope(String);
 
-/// 密钥材料类别用于验证引用与选择零化解密结果。
+/// Key material class, used to validate the reference and select the zeroizing decryption result.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum CredentialMaterial {
     Password,
@@ -26,7 +26,7 @@ pub enum CredentialMaterial {
     KeyPassphrase,
 }
 
-/// 对 legacy secret-ref 结构的已验证拆解；原引用自身仍保持 Debug 脱敏。
+/// Verified decomposition of the legacy secret-ref structure; the original reference itself still keeps Debug redaction.
 #[derive(Clone, Eq, PartialEq)]
 pub struct CredentialReference {
     reference: CredentialRef,
@@ -36,7 +36,7 @@ pub struct CredentialReference {
     material: CredentialMaterial,
 }
 
-/// 引用格式错误保持静态描述，不回显 host id、scope 或 reference 内容。
+/// Reference format errors keep a static description, not echoing the host id, scope, or reference content.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CredentialReferenceError {
     InvalidComponent,
@@ -46,43 +46,43 @@ pub enum CredentialReferenceError {
 }
 
 impl CredentialKind {
-    /// 接受 legacy 扩展协议名，同时拒绝引用分隔符和可能进入诊断的控制字符。
+    /// Accepts the legacy extension protocol name while rejecting reference delimiters and control characters that may enter diagnostics.
     pub fn parse(value: &str) -> Result<Self, CredentialReferenceError> {
         validate_component(value)?;
         Ok(Self(value.to_owned()))
     }
 
-    /// 提供稳定的 legacy reference 组件，不对协议名作大小写归一。
+    /// Provides the stable legacy reference component, without case-normalizing the protocol name.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
 impl CredentialScope {
-    /// 构造 target 级凭据作用域。
+    /// Builds a target-level credential scope.
     pub fn target() -> Self {
         Self("target".to_owned())
     }
 
-    /// 构造 legacy jump-N 作用域，索引按原始跳板链顺序保存。
+    /// Builds a legacy jump-N scope; the index is stored in the original jump-chain order.
     pub fn jump(index: u32) -> Self {
         Self(format!("jump-{index}"))
     }
 
-    /// 解析已持久化的扩展 scope 并保留其原始拼写。
+    /// Parses a persisted extension scope and preserves its original spelling.
     pub fn parse(value: &str) -> Result<Self, CredentialReferenceError> {
         validate_component(value)?;
         Ok(Self(value.to_owned()))
     }
 
-    /// 返回 legacy reference 中的稳定 scope 组件。
+    /// Returns the stable scope component in the legacy reference.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
 impl CredentialMaterial {
-    /// 返回 legacy reference 中使用的材料名。
+    /// Returns the material name used in the legacy reference.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Password => "password",
@@ -91,7 +91,7 @@ impl CredentialMaterial {
         }
     }
 
-    /// 只解析旧版已使用的材料值，避免误把未知材料当作密码传给 SSH/RDP。
+    /// Parses only the material values used by the legacy version, avoiding passing an unknown material to SSH/RDP as a password.
     pub fn parse(value: &str) -> Result<Self, CredentialReferenceError> {
         match value {
             "password" => Ok(Self::Password),
@@ -103,7 +103,7 @@ impl CredentialMaterial {
 }
 
 impl CredentialReference {
-    /// 从有类型的身份组件生成仍兼容 v0.3.45 的 opaque 引用。
+    /// Generates an opaque reference still compatible with v0.3.45 from typed identity components.
     pub fn new(
         kind: CredentialKind,
         host_id: HostId,
@@ -121,7 +121,7 @@ impl CredentialReference {
         Self::parse(CredentialRef::new(value).map_err(|_| CredentialReferenceError::InvalidFormat)?)
     }
 
-    /// 解析七段式旧引用，确保未知或损坏的材料不会被静默降级。
+    /// Parses the seven-segment legacy reference, ensuring unknown or corrupted materials are not silently downgraded.
     pub fn parse(reference: CredentialRef) -> Result<Self, CredentialReferenceError> {
         let parts = reference.as_str().split(':').collect::<Vec<_>>();
         if parts.len() != 7
@@ -146,41 +146,41 @@ impl CredentialReference {
         })
     }
 
-    /// 返回 opaque vault key；其 Debug 实现会隐藏完整引用。
+    /// Returns the opaque vault key; its Debug implementation hides the full reference.
     pub fn reference(&self) -> &CredentialRef {
         &self.reference
     }
 
-    /// 返回协议 kind，供 vault entry 和 MCP 回执使用。
+    /// Returns the protocol kind, for the vault entry and MCP receipts.
     pub fn kind(&self) -> &CredentialKind {
         &self.kind
     }
 
-    /// 返回稳定主机身份，供应用层检查引用与当前 host 配置是否匹配。
+    /// Returns the stable host identity, for the application layer to check whether the reference matches the current host configuration.
     pub fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// 返回 target 或 jump-N 作用域。
+    /// Returns the target or jump-N scope.
     pub fn scope(&self) -> &CredentialScope {
         &self.scope
     }
 
-    /// 返回已验证材料类型，决定解密后的 Zeroizing 包装类型。
+    /// Returns the verified material type, deciding the Zeroizing wrapper type after decryption.
     pub const fn material(&self) -> CredentialMaterial {
         self.material
     }
 }
 
 impl fmt::Debug for CredentialReference {
-    /// Host ID、scope 与 opaque ref 都可能暴露用户连接布局，因此仅输出固定占位符。
+    /// Host ID, scope, and opaque ref may all expose the user's connection layout, so only a fixed placeholder is output.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("CredentialReference([redacted])")
     }
 }
 
 impl fmt::Display for CredentialReferenceError {
-    /// 只输出静态错误，不将输入内容拼入应用日志或公开错误。
+    /// Outputs only static errors, not splicing input content into application logs or public errors.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::InvalidComponent => "credential reference component is invalid",
@@ -193,7 +193,7 @@ impl fmt::Display for CredentialReferenceError {
 
 impl Error for CredentialReferenceError {}
 
-/// 限定 reference 组件边界，避免冒号改变字段分段并限制异常持久化输入。
+/// Bounds reference component limits, preventing colons from changing field segmentation and restricting anomalous persisted input.
 fn validate_component(value: &str) -> Result<(), CredentialReferenceError> {
     if value.is_empty()
         || value.chars().count() > MAX_COMPONENT_CHARS

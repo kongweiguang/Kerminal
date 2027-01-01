@@ -1,4 +1,4 @@
-//! Agent 聚合和目标绑定的公开领域行为回归。
+//! Regression of public domain behavior for the Agent aggregate and target binding.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_domain::agents::{
 };
 use kerminal_domain::identity::{AgentSessionId, PaneId, SessionId, TabId};
 
-/// 组装合法的 Codex 聚合，令每个回归聚焦在单一不变量上。
+/// Builds a valid Codex aggregate so each regression focuses on a single invariant.
 fn valid_session(target: Option<AgentTargetBinding>) -> AgentSession {
     AgentSession::new(
         AgentSessionId::new(),
@@ -30,7 +30,7 @@ fn valid_session(target: Option<AgentTargetBinding>) -> AgentSession {
     .expect("test session is valid")
 }
 
-/// 目标 generation 过期或被不同 session 重用时拒绝，防止异步 UI 事件覆盖新绑定。
+/// Rejects a stale target generation or reuse by a different session, preventing async UI events from overwriting a new binding.
 #[test]
 fn binding_generation_rejects_stale_and_reused_values() {
     let first = AgentTargetBinding {
@@ -65,7 +65,7 @@ fn binding_generation_rejects_stale_and_reused_values() {
     );
 }
 
-/// 首选目标只解析显式 SessionId；Ready 缺 ID 和已关闭目标都不能回退到其它终端。
+/// The preferred target resolves only an explicit SessionId; a Ready binding missing an ID and a closed target cannot fall back to another terminal.
 #[test]
 fn preferred_target_never_falls_back_when_missing_or_closed() {
     let mut missing_id = AgentTargetBinding::unbound(1);
@@ -84,7 +84,7 @@ fn preferred_target_never_falls_back_when_missing_or_closed() {
     );
 }
 
-/// 首选 target 的失效不终止 Agent CLI 会话，目标不在有效时绝不隐式换绑。
+/// Invalidating the preferred target does not terminate the Agent CLI session; the target is never implicitly rebound when not valid.
 #[test]
 fn preferred_target_staleness_is_independent_from_agent_cli_lifecycle() {
     let target_session_id = SessionId::new();
@@ -112,7 +112,7 @@ fn preferred_target_staleness_is_independent_from_agent_cli_lifecycle() {
     assert_eq!(session.status, AgentSessionStatus::Active);
 }
 
-/// CLI 退出后的显式目标重绑只修复 binding，不得伪造 Agent 进程已恢复。
+/// Explicit target rebinding after CLI exit only repairs the binding and must not fake the Agent process as recovered.
 #[test]
 fn rebinding_does_not_reactivate_an_exited_agent_cli() {
     let binding = AgentTargetBinding {
@@ -131,7 +131,7 @@ fn rebinding_does_not_reactivate_an_exited_agent_cli() {
     assert_eq!(session.status, AgentSessionStatus::Stale);
 }
 
-/// 失效方法仅接受 stale/closed，并在无绑定时失败且不改变 Agent CLI 状态。
+/// The invalidation method accepts only stale/closed, fails when there is no binding, and does not change the Agent CLI state.
 #[test]
 fn target_invalidation_requires_an_existing_target_and_invalidating_status() {
     let mut session = valid_session(None);
@@ -146,7 +146,7 @@ fn target_invalidation_requires_an_existing_target_and_invalidating_status() {
     assert_eq!(session.status, AgentSessionStatus::Active);
 }
 
-/// 历史恢复入口拒绝未知 schema 和不能启动的快照，防止文件数据绕过领域校验。
+/// The history restore entry rejects unknown schemas and non-launchable snapshots, preventing file data from bypassing domain validation.
 #[test]
 fn restore_rejects_future_schema_and_invalid_ready_binding() {
     let mut target = AgentTargetBinding::unbound(0);
@@ -192,7 +192,7 @@ fn restore_rejects_future_schema_and_invalid_ready_binding() {
     );
 }
 
-/// Debug 输出不展开启动参数或会话路径，避免诊断日志泄露 CLI 凭据。
+/// Debug output does not expand launch arguments or session paths, avoiding diagnostic logs leaking CLI credentials.
 #[test]
 fn debug_redacts_launch_arguments_and_paths() {
     let mut session = valid_session(None);

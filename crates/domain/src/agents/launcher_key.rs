@@ -1,4 +1,4 @@
-//! Agent Launcher 的稳定身份值对象。
+//! Stable identity value object for an Agent Launcher.
 //!
 //! @author kongweiguang
 
@@ -6,13 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use super::{AgentDomainError, AgentProvider};
 
-/// 标识内置 Agent 或某一条已保存 Custom 定义。
+/// Identifies a built-in Agent or one saved Custom definition.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(transparent)]
 pub struct AgentLauncherKey(String);
 
 impl AgentLauncherKey {
-    /// 校验 launcher 身份和 provider 一致，避免多个 Custom 会话因 provider 相同而串历史。
+    /// Validates that launcher identity matches provider, preventing multiple Custom sessions from sharing history just because their providers match.
     pub fn new(
         value: impl Into<String>,
         provider: AgentProvider,
@@ -31,7 +31,7 @@ impl AgentLauncherKey {
         }
     }
 
-    /// 构造与 provider 对应的稳定内置 launcher key。
+    /// Builds the stable built-in launcher key corresponding to a provider.
     pub fn builtin(provider: AgentProvider) -> Result<Self, AgentDomainError> {
         let value = match provider {
             AgentProvider::Codex => "builtin:codex",
@@ -42,13 +42,13 @@ impl AgentLauncherKey {
         Ok(Self(value.to_owned()))
     }
 
-    /// 返回存储和跨进程配置使用的稳定 key。
+    /// Returns the stable key used for storage and cross-process configuration.
     pub fn as_str(&self) -> &str {
         &self.0
     }
 }
 
-/// 只接受 canonical UUID 字符形态，避免给 Custom 配置引入第二套 ID 规范。
+/// Accepts only canonical UUID character forms, avoiding a second ID convention for Custom configuration.
 fn is_canonical_uuid(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(index, byte)| match index {

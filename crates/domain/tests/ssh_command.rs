@@ -1,10 +1,10 @@
-//! SSH PTY 初始命令的领域契约测试。
+//! Domain contract test for the SSH PTY initial command.
 //!
 //! @author kongweiguang
 
 use kerminal_domain::sessions::SshInitialCommand;
 
-/// Shell command Debug 不应回显可能含凭据或其他私密输入的命令正文。
+/// Shell command Debug should not echo a command body that may contain credentials or other private input.
 ///
 /// @author kongweiguang
 #[test]
@@ -14,7 +14,7 @@ fn shell_debug_redacts_command_text() {
     assert_eq!(format!("{command:?}"), "Shell(\"[redacted]\")");
 }
 
-/// Process Debug 只暴露参数数量，保持程序和每个参数的数据边界但不泄漏其内容。
+/// Process Debug exposes only the argument count, keeping the data boundary of the program and each argument without leaking their content.
 ///
 /// @author kongweiguang
 #[test]

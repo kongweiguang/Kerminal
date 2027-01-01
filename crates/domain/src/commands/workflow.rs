@@ -1,10 +1,10 @@
-//! 有序多步命令工作流及其执行状态。
+//! Ordered multi-step command workflow and its execution state.
 //!
 //! @author kongweiguang
 
 use serde::{Deserialize, Serialize};
 
-/// 工作流适用范围。
+/// Scope of a workflow.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowScope {
@@ -14,7 +14,7 @@ pub enum WorkflowScope {
     Ssh,
 }
 
-/// 工作流中的可复用命令步骤。
+/// Reusable command step in a workflow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandWorkflowStep {
@@ -29,7 +29,7 @@ pub struct CommandWorkflowStep {
     pub updated_at: String,
 }
 
-/// 多步工作流定义。
+/// Multi-step workflow definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommandWorkflow {
@@ -44,7 +44,7 @@ pub struct CommandWorkflow {
     pub updated_at: String,
 }
 
-/// 新建或更新步骤的输入结构。
+/// Input structure for creating or updating a step.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowStepInput {
@@ -57,7 +57,7 @@ pub struct WorkflowStepInput {
     pub requires_confirmation: bool,
 }
 
-/// 更新时沿用旧 id，其余字段在 application boundary 统一规范化。
+/// Updates reuse the old id; the remaining fields are normalized uniformly at the application boundary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowUpdateRequest {
@@ -70,7 +70,7 @@ pub struct WorkflowUpdateRequest {
     pub steps: Vec<WorkflowStepInput>,
 }
 
-/// 列表查询可以组合关键词、scope 和标签。
+/// List queries can combine a keyword, scope, and tags.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowListRequest {
@@ -79,7 +79,7 @@ pub struct WorkflowListRequest {
     pub tag: Option<String>,
 }
 
-/// 工作流状态机；每个步骤单独受确认和执行结果驱动。
+/// Workflow state machine; each step is driven separately by confirmation and execution results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowRunState {
@@ -91,7 +91,7 @@ pub enum WorkflowRunState {
     Cancelled,
 }
 
-/// 工作流执行中的一个步骤结果。
+/// Result of a step in workflow execution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowStepResult {
@@ -101,7 +101,7 @@ pub struct WorkflowStepResult {
     pub message: Option<String>,
 }
 
-/// 步骤状态保留部分完成，失败后不得伪报整个工作流成功。
+/// Step state preserves partial completion; a failure must not falsely report the whole workflow as successful.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WorkflowStepState {
@@ -115,7 +115,7 @@ pub enum WorkflowStepState {
     Skipped,
 }
 
-/// 一次具体执行实例；状态字段私有，只有合法迁移方法可以推进执行历史。
+/// A concrete execution instance; state fields are private and only valid transition methods can advance the execution history.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowRun {
     id: String,
@@ -126,7 +126,7 @@ pub struct WorkflowRun {
 }
 
 impl WorkflowRun {
-    /// 拒绝空流程并从 Ready 开始，首步必须显式进入 Running 或确认态后才能完成。
+    /// Rejects an empty flow and starts from Ready; the first step must explicitly enter Running or a confirmation state before completing.
     pub fn start(
         id: impl Into<String>,
         workflow: &CommandWorkflow,
@@ -152,37 +152,37 @@ impl WorkflowRun {
         })
     }
 
-    /// 读取执行标识供应用层关联取消 token 和结果，不开放身份写入口。
+    /// Reads the execution identifier for the application layer to correlate the cancellation token and result; exposes no identity write entry.
     pub fn id(&self) -> &str {
         &self.id
     }
 
-    /// 读取来源定义标识，工作流更新不会改变已启动实例的来源。
+    /// Reads the source definition identifier; a workflow update does not change the source of an already-started instance.
     pub fn workflow_id(&self) -> &str {
         &self.workflow_id
     }
 
-    /// 读取生命周期供界面和用例协调下一步动作。
+    /// Reads the lifecycle for the UI and use cases to coordinate the next action.
     pub const fn state(&self) -> WorkflowRunState {
         self.state
     }
 
-    /// 读取当前步骤位置，具体结果仍通过只读切片访问。
+    /// Reads the current step position; the concrete result is still accessed through a read-only slice.
     pub const fn current_step(&self) -> usize {
         self.current_step
     }
 
-    /// 只读结果让调用方渲染执行历史而不能篡改聚合状态。
+    /// Read-only results let callers render the execution history without tampering with the aggregate state.
     pub fn results(&self) -> &[WorkflowStepResult] {
         &self.results
     }
 
-    /// 当前步骤可能在终态或无效状态下不存在，查询始终返回 Option。
+    /// The current step may not exist in a terminal or invalid state; the query always returns Option.
     pub fn current_result(&self) -> Option<&WorkflowStepResult> {
         self.results.get(self.current_step)
     }
 
-    /// 非确认步骤由编排器显式启动，Pending 结果不能被直接标记成功。
+    /// A non-confirmation step is started explicitly by the orchestrator; a Pending result cannot be directly marked successful.
     pub fn begin_current_step(&mut self) -> Result<(), WorkflowTransitionError> {
         if !matches!(
             self.state,
@@ -202,7 +202,7 @@ impl WorkflowRun {
         Ok(())
     }
 
-    /// 等待显式确认时不前移步骤，拒绝后续执行绕过风险提示。
+    /// Waiting for explicit confirmation does not advance the step, rejecting subsequent execution that bypasses the risk warning.
     pub fn await_confirmation(&mut self) -> Result<(), WorkflowTransitionError> {
         if !matches!(
             self.state,
@@ -222,7 +222,7 @@ impl WorkflowRun {
         Ok(())
     }
 
-    /// 确认只恢复当前等待步骤，查询用 get_mut 避免损坏索引导致 panic。
+    /// Confirmation only resumes the currently waiting step; the query uses get_mut to avoid a panic from a corrupted index.
     pub fn confirm_current_step(&mut self) -> Result<(), WorkflowTransitionError> {
         if self.state != WorkflowRunState::AwaitingConfirmation {
             return Err(WorkflowTransitionError::InvalidState);
@@ -239,7 +239,7 @@ impl WorkflowRun {
         Ok(())
     }
 
-    /// 只接受 Running 步骤的退出结果；失败立即终止后续执行。
+    /// Accepts only the exit result of a Running step; a failure terminates subsequent execution immediately.
     pub fn complete_current_step(&mut self, exit_code: i32) -> Result<(), WorkflowTransitionError> {
         if self.state != WorkflowRunState::Running {
             return Err(WorkflowTransitionError::InvalidState);
@@ -267,7 +267,7 @@ impl WorkflowRun {
         Ok(())
     }
 
-    /// 断线或缺少 shell 完成信号时记录未知结果，避免把发送确认误当作退出状态。
+    /// Records an unknown result on disconnect or a missing shell completion signal, avoiding mistaking a send confirmation for an exit status.
     pub fn mark_current_step_unknown(&mut self) -> Result<(), WorkflowTransitionError> {
         if self.state != WorkflowRunState::Running {
             return Err(WorkflowTransitionError::InvalidState);
@@ -286,7 +286,7 @@ impl WorkflowRun {
         Ok(())
     }
 
-    /// 终端在写入前拒绝命令时保留“未执行”证据，供用户显式重试而不误报退出码。
+    /// Preserves the not-executed evidence when the terminal rejects the command before writing, so the user can retry explicitly without a false exit code.
     pub fn mark_current_step_not_started(&mut self) -> Result<(), WorkflowTransitionError> {
         if self.state != WorkflowRunState::Running {
             return Err(WorkflowTransitionError::InvalidState);
@@ -305,7 +305,7 @@ impl WorkflowRun {
         Ok(())
     }
 
-    /// 只允许用户显式重试已知非零退出的当前步骤，不自动重放可能产生副作用的命令。
+    /// Only allows the user to explicitly retry the current step with a known non-zero exit; does not automatically replay commands that may have side effects.
     pub fn retry_failed_current_step(&mut self) -> Result<(), WorkflowTransitionError> {
         if self.state != WorkflowRunState::Failed {
             return Err(WorkflowTransitionError::InvalidState);
@@ -329,7 +329,7 @@ impl WorkflowRun {
         Ok(())
     }
 
-    /// 用户取消保留成功步骤；取消中的 Running 步骤标记未知，避免伪造可安全重试的失败。
+    /// User cancellation preserves successful steps; a Running step being cancelled is marked unknown, avoiding a fake failure that could be safely retried.
     pub fn cancel(&mut self) -> Result<(), WorkflowTransitionError> {
         if matches!(
             self.state,
@@ -358,7 +358,7 @@ impl WorkflowRun {
     }
 }
 
-/// 工作流定义的输入约束错误。
+/// Input constraint error for a workflow definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowValidationError {
     EmptyTitle,
@@ -374,7 +374,7 @@ pub enum WorkflowValidationError {
     StepCommandControlCharacter,
 }
 
-/// 工作流状态转换错误。
+/// Workflow state transition error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowTransitionError {
     InvalidState,
@@ -382,7 +382,7 @@ pub enum WorkflowTransitionError {
     EmptyWorkflow,
 }
 
-/// 校验工作流并限制单次编排规模，防止错误文件造成无限/空流程。
+/// Validates the workflow and limits single-orchestration size, preventing a bad file from creating an infinite/empty flow.
 pub fn validate_workflow(
     title: &str,
     description: Option<&str>,

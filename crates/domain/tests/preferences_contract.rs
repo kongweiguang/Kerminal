@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use kerminal_domain::preferences::{ConfigDocumentPath, ConfigPathError};
 
-/// 配置别名使用已约定的目录结构，并保持简单历史文件名原样。
+/// The configuration alias uses the agreed directory structure and keeps simple historical file names as-is.
 #[test]
 fn maps_document_kinds_to_existing_relative_paths() {
     assert_eq!(
@@ -41,7 +41,7 @@ fn maps_document_kinds_to_existing_relative_paths() {
     );
 }
 
-/// 文件仓储单独拒绝路径分隔符和 reserved groups；opaque domain ID 本身不受此限制。
+/// The file repository separately rejects path separators and reserved groups; the opaque domain ID itself is not subject to this limit.
 #[test]
 fn rejects_path_escape_and_reserved_host_file_name() {
     assert_eq!(

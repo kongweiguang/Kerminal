@@ -1,4 +1,4 @@
-//! Alacritty VT state 与稳定快照之间的纯 Rust 适配层。
+//! Pure Rust adapter between Alacritty VT state and stable snapshots.
 //!
 //! @author kongweiguang
 
@@ -39,19 +39,19 @@ use crate::snapshot::{
     UnderlineStyle,
 };
 
-/// 根据真实 transport 选择终端扩行契约；默认行为继续兼容既有构造器。
+/// Selects the terminal row-expansion contract based on the real transport; default behavior stays compatible with existing constructors.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TerminalResizePolicy {
-    /// 使用 Alacritty 的通用历史拉入行为。
+    /// Uses Alacritty's generic history pull-in behavior.
     #[default]
     Generic,
-    /// 仅用于 Windows 本地 ConPTY，扩行时保留历史与旧行坐标。
+    /// Only for Windows local ConPTY; row expansion preserves history and old line coordinates.
     ConPty,
 }
 
-/// 网格与 scrollback 的硬上限；输入来自 MCP 或远端时也不允许无限分配。
+/// Hard upper limits for grid and scrollback; unlimited allocation is not allowed even when input comes from MCP or a remote.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -63,7 +63,7 @@ pub struct TerminalLimits {
 }
 
 impl Default for TerminalLimits {
-    /// 采用明确的列、行和历史单元格预算，使异常 resize 不会触发巨型网格分配。
+    /// Uses explicit column, row, and history cell budgets so an abnormal resize cannot trigger a huge grid allocation.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -76,7 +76,7 @@ impl Default for TerminalLimits {
     }
 }
 
-/// 终端网格超限、搜索正则无效或取消时的纯领域错误。
+/// Pure domain error for terminal grid overflow, invalid search regex, or cancellation.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -91,7 +91,7 @@ pub enum TerminalEngineError {
 }
 
 impl std::fmt::Display for TerminalEngineError {
-    /// 输出稳定且不包含终端缓冲内容的错误描述，供应用层转换为 AppError。
+    /// Outputs a stable error description without terminal buffer content, for the application layer to convert to AppError.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -111,7 +111,7 @@ impl std::fmt::Display for TerminalEngineError {
 }
 
 impl std::error::Error for TerminalEngineError {
-    /// 保留正则编译失败来源以便内部诊断，但公开消息保持稳定。
+    /// Preserves the regex compilation failure source for internal diagnostics, but keeps the public message stable.
     ///
     /// @author kongweiguang
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
@@ -122,7 +122,7 @@ impl std::error::Error for TerminalEngineError {
     }
 }
 
-/// Parser 回调的最小线程安全事件队列；`has_events` 快速门禁避免无事件时重复加锁。
+/// Minimal thread-safe event queue for Parser callbacks; the `has_events` fast gate avoids repeated locking when there are no events.
 #[derive(Default)]
 struct EventProxyInner {
     has_events: AtomicBool,
@@ -133,7 +133,7 @@ struct EventProxyInner {
 struct EventProxy(Arc<EventProxyInner>);
 
 impl EventProxy {
-    /// 当原子标志表明队列为空时跳过 Mutex 加锁，降低高吞吐 OSC 流上的同步开销。
+    /// Skips the Mutex lock when the atomic flag says the queue is empty, reducing synchronization overhead on high-throughput OSC streams.
     ///
     /// @author kongweiguang
     fn drain(&self) -> Vec<Event> {
@@ -148,7 +148,7 @@ impl EventProxy {
         std::mem::take(&mut *guard)
     }
 
-    /// 临时保存并恢复待处理事件，供 `clear_history` 屏蔽 `set_options` 产生的重复标题事件。
+    /// Temporarily saves and restores pending events, for `clear_history` to mask duplicate title events produced by `set_options`.
     ///
     /// @author kongweiguang
     fn restore(&self, events: Vec<Event>) {
@@ -164,9 +164,9 @@ impl EventProxy {
 }
 
 impl EventListener for EventProxy {
-    /// 把同步 parser 回调暂存到短临界区，稍后由 runtime 顺序写回 transport。
+    /// Stages synchronous parser callbacks into a short critical section, to be written back to the transport in order by the runtime later.
     ///
-    /// 在持有 `events` 锁期间置位 `has_events`，避免与并发 `drain()` 形成丢事件竞态。
+    /// Sets `has_events` while holding the `events` lock, avoiding a lost-event race with a concurrent `drain()`.
     ///
     /// @author kongweiguang
     fn send_event(&self, event: Event) {
@@ -189,9 +189,9 @@ const SEARCH_PROJECTION_MAX_LINE_ROWS: usize = 64;
 const SEARCH_PROJECTION_MAX_LINE_TEXT_BYTES: usize = 32 * 1024;
 const SEARCH_PROJECTION_MAX_LINE_CELL_SPANS: usize = 8192;
 
-/// 一条由多个 Alacritty 物理行组成的逻辑行及其搜索文本到 cell 的映射。
+/// A logical line composed of multiple Alacritty physical lines and its mapping from search text to cells.
 ///
-/// 行证据只在该逻辑行确有命中时从同一网格读取，避免未命中历史行产生第二份文本。
+/// Line evidence is read from the same grid only when the logical line actually matches, avoiding a second copy of text for non-matching history lines.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -201,7 +201,7 @@ struct SearchLogicalLine {
 }
 
 impl SearchLogicalLine {
-    /// 复用内部缓冲避免每行搜索重复堆分配；清空后保留容量。
+    /// Reuses the internal buffer to avoid repeated heap allocation per line search; keeps capacity after clearing.
     ///
     /// @author kongweiguang
     fn clear(&mut self) {
@@ -209,7 +209,7 @@ impl SearchLogicalLine {
         self.byte_cells.clear();
     }
 
-    /// 同步追加 matcher 文本及其 UTF-8 字节到真实终端 cell 的映射。
+    /// Synchronously appends matcher text and its UTF-8 bytes mapping to real terminal cells.
     ///
     /// @author kongweiguang
     fn push_char(&mut self, character: char, point: TerminalPoint, width: u16) {
@@ -221,7 +221,7 @@ impl SearchLogicalLine {
         );
     }
 
-    /// 将非空正则字节范围投影到首尾 cell，终点保持跨物理行的 end-exclusive 坐标。
+    /// Projects a non-empty regex byte range to first/last cells, with the end keeping an end-exclusive coordinate across physical lines.
     ///
     /// @author kongweiguang
     fn project_range(&self, range: Range<usize>, columns: u16) -> Option<Range<TerminalPoint>> {
@@ -236,7 +236,7 @@ impl SearchLogicalLine {
     }
 }
 
-/// 聚合并行搜索扫描期间的共享状态，避免 `flush_search_logical_line` 参数膨胀。
+/// Aggregates shared state during parallel search scanning, avoiding parameter bloat in `flush_search_logical_line`.
 struct SearchScanState<'a> {
     regex: &'a regex::Regex,
     max_matches: usize,
@@ -247,7 +247,7 @@ struct SearchScanState<'a> {
     truncated: bool,
 }
 
-/// 聚合所有已提交逻辑行的硬预算；完整搜索仍受请求的 max_matches 控制。
+/// Hard budget aggregating all committed logical lines; full search is still controlled by the requested max_matches.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -259,7 +259,7 @@ struct SearchProjectionBudget {
 }
 
 impl SearchProjectionBudget {
-    /// 预算耗尽后停止重建后续命中行证据，但继续完成搜索结果本身。
+    /// After the budget is exhausted, stops rebuilding evidence for subsequent matching lines, but continues completing the search result itself.
     ///
     /// @author kongweiguang
     fn has_capacity(&self) -> bool {
@@ -270,7 +270,7 @@ impl SearchProjectionBudget {
     }
 }
 
-/// 仅保留命中逻辑行的共享证据，并同时限制行数、文本、span 和命中引用总量。
+/// Keeps only shared evidence for matching logical lines, and simultaneously limits total lines, text, spans, and match references.
 ///
 /// @author kongweiguang
 fn append_search_projection_line(
@@ -318,7 +318,7 @@ fn append_search_projection_line(
     })
 }
 
-/// 把一个完整逻辑行的命中映射为终端坐标，并只在确有额外命中时标记截断。
+/// Maps matches of one complete logical line to terminal coordinates, and marks truncation only when there are additional matches.
 ///
 /// @author kongweiguang
 fn collect_logical_line_matches(
@@ -343,7 +343,7 @@ fn collect_logical_line_matches(
     }
 }
 
-/// Alacritty 需要的轻量尺寸实现；像素尺寸归 renderer/PTy，不进入仿真网格。
+/// Lightweight size implementation required by Alacritty; pixel size belongs to the renderer/PTy and does not enter the emulation grid.
 #[derive(Clone, Copy)]
 struct GridDimensions {
     columns: usize,
@@ -351,21 +351,21 @@ struct GridDimensions {
 }
 
 impl Dimensions for GridDimensions {
-    /// 把可见屏幕作为仿真器的 total lines，历史由 Alacritty scrollback 单独管理。
+    /// Treats the visible screen as the emulator total lines; history is managed separately by Alacritty scrollback.
     ///
     /// @author kongweiguang
     fn total_lines(&self) -> usize {
         self.rows
     }
 
-    /// 返回当前可见行数，避免尺寸由外部可变 renderer 状态决定。
+    /// Returns the current visible row count, avoiding the size being determined by external mutable renderer state.
     ///
     /// @author kongweiguang
     fn screen_lines(&self) -> usize {
         self.rows
     }
 
-    /// 返回当前列数，保证 Parser 写入与 PTY resize 使用同一个网格维度。
+    /// Returns the current column count, ensuring Parser writes and PTY resize use the same grid dimension.
     ///
     /// @author kongweiguang
     fn columns(&self) -> usize {
@@ -373,20 +373,20 @@ impl Dimensions for GridDimensions {
     }
 }
 
-/// 单次 revision 的损伤记录；全屏损伤复用共享枚举变体，避免重复分配行号 Vec。
+/// Damage record for a single revision; full-screen damage reuses a shared enum variant, avoiding a duplicated row-number Vec.
 enum DamageEntry {
     Full,
     Rows(Vec<u16>),
 }
 
-/// 缓存与 `rows` 一致的完整快照元数据和 `Arc` 切片，供稳态读取零分配短路复用。
+/// Caches complete snapshot metadata matching `rows` and `Arc` slices, for zero-allocation short-circuit reuse on steady-state reads.
 struct CachedSnapshot {
     rows: Arc<[TerminalRow]>,
     prompt_markers: Arc<[TerminalPromptMarker]>,
     snapshot: RenderSnapshot,
 }
 
-/// Alacritty terminal state 与其持久 VT parser；不持有 GPUI、PTY 或网络对象。
+/// Alacritty terminal state and its persistent VT parser; holds no GPUI, PTY, or network objects.
 ///
 /// @author kongweiguang
 pub struct TerminalEngine {
@@ -399,50 +399,50 @@ pub struct TerminalEngine {
     scrollback_limit: usize,
     resize_policy: TerminalResizePolicy,
     revision: u64,
-    /// 最近一次可能改变 absolute grid 行坐标的全局 revision；viewport 与 selection 变更不推进此水位。
+    /// The last global revision that may have changed absolute grid row coordinates; viewport and selection changes do not advance this watermark.
     last_grid_revision: OutputRevision,
-    /// 当前坐标空间代次；与 Term 的代次分离，以便同 session 重连后仍能拒绝旧快照。
+    /// Current coordinate-space epoch; separate from the Term epoch so old snapshots can still be rejected after reconnecting the same session.
     grid_epoch: u64,
-    /// 上次同步的 Alacritty 坐标空间代次，用于合并一次 VT chunk 内的多次拓扑变化。
+    /// Last synced Alacritty coordinate-space epoch, used to merge multiple topology changes within one VT chunk.
     observed_term_grid_epoch: u64,
     damage_history: VecDeque<(u64, DamageEntry)>,
-    /// 缓存当前视口全行号与空行号切片，使 `None` 与无变化快照零分配返回。
+    /// Caches the current viewport all-row-number and blank-row-number slices, so `None` and no-change snapshots return with zero allocation.
     full_dirty_rows: Arc<[u16]>,
     empty_dirty_rows: Arc<[u16]>,
-    /// 缓存当前 viewport 各行已合并的 runs；快照仍返回完整行表，但干净行复用 Arc。
+    /// Caches the merged runs of each current viewport row; the snapshot still returns the full row table, but clean rows reuse Arc.
     render_row_cache: Vec<Option<CachedRenderRow>>,
-    /// 当所有 `render_row_cache` 槽位均有效且与 `cached_display_offset` 对齐时跳过整屏扫描。
+    /// Skips the full-screen scan when all `render_row_cache` slots are valid and aligned with `cached_display_offset`.
     rows_clean: bool,
     cached_display_offset: usize,
-    /// 仅在 palette/OSC 颜色变更后重算 `term.colors()` 269 项覆盖表。
+    /// Recomputes the `term.colors()` 269-entry override table only after a palette/OSC color change.
     cached_effective_palette: Option<TerminalPalette>,
-    /// 标记 prompt_markers 是否需要按当前 grid 上下界重新投影。
+    /// Marks whether prompt_markers need reprojection against the current grid bounds.
     prompt_markers_dirty: bool,
-    /// 最近一次构建的完整快照，供 `revision`/`display_offset`/`selection`/`modes`/`cursor` 未变时零分配复用。
+    /// The last built complete snapshot, for zero-allocation reuse when `revision`/`display_offset`/`selection`/`modes`/`cursor` are unchanged.
     cached_snapshot: Option<CachedSnapshot>,
-    /// 备用屏与主屏可能复用相同行号，切换时必须避免命中另一屏的行缓存。
+    /// Alternate and primary screens may reuse the same row numbers; on switch, row cache hits from the other screen must be avoided.
     alternate_screen: bool,
     palette: TerminalPalette,
     title: Option<Arc<str>>,
     current_working_directory: Option<Arc<str>>,
     selection: Option<TerminalSelection>,
-    /// 记录本引擎见过的最大 gesture id；手势 id 由 UI 全局递增，禁止旧事件倒退重建 anchor。
+    /// Records the largest gesture id this engine has seen; gesture ids increase globally in the UI, so old events must not regress and rebuild the anchor.
     selection_gesture_id: Option<u64>,
-    /// resize 或普通选择操作会结束当前 id，但保留它作为迟到 UI 事件的拒绝水位。
+    /// Resize or an ordinary selection operation ends the current id, but keeps it as the rejection watermark for late UI events.
     selection_gesture_ended: bool,
-    /// 记录活动拖选锚点的坐标与滚动水位，用于校验零宽回拖时锚点是否仍留在有效历史中。
+    /// Records the active drag-selection anchor's coordinates and scroll watermark, used to check whether the anchor is still in valid history on a zero-width drag back.
     selection_gesture_anchor: Option<SelectionGestureAnchor>,
-    /// 所有 VT 消费者共享同一有界输入，避免解析器累积未闭合的 OSC。
+    /// All VT consumers share the same bounded input, avoiding the parser accumulating an unclosed OSC.
     osc_filter: OscInputFilter,
     shell_integration_scanner: Osc133Scanner,
-    /// 仅保存可映射的主屏命令块，行坐标采用 origin 平移前的稳定值。
+    /// Stores only mappable primary-screen command blocks; row coordinates use stable values before origin translation.
     prompt_history: PromptHistory,
     output_capture: OutputCapture,
     last_completed_capture: Option<TranscriptCaptureId>,
     cursor_style_tracker: CursorStyleTracker,
 }
 
-/// 活动拖选锚点在建立时的网格坐标与滚动水位；全屏滚动可映射，拓扑变化与历史裁剪则拒绝续接。
+/// The active drag-selection anchor's grid coordinates and scroll watermark at creation; full-screen scroll is mappable, while topology changes and history trimming reject continuation.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -453,7 +453,7 @@ struct SelectionGestureAnchor {
     grid_epoch: u64,
 }
 
-/// Parser 输入后需要由应用 runtime 写回 PTY 的响应与 UI 可观察事件。
+/// Responses that need to be written back to the PTY by the application runtime after Parser input, and UI-observable events.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -462,19 +462,19 @@ pub struct TerminalOutput {
     pub title_changed: Option<Option<Arc<str>>>,
     pub bell_count: usize,
     pub close_requested: bool,
-    /// 需宿主策略层处理后再回复 parser 的操作，不在引擎内访问剪贴板或窗口系统。
+    /// Operations that need the host policy layer before replying to the parser; the engine does not access the clipboard or window system.
     pub host_events: Vec<TerminalHostEvent>,
-    /// 仅包含本次输入字节中真实解析到的 OSC 133 标记。
+    /// Contains only OSC 133 markers actually parsed from this input byte batch.
     pub shell_integration: Vec<ShellIntegrationMarker>,
-    /// Shell marker 与文本转录变化按输入字节顺序排列；adapter 应只消费此有序事件流。
+    /// Shell markers and text transcript changes are ordered by input byte order; the adapter should consume only this ordered event stream.
     pub events: Vec<TerminalOutputEvent>,
 }
 
-/// VT parser 请求的宿主操作；保留 formatter 让 adapter 生成准确 OSC/CSI 响应。
+/// Host operations requested by the VT parser; keeps the formatter for the adapter to generate accurate OSC/CSI responses.
 ///
 /// @author kongweiguang
 pub enum TerminalHostEvent {
-    /// 由 PTY 提供的文本，宿主应自行决定是否显示通知。
+    /// Text provided by the PTY; the host decides whether to show a notification.
     DesktopNotification {
         title: Option<String>,
         body: String,
@@ -496,7 +496,7 @@ pub enum TerminalHostEvent {
     },
 }
 
-/// 保留单行网格映射和已冻结 runs，使快照创建跳过未变化行的字符串与 span 分配。
+/// Keeps single-row grid mapping and frozen runs, so snapshot creation skips string and span allocation for unchanged rows.
 #[derive(Clone)]
 struct CachedRenderRow {
     absolute_line: i64,
@@ -504,7 +504,7 @@ struct CachedRenderRow {
     runs: Arc<[TerminalRun]>,
 }
 
-/// 一行内同 style 与 link 的连续可绘制 cell 段。
+/// A contiguous segment of drawable cells within a row sharing style and link.
 struct RunBuilder {
     start_column: u16,
     end_column: u16,
@@ -515,7 +515,7 @@ struct RunBuilder {
 }
 
 impl TerminalEngine {
-    /// 在启动 PTY 前校验列行和 scrollback 预算，防止不可信 resize 先触发系统资源分配。
+    /// Validates column/row and scrollback budgets before starting the PTY, preventing an untrusted resize from triggering system resource allocation first.
     ///
     /// @author kongweiguang
     pub fn validate_size(
@@ -525,7 +525,7 @@ impl TerminalEngine {
         checked_scrollback(size, limits).map(|_| ())
     }
 
-    /// 校验容量后创建 generic 网格，维持所有既有调用的默认 row-growth 语义。
+    /// Creates a generic grid after validating capacity, maintaining the default row-growth semantics of all existing calls.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -536,7 +536,7 @@ impl TerminalEngine {
         Self::new_with_resize_policy(session_id, size, limits, TerminalResizePolicy::Generic)
     }
 
-    /// 按已验证的 transport 能力创建网格，不在纯终端层猜测 OS 或目标类型。
+    /// Creates the grid according to the validated transport capability, without guessing OS or target type in the pure terminal layer.
     ///
     /// @author kongweiguang
     pub fn new_with_resize_policy(
@@ -598,11 +598,11 @@ impl TerminalEngine {
         })
     }
 
-    /// 同 PTY 的 OSC7 只更新目录元数据，不能认证发送者是 shell 或扩大文件访问的 host 权限。
-    /// 任意非空 VT chunk 都可能移动行坐标，因此推进 grid watermark；零字节观察不使坐标失效。
-    /// 不按 chunk 末态过滤备用屏，避免真实 prompt 与屏幕切换同块时丢目录；OSC133 仍保留精确 offset。
+    /// OSC7 on the same PTY only updates directory metadata; it cannot authenticate the sender as a shell or expand the host permission for file access.
+    /// Any non-empty VT chunk may move row coordinates, so advance the grid watermark; a zero-byte observation does not invalidate coordinates.
+    /// Does not filter the alternate screen by chunk end state, avoiding losing the directory when a real prompt and screen switch are in the same chunk; OSC133 still keeps an exact offset.
     ///
-    /// 未受信任 OSC 在到达任一 VTE 解析器前完成受界过滤；事件偏移基于同一过滤流。
+    /// Untrusted OSC is bounded-filtered before reaching any VTE parser; event offsets are based on the same filtered stream.
     ///
     /// @author kongweiguang
     pub fn process_output(&mut self, bytes: &[u8]) -> TerminalOutput {
@@ -676,14 +676,14 @@ impl TerminalEngine {
         self.cached_effective_palette = None;
         self.prompt_markers_dirty = true;
         self.revision = self.revision.wrapping_add(1);
-        // 任意非空 VT 输入都可能换行、滚屏或切换网格，保守地使旧行坐标失效。
+        // Any non-empty VT input may wrap, scroll, or switch the grid, so conservatively invalidate old row coordinates.
         self.last_grid_revision = self.revision;
         self.collect_damage();
         self.capture_output_segments(bytes, &scanned_markers, &mut output);
         output
     }
 
-    /// 在每个扫描边界消费 VT 回调，使通知和宿主事件保持 PTY 字节顺序。
+    /// Consumes VT callbacks at each scan boundary, keeping notifications and host events in PTY byte order.
     ///
     /// @author kongweiguang
     fn drain_host_events(&mut self, output: &mut TerminalOutput) {
@@ -752,7 +752,7 @@ impl TerminalEngine {
         }
     }
 
-    /// 让 transcript capture 与 OSC marker 共用同一 wire 顺序，避免同块 C/D 的 block-ID 错配。
+    /// Makes transcript capture and OSC markers share the same wire order, avoiding block-ID mismatch for C/D in the same chunk.
     ///
     /// @author kongweiguang
     fn capture_output_segments(
@@ -804,7 +804,7 @@ impl TerminalEngine {
         }
     }
 
-    /// 在标记完成的真实 VT 位置记录命令块；备用屏和缺少 prompt 的边界不猜测关联。
+    /// Records a command block at the real VT position where the marker completes; alternate screens and boundaries missing a prompt do not guess an association.
     ///
     /// @author kongweiguang
     fn record_prompt_marker(&mut self, marker: ShellIntegrationMarker) {
@@ -820,7 +820,7 @@ impl TerminalEngine {
         self.prompt_markers_dirty = true;
     }
 
-    /// 历史满后 origin 继续递增，只有仍在网格内的 prompt 才能用于跳转。
+    /// Origin keeps increasing after history is full; only prompts still in the grid can be used for jumping.
     ///
     /// @author kongweiguang
     fn prune_prompt_history(&mut self) {
@@ -832,7 +832,7 @@ impl TerminalEngine {
         );
     }
 
-    /// 将已验证的稳定行转换到当前网格，避免把历史裁剪后的旧坐标暴露给界面。
+    /// Converts verified stable lines to the current grid, avoiding exposing old coordinates after history trimming to the UI.
     ///
     /// @author kongweiguang
     fn prompt_markers(&self) -> Vec<TerminalPromptMarker> {
@@ -844,7 +844,7 @@ impl TerminalEngine {
         )
     }
 
-    /// 从当前视口顶端向历史方向寻找最近的可滚动 prompt，返回绝对 offset。
+    /// Searches from the current viewport top toward history for the nearest scrollable prompt, returning an absolute offset.
     ///
     /// @author kongweiguang
     pub fn previous_prompt_scroll_offset(&self) -> Option<usize> {
@@ -856,7 +856,7 @@ impl TerminalEngine {
             .min()
     }
 
-    /// 从当前视口顶端向实时屏幕寻找下一个 prompt；没有更近目标时回到底端。
+    /// Searches from the current viewport top toward the live screen for the next prompt; returns to the bottom when there is no nearer target.
     ///
     /// @author kongweiguang
     pub fn next_prompt_scroll_offset(&self) -> Option<usize> {
@@ -872,7 +872,7 @@ impl TerminalEngine {
             .or(Some(0))
     }
 
-    /// 优先复用最近完整转录，读取预算只截取 UTF-8 前缀，不把活动或断开的命令当作完成。
+    /// Prefers reusing the most recent complete transcript; the read budget only takes a UTF-8 prefix, not treating active or disconnected commands as complete.
     ///
     /// @author kongweiguang
     pub fn last_command_output(&self, max_bytes: usize) -> Option<String> {
@@ -883,13 +883,13 @@ impl TerminalEngine {
             .map(|snapshot| snapshot.text.to_string())
     }
 
-    /// 清空活动屏幕和主屏历史但保留 parser、会话及转录句柄；所有旧网格坐标立即失效。
+    /// Clears the active screen and primary-screen history while keeping the parser, session, and transcript handles; all old grid coordinates are immediately invalidated.
     ///
     /// @author kongweiguang
     pub fn clear_history(&mut self) {
         if self.term.mode().contains(TermMode::ALT_SCREEN) {
-            // Alacritty 只暴露活动 grid；暂时缩小历史容量可安全清理隐藏的主屏，
-            // 不切换屏幕或改写其已保存光标。set_options 只额外产生标题事件。
+            // Alacritty only exposes the active grid; temporarily shrinking history capacity can safely clear the hidden primary screen,
+            // without switching screens or rewriting its saved cursor. set_options only additionally produces a title event.
             let pending = self.event_proxy.drain();
             self.term.set_options(Config {
                 scrolling_history: 0,
@@ -920,7 +920,7 @@ impl TerminalEngine {
         self.term.reset_damage();
     }
 
-    /// 查询当前 engine 保留的 command transcript；字节上限在 UTF-8 边界处裁剪。
+    /// Queries the command transcript retained by the current engine; the byte limit is trimmed at a UTF-8 boundary.
     ///
     /// @author kongweiguang
     pub fn transcript_snapshot(
@@ -931,7 +931,7 @@ impl TerminalEngine {
         self.output_capture.snapshot(capture_id, max_bytes)
     }
 
-    /// session EOF、显式 close 或 disconnect 时终止活动转录，不伪造 OSC 133 D。
+    /// Terminates the active transcript on session EOF, explicit close, or disconnect, without faking OSC 133 D.
     ///
     /// @author kongweiguang
     pub fn invalidate_active_transcript(
@@ -941,7 +941,7 @@ impl TerminalEngine {
         self.output_capture.invalidate_active(reason)
     }
 
-    /// 校验 cell budget 后按 transport 契约 resize；结束拖选并推进 grid watermark 以拒绝旧快照坐标。
+    /// Resizes per the transport contract after validating the cell budget; ends drag selection and advances the grid watermark to reject old snapshot coordinates.
     ///
     /// @author kongweiguang
     pub fn resize(&mut self, size: TerminalSize) -> Result<(), TerminalEngineError> {
@@ -978,7 +978,7 @@ impl TerminalEngine {
         Ok(())
     }
 
-    /// 在同一 session 原位重连时重置 VT 状态并推进坐标水位，既有 view/watch 可继续观察新代输出。
+    /// Reconnecting in place within the same session resets the VT state and advances the coordinate watermark, so existing view/watch can keep observing the new epoch output.
     ///
     /// @author kongweiguang
     pub fn reset_for_reconnect(&mut self) -> Result<(), TerminalEngineError> {
@@ -1009,8 +1009,8 @@ impl TerminalEngine {
         Ok(())
     }
 
-    /// 更新 Alacritty 的 viewport offset；位移到达边界时仍推进 revision 以保持显式滚动回执契约，
-    /// 但保留行缓存与 `cached_rows` 避免无意义的全屏重建。
+    /// Updates the Alacritty viewport offset; reaching the boundary still advances revision to keep the explicit scroll receipt contract,
+    /// but keeps the row cache and `cached_rows` to avoid a meaningless full-screen rebuild.
     ///
     /// @author kongweiguang
     pub fn scroll(&mut self, lines: i32) {
@@ -1027,10 +1027,10 @@ impl TerminalEngine {
         self.term.reset_damage();
     }
 
-    /// 按绝对 scrollback offset 跳转，并把写 viewport 的权限留给显式滚动命令。
+    /// Jumps by absolute scrollback offset, leaving write-viewport permission to the explicit scroll command.
     ///
-    /// offset 按 Alacritty 当前活动 grid 的 history 上限裁剪；相同位置不制造多余 revision，
-    /// 这样只读快照不会在 UI 刷新时覆盖滚轮或跳转结果。
+    /// The offset is clamped by the history limit of the Alacritty current active grid; the same position does not create an extra revision,
+    /// so read-only snapshots do not override wheel or jump results during UI refresh.
     ///
     /// @author kongweiguang
     pub fn scroll_to_offset(&mut self, offset: usize) {
@@ -1055,7 +1055,7 @@ impl TerminalEngine {
         self.term.reset_damage();
     }
 
-    /// 执行纯视口滚动并同步推进同代搜索结果的投影代次；类型边界保证只有纯滚动能对齐该代次。
+    /// Performs a pure viewport scroll and advances the projection epoch of same-epoch search results; the type boundary ensures only pure scrolls align that epoch.
     ///
     /// @author kongweiguang
     pub fn scroll_to_offset_preserving_search_projection(
@@ -1074,10 +1074,10 @@ impl TerminalEngine {
         }
     }
 
-    /// 用仿真器选择模型保存 typed 坐标，保证复制按 wrap 与宽字符规则生成；普通点击会替换旧选择并结束当前 token。
+    /// Saves typed coordinates with the emulator selection model, ensuring copy follows wrap and wide-character rules; an ordinary click replaces the old selection and ends the current token.
     ///
-    /// `TerminalSelection` 的 `start`/`end` 均为包含式单元格坐标，调用 Alacritty `include_all`
-    /// 统一对齐两端 `Side`，保证反向字符选区与四向矩形选区均完整包含首尾字符。
+    /// `TerminalSelection` `start`/`end` are inclusive cell coordinates; calls Alacritty `include_all`
+    /// to align both ends `Side`, ensuring reverse character selections and four-direction rectangle selections fully include the first and last characters.
     ///
     /// @author kongweiguang
     pub fn set_selection(&mut self, selection: Option<TerminalSelection>) {
@@ -1099,7 +1099,7 @@ impl TerminalEngine {
         self.record_full_damage();
     }
 
-    /// 兼容旧调用方的拖选入口；没有快照版本时保留既有的坐标契约。
+    /// Legacy drag-selection entry for old callers; keeps the existing coordinate contract when there is no snapshot version.
     ///
     /// @author kongweiguang
     pub fn update_selection_gesture(
@@ -1110,10 +1110,10 @@ impl TerminalEngine {
         self.update_selection_gesture_at_revision(gesture_id, selection, None)
     }
 
-    /// 将 Canvas 快照点按 Alacritty 的累计全屏滚动量映射到当前网格，并用精确行证据拒绝错选新内容。
+    /// Maps a Canvas snapshot point to the current grid by Alacritty's cumulative full-screen scroll amount, and rejects wrong selection of new content with exact line evidence.
     ///
-    /// 尺寸或坐标代次变化代表无法保持的拓扑；裁剪越界和行内容变化也拒绝，不把旧点夹到另一行。
-    /// 新手势只支持同一快照行上的起始范围；UI 的 MouseDown 以同点 anchor 开始，后续 Move 可跨行。
+    /// A size or coordinate-epoch change represents topology that cannot be preserved; trimming out of range and line content changes are also rejected, not clamping old points to another row.
+    /// A new gesture only supports a start range on the same snapshot row; UI MouseDown starts with a same-point anchor, and subsequent Move can cross rows.
     ///
     /// @author kongweiguang
     pub fn update_selection_gesture_in_viewport(
@@ -1127,7 +1127,7 @@ impl TerminalEngine {
         };
         if viewport.size != self.size || viewport.grid_epoch != self.grid_epoch {
             if starts_new_gesture {
-                // 消耗过期坐标下的新 token，防止迟到 Move 在刷新后重建错误 anchor。
+                // Consumes a new token under stale coordinates, preventing a late Move from rebuilding a wrong anchor after refresh.
                 self.tombstone_selection_gesture(gesture_id);
             }
             return false;
@@ -1140,7 +1140,7 @@ impl TerminalEngine {
             return false;
         };
         let start = if starts_new_gesture {
-            // 当前 viewport 只携带 endpoint 行证据；MouseDown 的起止点必须位于同一原始快照行。
+            // The current viewport carries only endpoint line evidence; the MouseDown start and end points must be on the same original snapshot row.
             if selection.start.line != selection.end.line {
                 self.tombstone_selection_gesture(gesture_id);
                 return false;
@@ -1151,7 +1151,7 @@ impl TerminalEngine {
             };
             start
         } else {
-            // Move/End 的 start 仍是首次快照坐标；活动 anchor 已由 Alacritty 随输出移动。
+            // The Move/End start is still the first snapshot coordinate; the active anchor has already been moved by Alacritty with output.
             selection.start
         };
         let mapped = TerminalSelection {
@@ -1162,10 +1162,10 @@ impl TerminalEngine {
         self.update_selection_gesture_with_side(gesture_id, mapped, None, viewport.endpoint_side)
     }
 
-    /// 仅在创建新 anchor 时校验快照是否跨过网格坐标变更水位；选择和 viewport 更新不使绝对坐标失效。
+    /// Checks whether the snapshot crossed the grid coordinate change watermark only when creating a new anchor; selection and viewport updates do not invalidate absolute coordinates.
     ///
-    /// 新的全局递增 token 建立一次选择，同 token 后续坐标只推进原 Alacritty anchor；过期起点会留下
-    /// ended tombstone，避免同 token 的迟到 Move 绕过校验。字符拖选的同点起始仍保留空 anchor。
+    /// A new globally increasing token establishes one selection; subsequent coordinates with the same token only advance the original Alacritty anchor; a stale start leaves an
+    /// ended tombstone, preventing a late Move with the same token from bypassing validation. A same-point start for character drag selection still keeps an empty anchor.
     ///
     /// @author kongweiguang
     pub fn update_selection_gesture_at_revision(
@@ -1177,10 +1177,10 @@ impl TerminalEngine {
         self.update_selection_gesture_with_side(gesture_id, selection, expected_revision, None)
     }
 
-    /// 统一处理带子格 `Side`（来自 Canvas 真实鼠标）与无 `Side`（包含式旧路径）的拖选手势状态机。
+    /// Uniformly handles the drag-selection state machine with sub-cell `Side` (from real Canvas mouse) and without `Side` (inclusive legacy path).
     ///
-    /// Canvas 路径把真实半格左右边界交给 Alacritty 原生 `Selection`，支持正反向、单字符与四向矩形
-    /// 且允许拖回锚点再反向越过；旧路径通过 `include_all` 保持两端包含语义而不丢首尾字符。
+    /// The Canvas path hands real half-cell left/right boundaries to the native Alacritty `Selection`, supporting forward/reverse, single character, and four-direction rectangles
+    /// and allowing drag back to the anchor and reverse past it; the legacy path uses `include_all` to keep both ends inclusive without losing the first or last character.
     ///
     /// @author kongweiguang
     fn update_selection_gesture_with_side(
@@ -1197,24 +1197,24 @@ impl TerminalEngine {
             if expected_revision
                 .is_some_and(|expected| !self.is_grid_coordinate_revision_valid(expected))
             {
-                // UI 坐标已来自旧网格；保留已确认选区，并消耗该递增 token，拒绝其迟到 Move。
+                // The UI coordinate already comes from an old grid; keeps the confirmed selection and consumes this increasing token, rejecting its late Move.
                 self.tombstone_selection_gesture(gesture_id);
                 return false;
             }
 
-            // 普通 setter 会结束上一个 token；下面显式安装递增的新 id 作为当前手势。
+            // An ordinary setter ends the previous token; below, an increasing new id is explicitly installed as the current gesture.
             self.set_selection(Some(selection));
             if selection.start == selection.end {
                 if let Some(side) = endpoint_side {
-                    // Canvas 指针按下时以真实半格 Side 建立原生 Alacritty 锚点：Simple/Block
-                    // 为零宽度锚点，Semantic/Lines 立即扩展为词/行，并随后续滚屏自动旋转。
+                    // A Canvas pointer press establishes a native Alacritty anchor with a real half-cell Side: Simple/Block
+                    // are zero-width anchors, Semantic/Lines immediately expand to word/line, and rotate automatically with subsequent scrolling.
                     self.term.selection = Some(Selection::new(
                         alacritty_selection_type(selection.kind),
                         point(selection.start),
                         alacritty_side(side),
                     ));
                 } else if selection.kind == TerminalSelectionKind::Character {
-                    // 无半格信息的旧入口在 Character 同点 press 时保留空锚点，避免单击选出 1 字符。
+                    // The legacy entry without half-cell info keeps an empty anchor on a same-point Character press, avoiding a single click selecting 1 character.
                     self.term.selection = Some(Selection::new(
                         SelectionType::Simple,
                         point(selection.start),
@@ -1235,7 +1235,7 @@ impl TerminalEngine {
         }
 
         let Some(active_ref) = self.term.selection.as_ref() else {
-            // Alacritty 已因滚屏旋转清除选择，保留当前 token 作为 tombstone，禁止后续 move 重建锚点。
+            // Alacritty has already cleared the selection due to scroll rotation; keep the current token as a tombstone, forbidding subsequent move from rebuilding the anchor.
             self.clear_selection_for_tombstone(gesture_id);
             return false;
         };
@@ -1250,12 +1250,12 @@ impl TerminalEngine {
                     .selection_gesture_anchor
                     .is_some_and(|anchor| !self.selection_anchor_is_valid(anchor)))
         {
-            // 网格代次切换或零宽锚点越出滚动边界时结束 token，禁止用旧坐标系续接新端点。
+            // When the grid epoch switches or a zero-width anchor goes out of the scroll boundary, the token ends; continuing new endpoints with the old coordinate system is forbidden.
             self.clear_selection_for_tombstone(gesture_id);
             return false;
         }
         if !active_is_empty && !effective_range_exists {
-            // 非空选区失去有效范围说明两端都已越出 scrollback 裁剪边界；禁止复活旧手势。
+            // A non-empty selection losing a valid range means both ends are out of the scrollback trim boundary; reviving the old gesture is forbidden.
             self.clear_selection_for_tombstone(gesture_id);
             return false;
         }
@@ -1299,9 +1299,9 @@ impl TerminalEngine {
         true
     }
 
-    /// 用两代 full-screen scroll origin 之差映射行，再要求当前行仍与快照 witness 完全一致。
+    /// Maps rows by the difference of two full-screen scroll origins, then requires the current row to still exactly match the snapshot witness.
     ///
-    /// 不使用 history_size 推断滚动，因为历史满后它会饱和；映射越出当前 Grid 即视为已裁剪。
+    /// Does not infer scrolling from history_size, because it saturates when history is full; a mapping out of the current Grid is treated as trimmed.
     ///
     /// @author kongweiguang
     fn current_point_for_viewport(
@@ -1336,7 +1336,7 @@ impl TerminalEngine {
         })
     }
 
-    /// 直接构造行证据而跳过 `TerminalStyle` 与 `TerminalHyperlink` 分配，供选区校验与搜索共用。
+    /// Builds line evidence directly, skipping `TerminalStyle` and `TerminalHyperlink` allocation, shared by selection validation and search.
     ///
     /// @author kongweiguang
     fn witness_for_grid_row(&self, line: Line) -> Option<Arc<TerminalRowWitness>> {
@@ -1385,9 +1385,9 @@ impl TerminalEngine {
         }))
     }
 
-    /// 仅为命中逻辑行按 byte-cell 首尾补读完整物理行证据，复用与渲染相同的 cell 几何。
+    /// Reads full physical line evidence only for matching logical lines at byte-cell ends, reusing the same cell geometry as rendering.
     ///
-    /// 单行有严格行数、文本和 span 上限；未命中逻辑行不会创建额外行文本或坐标副本。
+    /// A single line has strict row, text, and span limits; non-matching logical lines do not create extra line text or coordinate copies.
     ///
     /// @author kongweiguang
     fn witnesses_for_search_logical_line(
@@ -1422,7 +1422,7 @@ impl TerminalEngine {
         Some(rows)
     }
 
-    /// 合并 Term 坐标 epoch；一次 parser.advance 的多次内部操作只需使旧坐标失效一次。
+    /// Merges Term coordinate epochs; multiple internal operations of one parser.advance only need to invalidate old coordinates once.
     ///
     /// @author kongweiguang
     fn sync_term_grid_epoch(&mut self) {
@@ -1435,7 +1435,7 @@ impl TerminalEngine {
         }
     }
 
-    /// 识别可开始的新单调 gesture token，并统一拒绝旧 token 与已结束 token 的迟到事件。
+    /// Recognizes a new monotonic gesture token that can start, and uniformly rejects late events for old tokens and ended tokens.
     ///
     /// @author kongweiguang
     fn selection_gesture_start_state(&self, gesture_id: u64) -> Option<bool> {
@@ -1448,7 +1448,7 @@ impl TerminalEngine {
         }
     }
 
-    /// 在拖选进入 tombstone 时同步清除选区并推进 revision/damage，避免快照缓存残留旧选区。
+    /// Clears the selection and advances revision/damage in sync when drag selection enters the tombstone, avoiding stale selection left in the snapshot cache.
     ///
     /// @author kongweiguang
     fn clear_selection_for_tombstone(&mut self, gesture_id: u64) {
@@ -1460,7 +1460,7 @@ impl TerminalEngine {
         self.tombstone_selection_gesture(gesture_id);
     }
 
-    /// 记录被尺寸或快照 revision 拒绝的新 token，避免其迟到 Move 绕过起点校验。
+    /// Records a new token rejected by size or snapshot revision, preventing its late Move from bypassing the start check.
     ///
     /// @author kongweiguang
     fn tombstone_selection_gesture(&mut self, gesture_id: u64) {
@@ -1469,11 +1469,11 @@ impl TerminalEngine {
         self.selection_gesture_anchor = None;
     }
 
-    /// 把建立手势时的锚点按当前累计滚屏量平移到最新网格，越界或跨代返回 None。
+    /// Translates the anchor at gesture creation to the latest grid by the current cumulative scroll amount; returns None on out of range or epoch change.
     ///
-    /// 全屏上滚通过累计 origin 平移旧行；历史容量饱和后若锚点越过 topmost，必须拒绝续接，
-    /// 因为 Alacritty 的 range 投影会把过期起点 clamp 到当前最老行。普通 append 不改变 epoch，
-    /// 因此仍可保留有效锚点并继续拖选。
+    /// Full-screen scroll-up translates old rows via cumulative origin; if the anchor goes past the topmost after history capacity saturates, continuation must be rejected,
+    /// because the Alacritty range projection clamps a stale start to the current oldest row. Ordinary append does not change the epoch,
+    /// so a valid anchor can still be kept and drag selection continued.
     ///
     /// @author kongweiguang
     fn current_anchor_point(&self, anchor: SelectionGestureAnchor) -> Option<TerminalPoint> {
@@ -1492,16 +1492,16 @@ impl TerminalEngine {
         })
     }
 
-    /// 验证零宽度拖选锚点仍位于同一网格代次与可读历史内。
+    /// Verifies a zero-width drag-selection anchor is still within the same grid epoch and readable history.
     ///
     /// @author kongweiguang
     fn selection_anchor_is_valid(&self, anchor: SelectionGestureAnchor) -> bool {
         self.current_anchor_point(anchor).is_some()
     }
 
-    /// 判断快照 revision 到当前状态之间是否没有网格坐标重排，允许中间仅发生 selection 或 viewport 变化。
+    /// Determines whether there is no grid coordinate rearrangement between the snapshot revision and the current state, allowing only selection or viewport changes in between.
     ///
-    /// 使用 wrapping 距离比较，和全局 revision 的回绕语义一致；有效区间两端都包含在内。
+    /// Uses wrapping distance comparison, consistent with the global revision wrap semantics; both ends of the valid interval are inclusive.
     ///
     /// @author kongweiguang
     fn is_grid_coordinate_revision_valid(&self, revision: OutputRevision) -> bool {
@@ -1510,10 +1510,10 @@ impl TerminalEngine {
         offset <= interval
     }
 
-    /// 依据 Alacritty 当前活动 grid 的真实 scrollback 与屏幕边界提交全选，不从 UI 快照反推坐标。
+    /// Commits select-all based on the real scrollback and screen boundaries of the Alacritty current active grid, not inferring coordinates from the UI snapshot.
     ///
-    /// 空且无历史的网格清除选择；alternate screen 只覆盖其活动网格，不把 primary 历史带入。
-    /// 端点使用 bottommost_line 而非 total_lines 推算，避免落到最后一行之后的无效网格行。
+    /// Clears the selection for an empty grid with no history; the alternate screen only covers its active grid, not bringing in primary history.
+    /// Endpoints use bottommost_line rather than total_lines, avoiding landing on an invalid grid row after the last line.
     ///
     /// @author kongweiguang
     pub fn select_all(&mut self) {
@@ -1542,14 +1542,14 @@ impl TerminalEngine {
         }));
     }
 
-    /// 返回已由 Alacritty 根据终端宽字符及软换行规则提取的选择文本。
+    /// Returns the selection text already extracted by Alacritty per terminal wide-character and soft-wrap rules.
     ///
     /// @author kongweiguang
     pub fn selected_text(&self) -> Option<String> {
         self.term.selection_to_string()
     }
 
-    /// 只读导出当前网格与 scrollback 文本，不修改用户当前选区；超出字节上限时保留最新尾部内容。
+    /// Read-only export of the current grid and scrollback text, without modifying the user's current selection; when exceeding the byte limit, keeps the latest tail.
     ///
     /// @author kongweiguang
     pub fn export_text(&self, max_bytes: usize) -> String {
@@ -1569,7 +1569,7 @@ impl TerminalEngine {
             alacritty_terminal::index::Point::new(top, Column(0)),
             alacritty_terminal::index::Point::new(bottom, self.term.last_column()),
         );
-        // 去掉屏幕底部未写入内容带来的连续空白行，同时保留正文内部空行。
+        // Strips consecutive blank lines caused by unwritten content at the bottom of the screen, while keeping internal blank lines.
         let trimmed = raw
             .lines()
             .rev()
@@ -1595,9 +1595,9 @@ impl TerminalEngine {
         trimmed[start..].to_owned()
     }
 
-    /// 仅当 `revision`、`display_offset`、`selection`、`modes` 或 `cursor` 相对已知状态有变化时生成快照。
+    /// Generates a snapshot only when `revision`, `display_offset`, `selection`, `modes`, or `cursor` differ from the known state.
     ///
-    /// 供无锁双缓冲发布者与轮询端在稳态直接短路，避免不必要的结构复制。
+    /// For the lock-free double-buffer publisher and poller to short-circuit directly in steady state, avoiding unnecessary structure copies.
     ///
     /// @author kongweiguang
     pub fn render_snapshot_if_changed(
@@ -1620,14 +1620,14 @@ impl TerminalEngine {
         }))
     }
 
-    /// 按当前引擎 viewport 生成增量快照；干净行直接复用 `Arc`，仅按损坏槽位重建可见行。
+    /// Generates an incremental snapshot from the current engine viewport; clean rows directly reuse `Arc`, rebuilding visible rows only by damaged slot.
     ///
-    /// 设计要点：
-    /// 1. 彻底移除 O(rows × cols) 的 `grid.display_iter()` 全网格遍历，仅对 `render_row_cache` 中
-    ///    缺失或 `absolute_line` 漂移的脏行做直接 `grid[Line]` 行索引重建。
-    /// 2. `cursor_cell` 通过 O(1) 网格下标直接读取，含宽字符尾部 spacer 回退到基字形。
-    /// 3. 当 `revision`/`display_offset`/`selection`/`modes`/`cursor` 未变时，直接复用缓存的
-    ///    `rows`、`prompt_markers`、`effective_palette` 与 `dirty_rows` 切片（零行级堆分配）。
+    /// Design points:
+    /// 1. Completely removes the O(rows x cols) full-grid traversal `grid.display_iter()`, rebuilding only dirty rows in `render_row_cache` that are
+    ///    missing or whose `absolute_line` drifted, via direct `grid[Line]` row indexing.
+    /// 2. `cursor_cell` reads via O(1) grid indexing, falling back to the base glyph for wide-character trailing spacers.
+    /// 3. When `revision`/`display_offset`/`selection`/`modes`/`cursor` are unchanged, directly reuses the cached
+    ///    `rows`, `prompt_markers`, `effective_palette`, and `dirty_rows` slices (zero row-level heap allocation).
     ///
     /// @author kongweiguang
     pub fn render_snapshot(&mut self, request: RenderSnapshotRequest) -> RenderSnapshot {
@@ -1682,7 +1682,7 @@ impl TerminalEngine {
         let history_size = grid.history_size();
         let scroll_origin = grid.scroll_origin();
 
-        // 稳态零重建快路径：全部视图元数据与行缓存均未变化时，直接克隆已冻结快照。
+        // Steady-state zero-rebuild fast path: when all view metadata and the row cache are unchanged, directly clone the frozen snapshot.
         if self.rows_clean
             && self.cached_display_offset == display_offset
             && !self.prompt_markers_dirty
@@ -1706,7 +1706,7 @@ impl TerminalEngine {
             return snapshot;
         }
 
-        // O(dirty_rows) 增量重建：仅扫描缓存失效或绝对行号漂移的视口行。
+        // O(dirty_rows) incremental rebuild: scans only viewport rows whose cache is invalid or whose absolute line number drifted.
         let offset = display_offset as i64;
         let mut any_row_rebuilt = false;
         let top = grid.topmost_line();
@@ -1810,7 +1810,7 @@ impl TerminalEngine {
         }
     }
 
-    /// 返回独立纯文本窗口，先限制行数再限制 UTF-8 字节并重算实际元数据。
+    /// Returns an independent plain-text window; limits row count first, then UTF-8 bytes, and recomputes actual metadata.
     ///
     /// @author kongweiguang
     pub fn plaintext_snapshot(&self, request: PlainTextSnapshotRequest) -> PlainTextSnapshot {
@@ -1893,7 +1893,7 @@ impl TerminalEngine {
         }
     }
 
-    /// 按 Alacritty 的 WRAPLINE 合并 bounded scrollback 逻辑行，再把命中还原为物理 cell 坐标。
+    /// Merges bounded scrollback logical lines per Alacritty WRAPLINE, then restores matches to physical cell coordinates.
     ///
     /// @author kongweiguang
     pub fn search(
@@ -1903,10 +1903,10 @@ impl TerminalEngine {
         self.search_cancellable(request, || false)
     }
 
-    /// 在有界 cell 扫描点检查取消信号；取消时丢弃中间命中，不伪装为完整搜索结果。
+    /// Checks the cancellation signal at bounded cell scan points; on cancellation discards intermediate matches, not disguising it as a complete search result.
     ///
-    /// 该核心层只依赖无副作用 predicate，调用方可桥接 CancellationToken 而不把 async runtime
-    /// 带入 VT engine；每个物理行及每 256 个 cell 检查一次，限制长历史扫描的取消延迟。
+    /// This core layer depends only on a side-effect-free predicate, so callers can bridge a CancellationToken without bringing the async runtime
+    /// into the VT engine; checked once per physical row and per 256 cells, bounding cancellation latency on long history scans.
     ///
     /// @author kongweiguang
     pub fn search_cancellable(
@@ -2049,7 +2049,7 @@ impl TerminalEngine {
         })
     }
 
-    /// 统一结算闭合逻辑行的匹配结果与有界行证据，消除主循环与尾行重复逻辑。
+    /// Uniformly settles matching results and bounded line evidence for closed logical lines, removing duplicated logic in the main loop and the tail line.
     ///
     /// @author kongweiguang
     fn flush_search_logical_line(
@@ -2081,21 +2081,21 @@ impl TerminalEngine {
         }
     }
 
-    /// 返回当前 revision，供应用 watch 合并终端更新。
+    /// Returns the current revision, for the application watch to merge terminal updates.
     ///
     /// @author kongweiguang
     pub const fn revision(&self) -> u64 {
         self.revision
     }
 
-    /// 返回已验证尺寸，供 PTY 与仿真器保持一致。
+    /// Returns the validated size, keeping the PTY and emulator consistent.
     ///
     /// @author kongweiguang
     pub const fn size(&self) -> TerminalSize {
         self.size
     }
 
-    /// 只读取当前可见 cursor 坐标；诊断不得调用会改变 viewport/cache/revision 的 render_snapshot。
+    /// Reads only the current visible cursor coordinates; diagnostics must not call render_snapshot, which changes viewport/cache/revision.
     ///
     /// @author kongweiguang
     pub fn diagnostic_cursor_position(&self) -> (u16, u16) {
@@ -2110,7 +2110,7 @@ impl TerminalEngine {
         (row, column)
     }
 
-    /// 暴露仿真器协商后的键鼠模式，让应用编码输入时不重复解析协议状态。
+    /// Exposes the emulator-negotiated keyboard/mouse modes, so the application does not reparse protocol state when encoding input.
     ///
     /// @author kongweiguang
     pub fn input_modes(&self) -> TerminalModes {
@@ -2122,7 +2122,7 @@ impl TerminalEngine {
         )
     }
 
-    /// 更新同一份绘制与 OSC 查询颜色源；相同色盘同步保持 revision/damage 稳定，避免重复主题通知作废版本状态。
+    /// Updates the same color source used for drawing and OSC queries; syncing an identical palette keeps revision/damage stable, avoiding duplicate theme notifications invalidating version state.
     ///
     /// @author kongweiguang
     pub fn set_palette(&mut self, palette: TerminalPalette) {
@@ -2136,7 +2136,7 @@ impl TerminalEngine {
         self.record_full_damage();
     }
 
-    /// 按偏好设置调整 Alacritty 历史行数；实际裁剪会推进 grid watermark，清除重排缓存并刷新视口。
+    /// Adjusts Alacritty history line count per preference; actual trimming advances the grid watermark, clears the reordering cache, and refreshes the viewport.
     ///
     /// @author kongweiguang
     pub fn set_scrollback_limit(&mut self, requested: usize) -> usize {
@@ -2161,12 +2161,12 @@ impl TerminalEngine {
         actual
     }
 
-    /// 从用户主题 base palette 与 Alacritty 当前 OSC override 构造快照色盘，使绘制、查询和 reset 一致。
+    /// Builds the snapshot palette from the user theme base palette and Alacritty's current OSC overrides, keeping drawing, queries, and reset consistent.
     ///
     /// @author kongweiguang
     fn effective_palette(&self) -> TerminalPalette {
         let mut palette = self.palette;
-        // Alacritty 将颜色存入私有定长数组，只公开索引访问；按其公开 COUNT 常量逐项读取。
+        // Alacritty stores colors in a private fixed-size array and exposes only indexed access; reads each item by its public COUNT constant.
         for index in 0..alacritty_terminal::term::color::COUNT {
             if let Some(color) = self.term.colors()[index] {
                 palette.apply_named_override(index, TerminalRgb::new(color.r, color.g, color.b));
@@ -2175,7 +2175,7 @@ impl TerminalEngine {
         palette
     }
 
-    /// 汇总 Alacritty 自带 damage iterator；snapshot 的读取不会消费其它视图的 dirty 状态。
+    /// Aggregates Alacritty's built-in damage iterator; snapshot reads do not consume other views' dirty state.
     ///
     /// @author kongweiguang
     fn collect_damage(&mut self) {
@@ -2196,7 +2196,7 @@ impl TerminalEngine {
         self.term.reset_damage();
     }
 
-    /// 使 Alacritty 给出的当前 viewport 行失效；空操作会保留其它行 Arc 以减少分配。
+    /// Invalidates the current viewport rows given by Alacritty; a no-op preserves other row Arcs to reduce allocation.
     ///
     /// @author kongweiguang
     fn invalidate_render_rows(&mut self, rows: &[u16]) {
@@ -2211,7 +2211,7 @@ impl TerminalEngine {
         self.rows_clean = false;
     }
 
-    /// 清除所有 viewport 行缓存，用于滚动、尺寸和屏幕身份变化导致的整屏重映射。
+    /// Clears all viewport row caches, for full-screen remapping from scrolling, resizing, and screen identity changes.
     ///
     /// @author kongweiguang
     fn invalidate_all_render_rows(&mut self) {
@@ -2220,14 +2220,14 @@ impl TerminalEngine {
         self.cached_rows_invalidate();
     }
 
-    /// 仅清空已冻结快照指针，供行布局彻底变化（resize/scroll/clear）后强制重装行表。
+    /// Clears only the frozen snapshot pointer, for forcing a row table reload after a thorough row layout change (resize/scroll/clear).
     ///
     /// @author kongweiguang
     fn cached_rows_invalidate(&mut self) {
         self.cached_snapshot = None;
     }
 
-    /// 记录全屏损伤而不分配整屏行号 Vec。
+    /// Records full-screen damage without allocating a whole-screen row-number Vec.
     ///
     /// @author kongweiguang
     fn record_full_damage(&mut self) {
@@ -2238,7 +2238,7 @@ impl TerminalEngine {
         }
     }
 
-    /// 累积多个输出批次的行损伤，避免 watch 合并更新时漏掉之前的变化。
+    /// Accumulates row damage across multiple output batches, avoiding missing earlier changes when the watch merges updates.
     ///
     /// @author kongweiguang
     fn record_damage(&mut self, mut rows: Vec<u16>) {
@@ -2254,7 +2254,7 @@ impl TerminalEngine {
         }
     }
 
-    /// 汇总请求 revision 之后的 dirty rows；历史被裁掉或遇到全屏损伤时零分配返回 `full_dirty_rows`。
+    /// Aggregates dirty rows since the requested revision; returns `full_dirty_rows` with zero allocation when history was trimmed or full-screen damage occurred.
     ///
     /// @author kongweiguang
     fn dirty_since(&self, since_revision: Option<u64>) -> Arc<[u16]> {
@@ -2304,9 +2304,9 @@ impl TerminalEngine {
     }
 }
 
-/// 把每种尺寸限制先统一校验，并将 scrollback 裁到 cell budget 允许的最大值。
+/// Uniformly validates each size limit first, and trims scrollback to the maximum allowed by the cell budget.
 ///
-/// 显式拒绝零列或零行输入，确保即便外部绕过领域构造器也不会触发除以零 panic。
+/// Explicitly rejects zero-column or zero-row input, ensuring no divide-by-zero panic even if external callers bypass the domain constructor.
 ///
 /// @author kongweiguang
 fn checked_scrollback(
@@ -2334,7 +2334,7 @@ fn checked_scrollback(
     Ok(limits.max_scrollback_lines.min(history_budget))
 }
 
-/// 将领域的逻辑点转换成 Alacritty 有界整数网格点。
+/// Converts a domain logical point into a bounded Alacritty integer grid point.
 ///
 /// @author kongweiguang
 fn point(point: TerminalPoint) -> Point {
@@ -2344,7 +2344,7 @@ fn point(point: TerminalPoint) -> Point {
     )
 }
 
-/// 将领域选区类型映射到 Alacritty 原生选区类型，保持 setter 与手势路径一致。
+/// Maps domain selection types to native Alacritty selection types, keeping setter and gesture paths consistent.
 ///
 /// @author kongweiguang
 fn alacritty_selection_type(kind: TerminalSelectionKind) -> SelectionType {
@@ -2356,7 +2356,7 @@ fn alacritty_selection_type(kind: TerminalSelectionKind) -> SelectionType {
     }
 }
 
-/// 将领域水平半区映射到 Alacritty `Side`，保持鼠标命中边界与引擎语义一一对应。
+/// Maps the domain horizontal half-cell to Alacritty `Side`, keeping mouse hit boundaries one-to-one with engine semantics.
 ///
 /// @author kongweiguang
 fn alacritty_side(side: TerminalSelectionSide) -> Side {
@@ -2366,7 +2366,7 @@ fn alacritty_side(side: TerminalSelectionSide) -> Side {
     }
 }
 
-/// 从 UTF-8 边界保留文本尾部，使 MCP 字节预算不会生成无效 UTF-8。
+/// Keeps the text tail from a UTF-8 boundary, so the MCP byte budget does not produce invalid UTF-8.
 ///
 /// @author kongweiguang
 fn utf8_suffix(value: &str, max_bytes: usize) -> &str {
@@ -2380,7 +2380,7 @@ fn utf8_suffix(value: &str, max_bytes: usize) -> &str {
     &value[start..]
 }
 
-/// 保留默认色、特殊前景与调色索引的独立语义，避免 UI 颜色映射混淆终端协议值。
+/// Preserves the independent semantics of default color, special foreground, and palette index, avoiding UI color mapping confusing terminal protocol values.
 ///
 /// @author kongweiguang
 fn terminal_color(color: Color) -> TerminalColor {
@@ -2409,7 +2409,7 @@ fn terminal_color(color: Color) -> TerminalColor {
     }
 }
 
-/// 将终端 cell 的颜色与显示属性转换为可比较的 run style。
+/// Converts a terminal cell's color and display attributes into a comparable run style.
 ///
 /// @author kongweiguang
 fn cell_style(cell: &alacritty_terminal::term::cell::Cell) -> TerminalStyle {
@@ -2443,9 +2443,9 @@ fn cell_style(cell: &alacritty_terminal::term::cell::Cell) -> TerminalStyle {
     }
 }
 
-/// 从 VT cell 读取其已写入的 grapheme、样式与 Alacritty 宽字符标记供光标反色绘制。
+/// Reads the written grapheme, style, and Alacritty wide-character flags from the VT cell for reverse-video cursor drawing.
 ///
-/// 同时将 `WIDE_CHAR_SPACER` 与 `LEADING_WIDE_CHAR_SPACER` 视为占位空格，与 `push_cell_run` 语义一致。
+/// Also treats `WIDE_CHAR_SPACER` and `LEADING_WIDE_CHAR_SPACER` as placeholder spaces, consistent with `push_cell_run` semantics.
 ///
 /// @author kongweiguang
 fn cursor_cell_from_cell(
@@ -2472,7 +2472,7 @@ fn cursor_cell_from_cell(
     }
 }
 
-/// O(1) 通过网格行/列直接索引读取光标单元格；遇宽字符尾部 spacer 时回退到左侧基字形。
+/// Reads the cursor cell in O(1) via direct grid row/column indexing; falls back to the left base glyph when hitting a wide-character trailing spacer.
 ///
 /// @author kongweiguang
 fn read_cursor_cell(
@@ -2498,7 +2498,7 @@ fn read_cursor_cell(
     Some(cursor_cell_from_cell(cell, col as u16))
 }
 
-/// 直接按绝对行号重建单个脏视口行，避免触碰任何干净行的单元格。
+/// Rebuilds a single dirty viewport row directly by absolute line number, avoiding touching any clean row's cells.
 ///
 /// @author kongweiguang
 fn build_viewport_row(
@@ -2543,7 +2543,7 @@ fn build_viewport_row(
     }
 }
 
-/// 判断相邻 cell 的超链接与上一个 run 是否一致，避免同链接内每个字符都重复分配 `Arc<str>`。
+/// Determines whether adjacent cells' hyperlinks match the previous run, avoiding allocating an `Arc<str>` for every character in the same link.
 ///
 /// @author kongweiguang
 fn same_hyperlink(
@@ -2559,7 +2559,7 @@ fn same_hyperlink(
     }
 }
 
-/// 将相邻同样式的 cell 合并；宽字 spacer 只占列，不得进入软换行的逻辑文本。
+/// Merges adjacent same-style cells; wide-character spacers only occupy columns and must not enter the soft-wrapped logical text.
 ///
 /// @author kongweiguang
 fn push_cell_run(
@@ -2652,7 +2652,7 @@ fn freeze_runs(runs: Vec<RunBuilder>) -> Arc<[TerminalRun]> {
         .into()
 }
 
-/// 从 Alacritty mode bitset 暴露键盘、鼠标与屏幕状态给 UI 输入层。
+/// Exposes keyboard, mouse, and screen state from the Alacritty mode bitset to the UI input layer.
 ///
 /// @author kongweiguang
 fn snapshot_modes(mode: TermMode, conpty_mouse_recovery: bool, screen_epoch: u64) -> TerminalModes {
@@ -2695,7 +2695,7 @@ fn snapshot_modes(mode: TermMode, conpty_mouse_recovery: bool, screen_epoch: u64
     }
 }
 
-/// 移除右侧填充空格；保留内部空格供 MCP 与搜索使用。
+/// Strips trailing padding spaces on the right; keeps internal spaces for MCP and search.
 ///
 /// @author kongweiguang
 fn trim_line(line: &mut String) {

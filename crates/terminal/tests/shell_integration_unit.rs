@@ -1,4 +1,4 @@
-//! OSC 133/7 分块解析、目录校验与容量边界回归。
+//! OSC 133/7 chunked parsing, directory validation, and capacity boundary regression.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ mod shell_integration;
 
 use shell_integration::{Osc133Scanner, ShellIntegrationMarker};
 
-/// 将 scanner 的真实有序 offset 结果投影为断言使用的 marker 序列。
+/// Projects the scanner's real ordered offset results into the marker sequence used by assertions.
 ///
 /// @author kongweiguang
 fn markers(scanner: &mut Osc133Scanner, bytes: &[u8]) -> Vec<ShellIntegrationMarker> {
@@ -19,7 +19,7 @@ fn markers(scanner: &mut Osc133Scanner, bytes: &[u8]) -> Vec<ShellIntegrationMar
 }
 
 #[test]
-/// 验证 ESC/OSC/ST 与 BEL 被拆到多个 PTY 块时仍按 wire 顺序产生真实标记。
+/// Verifies ESC/OSC/ST and BEL split across multiple PTY chunks still produce real markers in wire order.
 ///
 /// @author kongweiguang
 fn parses_fragmented_osc133_markers() {
@@ -45,7 +45,7 @@ fn parses_fragmented_osc133_markers() {
 }
 
 #[test]
-/// 拒绝相似 OSC 编号；无效退出码仍保留 D 边界但投影为未知状态。
+/// Rejects similar OSC numbers; an invalid exit code still keeps the D boundary but projects to unknown state.
 ///
 /// @author kongweiguang
 fn ignores_non_133_and_invalid_exit_status() {
@@ -64,7 +64,7 @@ fn ignores_non_133_and_invalid_exit_status() {
 }
 
 #[test]
-/// 超长 OSC 不累积额外内存，结束符后解析器仍能识别后续合法事件。
+/// An overlong OSC does not accumulate extra memory; after the terminator the parser can still recognize subsequent valid events.
 ///
 /// @author kongweiguang
 fn discards_oversized_osc_and_recovers() {
@@ -78,7 +78,7 @@ fn discards_oversized_osc_and_recovers() {
     );
 }
 
-/// 验证完整 OSC 的排他 end offset 指向真实 chunk 位置，包括前一块开始的分片序列。
+/// Verifies the exclusive end offset of a complete OSC points to the real chunk position, including a fragmented sequence starting in the previous chunk.
 ///
 /// @author kongweiguang
 #[test]
@@ -99,7 +99,7 @@ fn reports_marker_completion_offsets_across_chunks() {
     assert_eq!(events[1].end_offset, b"\x07output\x1b]133;D;4\x1b\\".len());
 }
 
-/// URI 的 UTF8 与终止符均可跨 PTY 块；目录事件不得混入 OSC133 的命令边界。
+/// URI UTF8 and terminator can both span PTY chunks; directory events must not mix into OSC133 command boundaries.
 ///
 /// @author kongweiguang
 #[test]
@@ -120,7 +120,7 @@ fn parses_fragmented_osc7_without_changing_shell_markers() {
     assert_eq!(scanner.take_current_working_directory(), None);
 }
 
-/// 只解码路径而不把 URI host 当作路由信息；Windows drive URI 投影成原生绝对路径。
+/// Decodes only the path, not treating the URI host as routing info; a Windows drive URI projects to a native absolute path.
 ///
 /// @author kongweiguang
 #[test]
@@ -141,7 +141,7 @@ fn accepts_absolute_file_uris_and_normalizes_drive_paths() {
     }
 }
 
-/// 非法协议、相对路径、坏 UTF8 与控制字节全部 fail closed，不覆盖此前有效的待消费通知。
+/// Invalid protocol, relative path, bad UTF8, and control bytes all fail closed, not overriding the previously valid pending notification.
 ///
 /// @author kongweiguang
 #[test]
@@ -178,7 +178,7 @@ fn invalid_directory_notifications_do_not_replace_the_last_valid_path() {
     }
 }
 
-/// 单个恶意 OSC7 不能扩大 scanner 内存或吞掉后续目录/命令事件，跨块也沿用同一预算。
+/// A single malicious OSC7 cannot expand scanner memory or swallow subsequent directory/command events; cross-chunk uses the same budget.
 ///
 /// @author kongweiguang
 #[test]
@@ -198,7 +198,7 @@ fn oversized_directory_is_discarded_and_following_events_recover() {
     );
 }
 
-/// 取消控制符终止未完成的目录通知，后续新 OSC 仍须按原始块边界单独解析。
+/// A cancel control character terminates an unfinished directory notification; subsequent new OSC must still be parsed separately per original chunk boundaries.
 ///
 /// @author kongweiguang
 #[test]
@@ -225,7 +225,7 @@ fn cancelled_directory_notification_does_not_consume_the_next_osc() {
     }
 }
 
-/// 校验通知仍使用同一跨块扫描器，并能在消费后清空暂存事件。
+/// Verifies the notification still uses the same cross-chunk scanner and can clear staged events after consumption.
 ///
 /// @author kongweiguang
 #[test]
@@ -246,7 +246,7 @@ fn notifications_share_scanner_and_report_offsets() {
     assert!(scanner.take_notifications().is_empty());
 }
 
-/// 未以 ST 结束的 OSC 被新 ESC 打断时不得吞掉紧随其后的合法目录和命令标记。
+/// An OSC not terminated by ST and interrupted by a new ESC must not swallow the immediately following valid directory and command markers.
 ///
 /// @author kongweiguang
 #[test]

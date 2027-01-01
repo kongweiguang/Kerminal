@@ -1,4 +1,4 @@
-//! 在所有 VTE 解析器之前有界缓存 OSC，超限时隔离至终止符。
+//! Bounded OSC cache before all VTE parsers; when over the limit, isolates until the terminator.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::borrow::Cow;
 
 use crate::shell_integration::MAX_OSC_BYTES;
 
-/// ESC 已交给下游但 `]` 尚未交付，避免超长序列的前缀被 VTE 派发。
+/// ESC has been delivered downstream but `]` has not yet been delivered, avoiding the prefix of an overlong sequence being dispatched by VTE.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum State {
     #[default]
@@ -17,7 +17,7 @@ enum State {
     DiscardEscape,
 }
 
-/// 单一实例跟随终端会话跨块保留状态；除当前受界 OSC 外不缓存历史输入。
+/// A single instance keeps state across chunks following the terminal session; caches no history input other than the current bounded OSC.
 #[derive(Default)]
 pub(crate) struct OscInputFilter {
     state: State,
@@ -25,11 +25,11 @@ pub(crate) struct OscInputFilter {
 }
 
 impl OscInputFilter {
-    /// 合法 OSC 完整后才交付 VTE；超限时用 CAN 退出尚未进入 OSC 的 Escape 状态。
+    /// Delivers to VTE only after a valid OSC is complete; when over the limit, uses CAN to exit the Escape state that has not yet entered OSC.
     ///
-    /// VTE 0.15 会在 OSC 内收到 CAN 或 ESC 时派发前缀，因此不能把未经确认的 `]` 和载荷流式交付。
-    /// 输出中只插入一个 CAN，且它只能作用于已交付的 ESC；超限内容直到 BEL/ST 全部丢弃。
-    /// 当处于 Ground 状态且整个块不含 ESC 时零分配借用原切片，避免高吞吐文本流无意义复制。
+    /// VTE 0.15 dispatches the prefix when it receives CAN or ESC inside an OSC, so an unconfirmed `]` and payload must not be streamed.
+    /// Inserts only one CAN in the output, and it can only affect the already-delivered ESC; over-limit content is all dropped until BEL/ST.
+    /// When in Ground state and the whole block has no ESC, borrows the original slice with zero allocation, avoiding meaningless copying of high-throughput text streams.
     ///
     /// @author kongweiguang
     pub(crate) fn advance<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, [u8]> {
@@ -63,7 +63,7 @@ impl OscInputFilter {
                         self.payload.clear();
                         self.state = State::Osc;
                     }
-                    // VTE 的 Escape 状态会执行或忽略这些字节，但仍等待后续的 `]`。
+                    // VTE's Escape state executes or ignores these bytes, but still waits for the subsequent `]`.
                     0x00..=0x17 | 0x19 | 0x1b | 0x1c..=0x1f | 0x7f..=0xff => {
                         output.push(byte);
                     }

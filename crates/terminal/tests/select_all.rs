@@ -1,4 +1,4 @@
-//! 覆盖全选在 scrollback、活动备用屏与空网格上的真实 Alacritty 边界。
+//! Covers real Alacritty boundaries of select-all on scrollback, active alternate screen, and empty grid.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_terminal::snapshot::{
     RenderSnapshotRequest, TerminalPoint, TerminalSelection, TerminalSelectionKind,
 };
 
-/// 构造小网格，使滚屏历史和屏幕末行都能由固定坐标验证。
+/// Constructs a small grid, so scroll history and the screen last line can be verified with fixed coordinates.
 ///
 /// @author kongweiguang
 fn engine(columns: u16, rows: u16) -> TerminalEngine {
@@ -18,7 +18,7 @@ fn engine(columns: u16, rows: u16) -> TerminalEngine {
         .expect("bounded terminal grid")
 }
 
-/// 全选覆盖主屏实际历史与屏幕末行，不选择历史后一个并不存在的网格行。
+/// Select-all covers the primary screen's actual history and screen last line, not a nonexistent grid row after history.
 ///
 /// @author kongweiguang
 #[test]
@@ -45,7 +45,7 @@ fn selects_primary_scrollback_through_last_screen_row() {
     assert!(text.contains("third"));
 }
 
-/// 空网格不生成无意义的全屏选择；备用屏全选只针对活动网格，不带入主屏历史。
+/// An empty grid produces no meaningless full-screen selection; alternate-screen select-all targets only the active grid, not bringing in primary history.
 ///
 /// @author kongweiguang
 #[test]
@@ -92,7 +92,7 @@ fn empty_grid_clears_selection_and_alternate_screen_is_isolated() {
     assert!(!restored.modes.alternate_screen);
 }
 
-/// 只读导出保留滚屏历史与当前屏幕内容、剔除尾部空白行、遵守字节上限且不破坏现有选区。
+/// Read-only export keeps scroll history and current screen content, strips trailing blank lines, obeys the byte limit, and does not break the existing selection.
 ///
 /// @author kongweiguang
 #[test]

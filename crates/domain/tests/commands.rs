@@ -7,7 +7,7 @@ use kerminal_domain::commands::{
     WorkflowStepState, WorkflowTransitionError,
 };
 
-/// 创建最小且有效的片段定义，避免各断言重复构造无关目录元数据。
+/// Creates a minimal valid snippet definition, avoiding each assertion repeating irrelevant catalog metadata.
 fn snippet(command: &str, variables: Vec<SnippetVariable>) -> SnippetDefinition {
     SnippetDefinition {
         id: "snippet-1".to_owned(),
@@ -26,7 +26,7 @@ fn snippet(command: &str, variables: Vec<SnippetVariable>) -> SnippetDefinition 
     }
 }
 
-/// 创建用于占位符校验的普通文本参数，不引入敏感默认值或 raw 渲染。
+/// Creates a plain text argument for placeholder validation, without introducing a sensitive default or raw rendering.
 fn text_variable(name: &str) -> SnippetVariable {
     SnippetVariable {
         name: name.to_owned(),
@@ -42,7 +42,7 @@ fn text_variable(name: &str) -> SnippetVariable {
     }
 }
 
-/// 创建带一个待执行步骤的工作流，确保测试只考察状态机约束。
+/// Creates a workflow with one pending step, ensuring the test only examines state machine constraints.
 fn workflow(step_requires_confirmation: bool) -> CommandWorkflow {
     CommandWorkflow {
         id: "workflow-1".to_owned(),
@@ -67,14 +67,14 @@ fn workflow(step_requires_confirmation: bool) -> CommandWorkflow {
     }
 }
 
-/// 验证命令历史统一 CRLF 与 CR，避免同一命令按平台换行分裂成多条内容。
+/// Verifies command history unifies CRLF and CR, avoiding the same command splitting into multiple entries by platform newline.
 #[test]
 fn command_history_normalizes_line_endings() {
     let command = NormalizedCommandHistory::new("  echo one\r\necho two\r ").unwrap();
     assert_eq!(command.command, "echo one\necho two");
 }
 
-/// 验证容器目标历史继续写出旧 wire value，保持 SQLite/MCP 与旧版本读取兼容。
+/// Verifies the container target history continues to write the legacy wire value, keeping SQLite/MCP and old-version reads compatible.
 #[test]
 fn container_history_target_preserves_existing_wire_value() {
     assert_eq!(
@@ -83,7 +83,7 @@ fn container_history_target_preserves_existing_wire_value() {
     );
 }
 
-/// 验证有效模板变量通过声明名引用，未声明名和残缺花括号均在保存前拒绝。
+/// Verifies valid template variables are referenced by declared name; undeclared names and broken braces are rejected before saving.
 #[test]
 fn snippet_requires_well_formed_declared_placeholders() {
     assert!(
@@ -106,7 +106,7 @@ fn snippet_requires_well_formed_declared_placeholders() {
     );
 }
 
-/// 验证工作流 Pending 步骤不能直接报告完成，必须先启动或完成明确确认。
+/// Verifies a Pending workflow step cannot directly report completion; it must be started or explicitly confirmed first.
 #[test]
 fn workflow_requires_running_state_before_step_completion() {
     let mut run = WorkflowRun::start("run-1", &workflow(false)).unwrap();
@@ -121,7 +121,7 @@ fn workflow_requires_running_state_before_step_completion() {
     assert_eq!(run.results()[0].state, WorkflowStepState::Succeeded);
 }
 
-/// 验证空工作流不进入无法前进或完成的 Running 状态。
+/// Verifies an empty workflow does not enter a Running state that cannot progress or complete.
 #[test]
 fn workflow_start_rejects_empty_steps() {
     let mut empty = workflow(false);
@@ -132,7 +132,7 @@ fn workflow_start_rejects_empty_steps() {
     );
 }
 
-/// 验证确认状态只能确认当前步骤，完成后重复确认不会越过终态。
+/// Verifies the confirmation state can only confirm the current step; repeated confirmation after completion does not cross the terminal state.
 #[test]
 fn workflow_confirmation_is_scoped_to_current_step() {
     let mut run = WorkflowRun::start("run-confirm", &workflow(true)).unwrap();

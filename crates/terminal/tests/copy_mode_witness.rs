@@ -1,4 +1,4 @@
-//! Copy Mode 行证据、原地覆盖和滚动映射回归。
+//! Copy Mode line evidence, in-place overwrite, and scroll mapping regression.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_terminal::{
     snapshot::{RenderSnapshot, RenderSnapshotRequest, TerminalPoint},
 };
 
-/// 使用真实 VT 网格，确保覆盖和滚动遵循生产坐标代次。
+/// Uses a real VT grid, ensuring overwrite and scrolling follow production coordinate epochs.
 ///
 /// @author kongweiguang
 fn engine() -> TerminalEngine {
@@ -22,7 +22,7 @@ fn engine() -> TerminalEngine {
     .expect("bounded engine")
 }
 
-/// 从真实快照建立跨行选择，让锚点和光标分别承受覆盖测试。
+/// Establishes a cross-line selection from a real snapshot, so anchor and cursor each endure overwrite tests.
 ///
 /// @author kongweiguang
 fn selected(engine: &mut TerminalEngine) -> (CopyModeState, RenderSnapshot) {
@@ -37,7 +37,7 @@ fn selected(engine: &mut TerminalEngine) -> (CopyModeState, RenderSnapshot) {
     (mode, view)
 }
 
-/// 原地覆盖锚点或光标不改变 grid_epoch，仍须中止复制并暴露可提示的原因。
+/// In-place overwrite of the anchor or cursor does not change grid_epoch; copy must still abort and expose a hintable reason.
 ///
 /// @author kongweiguang
 #[test]
@@ -57,7 +57,7 @@ fn overwritten_visible_anchor_or_cursor_rejects_copy() {
     }
 }
 
-/// resume 即使没有待续词运动也必须校验可见锚点，不能让迟到滚动结果保留旧选区。
+/// resume must validate the visible anchor even with no pending word motion, not letting a late scroll result keep the old selection.
 ///
 /// @author kongweiguang
 #[test]
@@ -72,7 +72,7 @@ fn resume_rejects_rewritten_anchor() {
     assert_eq!(mode.selection(), None);
 }
 
-/// 即使文字不变，终端列宽或软换行证据变化也必须拒绝旧端点。
+/// Even if the text is unchanged, changes in terminal column width or soft-wrap evidence must reject the old endpoint.
 ///
 /// @author kongweiguang
 #[test]
@@ -100,7 +100,7 @@ fn changed_width_or_wrap_invalidates_witness() {
     }
 }
 
-/// 待续词运动的目标也保存行证据，不能在滚动回执前静默接受被替换的候选文字。
+/// The target of a pending word motion also saves line evidence; replaced candidate text must not be silently accepted before the scroll receipt.
 ///
 /// @author kongweiguang
 #[test]
@@ -133,7 +133,7 @@ fn pending_word_candidate_is_checked_before_resume() {
     assert_eq!(mode.exit_reason(), Some(CopyModeExitReason::ContentChanged));
 }
 
-/// 全屏上滚后按 origin 平移两个端点，只有真实内容一致才可继续选择和复制。
+/// After full-screen scroll-up, translates both endpoints by origin; only when the real content matches can selection and copy continue.
 ///
 /// @author kongweiguang
 #[test]
@@ -164,7 +164,7 @@ fn matching_witnesses_survive_proven_scroll() {
     ));
 }
 
-/// 颜色变化不属于行坐标证据，不应把仍相同的终端文本误报为覆盖。
+/// Color changes are not line coordinate evidence; should not report still-identical terminal text as overwritten.
 ///
 /// @author kongweiguang
 #[test]
@@ -180,7 +180,7 @@ fn style_only_changes_preserve_witness() {
     ));
 }
 
-/// 没有可见行证据的离屏目标不得直接复制；会话切换也不能沿用原有证据。
+/// An off-screen target without visible line evidence must not be copied directly; a session switch also cannot reuse the original evidence.
 ///
 /// @author kongweiguang
 #[test]

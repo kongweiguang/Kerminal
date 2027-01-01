@@ -1,4 +1,4 @@
-//! 回归测试覆盖跨块解析、bounded 文本窗口、damage 合并与 OSC palette 回复。
+//! Regression tests cover cross-chunk parsing, bounded text windows, damage merging, and OSC palette replies.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_terminal::snapshot::{
     TerminalSelectionSide,
 };
 
-/// 创建小网格以让 scrollback、换行和字节预算行为能在固定断言中观察。
+/// Creates a small grid so scrollback, wrapping, and byte budget behavior can be observed in fixed assertions.
 ///
 /// @author kongweiguang
 fn engine(columns: u16, rows: u16) -> TerminalEngine {
@@ -20,7 +20,7 @@ fn engine(columns: u16, rows: u16) -> TerminalEngine {
     TerminalEngine::new(SessionId::new(), size, TerminalLimits::default()).expect("bounded engine")
 }
 
-/// 通过显式 policy 构造器覆盖 transport 差异，同时保留默认 helper 的兼容性检查。
+/// Covers transport differences through the explicit policy constructor while keeping the default helper compatibility checks.
 ///
 /// @author kongweiguang
 fn engine_with_resize_policy(
@@ -45,7 +45,7 @@ fn selection_viewport(snapshot: &RenderSnapshot, point: TerminalPoint) -> Select
     selection_viewport_with_side(snapshot, point, None)
 }
 
-/// 携带可选单元格水平半区构造快照视口，覆盖真实 Canvas 半格框选语义。
+/// Constructs a snapshot viewport with an optional cell horizontal half, covering real Canvas half-cell selection semantics.
 ///
 /// @author kongweiguang
 fn selection_viewport_with_side(
@@ -68,7 +68,7 @@ fn selection_viewport_with_side(
     }
 }
 
-/// 诊断 cursor getter 与固定 ASCII 终端位置一致，且读取不得推进 VT revision。
+/// The diagnostic cursor getter matches the fixed ASCII terminal position, and reading must not advance the VT revision.
 ///
 /// @author kongweiguang
 #[test]
@@ -81,7 +81,7 @@ fn diagnostic_cursor_position_is_read_only_and_matches_live_cursor() {
     assert_eq!(terminal.revision(), revision);
 }
 
-/// 即使用户停留在 scrollback，取诊断坐标也不能把 viewport 拉回活动屏幕。
+/// Even while the user stays in scrollback, taking diagnostic coordinates must not pull the viewport back to the active screen.
 ///
 /// @author kongweiguang
 #[test]
@@ -112,7 +112,7 @@ fn diagnostic_cursor_position_preserves_scrollback_view() {
     );
 }
 
-/// 验证 parser 跨 read chunk 保留 UTF-8 与 CSI parser 状态，避免 PTY read 边界破坏文本。
+/// Verifies the parser preserves UTF-8 and CSI parser state across read chunks, avoiding PTY read boundaries breaking text.
 ///
 /// @author kongweiguang
 #[test]
@@ -134,7 +134,7 @@ fn output_chunks_preserve_utf8_and_ansi_state() {
     );
 }
 
-/// 纯 OSC7 没有可见字形也必须推进 revision；目录只由原 PTY 的合法协议通知替换。
+/// Pure OSC7 with no visible glyphs must still advance revision; the directory is replaced only by valid protocol notifications from the original PTY.
 ///
 /// @author kongweiguang
 #[test]
@@ -172,7 +172,7 @@ fn directory_notifications_update_snapshot_metadata_without_visible_output() {
     );
 }
 
-/// 重连必须同时丢弃旧目录和未完成的 OSC，避免旧 PTY 的后半段被新实例继承。
+/// Reconnect must discard both the old directory and the unfinished OSC, avoiding the new instance inheriting the old PTY's latter half.
 ///
 /// @author kongweiguang
 #[test]
@@ -203,7 +203,7 @@ fn reconnect_clears_directory_and_partial_notifications() {
     );
 }
 
-/// 确认字节限额从历史尾部保留完整 UTF-8 字符，且 first_line 指向实际返回的末行。
+/// Confirms the byte limit keeps complete UTF-8 characters from the history tail, and first_line points to the actually returned last line.
 ///
 /// @author kongweiguang
 #[test]
@@ -223,7 +223,7 @@ fn plaintext_budget_keeps_tail_and_reports_actual_line() {
     assert!(snapshot.first_line >= 0);
 }
 
-/// 验证 watch 合并两次读通知后 dirty rows 是两个输出批次的并集。
+/// Verifies that after watch merges two read notifications, dirty rows are the union of the two output batches.
 ///
 /// @author kongweiguang
 #[test]
@@ -251,7 +251,7 @@ fn dirty_rows_union_multiple_output_chunks() {
     );
 }
 
-/// 将 DEC private mode 1007 暴露给输入层，且 reset 后立即返回关闭状态。
+/// Exposes DEC private mode 1007 to the input layer, and immediately returns to disabled after reset.
 ///
 /// @author kongweiguang
 #[test]
@@ -274,7 +274,7 @@ fn alternate_scroll_mode_tracks_dec_private_mode_1007() {
     );
 }
 
-/// 同一 PTY 输出块内先退出再进入备用屏必须产生新代次，普通重绘与重复设置不得误伤滚轮。
+/// Within the same PTY output block, exiting then re-entering the alternate screen must produce a new epoch; ordinary redraw and repeated setting must not harm the wheel.
 ///
 /// @author kongweiguang
 #[test]
@@ -313,7 +313,7 @@ fn screen_epoch_distinguishes_reentry_without_tracking_ordinary_output() {
     assert_ne!(terminal.input_modes().screen_epoch, second.screen_epoch);
 }
 
-/// ConPTY 普通备用屏保持 Alacritty 默认 1007 与显式 h/l/RIS 行为，不因 transport 被改写。
+/// The ordinary ConPTY alternate screen keeps Alacritty's default 1007 and explicit h/l/RIS behavior, not rewritten by transport.
 ///
 /// @author kongweiguang
 #[test]
@@ -357,8 +357,8 @@ fn conpty_alternate_scroll_keeps_default_explicit_and_ris_behavior() {
     assert!(!reset_modes.conpty_mouse_recovery);
 }
 
-/// 只有 Pi 1.10.0 实测的同一备用屏窄协商组合（备用屏+粘贴+Kitty 推旗标 7 与查询+OSC4 调色板查询）
-/// 才打开 ConPTY 隐藏鼠标恢复；非鼠标全屏与普通 PTY 保持原路由。
+/// Only the same alternate-screen narrow negotiation combination measured from Pi 1.10.0 (alternate screen + paste + Kitty push flags 7 and query + OSC4 palette query)
+/// enables ConPTY hidden-mouse restore; mouse-less fullscreen and ordinary PTY keep the original routing.
 ///
 /// @author kongweiguang
 #[test]
@@ -387,7 +387,7 @@ fn conpty_mouse_recovery_requires_narrow_negotiation_signature() {
     assert!(!generic.input_modes().conpty_mouse_recovery);
 }
 
-/// 显式 1007、显式关闭鼠标、退出备用屏与 RIS 都撤销窄恢复；再次进入并完整协商后可恢复。
+/// Explicit 1007, explicit mouse disable, leaving the alternate screen, and RIS all revoke narrow restore; it can be restored after re-entering and fully negotiating again.
 ///
 /// @author kongweiguang
 #[test]
@@ -432,7 +432,7 @@ fn conpty_mouse_recovery_respects_explicit_disable_exit_and_renegotiation() {
     assert!(reset.alternate_scroll);
 }
 
-/// 通用扩行会把历史末尾拉入视口并移动光标，但仍须保留完整文本，避免误改 SSH/Unix 行为。
+/// Generic row expansion pulls the end of history into the viewport and moves the cursor, but must still keep the full text, avoiding changing SSH/Unix behavior.
 ///
 /// @author kongweiguang
 #[test]
@@ -465,7 +465,7 @@ fn generic_row_growth_keeps_alacritty_history_pull_behavior() {
     );
 }
 
-/// Windows ConPTY 扩行增加空白屏幕行但保留全部历史、旧 cursor 坐标与完整输出。
+/// Windows ConPTY row expansion adds blank screen rows but keeps all history, old cursor coordinates, and full output.
 ///
 /// @author kongweiguang
 #[test]
@@ -513,7 +513,7 @@ fn conpty_row_growth_preserves_history_and_cursor() {
     );
 }
 
-/// 阅读历史时扩行不应移动既有首行，避免真实重画修复破坏非底部阅读锚点。
+/// Expanding rows while reading history should not move the existing first line, avoiding the real redraw fix breaking a non-bottom reading anchor.
 ///
 /// @author kongweiguang
 #[test]
@@ -536,7 +536,7 @@ fn conpty_row_growth_preserves_scrolled_reading_anchor() {
     assert_eq!(after.rows[0].runs, before.rows[0].runs);
 }
 
-/// ConPTY 行扩展与列缩窄同时发生时，软折行文本仍按 Alacritty 的 reflow 规则可搜索。
+/// When ConPTY row expansion and column narrowing happen together, soft-wrapped text remains searchable per Alacritty's reflow rules.
 ///
 /// @author kongweiguang
 #[test]
@@ -561,7 +561,7 @@ fn conpty_row_growth_keeps_column_reflow_searchable() {
     assert_eq!(result.matches[0].range.end.column, 4);
 }
 
-/// 备用屏活动时同步扩展两张 grid，退出后 primary 历史仍可读。
+/// Expands both grids in sync while the alternate screen is active; primary history remains readable after exiting.
 ///
 /// @author kongweiguang
 #[test]
@@ -590,7 +590,7 @@ fn conpty_row_growth_preserves_inactive_primary() {
     assert!(snapshot.text.contains("primary-04"));
 }
 
-/// ConPTY 行增长只增加空行，不重设 Alacritty 的有效选择或改变复制文本。
+/// ConPTY row growth only adds blank rows, not resetting Alacritty's effective selection or changing copied text.
 ///
 /// @author kongweiguang
 #[test]
@@ -618,7 +618,7 @@ fn conpty_row_growth_preserves_selection_text() {
     );
 }
 
-/// Word selection 使用 Alacritty Semantic 规则，resize 清除选择时快照与复制结果同步变空。
+/// Word selection uses Alacritty Semantic rules; when resize clears the selection, the snapshot and copy result become empty together.
 ///
 /// @author kongweiguang
 #[test]
@@ -645,7 +645,7 @@ fn word_selection_snapshot_tracks_alacritty_effective_selection_after_resize() {
     assert_eq!(terminal.selected_text(), None);
 }
 
-/// scrollback 被限额裁掉时，快照端点取 Alacritty clamp 后的有效范围而非旧 UI 坐标。
+/// When scrollback is trimmed by the limit, snapshot endpoints take Alacritty's clamped valid range rather than old UI coordinates.
 ///
 /// @author kongweiguang
 #[test]
@@ -670,7 +670,7 @@ fn selection_snapshot_projects_effective_range_after_scrollback_trim() {
     assert!(terminal.selected_text().is_some());
 }
 
-/// 持续输出时同一拖选保留 Alacritty 原 anchor，且历史裁剪后旧 token 不能重新创建选择。
+/// During continuous output the same drag selection keeps the Alacritty original anchor, and after history trimming the old token cannot recreate a selection.
 ///
 /// @author kongweiguang
 #[test]
@@ -738,7 +738,7 @@ fn selection_gesture_preserves_anchor_and_rejects_trimmed_revival() {
     );
 }
 
-/// 绘制后收到新的 PTY 行时，按累计滚屏量与行证据选择旧快照中的原始内容。
+/// When a new PTY line arrives after drawing, selects the original content in the old snapshot by cumulative scroll amount and line evidence.
 ///
 /// @author kongweiguang
 #[test]
@@ -768,7 +768,7 @@ fn viewport_selection_start_rebases_after_continuous_output() {
     assert_eq!(terminal.selected_text().as_deref(), Some("old-top"));
 }
 
-/// 用户停留在 scrollback 时，Alacritty 自动增加 display offset；旧快照行仍映射回阅读锚点。
+/// When the user stays in scrollback, Alacritty automatically increases display offset; old snapshot rows still map back to the reading anchor.
 ///
 /// @author kongweiguang
 #[test]
@@ -804,7 +804,7 @@ fn viewport_selection_start_tracks_read_anchor_during_output() {
     assert_eq!(terminal.selected_text().as_deref(), Some("two"));
 }
 
-/// 网格尺寸变化后拒绝旧快照手势，并 tombstone token 保留此前已确认的复制内容。
+/// After a grid size change, rejects old snapshot gestures, and the tombstone token preserves previously confirmed copied content.
 ///
 /// @author kongweiguang
 #[test]
@@ -841,7 +841,7 @@ fn viewport_selection_rejects_resized_snapshot_and_keeps_confirmed_selection() {
     assert_eq!(terminal.selected_text().as_deref(), Some("confirmed"));
 }
 
-/// 手势已建立后，输出移动 Alacritty anchor；后续 viewport Move 只重基准 end 并保持原选区起点。
+/// After the gesture is established, output moves the Alacritty anchor; subsequent viewport Move only re-bases end and keeps the original selection start.
 ///
 /// @author kongweiguang
 #[test]
@@ -895,7 +895,7 @@ fn viewport_selection_move_after_output_keeps_original_anchor() {
     assert!(selected.contains("new-two"));
 }
 
-/// 多次全屏滚动后按旧快照行选择仍绑定原始字符，而不是碰巧进入旧屏幕槽位的新行。
+/// After multiple full-screen scrolls, selecting by old snapshot row still binds the original characters, not new lines that happen to enter the old screen slot.
 ///
 /// @author kongweiguang
 #[test]
@@ -931,7 +931,7 @@ fn viewport_selection_maps_original_row_after_multiple_full_screen_scrolls() {
     assert_eq!(terminal.selected_text().as_deref(), Some("original"));
 }
 
-/// 历史容量满后旧行已裁剪时拒绝建立新 anchor，并保留当前已确认的复制范围。
+/// After history capacity is full and old lines are trimmed, refuses to establish a new anchor and keeps the currently confirmed copy range.
 ///
 /// @author kongweiguang
 #[test]
@@ -976,7 +976,7 @@ fn viewport_selection_rejects_trimmed_row_without_clamping_to_new_content() {
     assert_eq!(terminal.selected_text(), confirmed_text);
 }
 
-/// 行证据忽略颜色分段，只保留文字、列跨度和软换行这些影响终端坐标的事实。
+/// Line evidence ignores color segmentation, keeping only text, column span, and soft wrap facts that affect terminal coordinates.
 ///
 /// @author kongweiguang
 #[test]
@@ -995,7 +995,7 @@ fn row_witness_ignores_visual_style_changes() {
     );
 }
 
-/// 旧快照的 MouseDown anchor 被拒绝且同 token Move 不得复活，刷新后新手势仍能选择当前行。
+/// The old snapshot MouseDown anchor is rejected and a same-token Move must not revive it; after refresh a new gesture can still select the current row.
 ///
 /// @author kongweiguang
 #[test]
@@ -1047,7 +1047,7 @@ fn stale_selection_gesture_start_preserves_confirmed_selection() {
     assert_eq!(terminal.selected_text().as_deref(), Some("more"));
 }
 
-/// 快速连续语义点击期间仅选区 revision 前进时，旧快照坐标仍属于同一网格并可接受。
+/// When only the selection revision advances during rapid consecutive semantic clicks, old snapshot coordinates still belong to the same grid and are accepted.
 ///
 /// @author kongweiguang
 #[test]
@@ -1077,7 +1077,7 @@ fn semantic_gesture_accepts_snapshot_after_selection_only_change() {
     assert_eq!(terminal.selected_text().as_deref(), Some("beta"));
 }
 
-/// viewport scroll 只改变可见行映射，不使仍在 grid 中的 absolute TerminalPoint 坐标过期。
+/// viewport scroll only changes the visible row mapping, not expiring absolute TerminalPoint coordinates still in the grid.
 ///
 /// @author kongweiguang
 #[test]
@@ -1105,7 +1105,7 @@ fn viewport_scroll_does_not_invalidate_grid_coordinate_revision() {
     ));
 }
 
-/// resize 结束活动拖选 token 但保留已确认选择；迟到 Move 不得覆盖复制内容，新 token 仍可开始。
+/// resize ends the active drag-selection token but keeps the confirmed selection; a late Move must not overwrite copied content, and a new token can still start.
 ///
 /// @author kongweiguang
 #[test]
@@ -1158,7 +1158,7 @@ fn resize_ends_gesture_token_without_losing_confirmed_selection() {
     assert_eq!(terminal.selected_text().as_deref(), Some("beta"));
 }
 
-/// 新拖选建立后，乱序到达的旧 token 不得重新锚定并覆盖较新的选择。
+/// After a new drag selection is established, an out-of-order old token must not re-anchor and overwrite the newer selection.
 ///
 /// @author kongweiguang
 #[test]
@@ -1190,7 +1190,7 @@ fn delayed_older_gesture_cannot_overwrite_newer_gesture() {
     assert_eq!(terminal.selected_text().as_deref(), Some("beta"));
 }
 
-/// MouseDown 的空 Character anchor 必须随持续输出进入历史，首个 Move 再选到原始按下文本。
+/// The MouseDown empty Character anchor must move into history with continuous output; the first Move then selects the original pressed text.
 ///
 /// @author kongweiguang
 #[test]
@@ -1234,9 +1234,9 @@ fn empty_selection_gesture_anchor_survives_output_before_first_move() {
     );
 }
 
-/// 空 press 锚点在滚屏越过 history 上限后必须结束手势，不能被 Alacritty clamp 到新内容。
+/// An empty press anchor must end the gesture after scrolling past the history limit, and must not be clamped by Alacritty to new content.
 ///
-/// MouseDown 已按既定交互替换旧选择；拒绝首个 Move 时应保持空选择，并留下 token tombstone。
+/// MouseDown has replaced the old selection per the established interaction; when rejecting the first Move, the selection should stay empty and leave a token tombstone.
 ///
 /// @author kongweiguang
 #[test]
@@ -1300,7 +1300,7 @@ fn trimmed_empty_selection_anchor_rejects_first_move_without_selecting_new_histo
     );
 }
 
-/// 搜索开始后的取消在有限扫描检查点终止查询，未完成命中不会被包装成成功结果。
+/// Cancellation after search starts terminates the query at bounded scan checkpoints; unfinished matches are not wrapped as a successful result.
 ///
 /// @author kongweiguang
 #[test]
@@ -1331,7 +1331,7 @@ fn search_cancellation_aborts_in_progress_scan_without_partial_matches() {
     assert!(checkpoints >= 5);
 }
 
-/// 以相同纯 palette 验证 Named/默认颜色解析和 OSC 10 查询回复不依赖 UI 的另一套 ANSI 表。
+/// Uses the same pure palette to verify Named/default color resolution and OSC 10 query replies do not depend on the UI's other ANSI table.
 ///
 /// @author kongweiguang
 #[test]
@@ -1366,7 +1366,7 @@ fn palette_resolution_and_osc_color_query_share_defaults() {
     );
 }
 
-/// 验证 OSC 4 请求编号和 xterm 256 palette 下标一致，而非错误地从 16 开始二次偏移。
+/// Verifies OSC 4 request numbers match the xterm 256 palette indices, rather than wrongly offsetting again from 16.
 ///
 /// @author kongweiguang
 #[test]
@@ -1390,7 +1390,7 @@ fn osc4_indices_match_snapshot_indexed_colors() {
     }
 }
 
-/// 验证 OSC 动态改色同时改变快照解析与查询回复，OSC reset 恢复用户 base palette。
+/// Verifies OSC dynamic recoloring changes both snapshot resolution and query replies, and OSC reset restores the user base palette.
 ///
 /// @author kongweiguang
 #[test]
@@ -1433,7 +1433,7 @@ fn osc_palette_override_is_shared_by_render_and_query_then_reset() {
     );
 }
 
-/// 以 Alacritty 的实际 cell metadata 提供光标 glyph、原样式与宽字符列数。
+/// Provides cursor glyph, original style, and wide-character column count from Alacritty's actual cell metadata.
 ///
 /// @author kongweiguang
 #[test]
@@ -1453,7 +1453,7 @@ fn cursor_snapshot_exposes_blank_and_wide_glyph_cells() {
     assert_eq!(wide_cell.start_column, 0);
 }
 
-/// 按 Alacritty 对 DECSCUSR 的解码结果传递光标闪烁意图，不让 UI 从 shape 猜测。
+/// Passes cursor blink intent per Alacritty's DECSCUSR decoding, not letting the UI guess from shape.
 ///
 /// @author kongweiguang
 #[test]
@@ -1500,7 +1500,7 @@ fn cursor_snapshot_preserves_decscusr_blink_flag() {
     }
 }
 
-/// 确认 UTF-8 byte range 到 cell column 的映射遵循宽字与组合字符的真实网格占用。
+/// Confirms the UTF-8 byte range to cell column mapping follows the real grid occupancy of wide and combining characters.
 ///
 /// @author kongweiguang
 #[test]
@@ -1522,7 +1522,7 @@ fn render_runs_map_utf8_graphemes_to_terminal_columns() {
     assert_eq!(run.cell_spans[2].column_range, 3..4);
 }
 
-/// 搜索命中坐标必须覆盖宽字完整列并让组合字符映射回基字符的 cell。
+/// Search match coordinates must cover the full columns of wide characters and map combining characters back to the base character cell.
 ///
 /// @author kongweiguang
 #[test]
@@ -1547,7 +1547,7 @@ fn search_ranges_cover_wide_and_combining_cells() {
     assert_eq!(combining.matches[0].range.end.column, 4);
 }
 
-/// 搜索应跨越 WRAPLINE 拼接自动折行文本，并返回可供每行分别高亮的绝对网格范围。
+/// Search should join auto-wrapped text across WRAPLINE and return absolute grid ranges for per-line highlighting.
 ///
 /// @author kongweiguang
 #[test]
@@ -1571,7 +1571,7 @@ fn search_matches_across_soft_wrap_and_projects_physical_cell_range() {
     );
 }
 
-/// 硬回车仍结束搜索逻辑行，避免把相邻但独立的命令输出拼成一次命中。
+/// A hard newline still ends the search logical line, avoiding joining adjacent but independent command output into one match.
 ///
 /// @author kongweiguang
 #[test]
@@ -1591,7 +1591,7 @@ fn search_does_not_join_across_hard_newline() {
     assert!(result.matches.is_empty());
 }
 
-/// 跨折行命中要覆盖宽字符的两列，并将组合字符映射回其基字符 cell。
+/// A cross-wrap match covers both columns of wide characters and maps combining characters back to their base character cell.
 ///
 /// @author kongweiguang
 #[test]
@@ -1615,7 +1615,7 @@ fn search_projects_wide_and_combining_graphemes_across_soft_wrap() {
     );
 }
 
-/// 宽字无法放入末列时，前行的 leading spacer 只用于占位，不应插入逻辑搜索文本。
+/// When a wide character cannot fit in the last column, the leading spacer on the previous line is only a placeholder and must not be inserted into logical search text.
 ///
 /// @author kongweiguang
 #[test]
@@ -1639,7 +1639,7 @@ fn search_skips_leading_wide_spacer_at_soft_wrap_boundary() {
     );
 }
 
-/// 搜索覆盖 bounded scrollback 中的软折行边界，坐标保留 Alacritty 的负绝对历史行号。
+/// Search covers soft-wrap boundaries in bounded scrollback, with coordinates keeping Alacritty's negative absolute history line numbers.
 ///
 /// @author kongweiguang
 #[test]
@@ -1664,7 +1664,7 @@ fn search_matches_soft_wrap_inside_scrollback() {
     assert_eq!(range.end.column, 2);
 }
 
-/// 调整列宽后重新读取 Alacritty 已 reflow 的网格，搜索坐标随当前物理行布局更新。
+/// After adjusting column width, re-reads Alacritty's reflowed grid; search coordinates update with the current physical row layout.
 ///
 /// @author kongweiguang
 #[test]
@@ -1692,7 +1692,7 @@ fn search_uses_reflowed_physical_coordinates_after_resize() {
     );
 }
 
-/// 空正则命中不生成不可绘制的零宽范围，同时仍将无效正则明确返回为搜索错误。
+/// An empty regex match produces no undrawable zero-width range, while an invalid regex is still explicitly returned as a search error.
 ///
 /// @author kongweiguang
 #[test]
@@ -1712,7 +1712,7 @@ fn search_skips_empty_matches_and_rejects_invalid_regex() {
     assert!(engine.search(&request("[")).is_err());
 }
 
-/// 证明 OSC 133 只来自 parser 的原始 PTY 输入，并按 read chunk 与协议顺序传给 runtime。
+/// Proves OSC 133 comes only from raw PTY parser input and is passed to the runtime in read chunk and protocol order.
 ///
 /// @author kongweiguang
 #[test]
@@ -1740,7 +1740,7 @@ fn shell_integration_events_follow_real_fragmented_pty_bytes() {
     );
 }
 
-/// 重连会以新 engine/parser 替换旧代状态，不能把旧 OSC 尾字节拼成新命令事件。
+/// Reconnect replaces the old epoch state with a new engine/parser, and must not splice old OSC tail bytes into new command events.
 ///
 /// @author kongweiguang
 #[test]
@@ -1764,7 +1764,7 @@ fn reconnect_discards_incomplete_shell_integration_marker() {
     );
 }
 
-/// 反向框选到第 0 列（含单行与跨行）必须包含首字符与锚点字符，不要求拖到上一行。
+/// Reverse box selection to column 0 (single-line and multi-line) must include the first character and the anchor character, without requiring dragging to the previous line.
 ///
 /// @author kongweiguang
 #[test]
@@ -1773,7 +1773,7 @@ fn reverse_character_selection_includes_first_column_and_anchor() {
     terminal.process_output(b"root@pkuai01:~# sudo ufw status\r\nStatus: inactive");
     let painted = terminal.render_snapshot(RenderSnapshotRequest::default());
 
-    // 模拟从第二行末尾反向拖到首行第 0 列 'r'。
+    // Simulates dragging backward from the end of the second line to column 0 'r' of the first line.
     let press_point = TerminalPoint {
         line: 1,
         column: 15,
@@ -1817,7 +1817,7 @@ fn reverse_character_selection_includes_first_column_and_anchor() {
         }
     );
 
-    // 单行反向拖拽 1 个单元格也必须选中两个端点而非退化为空。
+    // A single-line reverse drag of 1 cell must also select both endpoints rather than degenerate to empty.
     let mut single_line = engine(16, 2);
     single_line.process_output(b"root@host");
     let single_view = single_line.render_snapshot(RenderSnapshotRequest::default());
@@ -1844,7 +1844,7 @@ fn reverse_character_selection_includes_first_column_and_anchor() {
     assert_eq!(single_line.selected_text().as_deref(), Some("ro"));
 }
 
-/// 编程式/CopyMode 反向字符选区与四向矩形选区必须按包含式端点保留全部列。
+/// Programmatic/CopyMode reverse character selection and four-direction rectangle selection must keep all columns with inclusive endpoints.
 ///
 /// @author kongweiguang
 #[test]
@@ -1852,7 +1852,7 @@ fn inclusive_set_selection_supports_reverse_character_and_all_block_diagonals() 
     let mut terminal = engine(12, 3);
     terminal.process_output(b"abcd\r\nefgh\r\nijkl");
 
-    // 反向字符选区（如 Vi CopyMode 按 v 后向左/向上移动）。
+    // Reverse character selection (e.g. Vi CopyMode pressing v then moving left/up).
     terminal.set_selection(Some(TerminalSelection {
         start: TerminalPoint { line: 0, column: 3 },
         end: TerminalPoint { line: 0, column: 0 },
@@ -1860,7 +1860,7 @@ fn inclusive_set_selection_supports_reverse_character_and_all_block_diagonals() 
     }));
     assert_eq!(terminal.selected_text().as_deref(), Some("abcd"));
 
-    // 四种对角方向的 Block 选区都必须稳定选中第 0..=2 列。
+    // Block selections in all four diagonal directions must stably select columns 0..=2.
     let diagonals = [
         (
             TerminalPoint { line: 0, column: 0 },
@@ -1893,7 +1893,7 @@ fn inclusive_set_selection_supports_reverse_character_and_all_block_diagonals() 
     }
 }
 
-/// 子格半区（Left/Right）支持单字符框选、反向选到第 0 列、来回越过锚点与宽字符边界。
+/// Sub-cell halves (Left/Right) support single-character box selection, reverse selection to column 0, crossing back over the anchor, and wide-character boundaries.
 ///
 /// @author kongweiguang
 #[test]
@@ -1902,7 +1902,7 @@ fn subcell_side_selection_handles_single_char_reverse_crossing_and_wide_chars() 
     terminal.process_output("root@pkuai01:~#\r\n中文ab".as_bytes());
     let view = terminal.render_snapshot(RenderSnapshotRequest::default());
 
-    // 1) 单字符正向与反向框选：第 0 列 Left -> Right 恰好选中 'r'。
+    // 1) Single-character forward and reverse box selection: column 0 Left -> Right selects exactly 'r'.
     let col0 = TerminalPoint { line: 0, column: 0 };
     assert!(terminal.update_selection_gesture_in_viewport(
         911,
@@ -1929,7 +1929,7 @@ fn subcell_side_selection_handles_single_char_reverse_crossing_and_wide_chars() 
     ));
     assert_eq!(terminal.selected_text().as_deref(), Some("r"));
 
-    // 2) 同一次手势拖回锚点（变为空选区）再反向越过，不能误判为历史裁剪而中止手势。
+    // 2) The same gesture dragging back to the anchor (becoming empty) and reversing past it must not be misjudged as history trimming and abort the gesture.
     let anchor = TerminalPoint { line: 0, column: 4 }; // '@'
     assert!(terminal.update_selection_gesture_in_viewport(
         912,
@@ -1952,7 +1952,7 @@ fn subcell_side_selection_handles_single_char_reverse_crossing_and_wide_chars() 
     ));
     assert_eq!(terminal.selected_text().as_deref(), Some("@pkua"));
 
-    // 拖回锚点同侧：选区暂时归零，但手势必须存活。
+    // Dragging back to the same side of the anchor: the selection temporarily becomes zero, but the gesture must survive.
     assert!(terminal.update_selection_gesture_in_viewport(
         912,
         TerminalSelection {
@@ -1964,7 +1964,7 @@ fn subcell_side_selection_handles_single_char_reverse_crossing_and_wide_chars() 
     ));
     assert_eq!(terminal.selected_text(), None);
 
-    // 继续反向拖到首字符 'r' 的左半区：完整选中 "root"。
+    // Continue reverse-dragging to the left half of the first character 'r': fully selects 'root'.
     assert!(terminal.update_selection_gesture_in_viewport(
         912,
         TerminalSelection {
@@ -1976,7 +1976,7 @@ fn subcell_side_selection_handles_single_char_reverse_crossing_and_wide_chars() 
     ));
     assert_eq!(terminal.selected_text().as_deref(), Some("root"));
 
-    // 3) 跨格边 1px 抖动（col 3 Right -> col 4 Left）保持空选区。
+    // 3) A 1px jitter across a cell edge (col 3 Right -> col 4 Left) keeps the selection empty.
     let col3 = TerminalPoint { line: 0, column: 3 };
     assert!(terminal.update_selection_gesture_in_viewport(
         913,
@@ -1998,9 +1998,9 @@ fn subcell_side_selection_handles_single_char_reverse_crossing_and_wide_chars() 
     ));
     assert_eq!(terminal.selected_text(), None);
 
-    // 4) 宽字符反向拖选到第 0 列左半区完整包含 '中'。
+    // 4) Wide-character reverse drag to the left half of column 0 fully includes the wide character.
     let wide_end = TerminalPoint { line: 1, column: 4 }; // 'a'
-    let wide_start = TerminalPoint { line: 1, column: 0 }; // '中'
+    let wide_start = TerminalPoint { line: 1, column: 0 }; // Wide character.
     assert!(terminal.update_selection_gesture_in_viewport(
         914,
         TerminalSelection {
@@ -2022,7 +2022,7 @@ fn subcell_side_selection_handles_single_char_reverse_crossing_and_wide_chars() 
     assert_eq!(terminal.selected_text().as_deref(), Some("中文a"));
 }
 
-/// Alt 块选在同一列跨行由 Right 拖向 Left（含末列右缘）不得越界 panic，且精确复制单列文本。
+/// Alt block selection dragging from Right to Left in the same column across lines (including the right edge of the last column) must not go out of bounds or panic, and copies exactly one column of text.
 ///
 /// @author kongweiguang
 #[test]

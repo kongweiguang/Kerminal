@@ -1,4 +1,4 @@
-//! 固定真实 ConPTY 重画序列，防止纯网格扩行测试漏掉随后覆盖历史的行为。
+//! Pins the real ConPTY redraw sequence, preventing pure grid row-expansion tests from missing the subsequent history overwrite.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ const INITIAL: &[u8] = include_bytes!("fixtures/conpty-history-initial.vt");
 const EXPANDED: &[u8] = include_bytes!("fixtures/conpty-history-expanded.vt");
 const RETURNED: &[u8] = include_bytes!("fixtures/conpty-history-returned.vt");
 
-/// 按捕获时的初始尺寸构造引擎，显式 policy 让失败对照与实际修复消费相同字节。
+/// Constructs the engine at the initial size captured at capture time; the explicit policy makes the failure control and the actual fix consume the same bytes.
 ///
 /// @author kongweiguang
 fn engine(policy: TerminalResizePolicy) -> TerminalEngine {
@@ -25,7 +25,7 @@ fn engine(policy: TerminalResizePolicy) -> TerminalEngine {
     .expect("bounded captured terminal")
 }
 
-/// 从完整且未截断的历史中提取编号，比较顺序同时检查丢失、重复和越界。
+/// Extracts numbers from complete, untruncated history; comparing order checks loss, duplication, and out-of-range at once.
 ///
 /// @author kongweiguang
 fn history_ids(terminal: &TerminalEngine) -> Vec<u16> {
@@ -43,7 +43,7 @@ fn history_ids(terminal: &TerminalEngine) -> Vec<u16> {
         .collect()
 }
 
-/// resize 必须先于该尺寸触发的 PTY 重画，避免测试只覆盖静态网格而遗漏真实覆盖顺序。
+/// resize must precede the PTY redraw triggered by that size, avoiding tests covering only the static grid and missing the real overwrite order.
 ///
 /// @author kongweiguang
 fn resize_and_repaint(terminal: &mut TerminalEngine, columns: u16, rows: u16, bytes: &[u8]) {
@@ -53,7 +53,7 @@ fn resize_and_repaint(terminal: &mut TerminalEngine, columns: u16, rows: u16, by
     terminal.process_output(bytes);
 }
 
-/// Windows 11 ConPTY 的重画不重发 145/146；专用策略须在扩行、缩回后仍保留全部 Unicode 编号行。
+/// Windows 11 ConPTY redraw does not resend 145/146; the dedicated policy must keep all Unicode-numbered lines after row expansion and shrinking back.
 ///
 /// @author kongweiguang
 #[test]
@@ -69,7 +69,7 @@ fn captured_conpty_repaint_preserves_all_history_ids() {
     assert_eq!(history_ids(&terminal), expected);
 }
 
-/// 同字节失败对照固定问题成因；通用策略仍适用于 SSH/Unix，但不能用于这个 ConPTY 重画契约。
+/// The same-byte failure control pins the cause of the problem; the generic policy still applies to SSH/Unix but not to this ConPTY redraw contract.
 ///
 /// @author kongweiguang
 #[test]

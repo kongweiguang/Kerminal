@@ -1,4 +1,4 @@
-//! Workspace 的纯领域模型与递归终端布局操作。
+//! Pure domain model and recursive terminal layout operations for Workspace.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::PaneId;
 
-/// 与已保存 v3 workspace session 中方向字符串保持一致。
+/// Consistent with the direction strings in a saved v3 workspace session.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SplitDirection {
@@ -16,7 +16,7 @@ pub enum SplitDirection {
     Vertical,
 }
 
-/// 焦点导航方向独立于分屏轴，调用方无需根据布局结构推断相邻 pane。
+/// Focus navigation direction is independent of the split axis; callers need not infer adjacent panes from the layout structure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PaneNavigationDirection {
     Up,
@@ -25,10 +25,10 @@ pub enum PaneNavigationDirection {
     Right,
 }
 
-/// v3 使用子 pane/split ID 作为键；保留键形状以便旧布局原样读写。
+/// v3 uses the child pane/split ID as the key; the key shape is preserved so old layouts read and write as-is.
 pub type SplitLayoutSizes = std::collections::BTreeMap<String, f64>;
 
-/// 终端布局只保存结构和稳定 ID，不持有 GPUI Entity 或终端会话资源。
+/// The terminal layout holds only structure and stable IDs, not GPUI Entities or terminal session resources.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TerminalLayoutNode {
@@ -45,7 +45,7 @@ pub enum TerminalLayoutNode {
     },
 }
 
-/// 布局命令拒绝悬空 pane 和非法比例，避免持久化后无法恢复的树形结构。
+/// Layout commands reject dangling panes and illegal ratios, avoiding tree structures that cannot be restored after persistence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkspaceLayoutError {
     PaneNotFound(PaneId),
@@ -57,7 +57,7 @@ pub enum WorkspaceLayoutError {
 }
 
 impl fmt::Display for WorkspaceLayoutError {
-    /// 提供可显示且不依赖 UI 的错误文本，供 application 层映射到产品消息。
+    /// Provides displayable UI-independent error text, for the application layer to map to product messages.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::PaneNotFound(id) => write!(formatter, "pane not found: {id}"),
@@ -75,19 +75,19 @@ impl fmt::Display for WorkspaceLayoutError {
 impl std::error::Error for WorkspaceLayoutError {}
 
 impl TerminalLayoutNode {
-    /// 创建单 pane 初始布局，保持新 Tab 与 v3 的 `{ type: pane, paneId }` 一致。
+    /// Creates a single-pane initial layout, keeping a new Tab consistent with v3's `{ type: pane, paneId }`.
     pub fn pane(pane_id: PaneId) -> Self {
         Self::Pane { pane_id }
     }
 
-    /// 深度优先列出 pane ID，顺序稳定且与布局中的显示顺序相同。
+    /// Lists pane IDs depth-first; the order is stable and matches the display order in the layout.
     pub fn pane_ids(&self) -> Vec<PaneId> {
         let mut ids = Vec::new();
         self.collect_pane_ids(&mut ids);
         ids
     }
 
-    /// 检查 pane 是否被布局树引用，避免调用方复制递归遍历规则。
+    /// Checks whether a pane is referenced by the layout tree, avoiding callers duplicating the recursive traversal rule.
     pub fn contains_pane(&self, pane_id: &PaneId) -> bool {
         match self {
             Self::Pane { pane_id: current } => current == pane_id,
@@ -97,7 +97,7 @@ impl TerminalLayoutNode {
         }
     }
 
-    /// 按实际分屏权重投影整棵树，选择方向上最近且正交投影重叠最多的叶子。
+    /// Projects the whole tree by actual split weights, choosing the leaf that is nearest in the direction and has the most orthogonal overlap.
     ///
     /// @author kongweiguang
     pub fn adjacent_pane(
@@ -131,10 +131,10 @@ impl TerminalLayoutNode {
         best.map(|(id, _, _)| id)
     }
 
-    /// 从叶子向上查找有目标方向相邻兄弟的最近同轴 split；正数扩大当前子树。
+    /// Searches upward from the leaf for the nearest same-axis split that has an adjacent sibling in the target direction; a positive number expands the current subtree.
     ///
-    /// `delta_percent` 是该 split 总权重的百分比；只改变相邻两项并各保留至少 10%。
-    /// 若已有布局的这两项合计不足 20%，无法同时满足约束，返回比例错误而不改写。
+    /// `delta_percent` is a percentage of that split total weight; only the two adjacent items are changed, each keeping at least 10%.
+    /// If the two items of the existing layout total less than 20%, the constraints cannot both be met, so a ratio error is returned without rewriting.
     ///
     /// @author kongweiguang
     pub fn adjust_pane_split_ratio(
@@ -159,12 +159,12 @@ impl TerminalLayoutNode {
         Ok(Some(next))
     }
 
-    /// 验证可持久化结构，包含 split 唯一性和 child-size 映射而不只验证叶子 ID。
+    /// Validates the persistable structure, including split uniqueness and the child-size map, not just leaf IDs.
     pub fn validate(&self) -> Result<(), WorkspaceLayoutError> {
         validate_unique_pane_ids(self)
     }
 
-    /// 在目标 pane 旁增加一个叶子；先拒绝重复 ID，防止两处渲染同一 session。
+    /// Adds a leaf next to the target pane; rejects duplicate IDs first, preventing two places from rendering the same session.
     pub fn split_pane(
         &self,
         target: &PaneId,
@@ -195,11 +195,11 @@ impl TerminalLayoutNode {
         Ok(next)
     }
 
-    /// 把新 pane 追加为目标的相邻兄弟，并要求其父 split 方向一致。
+    /// Appends the new pane as an adjacent sibling of the target, requiring its parent split to have the same direction.
     ///
-    /// 多目标分屏一次打开多个主机时，继续对来源做链式二分会把来源越压越窄；
-    /// 这里复用同一层平铺 split 并保留既有比例，只有找不到同方向父 split 时才返回 None，
-    /// 由调用方退回普通 `split_pane`，保持单目标分屏的既有几何语义。
+    /// When opening multiple hosts in one multi-target split, continuing chained bisection on the source would squeeze it ever narrower;
+    /// here the same-level tiled split is reused and existing ratios are preserved; None is returned only when no same-direction parent split is found,
+    /// and the caller falls back to ordinary `split_pane`, preserving the existing geometry semantics of single-target splits.
     ///
     /// @author kongweiguang
     pub fn add_sibling_pane(
@@ -223,7 +223,7 @@ impl TerminalLayoutNode {
         Ok(Some(next))
     }
 
-    /// 只查找直接包含目标的父 split；深层子树方向不同时交给调用方决定，不跨层猜测布局意图。
+    /// Looks only for the parent split directly containing the target; when a deeper subtree differs in direction, the caller decides, without guessing layout intent across layers.
     fn add_sibling_pane_inner(
         &self,
         target: &PaneId,
@@ -272,7 +272,7 @@ impl TerminalLayoutNode {
             let next_child = child.add_sibling_pane_inner(target, new_pane, direction, before)?;
             let mut next_children = children.clone();
             next_children[index] = next_child;
-            // 子 split 的 ID 不变，父层比例键不受影响，无需重算。
+            // The child split ID is unchanged and the parent weight keys are unaffected, so no recomputation is needed.
             return Some(Self::Split {
                 id: id.clone(),
                 direction: *current_direction,
@@ -283,7 +283,7 @@ impl TerminalLayoutNode {
         None
     }
 
-    /// 更新一个 splitter 的持久化比例；比例键必须与当前子节点完全匹配。
+    /// Updates a splitter persisted ratio; the ratio keys must exactly match the current children.
     pub fn resize_split(
         &self,
         split_id: &str,
@@ -299,7 +299,7 @@ impl TerminalLayoutNode {
         Ok(self.resize_split_inner(split_id, &sizes))
     }
 
-    /// 删除 pane 并折叠只有一个 child 的 split，防止空容器残留在 v3 树中。
+    /// Deletes a pane and collapses a split with only one child, preventing an empty container from remaining in the v3 tree.
     pub fn remove_pane(&self, pane_id: &PaneId) -> Result<Option<Self>, WorkspaceLayoutError> {
         self.validate()?;
         if !self.contains_pane(pane_id) {
@@ -312,7 +312,7 @@ impl TerminalLayoutNode {
         Ok(next)
     }
 
-    /// 在树结构不变的情况下交换两个 pane 的位置，比例保留在原来的布局槽位。
+    /// Swaps the positions of two panes without changing the tree structure; ratios stay in their original layout slots.
     pub fn swap_panes(
         &self,
         first: &PaneId,
@@ -333,7 +333,7 @@ impl TerminalLayoutNode {
         Ok(next)
     }
 
-    /// 检查 split ID 是否已用过；v3 把它作为父布局的 child-weight key。
+    /// Checks whether a split ID has been used; v3 uses it as the parent layout child-weight key.
     fn contains_split(&self, split_id: &str) -> bool {
         match self {
             Self::Pane { .. } => false,
@@ -343,7 +343,7 @@ impl TerminalLayoutNode {
         }
     }
 
-    /// 递归收集 pane ID；调用方提供缓冲区，避免每层 split 都创建临时 Vec。
+    /// Recursively collects pane IDs; the caller provides the buffer, avoiding creating a temporary Vec for each split layer.
     fn collect_pane_ids(&self, ids: &mut Vec<PaneId>) {
         match self {
             Self::Pane { pane_id } => ids.push(pane_id.clone()),
@@ -355,7 +355,7 @@ impl TerminalLayoutNode {
         }
     }
 
-    /// 仅变更命中的叶子；父 split 的比例键随被替换 child 一起迁移。
+    /// Only changes the matching leaf; the parent split ratio keys migrate together with the replaced child.
     fn split_pane_inner(
         &self,
         target: &PaneId,
@@ -414,7 +414,7 @@ impl TerminalLayoutNode {
         }
     }
 
-    /// 定位 split 的直接 child 集合，以便在不重建树的情况下校验比例键。
+    /// Locates a split direct child set, so ratio keys can be validated without rebuilding the tree.
     fn find_split_children(&self, split_id: &str) -> Option<&[Self]> {
         match self {
             Self::Pane { .. } => None,
@@ -425,7 +425,7 @@ impl TerminalLayoutNode {
         }
     }
 
-    /// 仅更新唯一匹配节点的比例，避免重复 split ID 引发多处同时变更。
+    /// Updates only the ratio of the uniquely matching node, avoiding multiple simultaneous changes from duplicate split IDs.
     fn resize_split_inner(&self, split_id: &str, sizes: &SplitLayoutSizes) -> Self {
         match self {
             Self::Pane { .. } => self.clone(),
@@ -451,7 +451,7 @@ impl TerminalLayoutNode {
     }
 }
 
-/// 使用归一化矩形隔离几何计算，避免 UI 布局和物理像素影响焦点导航。
+/// Uses a normalized rectangle to isolate geometry computation, avoiding UI layout and physical pixels affecting focus navigation.
 #[derive(Clone, Copy)]
 struct PaneRect {
     left: f64,
@@ -461,7 +461,7 @@ struct PaneRect {
 }
 
 impl PaneRect {
-    /// 固定根矩形便于跨窗口大小比较各 pane 的距离和重叠。
+    /// Fixes the root rectangle for comparing pane distances and overlap across window sizes.
     fn unit() -> Self {
         Self {
             left: 0.0,
@@ -471,7 +471,7 @@ impl PaneRect {
         }
     }
 
-    /// 方向轴距离以边界计算，正交轴重叠排除仅在角落相接的 pane。
+    /// Distance on the direction axis is computed by edges; orthogonal-axis overlap excludes panes that only touch at a corner.
     fn distance_and_overlap(self, other: Self, direction: PaneNavigationDirection) -> (f64, f64) {
         match direction {
             PaneNavigationDirection::Left => (
@@ -494,7 +494,7 @@ impl PaneRect {
     }
 }
 
-/// 将每层相对权重转换为矩形；按最大权重缩放后求和，避免合法大数求和溢出。
+/// Converts each layer relative weight into a rectangle; after scaling by the maximum weight, sums to avoid overflow when summing valid large numbers.
 fn project_panes(node: &TerminalLayoutNode, rect: PaneRect, panes: &mut Vec<(PaneId, PaneRect)>) {
     match node {
         TerminalLayoutNode::Pane { pane_id } => panes.push((pane_id.clone(), rect)),
@@ -550,7 +550,7 @@ fn project_panes(node: &TerminalLayoutNode, rect: PaneRect, panes: &mut Vec<(Pan
     }
 }
 
-/// 递归优先处理更深的可调整祖先，跨层返回时保持其它权重与子树原样。
+/// Recursively prioritizes deeper adjustable ancestors, keeping other weights and subtrees unchanged when returning across layers.
 fn adjust_split_inner(
     node: &TerminalLayoutNode,
     current: &PaneId,
@@ -631,7 +631,7 @@ fn adjust_split_inner(
     }))
 }
 
-/// 子节点大小按稳定 ID 一一映射；非有限或非正值无法安全参与 flex 布局。
+/// Child sizes map one-to-one by stable ID; non-finite or non-positive values cannot safely participate in flex layout.
 fn valid_child_sizes(children: &[TerminalLayoutNode], sizes: &SplitLayoutSizes) -> bool {
     if children.len() < 2 || sizes.len() != children.len() {
         return false;
@@ -643,7 +643,7 @@ fn valid_child_sizes(children: &[TerminalLayoutNode], sizes: &SplitLayoutSizes) 
     })
 }
 
-/// 返回与旧 workspace session 一致的 child map 键。
+/// Returns the child map key consistent with the old workspace session.
 fn layout_child_id(child: &TerminalLayoutNode) -> &str {
     match child {
         TerminalLayoutNode::Pane { pane_id } => pane_id.as_str(),
@@ -651,7 +651,7 @@ fn layout_child_id(child: &TerminalLayoutNode) -> &str {
     }
 }
 
-/// 按 child 的树槽位构造新比例表，避免交换两个 ID 时覆盖对方原始权重。
+/// Builds a new ratio table from the child tree slots, avoiding overwriting each other original weight when swapping two IDs.
 fn rekey_sizes(
     old_children: &[TerminalLayoutNode],
     new_children: &[TerminalLayoutNode],
@@ -668,7 +668,7 @@ fn rekey_sizes(
         .collect()
 }
 
-/// 追加兄弟时以既有权重均值分配新 pane，保持旧分隔位置的比例关系；缺省权重继续均分。
+/// Allocating a sibling uses the mean of existing weights to keep the old divider positions; default weight continues to split evenly.
 fn extend_sizes_with_average(
     old_children: &[TerminalLayoutNode],
     old_sizes: &SplitLayoutSizes,
@@ -693,7 +693,7 @@ fn extend_sizes_with_average(
     next
 }
 
-/// 删除单一叶子后收缩 split，并将 surviving child 的权重键重映射到新树槽位。
+/// Shrinks the split after removing a single leaf and remaps the surviving child weight keys to the new tree slots.
 fn remove_pane_inner(node: &TerminalLayoutNode, pane_id: &PaneId) -> Option<TerminalLayoutNode> {
     match node {
         TerminalLayoutNode::Pane { pane_id: current } if current == pane_id => None,
@@ -734,7 +734,7 @@ fn remove_pane_inner(node: &TerminalLayoutNode, pane_id: &PaneId) -> Option<Term
     }
 }
 
-/// 交换 pane ID 时保持空间权重属于布局槽位，随后按新 child ID 重建比例键。
+/// When swapping pane IDs, keeps spatial weights belonging to layout slots, then rebuilds ratio keys by the new child IDs.
 fn swap_pane_ids(node: &TerminalLayoutNode, first: &PaneId, second: &PaneId) -> TerminalLayoutNode {
     match node {
         TerminalLayoutNode::Pane { pane_id } if pane_id == first => TerminalLayoutNode::Pane {
@@ -767,14 +767,14 @@ fn swap_pane_ids(node: &TerminalLayoutNode, first: &PaneId, second: &PaneId) -> 
     }
 }
 
-/// 验证 pane/split ID、split 结构和比例映射；恢复 v3 数据时拒绝无法安全重绘的树。
+/// Validates pane/split IDs, split structure, and ratio mapping; rejects trees that cannot be safely redrawn when restoring v3 data.
 pub fn validate_unique_pane_ids(layout: &TerminalLayoutNode) -> Result<(), WorkspaceLayoutError> {
     let mut pane_ids = BTreeSet::new();
     let mut split_ids = BTreeSet::new();
     validate_node(layout, &mut pane_ids, &mut split_ids)
 }
 
-/// 递归验证所有不变量，使 resize/split/restore 共用一套持久化边界。
+/// Recursively validates all invariants, so resize/split/restore share one persistence boundary.
 fn validate_node(
     node: &TerminalLayoutNode,
     pane_ids: &mut BTreeSet<PaneId>,

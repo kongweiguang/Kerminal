@@ -1,10 +1,10 @@
-//! 验证 ConPTY 光标可见性跟踪跨分包、幂等和重置语义，避免合批误吞普通输出。
+//! Verifies ConPTY cursor visibility tracking across split packets, idempotency, and reset semantics, avoiding batching swallowing ordinary output.
 //!
 //! @author kongweiguang
 
 use kerminal_terminal::cursor_visibility::CursorVisibilityTracker;
 
-/// 隐藏和显示分两次读取时，片段边界必须分别报告新隐藏周期和恢复可见。
+/// When hide and show are read in two parts, the segment boundary must report a new hidden cycle and a return to visible respectively.
 ///
 /// @author kongweiguang
 #[test]
@@ -18,7 +18,7 @@ fn hide_and_show_across_reads_report_both_boundaries() {
     assert!(show.after_visible);
 }
 
-/// 每个分包位置都能连续解析，最终状态一致且未闭合序列不会提前改变可见性。
+/// Every split position can be parsed continuously, the final state is consistent, and an unclosed sequence does not change visibility early.
 ///
 /// @author kongweiguang
 #[test]
@@ -33,7 +33,7 @@ fn transitions_survive_every_split() {
     }
 }
 
-/// 普通输出没有可见性切换，结尾保持可见且不产生隐藏周期。
+/// Ordinary output has no visibility switch, ending visible with no hidden cycle produced.
 ///
 /// @author kongweiguang
 #[test]
@@ -44,7 +44,7 @@ fn ordinary_output_keeps_cursor_visible() {
     assert!(!change.newly_hidden);
 }
 
-/// 重复隐藏或重复显示保持幂等，不会让上层误以为出现新的等待周期。
+/// Repeated hide or repeated show stays idempotent, not letting the upper layer think a new wait cycle appeared.
 ///
 /// @author kongweiguang
 #[test]
@@ -61,7 +61,7 @@ fn repeated_visibility_requests_are_idempotent() {
     assert!(shown.after_visible);
 }
 
-/// 超时释放后光标仍隐藏，同一片段里的 show→hide 必须重新报告新隐藏周期。
+/// After a timeout release the cursor is still hidden; show->hide within the same segment must re-report a new hidden cycle.
 ///
 /// @author kongweiguang
 #[test]
@@ -71,13 +71,13 @@ fn show_then_hide_after_hidden_starts_new_cycle() {
     let change = tracker.advance(b"\x1b[?25h\x1b[?25l");
     assert!(change.newly_hidden);
     assert!(!change.after_visible);
-    // 新周期内再次隐藏仍属重复，不能刷新等待上限。
+    // Re-hiding within a new cycle is still a repeat and must not refresh the wait limit.
     let repeated = tracker.advance(b"\x1b[?25l");
     assert!(!repeated.newly_hidden);
     assert!(!repeated.after_visible);
 }
 
-/// 从可见开始的一次 hide→show→hide 同样要在结束隐藏时报告新周期。
+/// A hide->show->hide starting from visible must likewise report a new cycle when hiding ends.
 ///
 /// @author kongweiguang
 #[test]
@@ -88,7 +88,7 @@ fn hide_show_hide_reports_unclosed_final_hide() {
     assert!(!change.after_visible);
 }
 
-/// OSC/DCS 中的同样文本属于字符串正文，不能被当成 CSI 私有模式。
+/// The same text in OSC/DCS is string body and must not be treated as CSI private mode.
 ///
 /// @author kongweiguang
 #[test]
@@ -99,7 +99,7 @@ fn string_control_payloads_do_not_change_visibility() {
     assert!(change.after_visible);
 }
 
-/// 超长 OSC 内的伪 CSI 不得改变合批可见性，终止后真实隐藏序列仍须生效。
+/// A fake CSI inside an overlong OSC must not change batching visibility; after termination the real hide sequence must still take effect.
 ///
 /// @author kongweiguang
 #[test]
@@ -119,7 +119,7 @@ fn oversized_osc_does_not_escape_into_visibility_tracker() {
     assert!(!real.after_visible);
 }
 
-/// RIS 会恢复默认可见光标；隐藏期间的 RIS 结束等待。
+/// RIS restores the default visible cursor; RIS during hiding ends the wait.
 ///
 /// @author kongweiguang
 #[test]
@@ -131,7 +131,7 @@ fn reset_escape_restores_visibility() {
     assert!(change.after_visible);
 }
 
-/// 与 vte ansi 一致，私有模式 25 可以和其他参数同列，不能只匹配单参数序列。
+/// Consistent with vte ansi, private mode 25 can share a CSI with other parameters; must not match only single-parameter sequences.
 ///
 /// @author kongweiguang
 #[test]

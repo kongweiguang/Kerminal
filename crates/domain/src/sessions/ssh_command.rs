@@ -1,26 +1,26 @@
-//! SSH 会话的初始命令语义；结构化进程参数保留 argv 边界。
+//! Initial command semantics for SSH sessions; structured process arguments preserve argv boundaries.
 //!
 //! @author kongweiguang
 
 use std::fmt;
 
-/// 描述 SSH PTY 建立后要执行的初始动作，不在领域层拼接解释器命令。
+/// Describes the initial action to execute after the SSH PTY is established, without splicing an interpreter command at the domain layer.
 ///
-/// `Shell` 保留调用方明确提供的 shell 文本语义；`Process` 保留程序与参数边界，
-/// 由 SSH adapter 按连接已确认的方言安全编码。Debug 不输出命令数据，避免外部参数或
-/// shell 内容进入诊断日志。
+/// `Shell` preserves the shell text semantics the caller explicitly provides; `Process` preserves the program and argument boundaries,
+/// safely encoded by the SSH adapter per the connection confirmed dialect. Debug does not output command data, avoiding external arguments or
+/// shell content entering diagnostic logs.
 ///
 /// @author kongweiguang
 #[derive(Clone, Eq, PartialEq)]
 pub enum SshInitialCommand {
-    /// 调用方明确选择的远端 shell 文本。
+    /// The remote shell text explicitly chosen by the caller.
     Shell(String),
-    /// 结构化的远端程序调用；adapter 负责拒绝空程序或无法安全编码的方言。
+    /// Structured remote program invocation; the adapter is responsible for rejecting an empty program or an unsafely encodable dialect.
     Process { program: String, args: Vec<String> },
 }
 
 impl fmt::Debug for SshInitialCommand {
-    /// 只显示命令形态和参数数量，避免日志泄露 shell 文本或 argv 内容。
+    /// Shows only the command form and argument count, avoiding logs leaking shell text or argv content.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -1,4 +1,4 @@
-//! Agent CLI 权限模式与历史会话复用兼容规则。
+//! Permission modes for the Agent CLI and compatibility rules for reusing historical sessions.
 //!
 //! @author kongweiguang
 
@@ -6,19 +6,19 @@ use serde::{Deserialize, Serialize};
 
 use super::{AgentProvider, AgentSessionLaunch};
 
-/// Agent 会话实际启动时使用的权限模式；新模式按 main 分支的 argv 标记保持兼容。
+/// Permission mode used when an Agent session actually launches; new modes stay compatible with the main branch's argv flags.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentLaunchPermissionMode {
-    /// 未应用额外跳过审批参数。
+    /// No extra skip-approval argument was applied.
     #[default]
     Default,
-    /// Codex 或 Claude 启动参数明确跳过对应权限审批。
+    /// Codex or Claude launch arguments explicitly skip the corresponding permission approval.
     SkipPermissions,
 }
 
 impl AgentLaunchPermissionMode {
-    /// main 默认对 Codex 与 Claude 使用 full-permission；其他 CLI 保留命令原样。
+    /// main defaults to full-permission for Codex and Claude; other CLIs keep their command unchanged.
     pub const fn default_for(provider: AgentProvider) -> Self {
         match provider {
             AgentProvider::Codex | AgentProvider::Claude => Self::SkipPermissions,
@@ -26,7 +26,7 @@ impl AgentLaunchPermissionMode {
         }
     }
 
-    /// 从实际 argv 推断模式，旧 session 无显式字段时与 main 的恢复筛选保持一致。
+    /// Infers the mode from the actual argv, consistent with main's restore filtering when an old session has no explicit field.
     pub fn from_launch(provider: AgentProvider, launch: &AgentSessionLaunch) -> Self {
         let flag = match provider {
             AgentProvider::Codex => "--dangerously-bypass-approvals-and-sandbox",
@@ -40,7 +40,7 @@ impl AgentLaunchPermissionMode {
         }
     }
 
-    /// 完整权限入口可继续同 launcher 的旧标准权限会话，反向提升权限则不复用。
+    /// A full-permission entry may continue an old standard-permission session of the same launcher, but permission is never reused for a reverse upgrade.
     pub const fn can_reuse(self, stored: Self) -> bool {
         !matches!((self, stored), (Self::Default, Self::SkipPermissions))
     }
