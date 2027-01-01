@@ -172,7 +172,7 @@ impl FilesPane {
         if let Some(tree_context) = snapshot.tree_context {
             panel.tree = FileTreeBrowser::from_context(tree_context, panel.generation);
         }
-        panel.listing = Some(snapshot.listing);
+        panel.set_listing(Some(snapshot.listing));
         panel.selected = snapshot.selected;
         panel.selection = selection;
         panel.keyboard_focus = snapshot.keyboard_focus;

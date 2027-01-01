@@ -124,6 +124,13 @@ impl FileSelection {
     pub(super) fn contains(&self, name: &str) -> bool {
         self.names.contains(name)
     }
+
+    /// 供虚拟列表行回调按需读取选择快照；空选区直接返回 `None` 实现零分配。
+    ///
+    /// @author kongweiguang
+    pub(super) fn snapshot_names(&self) -> Option<std::sync::Arc<BTreeSet<String>>> {
+        (!self.names.is_empty()).then(|| std::sync::Arc::new(self.names.clone()))
+    }
 }
 
 #[cfg(test)]

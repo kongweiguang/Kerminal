@@ -629,14 +629,15 @@ impl HostNavigation {
                         } else {
                             match result {
                                 Ok((catalog, groups)) => {
-                                    navigation.rows = catalog.hosts;
-                                    navigation.plugin_rows = catalog.plugin_hosts;
+                                    navigation.rows = catalog.hosts.to_vec();
+                                    navigation.plugin_rows = catalog.plugin_hosts.to_vec();
                                     navigation.reconcile_groups(groups.groups, cx);
                                     navigation.group_revision = groups.revision;
                                     navigation.status = None;
                                     navigation.profile_rows = catalog
                                         .local_hosts
-                                        .into_iter()
+                                        .iter()
+                                        .cloned()
                                         .map(|host| {
                                             super::local_hosts::local_host_projection(
                                                 host,

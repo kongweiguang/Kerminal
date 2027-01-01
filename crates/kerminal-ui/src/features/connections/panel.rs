@@ -2389,16 +2389,16 @@ impl ConnectionsPanel {
                     let groups = hosts.load_groups().await?;
                     let extra_group_memberships = catalog
                         .local_hosts
-                        .into_iter()
-                        .filter_map(|host| host.group_id)
+                        .iter()
+                        .filter_map(|host| host.group_id.clone())
                         .collect::<Vec<_>>();
                     let plugin_host_memberships = catalog
                         .plugin_hosts
-                        .into_iter()
-                        .map(|host| (host.id, host.group_id))
+                        .iter()
+                        .map(|host| (host.id.clone(), host.group_id.clone()))
                         .collect::<Vec<_>>();
                     Ok((
-                        catalog.hosts,
+                        catalog.hosts.to_vec(),
                         extra_group_memberships,
                         plugin_host_memberships,
                         groups,

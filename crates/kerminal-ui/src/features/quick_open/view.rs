@@ -827,18 +827,18 @@ async fn append_hosts(
     };
     match hosts.list_hosts().await {
         Ok(hosts) => {
-            for host in hosts {
+            for host in hosts.iter() {
                 if cancellation.is_cancelled() || entries.len() >= MAX_QUICK_OPEN_ENTRIES {
                     break;
                 }
                 push_matching(
                     entries,
                     QuickOpenEntry {
-                        label: host.name,
+                        label: host.name.clone(),
                         detail: remote_protocol_label(host.protocol),
                         shortcut: None,
-                        keywords: host.tags,
-                        selection: Some(QuickOpenSelection::Host(host.id)),
+                        keywords: host.tags.clone(),
+                        selection: Some(QuickOpenSelection::Host(host.id.clone())),
                         disabled: false,
                     },
                     query,
@@ -957,23 +957,24 @@ async fn append_command_catalogs(
                 }
             }
             CommandHistoryAvailability::Unavailable { reason } => {
-                let english = match reason {
-                    kerminal_application::commands::CommandHistoryUnavailableReason::MigrationRequired(_) => {
-                        "Command history requires the 0.4 data migration before it can be used"
+                let (zh, en) = match reason {
+                    kerminal_application::commands::CommandHistoryUnavailableReason::UnsupportedSchemaVersion(_) => {
+                        ("命令历史数据库版本不受支持", "Command history is unavailable")
                     }
-                    _ => "Command history is unavailable",
+                    kerminal_application::commands::CommandHistoryUnavailableReason::CorruptDatabase => {
+                        ("命令历史数据库已损坏", "Command history is unavailable")
+                    }
+                    kerminal_application::commands::CommandHistoryUnavailableReason::StorageUnavailable => {
+                        ("命令历史存储不可用", "Command history is unavailable")
+                    }
+                    kerminal_application::commands::CommandHistoryUnavailableReason::BackupFailed => {
+                        ("命令历史安全备份失败", "Command history is unavailable")
+                    }
+                    kerminal_application::commands::CommandHistoryUnavailableReason::StorageLockUnavailable => {
+                        ("命令历史存储锁不可用", "Command history is unavailable")
+                    }
                 };
-                statuses.push(QuickOpenSourceStatus::Error(text(
-                    match reason {
-                        kerminal_application::commands::CommandHistoryUnavailableReason::MigrationRequired(_) => "命令历史需要先执行0.4数据迁移",
-                        kerminal_application::commands::CommandHistoryUnavailableReason::UnsupportedSchemaVersion(_) => "命令历史数据库版本不受支持",
-                        kerminal_application::commands::CommandHistoryUnavailableReason::CorruptDatabase => "命令历史数据库已损坏",
-                        kerminal_application::commands::CommandHistoryUnavailableReason::StorageUnavailable => "命令历史存储不可用",
-                        kerminal_application::commands::CommandHistoryUnavailableReason::BackupFailed => "命令历史安全备份失败",
-                        kerminal_application::commands::CommandHistoryUnavailableReason::StorageLockUnavailable => "命令历史存储锁不可用",
-                    },
-                    english,
-                )));
+                statuses.push(QuickOpenSourceStatus::Error(text(zh, en)));
             }
         }
     }

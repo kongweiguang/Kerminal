@@ -193,7 +193,7 @@ impl FilesPane {
             && previous.endpoint != requested
         {
             previous.endpoint = requested;
-            previous.listing = None;
+            previous.set_listing(None);
             previous.selected = None;
             previous.selection.clear();
             previous.keyboard_focus.clear();

@@ -2,10 +2,37 @@
 //!
 //! @author kongweiguang
 
-use gpui_kit::{Entity, Subscription, base::VirtualListScrollHandle, component::input::InputState};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+use gpui_kit::{
+    Entity, Pixels, Size, Subscription, base::VirtualListScrollHandle, component::input::InputState,
+};
 use kerminal_application::preferences::InterfaceDensity;
 use kerminal_domain::files::{DirectoryListing, FileEndpoint, FileEntry};
 use tokio_util::sync::CancellationToken;
+
+/// 缓存排序/过滤后的目录快照与有序文件名列表，使万级目录滚动/悬停帧保持零全量分配。
+///
+/// @author kongweiguang
+#[derive(Clone)]
+pub(super) struct BrowserProjection {
+    pub(super) all_count: usize,
+    pub(super) file_count: usize,
+    pub(super) directory_count: usize,
+    pub(super) entries: Rc<Vec<FileEntry>>,
+    pub(super) ordered_names: Arc<Vec<String>>,
+}
+
+struct BrowserProjectionCacheEntry {
+    listing_revision: u64,
+    directory: FileEndpoint,
+    sort: FileSort,
+    entry_filter: view_mode::FileEntryFilter,
+    show_hidden_files: bool,
+    projection: BrowserProjection,
+}
+
+type BrowserRowSizesCacheEntry = (usize, u32, Rc<Vec<Size<Pixels>>>);
 
 use super::{endpoint_same_filesystem, selection, tree, view_mode};
 
@@ -43,12 +70,17 @@ pub(super) struct BrowserPanel {
     /// 仅最近仍可续接的握手保留资格，重试原请求时消费。
     pub(super) host_key_endpoint: Option<FileEndpoint>,
     pub(super) generation: u64,
+    listing_revision: u64,
     pub(super) tree: tree::FileTreeBrowser,
     pub(super) tree_widget: Option<tree::TreeWidget>,
     pub(super) list_scroll: VirtualListScrollHandle,
     pub(super) sort: FileSort,
     pub(super) entry_filter: view_mode::FileEntryFilter,
     pub(super) navigation_history: NavigationHistory,
+    /// 纯渲染缓存：仅在目录/排序/筛选/隐藏开关变化时重建，不触发 `cx.notify()`。
+    projection_cache: RefCell<Option<BrowserProjectionCacheEntry>>,
+    /// 缓存虚拟列表 `Size` 数组，确保稳态滚动/悬停帧 O(1) 复用且零万级分配。
+    row_sizes_cache: RefCell<Option<BrowserRowSizesCacheEntry>>,
 }
 
 pub(super) struct RootDirectoryRequestCancellation {
@@ -408,13 +440,123 @@ impl BrowserPanel {
             failed_directory: None,
             host_key_endpoint: None,
             generation: 0,
+            listing_revision: 0,
             tree: tree::FileTreeBrowser::default(),
             tree_widget: None,
             list_scroll: VirtualListScrollHandle::new(),
             sort: FileSort::default(),
             entry_filter: view_mode::FileEntryFilter::default(),
             navigation_history,
+            projection_cache: RefCell::new(None),
+            row_sizes_cache: RefCell::new(None),
         }
+    }
+
+    /// 统一写入或清空目录清单并递增 `listing_revision`，彻底杜绝分配器地址复用导致的投影缓存陈旧。
+    ///
+    /// @author kongweiguang
+    pub(super) fn set_listing(&mut self, listing: Option<DirectoryListing>) {
+        self.listing = listing;
+        self.listing_revision = self.listing_revision.wrapping_add(1);
+        self.projection_cache.borrow_mut().take();
+    }
+
+    /// 复用或按需重建当前目录的过滤排序投影；稳态渲染命中缓存时零克隆、零排序、零字符串拷贝。
+    ///
+    /// @author kongweiguang
+    pub(super) fn cached_projection(
+        &self,
+        listing: Option<&DirectoryListing>,
+        show_hidden_files: bool,
+        is_hidden: impl Fn(&FileEntry) -> bool,
+        compare: impl Fn(&FileEntry, &FileEntry, FileSort) -> std::cmp::Ordering,
+    ) -> BrowserProjection {
+        let Some(listing) = listing else {
+            self.projection_cache.borrow_mut().take();
+            return BrowserProjection {
+                all_count: 0,
+                file_count: 0,
+                directory_count: 0,
+                entries: Rc::new(Vec::new()),
+                ordered_names: Arc::new(Vec::new()),
+            };
+        };
+        if let Some(cached) = self.projection_cache.borrow().as_ref()
+            && cached.listing_revision == self.listing_revision
+            && cached.directory == listing.directory
+            && cached.sort == self.sort
+            && cached.entry_filter == self.entry_filter
+            && cached.show_hidden_files == show_hidden_files
+        {
+            return cached.projection.clone();
+        }
+        let mut all_count = 0usize;
+        let mut file_count = 0usize;
+        let mut directory_count = 0usize;
+        let mut entries = Vec::with_capacity(listing.entries.len());
+        for entry in &listing.entries {
+            if !show_hidden_files && is_hidden(entry) {
+                continue;
+            }
+            all_count += 1;
+            match entry.kind {
+                kerminal_domain::files::FileEntryKind::File => file_count += 1,
+                kerminal_domain::files::FileEntryKind::Directory => directory_count += 1,
+                _ => {}
+            }
+            if self.entry_filter.matches(entry.kind) {
+                entries.push(entry.clone());
+            }
+        }
+        entries.sort_by(|left, right| compare(left, right, self.sort));
+        let ordered_names = Arc::new(
+            entries
+                .iter()
+                .map(|entry| entry.name.clone())
+                .collect::<Vec<_>>(),
+        );
+        let projection = BrowserProjection {
+            all_count,
+            file_count,
+            directory_count,
+            entries: Rc::new(entries),
+            ordered_names,
+        };
+        *self.projection_cache.borrow_mut() = Some(BrowserProjectionCacheEntry {
+            listing_revision: self.listing_revision,
+            directory: listing.directory.clone(),
+            sort: self.sort,
+            entry_filter: self.entry_filter,
+            show_hidden_files,
+            projection: projection.clone(),
+        });
+        projection
+    }
+
+    /// 复用或按需重建虚拟列表行高数组；相同行数与行高下实现 O(1) 引用克隆。
+    ///
+    /// @author kongweiguang
+    pub(super) fn cached_row_sizes(
+        &self,
+        visible_len: usize,
+        row_height: f32,
+    ) -> Rc<Vec<Size<Pixels>>> {
+        let bits = row_height.to_bits();
+        if let Some((len, cached_bits, sizes)) = self.row_sizes_cache.borrow().as_ref()
+            && *len == visible_len
+            && *cached_bits == bits
+        {
+            return Rc::clone(sizes);
+        }
+        let sizes = Rc::new(vec![
+            gpui_kit::size(
+                gpui_kit::px(1.),
+                gpui_kit::px(row_height)
+            );
+            visible_len
+        ]);
+        *self.row_sizes_cache.borrow_mut() = Some((visible_len, bits, Rc::clone(&sizes)));
+        sizes
     }
 }
 
@@ -427,3 +569,7 @@ impl Drop for BrowserPanel {
         self.tree.cancel_pending_requests();
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/files_browser_cache.rs"]
+mod cache_tests;

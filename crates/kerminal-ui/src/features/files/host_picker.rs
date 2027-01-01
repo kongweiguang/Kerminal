@@ -474,7 +474,7 @@ impl FilesPane {
                 self.invalidate_file_action_presentation(0);
                 self.panels[0].endpoint = local.clone();
                 self.panels[0].navigation_history.reset(local.clone());
-                self.panels[0].listing = None;
+                self.panels[0].set_listing(None);
                 self.panels[0].selected = None;
                 self.panels[0].selection.clear();
                 self.panels[0].tree.cancel_pending_requests();
@@ -582,7 +582,7 @@ impl FilesPane {
         panel.requested_endpoint = None;
         panel.directory_error = None;
         panel.failed_directory = None;
-        panel.listing = None;
+        panel.set_listing(None);
         panel.selected = None;
         panel.selection.clear();
         panel.pending_selection = None;

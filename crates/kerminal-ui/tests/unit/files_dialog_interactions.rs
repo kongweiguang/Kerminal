@@ -541,7 +541,7 @@ fn directory_error_renders_single_inline_failure_with_retry(app: &mut TestAppCon
         pane.compact_layout = true;
         pane.active_side = 1;
         pane.current_terminal_endpoint = Some(bound);
-        pane.panels[1].listing = None;
+        pane.panels[1].set_listing(None);
         pane.panels[1].failed_directory = Some(failed);
         pane.panels[1].directory_error = Some(super::localized_error(
             &kerminal_application::AppError::infrastructure("SSH TCP connection failed"),
@@ -616,7 +616,7 @@ fn tree_view_reuses_inline_directory_error_and_retry(app: &mut TestAppContext) {
             pane.active_side = 1;
             pane.view_mode = super::view_mode::FilesViewMode::Tree;
             pane.current_terminal_endpoint = Some(bound);
-            pane.panels[1].listing = None;
+            pane.panels[1].set_listing(None);
             pane.panels[1].failed_directory = Some(failed);
             pane.panels[1].directory_error =
                 Some("无法连接 SSH 主机，请检查网络、地址和端口后重试。".into());

@@ -19,8 +19,9 @@ impl kerminal_application::connections::management::HostManagementRepository for
     /// 目录列表不属于该连接场景。
     async fn list_hosts(
         &self,
-    ) -> AppResult<Vec<kerminal_application::connections::management::ManagedHost>> {
-        Ok(vec![self.host.clone()])
+    ) -> AppResult<std::sync::Arc<[kerminal_application::connections::management::ManagedHost]>>
+    {
+        Ok(std::sync::Arc::from([self.host.clone()]))
     }
     /// 等待测试释放读取，便于复现视图激活早于配置返回的竞态。
     async fn load_host(

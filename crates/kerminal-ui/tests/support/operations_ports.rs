@@ -109,8 +109,8 @@ impl HostManagementRepository for MemoryLocalHosts {
     }
 
     /// 远程主机目录保持空，避免本机回归意外进入 SSH 路径。
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        Ok(Vec::new())
+    async fn list_hosts(&self) -> AppResult<std::sync::Arc<[ManagedHost]>> {
+        Ok(std::sync::Arc::from([]))
     }
 
     /// 本机目标不读取远程主机。
@@ -119,8 +119,8 @@ impl HostManagementRepository for MemoryLocalHosts {
     }
 
     /// 返回显式登记的本地主机快照，供生产 `local_session_target` 解析 shell 与目录。
-    async fn list_local_hosts(&self) -> AppResult<Vec<ManagedLocalHost>> {
-        Ok(self.local_hosts.clone())
+    async fn list_local_hosts(&self) -> AppResult<std::sync::Arc<[ManagedLocalHost]>> {
+        Ok(std::sync::Arc::from(self.local_hosts.clone()))
     }
 
     /// 按稳定 ID 返回本地主机；缺失以 None 表达，不能回退到默认 profile。

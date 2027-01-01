@@ -252,7 +252,7 @@ pub(crate) fn seed_listing(
     let directory = pane.panels[side].endpoint.clone();
     pane.panels[side].generation = generation;
     pane.panels[side].loading = false;
-    pane.panels[side].listing = Some(DirectoryListing { directory, entries });
+    pane.panels[side].set_listing(Some(DirectoryListing { directory, entries }));
 }
 
 /// 为 Root 的真实抽屉绘制提供已加载目标，避免异步文件服务和真实磁盘干扰焦点回归。

@@ -64,12 +64,12 @@ impl HostManagementRepository for ReadOnlyHostDirectory {
 
     /// 生产构造器会自动 reload，返回固定内存目录以保留这条真实路径。
     /// @author kongweiguang
-    fn list_hosts<'a, 'f>(&'a self) -> PortFuture<'f, Vec<ManagedHost>>
+    fn list_hosts<'a, 'f>(&'a self) -> PortFuture<'f, std::sync::Arc<[ManagedHost]>>
     where
         'a: 'f,
         Self: 'f,
     {
-        Box::pin(async { Ok(self.rows.clone()) })
+        Box::pin(async { Ok(std::sync::Arc::from(self.rows.clone())) })
     }
 
     /// 编辑已有主机仍只读取测试快照，不解析真实配置根。

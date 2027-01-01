@@ -301,10 +301,6 @@ pub(in crate::features::commands) fn history_unavailable_message(
     reason: CommandHistoryUnavailableReason,
 ) -> String {
     match reason {
-        CommandHistoryUnavailableReason::MigrationRequired(_) => super::super::command_message(
-            "命令历史需要先执行0.4数据迁移。",
-            "Command history requires the 0.4 data migration before it can be used.",
-        ),
         CommandHistoryUnavailableReason::UnsupportedSchemaVersion(version) => {
             super::super::command_message(
                 format!("命令历史使用不支持的数据库版本 {version}，已保留原文件并停用历史功能。"),

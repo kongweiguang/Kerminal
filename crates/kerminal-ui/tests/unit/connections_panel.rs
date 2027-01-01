@@ -1266,8 +1266,8 @@ fn group_deletion_waits_for_fresh_reload_when_cache_is_stale(app: &mut TestAppCo
         async fn ensure_host_writable(&self) -> AppResult<()> {
             Ok(())
         }
-        async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-            Ok(self.hosts.clone())
+        async fn list_hosts(&self) -> AppResult<std::sync::Arc<[ManagedHost]>> {
+            Ok(std::sync::Arc::from(self.hosts.clone()))
         }
         async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
             Ok(self.hosts.iter().find(|host| &host.id == host_id).cloned())
@@ -1405,8 +1405,8 @@ fn pending_delete_lookup_waits_for_queued_reload_and_guards_mutations(app: &mut 
         async fn ensure_host_writable(&self) -> AppResult<()> {
             Ok(())
         }
-        async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-            Ok(Vec::new())
+        async fn list_hosts(&self) -> AppResult<std::sync::Arc<[ManagedHost]>> {
+            Ok(std::sync::Arc::from([]))
         }
         async fn load_host(&self, _: &HostId) -> AppResult<Option<ManagedHost>> {
             Ok(None)

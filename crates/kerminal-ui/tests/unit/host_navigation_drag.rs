@@ -152,14 +152,16 @@ impl HostManagementRepository for DragDirectory {
         Ok(())
     }
 
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
+    async fn list_hosts(&self) -> AppResult<std::sync::Arc<[ManagedHost]>> {
         if self.block_read.swap(false, Ordering::SeqCst) {
             self.read_release.notified().await;
         }
         if self.fail_next_read.swap(false, Ordering::SeqCst) {
             return Err(AppError::infrastructure("injected catalog read failure"));
         }
-        Ok(self.state.lock().expect("读取远端目录").hosts.clone())
+        Ok(std::sync::Arc::from(
+            self.state.lock().expect("读取远端目录").hosts.clone(),
+        ))
     }
 
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
@@ -173,8 +175,10 @@ impl HostManagementRepository for DragDirectory {
             .cloned())
     }
 
-    async fn list_local_hosts(&self) -> AppResult<Vec<ManagedLocalHost>> {
-        Ok(self.state.lock().expect("读取本地目录").local_hosts.clone())
+    async fn list_local_hosts(&self) -> AppResult<std::sync::Arc<[ManagedLocalHost]>> {
+        Ok(std::sync::Arc::from(
+            self.state.lock().expect("读取本地目录").local_hosts.clone(),
+        ))
     }
 
     async fn load_local_host(&self, host_id: &HostId) -> AppResult<Option<ManagedLocalHost>> {

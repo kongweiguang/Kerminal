@@ -705,22 +705,22 @@ impl HostManagementRepository for DelayedLocalHosts {
         Ok(())
     }
     /// 远程目录保持空，避免本地回归启动外部连接。
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        Ok(Vec::new())
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
+        Ok(Arc::from([]))
     }
     /// 本测试不读取远程主机。
     async fn load_host(&self, _: &HostId) -> AppResult<Option<ManagedHost>> {
         Ok(None)
     }
     /// 先冻结一次目录快照，再等测试释放，以重现正在读取时发起删除。
-    async fn list_local_hosts(&self) -> AppResult<Vec<ManagedLocalHost>> {
-        let snapshot = self.host.lock().unwrap().clone().into_iter().collect();
+    async fn list_local_hosts(&self) -> AppResult<Arc<[ManagedLocalHost]>> {
+        let snapshot: Vec<_> = self.host.lock().unwrap().clone().into_iter().collect();
         let gate = self.list_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             self.lists_started.fetch_add(1, Ordering::SeqCst);
             gate.acquire().await.unwrap().forget();
         }
-        Ok(snapshot)
+        Ok(Arc::from(snapshot))
     }
     /// 在信号量释放前保留读取时的快照，便于验证取消后迟到回执不能覆盖新意图。
     async fn load_local_host(&self, id: &HostId) -> AppResult<Option<ManagedLocalHost>> {

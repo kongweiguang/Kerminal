@@ -91,7 +91,7 @@ impl FilesPane {
                 self.panels[0]
                     .navigation_history
                     .reset(local_endpoint.clone());
-                self.panels[0].listing = None;
+                self.panels[0].set_listing(None);
                 self.panels[0].selected = None;
                 self.panels[0].selection.clear();
                 self.panels[0].tree.cancel_pending_requests();

@@ -712,7 +712,7 @@ impl FilesPane {
         panel.directory_error = None;
         panel.failed_directory = None;
         panel.requested_endpoint = None;
-        panel.listing = None;
+        panel.set_listing(None);
         panel.selected = None;
         panel.selection.clear();
         panel.keyboard_focus.clear();

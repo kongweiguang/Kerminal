@@ -18,11 +18,11 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, relative, size,
+    px, relative,
 };
 use kerminal_application::{AppError, AppResult};
 use kerminal_domain::files::{ConflictPolicy, FileEndpoint, FileEntry, FileEntryKind, RemotePath};
-use std::{cmp::Ordering, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cmp::Ordering, path::PathBuf, sync::Arc};
 
 use crate::{locale, theme::ThemeTokens};
 use gpui_kit::assets::IconName as AssetIconName;
@@ -554,39 +554,20 @@ pub(super) fn render_browser(
     };
     let conflict_policy = pane.queue.conflict_policy;
     let loading = panel.loading;
-    let listing = panel
-        .listing
-        .as_ref()
-        .filter(|listing| {
-            &listing.directory == panel.requested_endpoint.as_ref().unwrap_or(&endpoint)
-        })
-        .cloned();
+    let listing = panel.listing.as_ref().filter(|listing| {
+        &listing.directory == panel.requested_endpoint.as_ref().unwrap_or(&endpoint)
+    });
     let show_hidden_files = pane.show_hidden_files;
-    let mut all_entries = listing
-        .as_ref()
-        .map(|listing| listing.entries.clone())
-        .unwrap_or_default();
-    all_entries.retain(|entry| show_hidden_files || !is_hidden_entry(entry));
-    let all_count = all_entries.len();
-    let file_count = all_entries
-        .iter()
-        .filter(|entry| entry.kind == FileEntryKind::File)
-        .count();
-    let directory_count = all_entries
-        .iter()
-        .filter(|entry| entry.kind == FileEntryKind::Directory)
-        .count();
-    let mut entries = all_entries
-        .into_iter()
-        .filter(|entry| panel.entry_filter.matches(entry.kind))
-        .collect::<Vec<_>>();
-    entries.sort_by(|left, right| compare_entries(left, right, panel.sort));
-    let ordered_names = Arc::new(
-        entries
-            .iter()
-            .map(|entry| entry.name.clone())
-            .collect::<Vec<_>>(),
-    );
+    // 单遍缓存投影：稳态滚动/悬停帧不再克隆或重排万级目录项。
+    let projection =
+        panel.cached_projection(listing, show_hidden_files, is_hidden_entry, compare_entries);
+    let all_count = projection.all_count;
+    let file_count = projection.file_count;
+    let directory_count = projection.directory_count;
+    let entries = projection.entries;
+    let ordered_names = projection.ordered_names;
+    let has_listing = listing.is_some();
+    let listing_has_entries = listing.is_some_and(|listing| !listing.entries.is_empty());
     let list_focus_handle = panel.list_focus_handle.clone();
     let keyboard_active_name = list_focus_handle
         .as_ref()
@@ -599,6 +580,8 @@ pub(super) fn render_browser(
         })
         .flatten();
     let tree_mode = pane.view_mode == super::super::view_mode::FilesViewMode::Tree;
+    // 仅树形模式需要跨可变借用保留一份清单副本，普通万级列表视图零克隆。
+    let tree_listing = tree_mode.then(|| listing.cloned()).flatten();
     let tree_visible = if tree_mode {
         panel.tree.visible_endpoints(show_hidden_files)
     } else {
@@ -873,7 +856,7 @@ pub(super) fn render_browser(
                 pane,
                 side,
                 loading,
-                listing.as_ref(),
+                tree_listing.as_ref(),
                 show_hidden_files,
                 theme,
                 cx,
@@ -998,10 +981,10 @@ pub(super) fn render_browser(
             }
         }));
 
-    if loading && listing.is_none() {
+    if loading && !has_listing {
         // 首次读取没有可信内容时保持列表框架，避免重复加载文案与工具栏争夺空间。
         list = list.child(div().flex_1());
-    } else if listing.is_none() {
+    } else if !has_listing {
         // 错误卡是这一侧唯一的失败说明，也承载原位恢复动作；重试始终命中失败目录本身。
         let can_retry = panel.directory_error.is_some() && panel.failed_directory.is_some();
         let retry_button = can_retry.then(|| {
@@ -1055,19 +1038,13 @@ pub(super) fn render_browser(
                 theme,
             ));
         } else {
-            let hidden_only = listing
-                .as_ref()
-                .is_some_and(|listing| !listing.entries.is_empty());
+            let hidden_only = listing_has_entries;
             list = list.child(render_empty_directory(side, hidden_only, theme, cx));
         }
     } else {
-        let rows = Rc::new(entries);
-        let row_sizes = Rc::new(vec![size(px(1.), px(row_height)); rows.len()]);
-        let selected_rows = Arc::new(
-            rows.iter()
-                .map(|entry| panel.selection.contains(&entry.name))
-                .collect::<Vec<_>>(),
-        );
+        let rows = entries;
+        let row_sizes = panel.cached_row_sizes(rows.len(), row_height);
+        let selected_names = panel.selection.snapshot_names();
         let list_scroll = panel.list_scroll.clone();
         let pane_entity = cx.entity().clone();
         let source_directory = endpoint.clone();
@@ -1085,7 +1062,9 @@ pub(super) fn render_browser(
                 range
                     .map(|index| {
                         let entry = rows[index].clone();
-                        let selected = selected_rows[index];
+                        let selected = selected_names
+                            .as_ref()
+                            .is_some_and(|names| names.contains(&entry.name));
                         let keyboard_active =
                             active_name_for_rows.as_deref() == Some(entry.name.as_str());
                         render_entry(

@@ -1989,7 +1989,8 @@ impl ConnectionsPanel {
                     let rows = hosts
                         .list_local_hosts()
                         .await?
-                        .into_iter()
+                        .iter()
+                        .cloned()
                         .map(|host| local_host_projection(host, BTreeMap::new()))
                         .collect();
                     let templates = service.list_profiles().await?;

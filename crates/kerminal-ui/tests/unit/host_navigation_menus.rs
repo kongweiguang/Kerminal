@@ -45,8 +45,8 @@ impl HostManagementRepository for MenuDirectory {
     }
 
     /// 实际导航构造器仍执行异步 reload，数据来自隔离快照。
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        Ok(self.rows.clone())
+    async fn list_hosts(&self) -> AppResult<std::sync::Arc<[ManagedHost]>> {
+        Ok(std::sync::Arc::from(self.rows.clone()))
     }
 
     /// 按稳定身份读取快照，不打开用户配置。
@@ -55,8 +55,8 @@ impl HostManagementRepository for MenuDirectory {
     }
 
     /// 扩展主机与内置主机来自同一隔离快照，导航据此复核插件启停。
-    async fn list_plugin_hosts(&self) -> AppResult<Vec<PluginHost>> {
-        Ok(self.plugin_rows.clone())
+    async fn list_plugin_hosts(&self) -> AppResult<std::sync::Arc<[PluginHost]>> {
+        Ok(std::sync::Arc::from(self.plugin_rows.clone()))
     }
 
     /// 测试不提交任何新建或编辑草稿。

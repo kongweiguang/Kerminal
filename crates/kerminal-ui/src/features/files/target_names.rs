@@ -134,7 +134,7 @@ impl FileTargetNameLookup {
                 .then_with(|| left.id.cmp(&right.id))
         });
         let choices = hosts
-            .into_iter()
+            .iter()
             .filter(|host| {
                 sftp_enabled
                     && matches!(host.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp)
@@ -142,13 +142,13 @@ impl FileTargetNameLookup {
                     && (host.protocol != RemoteProtocol::Ssh || ssh_enabled)
             })
             .map(|host| SftpHostChoice {
-                id: host.id,
-                name: host.name,
-                address: host.endpoint.host,
-                username: host.endpoint.username,
+                id: host.id.clone(),
+                name: host.name.clone(),
+                address: host.endpoint.host.clone(),
+                username: host.endpoint.username.clone(),
                 port: host.endpoint.port,
                 protocol: host.protocol,
-                group_id: host.group_id,
+                group_id: host.group_id.clone(),
             })
             .collect();
         Ok(SftpHostDirectory {

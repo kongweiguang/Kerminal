@@ -139,7 +139,7 @@ impl FilesPane {
                                     locked_left_host_id.as_ref(),
                                 )
                             {
-                                pane.panels[side].listing = None;
+                                pane.panels[side].set_listing(None);
                                 pane.status = Some(
                                     locale::text(
                                         "文件服务返回了锁定主机以外的路径。",
@@ -230,7 +230,7 @@ impl FilesPane {
                                 );
                             }
                             panel.selected = selected;
-                            panel.listing = Some(listing);
+                            panel.set_listing(Some(listing));
                             entrance_succeeded = true;
                             if let FileEndpoint::Local { path } = &panel.endpoint {
                                 pane.local_directories[side] = path.clone();
