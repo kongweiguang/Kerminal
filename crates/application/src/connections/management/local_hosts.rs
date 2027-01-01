@@ -2,7 +2,7 @@
 //!
 //! @author kongweiguang
 
-use std::{collections::BTreeMap, ffi::OsString, path::PathBuf};
+use std::{collections::BTreeMap, ffi::OsString, path::PathBuf, sync::Arc};
 
 use kerminal_domain::{
     connections::{
@@ -34,13 +34,11 @@ const LOCAL_ENVIRONMENT_KIND: &str = "local-host";
 const LOCAL_ENVIRONMENT_SCOPE: &str = "environment-";
 
 impl HostManagementService {
-    /// 只读取本地主机元数据并稳定排序，vault 不可用时侧栏仍可显示配置。
+    /// 只读取本地主机元数据（已按稳定顺序预排序、零克隆），vault 不可用时侧栏仍可显示配置。
     ///
     /// @author kongweiguang
-    pub async fn list_local_hosts(&self) -> AppResult<Vec<ManagedLocalHost>> {
-        let mut hosts = self.repository.list_local_hosts().await?;
-        super::sort_local_hosts(&mut hosts);
-        Ok(hosts)
+    pub async fn list_local_hosts(&self) -> AppResult<Arc<[ManagedLocalHost]>> {
+        self.repository.list_local_hosts().await
     }
 
     /// 按本地主机身份读取最新快照，缺失或远程主机不能被解释成模板。

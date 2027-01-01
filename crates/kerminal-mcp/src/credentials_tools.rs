@@ -513,11 +513,16 @@ async fn find_existing_host(
             .ok_or_else(|| AppError::not_found("主机不存在"));
     }
     let port = args.port.unwrap_or(22);
-    Ok(hosts.list_hosts().await?.into_iter().find(|host| {
-        host.endpoint.host == args.host.trim()
-            && host.endpoint.username == args.username.trim()
-            && host.endpoint.port == port
-    }))
+    Ok(hosts
+        .list_hosts()
+        .await?
+        .iter()
+        .find(|host| {
+            host.endpoint.host == args.host.trim()
+                && host.endpoint.username == args.username.trim()
+                && host.endpoint.port == port
+        })
+        .cloned())
 }
 
 /// 空 groupId 表示清除分组，省略时保留现有分组归属。

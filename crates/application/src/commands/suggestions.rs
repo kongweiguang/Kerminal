@@ -25,12 +25,19 @@ use tokio_util::sync::CancellationToken;
 use crate::plugins::PluginRegistry;
 
 use super::{
-    AppError, AppResult, CommandHistoryRepository, CommandSuggestionProvider, SnippetRepository,
+    AppError, AppResult, CommandHistoryRepository, CommandSuggestionFeedbackRepository,
+    CommandSuggestionProvider, SnippetRepository,
 };
 
-/// 聚合各独立建议来源，并在同一请求里统一校验、排序、去重和裁剪。
+/// 单条反馈得分调整权重：正向最多 +0.50、负向最多 -0.25，避免陈旧偏好淹没前缀匹配。
+const FEEDBACK_SCORE_STEP: f64 = 0.05;
+const FEEDBACK_SCORE_MIN: i64 = -5;
+const FEEDBACK_SCORE_MAX: i64 = 10;
+
+/// 聚合各独立建议来源，并在同一请求里统一校验、反馈加权排序、去重和裁剪。
 pub struct CompositeCommandSuggestionProvider {
     providers: Vec<Arc<dyn CommandSuggestionProvider>>,
+    feedback: Option<Arc<dyn CommandSuggestionFeedbackRepository>>,
 }
 
 impl CompositeCommandSuggestionProvider {
@@ -45,7 +52,55 @@ impl CompositeCommandSuggestionProvider {
                 ));
             }
         }
-        Ok(Self { providers })
+        Ok(Self {
+            providers,
+            feedback: None,
+        })
+    }
+
+    /// 注入建议反馈仓储以闭环调整排序权重；查询失败时 fail-open，绝不阻断建议展示。
+    ///
+    /// @author kongweiguang
+    pub fn with_feedback(mut self, feedback: Arc<dyn CommandSuggestionFeedbackRepository>) -> Self {
+        self.feedback = Some(feedback);
+        self
+    }
+
+    /// 在有界超时内读取当前目标的候选净反馈得分；取消、失败或超时均静默回退为空映射。
+    ///
+    /// @author kongweiguang
+    async fn load_feedback_scores(
+        &self,
+        request: &CommandSuggestionRequest,
+        cancellation: &CancellationToken,
+    ) -> HashMap<String, i64> {
+        let Some(feedback) = &self.feedback else {
+            return HashMap::new();
+        };
+        let remote_host_id = request
+            .remote_host_id
+            .as_deref()
+            .and_then(|raw| HostId::parse(raw).ok());
+        tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => HashMap::new(),
+            outcome = tokio::time::timeout(
+                Duration::from_millis(200),
+                feedback.candidate_scores(request.target, remote_host_id),
+            ) => match outcome {
+                Ok(Ok(scores)) => scores,
+                Ok(Err(error)) => {
+                    tracing::debug!(%error, "suggestion feedback score query failed; falling back to base ranking");
+                    HashMap::new()
+                }
+                Err(_) => {
+                    tracing::debug!(
+                        "suggestion feedback score query timed out; falling back to base ranking"
+                    );
+                    HashMap::new()
+                }
+            },
+        }
     }
 
     /// 每个来源独立运行并先推送已就绪快照；超时先协作取消，再有界等待资源回收。
@@ -82,6 +137,7 @@ impl CompositeCommandSuggestionProvider {
                 });
             }
         }
+        let feedback_scores = self.load_feedback_scores(&request, &cancellation).await;
         let mut candidates = Vec::new();
         let deadline = tokio::time::sleep(Duration::from_secs(5));
         tokio::pin!(deadline);
@@ -120,6 +176,7 @@ impl CompositeCommandSuggestionProvider {
             }
             if let Some(updates) = &updates {
                 let mut snapshot = candidates.clone();
+                apply_feedback_scores(&mut snapshot, &feedback_scores);
                 filter_rank_and_deduplicate(&request, &mut snapshot);
                 let _ = updates.try_send(CommandSuggestionResult {
                     candidates: snapshot,
@@ -149,6 +206,7 @@ impl CompositeCommandSuggestionProvider {
         if cancelled || cancellation.is_cancelled() {
             return Err(AppError::cancelled("命令建议查询已取消"));
         }
+        apply_feedback_scores(&mut candidates, &feedback_scores);
         filter_rank_and_deduplicate(&request, &mut candidates);
         Ok(CommandSuggestionResult {
             candidates,
@@ -468,6 +526,38 @@ impl HistoryCommandSuggestionProvider {
                 candidate.allowed_presentations.contains(&required)
             })
             .collect())
+    }
+}
+
+/// 按净反馈得分对候选做有界加权，使被接受候选排前、被忽略候选排后，同时保持分数有限。
+///
+/// @author kongweiguang
+fn apply_feedback_scores(
+    candidates: &mut [CommandSuggestionCandidate],
+    scores: &HashMap<String, i64>,
+) {
+    if scores.is_empty() {
+        return;
+    }
+    for candidate in candidates {
+        if !candidate.score.is_finite() {
+            continue;
+        }
+        // SQLite 对片段反馈以脱敏键 `@snippet:<id>` 存储，需与历史/命令行候选分开匹配。
+        let net = if candidate.provider == SuggestionProviderKind::Snippet {
+            let snippet_key = format!("@snippet:{}", candidate.replacement_text);
+            scores
+                .get(&snippet_key)
+                .or_else(|| scores.get(&candidate.replacement_text))
+                .copied()
+        } else {
+            scores.get(&candidate.replacement_text).copied()
+        };
+        if let Some(net) = net {
+            let delta =
+                net.clamp(FEEDBACK_SCORE_MIN, FEEDBACK_SCORE_MAX) as f64 * FEEDBACK_SCORE_STEP;
+            candidate.score += delta;
+        }
     }
 }
 

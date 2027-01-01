@@ -260,18 +260,45 @@ pub struct ManagedLocalHost {
     pub migration_origin: Option<String>,
 }
 
-/// 侧栏一次加载所需的远程、扩展和本地主机投影。
-///
-/// 保留侧栏合并读取时的分类和整体失败语义。生产仓储在一次目录快照中填充全部
-/// 字段，避免为三类主机分别扫描共享目录。
+/// 预排序、不可变的零克隆主机目录快照，由仓储索引构造时一次性排序并缓存。
 ///
 /// @author kongweiguang
 #[derive(Clone, Default)]
-pub struct HostCatalog {
-    pub hosts: Vec<ManagedHost>,
-    pub plugin_hosts: Vec<PluginHost>,
-    pub local_hosts: Vec<ManagedLocalHost>,
+pub struct HostCatalogSnapshot {
+    pub hosts: Arc<[ManagedHost]>,
+    pub plugin_hosts: Arc<[PluginHost]>,
+    pub local_hosts: Arc<[ManagedLocalHost]>,
 }
+
+impl HostCatalogSnapshot {
+    /// 构造时一次性完成三类主机稳定排序并冻结为共享切片，读路径实现零克隆与零重排。
+    ///
+    /// @author kongweiguang
+    pub fn from_parts(
+        mut hosts: Vec<ManagedHost>,
+        mut plugin_hosts: Vec<PluginHost>,
+        mut local_hosts: Vec<ManagedLocalHost>,
+    ) -> Self {
+        sort_managed_hosts(&mut hosts);
+        sort_plugin_hosts(&mut plugin_hosts);
+        sort_local_hosts(&mut local_hosts);
+        Self {
+            hosts: Arc::from(hosts),
+            plugin_hosts: Arc::from(plugin_hosts),
+            local_hosts: Arc::from(local_hosts),
+        }
+    }
+
+    /// 判断目录中是否没有任何远程、扩展或本地主机。
+    ///
+    /// @author kongweiguang
+    pub fn is_empty(&self) -> bool {
+        self.hosts.is_empty() && self.plugin_hosts.is_empty() && self.local_hosts.is_empty()
+    }
+}
+
+/// 保留旧名称别名，方便过渡期渐进切换而不再维护两套结构。
+pub type HostCatalog = HostCatalogSnapshot;
 
 /// 编辑器提交完整环境快照；调试输出不泄露环境变量或其内容。
 ///
@@ -751,15 +778,15 @@ pub trait HostManagementRepository: Send + Sync + 'static {
     /// 在副作用前查询主机配置专用写门禁；最终 CAS 仍必须再次由适配器原子校验。
     async fn ensure_host_writable(&self) -> AppResult<()>;
 
-    /// 列出受支持的 schema v3 主机；任一损坏主机必须显式失败，不能静默漏项。
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>>;
+    /// 列出受支持的 schema v3 主机（已按稳定顺序预排序）；任一损坏主机必须显式失败。
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>>;
 
     /// 按稳定主机 ID 读取配置；缺失以 None 表达，不创建默认主机。
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>>;
 
     /// 独立投影扩展主机，缺少提供方的记录仍需进入目录而不能伪装成内置协议。
-    async fn list_plugin_hosts(&self) -> AppResult<Vec<PluginHost>> {
-        Ok(Vec::new())
+    async fn list_plugin_hosts(&self) -> AppResult<Arc<[PluginHost]>> {
+        Ok(Arc::from([]))
     }
 
     /// 默认实现仅在不存在插件主机时证明覆盖；支持插件的仓储须覆盖并解释所有类型。
@@ -769,12 +796,12 @@ pub trait HostManagementRepository: Send + Sync + 'static {
         if !self.list_plugin_hosts().await?.is_empty() {
             return Ok(HostCredentialReferenceCoverage::Unproven);
         }
-        let remote_hosts = self.list_hosts().await?;
+        let remote_hosts = self.list_hosts().await?.to_vec();
         let additional_references = self
             .list_local_hosts()
             .await?
-            .into_iter()
-            .filter_map(|host| host.environment_ref)
+            .iter()
+            .filter_map(|host| host.environment_ref.clone())
             .collect();
         Ok(HostCredentialReferenceCoverage::Complete {
             remote_hosts,
@@ -800,23 +827,22 @@ pub trait HostManagementRepository: Send + Sync + 'static {
     /// 本地变体与远程主机共用目录；旧测试仓储未实现时保持无本地主机。
     ///
     /// @author kongweiguang
-    async fn list_local_hosts(&self) -> AppResult<Vec<ManagedLocalHost>> {
-        Ok(Vec::new())
+    async fn list_local_hosts(&self) -> AppResult<Arc<[ManagedLocalHost]>> {
+        Ok(Arc::from([]))
     }
 
-    /// 一次取得侧栏需要的三类主机投影。
+    /// 一次取得侧栏需要的三类主机预排序零克隆快照。
     ///
-    /// 默认实现沿用原三次列表调用，测试替身与不共享目录的仓储无需感知新接口；
-    /// 生产仓储覆盖为单次目录快照，避免同一批 host 文件被三类列表各扫描一次。
-    /// 调用顺序与侧栏原有串行链保持一致，任一列表失败仍然整体失败。
+    /// 默认实现沿用原三次列表调用并一次性排序封装为 `Arc<HostCatalogSnapshot>`；
+    /// 生产仓储覆盖为单次 `ArcSwapOption` 原子加载，实现零 IO、零克隆、零重排。
     ///
     /// @author kongweiguang
-    async fn list_catalog(&self) -> AppResult<HostCatalog> {
-        Ok(HostCatalog {
-            hosts: self.list_hosts().await?,
-            plugin_hosts: self.list_plugin_hosts().await?,
-            local_hosts: self.list_local_hosts().await?,
-        })
+    async fn list_catalog(&self) -> AppResult<Arc<HostCatalogSnapshot>> {
+        Ok(Arc::new(HostCatalogSnapshot::from_parts(
+            self.list_hosts().await?.to_vec(),
+            self.list_plugin_hosts().await?.to_vec(),
+            self.list_local_hosts().await?.to_vec(),
+        )))
     }
 
     /// 不把本地主机解释成远程 endpoint，缺失以 None 表示。
@@ -955,13 +981,10 @@ pub struct HostManagementService {
     plugins: Option<Arc<PluginRegistry>>,
 }
 
-/// 远程主机沿用目录的 sort_order、名称大小写无关和稳定 ID 次序。
-///
-/// 单独提取是为了让逐列表读取和一次目录快照共用同一排序定义，避免两条路径
-/// 在侧栏中给出不同顺序。
+/// 主机列表统一排序规则，供 `HostCatalogSnapshot::from_parts` 与内存索引构造共用。
 ///
 /// @author kongweiguang
-fn sort_managed_hosts(hosts: &mut [ManagedHost]) {
+pub fn sort_managed_hosts(hosts: &mut [ManagedHost]) {
     hosts.sort_by(|left, right| {
         left.sort_order
             .cmp(&right.sort_order)
@@ -973,7 +996,7 @@ fn sort_managed_hosts(hosts: &mut [ManagedHost]) {
 /// 扩展主机与远程主机保持同一可见排序，未知提供方仍参与稳定排序。
 ///
 /// @author kongweiguang
-fn sort_plugin_hosts(hosts: &mut [PluginHost]) {
+pub fn sort_plugin_hosts(hosts: &mut [PluginHost]) {
     hosts.sort_by(|left, right| {
         left.sort_order
             .cmp(&right.sort_order)
@@ -985,7 +1008,7 @@ fn sort_plugin_hosts(hosts: &mut [PluginHost]) {
 /// 本地主机不因新增批量入口改变原排序规则。
 ///
 /// @author kongweiguang
-fn sort_local_hosts(hosts: &mut [ManagedLocalHost]) {
+pub fn sort_local_hosts(hosts: &mut [ManagedLocalHost]) {
     hosts.sort_by(|left, right| {
         left.sort_order
             .cmp(&right.sort_order)
@@ -1203,25 +1226,18 @@ impl HostManagementService {
         Ok(credentials)
     }
 
-    /// 返回主机目录的稳定排序视图；目录损坏会回到调用方显示错误，而非部分成功。
-    pub async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        let mut hosts = self.repository.list_hosts().await?;
-        sort_managed_hosts(&mut hosts);
-        Ok(hosts)
-    }
-
-    /// 一次取得侧栏所需的远程、扩展和本地主机，并保持各自原有排序。
-    ///
-    /// 生产仓储用单次目录快照填充三个投影；默认回退仍分别调用三次列表，
-    /// 因此 UI 只需替换为这一入口，失败时依旧整体报错，不会展示部分目录。
+    /// 返回主机目录的稳定预排序零克隆视图；目录损坏会回到调用方显示错误，而非部分成功。
     ///
     /// @author kongweiguang
-    pub async fn list_catalog(&self) -> AppResult<HostCatalog> {
-        let mut catalog = self.repository.list_catalog().await?;
-        sort_managed_hosts(&mut catalog.hosts);
-        sort_plugin_hosts(&mut catalog.plugin_hosts);
-        sort_local_hosts(&mut catalog.local_hosts);
-        Ok(catalog)
+    pub async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
+        self.repository.list_hosts().await
+    }
+
+    /// 一次取得侧栏所需的远程、扩展和本地主机预排序零克隆快照。
+    ///
+    /// @author kongweiguang
+    pub async fn list_catalog(&self) -> AppResult<Arc<HostCatalogSnapshot>> {
+        self.repository.list_catalog().await
     }
 
     /// 在编辑前按稳定 ID 刷新单条主机，供外部文件变更后的安全重载使用。
@@ -1229,11 +1245,11 @@ impl HostManagementService {
         self.repository.load_host(host_id).await
     }
 
-    /// 扩展主机按现有目录排序语义返回，包括保留原文的不可用提供方。
-    pub async fn list_plugin_hosts(&self) -> AppResult<Vec<PluginHost>> {
-        let mut hosts = self.repository.list_plugin_hosts().await?;
-        sort_plugin_hosts(&mut hosts);
-        Ok(hosts)
+    /// 扩展主机按现有目录预排序零克隆视图返回，包括保留原文的不可用提供方。
+    ///
+    /// @author kongweiguang
+    pub async fn list_plugin_hosts(&self) -> AppResult<Arc<[PluginHost]>> {
+        self.repository.list_plugin_hosts().await
     }
 
     /// 执行前重读同一主机，确保外部配置变更不会被旧视图覆盖。
@@ -1837,30 +1853,30 @@ impl HostManagementService {
             .repository
             .list_hosts()
             .await?
-            .into_iter()
+            .iter()
             .map(|host| HostDocumentRevision {
-                host_id: host.id,
-                revision: host.revision,
+                host_id: host.id.clone(),
+                revision: host.revision.clone(),
             })
             .collect::<Vec<_>>();
         expected_hosts.extend(
             self.repository
                 .list_local_hosts()
                 .await?
-                .into_iter()
+                .iter()
                 .map(|host| HostDocumentRevision {
-                    host_id: host.id,
-                    revision: host.revision,
+                    host_id: host.id.clone(),
+                    revision: host.revision.clone(),
                 }),
         );
         expected_hosts.extend(
             self.repository
                 .list_plugin_hosts()
                 .await?
-                .into_iter()
+                .iter()
                 .map(|host| HostDocumentRevision {
-                    host_id: host.id,
-                    revision: host.revision,
+                    host_id: host.id.clone(),
+                    revision: host.revision.clone(),
                 }),
         );
         self.repository
@@ -1899,28 +1915,23 @@ impl HostManagementService {
         let catalog = self.repository.list_catalog().await?;
         let mut expected_hosts = catalog
             .hosts
-            .into_iter()
+            .iter()
             .map(|host| HostDocumentRevision {
-                host_id: host.id,
-                revision: host.revision,
+                host_id: host.id.clone(),
+                revision: host.revision.clone(),
             })
             .collect::<Vec<_>>();
-        expected_hosts.extend(
-            catalog
-                .local_hosts
-                .into_iter()
-                .map(|host| HostDocumentRevision {
-                    host_id: host.id,
-                    revision: host.revision,
-                }),
-        );
+        expected_hosts.extend(catalog.local_hosts.iter().map(|host| HostDocumentRevision {
+            host_id: host.id.clone(),
+            revision: host.revision.clone(),
+        }));
         expected_hosts.extend(
             catalog
                 .plugin_hosts
-                .into_iter()
+                .iter()
                 .map(|host| HostDocumentRevision {
-                    host_id: host.id,
-                    revision: host.revision,
+                    host_id: host.id.clone(),
+                    revision: host.revision.clone(),
                 }),
         );
 

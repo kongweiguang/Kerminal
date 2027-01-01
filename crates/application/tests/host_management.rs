@@ -118,8 +118,16 @@ impl HostManagementRepository for MemoryHosts {
     }
 
     /// 返回完整测试目录，供应用层清理前验证所有 host 引用。
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
-        Ok(self.state.lock().await.hosts.values().cloned().collect())
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
+        Ok(self
+            .state
+            .lock()
+            .await
+            .hosts
+            .values()
+            .cloned()
+            .collect::<Vec<_>>()
+            .into())
     }
 
     /// 按稳定 ID 返回一份可编辑快照，不为不存在的条目合成默认值。

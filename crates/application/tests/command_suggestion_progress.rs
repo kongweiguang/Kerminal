@@ -257,3 +257,90 @@ async fn cancellation_reaches_a_slow_source() {
             .is_err()
     );
 }
+
+struct StubFeedback {
+    scores: std::collections::HashMap<String, i64>,
+    fail: bool,
+}
+
+#[async_trait]
+impl kerminal_application::commands::CommandSuggestionFeedbackRepository for StubFeedback {
+    async fn record_feedback(
+        &self,
+        _request: kerminal_domain::commands::CommandSuggestionFeedbackRequest,
+    ) -> AppResult<()> {
+        Ok(())
+    }
+
+    async fn candidate_scores(
+        &self,
+        _target: CommandHistoryTarget,
+        _remote_host_id: Option<kerminal_domain::identity::HostId>,
+    ) -> AppResult<std::collections::HashMap<String, i64>> {
+        if self.fail {
+            return Err(AppError::infrastructure("模拟反馈查询失败"));
+        }
+        Ok(self.scores.clone())
+    }
+
+    async fn prune_expired(
+        &self,
+        _feedback_retention_days: u32,
+        _audit_retention_days: u32,
+    ) -> AppResult<kerminal_application::commands::CommandSuggestionRetentionResult> {
+        Ok(Default::default())
+    }
+}
+
+/// 验证净反馈得分能闭环调整候选排序，且反馈查询失败时 fail-open 不影响建议结果。
+///
+/// @author kongweiguang
+#[tokio::test]
+async fn feedback_scores_rerank_candidates_and_fail_open_on_error() {
+    let base = vec![
+        candidate(SuggestionProviderKind::History, "a", "git status"),
+        candidate(SuggestionProviderKind::History, "b", "git stash"),
+        candidate(SuggestionProviderKind::History, "c", "git switch"),
+    ];
+    let provider = CompositeCommandSuggestionProvider::new(vec![Arc::new(Provider {
+        kind: SuggestionProviderKind::History,
+        values: base.clone(),
+        gate: None,
+        fail: false,
+    })])
+    .unwrap()
+    .with_feedback(Arc::new(StubFeedback {
+        scores: std::collections::HashMap::from([
+            ("git status".to_owned(), -3),
+            ("git switch".to_owned(), 4),
+        ]),
+        fail: false,
+    }));
+    let ranked = provider
+        .suggest_with_progress(request(), CancellationToken::new(), None)
+        .await
+        .unwrap();
+    let order: Vec<&str> = ranked
+        .candidates
+        .iter()
+        .map(|item| item.replacement_text.as_str())
+        .collect();
+    assert_eq!(order, vec!["git switch", "git stash", "git status"]);
+
+    let resilient = CompositeCommandSuggestionProvider::new(vec![Arc::new(Provider {
+        kind: SuggestionProviderKind::History,
+        values: base,
+        gate: None,
+        fail: false,
+    })])
+    .unwrap()
+    .with_feedback(Arc::new(StubFeedback {
+        scores: std::collections::HashMap::new(),
+        fail: true,
+    }));
+    let fallback = resilient
+        .suggest_with_progress(request(), CancellationToken::new(), None)
+        .await
+        .unwrap();
+    assert_eq!(fallback.candidates.len(), 3);
+}

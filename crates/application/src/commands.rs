@@ -151,8 +151,6 @@ pub enum CommandHistoryAvailability {
 /// 仓储启动失败只暴露稳定类别，不携带本地路径、SQL 或秘密字段。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandHistoryUnavailableReason {
-    /// 旧数据库必须通过独立迁移工具升级，普通运行入口不会隐式改写它。
-    MigrationRequired(u32),
     UnsupportedSchemaVersion(u32),
     CorruptDatabase,
     StorageUnavailable,
@@ -295,8 +293,22 @@ pub trait WorkflowRepository: Send + Sync + 'static {
 /// Suggestion SQLite port 与 command.sqlite 使用同一事务边界，不保存展开的片段秘密。
 #[async_trait]
 pub trait CommandSuggestionFeedbackRepository: Send + Sync + 'static {
-    /// 原子保存一次安全反馈及其审计记录；SQLite adapter 复核长度和敏感文本。
+    /// 原子保存一次安全反馈；SQLite adapter 复核长度和敏感文本。
     async fn record_feedback(&self, request: CommandSuggestionFeedbackRequest) -> AppResult<()>;
+
+    /// 返回指定目标上下文下各候选文本（`replacement_text`）的净反馈得分
+    /// （`accepted = +1`、`dismissed = -1`），供建议聚合器闭环调整排序。
+    ///
+    /// 默认返回空映射，避免轻量测试 fake 被迫实现查询逻辑。
+    ///
+    /// @author kongweiguang
+    async fn candidate_scores(
+        &self,
+        _target: CommandHistoryTarget,
+        _remote_host_id: Option<HostId>,
+    ) -> AppResult<std::collections::HashMap<String, i64>> {
+        Ok(std::collections::HashMap::new())
+    }
 
     /// 按当前配置的天数清理 feedback 与 audit，时间计算和事务由存储适配器完成。
     async fn prune_expired(

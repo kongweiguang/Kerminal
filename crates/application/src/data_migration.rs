@@ -2,16 +2,15 @@
 //!
 //! @author kongweiguang
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::PathBuf, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
 use crate::AppResult;
 
-/// 用受控分类描述迁移预检阻断原因；相对路径仅由 adapter 使用固定 Kerminal 路径填充。
+/// 用受控分类描述纯当前格式根目录校验阻断原因；相对路径仅由 adapter 使用固定 Kerminal 路径填充。
+///
+/// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -26,38 +25,11 @@ pub enum DataMigrationBlocker {
     UnsupportedDataFormat {
         data_format: u32,
     },
-    FutureMigrationContract {
-        migration_contract: u32,
-    },
-    UnsupportedMigrationContract {
-        migration_contract: u32,
-    },
     UnknownNonEmptyRoot,
-    PendingLegacyTransaction {
-        relative_path: String,
-    },
-    CorruptLegacyTransaction {
-        relative_path: String,
-    },
-    CorruptMigrationJournal,
-    InputConflict {
-        relative_path: String,
-    },
     ManagedDataInvalid {
         relative_path: String,
     },
-    ConfigurationNotMigratable,
-    AgentWorkspaceNotMigratable,
-    WindowStateNotMigratable,
-    UnsupportedWorkspaceSessionSchema {
-        version: Option<u32>,
-    },
-    UnsupportedCommandHistorySchema {
-        schema_version: u32,
-    },
-    CorruptCommandHistoryDatabase,
-    OrphanedMigrationData,
-    /// 发现无法归类或不足以安全迁移的插件材料，原文件必须保留。
+    /// 发现无法归类或不足以安全隔离的插件材料，原文件必须保留。
     PluginLayoutUnsupportedMaterial,
     /// 状态文件、清单或目录身份不一致；不覆盖原状态。
     PluginLayoutStateInvalid {
@@ -159,8 +131,6 @@ impl RecoveryImpact {
 pub enum DataMigrationSubsystem {
     Root,
     FormatMarker,
-    MigrationJournal,
-    LegacyTransaction,
     Plugins,
     Configuration,
     Vault,
@@ -277,7 +247,7 @@ impl DataMigrationInspection {
                     blocker,
                     DataMigrationBlocker::UnknownNonEmptyRoot
                         | DataMigrationBlocker::FutureDataFormat { .. }
-                        | DataMigrationBlocker::FutureMigrationContract { .. }
+                        | DataMigrationBlocker::UnsupportedDataFormat { .. }
                 )
             })
             || (self.readiness == DataMigrationReadiness::Blocked
@@ -321,13 +291,14 @@ impl DataMigrationInspection {
     }
 }
 
-/// 标记当前数据代、已知旧数据、干净新根或必须人工处理的安全状态。
+/// 标记当前数据代、干净新根或必须人工处理的安全状态。
+///
+/// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DataMigrationReadiness {
     Fresh,
     Current,
-    Legacy,
     Blocked,
 }
 
@@ -388,25 +359,14 @@ pub struct DataMigrationReport {
     pub recovery_summary: Option<StartupRecoverySummary>,
 }
 
-/// 预演仅暴露数量和是否需要更新密文，不包含配置正文、路径或凭据。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileImportPreview {
-    pub source_profiles: usize,
-    pub new_profiles: usize,
-    pub new_hosts: usize,
-    pub groups_changed: bool,
-    pub vault_changed: bool,
-}
-
-/// 用有限结果区分空根初始化、旧数据转换、重启前滚与当前格式幂等回执。
+/// 用有限结果区分空根初始化与当前格式幂等读回。
+///
+/// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DataMigrationOutcome {
     AlreadyCurrent,
     Initialized,
-    Migrated,
-    Resumed,
 }
 
 /// 用户确认“备份并全新启动”后的安全回执；仅暴露相邻备份目录名与初始化报告。
@@ -432,20 +392,6 @@ pub trait DataMigrationRepository: Send + Sync + 'static {
 
     /// 在 adapter 的共享根锁内重新检查输入 revision，再按 journal 执行或恢复迁移。
     fn migrate(&self) -> AppResult<DataMigrationReport>;
-
-    /// 导入预演不写来源或目标，旧测试端口默认明确报告未实现。
-    fn preview_legacy_profiles(&self, _source_root: &Path) -> AppResult<ProfileImportPreview> {
-        Err(crate::AppError::unsupported(
-            "当前数据仓储不支持旧 Profile 导入",
-        ))
-    }
-
-    /// 显式导入使用目标当前契约的独立事务；不允许自动选择来源。
-    fn import_legacy_profiles(&self, _source_root: &Path) -> AppResult<DataMigrationReport> {
-        Err(crate::AppError::unsupported(
-            "当前数据仓储不支持旧 Profile 导入",
-        ))
-    }
 
     /// 仅由用户显式确认后执行备份原根并初始化全新数据根；默认端口明确返回未实现。
     fn backup_and_initialize(&self) -> AppResult<BackupAndInitializeReport> {
@@ -482,16 +428,6 @@ impl DataMigrationService {
     /// 执行一次迁移或幂等读回；结果未知时 adapter 保留 journal 供后续安全前滚。
     pub fn migrate(&self) -> AppResult<DataMigrationReport> {
         self.repository.migrate()
-    }
-
-    /// 只读计算导入影响，供命令行或界面在执行前展示真实数量。
-    pub fn preview_legacy_profiles(&self, source_root: &Path) -> AppResult<ProfileImportPreview> {
-        self.repository.preview_legacy_profiles(source_root)
-    }
-
-    /// 由已选择的源根触发导入；冲突和结果未知分类由唯一仓储原样返回。
-    pub fn import_legacy_profiles(&self, source_root: &Path) -> AppResult<DataMigrationReport> {
-        self.repository.import_legacy_profiles(source_root)
     }
 
     /// 转发用户确认的“备份并全新启动”，由唯一仓储在共享锁内完成备份、校验和初始化。

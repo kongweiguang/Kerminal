@@ -23,8 +23,6 @@ pub enum SnippetPreferenceAvailability {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SnippetPreferenceUnavailableReason {
     NotConfigured,
-    /// 共享的命令数据库仍需使用独立迁移工具升级。
-    MigrationRequired(u32),
     UnsupportedSchemaVersion(u32),
     CorruptDatabase,
     StorageUnavailable,

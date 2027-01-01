@@ -138,7 +138,7 @@ impl PluginHostsPort for HostManagementService {
     async fn list(&self, cancellation: CancellationToken) -> AppResult<Vec<PluginHostSummary>> {
         ensure_active(&cancellation)?;
         let mut summaries = Vec::new();
-        for host in self.list_hosts().await? {
+        for host in self.list_hosts().await?.iter() {
             let kind = match host.protocol {
                 RemoteProtocol::Ssh => "ssh",
                 RemoteProtocol::Sftp => "sftp",
@@ -148,27 +148,27 @@ impl PluginHostsPort for HostManagementService {
             };
             summaries.push(PluginHostSummary {
                 id: host.id.as_str().to_owned(),
-                name: host.name,
+                name: host.name.clone(),
                 kind: kind.into(),
-                group_id: host.group_id,
+                group_id: host.group_id.clone(),
             });
         }
         ensure_active(&cancellation)?;
-        for host in self.list_local_hosts().await? {
+        for host in self.list_local_hosts().await?.iter() {
             summaries.push(PluginHostSummary {
                 id: host.id.as_str().to_owned(),
-                name: host.name,
+                name: host.name.clone(),
                 kind: "local".into(),
-                group_id: host.group_id,
+                group_id: host.group_id.clone(),
             });
         }
         ensure_active(&cancellation)?;
-        for host in self.list_plugin_hosts().await? {
+        for host in self.list_plugin_hosts().await?.iter() {
             summaries.push(PluginHostSummary {
                 id: host.id.as_str().to_owned(),
-                name: host.name,
-                kind: host.type_id,
-                group_id: host.group_id,
+                name: host.name.clone(),
+                kind: host.type_id.clone(),
+                group_id: host.group_id.clone(),
             });
         }
         ensure_active(&cancellation)?;

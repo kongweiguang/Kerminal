@@ -201,14 +201,15 @@ impl HostManagementRepository for MemoryHosts {
         Ok(())
     }
 
-    async fn list_hosts(&self) -> AppResult<Vec<ManagedHost>> {
+    async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
         Ok(self
             .hosts
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .values()
             .cloned()
-            .collect())
+            .collect::<Vec<_>>()
+            .into())
     }
 
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {

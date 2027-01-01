@@ -962,12 +962,12 @@ impl connections::management::HostManagementRepository for CredentialHosts {
         Err(AppError::unsupported("只读仓储"))
     }
     /// 真实主机对象包含凭据引用和其他敏感字段，用于检验白名单投影。
-    async fn list_hosts(&self) -> AppResult<Vec<connections::management::ManagedHost>> {
+    async fn list_hosts(&self) -> AppResult<Arc<[connections::management::ManagedHost]>> {
         use connections::management::{HostAuthenticationMode, HostRouteSettings, ManagedHost};
         use kerminal_domain::connections::{
             CredentialRef, HostEndpoint, RemoteProtocol, SshAuthentication,
         };
-        Ok(vec![ManagedHost {
+        Ok(Arc::from([ManagedHost {
             id: kerminal_domain::identity::HostId::parse("remote").unwrap(),
             group_id: None,
             name: "remote".into(),
@@ -995,11 +995,13 @@ impl connections::management::HostManagementRepository for CredentialHosts {
             created_at: "1".into(),
             updated_at: "1".into(),
             revision: ConfigRevision::from_sha256("r1".into()),
-        }])
+        }]))
     }
     /// 本地环境引用、参数和目录不得跟随主机列表对外输出。
-    async fn list_local_hosts(&self) -> AppResult<Vec<connections::management::ManagedLocalHost>> {
-        Ok(vec![connections::management::ManagedLocalHost {
+    async fn list_local_hosts(
+        &self,
+    ) -> AppResult<Arc<[connections::management::ManagedLocalHost]>> {
+        Ok(Arc::from([connections::management::ManagedLocalHost {
             id: kerminal_domain::identity::HostId::parse("local").unwrap(),
             group_id: None,
             name: "local".into(),
@@ -1015,11 +1017,11 @@ impl connections::management::HostManagementRepository for CredentialHosts {
             updated_at: "1".into(),
             revision: ConfigRevision::from_sha256("r2".into()),
             migration_origin: None,
-        }])
+        }]))
     }
     /// 插件配置是任意数据，不能因为字段未被宿主认识就直接序列化。
-    async fn list_plugin_hosts(&self) -> AppResult<Vec<connections::host_types::PluginHost>> {
-        Ok(vec![connections::host_types::PluginHost {
+    async fn list_plugin_hosts(&self) -> AppResult<Arc<[connections::host_types::PluginHost]>> {
+        Ok(Arc::from([connections::host_types::PluginHost {
             id: kerminal_domain::identity::HostId::parse("custom").unwrap(),
             provider_id: "example".into(),
             type_id: "example.custom".into(),
@@ -1030,7 +1032,7 @@ impl connections::management::HostManagementRepository for CredentialHosts {
             configuration: Some(toml::from_str("private = 'sensitive-plugin-value'").unwrap()),
             runtime_available: true,
             revision: ConfigRevision::from_sha256("r3".into()),
-        }])
+        }]))
     }
     /// 其他仓储方法不应在只读列表路径上调用。
     async fn load_host(
