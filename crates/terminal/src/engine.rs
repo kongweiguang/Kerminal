@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
@@ -121,19 +122,61 @@ impl std::error::Error for TerminalEngineError {
     }
 }
 
-/// Parser 回调的最小线程安全事件队列；PTY query 回复不会在 UI 通知队列中丢失。
+/// Parser 回调的最小线程安全事件队列；`has_events` 快速门禁避免无事件时重复加锁。
+#[derive(Default)]
+struct EventProxyInner {
+    has_events: AtomicBool,
+    events: Mutex<Vec<Event>>,
+}
+
 #[derive(Clone, Default)]
-struct EventProxy(Arc<Mutex<Vec<Event>>>);
+struct EventProxy(Arc<EventProxyInner>);
+
+impl EventProxy {
+    /// 当原子标志表明队列为空时跳过 Mutex 加锁，降低高吞吐 OSC 流上的同步开销。
+    ///
+    /// @author kongweiguang
+    fn drain(&self) -> Vec<Event> {
+        if !self.0.has_events.swap(false, Ordering::AcqRel) {
+            return Vec::new();
+        }
+        let mut guard = self
+            .0
+            .events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *guard)
+    }
+
+    /// 临时保存并恢复待处理事件，供 `clear_history` 屏蔽 `set_options` 产生的重复标题事件。
+    ///
+    /// @author kongweiguang
+    fn restore(&self, events: Vec<Event>) {
+        let mut guard = self
+            .0
+            .events
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let has_events = !events.is_empty();
+        *guard = events;
+        self.0.has_events.store(has_events, Ordering::Release);
+    }
+}
 
 impl EventListener for EventProxy {
     /// 把同步 parser 回调暂存到短临界区，稍后由 runtime 顺序写回 transport。
     ///
+    /// 在持有 `events` 锁期间置位 `has_events`，避免与并发 `drain()` 形成丢事件竞态。
+    ///
     /// @author kongweiguang
     fn send_event(&self, event: Event) {
-        self.0
+        let mut guard = self
+            .0
+            .events
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(event);
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.push(event);
+        self.0.has_events.store(true, Ordering::Release);
     }
 }
 
@@ -158,6 +201,14 @@ struct SearchLogicalLine {
 }
 
 impl SearchLogicalLine {
+    /// 复用内部缓冲避免每行搜索重复堆分配；清空后保留容量。
+    ///
+    /// @author kongweiguang
+    fn clear(&mut self) {
+        self.text.clear();
+        self.byte_cells.clear();
+    }
+
     /// 同步追加 matcher 文本及其 UTF-8 字节到真实终端 cell 的映射。
     ///
     /// @author kongweiguang
@@ -183,6 +234,17 @@ impl SearchLogicalLine {
             },
         )
     }
+}
+
+/// 聚合并行搜索扫描期间的共享状态，避免 `flush_search_logical_line` 参数膨胀。
+struct SearchScanState<'a> {
+    regex: &'a regex::Regex,
+    max_matches: usize,
+    columns: u16,
+    matches: Vec<TerminalSearchMatch>,
+    projection_lines: Vec<TerminalSearchLogicalLineWitness>,
+    projection_budget: SearchProjectionBudget,
+    truncated: bool,
 }
 
 /// 聚合所有已提交逻辑行的硬预算；完整搜索仍受请求的 max_matches 控制。
@@ -311,6 +373,19 @@ impl Dimensions for GridDimensions {
     }
 }
 
+/// 单次 revision 的损伤记录；全屏损伤复用共享枚举变体，避免重复分配行号 Vec。
+enum DamageEntry {
+    Full,
+    Rows(Vec<u16>),
+}
+
+/// 缓存与 `rows` 一致的完整快照元数据和 `Arc` 切片，供稳态读取零分配短路复用。
+struct CachedSnapshot {
+    rows: Arc<[TerminalRow]>,
+    prompt_markers: Arc<[TerminalPromptMarker]>,
+    snapshot: RenderSnapshot,
+}
+
 /// Alacritty terminal state 与其持久 VT parser；不持有 GPUI、PTY 或网络对象。
 ///
 /// @author kongweiguang
@@ -330,9 +405,21 @@ pub struct TerminalEngine {
     grid_epoch: u64,
     /// 上次同步的 Alacritty 坐标空间代次，用于合并一次 VT chunk 内的多次拓扑变化。
     observed_term_grid_epoch: u64,
-    damage_history: VecDeque<(u64, Vec<u16>)>,
+    damage_history: VecDeque<(u64, DamageEntry)>,
+    /// 缓存当前视口全行号与空行号切片，使 `None` 与无变化快照零分配返回。
+    full_dirty_rows: Arc<[u16]>,
+    empty_dirty_rows: Arc<[u16]>,
     /// 缓存当前 viewport 各行已合并的 runs；快照仍返回完整行表，但干净行复用 Arc。
     render_row_cache: Vec<Option<CachedRenderRow>>,
+    /// 当所有 `render_row_cache` 槽位均有效且与 `cached_display_offset` 对齐时跳过整屏扫描。
+    rows_clean: bool,
+    cached_display_offset: usize,
+    /// 仅在 palette/OSC 颜色变更后重算 `term.colors()` 269 项覆盖表。
+    cached_effective_palette: Option<TerminalPalette>,
+    /// 标记 prompt_markers 是否需要按当前 grid 上下界重新投影。
+    prompt_markers_dirty: bool,
+    /// 最近一次构建的完整快照，供 `revision`/`display_offset`/`selection`/`modes`/`cursor` 未变时零分配复用。
+    cached_snapshot: Option<CachedSnapshot>,
     /// 备用屏与主屏可能复用相同行号，切换时必须避免命中另一屏的行缓存。
     alternate_screen: bool,
     palette: TerminalPalette,
@@ -409,13 +496,6 @@ pub enum TerminalHostEvent {
     },
 }
 
-/// 可变行草稿把 cells 合并成 runs 后仅在整行完成时分配 Arc 快照。
-struct RowBuilder {
-    absolute_line: i64,
-    wrapped: bool,
-    runs: Vec<RunBuilder>,
-}
-
 /// 保留单行网格映射和已冻结 runs，使快照创建跳过未变化行的字符串与 span 分配。
 #[derive(Clone)]
 struct CachedRenderRow {
@@ -478,6 +558,7 @@ impl TerminalEngine {
         let mut term = Term::new(config, &dimensions, event_proxy.clone());
         term.reset_damage();
         let observed_term_grid_epoch = term.grid_epoch();
+        let full_dirty_rows: Arc<[u16]> = (0..size.rows()).collect::<Vec<_>>().into();
         Ok(Self {
             session_id,
             term,
@@ -491,8 +572,15 @@ impl TerminalEngine {
             last_grid_revision: 0,
             grid_epoch: 0,
             observed_term_grid_epoch,
-            damage_history: VecDeque::from([(0, (0..size.rows()).collect())]),
+            damage_history: VecDeque::from([(0, DamageEntry::Full)]),
+            full_dirty_rows,
+            empty_dirty_rows: Arc::from([]),
             render_row_cache: (0..size.rows()).map(|_| None).collect(),
+            rows_clean: false,
+            cached_display_offset: 0,
+            cached_effective_palette: None,
+            prompt_markers_dirty: true,
+            cached_snapshot: None,
             alternate_screen: false,
             palette: TerminalPalette::default(),
             title: None,
@@ -518,53 +606,63 @@ impl TerminalEngine {
     ///
     /// @author kongweiguang
     pub fn process_output(&mut self, bytes: &[u8]) -> TerminalOutput {
-        let has_input = !bytes.is_empty();
+        if bytes.is_empty() {
+            return TerminalOutput::default();
+        }
         let filtered = self.osc_filter.advance(bytes);
-        let bytes = filtered.as_slice();
+        let bytes = filtered.as_ref();
         let scanned_markers = self.shell_integration_scanner.advance_with_offsets(bytes);
         self.cursor_style_tracker.advance(bytes);
         let notifications = self.shell_integration_scanner.take_notifications();
         let mut output = TerminalOutput::default();
-        let mut offset = 0;
-        let mut markers = scanned_markers.iter().peekable();
-        let mut notifications = notifications.into_iter().peekable();
-        while markers.peek().is_some() || notifications.peek().is_some() {
-            let marker_offset = markers
-                .peek()
-                .map_or(usize::MAX, |marker| marker.end_offset);
-            let notification_offset = notifications
-                .peek()
-                .map_or(usize::MAX, |event| event.end_offset);
-            let end = marker_offset
-                .min(notification_offset)
-                .min(bytes.len())
-                .max(offset);
-            self.parser.advance(&mut self.term, &bytes[offset..end]);
+        if scanned_markers.is_empty() && notifications.is_empty() {
+            self.parser.advance(&mut self.term, bytes);
             self.sync_term_grid_epoch();
             self.drain_host_events(&mut output);
-            if marker_offset <= notification_offset {
-                if let Some(marker) = markers.next() {
-                    self.record_prompt_marker(marker.marker);
+        } else {
+            let mut offset = 0;
+            let mut markers = scanned_markers.iter().peekable();
+            let mut notifications = notifications.into_iter().peekable();
+            while markers.peek().is_some() || notifications.peek().is_some() {
+                let marker_offset = markers
+                    .peek()
+                    .map_or(usize::MAX, |marker| marker.end_offset);
+                let notification_offset = notifications
+                    .peek()
+                    .map_or(usize::MAX, |event| event.end_offset);
+                let end = marker_offset
+                    .min(notification_offset)
+                    .min(bytes.len())
+                    .max(offset);
+                if end > offset {
+                    self.parser.advance(&mut self.term, &bytes[offset..end]);
+                    self.sync_term_grid_epoch();
+                    self.drain_host_events(&mut output);
                 }
-            } else if let Some(notification) = notifications.next() {
-                output
-                    .host_events
-                    .push(TerminalHostEvent::DesktopNotification {
-                        title: notification.title,
-                        body: notification.body,
-                    });
+                if marker_offset <= notification_offset {
+                    if let Some(marker) = markers.next() {
+                        self.record_prompt_marker(marker.marker);
+                    }
+                } else if let Some(notification) = notifications.next() {
+                    output
+                        .host_events
+                        .push(TerminalHostEvent::DesktopNotification {
+                            title: notification.title,
+                            body: notification.body,
+                        });
+                }
+                offset = end;
             }
-            offset = end;
+            if offset < bytes.len() {
+                self.parser.advance(&mut self.term, &bytes[offset..]);
+                self.sync_term_grid_epoch();
+                self.drain_host_events(&mut output);
+            }
         }
-        self.parser.advance(&mut self.term, &bytes[offset..]);
-        self.sync_term_grid_epoch();
-        self.prune_prompt_history();
-        self.drain_host_events(&mut output);
-        let alternate_screen = self
-            .term
-            .renderable_content()
-            .mode
-            .contains(TermMode::ALT_SCREEN);
+        if !self.prompt_history.is_empty() {
+            self.prune_prompt_history();
+        }
+        let alternate_screen = self.term.mode().contains(TermMode::ALT_SCREEN);
         if alternate_screen != self.alternate_screen {
             self.invalidate_all_render_rows();
             self.alternate_screen = alternate_screen;
@@ -575,11 +673,11 @@ impl TerminalEngine {
         {
             self.current_working_directory = Some(directory.into());
         }
+        self.cached_effective_palette = None;
+        self.prompt_markers_dirty = true;
         self.revision = self.revision.wrapping_add(1);
-        if has_input {
-            // 任意非空 VT 输入都可能换行、滚屏或切换网格，保守地使旧行坐标失效。
-            self.last_grid_revision = self.revision;
-        }
+        // 任意非空 VT 输入都可能换行、滚屏或切换网格，保守地使旧行坐标失效。
+        self.last_grid_revision = self.revision;
         self.collect_damage();
         self.capture_output_segments(bytes, &scanned_markers, &mut output);
         output
@@ -589,13 +687,10 @@ impl TerminalEngine {
     ///
     /// @author kongweiguang
     fn drain_host_events(&mut self, output: &mut TerminalOutput) {
-        let events = std::mem::take(
-            &mut *self
-                .event_proxy
-                .0
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-        );
+        let events = self.event_proxy.drain();
+        if events.is_empty() {
+            return;
+        }
         for event in events {
             match event {
                 Event::PtyWrite(text) => output.pty_writes.push(text.into_bytes()),
@@ -666,10 +761,13 @@ impl TerminalEngine {
         markers: &[crate::shell_integration::ScannedShellMarker],
         output: &mut TerminalOutput,
     ) {
+        if markers.is_empty() && self.output_capture.active_id().is_none() {
+            return;
+        }
         let mut offset = 0usize;
         for scanned in markers {
             let end_offset = scanned.end_offset.min(bytes.len()).max(offset);
-            if end_offset > offset {
+            if end_offset > offset && self.output_capture.active_id().is_some() {
                 output
                     .events
                     .extend(self.output_capture.advance(&bytes[offset..end_offset]));
@@ -699,7 +797,7 @@ impl TerminalEngine {
             offset = end_offset;
         }
 
-        if offset < bytes.len() {
+        if offset < bytes.len() && self.output_capture.active_id().is_some() {
             output
                 .events
                 .extend(self.output_capture.advance(&bytes[offset..]));
@@ -710,12 +808,7 @@ impl TerminalEngine {
     ///
     /// @author kongweiguang
     fn record_prompt_marker(&mut self, marker: ShellIntegrationMarker) {
-        if self
-            .term
-            .renderable_content()
-            .mode
-            .contains(TermMode::ALT_SCREEN)
-        {
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
         let grid = self.term.grid();
@@ -724,6 +817,7 @@ impl TerminalEngine {
             i64::from(grid.cursor.point.line.0),
             grid.scroll_origin(),
         );
+        self.prompt_markers_dirty = true;
     }
 
     /// 历史满后 origin 继续递增，只有仍在网格内的 prompt 才能用于跳转。
@@ -796,13 +890,7 @@ impl TerminalEngine {
         if self.term.mode().contains(TermMode::ALT_SCREEN) {
             // Alacritty 只暴露活动 grid；暂时缩小历史容量可安全清理隐藏的主屏，
             // 不切换屏幕或改写其已保存光标。set_options 只额外产生标题事件。
-            let pending = std::mem::take(
-                &mut *self
-                    .event_proxy
-                    .0
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
-            );
+            let pending = self.event_proxy.drain();
             self.term.set_options(Config {
                 scrolling_history: 0,
                 ..Config::default()
@@ -811,11 +899,7 @@ impl TerminalEngine {
                 scrolling_history: self.scrollback_limit,
                 ..Config::default()
             });
-            *self
-                .event_proxy
-                .0
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = pending;
+            self.event_proxy.restore(pending);
             self.sync_term_grid_epoch();
         }
         self.term.grid_mut().reset_region(..);
@@ -825,12 +909,14 @@ impl TerminalEngine {
         self.selection_gesture_ended = self.selection_gesture_id.is_some();
         self.selection_gesture_anchor = None;
         self.prompt_history.clear();
+        self.prompt_markers_dirty = true;
         self.last_completed_capture = None;
         self.grid_epoch = self.grid_epoch.wrapping_add(1);
         self.invalidate_all_render_rows();
+        self.cached_effective_palette = None;
         self.revision = self.revision.wrapping_add(1);
         self.last_grid_revision = self.revision;
-        self.record_damage((0..self.size.rows()).collect());
+        self.record_full_damage();
         self.term.reset_damage();
     }
 
@@ -880,10 +966,14 @@ impl TerminalEngine {
         self.selection_gesture_anchor = None;
         self.size = size;
         self.scrollback_limit = scrollback;
+        self.full_dirty_rows = (0..size.rows()).collect::<Vec<_>>().into();
         self.render_row_cache = (0..size.rows()).map(|_| None).collect();
+        self.rows_clean = false;
+        self.cached_rows_invalidate();
+        self.prompt_markers_dirty = true;
         self.revision = self.revision.wrapping_add(1);
         self.last_grid_revision = self.revision;
-        self.record_damage((0..size.rows()).collect());
+        self.record_full_damage();
         self.term.reset_damage();
         Ok(())
     }
@@ -914,20 +1004,24 @@ impl TerminalEngine {
             .cursor_style_tracker
             .restore_screen_epoch_after_reconnect(next_screen_epoch);
         fresh.observed_term_grid_epoch = fresh.term.grid_epoch();
-        fresh.damage_history = VecDeque::from([(next_revision, (0..self.size.rows()).collect())]);
+        fresh.damage_history = VecDeque::from([(next_revision, DamageEntry::Full)]);
         *self = fresh;
         Ok(())
     }
 
-    /// 更新 Alacritty 的 viewport offset；行槽映射会变，因此清除缓存但保留 PTY 会话。
+    /// 更新 Alacritty 的 viewport offset；未发生实际位移时不推进 revision 或使行缓存失效。
     ///
     /// @author kongweiguang
     pub fn scroll(&mut self, lines: i32) {
+        let previous_offset = self.term.grid().display_offset();
         self.term.scroll_display(Scroll::Delta(lines));
+        if self.term.grid().display_offset() == previous_offset {
+            return;
+        }
         self.invalidate_all_render_rows();
         self.revision = self.revision.wrapping_add(1);
-        self.record_damage((0..self.size.rows()).collect());
-        self.collect_damage();
+        self.record_full_damage();
+        self.term.reset_damage();
     }
 
     /// 按绝对 scrollback offset 跳转，并把写 viewport 的权限留给显式滚动命令。
@@ -954,8 +1048,8 @@ impl TerminalEngine {
             }));
         self.invalidate_all_render_rows();
         self.revision = self.revision.wrapping_add(1);
-        self.record_damage((0..self.size.rows()).collect());
-        self.collect_damage();
+        self.record_full_damage();
+        self.term.reset_damage();
     }
 
     /// 执行纯视口滚动并同步推进同代搜索结果的投影代次；类型边界保证只有纯滚动能对齐该代次。
@@ -999,7 +1093,7 @@ impl TerminalEngine {
             result
         });
         self.revision = self.revision.wrapping_add(1);
-        self.record_damage((0..self.size.rows()).collect());
+        self.record_full_damage();
     }
 
     /// 兼容旧调用方的拖选入口；没有快照版本时保留既有的坐标契约。
@@ -1139,8 +1233,7 @@ impl TerminalEngine {
 
         let Some(active_ref) = self.term.selection.as_ref() else {
             // Alacritty 已因滚屏旋转清除选择，保留当前 token 作为 tombstone，禁止后续 move 重建锚点。
-            self.selection = None;
-            self.tombstone_selection_gesture(gesture_id);
+            self.clear_selection_for_tombstone(gesture_id);
             return false;
         };
         let active_is_empty = active_ref.is_empty();
@@ -1155,22 +1248,17 @@ impl TerminalEngine {
                     .is_some_and(|anchor| !self.selection_anchor_is_valid(anchor)))
         {
             // 网格代次切换或零宽锚点越出滚动边界时结束 token，禁止用旧坐标系续接新端点。
-            self.term.selection = None;
-            self.selection = None;
-            self.tombstone_selection_gesture(gesture_id);
+            self.clear_selection_for_tombstone(gesture_id);
             return false;
         }
         if !active_is_empty && !effective_range_exists {
             // 非空选区失去有效范围说明两端都已越出 scrollback 裁剪边界；禁止复活旧手势。
-            self.term.selection = None;
-            self.selection = None;
-            self.tombstone_selection_gesture(gesture_id);
+            self.clear_selection_for_tombstone(gesture_id);
             return false;
         }
 
         let Some(current) = self.selection else {
-            self.term.selection = None;
-            self.tombstone_selection_gesture(gesture_id);
+            self.clear_selection_for_tombstone(gesture_id);
             return false;
         };
         let end_point = point(selection.end);
@@ -1204,7 +1292,7 @@ impl TerminalEngine {
             kind: current.kind,
         });
         self.revision = self.revision.wrapping_add(1);
-        self.record_damage((0..self.size.rows()).collect());
+        self.record_full_damage();
         true
     }
 
@@ -1245,7 +1333,7 @@ impl TerminalEngine {
         })
     }
 
-    /// 选择重基准和搜索共用渲染的行构造路径，避免分别计算字形、列宽和软换行。
+    /// 直接构造行证据而跳过 `TerminalStyle` 与 `TerminalHyperlink` 分配，供选区校验与搜索共用。
     ///
     /// @author kongweiguang
     fn witness_for_grid_row(&self, line: Line) -> Option<Arc<TerminalRowWitness>> {
@@ -1255,23 +1343,43 @@ impl TerminalEngine {
         }
 
         let row = &grid[line];
-        let mut wrapped = false;
-        let mut runs = Vec::new();
         let columns = usize::from(self.size.columns());
+        let mut wrapped = false;
+        let mut text = String::with_capacity(columns);
+        let mut cell_spans = Vec::with_capacity(columns);
         for column in 0..columns {
             let column_u16 = column.min(usize::from(u16::MAX)) as u16;
             let cell = &row[Column(column)];
             if column + 1 == columns && cell.flags.contains(Flags::WRAPLINE) {
                 wrapped = true;
             }
-            let hyperlink = cell.hyperlink().map(|link| TerminalHyperlink {
-                id: Arc::from(link.id()),
-                uri: Arc::from(link.uri()),
-            });
-            push_cell_run(&mut runs, column_u16, cell, cell_style(cell), hyperlink);
+            let spacer = cell
+                .flags
+                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
+            let start_byte = text.len();
+            if !spacer {
+                text.push(cell.c);
+            }
+            if let Some(extra) = cell.zerowidth() {
+                text.extend(extra);
+            }
+            if text.len() > start_byte {
+                let width = if !spacer && cell.flags.contains(Flags::WIDE_CHAR) {
+                    2
+                } else {
+                    1
+                };
+                cell_spans.push(TerminalTextCellSpan {
+                    byte_range: start_byte..text.len(),
+                    column_range: column_u16..column_u16.saturating_add(width),
+                });
+            }
         }
-        let runs = freeze_runs(runs);
-        Some(Arc::new(TerminalRowWitness::from_runs(wrapped, &runs)))
+        Some(Arc::new(TerminalRowWitness {
+            wrapped,
+            text: Arc::from(text),
+            cell_spans: cell_spans.into(),
+        }))
     }
 
     /// 仅为命中逻辑行按 byte-cell 首尾补读完整物理行证据，复用与渲染相同的 cell 几何。
@@ -1320,6 +1428,7 @@ impl TerminalEngine {
             self.grid_epoch = self.grid_epoch.wrapping_add(1);
             self.observed_term_grid_epoch = term_epoch;
             self.prompt_history.clear();
+            self.prompt_markers_dirty = true;
         }
     }
 
@@ -1334,6 +1443,18 @@ impl TerminalEngine {
             }
             Some(_) | None => Some(true),
         }
+    }
+
+    /// 在拖选进入 tombstone 时同步清除选区并推进 revision/damage，避免快照缓存残留旧选区。
+    ///
+    /// @author kongweiguang
+    fn clear_selection_for_tombstone(&mut self, gesture_id: u64) {
+        self.term.selection = None;
+        if self.selection.take().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+            self.record_full_damage();
+        }
+        self.tombstone_selection_gesture(gesture_id);
     }
 
     /// 记录被尺寸或快照 revision 拒绝的新 token，避免其迟到 Move 绕过起点校验。
@@ -1471,106 +1592,55 @@ impl TerminalEngine {
         trimmed[start..].to_owned()
     }
 
-    /// 按当前引擎 viewport 生成行表；快照只读，避免刷新把显式滚动结果写回旧 offset。
+    /// 仅当 `revision`、`display_offset`、`selection`、`modes` 或 `cursor` 相对已知状态有变化时生成快照。
+    ///
+    /// 供无锁双缓冲发布者与轮询端在稳态直接短路，避免不必要的结构复制。
+    ///
+    /// @author kongweiguang
+    pub fn render_snapshot_if_changed(
+        &mut self,
+        known_revision: OutputRevision,
+    ) -> Option<RenderSnapshot> {
+        if self.rows_clean
+            && let Some(cached) = self.cached_snapshot.as_ref()
+            && known_revision == self.revision
+            && cached.snapshot.revision == self.revision
+            && cached.snapshot.scrollback_offset == self.term.grid().display_offset()
+            && cached.snapshot.history_size == self.term.grid().history_size()
+            && cached.snapshot.scroll_origin == self.term.grid().scroll_origin()
+            && cached.snapshot.grid_epoch == self.grid_epoch
+        {
+            return None;
+        }
+        Some(self.render_snapshot(RenderSnapshotRequest {
+            since_revision: Some(known_revision),
+        }))
+    }
+
+    /// 按当前引擎 viewport 生成增量快照；干净行直接复用 `Arc`，仅按损坏槽位重建可见行。
+    ///
+    /// 设计要点：
+    /// 1. 彻底移除 O(rows × cols) 的 `grid.display_iter()` 全网格遍历，仅对 `render_row_cache` 中
+    ///    缺失或 `absolute_line` 漂移的脏行做直接 `grid[Line]` 行索引重建。
+    /// 2. `cursor_cell` 通过 O(1) 网格下标直接读取，含宽字符尾部 spacer 回退到基字形。
+    /// 3. 当 `revision`/`display_offset`/`selection`/`modes`/`cursor` 未变时，直接复用缓存的
+    ///    `rows`、`prompt_markers`、`effective_palette` 与 `dirty_rows` 切片（零行级堆分配）。
     ///
     /// @author kongweiguang
     pub fn render_snapshot(&mut self, request: RenderSnapshotRequest) -> RenderSnapshot {
         let row_count = usize::from(self.size.rows());
-        let mut builders: Vec<Option<RowBuilder>> =
-            std::iter::repeat_with(|| None).take(row_count).collect();
+        let columns = self.size.columns();
         let renderable = self.term.renderable_content();
         let cursor_point = renderable.cursor.point;
-        let mut cursor_cell = None;
-        let mut previous_cell: Option<(i32, usize, &alacritty_terminal::term::cell::Cell)> = None;
-        let grid = self.term.grid();
-        let offset = grid.display_offset() as i64;
-        for indexed in grid.display_iter() {
-            let row_index = indexed.point.line.0 as i64 + offset;
-            if row_index < 0 || row_index >= row_count as i64 {
-                continue;
-            }
-            let row_index = row_index as usize;
-            let cell = indexed.cell;
-            let grid_line = indexed.point.line.0;
-            let grid_column = indexed.point.column.0;
-            let column = grid_column as u16;
-            let absolute_line = row_index as i64 - offset;
-            let cached = self
-                .render_row_cache
-                .get(row_index)
-                .and_then(Option::as_ref)
-                .filter(|row| row.absolute_line == absolute_line);
-            if cached.is_none() {
-                let row = builders[row_index].get_or_insert_with(|| RowBuilder {
-                    absolute_line,
-                    wrapped: false,
-                    runs: Vec::new(),
-                });
-                if cell.flags.contains(Flags::WRAPLINE) && column + 1 == self.size.columns() {
-                    row.wrapped = true;
-                }
-                let style = cell_style(cell);
-                let hyperlink = cell.hyperlink().map(|link| TerminalHyperlink {
-                    id: Arc::from(link.id()),
-                    uri: Arc::from(link.uri()),
-                });
-                push_cell_run(&mut row.runs, column, cell, style, hyperlink);
-            }
-            if indexed.point == cursor_point {
-                cursor_cell = if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                    previous_cell
-                        .filter(|(line, previous_column, previous)| {
-                            *line == grid_line
-                                && previous_column.saturating_add(1) == grid_column
-                                && previous.flags.contains(Flags::WIDE_CHAR)
-                        })
-                        .map(|(_, previous_column, previous)| {
-                            cursor_cell_from_cell(previous, previous_column as u16)
-                        })
-                        .or_else(|| Some(cursor_cell_from_cell(cell, column)))
-                } else {
-                    Some(cursor_cell_from_cell(cell, column))
-                };
-            }
-            previous_cell = Some((grid_line, grid_column, cell));
-        }
-        let mut rows = Vec::with_capacity(row_count);
-        for (index, builder_slot) in builders.iter_mut().enumerate() {
-            if let Some(builder) = builder_slot.take() {
-                let absolute_line = builder.absolute_line;
-                let wrapped = builder.wrapped;
-                let runs = freeze_runs(builder.runs);
-                self.render_row_cache[index] = Some(CachedRenderRow {
-                    absolute_line,
-                    wrapped,
-                    runs,
-                });
-            }
-            let cached = self.render_row_cache[index]
-                .as_ref()
-                .cloned()
-                .unwrap_or_else(|| CachedRenderRow {
-                    absolute_line: index as i64 - offset,
-                    wrapped: false,
-                    runs: Arc::from([]),
-                });
-            rows.push(TerminalRow {
-                viewport_row: index as u16,
-                absolute_line: cached.absolute_line,
-                wrapped: cached.wrapped,
-                runs: cached.runs,
-            });
-        }
-        let cursor_row = renderable.cursor.point.line.0 as i64 + renderable.display_offset as i64;
+        let display_offset = renderable.display_offset;
+        let cursor_row = cursor_point.line.0 as i64 + display_offset as i64;
         let cursor_row_visible = cursor_row >= 0 && cursor_row < i64::from(self.size.rows());
         let cursor = TerminalCursor {
             row: cursor_row.clamp(0, i64::from(self.size.rows().saturating_sub(1))) as u16,
-            column: renderable
-                .cursor
-                .point
+            column: cursor_point
                 .column
                 .0
-                .min(usize::from(self.size.columns().saturating_sub(1))) as u16,
+                .min(usize::from(columns.saturating_sub(1))) as u16,
             shape: match renderable.cursor.shape {
                 CursorShape::Block | CursorShape::HollowBlock => TerminalCursorShape::Block,
                 CursorShape::Underline => TerminalCursorShape::Underline,
@@ -1582,9 +1652,6 @@ impl TerminalEngine {
             blinking: self.term.cursor_style().blinking,
             visible: renderable.cursor.shape != CursorShape::Hidden && cursor_row_visible,
         };
-        let cursor_cell = (renderable.cursor.shape != CursorShape::Hidden && cursor_row_visible)
-            .then_some(cursor_cell)
-            .flatten();
         let modes = snapshot_modes(
             renderable.mode,
             matches!(self.resize_policy, TerminalResizePolicy::ConPty)
@@ -1608,26 +1675,135 @@ impl TerminalEngine {
                 },
             })
         });
+        let grid = self.term.grid();
         let history_size = grid.history_size();
-        RenderSnapshot {
+        let scroll_origin = grid.scroll_origin();
+
+        // 稳态零重建快路径：全部视图元数据与行缓存均未变化时，直接克隆已冻结快照。
+        if self.rows_clean
+            && self.cached_display_offset == display_offset
+            && !self.prompt_markers_dirty
+            && self.cached_effective_palette.is_some()
+            && let Some(cached) = self.cached_snapshot.as_ref()
+            && cached.snapshot.revision == self.revision
+            && cached.snapshot.scrollback_offset == display_offset
+            && cached.snapshot.history_size == history_size
+            && cached.snapshot.scroll_origin == scroll_origin
+            && cached.snapshot.grid_epoch == self.grid_epoch
+            && cached.snapshot.cursor == cursor
+            && cached.snapshot.modes == modes
+            && cached.snapshot.selection == selection
+        {
+            let dirty_rows = self.dirty_since(request.since_revision);
+            if dirty_rows.is_empty() && cached.snapshot.dirty_rows.is_empty() {
+                return cached.snapshot.clone();
+            }
+            let mut snapshot = cached.snapshot.clone();
+            snapshot.dirty_rows = dirty_rows;
+            return snapshot;
+        }
+
+        // O(dirty_rows) 增量重建：仅扫描缓存失效或绝对行号漂移的视口行。
+        let offset = display_offset as i64;
+        let mut any_row_rebuilt = false;
+        let top = grid.topmost_line();
+        let bottom = grid.bottommost_line();
+        if !self.rows_clean || self.cached_display_offset != display_offset {
+            for row_index in 0..row_count {
+                let absolute_line = row_index as i64 - offset;
+                let hit = self
+                    .render_row_cache
+                    .get(row_index)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|cached| cached.absolute_line == absolute_line);
+                if hit {
+                    continue;
+                }
+                let built = build_viewport_row(grid, top, bottom, absolute_line, columns);
+                self.render_row_cache[row_index] = Some(built);
+                any_row_rebuilt = true;
+            }
+            self.rows_clean = true;
+            self.cached_display_offset = display_offset;
+        }
+
+        let rows: Arc<[TerminalRow]> = if any_row_rebuilt || self.cached_snapshot.is_none() {
+            let mut next_rows = Vec::with_capacity(row_count);
+            for (index, slot) in self.render_row_cache.iter().enumerate() {
+                let (absolute_line, wrapped, runs) = match slot.as_ref() {
+                    Some(cached) => (
+                        cached.absolute_line,
+                        cached.wrapped,
+                        Arc::clone(&cached.runs),
+                    ),
+                    None => (index as i64 - offset, false, Arc::from([])),
+                };
+                next_rows.push(TerminalRow {
+                    viewport_row: index as u16,
+                    absolute_line,
+                    wrapped,
+                    runs,
+                });
+            }
+            next_rows.into()
+        } else {
+            self.cached_snapshot
+                .as_ref()
+                .map_or_else(|| Arc::from([]), |cached| Arc::clone(&cached.rows))
+        };
+
+        let cursor_cell = if cursor.visible {
+            read_cursor_cell(grid, cursor_point, columns)
+        } else {
+            None
+        };
+        let prompt_markers: Arc<[TerminalPromptMarker]> =
+            if self.prompt_markers_dirty || self.cached_snapshot.is_none() {
+                self.prompt_markers_dirty = false;
+                self.prompt_markers().into()
+            } else {
+                self.cached_snapshot.as_ref().map_or_else(
+                    || Arc::from([]),
+                    |cached| Arc::clone(&cached.prompt_markers),
+                )
+            };
+        let palette = self.cached_effective_palette.unwrap_or_else(|| {
+            let effective = self.effective_palette();
+            self.cached_effective_palette = Some(effective);
+            effective
+        });
+        let base_snapshot = RenderSnapshot {
             session_id: self.session_id.clone(),
             revision: self.revision,
             size: self.size,
-            scrollback_offset: grid.display_offset(),
+            scrollback_offset: display_offset,
             history_size,
-            scroll_origin: grid.scroll_origin(),
+            scroll_origin,
             grid_epoch: self.grid_epoch,
             title: self.title.clone(),
             current_working_directory: self.current_working_directory.clone(),
             cursor,
             cursor_cell,
             modes,
-            palette: self.effective_palette(),
-            rows: rows.into(),
-            prompt_markers: self.prompt_markers().into(),
-            dirty_rows: self.dirty_since(request.since_revision).into(),
+            palette,
+            rows: Arc::clone(&rows),
+            prompt_markers: Arc::clone(&prompt_markers),
+            dirty_rows: Arc::clone(&self.empty_dirty_rows),
             selection,
             search_matches: Arc::from([]),
+        };
+        self.cached_snapshot = Some(CachedSnapshot {
+            rows,
+            prompt_markers,
+            snapshot: base_snapshot.clone(),
+        });
+        let dirty_rows = self.dirty_since(request.since_revision);
+        if dirty_rows.is_empty() {
+            base_snapshot
+        } else {
+            let mut snapshot = base_snapshot;
+            snapshot.dirty_rows = dirty_rows;
+            snapshot
         }
     }
 
@@ -1767,13 +1943,18 @@ impl TerminalEngine {
                 })),
             });
         }
-        let mut matches = Vec::new();
-        let mut projection_lines = Vec::new();
-        let mut projection_budget = SearchProjectionBudget::default();
+        let columns = self.size.columns();
+        let mut scan_state = SearchScanState {
+            regex: &regex,
+            max_matches: request.max_matches,
+            columns,
+            matches: Vec::new(),
+            projection_lines: Vec::new(),
+            projection_budget: SearchProjectionBudget::default(),
+            truncated: false,
+        };
         let total = grid.total_lines();
         let top = grid.topmost_line();
-        let mut truncated = false;
-        let columns = self.size.columns();
         let mut logical_line = SearchLogicalLine::default();
         for line_index in 0..total {
             if is_cancelled() {
@@ -1811,67 +1992,31 @@ impl TerminalEngine {
                 if is_cancelled() {
                     return Err(TerminalEngineError::SearchCancelled);
                 }
-                let first_match_index = matches.len();
-                collect_logical_line_matches(
-                    &logical_line,
-                    &regex,
-                    request.max_matches,
-                    columns,
-                    &mut matches,
-                    &mut truncated,
-                );
-                if matches.len() > first_match_index
-                    && projection_lines.len() < SEARCH_PROJECTION_MAX_LOGICAL_LINES
-                    && projection_budget.has_capacity()
-                    && let Some(rows) = self.witnesses_for_search_logical_line(&logical_line)
-                    && let Some(witness) = append_search_projection_line(
-                        rows,
-                        first_match_index,
-                        &matches,
-                        &mut projection_budget,
-                    )
-                {
-                    projection_lines.push(witness);
-                }
+                self.flush_search_logical_line(&logical_line, &mut scan_state);
                 if is_cancelled() {
                     return Err(TerminalEngineError::SearchCancelled);
                 }
-                logical_line = SearchLogicalLine::default();
+                logical_line.clear();
             }
-            if truncated {
+            if scan_state.truncated {
                 break;
             }
         }
-        if !truncated && !logical_line.text.is_empty() {
+        if !scan_state.truncated && !logical_line.text.is_empty() {
             if is_cancelled() {
                 return Err(TerminalEngineError::SearchCancelled);
             }
-            let first_match_index = matches.len();
-            collect_logical_line_matches(
-                &logical_line,
-                &regex,
-                request.max_matches,
-                columns,
-                &mut matches,
-                &mut truncated,
-            );
-            if matches.len() > first_match_index
-                && projection_lines.len() < SEARCH_PROJECTION_MAX_LOGICAL_LINES
-                && projection_budget.has_capacity()
-                && let Some(rows) = self.witnesses_for_search_logical_line(&logical_line)
-                && let Some(witness) = append_search_projection_line(
-                    rows,
-                    first_match_index,
-                    &matches,
-                    &mut projection_budget,
-                )
-            {
-                projection_lines.push(witness);
-            }
+            self.flush_search_logical_line(&logical_line, &mut scan_state);
             if is_cancelled() {
                 return Err(TerminalEngineError::SearchCancelled);
             }
         }
+        let SearchScanState {
+            mut matches,
+            mut projection_lines,
+            truncated,
+            ..
+        } = scan_state;
         if request.backwards {
             matches.reverse();
             let match_count = matches.len();
@@ -1899,6 +2044,38 @@ impl TerminalEngine {
                 logical_lines: projection_lines.into(),
             })),
         })
+    }
+
+    /// 统一结算闭合逻辑行的匹配结果与有界行证据，消除主循环与尾行重复逻辑。
+    ///
+    /// @author kongweiguang
+    fn flush_search_logical_line(
+        &self,
+        logical_line: &SearchLogicalLine,
+        state: &mut SearchScanState<'_>,
+    ) {
+        let first_match_index = state.matches.len();
+        collect_logical_line_matches(
+            logical_line,
+            state.regex,
+            state.max_matches,
+            state.columns,
+            &mut state.matches,
+            &mut state.truncated,
+        );
+        if state.matches.len() > first_match_index
+            && state.projection_lines.len() < SEARCH_PROJECTION_MAX_LOGICAL_LINES
+            && state.projection_budget.has_capacity()
+            && let Some(rows) = self.witnesses_for_search_logical_line(logical_line)
+            && let Some(witness) = append_search_projection_line(
+                rows,
+                first_match_index,
+                &state.matches,
+                &mut state.projection_budget,
+            )
+        {
+            state.projection_lines.push(witness);
+        }
     }
 
     /// 返回当前 revision，供应用 watch 合并终端更新。
@@ -1951,8 +2128,9 @@ impl TerminalEngine {
         }
 
         self.palette = palette;
+        self.cached_effective_palette = None;
         self.revision = self.revision.wrapping_add(1);
-        self.record_damage((0..self.size.rows()).collect());
+        self.record_full_damage();
     }
 
     /// 按偏好设置调整 Alacritty 历史行数；实际裁剪会推进 grid watermark，清除重排缓存并刷新视口。
@@ -1972,9 +2150,10 @@ impl TerminalEngine {
         self.sync_term_grid_epoch();
         self.scrollback_limit = actual;
         self.invalidate_all_render_rows();
+        self.prompt_markers_dirty = true;
         self.revision = self.revision.wrapping_add(1);
         self.last_grid_revision = self.revision;
-        self.record_damage((0..self.size.rows()).collect());
+        self.record_full_damage();
         self.term.reset_damage();
         actual
     }
@@ -1998,21 +2177,19 @@ impl TerminalEngine {
     /// @author kongweiguang
     fn collect_damage(&mut self) {
         let rows = usize::from(self.size.rows());
-        let (full_damage, dirty_rows): (bool, Vec<u16>) = match self.term.damage() {
-            TermDamage::Full => (true, (0..self.size.rows()).collect()),
-            TermDamage::Partial(damage) => (
-                false,
-                damage
+        match self.term.damage() {
+            TermDamage::Full => {
+                self.invalidate_all_render_rows();
+                self.record_full_damage();
+            }
+            TermDamage::Partial(damage) => {
+                let dirty_rows: Vec<u16> = damage
                     .filter_map(|line| (line.line < rows).then_some(line.line as u16))
-                    .collect(),
-            ),
-        };
-        if full_damage {
-            self.invalidate_all_render_rows();
-        } else {
-            self.invalidate_render_rows(&dirty_rows);
+                    .collect();
+                self.invalidate_render_rows(&dirty_rows);
+                self.record_damage(dirty_rows);
+            }
         }
-        self.record_damage(dirty_rows);
         self.term.reset_damage();
     }
 
@@ -2020,11 +2197,15 @@ impl TerminalEngine {
     ///
     /// @author kongweiguang
     fn invalidate_render_rows(&mut self, rows: &[u16]) {
+        if rows.is_empty() {
+            return;
+        }
         for row in rows {
             if let Some(cached) = self.render_row_cache.get_mut(usize::from(*row)) {
                 *cached = None;
             }
         }
+        self.rows_clean = false;
     }
 
     /// 清除所有 viewport 行缓存，用于滚动、尺寸和屏幕身份变化导致的整屏重映射。
@@ -2032,52 +2213,97 @@ impl TerminalEngine {
     /// @author kongweiguang
     fn invalidate_all_render_rows(&mut self) {
         self.render_row_cache.fill(None);
+        self.rows_clean = false;
+        self.cached_rows_invalidate();
+    }
+
+    /// 仅清空已冻结快照指针，供行布局彻底变化（resize/scroll/clear）后强制重装行表。
+    ///
+    /// @author kongweiguang
+    fn cached_rows_invalidate(&mut self) {
+        self.cached_snapshot = None;
+    }
+
+    /// 记录全屏损伤而不分配整屏行号 Vec。
+    ///
+    /// @author kongweiguang
+    fn record_full_damage(&mut self) {
+        self.damage_history
+            .push_back((self.revision, DamageEntry::Full));
+        while self.damage_history.len() > 256 {
+            self.damage_history.pop_front();
+        }
     }
 
     /// 累积多个输出批次的行损伤，避免 watch 合并更新时漏掉之前的变化。
     ///
     /// @author kongweiguang
     fn record_damage(&mut self, mut rows: Vec<u16>) {
-        rows.sort_unstable();
-        rows.dedup();
         if rows.is_empty() {
             return;
         }
-        self.damage_history.push_back((self.revision, rows));
+        rows.sort_unstable();
+        rows.dedup();
+        self.damage_history
+            .push_back((self.revision, DamageEntry::Rows(rows)));
         while self.damage_history.len() > 256 {
             self.damage_history.pop_front();
         }
     }
 
-    /// 汇总请求 revision 之后的 dirty rows；历史被裁掉时退回全屏保证正确性。
+    /// 汇总请求 revision 之后的 dirty rows；历史被裁掉或遇到全屏损伤时零分配返回 `full_dirty_rows`。
     ///
     /// @author kongweiguang
-    fn dirty_since(&self, since_revision: Option<u64>) -> Vec<u16> {
+    fn dirty_since(&self, since_revision: Option<u64>) -> Arc<[u16]> {
         let Some(since_revision) = since_revision else {
-            return (0..self.size.rows()).collect();
+            return Arc::clone(&self.full_dirty_rows);
         };
         if since_revision >= self.revision {
-            return Vec::new();
+            return Arc::clone(&self.empty_dirty_rows);
         }
         let Some((oldest_revision, _)) = self.damage_history.front() else {
-            return (0..self.size.rows()).collect();
+            return Arc::clone(&self.full_dirty_rows);
         };
         if since_revision.saturating_add(1) < *oldest_revision {
-            return (0..self.size.rows()).collect();
+            return Arc::clone(&self.full_dirty_rows);
         }
-        let mut rows = Vec::new();
-        for (revision, changed) in &self.damage_history {
-            if *revision > since_revision {
-                rows.extend_from_slice(changed);
+        let mut single_rows: Option<&[u16]> = None;
+        let mut merged: Option<Vec<u16>> = None;
+        for (revision, entry) in &self.damage_history {
+            if *revision <= since_revision {
+                continue;
+            }
+            match entry {
+                DamageEntry::Full => return Arc::clone(&self.full_dirty_rows),
+                DamageEntry::Rows(changed) => {
+                    if let Some(buffer) = merged.as_mut() {
+                        buffer.extend_from_slice(changed);
+                    } else if let Some(first) = single_rows {
+                        let mut buffer = Vec::with_capacity(first.len() + changed.len());
+                        buffer.extend_from_slice(first);
+                        buffer.extend_from_slice(changed);
+                        merged = Some(buffer);
+                    } else {
+                        single_rows = Some(changed.as_slice());
+                    }
+                }
             }
         }
-        rows.sort_unstable();
-        rows.dedup();
-        rows
+        if let Some(mut rows) = merged {
+            rows.sort_unstable();
+            rows.dedup();
+            rows.into()
+        } else if let Some(rows) = single_rows {
+            rows.into()
+        } else {
+            Arc::clone(&self.empty_dirty_rows)
+        }
     }
 }
 
-/// 把每種尺寸限制先統一校驗，並將 scrollback 裁到 cell budget 允許的最大值。
+/// 把每种尺寸限制先统一校验，并将 scrollback 裁到 cell budget 允许的最大值。
+///
+/// 显式拒绝零列或零行输入，确保即便外部绕过领域构造器也不会触发除以零 panic。
 ///
 /// @author kongweiguang
 fn checked_scrollback(
@@ -2086,7 +2312,9 @@ fn checked_scrollback(
 ) -> Result<usize, TerminalEngineError> {
     let columns = usize::from(size.columns());
     let rows = usize::from(size.rows());
-    if size.columns() > limits.max_columns
+    if columns == 0
+        || rows == 0
+        || size.columns() > limits.max_columns
         || size.rows() > limits.max_rows
         || columns.saturating_mul(rows) > limits.max_cells
     {
@@ -2214,12 +2442,16 @@ fn cell_style(cell: &alacritty_terminal::term::cell::Cell) -> TerminalStyle {
 
 /// 从 VT cell 读取其已写入的 grapheme、样式与 Alacritty 宽字符标记供光标反色绘制。
 ///
+/// 同时将 `WIDE_CHAR_SPACER` 与 `LEADING_WIDE_CHAR_SPACER` 视为占位空格，与 `push_cell_run` 语义一致。
+///
 /// @author kongweiguang
 fn cursor_cell_from_cell(
     cell: &alacritty_terminal::term::cell::Cell,
     start_column: u16,
 ) -> TerminalCursorCell {
-    let spacer = cell.flags.contains(Flags::WIDE_CHAR_SPACER);
+    let spacer = cell
+        .flags
+        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
     let mut text = String::new();
     text.push(if spacer { ' ' } else { cell.c });
     if !spacer && let Some(zerowidth) = cell.zerowidth() {
@@ -2227,13 +2459,100 @@ fn cursor_cell_from_cell(
     }
     TerminalCursorCell {
         text: text.into(),
-        columns: if cell.flags.contains(Flags::WIDE_CHAR) {
+        columns: if !spacer && cell.flags.contains(Flags::WIDE_CHAR) {
             2
         } else {
             1
         },
         start_column,
         style: cell_style(cell),
+    }
+}
+
+/// O(1) 通过网格行/列直接索引读取光标单元格；遇宽字符尾部 spacer 时回退到左侧基字形。
+///
+/// @author kongweiguang
+fn read_cursor_cell(
+    grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>,
+    cursor_point: Point,
+    columns: u16,
+) -> Option<TerminalCursorCell> {
+    let col = cursor_point.column.0;
+    if col >= usize::from(columns)
+        || cursor_point.line < grid.topmost_line()
+        || cursor_point.line > grid.bottommost_line()
+    {
+        return None;
+    }
+    let row = &grid[cursor_point.line];
+    let cell = &row[Column(col)];
+    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) && col > 0 {
+        let previous = &row[Column(col - 1)];
+        if previous.flags.contains(Flags::WIDE_CHAR) {
+            return Some(cursor_cell_from_cell(previous, (col - 1) as u16));
+        }
+    }
+    Some(cursor_cell_from_cell(cell, col as u16))
+}
+
+/// 直接按绝对行号重建单个脏视口行，避免触碰任何干净行的单元格。
+///
+/// @author kongweiguang
+fn build_viewport_row(
+    grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>,
+    top: Line,
+    bottom: Line,
+    absolute_line: i64,
+    columns: u16,
+) -> CachedRenderRow {
+    let Ok(line_i32) = i32::try_from(absolute_line) else {
+        return CachedRenderRow {
+            absolute_line,
+            wrapped: false,
+            runs: Arc::from([]),
+        };
+    };
+    let line = Line(line_i32);
+    if line < top || line > bottom {
+        return CachedRenderRow {
+            absolute_line,
+            wrapped: false,
+            runs: Arc::from([]),
+        };
+    }
+    let row = &grid[line];
+    let column_count = usize::from(columns);
+    let mut wrapped = false;
+    let mut runs: Vec<RunBuilder> = Vec::new();
+    for col in 0..column_count {
+        let column = col as u16;
+        let cell = &row[Column(col)];
+        if col + 1 == column_count && cell.flags.contains(Flags::WRAPLINE) {
+            wrapped = true;
+        }
+        let style = cell_style(cell);
+        push_cell_run(&mut runs, column, cell, style);
+    }
+    CachedRenderRow {
+        absolute_line,
+        wrapped,
+        runs: freeze_runs(runs),
+    }
+}
+
+/// 判断相邻 cell 的超链接与上一个 run 是否一致，避免同链接内每个字符都重复分配 `Arc<str>`。
+///
+/// @author kongweiguang
+fn same_hyperlink(
+    existing: &Option<TerminalHyperlink>,
+    incoming: Option<&alacritty_terminal::term::cell::Hyperlink>,
+) -> bool {
+    match (existing, incoming) {
+        (None, None) => true,
+        (Some(prev), Some(next)) => {
+            prev.id.as_ref() == next.id() && prev.uri.as_ref() == next.uri()
+        }
+        _ => false,
     }
 }
 
@@ -2245,13 +2564,15 @@ fn push_cell_run(
     column: u16,
     cell: &alacritty_terminal::term::cell::Cell,
     style: TerminalStyle,
-    hyperlink: Option<TerminalHyperlink>,
 ) {
     let spacer = cell
         .flags
         .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
+    let incoming_link = cell.hyperlink();
     if let Some(last) = runs.last_mut().filter(|last| {
-        last.style == style && last.hyperlink == hyperlink && last.end_column == column
+        last.style == style
+            && last.end_column == column
+            && same_hyperlink(&last.hyperlink, incoming_link.as_ref())
     }) {
         last.end_column = column.saturating_add(1);
         let start_byte = last.text.len();
@@ -2276,6 +2597,10 @@ fn push_cell_run(
             });
         }
     } else {
+        let hyperlink = incoming_link.map(|link| TerminalHyperlink {
+            id: Arc::from(link.id()),
+            uri: Arc::from(link.uri()),
+        });
         let mut text = String::new();
         if !spacer {
             text.push(cell.c);

@@ -38,9 +38,10 @@ fn oversized_unterminated_osc_is_bounded_and_never_dispatched() {
             let mut filter = OscInputFilter::default();
             let mut parser = Parser::new();
             let mut recorder = Recorder::default();
-            let initial = filter.advance(&[b"before\x1b]".as_slice(), prefix].concat());
+            let input = [b"before\x1b]".as_slice(), prefix].concat();
+            let initial = filter.advance(&input);
             parser.advance(&mut recorder, &initial);
-            assert_eq!(initial, b"before\x1b");
+            assert_eq!(initial.as_ref(), b"before\x1b");
             let mut forwarded = Vec::new();
             for _ in 0..1024 {
                 let accepted = filter.advance(&[b'A'; 4096]);
@@ -51,7 +52,8 @@ fn oversized_unterminated_osc_is_bounded_and_never_dispatched() {
             assert_eq!(forwarded, b"\x18");
             assert_eq!(recorder.osc, 0);
             for byte in terminator {
-                let accepted = filter.advance(&[*byte]);
+                let single = [*byte];
+                let accepted = filter.advance(&single);
                 parser.advance(&mut recorder, &accepted);
             }
             let accepted = filter.advance(b"after\x1b]0;ok\x07");
@@ -93,7 +95,8 @@ fn escape_intervening_controls_cannot_bypass_the_budget() {
         let mut filter = OscInputFilter::default();
         let mut parser = Parser::new();
         let mut recorder = Recorder::default();
-        let first = filter.advance(&[0x1b, control]);
+        let input = [0x1b, control];
+        let first = filter.advance(&input);
         parser.advance(&mut recorder, &first);
         let start = filter.advance(b"]52;c;");
         parser.advance(&mut recorder, &start);
@@ -119,8 +122,8 @@ fn legal_sequences_preserve_bytes_at_every_chunk_boundary() {
     let bytes = "中\x1b]52;c;aGk=\x07x\x1b]9;hello\x1b\\\x1b[31mred\x1b[0m".as_bytes();
     for split in 0..=bytes.len() {
         let mut filter = OscInputFilter::default();
-        let mut actual = filter.advance(&bytes[..split]);
-        actual.extend(filter.advance(&bytes[split..]));
+        let mut actual = filter.advance(&bytes[..split]).into_owned();
+        actual.extend_from_slice(&filter.advance(&bytes[split..]));
         assert_eq!(actual, bytes, "split at {split}");
     }
 }
@@ -131,9 +134,9 @@ fn legal_sequences_preserve_bytes_at_every_chunk_boundary() {
 #[test]
 fn oversized_sequence_ignores_nested_controls_until_terminator() {
     let mut filter = OscInputFilter::default();
-    assert_eq!(filter.advance(b"\x1b]52;c;"), b"\x1b");
-    assert_eq!(filter.advance(&vec![b'A'; MAX_OSC_BYTES]), b"\x18");
+    assert_eq!(filter.advance(b"\x1b]52;c;").as_ref(), b"\x1b");
+    assert_eq!(filter.advance(&vec![b'A'; MAX_OSC_BYTES]).as_ref(), b"\x18");
     assert!(filter.advance(b"\x1b]9;fake\x18\x1a").is_empty());
     assert!(filter.advance(b"\x1b").is_empty());
-    assert_eq!(filter.advance(b"\\visible"), b"visible");
+    assert_eq!(filter.advance(b"\\visible").as_ref(), b"visible");
 }

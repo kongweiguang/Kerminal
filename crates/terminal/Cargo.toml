@@ -14,3 +14,8 @@ kerminal-domain.workspace = true
 regex.workspace = true
 vte.workspace = true
 
+[[bench]]
+name = "engine_throughput"
+path = "benches/engine_throughput.rs"
+harness = false
+

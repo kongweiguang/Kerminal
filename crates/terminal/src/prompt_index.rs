@@ -95,4 +95,11 @@ impl PromptHistory {
     pub(crate) fn clear(&mut self) {
         self.records.clear();
     }
+
+    /// 供引擎在无 prompt 标记时跳过无谓的边界裁剪调用。
+    ///
+    /// @author kongweiguang
+    pub(crate) fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
 }

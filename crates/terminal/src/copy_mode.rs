@@ -348,13 +348,11 @@ impl CopyModeState {
 
 /// 只为可见端点构造行证据；离屏时保留原证据，待重新可见后再核验。
 ///
+/// 复用快照的 O(1) viewport offset 索引，避免每次按键线性扫描整屏行表。
+///
 /// @author kongweiguang
 fn row_witness(snapshot: &RenderSnapshot, line: i64) -> Option<Arc<TerminalRowWitness>> {
-    snapshot
-        .rows
-        .iter()
-        .find(|row| row.absolute_line == line)
-        .map(|row| row.witness())
+    crate::snapshot::snapshot_row_for_absolute_line(snapshot, line).map(|row| row.witness())
 }
 
 /// 已有证据必须与新行的文字、列宽及软换行完全一致；不可见行不能伪造新证据。

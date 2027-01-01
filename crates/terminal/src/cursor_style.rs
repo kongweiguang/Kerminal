@@ -101,15 +101,27 @@ pub(crate) struct CursorStyleTracker {
 impl CursorStyleTracker {
     /// 按原始字节顺序跨 PTY 分块识别光标协议及复位；序列缓冲固定有界。
     ///
+    /// Ground 状态批量跳过不含 ESC 的连续字节以降低大流量扫描开销；
+    /// ControlString 与 Osc 内遵守 ECMA-48 CAN/SUB 取消语义，防止畸形 DCS/OSC 吞掉后续协议追踪。
+    ///
     /// @author kongweiguang
     pub(crate) fn advance(&mut self, bytes: &[u8]) {
-        for byte in bytes.iter().copied() {
-            match self.state {
-                ScanState::Ground => {
-                    if byte == 0x1b {
+        let mut index = 0;
+        while index < bytes.len() {
+            if self.state == ScanState::Ground {
+                match bytes[index..].iter().position(|&byte| byte == 0x1b) {
+                    Some(offset) => {
                         self.state = ScanState::Escape;
+                        index += offset + 1;
                     }
+                    None => break,
                 }
+                continue;
+            }
+            let byte = bytes[index];
+            index += 1;
+            match self.state {
+                ScanState::Ground => {}
                 ScanState::Escape => match byte {
                     b'[' => self.begin_csi(),
                     b']' => self.begin_osc(),
@@ -132,6 +144,11 @@ impl CursorStyleTracker {
                         self.finish_osc();
                         self.state = ScanState::Ground;
                     }
+                    0x18 | 0x1a => {
+                        self.osc_query.clear();
+                        self.osc_query_overflow = false;
+                        self.state = ScanState::Ground;
+                    }
                     0x1b => self.state = ScanState::OscEscape,
                     _ => {
                         if !self.osc_query_overflow && self.osc_query.len() < MAX_OSC_QUERY_BYTES {
@@ -146,16 +163,21 @@ impl CursorStyleTracker {
                         self.finish_osc();
                         self.state = ScanState::Ground;
                     }
+                    0x18 | 0x1a => {
+                        self.osc_query.clear();
+                        self.osc_query_overflow = false;
+                        self.state = ScanState::Ground;
+                    }
                     0x1b => self.state = ScanState::OscEscape,
                     _ => self.state = ScanState::Osc,
                 },
-                ScanState::ControlString => {
-                    if byte == 0x1b {
-                        self.state = ScanState::ControlStringEscape;
-                    }
-                }
+                ScanState::ControlString => match byte {
+                    0x18 | 0x1a => self.state = ScanState::Ground,
+                    0x1b => self.state = ScanState::ControlStringEscape,
+                    _ => {}
+                },
                 ScanState::ControlStringEscape => match byte {
-                    b'\\' => self.state = ScanState::Ground,
+                    b'\\' | 0x18 | 0x1a => self.state = ScanState::Ground,
                     0x1b => self.state = ScanState::ControlStringEscape,
                     _ => self.state = ScanState::ControlString,
                 },

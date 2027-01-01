@@ -36,9 +36,28 @@ pub enum QuickSelectFilter {
     Candidates(Vec<QuickSelectMatch>),
 }
 
+struct SpanEntry {
+    end_byte: usize,
+    start: TerminalPoint,
+    end: TerminalPoint,
+}
+
 struct LogicalLine {
     text: String,
-    cells: Vec<(TerminalPoint, TerminalPoint)>,
+    /// 按结束字节单调递增存储 span，以二分查替代按 UTF-8 字节展开的 32B/byte 映射表。
+    spans: Vec<SpanEntry>,
+}
+
+impl LogicalLine {
+    /// 以二分查定位指定字节所在的真实终端单元格范围。
+    ///
+    /// @author kongweiguang
+    fn cell_at(&self, byte_index: usize) -> Option<(TerminalPoint, TerminalPoint)> {
+        let index = self
+            .spans
+            .partition_point(|entry| entry.end_byte <= byte_index);
+        self.spans.get(index).map(|entry| (entry.start, entry.end))
+    }
 }
 
 struct Candidate {
@@ -91,13 +110,10 @@ pub fn find_quick_select(snapshot: &RenderSnapshot) -> Result<Vec<QuickSelectMat
                 if !seen.insert(value.to_owned()) {
                     continue;
                 }
-                let Some((first, _)) = line.cells.get(start).copied() else {
+                let Some((first, _)) = line.cell_at(start) else {
                     continue;
                 };
-                let Some((_, last)) = end
-                    .checked_sub(1)
-                    .and_then(|index| line.cells.get(index))
-                    .copied()
+                let Some((_, last)) = end.checked_sub(1).and_then(|index| line.cell_at(index))
                 else {
                     continue;
                 };
@@ -183,7 +199,7 @@ fn logical_lines(snapshot: &RenderSnapshot) -> Vec<LogicalLine> {
     let mut lines = Vec::new();
     let mut current = LogicalLine {
         text: String::new(),
-        cells: Vec::new(),
+        spans: Vec::new(),
     };
     for row in snapshot.rows.iter() {
         let mut column = 0u16;
@@ -207,7 +223,11 @@ fn logical_lines(snapshot: &RenderSnapshot) -> Vec<LogicalLine> {
                         column: column.saturating_add(1),
                     };
                     current.text.push(' ');
-                    current.cells.push((point, end));
+                    current.spans.push(SpanEntry {
+                        end_byte: current.text.len(),
+                        start: point,
+                        end,
+                    });
                     column = column.saturating_add(1);
                 }
                 let start = TerminalPoint {
@@ -219,9 +239,11 @@ fn logical_lines(snapshot: &RenderSnapshot) -> Vec<LogicalLine> {
                     column: span.column_range.end.min(snapshot.size.columns()),
                 };
                 current.text.push_str(text);
-                current
-                    .cells
-                    .extend(std::iter::repeat_n((start, end), text.len()));
+                current.spans.push(SpanEntry {
+                    end_byte: current.text.len(),
+                    start,
+                    end,
+                });
                 column = column.max(span.column_range.end);
             }
         }
@@ -229,7 +251,7 @@ fn logical_lines(snapshot: &RenderSnapshot) -> Vec<LogicalLine> {
             lines.push(current);
             current = LogicalLine {
                 text: String::new(),
-                cells: Vec::new(),
+                spans: Vec::new(),
             };
         }
     }

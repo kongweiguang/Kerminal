@@ -2,10 +2,12 @@
 //!
 //! @author kongweiguang
 
+use std::borrow::Cow;
+
 use crate::shell_integration::MAX_OSC_BYTES;
 
 /// ESC 已交给下游但 `]` 尚未交付，避免超长序列的前缀被 VTE 派发。
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum State {
     #[default]
     Ground,
@@ -27,18 +29,35 @@ impl OscInputFilter {
     ///
     /// VTE 0.15 会在 OSC 内收到 CAN 或 ESC 时派发前缀，因此不能把未经确认的 `]` 和载荷流式交付。
     /// 输出中只插入一个 CAN，且它只能作用于已交付的 ESC；超限内容直到 BEL/ST 全部丢弃。
+    /// 当处于 Ground 状态且整个块不含 ESC 时零分配借用原切片，避免高吞吐文本流无意义复制。
     ///
     /// @author kongweiguang
-    pub(crate) fn advance(&mut self, bytes: &[u8]) -> Vec<u8> {
-        let mut output = Vec::with_capacity(bytes.len().min(MAX_OSC_BYTES));
-        for byte in bytes.iter().copied() {
-            match self.state {
-                State::Ground => {
-                    output.push(byte);
-                    if byte == 0x1b {
+    pub(crate) fn advance<'a>(&mut self, bytes: &'a [u8]) -> Cow<'a, [u8]> {
+        if self.state == State::Ground && !bytes.contains(&0x1b) {
+            return Cow::Borrowed(bytes);
+        }
+        let mut output = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            if self.state == State::Ground {
+                match bytes[index..].iter().position(|&byte| byte == 0x1b) {
+                    Some(offset) => {
+                        let esc_index = index + offset;
+                        output.extend_from_slice(&bytes[index..=esc_index]);
                         self.state = State::Escape;
+                        index = esc_index + 1;
+                    }
+                    None => {
+                        output.extend_from_slice(&bytes[index..]);
+                        break;
                     }
                 }
+                continue;
+            }
+            let byte = bytes[index];
+            index += 1;
+            match self.state {
+                State::Ground => {}
                 State::Escape => match byte {
                     b']' => {
                         self.payload.clear();
@@ -84,7 +103,7 @@ impl OscInputFilter {
                 },
             }
         }
-        output
+        Cow::Owned(output)
     }
 }
 

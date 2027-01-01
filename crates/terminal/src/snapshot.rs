@@ -784,7 +784,7 @@ fn search_logical_line_matches_snapshot(
         let Some(current) = snapshot_row_for_absolute_line(snapshot, mapped_line) else {
             return false;
         };
-        if current.witness().as_ref() != source.witness.as_ref() {
+        if !row_matches_witness(current, source.witness.as_ref()) {
             return false;
         }
         previous_line = Some(mapped_line);
@@ -792,10 +792,49 @@ fn search_logical_line_matches_snapshot(
     true
 }
 
+/// 零分配核对快照行 runs 与已冻结行证据是否完全一致（忽略样式与超链接）。
+///
+/// 避免 `project_visible_matches` 在每次输出帧为每个可见命中行分配 String、Vec 与 Arc。
+///
+/// @author kongweiguang
+fn row_matches_witness(row: &TerminalRow, witness: &TerminalRowWitness) -> bool {
+    if row.wrapped != witness.wrapped {
+        return false;
+    }
+    let witness_bytes = witness.text.as_bytes();
+    let mut byte_offset = 0usize;
+    let mut span_index = 0usize;
+    for run in row.runs.iter() {
+        let run_bytes = run.text.as_bytes();
+        let Some(next_offset) = byte_offset.checked_add(run_bytes.len()) else {
+            return false;
+        };
+        if next_offset > witness_bytes.len()
+            || &witness_bytes[byte_offset..next_offset] != run_bytes
+        {
+            return false;
+        }
+        for span in run.cell_spans.iter() {
+            let Some(expected) = witness.cell_spans.get(span_index) else {
+                return false;
+            };
+            if expected.byte_range.start != span.byte_range.start + byte_offset
+                || expected.byte_range.end != span.byte_range.end + byte_offset
+                || expected.column_range != span.column_range
+            {
+                return false;
+            }
+            span_index += 1;
+        }
+        byte_offset = next_offset;
+    }
+    byte_offset == witness_bytes.len() && span_index == witness.cell_spans.len()
+}
+
 /// 通过 snapshot 的 offset 直接定位行，避免每次输出都在线性扫描 viewport 中查找证据。
 ///
 /// @author kongweiguang
-fn snapshot_row_for_absolute_line(
+pub(crate) fn snapshot_row_for_absolute_line(
     snapshot: &RenderSnapshot,
     absolute_line: i64,
 ) -> Option<&TerminalRow> {

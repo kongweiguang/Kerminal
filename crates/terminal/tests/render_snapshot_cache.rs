@@ -365,3 +365,146 @@ fn damaged_wide_combining_and_hyperlink_cells_are_rebuilt() {
     );
     assert!(!Arc::ptr_eq(&before.rows[0].runs, &after.rows[0].runs));
 }
+
+/// 验证稳态 0 脏行快照直接复用冻结的 rows/prompt_markers/dirty_rows Arc，且 `render_snapshot_if_changed` 短路返回 None。
+///
+/// @author kongweiguang
+#[test]
+fn steady_state_snapshot_reuses_frozen_arcs_and_short_circuits() {
+    let mut engine = engine(20, 4);
+    engine.process_output(b"\x1b]133;A\x07hello\r\nworld");
+    let first = engine.render_snapshot(RenderSnapshotRequest::default());
+    let second = engine.render_snapshot(RenderSnapshotRequest {
+        since_revision: Some(first.revision),
+    });
+    let third = engine.render_snapshot(RenderSnapshotRequest {
+        since_revision: Some(first.revision),
+    });
+
+    assert!(Arc::ptr_eq(&first.rows, &second.rows));
+    assert!(Arc::ptr_eq(&second.rows, &third.rows));
+    assert!(Arc::ptr_eq(&first.prompt_markers, &second.prompt_markers));
+    assert!(Arc::ptr_eq(&second.dirty_rows, &third.dirty_rows));
+    assert!(second.dirty_rows.is_empty());
+    assert!(engine.render_snapshot_if_changed(first.revision).is_none());
+
+    engine.process_output(b"!");
+    let updated = engine
+        .render_snapshot_if_changed(first.revision)
+        .expect("changed revision produces snapshot");
+    assert!(updated.revision > first.revision);
+    assert!(!Arc::ptr_eq(&third.rows, &updated.rows));
+    assert!(Arc::ptr_eq(&third.rows[0].runs, &updated.rows[0].runs));
+    assert!(!Arc::ptr_eq(&third.rows[1].runs, &updated.rows[1].runs));
+}
+
+/// 验证空输出不推进 revision 也不作废稳态缓存；畸形 DCS 遇到 CAN/SUB 后恢复协议追踪。
+///
+/// @author kongweiguang
+#[test]
+fn empty_output_is_noop_and_malformed_dcs_recovers_on_cancel() {
+    let mut engine = engine(20, 3);
+    engine.process_output(b"hello");
+    let before = engine.render_snapshot(RenderSnapshotRequest::default());
+    let _ = engine.process_output(&[]);
+    assert_eq!(engine.revision(), before.revision);
+    assert!(engine.render_snapshot_if_changed(before.revision).is_none());
+
+    // 未闭合 DCS 含 CAN (0x18) 终止后，后续备用屏切换必须被 CursorStyleTracker 正确追踪。
+    let initial_epoch = engine.input_modes().screen_epoch;
+    engine.process_output(b"\x1bPqbroken-dcs\x18\x1b[?1049h");
+    assert!(engine.input_modes().alternate_screen);
+    assert_ne!(engine.input_modes().screen_epoch, initial_epoch);
+}
+
+/// 验证 O(1) cursor_cell 下标读取能正确回退宽字符尾部 spacer 到左侧基字形。
+///
+/// @author kongweiguang
+#[test]
+fn direct_cursor_cell_handles_wide_char_and_spacer() {
+    let mut engine = engine(12, 2);
+    engine.process_output("界x".as_bytes());
+    // 移动光标到宽字符“界”的第 2 列（WIDE_CHAR_SPACER，1-based 列 2）。
+    engine.process_output(b"\x1b[1;2H");
+    let snapshot = engine.render_snapshot(RenderSnapshotRequest::default());
+    let cursor_cell = snapshot.cursor_cell.expect("visible cursor cell");
+    assert_eq!(cursor_cell.text.as_ref(), "界");
+    assert_eq!(cursor_cell.columns, 2);
+    assert_eq!(cursor_cell.start_column, 0);
+}
+
+/// 验证二分 span 表在含宽字符的行上仍能返回准确的 QuickSelect 单元格范围。
+///
+/// @author kongweiguang
+#[test]
+fn quick_select_maps_wide_prefix_coordinates_accurately() {
+    let mut engine = engine(40, 2);
+    engine.process_output("中文 https://example.com/ok".as_bytes());
+    let snapshot = engine.render_snapshot(RenderSnapshotRequest::default());
+    let hits = kerminal_terminal::quick_select::find_quick_select(&snapshot)
+        .expect("quick select succeeds");
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].text, "https://example.com/ok");
+    // “中文 ” = 2*2 + 1 = 5 列。
+    assert_eq!(hits[0].range.start.column, 5);
+    assert_eq!(
+        hits[0].range.end.column,
+        5 + "https://example.com/ok".len() as u16
+    );
+}
+
+/// 验证拖选手势进入 tombstone 清除选区时会推进 revision 并使 `render_snapshot_if_changed` 返回新快照。
+///
+/// @author kongweiguang
+#[test]
+fn selection_tombstone_advances_revision_and_invalidates_snapshot_cache() {
+    let mut engine = engine(16, 3);
+    engine.process_output(b"alpha beta");
+    let gesture_id = 77;
+    assert!(engine.update_selection_gesture(
+        gesture_id,
+        TerminalSelection {
+            start: TerminalPoint { line: 0, column: 0 },
+            end: TerminalPoint { line: 0, column: 4 },
+            kind: TerminalSelectionKind::Character,
+        },
+    ));
+    let before = engine.render_snapshot(RenderSnapshotRequest::default());
+    assert!(before.selection.is_some());
+    assert!(engine.render_snapshot_if_changed(before.revision).is_none());
+
+    // clear_history 会递增 grid_epoch，使后续同 gesture_id 进入 anchor_epoch_stale tombstone 路径；
+    // 先重新制造一次未清除的选区以验证 tombstone 自身会推进 revision 并刷新缓存。
+    engine.clear_history();
+    let after_clear = engine.render_snapshot(RenderSnapshotRequest::default());
+    assert!(after_clear.selection.is_none());
+
+    let next_gesture = 78;
+    assert!(engine.update_selection_gesture(
+        next_gesture,
+        TerminalSelection {
+            start: TerminalPoint { line: 0, column: 0 },
+            end: TerminalPoint { line: 0, column: 3 },
+            kind: TerminalSelectionKind::Character,
+        },
+    ));
+    let selected = engine.render_snapshot(RenderSnapshotRequest::default());
+    assert!(selected.selection.is_some());
+    // 模拟历史裁剪后选区失效但旧手势继续推进：engine 必须清选区并推进 revision。
+    engine.set_scrollback_limit(0);
+    engine.process_output(b"line1\r\nline2\r\nline3\r\nline4\r\nline5");
+    let after_scroll = engine.render_snapshot(RenderSnapshotRequest::default());
+    let _ = engine.update_selection_gesture(
+        next_gesture,
+        TerminalSelection {
+            start: TerminalPoint { line: 0, column: 0 },
+            end: TerminalPoint { line: 0, column: 3 },
+            kind: TerminalSelectionKind::Character,
+        },
+    );
+    let updated = engine
+        .render_snapshot_if_changed(after_scroll.revision)
+        .expect("tombstone must advance revision and invalidate cache");
+    assert!(updated.revision > after_scroll.revision);
+    assert!(updated.selection.is_none());
+}

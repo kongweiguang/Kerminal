@@ -208,39 +208,29 @@ impl OutputCapture {
 
     /// 仅将活动 C..D 片段送入 VTE tokenizer，并在 raw/text/session 预算内追加可打印文本。
     ///
+    /// 单次定位活动记录索引并优先命中队尾，避免每块输出重复三次线性扫描 records。
+    ///
     /// @author kongweiguang
     pub(crate) fn advance(&mut self, bytes: &[u8]) -> Vec<TerminalOutputEvent> {
         let Some(active_id) = self.active.as_ref().map(|active| active.id) else {
             return Vec::new();
         };
-        let Some((input_remaining, text_remaining)) = self
-            .records
-            .iter_mut()
-            .find(|record| record.id == active_id)
-            .map(|record| {
-                let input_remaining =
-                    TRANSCRIPT_INPUT_BYTES_LIMIT.saturating_sub(record.input_bytes);
-                let text_remaining = TRANSCRIPT_BLOCK_BYTES_LIMIT.saturating_sub(record.text.len());
-                (input_remaining, text_remaining)
-            })
-        else {
+        if bytes.is_empty() {
+            return Vec::new();
+        }
+        let Some(record_index) = self.find_record_index(active_id) else {
             self.active = None;
             return Vec::new();
         };
-
+        let record = &mut self.records[record_index];
+        let input_remaining = TRANSCRIPT_INPUT_BYTES_LIMIT.saturating_sub(record.input_bytes);
+        let text_remaining = TRANSCRIPT_BLOCK_BYTES_LIMIT.saturating_sub(record.text.len());
         let input_length = bytes.len().min(input_remaining);
         let accepted = &bytes[..input_length];
-        if let Some(record) = self
-            .records
-            .iter_mut()
-            .find(|record| record.id == active_id)
-        {
-            record.input_bytes = record.input_bytes.saturating_add(input_length);
-        }
+        record.input_bytes = record.input_bytes.saturating_add(input_length);
 
-        let active = match self.active.as_mut() {
-            Some(active) => active,
-            None => return Vec::new(),
+        let Some(active) = self.active.as_mut() else {
+            return Vec::new();
         };
         let mut collector = PlainTextCollector::new(text_remaining, active.pending_carriage_return);
         active.parser.advance(&mut collector, accepted);
@@ -255,6 +245,18 @@ impl OutputCapture {
             events.push(event);
         }
         events
+    }
+
+    /// 优先检查队尾记录（活动 capture 几乎总在末尾），回退线性扫描。
+    ///
+    /// @author kongweiguang
+    fn find_record_index(&self, id: TranscriptCaptureId) -> Option<usize> {
+        if let Some(last) = self.records.len().checked_sub(1)
+            && self.records[last].id == id
+        {
+            return Some(last);
+        }
+        self.records.iter().position(|record| record.id == id)
     }
 
     /// 在观察到完整 D 后封口当前转录；退出码仍由 shell integration 原样提供。

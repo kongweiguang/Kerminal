@@ -57,40 +57,51 @@ impl Osc133Scanner {
     /// @author kongweiguang
     pub(crate) fn advance_with_offsets(&mut self, bytes: &[u8]) -> Vec<ScannedShellMarker> {
         let mut markers = Vec::new();
-        for (index, byte) in bytes.iter().enumerate() {
-            if !self.in_osc {
-                if self.pending_start_escape {
-                    if *byte == b']' {
-                        self.start_osc();
-                        self.pending_start_escape = false;
-                        continue;
+        let mut index = 0;
+        while index < bytes.len() {
+            if !self.in_osc && !self.pending_start_escape {
+                // 在普通输出态批量跳过不含 ESC 的连续字节，提高大日志流吞吐。
+                match bytes[index..].iter().position(|&byte| byte == 0x1b) {
+                    Some(offset) => {
+                        self.pending_start_escape = true;
+                        index += offset + 1;
                     }
-                    self.pending_start_escape = *byte == 0x1b;
-                } else if *byte == 0x1b {
-                    self.pending_start_escape = true;
+                    None => break,
                 }
+                continue;
+            }
+            let byte = bytes[index];
+            if !self.in_osc {
+                if byte == b']' {
+                    self.start_osc();
+                } else {
+                    self.pending_start_escape = byte == 0x1b;
+                }
+                index += 1;
                 continue;
             }
 
             if self.pending_escape {
-                if *byte == b'\\' {
+                if byte == b'\\' {
                     self.finish_osc(&mut markers, index + 1);
-                    continue;
+                } else {
+                    self.discard_osc();
+                    match byte {
+                        b']' => self.start_osc(),
+                        0x1b => self.pending_start_escape = true,
+                        _ => {}
+                    }
                 }
-                self.discard_osc();
-                match *byte {
-                    b']' => self.start_osc(),
-                    0x1b => self.pending_start_escape = true,
-                    _ => {}
-                }
+                index += 1;
                 continue;
             }
-            match *byte {
+            match byte {
                 0x07 => self.finish_osc(&mut markers, index + 1),
                 0x18 | 0x1a => self.discard_osc(),
                 0x1b => self.pending_escape = true,
                 value => self.push_payload(value),
             }
+            index += 1;
         }
         markers
     }
