@@ -1,4 +1,4 @@
-//! SSH exec channel 的双向命令流实现；不处理连接认证、路由或 channel 准入。
+//! Bidirectional command stream implementation for SSH exec channels; does not handle connection authentication, routing, or channel admission.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ use super::{CLOSE_OPERATION_TIMEOUT, RusshPeer, russh_error};
 
 const STREAM_BUFFER: usize = 32;
 
-/// 将已通过 session 请求确认的 channel 半部封装为命令流，不重新执行任何准入决策。
+/// Wraps channel halves already confirmed by session requests into a command stream, never re-running any admission decision.
 pub(super) fn from_channel(
     reader: russh::ChannelReadHalf,
     writer: russh::ChannelWriteHalf<Msg>,
@@ -58,7 +58,7 @@ pub(super) fn from_channel(
     }))
 }
 
-/// 有界命令读泵保留 stdout/stderr 顺序，并把退出状态与 EOF 分开处理。
+/// The bounded command read pump preserves stdout/stderr ordering and handles exit status separately from EOF.
 fn spawn_command_reader(
     mut channel: russh::ChannelReadHalf,
     tx: mpsc::Sender<CommandEvent>,
@@ -165,7 +165,7 @@ fn spawn_command_reader(
     })
 }
 
-/// 让有界事件队列的背压能被 channel 取消打断，避免 close 时读泵永久卡在 send。
+/// Lets backpressure on the bounded event queue be interruptible by channel cancellation, so the read pump cannot hang forever in send during close.
 async fn send_command_event(
     sender: &mpsc::Sender<CommandEvent>,
     cancel: &CancellationToken,
@@ -177,7 +177,7 @@ async fn send_command_event(
     }
 }
 
-/// 只在 channel owner 持有期间可写 stdin；close_stdin 发送 SSH EOF 但保留输出读取。
+/// stdin is writable only while the channel owner is held; close_stdin sends SSH EOF but keeps output reading alive.
 struct RusshCommandStream {
     receiver: mpsc::Receiver<CommandEvent>,
     input: Arc<RusshCommandInput>,
@@ -188,23 +188,23 @@ struct RusshCommandStream {
 
 #[async_trait]
 impl RemoteCommandStream for RusshCommandStream {
-    /// 等待读取下一条远端输出或退出事件，只有 channel 结束且事件耗尽才返回 None。
+    /// Awaits the next remote output or exit event; returns None only when the channel has ended and events are exhausted.
     async fn next_event(&mut self) -> AppResult<Option<CommandEvent>> {
         Ok(self.receiver.recv().await)
     }
 
-    /// 返回共享 writer 句柄，使上层可同时读取输出和写入远端 stdin。
+    /// Returns the shared writer handle so upper layers can read output and write remote stdin concurrently.
     fn input_handle(&self) -> CommandInputHandle {
         CommandInputHandle::new(self.input.clone())
     }
 
-    /// 使用独立有限预算作为便利入口，涉及多个资源时由调用者提供共享 deadline。
+    /// Convenience entry using an independent finite budget; callers supply a shared deadline when multiple resources are involved.
     async fn close(&mut self) -> AppResult<()> {
         self.close_until(tokio::time::Instant::now() + CLOSE_OPERATION_TIMEOUT)
             .await
     }
 
-    /// 取消命令读泵并在同一 deadline 内关闭 channel、join task；超时保留 JoinHandle 供重试。
+    /// Cancels the command read pump and closes the channel and joins the task within the same deadline; on timeout the JoinHandle is kept for retry.
     async fn close_until(&mut self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.pump_cancel.cancel();
         if tokio::time::Instant::now() >= deadline {
@@ -248,7 +248,7 @@ impl RemoteCommandStream for RusshCommandStream {
     }
 }
 
-/// 可并发克隆的 russh stdin writer；同一 channel 的发送顺序由单一锁确定。
+/// Concurrently cloneable russh stdin writer; send ordering on the same channel is determined by a single lock.
 struct RusshCommandInput {
     writer: Arc<russh::ChannelWriteHalf<Msg>>,
     write_lock: Mutex<()>,
@@ -258,13 +258,13 @@ struct RusshCommandInput {
 }
 
 impl RusshCommandInput {
-    /// 用有限默认预算幂等关闭 channel，供后台读泵处理取消和队列故障。
+    /// Idempotently closes the channel with a finite default budget, used by the background read pump for cancellation and queue failures.
     async fn close_channel(&self) -> AppResult<()> {
         self.close_channel_until(tokio::time::Instant::now() + CLOSE_OPERATION_TIMEOUT)
             .await
     }
 
-    /// 在统一 deadline 内获取 stdin 写锁并关闭 channel，超时时保留原子状态以便重试。
+    /// Acquires the stdin write lock and closes the channel within the unified deadline; on timeout the atomic state is preserved for retry.
     async fn close_channel_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         let _guard = tokio::time::timeout_at(deadline, self.write_lock.lock())
             .await
@@ -283,7 +283,7 @@ impl RusshCommandInput {
 
 #[async_trait]
 impl RemoteCommandInput for RusshCommandInput {
-    /// 写入期间可被 command close 取消；序列锁避免并发调用重排远端输入字节。
+    /// Writes can be cancelled by command close; the sequencing lock prevents concurrent calls from reordering remote input bytes.
     async fn write_stdin(&self, bytes: Vec<u8>) -> AppResult<()> {
         let _guard = tokio::select! {
             _ = self.cancel.cancelled() => return Err(AppError::cancelled("SSH exec input was closed")),
@@ -298,7 +298,7 @@ impl RemoteCommandInput for RusshCommandInput {
         }
     }
 
-    /// 在同一写序锁下仅发送一次 SSH EOF，保留输出读泵和父连接。
+    /// Sends SSH EOF exactly once under the same write-ordering lock, preserving the output read pump and parent connection.
     async fn close_stdin(&self) -> AppResult<()> {
         let _guard = tokio::select! {
             _ = self.cancel.cancelled() => return Err(AppError::cancelled("SSH exec input was closed")),
@@ -319,7 +319,7 @@ impl RemoteCommandInput for RusshCommandInput {
 }
 
 impl Drop for RusshCommandStream {
-    /// 丢弃 owner 时取消当前 exec 读泵，由读泵在运行时尝试关闭本 channel。
+    /// Dropping the owner cancels the current exec read pump; the pump itself attempts to close this channel at runtime.
     fn drop(&mut self) {
         self.pump_cancel.cancel();
     }

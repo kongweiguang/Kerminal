@@ -1,4 +1,4 @@
-//! 验证 SSH parser response 写失败时不会先取消读泵：由读泵确认真实退出并保留 typed 断线与自动重连。
+//! When verifying the SSH parser response fails to write, the read pump will not be canceled first. The read pump ensures that a real exit is confirmed and retains the typed breakpoints as well as automatic reconnection.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-/// 首个 transport 的回写立即失败，并保留读端直到测试主动断开，模拟 SSH 发送路径先坏于读路径。
+/// The first attempt to write data via the transport mechanism failed immediately. The read endpoint remains active until the test session is terminated, simulating a situation where the SSH communication between the sender and receiver fails first.
 struct Factory {
     opens: AtomicUsize,
     opened: Arc<Notify>,
@@ -38,7 +38,7 @@ struct Factory {
 }
 
 impl Default for Factory {
-    /// 测试只需计数和两个可控对端，不预置任何连接状态。
+    /// The test only requires counting and two controllable peers. No connection states need to be preset.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -54,14 +54,14 @@ impl Default for Factory {
     }
 }
 
-/// 第一次写回固定失败，避免把测试建立在调度时序或真实网络错误上。
+/// The first attempt at writing back to the fixed location failed. It’s important to avoid relying on scheduling timing or real-world network issues as basis for testing.
 struct FailingWriter {
     failed: Arc<Notify>,
     shutdown_attempted: bool,
 }
 
 impl AsyncWrite for FailingWriter {
-    /// 通知测试“parser response 已尝试写回”，随后返回断链错误。
+    /// notified that the "parser response" had been attempted to be written back, followed by an error message indicating a broken link.
     ///
     /// @author kongweiguang
     fn poll_write(
@@ -76,14 +76,14 @@ impl AsyncWrite for FailingWriter {
         )))
     }
 
-    /// 写路径已失败，flush 不再制造额外错误。
+    /// Failed to determine the write path. Flush will no longer generate any additional errors.
     ///
     /// @author kongweiguang
     fn poll_flush(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
     }
 
-    /// 首次关闭失败用来验证断线原因不会被覆盖；退役重试仍必须取得真实关闭回执。
+    /// If the first attempt to close fails, it will help determine the cause of the failure. This result cannot be overwritten by subsequent attempts at closing. It is still necessary to obtain a valid closure confirmation after attempting to close multiple times.
     ///
     /// @author kongweiguang
     fn poll_shutdown(mut self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -99,7 +99,7 @@ impl AsyncWrite for FailingWriter {
 
 #[async_trait]
 impl SessionTransportFactory for Factory {
-    /// 首个 transport 使用失败 writer，重连后的 transport 保持可读，以便断言同 SessionId 恢复。
+    /// The first transport uses a failed writer, but the reconnection of the transport still allows for read operations, enabling assertion to be restored with the same SessionId.
     ///
     /// @author kongweiguang
     async fn open(
@@ -145,21 +145,21 @@ struct FirstControl {
 
 #[async_trait]
 impl SessionTransportControl for FirstControl {
-    /// 测试 transport 不依赖原生几何。
+    /// The testing of the transport mechanism does not rely on native geometry features.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 读端由测试对端释放，不额外关闭资源。
+    /// The read endpoint is released by the testing partner, and no additional resources need to be disabled.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
         Ok(())
     }
 
-    /// 模拟已确认的 SSH 远端断线；只有真实读端结束后的该 typed 错误才允许自动重连。
+    /// Simulate a confirmed SSH remote disconnection; only after the actual read end completes the typed error is automatic reconnection allowed.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -175,21 +175,21 @@ struct StableControl;
 
 #[async_trait]
 impl SessionTransportControl for StableControl {
-    /// 重连后的 transport 尺寸不影响断言。
+    /// The size of the transport after reconnection does not affect the assertion.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 关闭重连 transport 时只由保存的对端释放读端。
+    /// When the reconnection of the transport is disabled, only the saved peer can release the reader.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
         Ok(())
     }
 
-    /// 稳定连接返回成功退出，避免再次进入重试队列。
+    /// The stable connection returns a success exit status, preventing further entry into the retry queue.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -201,7 +201,7 @@ impl SessionTransportControl for StableControl {
     }
 }
 
-/// 以 UI 拥有的交互式 SSH 目标创建会话，使自动重连资格与真实使用路径一致。
+/// Create a session using the interactive SSH target provided by the UI, ensuring that the eligibility for automatic reconnection matches the actual usage path.
 ///
 /// @author kongweiguang
 fn create_request() -> CreateSessionRequest {
@@ -220,7 +220,7 @@ fn create_request() -> CreateSessionRequest {
     }
 }
 
-/// 等待 provider 再次被调用；先订阅通知再检查计数，避免丢掉两次 open 间的短暂通知。
+/// Waiting for the provider to be called again. Subscribe to notifications first, then check the count to avoid missing any brief notifications that occur between two opens.
 ///
 /// @author kongweiguang
 async fn wait_for_open_count(factory: &Factory, expected: usize) {
@@ -234,9 +234,9 @@ async fn wait_for_open_count(factory: &Factory, expected: usize) {
     .expect("provider reaches expected open count");
 }
 
-/// 读泵在 parser response 写失败后仍须等待真实 EOF，并把 wait_exit 的 typed 断线交给重连门禁。
+/// The read pump still needs to wait for the actual EOF even after the parser response writing fails, and passes the typed disconnection of wait_exit to the reconnect gate.
 ///
-/// 旧实现会先 cancellation.cancel()，读泵读不到真实退出，typed 断线随自动重连一起丢失。
+/// In the old implementation, it first called `cancel()`. The read pump couldn’t retrieve the actual exit status. The `typed` signal was lost along with the automatic reconnection.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -256,7 +256,7 @@ async fn ssh_parser_write_failure_preserves_typed_disconnect_and_reconnects() {
         .expect("interactive SSH test session opens");
 
     let mut peer = factory.first_peer.lock().await.take().expect("first peer");
-    // 光标位置查询会让 reader 生成必须写回 transport 的 CPR 响应。
+    // The cursor position query requires the reader to generate a CPR response that must be sent back to the transport layer.
     peer.write_all(b"\x1b[6n").await.expect("cpr query");
     tokio::time::timeout(
         Duration::from_secs(2),
@@ -265,7 +265,7 @@ async fn ssh_parser_write_failure_preserves_typed_disconnect_and_reconnects() {
     .await
     .expect("parser response write is attempted");
 
-    // 回写失败本身不触发取消；由读泵观察 EOF 后 wait_exit 给出 typed 断线。
+    // The failure to write back does not trigger a cancel operation; the read pump observes EOF, and then wait_exit causes a typed disconnection.
     drop(peer);
     let exit_notified = factory.exit_notified.clone();
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -283,7 +283,7 @@ async fn ssh_parser_write_failure_preserves_typed_disconnect_and_reconnects() {
     .await
     .expect("reader confirms exit through wait_exit");
     wait_for_open_count(&factory, 2).await;
-    // provider 被调用不等于新 transport 已发布，继续等待同一 SessionId 回到 Running。
+    // The invoked provider is not the same as the newly released transport. Continue waiting for the same SessionId to become available again.
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let sessions = manager
@@ -313,7 +313,7 @@ async fn ssh_parser_write_failure_preserves_typed_disconnect_and_reconnects() {
     manager.close(created.session_id).await.expect("close");
 }
 
-/// 写失败但读端未结束时，确认预算到期只标记失败，不发起新的连接。
+/// If the write operation fails, but the reading process has not yet completed, simply mark the operation as failed. No new connection will be established.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -353,7 +353,7 @@ async fn ssh_parser_write_failure_without_eof_does_not_reconnect() {
     .expect("unconfirmed failure closes the reader within the budget");
     assert_eq!(factory.exit_observed.load(Ordering::Acquire), 0);
     assert_eq!(factory.opens.load(Ordering::Acquire), 1);
-    // 首次显式关闭仍会收到夹具注入的写端错误，重试必须能确认退役。
+    // Even after explicitly shutting down the system for the first time, write-side errors still occur due to issues with the fixture. Retries must be sufficient to ensure that the system can be decommissioned properly.
     drop(peer);
     assert!(manager.close(created.session_id.clone()).await.is_err());
     manager

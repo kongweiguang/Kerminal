@@ -1,4 +1,4 @@
-//! 验证本机结构化命令在大输入和取消时能同时 drain 输出并回收子进程。
+//! Verified that the local structured commands can simultaneously drain output and reclaim sub-procedures when canceled.
 //!
 //! @author kongweiguang
 
@@ -45,7 +45,7 @@ const EMIT_LOCK_ENV: &str = "KERMINAL_TEST_COMMAND_EXECUTOR_EMIT_LOCK";
 
 struct UnusedRemoteConnections;
 
-/// 预留 capability 的创建必须越过同步状态锁并到达命令连接边界，旧缺陷的卡线程不能挂住整个测试进程。
+/// The creation of reserved capabilities must involve bypassing the synchronization lock and reaching the command connection boundary. Old defective card threads cannot be used to suspend the entire testing process.
 ///
 /// @author kongweiguang
 #[test]
@@ -90,7 +90,7 @@ fn stage_creation_releases_phase_lock_before_connecting() {
 
 #[async_trait]
 impl RemoteConnectionService for UnusedRemoteConnections {
-    /// 远端测试请求到达连接边界时用固定 Unsupported 哨兵终止，以验证前置 argv 校验行为。
+    /// The remote test request is terminated at the connection boundary using a fixed, unsupported sentinel mechanism, in order to verify the functionality of the pre-processing argv validation steps.
     async fn connect(
         &self,
         _host_id: HostId,
@@ -101,7 +101,7 @@ impl RemoteConnectionService for UnusedRemoteConnections {
     }
 }
 
-/// 子进程测试入口通过环境变量区分父测试和被启动的回显进程。
+/// The sub-process’s testing entry distinguishes between the parent process and the spawned child processes, using environment variables to determine this distinction.
 #[test]
 fn helper_echo_child() {
     if std::env::var_os(ECHO_CHILD_ENV).is_none() {
@@ -113,7 +113,7 @@ fn helper_echo_child() {
     output.flush().expect("刷新回显测试输出失败");
 }
 
-/// 以与 SSH acceptance 相同的 argv 和读取预算验证请求能通过入口校验并到达连接边界。
+/// With the same argv and processing capacity as SSH acceptance, the request is verified at the entry point and proceeds to the connection boundary.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -145,7 +145,7 @@ async fn python_acceptance_probe_passes_invocation_validation() {
     );
 }
 
-/// 多行 Python 源码作为单个 argv 传递时应通过校验，并到达明确拒绝测试连接的 fake 端口。
+/// When multiple lines of Python code are passed as a single argv, they must undergo verification. Additionally, these codes should be sent to a fake port that is explicitly designated for rejecting all connections.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -177,7 +177,7 @@ async fn structured_argv_multiline_argument_reaches_remote_connection() {
     );
 }
 
-/// NUL 不能表示为操作系统 argv，也不能编码进 SSH exec，须在触达连接端口前拒绝。
+/// NUL cannot be represented as an argument in the operating system’s argv structure, and it also cannot be encoded within SSH exec commands. Therefore, NUL must be rejected before it can reach the connection port.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -206,7 +206,7 @@ async fn structured_argv_rejects_nul_before_remote_connection() {
     );
 }
 
-/// 子进程持有独占文件锁并写出就绪标记，再向 stdout 写入超过 pipe 容量的内容供真实流式测试使用。
+/// The child process holds a exclusive file lock, sets the ready flag, and writes any excess data to the stdout for real-time streaming testing purposes.
 ///
 /// @author kongweiguang
 #[test]
@@ -235,7 +235,7 @@ fn helper_emit_child() {
     drop(child_lock);
 }
 
-/// 子进程写入启动标记后持续运行，供父测试验证取消会等待它退出。
+/// The child process continues to run after writing the startup marker. The parent test will wait for it to exit before canceling the operation.
 #[test]
 fn helper_hold_child() {
     let Some(marker) = std::env::var_os(HOLD_CHILD_ENV) else {
@@ -247,7 +247,7 @@ fn helper_hold_child() {
     }
 }
 
-/// 大于操作系统管道容量的 stdin 和 stdout 同时推进，避免读写互等造成死锁。
+/// stdin and stdout that are larger than the operating system’s pipeline capacity should be processed simultaneously, to avoid deadlocks caused by simultaneous read and write operations.
 #[tokio::test]
 async fn local_input_and_output_make_progress_together() {
     let executor = StructuredOperationsCommandExecutor::new(Arc::new(UnusedRemoteConnections));
@@ -284,7 +284,7 @@ async fn local_input_and_output_make_progress_together() {
     assert_payload_matches(&result.stdout[start..end + b"KERM-INPUT-END".len()], &input);
 }
 
-/// 子进程复用 Rust test harness，因此按 payload 标记提取回显，避免把 harness 文本当成命令输出。
+/// The child process reuses the Rust test harness, so echo is extracted by payload marker to avoid treating harness text as command output.
 #[tokio::test]
 async fn local_stream_round_trips_large_binary_payload() {
     let executor = StructuredOperationsCommandExecutor::new(Arc::new(UnusedRemoteConnections));
@@ -334,7 +334,7 @@ async fn local_stream_round_trips_large_binary_payload() {
     assert_payload_matches(&output[start..end + b"KERM-INPUT-END".len()], &input);
 }
 
-/// finish 在未消费事件时仍并发 drain pipe，确保大 stdout 不会卡住 child wait。
+/// Even when no events are consumed, “finish” still causes the drain pipe to be activated. This ensures that the large amount of output data is processed efficiently, without any delays or bottlenecks in the processing process.
 #[tokio::test]
 async fn stream_finish_drains_unread_output() {
     let executor = StructuredOperationsCommandExecutor::new(Arc::new(UnusedRemoteConnections));
@@ -360,7 +360,7 @@ async fn stream_finish_drains_unread_output() {
     assert!(exit.input_complete);
 }
 
-/// 验证未消费的有界输出队列不能阻止真实本机命令按 deadline 终止并回收。
+/// Verifying that the bounded output queue that has not been consumed does not prevent the actual local commands from terminating on time and being reclaimed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -430,7 +430,7 @@ async fn stream_output_backpressure_obeys_command_deadline() {
         .write(true)
         .open(&lock_path)
         .expect("打开流式子进程存活锁失败");
-    // 就绪标记之后 child 会连续写 8 MiB；输出队列仅能缓存少量 chunk，故此处不读取。
+    // After the readiness marker is set, the child process will continue to write data, with a total size of 8 MiB. The output queue can only cache a limited number of chunks at a time, so no data is read here.
     tokio::time::sleep(Duration::from_millis(2200)).await;
     let lock_released = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
@@ -455,7 +455,7 @@ async fn stream_output_backpressure_obeys_command_deadline() {
         let _ = fs::remove_file(&lock_path);
         panic!("receiver 仍未读取时子进程未按 command deadline 退出");
     }
-    // 文件锁释放证明命令子进程已退出；此断言发生在 finish 排空事件之前。
+    // The file lock release command indicates that the sub-process has exited. This assertion occurs before the finish emptying event.
     let finish_result = tokio::time::timeout(Duration::from_secs(8), stream.finish()).await;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     let cleanup_result = stream.close_until(deadline).await;
@@ -475,7 +475,7 @@ async fn stream_output_backpressure_obeys_command_deadline() {
     shutdown_result.expect("回收后执行器应无遗留资源");
 }
 
-/// 流句柄关闭后 worker 必须 kill 并 wait 子进程，且 shutdown tracker 要观察到登记归零。
+/// After stream handles close, the worker must kill and wait the child process, and the shutdown tracker must observe registrations draining to zero.
 #[tokio::test]
 async fn stream_close_waits_for_child_reaping() {
     let executor = Arc::new(StructuredOperationsCommandExecutor::new(Arc::new(
@@ -526,7 +526,7 @@ async fn stream_close_waits_for_child_reaping() {
     let _ = fs::remove_file(&marker);
 }
 
-/// 主动取消后本机命令必须先终止并 wait 子进程，再把取消结果交回调用方。
+/// After canceling an action, the local command must be terminated first, and the wait subprocess must be executed. Then, the cancellation result should be returned to the caller.
 #[tokio::test]
 async fn local_cancellation_waits_for_child_reaping() {
     let executor = Arc::new(StructuredOperationsCommandExecutor::new(Arc::new(
@@ -583,7 +583,7 @@ async fn local_cancellation_waits_for_child_reaping() {
     );
 }
 
-/// 验证统一退出会拒绝新命令、取消在途子进程并等执行器登记归零。
+/// The unified exit verification will reject new commands, cancel ongoing processes, and reset the executor's registration.
 #[tokio::test]
 async fn shutdown_cancels_in_flight_command_and_stops_intake() {
     let executor = Arc::new(StructuredOperationsCommandExecutor::new(Arc::new(
@@ -654,7 +654,7 @@ async fn shutdown_cancels_in_flight_command_and_stops_intake() {
     );
 }
 
-/// 假远端先等完整 stdin EOF 再发送退出和尾部字节，模拟命令确实消费了请求输入的连接顺序。
+/// The fake remote side waits for the complete receipt of stdin and EOF before sending out exit signals and remaining bytes. This simulates the situation where the command actually processes the input in the correct order.
 #[tokio::test]
 async fn remote_exit_status_is_drained_before_eof() {
     let input_bytes = large_binary_payload(2 * 1024 * 1024);
@@ -697,7 +697,7 @@ async fn remote_exit_status_is_drained_before_eof() {
     assert!(input_state.is_closed());
 }
 
-/// 远端提前退出时保留退出与尾部输出，并将未 ACK 的输入标成未知而非用户取消。
+/// When the remote side exits prematurely, the exit and the remaining output should be retained. The inputs that have not been acknowledged should be marked as unknown, rather than being considered as user-initiated cancellations.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -747,7 +747,7 @@ async fn remote_early_exit_preserves_output_and_marks_input_unconfirmed() {
     assert!(!cancellation.is_cancelled());
 }
 
-/// 命令运行超过普通清理预算后再取消时，首次重试仍须获得新鲜而非过期的绝对 deadline。
+/// When the command exceeds the normal cleanup budget and cancellation is attempted, the first retry must still ensure that a fresh, not expired, absolute deadline is obtained.
 #[tokio::test]
 async fn long_running_remote_command_gets_fresh_cleanup_deadline() {
     let input_state = Arc::new(GatedInput::new());
@@ -777,7 +777,7 @@ async fn long_running_remote_command_gets_fresh_cleanup_deadline() {
             .await
     });
 
-    // 执行时间跨过普通命令的五秒回收预算，复现“启动时计算 deadline”的过期问题。
+    // The execution time exceeded the five-second reclaim budget of a regular command, leading to the issue of “deadline expiration during startup”.
     tokio::time::sleep(Duration::from_millis(5_100)).await;
     cancellation.cancel();
     let command_result = tokio::time::timeout(Duration::from_secs(3), command)
@@ -804,7 +804,7 @@ async fn long_running_remote_command_gets_fresh_cleanup_deadline() {
     shutdown.expect("shutdown deadline 应允许 worker 用新时限完成资源清理");
 }
 
-/// Worker 清理首次失败时 finish 应可见报错，后续 close 必须驱动同一个资源 owner 重试。
+/// When the Worker fails to clean up after the first attempt, an error message should be displayed. Subsequent attempts must be initiated by the same resource owner.
 #[tokio::test]
 async fn stream_finish_reports_cleanup_failure_and_close_retries_same_worker() {
     let input_state = Arc::new(GatedInput::new());
@@ -857,7 +857,7 @@ async fn stream_finish_reports_cleanup_failure_and_close_retries_same_worker() {
         .expect("完成资源关闭后 executor 应无遗留 worker");
 }
 
-/// 已完成 worker 会 drop 状态 sender；finish 仍须在队列有待读输出时 drain 并返回成功回执。
+/// A finished worker drops the state sender; finish must still drain and return a success receipt when the queue has unread output.
 #[tokio::test]
 async fn stream_finish_drains_queued_output_after_completion_sender_drop() {
     let input_state = Arc::new(GatedInput::new());
@@ -926,7 +926,7 @@ struct EarlyExitInput {
 }
 
 impl EarlyExitInput {
-    /// 暂停真实 fake writer 的回执，稳定复现“请求已发起、远端未确认”状态。
+    /// Paused the processing of fake writer responses, ensuring that the “request initiated, remote confirmation pending” state is accurately reproduced.
     fn new() -> Self {
         Self {
             write_attempted: tokio::sync::Notify::new(),
@@ -936,7 +936,7 @@ impl EarlyExitInput {
         }
     }
 
-    /// 让退出事件只在 writer 已收到输入请求后释放，避免依赖调度时序。
+    /// Ensure that the exit event only occurs after the writer has received the input request, thereby avoiding reliance on scheduling timing.
     async fn wait_for_write_attempt(&self) {
         self.write_attempted.notified().await;
     }
@@ -944,7 +944,7 @@ impl EarlyExitInput {
 
 #[async_trait]
 impl RemoteCommandInput for EarlyExitInput {
-    /// Writer 收到输入请求后等待确认门闩；worker 自然退出应中断等待且不得 ACK。
+    /// After receiving the request, the Writer waits for confirmation before proceeding. Naturally, the worker will exit and should no longer attempt to send any acknowledgments.
     async fn write_stdin(&self, bytes: Vec<u8>) -> AppResult<()> {
         self.attempted_bytes
             .fetch_add(bytes.len(), Ordering::AcqRel);
@@ -954,7 +954,7 @@ impl RemoteCommandInput for EarlyExitInput {
         Ok(())
     }
 
-    /// 该场景在数据回执前退出，不会有正常的 stdin 半关闭。
+    /// This scenario ends before the data is sent for acknowledgment, so there will be no normal situation where stdin is partially closed.
     async fn close_stdin(&self) -> AppResult<()> {
         Ok(())
     }
@@ -967,7 +967,7 @@ struct EarlyExitCommandStream {
 }
 
 impl EarlyExitCommandStream {
-    /// 构造等待真实 stdin 尝试后立即退出、并保留最后输出块的脚本流。
+    /// The script terminates immediately after attempting to read from stdin, but retains the output stream up to that point.
     fn new(input: Arc<EarlyExitInput>, events: Vec<CommandEvent>) -> Self {
         Self {
             input,
@@ -979,7 +979,7 @@ impl EarlyExitCommandStream {
 
 #[async_trait]
 impl RemoteCommandStream for EarlyExitCommandStream {
-    /// 第一条退出事件等待 writer 入场，确保回归覆盖远端提前完成的并发边界。
+    /// The first exit event waits for the writer to enter the system, ensuring that the regression covers the concurrent processing boundaries that were completed in advance.
     async fn next_event(&mut self) -> AppResult<Option<CommandEvent>> {
         if !self.waited_for_input {
             self.input.wait_for_write_attempt().await;
@@ -988,20 +988,20 @@ impl RemoteCommandStream for EarlyExitCommandStream {
         Ok(self.events.pop_front())
     }
 
-    /// 暴露受控 writer，使远端退出可中断未确认的写入。
+    /// Expose the controlled writer, allowing remote exit from interrupted, unconfirmed writes.
     fn input_handle(&self) -> CommandInputHandle {
         let input: Arc<dyn RemoteCommandInput> = self.input.clone();
         CommandInputHandle::new(input)
     }
 
-    /// fake channel 没有外部资源，关闭回执立即确认。
+    /// The fake channel has no external resources. Confirmation will be immediate upon closing the receipt form.
     async fn close_until(&mut self, _deadline: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
 }
 
 impl GatedInput {
-    /// 第一次写入等待 reader 启动，以确定测试覆盖真实的双向背压窗口。
+    /// The first write operation waited for the reader to start before proceeding, in order to ensure that the testing covers the actual bidirectional backpressure scenarios.
     fn new() -> Self {
         let (progress, _) = tokio::sync::watch::channel((0, false));
         Self {
@@ -1013,17 +1013,17 @@ impl GatedInput {
         }
     }
 
-    /// 返回测试 writer 实际收到的完整 payload 副本。
+    /// Returns a complete copy of the payload that was actually received by the test writer.
     fn bytes(&self) -> Vec<u8> {
         self.written.lock().expect("测试输入锁中毒").clone()
     }
 
-    /// 报告 stdin 是否在结果读取期间完成半关闭。
+    /// Reports whether stdin has completed half-closing during the result reading process.
     fn is_closed(&self) -> bool {
         self.stdin_closed.load(Ordering::Acquire)
     }
 
-    /// 让脚本流等待远端真实收齐输入并收到 EOF，避免测试的立即 EOF 制造假的取消竞争。
+    /// Let the script wait for the remote side to fully receive the input and send an EOF, to avoid creating a false cancel competition due to the immediate EOF during testing.
     async fn wait_for_input_completion(&self, expected_bytes: usize) {
         let mut progress = self.progress.subscribe();
         loop {
@@ -1038,7 +1038,7 @@ impl GatedInput {
 
 #[async_trait]
 impl RemoteCommandInput for GatedInput {
-    /// 首次输入必须等 reader 开始读取，复现“先完整写再读”会卡住的远端流场景。
+    /// For the first time, it’s necessary to wait until the reader starts reading. This approach ensures that the “write first, then read” mechanism works properly, avoiding any issues with remote streams that get stuck during processing.
     async fn write_stdin(&self, bytes: Vec<u8>) -> AppResult<()> {
         if !self.first_write.swap(true, Ordering::AcqRel) {
             tokio::time::timeout(Duration::from_millis(250), self.reader_started.notified())
@@ -1058,7 +1058,7 @@ impl RemoteCommandInput for GatedInput {
         Ok(())
     }
 
-    /// 记录半关闭，保证 writer 完成后 reader 仍可 drain 剩余事件。
+    /// The recording is set to semi-closed mode, ensuring that even after the writer completes its task, the reader can still retrieve the remaining events.
     async fn close_stdin(&self) -> AppResult<()> {
         self.stdin_closed.store(true, Ordering::Release);
         let written_bytes = self
@@ -1087,19 +1087,19 @@ struct PendingCleanupCommandStream {
 
 #[async_trait]
 impl RemoteCommandStream for PendingCleanupCommandStream {
-    /// 测试命令保持运行，直到调用方取消；worker 随后必须只走关闭与 deadline 重试路径。
+    /// The test command will continue to run until the caller cancels it. After that, the worker must only follow the path of closing and retry after the deadline.
     async fn next_event(&mut self) -> AppResult<Option<CommandEvent>> {
         self.input.reader_started.notify_one();
         pending().await
     }
 
-    /// 输入泵仍使用生产契约的独立 writer，不让测试跳过 stdin 生命周期。
+    /// The input pump still uses the independent writer of the production contract, preventing the test from skipping the stdin lifecycle.
     fn input_handle(&self) -> CommandInputHandle {
         let input: Arc<dyn RemoteCommandInput> = self.input.clone();
         CommandInputHandle::new(input)
     }
 
-    /// 首次关闭注入失败，第二次检查调用方提供的新 deadline，随后允许关闭完成。
+    /// The first attempt to close the injection failed. We will check the new deadline provided by the caller next time, and then allow the closure to proceed.
     async fn close_until(&mut self, deadline: tokio::time::Instant) -> AppResult<()> {
         let attempt = self.close_attempts.fetch_add(1, Ordering::AcqRel);
         if attempt == 0 {
@@ -1118,7 +1118,7 @@ impl RemoteCommandStream for PendingCleanupCommandStream {
 }
 
 impl ScriptedCommandStream {
-    /// 以显式事件序列注入远端流，让退出状态与 EOF 的顺序可重复验证。
+    /// Inject explicit event sequences into the remote stream, enabling repeatable verification of the order in which events occur and when the EOF signal is generated.
     fn new(events: Vec<Option<CommandEvent>>, input: Arc<GatedInput>) -> Self {
         Self {
             events: Mutex::new(events.into()),
@@ -1129,13 +1129,13 @@ impl ScriptedCommandStream {
         }
     }
 
-    /// 仅在被测远端命令已消费完整请求并收到 EOF 后释放首个脚本事件。
+    /// Only releases the first script event after the remote command has fully processed the request and received an EOF signal.
     fn gate_events_until_input_complete(mut self, expected_bytes: usize) -> Self {
         self.input_completion_gate = Some(expected_bytes);
         self
     }
 
-    /// 注入有限次数的关闭失败并返回计数器，以验证 cleanup owner 在重试前后始终可观察。
+    /// A limited number of shutdown failures and returns are allowed to occur, thereby verifying that the cleanup process remains observable regardless of whether it fails during retries or not.
     fn with_close_failures(
         events: Vec<Option<CommandEvent>>,
         input: Arc<GatedInput>,
@@ -1157,7 +1157,7 @@ impl ScriptedCommandStream {
 
 #[async_trait]
 impl RemoteCommandStream for ScriptedCommandStream {
-    /// 事件读取启动时解除 writer 门闩，模拟 channel 读写并行运行。
+    /// When the event reading process starts, the “writer latch” is released, allowing for parallel operation of both channel reading and writing processes.
     async fn next_event(&mut self) -> AppResult<Option<CommandEvent>> {
         self.input.reader_started.notify_one();
         if let Some(expected_bytes) = self.input_completion_gate.take() {
@@ -1170,13 +1170,13 @@ impl RemoteCommandStream for ScriptedCommandStream {
             .ok_or_else(|| AppError::infrastructure("测试事件序列缺少 EOF"))
     }
 
-    /// 返回独立 writer 句柄，符合远端读写并行契约。
+    /// Return the handle of the independent writer, which is compatible with remote read-write parallel contracts.
     fn input_handle(&self) -> CommandInputHandle {
         let input: Arc<dyn RemoteCommandInput> = self.input.clone();
         CommandInputHandle::new(input)
     }
 
-    /// fake stream 无底层资源，遵守调用方提供的绝对关闭 deadline。
+    /// The fake stream has no underlying resources and adheres to the absolute shutdown deadline provided by the caller.
     async fn close_until(&mut self, _deadline: tokio::time::Instant) -> AppResult<()> {
         let attempt = self.close_attempts.fetch_add(1, Ordering::AcqRel);
         if attempt < self.close_failures_remaining {
@@ -1195,7 +1195,7 @@ struct FakeRemoteHandle {
 }
 
 impl FakeRemoteHandle {
-    /// 保存一个一次性 exec stream，避免测试伪造共享 SSH 的二次生命周期。
+    /// Save a one-time executable stream, to avoid any attempts to manipulate the shared SSH connection during testing.
     fn new(
         host_id: HostId,
         stream: kerminal_application::connections::CommandStreamHandle,
@@ -1209,22 +1209,22 @@ impl FakeRemoteHandle {
 
 #[async_trait]
 impl RemoteConnectionHandle for FakeRemoteHandle {
-    /// 返回本测试明确绑定的主机标识。
+    /// Returns the host identifier explicitly assigned for this test.
     fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// fake lease 仅开放 SSH 连接能力，不模拟协议能力变化。
+    /// The fake lease only supports SSH connection operations; it does not simulate changes in protocol capabilities.
     fn capabilities(&self) -> ConnectionCapabilities {
         ConnectionCapabilities::for_protocol(RemoteProtocol::Ssh)
     }
 
-    /// 方言仅满足 lease 契约，测试不进行命令字符串编码。
+    /// The dialect only satisfies the lease contract. The test does not involve command string encoding.
     fn shell_dialect(&self) -> RemoteShellDialect {
         RemoteShellDialect::Posix
     }
 
-    /// 当前场景只测试 exec，因此交互 terminal 请求必须失败。
+    /// In this scenario, only the exec command is being tested. Therefore, all interactions with the terminal must fail.
     async fn open_terminal(
         &self,
         _request: TerminalOpenRequest,
@@ -1233,7 +1233,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试未配置 terminal"))
     }
 
-    /// 返回唯一 scripted stream，验证应用调用不会另建终端 registry。
+    /// Return the unique scripted stream. Ensure that application calls do not create a separate terminal registry.
     async fn exec_stream(
         &self,
         _request: ExecRequest,
@@ -1246,7 +1246,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
             .ok_or_else(|| AppError::conflict("测试 exec stream 已消费"))
     }
 
-    /// 该 fake 不接受原始 shell 脚本，避免测试用例绕过结构化 argv 边界。
+    /// This fake does not accept raw shell scripts, to prevent test cases from bypassing the structured argv boundaries.
     async fn exec_shell(
         &self,
         _request: ShellScriptRequest,
@@ -1255,7 +1255,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试未配置原始 shell 执行"))
     }
 
-    /// 当前场景不打开 SFTP subsystem。
+    /// The SFTP subsystem is not enabled in this scenario.
     async fn open_sftp(
         &self,
         _request: OpenSftpRequest,
@@ -1264,7 +1264,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试未配置 SFTP"))
     }
 
-    /// 当前场景不建立 TCP tunnel。
+    /// No TCP tunnel is established in this scenario.
     async fn open_tunnel(
         &self,
         _request: TunnelRequest,
@@ -1273,7 +1273,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试未配置 tunnel"))
     }
 
-    /// 当前场景不请求远端 listener。
+    /// The current scenario does not request any remote listeners.
     async fn request_remote_forward(
         &self,
         _request: RemoteForwardRequest,
@@ -1282,7 +1282,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试未配置 remote forward"))
     }
 
-    /// fake lease 不持有后台资源，遵守绝对 deadline 契约并立即完成关闭。
+    /// Fake lease does not hold backend resources, adheres to the absolute deadline of the contract, and will complete the closure immediately.
     async fn close_until(&self, _deadline: tokio::time::Instant, _reason: &str) -> AppResult<()> {
         Ok(())
     }
@@ -1294,7 +1294,7 @@ struct FakeRemoteConnections {
 
 #[async_trait]
 impl RemoteConnectionService for FakeRemoteConnections {
-    /// 返回已注入 lease，并拒绝不同目标以证明命令保持显式绑定。
+    /// Return the leased resources, and reject any other targets to ensure that the command remains explicitly bound to a specific target.
     async fn connect(
         &self,
         host_id: HostId,
@@ -1308,7 +1308,7 @@ impl RemoteConnectionService for FakeRemoteConnections {
     }
 }
 
-/// 创建当前测试二进制的隔离子进程调用，避免依赖外部 shell 或系统工具。
+/// Create a separate process for executing the current test binary, to avoid relying on external shells or system tools.
 fn helper_invocation(test_name: &str) -> CommandInvocation {
     let executable = std::env::current_exe().expect("获取测试二进制路径失败");
     CommandInvocation {
@@ -1323,7 +1323,7 @@ fn helper_invocation(test_name: &str) -> CommandInvocation {
     }
 }
 
-/// 在 payload 两端放唯一标记，以便从测试 harness 的文字输出中还原精确二进制数据。
+/// Place unique identifiers at both ends of the payload, so that the precise binary data can be restored from the text output of the testing harness.
 fn large_binary_payload(body_bytes: usize) -> Vec<u8> {
     let mut payload = b"KERM-INPUT-BEGIN".to_vec();
     payload.extend((0..body_bytes).map(|index| (index % 251) as u8));
@@ -1331,7 +1331,7 @@ fn large_binary_payload(body_bytes: usize) -> Vec<u8> {
     payload
 }
 
-/// 二进制回归失败只显示长度和首个差异位置，避免大 payload 膨胀测试日志。
+/// The binary regression failure only displays the length and the first difference position, thereby avoiding the expansion of test logs due to large payloads.
 ///
 /// @author kongweiguang
 fn assert_payload_matches(actual: &[u8], expected: &[u8]) {
@@ -1343,7 +1343,7 @@ fn assert_payload_matches(actual: &[u8], expected: &[u8]) {
     assert_eq!(first_difference, None, "回显 payload 首个差异字节偏移");
 }
 
-/// 给测试命令配置足够大的输出预算，同时仍验证结果受显式上限约束。
+/// Configure the test command with a sufficient output budget. At the same time, ensure that the results are still subject to explicit constraints.
 fn limits(max_output_bytes: usize) -> CommandExecutionLimits {
     CommandExecutionLimits {
         timeout: Duration::from_secs(10),

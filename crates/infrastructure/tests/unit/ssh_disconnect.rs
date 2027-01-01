@@ -1,4 +1,4 @@
-//! Russh 主动断开完成态分类的私有单元测试。
+//! Private unit tests for Russh active-disconnect completion classification.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_application::{AppError, PublicErrorCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
-/// 只有已排队的本地请求允许 Disconnect sentinel；单纯取消标志不能掩盖其它任务错误。
+/// Only a queued local request permits the Disconnect sentinel; a bare cancellation flag cannot mask other task errors.
 ///
 /// @author kongweiguang
 #[test]
@@ -37,7 +37,7 @@ fn expected_disconnect_requires_local_request_and_exact_sentinel() {
     ));
 }
 
-/// 相同 ErrorKind 或错误文案不构成本地取消证据，必须同时匹配 token 状态与私有 source 类型。
+/// Matching ErrorKind or error text is not proof of local cancellation; both the token state and the private source type must match.
 ///
 /// @author kongweiguang
 #[test]
@@ -54,7 +54,7 @@ fn expected_transport_cancel_requires_owned_source_and_cancelled_session() {
     assert!(!is_expected_local_disconnect(true, true, &reset));
 }
 
-/// 仅将已 join 的 Russh transport 终止类错误视为关闭 ACK，普通 I/O/协议错误仍需报告。
+/// Only transport-termination errors from a joined Russh transport count as close ACKs; ordinary I/O/protocol errors must still be reported.
 ///
 /// @author kongweiguang
 #[test]
@@ -81,7 +81,7 @@ fn remote_transport_end_classification_is_narrow() {
     ));
 }
 
-/// 从四个真实 Async IO 入口验证取消均保留同一私有 source，而不是只测试手工构造的分类输入。
+/// Verifies cancellation preserves the same private source across all four real async IO entries, rather than testing only hand-crafted classification inputs.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -106,8 +106,8 @@ async fn cancelled_peer_stream_preserves_owned_source_in_every_io_operation() {
     }
 }
 
-/// Handle Future 完成即会话 task 与 transport 已释放；join 错误只保留诊断，
-/// 不能再作为剩余资源阻塞桌面退出、插件重启和更新安装。
+/// A completed Handle Future means the session task and transport are released; join errors are kept as diagnostics only and
+/// must not block desktop exit, plugin restarts, and update installation as residual resources.
 ///
 /// @author kongweiguang
 #[test]
@@ -128,7 +128,7 @@ fn joined_session_errors_do_not_remain_pending_cleanup_resources() {
     }
 }
 
-/// 截止时间前未 join 的 Handle 仍可能持有 socket，必须保留原错误供同一 owner 重试。
+/// A Handle not joined before the deadline may still hold the socket, so the original error must be preserved for the same owner to retry.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,11 +1,11 @@
-//! 5 步收敛安装恢复、临时容量检查与已知恢复材料门禁。
+//! Five-step convergent install recovery, temporary capacity checks, and known recovery-material gates.
 //! @author kongweiguang
 
 use super::*;
 use crate::plugins::layout;
 use kerminal_application::PublicErrorCode;
 
-/// 使用真实本地归档和独立配置根，避免恢复测试依赖网络或用户现有插件。
+/// Uses real local archives and isolated config roots, keeping recovery tests independent of the network and the user's existing plugins.
 fn fixture() -> (
     tempfile::TempDir,
     PluginStore,
@@ -35,12 +35,12 @@ fn fixture() -> (
     (root, store, installer, validator)
 }
 
-/// 单版本布局的活动目录固定为 `plugins/<id>`；测试只按契约路径取现场。
+/// In the single-version layout the active directory is fixed at `plugins/<id>`; tests inspect state only at contract paths.
 fn active_directory(root: &Path) -> PathBuf {
     layout::package_directory(root, &PluginId::parse("acme.notes").unwrap())
 }
 
-/// 临时根必须命中真实磁盘空间，溢出与真实可用量不足都不能绕过安装空间检查。
+/// The temporary root must hit real disk space; neither overflow nor genuinely insufficient free space may bypass the install space check.
 #[test]
 fn temporary_root_staging_checks_actual_disk_capacity() {
     let (root, _, installer, _) = fixture();
@@ -64,7 +64,7 @@ fn temporary_root_staging_checks_actual_disk_capacity() {
     assert!(error.public_message().contains("大小无效"));
 }
 
-/// Windows 的普通挂载点与扩展规范路径应等价，且相似目录名不能误判为同一挂载点。
+/// On Windows, ordinary mount points and extended canonical paths must be equivalent, while similar directory names must not be misjudged as the same mount point.
 #[cfg(windows)]
 #[test]
 fn windows_mount_matching_accepts_verbatim_paths_and_checks_component_boundaries() {
@@ -83,7 +83,7 @@ fn windows_mount_matching_accepts_verbatim_paths_and_checks_component_boundaries
     assert!(!path_on_mount(&canonical, &root.path().join("missing")));
 }
 
-/// 复用生产预检与确认入口，保证安装测试不是直接构造文件的假象。
+/// Reuses the production preflight and confirm entry points so install tests are not artifacts of hand-built files.
 async fn install_local(installer: &PackageInstaller, root: &Path, version: &str) {
     let path = root.join(format!("local-{version}.kplugin"));
     fs::write(&path, package(version)).unwrap();
@@ -98,7 +98,7 @@ async fn install_local(installer: &PackageInstaller, root: &Path, version: &str)
         .unwrap();
 }
 
-/// 崩溃在 `.staging/` 阶段时的残留目录必须在启动第 1 步被清理，且不影响后续重新安装。
+/// Leftovers from a crash during `.staging/` must be cleaned in startup step 1 without affecting subsequent reinstalls.
 #[tokio::test]
 async fn crash_during_staging_cleans_up_on_startup_and_allows_reinstall() {
     let (root, store, installer, validator) = fixture();
@@ -119,15 +119,15 @@ async fn crash_during_staging_cleans_up_on_startup_and_allows_reinstall() {
     );
 }
 
-/// 第 3 步把旧 `plugins/<id>` 移入 `.trash/` 后崩溃：下次启动必须经第 2 步清 `.trash/`、
-/// 第 3 步完成 `.pending/<id>` -> `plugins/<id>` 并成功激活新版本。
+/// Crash after step 3 moves the old `plugins/<id>` into `.trash/`: the next startup must clear `.trash/` in step 2, then
+/// complete `.pending/<id>` -> `plugins/<id>` in step 3 and activate the new version successfully.
 #[tokio::test]
 async fn crash_after_moving_old_to_trash_recovers_idempotently_on_relaunch() {
     let (root, store, installer, validator) = fixture();
     install_local(&installer, root.path(), "1.0.0").await;
     store.begin_startup(&validator, false).unwrap();
 
-    // 保留用户数据目录以验证升级重入不会破坏数据。
+    // Keeps the user data directory to verify upgrade re-entry does not destroy data.
     let data = root.path().join("plugins/data/acme.notes/keep");
     fs::create_dir_all(data.parent().unwrap()).unwrap();
     fs::write(&data, b"keep").unwrap();
@@ -152,7 +152,7 @@ async fn crash_after_moving_old_to_trash_recovers_idempotently_on_relaunch() {
     assert_eq!(fs::read(data).unwrap(), b"keep");
 }
 
-/// 未知提交恢复材料必须阻断所有扩展状态写入（安装/卸载/确认）。
+/// Unknown-commit recovery material must block all extended state writes (install/uninstall/confirm).
 #[tokio::test]
 async fn unknown_recovery_fences_installer_operations() {
     let (root, store, installer, validator) = fixture();
@@ -173,7 +173,7 @@ async fn unknown_recovery_fences_installer_operations() {
     assert_eq!(fs::read(recovery).unwrap(), b"unknown commit material");
 }
 
-/// `.pending/<id>` 中若清单损坏，第 3 步原子激活后第 5 步将其归类为损坏且不加载进运行态。
+/// If the manifest in `.pending/<id>` is corrupted, step 5 classifies it as damaged after step 3's atomic activation and never loads it into the running state.
 #[tokio::test]
 async fn corrupt_pending_package_does_not_activate_and_preserves_data() {
     let (root, store, installer, validator) = fixture();
@@ -192,7 +192,7 @@ async fn corrupt_pending_package_does_not_activate_and_preserves_data() {
     assert!(!pending_dir.exists());
     assert_eq!(fs::read(&data).unwrap(), b"keep");
 
-    // 卸载清理 marker 后可恢复删除损坏目录。
+    // Removing the marker via uninstall allows deleting the damaged directory.
     installer
         .change(ExtensionChange::Uninstall(id))
         .await

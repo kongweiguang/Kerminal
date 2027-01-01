@@ -1,7 +1,7 @@
-//! 片段收藏与使用回执适配到精简 command.sqlite v4 表。
+//! Adapts snippet favorites and usage receipts onto the minimal command.sqlite v4 tables.
 //!
-//! 批量读取合并为单条按 origin 分组的 `IN` 查询以消除 N+1；
-//! 使用回执表按行数上限自动裁剪，保留 `snippet_preferences` 中的累计统计与收藏。
+//! Batch reads are merged into a single `IN` query grouped by origin to eliminate N+1;
+//! the usage receipt table is auto-pruned by row limit, while cumulative statistics and favorites stay in `snippet_preferences`.
 //!
 //! @author kongweiguang
 
@@ -28,12 +28,12 @@ use rusqlite::{
 use super::{SqliteCommandHistoryRepository, should_check_row_cap, unix_timestamp_millis};
 
 const MAX_PREFERENCE_KEYS: usize = 500;
-/// 幂等使用回执单库最多保留的最新条数，超限仅裁剪回执而不影响偏好表统计。
+/// Maximum number of newest idempotent usage receipts kept per database; over-limit pruning only affects receipts, not preference-table statistics.
 const MAX_SNIPPET_USAGE_RECEIPTS: i64 = 50_000;
 
 #[async_trait]
 impl SnippetPreferenceRepository for SqliteCommandHistoryRepository {
-    /// 偏好查询使用同一数据库连接，并在线程池执行，避免同步 SQLite 阻塞 UI executor。
+    /// Preference queries use the same database connection and run on the thread pool, so synchronous SQLite never blocks the UI executor.
     async fn list(&self, keys: Vec<SnippetPreferenceKey>) -> AppResult<Vec<SnippetPreference>> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.list_snippet_preferences_sync(keys))
@@ -43,7 +43,7 @@ impl SnippetPreferenceRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 收藏只更新 favorite 列，保留并发使用统计并在事务提交后返回真实数据库投影。
+    /// Favoriting only updates the favorite column, preserves concurrent usage statistics, and returns the real database projection after commit.
     async fn set_favorite(
         &self,
         key: SnippetPreferenceKey,
@@ -55,7 +55,7 @@ impl SnippetPreferenceRepository for SqliteCommandHistoryRepository {
             .map_err(|source| AppError::infrastructure_with_source("片段收藏任务未完成", source))?
     }
 
-    /// 使用稳定 receipt 在一个事务内写回执和统计，取消后的同 ID 重试不会重复计数。
+    /// Write the receipt and statistics in one transaction with a stable receipt ID; a retry with the same ID after cancellation never double-counts.
     async fn record_usage(
         &self,
         request: SnippetUsageRecordRequest,
@@ -68,7 +68,7 @@ impl SnippetPreferenceRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 同一即时事务清空所有使用回执并重置统计；favorite 列不参与 UPDATE。
+    /// The same immediate transaction clears all usage receipts and resets statistics; the favorite column is excluded from the UPDATE.
     async fn clear_usage(&self) -> AppResult<SnippetUsageClearResult> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.clear_snippet_usage_sync())
@@ -78,7 +78,7 @@ impl SnippetPreferenceRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 偏好状态沿用 command.sqlite 的启动诊断，不把不匹配 schema 或损坏库降级为空列表。
+    /// Preference state reuses command.sqlite startup diagnostics, never degrading mismatched schemas or corrupt databases into an empty list.
     fn availability(&self) -> SnippetPreferenceAvailability {
         let availability = CommandHistoryRepository::availability(self);
         match availability {
@@ -93,7 +93,7 @@ impl SnippetPreferenceRepository for SqliteCommandHistoryRepository {
 }
 
 impl SqliteCommandHistoryRepository {
-    /// 将最多 500 个去重后的 key 合并为单条按 origin 分组的参数化 `IN` 查询，消除 N+1 往返。
+    /// Merge up to 500 deduplicated keys into one parameterized `IN` query grouped by origin, eliminating N+1 round trips.
     ///
     /// @author kongweiguang
     fn list_snippet_preferences_sync(
@@ -130,7 +130,7 @@ impl SqliteCommandHistoryRepository {
             .connection
             .lock()
             .map_err(|_| AppError::infrastructure("命令数据库连接状态异常"))?;
-        // IN 占位符数量随调用方变化，不使用 prepare_cached 以免冲刷固定热语句缓存。
+        // The number of IN placeholders varies per call, so prepare_cached is not used to avoid flushing the fixed hot-statement cache.
         let mut statement = connection
             .prepare(&sql)
             .map_err(|source| sqlite_error("准备片段偏好批量查询失败", source))?;
@@ -141,7 +141,7 @@ impl SqliteCommandHistoryRepository {
             .map_err(|source| sqlite_error("读取片段偏好结果失败", source))
     }
 
-    /// 收藏写入通过即时事务串行化，并只在提交错误时按目标 favorite 回读确认语义结果。
+    /// Favorite writes serialize through an immediate transaction, and only on commit error confirm the semantic result by re-reading the target favorite.
     fn set_snippet_favorite_sync(
         &self,
         key: SnippetPreferenceKey,
@@ -195,7 +195,7 @@ impl SqliteCommandHistoryRepository {
         Ok(preference)
     }
 
-    /// 回执与计数使用一笔即时事务；重复 ID 仅在来源、片段和动作完全一致时幂等返回。
+    /// Receipt and counter use one immediate transaction; a duplicate ID only returns idempotently when source, snippet and action all match exactly.
     ///
     /// @author kongweiguang
     fn record_snippet_usage_sync(
@@ -304,7 +304,7 @@ impl SqliteCommandHistoryRepository {
         Ok(receipt)
     }
 
-    /// 使用统计清理原子删除回执并重置活跃字段，保留所有偏好行及 favorite 值。
+    /// Usage-statistics cleanup atomically deletes receipts and resets active fields, preserving all preference rows and favorite values.
     fn clear_snippet_usage_sync(&self) -> AppResult<SnippetUsageClearResult> {
         let inner = self.require_inner()?;
         let _storage_guard = inner
@@ -359,7 +359,7 @@ impl SqliteCommandHistoryRepository {
     }
 }
 
-/// 构造按 `origin` 分组的批量主键查询，让 SQLite 对两个分支均走主键索引查找。
+/// Build the batch primary-key query grouped by `origin`, so SQLite uses primary-key index lookup on both branches.
 fn build_batch_preferences_query(
     user_ids: &[String],
     builtin_ids: &[String],
@@ -390,7 +390,7 @@ fn build_batch_preferences_query(
     (sql, values)
 }
 
-/// 仅保留最新 `max_rows` 条使用回执，依靠升序覆盖索引反向扫描避免临时排序。
+/// Keep only the newest `max_rows` usage receipts, relying on reverse scan over the ascending covering index to avoid a temporary sort.
 fn prune_excess_receipt_rows(
     connection: &Connection,
     max_rows: i64,
@@ -406,7 +406,7 @@ fn prune_excess_receipt_rows(
     statement.execute([max_rows])
 }
 
-/// 将历史库的不可用类别映射到偏好端口，保持本地终端可用且不隐藏故障原因。
+/// Map the history database's unavailable categories onto the preference port, keeping the local terminal usable without hiding failure causes.
 fn map_unavailable_reason(
     reason: CommandHistoryUnavailableReason,
 ) -> SnippetPreferenceUnavailableReason {
@@ -429,7 +429,7 @@ fn map_unavailable_reason(
     }
 }
 
-/// 校验目录 identity 的可移植文件名子集，SQLite 与 TOML 仓储使用相同边界。
+/// Validate the portable filename subset of directory identities; SQLite and TOML repositories share the same boundary.
 fn validate_key(key: &SnippetPreferenceKey) -> AppResult<()> {
     let id = key.snippet_id.as_str();
     if id.is_empty()
@@ -444,7 +444,7 @@ fn validate_key(key: &SnippetPreferenceKey) -> AppResult<()> {
     Ok(())
 }
 
-/// receipt 由用例分配但仍在 adapter 复核，避免无界或控制字符进入主键。
+/// The receipt is assigned by the use case but still re-validated in the adapter, keeping unbounded or control characters out of primary keys.
 fn validate_receipt_id(receipt_id: &str) -> AppResult<()> {
     if receipt_id.is_empty()
         || receipt_id.chars().count() > 160
@@ -455,7 +455,7 @@ fn validate_receipt_id(receipt_id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 从偏好行映射稳定领域 DTO，未知枚举或异常数值作为数据库损坏而不是默认值。
+/// Map preference rows to stable domain DTOs; unknown enums or abnormal values are database corruption, not defaults.
 fn preference_from_row(row: &Row<'_>) -> Result<SnippetPreference, rusqlite::Error> {
     let origin_text: String = row.get(0)?;
     let origin = parse_origin(&origin_text).ok_or_else(|| invalid_text_column(0))?;
@@ -481,7 +481,7 @@ fn preference_from_row(row: &Row<'_>) -> Result<SnippetPreference, rusqlite::Err
     })
 }
 
-/// 从 receipt 表读取已提交操作，用于稳定重试及提交错误后的只读确认。
+/// Read committed operations from the receipt table, used for stable retries and read-only confirmation after commit errors.
 fn query_receipt(
     connection: &Connection,
     receipt_id: &str,
@@ -507,7 +507,7 @@ fn query_receipt(
         .optional()
 }
 
-/// 同一查询用于事务内返回收藏结果和提交失败后的只读回读。
+/// The same query serves both in-transaction favorite results and read-only re-reads after commit failure.
 fn query_preference(
     connection: &Connection,
     key: &SnippetPreferenceKey,
@@ -524,7 +524,7 @@ fn query_preference(
         .optional()
 }
 
-/// 确认 clear 提交后的可观察状态，无法证明时调用方返回 OutcomeUnknown。
+/// Confirm the observable state after a clear commit; when unprovable, the caller returns OutcomeUnknown.
 fn usage_state_is_clear(connection: &Connection) -> Result<bool, rusqlite::Error> {
     let remaining_receipts: i64 =
         connection.query_row("SELECT count(*) FROM snippet_usage_receipts", [], |row| {
@@ -543,7 +543,7 @@ fn usage_state_is_clear(connection: &Connection) -> Result<bool, rusqlite::Error
     )
 }
 
-/// 数据库固定文本值显式映射，避免 serde 拼写或 variant 顺序成为持久化契约。
+/// Explicitly map database fixed text values, so serde spelling or variant order never becomes the persistence contract.
 const fn origin_as_str(origin: SnippetCatalogOrigin) -> &'static str {
     match origin {
         SnippetCatalogOrigin::User => "user",
@@ -551,7 +551,7 @@ const fn origin_as_str(origin: SnippetCatalogOrigin) -> &'static str {
     }
 }
 
-/// 将存储值解析为已知来源，未知值不能归并到用户片段。
+/// Parse stored values into known sources; unknown values must not be merged into user snippets.
 fn parse_origin(value: &str) -> Option<SnippetCatalogOrigin> {
     match value {
         "user" => Some(SnippetCatalogOrigin::User),
@@ -560,7 +560,7 @@ fn parse_origin(value: &str) -> Option<SnippetCatalogOrigin> {
     }
 }
 
-/// 固定使用 `copyRendered`，不把领域 enum 的 serde 表示写入数据库。
+/// Always use `copyRendered`, never writing the domain enum's serde representation into the database.
 const fn action_as_str(action: SnippetUsageAction) -> &'static str {
     match action {
         SnippetUsageAction::Insert => "insert",
@@ -569,7 +569,7 @@ const fn action_as_str(action: SnippetUsageAction) -> &'static str {
     }
 }
 
-/// 读取数据库动作列，拒绝未知值以保持可见恢复而非错误投影。
+/// Read the database action column, rejecting unknown values to keep visible recovery instead of wrong projections.
 fn parse_action(value: &str) -> Option<SnippetUsageAction> {
     match value {
         "insert" => Some(SnippetUsageAction::Insert),
@@ -579,7 +579,7 @@ fn parse_action(value: &str) -> Option<SnippetUsageAction> {
     }
 }
 
-/// 为未知数据库文本值构造不回显行内容的转换错误。
+/// Construct a conversion error for unknown database text values without echoing row content.
 fn invalid_text_column(index: usize) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
         index,
@@ -591,7 +591,7 @@ fn invalid_text_column(index: usize) -> rusqlite::Error {
     )
 }
 
-/// 为超出 schema 约束的 SQLite 数值构造稳定转换错误。
+/// Construct a stable conversion error for SQLite values violating schema constraints.
 fn invalid_integer_column(index: usize) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
         index,
@@ -603,7 +603,7 @@ fn invalid_integer_column(index: usize) -> rusqlite::Error {
     )
 }
 
-/// SQLite 错误映射不包含 SQL 参数，避免错误文本泄漏本地目录或其它用户内容。
+/// SQLite error mapping contains no SQL parameters, preventing error text from leaking local directories or other user content.
 fn sqlite_error(context: &'static str, source: rusqlite::Error) -> AppError {
     AppError::infrastructure_with_source(context, source)
 }

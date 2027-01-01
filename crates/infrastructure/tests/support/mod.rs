@@ -1,4 +1,4 @@
-//! 隔离集成测试公共夹具。
+//! Isolated integration testing common fixtures.
 //!
 //! @author kongweiguang
 

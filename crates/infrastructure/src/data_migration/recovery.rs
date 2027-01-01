@@ -1,7 +1,9 @@
-//! 受保护数据根的用户显式恢复动作：整根备份并初始化、创建独立隔离工作区。
+//! Explicit recovery actions for the protected data root: entire backup and initialization, creation of a separate isolated workspace.
 //!
-//! 绝不静默覆盖或删除用户原有目录；整根重命名在根外独占租约保护下完成，并通过
-//! `.kerminal-recovery/pending-root-backup.json` 持久化备份名回执以确保中断重试仍能交付。
+//! Never silently overwrite or delete users’ existing directories. Renaming of entire directories
+//! is performed under exclusive lease protection at the root level. Additionally, the backup names
+//! are preserved through `.kerminal-recovery/pending-root-backup.json` to ensure that interrupted
+//! operations can be resumed without issues.
 //!
 //! @author kongweiguang
 
@@ -32,7 +34,7 @@ struct PreviousRootBackupReceipt {
     backup_directory_name: String,
 }
 
-/// 读取并校验待交付的整根备份回执；损坏、链接或超限只记录告警并忽略，不阻断启动。
+/// Read and verify the entire backup record to be delivered. If the backup is damaged, corrupted, or exceeds the allowed size, only an alert will be generated, and the process will be ignored without causing any interruption in the delivery process.
 ///
 /// @author kongweiguang
 pub(super) fn read_pending_backup_receipt(root: &Path) -> AppResult<Option<String>> {
@@ -71,7 +73,7 @@ pub(super) fn read_pending_backup_receipt(root: &Path) -> AppResult<Option<Strin
     Ok(Some(receipt.backup_directory_name))
 }
 
-/// 新根创建后立即耐久记录备份名，确保后续步骤失败时重试仍能交付同一回执。
+/// After the new root is created, a backup name is generated for the durability records. This ensures that if subsequent steps fail, the system can still deliver the same response message.
 ///
 /// @author kongweiguang
 pub(super) fn write_pending_backup_receipt(
@@ -97,8 +99,10 @@ pub(super) fn write_pending_backup_receipt(
     )
 }
 
-/// 确认 `.kerminal-recovery` 为普通目录且仅包含本次整根备份刚写入的普通回执文件，
-/// 防止把未知非空目录或符号链接误判为可初始化的新根。
+/// Confirmed that `.kerminal-recovery` is a regular directory, and it contains only those return
+/// files that were newly written during this backup process. This helps prevent the mistake of
+/// treating unknown directories or symbolic links as potentially eligible candidates for
+/// initialization as the new root directory.
 ///
 /// @author kongweiguang
 pub(super) fn directory_contains_only_pending_backup_receipt(
@@ -129,7 +133,7 @@ pub(super) fn directory_contains_only_pending_backup_receipt(
     Ok(saw_receipt)
 }
 
-/// 回执已并入成功报告后才删除；删除失败返回错误，避免伪造已交付。
+/// The receipt is only deleted after being incorporated into the success report. If the deletion fails, an error will be returned to prevent any attempts at falsifying delivery records.
 ///
 /// @author kongweiguang
 pub(super) fn clear_pending_backup_receipt(root: &Path) -> AppResult<()> {
@@ -141,7 +145,7 @@ pub(super) fn clear_pending_backup_receipt(root: &Path) -> AppResult<()> {
     fs_guard::remove_file_synced(&path, "清理备份回执失败", "清理备份回执结果未知")
 }
 
-/// 用户显式确认的“备份并全新启动”：在独占根外租约内将原根重命名为唯一兄弟备份目录后再初始化新根。
+/// User explicitly selects the option “Back up and restart completely”. In this case, the original root directory will be renamed to a unique brother backup directory, and then a new root directory will be created.
 ///
 /// @author kongweiguang
 pub(super) fn backup_and_initialize(
@@ -158,7 +162,7 @@ pub(super) fn backup_and_initialize(
         fs_guard::parent_and_basename(root, "数据根没有可用的父目录", "数据根名称无效")?;
 
     let exclusive_lease = acquire_exclusive_lease(root)?;
-    // 借独占租约探测 `.storage.lock` 所有权，避免同线程重复申请共享租约自锁。
+    // Use exclusive leases to determine ownership of `.storage.lock` resources, thereby avoiding duplicate requests for shared leases by the same thread. This prevents self-locking issues.
     let storage_guard = repository
         .storage
         .lock_under_exclusive_lease(&exclusive_lease)
@@ -239,7 +243,7 @@ pub(super) fn backup_and_initialize(
     })
 }
 
-/// 用户显式确认的“使用新目录启动”：在父目录创建独立私有新根并初始化，完全不触碰原根。
+/// Users explicitly choose to start the process using a new directory. This involves creating a separate private root directory and initializing it, without any impact on the original root directory.
 ///
 /// @author kongweiguang
 pub(super) fn create_isolated_workspace(
@@ -276,7 +280,7 @@ pub(super) fn create_isolated_workspace(
     })
 }
 
-/// 备份目录名必须是单一文件名，防止路径分隔符进入恢复元数据。
+/// The backup directory name must be a single file name. This ensures that any path separators are not included in the recovered metadata.
 fn validate_backup_directory_name(name: &str) -> AppResult<()> {
     let mut components = Path::new(name).components();
     let valid = !name.is_empty()
@@ -290,7 +294,7 @@ fn validate_backup_directory_name(name: &str) -> AppResult<()> {
     }
 }
 
-/// 整根备份要求绝对、非文件系统根且名称有效的路径，避免误搬系统目录。
+/// It requires a path that is absolute, not part of the file system root, and has a valid name. This helps prevent accidentally moving system directories.
 fn validate_sibling_operation_root(root: &Path) -> AppResult<()> {
     if !root.is_absolute()
         || root.parent().is_none()
@@ -304,7 +308,7 @@ fn validate_sibling_operation_root(root: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// 生成同父目录内唯一 `<basename>-<kind>-<utc-ts>-<short-uuid>` 名称，绝不覆盖既有目录。
+/// Generate a unique `<basename>-<kind>-<utc-ts>-<short-uuid>` name within the same parent directory. Ensure that no existing directory is overwritten.
 fn unique_sibling_name(parent: &Path, basename: &str, kind: &str) -> AppResult<String> {
     for _ in 0..16 {
         let timestamp = Utc::now().format("%Y%m%dT%H%M%SZ");
@@ -324,7 +328,7 @@ fn unique_sibling_name(parent: &Path, basename: &str, kind: &str) -> AppResult<S
     Err(AppError::conflict("无法生成唯一的恢复目录名"))
 }
 
-/// 递归清理本操作刚创建且初始化失败的隔离目录，绝不跟随符号链接。
+/// Recursively cleans the isolated directories that were created during this operation, but failed to initialize properly. These directories will not be tracked by any symbolic links.
 fn remove_tree_no_follow(path: &Path) -> AppResult<()> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|source| AppError::infrastructure_with_source("检查待移除目录失败", source))?;
@@ -345,7 +349,7 @@ fn remove_tree_no_follow(path: &Path) -> AppResult<()> {
         .map_err(|source| AppError::infrastructure_with_source("移除隔离目录失败", source))
 }
 
-/// 将根外独占租约竞争映射为明确冲突，避免误导成未知故障。
+/// Map exclusive root-outer lease conflicts as clear conflicts, to avoid misleading users into thinking of these issues as unknown failures.
 fn acquire_exclusive_lease(root: &Path) -> AppResult<RootLease> {
     acquire_root_lease_exclusive(root).map_err(|source| match source {
         StorageLockError::Locked => {
@@ -355,7 +359,7 @@ fn acquire_exclusive_lease(root: &Path) -> AppResult<RootLease> {
     })
 }
 
-/// 将精确备份目录名附入结构化诊断详情并保留原始错误 source。
+/// The exact backup directory name is included in the structured diagnostic details, along with the original error source.
 fn backup_failure<E>(context: &'static str, backup_directory_name: &str, source: E) -> AppError
 where
     E: std::error::Error + Send + Sync + 'static,

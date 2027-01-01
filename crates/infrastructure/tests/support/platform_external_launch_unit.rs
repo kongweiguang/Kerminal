@@ -1,10 +1,10 @@
-//! Windows URL handler 命令生成与所有权判定测试，不写入真实用户注册表。  
+//! Windows URL handler commands are generated for testing purposes, and no actual user registry entries are modified.
 //!
 //! @author kongweiguang
 
 use super::{command_executable, command_targets_executable, protocol_command};
 
-/// Windows 协议命令完整引用可执行路径和 `%1`，含空格路径仍保持参数边界。
+/// The Windows protocol command includes the full reference to the executable path and `%1`. Pathnames containing spaces are still kept within the allowed boundaries.
 #[test]
 fn protocol_command_quotes_the_executable_and_uri_argument() {
     assert_eq!(
@@ -14,7 +14,7 @@ fn protocol_command_quotes_the_executable_and_uri_argument() {
     assert!(protocol_command("C:\\unsafe\"path.exe").is_err());
 }
 
-/// 仅精确指向当前 executable 的 quoted command 被视为 Kerminal 所有，避免抢占其他 handler。
+/// Only the quoted command that precisely references the current executable is considered to belong to Kerminal. This ensures that no other handlers can interrupt its execution.
 #[test]
 fn protocol_owner_comparison_is_case_and_separator_insensitive() {
     let command = r#""C:\Program Files\Kerminal\kerminal.exe" "%1""#;

@@ -1,4 +1,4 @@
-//! RDP 远端文件下载的分块、缓存替换和失败清理测试。
+//! RDP: Tests related to chunking for remote file downloading, cache replacement, and failure handling.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use kerminal_infrastructure::connections::rdp_embedded::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// 构造一个目录、未知大小文件和空文件，模拟真实远端目录树。
+/// A directory, a file of unknown size, and an empty file are created to simulate the structure of a real remote directory tree.
 fn descriptors() -> Vec<FileDescriptor> {
     vec![
         FileDescriptor::new("资料").with_attributes(ClipboardFileAttributes::DIRECTORY),
@@ -26,7 +26,7 @@ fn descriptors() -> Vec<FileDescriptor> {
     ]
 }
 
-/// 规范化测试临时目录根，消除 macOS `/var -> /private/var` 系统级符号链接干扰，同时保留批次内防链接逃逸校验。
+/// Standardized the root of the temporary test directory. Eliminated any system-level symbolic links present in the macOS `/var -> /private/var` operating system. Meanwhile, retained the mechanism for preventing link escapes within batches of files.
 ///
 /// @author kongweiguang
 fn canonical_temp_root() -> (tempfile::TempDir, std::path::PathBuf) {
@@ -35,7 +35,7 @@ fn canonical_temp_root() -> (tempfile::TempDir, std::path::PathBuf) {
     (temp, canonical)
 }
 
-/// SIZE 后按 64 KiB 流式写入，全部完成后才替换旧批次和返回顶层路径。
+/// After writing the data in a stream of 64 KiB, replace the old batch of data and return to the top-level path. This process is completed entirely before any further actions are taken.
 #[test]
 fn rdp_cliprdr_download_streams_and_replaces_previous_batch() {
     let (_temp, base) = canonical_temp_root();
@@ -104,7 +104,7 @@ fn rdp_cliprdr_download_streams_and_replaces_previous_batch() {
     assert!(!paths[0].exists());
 }
 
-/// 超大 SIZE 或取消只移除新批次，之前成功的批次保持可粘贴。
+/// Oversized `SIZE` or cancellation removes only the new batch; previously succeeded batches remain pasteable.
 #[test]
 fn rdp_cliprdr_download_rejects_oversize_and_cleans_incomplete_batch() {
     let (_temp, base) = canonical_temp_root();
@@ -179,7 +179,7 @@ fn rdp_cliprdr_download_rejects_oversize_and_cleans_incomplete_batch() {
     assert!(old_path.exists());
 }
 
-/// 没有完整批次时关闭可删除空会话；已完成批次必须保留至工厂关闭。
+/// If there is no complete batch, the deletable empty sessions can be closed. Completed batches must be retained until the factory shuts down.
 #[test]
 fn rdp_cliprdr_cache_removes_empty_session_but_keeps_published_batch() {
     let (_temp, base) = canonical_temp_root();
@@ -198,7 +198,7 @@ fn rdp_cliprdr_cache_removes_empty_session_but_keeps_published_batch() {
     assert!(published.path().exists());
 }
 
-/// 已存在的重解析点不能将远端文件创建到批次之外。
+/// Existing reanalysing points cannot be used to create files outside of the specified batch.
 #[test]
 fn rdp_cliprdr_download_rejects_linked_parent_directory() {
     let (_temp, base) = canonical_temp_root();

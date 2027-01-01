@@ -1,4 +1,4 @@
-//! SSH 传输与通道流适配器：统一处理本地主动取消信号、父连接保活与 subsystem 前缀重放。
+//! SSH transport and channel stream adapters: uniformly handles local cancellation signals, parent connection keep-alive, and subsystem prefix replay.
 //!
 //! @author kongweiguang
 
@@ -17,12 +17,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::RusshPeer;
 
-/// 只标识本应用主动取消 socket 的完成原因，不能把同类 OS 网络错误归为成功关闭。
+/// Identifies only the completion reason of a socket cancelled by this application; similar OS network errors must not be classified as a successful close.
 #[derive(Debug)]
 pub(super) struct LocalSshTransportCancelled;
 
 impl std::fmt::Display for LocalSshTransportCancelled {
-    /// 保持稳定且不含连接地址或命令的底层诊断文字。
+    /// Keeps stable underlying diagnostic text free of connection addresses or commands.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -32,14 +32,14 @@ impl std::fmt::Display for LocalSshTransportCancelled {
 
 impl std::error::Error for LocalSshTransportCancelled {}
 
-/// 在 IO source 中保留私有类型，供 join 后精确区分本地取消与真正的 transport 故障。
+/// Preserves a private type in the IO source to distinguish local cancellation from real transport failures after join.
 ///
 /// @author kongweiguang
 pub(super) fn local_ssh_transport_cancelled_error() -> io::Error {
     io::Error::new(io::ErrorKind::ConnectionAborted, LocalSshTransportCancelled)
 }
 
-/// 在底层 socket 上合并连接关闭信号，使被取消的 Russh task 能退出而不是只丢弃 Handle。
+/// Merges the connection-close signal into the underlying socket so a cancelled Russh task can exit rather than merely having its Handle dropped.
 pub(super) struct CancellablePeerStream {
     inner: Box<dyn AsyncDuplex>,
     cancel: CancellationToken,
@@ -48,7 +48,7 @@ pub(super) struct CancellablePeerStream {
 }
 
 impl CancellablePeerStream {
-    /// 预先注册 cancellation waker，保证当前被网络 I/O 挂起的 Russh task 可被 close 唤醒。
+    /// Pre-registers the cancellation waker so a Russh task currently blocked in network I/O can be woken by close.
     pub(super) fn new(inner: Box<dyn AsyncDuplex>, cancel: CancellationToken) -> Self {
         Self {
             inner,
@@ -58,7 +58,7 @@ impl CancellablePeerStream {
         }
     }
 
-    /// 在 I/O 被 poll 前检查一次持久 cancellation future，已取消后不重复 poll 完成 future。
+    /// Checks the persistent cancellation future once before polling I/O, never re-polling a completed future after cancellation.
     fn poll_cancelled(&mut self, context: &mut Context<'_>) -> bool {
         if self.cancelled || self.cancel.is_cancelled() {
             self.cancelled = true;
@@ -73,7 +73,7 @@ impl CancellablePeerStream {
 }
 
 impl AsyncRead for CancellablePeerStream {
-    /// close/cancel 优先于网络读取完成，并保留应用私有取消 source 供真实 join 后分类。
+    /// close/cancel takes precedence over network read completion, while preserving the application-private cancellation source for classification after a real join.
     fn poll_read(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -87,7 +87,7 @@ impl AsyncRead for CancellablePeerStream {
 }
 
 impl AsyncWrite for CancellablePeerStream {
-    /// 写入与读取共用可识别的取消 source，不能把任意 ConnectionAborted 当成应用取消。
+    /// Writes and reads share the identifiable cancellation source; arbitrary ConnectionAborted errors must not be treated as application cancellation.
     fn poll_write(
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
@@ -99,7 +99,7 @@ impl AsyncWrite for CancellablePeerStream {
         Pin::new(&mut self.inner).poll_write(context, buffer)
     }
 
-    /// flush 与数据 IO 使用同一取消证据，未取消时仍直接交给底层 socket。
+    /// flush and data IO use the same cancellation evidence, delegating directly to the underlying socket when not cancelled.
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         if self.poll_cancelled(context) {
             return Poll::Ready(Err(local_ssh_transport_cancelled_error()));
@@ -107,7 +107,7 @@ impl AsyncWrite for CancellablePeerStream {
         Pin::new(&mut self.inner).poll_flush(context)
     }
 
-    /// shutdown 也绑定到相同 typed 取消信号，保持强制收尾有界且可追溯。
+    /// shutdown is bound to the same typed cancellation signal too, keeping forced teardown bounded and traceable.
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         if self.poll_cancelled(context) {
             return Poll::Ready(Err(local_ssh_transport_cancelled_error()));
@@ -116,21 +116,21 @@ impl AsyncWrite for CancellablePeerStream {
     }
 }
 
-/// 保存 peer owner 的 stream adapter，使 channel drop 只结束该通道而不丢失其 jump chain。
+/// Keeps the peer owner alive in the stream adapter, so dropping a channel ends only that channel without losing its jump chain.
 pub(super) struct OwnedPeerStream {
     inner: Box<dyn AsyncDuplex>,
     _peer: Arc<RusshPeer>,
 }
 
 impl OwnedPeerStream {
-    /// 创建 stream owner 以延长 SSH lease 的父会话寿命。
+    /// Creates the stream owner to extend the lifetime of the SSH lease's parent session.
     pub(super) fn new(inner: Box<dyn AsyncDuplex>, peer: Arc<RusshPeer>) -> Self {
         Self { inner, _peer: peer }
     }
 }
 
 impl AsyncRead for OwnedPeerStream {
-    /// 将 channel 字节原样读取，背压由 Russh channel window 自然传递。
+    /// Reads channel bytes verbatim; backpressure propagates naturally through the Russh channel window.
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -141,7 +141,7 @@ impl AsyncRead for OwnedPeerStream {
 }
 
 impl AsyncWrite for OwnedPeerStream {
-    /// 向 direct-tcpip channel 写入数据，不合并或重排调用方的 buffer。
+    /// Writes data to the direct-tcpip channel without merging or reordering the caller's buffers.
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -150,18 +150,18 @@ impl AsyncWrite for OwnedPeerStream {
         Pin::new(&mut self.inner).poll_write(cx, buf)
     }
 
-    /// 刷新当前 channel writer。
+    /// Flushes the current channel writer.
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_flush(cx)
     }
 
-    /// 半关闭该 TCP 转发方向，不关闭共享 SSH parent connection。
+    /// Half-closes this TCP forwarding direction without closing the shared SSH parent connection.
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
 
-/// 重放 subsystem 确认前的数据，再直接透传后续 channel stream，避免 SFTP 初始化包丢失。
+/// Replays data read before subsystem confirmation, then passes through the remaining channel stream directly, avoiding loss of the SFTP initialization packet.
 pub(super) struct PrefixedPeerStream {
     prefix: VecDeque<u8>,
     inner: Box<dyn AsyncDuplex>,
@@ -169,7 +169,7 @@ pub(super) struct PrefixedPeerStream {
 }
 
 impl PrefixedPeerStream {
-    /// 初始前缀仅包含 SSH channel 中已经读取的有限协议数据；后续字节不做二次缓存。
+    /// The initial prefix holds only the bounded protocol data already read from the SSH channel; later bytes are not buffered a second time.
     pub(super) fn new(
         inner: Box<dyn AsyncDuplex>,
         initial_data: Vec<u8>,
@@ -184,7 +184,7 @@ impl PrefixedPeerStream {
 }
 
 impl AsyncRead for PrefixedPeerStream {
-    /// 先交付已读前缀，队列耗尽后直接从 channel stream 读取。
+    /// Delivers the buffered prefix first, then reads directly from the channel stream once the queue is drained.
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -206,7 +206,7 @@ impl AsyncRead for PrefixedPeerStream {
 }
 
 impl AsyncWrite for PrefixedPeerStream {
-    /// SFTP 上传直接写入当前 channel，避免把整文件复制进中间缓冲。
+    /// SFTP uploads write directly to the current channel, avoiding copying the whole file into an intermediate buffer.
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -215,12 +215,12 @@ impl AsyncWrite for PrefixedPeerStream {
         Pin::new(&mut self.inner).poll_write(cx, buf)
     }
 
-    /// 等待当前 SFTP channel writer 中已排队的数据发出。
+    /// Waits for data already queued in the current SFTP channel writer to be sent.
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_flush(cx)
     }
 
-    /// 结束当前 SFTP 通道方向，不影响连接 lease 的其它通道。
+    /// Ends this SFTP channel direction without affecting other channels on the connection lease.
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }

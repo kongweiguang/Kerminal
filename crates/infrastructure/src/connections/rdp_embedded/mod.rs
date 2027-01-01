@@ -1,4 +1,4 @@
-//! 内置 RDP 受管会话、事件与协议适配。
+//! Supports built-in RDP managed sessions, event handling, and protocol adaptation.
 //!
 //! @author kongweiguang
 
@@ -69,7 +69,7 @@ const INPUT_CAPACITY: usize = 256;
 const SESSION_CAPACITY: usize = 128;
 type Registry = Mutex<HashMap<Uuid, Arc<ManagedEmbeddedSession>>>;
 
-/// 工厂同步门禁和注册表共用锁域，关闭期间不能出现未登记的新会话。
+/// The factory synchronizes the gate and the registry to share the lock domain. During the shutdown period, no unregistered sessions should occur.
 pub struct IronRdpSessionFactory {
     sessions: Arc<Registry>,
     shutting_down: AtomicBool,
@@ -92,31 +92,31 @@ struct JoinState {
     result: Option<AppResult<()>>,
 }
 
-/// 会话句柄与 registry 共享 owner；关闭超时后 join handle 仍保留供重试。
+/// The session handle shares the owner with the registry; even after the timeout, the join handle is still retained for retries.
 pub struct IronRdpSessionHandle {
     managed: Arc<ManagedEmbeddedSession>,
 }
 
 impl Default for IronRdpSessionFactory {
-    /// 默认实例独占自己的会话目录，不创建额外 Tokio runtime。
+    /// By default, the instance uses its own session directory and does not create an additional Tokio runtime.
     fn default() -> Self {
         Self::new()
     }
 }
 
 impl IronRdpSessionFactory {
-    /// 会话在调用方的共享 runtime 上执行，工厂只负责登记和关闭资源。
+    /// The session is executed on the shared runtime of the caller. The factory is only responsible for registering and shutting down resources.
     pub fn new() -> Self {
         Self::build(cliprdr_cache::clipboard_cache_root())
     }
 
-    /// 测试或隔离宿主可指定绝对缓存根，避免接触真实用户会话目录。
+    /// For testing or isolating the host, it is possible to specify an absolute cache root, thereby avoiding contact with the actual user session directory.
     pub fn with_cache_root(root: PathBuf) -> AppResult<Self> {
         let root = cliprdr_cache::normalize_cache_root(root)?;
         Ok(Self::build(root))
     }
 
-    /// 缓存登记与受管清理任务由工厂持有，单个会话关闭后仍可继续粘贴。
+    /// Cache registration and managed cleanup tasks are held by the factory, allowing continued pasting even after a single session is closed.
     fn build(root: PathBuf) -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
@@ -127,7 +127,7 @@ impl IronRdpSessionFactory {
         }
     }
 
-    /// 先取消所有 owner，再逐个按同一绝对截止时间 join；超时保留未完成记录。
+    /// First, cancel all owners, then join one by one at the same absolute deadline; unfinished records will be retained after the timeout.
     pub async fn shutdown_until(&self, deadline: TokioInstant) -> AppResult<usize> {
         let sessions = {
             let sessions = self
@@ -150,7 +150,7 @@ impl IronRdpSessionFactory {
                 }
             }
         }
-        // 即使个别会话回收失败或超时，也必须继续收尾其余会话与磁盘剪贴板缓存，避免临时文件泄漏。
+        // Even if the reclaim of some sessions fails or times out, it is necessary to continue cleaning up the remaining sessions and the disk clipboard cache to prevent temporary files from being leaked.
         if let Err(error) = self.cleanup_clipboard_cache(deadline).await {
             first_error.get_or_insert(error);
         }
@@ -160,7 +160,7 @@ impl IronRdpSessionFactory {
         }
     }
 
-    /// 清理任务跨超时保留 owner；重试等待同一任务，不冒称缓存已释放。
+    /// The cleanup task remains retained by the timeout, and retrying for the same task does not assume that the cache has been released.
     async fn cleanup_clipboard_cache(&self, deadline: TokioInstant) -> AppResult<()> {
         let mut cleanup = timeout_at(deadline, self.cache_cleanup.lock())
             .await
@@ -204,7 +204,7 @@ impl IronRdpSessionFactory {
 }
 
 impl Drop for IronRdpSessionFactory {
-    /// 异常丢弃工厂也要通知所有 actor；最终回收仍由显式 shutdown 等待确认。
+    /// The exception-dropped factories also need to notify all actors. Ultimately, the reclaim process still requires an explicit shutdown for confirmation.
     fn drop(&mut self) {
         if let Ok(sessions) = self.sessions.lock() {
             for session in sessions.values() {
@@ -216,7 +216,7 @@ impl Drop for IronRdpSessionFactory {
 
 #[async_trait]
 impl RdpSessionFactory for IronRdpSessionFactory {
-    /// 先登记 actor 与有界输入，再返回句柄；已关闭工厂不能与新建并发穿越门禁。
+    /// First register the actor and the bounded input, then return the handle; factories that are already closed cannot be used concurrently with new crossings of the gate.
     async fn open(
         &self,
         target: RdpSessionTarget,
@@ -287,7 +287,7 @@ impl RdpSessionFactory for IronRdpSessionFactory {
             managed
         };
         if let Some(ready_receiver) = ready_receiver {
-            // 打开 future 被丢弃时仍取消受管预检，owner 保留在注册表供 shutdown 等待。
+            // When the future is canceled, the managed pre-checking still continues. The owner retains it in the registry for shutdown to wait for.
             let guard = managed.cancellation.clone().drop_guard();
             let result = tokio::select! {
                 biased;
@@ -297,7 +297,7 @@ impl RdpSessionFactory for IronRdpSessionFactory {
             };
             if let Err(error) = result {
                 managed.cancellation.cancel();
-                // 预检失败应尽快回收；超时仍保留注册表 owner 供后续 shutdown。
+                // If the pre-check fails, the registry entries should be reclaimed as soon as possible; if the timeout occurs, the registered keys can still be retained for subsequent shutdown operations.
                 if !matches!(error, AppError::Cancelled { .. })
                     && let Err(cleanup) = managed
                         .close_until(TokioInstant::now() + std::time::Duration::from_secs(5))
@@ -317,7 +317,7 @@ impl RdpSessionFactory for IronRdpSessionFactory {
 }
 
 impl ManagedEmbeddedSession {
-    /// 单个 owner 可被多个关闭者等待；超时不会取走任务句柄或清理目录。
+    /// A single owner can be waited for by multiple closers; the timeout does not remove the task handle or clean up the directory.
     async fn close_until(&self, deadline: TokioInstant) -> AppResult<()> {
         self.cancellation.cancel();
         let mut join = timeout_at(deadline, self.join.lock())
@@ -358,12 +358,12 @@ impl ManagedEmbeddedSession {
 }
 
 impl RdpSessionHandle for IronRdpSessionHandle {
-    /// 稳定身份只对应这个受管 actor，不按 endpoint 复用。
+    /// The stable identity only applies to this managed actor; it is not reusable across different endpoints.
     fn session_id(&self) -> Uuid {
         self.managed.id
     }
 
-    /// 队列满或关闭时返回明确错误，不能丢弃可能的按键释放。
+    /// When the queue is full or closed, a specific error message will be returned. It’s not possible to discard any potential key presses that have been issued.
     fn try_send_input(&self, command: RdpInputCommand) -> AppResult<()> {
         if self.managed.cancellation.is_cancelled() {
             return Err(AppError::cancelled("RDP 会话正在关闭"));
@@ -395,7 +395,7 @@ impl RdpSessionHandle for IronRdpSessionHandle {
             })
     }
 
-    /// 每次订阅取得状态和完整瓦片快照，丢帧后可以安全重订阅。
+    /// Each subscription provides information about the status and complete tile snapshots. After a frame loss, subscribing again can be done safely.
     fn subscribe(&self) -> Box<dyn RdpSessionEventStream> {
         self.managed
             .events
@@ -403,7 +403,7 @@ impl RdpSessionHandle for IronRdpSessionHandle {
             .unwrap_or_else(|error| Box::new(FailedEventStream(error)))
     }
 
-    /// 适配应用层 std deadline，整个等待链不会延长调用方的绝对截止时间。
+    /// The adaptation of the application layer’s std deadline ensures that the overall waiting time does not extend the absolute deadline set by the caller.
     fn close_until(
         &self,
         deadline: Instant,

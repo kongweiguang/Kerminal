@@ -1,4 +1,4 @@
-//! 验证 SessionManager 消费运行时 autoReconnect 设置并重用原 SessionId。
+//! Verify that the autoReconnect setting is applied during the SessionManager’s execution, and ensure that the original SessionId is reused.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ struct ReconnectingFactory {
 }
 
 impl ReconnectingFactory {
-    /// 保留最近的 transport 控制句柄，以便测试独立断线而不改变 manager 的资源所有权。
+    /// Retain the most recent transport control handle to test for independent disconnection without changing the resource ownership of the manager.
     ///
     /// @author kongweiguang
     fn new(failures_before_stable: usize) -> Self {
@@ -45,7 +45,7 @@ impl ReconnectingFactory {
 
 #[async_trait]
 impl SessionTransportFactory for ReconnectingFactory {
-    /// 按设定次数触发断线，并保留最近控制句柄以模拟稳定连接后的再次断线。
+    /// Trigger a disconnection after a set number of attempts, and retain the last controlled handle to simulate a disconnection after a stable connection.
     ///
     /// @author kongweiguang
     async fn open(
@@ -83,14 +83,14 @@ struct ReconnectingControl {
 
 #[async_trait]
 impl SessionTransportControl for ReconnectingControl {
-    /// 测试 transport 无独立 PTY 几何，resize 仅确认 manager 调用了 provider。
+    /// The tested transport does not have a separate PTY geometry. The resize operation merely confirms that the manager has called the provider properly.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 关闭 reader 对端以解除测试 duplex，真实资源仍由唯一 SessionManager 收拢。
+    /// Disabling the reader side allows for the termination of the duplex testing process. The actual resources are still collected by the unique SessionManager.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -98,7 +98,7 @@ impl SessionTransportControl for ReconnectingControl {
         Ok(())
     }
 
-    /// 仅在测试显式模拟远端断线时返回 typed 错误，避免主动关闭被误认为断线。
+    /// A typed error is only reported when explicitly simulating a remote connection failure. This prevents the system from attempting to disconnect the connection falsely.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -115,7 +115,7 @@ impl SessionTransportControl for ReconnectingControl {
     }
 }
 
-/// 以明确 UI owner 创建交互式 SSH session，设置与测试目标保持真实领域类型。
+/// It specifies that the UI owner should create an interactive SSH session, and ensure that the session matches the actual domain type of the target.
 ///
 /// @author kongweiguang
 fn create_request() -> CreateSessionRequest {
@@ -134,7 +134,7 @@ fn create_request() -> CreateSessionRequest {
     }
 }
 
-/// 等待 provider 达到指定 open 次数，失败时带有限期限而不靠固定慢速 sleep 猜测。
+/// Wait for the provider to reach the specified number of opens. If it fails, a timeout will be imposed instead of continuing to sleep at a fixed slow speed.
 ///
 /// @author kongweiguang
 async fn wait_for_open_count(factory: &ReconnectingFactory, expected: usize) {
@@ -147,7 +147,7 @@ async fn wait_for_open_count(factory: &ReconnectingFactory, expected: usize) {
     .expect("provider reaches expected open count");
 }
 
-/// 确认新 transport 已发布后再推进测试，避免仅凭 factory open 次数触发生命周期竞态。
+/// After confirming that the new transport has been released, proceed with the testing to avoid triggering race conditions due to simply counting the number of times the factory is opened.
 ///
 /// @author kongweiguang
 async fn wait_for_running_session(manager: &SessionManager, session_id: &SessionId) {
@@ -169,7 +169,7 @@ async fn wait_for_running_session(manager: &SessionManager, session_id: &Session
     .expect("the replacement transport becomes running");
 }
 
-/// settings 开启后只重试 typed disconnect，并保持相同 SessionId 和 UI owner。
+/// When this option is enabled, only retried connections with the same SessionId and UI owner will be considered.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -205,7 +205,7 @@ async fn enabled_setting_reconnects_same_ui_session_after_typed_disconnect() {
         .expect("reconnected session closes cleanly");
 }
 
-/// settings 切换为关闭后取消退避任务，不能在等待期结束时重新开 SSH channel。
+/// After the settings are switched to off, the cancellation task is canceled. The SSH channel cannot be re-opened at the end of the waiting period.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -239,7 +239,7 @@ async fn disabling_setting_cancels_a_queued_retry() {
         .expect("failed session is still explicitly closeable");
 }
 
-/// 快速重连确认不会重置同一不稳定周期的尝试序号，从而继续按更长退避间隔运行。
+/// The quick reconnection confirmation does not reset the attempt sequence for the same unstable period, allowing it to continue operating with longer avoidance intervals.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -268,7 +268,7 @@ async fn rapid_disconnects_keep_the_same_backoff_incident() {
         .expect("rapidly reconnecting session closes cleanly");
 }
 
-/// 稳定连接超过真实窗口后，下一次断线必须重新使用首次退避，旧通知不能中止稳定计时。
+/// Once the stable connection exceeds the actual window duration, the next time a disconnection occurs, the initial buffering mechanism must be reapply. Old notifications cannot interrupt the stable timing process.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -315,7 +315,7 @@ async fn stable_reconnect_resets_backoff_before_a_later_disconnect() {
         .expect("reconnected session closes cleanly");
 }
 
-/// 同一主机的多个 UI 会话同时断线时，必须按主机协调门禁错峰重连，避免短窗内齐发连接风暴。
+/// When multiple UI sessions on the same host disconnect simultaneously, it is necessary to reconnect them at different times to avoid a connection storm within a short period of time.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -356,7 +356,7 @@ async fn same_host_multiple_sessions_pace_auto_reconnect_without_burst() {
         .await
         .expect("second session opens");
 
-    // 两次初始打开 + 两次自动重连 = 4 次 open；同主机至少错峰 2 秒，总耗时应显著超过 1 秒齐发窗口。
+    // Two initial openings + Two automatic reconnections = 4 openings. The same host should be off-peak for at least 2 seconds, and the total time consumed should significantly exceed the 1-second window for simultaneous launches.
     tokio::time::timeout(Duration::from_secs(6), async {
         while factory.open_count.load(Ordering::Acquire) < 4 {
             tokio::time::sleep(Duration::from_millis(20)).await;

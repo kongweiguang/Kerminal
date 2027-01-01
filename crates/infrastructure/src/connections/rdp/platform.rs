@@ -22,7 +22,7 @@ use super::artifact::create_rdp_artifact;
 use super::artifact::format_rdp_address;
 use super::{RdpProbeAvailability, artifact::TemporaryRdpArtifact};
 
-/// 预先解析的启动方式与受管配置文件；plan 不存储明文凭据。
+/// Pre-processed startup methods and managed configuration files are available; plans do not store plaintext credentials.
 pub(super) struct RdpLaunchPlan {
     program: PathBuf,
     args: Vec<OsString>,
@@ -32,7 +32,7 @@ pub(super) struct RdpLaunchPlan {
 }
 
 impl RdpLaunchPlan {
-    /// 创建不含明文密码参数的命令；进程树和 drop 策略交由统一 spawn wrapper 配置。
+    /// Create commands that do not require plaintext password parameters. The process tree and drop strategies are handled by the unified spawn wrapper configuration.
     pub(super) fn command(&self) -> Command {
         let mut command = Command::new(&self.program);
         command
@@ -43,7 +43,7 @@ impl RdpLaunchPlan {
         command
     }
 
-    /// 把 RDP 客户端的原始平台创建标志交给统一 wrapper，避免被 Windows 包装标志覆盖。
+    /// Hand over the original platform creation flags of the RDP client to a unified wrapper component, so that they aren’t overwritten by Windows’ own packaging flags.
     ///
     /// @author kongweiguang
     pub(super) fn spawn_options(&self) -> ProcessSpawnOptions {
@@ -58,7 +58,7 @@ impl RdpLaunchPlan {
         }
     }
 
-    /// 启动前取消时显式清理配置文件，失败通过调用方可见错误返回。
+    /// When canceling before starting, the configuration file will be explicitly cleaned up. If there is a failure, the error will be returned to the caller.
     pub(super) async fn cleanup(mut self) -> AppResult<()> {
         match self.artifact.take() {
             Some(artifact) => artifact.cleanup().await,
@@ -67,8 +67,10 @@ impl RdpLaunchPlan {
     }
 }
 
-/// 为 endpoint 构造当前平台命令；非 Windows 平台由客户端交互提示认证。
-/// Linux FreeRDP 直接接收目标参数，不创建临时配置文件，因此运行目录仅供 Win/macOS 使用。
+/// Generate commands for the current platform for the endpoint. On non-Windows platforms,
+/// authentication is performed through client-side interactions. Linux-based FreeRDP directly
+/// receives the target parameters without creating any temporary configuration files. Therefore,
+/// the execution directory is intended only for use on Windows/macOS systems.
 ///
 /// @author kongweiguang
 pub(super) async fn build_launch_plan(
@@ -96,7 +98,7 @@ pub(super) async fn build_launch_plan(
     }
 }
 
-/// 仅探测当前平台的本机启动能力；macOS 的 `open` 不证明已安装 RDP 文件关联。
+/// It only detects the local startup capabilities of the current platform. In macOS, the `open` value indicates that the RDP file association has been installed.
 pub(super) fn probe_client_availability() -> AppResult<RdpProbeAvailability> {
     #[cfg(target_os = "windows")]
     {
@@ -123,7 +125,7 @@ pub(super) fn probe_client_availability() -> AppResult<RdpProbeAvailability> {
     }
 }
 
-/// 先探测系统 mstsc，再在后台创建 DPAPI 文件，避免 UI/runtime worker 承担同步磁盘操作。
+/// First, the MSTSC system is used for detection. Then, a DPAPI file is created in the background, thereby avoiding the need for the UI or runtime workers to handle the disk synchronization operations.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "windows")]
@@ -162,7 +164,7 @@ async fn build_windows_plan(
     })
 }
 
-/// 通过 LaunchServices 委派系统客户端；仅把 `open` broker 视为受管进程，不把它冒充 RDP 客户端。
+/// The system client is delegated through LaunchServices. Only `open` broker is considered a managed process; it is not treated as an RDP client.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
@@ -176,7 +178,7 @@ async fn build_macos_plan(
             "macOS LaunchServices open 客户端不可用",
         ));
     }
-    // 旧版 macOS adapter 不把 vault 密码写入文件，继续交由系统客户端提示认证。
+    // The old version of the macOS adapter does not write the vault password to a file. Instead, it relies on the system client to handle the authentication process.
     drop(target.password);
     let endpoint = target.endpoint;
     let display = target.display;
@@ -200,7 +202,7 @@ async fn build_macos_plan(
     })
 }
 
-/// Linux 使用已安装 FreeRDP 图形客户端；密码交由客户端交互流程，不放进 argv 或文件。
+/// Linux uses the installed FreeRDP graphical client. Passwords are handled during the client interaction process, and are not stored in the argv or file parameters.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
@@ -231,7 +233,7 @@ fn build_linux_plan(target: RdpLaunchTarget) -> AppResult<RdpLaunchPlan> {
     })
 }
 
-/// 按 Windows 系统目录优先、PATH 兜底的顺序查找 MSTSC，不运行命令猜测版本。
+/// Search for MSTSC in the order of Windows system directories first, with a fallback to the PATH. Do not attempt to guess the version by running commands directly.
 #[cfg(target_os = "windows")]
 fn resolve_windows_client() -> AppResult<PathBuf> {
     let system_root = std::env::var_os("WINDIR").or_else(|| std::env::var_os("SystemRoot"));
@@ -246,7 +248,7 @@ fn resolve_windows_client() -> AppResult<PathBuf> {
     ))
 }
 
-/// 依次查找 FreeRDP 2/3 的 X11 或 Wayland 前端，缺失时明确提示安装客户端。
+/// Search for the appropriate X11 or Wayland client for FreeRDP 2/3. If none of them meet your requirements, please indicate that you need to install a client software.
 #[cfg(target_os = "linux")]
 fn resolve_freerdp_client() -> AppResult<PathBuf> {
     find_executable_in_path(&[
@@ -261,8 +263,10 @@ fn resolve_freerdp_client() -> AppResult<PathBuf> {
     ))
 }
 
-/// 只按 PATH 的文件名与可执行权限探测，不通过 shell 或输出解析执行外部程序。
-/// macOS 使用系统 `open` 启动 RDP，不参与路径探测。
+/// Only the file name and execution permissions in the PATH are considered for verification.
+/// External programs are not executed through the shell or with any additional parsing. macOS uses
+/// the system’s `open` to launch RDP; therefore, it does not participate in path verification
+/// processes.
 ///
 /// @author kongweiguang
 #[cfg(any(windows, target_os = "linux"))]
@@ -272,8 +276,9 @@ fn find_executable_in_path(names: &[&str]) -> Option<PathBuf> {
     find_executable_in(directories.iter().map(PathBuf::as_path), names)
 }
 
-/// 在给定目录顺序中返回第一个实际可执行文件，隔离测试也复用同一探测规则。
-/// 仅由 Windows / Linux 客户端解析使用，macOS 不编译该探测。
+/// Returns the first actual executable file in the given directory order. The same detection rules
+/// are used for both isolation tests. This feature is only available on Windows/Linux clients;
+/// macOS does not compile this detection mechanism.
 ///
 /// @author kongweiguang
 #[cfg(any(windows, target_os = "linux"))]
@@ -289,7 +294,7 @@ pub(super) fn find_executable_in<'a>(
     })
 }
 
-/// Windows 检查文件存在，Unix 还要求至少一个执行位，避免把不可启动文件当作客户端。
+/// In Windows, the file must exist; in Unix, at least one execution bit is required to prevent the use of non-bootable files as clients.
 ///
 /// @author kongweiguang
 #[cfg(any(windows, target_os = "linux"))]

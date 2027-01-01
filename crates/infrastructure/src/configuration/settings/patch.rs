@@ -1,4 +1,4 @@
-//! 仅 patch 应用支持的设置字段，保留文件中的注释、未知键与旧 rendererType。
+//! Only the settings fields that are supported by the patch application will be retained. Comments in the files, unknown keys, and the old rendererType will not be preserved.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::AppResult;
 
 use super::{KeybindingPreference, SettingsSnapshot};
 
-/// 将已校验快照合并进原文档，避免 serde 全量重写破坏用户注释和扩展字段。
+/// Merge the verified snapshots into the original document to prevent the full rewriting by serde from damaging user annotations and extended fields.
 ///
 /// @author kongweiguang
 pub(super) fn apply_settings_snapshot(
@@ -21,7 +21,7 @@ pub(super) fn apply_settings_snapshot(
     if settings.terminal.legacy_color_scheme_missing
         && let Some(terminal) = projected.get_mut("terminal").and_then(Item::as_table_mut)
     {
-        // 无窗口外观上下文时保留旧设置，不能把解码默认值误写成用户选择。
+        // When there is no window-related context, the old settings should be retained. It’s important to avoid accidentally using the default decoding values instead of those selected by the user.
         terminal.remove("colorScheme");
     }
     merge_table(document.as_table_mut(), projected.as_table());
@@ -36,7 +36,7 @@ pub(super) fn apply_settings_snapshot(
     Ok(())
 }
 
-/// 把 serde 投影中的嵌套 inline table 展开，才能递归 patch 用户原有的标准表并保留其注释。
+/// To recursively patch the user’s existing standard tables while preserving their comments, it is necessary to expand the nested inline tables within the Serde projections.
 fn expand_projected_inline_tables(table: &mut Table) {
     let keys = table
         .iter()
@@ -63,7 +63,7 @@ fn expand_projected_inline_tables(table: &mut Table) {
     }
 }
 
-/// 递归更新已知嵌套表；标量替换保留原值的行内注释及格式装饰。
+/// Recursively updates known nested tables; scalar values replace those in inline comments and formatting decorations that retain their original values.
 fn merge_table(existing: &mut Table, projected: &Table) {
     let fields = projected
         .iter()
@@ -79,7 +79,7 @@ fn merge_table(existing: &mut Table, projected: &Table) {
     }
 }
 
-/// 依据 TOML 节点类型做局部合并；未知项始终留在已有文档中。
+/// Local merges are performed based on the node type defined in TOML; unknown items remain in the existing documents.
 fn merge_item(existing: &mut Item, mut projected: Item) {
     if projected.as_table().is_some() && matches!(existing, Item::Value(Value::InlineTable(_))) {
         expand_existing_inline_table(existing);
@@ -98,7 +98,7 @@ fn merge_item(existing: &mut Item, mut projected: Item) {
     }
 }
 
-/// 仅当用户原配置把将被递归更新的子文档写成 inline table 时转为普通表，保留其未知键和值装饰。
+/// It only converts to a regular table when the user originally configured the sub-documents to be updated recursively as inline tables. Any unknown keys and values remain intact.
 fn expand_existing_inline_table(item: &mut Item) {
     let expanded = match item {
         Item::Value(Value::InlineTable(inline)) => {
@@ -111,7 +111,7 @@ fn expand_existing_inline_table(item: &mut Item) {
     }
 }
 
-/// 对齐数组表时保留相同 ID 行及其未知字段、注释，并遵循快照中的数组顺序。
+/// When aligning the array table, keep rows with the same ID and their unknown fields/comments, and follow the array order specified in the snapshot.
 fn merge_array_of_tables(existing: &mut ArrayOfTables, projected: &ArrayOfTables) {
     let mut merged = Vec::with_capacity(projected.len());
     for incoming in projected.iter() {
@@ -133,7 +133,7 @@ fn merge_array_of_tables(existing: &mut ArrayOfTables, projected: &ArrayOfTables
     existing.extend(merged);
 }
 
-/// 读取 keybindings 或 keyword rules 的稳定行 ID，不依赖数组内字段顺序。
+/// Read the stable row IDs associated with keybindings or keyword rules, without relying on the order of fields in the array.
 fn table_identity(table: &Table) -> Option<&str> {
     table
         .get("action")
@@ -147,7 +147,7 @@ fn table_identity(table: &Table) -> Option<&str> {
         })
 }
 
-/// 快捷键只 patch可编辑绑定字段；None 保留旧 TOML 的缺省状态并维持兼容回退。
+/// The shortcut key only applies to patchable binding fields. “None” means retaining the default state of the old TOML configuration and maintaining compatibility with previous versions of the system.
 ///
 /// @author kongweiguang
 fn merge_keybindings(existing: &mut Item, projected: &Item, bindings: &[KeybindingPreference]) {
@@ -182,7 +182,7 @@ fn merge_keybindings(existing: &mut Item, projected: &Item, bindings: &[Keybindi
     *existing = projected.clone();
 }
 
-/// 保持原行的 key、label、说明、用户注释和扩展元数据，只更新快捷键值。
+/// Keep the original row’s key, label, description, user annotations, and extended metadata. Only the shortcut key values will be updated.
 fn merge_keybinding_table(row: &mut Table, binding: &KeybindingPreference) {
     for (key, value) in keybinding_values(binding) {
         let incoming = toml_edit::value(value.to_owned());
@@ -195,7 +195,7 @@ fn merge_keybinding_table(row: &mut Table, binding: &KeybindingPreference) {
     }
 }
 
-/// 更新 inline table 中的绑定字段并复用每个值原有的 TOML decor。
+/// Update the bound fields in the inline table, and reuse the original TOML decorations for each value.
 fn merge_keybinding_inline_table(row: &mut InlineTable, binding: &KeybindingPreference) {
     for (key, value) in keybinding_values(binding) {
         let mut incoming = Value::from(value.to_owned());
@@ -211,7 +211,7 @@ fn merge_keybinding_inline_table(row: &mut InlineTable, binding: &KeybindingPref
     }
 }
 
-/// 两种 TOML 表结构复用同一份字段列表，None 不写入以保留旧配置的字段缺失语义。
+/// Both TOML table structures reuse the same list of fields. The “None” value indicates that no fields are written, thereby preserving the semantic meaning of those fields that were not included in the old configuration.
 ///
 /// @author kongweiguang
 fn keybinding_values(binding: &KeybindingPreference) -> Vec<(&'static str, &str)> {
@@ -226,7 +226,7 @@ fn keybinding_values(binding: &KeybindingPreference) -> Vec<(&'static str, &str)
     values
 }
 
-/// 从 serde 生成的两种数组结构中提取新增动作，现有行仍优先保留原始装饰。
+/// Extract the new actions from the two array structures generated by serde. The original decorations remain intact in existing rows.
 fn projected_keybinding_table(projected: &Item, action: &str) -> Option<Table> {
     if let Some(rows) = projected.as_array_of_tables() {
         return rows
@@ -240,7 +240,7 @@ fn projected_keybinding_table(projected: &Item, action: &str) -> Option<Table> {
     })
 }
 
-/// 从新快照提取 inline row，使 inline 原文在补入新动作时仍保持同一种表结构。
+/// Extract the inline row from the new snapshot, ensuring that the original inline structure remains unchanged when new actions are added.
 fn projected_keybinding_value(projected: &Item, action: &str) -> Option<Value> {
     if let Some(rows) = projected.as_value().and_then(Value::as_array) {
         return rows
@@ -259,7 +259,7 @@ fn projected_keybinding_value(projected: &Item, action: &str) -> Option<Value> {
         .map(|row| Value::InlineTable(row.clone().into_inline_table()))
 }
 
-/// 读取 inline row 的稳定 action/id，和数组表身份解析保持一致。
+/// Read the stable action/id of the inline row, which is consistent with the array table identity parsing.
 fn inline_table_identity(table: &InlineTable) -> Option<&str> {
     table
         .get("action")
@@ -267,12 +267,12 @@ fn inline_table_identity(table: &InlineTable) -> Option<&str> {
         .or_else(|| table.get("id").and_then(Value::as_str))
 }
 
-/// 复制 value 或数组外层的 decor，避免更新值时丢失尾随注释和空白格式。
+/// Copy the decoration on the outer layer of the value or array, to avoid losing any trailing comments or whitespace formats when updating the value.
 fn preserve_value_decor(existing: &Value, projected: &mut Value) {
     *projected.decor_mut() = existing.decor().clone();
 }
 
-/// 对常规数组按值复用原元素的 decor，让注释随同未变更的枚举/数字选项保留。
+/// Reuse the original elements of a regular array based on their values. This ensures that comments remain intact, along with unchanged enumeration/digital options.
 fn preserve_array_value_decor(existing: &Value, projected: &mut Value) {
     let (Some(old_array), Some(new_array)) = (existing.as_array(), projected.as_array_mut()) else {
         return;

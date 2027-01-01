@@ -1,4 +1,4 @@
-//! Agent 会话文件存储与可恢复的受限文档提交。
+//! File storage for Agent sessions with recoverable, confined document commits.
 //!
 //! @author kongweiguang
 
@@ -67,7 +67,7 @@ const JOURNAL_SCHEMA_VERSION: u32 = 1;
 const RESUME_CHECKPOINT_FILE: &str = ".agent-resume-checkpoint.json";
 const RESUME_CHECKPOINT_SCHEMA_VERSION: u32 = 1;
 
-/// 将一个会话工作区限制在 Kerminal 配置根内。
+/// Confine a session workspace inside the Kerminal config root.
 #[derive(Clone)]
 pub(super) struct AgentSessionStore {
     workspace_root: PathBuf,
@@ -75,7 +75,7 @@ pub(super) struct AgentSessionStore {
     storage: StorageCoordinator,
 }
 
-/// 锁内按真实读取阶段分类单会话结果，避免调用方再用文件存在性反推错误根因。
+/// Classify single-session results inside the lock by the real read stage, so callers do not infer error causes from file existence.
 enum SessionEntryLoad {
     Loaded(Box<(AgentSession, AgentWorkspaceRevision)>),
     EmptyOrUnpublished,
@@ -84,7 +84,7 @@ enum SessionEntryLoad {
     TransactionProtected(AppError),
 }
 
-/// 已校验的固定 kind、目标路径、正文与读取时 CAS 基线。
+/// Validated fixed kind, target path, body and read-time CAS baseline.
 pub(super) struct AgentWorkspaceFile {
     pub kind: AgentWorkspaceFileKind,
     pub path: PathBuf,
@@ -92,7 +92,7 @@ pub(super) struct AgentWorkspaceFile {
     pub expected_revision: AgentWorkspaceRevision,
 }
 
-/// 内部文档类型让恢复 checkpoint 复用受限 journal，而不伪装成用户可编辑的 workspace 文档。
+/// Internal document type lets recovery checkpoints reuse the confined journal without masquerading as user-editable workspace documents.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum AgentWorkspaceFileKind {
     Document(AgentWorkspaceDocumentKind),
@@ -100,13 +100,13 @@ pub(super) enum AgentWorkspaceFileKind {
 }
 
 impl AgentSessionStore {
-    /// 把正式配置根绑定到固定 sessions 子目录，避免会话路径由调用方拼接。
+    /// Bind the production config root to the fixed sessions subdirectory, so session paths are never concatenated by callers.
     pub(super) fn new(workspace_root: PathBuf) -> Self {
         let storage = StorageCoordinator::new(workspace_root.clone());
         Self::with_storage_coordinator(workspace_root, storage)
     }
 
-    /// 共用应用已装配的用户数据锁，使 Agent journal 与配置、vault 等持久化写入串行。
+    /// Share the application-assembled user data lock, so Agent journal writes serialize with config, vault and other persistent writes.
     pub(super) fn with_storage_coordinator(
         workspace_root: PathBuf,
         storage: StorageCoordinator,
@@ -119,18 +119,18 @@ impl AgentSessionStore {
         }
     }
 
-    /// 返回配置根的稳定路径表示，供 session 元数据持久化。
+    /// Return a stable path representation of the config root for session metadata persistence.
     pub(super) fn workspace_root(&self) -> &Path {
         &self.workspace_root
     }
 
-    /// 返回经过路径组件校验的会话目录，不接受分隔符或相对路径 ID。
+    /// Return the session directory after path-component validation; separators or relative-path IDs are rejected.
     pub(super) fn session_root(&self, id: &AgentSessionId) -> AppResult<PathBuf> {
         validate_path_id(id)?;
         Ok(self.sessions_root.join(id.as_str()))
     }
 
-    /// 创建全新 session 目录；UUID 碰撞按冲突处理，不复用已有用户内容。
+    /// Create a brand-new session directory; UUID collisions are treated as conflicts instead of reusing existing user content.
     pub(super) async fn create_session_root(&self, id: &AgentSessionId) -> AppResult<PathBuf> {
         let path = self.session_root(id)?;
         fs::create_dir_all(&self.workspace_root)
@@ -150,7 +150,7 @@ impl AgentSessionStore {
         Ok(path)
     }
 
-    /// 只回滚本次独占创建的目录；删除前先恢复 journal，恢复冲突时保留全部证据。
+    /// Only roll back directories exclusively created by this operation; restore the journal before deletion and keep all evidence on recovery conflicts.
     pub(super) async fn remove_created_session_root(&self, id: &AgentSessionId) -> AppResult<()> {
         let store = self.clone();
         let id = id.clone();
@@ -159,7 +159,7 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 按路径安全检查读取并恢复一个 session.toml；单会话访问保留所有显式错误。
+    /// Read and recover one session.toml after path-safety checks; single-session access preserves all explicit errors.
     pub(super) async fn read_session(
         &self,
         id: &AgentSessionId,
@@ -175,7 +175,7 @@ impl AgentSessionStore {
         }
     }
 
-    /// 在同一存储锁内按事务恢复、元数据 I/O 和领域解析的真实阶段分类，不猜测错误原因。
+    /// Classify by the real stage of transaction recovery, metadata I/O and domain parsing within the same storage lock, never guessing error causes.
     ///
     /// @author kongweiguang
     async fn read_session_entry(&self, id: &AgentSessionId) -> AppResult<SessionEntryLoad> {
@@ -186,7 +186,7 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 读取 provider.toml 及其 session 归属，坏版本分类返回而不自动修复文件。
+    /// Read provider.toml and its session ownership; bad versions are classified and returned instead of auto-repairing files.
     pub(super) async fn read_provider_session(
         &self,
         id: &AgentSessionId,
@@ -198,7 +198,7 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 在任何 CLI/PTY 创建前原子写入单文件 checkpoint，并在同一存储锁内核对 session/provider 基线。
+    /// Atomically write a single-file checkpoint before any CLI/PTY creation, verifying session/provider baselines within the same storage lock.
     ///
     /// @author kongweiguang
     pub(super) async fn prepare_resume_checkpoint(
@@ -211,7 +211,7 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 按原 attempt typed 意图复用 workspace journal，Committed marker 始终为该事务最后一项。
+    /// Reuse the workspace journal per the original attempt's typed intent; the Committed marker is always the last entry of the transaction.
     ///
     /// @author kongweiguang
     pub(super) async fn commit_resume_checkpoint(
@@ -224,7 +224,7 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 在同一锁内先恢复现有 journal，再读取当前受管 checkpoint 与其原始字节 revision。
+    /// Within the same lock, first recover the existing journal, then read the current managed checkpoint and its original byte revision.
     ///
     /// @author kongweiguang
     pub(super) async fn read_resume_checkpoint(
@@ -238,7 +238,7 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 只按 snapshot 的 attempt 与原始 checkpoint revision 做 CAS 删除，不自行推断 terminal 是否安全关闭。
+    /// CAS-delete only by the snapshot's attempt and original checkpoint revision; never infer whether the terminal is safe to close.
     ///
     /// @author kongweiguang
     pub(super) async fn clear_resume_checkpoint(
@@ -253,7 +253,7 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 受同一 storage lock 保护地恢复待提交 journal，再读取正文和精确磁盘 revision。
+    /// Recover the pending journal under the same storage lock, then read the body and exact on-disk revision.
     pub(super) async fn read_document(
         &self,
         id: &AgentSessionId,
@@ -267,8 +267,8 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 枚举已保存会话并逐一执行 schema 恢复校验；明确的空目录、普通元数据损坏和临时 I/O
-    /// 只跳过当前会话并记录警告，受保护事务现场仍 fail-closed，绝不吞成普通内容损坏。
+    /// Enumerate saved sessions and run schema recovery validation one by one; explicit empty directories, ordinary metadata corruption and transient I/O
+    /// only skip the current session with a warning, while protected transaction scenes stay fail-closed and are never swallowed as ordinary content corruption.
     ///
     /// @author kongweiguang
     pub(super) async fn list_sessions(
@@ -288,7 +288,7 @@ impl AgentSessionStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(io_error(error)),
         };
-        // 先完成枚举，再恢复单个会话，避免目录重命名干扰 Windows 枚举器。
+        // Finish enumeration before recovering individual sessions, so directory renames cannot interfere with the Windows enumerator.
         let mut ids = Vec::new();
         while let Some(entry) = entries.next_entry().await.map_err(io_error)? {
             let entry_type = match entry.file_type().await {
@@ -357,7 +357,7 @@ impl AgentSessionStore {
         Ok(sessions)
     }
 
-    /// 在单一阻塞闭包内加共享锁、恢复旧事务并执行可恢复的 journal 提交。
+    /// Within a single blocking closure, take the shared lock, recover stale transactions and perform the recoverable journal commit.
     pub(super) async fn write_files(
         &self,
         id: AgentSessionId,
@@ -369,7 +369,7 @@ impl AgentSessionStore {
             .map_err(join_error)?
     }
 
-    /// 在同一共享锁内先解决待恢复提交，再删除只由本次创建的会话目录。
+    /// Within the same shared lock, resolve pending recovery commits first, then delete the session directory created only by this operation.
     fn remove_created_session_root_blocking(&self, id: &AgentSessionId) -> AppResult<()> {
         let Some(root) = self.canonical_root_if_present()? else {
             return Ok(());
@@ -400,7 +400,7 @@ impl AgentSessionStore {
         Ok(())
     }
 
-    /// journal 回读、预留回收与 session 读取共享锁；恢复阶段的任何错误都保持事务保护边界。
+    /// Journal read-back, reservation reclamation and session reads share one lock; any error in the recovery stage keeps the transaction protection boundary.
     ///
     /// @author kongweiguang
     fn read_session_blocking(&self, id: &AgentSessionId) -> AppResult<SessionEntryLoad> {
@@ -419,7 +419,7 @@ impl AgentSessionStore {
         match discard_unpublished_creation(&root, &session_root, id, None) {
             Ok(true) => return Ok(SessionEntryLoad::EmptyOrUnpublished),
             Ok(false) => {}
-            // 清理尚未移动会话目录时的确定 I/O 失败可稍后重试；未知提交结果仍受保护。
+            // Deterministic I/O failures before the session directory has been moved can be retried later; unknown commit results stay protected.
             Err(error)
                 if matches!(
                     error.public_code(),
@@ -452,7 +452,7 @@ impl AgentSessionStore {
         Ok(SessionEntryLoad::Loaded(Box::new((session, revision))))
     }
 
-    /// 在同一锁内读取 session 与 provider，确保状态、路径和 revision 指向同一磁盘快照。
+    /// Read session and provider within the same lock, so state, paths and revisions point at the same on-disk snapshot.
     fn read_provider_session_blocking(
         &self,
         id: &AgentSessionId,
@@ -496,7 +496,7 @@ impl AgentSessionStore {
         })
     }
 
-    /// 文档快照采用同一锁恢复事务并读取原始内容，避免正文与 CAS revision 来自不同版本。
+    /// Document snapshots recover the transaction under the same lock and read raw content, avoiding body and CAS revision coming from different versions.
     fn read_document_blocking(
         &self,
         id: &AgentSessionId,
@@ -533,7 +533,7 @@ impl AgentSessionStore {
         Ok((Some(text), revision))
     }
 
-    /// 锁内核对 base revisions 并以 CreateNew 安装短 metadata marker；未知落盘结果不允许启动 CLI。
+    /// Verify base revisions inside the lock and install a short metadata marker with CreateNew; unknown persistence results must not start the CLI.
     ///
     /// @author kongweiguang
     fn prepare_resume_checkpoint_blocking(
@@ -694,7 +694,7 @@ impl AgentSessionStore {
         decode_resume_checkpoint_snapshot(&committed, &request.agent_session_id)
     }
 
-    /// 只提交与 durable Prepared attempt 完全匹配的 typed 意图，且在同一锁内 CAS 原始 session/provider。
+    /// Only commit typed intents that exactly match the durable Prepared attempt, and CAS the original session/provider within the same lock.
     ///
     /// @author kongweiguang
     fn commit_resume_checkpoint_blocking(
@@ -775,7 +775,7 @@ impl AgentSessionStore {
         Ok(committed)
     }
 
-    /// 读取与清除共享的受锁 marker 解码，坏数据必须报告而不能伪装成“无待核对恢复”。
+    /// Shared locked marker decode for reads and clears; corrupt data must be reported rather than masquerading as "no recovery to verify".
     ///
     /// @author kongweiguang
     fn read_resume_checkpoint_blocking(
@@ -801,7 +801,7 @@ impl AgentSessionStore {
         read_resume_checkpoint_snapshot(&root, &session_root, id)
     }
 
-    /// 对当前 marker 执行 attempt 与原始 revision 双重 CAS，再同步目录删除结果供 application 核验。
+    /// Perform double CAS of attempt and original revision against the current marker, then report directory deletion results for application verification.
     ///
     /// @author kongweiguang
     fn clear_resume_checkpoint_blocking(
@@ -866,8 +866,8 @@ impl AgentSessionStore {
         })
     }
 
-    /// 在一个阻塞线程闭包内持锁完成 CAS、staging、journal 持久化和幂等前滚。
-    /// before 哈希只取原始快照；未通过 CAS 不写 journal，也不启动 staging。
+    /// Within one blocking-thread closure, hold the lock to complete CAS, staging, journal persistence and idempotent roll-forward.
+    /// The before hash only captures the original snapshot; if CAS fails, neither the journal is written nor staging started.
     ///
     /// @author kongweiguang
     fn write_files_blocking(
@@ -886,7 +886,7 @@ impl AgentSessionStore {
         self.write_files_locked(&root, &session_root, id, files, None)
     }
 
-    /// 仅供已持有 storage lock 且已解决旧事务的调用者复用同一 journal/CAS 提交路径。
+    /// Only for callers already holding the storage lock with stale transactions resolved, reusing the same journal/CAS commit path.
     ///
     /// @author kongweiguang
     fn write_files_locked(
@@ -984,7 +984,7 @@ impl AgentSessionStore {
         Ok(receipts)
     }
 
-    /// resume 三文档事务只接受原 attempt 的 Prepared 派生内容，确保 Committed marker 最后且能校验 intended bytes。
+    /// The resume three-document transaction only accepts Prepared-derived content of the original attempt, ensuring the Committed marker comes last and intended bytes can be validated.
     ///
     /// @author kongweiguang
     fn validate_resume_checkpoint_transaction(
@@ -1024,7 +1024,7 @@ impl AgentSessionStore {
         Ok(())
     }
 
-    /// 仅将实际用户数据根 canonicalize；读取不存在的配置根不能意外创建空目录。
+    /// Canonicalize only the real user data root; reading a non-existent config root must not accidentally create empty directories.
     fn canonical_root_if_present(&self) -> AppResult<Option<PathBuf>> {
         match sync_fs::canonicalize(&self.workspace_root) {
             Ok(root) => Ok(Some(root)),
@@ -1036,7 +1036,7 @@ impl AgentSessionStore {
         }
     }
 
-    /// 写入前建立数据根并返回 canonical identity，后续路径检查统一使用该根。
+    /// Create the data root before writing and return its canonical identity; all later path checks use this root uniformly.
     fn canonical_root_for_write(&self) -> AppResult<PathBuf> {
         sync_fs::create_dir_all(&self.workspace_root).map_err(|error| {
             io_error_with_context("Agent workspace root creation failed", error)
@@ -1045,7 +1045,7 @@ impl AgentSessionStore {
             .map_err(|error| io_error_with_context("Agent workspace root inspection failed", error))
     }
 
-    /// 校验现有目录的 canonical path，避免读历史会话时跟随配置根内的外部目录链接。
+    /// Validate the canonical path of an existing directory, so reading historical sessions cannot follow external directory links inside the config root.
     async fn ensure_directory_is_contained(&self, path: &Path) -> AppResult<()> {
         let canonical_root = fs::canonicalize(&self.workspace_root)
             .await
@@ -1071,7 +1071,7 @@ impl AgentSessionStore {
         Ok(())
     }
 
-    /// 比较 canonical 父目录与 workspace 根，阻断自定义链接目录向外写文件。
+    /// Compare the canonical parent directory with the workspace root, blocking custom link directories from writing files outside.
     async fn ensure_parent_is_contained_from(
         &self,
         path: &Path,
@@ -1089,7 +1089,7 @@ impl AgentSessionStore {
         Ok(())
     }
 
-    /// 逐段创建缺失目录并在每一步拒绝符号链接，避免 create_dir_all 沿链接越出数据根。
+    /// Create missing directories segment by segment, rejecting symlinks at every step, so create_dir_all cannot escape the data root through links.
     async fn create_contained_parent(&self, path: &Path, canonical_root: &Path) -> AppResult<()> {
         let parent = path
             .parent()
@@ -1121,7 +1121,7 @@ impl AgentSessionStore {
     }
 }
 
-/// 读文件只接受固定 session 子树内的普通文件，缺失父目录按 Missing revision 返回。
+/// File reads only accept regular files inside the fixed session subtree; missing parent directories return as Missing revision.
 #[cfg(test)]
 #[path = "../../tests/support/agent_store_transaction_unit.rs"]
 mod transaction_tests;

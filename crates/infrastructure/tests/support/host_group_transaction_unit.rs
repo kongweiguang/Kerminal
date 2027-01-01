@@ -1,4 +1,4 @@
-//! 主机分组事务核心的私有恢复与 CAS 回归。
+//! The private recovery and CAS regression are key components of host group transactions.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use kerminal_domain::{
 
 use super::*;
 
-/// 仅在临时根中写入不含凭据的有效 schema-v1 分组样本。
+/// Only the valid schema-v1 sample groups that do not contain credentials should be written to the temporary root directory.
 fn groups_source() -> String {
     concat!(
         "schema_version = 1\n",
@@ -28,7 +28,7 @@ fn groups_source() -> String {
     .to_owned()
 }
 
-/// 生成满足 host schema v3 的合成主机文件，避免测试夹带任何 secret。
+/// Generate a synthetic host file that meets the requirements of the host schema v3. This ensures that the test environment contains no sensitive information.
 fn host_source(id: &str, group_id: Option<&str>) -> String {
     let group = group_id
         .map(|group_id| format!("group_id = \"{group_id}\"\n"))
@@ -38,7 +38,7 @@ fn host_source(id: &str, group_id: Option<&str>) -> String {
     )
 }
 
-/// 建隔离配置树并初始化 Store，使事务测试复用生产启动验证路径。
+/// Create the isolation configuration tree and initialize the Store, afin that transaction tests can reuse the same validation paths as during production operations.
 fn initialized_store() -> (tempfile::TempDir, ConfigurationStore) {
     let temp = tempfile::tempdir().expect("创建隔离配置根");
     fs::create_dir_all(temp.path().join("hosts")).expect("创建 hosts 目录");
@@ -53,7 +53,7 @@ fn initialized_store() -> (tempfile::TempDir, ConfigurationStore) {
     (temp, store)
 }
 
-/// 应用层完整 host revision 快照由实际受支持文件构造。
+/// The complete host revision snapshot at the application layer is constructed from actually supported files.
 fn expected_host_revisions(root: &Path) -> Vec<HostDocumentRevision> {
     let source = fs::read_to_string(root.join("hosts/server-a.toml")).expect("读取合成主机");
     vec![HostDocumentRevision {
@@ -62,7 +62,7 @@ fn expected_host_revisions(root: &Path) -> Vec<HostDocumentRevision> {
     }]
 }
 
-/// 删除组前必须匹配完整 host 快照，并保留未知字段后再返回已提交文档。
+/// Before deleting a group, it is necessary to match the complete host snapshot and retain any unknown fields before returning the submitted document.
 #[test]
 fn group_delete_reassigns_hosts_and_preserves_extensions() {
     let (temp, store) = initialized_store();
@@ -91,7 +91,7 @@ fn group_delete_reassigns_hosts_and_preserves_extensions() {
     assert!(!temp.path().join(HOST_GROUP_JOURNAL).exists());
 }
 
-/// 漏传一个 host revision 时事务在写 journal 之前冲突，原文件逐字节不变。
+/// When one host revision is transmitted incorrectly, there will be a conflict before the transaction attempts to write to the journal. As a result, the original file remains unchanged, bit by bit.
 #[test]
 fn group_delete_rejects_incomplete_host_snapshot() {
     let (temp, store) = initialized_store();
@@ -116,7 +116,7 @@ fn group_delete_rejects_incomplete_host_snapshot() {
     assert!(!temp.path().join(HOST_GROUP_JOURNAL).exists());
 }
 
-/// 锁内检查必须包含本地主机 revision；完整快照则一次迁移本地与远程主机。
+/// The lock-in check must include the local host revision; for a complete snapshot, both the local and remote hosts are migrated at once.
 ///
 /// @author kongweiguang
 #[test]
@@ -185,7 +185,7 @@ fn group_delete_checks_and_reassigns_local_host_revisions() {
     assert!(!temp.path().join(HOST_GROUP_JOURNAL).exists());
 }
 
-/// 现有 serde 可读取的 inline-table groups 文档也应原样风格更新，而不是被误判损坏。
+/// Existing inline-table group documents that can be read by serde should also be updated in their original style, rather than being mistakenly deemed damaged or invalid.
 #[test]
 fn group_delete_preserves_inline_table_array_encoding() {
     let source = concat!(
@@ -204,7 +204,7 @@ fn group_delete_preserves_inline_table_array_encoding() {
     assert!(updated.contains("groups = ["));
 }
 
-/// 过期 host revision 不得删文件；只有匹配 revision 的明确请求才能 unlink。
+/// Files cannot be deleted for hosts with expired revisions. Unlinking is only possible with explicit requests targeting specific revisions.
 #[test]
 fn host_delete_uses_compare_and_swap_revision() {
     let (temp, store) = initialized_store();
@@ -229,7 +229,7 @@ fn host_delete_uses_compare_and_swap_revision() {
     assert!(!temp.path().join("hosts/server-a.toml").exists());
 }
 
-/// 启动恢复可幂等补完已迁移 host，再删除 groups entry 并清除 journal。
+/// The startup recovery process can be idempotent. It completes the replenishment of migrated hosts, then deletes the groups entries and clears the journal.
 #[test]
 fn startup_replays_partially_applied_group_journal() {
     let (temp, store) = initialized_store();
@@ -284,7 +284,7 @@ fn startup_replays_partially_applied_group_journal() {
     assert_eq!(store.recovery_state().mode, ConfigurationMode::ReadWrite);
 }
 
-/// 未来或损坏 journal 启动时进入可见只读模式，绝不覆盖原始字节。
+/// When the journal becomes unavailable due to future changes or damage, it will enter a read-only mode. The original data bytes will never be overwritten.
 #[test]
 fn future_group_journal_is_preserved_and_read_only() {
     let temp = tempfile::tempdir().expect("创建隔离配置根");
@@ -313,7 +313,7 @@ fn future_group_journal_is_preserved_and_read_only() {
     assert_eq!(error.public_code(), PublicErrorCode::ConfigurationCorrupt);
 }
 
-/// 级联删除分组必须同时删除组内远端与本地主机，保留其它分组与未分组主机并清理 journal。
+/// To perform cascaded deletion of a group, it is necessary to remove both the remote members and the local host that belongs to the group. Other groups and those hosts that are not part of any group should be retained. Additionally, the journal should be cleared.
 ///
 /// @author kongweiguang
 #[test]
@@ -367,7 +367,7 @@ fn group_delete_cascade_removes_remote_and_local_hosts_atomically() {
     assert!(!temp.path().join(HOST_GROUP_JOURNAL).exists());
 }
 
-/// 级联删除在 host revision 快照不完整时必须冲突，所有主机和 groups 原样保留。
+/// Cascading deletion will cause conflicts when the host revision snapshot is incomplete. All hosts and groups will be retained as they were.
 ///
 /// @author kongweiguang
 #[test]
@@ -394,7 +394,7 @@ fn group_delete_cascade_rejects_incomplete_host_snapshot() {
     assert!(!temp.path().join(HOST_GROUP_JOURNAL).exists());
 }
 
-/// 级联删除崩溃后启动恢复必须幂等跳过已删主机，补完剩余主机删除和 groups 更新并移除 journal。
+/// After the cascading deletion fails, the recovery process must be idempotent. It is necessary to skip the deleted hosts and complete the deletion of the remaining hosts. Also, update the groups and remove the journal.
 ///
 /// @author kongweiguang
 #[test]
@@ -434,7 +434,7 @@ fn startup_replays_partially_applied_cascade_group_journal() {
         ],
     };
     write_host_group_journal(temp.path(), &journal).expect("原子写入级联恢复 journal");
-    // 模拟崩溃前已删除第一台主机，但第二台主机与 groups.toml 尚未提交。
+    // The first host was deleted before the simulation of the crash occurred. However, the second host and the groups.toml file have not yet been submitted.
     fs::remove_file(temp.path().join("hosts/server-a.toml")).expect("模拟首台主机已删除");
 
     recover_host_group_transaction(temp.path(), &store.inner.storage, &store.inner.host_types)
@@ -450,7 +450,7 @@ fn startup_replays_partially_applied_cascade_group_journal() {
     assert_eq!(store.recovery_state().mode, ConfigurationMode::ReadWrite);
 }
 
-/// 级联删除 journal 携带迁移目标或非空主机目标文档时必须被判定为损坏，不执行任何写入。
+/// When deleting a journal that contains migration target or empty host target documents, the journal must be deemed corrupted. No writes will be performed in such cases.
 ///
 /// @author kongweiguang
 #[test]

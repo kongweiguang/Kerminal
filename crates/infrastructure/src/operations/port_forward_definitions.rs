@@ -1,4 +1,4 @@
-//! 当前版本 SSH 转发定义的原子文件仓储。
+//! It represents the atomic file storage used in the SSH forwarding configuration of the current version.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ const PORT_FORWARD_DEFINITIONS_SCHEMA_VERSION: u32 = 1;
 const MAX_PORT_FORWARD_DEFINITIONS_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_PORT_FORWARD_DEFINITIONS: usize = 2048;
 
-/// 磁盘文档只含当前定义格式；旧 sessions.json 必须先由一次性迁移转换。
+/// Disk documents only contain data in the currently defined format. Old sessions.json files must be converted using the one-time migration tool before they can be used.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct PortForwardDefinitionsDocument {
@@ -31,19 +31,19 @@ struct PortForwardDefinitionsDocument {
     definitions: Vec<PortForwardDefinition>,
 }
 
-/// 使用正式数据根和共享 storage lock，使配置替换与其它应用文件写入互斥。
+/// By using a formal data root and shared storage locks, it ensures that configuration updates do not conflict with the writing of other application files.
 #[derive(Clone)]
 pub struct PortForwardDefinitionStore {
     storage: StorageCoordinator,
 }
 
 impl PortForwardDefinitionStore {
-    /// 注入唯一配置根的共享协调器，禁止仓储自行推断 home 或开发目录。
+    /// A shared coordinator with a uniquely configured root is used to manage the system. It prevents the storage system from automatically determining the home or development directory.
     pub fn new(storage: StorageCoordinator) -> Self {
         Self { storage }
     }
 
-    /// 把同步文件 I/O 投递到阻塞池，并在锁内读取单一当前 schema 文档。
+    /// Send the synchronized file I/O operations to the blocking pool, and read a single document from the current schema within the lock context.
     async fn read_definitions(&self) -> AppResult<Vec<PortForwardDefinition>> {
         let store = self.clone();
         tokio::task::spawn_blocking(move || {
@@ -61,7 +61,7 @@ impl PortForwardDefinitionStore {
         })?
     }
 
-    /// 新增和编辑分离为显式 CAS；锁内重读基线后才生成新文档，不把 upsert 当作冲突恢复。
+    /// The processes of adding new entries and editing existing entries are now separated into explicit CAS operations. New documents are only generated after the lock level has been read again. Upserts are not considered as a means of resolving conflicts.
     async fn write_definition(
         &self,
         expected: Option<PortForwardDefinition>,
@@ -120,7 +120,7 @@ impl PortForwardDefinitionStore {
         })?
     }
 
-    /// 删除只改写定义数组；若目标期间被外部进程修改则拒绝覆盖并保留其新内容。
+    /// Deleting an array simply redefines its definitions. If the target period has been modified by external processes, overwriting will be refused, and the new content will be retained.
     async fn delete_definition(&self, expected: PortForwardDefinition) -> AppResult<bool> {
         expected.validate()?;
         let store = self.clone();
@@ -154,7 +154,7 @@ impl PortForwardDefinitionStore {
         })?
     }
 
-    /// 仅创建固定目录层级并逐级拒绝符号链接，避免数据根下的转发文件被重定向。
+    /// Only fixed directory structures are created, and symbolic links are denied at each level. This prevents redirecting of files under the data root.
     fn ensure_directory(&self, create: bool) -> AppResult<Option<PathBuf>> {
         let root = self.storage.root();
         let mut current = root.to_path_buf();
@@ -195,17 +195,17 @@ impl PortForwardDefinitionStore {
 
 #[async_trait]
 impl PortForwardDefinitionRepository for PortForwardDefinitionStore {
-    /// 读取已保存定义；缺文件只代表首次使用，畸形内容始终阻断加载。
+    /// The saved definitions were successfully read. If the file is missing, it indicates that this is the first time using it. Any corrupted content will always be prevented from being loaded.
     async fn list(&self) -> AppResult<Vec<PortForwardDefinition>> {
         self.read_definitions().await
     }
 
-    /// 新建只能写入缺失 ID，不允许其它调用方绕过应用门禁覆盖已有配置。
+    /// Newly created entries can only be written with missing IDs. Other callers are not allowed to bypass the application’s gatekeeping mechanism to override existing configurations.
     async fn create(&self, definition: PortForwardDefinition) -> AppResult<()> {
         self.write_definition(None, definition).await
     }
 
-    /// 精确配置基线通过 CAS 后才能替换，不保留 PID、listener 或运行 lease。
+    /// The precise configuration of baselines can only be applied after it has been approved through the CAS system. PID, listener information, and running leases are not retained after the modification.
     async fn update(
         &self,
         expected: PortForwardDefinition,
@@ -214,13 +214,13 @@ impl PortForwardDefinitionRepository for PortForwardDefinitionStore {
         self.write_definition(Some(expected), definition).await
     }
 
-    /// 原子删除精确 ID；活动资源由应用层在调用此方法前阻止删除。
+    /// Atomic deletion with precise ID control; active resources are prevented from being deleted until this method is called at the application layer.
     async fn delete(&self, expected: PortForwardDefinition) -> AppResult<bool> {
         self.delete_definition(expected).await
     }
 }
 
-/// 缺文件初始化空文档；存在文档必须严格满足当前 schema 并通过全量定义校验。
+/// If a file is missing, an empty document will be created; if a document already exists, it must strictly comply with the current schema and pass the full definition verification.
 fn read_document(path: &Path) -> AppResult<PortForwardDefinitionsDocument> {
     let bytes = read_document_bytes(path)?;
     let document = parse_document(bytes.as_deref())?;
@@ -228,7 +228,7 @@ fn read_document(path: &Path) -> AppResult<PortForwardDefinitionsDocument> {
     Ok(document)
 }
 
-/// 安全读取普通文件并限制大小；符号链接、非文件和读取中变化都不能伪装成空清单。
+/// It allows safe reading of ordinary files, with size limitations applied. Symbolic links, non-file objects, and data that changes during reading cannot be disguised as empty lists.
 fn read_document_bytes(path: &Path) -> AppResult<Option<Vec<u8>>> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -262,7 +262,7 @@ fn read_document_bytes(path: &Path) -> AppResult<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-/// 拒绝空文档、未知 schema 和未知字段，不把版本不匹配降级为默认列表。
+/// Rejects empty documents, documents with unknown schemas, and those containing unknown fields. Versions that do not match the default requirements will not be downgraded to the default list.
 fn parse_document(bytes: Option<&[u8]>) -> AppResult<PortForwardDefinitionsDocument> {
     let Some(bytes) = bytes else {
         return Ok(PortForwardDefinitionsDocument {
@@ -282,7 +282,7 @@ fn parse_document(bytes: Option<&[u8]>) -> AppResult<PortForwardDefinitionsDocum
     Ok(document)
 }
 
-/// 领域配置还供兼容 MCP 读取，仓储额外拒绝未知嵌套字段，避免误保存秘密或静默丢弃拼错的选项。
+/// The domain configuration also supports compatibility with MCP readings. The repository will reject any unknown nested fields to prevent the accidental saving of sensitive information, or the incorrect storage of wrong options.
 fn validate_config_shapes(bytes: &[u8]) -> AppResult<()> {
     let value: serde_json::Value = serde_json::from_slice(bytes).map_err(|source| {
         AppError::configuration_corrupt("端口转发定义文件").with_source(source)
@@ -327,7 +327,7 @@ fn validate_config_shapes(bytes: &[u8]) -> AppResult<()> {
     Ok(())
 }
 
-/// 校验全量记录和 ID 唯一性，损坏数据在任何写操作前失败关闭。
+/// Verifies the integrity of all records and ensures that IDs are unique. Any corrupted data will be rejected before any write operations can be performed.
 fn validate_document(document: &PortForwardDefinitionsDocument) -> AppResult<()> {
     if document.definitions.len() > MAX_PORT_FORWARD_DEFINITIONS {
         return Err(AppError::configuration_corrupt("端口转发定义文件")
@@ -346,7 +346,7 @@ fn validate_document(document: &PortForwardDefinitionsDocument) -> AppResult<()>
     Ok(())
 }
 
-/// 序列化固定版本文件并限制提交大小，保持文件字段顺序可审阅。
+/// Serialize fixed-version files and limit their size. Ensure that the order of file fields remains consistent for easy review.
 fn encode_document(document: &PortForwardDefinitionsDocument) -> AppResult<Vec<u8>> {
     let mut bytes = serde_json::to_vec_pretty(document)
         .map_err(|source| AppError::infrastructure_with_source("序列化端口转发定义失败", source))?;
@@ -357,7 +357,7 @@ fn encode_document(document: &PortForwardDefinitionsDocument) -> AppResult<Vec<u
     Ok(bytes)
 }
 
-/// 复用共享原子提交保存权限和 no-clobber 语义；未知提交保留 staging，并由原事务回读核对。
+/// The read-back operation involves managing permissions for atomic commits and the semantics of “no-clobber”. Unknown commits are retained in the staging area, and are verified through read-back from the original transaction.
 fn commit_document(path: &Path, original: Option<&[u8]>, updated: &[u8]) -> AppResult<()> {
     let staging = write_staging(path, updated)?;
     let current = match read_document_bytes(path) {
@@ -412,7 +412,7 @@ fn commit_document(path: &Path, original: Option<&[u8]>, updated: &[u8]) -> AppR
     Ok(())
 }
 
-/// 临时文件和目标同目录，避免跨卷移动；Unix 限制权限并使用 create_new 防止踩占位文件。
+/// The temporary files are in the same directory as the target, to avoid moving across volumes. Unix systems limit permissions and use create_new to prevent overwriting of placeholder files.
 fn write_staging(destination: &Path, contents: &[u8]) -> AppResult<PathBuf> {
     let parent = destination
         .parent()
@@ -449,7 +449,7 @@ fn write_staging(destination: &Path, contents: &[u8]) -> AppResult<PathBuf> {
     Err(AppError::conflict("端口转发定义 staging 名称冲突"))
 }
 
-/// StorageCoordinator 的底层锁细节仅保留在内部错误链，不向 UI 暴露路径或系统文本。
+/// The details regarding the underlying locking mechanism used by StorageCoordinator are kept confidential, only used for internal error troubleshooting purposes. These details are not made available to the user interface or system texts.
 fn storage_lock_error(source: crate::storage::StorageLockError) -> AppError {
     AppError::infrastructure_with_source("无法锁定端口转发定义存储", source)
 }
@@ -458,7 +458,7 @@ fn storage_lock_error(source: crate::storage::StorageLockError) -> AppError {
 struct UnsafePortForwardPath;
 
 impl std::fmt::Display for UnsafePortForwardPath {
-    /// 诊断只表明目标不是普通文件或目录，不把用户数据路径写入错误消息。
+    /// The diagnosis only indicates that the target is not an ordinary file or directory. User data paths are not included in the error messages.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("port forward storage path is not a regular file or directory")
     }
@@ -470,7 +470,7 @@ impl std::error::Error for UnsafePortForwardPath {}
 struct PortForwardDocumentTooLarge;
 
 impl std::fmt::Display for PortForwardDocumentTooLarge {
-    /// 大小限制保持为独立诊断类别，避免将异常文件误认为可读空目录。
+    /// Size restrictions are maintained as separate diagnostic categories, ensuring that abnormal files are not mistakenly identified as readable empty directories.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("port forward definitions exceed the size limit")
     }
@@ -482,7 +482,7 @@ impl std::error::Error for PortForwardDocumentTooLarge {}
 struct UnsupportedPortForwardSchema;
 
 impl std::fmt::Display for UnsupportedPortForwardSchema {
-    /// 不支持版本需要迁移或升级处理，当前仓储绝不自动覆写。
+    /// Versions that cannot be supported require migration or upgrade. The current storage system will not automatically overwrite these versions.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("unsupported port forward definitions schema")
     }
@@ -494,7 +494,7 @@ impl std::error::Error for UnsupportedPortForwardSchema {}
 struct TooManyPortForwardDefinitions;
 
 impl std::fmt::Display for TooManyPortForwardDefinitions {
-    /// 文档记录数上限保护内存和工作台列表规模。
+    /// It serves to protect the memory capacity and the size of the workbench list, in relation to the maximum number of documents that can be recorded.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("too many port forward definitions")
     }
@@ -506,7 +506,7 @@ impl std::error::Error for TooManyPortForwardDefinitions {}
 struct DuplicatePortForwardDefinition;
 
 impl std::fmt::Display for DuplicatePortForwardDefinition {
-    /// 重复 ID 会让更新和删除目标产生歧义，因此整个文档必须恢复处理。
+    /// Repeating IDs can lead to confusion when updating or deleting targets. Therefore, it’s necessary to restore the entire document to its original state.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("duplicate port forward definition id")
     }

@@ -1,4 +1,4 @@
-//! CLIPRDR 文件代次、请求关联及拖放确认状态。
+//! CLIPRDR file generation, request association, and drag-and-drop confirmation status.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_application::{AppError, AppResult};
 use super::{ClipboardAction, MAX_PENDING_ACTIONS, TextClipboardBackend};
 use crate::connections::rdp_embedded::cliprdr_drop::{ClipboardDropTracker, DropAcknowledgement};
 
-/// 文件状态与文本共用代次，但单独保存 FIFO，避免误把文本响应当作文件列表。
+/// The file status shares the same generation as the text, but is saved in a separate FIFO to prevent mistaking the text response for a file list.
 #[derive(Default)]
 pub(super) struct FileState {
     pub(super) requests: VecDeque<(u64, ClipboardFormatId)>,
@@ -20,7 +20,7 @@ pub(super) struct FileState {
 }
 
 impl TextClipboardBackend {
-    /// 扫描前先推进代次并失效旧快照，迟到的扫描和读取结果不能接管新复制。
+    /// Before scanning, it is necessary to advance the generation and invalidate old snapshots. Late scanning and reading results cannot take over the newly replicated data.
     pub fn begin_file_copy(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1);
         self.local_text = None;
@@ -36,12 +36,12 @@ impl TextClipboardBackend {
         self.generation
     }
 
-    /// actor 使用同一代次门禁扫描、下载和文件范围读取的迟到结果。
+    /// The actor uses the same generation gate to scan, download, and read file-range results that are delayed.
     pub fn current_generation(&self) -> u64 {
         self.generation
     }
 
-    /// 只有已编码并交给通道的文件列表才能响应后续文件流请求。
+    /// Only the list of files that have been encoded and assigned to the channel can respond to subsequent file stream requests.
     pub fn mark_file_advertised(
         &mut self,
         generation: u64,
@@ -57,7 +57,7 @@ impl TextClipboardBackend {
         Ok(())
     }
 
-    /// 所有文本和图片格式列表也必须进入 ACK 队列，防止旧 ACK 触发拖放。
+    /// All text and image files must also be sent to the ACK queue to avoid triggering drag-and-drop operations due to outdated ACK signals.
     pub fn mark_non_file_advertised(&mut self) -> AppResult<()> {
         self.file_state
             .drops
@@ -66,12 +66,12 @@ impl TextClipboardBackend {
         Ok(())
     }
 
-    /// 上游收到旧 FAIL 会清除当前文件表，因此新文件通告必须等前序 ACK。
+    /// If an old FAIL message is received from the upstream side, the current file table will be cleared. Therefore, new file notifications must wait for the corresponding ACK messages to be sent first.
     pub fn can_advertise_file(&self) -> bool {
         !self.file_state.drops.has_unacknowledged()
     }
 
-    /// 发送前登记格式请求，原始帧拦截器据此识别最早的文件列表响应。
+    /// Send a request for the registration format before sending the data. The original frame interceptor will then identify the earliest response from the file list.
     pub fn mark_file_requested(
         &mut self,
         generation: u64,
@@ -88,13 +88,13 @@ impl TextClipboardBackend {
         Ok(true)
     }
 
-    /// 仅当当前待回应队首是文件列表时才启用原始名称检查。
+    /// The original name checking mechanism is only activated when the first element in the list to be responded to is a file.
     pub fn expecting_file_response(&self) -> bool {
         self.pending_requests.front().is_some()
             && self.pending_requests.front() == self.file_state.requests.front()
     }
 
-    /// 上游已成功解析列表时消费同一请求；名称安全仍由进入上游前的原始帧门禁保证。
+    /// When the upstream list is successfully parsed, the same request is consumed; name security is still ensured by the original frame gate before entering the upstream.
     pub(super) fn accept_file_list(&mut self, files: &[FileDescriptor], data_id: Option<u32>) {
         let Some(request) = self.pending_requests.pop_front() else {
             self.enqueue(ClipboardAction::FileFailed(
@@ -119,7 +119,7 @@ impl TextClipboardBackend {
         });
     }
 
-    /// 错误响应也必须消费文件 FIFO，否则后续图片或文本会被误认成文件列表。
+    /// Error responses also need to be processed through the file FIFO. Otherwise, subsequent images or text messages might be misinterpreted as part of the file list.
     pub(super) fn retire_failed_file_request(&mut self, request: (u64, ClipboardFormatId)) -> bool {
         if self.file_state.requests.front() == Some(&request) {
             self.file_state.requests.pop_front();
@@ -129,7 +129,7 @@ impl TextClipboardBackend {
         }
     }
 
-    /// ACK 与通告 FIFO 关联，只有匹配当前代次的成功 ACK 可以触发点击和粘贴。
+    /// ACK is associated with the announcement FIFO. Only successful ACKs that match the current generation can trigger clicks and pasting.
     pub(super) fn handle_file_ack(&mut self, ok: bool) -> bool {
         match self
             .file_state
@@ -152,12 +152,12 @@ impl TextClipboardBackend {
         }
     }
 
-    /// 周期驱动超时；迟到 ACK 仍按原有 FIFO 消费但不能再触发输入。
+    /// Periodic drive timeout; late ACKs will still be processed according to the original FIFO, but no further input events can be triggered.
     pub fn expire_drop(&mut self) -> bool {
         self.file_state.drops.expire(Instant::now())
     }
 
-    /// 通道重激活和连接关闭不保留可触发粘贴的旧目标。
+    /// When the channel is re-activated and the connection is closed, the old targets that could have been pasted are not retained.
     pub fn reset_file_transfers(&mut self) -> bool {
         self.generation = self.generation.wrapping_add(1);
         self.file_state.local_generation = None;

@@ -1,4 +1,4 @@
-//! 文件列表请求和通告的通道就绪与 ACK 门禁。
+//! The channel for requesting and announcing the file list is ready, along with the ACK from the gate.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use super::super::cliprdr::TextClipboardBackend;
 use super::{ClipboardFileManager, EventHub, backend, clipboard, report};
 
 impl ClipboardFileManager {
-    /// 待通道就绪时才登记文件格式请求，确保原始帧门禁与上游 FIFO 同步。
+    /// The file format request is registered only when the channel is ready, ensuring that the original frame is synchronized with the upstream FIFO.
     pub(super) fn request_remote_ready(
         &mut self,
         stage: &mut ActiveStage,
@@ -42,7 +42,7 @@ impl ClipboardFileManager {
             })
     }
 
-    /// 只在通道就绪且扫描成功时发送 IronRDP 内建文件列表通告。
+    /// The built-in file list notification of IronRDP is sent only when the channel is ready and the scan is successful.
     pub(super) fn announce_ready(
         &mut self,
         stage: &mut ActiveStage,

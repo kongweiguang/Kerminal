@@ -1,4 +1,4 @@
-//! 用隔离本地 TLS 服务验证 RDP 证书元数据提取。
+//! Use isolated local TLS services to verify the extraction of RDP certificate metadata.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use tokio_rustls::{TlsAcceptor, rustls};
 const CERTIFICATE: &[u8] = include_bytes!("../../../tests/fixtures/updater/tls/server.pem");
 const PRIVATE_KEY: &[u8] = include_bytes!("../../../tests/fixtures/updater/tls/server-key.pem");
 
-/// 使用仅限 loopback 的合成测试证书，不依赖本机信任库或用户凭据。
+/// Uses synthetic test certificates that are only valid for loopback scenarios. Does not rely on local trust libraries or user credentials.
 fn acceptor() -> TlsAcceptor {
     let certificates = rustls_pemfile::certs(&mut Cursor::new(CERTIFICATE))
         .collect::<Result<Vec<_>, _>>()
@@ -32,7 +32,7 @@ fn acceptor() -> TlsAcceptor {
     TlsAcceptor::from(Arc::new(config))
 }
 
-/// 固定 SHA-256 测试向量可独立检查字节顺序、大小写和分隔符。
+/// By fixing the SHA-256 test vectors, it’s possible to independently verify the byte order, case sensitivity, and separator used in the vectors.
 #[test]
 fn rdp_tls_fingerprint_uses_sha256_uppercase_colons() {
     assert_eq!(
@@ -41,7 +41,7 @@ fn rdp_tls_fingerprint_uses_sha256_uppercase_colons() {
     );
 }
 
-/// 子进程单独设置 SSLKEYLOGFILE，验证密钥记录被覆盖且不影响并行测试的环境。
+/// The sub-process has a separate setting for SSLKEYLOGFILE. It can be verified that the key records are overwritten, and this does not affect the environment used for parallel testing.
 #[test]
 fn rdp_tls_disables_key_logging_even_when_environment_requests_it() {
     const CHILD_MARKER: &str = "KERMINAL_RDP_TEST_KEYLOG_CHILD";
@@ -72,7 +72,7 @@ fn rdp_tls_disables_key_logging_even_when_environment_requests_it() {
     }
 }
 
-/// 真实握手确认无效主机名也按已选策略接受，并提取同一证书的公钥与指纹。
+/// The real handshake confirms that the host name is valid. The selected policy is also applied, and the public key and fingerprint of the same certificate are extracted.
 #[tokio::test]
 async fn rdp_tls_accepts_untrusted_certificate_and_reports_metadata() {
     let listener = TcpListener::bind("127.0.0.1:0")

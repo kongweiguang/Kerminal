@@ -1,14 +1,15 @@
-//! 将结构化命令转换为 SSH exec 单条 shell payload。
+//! Converts the structured command into a single SSH exec shell payload.
 //!
-//! russh 的 exec API 接受 shell 命令字符串，不提供 argv 语义，因此所有参数必须由此处按
-//! 已验证的目标 shell 方言引用；未知方言拒绝执行。
+//! Russh's exec API accepts shell command strings as input. It does not support the argv semantic;
+//! therefore, all parameters must be specified using the syntax specific to the target shell
+//! dialect. Any unknown dialect will result in the execution being rejected.
 //!
 //! @author kongweiguang
 
 use kerminal_application::connections::{ExecRequest, ShellScriptRequest};
 use kerminal_domain::connections::RemoteShellDialect;
 
-/// 编码明确要求 shell 语义的原始脚本，并将临时环境值作为 shell literal 注入。
+/// The encoding process requires that the original script follow shell semantics, and temporary environment variables should be injected as shell literals.
 pub fn encode_shell_script(
     request: &ShellScriptRequest,
     dialect: RemoteShellDialect,
@@ -56,7 +57,7 @@ pub fn encode_shell_script(
     Ok(command)
 }
 
-/// 按可信 host profile 的 shell 方言安全编码程序、参数、环境和工作目录。
+/// Use the shell-specific security coding practices, parameters, environment variables, and working directory specified in the trusted host profile.
 pub fn encode_exec_command(
     request: &ExecRequest,
     dialect: RemoteShellDialect,
@@ -89,7 +90,7 @@ pub fn encode_exec_command(
     }
 }
 
-/// 为交互 PTY 编码可选的初始命令或指定 cwd；没有 cwd 时保留原生 shell 请求。
+/// Optional initial commands for interactive PTY encoding, or specify the current working directory. If no current working directory is provided, the native shell request will be retained.
 pub(crate) fn encode_terminal_shell_command(
     command: Option<&str>,
     working_directory: Option<&str>,
@@ -125,7 +126,7 @@ pub(crate) fn encode_terminal_shell_command(
     }))
 }
 
-/// POSIX payload 通过单引号字面量编码数据，并让 `cd` 成功后才执行程序。
+/// The POSIX payload encodes data using single quotes, and the program is executed only after `cd` is successfully executed.
 fn encode_posix(request: &ExecRequest) -> Result<String, ExecEncodingError> {
     let mut pieces = Vec::with_capacity(request.args.len() + request.environment.len() + 2);
     if let Some(path) = &request.working_directory {
@@ -145,7 +146,7 @@ fn encode_posix(request: &ExecRequest) -> Result<String, ExecEncodingError> {
     Ok(pieces.join(" && "))
 }
 
-/// 按 Fish 原生规则逐个引用 argv 与环境项，不复用 POSIX 对反斜杠的不同处理。
+/// According to Fish's original rules, the argv array and environment variables are referenced individually, without using the different handling methods proposed by POSIX for backslashes.
 fn encode_fish(request: &ExecRequest) -> Result<String, ExecEncodingError> {
     let mut pieces = Vec::with_capacity(request.args.len() + request.environment.len() + 2);
     if let Some(path) = &request.working_directory {
@@ -160,7 +161,7 @@ fn encode_fish(request: &ExecRequest) -> Result<String, ExecEncodingError> {
     Ok(pieces.join(" && "))
 }
 
-/// PowerShell payload 捕获启动错误与 cmdlet 异常，同时保留 native 程序的真实退出码。
+/// The PowerShell payload captures startup errors and cmdlet exceptions, while also retaining the actual exit code of the native program.
 fn encode_powershell(request: &ExecRequest) -> Result<String, ExecEncodingError> {
     let mut setup = Vec::with_capacity(request.environment.len() + 1);
     for (key, value) in &request.environment {
@@ -191,23 +192,23 @@ fn encode_powershell(request: &ExecRequest) -> Result<String, ExecEncodingError>
     Ok(pieces.join("; "))
 }
 
-/// 在 POSIX 单引号字面量中把单引号编码为离开并重新进入单引号的固定序列。
+/// In POSIX single-quote literals, a single quote is represented as a fixed sequence of characters that includes the single quote itself.
 fn quote_posix(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// 在 PowerShell 单引号字面量中用两个单引号表示数据里的单引号。
+/// In PowerShell, a double quote inside a single quote represents another single quote within the data.
 fn quote_powershell(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// Fish 单引号仅对反斜杠和单引号有转义语义，换行与 UTF-8 字符保持 literal。
+/// The single quote character in Fish only has escape semantics for backslashes and other single quotes. Newlines, on the other hand, remain literal as they are in UTF-8 encoding.
 fn quote_fish(value: &str) -> String {
     let escaped = value.replace('\\', "\\\\").replace('\'', "\\'");
     format!("'{escaped}'")
 }
 
-/// 让相对目录以 `./` 起始，避免 POSIX shell 将以连字符开头的路径当作 cd 选项。
+/// Set the relative directory to start with `./`, so that the POSIX shell doesn’t treat paths starting with a hyphen as CD commands.
 fn normalize_posix_path(path: &str) -> String {
     if !path.starts_with('/') && path.starts_with('-') {
         format!("./{path}")
@@ -216,14 +217,14 @@ fn normalize_posix_path(path: &str) -> String {
     }
 }
 
-/// 仅接受 ASCII shell 标识符，避免环境变量键被解释为赋值语法。
+/// Only ASCII shell identifiers are allowed, to prevent environment variable keys from being interpreted as assignment statements.
 fn valid_environment_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// 拒绝 NUL，避免结构化数据无法无歧义映射到 SSH 命令 payload。
+/// Reject NUL characters, to ensure that structured data can be mapped to SSH command payloads without any ambiguity.
 fn validate_atom(value: &str) -> Result<(), ExecEncodingError> {
     if value.contains('\0') {
         return Err(ExecEncodingError::NulByte);
@@ -231,7 +232,7 @@ fn validate_atom(value: &str) -> Result<(), ExecEncodingError> {
     Ok(())
 }
 
-/// 编码失败只保留原因类别，错误值不包含命令、路径或环境内容。
+/// If encoding fails, only the reason for the failure will be retained. The error message does not include any information related to commands, paths, or environment variables.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExecEncodingError {
     UnknownShellDialect,

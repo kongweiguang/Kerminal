@@ -1,10 +1,10 @@
-//! 终端会话核心数据类型、配置预算与共享句柄。
+//! Core data types for terminal sessions, configuration budgets, and shared handles.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 各会话的资源上限；reader 与 writer 使用有界流，通知采用可合并的 watch 状态。
+/// The upper limit of resources for each session; readers and writers use bounded streams, and notifications use mergeable watch states.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionRuntimeConfig {
     pub terminal_limits: TerminalLimits,
@@ -14,7 +14,7 @@ pub struct SessionRuntimeConfig {
 }
 
 impl Default for SessionRuntimeConfig {
-    /// 以有限会话数、VT 容量和读块大小保护桌面与 MCP 共用的进程内 runtime。
+    /// Protect the in-process runtime shared between the desktop and the MCP with a limited number of sessions, VT capacity, and read block size.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -27,7 +27,7 @@ impl Default for SessionRuntimeConfig {
     }
 }
 
-/// 目标类型在组合 provider 中的显式路由键。
+/// The target type corresponds to the explicit routing key in the combination of providers.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum SessionTargetKind {
     Local,
@@ -38,7 +38,7 @@ pub enum SessionTargetKind {
 }
 
 impl SessionTargetKind {
-    /// 从领域目标读取协议类型，避免 provider 按 UI owner 或 Tab 状态猜测 transport。
+    /// Read the protocol type from the domain target. This prevents the provider from guessing the transport mode based on the UI owner or tab state.
     ///
     /// @author kongweiguang
     pub(super) const fn from_target(target: &SessionTarget) -> Self {
@@ -52,13 +52,13 @@ impl SessionTargetKind {
     }
 }
 
-/// 将 Local 与可选远程 provider 组合起来，SessionManager 仍是唯一会话注册表。
+/// By combining the Local and optional remote providers, SessionManager remains the only session registry.
 pub struct CompositeSessionTransportFactory {
     providers: HashMap<SessionTargetKind, Arc<dyn SessionTransportFactory>>,
 }
 
 impl CompositeSessionTransportFactory {
-    /// 以本地 PTY provider 初始化工厂；其它 transport 可在 composition root 注入。
+    /// Initializes the factory with the local PTY provider; other transports can be injected at the composition root.
     ///
     /// @author kongweiguang
     pub fn new(local: Arc<dyn SessionTransportFactory>) -> Self {
@@ -67,7 +67,7 @@ impl CompositeSessionTransportFactory {
         }
     }
 
-    /// 注册指定协议的 provider；重复键采用后注册者，便于桌面切换明确配置。
+    /// Register the provider for the specified protocol. If there are duplicate keys, the last registered one will be used, making it easier to configure settings during desktop switching.
     ///
     /// @author kongweiguang
     pub fn with_provider(
@@ -82,7 +82,7 @@ impl CompositeSessionTransportFactory {
 
 #[async_trait]
 impl SessionTransportFactory for CompositeSessionTransportFactory {
-    /// 只调用与显式目标匹配的 provider，失配时不尝试其它协议或静默换目标。
+    /// Only those providers that match the explicitly specified target will be called. In case of mismatches, other protocols will not be attempted, and the target will be automatically changed silently.
     ///
     /// @author kongweiguang
     async fn open(
@@ -99,7 +99,7 @@ impl SessionTransportFactory for CompositeSessionTransportFactory {
     }
 }
 
-/// 会话内可变仿真状态；所有 reader 输出和 UI 请求通过同一锁保持顺序。
+/// The simulation state within the session can be changed; all reader outputs and UI requests are ordered through the same lock.
 pub(super) struct SessionState {
     pub(super) engine: TerminalEngine,
     pub(super) info: SessionInfo,
@@ -117,7 +117,7 @@ pub(super) struct CloseHistoryProof {
     pub(super) recorder_cleanup_failed: bool,
 }
 
-/// transport 读写、协议状态和合并 watch 的单一共享会话对象。
+/// A single shared session object for reading/writing transport data, managing protocol status, and coordinating watch operations.
 pub(super) struct ManagedSession {
     pub(super) session_id: SessionId,
     pub(super) transport_generation: AtomicU64,
@@ -140,9 +140,9 @@ pub(super) struct ManagedSession {
     pub(super) host_signals: HostSignalPublisher,
     pub(super) input_gate: Mutex<()>,
     pub(super) zmodem: Mutex<zmodem_runtime::Slot>,
-    /// 与 `shell_integration.session_generation` 同步的无锁镜像，供 reader/close 免锁读取。
+    /// A lock-free mirror synchronized with `shell_integration.session_generation` for lock-free reads by reader/close paths.
     pub(super) shell_session_generation: AtomicU64,
-    /// 无锁双缓冲渲染快照槽与 8ms 帧节拍器；UI 快照热路径免抢占 `state` 与 `shell_integration`。
+    /// Lock-free double-buffered render snapshot slot plus an 8ms frame pacer; the UI snapshot hot path never preempts `state` or `shell_integration`.
     pub(super) frame_slot: FrameSlot,
     pub(super) shell_integration: Mutex<ShellIntegrationState>,
     pub(super) shell_editing: Arc<StdMutex<editing_runtime::EditingRuntime>>,
@@ -156,7 +156,7 @@ pub(super) struct ManagedSession {
     pub(super) operation_gate: Mutex<()>,
 }
 
-/// 同一 ManagedSession 唯一持有的重连退避计数、失败通知与 joinable supervisor。
+/// The reconnect count, failure notifications, and joinable supervisors that are uniquely held by the same ManagedSession.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -170,7 +170,7 @@ pub(super) struct AutoReconnectRuntime {
     pub(super) pending_failure: Option<AppError>,
 }
 
-/// 批量关闭错误摘要保留失败数量，单条安全错误详情已逐个写入诊断日志。
+/// Failed to retain the number of errors when closing them in batches. Details of each security error have been recorded in the diagnostic logs one by one.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -179,7 +179,7 @@ pub(super) struct SessionCleanupSummary {
 }
 
 impl std::fmt::Display for SessionCleanupSummary {
-    /// 仅在内部 source 链描述失败数量，公开 AppError 文案仍使用固定脱敏内容。
+    /// Only the number of failures described in the internal source chain is reported. Public AppError messages still use fixed masking content.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -193,7 +193,7 @@ impl std::fmt::Display for SessionCleanupSummary {
 
 impl std::error::Error for SessionCleanupSummary {}
 
-/// 将终端网格容量错误转为应用层稳定文案，同时在 source chain 留下原因。
+/// Translate the error message related to terminal grid capacity into a stable description suitable for the application layer. Also, indicate the cause of the error in the source code.
 ///
 /// @author kongweiguang
 pub(super) fn engine_error(error: TerminalEngineError) -> AppError {
@@ -201,14 +201,14 @@ pub(super) fn engine_error(error: TerminalEngineError) -> AppError {
 }
 
 impl ManagedSession {
-    /// 无锁读取当前 shell integration generation，避免 reader 与关闭路径争抢 `shell_integration` 锁。
+    /// Lock-free read of the current shell integration generation, avoiding reader and close paths contending for the `shell_integration` lock.
     ///
     /// @author kongweiguang
     pub(super) fn shell_session_generation(&self) -> u64 {
         self.shell_session_generation.load(Ordering::Acquire)
     }
 
-    /// 同步更新 `shell_integration` 与无锁镜像中的 generation，保持绑定校验与事件流一致。
+    /// Synchronously updates the generation in both `shell_integration` and the lock-free mirror, keeping binding validation consistent with the event stream.
     ///
     /// @author kongweiguang
     pub(super) fn set_shell_session_generation(&self, generation: u64) {

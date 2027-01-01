@@ -1,4 +1,4 @@
-//! 受控外部浏览器打开适配器：复用应用层统一 URL 安全策略，并通过无 shell 参数传递交给系统打开器。
+//! Adapter opened by controlled external browsers: Utilizes a unified URL security policy at the application layer, and sends the request to the system opener without using shell parameters.
 //!
 //! @author kongweiguang
 
@@ -13,10 +13,11 @@ use kerminal_application::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 使用操作系统默认浏览器打开受信任链接的基础设施适配器。
+/// Open the Infrastructure Adapter via the default browser of the operating system, using the trusted link.
 ///
-/// 仅放行 `https://` 与安全内网/回环 `http://`，并可注入宿主 MCP HTTP 监听端口或运行时控制器
-/// 以实时查询并阻断 SSRF 回环探测。
+/// Only `https://` and the secure internal network/loopback interface `http://` are allowed. The
+/// host's MCP HTTP listening port or runtime controller can be used to query and block SSRF
+/// loopback detections in real time.
 ///
 /// @author kongweiguang
 #[derive(Clone, Default)]
@@ -36,7 +37,7 @@ impl fmt::Debug for SystemExternalBrowserAdapter {
 }
 
 impl SystemExternalBrowserAdapter {
-    /// 创建无状态外部浏览器适配器；每次调用仅依赖传入 URL 与取消令牌。
+    /// Create a stateless external browser adapter; each call relies only on the provided URL and cancel token.
     ///
     /// @author kongweiguang
     pub const fn new() -> Self {
@@ -46,7 +47,7 @@ impl SystemExternalBrowserAdapter {
         }
     }
 
-    /// 注入宿主 MCP HTTP 监听端口，防止插件诱导系统浏览器打开宿主 MCP 端点。
+    /// Inject the host's MCP HTTP listening port to prevent plugins from inducing the system browser to open the host's MCP endpoint.
     ///
     /// @author kongweiguang
     pub const fn with_blocked_mcp_port(mut self, port: Option<u16>) -> Self {
@@ -54,7 +55,7 @@ impl SystemExternalBrowserAdapter {
         self
     }
 
-    /// 注入 MCP 运行时控制器，在每次校验前实时读取最新监听端口（适配延迟启动或端口重绑定）。
+    /// Inject the MCP runtime controller. Read the latest listening port in real time before each verification process (to handle cases where ports need to be rebind during startup).
     ///
     /// @author kongweiguang
     pub fn with_mcp_runtime(mut self, mcp_runtime: Arc<dyn McpRuntimeControl>) -> Self {
@@ -62,7 +63,7 @@ impl SystemExternalBrowserAdapter {
         self
     }
 
-    /// 实时计算当前需要拦截的宿主 MCP 监听端口，优先采用动态运行时绑定端口，缺省回退静态端口。
+    /// Real-timely determine the MCP listening port that needs to be blocked for the host. Prioritize using the dynamically bound port during runtime; otherwise, use the static port as a fallback.
     ///
     /// @author kongweiguang
     fn effective_blocked_mcp_port(&self) -> Option<u16> {
@@ -79,15 +80,17 @@ impl SystemExternalBrowserAdapter {
     }
 }
 
-/// 严格校验外部链接：对齐应用层策略，仅允许 `https://` 与安全内网/回环 `http://`，
-/// 拒绝云元数据 `169.254.0.0/16`、`0.0.0.0`、内嵌凭据、控制字符及其它危险协议。
+/// Strict verification of external links: Enforces application-level policies. Only `https://` and
+/// secure internal networks/loopback addresses `http://` are allowed. Cloud metadata such as
+/// `169.254.0.0/16`, `0.0.0.0`, embedded credentials, control characters, and other dangerous
+/// protocols are rejected.
 ///
 /// @author kongweiguang
 pub fn validate_external_browser_url(raw: &str) -> AppResult<url::Url> {
     validate_policy_url(raw, None)
 }
 
-/// 构造无 shell 解释的跨平台系统浏览器启动参数；URL 作为独立 OS 参数传递。
+/// Construct a cross-platform system browser startup parameter without the need for a shell. The URL is passed as a separate OS parameter.
 ///
 /// @author kongweiguang
 pub fn browser_opener_invocation(url: &url::Url) -> AppResult<(OsString, Vec<OsString>)> {
@@ -108,7 +111,7 @@ pub fn browser_opener_invocation(url: &url::Url) -> AppResult<(OsString, Vec<OsS
 
 #[async_trait]
 impl ExternalBrowserPort for SystemExternalBrowserAdapter {
-    /// 在启动前核对取消与 URL 安全性；短命启动器进程由后台任务回收，避免僵尸进程残留。
+    /// Before starting, ensure that the cancel and URL security are properly handled. Short-lived launcher processes should be reclaimed by background tasks to prevent zombie processes from remaining.
     ///
     /// @author kongweiguang
     async fn open_external(&self, url: &str, cancellation: CancellationToken) -> AppResult<()> {

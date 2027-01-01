@@ -1,4 +1,4 @@
-//! Agent workspace 的文件仓储适配；生命周期和会话编排属于 application。
+//! File storage adaptation for Agent workspaces; lifecycle and session orchestration belong to application.
 //!
 //! @author kongweiguang
 

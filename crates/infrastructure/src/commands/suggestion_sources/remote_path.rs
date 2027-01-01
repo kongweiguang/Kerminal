@@ -1,4 +1,4 @@
-//! SSH 路径补全只枚举当前输入指向的单层目录。
+//! SSH path completion only enumerates the single directory level the current input points at.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use super::{
     syntax::{ShellFamily, accepts_bare_path, command_name},
 };
 
-/// 仅对旧版支持的路径命令或显式路径片段查询当前目录的一层项。
+/// Only query one level of the current directory for path commands supported by legacy or explicit path fragments.
 pub(super) async fn suggestions(
     provider: &RemoteCommandSuggestionProvider,
     query: &RemoteSuggestionQuery<'_>,
@@ -73,7 +73,7 @@ pub(super) async fn suggestions(
     ))
 }
 
-/// 仅已确认的 Windows PowerShell 路径将反斜杠视为分隔符，原输入仍供安全追加。
+/// Only confirmed Windows PowerShell paths treat backslash as a separator; the original input is still used for safe appending.
 fn split_path_prefix(value: &str, windows_path: bool) -> (&str, &str) {
     let separator = if windows_path {
         value.rfind(['/', '\\'])
@@ -86,7 +86,7 @@ fn split_path_prefix(value: &str, windows_path: bool) -> (&str, &str) {
     }
 }
 
-/// 已转换的路径按 session cwd 查询；只有已确认的 Windows 快照才映射盘符。
+/// Converted paths are queried against the session cwd; only confirmed Windows snapshots map drive letters.
 fn resolve_directory(
     typed_directory: &str,
     cwd: Option<&str>,
@@ -108,24 +108,24 @@ fn resolve_directory(
     RemotePath::parse(&value).ok()
 }
 
-/// PowerShell 的盘符也可能是自定义 PSDrive，不能仅凭输入推断远端操作系统。
+/// PowerShell drive letters may also be custom PSDrives, so the remote OS must never be inferred from input alone.
 fn has_windows_drive_prefix(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
-/// 只有带根分隔符的盘符才是可映射的绝对路径，避免猜测盘符相对目录。
+/// Only drive letters with a root separator are mappable absolute paths, avoiding guesses about drive-relative directories.
 fn has_windows_drive_root(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() >= 3 && has_windows_drive_prefix(value) && matches!(bytes[2], b'\\' | b'/')
 }
 
-/// 盘符相对路径依赖远端进程的每盘工作目录，快照没有该信息时不应猜测。
+/// Drive-relative paths depend on the remote process's per-drive working directories; without that info in the snapshot, never guess.
 fn has_windows_drive_relative_prefix(value: &str) -> bool {
     has_windows_drive_prefix(value) && !has_windows_drive_root(value)
 }
 
-/// POSIX 绝对路径直接使用，盘符转换仅对已确认的 Windows PowerShell 快照启用。
+/// POSIX absolute paths are used directly; drive-letter conversion is only enabled for confirmed Windows PowerShell snapshots.
 fn sftp_absolute_path(value: &str, windows_path: bool) -> Option<String> {
     if value.starts_with('/') {
         return Some(value.to_owned());
@@ -140,7 +140,7 @@ fn sftp_absolute_path(value: &str, windows_path: bool) -> Option<String> {
     ))
 }
 
-/// 候选名称只来自当前远端目录；未知 shell 丢弃无法安全裸插入的特殊文件名。
+/// Candidate names only come from the current remote directory; unknown shells drop special file names that cannot be safely inserted bare.
 fn path_candidates(
     query: &RemoteSuggestionQuery<'_>,
     directory: &RemotePath,

@@ -2,7 +2,7 @@
 
 use super::parse_linux_identity_output;
 
-/// 固定字段键名使 machine 与 release 保持独立，空值仍为空而不会借用相邻字段。
+/// Fixed field keys keep machine and release independent; empty values stay empty instead of borrowing from adjacent fields.
 ///
 /// @author kongweiguang
 #[test]

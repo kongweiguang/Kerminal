@@ -1,4 +1,4 @@
-//! 容器下载到本机后的安全逐项合并与原子文件提交。
+//! After the container is downloaded to the local machine, all security-related tasks are performed, and the atomic files are submitted accordingly.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_domain::files::{ConflictPolicy, TransferKind};
 
 use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
-/// 一项已经完成类型和冲突预检的本机提交计划。
+/// A local submission plan has been completed, with all necessary checks for types and conflicts performed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LocalCommitAction {
     CreateDirectory {
@@ -27,7 +27,7 @@ pub(crate) enum LocalCommitAction {
     },
 }
 
-/// 已确认提交、明确未提交与回执未知必须分别映射，未知结果不得自动重试。
+/// It has been confirmed that the submission has been completed. Those cases where submission did not occur, as well as those with unknown status of the receipt, must be mapped separately. No automatic retries should be performed for cases with unknown results.
 #[derive(Debug)]
 pub(crate) enum LocalCommitError {
     Known(io::Error),
@@ -35,13 +35,13 @@ pub(crate) enum LocalCommitError {
 }
 
 impl From<io::Error> for LocalCommitError {
-    /// 普通文件系统预检失败证明目标提交尚未开始，因此保留为确定错误。
+    /// The pre-check for the regular file system failed. It appears that the submission of the target has not yet begun. Therefore, this issue is considered a confirmed error.
     fn from(error: io::Error) -> Self {
         Self::Known(error)
     }
 }
 
-/// 预先展开本机目录 merge 操作，供异步队列在每个原子项前后可靠申请与记录提交回执。
+/// The local directory is pre-iterated during the merge operation, enabling asynchronous queues to reliably request and record acknowledgments for each atomic item.
 pub(crate) fn plan_local_archive(
     staging_root: &Path,
     archive_name: &str,
@@ -67,7 +67,7 @@ pub(crate) fn plan_local_archive(
     Ok(actions)
 }
 
-/// 执行一项本机提交；文件通过 storage 的同目录原子 rename，目录只创建单个缺失路径。
+/// Perform a local commit; the file will be renamed in the same directory as the storage, and only any missing paths will be created.
 pub(crate) fn commit_local_action(
     action: &LocalCommitAction,
     owner: &str,
@@ -100,7 +100,7 @@ pub(crate) fn commit_local_action(
     }
 }
 
-/// 保留目标独有项目，Overwrite 只替换同名普通文件，不把目录误做成整树替换。
+/// Keep the target’s unique files intact. The “Overwrite” option will only replace ordinary files with the same name, and will not accidentally replace entire directories with new files.
 fn plan_directory(
     source: &Path,
     destination: &Path,
@@ -154,7 +154,7 @@ fn plan_directory(
     Ok(())
 }
 
-/// 新文件使用 no-clobber；已有同名普通文件仅在显式 Overwrite 下做原子替换。
+/// New files will use the “no-clobber” setting. For existing ordinary files with the same name, atomic replacement will only occur under explicit Overwrite conditions.
 fn plan_file(
     source: &Path,
     destination: &Path,
@@ -183,7 +183,7 @@ fn plan_file(
     Ok(())
 }
 
-/// 归档解包出的普通 staging 文件先同步内容，再通过同目录 rename 提交以保证耐久性与原子性。
+/// The ordinary staging files that are archived and unpacked will first be synced with their contents. Then, they will be renamed in the same directory to ensure durability and atomicity of the operations.
 fn commit_file(
     source: &Path,
     destination: &Path,
@@ -229,7 +229,7 @@ fn commit_file(
     }
 }
 
-/// 同时保留确定未提交的原子操作错误与临时替换文件清理错误。
+/// At the same time, it retains the records of atomic operation errors that were not submitted, as well as errors related to the replacement of temporary files.
 #[derive(Debug)]
 struct LocalCommitCleanupFailure {
     commit_error: io::Error,
@@ -237,7 +237,7 @@ struct LocalCommitCleanupFailure {
 }
 
 impl Display for LocalCommitCleanupFailure {
-    /// 显示两侧 I/O 类别以便诊断，具体路径仍只留在内部 source 中。
+    /// The I/O categories on both sides are displayed for diagnostic purposes. The specific paths remain only within the internal source directory.
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
@@ -249,13 +249,13 @@ impl Display for LocalCommitCleanupFailure {
 }
 
 impl Error for LocalCommitCleanupFailure {
-    /// 错误链优先指向原子提交原因，清理错误也作为聚合值保留供内部审计。
+    /// The error chain prioritizes the root cause of the error. Any corrections made to those errors are also recorded as aggregate values for internal audits.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         Some(&self.commit_error)
     }
 }
 
-/// 临时替换文件放在目标同目录，防止 rename 跨卷退化为非原子复制。
+/// The temporary replacement file is placed in the same directory as the target file. This prevents any potential issues caused by renaming across different volumes, which could lead to non-atomic copying operations.
 fn replacement_sibling(destination: &Path, owner: &str) -> Result<PathBuf, LocalCommitError> {
     let name = destination
         .file_name()
@@ -269,7 +269,7 @@ fn replacement_sibling(destination: &Path, owner: &str) -> Result<PathBuf, Local
     )))
 }
 
-/// 保留 storage 对 rename 后同步失败的未知回执分类。
+/// The storage system retains the category of unknown feedback messages that occur during failed renames.
 fn map_atomic_error(error: AtomicCommitError) -> LocalCommitError {
     match error {
         AtomicCommitError::NotCommitted(error) => LocalCommitError::Known(error),
@@ -277,12 +277,12 @@ fn map_atomic_error(error: AtomicCommitError) -> LocalCommitError {
     }
 }
 
-/// 用稳定冲突类别表达类型不匹配，不将绝对路径暴露给 UI 或 MCP。
+/// Use stable conflict categories to indicate type mismatches. Absolute paths should not be exposed to the UI or MCP.
 fn conflict_error(message: &'static str) -> LocalCommitError {
     LocalCommitError::Known(io::Error::new(io::ErrorKind::AlreadyExists, message))
 }
 
-/// 固定错误文本用于无效归档结构，具体路径仅保留在内部 IO source。
+/// Fixed error messages are used for invalid archive structures. The specific path is only retained within the internal IO system.
 fn invalid_data(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }

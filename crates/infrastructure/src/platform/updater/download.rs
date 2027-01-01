@@ -1,4 +1,4 @@
-//! 可取消的异步更新包传输与 cargo-packager 兼容验签。
+//! Cancelable asynchronous update packets can be transmitted, and this feature is compatible with cargo-packager for signature verification.
 //!
 //! @author kongweiguang
 
@@ -16,14 +16,14 @@ use reqwest::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-/// SDK 未声明请求超时时，仍以有限时长保护更新下载。
+/// If the SDK does not declare a timeout, the update download will still be protected for a limited period of time.
 const DEFAULT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// 限制重定向跳数，避免受控下载端点引入循环或过长链路。
+/// Limit the number of redirects to prevent circular paths or overly long links caused by controlled download endpoints.
 const MAX_REDIRECTS: usize = 10;
 
-/// SDK 下载元数据和本地传输限制作为一个请求规范，避免私有下载入口错位传参。
+/// The SDK includes specifications for downloading metadata and handling local transmission limitations. These specifications help prevent errors in passing parameters during private download processes.
 ///
 /// @author kongweiguang
 struct VerifiedDownloadRequest<'a> {
@@ -36,7 +36,7 @@ struct VerifiedDownloadRequest<'a> {
     additional_trust_roots: &'a [Certificate],
 }
 
-/// 取消令牌与进度接收端共同描述一次下载的运行控制，不改变任何传输策略。
+/// The cancel token and the progress receiver jointly describe the operation control of a download, without changing any transmission strategies.
 ///
 /// @author kongweiguang
 struct DownloadControl {
@@ -44,8 +44,10 @@ struct DownloadControl {
     progress: watch::Sender<UpdateProgress>,
 }
 
-/// 从 SDK 候选构造下载请求；额外根证书仅经 crate 私有测试装配注入。
-/// 执行控制单独分组，降低高元数参数错位风险。
+/// Download requests are obtained from the candidate SDK configurations. The additional root
+/// certificate is only injected during private testing conducted by the crate team. Execution
+/// processes are grouped separately to minimize the risk of incorrect parameter values due to
+/// high-dimensional parameters.
 ///
 /// @author kongweiguang
 pub(super) async fn download_update(
@@ -71,7 +73,7 @@ pub(super) async fn download_update(
     download_verified(request, control).await
 }
 
-/// 总时限保护下载资源，读超时尽快结束无进展的连接；只有完整且验签成功的字节可以暂存。
+/// The total timeout protection is used to download resources. If the read timeout occurs, the connection will be terminated without any progress. Only complete and successfully verified bytes can be temporarily stored.
 ///
 /// @author kongweiguang
 async fn download_verified(
@@ -228,7 +230,7 @@ async fn download_verified(
     verification
 }
 
-/// 连接或正文超时统一走已有的超时反馈，其他网络错误保留内部原因链。
+/// For timeout issues, follow the existing timeout feedback procedures. For other network errors, keep the internal cause chain intact.
 fn transfer_error(context: &'static str, error: reqwest::Error) -> AppError {
     if error.is_timeout() {
         AppError::timeout("下载更新")
@@ -237,7 +239,7 @@ fn transfer_error(context: &'static str, error: reqwest::Error) -> AppError {
     }
 }
 
-/// 与 SDK 相同地解开外层 Base64 后交给 minisign-verify 解析，不实现密码算法或格式兼容层。
+/// Just like the SDK, the outer Base64 encoding is decoded and sent to minisign-verify for processing. No password algorithms or format compatibility layers are implemented.
 ///
 /// @author kongweiguang
 fn decode_signature_material(
@@ -251,7 +253,7 @@ fn decode_signature_material(
     Ok((public_key, signature))
 }
 
-/// 将 SDK 的 Base64 信任配置恢复为 Minisign 文本，错误文案保持固定以免泄漏元数据。
+/// Restore the Base64-encoded trust configuration of the SDK to its plain text format. The error message should remain unchanged to prevent the disclosure of metadata.
 ///
 /// @author kongweiguang
 fn decode_base64_text(value: &str) -> AppResult<String> {
@@ -259,7 +261,7 @@ fn decode_base64_text(value: &str) -> AppResult<String> {
     String::from_utf8(decoded).map_err(signature_error)
 }
 
-/// 映射第三方验签错误为固定公开文案，诊断 source 留在应用错误链内部。
+/// The error related to third-party signature verification has been resolved as a fixed public issue. The diagnostic information related to the source of the error remains within the application’s error chain.
 fn signature_error<E>(error: E) -> AppError
 where
     E: std::error::Error + Send + Sync + 'static,
@@ -267,7 +269,7 @@ where
     AppError::infrastructure("更新包签名校验失败").with_source(error)
 }
 
-/// 只接受无凭据、无片段且具有主机名的 HTTPS 地址，测试信任根不会改变此约束。
+/// It only accepts HTTPS addresses that have no credentials, no segments, and contain a hostname. Testing with the root certificate will not change this requirement.
 fn is_safe_url(url: &Url) -> bool {
     url.scheme() == "https"
         && url.host().is_some()
@@ -276,7 +278,7 @@ fn is_safe_url(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
-/// 拦截降级、凭据 URL、循环和携带敏感请求头的跨源跳转；无凭据的 HTTPS CDN 跳转可用。
+/// Interception and degradation mechanisms are available for sensitive requests. Additionally, cross-source redirections involving sensitive headers can be controlled. HTTPS CDN redirections without credentials are also supported.
 fn redirect_allowed(previous: &[Url], target: &Url, has_sensitive_headers: bool) -> bool {
     if previous.len() >= MAX_REDIRECTS || !is_safe_url(target) {
         return false;
@@ -287,14 +289,14 @@ fn redirect_allowed(previous: &[Url], target: &Url, has_sensitive_headers: bool)
     !has_sensitive_headers || previous.iter().all(|url| same_origin(url, target))
 }
 
-/// 用完整 scheme、host 和规范端口判断源站，防止跨源重定向携带认证头。
+/// Use a complete scheme, host, and standard port to identify the origin server, thereby preventing cross-origin redirections that may involve authentication headers.
 fn same_origin(left: &Url, right: &Url) -> bool {
     left.scheme() == right.scheme()
         && left.host() == right.host()
         && left.port_or_known_default() == right.port_or_known_default()
 }
 
-/// 在每个网络边界前优先检查协作取消，保证无需请求时不创建客户端或打开连接。
+/// Prioritize checking for collaborative cancellations at each network boundary to ensure that no client is created or connection is established when no request is required.
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
         Err(AppError::cancelled("更新下载已取消"))

@@ -1,4 +1,4 @@
-//! 转发字节的双向背压和连接级取消回收测试。
+//! Tests for bidirectional backpressure of forwarded bytes and connection-level cancellation recycling.
 //! @author kongweiguang
 
 use super::super::ssh_test_keys;
@@ -14,13 +14,13 @@ use tokio::{
     sync::oneshot,
 };
 
-/// 测试客户端只把已授权的 Agent channel 交给生产准入和跟踪逻辑。
+/// The test client only hands authorized Agent channels to production admission and tracking logic.
 struct ForwardClient(Arc<AgentForward>);
 
 impl client::Handler for ForwardClient {
     type Error = russh::Error;
 
-    /// 只在隔离 loopback 测试中接受临时服务端密钥。
+    /// Accepts the throwaway server key only inside the isolated loopback test.
     async fn check_server_key(
         &mut self,
         _: &russh::keys::PublicKeyOrCertificate,
@@ -28,7 +28,7 @@ impl client::Handler for ForwardClient {
         Ok(true)
     }
 
-    /// 真实 russh 回调复用生产的 Agent channel 接受和任务登记。
+    /// The real russh callback reuses production Agent channel acceptance and task registration.
     async fn server_channel_open_agent_forward(
         &mut self,
         channel: russh::Channel<client::Msg>,
@@ -40,19 +40,19 @@ impl client::Handler for ForwardClient {
     }
 }
 
-/// 服务端认证与消息都局限在当前测试进程。
+/// Server authentication and messages stay confined to the current test process.
 struct ForwardServer;
 
 impl server::Handler for ForwardServer {
     type Error = russh::Error;
 
-    /// 固定凭据只用于完成隔离连接，不依赖用户凭据。
+    /// Fixed credentials only complete the isolated connection and never rely on user credentials.
     async fn auth_password(&mut self, _: &str, _: &str) -> Result<server::Auth, Self::Error> {
         Ok(server::Auth::Accept)
     }
 }
 
-/// 通过真实 SSH 入站 channel 与注入的隔离 Agent 验证双向传输及关闭回收。
+/// Verifies bidirectional transfer and close recycling over a real SSH inbound channel with an injected isolated Agent.
 #[tokio::test]
 async fn real_agent_channel_forwards_both_directions_and_closes() {
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -167,7 +167,7 @@ async fn real_agent_channel_forwards_both_directions_and_closes() {
         .expect("server task");
 }
 
-/// 一个 PTY 关闭必须取消原批次并等待，超时保留同一批次；其它 PTY 进入新批次。
+/// Closing one PTY must cancel its batch and wait; timeout keeps the same batch while other PTYs enter a new batch.
 #[tokio::test]
 async fn pty_grant_close_cancels_batch_and_retries_same_owner() {
     let owner = AgentForward::new(true);
@@ -229,7 +229,7 @@ async fn pty_grant_close_cancels_batch_and_retries_same_owner() {
         .expect("connection drains");
 }
 
-/// Windows 使用独立的临时命名管道验证系统连接适配器，绝不占用真实 OpenSSH Agent 名称。
+/// Windows verifies the system connection adapter with an independent temporary named pipe, never squatting on the real OpenSSH Agent name.
 #[cfg(windows)]
 #[tokio::test]
 async fn windows_agent_named_pipe_is_duplex() {
@@ -253,7 +253,7 @@ async fn windows_agent_named_pipe_is_duplex() {
     assert_eq!(&response, b"response");
 }
 
-/// 使用隔离内存双工流验证两个方向和关闭；不连接机器的真实 SSH Agent。
+/// Verifies both directions and closing with isolated in-memory duplex streams; never connects to the machine's real SSH Agent.
 #[tokio::test]
 async fn agent_bridge_is_bidirectional_and_drained_on_close() {
     let owner = AgentForward::new(true);

@@ -1,4 +1,4 @@
-//! 验证保留身份与外部插件记录的启动边界（v3 模型）。
+//! Verify the startup boundaries recorded in the identity storage and external plugins (V3 model).
 //! @author kongweiguang
 
 use std::{
@@ -22,7 +22,7 @@ struct FixtureValidator;
 impl BootPackageValidator for FixtureValidator {
     type Manifest = String;
 
-    /// 只接受与目录身份一致的最小清单，避免目录存在被误认为可加载包。
+    /// Only accepts the minimal list that matches the directory’s identity. This prevents the directory from being mistakenly considered as a package that can be loaded.
     fn validate(
         &self,
         directory: &Path,
@@ -44,7 +44,7 @@ struct CountingValidator(AtomicUsize);
 impl BootPackageValidator for CountingValidator {
     type Manifest = ();
 
-    /// 计数用于证明保留身份在读取包之前就被拒绝，而不是读取失败后归类。
+    /// The counting mechanism is used to ensure that the request for retaining the identity is rejected before any packets are read, rather than being categorized after the reading attempt fails.
     fn validate(
         &self,
         directory: &Path,
@@ -59,7 +59,7 @@ impl BootPackageValidator for CountingValidator {
     }
 }
 
-/// 每个场景使用独立配置根，不接触用户真实插件状态。
+/// Each scenario uses a separate configuration root, without accessing the actual plugin states of users.
 fn store(root: &Path) -> PluginStore {
     PluginStore::new(StorageCoordinator::new(root)).unwrap()
 }
@@ -68,7 +68,7 @@ fn version(value: &str) -> PluginVersion {
     PluginVersion::parse(value).unwrap()
 }
 
-/// 单目录夹具：在目标目录写入最小可用包。
+/// Single directory fixture: writes the smallest possible package into the target directory.
 fn write_package_at(directory: &Path, id: &PluginId, version: &PluginVersion) {
     fs::create_dir_all(directory).unwrap();
     fs::write(directory.join("manifest"), format!("{id}@{version}")).unwrap();
@@ -85,13 +85,14 @@ fn write_package_at(directory: &Path, id: &PluginId, version: &PluginVersion) {
     .unwrap();
 }
 
-/// 单目录夹具：`plugins/<id>/` 直接就是活动版本。
+/// Single directory fixture: `plugins/<id>/` is the direct version for use in dynamic scenarios.
 fn package(root: &Path, id: &PluginId, version: &PluginVersion) {
     write_package_at(&layout::package_directory(root, id), id, version);
 }
 
-/// 占用保留身份的 `.pending/<id>` 在启动收敛第 3 步会被直接拒绝清理，
-/// 不得落入 `plugins/<id>` 或污染正常插件启动。
+/// The `.pending/<id>` identity is occupied, and attempts to clean up during step 3 of the startup
+/// process will be rejected. It must not fall into the `plugins/<id>` state, or else it could
+/// interfere with the normal operation of plugins.
 #[test]
 fn reserved_pending_package_is_rejected_without_activating() {
     let temp = tempfile::tempdir().unwrap();
@@ -117,7 +118,7 @@ fn reserved_pending_package_is_rejected_without_activating() {
     assert_eq!(boot.plugins[0].id, normal);
 }
 
-/// 占用保留身份的 `.pending/<id>.remove` 在第 4 步同样拒绝删除保留目录，但会清理 marker 与记录。
+/// The `.pending/<id>.remove` account is also denied from deleting the reserved directory in step 4. However, any markers or records associated with that directory will be cleared.
 #[test]
 fn reserved_pending_remove_is_rejected_and_marker_cleaned() {
     let temp = tempfile::tempdir().unwrap();
@@ -137,8 +138,10 @@ fn reserved_pending_remove_is_rejected_and_marker_cleaned() {
     assert!(!marker.exists());
 }
 
-/// 磁盘出现保留身份目录名时，第 5 步直接拒绝激活且从 `enabled` / `dev_links` 中剔除，
-/// 目录保留原样，避免影响其他插件加载。
+/// When the disk encounters a situation where a reserved identity directory name is encountered,
+/// step 5 will directly prevent the activation process from proceeding, and the directory will be
+/// removed from `enabled` / `dev_links`. This ensures that the directory remains unchanged, thereby
+/// avoiding any potential impacts on the loading of other plugins.
 #[test]
 fn reserved_external_directory_is_rejected_and_not_activated() {
     let temp = tempfile::tempdir().unwrap();
@@ -163,7 +166,7 @@ fn reserved_external_directory_is_rejected_and_not_activated() {
     assert!(reserved_directory.exists());
 }
 
-/// 离线快照同样在读取包之前拒绝保留身份；计数器为零是“未探测目录”的直接证据。
+/// The offline snapshot also refuses to retain the identity before reading the packet; a zero counter is direct evidence of an "undetected directory".
 #[test]
 fn static_snapshot_rejects_reserved_identity_without_reading_package() {
     let temp = tempfile::tempdir().unwrap();
@@ -186,7 +189,7 @@ fn static_snapshot_rejects_reserved_identity_without_reading_package() {
     assert_eq!(validator.0.load(Ordering::SeqCst), 1);
 }
 
-/// 保留身份目录名不能被自动激活；所有保留目录被记录到 `rejected` 且原目录保留不动。
+/// Retained identity directory names cannot be automatically activated. All retained directories are recorded in `rejected`, and the original directories remain unchanged.
 #[test]
 fn discover_skips_reserved_drop_in_directories() {
     let temp = tempfile::tempdir().unwrap();
@@ -210,7 +213,7 @@ fn discover_skips_reserved_drop_in_directories() {
     }
 }
 
-/// 损坏的 drop-in 目录在第 5 步被拒绝加载，且随后删除该目录后，`state.toml` 中自动清理其记录。
+/// The corrupted drop-in directory was refused to be loaded in step 5. After the directory was deleted, its records were automatically cleared in `state.toml`.
 #[test]
 fn broken_drop_in_record_is_cleaned_after_directory_removal() {
     let temp = tempfile::tempdir().unwrap();
@@ -229,7 +232,7 @@ fn broken_drop_in_record_is_cleaned_after_directory_removal() {
     assert!(!second.rejected.contains_key(&broken));
 }
 
-/// 无头只读快照绝不写入桌面启动标记或改写 `state.toml` 状态文件。
+/// The headless read-only snapshot never writes desktop startup markers or modifies the `state.toml` status file.
 ///
 /// @author kongweiguang
 #[test]

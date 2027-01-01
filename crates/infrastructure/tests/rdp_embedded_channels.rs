@@ -1,4 +1,4 @@
-//! 验证 IronRDP 显示通道布局与服务端能力门禁。
+//! Verifying IronRDP shows the channel layout and the client-side capabilities of the gate.
 //!
 //! @author kongweiguang
 
@@ -11,14 +11,14 @@ use kerminal_infrastructure::connections::rdp_embedded::channels::{
     display_control_client, display_control_layout, drive_redirection_audio,
 };
 
-/// RDPDR 需要音频通道名，但空后端不得宣称可播放任何音频格式。
+/// RDPDR requires a channel name, but an empty backend cannot claim to play any audio formats.
 #[test]
 fn rdp_rdpsnd_noop_has_channel_name_and_no_audio_formats() {
     assert_eq!(drive_redirection_audio().channel_name(), Rdpsnd::NAME);
     assert!(NoopRdpsndBackend.get_formats().is_empty());
 }
 
-/// 尺寸与缩放在构造协议消息前夹紧，并可由上游真实编码器往返解码。
+/// The dimensions and scaling are fixed before the construction of the protocol messages. They can be decoded by the upstream real encoder.
 #[test]
 fn rdp_displaycontrol_layout_aligns_clamps_and_encodes() {
     let layout = display_control_layout(641, 20, 900).expect("layout");
@@ -33,7 +33,7 @@ fn rdp_displaycontrol_layout_aligns_clamps_and_encodes() {
     assert_eq!(maximum.monitors()[0].desktop_scale_factor(), Some(100));
 }
 
-/// 没有服务端能力通告时不能发送布局；收到合法通告后由上游限制画面面积。
+/// No layout can be sent without a server-side notification. After receiving a valid notification, the upstream will control the screen size.
 #[test]
 fn rdp_displaycontrol_waits_for_server_capabilities() {
     let mut client = display_control_client();

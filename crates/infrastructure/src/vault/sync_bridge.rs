@@ -1,8 +1,10 @@
-//! Vault 与端到端加密同步引擎之间的内部受控桥接。
+//! It serves as an internal, controlled bridge between the Vault and the end-to-end encryption synchronization engine.
 //!
-//! 仅限 `kerminal-infrastructure` crate 内部使用：用于在共享 `StorageCoordinator` 锁内
-//! 安全导出 DEK 供信封加密包裹、在新设备接入时对齐或重加密本机 Vault，以及按条目
-//! 粒度读写已加密的 `VaultEntry` 集合。
+//! For internal use only within the `kerminal-infrastructure` crate: Used within the shared
+//! `StorageCoordinator` lock mechanism. The DEK is securely exported for envelope encryption
+//! purposes. It can also be used to align or re-encrypt the local Vault when new devices are
+//! connected. Additionally, it allows for read/write operations on the encrypted `VaultEntry`
+//! collections at the entry level.
 //!
 //! @author kongweiguang
 
@@ -23,7 +25,7 @@ use super::{
     transaction::{self, PairUpdate, create_legacy_backup, key_path, read_pair, vault_path},
 };
 
-/// 跨同步边界传输的单条 Vault 密文条目镜像（不含明文，仅在 DEK 对齐后参与条目并集）。
+/// Mirroring of individual encrypted vault entries transmitted across synchronization boundaries (without plaintext information). These entries are only involved in the formation of the overall dataset after the DEKs are aligned.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SyncedVaultEntry {
@@ -71,14 +73,14 @@ impl From<SyncedVaultEntry> for VaultEntry {
 }
 
 impl VaultStore {
-    /// 返回本机 `secrets/vault-key.toml` 的绝对路径，供同步状态页只读展示。
+    /// Returns the absolute path to `secrets/vault-key.toml` on this machine, used for read-only display in the synchronization status page.
     pub(crate) fn vault_key_path(&self) -> std::path::PathBuf {
         key_path(&self.storage)
     }
 
-    /// 确保本机 Vault key 可用（空工作区自动初始化）并导出零化 DEK 供信封加密包裹。
+    /// Ensure that the local Vault key is available (the empty workspace will be initialized automatically) and export the zeroized DEK for envelope encryption.
     ///
-    /// 若已有密文但缺少 key 或文件损坏，严格 fail-closed 拒绝，绝不生成新 key 覆盖。
+    /// If the ciphertext is already available, but the key is missing, or the file is damaged, the system will strictly refuse to process such requests. No new key will be generated to overwrite the corrupted file.
     ///
     /// @author kongweiguang
     pub(crate) fn ensure_and_export_dek_sync(&self) -> AppResult<WrappedVaultDek> {
@@ -130,12 +132,14 @@ impl VaultStore {
         })
     }
 
-    /// 新设备接入或双已有设备合流时，将本机 Vault 原子对齐到远端信封解包出的 DEK。
+    /// When new devices are connected, or existing devices are combined together, the local Vault data should be aligned with the DEK extracted from the remote envelope.
     ///
-    /// - 本机未初始化或仅有空 Vault：直接写入远端 DEK。
-    /// - 本机已是同一 DEK：幂等返回。
-    /// - 本机已有另一把 DEK 与已有凭据：先留 `.bak.*` 备份，用旧密钥解密全部本地条目并
-    ///   以远端 DEK 重新加密，通过 pair journal 原子切换，确保零数据丢失。
+    /// - The local device is not initialized, or it contains an empty vault. In this case, the data can be directly written to the remote DEK.
+    /// - The local machine already has the same DEK: idempotent return.
+    /// - This machine already has another DEK and all the necessary credentials available. It’s
+    ///   recommended to keep a backup of `.bak.*` first. Use the old key to decrypt all local
+    ///   entries, then re-encrypt them using the remote DEK. By performing an atomic switch via the
+    ///   pair journal, we can ensure that no data is lost.
     ///
     /// @author kongweiguang
     pub(crate) fn align_with_remote_dek_sync(&self, remote_dek: &WrappedVaultDek) -> AppResult<()> {
@@ -161,7 +165,7 @@ impl VaultStore {
 
         match key_source.as_ref() {
             None => {
-                // 若本机恰好残留无 key 的 vault，先验证远端 DEK 能否解密它，避免误覆盖损坏文件。
+                // If there is a vault on this device that contains keys, it’s necessary to first verify whether the remote DEK can decrypt such vaults. This helps prevent accidentally overwriting important files.
                 if let Some(vault_bytes) = vault_source.as_ref() {
                     let vault = parse_vault_bytes(Some(vault_bytes.as_slice()))
                         .map_err(|error| to_app_error("本机 Vault 文件损坏", error))?;
@@ -189,7 +193,7 @@ impl VaultStore {
                 let local_vault = parse_vault_bytes(vault_source.as_ref().map(|b| b.as_slice()))
                     .map_err(|error| to_app_error("本机 Vault 凭据文件损坏", error))?;
 
-                // 备份原密钥与原 Vault，再用远端 DEK 重加密全部本机已有条目实现双机无缝合流。
+                // Back up the original key and the corresponding vault. Then, use the remote DEK to re-encrypt all the existing entries on the local device, thereby achieving seamless integration between both systems.
                 create_legacy_backup(
                     &self.storage,
                     &key_path(&self.storage),
@@ -237,7 +241,7 @@ impl VaultStore {
         }
     }
 
-    /// 在调用方已持共享存储锁的上下文中读取全部已加密 Vault 条目，用于同步快照扫描。
+    /// Read all encrypted Vault entries in the context where the caller has held the shared storage lock, to synchronize the snapshot scanning.
     ///
     /// @author kongweiguang
     pub(crate) fn read_entries_for_sync_locked(&self) -> AppResult<Vec<SyncedVaultEntry>> {
@@ -254,9 +258,9 @@ impl VaultStore {
             .collect())
     }
 
-    /// 在调用方已持共享存储锁的上下文中校验并原子写回合并后的 Vault 条目集合。
+    /// Verifies the merged Vault entries within the context where the caller has already acquired the shared storage lock, and performs atomic write operations on them.
     ///
-    /// 写入前逐条验证当前本机 key 能够合法解密每条待写密文，杜绝错密钥条目污染本机 Vault。
+    /// Before writing, verify each key on the local machine to ensure that it can legally decrypt the corresponding ciphertext. This prevents incorrect keys from contaminating the local Vault.
     ///
     /// @author kongweiguang
     pub(crate) fn write_merged_entries_locked(
@@ -293,7 +297,7 @@ impl VaultStore {
         Ok(())
     }
 
-    /// 获取本机原始 32 字节 master key（零化），供本机同步凭据降级加密文件复用。
+    /// Obtain the original 32-byte master key (zeroed out) for local use. This key can be reused when synchronizing encrypted credentials on this device.
     pub(crate) fn read_local_master_key_bytes(&self) -> AppResult<Zeroizing<Vec<u8>>> {
         let dek = self.ensure_and_export_dek_sync()?;
         let key_file = VaultKeyFile {
@@ -307,7 +311,7 @@ impl VaultStore {
             .map_err(|error| to_app_error("解码本机 Vault 主密钥失败", error))
     }
 
-    /// 复用 Vault 的跨平台私有文件权限控制（Unix 0600 / Windows 当前用户 SID DACL）。
+    /// The Vault provides cross-platform private file permission management features (Unix 0600 format / Windows-based ACLs using the current user’s SID).
     pub(crate) fn apply_owner_only_permissions(path: &std::path::Path) -> AppResult<()> {
         transaction::set_private_file_permissions(path)
             .map_err(|error| to_app_error("设置同步凭据文件私有权限失败", error))

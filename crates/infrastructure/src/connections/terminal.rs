@@ -1,4 +1,4 @@
-//! SSH PTY channel 到唯一 SessionService transport 的适配。
+//! Adaptation of the SSH PTY channel to the unique SessionService transport.
 //!
 //! @author kongweiguang
 
@@ -43,14 +43,14 @@ use super::{
 
 const MAX_SETUP_OUTPUT_BYTES: usize = 1024 * 1024;
 
-/// 为共享 SSH connection service 提供 SessionService 使用的 PTY transport。
+/// Provides a PTY transport for SessionService to use in sharing SSH connections.
 pub struct SshSessionTransportFactory {
     connections: Arc<dyn RemoteConnectionService>,
     hosts: Option<kerminal_application::connections::management::HostManagementService>,
 }
 
 impl SshSessionTransportFactory {
-    /// 注入统一连接端口，避免 terminal factory 另建 SSH 栈或 session registry。
+    /// Connect to the unified connection port to avoid having to create a separate SSH stack or session registry for the terminal factory.
     ///
     /// @author kongweiguang
     pub fn new(connections: Arc<dyn RemoteConnectionService>) -> Self {
@@ -60,7 +60,7 @@ impl SshSessionTransportFactory {
         }
     }
 
-    /// 让首次启动读取主机默认项，显式恢复目录仍优先；不把 UI 配置复制进终端领域目标。
+    /// During the initial startup, the system will read the default settings of the host. Explicitly restoring the directory configuration is still preferred. The UI settings are not copied to the target terminal.
     ///
     /// @author kongweiguang
     pub fn with_host_management(
@@ -74,7 +74,7 @@ impl SshSessionTransportFactory {
 
 #[async_trait]
 impl SessionTransportFactory for SshSessionTransportFactory {
-    /// 只处理 SSH session target；连接服务在读凭据和联网前拒绝 SFTP-only 主机。
+    /// Only handles SSH session targets. Connections to services are rejected as “SFTP-only” hosts before credentials are read from the database, or before networking occurs.
     ///
     /// @author kongweiguang
     async fn open(
@@ -87,7 +87,7 @@ impl SessionTransportFactory for SshSessionTransportFactory {
             return Err(AppError::unsupported("SSH transport 不支持此会话目标").into());
         };
         let options = if let Some(hosts) = &self.hosts {
-            // 外部临时目标没有持久主机默认值；实际目标仍由 connect 原样验证，绝不换投其它主机。
+            // External temporary targets do not have a default host for persistence; the actual target is still verified by Connect as is, and will never be rerouted to another host.
             hosts
                 .load_host(&target.host_id)
                 .await?
@@ -100,7 +100,7 @@ impl SessionTransportFactory for SshSessionTransportFactory {
     }
 }
 
-/// 建立本次专属 SSH lease，并把它与 PTY channel 的清理入口绑定。
+/// Create this exclusive SSH lease, and bind it to the cleanup process for the PTY channel.
 ///
 /// @author kongweiguang
 async fn open_ssh_target(
@@ -131,7 +131,7 @@ async fn open_ssh_target(
     ))
 }
 
-/// 普通 SSH 与远程容器共用独占 lease 控制器，关闭时以同一绝对期限等待通道和连接。
+/// The regular SSH and remote containers share the exclusive lease controller. When it is closed, both the channel and the connection wait for the same absolute duration.
 pub(crate) fn attach_owned_ssh_lease(
     mut transport: SessionTransport,
     lease: RemoteConnectionLease,
@@ -146,7 +146,7 @@ pub(crate) fn attach_owned_ssh_lease(
     transport
 }
 
-/// 当前终端独占 SSH lease；并行结束 channel 和父连接，避免忙碌远端等待双方互相退出。
+/// The current terminal is already occupied by the SSH connection. It’s recommended to terminate both the channel and the parent connection simultaneously, afinishing to prevent delays due to remote parties waiting for both sides to exit the connection.
 struct OwnedSshTerminalControl {
     channel: Arc<dyn SessionTransportControl>,
     lease: RemoteConnectionLease,
@@ -155,14 +155,14 @@ struct OwnedSshTerminalControl {
 
 #[async_trait]
 impl SessionTransportControl for OwnedSshTerminalControl {
-    /// 尺寸只属于当前终端通道，不改变独占连接的其他行为。
+    /// The size only applies to the current terminal channel and does not affect other aspects of the exclusive connection.
     ///
     /// @author kongweiguang
     async fn resize(&self, size: TerminalSize) -> AppResult<()> {
         self.channel.resize(size).await
     }
 
-    /// 在同一截止时间内同时回收两个 owner，只有双方确认后才允许发布新连接。
+    /// If both owners reclaim the same resources within the same deadline, only after both parties confirm it will a new connection be allowed to be established.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -178,7 +178,7 @@ impl SessionTransportControl for OwnedSshTerminalControl {
         }
     }
 
-    /// 退出结果仍由 channel 提供，lease 回收不伪造远端进程退出码。
+    /// The exit result is still provided by the channel. The reclaiming of leases does not falsify the remote process’ exit code.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -186,7 +186,7 @@ impl SessionTransportControl for OwnedSshTerminalControl {
     }
 }
 
-/// 显式启动/恢复目录优先于主机默认；集中纯投影以防重连和首开采用两套解释规则。
+/// The explicit start/recovery of the directory takes precedence over the host’s default settings. A centralized pure projection mechanism is used to prevent reconnections, and two sets of interpretation rules are applied during initial operations.
 ///
 /// @author kongweiguang
 fn ssh_terminal_open_request(
@@ -216,7 +216,7 @@ fn ssh_terminal_open_request(
     }
 }
 
-/// PTY channel 创建失败或取消时，在返回前释放这次独占 lease 并保留原错误分类。
+/// When the PTY channel creation fails or is canceled, the exclusive lease will be released before returning an error message, and the original error category will remain intact.
 ///
 /// @author kongweiguang
 async fn close_failed_ssh_lease(
@@ -238,7 +238,7 @@ async fn close_failed_ssh_lease(
     }
 }
 
-/// 保留尚未成功关闭的独占 SSH lease，供 SessionManager 在原 open 错误后续重试清理。
+/// Retain any exclusive SSH leases that have not been successfully closed. This allows SessionManager to proceed with the cleanup process after original attempts fail.
 ///
 /// @author kongweiguang
 struct SshLeaseCleanupOwner {
@@ -247,7 +247,7 @@ struct SshLeaseCleanupOwner {
 
 #[async_trait]
 impl SessionOpenCleanupOwner for SshLeaseCleanupOwner {
-    /// 只重试本次 SSH lease 的释放，不合成 PTY 退出状态，也不影响其它 pane。
+    /// Only the attempt to release this SSH lease will be repeated. There will be no combined PTY exit status, and it will not affect any other panels.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -257,17 +257,20 @@ impl SessionOpenCleanupOwner for SshLeaseCleanupOwner {
     }
 }
 
-/// PTY 与父连接及其转发授权一起交接，避免独立 channel 丢失清理责任。
+/// The PTY is handed over along with the permissions related to the parent connection and its forwarding capabilities. This ensures that the responsibility for handling any potential losses or issues associated with independent channels is clearly defined.
 pub(super) struct SshTerminalOwner {
     pub peer: Arc<RusshPeer>,
     pub agent_grant: Option<Arc<AgentGrant>>,
 }
 
-/// 把一次 SSH PTY channel 的 bytes 和退出消息通过有界队列送给终端会话。
+/// Send the bytes of a SSH PTY session and exit messages to the terminal session via a bounded queue.
 ///
-/// 默认交互 shell 通过 exec channel 启动，确保启动脚本和 cwd 不进入可能尚处于 canonical
-/// 模式的 PTY stdin；只有服务端确认 exec request 后才公开 integration 启动状态。
-/// channel reader、writer adapter 与 control 共享同一个终止 proof，避免在 session manager 引入 SSH 特例。
+/// The default interactive shell is launched via the exec channel. This ensures that the startup
+/// script and current working directory do not interact with the PTY stdin, which may still be in
+/// canonical mode. The status of the integration process is only made available after the server
+/// confirms the exec request. Both the channel reader and writer adapters share the same
+/// termination proof, thereby avoiding the need for special handling related to SSH protocols
+/// within the session manager.
 ///
 /// @author kongweiguang
 pub(super) async fn make_ssh_terminal_transport(
@@ -474,7 +477,7 @@ pub(super) async fn make_ssh_terminal_transport(
         .with_shell_editing_nonce(shell_editing_nonce))
 }
 
-/// 把已结束的 exact SSH channel 的 shutdown 收口为幂等成功，同时保留普通写入的真实错误。
+/// Successfully shut down the ended exact SSH channel as an idempotent operation, while retaining the actual errors from normal writes.
 ///
 /// @author kongweiguang
 struct SshChannelWriter<W> {
@@ -486,7 +489,7 @@ impl<W> AsyncWrite for SshChannelWriter<W>
 where
     W: AsyncWrite + Unpin,
 {
-    /// 写入仍完整交给 russh；channel end proof 只影响 shutdown，不伪装可写或重放输入。
+    /// The written data is still fully transferred to russh. Channel end protection only affects the shutdown process; it does not attempt to disguise the fact that the data can be written to or replayed.
     ///
     /// @author kongweiguang
     fn poll_write(
@@ -497,14 +500,14 @@ where
         Pin::new(&mut self.get_mut().inner).poll_write(cx, buffer)
     }
 
-    /// flush 保持底层 channel 语义；只有写半部收口可由 exact channel end proof 短路。
+    /// “Flush” preserves the semantics of the underlying channels. Only during write operations can the exact channel end be proven to be valid through short-circuiting.
     ///
     /// @author kongweiguang
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.get_mut().inner).poll_flush(cx)
     }
 
-    /// 已确认对端结束后不再向死 channel 发送 EOF；无证明时照常向 russh 传播失败。
+    /// It has been confirmed that no more EOF signals will be sent to the dead channel after the other party has completed their operations. In the absence of any proof, failure to send the EOF signal will still be reported to russh.
     ///
     /// @author kongweiguang
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -516,7 +519,7 @@ where
     }
 }
 
-/// 为 Russh channel request 的写入也设上界，防止共享 SSH 发送队列阻塞创建流程。
+/// A upper limit has also been set for the writes related to the Russh channel requests, afin to prevent the shared SSH sending queue from becoming overwhelmed during the creation process.
 async fn send_channel_request(
     request: impl std::future::Future<Output = Result<(), russh::Error>>,
     timeout: Duration,
@@ -529,7 +532,7 @@ async fn send_channel_request(
     }
 }
 
-/// 等待 SSH channel request 的真实确认，并暂存早于确认到达的输出以保持字节顺序。
+/// Wait for the actual confirmation of the SSH channel request. Save any outputs that arrive before the confirmation is received, to maintain the byte order.
 async fn await_channel_request_reply(
     channel: &mut russh::Channel<Msg>,
     buffered: &mut VecDeque<ChannelMsg>,
@@ -580,7 +583,7 @@ async fn await_channel_request_reply(
     }
 }
 
-/// 检查 raw command 与结构化程序启动字段是否互斥，避免解释器语义含糊。
+/// Check whether the raw command and the structured program startup fields are mutually exclusive, to avoid ambiguity in the interpreter’s semantics.
 fn validate_terminal_command(request: &TerminalOpenRequest) -> AppResult<()> {
     if request.command.is_some() && (request.program.is_some() || !request.args.is_empty()) {
         return Err(AppError::invalid(
@@ -600,7 +603,7 @@ fn validate_terminal_command(request: &TerminalOpenRequest) -> AppResult<()> {
     Ok(())
 }
 
-/// 把编码错误映射成不含用户命令和路径的稳定应用错误。
+/// Map encoding errors to stable application errors that do not involve user commands or paths.
 fn exec_encoding_error(error: super::exec::ExecEncodingError) -> AppError {
     match error {
         super::exec::ExecEncodingError::UnknownShellDialect => {
@@ -615,7 +618,7 @@ fn exec_encoding_error(error: super::exec::ExecEncodingError) -> AppError {
     }
 }
 
-/// 描述读泵结束的来源，使本地收尾与远端异常断线保持不同错误分类。
+/// Describe the sources of cleanup completion, ensuring that local cleanup is classified differently from remote connection failures.
 #[derive(Clone, Copy, Debug)]
 enum SshPtyReaderEnd {
     Cancelled,
@@ -624,14 +627,14 @@ enum SshPtyReaderEnd {
     RemoteTransportEnded,
 }
 
-/// 将远端 PTY 关闭原因保留为内部 typed source，供内部诊断而不污染稳定错误文案。
+/// Preserves the remote PTY close reason as an internal typed source for diagnostics without polluting stable error messages.
 #[derive(Debug)]
 struct SshPtyDisconnectSource {
     kind: SshPtyReaderEnd,
 }
 
 impl std::fmt::Display for SshPtyDisconnectSource {
-    /// 错误链只描述 channel 结束类别，不包含主机、命令或认证数据。
+    /// The error chain only describes the end category of the channel, and does not include any information about the host, commands, or authentication data.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -647,7 +650,7 @@ impl std::fmt::Display for SshPtyDisconnectSource {
 
 impl std::error::Error for SshPtyDisconnectSource {}
 
-/// 只有本地关闭后确证 channel 结束才返回未知退出状态；取消和非预期断线仍保留错误语义。
+/// Only after the local cancellation confirms that the channel has ended will an unknown exit status be returned. Canceling and unexpected disconnections still retain the error semantics.
 ///
 /// @author kongweiguang
 fn ssh_terminal_reader_end_result(
@@ -680,11 +683,11 @@ fn ssh_terminal_reader_end_result(
     })
 }
 
-/// 读泵被取消、panic 或自然结束都必须撤销其 PTY 授权，不能依赖普通退出分支。
+/// If the read pump is canceled, panics, or ends naturally, its PTY authorization must be revoked. It cannot rely on normal exit branches.
 struct AgentReaderGrantGuard(Option<Arc<AgentGrant>>);
 
 impl AgentReaderGrantGuard {
-    /// 同步撤销准入；异步回收仍由终端控制器和连接 owner 等待。
+    /// Synchronous cancellation of admission; asynchronous reclaiming is still awaited by the terminal controller and connected owners.
     fn revoke(&self) {
         if let Some(grant) = &self.0 {
             grant.revoke();
@@ -693,13 +696,13 @@ impl AgentReaderGrantGuard {
 }
 
 impl Drop for AgentReaderGrantGuard {
-    /// Future 在首次 poll 前或执行期间被丢弃时也执行同一撤销路径。
+    /// When Future is discarded before the first poll or during execution, the same cancellation process still applies.
     fn drop(&mut self) {
         self.revoke();
     }
 }
 
-/// 单个 PTY 读泵的有界通道与退出、取消、关闭状态，作为一个任务上下文交接。
+/// The bounded channel of a single PTY reader pump, including its exit, cancel, and close states, is transferred as part of the task context.
 ///
 /// @author kongweiguang
 struct SshTerminalReaderContext {
@@ -714,9 +717,10 @@ struct SshTerminalReaderContext {
     initial_messages: VecDeque<ChannelMsg>,
 }
 
-/// 用 channel 消息构造 PTY 读泵；队列满时暂停消费 SSH 窗口以实现端到端背压。
-/// 将任务上下文整体移入后台读取任务；只有真实的 Channel Close/transport end 才发布精确收尾证明，
-/// ExitStatus/ExitSignal 仍单独保留为退出结果。
+/// Use channel messages to construct a PTY read pump; pause consumption in the SSH window when the
+/// queue is full to achieve end-to-end backpressure. Move the entire task context to the background
+/// for processing; only when a real Channel Close/transport end occurs will an accurate cleanup be
+/// issued. ExitStatus/ExitSignal are still retained as exit results.
 ///
 /// @author kongweiguang
 fn spawn_ssh_terminal_reader(
@@ -810,7 +814,7 @@ fn spawn_ssh_terminal_reader(
     })
 }
 
-/// 以异步读取接口消费有界 PTY 消息队列，不把终端输出缓存到无界集合。
+/// Consume bounded PTY messages through asynchronous reading interfaces, without caching terminal outputs in an unbounded collection.
 struct SshChannelReader {
     receiver: mpsc::Receiver<Vec<u8>>,
     current: Vec<u8>,
@@ -818,7 +822,7 @@ struct SshChannelReader {
 }
 
 impl AsyncRead for SshChannelReader {
-    /// 将最多填满当前 ReadBuf 的字节复制到终端 engine，未消费部分保留供下次 poll。
+    /// Copy the maximum number of bytes that can fit into the current ReadBuf to the destination engine. Any unconsumed bytes will be reserved for future use during subsequent polls.
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -846,7 +850,7 @@ impl AsyncRead for SshChannelReader {
     }
 }
 
-/// PTY 控制面只操作当前 channel；关闭它不会断开复用的 SSH parent connection。
+/// The PTY control plane only operates on the current channel. Disabling it does not disconnect the shared SSH connection.
 struct SshSessionTransportControl {
     write_half: Arc<ChannelWriteHalf<Msg>>,
     exit_receiver: Mutex<watch::Receiver<Option<AppResult<SessionExitStatus>>>>,
@@ -860,7 +864,7 @@ struct SshSessionTransportControl {
 }
 
 impl SshSessionTransportControl {
-    /// PTY 通道仍独立确认远端结束并 join 原读泵，超时后保留句柄供重试。
+    /// ThePTY channel still independently confirms the end of the remote process and rejoins the original reader pump. If a timeout occurs, the handle is retained for retrying.
     async fn close_channel_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.local_close_requested.store(true, Ordering::Release);
         if tokio::time::Instant::now() >= deadline {
@@ -919,7 +923,7 @@ impl SshSessionTransportControl {
 }
 
 impl Drop for SshSessionTransportControl {
-    /// 控制器丢弃时同步撤销 PTY 授权，连接 owner 继续持有未完成的转发任务。
+    /// When the controller is discarded, the synchronization of PTY authorization is revoked. The connection owner still retains the unfinished forwarding tasks.
     fn drop(&mut self) {
         if let Some(grant) = &self.agent_grant {
             grant.revoke();
@@ -929,7 +933,7 @@ impl Drop for SshSessionTransportControl {
 
 #[async_trait]
 impl SessionTransportControl for SshSessionTransportControl {
-    /// 把终端网格变化发送给远端 PTY，像素尺寸允许为零。
+    /// Send changes to the terminal grid to the remote PTY. The pixel size can be zero if desired.
     async fn resize(&self, size: TerminalSize) -> AppResult<()> {
         self.write_half
             .window_change(
@@ -942,7 +946,7 @@ impl SessionTransportControl for SshSessionTransportControl {
             .map_err(|error| russh_error("SSH PTY resize 失败", error))
     }
 
-    /// 同时等待 PTY 通道和本次授权的转发批次，二者使用调用方同一绝对期限。
+    /// Simultaneously wait for the PTY channel and the forwarding batch of this authorization. Both have the same absolute duration as the caller.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -963,7 +967,7 @@ impl SessionTransportControl for SshSessionTransportControl {
         }
     }
 
-    /// 返回真实退出状态或 reader 已判定的断线/取消错误，不伪造退出码。
+    /// Return to the actual exit status or the disconnect/cancel error determined by the reader. Do not forge the exit code.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -981,7 +985,7 @@ impl SessionTransportControl for SshSessionTransportControl {
     }
 }
 
-/// 只在 SSH channel writer 确认接受 Close 后置位，deadline 超时允许安全重试同一操作。
+/// It will only be set to the Close state after the SSH channel writer confirms acceptance. If the deadline is exceeded, a safe retry of the same operation is allowed.
 async fn close_ssh_channel_writer_until(
     writer: &ChannelWriteHalf<Msg>,
     close_sent: &Mutex<bool>,

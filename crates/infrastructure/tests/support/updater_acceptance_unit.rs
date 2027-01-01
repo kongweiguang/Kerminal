@@ -1,4 +1,4 @@
-//! updater 的本机 acceptance：真实 SDK manifest、HTTPS 下载验签和平台实际安装目标。
+//! Updater's local validation criteria: actual SDK manifest files, HTTPS-based signature verification during download, and actual installation requirements on the platform.
 //!
 //! @author kongweiguang
 
@@ -39,12 +39,12 @@ const TEST_SIGNATURE: &str = concat!(
     "yuKKvfxMbqoUBJVT947R97M3qRRZLH7Tz2MOdk6AvpTmrVA1I8hPcxu+ZF8rlCP74HyfsvEs4pzq2KFeZA3UAg=="
 );
 
-/// 固定测试包是签名后的 tar.gz，保持验签覆盖压缩数据而不是解压结果。
+/// The fixed-test package is a signed tar.gz file. The signature mechanism ensures that the compressed data remains intact, rather than being decompressed first.
 fn test_artifact() -> Vec<u8> {
     STANDARD.decode("H4sIAAAAAAAC/+3NOwrCQBDG8dl4kZwgbMzDTjaFQiCXSBG0EaK7gp0ePctWogEfYCD4/zXz4GPGddYlVd/Xh3bXyW9ob1UUoXqPVed3fdinOluWEmuZwNm69uTfy3+6bpptpJRUdRTmhaxFjeTMU29Gc5/a26N9J3f78v7lBQEAAAAAAAAAAAAAAACAmRoAFhdIFAAoAAA=").expect("decode signed AppImage archive")
 }
 
-/// 分离原始 AppImage 与带签名归档，防止回归时再次把压缩包写入目标。
+/// Separate the original AppImage from the signed archive to prevent re-inserting the compressed package into the target during regression.
 #[cfg(target_os = "linux")]
 fn expected_appimage() -> Vec<u8> {
     let mut bytes = vec![0_u8; 256];
@@ -63,7 +63,7 @@ fn expected_appimage() -> Vec<u8> {
     bytes
 }
 
-/// 复用 SDK 公开 target 键改写冻结 manifest，避免为测试扩大 metadata 私有 API。
+/// By reusing the SDK, it’s possible to modify the frozen manifest by using the target key. This prevents the need to expand the private metadata for testing purposes.
 fn local_sdk_manifest(artifact_url: &Url, signature: &str) -> Vec<u8> {
     let fixture = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -83,12 +83,12 @@ fn local_sdk_manifest(artifact_url: &Url, signature: &str) -> Vec<u8> {
     serde_json::to_vec(&manifest).expect("encode SDK-compatible local manifest")
 }
 
-/// 在隔离 loopback HTTPS listener 上响应 SDK metadata 和制品请求。
+/// Responding to SDK metadata and artifact requests while isolating the loopback HTTPS listener.
 async fn local_feed_server(artifact: Vec<u8>) -> (Url, JoinHandle<()>) {
     local_feed_server_with_signature(artifact, TEST_SIGNATURE).await
 }
 
-/// 允许固定异常样本使用独立测试签名，仍走完整 HTTPS 和验签路径。
+/// It is allowed for fixed abnormal samples to use independent test signatures, while still following the entire HTTPS and signature verification process.
 async fn local_feed_server_with_signature(
     artifact: Vec<u8>,
     signature: &str,
@@ -118,7 +118,7 @@ async fn local_feed_server_with_signature(
     (tls::https_url(address, "/feed.json"), server)
 }
 
-/// 按路径返回 SDK feed 或 Minisign 已签名制品，不记录请求头或外部身份数据。
+/// Return the SDK feed or signed products of Minisign along with the specified path. No request headers or external identity data will be recorded.
 async fn serve_local_request(stream: TlsStream<TcpStream>, manifest: &[u8], artifact: &[u8]) {
     let mut reader = BufReader::new(stream);
     let mut request_line = String::new();
@@ -152,12 +152,12 @@ async fn serve_local_request(stream: TlsStream<TcpStream>, manifest: &[u8], arti
     let _ = stream.flush().await;
 }
 
-/// 测试 feed 保留生产 HTTPS 和验签策略，只注入隔离公钥和端点。
+/// The test feed retains the production HTTPS and signature verification policies. Only the isolated public key and endpoints are injected into the feed.
 fn local_settings(feed_url: Url) -> UpdaterSettings {
     local_settings_with_key(feed_url, TEST_PUBLIC_KEY)
 }
 
-/// 测试密钥仅用于隔离 feed，不能改变生产信任根。
+/// The test key is used solely for isolating the feed, and cannot be used to alter the production trust root.
 fn local_settings_with_key(feed_url: Url, key: &str) -> UpdaterSettings {
     let test_public_key = STANDARD.encode(format!(
         "untrusted comment: isolated updater acceptance key\n{key}"
@@ -172,7 +172,7 @@ fn local_settings_with_key(feed_url: Url, key: &str) -> UpdaterSettings {
     .expect("construct strict HTTPS updater settings")
 }
 
-/// 即使包签名有效，非 AppImage 内容也必须在替换目标前被拒绝。
+/// Even if the package signature is valid, any parts of the package that aren’t part of the AppImage must be rejected before they can be replaced in the target.
 #[cfg(target_os = "linux")]
 #[test]
 fn signed_invalid_appimage_preserves_target() {
@@ -198,7 +198,7 @@ fn signed_invalid_appimage_preserves_target() {
     );
 }
 
-/// 旧公开验签样本内容为 test，确认签名通过后才由格式校验拒绝。
+/// The content of the old public signature verification sample is “test”. Only after the signature is confirmed to be valid will the format validation process be completed.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn signed_invalid_appimage_child() {
@@ -246,7 +246,7 @@ async fn signed_invalid_appimage_child() {
     server.await.expect("join fixture server");
 }
 
-/// 启动后仍存在的损坏收据不能拦住最新签名包，同会话重复下载仍由句柄保护。
+/// Damaged receipts that still exist after the session start cannot be prevented from being used in the latest signed package. Repeated downloads within the same session are still protected by the handle.
 #[tokio::test]
 async fn latest_signed_download_ignores_previous_receipt() {
     let root = tempfile::tempdir().expect("create isolated recovery root");
@@ -310,7 +310,7 @@ async fn latest_signed_download_ignores_previous_receipt() {
     server.await.expect("join local HTTPS feed");
 }
 
-/// 以真实 APPIMAGE 环境变量在子进程验证平台探测和安装路径，不修改测试进程环境。
+/// Use the actual APPIMAGE environment variables to determine the installation path during the sub-process verification. Do not modify the environment of the testing process.
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_appimage_upgrade_uses_real_runtime_path_in_subprocess() {
@@ -343,7 +343,7 @@ fn linux_appimage_upgrade_uses_real_runtime_path_in_subprocess() {
     }
 }
 
-/// 子进程使用正常 runtime 检测与同一 HTTPS/验签路径，测试数据全部留在父测临时目录。
+/// The child process uses the normal runtime to detect connections to the same HTTPS/signature verification paths. All test data is stored in the parent process’s temporary directory.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn linux_appimage_install_child() {
@@ -440,7 +440,7 @@ async fn linux_appimage_install_child() {
         "successful cleanup must not scan history"
     );
 }
-/// 在隔离子进程验证 SDK 返回后宿主可有序退出，且 inert installer 只在子进程退出后启动。
+/// After the host verifies the return of the SDK, it can exit in an orderly manner. Additionally, the inert installer is only launched after the child process exits.
 #[cfg(windows)]
 #[test]
 fn windows_sdk_install_waits_for_child_exit_before_launching_installer() {
@@ -481,8 +481,11 @@ fn windows_sdk_install_waits_for_child_exit_before_launching_installer() {
         .spawn()
         .expect("start isolated SDK child test");
 
-    // 子进程在收到放行前不能退出；这段时间内出现安装器回执就能确定等待逻辑失效，
-    // 不必依赖父测与 PowerShell 的调度时序。所有等待均有独立 deadline。
+    // Subprocesses cannot exit until they receive an indication that permission to proceed has been
+    // granted. If there are any response messages from the installer during this period, it
+    // indicates that the waiting logic has failed. There is no need to rely on the scheduling
+    // sequence of the parent process or PowerShell commands. All waiting processes have their own
+    // separate deadlines.
     let deadline = Instant::now() + CHILD_DEADLINE;
     let mut returned_at = None;
     let mut exit_approved = false;
@@ -538,7 +541,7 @@ fn windows_sdk_install_waits_for_child_exit_before_launching_installer() {
         b"sdk-returned-ok"
     );
 
-    // SDK 的父进程等待上限为 15s，因此回执等待必须留出完整的启动和调度预算。
+    // The maximum waiting time for the parent process of the SDK is 15 seconds. Therefore, sufficient time must be allocated for both initialization and scheduling processes during the backoff period.
     let installer_deadline = Instant::now() + INSTALLER_DEADLINE;
     let args = loop {
         match std::fs::read_to_string(&install_started_marker) {
@@ -558,9 +561,9 @@ fn windows_sdk_install_waits_for_child_exit_before_launching_installer() {
     assert_eq!(args.lines().collect::<Vec<_>>(), ["/P", "/R"]);
 }
 
-/// 子进程只在父测设置隔离路径后运行；SDK 返回 Ok 后留标记、睡眠，再等待父测放行退出。
+/// The child process only runs after the parent process has set up the isolation path. After the SDK returns a “Ok” response, the child process remains active for a while, then sleeps until it is allowed to exit by the parent process.
 ///
-/// 夹具只覆盖需要验证的 Passive 安装选项，其余 SDK 配置保留默认，避免耦合无关字段。
+/// The fixture only covers the Passive installation options that need to be verified. All other SDK settings remain at their default values to avoid coupling with irrelevant fields.
 #[cfg(windows)]
 #[test]
 fn windows_sdk_install_exit_child() {
@@ -638,7 +641,7 @@ fn windows_sdk_install_exit_child() {
         .expect("record that the SDK returned Ok(())");
     std::thread::sleep(Duration::from_millis(300));
 
-    // 父测确认安装器尚未启动后才创建此文件；超时兜底避免孤儿子进程永久挂起。
+    // The file is created only after the installer has been confirmed to have not started yet. The fallback mechanism is used to prevent orphan processes from becoming permanently stuck due to timeouts.
     let approval_deadline = Instant::now() + Duration::from_secs(30);
     while !child_exit_approval.exists() {
         if Instant::now() >= approval_deadline {
@@ -648,7 +651,7 @@ fn windows_sdk_install_exit_child() {
     }
 }
 
-/// 由当前 Windows Rust 工具链生成无副作用 installer stub，子进程不会修改安装目录或注册表。
+/// The installer stub is generated using the current Windows Rust toolchain. The sub-process does not modify the installation directory or registry settings.
 #[cfg(windows)]
 fn compile_noop_windows_installer(root: &std::path::Path) -> PathBuf {
     use std::process::Command;

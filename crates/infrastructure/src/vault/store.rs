@@ -1,4 +1,4 @@
-//! Credential vault repository 与连接 resolver adapter。
+//! Credential vault repository and connection resolver adapter.
 //!
 //! @author kongweiguang
 
@@ -28,11 +28,11 @@ use super::{
     transaction::{self, PairUpdate, read_pair},
 };
 
-/// 故意限制单条凭据大小，避免损坏调用把无界内容交给加密和文件存储。
+/// It is necessary to intentionally limit the size of individual credentials to prevent damage to data. Unbounded content should be stored using encryption or cloud storage solutions.
 const MAX_SECRET_BYTES: usize = 4 * 1024 * 1024;
 
 impl super::VaultStore {
-    /// 加密并持久化 secret；首条凭据仅在空工作区生成 key/vault pair。
+    /// Encrypt and persist the secret; the first credential generates a key/vault pair only in an empty workspace.
     pub(super) fn save_sync(
         &self,
         reference: CredentialReference,
@@ -101,8 +101,10 @@ impl super::VaultStore {
         Ok(metadata)
     }
 
-    /// 仅按 vault 条目判断引用是否存在，不要求本机 key；缺 key 时仍要区分已保存密文与未保存。
-    /// 实际解密继续由 resolve fail closed。
+    /// It only checks whether there are any references based on the vault entries, and does not
+    /// require the use of local keys. If no keys are available, it still needs to distinguish
+    /// between ciphertexts that have been saved and those that have not been saved. The actual
+    /// decryption process is handled by resolve fail closed.
     ///
     /// @author kongweiguang
     pub(super) fn contains_sync(&self, reference: &CredentialRef) -> Result<bool, VaultError> {
@@ -123,7 +125,7 @@ impl super::VaultStore {
             .any(|entry| entry.id == reference.as_str()))
     }
 
-    /// 独立入口先取得共享锁，避免与配置和其他 Vault 事务交错。
+    /// The independent transaction should obtain a shared lock first, to prevent interference with other transactions or configurations related to the vault.
     ///
     /// @author kongweiguang
     pub(super) fn remove_sync(&self, reference: &CredentialRef) -> Result<bool, VaultError> {
@@ -134,7 +136,7 @@ impl super::VaultStore {
         self.remove_with_storage_lock(&guard, reference)
     }
 
-    /// 调用方已持有同根共享锁；复用 Vault 日志恢复和原子提交，避免嵌套锁。
+    /// The caller already holds a shared lock of the same type. Reusing Vault log recovery and atomic commits helps avoid nested locks.
     ///
     /// @author kongweiguang
     pub(crate) fn remove_with_storage_lock(
@@ -167,7 +169,7 @@ impl super::VaultStore {
         Ok(true)
     }
 
-    /// 解密单条凭据并按材料类型转换为受 zeroize 保护的运行时凭据。
+    /// Decrypt each credential individually and convert them into runtime credentials protected by zeroize, based on the type of credential.
     pub(super) fn resolve_sync(
         &self,
         reference: &CredentialRef,
@@ -193,7 +195,7 @@ impl super::VaultStore {
             .ok_or(VaultError::MissingEntry)?;
         let parsed_reference =
             CredentialReference::parse(reference.clone()).map_err(|_| VaultError::InvalidData)?;
-        // 旧版本把 `kind` 当描述标签使用（例如 ssh-password），不保证与 ref 的协议段相同。
+        // In earlier versions, `kind` was used as a description tag (e.g., ssh-password). However, it is not guaranteed that this value will match the protocol segment used in the reference implementation.
         let plaintext = format::decrypt(&key, entry, reference.as_str().as_bytes())?;
         match parsed_reference.material() {
             CredentialMaterial::Password => Ok(ResolvedCredential::Password(
@@ -209,7 +211,7 @@ impl super::VaultStore {
 
 #[async_trait]
 impl CredentialVaultRepository for super::VaultStore {
-    /// 将 CPU/磁盘加密工作放入阻塞池，避免 UI 或 MCP Tokio executor 被同步文件操作阻塞。
+    /// Place CPU/disk encryption tasks in the blocking pool, to prevent the UI or MCP Tokio executors from being blocked by file operations.
     async fn save(
         &self,
         reference: CredentialReference,
@@ -222,7 +224,7 @@ impl CredentialVaultRepository for super::VaultStore {
             .map_err(|source| to_app_error("保存凭据失败", source))
     }
 
-    /// 只读取加密索引并在阻塞池执行，不将 ciphertext 或引用写入日志。
+    /// Only the encrypted indexes are read and executed in the blocking pool. The ciphertext or references are not written to the log.
     async fn contains(&self, reference: &CredentialRef) -> AppResult<bool> {
         let store = self.clone();
         let reference = reference.clone();
@@ -232,7 +234,7 @@ impl CredentialVaultRepository for super::VaultStore {
             .map_err(|source| to_app_error("检查凭据状态失败", source))
     }
 
-    /// 在 host CAS 成功后原子清理旧 ref，缺失项按幂等结果返回 false。
+    /// After the host CAS is successful, the old refs are cleared atomically. Missing items are returned as false based on the idempotent result.
     async fn remove(&self, reference: &CredentialRef) -> AppResult<bool> {
         let store = self.clone();
         let reference = reference.clone();
@@ -245,7 +247,7 @@ impl CredentialVaultRepository for super::VaultStore {
 
 #[async_trait]
 impl CredentialResolver for super::VaultStore {
-    /// 仅在连接调用时解密引用，并在返回或取消后清除临时 plaintext buffer。
+    /// The reference is decrypted only during the connection call, and the temporary plaintext buffer is cleared after it is returned or canceled.
     async fn resolve(
         &self,
         reference: &CredentialRef,
@@ -267,13 +269,13 @@ impl CredentialResolver for super::VaultStore {
     }
 }
 
-/// 解析已验证的 key TOML UTF-8 文本，错误不回显源内容。
+/// Parsed the verified key in TOML UTF-8 format. If there are any errors, the source content will not be displayed.
 pub(super) fn parse_key_bytes(source: &[u8]) -> Result<VaultKeyFile, VaultError> {
     let source = str::from_utf8(source).map_err(|_| VaultError::InvalidData)?;
     format::parse_key(source)
 }
 
-/// 将可选 vault 字节解码为 schema 1 内容，缺文件按空 vault 处理。
+/// Decode the optional vault bytes into schema 1 format. Files that do not meet the requirements will be treated as empty vaults.
 pub(super) fn parse_vault_bytes(source: Option<&[u8]>) -> Result<VaultFile, VaultError> {
     match source {
         Some(source) => {
@@ -287,7 +289,7 @@ pub(super) fn parse_vault_bytes(source: Option<&[u8]>) -> Result<VaultFile, Vaul
     }
 }
 
-/// 把解密后密码/passphrase 转为新的 Zeroizing 字符串，避免普通字符串长期留存。
+/// Convert the decrypted password/passphrase into a new Zeroizing string, to prevent ordinary strings from remaining in the system for an extended period.
 fn secret_bytes_to_string(bytes: &[u8]) -> Result<Zeroizing<String>, VaultError> {
     let text = str::from_utf8(bytes).map_err(|_| VaultError::InvalidData)?;
     Ok(Zeroizing::new(text.to_owned()))

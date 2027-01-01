@@ -1,4 +1,4 @@
-//! command.sqlite v3 片段收藏、幂等回执与清理契约。
+//! command.sqlite v3 segment storage, idempotent receipts, and contract cleanup.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use kerminal_infrastructure::{
 struct TemporaryDatabase(PathBuf);
 
 impl TemporaryDatabase {
-    /// 每项测试使用独立 command.sqlite，避免读取或改写用户真实配置。
+    /// Each test uses a separate command.sqlite file, thereby avoiding the risk of reading or modifying user-defined configurations.
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!(
             "kerminal-snippet-preferences-{}",
@@ -31,7 +31,7 @@ impl TemporaryDatabase {
         Self(root)
     }
 
-    /// 初始化真实 v3 SQLite adapter，供集成测试验证 SQL 和 application port。
+    /// Initialized the real v3 SQLite adapter, ready for integration testing to verify SQL statements and application functionality.
     fn repository(&self) -> SqliteCommandHistoryRepository {
         SqliteCommandHistoryRepository::open(StorageCoordinator::new(self.0.clone()))
             .expect("初始化隔离 command.sqlite")
@@ -39,13 +39,13 @@ impl TemporaryDatabase {
 }
 
 impl Drop for TemporaryDatabase {
-    /// 仅删除当前测试创建的临时根目录。
+    /// Only the temporary root directory created during the current test is deleted.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 真实回执按来源和 ID 幂等累计，复用 receipt 不会多加一次用量。
+/// The actual receipts are idempotent by source and ID. Reusing receipts does not result in an additional usage charge.
 #[tokio::test]
 async fn usage_receipt_is_idempotent_and_origin_scoped() {
     let temporary = TemporaryDatabase::new();
@@ -101,7 +101,7 @@ async fn usage_receipt_is_idempotent_and_origin_scoped() {
     assert!(matches!(conflicting_retry, Err(AppError::Conflict { .. })));
 }
 
-/// 清理在同一数据库事务中移除回执、清零用量，并完整保留收藏行。
+/// This operation involves removing acknowledgments from the same database transaction, clearing usage metrics, while still retaining all the entries that were previously saved.
 #[tokio::test]
 async fn clear_usage_preserves_favorites_and_resets_statistics() {
     let temporary = TemporaryDatabase::new();
@@ -135,7 +135,7 @@ async fn clear_usage_preserves_favorites_and_resets_statistics() {
     assert_eq!(preference.last_used_at_unix_ms, None);
 }
 
-/// 未来 schema 的历史数据库仍让偏好入口可见 unavailable，不创建空表或覆盖版本。
+/// In the future, the historical databases associated with the schema will continue to remain inaccessible. No empty tables will be created, and no versions will be overwritten.
 #[tokio::test]
 async fn future_database_schema_is_reported_without_preference_fallback() {
     let temporary = TemporaryDatabase::new();
@@ -170,7 +170,7 @@ async fn future_database_schema_is_reported_without_preference_fallback() {
     assert_eq!(version, 88);
 }
 
-/// 构造包含来源的复合身份，防止用户行覆盖同 ID 的内置偏好。
+/// Create composite identities that include the source of information, thereby preventing users from overriding the built-in preferences associated with a given ID.
 fn key(origin: SnippetCatalogOrigin, snippet_id: &str) -> SnippetPreferenceKey {
     SnippetPreferenceKey {
         origin,

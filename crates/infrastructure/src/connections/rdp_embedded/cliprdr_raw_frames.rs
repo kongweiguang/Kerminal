@@ -1,4 +1,4 @@
-//! 缓存待校验的剪贴板分片，拒绝时只向 IronRDP 投递协议失败响应。
+//! Cache the clipboard slices that need verification. In case of rejection, only a failure response will be sent to IronRDP.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use crate::platform::rdp_clipboard::image::MAX_IMAGE_BYTES;
 
 const MAX_FRAGMENTS: usize = 16_384;
 
-/// 保留原始 MCS 帧的顺序；拒绝只替换当前完整文件列表响应。
+/// Maintain the original order of the MCS frames; only replacing the entire file list at once is allowed.
 pub enum RawFrameDecision {
     Pending,
     Forward {
@@ -27,7 +27,7 @@ pub enum RawFrameDecision {
     },
 }
 
-/// 对所有剪贴板 PDU 有界重组，直到确认请求类型才放行上游。
+/// All clipboard PDUs are subject to bounded recombination. Only after confirming the request type can the upstream data be released.
 #[derive(Default)]
 pub struct RawClipboardGate {
     frames: Vec<Vec<u8>>,
@@ -42,17 +42,17 @@ pub struct RawClipboardGate {
 }
 
 impl RawClipboardGate {
-    /// 已开始的分片必须持续由同一门禁处理，即使期间剪贴板代次发生变化。
+    /// The started shards must continue to be processed by the same gate, even if the clipboard generation changes during the process.
     pub fn is_buffering(&self) -> bool {
         self.expected.is_some()
     }
 
-    /// 单条未分片消息也先检查；其他消息完整释放后继续按原顺序交给上游。
+    /// Even unfragmented messages are checked first. After all other messages are fully released, they are then sent to the upstream system in their original order.
     pub fn push(&mut self, frame: Vec<u8>, expecting_file: bool) -> AppResult<RawFrameDecision> {
         self.push_inner(frame, expecting_file, None)
     }
 
-    /// 已识别的超大文件块只保留 stream ID，后续分片被丢弃并转换为该流的失败响应。
+    /// For identified oversized file blocks, only the stream ID is retained. All subsequent fragments are discarded and converted into failure responses for that stream.
     pub fn push_oversized_content(
         &mut self,
         frame: Vec<u8>,
@@ -61,7 +61,7 @@ impl RawClipboardGate {
         self.push_inner(frame, true, Some(stream_id))
     }
 
-    /// 分片期间保留最初失败类型，不能因剪贴板代次变化而误回复另一请求。
+    /// During the sharding process, the initial failure type should be retained. This ensures that changes in the clipboard generation do not lead to incorrect responses for other requests.
     fn push_inner(
         &mut self,
         frame: Vec<u8>,
@@ -150,7 +150,7 @@ impl RawClipboardGate {
     }
 }
 
-/// 构造同一通道的格式或文件流失败 PDU，不向上游交付不安全数据。
+/// Failed to construct the format or file stream for the same channel. Unsafe data is not delivered upstream.
 fn failure_frame(initiator: u16, channel: u16, stream_id: Option<u32>) -> AppResult<Vec<u8>> {
     let response = match stream_id {
         Some(stream_id) => {
@@ -176,7 +176,7 @@ fn failure_frame(initiator: u16, channel: u16, stream_id: Option<u32>) -> AppRes
     .map_err(|error| AppError::infrastructure_with_source("编码 RDP 剪贴板通道帧失败", error))
 }
 
-/// 协议帧错误只公开固定上下文，不暴露远端文件名。
+/// Protocol frame errors only reveal the fixed context, without disclosing the names of remote files.
 fn invalid() -> AppError {
     AppError::invalid("RDP 剪贴板分片无效或过大")
 }

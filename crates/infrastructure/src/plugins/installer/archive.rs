@@ -1,4 +1,4 @@
-//! 只接受受限 gzip tar 条目；不调用 tar 的自动解包。
+//! Only restricted versions of gzip and tar formats are accepted; automatic unpacking of tar files is not performed.
 //! @author kongweiguang
 
 use flate2::read::MultiGzDecoder;
@@ -17,11 +17,13 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_STREAM_BYTES: u64 = MAX_PACKAGE_BYTES + 32 * 1024 * 1024;
 
-/// 解压读取途中被取消的标记错误；只作类型标记，公开文案由 AppError 层统一给出。
+/// An error occurred during the decompression and reading process; the mark for cancellation was set. Only type marks are provided, and the public description is uniformly given by the AppError layer.
 ///
-/// 故意不使用 `ErrorKind::Interrupted`：`read_exact` 会把 Interrupted 当瞬时错误
-/// 吞掉并重试，取消会被静默吞掉；固定 Other 类别加独立标记类型可以穿透解码器、
-/// tar 和 read_exact 的重试逻辑，再由映射层按类型精确还原为 AppError::Cancelled。
+/// If `ErrorKind::Interrupted` is deliberately not used, `read_exact` will treat the interruption
+/// as a transient error and retry the operation. Cancellations will be silently ignored. Fixed
+/// Other category with independent marker types can bypass the retry logic of decoders, tar, and
+/// read_exact. The mapping layer then accurately restores the error to AppError::Cancelled based on
+/// the type.
 #[derive(Debug)]
 struct CancelledRead;
 
@@ -32,7 +34,7 @@ impl std::fmt::Display for CancelledRead {
 }
 impl std::error::Error for CancelledRead {}
 
-/// 压缩输入预算耗尽的标记错误，携带已读字节数供测试与诊断核对真实读取上限。
+/// Error in marking the compressed input budget as exhausted. The number of bytes read should be used for testing and diagnosing purposes to determine the actual maximum reading capacity.
 #[derive(Debug)]
 struct InputBudgetExceeded {
     counted: u64,
@@ -49,15 +51,15 @@ impl std::fmt::Display for InputBudgetExceeded {
 }
 impl std::error::Error for InputBudgetExceeded {}
 
-/// 解压全程逐块核对的可信 size/SHA-256，数值必须来自签名目录等可信来源。
+/// The extracted files must be checked for their validity by comparing the file sizes with the corresponding SHA-256 hashes. These values should come from trusted sources, such as the signature directory.
 ///
-/// 字节摘要按小写十六进制编码，与 installer::verify_archive 落盘的格式一致。
+/// The byte summary is encoded in lowercase hexadecimal format, which is consistent with the format used by installer::verify_archive for persisting to disk.
 pub(super) struct ArchiveExpectation {
     pub(super) size: u64,
     pub(super) sha256: String,
 }
 
-/// 即使 gzip 声明的压缩比异常，也不能无限读取 tar 的填充或无效尾部。
+/// Even if the compression ratio claimed by gzip is unexpectedly low, it’s still not allowed to indefinitely read through the padding or invalid parts of the tar archive.
 struct Bounded<R> {
     inner: R,
     remaining: u64,
@@ -65,7 +67,7 @@ struct Bounded<R> {
     consumed: u64,
 }
 impl<R: Read> Read for Bounded<R> {
-    /// 达到限额后再试读一个字节，区分恰好结束和仍有内容。
+    /// After reaching the limit, try reading one more byte. This will help distinguish between cases where the data has been completely read, and those where there is still content remaining.
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if buffer.is_empty() {
             return Ok(0);
@@ -96,17 +98,22 @@ impl<R: Read> Read for Bounded<R> {
     }
 }
 
-/// 文件与 gzip 解码器之间的透明计数、SHA-256 哈希、预算与取消层；哈希器由调用栈持有。
+/// There are transparent counters between files and the gzip decoder, SHA-256 hashing, budget, and cancel layers; the hash generator is held by the call stack.
 ///
-/// 必须插在 MultiGzDecoder 之下（File 之上）而不是解码器之外：`read::MultiGzDecoder`
-/// 对外输出的是解压后的字节，只有包住 File 才能哈希到实际进入解码器的压缩字节；
-/// 解码器内部 BufReader 的预读同样经过本层，因此预读字节也会被计入，不存在被跳过
-/// 的“未读压缩尾巴”。`limit` 是验证路径按可信期望压缩大小+1 得到的输入上限：大量
-/// 空 gzip 成员可以在几乎不产生解压字节的情况下把压缩输入撑到任意大，解压端
-/// MAX_STREAM_BYTES 约束不到压缩输入，必须在读取过程中限制并及时失败。取消检查
-/// 放在每次读取边界：MultiGzDecoder 单次 read 可能连续消费大量空成员而不产出解压
-/// 字节，外层 entry/tail 循环等不到检查点；每次压缩源读前先看 token，超限与取消
-/// 都以专属标记错误上抛，穿透 read_exact 的 Interrupted 自动重试。
+/// It must be inserted below MultiGzDecoder (above the File), not outside the decoder:
+/// `read::MultiGzDecoder` outputs decompressed bytes. Only those that are wrapped around the File
+/// can be hashed to the actual compressed bytes that enter the decoder. The pre-reading process of
+/// BufReader within the decoder also goes through this layer, so the pre-read bytes will also be
+/// counted, eliminating the need for an “unread compressed tail” to be skipped. `limit` represents
+/// the upper limit of input size obtained by adding 1 to the expected compressed size of the
+/// verification path: A large number of empty gzip members can expand the compressed input to any
+/// size without generating many decompressed bytes. The MAX_STREAM_BYTES constraint on the
+/// decompression side does not apply to the compressed input, and it must be limited during the
+/// reading process and failed promptly. Cancel checks are placed at each reading boundary: A single
+/// read from MultiGzDecoder may consume a large number of empty members without generating any
+/// decompressed bytes. External loops like entry/tail do not reach the checkpoints in time; before
+/// each compression source read, the token is checked first. Exceedance and cancellation are raised
+/// with exclusive error flags, and Interrupted from read_exact is automatically retried.
 struct HashingReader<'a, R> {
     inner: R,
     hasher: &'a mut Sha256,
@@ -115,7 +122,7 @@ struct HashingReader<'a, R> {
     cancellation: &'a CancellationToken,
 }
 impl<'a, R: Read> HashingReader<'a, R> {
-    /// 借用调用栈上的哈希器与计数器；limit 为 None 时保持无期望值解压的无输入上限行为。
+    /// Borrows the caller's stack hasher and counter; when `limit` is `None`, preserves unbounded extraction for unverified archives.
     fn new(
         inner: R,
         hasher: &'a mut Sha256,
@@ -133,10 +140,14 @@ impl<'a, R: Read> HashingReader<'a, R> {
     }
 }
 impl<R: Read> Read for HashingReader<'_, R> {
-    /// 每次读到多少字节就哈希并计数多少；读取边界先检查取消，到达预算上限后再试读
-    /// 一个字节，区分恰好结束和仍有内容（与 Bounded 的限额语义一致）。读取按剩余
-    /// 额度截断，这是 Read 语义允许的短读，解码器内部的 BufReader 会正常处理。
-    /// 已启动的单次 OS 读不可撤回，取消只能在读与读的间隙生效，这里如实保证。
+    /// Each time a certain number of bytes is read, it is hashed and counted accordingly. Before
+    /// starting to read, check if cancellation is necessary. If the budget limit is reached, try
+    /// reading one byte further. This approach distinguishes between situations where the reading
+    /// process has ended and those where there is still content to be read (this is consistent with
+    /// the semantics of Bounded limits). Reading is truncated based on the remaining quota, which
+    /// is a short-read allowed by the Read semantics. The BufReader inside the decoder will handle
+    /// this properly. Once an OS read has been initiated, it cannot be canceled; cancellations can
+    /// only take effect during the intervals between reads. This is guaranteed strictly.
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if self.cancellation.is_cancelled() {
             return Err(io::Error::other(CancelledRead));
@@ -149,7 +160,7 @@ impl<R: Read> Read for HashingReader<'_, R> {
                 let mut byte = [0u8; 1];
                 let extra = self.inner.read(&mut byte)?;
                 if extra == 0 {
-                    // 恰好在预算处结束是合法的；EOF 前不越过预算，交由摘要比对收口。
+                    // It is legal to end the processing at the end of the budget limit. Before reaching the EOF, no data beyond the budget limit should be processed; instead, the remaining data should be compared with the summary information.
                     return Ok(0);
                 }
                 *self.counted = self.counted.saturating_add(1);
@@ -171,7 +182,7 @@ impl<R: Read> Read for HashingReader<'_, R> {
     }
 }
 
-/// 所有路径及父目录按大小写折叠登记，避免 Windows 上的别名和文件目录冲突。
+/// All paths and parent directories are registered with both uppercase and lowercase versions, to avoid conflicts with aliases and file directories in Windows operating system.
 fn remember_path(
     paths: &mut BTreeMap<String, (String, bool)>,
     path: &str,
@@ -195,13 +206,18 @@ fn remember_path(
     Ok(())
 }
 
-/// 带流式 size/SHA-256 验证的解压入口，行为与无期望值的解压路径一致，仅在全部尾检通过后比对摘要。
+/// It includes a decompression entry that performs stream-based validation using SHA-256 algorithms. This behavior is similar to the decompression path without any expected values. The comparison of the digest is only performed after all checks have been passed.
 ///
-/// 摘要与大小按实际进入 gzip 解码器的压缩字节流计算，读取与解压共用同一次 `File::open`，
-/// 调用方因此不再需要“先按路径验摘要、后重新打开解包”的两段式流程，消除了两次打开之间
-/// 暂存文件被原位替换的窗口；仅当完整解压、gzip CRC、tar 结束块全部通过后才比较期望值，
-/// 比对失败必须返回错误。安装编排只在成功返回后继续校验与提交，失败时目的目录可能已
-/// 写入部分成员，由调用方随暂存目录整体清理。
+/// The summary and size are calculated based on the compressed data stream that actually enters the
+/// gzip decoder. Reading and decompression are performed in the same operation, `File::open`.
+/// Therefore, the caller no longer needs to follow a two-step process of verifying the summary
+/// first and then reopening the unpacked data. This eliminates the need for temporary storage files
+/// to be replaced in between the two operations. The comparison is only performed after all
+/// steps—complete decompression, gzip CRC check, and tar completion block verification—are
+/// completed. If the comparison fails, an error must be returned. The installation orchestration
+/// continues to verify and submit the results only after success. If it fails, the destination
+/// directory may already contain some data, which will be cleaned up by the caller along with the
+/// temporary storage directory.
 pub(super) fn unpack_verified(
     archive_path: &Path,
     destination: &Path,
@@ -213,21 +229,20 @@ pub(super) fn unpack_verified(
     unpack_stream(file, destination, cancellation, Some(expected))
 }
 
-/// 把解压链路上的 io 错误按标记类型精确还原：取消与预算超限各归各类，其余保持
-/// 原样作为基础设施错误；绝不用取消伪装普通 I/O 故障，也不反过来。
+/// Cancel the io errors on the decompression link according to the type of error: Cancel those
+/// related to budget overruns for each category, and keep the rest as infrastructure errors. Never
+/// use cancellation to mask ordinary I/O failures, nor do it in the opposite direction.
 ///
-/// 入参必须 owned：`infrastructure_with_source` 要求 `E: Error + Send + Sync +
-/// 'static`，借用局部引用无法满足；分类过程只借用，未命中标记时整体移交。
-/// 标记由 `io::Error::new` 包装，标准库的 `source()` 只返回内层错误自身的来源而
-/// 不返回内层错误本身，因此每层都要查 `get_ref()` 的载荷再沿 `source()` 下钻；
-/// flate2 原样上抛底层错误，tar 可能包进 TarError 并挂 source 链。两类标记使用
-/// ErrorKind::Other 加专属类型，不会被 read_exact 按 Interrupted 吞掉重试。
+/// The input parameter must be of type `owned`:
+/// ``infrastructure_with_source`` requires ``E: Error + Send + Sync + 'static``. Borrowing local references cannot meet this requirement. The classification process only borrows resources; when no match is found, the entire process is transferred to another layer. The markers are wrapped in ``io::Error::new``. The standard library’s ``source()`` only returns the origin of the internal error itself, without providing any additional information about the error. Therefore, each layer must check the payload of ``get_ref()`` and then proceed further along ``source()``. `flate2` returns the underlying error as it was received, while `tar` may wrap the error in a `TarError` and attach it to the `source` chain. Both types of markers use `ErrorKind::Other` along with their own specific types, so they won’t be ignored by `read_exact` when retried due to being classified as `Interrupted`.
 fn classify_stream_error(context: &'static str, error: io::Error) -> AppError {
     let mut current: Option<&dyn std::error::Error> = Some(&error);
     while let Some(item) = current {
-        // io::Error 的标记藏在 get_ref() 载荷里；其他层（TarError 等）按普通
-        // dyn Error 处理，直接尝试 downcast 自身；downcast 要求 'static，
-        // 错误链上的项均来自 'static 的 io::Error，满足边界。
+        // The markers associated with io::Error are stored within the get_ref() payload. Other
+        // layers (such as TarError) are handled as regular dyn Errors; they attempt to downcast
+        // directly to their respective types. Downcasting requires that all items in the error
+        // chain originate from the static instance of io::Error, thereby satisfying the
+        // requirements for consistency.
         if let Some(io_error) = item.downcast_ref::<io::Error>() {
             if let Some(payload) = io_error.get_ref() {
                 if payload.is::<CancelledRead>() {
@@ -244,18 +259,22 @@ fn classify_stream_error(context: &'static str, error: io::Error) -> AppError {
         }
         current = item.source();
     }
-    // 未命中标记的普通错误保留完整 source 链上抛，不静默丢弃诊断信息。
+    // Normal errors that do not trigger any flags will retain their entire source code. Diagnostic information will still be logged, rather than being discarded silently.
     AppError::infrastructure_with_source(context, error)
 }
 
-/// 归档解压的共享核心；期望值为 `None` 时保持无期望值的解压行为，`Some` 时启用流式验证。
+/// Archive and decompress shared cores. When the expected value is `None`, no decompression actions are performed; when it is `Some`, streaming validation is enabled.
 ///
-/// `File` 只打开一次，先经 `HashingReader` 再喂给 `flate2::read::MultiGzDecoder`：
-/// 哈希层在解码器之下，读到的正是传给解码器的压缩字节，包括解码器内部 BufReader
-/// 预读的部分。解压阶段消费完 gzip 成员后，tar 尾检阶段会从同一句柄继续读到真实
-/// EOF（预读同样经过了哈希层），因此文件的全部字节必然流经哈希器；gzip
-/// concatenation 由 MultiGzDecoder 展开，各成员 CRC 全部核对后才比对期望值。
-/// 泛型源仅供测试注入受控 reader，生产入口只传 `File`。
+/// The `File` is opened only once. It first passes through the `HashingReader` and then is fed to
+/// the `flate2::read::MultiGzDecoder`. The hash layer operates below the decoder, reading out the
+/// compressed bytes that are passed to the decoder, including the portion preread by the BufReader
+/// within the decoder. After consuming all of the gzip members during the decompression phase, the
+/// tar tail check stage continues processing from the same handle until reaching the actual EOF
+/// (the prereading also goes through the hash layer). Therefore, all bytes of the file must pass
+/// through the hash processor. The gzip concatenation is expanded by the MultiGzDecoder, and each
+/// member's CRCs are checked before comparing with the expected values. The generic source is used
+/// solely for testing purposes, with controlled readings being provided at the production entrance
+/// using `File`.
 fn unpack_stream<R: Read>(
     file: R,
     destination: &Path,
@@ -264,9 +283,13 @@ fn unpack_stream<R: Read>(
 ) -> AppResult<()> {
     let mut hasher = Sha256::new();
     let mut counted = 0u64;
-    // 哈希层必须贴着压缩源：MultiGzDecoder 对外吐解压后字节，包在外面会算错对象。
-    // 验证路径把可信期望大小+1 作为压缩输入上限传入，输入超限即时失败，不等 EOF；
-    // 无期望值路径保持压缩输入不限、仅解压端 MAX_STREAM_BYTES 限流。
+    // The hash layer must be placed directly next to the compression source. When MultiGzDecoder
+    // outputs decompressed bytes, any packets placed outside of this boundary will result in
+    // incorrect object identification. In the verification process, the expected size is
+    // incremented by 1 as the maximum input size for compression. If the input exceeds this limit,
+    // the process will fail immediately, but will not attempt to process data beyond EOF. For paths
+    // where there is no specified expected size, the compression input is allowed to be unlimited,
+    // with the decompression process being limited by MAX_STREAM_BYTES.
     let source = HashingReader::new(
         file,
         &mut hasher,
@@ -384,13 +407,18 @@ fn unpack_stream<R: Read>(
             .map_err(|e| AppError::infrastructure_with_source("设置插件文件权限失败", e))?;
         }
     }
-    // 读取到 gzip 末尾以核对 CRC，并拒绝 tar 结束块之后的非零内容。
-    // 每轮读取前检查取消：空 tar 或极短归档会直接落在这里，取消不能被吞掉；
-    // 单次 OS 读本身不可中断，只能在读与读的间隙响应取消，不伪称已在读中回收。
+    // Read the end of the gzip file to check the CRC, and reject any non-zero content after the tar
+    // end block. Check cancel before each read: empty tar files or extremely short archives will be
+    // placed here directly, and cancels cannot be swallowed. Single OS reads cannot be interrupted;
+    // cancellations can only be responded to during the intervals between reads. No false claims of
+    // reclaiming data during reading are made.
     let mut reader = archive.into_inner();
-    // tar 迭代在遇到第一个全零块时返回 None，该块已被迭代消费；严格结束块
-    // 要求其后还有至少一个完整零块。记录迭代结束时的已解压字节数，用于区分
-    // “迭代消费的零块”与“尾部的真实结束块”，避免把末段全零数据误当结束块。
+    // When the tar iteration encounters the first block consisting entirely of zeros, it returns
+    // None. Such blocks have already been consumed during the iteration process. A “strict end
+    // block” requires that there must be at least one complete zero-block following it. The number
+    // of decompressed bytes at the end of the iteration is recorded, allowing for a clear
+    // distinction between “zero-blocks consumed during iteration” and “actual end blocks”. This
+    // helps prevent mistakenly identifying the last part containing only zeros as an end block.
     let consumed_after_entries = reader.consumed;
     let mut buffer = [0u8; 65536];
     loop {
@@ -407,10 +435,14 @@ fn unpack_stream<R: Read>(
             return Err(AppError::invalid("插件归档尾部含未声明内容"));
         }
     }
-    // 迭代结束到 EOF 之间必须至少还有一个完整的 512 字节零块：块对齐但缺少
-    // 结束块的归档会在迭代后直接 EOF（尾部零字节），末尾数据为零也不足以证明
-    // 格式，因此仅凭“最后 1024 字节为零”会误接受。迭代消费一个零块 + 尾部
-    // 至少一个零块，才等价于原约定的 1024 字节结束块。
+    // Between the end of the iteration and EOF, there must be at least one complete 512-byte block
+    // containing only zeros. An archive that lacks such a block will result in an EOF at the end of
+    // the iteration (due to the presence of trailing zero bytes). The fact that the last data
+    // points to zeros does not constitute a valid format indication; therefore, simply assuming
+    // that the last 1024 bytes are all zeros could lead to incorrect interpretations. Only when a
+    // block containing only zeros, along with at least one more block containing zeros, is consumed
+    // during the iteration, can it be considered equivalent to the originally specified 1024-byte
+    // block.
     let tail_bytes = reader.consumed.saturating_sub(consumed_after_entries);
     if tail_bytes < 512
         || reader.consumed < 1024
@@ -419,12 +451,14 @@ fn unpack_stream<R: Read>(
     {
         return Err(AppError::invalid("插件归档结束块缺失"));
     }
-    // EOF 与最终成功前的复核：解压/尾读过程中令牌可能才被触发，此时即便数据完整
-    // 也必须按取消收口，防止“取消请求发出后仍返回成功”的竞态。
+    // EOF and rechecking before final success: The token may only be triggered during the
+    // decompression/ending process. In such cases, even if the data is complete, it is necessary to
+    // cancel the operation to prevent a race condition where a successful response is returned
+    // after a cancel request has been sent.
     if cancellation.is_cancelled() {
         return Err(AppError::cancelled("插件安装已取消"));
     }
-    // 尾检全部通过后才比较可信期望值；比较失败必须报错，不能因为已解压而放行。
+    // The evaluation is only considered reliable after all checks have been passed. If the evaluation fails, an error must be reported; the file cannot be allowed to proceed simply because it has been decompressed.
     if let Some(expected) = expected
         && (counted != expected.size
             || !crate::encode_lower_hex(&hasher.finalize()).eq_ignore_ascii_case(&expected.sha256))

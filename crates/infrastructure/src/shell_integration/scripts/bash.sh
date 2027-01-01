@@ -1,9 +1,11 @@
 # @author kongweiguang
-# 此文件在原 .bashrc 之后读取，只包裹 prompt/命令边界，不接管用户命令本身。
+# This file is read after the original.bashrc file. It merely surrounds the prompt and command lines, without interfering with the user’s actual commands.
 
 if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
-    # 只读或关联数组型 PROMPT_COMMAND 无法透明串接，直接放弃安装。
-    # declare 的标志可能组合为 -ar/-arx，只检查标志部分而不匹配变量正文。
+    # PROMPT_COMMAND of the read-only or associative array type cannot be concatenated
+    # transparently. In such cases, installation is abandoned directly. The “declare” flag can be
+    # combined with “-ar” or “-arx”. Only the flag part is checked, not the actual value of the
+    # variable.
     __kerminal_prompt_declaration=$(declare -p PROMPT_COMMAND 2>/dev/null) || __kerminal_prompt_declaration=
     __kerminal_prompt_flags=${__kerminal_prompt_declaration#declare -}
     __kerminal_prompt_flags=${__kerminal_prompt_flags%% *}
@@ -11,7 +13,7 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
         *r*|*A*) return 0 ;;
     esac
 
-    # 按 UTF8 原始字节编码 URI；只用 shell builtin，目录中的控制字节不会成为终端协议。
+    # The URI is encoded in UTF8 byte order. Only shell-builtin functions are used; the control bytes within the directory will not be treated as terminal protocol characters.
     # @author kongweiguang
     __kerminal_report_directory() {
         local __kerminal_dir_status=$?
@@ -22,7 +24,7 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
             case $__kerminal_char in
                 [a-zA-Z0-9/._~-]) __kerminal_uri+=$__kerminal_char ;;
                 *)
-                    # 同 __kerminal_edit_encode：bash 3.2 对非 ASCII 字节做符号扩展，只取低字节两位。
+                    # Same as __kerminal_edit_encode: bash 3.2 sign-extends non-ASCII bytes, so only the two low-byte digits are taken.
                     builtin printf -v __kerminal_encoded '%02X' "'$__kerminal_char"
                     __kerminal_uri+=%${__kerminal_encoded: -2}
                     ;;
@@ -36,8 +38,10 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
         return "$1"
     }
 
-    # 不覆盖用户已有 DEBUG trap 或只读 PS1；此时降级为仅通过 PROMPT_COMMAND 上报 OSC 7 目录，
-    # 避免破坏 starship/atuin/bash-preexec 等框架，同时保持 SFTP 跟随终端目录可用。
+    # Does not override any existing user DEBUG traps or read-only PS1 settings. In such cases, it
+    # simply reports the OSC 7 directory using PROMPT_COMMAND. This prevents disruption to
+    # frameworks like starship/atuin/bash-preexec, while still ensuring that SFTP can continue to
+    # use the terminal directory as its base path.
     __kerminal_prompt_string_declaration=$(declare -p PS1 2>/dev/null) || __kerminal_prompt_string_declaration=
     __kerminal_prompt_string_flags=${__kerminal_prompt_string_declaration#declare -}
     __kerminal_prompt_string_flags=${__kerminal_prompt_string_flags%% *}
@@ -68,7 +72,7 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
     __kerminal_edit_nonce='__KERMINAL_EDIT_NONCE__'
     __kerminal_edit_pid=$BASHPID
 
-    # 输出字段沿用百分号 UTF-8 字节编码，变量承接结果避免命令替换改变编辑器状态。
+    # The output fields are stored using percent notation and UTF-8 byte encoding. Variables are used to capture the results, thereby avoiding any changes in the editor’s state due to command substitution.
     # @author kongweiguang
     __kerminal_edit_encode() {
         local LC_ALL=C __ke_text=$1 __ke_char __ke_hex __ke_i
@@ -78,8 +82,10 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
             case $__ke_char in
                 [a-zA-Z0-9/._~-]) __kerminal_edit_encoded+=$__ke_char ;;
                 *)
-                    # macOS 自带 bash 3.2 把 >=0x80 的字节当有符号数，%02X 只保证最小宽度，
-                    # 会输出 %FFFFFFFFFFFFFFE4 这类非法转义；只取低字节的最后两位。
+                    # MacOS comes with Bash 3.2. For bytes equal to or greater than 0x80, they are
+                    # treated as signed numbers. The %02X format only ensures a minimum width;
+                    # therefore, invalid escape sequences like %FFFFFFFFFFFFFFE4 may be displayed.
+                    # Only the last two bytes of such values are considered.
                     builtin printf -v __ke_hex '%02X' "'$__ke_char"
                     __kerminal_edit_encoded+=%${__ke_hex: -2}
                     ;;
@@ -87,7 +93,7 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
         done
     }
 
-    # 在 C locale 按 UTF-8 首字节计数，使相同的 4000 标量限制不依赖用户 locale。
+    # In the C locale, using UTF-8 byte counting allows the same 4000 scalar limit to be applied regardless of the user's locale setting.
     # @author kongweiguang
     __kerminal_edit_within_limit() {
         local LC_ALL=C __ke_scalar
@@ -96,7 +102,7 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
         (( ${#__ke_scalar} <= 4000 ))
     }
 
-    # READLINE_POINT 按当前 locale 表示字符位置；先截取前缀再转字节数，避免中文光标落入 UTF-8 中间。
+    # READLINE_POINT is a character position in the current locale; slice the prefix first then convert to byte count, avoiding a CJK cursor landing mid-UTF-8.
     # @author kongweiguang
     __kerminal_edit_snapshot() {
         local __ke_status=$? __ke_line __ke_cwd __ke_version __ke_prefix __ke_cursor
@@ -116,8 +122,10 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
         return "$__ke_status"
     }
 
-    # 先检查所有模式再安装，任何失败均不宣称可用；回滚仅移除本轮确认原本未绑定的键。
-    # vi 插入模式的真实名称是 vi-insert，不能使用 Readline 不接受的 vi-insertion。
+    # First, check all modes before installing. Any failures will not be declared as usable. The
+    # rollback only removes the keys that were not bound during this round of confirmation. The
+    # actual name of the vi-insert mode is vi-insert. You cannot use vi-insertion, as it is not
+    # supported by Readline.
     # @author kongweiguang
     __kerminal_edit_install() {
         local __ke_map __ke_flag __ke_listing __ke_rollback
@@ -148,8 +156,11 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
         __kerminal_prompt_ready=0
     }
 
-    # A 只在真正开始一轮 prompt 时输出，不能放进会被 bind-x 重绘的 PS1，否则只读快照也会推进 epoch。
-    # B 保留在 prompt 文本之后；接收端把同一 A 后重复的 B 当作重绘，Ctrl+C/空回车仍有新 A。
+    # A is only emitted when a prompt round actually begins. It cannot be set to PS1 status (since
+    # it will be repainted by bind-x). Otherwise, read-only snapshots would still cause the epoch to
+    # advance. B remains after the prompt text. The receiver treats any repetition of A as an
+    # attempt to repaint the text. Even if Ctrl+C/Enter is pressed, there will still be a new
+    # instance of A.
     # @author kongweiguang
     __kerminal_finish_prompt() {
         if [[ ${__kerminal_command_active-0} == 1 ]]; then
@@ -157,7 +168,7 @@ if [[ ${__kerminal_shell_integration_active-0} != 1 ]]; then
             __kerminal_command_active=0
         fi
         __kerminal_report_directory
-        # 兼容已带同一标准包装的 PS1，只挪走精确的开头 A，不改提示符正文或其它用户转义。
+        # Compatible with PS1 devices that already come with the same standard packaging. Only the exact starting sequence is removed; the rest of the prompt text remains unchanged, and no other user-specific modifications are required.
         PS1=${PS1-'\s-\v\$ '}
         PS1=${PS1#'\[\e]133;A\a\]'}
         case ${PS1-} in

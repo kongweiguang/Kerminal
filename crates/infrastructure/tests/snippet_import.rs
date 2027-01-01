@@ -1,4 +1,4 @@
-//! JSON v1 批量导入的文件仓储端到端回读契约。
+//! The JSON v1 batch import file storage end-to-end read-back contract.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use uuid::Uuid;
 struct TemporaryConfigRoot(PathBuf);
 
 impl TemporaryConfigRoot {
-    /// 每个批量导入测试使用隔离数据根，不读取或改写用户的 Kerminal 配置。
+    /// Each batch import operation uses a separate data root; therefore, the user’s Kerminal configuration is not read from or modified.
     fn new() -> Self {
         let root =
             std::env::temp_dir().join(format!("snippet-import-roundtrip-{}", Uuid::new_v4()));
@@ -28,20 +28,20 @@ impl TemporaryConfigRoot {
         Self(root)
     }
 
-    /// 通过生产文件仓储构造真实 adapter，避免以 mock 代替磁盘格式验证。
+    /// By creating a real adapter based on the production file storage structure, it’s possible to avoid using mock implementations for verifying disk format compliance.
     fn repository(&self) -> FileCommandCatalogRepository {
         FileCommandCatalogRepository::new(StorageCoordinator::new(self.0.clone()), true)
     }
 }
 
 impl Drop for TemporaryConfigRoot {
-    /// 仅清理当前用例 UUID 根目录，不触碰其它应用状态。
+    /// Only the root directory of the current use case is cleaned up, without affecting the status of other applications.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 一次原子批次可完整保存、回读 501 项，目录查询不再被旧 500 上限截断。
+/// A single atomic batch can fully save and read-back 501 items. Directory queries will no longer be limited by the previous 500 limit.
 #[tokio::test]
 async fn five_hundred_one_snippets_round_trip_as_one_batch() {
     let temporary = TemporaryConfigRoot::new();
@@ -124,7 +124,7 @@ async fn five_hundred_one_snippets_round_trip_as_one_batch() {
     assert_eq!(last.sort_order, 500);
 }
 
-/// 构造没有敏感默认值的合法命令定义，固定每个导入文件的独立身份。
+/// Construct valid command definitions without sensitive default values. Ensure that each imported file has a unique identity.
 fn snippet_definition(index: usize) -> SnippetDefinition {
     SnippetDefinition {
         id: format!("imported-{index:04}"),

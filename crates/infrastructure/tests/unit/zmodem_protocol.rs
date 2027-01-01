@@ -1,10 +1,10 @@
-//! 文件握手、文件安全及协议状态回归。
+//! Regression for file handshakes, file safety, and protocol state.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 每个分块边界都必须正确接管握手，同时保留前后普通输出。
+/// Every chunk boundary must hand off the handshake correctly while preserving surrounding ordinary output.
 #[test]
 fn detects_split_lrzsz_headers_without_losing_output() {
     for (header, expected) in [
@@ -41,7 +41,7 @@ fn detects_split_lrzsz_headers_without_losing_output() {
     }
 }
 
-/// CRC 失败或部分前缀不应触发协议，并须能原样释放。
+/// CRC failures or partial prefixes must not trigger the protocol and must be flushable verbatim.
 #[test]
 fn rejects_bad_headers_and_flushes_partial_text() {
     let mut detector = HandshakeDetector::default();
@@ -55,7 +55,7 @@ fn rejects_bad_headers_and_flushes_partial_text() {
     assert!(!detector.has_pending());
 }
 
-/// 下载不能越出目标目录，也不能覆盖已存在文件。
+/// Downloads must not escape the target directory or overwrite existing files.
 #[test]
 fn downloads_are_staged_no_clobber_and_cleanup_on_cancel() {
     let directory = tempfile::tempdir().expect("temporary directory");
@@ -91,7 +91,7 @@ fn downloads_are_staged_no_clobber_and_cleanup_on_cancel() {
     assert!(!directory.path().join("cancelled.txt").exists());
 }
 
-/// 协商转义能力必须在分次写入时保持字节一致，且不能破坏帧校验。
+/// Negotiated escaping must stay byte-consistent across partial writes without corrupting frame checksums.
 #[test]
 fn download_requests_control_escaping_across_partial_writes() {
     let mut protocol = ZmodemProtocol::new(ZmodemDirection::Download).expect("create receiver");
@@ -113,7 +113,7 @@ fn download_requests_control_escaping_across_partial_writes() {
     assert_eq!(protocol.poll(), ProtocolAction::Idle);
 }
 
-/// 三种 ZMODEM 帧格式都可能携带跳过；分块和错误 CRC 不得改变结果。
+/// All three ZMODEM frame formats can carry a skip; chunking and bad CRCs must not change the outcome.
 #[test]
 fn validates_skip_headers_across_all_chunk_boundaries() {
     let payload = [5_u8, 0, 0, 0, 0];

@@ -1,4 +1,4 @@
-//! 远端建议结果的限时缓存与同键刷新门禁。
+//! Time-bounded cache of remote suggestion results and same-key refresh gating.
 //!
 //! @author kongweiguang
 
@@ -11,14 +11,14 @@ use std::{
 
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
-/// 单个缓存值的有效期和 LRU 访问时刻。
+/// TTL of a single cache value and its LRU access time.
 struct CacheEntry<V> {
     expires_at: Instant,
     last_access: Instant,
     value: Arc<V>,
 }
 
-/// 为缓存 miss 建立独立 gate，避免同一 host/path 的输入按键触发重复远端查询。
+/// Build an independent gate per cache miss, so keystrokes on the same host/path never trigger duplicate remote queries.
 pub(super) struct BoundedAsyncCache<K, V> {
     capacity: usize,
     ttl: Duration,
@@ -32,7 +32,7 @@ impl<K, V> BoundedAsyncCache<K, V>
 where
     K: Clone + Eq + Hash,
 {
-    /// 按固定容量和 TTL 创建进程内缓存，禁止缓存对象无界增长或持久化远端快照。
+    /// Create the in-process cache with fixed capacity and TTL, forbidding unbounded cache growth or persisting remote snapshots.
     pub(super) fn new(capacity: usize, ttl: Duration) -> Self {
         Self {
             capacity: capacity.max(1),
@@ -44,7 +44,7 @@ where
         }
     }
 
-    /// 返回尚未过期的缓存副本，并刷新 LRU 时刻，不持锁跨越网络或文件访问。
+    /// Return unexpired cache copies and refresh the LRU time, never holding the lock across network or file access.
     pub(super) async fn get(&self, key: &K) -> Option<Arc<V>> {
         let now = Instant::now();
         let mut entries = self.entries.lock().await;
@@ -55,7 +55,7 @@ where
         })
     }
 
-    /// 清理空闲弱引用并限制 gate 表；超限的新键共用一个回退 gate 保持并发有界。
+    /// Reap idle weak references and bound the gate table; new keys beyond the limit share one fallback gate to keep concurrency bounded.
     pub(super) fn gate(&self, key: &K) -> Arc<Mutex<()>> {
         let mut gates = lock_recover(&self.gates);
         gates.retain(|_, gate| gate.strong_count() > 0);
@@ -70,7 +70,7 @@ where
         gate
     }
 
-    /// 将成功发现的只读快照写入有界 LRU，替换相同键并及时释放最旧的内容。
+    /// Write read-only snapshots of successful discoveries into the bounded LRU, replacing same-key entries and releasing the oldest content promptly.
     pub(super) async fn insert(&self, key: K, value: V) {
         let now = Instant::now();
         let mut entries = self.entries.lock().await;
@@ -98,7 +98,7 @@ where
         self.failures.lock().await.remove(&key);
     }
 
-    /// 记录短暂失败退避，防止一个不可达主机在每次按键时都重新建连。
+    /// Record short failure backoff, preventing an unreachable host from reconnecting on every keystroke.
     pub(super) async fn mark_failure(&self, key: K, backoff: Duration) {
         let now = Instant::now();
         let mut failures = self.failures.lock().await;
@@ -117,7 +117,7 @@ where
         }
     }
 
-    /// 判断指定键是否仍在失败退避期，过期记录会在读取时及时移除。
+    /// Decide whether the given key is still within failure backoff; expired records are removed promptly on read.
     pub(super) async fn is_backing_off(&self, key: &K) -> bool {
         let now = Instant::now();
         let mut failures = self.failures.lock().await;
@@ -126,10 +126,10 @@ where
     }
 }
 
-/// 单台主机的连续失败退避记录，避免故障或限流主机在每次按键时被反复建连撞击。
+/// Consecutive-failure backoff record per host, preventing faulty or rate-limited hosts from being reconnected on every keystroke.
 ///
-/// 冷却到期后仍短时保留 `consecutive_failures` 至 `retain_until`，避免下一次紧随而来的失败
-/// 被误重置回第 1 次导致指数退避永远卡在 10s；成功后由 `clear` 立即归零。
+/// After cooldown expiry, `consecutive_failures` is briefly retained until `retain_until`, so an immediately following failure is not
+/// wrongly reset to the first attempt, which would pin exponential backoff at 10s forever; success zeroes it immediately via `clear`.
 ///
 /// @author kongweiguang
 struct HostFailureEntry {
@@ -138,7 +138,7 @@ struct HostFailureEntry {
     retain_until: Instant,
 }
 
-/// 按主机维度共享的指数失败退避表；任一通道建连/超时/认证失败都会统一冷却该主机的远端补全。
+/// Host-scoped shared exponential failure backoff table; connect/timeout/auth failure on any channel uniformly cools down that host's remote completion.
 ///
 /// @author kongweiguang
 pub(super) struct HostFailureBackoff {
@@ -150,7 +150,7 @@ pub(super) struct HostFailureBackoff {
 }
 
 impl HostFailureBackoff {
-    /// 以固定容量和退避上下界初始化主机级冷却表，不持久化远端状态。
+    /// Initialize the host-level cooldown table with fixed capacity and backoff bounds, never persisting remote state.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -168,7 +168,7 @@ impl HostFailureBackoff {
         }
     }
 
-    /// 检查目标主机当前是否处于冷却期；仅回收超过保留窗的陈旧记录，不提前抹掉连续失败计数。
+    /// Check whether the target host is currently cooling down; only reap stale records beyond the retention window, never erasing consecutive failure counts early.
     ///
     /// @author kongweiguang
     pub(super) async fn is_backing_off(&self, host_id: &str) -> bool {
@@ -180,7 +180,7 @@ impl HostFailureBackoff {
             .is_some_and(|entry| entry.blocked_until > now)
     }
 
-    /// 记录一次主机级失败并按连续失败次数指数拉长冷却期；认证失败直接拉满冷却上限。
+    /// Record one host-level failure, stretching cooldown exponentially with consecutive failures; authentication failure maxes out the cooldown directly.
     ///
     /// @author kongweiguang
     pub(super) async fn mark_failure(&self, host_id: &str, authentication_failed: bool) {
@@ -220,7 +220,7 @@ impl HostFailureBackoff {
         }
     }
 
-    /// 主机远端补全成功后立刻归零连续失败计数与冷却窗口。
+    /// Zero consecutive failure count and cooldown window immediately after successful host remote completion.
     ///
     /// @author kongweiguang
     pub(super) async fn clear(&self, host_id: &str) {
@@ -232,7 +232,7 @@ impl HostFailureBackoff {
 #[path = "../../../tests/unit/host_failure_backoff.rs"]
 mod host_failure_backoff_tests;
 
-/// 在 mutex 中毒时回收已有 gate；缓存元数据无领域状态，继续服务剩余请求更稳妥。
+/// Recover existing gates on mutex poisoning; cache metadata holds no domain state, so continuing to serve remaining requests is safer.
 fn lock_recover<T>(mutex: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
@@ -240,7 +240,7 @@ fn lock_recover<T>(mutex: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
     }
 }
 
-/// 以取消优先的方式等待同键刷新 gate，避免等待者阻塞退出或切换 session。
+/// Wait on the same-key refresh gate with cancellation priority, so waiters never block exit or session switching.
 pub(super) async fn lock_gate(
     gate: Arc<Mutex<()>>,
     cancellation: &tokio_util::sync::CancellationToken,

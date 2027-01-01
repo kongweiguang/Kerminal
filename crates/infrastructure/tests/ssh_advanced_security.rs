@@ -1,4 +1,4 @@
-//! 严格主机密钥策略与显式首次信任的 loopback 验证。
+//! Strict host key policies and explicit first-time trust verification for loopback connections.
 //! @author kongweiguang
 
 mod support;
@@ -31,7 +31,7 @@ use support::ssh_harness::{
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;
 
-/// 固定使用隔离 loopback 地址和测试凭据，严格校验发生在凭据解析之前。
+/// Always use isolated loopback addresses and test credentials. All verifications must occur before credential resolution takes place.
 fn setup(server: &SshServerFixture) -> (HostConnectionProfile, Arc<TestCredentialResolver>) {
     let credentials = Arc::new(TestCredentialResolver::default());
     credentials.insert_password("test:password", "test-password");
@@ -59,7 +59,7 @@ fn setup(server: &SshServerFixture) -> (HostConnectionProfile, Arc<TestCredentia
     )
 }
 
-/// 未知密钥先拒绝认证；用户确认后原样写入并重试，同一指纹才能连接。
+/// Unknown key detected, authentication failed. Please confirm and try again. Only after successful confirmation can the connection be established.
 #[tokio::test]
 async fn unknown_key_is_typed_then_explicitly_trusted_and_retried() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -121,7 +121,7 @@ async fn unknown_key_is_typed_then_explicitly_trusted_and_retried() {
     server.shutdown().await;
 }
 
-/// 已变化的公钥拒绝连接，携带新旧摘要且不会触发自动替换或认证。
+/// The changed public key causes a connection rejection. The new and old digest values are included in the request, but automatic replacement or authentication is not triggered.
 #[tokio::test]
 async fn changed_key_is_rejected_and_preserves_previous() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -167,7 +167,7 @@ async fn changed_key_is_rejected_and_preserves_previous() {
     server.shutdown().await;
 }
 
-/// 严格策略覆盖每个跳点；目标即使已信任也不能跳过未知跳板的检查。
+/// The strict policy ensures that every intermediate step is covered. Even if a target is considered trustworthy, it still cannot bypass the checks at unknown intermediate points.
 #[tokio::test]
 async fn strict_policy_rejects_unknown_jump_before_contacting_target() {
     let jump = SshServerFixture::spawn(SshServerOptions {
@@ -222,7 +222,7 @@ async fn strict_policy_rejects_unknown_jump_before_contacting_target() {
     target.shutdown().await;
 }
 
-/// 已信任跳板不会放宽目标校验；目标未知时仍要返回目标自己的指纹。
+/// Trusted jumpboards do not relax the target verification requirements. Even when the target’s identity is unknown, the system still needs to return the target’s fingerprint.
 #[tokio::test]
 async fn strict_policy_rejects_unknown_target_after_known_jump() {
     let jump = SshServerFixture::spawn(SshServerOptions {
@@ -283,17 +283,17 @@ async fn strict_policy_rejects_unknown_target_after_known_jump() {
 struct BrokenKnownHosts;
 #[async_trait::async_trait]
 impl KnownHostsRepository for BrokenKnownHosts {
-    /// 模拟存储读取错误，验证严格模式不会降级为信任。
+    /// An error occurred during simulation of storage read operations. It has been confirmed that the strict validation mode will not be downgraded to a trusted mode.
     async fn inspect(&self, _: &HostEndpoint, _: &HostKeyIdentity) -> AppResult<HostKeyStatus> {
         Err(AppError::infrastructure("fixture read failed"))
     }
-    /// 任何严格失败都不得写入。
+    /// Any instances of failure must be recorded precisely.
     async fn record(&self, _: &HostEndpoint, _: &HostKeyIdentity) -> AppResult<()> {
         panic!("strict failure must not write")
     }
 }
 
-/// known_hosts 读取失败必须 fail closed，不能到达凭据解析。
+/// Failed to read from known_hosts file. The service must be terminated immediately; further authentication attempts cannot proceed.
 #[tokio::test]
 async fn strict_read_failure_fails_closed() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -325,7 +325,7 @@ async fn strict_read_failure_fails_closed() {
     server.shutdown().await;
 }
 
-/// 构造公开测试公钥以验证并发信任，不产生或读取任何私钥。
+/// The public test key is generated to facilitate concurrent verification of trust levels. No private keys are created or accessed during this process.
 fn identity(text: &str) -> HostKeyIdentity {
     let key = PublicKey::from_openssh(text).expect("fixture public key");
     HostKeyIdentity {
@@ -335,7 +335,7 @@ fn identity(text: &str) -> HostKeyIdentity {
     }
 }
 
-/// 严格校验不能把已撤销公钥当成 Known 或允许首次信任；普通自动信任分类保持兼容。
+/// Strict verification means that revoked public keys cannot be considered as “Known” or allowed for initial trust. The classification system for automatic trust remains unchanged.
 #[tokio::test]
 async fn revoked_key_is_rejected_only_by_strict_policy() {
     let root = tempdir().expect("root");
@@ -369,7 +369,7 @@ async fn revoked_key_is_rejected_only_by_strict_policy() {
     assert!(store.record_unknown(&endpoint, &commented).await.is_err());
 }
 
-/// 两个不同公钥同时确认时只能提交一个；迟到确认不能替换先前记录。
+/// When two different public keys are used for verification, only one of them can be submitted at a time. Late-confirmed entries cannot replace those that were previously recorded.
 #[tokio::test]
 async fn concurrent_first_trust_cannot_replace_a_different_key() {
     let root = tempdir().expect("root");
@@ -407,7 +407,7 @@ async fn concurrent_first_trust_cannot_replace_a_different_key() {
     assert!(store.record_unknown(&endpoint, changed).await.is_err());
 }
 
-/// 不同协调器必须竞争同一个 .storage.lock，信任写入在持锁方释放前不能开始。
+/// Different coordinators must compete for the same.storage.lock. Trusted writes cannot begin until the lock is released by the owning party.
 #[tokio::test]
 async fn first_trust_waits_for_shared_storage_file_lock() {
     let root = tempdir().expect("root");

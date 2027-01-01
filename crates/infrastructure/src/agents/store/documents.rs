@@ -1,4 +1,4 @@
-//! Agent 会话文档边界 DTO、固定相对路径表与 session/provider 成对语义校验。
+//! The Agent session document boundary DTO, fixed relative path table, and session/provider are subjected to semantic verification in pairs.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use super::{
     fs_helpers::read_optional_file,
 };
 
-/// session.toml 的显式边界 DTO；禁止未知根字段绕过 schema 版本校验。
+/// A explicit boundary DTO for session.toml; prevents unknown root fields from bypassing the schema version verification process.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AgentSessionFile {
@@ -47,7 +47,7 @@ pub(super) struct AgentSessionFile {
 }
 
 impl AgentSessionFile {
-    /// 反序列化后仍经领域恢复入口校验 schema、状态和 launch spec。
+    /// After deserialization, the system still verifies the schema, state, and launch specifications using the appropriate entry points for domain recovery.
     pub(super) fn restore(self) -> AppResult<AgentSession> {
         let permission_mode = self.permission_mode;
         let session = AgentSession::restore(
@@ -74,7 +74,7 @@ impl AgentSessionFile {
         Ok(session)
     }
 
-    /// 当前格式必须保存归属；拒绝把合法的短暂未绑定领域对象写成不可恢复文件。
+    /// The current format must be saved in a valid manner; it is not allowed to convert legitimate, temporarily unbound domain objects into irreversible files.
     pub(super) fn from_session(session: AgentSession) -> AppResult<Self> {
         let scope = session.scope.clone().ok_or_else(|| {
             AppError::invalid("Agent session scope is required before persistence")
@@ -98,7 +98,7 @@ impl AgentSessionFile {
     }
 }
 
-/// 由唯一当前边界 DTO 编码 session 文件，保证 application 不复制持久化字段契约。
+/// The session file is encoded using the unique current boundary DTO, ensuring that the application does not copy the persistent field contract.
 pub(in crate::agents) fn encode_agent_session_document(
     session: &AgentSession,
 ) -> AppResult<Vec<u8>> {
@@ -110,7 +110,7 @@ pub(in crate::agents) fn encode_agent_session_document(
         })
 }
 
-/// 在基础设施持久化边界校验并编码 provider.toml，避免业务层直接依赖 TOML 表层级。
+/// Perform persistent validation on the infrastructure components, and encode the provider.toml file to prevent direct reliance of the business layer on TOML table structures.
 pub(in crate::agents) fn encode_agent_provider_document(
     provider: &AgentProviderSession,
 ) -> AppResult<Vec<u8>> {
@@ -124,7 +124,7 @@ pub(in crate::agents) fn encode_agent_provider_document(
         })
 }
 
-/// 当前 session.toml target 的严格边界 DTO；旧字段别名只在一次性迁移中处理。
+/// It represents the strict boundary DTO for the current session.toml target. Old field aliases are only handled during one-time migrations.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AgentSessionTargetFile {
@@ -156,7 +156,7 @@ struct AgentSessionTargetFile {
 }
 
 impl From<AgentSessionTargetFile> for AgentTargetBinding {
-    /// 将规范持久字段映射到领域绑定，完整保留 generation 与显式终端身份。
+    /// Map the standardized persistent fields to the appropriate domain bindings. Keep both the “generation” attribute and explicit terminal identities intact.
     ///
     /// @author kongweiguang
     fn from(target: AgentSessionTargetFile) -> Self {
@@ -177,7 +177,7 @@ impl From<AgentSessionTargetFile> for AgentTargetBinding {
 }
 
 impl From<AgentTargetBinding> for AgentSessionTargetFile {
-    /// 将领域目标映射到当前持久化字段，保留稳定绑定版本号。
+    /// Map the domain targets to the current persistent fields, while retaining the stable version number for easy identification.
     fn from(target: AgentTargetBinding) -> Self {
         Self {
             binding_id: target.binding_id,
@@ -195,7 +195,7 @@ impl From<AgentTargetBinding> for AgentSessionTargetFile {
     }
 }
 
-/// 确认适配器提交目标严格等于该 document kind 的固定相对路径。
+/// Confirm that the target path submitted by the adapter is exactly equal to the fixed relative path associated with that particular document type.
 pub(super) fn validate_document_path(
     session_root: &Path,
     kind: AgentWorkspaceDocumentKind,
@@ -209,7 +209,7 @@ pub(super) fn validate_document_path(
     Ok(())
 }
 
-/// 验证内部文件种类映射到的唯一固定目标，防止 checkpoint 作为任意路径写入。
+/// Verifies that the unique target referenced by the internal file types is indeed valid, thereby preventing checkpoints from being written as arbitrary paths.
 ///
 /// @author kongweiguang
 pub(super) fn validate_workspace_file_path(
@@ -230,7 +230,7 @@ pub(super) fn validate_workspace_file_path(
     }
 }
 
-/// 先读最小 schema 字段，以便未来版本即使新增字段也保留为可诊断的未来格式。
+/// Read the minimum set of fields first. This ensures that even if new fields are added in future versions, they can still be processed in a diagnostic format.
 pub(super) fn classify_provider_session(
     contents: &str,
     expected_provider: &AgentProvider,
@@ -263,8 +263,10 @@ pub(super) fn classify_provider_session(
     AgentProviderSessionStatus::Available(provider)
 }
 
-/// 校验 provider/session 成对语义，并将 session 按当前持久字段重新编码。
-/// 未提供 provider 更新时仍拒绝改变已有 provider 归属，且校验在 staging 前完成。
+/// Verify the semantics of the provider/session pair, and reencode the session using the current
+/// persistent field values. If the provider is not provided, changes to the ownership of existing
+/// providers are not allowed. The verification must be completed before proceeding to staging
+/// phase.
 ///
 /// @author kongweiguang
 pub(super) fn normalize_and_validate_agent_documents(
@@ -353,7 +355,7 @@ pub(super) fn normalize_and_validate_agent_documents(
     Ok(())
 }
 
-/// 只从 session 边界 DTO 恢复领域聚合，拒绝损坏、未知字段和未来 schema。
+/// Only domain aggregates from the session boundary DTO are restored; damaged, unknown fields, and future schemas are ignored.
 pub(super) fn parse_agent_session_file(contents: &[u8]) -> AppResult<AgentSession> {
     let text = std::str::from_utf8(contents)
         .map_err(|error| AppError::configuration_corrupt("Agent session").with_source(error))?;
@@ -362,7 +364,7 @@ pub(super) fn parse_agent_session_file(contents: &[u8]) -> AppResult<AgentSessio
     file.restore()
 }
 
-/// Provider 写入必须是完整的 schema 1 文档，未知或未来格式不能作为可替换默认值。
+/// The data provided by the provider must be a complete schema 1 document. Unknown or future formats cannot be used as alternative values.
 pub(super) fn parse_provider_session_file(contents: &[u8]) -> AppResult<AgentProviderSession> {
     let text = std::str::from_utf8(contents).map_err(|error| {
         AppError::configuration_corrupt("Agent provider session").with_source(error)
@@ -376,7 +378,7 @@ pub(super) fn parse_provider_session_file(contents: &[u8]) -> AppResult<AgentPro
     Ok(provider)
 }
 
-/// 持久 session 主键必须与受管目录一致，避免跨目录文档被复制后重绑定身份。
+/// The primary key of the persistent session must match that of the managed directory. This ensures that documents across different directories are not reattached to incorrect identities after copying.
 pub(super) fn ensure_session_id(
     session: AgentSession,
     id: &AgentSessionId,
@@ -387,7 +389,7 @@ pub(super) fn ensure_session_id(
     Ok(session)
 }
 
-/// 固定 session 文档表是外部路径输入与受管 workspace 写入之间的唯一映射。
+/// The fixed session document table serves as the unique mapping between external path inputs and corresponding writes to the managed workspaces.
 pub(in crate::agents) fn relative_document_path(
     kind: AgentWorkspaceDocumentKind,
 ) -> &'static [&'static str] {
@@ -410,12 +412,12 @@ pub(in crate::agents) fn relative_document_path(
     }
 }
 
-/// 生成 journal 中平台无关的相对路径写法，确保 Windows 与 Unix 读取同一契约。
+/// Generate a platform-independent relative path in the journal, ensuring that both Windows and Unix can read the same contract.
 pub(super) fn relative_document_path_string(kind: AgentWorkspaceDocumentKind) -> String {
     relative_document_path(kind).join("/")
 }
 
-/// 把 document kind 映射为稳定 journal 字符串，不依赖 Rust enum Debug 名称。
+/// Map the `document kind` to a stable string representation, without relying on the Rust enum’s debugging names.
 pub(super) fn document_kind_id(kind: AgentWorkspaceDocumentKind) -> &'static str {
     match kind {
         AgentWorkspaceDocumentKind::Session => "session",
@@ -432,7 +434,7 @@ pub(super) fn document_kind_id(kind: AgentWorkspaceDocumentKind) -> &'static str
     }
 }
 
-/// 为内部 checkpoint 提供不暴露给 workspace 文档 API 的固定 journal 身份。
+/// Provides a fixed journal identity for internal checkpoints, ensuring that it is not exposed to the workspace documentation API.
 ///
 /// @author kongweiguang
 pub(super) fn workspace_file_kind_id(kind: AgentWorkspaceFileKind) -> &'static str {
@@ -442,7 +444,7 @@ pub(super) fn workspace_file_kind_id(kind: AgentWorkspaceFileKind) -> &'static s
     }
 }
 
-/// 将 journal 类型映射到固定受管相对路径，checkpoint 不会复用用户可编辑文档名。
+/// The journal type is mapped to a fixed, managed relative path. Checkpoints do not reuse the user-editable document names.
 ///
 /// @author kongweiguang
 pub(super) fn relative_workspace_file_path_string(kind: AgentWorkspaceFileKind) -> String {
@@ -452,7 +454,7 @@ pub(super) fn relative_workspace_file_path_string(kind: AgentWorkspaceFileKind) 
     }
 }
 
-/// 只接受当前受管文档和专用 checkpoint 两组 journal 身份，拒绝解释未知类型为路径。
+/// It only accepts two types of journal identities: those related to the currently managed documents and dedicated checkpoints. Paths of unknown types will be rejected.
 ///
 /// @author kongweiguang
 pub(super) fn parse_workspace_file_kind(value: &str) -> Option<AgentWorkspaceFileKind> {
@@ -463,7 +465,7 @@ pub(super) fn parse_workspace_file_kind(value: &str) -> Option<AgentWorkspaceFil
     }
 }
 
-/// 只接受上面明确列出的 kind，未知 journal 值不会被解释成文件路径。
+/// Only the types listed above are accepted. Unknown journal values will not be interpreted as file paths.
 fn parse_document_kind(value: &str) -> Option<AgentWorkspaceDocumentKind> {
     Some(match value {
         "session" => AgentWorkspaceDocumentKind::Session,

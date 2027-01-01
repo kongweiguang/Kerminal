@@ -1,4 +1,4 @@
-//! 跳板实体重排后的配置、CAS 与真实加密 Vault 凭据归属回归。
+//! Configuration, CAS, and real encrypted Vault credential ownership regression after jump host entity reordering.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ use kerminal_infrastructure::{
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;
 
-/// 密码、私钥和口令均实际改变索引后再保存重开，避免只验证仍在原位的私钥而漏掉归属错误。
+/// Passwords, private keys, and passphrases all actually change index before saving and reopening, avoiding tests that only verify unmoved keys and miss ownership errors.
 /// @author kongweiguang
 #[tokio::test]
 async fn jump_credentials_follow_their_hosts_after_reorder_and_deletion() {
@@ -166,7 +166,7 @@ async fn jump_credentials_follow_their_hosts_after_reorder_and_deletion() {
     assert_eq!(unchanged.revision, readback.revision);
 }
 
-/// 建立三类跳板认证的最小 SSH 草稿，秘密通过后续独立凭据变更保存。
+/// Builds the minimal SSH draft with three kinds of jump host authentication; secrets are saved through subsequent independent credential changes.
 /// @author kongweiguang
 fn ssh_draft(host_id: HostId) -> HostDraft {
     let jump = |name: &str, mode| ManagedJumpHost {
@@ -212,7 +212,7 @@ fn ssh_draft(host_id: HostId) -> HostDraft {
     }
 }
 
-/// 保存回执投影回无秘密草稿并保留 revision，以覆盖真实 CAS 更新路径。
+/// The save receipt projects back into the secretless draft and keeps the revision, covering the real CAS update path.
 /// @author kongweiguang
 fn draft_from_host(host: &ManagedHost) -> HostDraft {
     HostDraft {
@@ -237,7 +237,7 @@ fn draft_from_host(host: &ManagedHost) -> HostDraft {
     }
 }
 
-/// 用现有 target 口令引用制造一次错误路由草稿，验证 infra 会拒绝跨作用域复用。
+/// Uses an existing target passphrase reference to build a mis-routed draft, verifying infra rejects cross-scope reuse.
 /// @author kongweiguang
 fn draft_with_jump_password(host: &ManagedHost, reference: CredentialRef) -> HostDraft {
     let mut draft = draft_from_host(host);
@@ -251,7 +251,7 @@ fn draft_with_jump_password(host: &ManagedHost, reference: CredentialRef) -> Hos
     draft
 }
 
-/// 构造按当前 host、kind、scope 和材料类型唯一的一条测试更新。
+/// Builds one test update unique by current host, kind, scope, and material type.
 /// @author kongweiguang
 fn replace(slot: HostCredentialSlot, value: &str) -> HostCredentialChange {
     HostCredentialChange::Replace {
@@ -260,7 +260,7 @@ fn replace(slot: HostCredentialSlot, value: &str) -> HostCredentialChange {
     }
 }
 
-/// 读取已保存密码的 opaque ref，不触碰也不复制 vault 明文。
+/// Reads the opaque ref of the saved password without touching or copying the vault plaintext.
 /// @author kongweiguang
 fn password_reference(jump: &ManagedJumpHost) -> CredentialRef {
     match jump.authentication.as_ref() {
@@ -269,7 +269,7 @@ fn password_reference(jump: &ManagedJumpHost) -> CredentialRef {
     }
 }
 
-/// 读取私钥 vault ref 以确认它始终随私钥认证实体移动。
+/// Reads the private key vault ref to confirm it always moves with the private key authentication entity.
 /// @author kongweiguang
 fn private_key_reference(jump: &ManagedJumpHost) -> CredentialRef {
     match jump.authentication.as_ref() {
@@ -281,7 +281,7 @@ fn private_key_reference(jump: &ManagedJumpHost) -> CredentialRef {
     }
 }
 
-/// 读取私钥口令 ref，确保它没有因索引变化与另一跳板的私钥交叉绑定。
+/// Reads the private key passphrase ref, ensuring it is not cross-bound to another jump host's private key by index changes.
 /// @author kongweiguang
 fn private_key_passphrase_reference(jump: &ManagedJumpHost) -> CredentialRef {
     match jump.authentication.as_ref() {
@@ -293,7 +293,7 @@ fn private_key_passphrase_reference(jump: &ManagedJumpHost) -> CredentialRef {
     }
 }
 
-/// 从目标密码认证读取 target ref，用于验证它不会通过 jump 的兼容 scope 校验。
+/// Reads the target ref from target password authentication, verifying it fails the jump compatibility scope check.
 /// @author kongweiguang
 fn password_authentication_reference(authentication: &Option<SshAuthentication>) -> CredentialRef {
     match authentication {
@@ -302,7 +302,7 @@ fn password_authentication_reference(authentication: &Option<SshAuthentication>)
     }
 }
 
-/// 在真实加密 Vault 中核对重排后仍解析到正确密码或私钥口令。
+/// Verifies in the real encrypted Vault that reordering still resolves to the correct password or private key passphrase.
 /// @author kongweiguang
 async fn assert_password(vault: &VaultStore, reference: &CredentialRef, expected: &str) {
     let resolved = vault
@@ -317,7 +317,7 @@ async fn assert_password(vault: &VaultStore, reference: &CredentialRef, expected
     }
 }
 
-/// 在真实加密 Vault 中核对私钥材料仍属于原跳板。
+/// Verifies in the real encrypted Vault that the private key material still belongs to the original jump host.
 /// @author kongweiguang
 async fn assert_private_key(vault: &VaultStore, reference: &CredentialRef, expected: &[u8]) {
     let resolved = vault

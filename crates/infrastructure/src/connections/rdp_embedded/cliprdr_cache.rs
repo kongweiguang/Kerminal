@@ -1,4 +1,4 @@
-//! 会话隔离的 RDP 剪贴板缓存目录及受控清理。
+//! Session-isolated RDP clipboard cache directories and controlled cleanup.
 //!
 //! @author kongweiguang
 
@@ -10,10 +10,11 @@ use std::{
 use kerminal_application::{AppError, AppResult};
 use uuid::Uuid;
 
-/// 缓存与用户原始文件分离，允许会话关闭后继续粘贴直到工厂关闭。
+/// The cache is separated from the user's original files. This allows sessions to continue being pasted even after the session ends, until the factory shuts down.
 ///
-/// 先规范化系统临时目录（消除 macOS `/var -> private/var` 等系统级符号链接），
-/// 避免逐层目录防链接检查在 macOS 上误判系统根路径为不安全。
+/// First, standardize the temporary system directories (remove system-level symbolic links like
+/// `/var -> private/var` in macOS). This prevents layer-by-layer directory linking checks from
+/// mistakenly marking the root directory as insecure on macOS.
 ///
 /// @author kongweiguang
 pub fn clipboard_cache_root() -> PathBuf {
@@ -22,8 +23,10 @@ pub fn clipboard_cache_root() -> PathBuf {
     canonical.join("Kerminal").join("rdp-clipboard")
 }
 
-/// 规范化调用方显式提供的绝对缓存根的最长已存在祖先目录，消除 macOS `/var`/`/tmp`
-/// 等系统级软链导致的误判，同时在缓存根末端自身已存在且为链接时直接拒绝。
+/// It specifies the longest existing ancestor directory of the absolute cache root, which is
+/// provided explicitly by the caller. This helps to avoid misjudgments caused by system-level
+/// symbolic links such as macOS`/var`/`/tmp`. Additionally, it prevents rejection when the cache
+/// root already exists and is a link itself.
 ///
 /// @author kongweiguang
 pub fn normalize_cache_root(root: PathBuf) -> AppResult<PathBuf> {
@@ -68,7 +71,7 @@ pub fn normalize_cache_root(root: PathBuf) -> AppResult<PathBuf> {
     Ok(normalized)
 }
 
-/// 批次只持有本次独占创建的目录，失败时可安全删除未完成内容。
+/// The batch only holds the directories created during this process. If there are any failures, the incomplete files can be safely deleted.
 pub struct ClipboardBatchDirectory {
     session: PathBuf,
     batch: PathBuf,
@@ -76,7 +79,7 @@ pub struct ClipboardBatchDirectory {
 }
 
 impl ClipboardBatchDirectory {
-    /// 每层拒绝链接和 Windows 重解析点，批次目录必须独占创建。
+    /// Each layer must have its own denial-of-link and Windows redirection points. Batch directories must be created exclusively for each layer.
     pub fn create(root: &Path, session_id: Uuid, batch_id: Uuid) -> AppResult<Self> {
         ensure_directory_chain(root)?;
         let session = root.join(session_id.to_string());
@@ -92,12 +95,12 @@ impl ClipboardBatchDirectory {
         })
     }
 
-    /// 返回独占批次根；路径由本机 UUID 生成，不包含远端名称。
+    /// Return to the exclusive batch root directory. The path is generated based on the local UUID, and does not include any remote names.
     pub fn path(&self) -> &Path {
         &self.batch
     }
 
-    /// 所有文件完成后才清理同会话旧批次，避免提前破坏仍可粘贴的数据。
+    /// Only after all files are completed will the old batches of the same session be cleaned up, to avoid destroying data that can still be pasted in advance.
     pub fn commit(&mut self) -> AppResult<()> {
         for entry in fs::read_dir(&self.session).map_err(|error| {
             AppError::infrastructure_with_source("读取 RDP 剪贴板缓存失败", error)
@@ -121,14 +124,14 @@ impl ClipboardBatchDirectory {
         Ok(())
     }
 
-    /// 完成数据尚未发布且取消时，撤销本批次而不触碰其它会话目录。
+    /// When the completed data has not been released and the cancelation is performed, this batch will be revoked without affecting other session directories.
     pub fn discard(&mut self) -> AppResult<()> {
         remove_directory(&self.batch)?;
         self.committed = true;
         Ok(())
     }
 
-    /// 中止时只清理本次尚未提交的批次，错误由调用方报告。
+    /// When termination occurs, only those batches that have not been submitted yet are cleared. Any errors should be reported by the party that initiated the termination process.
     pub fn abort(&mut self) -> AppResult<()> {
         if !self.committed {
             remove_directory(&self.batch)?;
@@ -139,7 +142,7 @@ impl ClipboardBatchDirectory {
 }
 
 impl Drop for ClipboardBatchDirectory {
-    /// 异常丢弃仍尝试回收未提交批次，清理失败记录固定警告而不输出路径。
+    /// Abnormal discards still attempt to reclaim unsubmitted batches. Failed cleanup records are only logged as warnings, without outputting the path.
     fn drop(&mut self) {
         if !self.committed
             && let Err(error) = remove_directory(&self.batch)
@@ -149,7 +152,7 @@ impl Drop for ClipboardBatchDirectory {
     }
 }
 
-/// 未发布任何完整批次的会话可在关闭时移除空目录；已完成批次保留至工厂关闭。
+/// Session(s) that have not been published in any complete batches can be removed from the empty directories when the system is shut down. Sessions that have already been published will remain in the factory until the system is shut down.
 pub fn cleanup_empty_session(root: &Path, session_id: Uuid) -> AppResult<()> {
     let path = root.join(session_id.to_string());
     match fs::symlink_metadata(&path) {
@@ -183,7 +186,7 @@ pub fn cleanup_empty_session(root: &Path, session_id: Uuid) -> AppResult<()> {
     }
 }
 
-/// 退出时按精确会话 UUID 删除目录；最终组件若变为链接则拒绝跟随。
+/// When exiting, delete the directory using the precise session UUID. If the final component becomes a link, it will be rejected.
 pub fn cleanup_session(root: &Path, session_id: Uuid) -> AppResult<()> {
     let path = root.join(session_id.to_string());
     match fs::symlink_metadata(root) {
@@ -200,7 +203,7 @@ pub fn cleanup_session(root: &Path, session_id: Uuid) -> AppResult<()> {
     remove_directory(&path)
 }
 
-/// 逐层检查已有目录，避免缓存根中的链接或重解析点将写入引向别处。
+/// Check the existing directories layer by layer to ensure that links or redirection points in the cache root do not lead to incorrect locations.
 fn ensure_directory_chain(path: &Path) -> AppResult<()> {
     if !path.is_absolute() {
         return Err(invalid());
@@ -212,7 +215,7 @@ fn ensure_directory_chain(path: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// 清理路径时只检查而不创建上级目录，避免失败清理产生新文件。
+/// When cleaning paths, only checks are performed instead of creating sub directories. This prevents failed cleanup operations from creating new files.
 pub(super) fn ensure_existing_chain(path: &Path) -> AppResult<()> {
     if !path.is_absolute() {
         return Err(invalid());
@@ -228,8 +231,9 @@ pub(super) fn ensure_existing_chain(path: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// 仅校验受信任规范根之下的相对段是否出现符号链接或名称代理重解析点，
-/// 避免 macOS `/var`/`/tmp` 或 Windows OneDrive 祖先目录导致合法用户文件被拒。
+/// Only the relative paths under the trusted root directory are checked for the presence of
+/// symbolic links or name resolution points. This helps prevent legitimate users from being denied
+/// access to files due to `/var`/`/tmp` in macOS, or OneDrive ancestor directories in Windows.
 ///
 /// @author kongweiguang
 pub(super) fn ensure_existing_chain_under(base: &Path, path: &Path) -> AppResult<()> {
@@ -250,7 +254,7 @@ pub(super) fn ensure_existing_chain_under(base: &Path, path: &Path) -> AppResult
     Ok(())
 }
 
-/// 已存在与新创建路径都要复查类型，不能把目录链接当作安全目录。
+/// Both the existing paths and those newly created paths need to be checked for their types. Directory links cannot be used as safe directories.
 pub(super) fn ensure_directory(path: &Path) -> AppResult<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
@@ -285,11 +289,12 @@ pub(super) fn ensure_directory(path: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// 判断给定路径及其 `symlink_metadata` 是否为符号链接或目录重定向（名称代理重解析点）。
+/// Determine whether the given path and its `symlink_metadata` are symbolic links or directory redirections (name redirection points).
 ///
-/// Windows 上依据 WinNT 官方 `IsReparseTagNameSurrogate(tag)`（bit 29 = `0x2000_0000`）
-/// 精准区分符号链接/Junction/Mount Point 与 OneDrive Cloud 占位符等非重定向过滤驱动；
-/// 标签无法读取时保守返回 `true`（fail-closed）。
+/// On Windows, based on the official WinNT `IsReparseTagNameSurrogate(tag)` (bit 29 =
+/// `0x2000_0000`), symbolic links/Junction/Mount Points can be accurately distinguished from
+/// OneDrive Cloud placeholders and other non-redirective filters. When the tag cannot be read,
+/// `true` is returned conservatively (fail-closed).
 ///
 /// @author kongweiguang
 pub(super) fn is_link_path(path: &Path, metadata: &fs::Metadata) -> bool {
@@ -315,8 +320,9 @@ pub(super) fn is_link_path(path: &Path, metadata: &fs::Metadata) -> bool {
     }
 }
 
-/// 按 WinNT `IsReparseTagNameSurrogate` 规则判断重解析标签是否会重定向路径。
-/// 仅 Windows 重解析点检查路径调用，避免非 Windows 测试目标触发 dead_code。
+/// Based on the WinNT `IsReparseTagNameSurrogate` rules, it is determined whether the redirection
+/// of URLs occurs. Only path checks are performed under Windows to prevent dead_code situations
+/// from occurring during non-Windows testing scenarios.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -332,14 +338,14 @@ fn windows_reparse_tag(path: &Path) -> Option<u32> {
         Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW},
     };
 
-    /// RAII 封装 `FindFirstFileW` 返回的搜索句柄，确保提前返回时也会调用 `FindClose`。
+    /// The RAII wrapper `FindFirstFileW` returns a search handle, ensuring that `FindClose` will also be called when it is returned in advance.
     struct FindHandle(HANDLE);
 
     impl Drop for FindHandle {
-        /// 与 `FindFirstFileW` 配对释放有效搜索句柄，避免路径检查早退造成句柄泄漏。
+        /// Release the valid search handle paired with `FindFirstFileW`, to prevent handle leaks caused by premature path checks.
         fn drop(&mut self) {
             if self.0 != INVALID_HANDLE_VALUE && !self.0.is_null() {
-                // SAFETY: `FindHandle` 仅由成功的 `FindFirstFileW` 构造，句柄有效且只释放一次。
+                // SAFETY: `FindHandle` is only constructed by successful `FindFirstFileW` operations. The handle is valid and released only once.
                 unsafe {
                     FindClose(self.0);
                 }
@@ -365,22 +371,22 @@ fn windows_reparse_tag(path: &Path) -> Option<u32> {
         return Some(0);
     }
     wide.push(0);
-    // SAFETY: `WIN32_FIND_DATAW` 为纯 C POD 结构体，全零位模式合法，随后由 `FindFirstFileW` 完整写入。
+    // SECURITY: `WIN32_FIND_DATAW` is a pure C POD structure. The all-zero mode is valid, and the data is then fully written by `FindFirstFileW`.
     let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
-    // SAFETY: `wide` 为以 NUL 结尾的 UTF-16 缓冲并在调用期间存活，`data` 指向有效的可写结构体。
+    // SECURITY: `wide` refers to a UTF-16 buffer that ends with NUL characters and remains alive during the call. `data` points to a valid, writable structure.
     let handle = unsafe { FindFirstFileW(wide.as_ptr(), &mut data) };
     if handle == INVALID_HANDLE_VALUE || handle.is_null() {
         return None;
     }
     let _guard = FindHandle(handle);
-    // 若两次元数据读取之间对象已不再是重解析点，按 fail-closed 视为不可信，避免读取无意义的 `dwReserved0`。
+    // If the object becomes non-reparable between two consecutive metadata reads, it should be considered unreliable and should not be used for reading the value `dwReserved0`. This helps prevent the reading of meaningless data.
     if data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
         return None;
     }
     Some(data.dwReserved0)
 }
 
-/// 只移除当前拥有的目录，拒绝最终路径被替换为链接。
+/// Only the current directory is removed; the final path will still remain as a link.
 fn remove_directory(path: &Path) -> AppResult<()> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -401,7 +407,7 @@ fn remove_directory(path: &Path) -> AppResult<()> {
         .map_err(|error| AppError::infrastructure_with_source("清理 RDP 剪贴板缓存失败", error))
 }
 
-/// 清理失败和路径无效均使用不含输入的固定上下文。
+/// Both “cleanup failure” and “invalid path” scenarios utilize a fixed context that does not contain any input data.
 fn invalid() -> AppError {
     AppError::invalid("RDP 剪贴板缓存目录不安全")
 }

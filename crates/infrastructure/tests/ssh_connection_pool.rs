@@ -1,4 +1,4 @@
-//! 验证辅助 SSH 连接池的单主机复用、single-flight 抗取消风暴、隔离通道、断线自愈与回收闭环。
+//! Verify the end-to-end reuse of single hosts in the auxiliary SSH connection pool, the single-flight anti-cancel storm mechanism, isolation of channels, self-healing after disconnection, and the reclaim end-to-end process.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use support::ssh_harness::{
     SshServerFixture, SshServerOptions, TestCredentialResolver, TestKnownHostsRepository,
 };
 
-/// 支持运行期动态替换主机配置的内存仓储，用于验证配置变更后连接池自动淘汰旧连接。
+/// It supports dynamic replacement of host configurations during the running period. This feature allows us to verify that the connection pool automatically removes old connections after configuration changes are made.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -46,7 +46,7 @@ struct MutableHostRepository {
 }
 
 impl MutableHostRepository {
-    /// 写入或覆盖指定主机的连接配置。
+    /// Writes or overwrites the connection settings for the specified host.
     ///
     /// @author kongweiguang
     fn upsert(&self, profile: HostConnectionProfile) {
@@ -59,7 +59,7 @@ impl MutableHostRepository {
 
 #[async_trait]
 impl HostConnectionRepository for MutableHostRepository {
-    /// 按 HostId 读取最新主机配置快照。
+    /// Read the latest host configuration snapshot based on HostId.
     ///
     /// @author kongweiguang
     async fn load(&self, host_id: &HostId) -> AppResult<HostConnectionProfile> {
@@ -72,7 +72,7 @@ impl HostConnectionRepository for MutableHostRepository {
     }
 }
 
-/// 构造指向本地 loopback SSH fixture 的底层服务、连接池与可变主机仓储。
+/// Construct the underlying services, connection pools, and variable-host storage necessary for creating a local loopback SSH environment.
 ///
 /// @author kongweiguang
 fn build_pooled_harness(
@@ -126,7 +126,7 @@ fn build_pooled_harness(
     (backend, pool, hosts, profile)
 }
 
-/// 多次交替的 Exec 与 SFTP 请求应全部复用到同一条已认证 SSH 连接，且空闲时 activity 不误报活跃路由。
+/// All the alternating Exec and SFTP requests should be redirected to the same authenticated SSH connection. This ensures that no false alarms are generated for active routes during idle times.
 #[tokio::test]
 async fn exec_and_sftp_requests_reuse_single_ssh_connection() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -210,7 +210,7 @@ async fn exec_and_sftp_requests_reuse_single_ssh_connection() {
     server.shutdown().await;
 }
 
-/// 连续按键引发的并发请求与中途取消必须合并到同一 single-flight 建连，避免半途断开引发防爆破风暴。
+/// Consecutive key presses that trigger concurrent requests must be combined into a single connection, to avoid premature disconnection and preventing burst storms.
 #[tokio::test]
 async fn concurrent_and_cancelled_callers_coalesce_onto_single_flight_dial() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -222,7 +222,7 @@ async fn concurrent_and_cancelled_callers_coalesce_onto_single_flight_dial() {
     .expect("loopback SSH fixture starts");
     let (backend, pool, hosts, mut profile) =
         build_pooled_harness(&server, PooledRemoteConnectionConfig::default());
-    // 默认保存主机为 Unknown 方言，首次建池会触发真实只读 shell 探针并保持在途建连窗口。
+    // The default storage host is set to "Unknown". When creating a pool for the first time, a real read-only shell probe will be triggered, and a connection window will remain open during the process.
     profile.shell_dialect = RemoteShellDialect::Unknown;
     hosts.upsert(profile.clone());
 
@@ -251,7 +251,7 @@ async fn concurrent_and_cancelled_callers_coalesce_onto_single_flight_dial() {
             .await
     });
 
-    // 等建连进入握手/探测阶段后批量取消前 4 个模拟按键调用方。
+    // After the connection is established and enters the handshake/probe phase, cancel the first 4 simulated button calls in batches.
     tokio::time::sleep(Duration::from_millis(40)).await;
     for (cancel, handle) in cancelled_tasks {
         cancel.cancel();
@@ -271,7 +271,7 @@ async fn concurrent_and_cancelled_callers_coalesce_onto_single_flight_dial() {
         .expect("shared single-flight dial completes cleanly");
     lease.close("done").await.expect("release");
 
-    // 紧接着的后续请求直接复用已预热的池内连接。
+    // The subsequent requests directly reuse the pre-heated connections within the pool.
     let warm_lease = pool
         .connect(
             profile.host_id.clone(),
@@ -300,7 +300,7 @@ async fn concurrent_and_cancelled_callers_coalesce_onto_single_flight_dial() {
     server.shutdown().await;
 }
 
-/// Terminal 意图必须旁路连接池走独占 SSH 连接，且在 activity() 中保留活跃计数。
+/// The Terminal should use exclusive SSH connections to communicate with the pool, and the active count should be kept track of during the activity() method.
 #[tokio::test]
 async fn terminal_intent_bypasses_pool_with_dedicated_connection() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -367,7 +367,7 @@ async fn terminal_intent_bypasses_pool_with_dedicated_connection() {
     server.shutdown().await;
 }
 
-/// 主机配置变化后必须淘汰旧的池化连接并按新配置重新建连。
+/// After the host configuration changes, it is necessary to terminate the old pooled connections and establish new connections according to the new configuration.
 #[tokio::test]
 async fn profile_change_evicts_stale_pooled_connection() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -419,8 +419,10 @@ async fn profile_change_evicts_stale_pooled_connection() {
     server.shutdown().await;
 }
 
-/// 服务端硬断开空闲池化连接后，已借出的 `reused=true` 租约上直接调用 `open_sftp`
-/// 必须自动淘汰坏连接并在新连接上透明重建重试成功。
+/// After a connection to the idle pool is forcibly terminated on the server side, any `reused=true`
+/// leases that have been borrowed will automatically be freed. The `open_sftp` function must be
+/// used to eliminate stale connections, and new connections should be re-established seamlessly
+/// after successful retries.
 #[tokio::test]
 async fn server_hard_disconnect_is_evicted_and_open_sftp_transparently_recovers() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -432,7 +434,7 @@ async fn server_hard_disconnect_is_evicted_and_open_sftp_transparently_recovers(
     let (backend, pool, _hosts, profile) =
         build_pooled_harness(&server, PooledRemoteConnectionConfig::default());
 
-    // 首次建池，随后再借出一条 `reused=true` 的租约用于验证原地透明自愈分支。
+    // For the first time, a pool is created, and then a lease with `reused=true` is borrowed to enable transparent self-healing of the branch in place.
     let initial_lease = pool
         .connect(
             profile.host_id.clone(),
@@ -452,14 +454,14 @@ async fn server_hard_disconnect_is_evicted_and_open_sftp_transparently_recovers(
         .expect("reused connect");
     assert_eq!(server.accepted_connections.load(Ordering::Relaxed), 1);
 
-    // 模拟服务端防火墙/超时静默断开已建立的空闲 TCP 连接。
+    // Simulates the server-side firewall/timeout to silently disconnect any established idle TCP connections.
     server
         .hard_disconnect_accepted_connections()
         .await
         .expect("server disconnects client");
     tokio::time::sleep(Duration::from_millis(40)).await;
 
-    // 直接在断线前借出的 `reused=true` 租约上调用 `open_sftp`，覆盖原地淘汰 + 单飞重建重试路径。
+    // Call `open_sftp` directly on the `reused=true` lease that was borrowed before the connection was severed. This will override the default mechanism for eliminating nodes and attempting to rebuild the network from scratch.
     let channel = stale_reused_lease
         .open_sftp(
             OpenSftpRequest {
@@ -489,8 +491,9 @@ async fn server_hard_disconnect_is_evicted_and_open_sftp_transparently_recovers(
     server.shutdown().await;
 }
 
-/// 打开通道的 Future 若被外层 `select!`/`timeout` 提前丢弃，RAII 守卫必须归还 `active_channels`，
-/// 不得导致空闲回收失效或 `activity()` 永久残留活跃路由。
+/// If the Future that opens a channel is discarded by the outer `select!`/`timeout`, the RAII guard
+/// must return `active_channels` to prevent idle reclaim from failing or `activity()` from
+/// permanently retaining active routes.
 #[tokio::test]
 async fn dropped_channel_open_future_does_not_leak_active_channels() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -517,7 +520,7 @@ async fn dropped_channel_open_future_does_not_leak_active_channels() {
         .await
         .expect("connect");
 
-    // 启动打开 exec 通道的 future 并立刻在极短超时内丢弃它，模拟 `run_bounded` 超时丢弃路径。
+    // Start a future that opens the exec channel and immediately discard it within a very short timeout, simulating the timeout discard path of `run_bounded`.
     let _ = tokio::time::timeout(
         Duration::ZERO,
         lease.exec_stream(
@@ -561,7 +564,7 @@ async fn dropped_channel_open_future_does_not_leak_active_channels() {
     server.shutdown().await;
 }
 
-/// 空闲连接超过 `idle_ttl` 且无新请求时，按需后台回收协程应主动断开并清空池内条目。
+/// When the number of idle connections exceeds `idle_ttl` and there are no new requests, the coroutines should be actively disconnected and the entries in the pool should be cleared as needed.
 #[tokio::test]
 async fn idle_reaper_closes_expired_pooled_connection_without_new_requests() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -610,8 +613,10 @@ async fn idle_reaper_closes_expired_pooled_connection_without_new_requests() {
     server.shutdown().await;
 }
 
-/// 已借出但尚未打开任何通道的存活 `PooledLeaseHandle` 不得被 LRU 或空闲 TTL 提前关闸淘汰；
-/// 池满且全部主机均有存活租约时，新主机应平滑回退为独立连接而不误杀已有租约。
+/// Survivors `PooledLeaseHandle` that have been borrowed but no channels have been opened should
+/// not be evicted from the LRU or idle TTL queue. When the pool is full and all hosts have active
+/// leases, new hosts should be smoothly reverted to independent connections to avoid destroying
+/// existing leases.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -634,7 +639,7 @@ async fn active_borrowed_lease_is_protected_from_lru_and_idle_eviction() {
     profile_b.host_id = HostId::new();
     hosts.upsert(profile_b.clone());
 
-    // 借出主机 A 的租约但暂不打开通道，等待超过 idle_ttl 后再并发访问主机 B 触发满容 LRU。
+    // Lend the lease of host A, but do not open the channel yet. Wait until the idle_ttl period expires, and then concurrently access host B to trigger a full LRU situation.
     let lease_a = pool
         .connect(
             profile_a.host_id.clone(),
@@ -654,7 +659,7 @@ async fn active_borrowed_lease_is_protected_from_lru_and_idle_eviction() {
         .await
         .expect("host B falls back to unpooled while host A lease is active");
 
-    // 此前借出的主机 A 租约仍必须健康可用，绝不能返回 Conflict("SSH connection lease is closed")。
+    // The lease of host A that was previously borrowed must remain active and functional. It cannot result in a “Conflict(SSH connection lease is closed)” error.
     let mut stream_a = lease_a
         .exec_stream(
             ExecRequest {
@@ -676,7 +681,7 @@ async fn active_borrowed_lease_is_protected_from_lru_and_idle_eviction() {
     lease_b.close("host B done").await.expect("lease B closes");
     lease_a.close("host A done").await.expect("lease A closes");
 
-    // 主机 A 归还租约后，空闲回收应正常清理该条目。
+    // After Host A returns the lease, the idle resources should be properly reclaimed.
     tokio::time::timeout(Duration::from_secs(2), async {
         while pool.pooled_host_count() > 0 {
             tokio::time::sleep(Duration::from_millis(15)).await;
@@ -697,7 +702,7 @@ async fn active_borrowed_lease_is_protected_from_lru_and_idle_eviction() {
     server.shutdown().await;
 }
 
-/// SFTP-only 主机必须能在连接池内复用 SFTP 通道，且在联网前 fail-closed 拒绝 Exec 意图。
+/// The SFTP-only host must be able to reuse the SFTP channel in the connection pool, and it should be fail-closed before networking to prevent any attempts to execute commands.
 ///
 /// @author kongweiguang
 #[tokio::test]

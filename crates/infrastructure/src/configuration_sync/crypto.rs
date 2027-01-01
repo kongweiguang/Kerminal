@@ -1,8 +1,10 @@
-//! 端到端加密同步原语：Argon2id + HKDF-SHA256 + XChaCha20-Poly1305 与恢复码。
+//! End-to-end encryption synchronization primitives: Argon2id + HKDF-SHA256 + XChaCha20-Poly1305, along with a recovery key.
 //!
-//! 远端所有清单与实体块在上传前先经 gzip 压缩，再绑定逻辑路径 AAD 执行
-//! XChaCha20-Poly1305 认证加密；`key-envelope.json` 使用独立派生的 `wrap_key`
-//! 包裹本机 Vault DEK，使新设备仅凭同步口令/恢复码即可无缝恢复解密能力。
+//! All lists and entities are compressed using gzip before being uploaded. Additionally, logical
+//! paths are bound to AAD, and XChaCha20-Poly1305 authentication encryption is applied.
+//! `key-envelope.json` uses a separately derived `wrap_key` to encapsulate the local Vault DEK,
+//! enabling the new device to restore its decryption capabilities seamlessly, simply by having the
+//! synchronization password/reset code.
 //!
 //! @author kongweiguang
 
@@ -21,39 +23,39 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-/// 加密二进制帧固定魔数（4 字节），用于快速识别版本与防止误解损坏载荷。
+/// The encrypted binary frames contain a fixed magic number (4 bytes), which helps in quickly identifying different versions and preventing misinterpretation of the damaged payload.
 const FRAME_MAGIC: &[u8; 4] = b"KSE1";
 const NONCE_BYTES: usize = 24;
 const KEY_BYTES: usize = 32;
 const SALT_BYTES: usize = 16;
-/// 解压上限（16 MiB），防御恶意或损坏压缩包触发内存膨胀。
+/// Maximum decompression size: 16 MiB. This prevents memory overflow caused by malicious or corrupted compressed files.
 const MAX_DECOMPRESSED_BYTES: usize = 16 * 1024 * 1024;
-/// 信封 schema 版本。
+/// Envelope schema version.
 pub(crate) const KEY_ENVELOPE_SCHEMA_VERSION: u32 = 1;
-/// 生产默认 Argon2id 参数：64 MiB 内存、3 次迭代、1 线程。
+/// The default parameters for production are: 64 MiB of memory, 3 iterations, and 1 thread.
 const DEFAULT_ARGON2_MEMORY_KIB: u32 = 64 * 1024;
 const DEFAULT_ARGON2_ITERATIONS: u32 = 3;
 const DEFAULT_ARGON2_PARALLELISM: u32 = 1;
-/// 允许接受的最低 KDF 参数下界，抵御远端信封被篡改为极弱参数的降级攻击。
+/// The minimum value of the KDF parameter that is allowed. This helps protect against downgrade attacks where remote envelopes are modified to use extremely weak parameters.
 const MIN_ARGON2_MEMORY_KIB: u32 = 8 * 1024;
 const MAX_ARGON2_MEMORY_KIB: u32 = 512 * 1024;
 const MIN_ARGON2_ITERATIONS: u32 = 1;
 const MAX_ARGON2_ITERATIONS: u32 = 16;
 
-/// HKDF 域分离 info 标签，用于从 Argon2id 主口令密钥派生信封包裹密钥。
+/// HKDF domain separation mechanism, used to derive the envelope key from the Argon2id master password.
 const HKDF_INFO_WRAP_KEY: &[u8] = b"kerminal-sync-v1-wrap-key";
 
-/// Crockford Base32 字符表（排除易混淆的 I/L/O/U），用于生成人类可读恢复码。
+/// Crockford Base32 character table (excluding the confusing characters like I/L/O/U), used to generate human-readable recovery codes.
 const RECOVERY_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const RECOVERY_PREFIX: &str = "KRM1";
 
-/// 从远端密钥信封解包出的零化同步载荷加密密钥；禁止实现 Debug 以防密钥泄露。
+/// The encryption key is extracted from the zeroized synchronization payload within the remote key envelope. Implementing Debug is prohibited to prevent key leakage.
 #[derive(Clone)]
 pub(crate) struct SyncDerivedKeys {
     payload_key: Zeroizing<[u8; KEY_BYTES]>,
 }
 
-/// 密文信封内部受 AEAD 保护的完整密钥材料（本地 Vault DEK + 独立随机同步载荷密钥）。
+/// The encrypted envelope contains all the key materials protected by AEAD technology: the local Vault DEK, along with a separate random synchronization payload key.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WrappedEnvelopePayload {
@@ -63,7 +65,7 @@ struct WrappedEnvelopePayload {
     payload_key: Zeroizing<String>,
 }
 
-/// KDF 配置参数，允许在隔离单元测试中使用低内存下界加速，生产始终使用强默认值。
+/// KDF configuration parameters allow using a lower memory threshold for acceleration during isolated unit tests. In production environments, always use the default values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct KdfParameters {
@@ -83,7 +85,7 @@ impl Default for KdfParameters {
 }
 
 impl KdfParameters {
-    /// 校验参数落在安全且不会耗尽内存的合理区间内。
+    /// The verification parameters are within a safe range that does not consume excessive resources.
     fn validated(self) -> AppResult<Self> {
         if !(MIN_ARGON2_MEMORY_KIB..=MAX_ARGON2_MEMORY_KIB).contains(&self.memory_kib)
             || !(MIN_ARGON2_ITERATIONS..=MAX_ARGON2_ITERATIONS).contains(&self.iterations)
@@ -95,7 +97,7 @@ impl KdfParameters {
     }
 }
 
-/// 远端 `key-envelope.json` 的磁盘/网络表示；只含盐值、参数与加密后的 Vault DEK。
+/// The disk/network representation for the remote `key-envelope.json`; only contains salt values, parameters, and encrypted Vault DEK.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct KeyEnvelope {
@@ -108,7 +110,7 @@ pub(crate) struct KeyEnvelope {
     pub ciphertext: String,
 }
 
-/// 被信封加密保护的本机 Vault DEK 核心材料；内存中始终零化。
+/// It represents the core material of the local Vault DEK, which is encrypted within an envelope. This material is always set to zero in memory.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct WrappedVaultDek {
@@ -118,7 +120,7 @@ pub(crate) struct WrappedVaultDek {
     pub master_key: Zeroizing<String>,
 }
 
-/// 为 `Zeroizing<String>` 提供自定义 serde 编解码，避免依赖外部 `zeroize/serde` 特性。
+/// Custom serialization/deserialization libraries are provided for `Zeroizing<String>`, thereby avoiding the need to rely on external `zeroize/serde` features.
 pub(crate) mod zeroizing_string_serde {
     use serde::{Deserialize, Deserializer, Serializer};
     use zeroize::Zeroizing;
@@ -138,7 +140,7 @@ pub(crate) mod zeroizing_string_serde {
     }
 }
 
-/// 为 `Option<Zeroizing<String>>` 提供自定义 serde 编解码。
+/// Custom serialization/deserialization libraries are provided for `Option<Zeroizing<String>>`.
 pub(crate) mod option_zeroizing_string_serde {
     use serde::{Deserialize, Deserializer, Serializer};
     use zeroize::Zeroizing;
@@ -167,7 +169,7 @@ pub(crate) mod option_zeroizing_string_serde {
 }
 
 impl WrappedVaultDek {
-    /// 校验解码出的 DEK 确为 32 字节 Base64 密钥。
+    /// Verified that the decoded DEK is indeed a 32-byte Base64-encoded key.
     pub(crate) fn validated(&self) -> AppResult<()> {
         if self.key_id.trim().is_empty() || self.created_at.trim().is_empty() {
             return Err(AppError::invalid("信封中的 Vault 密钥元数据不完整"));
@@ -184,7 +186,7 @@ impl WrappedVaultDek {
     }
 }
 
-/// 使用 Argon2id + HKDF-SHA256 从同步口令与随机盐派生信封包裹密钥（KEK）。
+/// Uses Argon2id + HKDF-SHA256 to generate the envelope key (KEK) from the synchronization password and random salt.
 ///
 /// @author kongweiguang
 fn derive_wrap_key(
@@ -216,7 +218,7 @@ fn derive_wrap_key(
     Ok(wrap_key)
 }
 
-/// 生成独立随机 256 位同步载荷密钥，并用同步口令创建 `key-envelope.json` 与对应会话密钥。
+/// Generate a separate, randomly generated 256-bit synchronous payload key. Use the synchronization password to create `key-envelope.json` and the corresponding session key.
 ///
 /// @author kongweiguang
 pub(crate) fn create_key_envelope(
@@ -232,9 +234,9 @@ pub(crate) fn create_key_envelope(
     Ok((envelope, keys))
 }
 
-/// 用新同步口令与新随机盐重新包裹既有 `(vault_dek, payload_key)`，实现 O(1) 原子单次口令轮换。
+/// Rewrap the existing `(vault_dek, payload_key)` using a new synchronization password and a new random salt. This achieves an O(1) time complexity for single-time password rotation.
 ///
-/// 修改同步口令无需重写远端全部 `manifest.enc` / `blobs/*.enc`，彻底消除双写分裂风险。
+/// Modifying the synchronization password does not require rewriting all `manifest.enc` / `blobs/*.enc` values on the remote side. This completely eliminates the risk of double writing and data corruption.
 ///
 /// @author kongweiguang
 pub(crate) fn rewrap_key_envelope(
@@ -283,7 +285,7 @@ pub(crate) fn rewrap_key_envelope(
     })
 }
 
-/// 用同步口令解开远端 `key-envelope.json`，返回校验过的 Vault DEK 与独立同步载荷密钥。
+/// Use the synchronization password to access the remote `key-envelope.json`. Return the verified Vault DEK and the independent synchronization payload key.
 ///
 /// @author kongweiguang
 pub(crate) fn open_key_envelope(
@@ -346,7 +348,7 @@ pub(crate) fn open_key_envelope(
     ))
 }
 
-/// 压缩并认证加密同步载荷（清单或实体块），AAD 绑定对象逻辑路径防止远端替换攻击。
+/// Compress and authenticate the encrypted synchronization payload (including lists or entity blocks). Use AAD-bound object logical paths to prevent remote replacement attacks.
 ///
 /// @author kongweiguang
 pub(crate) fn encrypt_payload(
@@ -383,7 +385,7 @@ pub(crate) fn encrypt_payload(
     Ok(frame)
 }
 
-/// 认证解密并限量解压远端载荷，抵御密文篡改、对象错绑与压缩炸弹。
+/// Authentication and decryption are performed, along with limited decompression of remote payloads. This helps to prevent tampering with encrypted data, incorrect object associations, and compression bombs.
 ///
 /// @author kongweiguang
 pub(crate) fn decrypt_payload(
@@ -422,20 +424,20 @@ pub(crate) fn decrypt_payload(
     Ok(plaintext)
 }
 
-/// 计算标准小写十六进制 SHA-256 摘要，用作内容寻址与变更判定。
+/// A lowercase hexadecimal SHA-256 digest is generated as the basis for content addressing and identification of changes.
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     hex_encode(&digest)
 }
 
-/// 生成 120 位真随机熵的 24 位 Crockford Base32 分组恢复码（`KRM1-XXXX-...`）。
+/// Generating a 24-bit Crockford Base32 block recovery code with 120 bits of truly random entropy (`KRM1-XXXX-...`).
 ///
 /// @author kongweiguang
 pub(crate) fn generate_recovery_code() -> AppResult<Zeroizing<String>> {
     let mut random = Zeroizing::new([0_u8; 15]);
     getrandom::fill(random.as_mut()).map_err(|_| AppError::infrastructure("生成高熵恢复码失败"))?;
 
-    // 将 15 字节（120 位）按每 5 位一组编码为 24 个 Crockford Base32 字符。
+    // Twenty-five bytes (1,200 bits) are encoded into 24 Crockford Base32 characters, with each group of 5 bits forming one character.
     let mut chars = Vec::with_capacity(24);
     let mut buffer: u32 = 0;
     let mut bits: u32 = 0;
@@ -460,7 +462,7 @@ pub(crate) fn generate_recovery_code() -> AppResult<Zeroizing<String>> {
     Ok(Zeroizing::new(formatted))
 }
 
-/// 小写十六进制编码辅助函数，避免为简单摘要额外引入 `hex` crate。
+/// Small letter hexadecimal encoding helper function, prevents the need to introduce the `hex` crate for simple summaries.
 pub(crate) fn hex_encode(bytes: &[u8]) -> String {
     const LUT: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);

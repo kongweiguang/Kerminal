@@ -1,4 +1,4 @@
-//! SSH 单跳认证流程：统一绝对预算、取消门禁、凭据解析与 RSA SHA-2 签名算法协商。
+//! Single-hop SSH authentication flow: unified absolute budget, cancellation gating, credential resolution, and RSA SHA-2 signature algorithm negotiation.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use super::{
     MAX_PRIVATE_KEY_BYTES, RusshHandler, RusshPeerSession, russh_error, validation::connect_timeout,
 };
 
-/// 在单一绝对截止时间和取消令牌下执行认证子步骤，避免预检缺失导致的副作用越界。
+/// Runs authentication sub-steps under a single absolute deadline and cancellation token, preventing side effects from escaping the budget when pre-checks are missing.
 ///
 /// @author kongweiguang
 pub(super) async fn run_auth_step<T, F>(
@@ -38,7 +38,7 @@ pub(super) async fn run_auth_step<T, F>(
 where
     F: Future<Output = AppResult<T>>,
 {
-    // 已过期或被取消时不能先轮询 future 一次，否则锁/网络副作用可能越过预算。
+    // When expired or cancelled the future must not be polled even once, otherwise lock/network side effects could escape the budget.
     if cancel.is_cancelled() {
         return Err(AppError::cancelled(cancel_message));
     }
@@ -55,7 +55,7 @@ where
     }
 }
 
-/// 统一在认证截止时间内解析凭据引用，收敛 Password/PrivateKey/Passphrase 三处重复样板。
+/// Uniformly resolves credential references within the authentication deadline, consolidating the Password/PrivateKey/Passphrase boilerplate duplicated in three places.
 ///
 /// @author kongweiguang
 async fn resolve_credential_within(
@@ -74,7 +74,7 @@ async fn resolve_credential_within(
     .await
 }
 
-/// 在认证预算内取得 session handle 锁，锁等待同样可取消且不会无限阻塞。
+/// Acquires the session handle lock within the authentication budget; lock waiting is likewise cancellable and never blocks indefinitely.
 pub(super) async fn acquire_auth_handle<'a>(
     session: &'a Arc<RusshPeerSession>,
     cancel: &CancellationToken,
@@ -90,12 +90,12 @@ pub(super) async fn acquire_auth_handle<'a>(
     .await
 }
 
-/// 把服务端公布的方法名转换为脱敏诊断列表；空列表保持为空，不推断不支持任何认证。
+/// Converts server-advertised method names into a redacted diagnostic list; an empty list stays empty and does not imply that no authentication is supported.
 fn auth_failure_methods(remaining_methods: &russh::MethodSet) -> Vec<String> {
     remaining_methods.iter().map(String::from).collect()
 }
 
-/// 统一把 russh 认证结果映射为成功或带脱敏诊断的稳定认证失败错误。
+/// Uniformly maps russh authentication results to success or a stable authentication failure error carrying redacted diagnostics.
 fn finish_auth_result(
     result: AuthResult,
     rejected_reason: AuthenticationFailureReason,
@@ -118,10 +118,10 @@ fn finish_auth_result(
     }
 }
 
-/// 仅在密钥可信后解析一次凭据，并以同一绝对截止时间完成当前 route hop 的认证。
+/// Resolves credentials only once after the host key is trusted, completing authentication for the current route hop under the same absolute deadline.
 ///
-/// 显式无认证先发送 none；仅当服务器未要求额外认证且明确公布 password 时，
-/// 才在同一预算内发送一次空密码，绝不读取本机 SSH Agent。
+/// Explicit no-authentication sends `none` first; only when the server requires no extra authentication and explicitly advertises `password`
+/// is a single empty password sent within the same budget. The local SSH Agent is never read.
 /// @author kongweiguang
 pub(super) async fn authenticate_peer(
     session: &Arc<RusshPeerSession>,
@@ -289,8 +289,8 @@ pub(super) async fn authenticate_peer(
                 "SSH private-key decoding cancelled",
                 "SSH private-key decoding",
                 async {
-                    // 阻塞解析无法中途抢占，但输入已受 MAX_PRIVATE_KEY_BYTES 约束、秘密置于 Zeroizing，
-                    // 且任务启动和完成前检查取消，避免排队任务继续解析或持有已取消结果。
+                    // Blocking parsing cannot be preempted mid-way, but input is bounded by MAX_PRIVATE_KEY_BYTES, secrets sit in Zeroizing,
+                    // and cancellation is checked before task start and completion, so queued tasks neither keep parsing nor hold cancelled results.
                     let decode_cancel = cancel.clone();
                     let key_decode = tokio::task::spawn_blocking(move || {
                         if decode_cancel.is_cancelled() {
@@ -327,9 +327,9 @@ pub(super) async fn authenticate_peer(
                 },
             )
             .await?;
-            // RSA 服务器常同时公布 rsa-sha2-* 并拒绝旧 ssh-rsa；必须按当前 peer 的
-            // server-sig-algs 选择哈希，否则同一 id_rsa 在 OpenSSH 可用而这里认证失败。
-            // 协商与签名共用一次认证超时，避免扩展信息等待另占一份完整预算。
+            // RSA servers often advertise rsa-sha2-* while rejecting legacy ssh-rsa; the hash must be chosen per the current peer's
+            // server-sig-algs, otherwise the same id_rsa works in OpenSSH but fails authentication here.
+            // Negotiation and signing share one authentication timeout, so waiting for extension info does not consume a second full budget.
             let mut handle = acquire_auth_handle(session, cancel, deadline).await?;
             let result = run_auth_step(
                 cancel,
@@ -356,8 +356,8 @@ pub(super) async fn authenticate_peer(
     }
 }
 
-/// 使用系统 SSH agent 逐个尝试身份；不可用的认证提供方映射为稳定认证错误，保留脱敏诊断源。
-/// 私钥不离开 agent，Windows 优先连接 OpenSSH named pipe。
+/// Tries identities one by one through the system SSH agent; an unavailable authentication provider maps to a stable authentication error, preserving redacted diagnostic sources.
+/// Private keys never leave the agent; on Windows the OpenSSH named pipe is preferred.
 ///
 /// @author kongweiguang
 async fn authenticate_agent(
@@ -402,9 +402,9 @@ async fn authenticate_agent(
     }
 }
 
-/// 逐个尝试 agent 身份。RSA 身份按当前 peer 公布的 server-sig-algs 选择 SHA-2，非 RSA
-/// 身份继续传 `None`；协商结果在同一 peer 内缓存，避免每个身份重复等待扩展信息。
-/// partial_success 或服务端不再公布 publickey 时立即停止，避免无意义轮询其他身份。
+/// Tries agent identities one by one. RSA identities choose SHA-2 per the current peer's advertised server-sig-algs, while non-RSA
+/// identities keep passing `None`; negotiation results are cached per peer, avoiding repeated extension-info waits for each identity.
+/// Stops immediately on partial_success or when the server no longer advertises publickey, avoiding pointless polling of other identities.
 ///
 /// @author kongweiguang
 pub(super) async fn authenticate_agent_identities_until<S>(
@@ -430,7 +430,7 @@ where
     )
     .await?;
     let mut handle = acquire_auth_handle(session, cancel, deadline).await?;
-    // 外层 None 表示尚未查询；Some(None) 表示服务端明确未公布 SHA-2，应沿用旧签名。
+    // The outer None means not yet queried; Some(None) means the server explicitly did not advertise SHA-2, so the legacy signature is kept.
     let mut rsa_hash: Option<Option<HashAlg>> = None;
     let mut last_methods = Vec::new();
     for identity in identities {
@@ -443,7 +443,7 @@ where
             "SSH agent authentication cancelled",
             "SSH agent authentication",
             async {
-                // RSA 身份的协商与本次签名共用同一认证绝对预算。
+                // Negotiation for RSA identities shares the same absolute authentication budget as this signing operation.
                 let hash_alg = if is_rsa {
                     match cached_rsa_hash {
                         Some(hash) => hash,
@@ -467,7 +467,7 @@ where
             },
         )
         .await?;
-        // 只缓存 RSA 身份的结果；非 RSA 的 None 不覆盖“尚未查询”状态。
+        // Only RSA identity results are cached; a non-RSA None does not overwrite the "not yet queried" state.
         if is_rsa {
             rsa_hash = Some(used_rsa_hash);
         }
@@ -502,10 +502,10 @@ where
     ))
 }
 
-/// 查询当前 peer 的 RSA 签名算法。服务端未支持扩展或没有公布 SHA-2 时返回 `None`，
-/// 沿用 russh 原有的旧 ssh-rsa 签名以保持老服务器兼容；认证被拒后不静默降级重试，
-/// 避免把真实的授权失败掩盖成算法回退。调用方把本调用放在既有认证超时与取消范围内，
-/// 因此这里不再单独叠加超时；russh 内部等待扩展信息最多 1 秒。
+/// Queries the current peer's RSA signature algorithm. Returns `None` when the server does not support the extension or did not advertise SHA-2,
+/// keeping russh's original legacy ssh-rsa signature for compatibility with old servers; after authentication is rejected there is no silent downgrade retry,
+/// so a real authorization failure is never disguised as an algorithm fallback. Callers place this call inside the existing authentication timeout and
+/// cancellation scope, so no extra timeout is layered here; russh waits at most 1 second internally for extension info.
 ///
 /// @author kongweiguang
 pub(super) async fn negotiated_rsa_hash(
@@ -518,7 +518,7 @@ pub(super) async fn negotiated_rsa_hash(
         .map_err(|error| russh_error("SSH RSA signature negotiation failed", error))
 }
 
-/// 将认证提供方不可用转为稳定认证分类，底层原因仅留在受控的诊断链中。
+/// Converts authentication-provider unavailability into a stable authentication classification; underlying causes remain only in the controlled diagnostic chain.
 ///
 /// @author kongweiguang
 pub(super) fn unavailable_ssh_agent(

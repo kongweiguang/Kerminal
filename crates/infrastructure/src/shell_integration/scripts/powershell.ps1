@@ -1,11 +1,11 @@
 ﻿# @author kongweiguang
-# 保留用户 profile 与 prompt；仅在默认 Enter handler 可安全包装时公布 shell integration。
+# Preserve the user profile and prompt; only publish shell integration when the default Enter handler can be safely wrapped.
 
 if ($global:__kerminal_shell_integration_active) {
     return
 }
 
-# PSReadLine 2.0.0 没有查询用的 Chord 参数；按真实能力选择查询，不隐藏参数绑定错误。
+# PSReadLine 2.0.0 does not have a “Chord” parameter for querying; queries are performed based on actual capabilities, and errors related to parameter binding are not hidden.
 $getKeyHandler = Get-Command Get-PSReadLineKeyHandler -ErrorAction SilentlyContinue
 if (-not $getKeyHandler) {
     return
@@ -24,13 +24,13 @@ $global:__kerminal_prompt_ready = $false
 $global:__kerminal_command_active = $false
 $global:__kerminal_original_prompt = ${function:prompt}
 
-# .NET Framework 仍保留 RFC2396 的五个标点；统一编码为协议接受的 RFC3986 子集。
+# .The.NET Framework still adheres to the five punctuation marks specified in RFC2396. These punctuation marks are standardized as a subset of RFC3986, which is accepted by most protocols.
 # @author kongweiguang
 function global:ConvertTo-KerminalEditingField([string]$Value) {
     return [Uri]::EscapeDataString($Value).Replace('!', '%21').Replace("'", '%27').Replace('(', '%28').Replace(')', '%29').Replace('*', '%2A')
 }
 
-# 专用组合键只在未绑定时安装；真实行由 PSReadLine 读取，不修改光标、正文或预测设置。
+# The custom combination keys are only installed when not associated with any functions. The actual text is read by PSReadLine, and no changes are made to the cursor position, text content, or other settings.
 # @author kongweiguang
 $global:__kerminal_edit_nonce = '__KERMINAL_EDIT_NONCE__'
 $global:__kerminal_edit_pid = $PID
@@ -50,7 +50,7 @@ if ($editingHandler.Count -eq 0) {
         if ($line.Length -gt 4000) {
             $tooLong = $line.Length -gt 8000
             if (-not $tooLong) {
-                # PSReadLine 的 Length 是 UTF-16，配对代理项各自只占一个 Unicode 标量。
+                # The Length of PSReadLine is UTF-16. Each corresponding proxy item occupies one Unicode scalar.
                 $pairs = [regex]::Matches($line, '[\uD800-\uDBFF][\uDC00-\uDFFF]').Count
                 $tooLong = ($line.Length - $pairs) -gt 4000
             }
@@ -70,7 +70,7 @@ if ($editingHandler.Count -eq 0) {
 }
 [Console]::Write("$([char]27)]6977;Kerminal;1;H;$global:__kerminal_edit_nonce;powershell;$editingInstalled;$(ConvertTo-KerminalEditingField $PSVersionTable.PSVersion.ToString())`a")
 
-# Enter 只包装已确认的默认绑定；显式 ESC 字符兼容不支持 `e 的 Windows PowerShell 5.1。
+# Enter only wraps the confirmed default binding; the explicit ESC character keeps compatibility with Windows PowerShell 5.1 which lacks support for `e.
 # @author kongweiguang
 Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {
     if ($global:__kerminal_prompt_ready -and -not $global:__kerminal_command_active) {
@@ -81,8 +81,8 @@ Set-PSReadLineKeyHandler -Chord Enter -ScriptBlock {
     [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine()
 } -BriefDescription 'KerminalAcceptLine' -LongDescription 'Emit OSC 133 before accepting an interactive command'
 
-# 先冻结上一命令状态；目录使用 .NET URI 编码且只接受 FileSystem provider，不执行额外命令。
-# 失败时 LASTEXITCODE 可能属于更早的 native 命令；无法归属的退出码保持 Unknown，不改写用户全局状态。
+# Freeze the previous command state first; the directory uses .NET URI encoding and only accepts the FileSystem provider, executing no extra commands.
+# On failure LASTEXITCODE may belong to an earlier native command; unattributable exit codes stay Unknown without rewriting user global state.
 # @author kongweiguang
 function global:prompt {
     $commandSucceeded = $?

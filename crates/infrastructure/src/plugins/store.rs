@@ -1,8 +1,9 @@
-//! 单一插件状态文件 `state.toml` 的内容指纹 CAS 与纯当前 `schema = 3` 校验。
+//! The content fingerprint of the single plugin status file `state.toml` is compared with that of the current `schema = 3` for verification.
 //!
-//! 只接受当前 `PLUGIN_STORE_SCHEMA`（3）格式的 `state.toml`，不再保留 `schema = 2`
-//! 或旧 `state.json` 原地升级路径；任何非当前 schema（含旧版与未来版本）一律拒绝，
-//! 绝不静默覆盖原文件。
+//! Only `state.toml` in the current `PLUGIN_STORE_SCHEMA`(3) format will be accepted. Paths using
+//! `schema = 2` or older `state.json` formats will not be allowed. Any files that do not follow the
+//! current schema (including older or future versions) will be rejected, and no silent overwriting
+//! of the original files will occur.
 //!
 //! @author kongweiguang
 
@@ -26,16 +27,16 @@ use crate::storage::{
 
 const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_RECOVERY_BYTES: u64 = MAX_STATE_BYTES + 4096;
-/// `.boot.toml` 当前显式 schema；旧标记没有 schema 字段，按当前代隐式接受。
+/// `.boot.toml` is the current explicit schema. The old version does not have a schema field; therefore, it accepts the implicit schema defined in the current generation.
 pub const PLUGIN_BOOT_MARKER_SCHEMA: u64 = 1;
-/// 启动标记有界读取上限；超过上限视为不可分类的受保护状态。
+/// The startup marker sets a limit on the amount of data that can be read. Any amount exceeding this limit will be considered as a protected state, and cannot be classified further.
 pub const MAX_BOOT_MARKER_BYTES: u64 = 64 * 1024;
 const MAX_RECOVERIES_PER_LIST: usize = 1024;
 const MAX_PLUGINS: usize = 4096;
 const MAX_MARKETPLACE_SOURCES: usize = 256;
 const MAX_SOURCE_URL_BYTES: usize = 2048;
 
-/// `.boot.toml` 的共享只读探测结果；store 与布局分类器必须使用同一份解析规则。
+/// The shared read-only detection results of `.boot.toml`; the store and layout classifier must use the same parsing rules.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BootMarkerProbe {
     Missing,
@@ -45,21 +46,21 @@ pub enum BootMarkerProbe {
     FutureSchema,
 }
 
-/// TOML 顶层整数 token 的原始分类；先于 TOML 解析器识别 i64/u64 溢出。
+/// The original classification of TOML top-level integer tokens; enables detection of i64/u64 overflows before the TOML parser processes the data.
 pub(crate) enum TomlIntegerToken {
     Value(u64),
     Overflow(String),
     NotInteger,
 }
 
-/// JSON schema 数字的原始分类；`as_u64() == None` 不再一律等于损坏。
+/// The original classification for JSON schema numbers is as follows: `as_u64() == None` no longer always means “damaged”.
 pub(crate) enum JsonSchemaNumber {
     Value(u64),
     Future(String),
     Invalid,
 }
 
-/// 扫描 TOML 顶层指定键的十进制整数 token，避免解析器在整数溢出时丢失未来 schema 证据。
+/// Scans the decimal integer values of the top-level keys in the TOML format. This helps prevent the parser from losing future schema information due to integer overflow issues.
 ///
 /// @author kongweiguang
 pub(crate) fn scan_top_level_toml_integer(text: &str, key: &str) -> Option<TomlIntegerToken> {
@@ -107,7 +108,7 @@ pub(crate) fn scan_top_level_toml_integer(text: &str, key: &str) -> Option<TomlI
     None
 }
 
-/// 找到 TOML 双引号键的闭合引号，跳过反斜杠转义。
+/// Find the closing quotation mark for the TOML double-quoted key, and skip over any backslashes that serve as escape characters.
 fn toml_double_quoted_key_end(line: &str) -> Option<usize> {
     let bytes = line.as_bytes();
     let mut index = 1;
@@ -121,14 +122,14 @@ fn toml_double_quoted_key_end(line: &str) -> Option<usize> {
     None
 }
 
-/// 通过 TOML 解析器解码双引号键，覆盖 `\uXXXX` 等转义。
+/// Decodes double quotes in keys using the TOML parser, allowing for the override of special characters like `\uXXXX` etc.
 fn decode_toml_double_quoted_key(raw_key: &str) -> Option<String> {
     let document = format!("v = {raw_key}");
     let value: toml::Value = toml::from_str(&document).ok()?;
     value.get("v")?.as_str().map(str::to_owned)
 }
 
-/// 裸键、双引号键与单引号键共用同一顶层 TOML 键匹配规则。
+/// Naked keys, double quotes keys, and single quotes keys share the same matching rules for the top-level TOML key.
 fn strip_toml_key<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     if let Some(rest) = line.strip_prefix(key)
         && rest
@@ -151,7 +152,7 @@ fn strip_toml_key<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
-/// 将 ASCII 数字 token 分类为 u64 值或溢出未来代。
+/// Classify the ASCII numeric tokens as either u64 values or “overflow future generations”.
 fn json_digits_to_number(digits: &str) -> JsonSchemaNumber {
     match digits.parse::<u128>() {
         Ok(value) if value <= u64::MAX as u128 => JsonSchemaNumber::Value(value as u64),
@@ -159,7 +160,7 @@ fn json_digits_to_number(digits: &str) -> JsonSchemaNumber {
     }
 }
 
-/// 跳过 JSON 字符串并返回闭合引号后的字节索引。
+/// Skip the JSON string and proceed to the byte index after the closing quotation mark.
 fn skip_json_string(bytes: &[u8], start: usize) -> Option<usize> {
     if bytes.get(start) != Some(&b'\"') {
         return None;
@@ -175,7 +176,7 @@ fn skip_json_string(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-/// 当 serde_json 因超大整数直接失败时，从顶层对象原文恢复 `"schema"` 正整数证据。
+/// When serde_json fails due to excessive large integers, restore the positive integer evidence from the top-level object `"schema"`.
 ///
 /// @author kongweiguang
 pub(crate) fn scan_top_level_json_integer(text: &str, key: &str) -> Option<JsonSchemaNumber> {
@@ -252,7 +253,7 @@ pub(crate) fn scan_top_level_json_integer(text: &str, key: &str) -> Option<JsonS
     None
 }
 
-/// 分类 JSON schema 数字；超出 u64 的正整数 literal 或等价大浮点都视为未来代。
+/// In the category of JSON schemas, numbers are categorized accordingly. Positive integers that exceed the limit of u64, as well as equivalent large floating-point numbers, will be considered as “future generations”.
 ///
 /// @author kongweiguang
 pub(crate) fn probe_json_schema_number(value: &serde_json::Value) -> Option<JsonSchemaNumber> {
@@ -273,7 +274,7 @@ pub(crate) fn probe_json_schema_number(value: &serde_json::Value) -> Option<Json
     Some(JsonSchemaNumber::Invalid)
 }
 
-/// 显式 schema 可选；当前写入仍沿用无 schema 字段的隐式当前格式。
+/// The explicit schema is optional. Currently, no schema is used, and the data is stored in the implicit format without any defined fields.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BootMarkerDocument {
@@ -284,7 +285,7 @@ struct BootMarkerDocument {
     consecutive_early_crashes: u8,
 }
 
-/// 有界、no-follow 读取并验证 `.boot.toml`；不创建目录、锁或任何写入。
+/// Read and validate `.boot.toml`; do not create directories, locks, or any other writes.
 ///
 /// @author kongweiguang
 pub(crate) fn probe_boot_marker(path: &Path) -> io::Result<BootMarkerProbe> {
@@ -319,7 +320,7 @@ pub(crate) fn probe_boot_marker(path: &Path) -> io::Result<BootMarkerProbe> {
         Ok(text) => text,
         Err(_) => return Ok(BootMarkerProbe::Corrupt),
     };
-    // 裸键整数溢出时 TOML 解析器会直接失败；先保留未来 schema 证据。
+    // When there is an integer overflow due to exposed keys, the TOML parser will fail immediately. For now, we need to keep this issue for future consideration as part of the schema validation process.
     match scan_top_level_toml_integer(text, "schema") {
         Some(TomlIntegerToken::Overflow(_)) => return Ok(BootMarkerProbe::FutureSchema),
         Some(TomlIntegerToken::Value(schema)) => {
@@ -336,7 +337,7 @@ pub(crate) fn probe_boot_marker(path: &Path) -> io::Result<BootMarkerProbe> {
         Ok(value) => value,
         Err(_) => return Ok(BootMarkerProbe::Corrupt),
     };
-    // 先于字段解析识别未来 schema，避免把未来标记误归档为损坏文件。
+    // Pre-process the fields to identify potential issues with the future schema, thereby avoiding the accidental classification of valid files as damaged ones.
     if let Some(schema) = value.get("schema") {
         match schema.as_integer() {
             Some(schema) if schema == PLUGIN_BOOT_MARKER_SCHEMA as i64 => {}
@@ -364,7 +365,7 @@ pub(crate) fn probe_boot_marker(path: &Path) -> io::Result<BootMarkerProbe> {
     }))
 }
 
-/// 明确区分损坏、冲突与未知提交，调用方不得把任何一种当成空状态重试。
+/// It is necessary to clearly distinguish between damaged cases, conflicts, and unknown submissions. The caller should not treat any of these situations as an empty state and proceed with retrying.
 #[derive(Debug, Error)]
 pub enum PluginStoreError {
     #[error("插件状态文件损坏或不受支持")]
@@ -404,7 +405,7 @@ pub enum PluginStoreError {
     Lock,
 }
 
-/// 摘要保持私有，防止调用方伪造写入凭据。
+/// The summary is kept private to prevent the caller from manipulating the written credentials.
 #[derive(Clone, Debug)]
 pub struct PluginStoreSnapshot {
     pub state: PluginStoreState,
@@ -412,7 +413,7 @@ pub struct PluginStoreSnapshot {
 }
 
 impl PluginStoreSnapshot {
-    /// 返回快照是否已有对应的已落盘状态文件。
+    /// Returns whether there is already a corresponding persisted-to-disk file for the snapshot.
     ///
     /// @author kongweiguang
     pub fn is_persisted(&self) -> bool {
@@ -420,7 +421,7 @@ impl PluginStoreSnapshot {
     }
 }
 
-/// 仅描述读回时可证明的关系；旧记录缺少基线时不能推断是否未提交。
+/// Only those relationships that can be proven upon read-back are described; it is not possible to determine whether a record has been unsubmitted when the baseline information is missing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PluginRecoveryDisposition {
     Applied,
@@ -429,7 +430,7 @@ pub enum PluginRecoveryDisposition {
     Indeterminate,
 }
 
-/// 检查结果携带私有内容摘要，处理时必须重新核对，不能伪造过期凭据。
+/// The test results include summaries of private data. Therefore, it’s necessary to recheck these results during processing. It’s not allowed to create fake credentials or use expired credentials.
 #[derive(Clone, Debug)]
 pub struct PluginRecoveryInspection {
     path: PathBuf,
@@ -440,34 +441,34 @@ pub struct PluginRecoveryInspection {
 }
 
 impl PluginRecoveryInspection {
-    /// 恢复路径来自存储目录，调用方应使用该路径重新发现而非自行拼接。
+    /// The recovery path comes from the storage directory. The caller should use this path for reconnection, rather than creating a custom path themselves.
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// 返回检查时的权威快照，以便调用方核对实际生效状态。
+    /// Return the authoritative snapshot during inspection, so that the caller can verify the actual effective status.
     pub fn current(&self) -> &PluginStoreSnapshot {
         &self.current
     }
 
-    /// 候选仅供比较，显式处理不会把它写入权威文件。
+    /// Candidates are only used for comparison purposes. Any explicit processing applied to them will not be recorded in the authoritative files.
     pub fn candidate(&self) -> &PluginStoreState {
         &self.candidate
     }
 
-    /// 给出检查时可证明的关系，后续处理仍会重新验证内容。
+    /// The relationships that can be proven during the inspection process will still be verified again during subsequent processing.
     pub fn disposition(&self) -> PluginRecoveryDisposition {
         self.disposition
     }
 }
 
-/// 已知缺失与旧记录没有基线证据是不同的情况，不能使用同一个 Option 表达。
+/// It should be noted that the situation where there is a known absence of certain records differs from those without any baseline evidence. Therefore, it’s not possible to use the same “Option” to describe both types of situations.
 enum RecoveryBaseline {
     Known(Option<[u8; 32]>),
     Legacy,
 }
 
-/// 当前格式严格拒绝额外和重复字段；缺失基线不能被误解为首次创建。
+/// The current format strictly prohibits the use of additional or duplicate fields. Missing baseline data cannot be misinterpreted as indicating that it was created during the first attempt.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecoveryDocumentV1 {
@@ -477,7 +478,7 @@ struct RecoveryDocumentV1 {
     candidate: PluginStoreState,
 }
 
-/// 兼容旧版只有候选状态的记录，同时让每个分支各自进行严格字段校验。
+/// It is compatible with records from older versions, where only candidate states are retained. At the same time, each branch undergoes strict field validation processes.
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum RecoveryDocument {
@@ -485,7 +486,7 @@ enum RecoveryDocument {
     Legacy(PluginStoreState),
 }
 
-/// 要求基线字段显式存在，null 才表示提交前文件缺失。
+/// It is required that the baseline field exists explicitly. A null value indicates that the file is missing before submission.
 fn deserialize_baseline<'de, D>(deserializer: D) -> Result<Option<[u8; 32]>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -493,14 +494,14 @@ where
     <Option<[u8; 32]> as serde::Deserialize>::deserialize(deserializer)
 }
 
-/// 文件 owner 与其他配置仓储共享同一个 StorageCoordinator 锁。
+/// The file’s owner shares the same StorageCoordinator lock with other configuration resources.
 #[derive(Clone)]
 pub struct PluginStore {
     storage: StorageCoordinator,
 }
 
 impl PluginStore {
-    /// 相对路径只由宿主定义，安装器不能通过插件元数据替换状态文件位置。
+    /// Relative paths are defined solely by the host. The installer cannot replace the location of the status file through plugin metadata.
     pub fn new(storage: StorageCoordinator) -> Result<Self, PluginStoreError> {
         if !storage.root().is_absolute() {
             return Err(PluginStoreError::InvalidState);
@@ -508,13 +509,14 @@ impl PluginStore {
         Ok(Self { storage })
     }
 
-    /// 暴露相同配置根，供启动快照和安装器定位受约束的插件目录。
+    /// Expose the root of the same configuration, so that the snapshot and installer can locate the restricted plugin directory.
     pub fn root(&self) -> &Path {
         self.storage.root()
     }
 
-    /// 加载当前 `schema = 3` 的 `state.toml`；任何非当前版本或损坏文件一律返回
-    /// `InvalidState` 且保持原文件不被覆盖。
+    /// Loaded the `state.toml` of the current `schema = 3`; any files that are not of the correct
+    /// version or are damaged will be returned as `InvalidState`, and those files will not be
+    /// overwritten.
     ///
     /// @author kongweiguang
     pub fn load(&self) -> Result<PluginStoreSnapshot, PluginStoreError> {
@@ -522,13 +524,13 @@ impl PluginStore {
         self.read_unlocked()
     }
 
-    /// 每批最多返回固定数量，逐条处理后可重复发现，避免异常目录耗尽内存。
+    /// Only a fixed number of items can be returned per batch. After processing each item, it can be re-checked to ensure that abnormal entries are not used up all the memory.
     pub fn list_recoveries(&self) -> Result<Vec<PathBuf>, PluginStoreError> {
         let _guard = self.storage.lock().map_err(|_| PluginStoreError::Lock)?;
         self.find_recoveries_unlocked(MAX_RECOVERIES_PER_LIST)
     }
 
-    /// 同时读回权威状态与恢复材料，旧格式在缺少基线时只给出保守结论。
+    /// At the same time, it reads back the authoritative status and recovery information. In the old format, conservative conclusions are only provided when there is a lack of baseline data.
     pub fn inspect_recovery(
         &self,
         path: &Path,
@@ -537,8 +539,10 @@ impl PluginStore {
         self.inspect_recovery_unlocked(path)
     }
 
-    /// 纯只读检查恢复记录：不获取存储锁、不创建锁文件，供预检分类器判断
-    /// `Applied`/`NotApplied`/`Diverged`/`Indeterminate` 而不产生任何磁盘副作用。
+    /// Purely read-only check for recovery records: No storage locks are acquired, and no lock
+    /// files are created. This allows the pre-check classifier to determine whether
+    /// `Applied`/`NotApplied`/`Diverged`/`Indeterminate` is applicable, without causing any
+    /// disk-related issues.
     ///
     /// @author kongweiguang
     pub fn inspect_recovery_readonly(
@@ -548,7 +552,7 @@ impl PluginStore {
         self.inspect_recovery_unlocked(path)
     }
 
-    /// 显式接受当前权威状态并移除已核对的记录；绝不重放或覆盖候选。
+    /// Explicitly accept the current authoritative state and remove any already verified records; never replay or overwrite the candidates.
     pub fn resolve_recovery(
         &self,
         inspected: &PluginRecoveryInspection,
@@ -573,7 +577,7 @@ impl PluginStore {
         }
     }
 
-    /// 仅在内容指纹与状态均匹配时提交；未知结果向上保留读回义务。
+    /// Only submit when the content fingerprint matches the current state. If the result is unknown, a responsibility to provide feedback must be fulfilled.
     pub fn compare_and_swap(
         &self,
         expected: &PluginStoreSnapshot,
@@ -582,7 +586,7 @@ impl PluginStore {
         self.publish_and_compare(expected, next, || Ok(()))
     }
 
-    /// 启动事务在统一存储锁内完成 5 步收敛和 `schema = 3` 状态更新。
+    /// Starting the transaction involves five steps of convergence within the unified storage lock, along with updates to the `schema = 3` state.
     ///
     /// @author kongweiguang
     pub(super) fn with_write_lock<T>(
@@ -595,7 +599,7 @@ impl PluginStore {
         operation(&current)
     }
 
-    /// 启动标记的读改必须持同一把根锁并经过完整恢复门禁。
+    /// The read and modify operations of the startup marker must be performed using the same root lock, and the gate must be fully restored before proceeding.
     ///
     /// @author kongweiguang
     pub(super) fn with_recovery_guarded_write_lock<T>(
@@ -607,7 +611,7 @@ impl PluginStore {
         operation()
     }
 
-    /// 已持有写锁时的内容联合 CAS；直接写入 `state.toml`（或走恢复保护提交）。
+    /// A combined CAS operation performed when a write lock is already held on the data. The data is directly written to `state.toml` (or submitted under recovery protection).
     pub(super) fn compare_and_swap_locked(
         &self,
         expected: &PluginStoreSnapshot,
@@ -616,7 +620,7 @@ impl PluginStore {
         self.publish_and_compare_locked(expected, next, || Ok(()))
     }
 
-    /// 版本发布与状态 CAS 共用同一锁；清理不能介入发布和状态提交之间。
+    /// The version release and status management mechanisms share the same lock. Cleanup operations cannot interfere with either of these processes.
     pub(super) fn publish_and_compare(
         &self,
         expected: &PluginStoreSnapshot,
@@ -628,8 +632,10 @@ impl PluginStore {
         self.publish_and_compare_locked(expected, next, publish)
     }
 
-    /// 目录发布和候选状态只执行一次。Windows 短暂占用状态文件时，只有读回原基线
-    /// 才能在同一恢复记录内重试文件替换，避免覆盖并发写入或重放目录事务。
+    /// The directory release and candidate states are only executed once. When Windows temporarily
+    /// occupies the state file, the file replacement can only be attempted again within the same
+    /// recovery record by reading back the original baseline. This prevents overwriting files that
+    /// have been written concurrently or replaying directory transactions.
     ///
     /// @author kongweiguang
     fn publish_and_compare_locked(
@@ -695,7 +701,7 @@ impl PluginStore {
         })
     }
 
-    /// 读取独立的启动阶段标记 `plugins/.boot.toml`；缺失返回 None，损坏返回 `InvalidState`。
+    /// Reads the indicator for the initial startup phase `plugins/.boot.toml`. If it is missing, returns None; if it is damaged, returns `InvalidState`.
     ///
     /// @author kongweiguang
     pub(super) fn read_boot_marker_unlocked(
@@ -718,7 +724,7 @@ impl PluginStore {
         }
     }
 
-    /// 在已持锁下原子写入启动阶段标记 `plugins/.boot.toml`。
+    /// During the atomic write initialization phase, the flag `plugins/.boot.toml` is set.
     ///
     /// @author kongweiguang
     pub(super) fn write_boot_marker_unlocked(
@@ -752,7 +758,7 @@ impl PluginStore {
         Ok(())
     }
 
-    /// 只有当前启动身份可以推进阶段标记；不修改 `state.toml`，只更新 `.boot.toml`。
+    /// Only the currently active identities can be marked with this phase indicator. `state.toml` remains unchanged; only `.boot.toml` is updated.
     ///
     /// @author kongweiguang
     pub fn mark_boot_phase(
@@ -782,7 +788,7 @@ impl PluginStore {
         })
     }
 
-    /// 状态恢复文件无法由启动自动判定，必须在任何写入前显式处理。
+    /// Status recovery files cannot be automatically determined during startup; they must be explicitly processed before any data is written to them.
     fn require_no_recovery_unlocked(&self) -> Result<(), PluginStoreError> {
         if let Some(recovery_path) = self.find_recoveries_unlocked(1)?.into_iter().next() {
             return Err(PluginStoreError::RecoveryRequired { recovery_path });
@@ -790,7 +796,7 @@ impl PluginStore {
         Ok(())
     }
 
-    /// 文件类型和内容暂不筛选，以免损坏文件或重解析点绕过写入门禁。
+    /// The file type and content are not filtered for now, to avoid damaging the files or allowing bypasses in the write process.
     fn find_recoveries_unlocked(&self, limit: usize) -> Result<Vec<PathBuf>, PluginStoreError> {
         let directory = match self.plugin_directory(false) {
             Ok(directory) => directory,
@@ -813,7 +819,7 @@ impl PluginStore {
         Ok(paths)
     }
 
-    /// 固定目录、文件类型和大小均须满足约束；无法识别的内容保持原样并阻断写入。
+    /// The fixed directory, file type, and size must all meet the specified requirements. Any content that cannot be recognized will remain unchanged, and no write operations will be allowed for such content.
     fn inspect_recovery_unlocked(
         &self,
         path: &Path,
@@ -865,7 +871,7 @@ impl PluginStore {
         })
     }
 
-    /// 仅接受普通目录；符号链接或重解析点不能把状态文件重定向到配置根之外。
+    /// Only ordinary directories are allowed; symbolic links or reroutes cannot redirect status files outside of the configured root directory.
     fn plugin_directory(&self, create: bool) -> Result<PathBuf, PluginStoreError> {
         let directory = self.storage.root().join(layout::PLUGINS_DIRECTORY);
         match fs::symlink_metadata(&directory) {
@@ -879,7 +885,7 @@ impl PluginStore {
         }
     }
 
-    /// 纯只读加载权威 `state.toml`（仅接受 `schema = 3`）；供无头 MCP 与只读检验调用，不修改磁盘。
+    /// Pure read-only loading mechanism `state.toml` (only accepts `schema = 3`); used for calls from headless MCPs and read-only verification purposes, without any modifications to the disk.
     ///
     /// @author kongweiguang
     pub(super) fn read_unlocked(&self) -> Result<PluginStoreSnapshot, PluginStoreError> {
@@ -901,7 +907,7 @@ impl PluginStore {
                 })
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                // `state.toml` 缺失但仍存在旧版 `state.json` 时必须显式拒绝，避免静默当作空状态覆盖或绕过隔离。
+                // If `state.toml` is missing, but the older version of `state.json` still exists, then a explicit rejection is required. This prevents silent overrides or bypasses of isolation measures.
                 let legacy_json = directory.join(layout::LEGACY_STATE_JSON_FILE);
                 match fs::symlink_metadata(&legacy_json) {
                     Ok(_) => Err(PluginStoreError::InvalidState),
@@ -914,7 +920,7 @@ impl PluginStore {
     }
 }
 
-/// 按 no-follow 安全属性读取有界普通文件。
+/// Read the bounded regular file using the no-follow security attribute.
 ///
 /// @author kongweiguang
 fn read_bounded_regular_file(
@@ -939,7 +945,7 @@ fn read_bounded_regular_file(
     Ok(bytes)
 }
 
-/// 严格按当前 `PLUGIN_STORE_SCHEMA`（3）解析 `state.toml`；任何旧版或未来版本均拒绝。
+/// Strictly follow the current `PLUGIN_STORE_SCHEMA` (3) specification for `state.toml`; versions from earlier or future versions are not allowed.
 ///
 /// @author kongweiguang
 pub(crate) fn parse_toml_state(bytes: &[u8]) -> Result<PluginStoreState, PluginStoreError> {
@@ -950,7 +956,7 @@ pub(crate) fn parse_toml_state(bytes: &[u8]) -> Result<PluginStoreState, PluginS
     Ok(state)
 }
 
-/// 先持久发布基线与候选，进程中断后也能发现记录；状态提交未知时绝不清理它。
+/// Base and candidate versions are released gradually. Even after the process is interrupted, the records can still be found. When the status of these records is unknown, they will never be cleared.
 fn commit_with_recovery(
     directory: &Path,
     staged: &Path,
@@ -973,7 +979,7 @@ fn commit_with_recovery(
     finish_recovery_cleanup(result, recovery_path, remove_file_with_parent_sync)
 }
 
-/// 恢复材料自身先经过原子发布和目录同步，准备结果未知时不执行状态提交。
+/// To restore a material, it first needs to go through the process of atomic publishing and directory synchronization. If the preparation results are unknown, no state submission will be performed.
 fn prepare_recovery(
     directory: &Path,
     baseline: Option<[u8; 32]>,
@@ -998,7 +1004,7 @@ fn prepare_recovery(
         .as_file()
         .sync_all()
         .map_err(PluginStoreError::Io)?;
-    // keep 清除 Windows TEMPORARY 属性；TempPath 只负责清理尚未发布的暂存文件。
+    // “Keep” clears the Windows TEMPORARY properties; “TempPath” is only responsible for cleaning up temporary files that have not yet been released.
     let (file, staged_path) = recovery
         .keep()
         .map_err(|error| PluginStoreError::Io(error.error))?;
@@ -1015,7 +1021,7 @@ fn prepare_recovery(
     }
 }
 
-/// 状态结果已知但删除失败时分别报告两者，避免把已提交状态当成未提交重试。
+/// If the status result is known, but deletion still fails, both situations should be reported accordingly. This helps prevent the situation where already submitted changes are retried as if they were still unsubmitted.
 fn finish_recovery_cleanup(
     result: Result<(), io::Error>,
     recovery_path: PathBuf,
@@ -1039,13 +1045,13 @@ fn finish_recovery_cleanup(
     }
 }
 
-/// 名称匹配对 Windows 大小写不敏感，并故意包含损坏、链接及非普通文件。
+/// The name matching does not depend on case sensitivity in Windows, and it intentionally includes corrupted, linked, or non-standard files.
 pub(crate) fn is_recovery_name(name: &std::ffi::OsStr) -> bool {
     let name = name.to_string_lossy().to_ascii_lowercase();
     name.starts_with("state-recovery-") && name.ends_with(".json")
 }
 
-/// 新格式保存完整基线摘要；旧格式只有候选，不得猜测提交是否发生。
+/// The new format preserves the complete summary of the baseline; the old format only includes candidates, and there’s no way to guess whether a submission will actually take place or not.
 fn parse_recovery(bytes: &[u8]) -> Option<(PluginStoreState, RecoveryBaseline)> {
     let (candidate, baseline) = match serde_json::from_slice(bytes).ok()? {
         RecoveryDocument::Current(record) if record.recovery_schema == 1 => (
@@ -1066,14 +1072,14 @@ fn parse_recovery(bytes: &[u8]) -> Option<(PluginStoreState, RecoveryBaseline)> 
 #[path = "../../tests/unit/plugin_store_recovery.rs"]
 mod tests;
 
-/// 打开最终路径时禁止跟随链接，避免检查元数据后被替换而读取链接目标。
+/// When the final path is accessed, following the link is prohibited. This prevents the target from being replaced after metadata checks, thereby ensuring that the link is still accessible.
 fn open_read_no_follow(path: &Path) -> io::Result<File> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT 令句柄指向重解析点本身，再检查句柄元数据。
+        // FILE_FLAG_OPEN_REPARSE_POINT allows the handle to point to the reparse point itself, and then checks the handle metadata.
         options.custom_flags(0x0020_0000);
     }
     #[cfg(unix)]
@@ -1084,7 +1090,7 @@ fn open_read_no_follow(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Windows 的 junction 也是重解析点，不能只检查普通符号链接。
+/// The junction points in Windows are also considered as re-resolution points. Therefore, it’s not enough to simply check regular symbolic links alone.
 fn safe_metadata(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -1097,7 +1103,7 @@ fn safe_metadata(metadata: &fs::Metadata) -> bool {
     }
 }
 
-/// 缺失状态的指纹凭据为 None，首次创建必须采用 no-clobber 提交。
+/// For fingerprints in the missing state, the value is “None”. When creating such fingerprints for the first time, it’s necessary to use the “no-clobber” option.
 pub(super) fn empty_snapshot() -> PluginStoreSnapshot {
     PluginStoreSnapshot {
         state: PluginStoreState::default(),
@@ -1105,8 +1111,9 @@ pub(super) fn empty_snapshot() -> PluginStoreSnapshot {
     }
 }
 
-/// 不要求根路径绝对化的只读恢复检查入口；分类器只做预检，不能因解析路径
-/// 创建锁或改动用户数据根。
+/// It is a read-only recovery entry that does not require the root path to be absolutized. The
+/// classifier only performs preliminary checks; it cannot create locks or modify user data
+/// structures due to the parsing of paths.
 pub(crate) fn inspect_recovery_readonly_at(
     root: &Path,
     path: &Path,
@@ -1117,7 +1124,7 @@ pub(crate) fn inspect_recovery_readonly_at(
     store.inspect_recovery_unlocked(path)
 }
 
-/// 校验 v3 状态字段上限与格式合法性。
+/// Verify that the upper limit of the v3 status field is correct, and that the format is valid.
 ///
 /// @author kongweiguang
 pub(crate) fn validate_state(state: &PluginStoreState) -> Result<(), PluginStoreError> {
@@ -1139,7 +1146,7 @@ pub(crate) fn validate_state(state: &PluginStoreState) -> Result<(), PluginStore
     Ok(())
 }
 
-/// 布局错误统一映射到存储错误，调用方只依赖稳定类别。
+/// Layout errors are uniformly mapped to storage errors. Callers only rely on stable categories.
 pub(super) fn layout_error(error: LayoutError) -> PluginStoreError {
     match error {
         LayoutError::Io(source) => PluginStoreError::Io(source),

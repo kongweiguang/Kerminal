@@ -27,7 +27,7 @@ use windows_sys::Win32::{
 };
 use zeroize::Zeroizing;
 
-/// 以 user-scope DPAPI 生成 MSTSC 可读的 `password 51:b` 十六进制密文。
+/// Generate a `password 51:b` hexadecimal ciphertext that can be read by MSTSC using user-scoped DPAPI.
 pub(super) fn protect_rdp_password(password: &str) -> AppResult<String> {
     if password.contains('\0') {
         return Err(AppError::invalid("RDP 密码包含客户端无法表达的空字符"));
@@ -44,7 +44,7 @@ pub(super) fn protect_rdp_password(password: &str) -> AppResult<String> {
         pbData: plaintext.as_mut_ptr(),
     };
     let mut output = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: `input` 指向存活的 UTF-16LE 缓冲且长度与其 `cbData` 一致；可选 entropy/prompt/reserved 按 Win32 契约传空。
+    // SAFETY: `input` points to a valid UTF-16LE buffer, with a length equal to `cbData`. Optional fields such as entropy/prompt/reserved can be left empty according to Win32 contract requirements.
     let succeeded = unsafe {
         CryptProtectData(
             &input,
@@ -66,12 +66,12 @@ pub(super) fn protect_rdp_password(password: &str) -> AppResult<String> {
     if output.pbData.is_null() || output.cbData == 0 {
         return Err(AppError::infrastructure("Windows DPAPI 返回空 RDP 密文"));
     }
-    // SAFETY: `CryptProtectData` 已在 `output.pbData` 处分配至少 `output.cbData` 字节且非空，`LocalAllocation` 仅在编码完成后释放。
+    // SECURITY: `CryptProtectData` has allocated at least `output.cbData` bytes at `output.pbData`, and those bytes are not empty. `LocalAllocation` will only release the memory after the encoding is complete.
     let encrypted = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
     Ok(hex_lower(encrypted))
 }
 
-/// 创建时直接指定仅 owner 可访问的 protected DACL，避免先写秘密再收紧继承权限。
+/// When creating the entry, it is possible to specify that only the owner has access to the protected DACL. This prevents the need to first write the secret value and then restrict inheritance permissions.
 ///
 /// @author kongweiguang
 pub(super) fn write_owner_only_file(path: &Path, contents: &[u8]) -> AppResult<()> {
@@ -80,7 +80,7 @@ pub(super) fn write_owner_only_file(path: &Path, contents: &[u8]) -> AppResult<(
         .chain(Some(0))
         .collect::<Vec<_>>();
     let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
-    // SAFETY: `sddl` 为以 NUL 结尾的 UTF-16 缓冲，`descriptor` 为接收安全描述符指针的有效输出位置。
+    // SECURITY: `sddl` refers to a UTF-16 buffer terminated by NUL characters; `descriptor` indicates the valid output location for the received security descriptor pointer.
     let converted = unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
@@ -107,7 +107,7 @@ pub(super) fn write_owner_only_file(path: &Path, contents: &[u8]) -> AppResult<(
     }
     let mut wide_path = wide_path;
     wide_path.push(0);
-    // SAFETY: `wide_path` 以 NUL 结尾且无内嵌 NUL，`attributes` 与 `descriptor_guard` 在调用期间存活；`CREATE_NEW` 避免覆盖既有文件。
+    // SECURITY: `wide_path` ends with NUL characters, and does not contain embedded NULs. `attributes` and `descriptor_guard` remain active during the execution of the function. `CREATE_NEW` prevents overwriting of existing files.
     let handle = unsafe {
         CreateFileW(
             wide_path.as_ptr(),
@@ -125,14 +125,14 @@ pub(super) fn write_owner_only_file(path: &Path, contents: &[u8]) -> AppResult<(
             std::io::Error::last_os_error(),
         ));
     }
-    // SAFETY: `CreateFileW` 返回唯一拥有的有效文件句柄，一次性移交给 `File` 托管关闭。
+    // SAFETY: `CreateFileW` returns the unique handle of the valid files that are owned by the user. This handle is then transferred to `File` for safe closure.
     let mut file = unsafe { File::from_raw_handle(handle as RawHandle) };
     let result = file.write_all(contents).and_then(|()| file.flush());
     drop(file);
     finish_partial_file_write(path, result)
 }
 
-/// 把 DPAPI 字节转换成 RDP 文件要求的纯十六进制，不产生额外秘密副本。
+/// Convert the DPAPI bytes into a pure hexadecimal format, as required by the RDP file. No additional secret copies should be created during this process.
 fn hex_lower(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::with_capacity(bytes.len() * 2);
@@ -143,14 +143,14 @@ fn hex_lower(bytes: &[u8]) -> String {
     output
 }
 
-/// 使用系统分配器的释放函数回收 DPAPI 或 security descriptor 输出内存。
+/// Use the release function of the system allocator to reclaim DPAPI or security descriptor output memory.
 struct LocalAllocation(*mut std::ffi::c_void);
 
 impl Drop for LocalAllocation {
-    /// 与 `CryptProtectData`/`ConvertStringSecurityDescriptorToSecurityDescriptorW` 的分配器配对释放原生内存。
+    /// Pairing with `CryptProtectData`/`ConvertStringSecurityDescriptorToSecurityDescriptorW`’s allocator to release native memory.
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: 本包装仅由 `LocalAlloc` 兼容的 Win32 API 输出构造，非空指针在析构时仅释放一次。
+            // SAFETY: This package is constructed using only those Win32 APIs that are compatible with `LocalAlloc`. Non-null pointers are released only once during destruction.
             unsafe {
                 LocalFree(self.0 as HLOCAL);
             }

@@ -1,4 +1,4 @@
-//! Session log 私有生命周期边界测试；实现位于独立 tests/support 文件。
+//! Session log private lifecycle boundary testing; detailed information can be found in the `tests/support` directory.
 //!
 //! @author kongweiguang
 
@@ -20,11 +20,11 @@ use super::{
 };
 use crate::storage::StorageCoordinator;
 
-/// 每个生命周期用例使用随机临时配置根，不触碰用户的正式日志目录。
+/// Each use case uses a randomly configured root, without touching the user's official log directory.
 struct TestRoot(PathBuf);
 
 impl TestRoot {
-    /// 创建仅供当前用例读写的目录，确保 writer 不接触真实用户数据。
+    /// Create a directory that is only accessible by the current use case, ensuring that the writer does not access real user data.
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "kerminal-session-log-unit-{}",
@@ -34,20 +34,20 @@ impl TestRoot {
         Self(path)
     }
 
-    /// 返回当前用例专属的配置根路径。
+    /// Returns the root path of the configuration specific to the current use case.
     fn path(&self) -> &std::path::Path {
         &self.0
     }
 }
 
 impl Drop for TestRoot {
-    /// 只删除当前测试随机生成的目录和合成日志。
+    /// Only the directories generated randomly during testing and the synthetic logs will be deleted.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 构造一个可由测试释放的 writer，稳定覆盖 deadline 超时而不依赖磁盘时延。
+/// Construct a writer that can be released by tests, ensuring stable coverage of deadline timeouts without relying on disk latency.
 fn blocked_recording(recording_id: u64) -> (Arc<Recording>, mpsc::Sender<()>) {
     let (release_sender, release_receiver) = mpsc::channel();
     let (sender, _receiver) = mpsc::sync_channel(1);
@@ -74,7 +74,7 @@ fn blocked_recording(recording_id: u64) -> (Arc<Recording>, mpsc::Sender<()>) {
     (recording, release_sender)
 }
 
-/// 创建不启动后台线程的合成录制，用于覆盖旧 generation 的完成竞态。
+/// Create a synthetic recording that does not start background threads, to overwrite the completion of the previous generation’s race condition.
 fn synthetic_recording(recording_id: u64, state: SessionLogState) -> Arc<Recording> {
     Arc::new(Recording {
         recording_id,
@@ -89,7 +89,7 @@ fn synthetic_recording(recording_id: u64, state: SessionLogState) -> Arc<Recordi
     })
 }
 
-/// 构造最小终态 DTO，避免测试使用任何真实用户数据或凭据。
+/// Construct the minimum possible final state DTO. Avoid using any real user data or credentials during testing.
 fn terminal_state(path: String) -> SessionLogState {
     SessionLogState {
         active: false,
@@ -103,7 +103,7 @@ fn terminal_state(path: String) -> SessionLogState {
     }
 }
 
-/// 超时后保留活动表记录和 JoinHandle，第二次收尾必须真实 join 后才清理。
+/// After the timeout, keep the active table records and JoinHandle. The cleanup must be performed only after a real join is completed during the second cleanup step.
 #[test]
 fn timeout_keeps_recording_for_retry_and_join() {
     let root = TestRoot::new();
@@ -158,7 +158,7 @@ fn timeout_keeps_recording_for_retry_and_join() {
     );
 }
 
-/// 应用关闭先关闭全部 sender；首个 writer 超时后仍尝试并保留所有待 join handle。
+/// When the application closes, all senders should be closed first. If the first writer still times out, it should continue to attempt and retain all pending join handles.
 #[test]
 fn shutdown_closes_every_sender_and_retries_remaining_workers() {
     let root = TestRoot::new();
@@ -223,7 +223,7 @@ fn shutdown_closes_every_sender_and_retries_remaining_workers() {
     );
 }
 
-/// 缓存只保留最近 128 个 session，并拒绝旧 generation 覆盖同 session 的新终态。
+/// The cache only retains the last 128 sessions. Sessions from older generations are not allowed to overwrite those same sessions with new states.
 #[test]
 fn completed_state_cache_is_bounded_and_rejects_stale_generation() {
     let mut completed = CompletedStates::default();
@@ -264,7 +264,7 @@ fn completed_state_cache_is_bounded_and_rejects_stale_generation() {
     assert_eq!(completed.order.len(), COMPLETED_STATE_LIMIT);
 }
 
-/// 旧 recorder 延迟完成时不能移除较新活动录制，也不能发布旧 session 回执。
+/// When the old recorder is still active, it becomes impossible to remove newly recorded sessions or publish notifications related to old sessions.
 #[test]
 fn stale_completion_cannot_replace_new_active_recording() {
     let root = TestRoot::new();
@@ -303,7 +303,7 @@ fn stale_completion_cannot_replace_new_active_recording() {
     );
 }
 
-/// 导出终端输出必须脱敏、落盘并出现在录制列表中；活动录制禁止删除且拒绝路径穿越。
+/// The output from the export terminal must be masked, persisted to disk, and displayed in the recording list. Active recordings cannot be deleted, and any attempts to bypass the designated paths are prohibited.
 ///
 /// @author kongweiguang
 #[test]
@@ -368,7 +368,7 @@ fn export_list_and_delete_records_enforce_active_and_path_guards() {
     assert_eq!(records[1].file_name, exported.file_name);
     assert_eq!(records[1].title.as_deref(), Some("prod-web"));
 
-    // 正在录制的文件必须先停止再删，且任何路径穿越都会被拒绝。
+    // The files that are currently being recorded must be stopped before they are deleted. Additionally, any attempts to access these files via certain paths will be rejected.
     assert!(
         store
             .delete_record_sync(CancellationToken::new(), active_file_name.clone())

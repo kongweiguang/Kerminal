@@ -1,4 +1,4 @@
-//! 本机 GPU 探针供服务器资源监控复用，避免为已移除的 MCP 诊断入口保留采集与归档。
+//! Local GPU probe shared with server resource monitoring, so no collection or archiving remains for the removed MCP diagnostics entry.
 //!
 //! @author kongweiguang
 

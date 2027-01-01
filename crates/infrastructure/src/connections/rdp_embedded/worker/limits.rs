@@ -1,4 +1,4 @@
-//! 在 IronRDP 静态通道重组之前限制服务器消息大小。
+//! Limit the size of server messages before IronRDP's static channel reconfiguration.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use crate::connections::rdp_embedded::{
 };
 use crate::platform::rdp_clipboard::image::MAX_IMAGE_BYTES;
 
-/// 普通帧直接处理；文件列表及超大文件块先经过有界安全门禁。
+/// Regular frames are processed directly; file lists and large files are first filtered through a bounded security gate.
 pub(super) enum FrameDisposition {
     Direct,
     Pending,
@@ -24,7 +24,7 @@ pub(super) enum FrameDisposition {
 }
 
 impl ActiveConnection {
-    /// 文件列表验证原始名称；超大文件块转为对应 stream 的失败而不结束会话。
+    /// The verification of the file list using the original name failed. Large files were converted into corresponding streams, but the session did not end as expected.
     pub(super) fn inspect_svc_frame(
         &mut self,
         action: Action,
@@ -35,7 +35,7 @@ impl ActiveConnection {
             return Ok(FrameDisposition::Direct);
         }
         let Ok(indication) = ironrdp_pdu::mcs::decode_send_data_indication(frame) else {
-            // 断连等非数据 PDU 仍交由 ActiveStage 识别。
+            // Non-data PDUs such as connection breaks are still processed by ActiveStage.
             return Ok(FrameDisposition::Direct);
         };
         if Some(indication.channel_id) == self.dvc_id {
@@ -97,7 +97,7 @@ impl ActiveConnection {
     }
 }
 
-/// 将门禁结果映射为 actor 决策，避免不同拒绝路径产生不同的分片顺序。
+/// Map the gate results to actor decisions, to avoid different shard orders caused by different rejection paths.
 fn disposition(decision: RawFrameDecision) -> FrameDisposition {
     match decision {
         RawFrameDecision::Pending => FrameDisposition::Pending,

@@ -1,4 +1,4 @@
-//! 跨平台原生托盘适配器，Linux 选择 tray-icon 的 GTK-free KSNI 后端。  
+//! A cross-platform native tray adapter. For Linux, the preferred backend is a GTK-free KSNI implementation with a tray icon.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ const MAX_EVENTS_PER_SOURCE_PER_TURN: usize = 32;
 const TRAY_IDLE_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const TRAY_BACKPRESSURE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// 使用 `Mutex + Condvar` 承载停止信号，消除关闭时依赖 `thread::sleep` 带来的轮询尾延迟。
+/// Using `Mutex + Condvar` to send stop signals eliminates the polling latency caused by relying on `thread::sleep` during shutdown processes.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -36,7 +36,7 @@ struct TrayStopSignal {
 }
 
 impl TrayStopSignal {
-    /// 置位停止标志并立即唤醒正在空闲等待或背压等待的事件桥线程。
+    /// Set the stop flag and immediately wake up the event bridge thread that is currently waiting in an idle or backpressure mode.
     ///
     /// @author kongweiguang
     fn request_stop(&self) {
@@ -48,7 +48,7 @@ impl TrayStopSignal {
         self.wake.notify_all();
     }
 
-    /// 检查是否已收到停止请求。
+    /// Check whether a stop request has been received.
     fn is_stopped(&self) -> bool {
         *self
             .stopped
@@ -56,7 +56,7 @@ impl TrayStopSignal {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// 在专用同步事件桥线程上按超时等待停止通知；返回 `true` 表示应立即退出。
+    /// Wait for the timeout notification on the dedicated synchronization event bridge thread; returning `true` indicates that immediate exit is required.
     ///
     /// @author kongweiguang
     fn wait_timeout(&self, duration: Duration) -> bool {
@@ -75,7 +75,7 @@ impl TrayStopSignal {
     }
 }
 
-/// 只在 GPUI 对应的平台 UI 线程上持有原生对象，Drop 时停止事件桥并释放托盘句柄。
+/// Only holds the native object on the platform UI thread corresponding to GPUI. Stops the event bridge and releases the tray handle during dropping.
 pub struct NativeTrayAdapter {
     icon: Option<TrayIcon>,
     stop_bridge: Option<Arc<TrayStopSignal>>,
@@ -84,7 +84,7 @@ pub struct NativeTrayAdapter {
 }
 
 impl NativeTrayAdapter {
-    /// 创建托盘控制器，并把真实窗口隐藏能力作为菜单可用性的唯一依据。
+    /// Create a tray controller, and make the ability to hide real windows the only criterion for menu availability.
     pub fn new(hide_window_supported: bool) -> Self {
         Self {
             icon: None,
@@ -96,14 +96,14 @@ impl NativeTrayAdapter {
 }
 
 impl Default for NativeTrayAdapter {
-    /// 默认关闭隐藏菜单，避免未注入窗口能力时显示无法兑现的托盘动作。
+    /// The hidden menu is disabled by default to prevent the display of unfulfillable tray actions when the window does not have the necessary capabilities.
     fn default() -> Self {
         Self::new(false)
     }
 }
 
 impl TrayPort for NativeTrayAdapter {
-    /// 创建可用菜单并桥接全局事件；分批轮询让持续托盘事件不能饿死菜单事件或关闭标记。
+    /// Create an available menu and bridge global events; perform batch polling to prevent continuous tray events from starving the menu events or closing markers.
     fn install(&mut self, actions: mpsc::Sender<TrayAction>) -> AppResult<()> {
         if self.icon.is_some() {
             return Err(AppError::conflict("系统托盘已安装"));
@@ -165,7 +165,7 @@ impl TrayPort for NativeTrayAdapter {
         Ok(())
     }
 
-    /// Linux KSNI 可以无需 GTK 主循环工作，但当前桌面仍须提供 SNI watcher。
+    /// Linux KSNI can operate without the need for the GTK main loop, but the desktop environment still needs to provide a SNI watcher mechanism.
     fn availability(&self) -> PlatformAvailability {
         #[cfg(target_os = "linux")]
         {
@@ -195,7 +195,7 @@ impl TrayPort for NativeTrayAdapter {
 }
 
 impl Drop for NativeTrayAdapter {
-    /// 先请求停止并 join 仍持有 sender 的事件桥，再释放 native handle，保持资源所有权顺序。
+    /// First, request to stop the operation, then join the event bridge that still holds the sender information. After that, release the native handle to maintain the order of resource ownership.
     fn drop(&mut self) {
         if let Some(stop) = self.stop_bridge.take() {
             tracing::debug!(target: "desktop.tray", event = "TRAY_BRIDGE_STOP_REQUESTED");
@@ -220,7 +220,7 @@ impl Drop for NativeTrayAdapter {
     }
 }
 
-/// 按来源轮流处理有限批次，避免一个持续产出的全局队列屏蔽另一类事件或停止请求。
+/// Limited batches are processed in a round-robin manner based on their origin, thereby preventing one type of event from continuously occupying the global queue and blocking other requests.
 fn run_event_bridge<T, M>(
     stop: &TrayStopSignal,
     mut try_tray_event: impl FnMut() -> Option<T>,
@@ -249,7 +249,7 @@ fn run_event_bridge<T, M>(
     }
 }
 
-/// 每批同时受事件数和共享 stop 标记约束，使任意来源持续非空时仍能有界返回外层。
+/// The number of items that can be processed in each batch is limited by the number of events and the shared “stop” flag. This ensures that, even when sources from any origin remain active, the overall processing rate remains bounded and can be returned to a reasonable level.
 fn drain_event_batch<E>(
     stop: &TrayStopSignal,
     try_event: &mut impl FnMut() -> Option<E>,
@@ -266,7 +266,7 @@ fn drain_event_batch<E>(
     handled
 }
 
-/// 将三种固定菜单 ID 映射为应用动作，未知菜单项不向窗口层传播。
+/// Map the three fixed menu IDs to corresponding application actions. Unknown menu items will not be propagated to the window layer.
 fn tray_action_for_menu_id(menu_id: &str) -> Option<TrayAction> {
     match menu_id {
         SHOW_ID => Some(TrayAction::Show),
@@ -276,7 +276,7 @@ fn tray_action_for_menu_id(menu_id: &str) -> Option<TrayAction> {
     }
 }
 
-/// 单击托盘左键显示主窗口；平台不支持的事件和按钮状态由默认分支忽略。
+/// Click the left button of the tray to display the main window; events and button states that are not supported by the platform will be ignored by default.
 fn tray_event_requests_show(event: &TrayIconEvent) -> bool {
     matches!(
         event,
@@ -291,7 +291,7 @@ fn tray_event_requests_show(event: &TrayIconEvent) -> bool {
     )
 }
 
-/// 在独立事件桥中对满队列做可中断背压，避免丢失动作，也避免关闭时 join 永久等待。
+/// In the independent event bridge, the full queue can be subjected to interruptable backpressure, thereby avoiding loss of actions. This also prevents issues where nodes may wait indefinitely after being disconnected from the system.
 fn dispatch_tray_action(
     actions: &mpsc::Sender<TrayAction>,
     stop: &TrayStopSignal,
@@ -315,7 +315,7 @@ fn dispatch_tray_action(
     }
 }
 
-/// 内嵌原版 PNG 并复用现有 PNG 解码依赖，使托盘与应用图标一致且不依赖安装目录或工作目录。
+/// Embed the original PNG files and reuse the existing PNG decoding dependencies. This ensures that the tray matches the application icons, without relying on the installation directory or working directory.
 fn kerminal_tray_icon() -> AppResult<Icon> {
     let image = image::load_from_memory_with_format(
         include_bytes!("../../../../resources/icons/32x32.png"),

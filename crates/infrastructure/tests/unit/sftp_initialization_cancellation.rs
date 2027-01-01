@@ -1,4 +1,4 @@
-//! SFTP INIT 取消必须释放锁定版 client 的后台 reader，并准确报告 lease 清理结果。
+//! SFTP INIT cancellation must release the locked client's background reader and accurately report lease cleanup.
 //!
 //! @author kongweiguang
 
@@ -46,7 +46,7 @@ struct ProbeStream {
 }
 
 impl AsyncRead for ProbeStream {
-    /// 记录真实 SFTP reader 已开始等待服务端回包，再把读取转发给挂起通道。
+    /// Records that the real SFTP reader has started waiting for a server reply before forwarding reads to the hanging channel.
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -60,7 +60,7 @@ impl AsyncRead for ProbeStream {
 }
 
 impl AsyncWrite for ProbeStream {
-    /// 记录 INIT 数据确实经过 client writer 后转发，避免测试只取消尚未开始的任务。
+    /// Records that INIT bytes actually passed through the client writer before forwarding, so the test never cancels a task that has not started.
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -75,19 +75,19 @@ impl AsyncWrite for ProbeStream {
         result
     }
 
-    /// 将 flush 转发给用于测试的 duplex channel。
+    /// Forwards flush to the duplex channel used by the test.
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.inner).poll_flush(cx)
     }
 
-    /// 将 half-close 转发，模拟 SFTP 子系统在 INIT 取消后的 channel 关闭。
+    /// Forwards half-close, simulating the SFTP subsystem closing the channel after INIT cancellation.
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
 
 impl Drop for ProbeStream {
-    /// 后台 reader 真正释放 duplex stream 时发回收回执，而不是只检查 UI cancellation token。
+    /// Emits the release receipt only when the background reader truly drops the duplex stream, instead of just checking the UI cancellation token.
     fn drop(&mut self) {
         if let Some(sender) = self.dropped.take() {
             let _ = sender.send(());
@@ -105,22 +105,22 @@ struct HangingSftpLease {
 
 #[async_trait]
 impl RemoteConnectionHandle for HangingSftpLease {
-    /// 返回 fixture 固定的连接身份。
+    /// Returns the connection identity fixed by the fixture.
     fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// 该 fixture 只允许 SFTP，避免测试意外借用 shell 或终端能力。
+    /// This fixture only allows SFTP so the test cannot accidentally borrow shell or terminal capabilities.
     fn capabilities(&self) -> ConnectionCapabilities {
         ConnectionCapabilities::for_protocol(RemoteProtocol::Sftp)
     }
 
-    /// SFTP-only fixture 不提供 shell 方言。
+    /// The SFTP-only fixture provides no shell dialect.
     fn shell_dialect(&self) -> RemoteShellDialect {
         RemoteShellDialect::Unknown
     }
 
-    /// 初始化取消测试不打开 terminal。
+    /// The initialization cancellation test never opens a terminal.
     async fn open_terminal(
         &self,
         _request: TerminalOpenRequest,
@@ -129,7 +129,7 @@ impl RemoteConnectionHandle for HangingSftpLease {
         Err(AppError::unsupported("test terminal unavailable"))
     }
 
-    /// 初始化取消测试不打开 exec stream。
+    /// The initialization cancellation test never opens an exec stream.
     async fn exec_stream(
         &self,
         _request: ExecRequest,
@@ -138,7 +138,7 @@ impl RemoteConnectionHandle for HangingSftpLease {
         Err(AppError::unsupported("test exec unavailable"))
     }
 
-    /// 初始化取消测试不执行 shell script。
+    /// The initialization cancellation test never executes a shell script.
     async fn exec_shell(
         &self,
         _request: ShellScriptRequest,
@@ -147,7 +147,7 @@ impl RemoteConnectionHandle for HangingSftpLease {
         Err(AppError::unsupported("test shell unavailable"))
     }
 
-    /// 提供一次真实 duplex SFTP channel，服务端不回 VERSION 以挂起实际 INIT 握手。
+    /// Provides one real duplex SFTP channel whose server never answers VERSION, hanging the actual INIT handshake.
     async fn open_sftp(
         &self,
         _request: OpenSftpRequest,
@@ -163,7 +163,7 @@ impl RemoteConnectionHandle for HangingSftpLease {
             .ok_or_else(|| AppError::conflict("test SFTP channel already consumed"))
     }
 
-    /// 初始化取消测试不打开 tunnel。
+    /// The initialization cancellation test never opens a tunnel.
     async fn open_tunnel(
         &self,
         _request: TunnelRequest,
@@ -172,7 +172,7 @@ impl RemoteConnectionHandle for HangingSftpLease {
         Err(AppError::unsupported("test tunnel unavailable"))
     }
 
-    /// 初始化取消测试不创建远端 listener。
+    /// The initialization cancellation test never creates a remote listener.
     async fn request_remote_forward(
         &self,
         _request: RemoteForwardRequest,
@@ -181,7 +181,7 @@ impl RemoteConnectionHandle for HangingSftpLease {
         Err(AppError::unsupported("test forwarding unavailable"))
     }
 
-    /// 关闭 lease 会结束仍未响应的 server half；可模拟 transport owner 未确认 close。
+    /// Closing the lease ends the still-unresponsive server half; it can simulate a transport owner that never confirms close.
     async fn close_until(&self, _deadline: tokio::time::Instant, _reason: &str) -> AppResult<()> {
         self.close_calls.fetch_add(1, Ordering::AcqRel);
         drop(
@@ -198,7 +198,7 @@ impl RemoteConnectionHandle for HangingSftpLease {
     }
 }
 
-/// 构造真实 SFTP client 可写 INIT、但必须等待外部 VERSION 的 channel 和两个生命周期回执。
+/// Builds a channel where a real SFTP client can write INIT but must wait for an external VERSION, plus two lifecycle receipts.
 ///
 /// @author kongweiguang
 fn hanging_channel() -> (
@@ -227,7 +227,7 @@ fn hanging_channel() -> (
     )
 }
 
-/// 等待 INIT 已写出且 reader 已进入 VERSION 等待，固定取消测试的真实协议时序。
+/// Waits until INIT is written and the reader is waiting for VERSION, pinning the real protocol timing of the cancellation test.
 ///
 /// @author kongweiguang
 async fn wait_for_hanging_init(
@@ -244,7 +244,7 @@ async fn wait_for_hanging_init(
         .expect("SFTP INIT reader should remain alive");
 }
 
-/// 读取一个完整 SFTP frame，测试 server 用它确认锁定版 client 的 INIT/EXTENDED 请求顺序。
+/// Reads one complete SFTP frame so the test server can confirm the locked client's INIT/EXTENDED request order.
 ///
 /// @author kongweiguang
 async fn read_sftp_packet(server: &mut DuplexStream) -> std::io::Result<Vec<u8>> {
@@ -255,7 +255,7 @@ async fn read_sftp_packet(server: &mut DuplexStream) -> std::io::Result<Vec<u8>>
     Ok(packet)
 }
 
-/// 发出声明 limits 扩展的 VERSION，使真实 client 在 INIT 后继续等待 limits reply。
+/// Sends a VERSION advertising the limits extension so the real client keeps waiting for the limits reply after INIT.
 ///
 /// @author kongweiguang
 async fn send_version_with_limits(server: &mut DuplexStream) -> std::io::Result<()> {
@@ -273,7 +273,7 @@ async fn send_version_with_limits(server: &mut DuplexStream) -> std::io::Result<
     server.write_all(&packet).await
 }
 
-/// 挂起真实初始化并取消，断言旧 reader 收到 lease 关闭且清理错误不会伪装成取消成功。
+/// Hangs the real initialization and cancels it, asserting the old reader sees the lease close and cleanup errors are not disguised as cancellation success.
 ///
 /// @author kongweiguang
 async fn cancel_provider_initialization(close_fails: bool) -> (AppError, usize) {
@@ -313,7 +313,7 @@ async fn cancel_provider_initialization(close_fails: bool) -> (AppError, usize) 
     (error, handle.close_calls.load(Ordering::Acquire))
 }
 
-/// INIT 等待 VERSION 时取消必须关闭本次 lease，并等到后台 reader 真实释放。
+/// Cancelling while INIT waits for VERSION must close this lease and wait until the background reader is truly released.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -324,7 +324,7 @@ async fn canceled_sftp_init_closes_lease_and_releases_reader() {
     assert_eq!(close_calls, 1);
 }
 
-/// lease close 无法确认时保留基础设施资源故障，不能返回看似成功的取消错误。
+/// When lease close cannot be confirmed, the infrastructure resource failure is preserved instead of returning a seemingly successful cancellation error.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -335,7 +335,7 @@ async fn canceled_sftp_init_reports_unconfirmed_lease_close() {
     assert_eq!(close_calls, 1);
 }
 
-/// raw INIT 被取消时发出本次 channel 的 close，并等待读写 task 都因 half-close 退出。
+/// Cancelling raw INIT closes only its own channel and waits for both read/write tasks to exit via half-close.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -376,7 +376,7 @@ async fn canceled_raw_init_closes_only_its_channel() {
         .expect("raw reader drop should be observed");
 }
 
-/// VERSION 后 limits INIT 请求已发出但无回包时取消，必须仍释放 client reader 和 channel。
+/// Cancelling after the post-VERSION limits request is sent but unanswered must still release the client reader and channel.
 ///
 /// @author kongweiguang
 #[tokio::test]

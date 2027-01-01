@@ -1,4 +1,4 @@
-//! 已冻结 schema v3 主机与分组配置文件的基础设施适配器。
+//! The infrastructure adapter for the schema v3 host and group configuration files has been frozen.
 //!
 //! @author kongweiguang
 
@@ -56,7 +56,7 @@ pub use plugin_hosts::AtomicHostCredentialCleanup;
 const HOST_SCHEMA_VERSION: u32 = 3;
 const GROUP_SCHEMA_VERSION: u32 = 1;
 
-/// 通过同一 ConfigurationStore 提供列表 CRUD 和 SSH runtime 的 HostConnectionRepository。
+/// The HostConnectionRepository for list CRUD operations and SSH runtime functionality is also provided through the same ConfigurationStore.
 #[derive(Clone)]
 pub struct HostConfigurationRepository {
     configuration: Arc<dyn ConfigurationRepository>,
@@ -92,7 +92,7 @@ struct HostFile {
     updated_at: String,
 }
 
-/// 串口只在专用表中持久化，避免把设备路径伪装成网络 endpoint。
+/// The serial port is only persisted in the dedicated table, thereby preventing the device path from being disguised as a network endpoint.
 #[derive(Debug, Deserialize)]
 struct SerialOptionsFile {
     device: String,
@@ -126,7 +126,7 @@ struct ProxyFile {
 }
 
 impl Default for ProxyFile {
-    /// 缺省整个代理表时也使用与显式 `protocol = "none"` 相同的无代理语义。
+    /// When the entire proxy table is not available, the same proxy-free semantics used for explicit `protocol = "none"` are also applied.
     fn default() -> Self {
         Self {
             protocol: default_proxy_protocol(),
@@ -169,7 +169,7 @@ struct TerminalOptionsFile {
 }
 
 impl Default for TerminalOptionsFile {
-    /// 让当前主机在未配置可选 terminal 表时使用稳定的连接超时默认值。
+    /// Allow the current host to use a stable connection timeout value when no optional terminal table is configured.
     fn default() -> Self {
         Self {
             connect_timeout_seconds: default_connect_timeout_seconds(),
@@ -196,7 +196,7 @@ struct SftpOptionsFile {
 }
 
 impl Default for SftpOptionsFile {
-    /// 缺少 SFTP 子表时保留当前能力和修改时间行为，避免历史 host 被意外禁用。
+    /// When the SFTP subtable is missing, the current capabilities and modification timestamps will be retained, thereby avoiding the accidental disactivation of historical hosts.
     fn default() -> Self {
         Self {
             enabled: default_sftp_enabled(),
@@ -238,7 +238,7 @@ struct RdpOptionsFile {
 }
 
 impl Default for RdpOptionsFile {
-    /// 缺少 RDP 子表时继续采用已存在客户端的全屏行为，尺寸由客户端决定。
+    /// When the RDP sub-table is missing, the full-screen behavior used by existing clients will continue to be applied. The specific size will depend on the settings of the client itself.
     fn default() -> Self {
         Self {
             client_mode: RdpClientModeFile::External,
@@ -267,7 +267,7 @@ struct GroupFile {
 }
 
 impl HostConfigurationRepository {
-    /// 复用应用已配置的数据根、恢复门禁、锁与 CAS 实现，避免建立第二套写入路径。
+    /// The reuse application is implemented using the already configured data root, recovery gateways, locks, and CAS, thereby avoiding the need to establish a second write path.
     pub fn new(store: ConfigurationStore) -> Self {
         let configuration: Arc<dyn ConfigurationRepository> = Arc::new(store.clone());
         let root = store.root().to_path_buf();
@@ -278,7 +278,7 @@ impl HostConfigurationRepository {
         }
     }
 
-    /// 共用 schema 解码主机与旧 RDP 默认值；原始 TOML revision 用于保护并发编辑。
+    /// The shared schema is decoded by the host, in accordance with the old RDP default settings. The original TOML version is used to prevent concurrent edits.
     ///
     /// @author kongweiguang
     fn decode_host(document: ConfigDocument, requested_id: &HostId) -> AppResult<ManagedHost> {
@@ -382,18 +382,18 @@ impl HostConfigurationRepository {
         })
     }
 
-    /// 读出 `hosts/` 目录的 mtime 供无活跃 watcher 模式下廉价检测外部增删/重命名。
+    /// Read the mtime of the `hosts/` directory, afin to perform inexpensive checks for external additions, deletions, or renamings in cases where there are no active watchers.
     fn hosts_dir_modified_at(root: &Path) -> Option<std::time::SystemTime> {
         fs::symlink_metadata(root.join("hosts"))
             .ok()
             .and_then(|meta| meta.modified().ok())
     }
 
-    /// 读取或构建写穿内存主机目录缓存；命中时跳过跨进程锁、目录遍历与 TOML 解析。
+    /// Read or construct the cache of the host directory in write-through memory. During retrieval, cross-process locks, directory traversal, and TOML parsing are skipped.
     ///
-    /// - 活跃 watcher 期间直接信任事件驱动的增量失效；
-    /// - 无 watcher 时做一次轻量 `.storage-transactions` 与 `hosts/` mtime 检查，兼顾独立测试中的外部增删。
-    /// - 任何损坏文档或未完成事务都不会写入缓存，确保修复后下一次查询立即可见。
+    /// - During the active watcher period, incremental failures driven by events can be handled directly without any additional trust requirements.
+    /// - When there is no watcher, perform a lightweight check on `.storage-transactions` and `hosts/` mtimes. This approach also takes into account any changes that occur outside of the normal testing process.
+    /// - Any documents that are damaged or incomplete will not be written into the cache. Make sure that once the issues are resolved, the data will be available for future queries immediately.
     ///
     /// @author kongweiguang
     pub(super) async fn cached_host_catalog(
@@ -421,7 +421,7 @@ impl HostConfigurationRepository {
             })?
     }
 
-    /// 在单次共享锁内枚举并单轮解码全部主机文档，成功后原子替换写穿缓存。
+    /// Enumerate all host documents within a single shared lock, and perform one-round decoding of them. After successful completion, perform an atomic replacement operation to update the cache.
     fn rebuild_host_catalog_index(
         &self,
         has_watcher: bool,
@@ -450,7 +450,7 @@ impl HostConfigurationRepository {
         for (id, document) in documents {
             self.store
                 .validate_host_document(id.as_str(), &document.source)?;
-            // 仅解析一次协议字段决定类型分发，避免原先对同一文件反复解析 3-5 次 TOML。
+            // The protocol fields are parsed only once to determine the appropriate type of distribution. This prevents the need for repeated parsing of the same file, which could result in unnecessary 3-5 times of processing using TOML format.
             let value = toml::from_str::<toml::Value>(&document.source).map_err(corrupt_host)?;
             let protocol = value
                 .get("protocol")
@@ -473,7 +473,7 @@ impl HostConfigurationRepository {
         Ok(cached)
     }
 
-    /// 编辑 TOML 前读取现有文档，并验证调用方提交的精确 CAS revision。
+    /// Before editing the TOML file, it is necessary to read the existing document and verify the exact CAS revision submitted by the caller.
     ///
     /// @author kongweiguang
     async fn editable_document(
@@ -501,7 +501,7 @@ impl HostConfigurationRepository {
 
 #[async_trait]
 impl HostManagementRepository for HostConfigurationRepository {
-    /// 复用共享配置仓储当前恢复态，在 vault 写入前拒绝只读恢复中的主机变更。
+    /// The reuse-sharing configuration storage is currently in a recovery state. Any changes to hosts during the read-only recovery phase will be rejected before they can be written to the vault.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         if self.configuration.recovery_state().mode == ConfigurationMode::ReadOnlyRecovery {
             return Err(AppError::configuration_corrupt("主机配置需要先恢复"));
@@ -509,7 +509,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(())
     }
 
-    /// 单轨零克隆返回预排序的远程 schema v3 主机切片；任一条目损坏均整体失败。
+    /// The single-rail zero-clone operation returns a pre-sorted remote schema v3 host slice. If any entry is damaged, the entire process will fail.
     ///
     /// @author kongweiguang
     async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
@@ -517,7 +517,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(Arc::clone(&cached.snapshot.hosts))
     }
 
-    /// 单轨零克隆返回预排序的三类主机目录快照；热路径仅一次 `ArcSwapOption::load_full`。
+    /// The single-rail zero-clone method returns snapshots of three types of host directories that are pre-sorted; the hot path is used only once `ArcSwapOption::load_full`.
     ///
     /// @author kongweiguang
     async fn list_catalog(&self) -> AppResult<Arc<HostCatalogSnapshot>> {
@@ -525,7 +525,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(Arc::clone(&cached.snapshot))
     }
 
-    /// 按稳定 ID 读取主机，文件路径推导留在基础设施边界。
+    /// Read the host by its stable ID. The file path is kept within the infrastructure boundaries.
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
         let document = self
             .configuration
@@ -550,21 +550,21 @@ impl HostManagementRepository for HostConfigurationRepository {
         }
     }
 
-    /// 扩展主机与内置主机共享目录，单轨零克隆返回各自预排序投影。
+    /// Extended hosts can share directories with built-in hosts. Single-track zero-cloning ensures that each host returns its own pre-sorted projections.
     async fn list_plugin_hosts(
         &self,
     ) -> AppResult<Arc<[kerminal_application::connections::host_types::PluginHost]>> {
         self.list_plugin_host_records().await
     }
 
-    /// 清理扫描识别每一种主机并复核目录 revision；未知插件或不可提取引用时拒绝证明。
+    /// Scanned and identified each host individually, and reviewed the directory revisions. Rejects any plugins that are unknown or cannot be extracted from the directory.
     ///
     /// @author kongweiguang
     async fn credential_reference_coverage(&self) -> AppResult<HostCredentialReferenceCoverage> {
         self.scan_credential_reference_coverage().await
     }
 
-    /// 单条读取区分缺失、内置类型和不可用插件，避免落入错误协议。
+    /// If there is a missing field in a single read operation, or if the plugin type is incorrect or not available, it may lead to incorrect protocol handling. Such situations should be avoided.
     async fn load_plugin_host(
         &self,
         host_id: &HostId,
@@ -572,7 +572,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         self.load_plugin_host_record(host_id).await
     }
 
-    /// 扩展编码后的配置仍经过宿主的事务、密钥和 revision 门禁。
+    /// The extended encoded configuration still goes through the host's transactions, keys, and revision gatekeeping process.
     async fn save_plugin_host(
         &self,
         host_id: HostId,
@@ -583,7 +583,7 @@ impl HostManagementRepository for HostConfigurationRepository {
             .await
     }
 
-    /// 本地和远程文件同目录，单轨零克隆返回预排序本地投影。
+    /// The local and remote files are located in the same directory. The single-track zero-cloning method returns pre-sorted local projections.
     ///
     /// @author kongweiguang
     async fn list_local_hosts(
@@ -592,7 +592,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         self.list_local_host_records().await
     }
 
-    /// 本地读取不会将远程主机的网络字段解释成 shell 参数。
+    /// Local reading does not convert the network address of remote hosts into shell parameters.
     ///
     /// @author kongweiguang
     async fn load_local_host(
@@ -602,7 +602,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         self.load_local_host_record(host_id).await
     }
 
-    /// 密文引用和 host 草稿通过配置仓储既有 CAS 一起提交。
+    /// Ciphertext references and host drafts are submitted together with the configured CAS through the configuration repository.
     ///
     /// @author kongweiguang
     async fn save_local_host(
@@ -616,7 +616,7 @@ impl HostManagementRepository for HostConfigurationRepository {
             .await
     }
 
-    /// 删除继续使用 host 文件的共享锁、revision 与结果未知门禁。
+    /// Delete the shared lock using the host file, along with the revision and result, which are unknown for the gate.
     ///
     /// @author kongweiguang
     async fn delete_local_host(
@@ -628,7 +628,7 @@ impl HostManagementRepository for HostConfigurationRepository {
             .await
     }
 
-    /// 租约文件与共享存储锁分离，只持有可跨 await 安全释放的 OS 句柄。
+    /// The lease file is separated from the shared storage lock, and only holds an OS handle that can be safely released across await operations.
     ///
     /// @author kongweiguang
     async fn acquire_local_host_operation(&self) -> AppResult<Box<dyn Send>> {
@@ -641,7 +641,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(Box::new(file))
     }
 
-    /// 恢复日志与 host 使用同一存储锁，避免并发本地写入共享候选引用。
+    /// The recovery logs use the same storage mechanism as the host, thereby avoiding concurrent local writes that could affect the sharing of shared references.
     ///
     /// @author kongweiguang
     async fn begin_local_host_recovery(
@@ -657,7 +657,7 @@ impl HostManagementRepository for HostConfigurationRepository {
             })?
     }
 
-    /// 启动和 UI 重试都读取同一份脱敏 journal，不依赖上一次进程内 token。
+    /// Both startup and UI retry processes read from the same masking journal. There is no reliance on the token used in the previous process.
     ///
     /// @author kongweiguang
     async fn pending_local_host_recovery(
@@ -672,7 +672,7 @@ impl HostManagementRepository for HostConfigurationRepository {
             })?
     }
 
-    /// 只清理匹配本次操作的恢复日志，避免旧 UI 回执移除后来的操作。
+    /// Only the recovery logs related to this operation are cleaned up, to prevent the removal of subsequent operations due to the old UI interface.
     ///
     /// @author kongweiguang
     async fn finish_local_host_recovery(
@@ -688,7 +688,7 @@ impl HostManagementRepository for HostConfigurationRepository {
             })?
     }
 
-    /// 仅更新远程主机字段并保留扩展；相同 ID 的本地主机不能被跨类型覆盖。
+    /// Only the remote host fields are updated, while the extensions remain unchanged. Local hosts with the same ID cannot be overwritten across different types.
     ///
     /// @author kongweiguang
     async fn save_host(
@@ -742,7 +742,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         Self::decode_host(saved, &host_id)
     }
 
-    /// 只编辑分组与时间戳标量，保留其它字段、扩展和装饰；写锁内复核目标组及最终 CAS。
+    /// Only the group and timestamp fields need to be edited; all other fields, extensions, and decorations remain unchanged. The target group and final CAS values are verified during the write lock process.
     ///
     /// @author kongweiguang
     async fn move_host_to_group(
@@ -767,7 +767,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(())
     }
 
-    /// 在配置存储的同步事务线程中按精确 revision 删除主机，回传删除前已校验的领域快照。
+    /// Delete the host according to the exact revision in the configuration storage synchronization transaction thread, and return the domain snapshot that was verified before deletion.
     async fn delete_host(
         &self,
         host_id: &HostId,
@@ -796,7 +796,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(host)
     }
 
-    /// 读取完整分组文档；优先命中写穿内存索引，文件缺失代表空目录。
+    /// Read the entire group of documents. Priority is given to accessing the write-through memory index. If the file is missing, it indicates that the directory is empty.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         self.store.ensure_transactions_absent_fast()?;
         if let Some(cached) = self.store.cached_groups() {
@@ -820,7 +820,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         Ok(snapshot)
     }
 
-    /// 以整文件 CAS 新建或重命名分组，同时保留其他分组条目。
+    /// Create or rename a group using the entire file’s CAS information, while keeping all other group entries intact.
     ///
     /// @author kongweiguang
     async fn save_group(
@@ -909,7 +909,7 @@ impl HostManagementRepository for HostConfigurationRepository {
         })
     }
 
-    /// 组文件和所有 host.group_id 由同一存储 journal 提交，避免多文件迁移中出现悬空引用。
+    /// The group files and all hosts with the same _host.group_id are submitted to the same storage journal. This ensures that there are no empty references during the migration of multiple files.
     async fn delete_group_and_reassign(
         &self,
         group_id: String,
@@ -941,8 +941,11 @@ impl HostManagementRepository for HostConfigurationRepository {
         })
     }
 
-    /// 组内全部主机删除与 groups 更新在同一存储 journal 中提交；事务确认后再从删除前快照
-    /// 提取远端/本地/插件凭据引用，供应用层在安全覆盖扫描后清理无引用密文。
+    /// The deletion of all hosts within a group and the update of groups are submitted to the same
+    /// storage journal. After the transaction is confirmed, the credentials from the snapshot
+    /// before deletion are used to reference remote/local/plugin credentials. This allows the
+    /// application layer to clean up the ciphertext without references after security coverage
+    /// scanning.
     ///
     /// @author kongweiguang
     async fn delete_group_and_hosts(
@@ -1029,7 +1032,7 @@ impl HostManagementRepository for HostConfigurationRepository {
 
 #[async_trait]
 impl HostConnectionRepository for HostConfigurationRepository {
-    /// SSH 与 RDP 运行时读取器复用 UI 的 schema 解析和 vault 引用映射。
+    /// SSH and RDP runtime readers leverage the same UI schema parsing mechanisms and vault reference mappings.
     async fn load(&self, host_id: &HostId) -> AppResult<HostConnectionProfile> {
         let managed = self
             .load_host(host_id)
@@ -1066,7 +1069,7 @@ impl HostConnectionRepository for HostConfigurationRepository {
         })
     }
 
-    /// 从一次 schema v3 读取中提取 RDP 字段，避免凭据引用和共享目录来自不同修订。
+    /// Extract the RDP fields from the data retrieved during the schema v3 operation. This helps to avoid issues related to credentials references and shared directories that may come from different versions of the schema.
     async fn load_rdp_host(&self, host_id: &HostId) -> AppResult<RdpHostSnapshot> {
         let managed = self
             .load_host(host_id)
@@ -1085,7 +1088,7 @@ impl HostConnectionRepository for HostConfigurationRepository {
 
 #[async_trait]
 impl SavedExternalTargetLookup for HostConfigurationRepository {
-    /// 仅按规范化 endpoint 与完整有序跳板链分类外部目标，不读取保存主机的凭据。
+    /// Only external targets that meet the criteria of standardized endpoints and complete, ordered proxy chains are considered. Credentials of the host itself are not retrieved.
     async fn find_exact(&self, target: &ExternalTargetIdentity) -> AppResult<Option<HostId>> {
         let hosts = <Self as HostManagementRepository>::list_hosts(self).await?;
         Ok(hosts.iter().find_map(|host| {
@@ -1103,14 +1106,14 @@ impl SavedExternalTargetLookup for HostConfigurationRepository {
     }
 }
 
-/// 比较主机名按旧外部路由规则归一化后的完整 endpoint，用户名保持大小写敏感。
+/// Compare the fully qualified endpoint after normalization according to the old external routing rules. User names remain case-sensitive.
 fn same_endpoint(saved: &HostEndpoint, requested: &HostEndpoint) -> bool {
     canonical_host(&saved.host) == canonical_host(&requested.host)
         && saved.port == requested.port
         && saved.username.trim() == requested.username.trim()
 }
 
-/// 只去除外层 IPv6 方括号、尾随 DNS 点并折叠 ASCII 大小写，不解析 DNS 或改写 IP。
+/// Only the outer IPv6 brackets are removed, along with any trailing DNS dots. Case sensitivity of ASCII characters is also adjusted accordingly. No DNS resolution or IP rewriting is performed.
 fn canonical_host(host: &str) -> String {
     let trimmed = host.trim();
     let unwrapped = trimmed
@@ -1120,7 +1123,7 @@ fn canonical_host(host: &str) -> String {
     unwrapped.trim_end_matches('.').to_ascii_lowercase()
 }
 
-/// 枚举有效的普通主机文件，并排除分组文件、符号链接与不安全文件名。
+/// Enumerate all valid ordinary host files, excluding group files, symbolic links, and insecure file names.
 fn enumerate_host_ids(directory: &Path) -> AppResult<Vec<HostId>> {
     let metadata = match fs::symlink_metadata(directory) {
         Ok(metadata) => metadata,
@@ -1164,7 +1167,7 @@ fn enumerate_host_ids(directory: &Path) -> AppResult<Vec<HostId>> {
     Ok(ids)
 }
 
-/// 在类型解码忽略扩展字段前，递归拒绝任意层级内嵌的秘密材料。
+/// Before decoding the type, any secret materials embedded at any level are recursively rejected.
 fn parse_host_file(source: &str) -> AppResult<HostFile> {
     let value = toml::from_str::<toml::Value>(source).map_err(corrupt_host)?;
     if contains_inline_secret(&value) {
@@ -1180,7 +1183,7 @@ fn parse_host_file(source: &str) -> AppResult<HostFile> {
     Ok(file)
 }
 
-/// 解码完整 schema v1 分组文档，不静默丢弃或修复损坏条目。
+/// Decodes the entire schema v1 document. No silent deletion or repair of corrupted entries is performed.
 fn parse_groups(source: &str) -> AppResult<Vec<HostGroup>> {
     let file = toml::from_str::<GroupsFile>(source).map_err(corrupt_groups)?;
     if file.schema_version != GROUP_SCHEMA_VERSION {
@@ -1208,7 +1211,7 @@ fn parse_groups(source: &str) -> AppResult<Vec<HostGroup>> {
     Ok(groups)
 }
 
-/// 将唯一解析出的 schema 模型转换为运行时 profile，不维护第二套主机加载器。
+/// Convert the uniquely identified schema model into a runtime profile. No additional host loader is required for this process.
 ///
 /// @author kongweiguang
 fn decode_route(
@@ -1282,7 +1285,7 @@ fn decode_route(
     Ok(kerminal_application::connections::management::HostRouteSettings { proxy, jump_hosts })
 }
 
-/// 凭据归属上下文将 host、kind 与 scope 作为不可拆散的一组解码条件。
+/// The credentials context considers “host”, “kind”, and “scope” as indivisible decoding conditions.
 ///
 /// @author kongweiguang
 struct CredentialReferenceContext<'a> {
@@ -1291,7 +1294,7 @@ struct CredentialReferenceContext<'a> {
     scope: &'a str,
 }
 
-/// 只解释历史认证元数据；缺少 vault entry 时保留可见的未配置凭据状态。
+/// It only processes historical authentication metadata. When a vault entry is missing, the status of unconfigured credentials remains visible.
 ///
 /// @author kongweiguang
 fn decode_authentication(
@@ -1307,7 +1310,7 @@ fn decode_authentication(
         kind: credential_kind,
         scope,
     } = reference_context;
-    // 已声明的路径必须先通过共享结构校验；缺失路径留给后续编辑，不当成损坏配置。
+    // All declared paths must be verified through the sharing mechanism. Any missing paths can be left for later editing purposes, and should not be considered as corrupted configurations.
     if key_path.is_some_and(|path| !is_valid_private_key_path_str(path)) {
         return Err(corrupt_host(HostDocumentError::InvalidAuthentication));
     }
@@ -1372,7 +1375,7 @@ fn decode_authentication(
     Ok((mode, authentication))
 }
 
-/// 在运行时适配器接收凭据前校验 vault 引用的归属和材料类型。
+/// During runtime, the adapter verifies the ownership and type of materials referenced in the vault before accepting the credentials.
 fn decode_credential(
     value: &str,
     host_id: &HostId,
@@ -1393,7 +1396,7 @@ fn decode_credential(
     Ok(reference)
 }
 
-/// 从当前 schema 的专用字段投影 endpoint；串口设备只保存一次并由 serial.device 派生。
+/// Projections of private fields from the current schema are used as endpoints. Serial devices are stored only once and are derived from serial_device.
 fn decode_endpoint(
     protocol: RemoteProtocol,
     file: &HostFile,
@@ -1441,7 +1444,7 @@ fn decode_endpoint(
     Ok((endpoint, None))
 }
 
-/// 解码 schema v3 的规范串口字段，不在普通读取路径猜测别名或补旧字段。
+/// Decodes the serial port fields in the v3 schema. Does not attempt to guess aliases or fill in missing fields during normal reading processes.
 fn decode_serial(file: &SerialOptionsFile) -> AppResult<SerialSessionTarget> {
     let device = file.device.trim();
     if device.is_empty()
@@ -1485,7 +1488,7 @@ fn decode_serial(file: &SerialOptionsFile) -> AppResult<SerialSessionTarget> {
     })
 }
 
-/// 把类型化草稿写回当前 schema，保留普通标签；空白备注不产生冗余字段。
+/// Write the typed draft back into the current schema, keeping all normal tags intact. Blank remarks will not result in any redundant fields.
 ///
 /// @author kongweiguang
 fn apply_host_draft(
@@ -1560,7 +1563,7 @@ fn apply_host_draft(
     Ok(())
 }
 
-/// 只更新编辑器拥有的选项键；RDP 目录沿用原表装饰，秒数必须无损表达。
+/// Only the option keys that the editor can access are updated. The RDP directory remains unchanged, and the duration must be represented without any loss of information.
 ///
 /// @author kongweiguang
 fn write_host_options(root: &mut Table, draft: &HostDraft) -> AppResult<()> {
@@ -1665,7 +1668,7 @@ fn write_host_options(root: &mut Table, draft: &HostDraft) -> AppResult<()> {
     Ok(())
 }
 
-/// 按共享名复用原表的注释和扩展字段，删除目录时仅移除该目录对应的表。
+/// By using the same names for shared tables, the comments and extended fields of the original table are retained. When a directory is deleted, only the table associated with that directory is removed.
 /// @author kongweiguang
 fn write_rdp_shared_folders(rdp: &mut Table, folders: &[RdpSharedFolder]) -> AppResult<()> {
     if let Some(array) = rdp.get_mut("shared_folders").and_then(Item::as_array_mut) {
@@ -1736,7 +1739,7 @@ fn write_rdp_shared_folders(rdp: &mut Table, folders: &[RdpSharedFolder]) -> App
     Ok(())
 }
 
-/// 将已校验的领域串口设置写入唯一持久化位置，并保留该表中的未知扩展字段。
+/// Write the verified field settings for serial communication to a unique, persistent storage location. Also, keep any unknown extended fields present in that table.
 fn write_serial_options(root: &mut Table, serial: &SerialSessionTarget) -> AppResult<()> {
     let device = serial
         .device
@@ -1764,7 +1767,7 @@ fn write_serial_options(root: &mut Table, serial: &SerialSessionTarget) -> AppRe
     Ok(())
 }
 
-/// 拒绝当前格式无法无损表达的路径或波特率，避免写入后回读为另一条串口配置。
+/// Reject paths or baud rates that cannot be represented without loss in the current format. This prevents the need to read-back data and reconfigure it for another serial port after writing it.
 fn validate_serial_target(serial: &SerialSessionTarget) -> AppResult<()> {
     let device = serial
         .device
@@ -1780,7 +1783,7 @@ fn validate_serial_target(serial: &SerialSessionTarget) -> AppResult<()> {
     Ok(())
 }
 
-/// 将领域数据位枚举映射为配置文档使用的整数值。
+/// Map the domain data bit enumeration to integer values used in the configuration documents.
 fn serial_data_bits(value: SerialDataBits) -> u8 {
     match value {
         SerialDataBits::Five => 5,
@@ -1790,7 +1793,7 @@ fn serial_data_bits(value: SerialDataBits) -> u8 {
     }
 }
 
-/// 将领域停止位枚举映射为配置文档使用的整数值。
+/// Map the field stop bit enumeration to integer values used in the configuration document.
 fn serial_stop_bits(value: SerialStopBits) -> u8 {
     match value {
         SerialStopBits::One => 1,
@@ -1798,7 +1801,7 @@ fn serial_stop_bits(value: SerialStopBits) -> u8 {
     }
 }
 
-/// 将领域校验枚举编码为唯一的当前文档值。
+/// Encode the domain validation enumeration as a unique value for the current document.
 fn serial_parity(value: SerialParity) -> &'static str {
     match value {
         SerialParity::None => "none",
@@ -1807,7 +1810,7 @@ fn serial_parity(value: SerialParity) -> &'static str {
     }
 }
 
-/// 将领域流控枚举编码为唯一的当前文档值。
+/// Encode the domain flow control enumeration as a unique value for the current document.
 fn serial_flow_control(value: SerialFlowControl) -> &'static str {
     match value {
         SerialFlowControl::None => "none",
@@ -1816,7 +1819,7 @@ fn serial_flow_control(value: SerialFlowControl) -> &'static str {
     }
 }
 
-/// 修改代理与跳板编辑字段时保留 SSH options 中编辑器未管理的子表。
+/// When modifying proxy and jump server configuration fields, the subtables not managed by the editor in the SSH options should also be retained.
 fn apply_route(
     document: &mut DocumentMut,
     route: &kerminal_application::connections::management::HostRouteSettings,
@@ -1891,7 +1894,7 @@ fn apply_route(
     Ok(())
 }
 
-/// 只序列化不透明引用和密钥路径，秘密材料始终留在 CredentialService 的 vault 边界内。
+/// Only opaque references and key paths are serialized. Secret materials remain within the vault of CredentialService at all times.
 fn apply_authentication(
     root: &mut Table,
     host_id: &HostId,
@@ -1950,7 +1953,7 @@ fn apply_authentication(
     Ok(())
 }
 
-/// 将当前 SSH 认证模式映射到路径或引用字段，不写入秘密正文。
+/// Map the current SSH authentication mode to a path or reference field. No secret text will be written down.
 fn write_auth_fields(
     table: &mut Table,
     mode: HostAuthenticationMode,
@@ -2025,7 +2028,7 @@ fn write_auth_fields(
     Ok(())
 }
 
-/// 保存前拒绝来自其他主机、scope 或凭据类型的 vault 引用。
+/// Rejects vault references from other hosts, scopes, or credential types before saving.
 fn validate_auth_reference(
     authentication: &SshAuthentication,
     host_id: &HostId,
@@ -2067,7 +2070,7 @@ fn validate_auth_reference(
     }
 }
 
-/// 持久化不透明 token 前校验 vault 引用身份的全部组成部分。
+/// For persistent, opaque tokens, it is necessary to verify all components of the vault reference identity.
 fn validate_credential_reference(
     reference: &CredentialRef,
     host_id: &HostId,
@@ -2086,8 +2089,11 @@ fn validate_credential_reference(
     Ok(())
 }
 
-/// 跳板重排会让实体携带旧位置引用；仍校验引用属于同主机的 jump scope，而不依赖当前位置。
-/// 其它凭据保持精确的既有 scope 或带唯一后缀的新 scope，阻止 target/proxy 凭据串位。
+/// The reconfiguration of jumpboards ensures that entities retain references to their previous
+/// locations. It still verifies that these references belong to the same host’s “jump scope”,
+/// rather than relying on the current location. Other credentials remain in their original scopes,
+/// or in new scopes with unique suffixes, thereby preventing any issues related to target/proxy
+/// credential strings.
 /// @author kongweiguang
 fn scope_matches(expected: &str, actual: &str) -> bool {
     if expected
@@ -2102,7 +2108,7 @@ fn scope_matches(expected: &str, actual: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('-') && suffix.len() > 1)
 }
 
-/// 接受格式化的 legacy 跳板索引及其唯一后缀，引用仍由外围校验绑定 host、kind 和 material。
+/// Accept formatted legacy bootstrap indexes along with their unique suffixes. The reference is still bound to the host, kind, and material by means of peripheral verification mechanisms.
 /// @author kongweiguang
 fn jump_scope_matches(actual: &str) -> bool {
     let Some(value) = actual.strip_prefix("jump-") else {
@@ -2118,7 +2124,7 @@ fn jump_scope_matches(actual: &str) -> bool {
     index.to_string() == index_text && suffix.is_none_or(|suffix| !suffix.is_empty())
 }
 
-/// 确保当前主机格式的 auth_type 与运行时认证枚举一致，防止 silent downgrade。
+/// Ensure that the auth_type field in the current host configuration matches the value used during runtime authentication enumeration, to prevent any potential silent downgrades.
 fn authentication_matches_mode(
     mode: HostAuthenticationMode,
     authentication: &SshAuthentication,
@@ -2138,7 +2144,7 @@ fn authentication_matches_mode(
     )
 }
 
-/// 递归拒绝禁止的凭据字段，避免它们作为扩展字段被保留下来。
+/// Recursively discard credentials that are prohibited from being used, preventing them from being retained as extended fields.
 fn contains_inline_secret(value: &toml::Value) -> bool {
     match value {
         toml::Value::Table(table) => table.iter().any(|(key, value)| {
@@ -2161,7 +2167,7 @@ fn contains_inline_secret(value: &toml::Value) -> bool {
     }
 }
 
-/// 设置标量并保留原有 TOML 格式装饰，包括字段值上的注释。
+/// Set the scalar value and retain the original TOML formatting, including comments attached to the field values.
 fn set_value(table: &mut Table, key: &str, mut replacement: Value) {
     if let Some(existing) = table.get_mut(key).and_then(Item::as_value_mut) {
         *replacement.decor_mut() = existing.decor().clone();
@@ -2171,17 +2177,17 @@ fn set_value(table: &mut Table, key: &str, mut replacement: Value) {
     }
 }
 
-/// 写入兼容 schema 的字符串且不破坏原值上的注释。
+/// Strings are written into the compatible schema without destroying any annotations present on the original values.
 fn set_string(table: &mut Table, key: &str, value: &str) {
     set_value(table, key, Value::from(value));
 }
 
-/// 通过保留 TOML 格式装饰的同一路径写入整数。
+/// Write an integer using the same path, with the TOML format being preserved for decoration purposes.
 fn set_integer(table: &mut Table, key: &str, value: i64) {
     set_value(table, key, Value::from(value));
 }
 
-/// 写入可选字符串；值缺失时只移除这个已知字段。
+/// A optional string can be written here. If the value is missing, only this field will be removed.
 fn set_optional_string(table: &mut Table, key: &str, value: Option<&str>) {
     if let Some(value) = value {
         set_string(table, key, value);
@@ -2190,7 +2196,7 @@ fn set_optional_string(table: &mut Table, key: &str, value: Option<&str>) {
     }
 }
 
-/// 替换一个已知字符串数组，同时保留相邻主机元数据。
+/// Replace an existing array of strings, while retaining the metadata of adjacent hosts.
 fn set_string_array(table: &mut Table, key: &str, values: &[String]) {
     let mut array = toml_edit::Array::new();
     for item in values {
@@ -2199,7 +2205,7 @@ fn set_string_array(table: &mut Table, key: &str, values: &[String]) {
     set_value(table, key, Value::Array(array));
 }
 
-/// 确保已知 TOML 子表存在；形状冲突时显式失败，不覆盖原标量。
+/// Ensure that the TOML subtable exists; if there are any shape conflicts, an explicit failure will be reported, and the original scalar value will not be overwritten.
 fn ensure_table<'a>(table: &'a mut Table, key: &str) -> AppResult<&'a mut Table> {
     let item = table
         .entry(key)
@@ -2208,7 +2214,7 @@ fn ensure_table<'a>(table: &'a mut Table, key: &str) -> AppResult<&'a mut Table>
         .ok_or_else(|| corrupt_host(HostDocumentError::InvalidNestedTable))
 }
 
-/// 将已冻结的协议 token 解析为领域枚举，供解码与共享认证校验复用。
+/// The frozen protocol tokens are parsed into a format suitable for decoding and sharing authentication credentials.
 fn protocol_from_token(value: &str) -> Option<RemoteProtocol> {
     match value {
         "ssh" => Some(RemoteProtocol::Ssh),
@@ -2220,12 +2226,12 @@ fn protocol_from_token(value: &str) -> Option<RemoteProtocol> {
     }
 }
 
-/// 使用显式协议白名单解码，避免把未知未来值误判为 SSH。
+/// Use an explicit protocol allowlist for decoding, to avoid misinterpreting unknown future values as SSH.
 fn parse_protocol(value: &str) -> AppResult<RemoteProtocol> {
     protocol_from_token(value).ok_or_else(|| corrupt_host(HostDocumentError::InvalidProtocol))
 }
 
-/// 主机与跳板认证配置中三项持久化凭据字段的存在状态。
+/// It indicates the status of the three persistent credentials fields related to host and jump server authentication configurations.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct AuthenticationFieldPresence {
     has_secret_ref: bool,
@@ -2234,7 +2240,7 @@ pub(crate) struct AuthenticationFieldPresence {
 }
 
 impl AuthenticationFieldPresence {
-    /// 以字段存在性构造组合校验输入，避免调用方各自解释字段名映射。
+    /// Use the existence of fields to construct combined validation inputs, thereby avoiding the need for the caller to manually map field names.
     pub(crate) const fn new(
         has_secret_ref: bool,
         has_private_key_path: bool,
@@ -2247,20 +2253,20 @@ impl AuthenticationFieldPresence {
         }
     }
 
-    /// 任一引用/路径字段存在时返回 true，用于完全无凭据的认证模式。
+    /// Returns true if either of the reference/path fields exists. This mode is used for authentication without any credentials.
     const fn any(self) -> bool {
         self.has_secret_ref || self.has_private_key_path || self.has_key_passphrase_ref
     }
 }
 
-/// 共享认证校验失败类别，供配置启动校验保留区分错误文案、解析层统一失败。
+/// Failed to perform shared authentication verification. This category is used to configure how to handle errors during startup verification, such as discrepancies in error messages or unified failures at the parsing level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum AuthenticationFieldError {
     UnsupportedMode,
     InvalidFieldCombination,
 }
 
-/// 统一解析 host 认证模式 token，供读取和配置校验共用同一枚举白名单。
+/// Unify the parsing of host authentication mode tokens, so that both reading and configuration validation can use the same allowlist.
 /// @author kongweiguang
 fn parse_auth_type(value: &str) -> Option<HostAuthenticationMode> {
     match value {
@@ -2272,7 +2278,7 @@ fn parse_auth_type(value: &str) -> Option<HostAuthenticationMode> {
     }
 }
 
-/// 统一判断各协议允许的持久化认证模式，避免读取校验与文件校验漂移。
+/// Unified determination of the persistent authentication modes allowed by various protocols, to avoid discrepancies in read checks and file verification processes.
 /// @author kongweiguang
 fn authentication_mode_supported(protocol: RemoteProtocol, mode: HostAuthenticationMode) -> bool {
     match protocol {
@@ -2289,10 +2295,12 @@ fn authentication_mode_supported(protocol: RemoteProtocol, mode: HostAuthenticat
     }
 }
 
-/// 校验协议、auth_type 与凭据字段组合的唯一规则；解析层与启动校验必须共用此入口。
+/// It defines the unique rules for combining the verification protocol, auth_type, and credentials fields. This entry must be shared by both the parsing layer and the startup verification process.
 ///
-/// SSH/SFTP 的 Agent 与 none 拒绝任何凭据字段；密码只允许 secret_ref；私钥允许
-/// 路径与两个引用；RDP 仅 Agent/密码且允许原有 secret_ref；Telnet/串口只允许无引用 Agent。
+/// For SSH/SFTP, the "Agent" and "none" options reject any credential fields. The password can only
+/// be set to "secret_ref"; the private key allows setting of both path and two references. For RDP,
+/// only the "Agent" and "password" options are allowed, with "secret_ref" still being possible. For
+/// Telnet/serial connections, only agents without references are allowed.
 /// @author kongweiguang
 pub(crate) fn validate_authentication_fields(
     protocol: RemoteProtocol,
@@ -2327,7 +2335,7 @@ pub(crate) fn validate_authentication_fields(
     }
 }
 
-/// 以配置文本中的协议名复用同一认证组合规则，避免启动校验另写一份分支。
+/// Use the same authentication rules for different protocol names in the configuration text. This avoids the need to create separate branches for initialization checks.
 /// @author kongweiguang
 pub(crate) fn validate_authentication_fields_for_protocol_name(
     protocol: &str,
@@ -2339,7 +2347,7 @@ pub(crate) fn validate_authentication_fields_for_protocol_name(
     validate_authentication_fields(protocol, auth_type, fields)
 }
 
-/// 返回当前 host 文档所需的规范协议 token。
+/// Returns the standard protocol token required for accessing the current host’s documentation.
 fn protocol_name(protocol: RemoteProtocol) -> &'static str {
     match protocol {
         RemoteProtocol::Ssh => "ssh",
@@ -2350,12 +2358,12 @@ fn protocol_name(protocol: RemoteProtocol) -> &'static str {
     }
 }
 
-/// 不将空的可选代理凭据或用户名持久化成误导性的已配置值。
+/// Do not persistently use empty optional proxy credentials or usernames as valid configuration values. This can lead to misleading information.
 fn nonempty(value: &str) -> Option<&str> {
     (!value.trim().is_empty()).then_some(value)
 }
 
-/// 生成兼容现有文件元数据的稳定毫秒时间戳字符串。
+/// Generate stable millisecond timestamp strings that are compatible with existing file metadata.
 fn timestamp_now() -> String {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -2363,7 +2371,7 @@ fn timestamp_now() -> String {
         .to_string()
 }
 
-/// 校验主机分组文档共用的安全文件名 ID 语法。
+/// Verify the syntax of the security file names used by the host group documents.
 fn is_safe_group_id(value: &str) -> bool {
     !value.is_empty()
         && value != "."
@@ -2373,49 +2381,49 @@ fn is_safe_group_id(value: &str) -> bool {
         })
 }
 
-/// schema v3 缺少代理元数据时表示主机未配置代理。
+/// In schema v3, if the proxy metadata is missing, it indicates that the host is not configured with a proxy server.
 fn default_proxy_protocol() -> String {
     "none".to_owned()
 }
 
-/// 可选端口缺失时沿用现有 SSH 跳板默认端口。
+/// If the required port is not available, the default port used by the existing SSH gateway will be adopted.
 fn default_ssh_port() -> u16 {
     22
 }
 
-/// 可选跳板认证缺失时采用当前 SSH agent 默认值。
+/// When optional jumpstart authentication is not available, the current SSH agent default settings will be used.
 fn default_auth_type() -> String {
     "agent".to_owned()
 }
 
-/// 对缺少 terminal options 的 schema v3 文件沿用当前 SSH 超时。
+/// For schema v3 files that lack terminal options, the current SSH timeout will be applied.
 fn default_connect_timeout_seconds() -> u16 {
     30
 }
 
-/// 缺省 keepalive 间隔统一引用领域默认常量（30 秒），并将零解释为显式关闭。
+/// The default keepalive interval refers to the default value in the framework (30 seconds). Setting it to zero indicates an explicit shutdown of the feature.
 ///
 /// @author kongweiguang
 fn default_keepalive_seconds() -> u16 {
     kerminal_domain::connections::DEFAULT_SSH_KEEPALIVE_SECONDS
 }
 
-/// 让省略的 SFTP enabled 字段沿用应用类型的当前默认，避免配置适配器复制产品语义。
+/// Let the omitted SFTP enabled field follow the current default setting for the application type. This avoids any conflicts with the product’s semantic definitions caused by incorrect configuration of the adapter.
 fn default_sftp_enabled() -> bool {
     HostSftpOptions::default().enabled
 }
 
-/// 让省略的 SFTP 时间保留字段与新主机默认一致，保持读取和编辑表单的行为相同。
+/// Let the omitted SFTP timestamp field remain, following the default setting of the new host. This ensures that the behavior of the read and edit forms remains consistent.
 fn default_preserve_mtime() -> bool {
     HostSftpOptions::default().preserve_mtime
 }
 
-/// 让省略的 RDP fullscreen 字段复用当前 launcher 默认，避免配置读取自行漂移。
+/// Let the omitted RDP fullscreen field reuse the default settings of the current launcher. This prevents any inconsistencies in configuration settings.
 fn default_rdp_fullscreen() -> bool {
     RdpDisplayOptions::default().fullscreen
 }
 
-/// 保持错误上下文固定且脱敏，并返回类型化的配置损坏错误。
+/// The error context is kept fixed and masked, while a typed configuration corruption error is returned.
 #[derive(Debug, thiserror::Error)]
 enum HostDocumentError {
     #[error("host document ID does not match its file name")]
@@ -2446,7 +2454,7 @@ enum HostDocumentError {
     InvalidGroups,
 }
 
-/// 将脱敏的类型化来源信息附加到配置恢复错误类别。
+/// Attach the typed source information of the masking process to the configuration file, along with details about any recovery errors that may occur.
 fn corrupt_host<E>(source: E) -> AppError
 where
     E: std::error::Error + Send + Sync + 'static,
@@ -2454,7 +2462,7 @@ where
     AppError::configuration_corrupt("主机配置").with_source(source)
 }
 
-/// 将脱敏的类型化来源信息附加到主机分组恢复错误类别。
+/// Attach the typed source information of the masking process to the host group, thereby categorizing recovery errors accordingly.
 fn corrupt_groups<E>(source: E) -> AppError
 where
     E: std::error::Error + Send + Sync + 'static,

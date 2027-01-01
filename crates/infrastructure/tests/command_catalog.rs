@@ -1,4 +1,4 @@
-//! 命令片段和工作流文件仓储的兼容、冲突与恢复隔离测试。
+//! Tests for compatibility, conflicts, and isolation during the recovery process between command segments and workflow files.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_infrastructure::{
 struct TemporaryConfigRoot(PathBuf);
 
 impl TemporaryConfigRoot {
-    /// 每项契约测试使用独立根目录，避免触碰用户 `~/.kerminal` 或其他任务数据。
+    /// Each contract test uses a separate root directory to avoid accessing user `~/.kerminal` or other task data.
     fn new() -> Self {
         let root =
             std::env::temp_dir().join(format!("kerminal-command-catalog-{}", uuid::Uuid::new_v4()));
@@ -28,20 +28,20 @@ impl TemporaryConfigRoot {
         Self(root)
     }
 
-    /// 构造使用同一存储协调器和指定启动写权限的测试仓储。
+    /// A test warehouse is created, using the same storage coordinator and with the specified write permissions.
     fn repository(&self, writable: bool) -> FileCommandCatalogRepository {
         FileCommandCatalogRepository::new(StorageCoordinator::new(self.0.clone()), writable)
     }
 }
 
 impl Drop for TemporaryConfigRoot {
-    /// 仅删除本测试创建的唯一临时根，保留其他测试和用户配置。
+    /// Only the temporary root created during this test will be deleted. All other test-related configurations and data will remain intact.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 新增和更新必须携带正确 revision，旧草稿不能覆盖最新内容。
+/// When adding or updating content, it is necessary to specify the correct revision number. Old drafts cannot overwrite the latest changes.
 #[tokio::test]
 async fn snippet_save_uses_revision_compare_and_swap() {
     let temporary = TemporaryConfigRoot::new();
@@ -79,7 +79,7 @@ async fn snippet_save_uses_revision_compare_and_swap() {
     );
 }
 
-/// 未来 schema 或损坏 TOML 返回错误并保留原始字节，不以默认值修复覆盖。
+/// In the future, if the schema is corrupted or there are errors in returning TOML data, the original bytes should be retained, and no corrections should be applied using default values.
 #[tokio::test]
 async fn invalid_snippet_file_is_preserved() {
     let temporary = TemporaryConfigRoot::new();
@@ -97,7 +97,7 @@ async fn invalid_snippet_file_is_preserved() {
     );
 }
 
-/// 当前格式样本显式声明变量渲染策略；编辑只能改自有字段，不能丢失扩展键或用户注释。
+/// The current format sample explicitly declares the variable rendering strategy. Editing can only modify self-owned fields; extended keys or user comments cannot be lost.
 #[tokio::test]
 async fn snippet_edit_preserves_unknown_fields_and_comments() {
     let temporary = TemporaryConfigRoot::new();
@@ -146,7 +146,7 @@ custom_binding_option = "keep-binding"
     assert!(persisted.contains("label = \"Display name\" # preserve variable comment"));
 }
 
-/// r20 路径变量与保存时补入的全局绑定需在重复 TOML 补丁后仍可读，非法删变量不可落盘。
+/// The r20 path variable and the global bindings added during saving must remain readable after repeated TOML patching. It is not allowed to delete these variables without proper authorization.
 #[tokio::test]
 async fn snippet_variable_and_binding_arrays_survive_repeated_saves() {
     let temporary = TemporaryConfigRoot::new();
@@ -266,7 +266,7 @@ sensitive = false
     );
 }
 
-/// 只读恢复快照拒绝命令目录写入，避免在坏配置状态下静默建立平行内容。
+/// Reject commands for reading snapshot data, and prevent the silent creation of parallel content under faulty configuration conditions.
 #[tokio::test]
 async fn read_only_recovery_rejects_catalog_writes() {
     let temporary = TemporaryConfigRoot::new();
@@ -281,7 +281,7 @@ async fn read_only_recovery_rejects_catalog_writes() {
     assert!(!temporary.0.join("snippets").exists());
 }
 
-/// 工作流步骤顺序、身份和配置内容经过文件化 round trip 后保持一致。
+/// The order of workflow steps, as well as the identities and configuration settings, are maintained through consistent documentation.
 #[tokio::test]
 async fn workflow_round_trip_preserves_step_identity_and_order() {
     let temporary = TemporaryConfigRoot::new();
@@ -320,7 +320,7 @@ async fn workflow_round_trip_preserves_step_identity_and_order() {
     );
 }
 
-/// 构造不含持久化敏感值的用户命令片段 fixture。
+/// Construct user command segments that do not contain values sensitive to persistence.
 fn snippet(title: &str) -> SnippetDefinition {
     SnippetDefinition {
         id: "inspect-log".to_owned(),
@@ -339,7 +339,7 @@ fn snippet(title: &str) -> SnippetDefinition {
     }
 }
 
-/// 构造包含稳定 step ID 的本地工作流，便于验证持久化顺序不依赖 TOML 行序。
+/// Create a local workflow that includes stable step IDs, which helps ensure that the order of execution is independent of the order of the TOML lines.
 fn workflow() -> CommandWorkflow {
     CommandWorkflow {
         id: "inspect-workflow".to_owned(),
@@ -357,7 +357,7 @@ fn workflow() -> CommandWorkflow {
     }
 }
 
-/// 复用最小工作流步骤 fixture，测试只通过领域实体进入文件仓储。
+/// Reusing the minimal workflow step “fixture” allows for testing by allowing domain entities to access the file repository directly.
 fn workflow_step(id: &str, title: &str, command: &str, sort_order: i64) -> CommandWorkflowStep {
     CommandWorkflowStep {
         id: id.to_owned(),

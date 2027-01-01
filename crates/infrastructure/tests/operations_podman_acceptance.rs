@@ -1,8 +1,8 @@
-//! 隔离 rootless Podman 的真实运维与容器文件端到端验收。
+//! Isolate the real operations and end-to-end acceptance processes related to rootless Podman.
 //!
-//! 仅操作 `target/acceptance/linux/container-fixture.sh` 提供的私有 socket 和主容器；
-//! 主容器、镜像、私有网络不由本测试创建或删除。测试只在容器 `/tmp` 下创建随机目录。
-//! WSL 运行入口：
+//! Operates only on the private socket and primary container provided by `target/acceptance/linux/container-fixture.sh`;
+//! the primary container, images, and private network are not created or removed here. Tests only create random directories under `/tmp` inside the container.
+//! WSL entry point:
 //! `cd /mnt/c/kong/personal-projects/Kerminal/代码/kerminal-gpui && bash target/acceptance/linux/container-fixture.sh run cargo +1.98.0 test --locked -p kerminal-infrastructure --test operations_podman_acceptance -- --ignored --nocapture`
 //!
 //! @author kongweiguang
@@ -76,9 +76,9 @@ struct PodmanFixture {
 }
 
 impl PodmanFixture {
-    /// 严格校验 fixture wrapper 的隔离环境，再装配本机 CLI 目标和同一个会话 registry。
+    /// Strictly verify the isolation environment of the fixture wrapper, and then assemble the local CLI target with the same session registry.
     ///
-    /// Podman 的 immutable image ID 有时以 bare hex 输出；先统一表示法，才能保持镜像钉定比较而不依赖 CLI 格式差异。
+    /// Podman’s immutable image IDs are sometimes represented in plain hexadecimal format. It’s important to use a standardized notation to ensure that image comparisons are performed consistently, without relying on differences in CLI formatting.
     /// @author kongweiguang
     fn from_environment() -> Result<Self, Box<dyn Error>> {
         let engine = required_environment("KERM_ACCEPT_CONTAINER_ENGINE")?;
@@ -147,7 +147,7 @@ impl PodmanFixture {
         })
     }
 
-    /// 构造本机 Podman endpoint；容器 ID 始终来自隔离 fixture 的只读元数据。
+    /// Construct the local Podman endpoint; the container ID is always derived from the read-only metadata stored in the isolated fixture.
     fn target(&self) -> ContainerTarget {
         ContainerTarget {
             host_id: None,
@@ -156,7 +156,7 @@ impl PodmanFixture {
         }
     }
 
-    /// 构造容器文件 endpoint 时统一经过容器路径规范化规则。
+    /// When creating container-based endpoint files, they are all standardized according to the container path normalization rules.
     fn file_endpoint(&self, path: &str) -> Result<FileEndpoint, Box<dyn Error>> {
         Ok(FileEndpoint::Container {
             host_id: None,
@@ -168,12 +168,12 @@ impl PodmanFixture {
     }
 }
 
-/// 此 fixture 只访问本机 Podman；误触 SSH 路径立即报错，不创建连接或改 known_hosts。
+/// This fixture only accesses the local Podman service. Any attempts to use the SSH path will result in immediate errors. No connections are established, and the known_hosts file is not updated either.
 struct NoRemoteConnections;
 
 #[async_trait]
 impl RemoteConnectionService for NoRemoteConnections {
-    /// 本验收不允许容器 CLI 探测连接 SSH 主机。
+    /// This acceptance criterion does not allow the container’s CLI to establish connections to SSH-enabled hosts.
     async fn connect(
         &self,
         _host_id: HostId,
@@ -184,10 +184,12 @@ impl RemoteConnectionService for NoRemoteConnections {
     }
 }
 
-/// 验证真实 Podman 的统计能力，并在已识别的 cgroup v1 限制下继续完整文件与会话流程。
+/// Verify the statistical capabilities of the real Podman, and continue the complete file and session process under the constraints of the identified cgroup v1.
 ///
-/// cgroup 版本从隔离 socket 的 `podman info` 读取；仅匹配精确的安全错误文案才允许 v1 继续。
-/// 清理失败只报告固定阶段名，避免把主机命令诊断内容写入 acceptance 日志。
+/// The cgroup version is retrieved from the `podman info` of the isolated socket. Only those
+/// security error messages that match exactly are allowed to be processed by version 1. If cleanup
+/// fails, only a fixed stage name will be reported, to avoid recording any information related to
+/// host command diagnostics in the acceptance logs.
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the task-private rootless Podman fixture; see this file's environment contract"]
@@ -253,10 +255,13 @@ async fn operations_container_and_file_protocol_round_trip() -> Result<(), Box<d
     Ok(())
 }
 
-/// 调用实际 container/file/session services；统计只在 cgroup v1 的精确受限错误下可跳过。
+/// Actually calling the container/file/session services; statistics can be skipped only under precise restricted error conditions within cgroup v1.
 ///
-/// 其它 stats 失败必须使本验收失败，同时允许真实 logs、交互 exec 与文件操作在已知限制下继续。
-/// 分类失败时只输出本地枚举、稳定错误码与固定文案是否匹配，避免把远端 stderr 带入日志。
+/// If other stats fail, the overall acceptance must also fail. However, real logs, interactive
+/// executions, and file operations can continue as planned within the known limitations. When
+/// classification fails, only information about local enumeration, stable error codes, and whether
+/// fixed messages match the actual situation should be displayed. This helps prevent the inclusion
+/// of remote stderr messages in the logs.
 /// @author kongweiguang
 async fn exercise_podman_operations(
     fixture: &PodmanFixture,
@@ -503,9 +508,9 @@ async fn exercise_podman_operations(
     Ok(stats_capability)
 }
 
-/// 从 fixture wrapper 指向的 Podman socket 读取 cgroup 版本；未知格式必须阻断而非猜测。
+/// Reading the cgroup version from the Podman socket pointed to by the fixture wrapper. Unknown formats must be rejected rather than guessed.
 ///
-/// 只解析 `host.cgroupVersion` 这一个字段，避免把其它主机信息写进验收输出。
+/// Only the `host.cgroupVersion` field is parsed, to avoid including information about other hosts in the acceptance output.
 /// @author kongweiguang
 async fn read_podman_cgroup_version(
     fixture: &PodmanFixture,
@@ -541,7 +546,7 @@ async fn read_podman_cgroup_version(
     }
 }
 
-/// 通过真实运行时按固定 tag 回读不可变 image ID，归一化格式后仍严格匹配 fixture 钉定值。
+/// By reading-back the immutable image ID using a fixed tag during actual runtime, the normalized format still matches exactly with the fixture values.
 /// @author kongweiguang
 async fn verify_fixture_image(fixture: &PodmanFixture) -> Result<(), Box<dyn Error>> {
     let result = fixture
@@ -578,7 +583,7 @@ async fn verify_fixture_image(fixture: &PodmanFixture) -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// 有界轮询 terminal engine 快照，确认 marker 来自实际 Podman exec PTY 输出。
+/// The bounded polling terminal engine snapshot confirms that the marker comes from the actual Podman exec PTY output.
 async fn wait_for_session_marker(
     sessions: &dyn SessionService,
     session_id: &kerminal_domain::identity::SessionId,
@@ -607,7 +612,7 @@ async fn wait_for_session_marker(
     Ok(())
 }
 
-/// 从 fixture wrapper 读取非空变量；错误消息只说明字段名，不回显 socket 或环境数据。
+/// Reading a non-empty variable from the fixture wrapper. Error messages only contain the field names, without any information about the socket or environment data.
 fn required_environment(name: &str) -> Result<String, Box<dyn Error>> {
     let value =
         std::env::var(name).map_err(|_| io_error(&format!("missing fixture field {name}")))?;
@@ -617,12 +622,12 @@ fn required_environment(name: &str) -> Result<String, Box<dyn Error>> {
     Ok(value)
 }
 
-/// 将验收失败转换为不带凭据的简洁错误，方便 H/P 在远程日志中定位。
+/// The reasons for failure in the acceptance process are now presented as simple errors, without any detailed information about credentials. This makes it easier for engineers to locate the issues in the remote logs.
 fn io_error(message: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, message.to_owned())
 }
 
-/// 将 Podman 的 bare 或带前缀 SHA-256 ID 变成唯一小写形式，仍拒绝不完整或其它算法的身份值。
+/// Convert the bare SHA-256 IDs of Podman, or those with prefixes, into unique lowercase forms. Identity values that are incomplete or derived using other algorithms still cannot be accepted.
 /// @author kongweiguang
 fn normalize_oci_image_id(value: &str) -> Option<String> {
     let digest = match value.strip_prefix("sha256:") {
@@ -636,7 +641,7 @@ fn normalize_oci_image_id(value: &str) -> Option<String> {
     Some(format!("sha256:{}", digest.to_ascii_lowercase()))
 }
 
-/// 固定不同 CLI 输出形式的等价关系，同时确保 malformed digest 仍在 fixture 边界被拒绝。
+/// It defines the equivalence relationships between different CLI output formats. At the same time, it ensures that any malformed digests are rejected at the fixture boundary.
 /// @author kongweiguang
 #[test]
 fn normalizes_only_valid_sha256_image_ids() {

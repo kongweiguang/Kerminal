@@ -1,4 +1,4 @@
-//! updater 本地 HTTPS 测试的私有信任根与 TLS listener。
+//! Private trust root and TLS listener for local HTTPS updater tests.
 //!
 //! @author kongweiguang
 
@@ -14,12 +14,12 @@ const SERVER_CERTIFICATE_PEM: &[u8] =
 const SERVER_PRIVATE_KEY_PEM: &[u8] =
     include_bytes!("../../../../tests/fixtures/updater/tls/server-key.pem");
 
-/// 只将合成的测试 CA 注入当前 reqwest client，不改进程或系统信任库。
+/// Injects the synthetic test CA only into the current reqwest client, never touching process or system trust stores.
 pub(crate) fn trusted_test_root() -> Certificate {
     Certificate::from_pem(ROOT_CA_PEM).expect("parse isolated updater test root certificate")
 }
 
-/// 使用明确的 ring provider 构造服务器，避免工作区其他 crate 的 feature 合并改变 provider 选择。
+/// Builds the server with an explicit ring provider so feature unification from other workspace crates cannot change the provider selection.
 pub(crate) fn test_tls_acceptor() -> TlsAcceptor {
     let mut certificate_reader = Cursor::new(SERVER_CERTIFICATE_PEM);
     let certificates = rustls_pemfile::certs(&mut certificate_reader)
@@ -39,7 +39,7 @@ pub(crate) fn test_tls_acceptor() -> TlsAcceptor {
     TlsAcceptor::from(Arc::new(config))
 }
 
-/// 绑定 IPv4 loopback，确保测试 listener 不暴露到外部网卡。
+/// Binds IPv4 loopback so the test listener is never exposed on external interfaces.
 pub(crate) async fn bind_loopback() -> (TcpListener, SocketAddr) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -50,7 +50,7 @@ pub(crate) async fn bind_loopback() -> (TcpListener, SocketAddr) {
     (listener, address)
 }
 
-/// 将动态 loopback socket 转成仍满足产品 HTTPS URL 策略的测试地址。
+/// Converts the dynamic loopback socket into a test address that still satisfies the product HTTPS URL policy.
 pub(crate) fn https_url(address: SocketAddr, path: &str) -> Url {
     Url::parse(&format!("https://{address}{path}")).expect("format isolated updater HTTPS URL")
 }

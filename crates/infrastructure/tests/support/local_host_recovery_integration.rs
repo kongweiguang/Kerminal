@@ -1,4 +1,4 @@
-//! 本地主机恢复门禁与跨进程锁的故障注入回归。
+//! The local host has recovered from the failures related to gate and cross-process locks.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use super::*;
 use kerminal_application::connections::credentials::CredentialPresence;
 use kerminal_application::{AppError, AppResult, PublicErrorCode};
 
-/// 对真实 Vault 注入一次未知回执或暂时清理失败，不改变文件存储语义。
+/// Even if an unknown response is received during the injection into the real Vault, or if the cleanup attempt fails temporarily, it will not affect the semantics of file storage.
 struct FaultVault {
     inner: Arc<VaultStore>,
     unknown_after_save: AtomicBool,
@@ -18,7 +18,7 @@ struct FaultVault {
 
 #[async_trait]
 impl CredentialVaultRepository for FaultVault {
-    /// 在真实提交后丢失一次回执，模拟调用方不能判断密文是否已写入。
+    /// The receipt was lost after the actual submission was completed. The simulator cannot determine whether the ciphertext has been written to the system.
     ///
     /// @author kongweiguang
     async fn save(
@@ -38,14 +38,14 @@ impl CredentialVaultRepository for FaultVault {
         }
     }
 
-    /// 查询直接走真实 Vault，确保故障后可判断密文是否保留。
+    /// The query is directed to the actual vault, ensuring that it’s possible to determine whether the ciphertext has been preserved after a failure occurs.
     ///
     /// @author kongweiguang
     async fn contains(&self, reference: &CredentialRef) -> AppResult<bool> {
         self.inner.contains(reference).await
     }
 
-    /// 用开关模拟可恢复的清理故障，成功时仍执行真实删除。
+    /// The switch simulates a recoverable cleanup operation. Even if the operation succeeds, the actual deletion will still be performed.
     ///
     /// @author kongweiguang
     async fn remove(&self, reference: &CredentialRef) -> AppResult<bool> {
@@ -56,7 +56,7 @@ impl CredentialVaultRepository for FaultVault {
     }
 }
 
-/// 每个故障测试使用隔离根与同一存储协调器，故障注入仅包装 Vault 端口。
+/// Each fault test utilizes an isolated root node and the same storage coordinator. Fault injection is performed only on the Vault port.
 ///
 /// @author kongweiguang
 fn fault_fixture() -> (
@@ -82,7 +82,7 @@ fn fault_fixture() -> (
     (root, service, fault, credentials)
 }
 
-/// 密文提交结果未知时拒绝再次写入，只有读回清理后才能安全重试。
+/// When the submission result is encrypted, further writes are rejected until the data can be read back and cleaned up properly. Only then can a retry be performed safely.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -149,7 +149,7 @@ async fn unknown_vault_save_blocks_retry_until_recovered() {
     }
 }
 
-/// 删除已提交但 Vault 暂时不可清理时保留 journal，恢复后才放行后续操作。
+/// Deleting a submitted entry will only affect those journals that are currently unavailable in the vault. Subsequent operations will only be allowed after the journals have been restored to normal status.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -229,7 +229,7 @@ async fn failed_delete_cleanup_keeps_journal_until_retry_succeeds() {
     );
 }
 
-/// 分组在 Vault 保存途中删除时，最终写锁必须拒绝孤立主机并回收候选密文。
+/// When a group is deleted during storage in Vault, the final write lock must refuse to isolate the host and reclaim the candidate ciphertext.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -310,7 +310,7 @@ async fn group_deleted_while_local_host_save_is_inflight_rejects_host() {
     );
 }
 
-/// 由父测试启动的独立进程检验 OS 锁；普通测试执行时不接触外部配置。
+/// A separate process initiated by the parent test checks for OS locks; during normal testing, no external configurations are involved.
 ///
 /// @author kongweiguang
 #[test]

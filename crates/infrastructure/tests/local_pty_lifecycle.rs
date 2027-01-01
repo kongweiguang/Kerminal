@@ -1,4 +1,4 @@
-//! 使用平台原生 shell 验证 PTY 字节链路、resize、退出、重连与关闭收尾。
+//! Use the platform-native shell to verify the PTY byte link, resize, exit, reconnect, and complete the cleanup.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ use kerminal_infrastructure::local_pty::LocalPtySessionTransportFactory;
 use kerminal_infrastructure::sessions::{SessionManager, SessionRuntimeConfig};
 use tokio::runtime::Handle;
 
-/// 选择平台交互 shell；Windows 禁用 AutoRun，避免隔离测试执行用户注册表中的启动脚本。
+/// Select the platform interaction shell option. For Windows systems, disable AutoRun to prevent the execution of startup scripts from the user’s registry during testing.
 ///
 /// @author kongweiguang
 fn local_shell() -> LocalSessionTarget {
@@ -42,7 +42,7 @@ fn local_shell() -> LocalSessionTarget {
     }
 }
 
-/// 为每个测试创建隔离的真实 local-PTY service，避免共享会话表导致时序相互影响。
+/// Create a separate, isolated local-PTY service for each test, to avoid interference from sharing session tables.
 ///
 /// @author kongweiguang
 fn service() -> Arc<dyn SessionService> {
@@ -53,11 +53,15 @@ fn service() -> Arc<dyn SessionService> {
     ))
 }
 
-/// 轮询 bounded engine snapshot 直到标记真实输出或在有限时间内报告失败。
-/// 交互命令已确认完成后再等终端文本；真实 PowerShell/PSReadLine 在慢速 CI 上回显可能明显晚于命令完成，
-/// 因此这里只把等待上限放宽到 45 秒，断言内容保持不变，避免把慢机时序抖动误判为失败。
-/// 超时消息附带最近一次快照尾部，便于 CI 失败时直接看到真实输出（例如编码把中文写成 `?`），
-/// 同时限制长度，避免整屏内容淹没日志。
+/// Poll the bounded engine snapshot until a real output is marked or a failure is reported within a
+/// limited time. After the interactive command is confirmed to be completed, wait for the terminal
+/// text to display; the real PowerShell/PSReadLine output may be delayed compared to when the
+/// command is completed. Therefore, the waiting time limit is set to 45 seconds. The assertion
+/// content remains unchanged to avoid misinterpreting jitter in slow machines as a failure. The
+/// timeout message includes the last snapshot output, allowing users to see the real output
+/// directly when the CI fails (for example, Chinese characters might be displayed as `?`).
+/// Additionally, the length of the message is limited to prevent the entire log from being
+/// displayed on one screen.
 ///
 /// @author kongweiguang
 async fn wait_for_text(
@@ -65,7 +69,7 @@ async fn wait_for_text(
     session_id: SessionId,
     marker: &str,
 ) -> String {
-    // 快照要在超时后仍可读取，因此保存在 timeout future 之外；只保留文本，不复制引擎快照结构。
+    // The snapshot should still be readable after the timeout occurs. Therefore, it is stored outside of the timeout future. Only the text is retained, and the engine snapshot structure is not copied.
     let mut last_snapshot = String::new();
     let outcome = tokio::time::timeout(Duration::from_secs(45), async {
         loop {
@@ -92,7 +96,7 @@ async fn wait_for_text(
     match outcome {
         Ok(text) => text,
         Err(_) => {
-            // 按字符边界截取尾部，避免在多字节中文中间切开导致 panic 掩盖真实诊断。
+            // Extract the tail portion based on character boundaries. This prevents panics that may occur when multiple bytes of Chinese characters are split apart, thereby obscuring the true cause of the problem.
             let tail_start = last_snapshot
                 .char_indices()
                 .rev()
@@ -106,7 +110,7 @@ async fn wait_for_text(
     }
 }
 
-/// 在有限时间内从真实终端输出中读取后代 PID；返回值让调用测试先清理会话再断言。
+/// Read the offspring PID from the real terminal output within a limited time; the return value allows the caller to clean up the session before making an assertion.
 ///
 /// @author kongweiguang
 async fn wait_for_descendant_pid(
@@ -145,7 +149,7 @@ async fn wait_for_descendant_pid(
     .flatten()
 }
 
-/// 检查指定子进程仍可被系统枚举；调用方轮询到退出后才通过测试。
+/// It was checked that the specified sub-process is still enumerable by the system. The process passes the test only after it has completed exit.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -166,7 +170,7 @@ fn process_is_running(pid: u32) -> bool {
         .starts_with('Z')
 }
 
-/// 关闭 PTY 后确认 shell 的派生进程也退出，而不是只回收直接 child handle。
+/// After closing PTY, make sure that the derived processes of the shell also exit, rather than just reclaiming the direct child handles.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -201,8 +205,10 @@ async fn local_pty_close_terminates_descendant_process_group() {
     .expect("PTY close terminated descendant process");
 }
 
-/// ConPTY 关闭必须结束同一 Job Object 内由 PowerShell 派生的长时子进程；先持有句柄防止 PID 复用。
-/// 探测禁用用户 profile 且无窗口运行，测试后代也不得打断开发者的桌面操作。
+/// The ConPTY must terminate long-running child processes derived from the same Job Object using
+/// PowerShell. The handle is held in order to prevent the PID from being reused. The detection
+/// prevents the user profile from being disabled, and no window should be running during testing.
+/// The test offspring should not interrupt the developer's desktop operations.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -263,7 +269,7 @@ async fn conpty_close_terminates_descendant_process_job() {
     );
 }
 
-/// 真实启动 shell、写入命令、读取 PTY 输出、调整尺寸并等待 child 清理。
+/// Actually launching the shell, writing commands, reading PTY output, adjusting the size of the window, and waiting for the child process to clean up its resources.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -334,7 +340,7 @@ async fn local_pty_create_write_read_resize_close() {
         .expect("shutdown has no remaining session");
 }
 
-/// 为受管命令等待真实 OSC prompt ready，而不是通过测试直接注入 parser 事件。
+/// Wait for the actual OSC prompt to be ready before executing managed commands. Instead of directly injecting parser events through testing mechanisms.
 ///
 /// @author kongweiguang
 async fn wait_for_shell_prompt(service: &dyn SessionService, session_id: &SessionId) {
@@ -354,7 +360,7 @@ async fn wait_for_shell_prompt(service: &dyn SessionService, session_id: &Sessio
     .expect("real shell integration prompt arrived");
 }
 
-/// 通过真实 PTY 比较子进程 PATH，并记录 PowerShell 启动身份；诊断只保留脱敏数值和布尔值。
+/// By comparing the PATH values of the actual PTY comparison subprocesses, and recording the PowerShell startup credentials; only sensitive numerical values and boolean values are retained in the diagnostic results.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -421,11 +427,14 @@ async fn assert_pwsh_path_matches_expected(environment: BTreeMap<OsString, OsStr
     );
 }
 
-/// 按 PowerShell 官方启动规则计算完整期望 PATH，同时保留原始配置是否已有 PSHOME 前缀这一事实。
-/// Store/MSIX 版会把应用执行别名目录置于 PATH 首段，这里只剥离 PowerShell 自有前导项再比较继承内容；
-/// 两段都保留原始大小写，避免把路径规范化误当成环境传递差异。
-/// 版本字段为 Major、Minor、Patch/Build、Revision/哨兵；不输出任何路径内容。
-/// 三段分别落在独立短行，避免宽度受限的 PTY 把 CSV 断开后无法解析。
+/// Calculate the complete expected PATH according to the PowerShell official startup rules, while
+/// maintaining the original configuration’s prefix “PSHOME”. The Store/MSIX version places the
+/// application execution directory at the beginning of the PATH. Here, only the elements specific
+/// to PowerShell are removed for comparison purposes. Both sections retain their original case,
+/// preventing misinterpretation of path normalization as an environmental difference. The version
+/// fields include Major, Minor, Patch/Build, and Revision/Sentinels. No path contents are
+/// displayed. Each section is separated into separate lines, avoiding issues with CSV files that
+/// may be broken due to limited width constraints.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -521,9 +530,9 @@ if ($er -and $rpEq) { [Console]::WriteLine($ok) } else { [Console]::WriteLine($b
     .to_owned()
 }
 
-/// 只认与固定 token 完全相等的独立输出行，避免命令回显、前缀或其他文本触发结果分类。
+/// Only rows that exactly match the fixed token will be considered as valid results. This prevents any command output, prefixes, or other text from affecting the result classification.
 ///
-/// 诊断只保留环境字符串长度、分段数及段边界比较结果，不返回或打印任何 PATH 内容；短诊断行避免被 PTY 横向折行。
+/// The diagnostic output only retains information such as the length of the environment string, the number of segments, and the results of segment boundary comparisons. No content of the PATH environment variable is returned or printed. Short diagnostic lines are arranged horizontally to avoid creating excessive line breaks in the PTY format.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -592,7 +601,7 @@ async fn wait_for_path_probe_result(
     })
 }
 
-/// 只解析三条独立短诊断行中的长度、段数、布尔比较和规范化版本数字，不接收或返回任何路径字段值。
+/// Only the length, number of segments, boolean comparisons, and standardized version numbers in the three independent diagnostic lines are parsed. Any path field values are not accepted or returned.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -645,7 +654,7 @@ fn path_environment_diagnostics(text: &str) -> Option<PathEnvironmentDiagnostics
     })
 }
 
-/// 解析恰好一条完整诊断记录；拒绝PTY折行残片、重复记录和任何非数值尾缀。
+/// Only one complete diagnostic record was found. Invalid records, duplicate entries, and any records without numerical suffixes were discarded.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -670,7 +679,7 @@ fn parse_path_diagnostic_line(
     (values.len() == expected_fields).then_some(values)
 }
 
-/// 仅统计三个固定标记的出现、行形状和字符类别，定位解析失败但不暴露任意终端正文。
+/// Only counts the occurrence of the three fixed markers, the shape of each line, and the character categories. It fails to locate the exact location of the malicious code, but does not reveal any sensitive information about the actual content of the terminal.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -682,7 +691,7 @@ fn path_diagnostic_parse_report(text: &str) -> PathDiagnosticParseReport {
     }
 }
 
-/// 汇总单个固定标记的安全形状指标；字符只归类为数字、分隔符、空白或其他类别。
+/// Summarize the safety shape metrics for individual fixed markers. Characters can only be categorized as numbers, separators, blanks, or other categories.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -745,7 +754,7 @@ fn path_diagnostic_marker_report(
     report
 }
 
-/// 仅保存不含路径内容的 PowerShell 环境比较摘要，供失败断言定位差异类别。
+/// Only save the summary of the PowerShell environment without path content, to help identify the differences for failed assertions.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -767,14 +776,14 @@ struct PathEnvironmentDiagnostics {
     process_differing_segment_chars: Option<usize>,
     process_basename_is_pwsh: bool,
     first_segment_matches_pshome: bool,
-    /// 记录 PowerShell 启动前传入的 PATH 是否已带精确 PSHOME 前缀。
+    /// Records whether the PATH environment variable passed before PowerShell starts includes a precise PSHOME prefix.
     configured_path_has_pshome_prefix: bool,
     pshome_uses_dotnet_tool_layout: bool,
-    /// 顺序为 Major、Minor、Patch/Build、Revision；缺失属性用 -1 表示。
+    /// The order is Major, Minor, Patch/Build, Revision. Properties that are missing are represented by -1.
     powershell_version_components: [i64; 4],
 }
 
-/// 安全记录固定诊断行的计数、长度、字段形状和字符类别，不包含行文本或环境值。
+/// The security record fixes the count, length, field format, and character types of the diagnostic lines. It does not include any line text or environmental values.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -784,19 +793,19 @@ struct PathDiagnosticMarkerReport {
     marker_prefixed_lines: usize,
     numeric_payload_lines: usize,
     expected_shape_lines: usize,
-    /// 位 i 表示第 i 个逗号分隔字段无法解析为整数。
+    /// Position i indicates that the i-th comma-separated field cannot be parsed as an integer.
     non_numeric_field_mask: u16,
-    /// 位 i 表示第 i 个逗号分隔字段为空。
+    /// If the i-th field is marked as empty, it means that there is no such field.
     empty_field_mask: u16,
     line_lengths_chars: usize,
     payload_lengths_bytes: usize,
     first_field_count: Option<usize>,
     last_field_count: Option<usize>,
-    /// 位 0..6 依次代表数字、逗号、正负号、空白、控制字符、其他 ASCII、非 ASCII。
+    /// Bits 0–6 represent the following characters in order: digit, comma, positive or negative sign, space, control character, other ASCII characters, and non-ASCII characters.
     payload_character_classes: u8,
 }
 
-/// 三组固定诊断标记的安全解析报告，仅附加在测试失败观测中。
+/// There are three reports regarding the security analysis of fixed diagnostic markers. These reports are only included in those cases where testing failed.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -807,7 +816,7 @@ struct PathDiagnosticParseReport {
     c: PathDiagnosticMarkerReport,
 }
 
-/// 仅暴露 PATH probe 的固定回执分类与快照长度，避免诊断包含机器路径。
+/// Only the fixed receipt categories and snapshot length related to the PATH probe are exposed, to avoid including machine paths in the diagnosis.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -835,8 +844,12 @@ enum PathProbeObservation {
     },
 }
 
-/// 用真实 PowerShell PTY 验证默认启动 hook、多行脚本、变量和 cwd 跨步骤保持及真实 C/D 结果；启动失败只显示系统错误种类和数值码，避免命令与路径进入测试日志。
-/// 探测禁用用户 profile 且无窗口运行，测试后代也不得打断开发者的桌面操作。
+/// Verifies the default startup hook, multi-line scripts, variables, and the ability to maintain
+/// the current working directory across steps using the real PowerShell PTY. If the startup fails,
+/// only the type of system error and the error code will be displayed, ensuring that commands and
+/// path-related information are not recorded in the test logs. The test also ensures that the
+/// user’s profile is disabled, and no windows are opened during the test. Additionally, any
+/// interruptions to the developer’s desktop operations are prevented.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -894,8 +907,10 @@ async fn powershell_integration_runs_multiline_script_in_current_shell() {
     assert!(metadata.shell_integration_enabled);
     assert_eq!(metadata.shell_dialect, RemoteShellDialect::PowerShell);
 
-    // CI runner 的控制台代码页可能不是 UTF-8，[Console]::WriteLine 会把中文写成 `?`，导致 marker 永不匹配；
-    // 在真实 PowerShell 会话里显式固定控制台与管道输出编码，断言仍验证真实输出。
+    // The console code page of the CI runner may not be UTF-8. [Console]::WriteLine will display
+    // Chinese characters as `?`, resulting in the assertion never matching. In a real PowerShell
+    // session, the console and pipeline output encoding are explicitly set, and the assertion still
+    // verifies the actual output.
     let first = service.execute_shell_command(ShellCommandRequest {
         session_id: info.session_id.clone(),
         expected_ui_binding: None,
@@ -940,9 +955,12 @@ async fn powershell_integration_runs_multiline_script_in_current_shell() {
         .expect("close PowerShell process tree");
 }
 
-/// 显式使用 Store 应用别名而非测试进程 PATH 中的另一份 pwsh，覆盖真实默认 Profile 的启动路径。
-/// 缺少 Store 安装时明确跳过；已安装却不能加入受管进程树时必须失败，不能换成其它 shell。
-/// 交互执行后持有真实 child 的句柄，再关闭会话确认退出，避免“能启动但关不掉”的半修复。
+/// Explicitly use the Store application alias instead of using another pwsh in the test process
+/// PATH, thereby overriding the actual default startup path of the Profile. If the Store is not
+/// installed, it will be explicitly skipped; if it is installed but cannot be added to the managed
+/// process tree, it must fail, and no other shell can be used instead. After interactive execution,
+/// hold onto the handle of the actual child process, then close the session to confirm exit,
+/// avoiding the situation where the system can be started but cannot be shut down properly.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1028,8 +1046,10 @@ async fn powershell_store_alias_opens_managed_interactive_session() {
     );
 }
 
-/// 验证不带 target PATH 覆盖时，provider PATH 原样继承，PowerShell 仅按启动规则前置 PSHOME。
-/// 探测禁用用户 profile 且无窗口运行，测试后代也不得打断开发者的桌面操作。
+/// When verification is performed without using the target PATH, the provider's PATH value is
+/// inherited as is. In PowerShell, only the PSHOME environment variable is prepended to the
+/// command. The detection should not interfere with the developer’s desktop operations, and no
+/// windows should be displayed during the testing process.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1055,10 +1075,12 @@ async fn powershell_bare_program_inherits_parent_path() {
     assert_pwsh_path_matches_expected(environment).await;
 }
 
-/// 验证 target 中混合大小写的 Path 覆盖继承值，随后仅应用 PowerShell 的 PSHOME 前置规则。
-/// 可用性探测必须无窗口运行，测试后代也不得打断开发者的桌面操作。
+/// It verifies that the path, in both uppercase and lowercase forms, actually overwrites the
+/// inherited value. Only then will the PSHOME rule of PowerShell be applied. The availability test
+/// must run without any interruptions, and no other processes should interfere with the developer’s
+/// desktop operations during the test.
 ///
-/// 只在会话环境中追加哨兵目录，探测禁用用户 profile，不修改测试进程的全局 PATH。
+/// The sentinel directory is only added in the session environment. The profile of the disabled user is detected, but the global PATH of the test process is not modified.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1092,8 +1114,10 @@ async fn powershell_target_path_overlay_wins_case_insensitively() {
     assert_pwsh_path_matches_expected(environment).await;
 }
 
-/// 未安装或未观察到 OSC hook 时显式返回能力不足，不能用写入成功生成伪完成状态。
-/// 探测和命令目标禁用用户 profile；探测无窗口运行，不借用户启动脚本制造副作用。
+/// When the OSC hook is not installed or not observed, the explicit return capability is
+/// insufficient, and a pseudo-completed state cannot be generated based on successful writes. The
+/// detection and command targets disable the user profile; the detection process runs without a
+/// window, so no user startup scripts are used to create side effects.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1158,7 +1182,7 @@ async fn powershell_startup_with_command_mode_does_not_claim_integration() {
         .expect("close one-shot process session");
 }
 
-/// 用真实 Fish PTY 验证 Fish 方言的一行编码器能在当前交互 shell 执行多行脚本并保留状态。
+/// It has been confirmed that the encoder used in Fish dialect can execute multiple lines of script in the current interactive shell, while maintaining the state of execution. This functionality is supported by the real Fish PTY environment.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -1235,7 +1259,7 @@ async fn fish_integration_runs_multiline_script_in_current_shell() {
         .expect("close Fish process tree");
 }
 
-/// 验证同一 watch receiver 在退出后重连仍有事件，且旧屏幕内容不会串入新 VT generation。
+/// Verify that the same watch receiver can be reconnected after exiting, and that events continue to occur, while the content of the old screen does not get transferred to the new VT generation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1365,7 +1389,7 @@ const NATURAL_EXIT_DESCENDANT_PID_ENV: &str = "KERMINAL_CONPTY_NATURAL_EXIT_DESC
 const NATURAL_EXIT_DESCENDANT_EXIT_GATE_ENV: &str =
     "KERMINAL_CONPTY_NATURAL_EXIT_DESCENDANT_EXIT_GATE";
 
-/// 测试失败时先从 PID 文件接管固定 descendant 句柄，再释放三个 gate 并有界等待它退出。
+/// When the test fails, first take over the fixed descendant handle from the PID file, then release the three gates and wait for it to exit within a bounded time frame.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1377,7 +1401,7 @@ struct NaturalExitGateGuard {
 
 #[cfg(windows)]
 impl Drop for NaturalExitGateGuard {
-    /// 先固定 descendant 身份，再打开所有 gate 并有界等待，避免测试提前失败留下私有进程。
+    /// First, establish the “descendant” status. Then, open all gates and wait within a bounded period of time. This helps prevent premature failure during testing, thereby avoiding the creation of private processes.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -1386,7 +1410,7 @@ impl Drop for NaturalExitGateGuard {
                 .ok()
                 .and_then(|value| value.parse::<u32>().ok())
         {
-            // 根 helper 在 root gate 释放前仍活着，故此处按 PID 取句柄不会跨过退出/PID 复用边界。
+            // The root helper remains alive before being released at the root gate. Therefore, retrieving the handle by PID here does not cross the exit/PID reuse boundary.
             self.descendant_handle = open_native_child_handle(pid).ok();
         }
         for path in &self.paths {
@@ -1403,7 +1427,7 @@ impl Drop for NaturalExitGateGuard {
     }
 }
 
-/// 供自然退出回归子进程直写 ConPTY；后代 PID 交给外层测试持有句柄等待，避免等待后代阻止根进程先退出。
+/// Allow the child process to exit directly by writing to the ConPTY; the subsequent PID is held by the outer test, ensuring that the child process can exit before the root process is interrupted.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1468,7 +1492,7 @@ fn conpty_natural_exit_native_stdout_helper() {
         .expect("write native stdout marker");
     stdout.flush().expect("flush native stdout marker");
 
-    // 让测试先打开本子进程的原生句柄，再释放自然退出，避免 PID 重用影响退出观察。
+    // Let the test open the native handle of the process first, and then release it to exit naturally. This avoids the impact of PID reuse on the exit observation.
     let gate = std::env::var_os(NATURAL_EXIT_GATE_ENV)
         .expect("parent provides an isolated natural-exit gate");
     let gate = std::path::PathBuf::from(gate);
@@ -1477,8 +1501,10 @@ fn conpty_natural_exit_native_stdout_helper() {
     }
 }
 
-/// 发布 ready 状态后等待测试 gate；根 helper 已将 PID 交给主测试，由主测试持有最终 wait 句柄。
-/// 之后仅在测试 gate 允许时输出尾部标记，验证 ConPTY 保留仍活动 client 的字节。
+/// After the “ready” state is released, wait for the test gate. The root helper has already handed
+/// over the PID to the main tester, who will hold the final wait handle. Only when the test gate
+/// allows it, will the tail marker be output to verify that the ConPTY retains the bytes of the
+/// still active client.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1511,7 +1537,7 @@ fn conpty_natural_exit_descendant_helper() {
     }
 }
 
-/// 在 ConPTY child 仍等待测试 gate 时打开同一进程对象，之后不再按 PID 重新查询。
+/// When the ConPTY child still waits for the testing phase to complete, the same process object can be opened. In this case, there is no need to re-query by PID anymore.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1521,7 +1547,7 @@ fn open_native_child_handle(pid: u32) -> std::io::Result<std::os::windows::io::O
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
 
-    // 同时请求等待与读取退出码的权限；测试子进程由当前用户创建，不扩大访问范围。
+    // Also requests permission to wait for responses and receive exit codes. The test subprocess is created by the current user, so the scope of access remains limited.
     let raw = unsafe {
         OpenProcess(
             PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -1532,11 +1558,11 @@ fn open_native_child_handle(pid: u32) -> std::io::Result<std::os::windows::io::O
     if raw.is_null() {
         return Err(std::io::Error::last_os_error());
     }
-    // SAFETY: OpenProcess 返回一个新拥有的句柄，此处接管并由 OwnedHandle 恰好关闭一次。
+    // SAFETY: OpenProcess returns a newly acquired handle. In this case, the handle is taken over and closed exactly once by OwnedHandle.
     Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
-/// 以零超时检查固定进程对象，退出码只在内核确认对象已结束后读取。
+/// The process object is checked for timeout using zero timeout. The exit code is only read after the kernel confirms that the object has been completed.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1563,7 +1589,7 @@ fn observed_native_exit_code(
     }
 }
 
-/// 在同一绝对截止时间内轮询已持有句柄，避免进程枚举工具超时或 PID 复用歧义。
+/// Poll for handles within the same absolute deadline to avoid timeout of process enumeration tools or ambiguity in PID reuse.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1583,7 +1609,7 @@ async fn wait_for_native_exit_code(
     }
 }
 
-/// 在 Drop 清理路径上使用 Windows 固定进程句柄做有限等待，避免仅释放 gate 后遗留私有 helper。
+/// Use Windows fixed process handles in the Drop cleanup path for limited waiting periods, to avoid leaving any private helpers behind after releasing the gate.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1606,7 +1632,7 @@ fn wait_for_native_process_exit(
     }
 }
 
-/// 持续读到 PTY EOF，同时把诊断输出限制在固定上限内，避免测试异常时无界缓存。
+/// Continue reading until reaching PTY EOF. At the same time, keep the diagnostic output within a fixed limit, to avoid unbounded memory usage during testing errors.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1636,7 +1662,7 @@ async fn read_pty_output_until_eof(
     }
 }
 
-/// 在自然退出 gate 释放前读取原生 marker，并回答 ConPTY 的光标位置查询以避免 helper 卡在启动握手。
+/// Read the native marker before naturally exiting the gate. Respond to any ConPTY cursor location queries to prevent helpers from getting stuck during the initialization process.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1667,8 +1693,10 @@ async fn read_pty_until_marker(
             ));
         }
 
-        // ConPTY 启用 INHERIT_CURSOR 时会向 child 发 DSR；纯 PTY 测试没有 TerminalEngine 代答，
-        // 因此按累积输出扫描分片查询并原样返回有效光标位置，保留真实 ConPTY 启动路径。
+        // When INHERIT_CURSOR is enabled in ConPTY, a DSR will be sent to the child process. In
+        // pure PTY tests, there is no TerminalEngine involved, so the system simply scans the
+        // output and returns the valid cursor position accordingly. This approach preserves the
+        // original startup configuration of ConPTY.
         let scan_start = scanned_until.saturating_sub(CURSOR_QUERY.len().saturating_sub(1));
         let mut scan_position = scan_start;
         while let Some(offset) = output[scan_position..]
@@ -1688,7 +1716,7 @@ async fn read_pty_until_marker(
     }
 }
 
-/// 持有原生 child handle 与 PTY writer，分别观察 child wait、marker 和 reader EOF，再有界回收 owner。
+/// Hold the native child handle and PTY writer, observe child wait, marker, and reader EOF respectively, and then reclaim the owner within a bounded range.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1751,11 +1779,11 @@ async fn conpty_natural_child_exit_and_reader_eof_are_separately_observed() {
     let control = Arc::clone(&transport.control);
     let mut reader = transport.reader;
     let mut output = Vec::new();
-    // SessionManager 持有输入 writer 与 reader/child monitor 同期；自然退出测量也保留它，避免把提前关闭误当成 EOF 证据。
+    // SessionManager keeps track of both the input writer and the reader/child monitor. This ensures that natural exit scenarios are also recognized, preventing false conclusions about EOF based on premature termination.
     let mut writer = Some(transport.writer);
 
     let observation_deadline = Instant::now() + Duration::from_secs(10);
-    // helper 在自身 gate 上等待父进程；先打开返回的原生 PID，不能让 marker 到达与否决定句柄是否存在。
+    // The helper waits for the parent process on its own gate; it first opens the returned native PID. Whether the marker can reach or not does not determine whether the handle exists or not.
     let process_handle = process_id
         .ok_or_else(|| io::Error::other("PTY transport did not return a process id"))
         .and_then(open_native_child_handle);
@@ -1798,7 +1826,7 @@ async fn conpty_natural_child_exit_and_reader_eof_are_separately_observed() {
         .windows(b"KERMINAL_CONPTY_NATURAL_EXIT_MARKER".len())
         .any(|window| window == b"KERMINAL_CONPTY_NATURAL_EXIT_MARKER");
 
-    // native child 状态一经观察就启动统一 drain 预算；reader EOF 与 worker join 不重置它。
+    // Once the state of a “native child” is observed, a unified drainage budget is initiated. Neither reader EOF nor worker join affects this process.
     let natural_deadline = child_status
         .as_ref()
         .map(|_| Instant::now() + Duration::from_secs(10));
@@ -1822,7 +1850,7 @@ async fn conpty_natural_child_exit_and_reader_eof_are_separately_observed() {
         Some(Ok(Err(error))) if error.public_code() == kerminal_application::PublicErrorCode::Unsupported
     );
 
-    // 只有成功的非破坏性 Release 才等待自然 EOF；不支持的旧 Windows 留待显式 close 回收。
+    // Only successful, non-destructive releases are allowed to wait for a natural EOF. Old versions of Windows that do not support this feature should be reclaimed through explicit close operations.
     let reader_eof_before_close = if release_supported {
         if let Some(deadline) = natural_deadline {
             matches!(
@@ -1843,7 +1871,7 @@ async fn conpty_natural_child_exit_and_reader_eof_are_separately_observed() {
 
     let mut joined_exit = None;
     if reader_eof_before_close {
-        // EOF 已由 reader 证明后才关闭应用输入半部；native writer 在 EOF 前一直保持。
+        // The EOF marker was marked as valid by the reader before the application’s input half was closed. The native writer remains active until EOF is reached.
         drop(writer.take());
         if let Some(deadline) = natural_deadline {
             joined_exit = Some(timeout_at(deadline, control.wait_exit()).await);
@@ -1856,7 +1884,7 @@ async fn conpty_natural_child_exit_and_reader_eof_are_separately_observed() {
     let mut close_result = None;
     let mut drained_reader = None;
     if !natural_wait_completed {
-        // fallback 是一次明确的破坏性关闭；它使用调用方的新预算，不伪装为自然 drain 成功。
+        // A “fallback” is a deliberate, destructive shutdown mechanism. It utilizes the caller’s new budget, without attempting to disguise it as a successful “natural drain”.
         drop(writer.take());
         let cleanup_deadline = Instant::now() + Duration::from_secs(8);
         let (close, wait, drain) = tokio::join!(
@@ -1872,7 +1900,7 @@ async fn conpty_natural_child_exit_and_reader_eof_are_separately_observed() {
         drained_reader = Some(drain);
     }
 
-    // 清理结束后仍从原进程对象读取状态；不按 PID 重新打开，避免句柄缺失或 PID 复用误报。
+    // After cleaning is completed, the state is still read from the original process object. Do not reopen it based on the PID to avoid handle loss or false positives due to PID reuse.
     let process_exit_code_after_cleanup = process_handle
         .as_ref()
         .ok()
@@ -1969,8 +1997,9 @@ async fn conpty_natural_child_exit_and_reader_eof_are_separately_observed() {
     );
 }
 
-/// 确认 native root child 已退出后，SessionManager 仍转发同一 ConPTY descendant 尾字节。
-/// service.close 后用测试持有的固定进程句柄等待 descendant，保留失败分支的 gate 清理。
+/// After confirming that the native root child has exited, SessionManager still forwards the same
+/// ConPTY descendant's last byte. After service.close, it waits for the descendant using the fixed
+/// process handle held by the test, ensuring that the failed branch's gate is cleared.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -2109,7 +2138,7 @@ async fn session_manager_preserves_descendant_output_after_native_child_exit() {
         "SessionManager dropped output after publishing the direct child's Exited state"
     );
 
-    // descendant 仍持有 ConPTY 时显式 close 必须先终止 Job 才能 join 可能等待 detach 的 Release。
+    // When “descendant” still holds a ConPTY, an explicit close must be performed before attempting to join. It may be necessary to wait for the Release to be detached first.
     service
         .close(session.session_id)
         .await

@@ -1,4 +1,4 @@
-//! 插件设置、状态与 Vault 命名空间的隔离回归。
+//! The isolation of plugin settings, status, and Vault namespaces from regression.
 //! @author kongweiguang
 
 use kerminal_application::{
@@ -27,7 +27,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-/// 所有端口共享同一个 coordinator，模拟桌面组合根的锁和恢复边界。
+/// All ports share the same coordinator, which is responsible for simulating the locking and unlocking mechanisms related to the desktop composition root.
 fn fixture(root: &std::path::Path) -> (ConfigurationStore, PluginSettingsService) {
     let config = ConfigurationStore::initialize(root).expect("初始化隔离配置");
     let vault = VaultStore::open(config.storage_coordinator());
@@ -39,7 +39,7 @@ fn fixture(root: &std::path::Path) -> (ConfigurationStore, PluginSettingsService
     (config, service)
 }
 
-/// 引用和组合 schema 中的秘密字段仍必须走同一个协议校验器。
+/// The secret fields in both the reference schema and the combined schema must still undergo the same protocol verification process.
 fn schema() -> ConfigurationSchema {
     ConfigurationSchema::parse(br##"{
       "type":"object", "required":["enabled","auth"],
@@ -48,7 +48,7 @@ fn schema() -> ConfigurationSchema {
     }"##).expect("解析协议 schema")
 }
 
-/// 保存只发布随机 Vault 引用，读回与事件均脱敏，陈旧 revision 不能覆盖他人更改。
+/// Only random Vault references are saved for publication. All data is masked during readback and event processing. Old revisions cannot overwrite changes made by others.
 #[tokio::test]
 async fn settings_schema_secret_and_cas_share_the_original_configuration() {
     let root = tempfile::tempdir().unwrap();
@@ -116,7 +116,7 @@ async fn settings_schema_secret_and_cas_share_the_original_configuration() {
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
 }
 
-/// 任意原文或跨插件引用都不能经由配置设置秘密字段绕过 Vault 隔离。
+/// Neither arbitrary references to original text nor references that cross different plugins can bypass the Vault’s isolation mechanisms through secret field configurations.
 #[tokio::test]
 async fn rejects_plaintext_foreign_references_and_invalid_schema_values() {
     let root = tempfile::tempdir().unwrap();
@@ -177,7 +177,7 @@ async fn rejects_plaintext_foreign_references_and_invalid_schema_values() {
     );
 }
 
-/// 超限、取消和显式删除分别验证状态、API 槽及插件数据目录边界。
+/// Overlimit, cancel, and explicit deletion respectively verify the state, API slots, and plugin data directory boundaries.
 #[tokio::test]
 async fn state_secrets_and_delete_data_are_isolated() {
     let root = tempfile::tempdir().unwrap();
@@ -303,7 +303,7 @@ async fn state_secrets_and_delete_data_are_isolated() {
     );
 }
 
-/// 用真实配置仓储模拟回执丢失，避免依赖平台特有的文件共享时序。
+/// Using a real-world configuration system to simulate scenarios where the receipt document is lost, thereby avoiding reliance on the platform’s proprietary file sharing mechanisms.
 struct UnknownWrite {
     store: ConfigurationStore,
     commit: bool,
@@ -312,7 +312,7 @@ struct UnknownWrite {
 
 #[async_trait::async_trait]
 impl PluginSettingsRepository for UnknownWrite {
-    /// 读回仍使用真实文件和 revision，确保恢复判断覆盖实际持久内容。
+    /// When reading back, still use the actual files and revisions to ensure that the recovery process does not overwrite the actual persistent data.
     async fn load(
         &self,
         plugin: &PluginId,
@@ -321,7 +321,7 @@ impl PluginSettingsRepository for UnknownWrite {
         PluginSettingsRepository::load(&self.store, plugin, cancellation).await
     }
 
-    /// 按测试场景提交或不提交，随后统一模拟结果未知。
+    /// Whether to submit the test results or not depends on the specific test scenario. After that, the results will be simulated uniformly, with the exact outcome being unknown.
     async fn save(
         &self,
         plugin: &PluginId,
@@ -339,7 +339,7 @@ impl PluginSettingsRepository for UnknownWrite {
         ))
     }
 
-    /// 此适配器不改变删除语义，保持测试范围集中在写入读回。
+    /// This adapter does not alter the semantics related to deletion operations. The testing scope remains focused on write operations and read operations.
     async fn delete(
         &self,
         plugin: &PluginId,
@@ -350,7 +350,7 @@ impl PluginSettingsRepository for UnknownWrite {
     }
 }
 
-/// 只有回读的插件设置与目标完全一致才确认成功；两种结果均不得重放写入。
+/// Only when the read-back plugin settings are completely consistent with the target can it be considered successful. Neither of the two results should allow for the replay of the written data.
 #[tokio::test]
 async fn unknown_commit_requires_exact_readback_without_replay() {
     for committed in [true, false] {
@@ -396,7 +396,7 @@ async fn unknown_commit_requires_exact_readback_without_replay() {
     }
 }
 
-/// 用可控的未完成状态写入占住用例锁，验证排队操作仍能取消。
+/// Write to the occupied use case lock with a controllable unfinished state to verify that the queuing operation can still be canceled.
 struct BlockedState {
     entered: tokio::sync::Notify,
     release: tokio::sync::Notify,
@@ -404,7 +404,7 @@ struct BlockedState {
 
 #[async_trait::async_trait]
 impl PluginStateRepository for BlockedState {
-    /// 此测试只验证写入排队，不需要模拟持久读取。
+    /// This test only verifies the writing process in a queue, and does not require any simulation of persistent reading operations.
     async fn get(
         &self,
         _: &PluginId,
@@ -413,7 +413,7 @@ impl PluginStateRepository for BlockedState {
         Ok(None)
     }
 
-    /// 通知测试锁已占用，并等待测试释放首个操作。
+    /// Notified that the test lock is currently occupied. Waiting for the test to release the first operation.
     async fn set(
         &self,
         _: &PluginId,
@@ -425,7 +425,7 @@ impl PluginStateRepository for BlockedState {
         Ok(())
     }
 
-    /// 此测试不执行删除，提供明确的空实现以构造端口。
+    /// This test does not involve any deletion operations. Instead, it provides a simple empty implementation to create the required ports.
     async fn delete_data(
         &self,
         _: &PluginId,
@@ -435,7 +435,7 @@ impl PluginStateRepository for BlockedState {
     }
 }
 
-/// 排队期间取消不能等待前一个慢操作结束，更不能执行后续状态写入。
+/// During the queuing process, canceling cannot wait for the previous slow operation to finish, nor can subsequent state writes be performed.
 #[tokio::test]
 async fn queued_write_can_be_cancelled_without_waiting_for_current_write() {
     let root = tempfile::tempdir().unwrap();
@@ -480,7 +480,7 @@ async fn queued_write_can_be_cancelled_without_waiting_for_current_write() {
     first.await.unwrap().unwrap();
 }
 
-/// 本地锚点与 patternProperties 的秘密注解同样必须经过 Vault，不能落盘为明文。
+/// The local anchors, as well as the secret annotations of patternProperties, must also be stored in the Vault and cannot be persisted as plaintext.
 #[tokio::test]
 async fn schema_anchors_and_pattern_properties_protect_secrets() {
     let root = tempfile::tempdir().unwrap();
@@ -531,7 +531,7 @@ async fn schema_anchors_and_pattern_properties_protect_secrets() {
     assert!(!source.contains("pattern-secret"));
 }
 
-/// 丢失 key 时不能把受影响 Vault 的未知槽误报为空，也不能清除仍可恢复的密文。
+/// When the key is lost, it’s important not to falsely report unknown slots in the affected vault as empty, nor should any still recoverable ciphertext be deleted.
 #[tokio::test]
 async fn missing_vault_key_preserves_encrypted_material() {
     let root = tempfile::tempdir().unwrap();
@@ -564,7 +564,7 @@ async fn missing_vault_key_preserves_encrypted_material() {
     assert_eq!(fs::read(vault_path).unwrap(), before);
 }
 
-/// `list_stored_plugin_ids` 只读合并 `settings.toml` 与 Vault 中的插件身份，且读取 Vault 索引无需解密密文。
+/// `list_stored_plugin_ids` is a read-only mechanism for merging `settings.toml` with the plugins stored in the Vault. Additionally, reading the Vault index does not require decrypting any ciphertext.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -594,7 +594,7 @@ async fn list_stored_plugin_ids_unions_settings_and_vault_without_decrypting() {
         .await
         .unwrap();
 
-    // 删除 vault-key.toml 证明只读索引枚举不触碰密钥与解密路径
+    // Deleting vault-key.toml ensures that read-only index enumeration does not affect the key or decryption path.
     fs::remove_file(root.path().join("secrets/vault-key.toml")).unwrap();
     let ids = service.list_stored_plugin_ids().await.unwrap();
     assert_eq!(ids, BTreeSet::from([settings_only, vault_only]));

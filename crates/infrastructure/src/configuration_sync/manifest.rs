@@ -1,7 +1,9 @@
-//! 远端同步清单、本机基线状态、连接配置与老 Git 迁移提示的持久化模型。
+//! A persistent model that stores remote synchronization lists, local baseline status, connection configurations, and recommendations for migrating to the new Git version.
 //!
-//! 所有本地文件统一保存在 `<config-root>/sync/` 下，绝不参与跨设备上传，
-//! 并使用共享原子提交原语写盘以避免中断留下半写 JSON/TOML。
+//! All local files are stored under the `<config-root>/sync/` directory. They never involve
+//! cross-device uploads. Additionally, shared atomic commit mechanisms are used to write data to
+//! disk, ensuring that no interruptions occur and preventing incomplete JSON/TOML files from being
+//! left behind.
 //!
 //! @author kongweiguang
 
@@ -29,11 +31,11 @@ pub(crate) const LEGACY_GIT_NOTICE_FILE: &str = "legacy-git-notice.json";
 pub(crate) const MANIFEST_SCHEMA_VERSION: u32 = 1;
 pub(crate) const CONFIG_SCHEMA_VERSION: u32 = 1;
 pub(crate) const STATE_SCHEMA_VERSION: u32 = 1;
-/// 已删除实体的软删除墓碑保留天数，防止长时间离线设备上线后复活已删条目。
+/// The soft-deleted flags of deleted entities are retained for a certain number of days, thereby preventing devices that have been offline for a long time from restoring deleted entries after they come back online.
 const TOMBSTONE_RETENTION_DAYS: i64 = 30;
 const MAX_LOCAL_SYNC_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
-/// 远端 `manifest.enc` 解密后的完整同步清单。
+/// The complete synchronization list after decryption for the remote `manifest.enc`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SyncManifest {
@@ -48,7 +50,7 @@ pub(crate) struct SyncManifest {
 }
 
 impl SyncManifest {
-    /// 为空远端构造初始清单；首次同步提交后会递增为 revision 1。
+    /// It serves as an initial list for constructing the remote structure. After the first synchronization, it will be incremented to revision 1.
     pub(crate) fn empty(device_id: impl Into<String>) -> Self {
         Self {
             schema_version: MANIFEST_SCHEMA_VERSION,
@@ -60,7 +62,7 @@ impl SyncManifest {
         }
     }
 
-    /// 清理超过保留期的旧墓碑，控制清单体积长期有界。
+    /// Old tombstones that have exceeded their retention period are being removed, ensuring that the volume of the inventory remains within reasonable limits over time.
     pub(crate) fn prune_expired_tombstones(&mut self, now: DateTime<Utc>) {
         let cutoff = now - Duration::days(TOMBSTONE_RETENTION_DAYS);
         self.tombstones.retain(|_, tombstone| {
@@ -71,21 +73,21 @@ impl SyncManifest {
     }
 }
 
-/// 清单中单个活跃实体的内容寻址与元信息。
+/// The list includes detailed information and metadata for each active entity.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ManifestEntity {
     pub kind: SyncEntityKind,
     pub display_name: String,
-    /// 实体规范化明文字节的 SHA-256，用于判定是否发生语义变化。
+    /// Calculate the SHA-256 hash of the text section for each entity. This helps determine whether there are any semantic changes between different entities.
     pub content_hash: String,
-    /// 远端不可变密文块路径（`blobs/<sha256>.enc` 中的哈希标识）。
+    /// Remote, immutable ciphertext block path (hash identifier in `blobs/<sha256>.enc`).
     pub blob_hash: String,
     pub updated_at: String,
     pub device_id: String,
 }
 
-/// 清单中已删除实体的墓碑记录。
+/// The tombstone records of the entities that have been removed from the list are now empty.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ManifestTombstone {
@@ -95,7 +97,7 @@ pub(crate) struct ManifestTombstone {
     pub device_id: String,
 }
 
-/// 本机 `<config-root>/sync/config.toml` 非敏感配置。
+/// The configuration of this device `<config-root>/sync/config.toml` is not sensitive.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PersistedSyncConfig {
@@ -107,7 +109,7 @@ pub(crate) struct PersistedSyncConfig {
     pub preferences: SyncPreferences,
 }
 
-/// 本机基线中单个实体的上次同步记录。
+/// The last synchronization record for a single entity in the local baseline.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BaseEntityRecord {
@@ -118,7 +120,7 @@ pub(crate) struct BaseEntityRecord {
     pub updated_at: String,
 }
 
-/// 持久化暂存的单条未决冲突，包含用户裁决所需的远端元信息。
+/// It represents a single unresolved conflict that requires resolution by the user. This includes all necessary metadata from the remote server.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PendingConflictRecord {
@@ -128,7 +130,7 @@ pub(crate) struct PendingConflictRecord {
     pub remote_blob_hash: Option<String>,
 }
 
-/// 本机 `<config-root>/sync/state.json` 同步基线与未知结果门禁。
+/// This device `<config-root>/sync/state.json` has synchronized with the gate, but the result is unknown.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LocalSyncState {
@@ -141,10 +143,10 @@ pub(crate) struct LocalSyncState {
     pub outcome_unknown: bool,
     #[serde(default)]
     pub base_entities: BTreeMap<String, BaseEntityRecord>,
-    /// 上次同步确认的跨端设置 JSON 基线，供字段级三方合并使用。
+    /// The JSON baseline for cross-terminal settings confirmed during the last synchronization process is used for field-level merges with third parties.
     #[serde(default)]
     pub settings_base: Option<serde_json::Value>,
-    /// 上次同步确认的主机分组 JSON 基线，供按组 ID 集合三方合并使用。
+    /// The JSON template of the host groups confirmed during the last synchronization is provided for aggregation by third parties based on group IDs.
     #[serde(default)]
     pub host_groups_base: Option<serde_json::Value>,
     #[serde(default)]
@@ -152,7 +154,7 @@ pub(crate) struct LocalSyncState {
 }
 
 impl LocalSyncState {
-    /// 构造全新的空白本地同步基线。
+    /// A completely new local synchronization baseline is created.
     pub(crate) fn fresh(device_id: impl Into<String>) -> Self {
         Self {
             schema_version: STATE_SCHEMA_VERSION,
@@ -168,7 +170,7 @@ impl LocalSyncState {
         }
     }
 
-    /// 统计当前基线中的已同步资产摘要。
+    /// Summarize the assets that have been synchronized in the current baseline.
     pub(crate) fn entity_counts(&self) -> SyncEntityCounts {
         let mut counts = SyncEntityCounts::default();
         for entity in self.base_entities.values() {
@@ -186,7 +188,7 @@ impl LocalSyncState {
     }
 }
 
-/// 迁移器检测到老 `.git/` 时写入的一次性界面提示标记。
+/// The migrator detected a one-time interface prompt marker that was written during the migration of the old `.git/` version.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LegacyGitNotice {
@@ -195,12 +197,12 @@ pub(crate) struct LegacyGitNotice {
     pub dismissed: bool,
 }
 
-/// 返回本机同步内部目录路径 `<root>/sync`。
+/// Return to the local machine to synchronize the internal directory path `<root>/sync`.
 pub(crate) fn sync_dir(root: &Path) -> PathBuf {
     root.join(SYNC_DIR_NAME)
 }
 
-/// 读取本机同步连接配置；不存在时返回 `Ok(None)`。
+/// Reading the local synchronization connection settings; if there are no such settings, `Ok(None)` will be returned.
 pub(crate) fn read_sync_config(root: &Path) -> AppResult<Option<PersistedSyncConfig>> {
     let path = sync_dir(root).join(SYNC_CONFIG_FILE);
     let Some(bytes) = read_regular_file_if_exists(&path, "读取同步配置失败")? else {
@@ -216,14 +218,14 @@ pub(crate) fn read_sync_config(root: &Path) -> AppResult<Option<PersistedSyncCon
     Ok(Some(config))
 }
 
-/// 原子保存本机同步连接配置。
+/// The atomic synchronization connection configuration is preserved locally.
 pub(crate) fn write_sync_config(root: &Path, config: &PersistedSyncConfig) -> AppResult<()> {
     let text = toml::to_string_pretty(config)
         .map_err(|_| AppError::infrastructure("序列化同步配置失败"))?;
     write_atomic_sync_file(root, SYNC_CONFIG_FILE, text.as_bytes())
 }
 
-/// 读取本机同步基线；不存在时按给定 `device_id` 返回空基线。
+/// Read the local synchronization baseline. If it does not exist, return an empty baseline using the specified `device_id`.
 pub(crate) fn read_sync_state(root: &Path, fallback_device_id: &str) -> AppResult<LocalSyncState> {
     let path = sync_dir(root).join(SYNC_STATE_FILE);
     let Some(bytes) = read_regular_file_if_exists(&path, "读取同步状态基线失败")? else {
@@ -237,14 +239,14 @@ pub(crate) fn read_sync_state(root: &Path, fallback_device_id: &str) -> AppResul
     Ok(state)
 }
 
-/// 原子保存本机同步基线。
+/// The atomic backup retains the local synchronization baseline.
 pub(crate) fn write_sync_state(root: &Path, state: &LocalSyncState) -> AppResult<()> {
     let bytes = serde_json::to_vec_pretty(state)
         .map_err(|_| AppError::infrastructure("序列化同步状态基线失败"))?;
     write_atomic_sync_file(root, SYNC_STATE_FILE, &bytes)
 }
 
-/// 检查是否存在尚未关闭的老 Git 迁移过渡提示。
+/// Check whether there are any remaining warnings related to old Git migrations that need to be addressed.
 pub(crate) fn has_active_legacy_git_notice(root: &Path) -> bool {
     let path = sync_dir(root).join(LEGACY_GIT_NOTICE_FILE);
     let Ok(Some(bytes)) = read_regular_file_if_exists(&path, "读取迁移提示失败") else {
@@ -255,7 +257,7 @@ pub(crate) fn has_active_legacy_git_notice(root: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// 将老 Git 迁移提示标记为已关闭。
+/// Mark the prompt for migrating from old Git versions as closed.
 pub(crate) fn dismiss_legacy_git_notice(root: &Path) -> AppResult<()> {
     let path = sync_dir(root).join(LEGACY_GIT_NOTICE_FILE);
     let Some(bytes) = read_regular_file_if_exists(&path, "读取迁移提示失败")? else {
@@ -272,7 +274,7 @@ pub(crate) fn dismiss_legacy_git_notice(root: &Path) -> AppResult<()> {
     write_atomic_sync_file(root, LEGACY_GIT_NOTICE_FILE, &updated)
 }
 
-/// 使用统一 `toml_store` 原子替换原语在 `<root>/sync/` 下安全落盘文件。
+/// Use the unified `toml_store` atomic replacement mechanism to securely persist to disk files under `<root>/sync/`.
 fn write_atomic_sync_file(root: &Path, file_name: &str, bytes: &[u8]) -> AppResult<()> {
     let destination = sync_dir(root).join(file_name);
     crate::configuration::toml_store::atomic_write_simple(
@@ -284,7 +286,7 @@ fn write_atomic_sync_file(root: &Path, file_name: &str, bytes: &[u8]) -> AppResu
     )
 }
 
-/// 限量安全读取普通文件，拒绝符号链接和超大文件。
+/// Limited safe access to ordinary files; symbolic links and extremely large files are not allowed.
 fn read_regular_file_if_exists(path: &Path, message: &'static str) -> AppResult<Option<Vec<u8>>> {
     toml_store::read_regular_file_bytes(path, Some(MAX_LOCAL_SYNC_FILE_BYTES), false).map_err(
         |source| match source.kind() {

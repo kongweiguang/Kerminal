@@ -1,4 +1,4 @@
-//! 有界本地目录、PATH 和 Git 建议，不执行用户输入或访问 shell 历史文件。
+//! Bounded local directory, PATH and Git suggestions, never executing user input or reading shell history files.
 //!
 //! @author kongweiguang
 
@@ -41,7 +41,7 @@ struct LocalEntry {
 
 type CachedEntries = (Instant, Arc<Vec<LocalEntry>>);
 
-/// 本地来源仅缓存有限目录投影；Git 的既有唯一来源由远端适配器按目标分流。
+/// Local sources only cache bounded directory projections; Git's existing single source is routed per target by the remote adapter.
 #[derive(Default)]
 pub struct LocalCommandSuggestionProvider {
     directories: Mutex<HashMap<PathBuf, CachedEntries>>,
@@ -49,12 +49,12 @@ pub struct LocalCommandSuggestionProvider {
 }
 
 impl LocalCommandSuggestionProvider {
-    /// 构造不触碰磁盘或用户配置，真实目录只在有明确本地上下文的查询中读取。
+    /// Construction touches neither disk nor user config; real directories are only read in queries with explicit local context.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 缓存仅保存目录投影并限制条数与寿命；缺失目录视为无匹配，其它 IO 错误可见。
+    /// The cache only holds directory projections with bounded count and lifetime; missing directories count as no match, other IO errors stay visible.
     async fn directory_entries(
         &self,
         path: &Path,
@@ -119,7 +119,7 @@ impl LocalCommandSuggestionProvider {
         Ok(entries)
     }
 
-    /// 仅枚举光标指向的单层目录；相对路径必须基于已确认的实时 cwd。
+    /// Only enumerate the single directory level the cursor points at; relative paths must be based on a confirmed live cwd.
     async fn paths(
         &self,
         request: &CommandSuggestionRequest,
@@ -218,7 +218,7 @@ impl LocalCommandSuggestionProvider {
         Ok(candidates)
     }
 
-    /// PATH 来源只读应用继承的本机环境，不执行 shell 或猜测用户 profile 的动态修改。
+    /// The PATH source only reads the machine environment inherited by the app, never executing a shell or guessing user profile dynamic changes.
     async fn commands(
         &self,
         request: &CommandSuggestionRequest,
@@ -297,7 +297,7 @@ impl LocalCommandSuggestionProvider {
 
 #[async_trait::async_trait]
 impl CommandSuggestionProvider for LocalCommandSuggestionProvider {
-    /// 本地路径和命令具有独立状态，Git 保留既有唯一来源标识。
+    /// Local paths and commands have independent states; Git keeps its existing single source identifier.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         vec![
             SuggestionProviderKind::LocalPath,
@@ -305,7 +305,7 @@ impl CommandSuggestionProvider for LocalCommandSuggestionProvider {
         ]
     }
 
-    /// 本地文件和继承的 PATH 不能用于 SSH、串口或其他目标。
+    /// Local files and inherited PATH cannot be used for SSH, serial or other targets.
     fn supports_provider_target(
         &self,
         provider: SuggestionProviderKind,
@@ -318,7 +318,7 @@ impl CommandSuggestionProvider for LocalCommandSuggestionProvider {
             )
     }
 
-    /// 光标不在行尾或 shell 语法无法可靠解析时不触发本地 IO。
+    /// No local IO is triggered when the cursor is not at line end or shell syntax cannot be reliably parsed.
     async fn suggest(
         &self,
         request: CommandSuggestionRequest,
@@ -352,7 +352,7 @@ impl CommandSuggestionProvider for LocalCommandSuggestionProvider {
     }
 }
 
-/// 本地 Git 仅执行固定只读 argv；不注入用户输入，且取消时终止子进程。
+/// Local Git only executes fixed read-only argv; no user input is injected, and child processes are killed on cancellation.
 pub(super) async fn git_suggestions(
     request: &CommandSuggestionRequest,
     cancellation: CancellationToken,
@@ -437,8 +437,8 @@ pub(super) async fn git_suggestions(
         .collect())
 }
 
-/// Git 子进程不继承可重定向仓库的变量，不提示认证，并限制运行时间及读取数量。
-/// Windows 使用无窗口进程，避免后台自动建议打断当前桌面。
+/// Git child processes inherit no repository-redirectable variables, never prompt for authentication, and are bounded in runtime and read count.
+/// Windows uses windowless processes, so background auto-suggestions never interrupt the current desktop.
 async fn read_git_refs(cwd: &str, cancellation: &CancellationToken) -> AppResult<Vec<String>> {
     let mut command = Command::new("git");
     command
@@ -530,7 +530,7 @@ async fn read_git_refs(cwd: &str, cancellation: &CancellationToken) -> AppResult
     Ok(refs)
 }
 
-/// 出错时先终止并有限等待子进程，无法确认回收时不能把它当作已完成。
+/// On error, kill first and wait finitely for the child; when reclamation cannot be confirmed, never treat it as finished.
 async fn stop_git_process(child: &mut tokio::process::Child) -> AppResult<()> {
     let _ = child.start_kill();
     match tokio::time::timeout(Duration::from_millis(750), child.wait()).await {
@@ -543,7 +543,7 @@ async fn stop_git_process(child: &mut tokio::process::Child) -> AppResult<()> {
     }
 }
 
-/// 分离用户实际键入的路径前缀；Unix 允许反斜杠作为普通文件名字符。
+/// Separate the path prefix actually typed by the user; Unix allows backslash as an ordinary file-name character.
 fn split_path(value: &str) -> (&str, &str) {
     let separator = if cfg!(windows) {
         value.rfind(['/', '\\'])
@@ -556,7 +556,7 @@ fn split_path(value: &str) -> (&str, &str) {
     }
 }
 
-/// 按 Unicode 标量边界比较大小写变体；最终文件名仍须由实际文件系统确认。
+/// Compare case variants at Unicode scalar boundaries; final file names must still be confirmed by the real file system.
 #[cfg(windows)]
 fn case_variant_suffix<'a>(name: &'a str, typed: &str) -> Option<&'a str> {
     let mut positions = name.char_indices();
@@ -567,7 +567,7 @@ fn case_variant_suffix<'a>(name: &'a str, typed: &str) -> Option<&'a str> {
     (name[..end].to_uppercase() == typed.to_uppercase()).then_some(&name[end..])
 }
 
-/// 查询目录大小写属性使用 blocking worker；不可确认时保留严格大小写匹配。
+/// Directory case-sensitivity queries use a blocking worker; when unconfirmable, strict case matching is kept.
 #[cfg(windows)]
 async fn directory_is_case_insensitive(
     path: &Path,
@@ -585,7 +585,7 @@ async fn directory_is_case_insensitive(
     }
 }
 
-/// 仅当系统确认目录标志为零时允许尝试大小写变体，未知标志或系统错误均保守降级。
+/// Only when the system confirms the directory flag is zero are case variants attempted; unknown flags or system errors conservatively degrade.
 #[cfg(windows)]
 fn windows_directory_is_case_insensitive(path: &Path) -> bool {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
@@ -603,7 +603,7 @@ fn windows_directory_is_case_insensitive(path: &Path) -> bool {
         return false;
     };
     let mut info = FILE_CASE_SENSITIVE_INFO::default();
-    // SAFETY: 目录句柄在调用期间保持有效，info 指向正确大小的可写结构。
+    // SAFETY: the directory handle stays valid during the call, and info points to a writable struct of correct size.
     let success = unsafe {
         GetFileInformationByHandleEx(
             directory.as_raw_handle(),
@@ -615,7 +615,7 @@ fn windows_directory_is_case_insensitive(path: &Path) -> bool {
     success != 0 && info.Flags == 0
 }
 
-/// 大小写变体须指向原目录项的同一文件身份，避免不同对象或无法确认的路径被误选。
+/// Case variants must point to the same file identity as the original directory entry, so different objects or unconfirmable paths are never selected.
 #[cfg(windows)]
 async fn same_windows_entry(
     original: PathBuf,
@@ -636,7 +636,7 @@ async fn same_windows_entry(
     }
 }
 
-/// 使用文件系统给出的 128 位身份而非名称或时间戳；无法取得可靠身份时不猜测。
+/// Use the 128-bit identity given by the file system rather than names or timestamps; never guess when no reliable identity is available.
 #[cfg(windows)]
 fn windows_file_identity(path: &Path) -> Option<(u64, [u8; 16])> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
@@ -651,7 +651,7 @@ fn windows_file_identity(path: &Path) -> Option<(u64, [u8; 16])> {
         .open(path)
         .ok()?;
     let mut info = FILE_ID_INFO::default();
-    // SAFETY: 文件句柄在调用期间保持有效，info 是足够大的可写 FILE_ID_INFO。
+    // SAFETY: the file handle stays valid during the call, and info is a writable FILE_ID_INFO of sufficient size.
     let success = unsafe {
         GetFileInformationByHandleEx(
             file.as_raw_handle(),
@@ -666,7 +666,7 @@ fn windows_file_identity(path: &Path) -> Option<(u64, [u8; 16])> {
     Some((info.VolumeSerialNumber, info.FileId.Identifier))
 }
 
-/// 拒绝未知 cwd、网络与设备路径和未经 shell 展开的 home/变量，避免误扫进程启动目录。
+/// Reject unknown cwd, network and device paths, and home/variables not expanded by the shell, avoiding scanning the process launch directory by mistake.
 fn resolve_directory(parent: &str, cwd: Option<&str>) -> Option<PathBuf> {
     if parent.starts_with(['~', '$']) || parent.chars().any(char::is_control) {
         return None;
@@ -684,8 +684,8 @@ fn resolve_directory(parent: &str, cwd: Option<&str>) -> Option<PathBuf> {
     (!is_network_or_device_path(&directory)).then_some(directory)
 }
 
-/// Windows 只接受普通盘符前缀；UNC 和设备命名空间可能触发无法取消的远端或设备 I/O。
-/// 使用平台解析后的前缀识别混合分隔符，并保留对 verbatim 盘符路径的既有保守限制。
+/// Windows only accepts ordinary drive-letter prefixes; UNC and device namespaces may trigger uncancellable remote or device I/O.
+/// Recognize mixed separators using platform-resolved prefixes, keeping the existing conservative restriction on verbatim drive paths.
 fn is_network_or_device_path(path: &Path) -> bool {
     cfg!(windows)
         && matches!(
@@ -694,7 +694,7 @@ fn is_network_or_device_path(path: &Path) -> bool {
         )
 }
 
-/// Unix 按文件执行位过滤；Windows 仅接受系统 PATHEXT 或 PowerShell 脚本扩展。
+/// Unix filters by file execute bit; Windows only accepts system PATHEXT or PowerShell script extensions.
 fn is_executable(name: &str, metadata: &std::fs::Metadata) -> bool {
     if !metadata.is_file() {
         return false;
@@ -726,7 +726,7 @@ fn is_executable(name: &str, metadata: &std::fs::Metadata) -> bool {
     }
 }
 
-/// 生成稳定候选 ID 和 token 范围；最终追加合法性仍由聚合器统一复核。
+/// Generate stable candidate IDs and token ranges; final append legitimacy is still uniformly re-validated by the aggregator.
 fn local_candidate(
     request: &CommandSuggestionRequest,
     prefix: &ParsedPrefix,

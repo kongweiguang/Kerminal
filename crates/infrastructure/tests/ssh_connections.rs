@@ -1,4 +1,4 @@
-//! SSH shared-lease、channel isolation 与 fail-closed 行为的 loopback 集成验证。
+//! Verification of the integration of SSH shared lease, channel isolation, and fail-closed behavior in loopback scenarios.
 //!
 //! @author kongweiguang
 
@@ -65,7 +65,7 @@ use kerminal_terminal::input::{
     InputModifiers, KeyPhase, TerminalInputEvent, TerminalKey, TerminalKeyEvent,
 };
 
-/// 使用 loopback fixture 地址生成不引用用户 home/config 的 SSH profile。
+/// Use the loopback fixture address to create SSH profiles that do not reference the user’s home/config files.
 fn profile_for(
     server: &SshServerFixture,
     protocol: RemoteProtocol,
@@ -90,7 +90,7 @@ fn profile_for(
     }
 }
 
-/// 为需要 Known 状态的用例注入精确指纹，普通连接仍使用自动信任路径。
+/// Inject precise fingerprints into use cases that require a known state. For regular connections, the automatic trust path is still used.
 fn trusted_known_hosts(
     server: &SshServerFixture,
     endpoint: &HostEndpoint,
@@ -100,7 +100,7 @@ fn trusted_known_hosts(
     known_hosts
 }
 
-/// 内存 fixture 只按指纹分类，构造不含公钥正文的身份即可断言自动信任后的状态。
+/// The memory fixture is only classified by fingerprint. By constructing an identity that does not contain the public key text, the state after automatic trust can be asserted.
 fn observed_identity(server: &SshServerFixture) -> HostKeyIdentity {
     HostKeyIdentity {
         algorithm: "ecdsa-sha2-nistp256".to_owned(),
@@ -109,14 +109,14 @@ fn observed_identity(server: &SshServerFixture) -> HostKeyIdentity {
     }
 }
 
-/// 模拟 writable=false 的 known_hosts：读取照常，写入显式失败，用于验证连接层的 fail-open。
+/// Simulating the known_hosts file with writable=false: Reading operations proceed as normal, but writing operations fail explicitly. This mechanism is used to implement fail-open functionality at the connection layer.
 struct ReadOnlyKnownHostsRepository {
     entries: TestKnownHostsRepository,
     trust_attempts: AtomicUsize,
 }
 
 impl ReadOnlyKnownHostsRepository {
-    /// 空信任集模拟首次连接；需要 Known/Changed 时再显式注入旧指纹。
+    /// The empty trust set simulates the first connection process. Explicit injection of old fingerprints is only necessary when there are any changes or updates to the known fingerprints.
     fn new() -> Self {
         Self {
             entries: TestKnownHostsRepository::default(),
@@ -124,7 +124,7 @@ impl ReadOnlyKnownHostsRepository {
         }
     }
 
-    /// 复用测试 fixture 的指纹分类，只把写入能力降级为只读错误。
+    /// The fingerprint classification for the reuse testing fixture is performed, and only the writing capability is reduced to a read-only error state.
     fn seed_fingerprint(&self, endpoint: &HostEndpoint, fingerprint: &str) {
         self.entries
             .trust_fingerprint(endpoint, "ecdsa-sha2-nistp256", fingerprint);
@@ -133,7 +133,7 @@ impl ReadOnlyKnownHostsRepository {
 
 #[async_trait::async_trait]
 impl KnownHostsRepository for ReadOnlyKnownHostsRepository {
-    /// 只读存储仍能读取已保存记录，保证 Known 判定先于写入能力判断。
+    /// Read-only storage still allows access to already saved records, ensuring that the decision regarding whether a record is “Known” occurs before any write operations are performed.
     async fn inspect(
         &self,
         endpoint: &HostEndpoint,
@@ -142,14 +142,14 @@ impl KnownHostsRepository for ReadOnlyKnownHostsRepository {
         self.entries.inspect(endpoint, identity).await
     }
 
-    /// 记录调用次数并返回只读错误，验证调用方只降级为 warning 而不是阻断连接。
+    /// Record the number of calls made, and return a read-only error message. Ensure that the caller is only given a warning status, rather than having their connection interrupted.
     async fn record(&self, _endpoint: &HostEndpoint, _identity: &HostKeyIdentity) -> AppResult<()> {
         self.trust_attempts.fetch_add(1, Ordering::Relaxed);
         Err(AppError::unsupported("test known_hosts is read-only"))
     }
 }
 
-/// 构造测试用密码认证 profile 与隔离凭据解析器。
+/// Construct a password-based authentication profile for testing purposes, along with a isolated credential resolver.
 fn password_setup(
     server: &SshServerFixture,
 ) -> (HostConnectionProfile, Arc<TestCredentialResolver>) {
@@ -166,7 +166,7 @@ fn password_setup(
     (profile, credentials)
 }
 
-/// 用明确的 host id 构造普通 SSH PTY 目标，不依赖当前 UI 或默认目标。
+/// Create a standard SSH PTY connection using a unique host ID. This connection does not rely on the current UI or default targets.
 ///
 /// @author kongweiguang
 fn ssh_session_target(host_id: HostId) -> SessionTarget {
@@ -177,7 +177,7 @@ fn ssh_session_target(host_id: HostId) -> SessionTarget {
     })
 }
 
-/// 等待 loopback server 观察到指定次数的资源事件，避免靠固定 sleep 猜测清理完成。
+/// Wait for the loopback server to detect a specified number of resource events, thereby avoiding premature assumptions about completion of cleanup based on fixed sleep periods.
 ///
 /// @author kongweiguang
 async fn wait_for_counter(counter: &AtomicUsize, expected: usize) {
@@ -190,7 +190,7 @@ async fn wait_for_counter(counter: &AtomicUsize, expected: usize) {
     .expect("SSH fixture reaches the expected lifecycle event");
 }
 
-/// 建立仅用于 remote-forward 的已信任 SSH lease，测试不读取外部配置或用户凭据。
+/// Create a trusted SSH lease that is used only for remote forwarding. This lease will not read any external configurations or user credentials during testing.
 ///
 /// @author kongweiguang
 async fn open_tunnel_lease(server: &SshServerFixture) -> RemoteConnectionLease {
@@ -203,7 +203,7 @@ async fn open_tunnel_lease(server: &SshServerFixture) -> RemoteConnectionLease {
         .expect("loopback tunnel lease opens with an explicitly trusted host key")
 }
 
-/// 等待所有已接受的 TCP session 收尾，防止只观察到第一个已关闭连接就结束用例。
+/// Wait for all accepted TCP sessions to be cleaned up, to prevent observing the end of the use case only after the first closed connection is detected.
 ///
 /// @author kongweiguang
 async fn wait_for_all_fixture_connections_closed(server: &SshServerFixture) {
@@ -212,7 +212,7 @@ async fn wait_for_all_fixture_connections_closed(server: &SshServerFixture) {
     wait_for_counter(&server.closed_connections, accepted).await;
 }
 
-/// 固定端口请求必须以请求值作为 effective endpoint，并以相同端口撤销 listener。
+/// Fixed-port requests must use the requested port as the effective endpoint, and the listener should be removed using the same port.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -258,7 +258,7 @@ async fn fixed_remote_forward_uses_requested_port_and_cancels_same_port() {
     server.shutdown().await;
 }
 
-/// 动态端口仅接受服务器回传的非零有效端口，并将其用于 listener close。
+/// The dynamic port only accepts non-zero valid port numbers returned by the server. These numbers are then used for closing the listener.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -307,8 +307,11 @@ async fn dynamic_remote_forward_uses_server_assigned_port() {
     server.shutdown().await;
 }
 
-/// 依赖把拒绝和畸形成功回执合并，固定请求须撤销 ACK 才能重试，动态请求须关闭旧 peer。
-/// 保留四次实际服务端请求，并验证同 peer 动态重试不出网，避免把未知 listener 交给新 pending。
+/// The dependency combines the rejection and distortion responses into a single acknowledgment. For
+/// fixed requests, the ACK must be revoked before retrying. For dynamic requests, the old peer must
+/// be disconnected. Four actual server requests are retained, and it is ensured that dynamic
+/// retries with the same peer do not result in network failures. This prevents unknown listeners
+/// from being assigned to new pending requests.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -399,7 +402,7 @@ async fn rejected_remote_forward_requires_cancel_ack_or_peer_reconnect() {
     );
 }
 
-/// 取消后的动态端口结果未知，同一 peer 不能重建 pending 接收旧 channel；关闭 setup lease 最终回收。
+/// The result of the dynamic port after cancellation is unknown. The same peer cannot re-establish the pending reception of the old channel. The setup lease is ultimately reclaimed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -475,8 +478,10 @@ async fn cancelled_dynamic_remote_forward_closes_setup_lease() {
     server.shutdown().await;
 }
 
-/// 固定申请取消后只由撤销 ACK 允许重用端口，清理成功仍须返回原始取消而非发布 listener。
-/// 请求和取消在同一作用域内驱动，避免测试看门狗丢弃 JoinHandle 后遗留脱离的请求任务。
+/// After a fixed application is canceled, only the ACK for cancellation is retained to allow port
+/// reuse. Even if the cleanup is successful, the original cancelation must be returned instead of
+/// releasing the listener. Requests and cancellations are driven within the same scope to avoid
+/// leaving unresolved request tasks after the test watchdog discards the JoinHandle.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -538,7 +543,7 @@ async fn cancelled_fixed_remote_forward_reuses_port_only_after_cancel_ack() {
     );
 }
 
-/// 等待第二个 PTY 的唯一输入标记抵达，证明关闭 sibling lease 后该 channel 仍可用。
+/// Waiting for the second PTY input marker to arrive, ensuring that the channel is still available after the sibling lease is terminated.
 ///
 /// @author kongweiguang
 async fn wait_for_terminal_marker(server: &SshServerFixture, marker: &[u8]) {
@@ -565,7 +570,7 @@ async fn wait_for_terminal_marker(server: &SshServerFixture, marker: &[u8]) {
     .expect("terminal marker reaches the SSH fixture");
 }
 
-/// 认证后的随机 nonce 探针区分 Bash、Zsh、Fish 与 PowerShell，不能从 Posix 方言猜 shell kind。
+/// The randomly generated nonce after authentication distinguishes between Bash, Zsh, Fish, and PowerShell. It cannot infer the shell type based on Posix conventions.
 #[tokio::test]
 async fn authenticated_probe_distinguishes_supported_shells() {
     let cases = [
@@ -608,7 +613,7 @@ async fn authenticated_probe_distinguishes_supported_shells() {
     }
 }
 
-/// 公网链路或重连抖动下 POSIX 探针耗时超过 1 秒时仍应识别 Bash，不能提前超时降级成无集成 shell。
+/// When the POSIX probe takes more than 1 second under public network connections or reconnect jitter conditions, Bash should still be recognized. It cannot be downgraded to a non-integrated shell due to a timeout.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -646,7 +651,7 @@ async fn shell_probe_tolerates_wan_latency_beyond_one_second() {
     server.shutdown().await;
 }
 
-/// 非交互 shell 启动脚本输出超过 512 字节但仍在有界上限内时，仍应正确提取独立行上的 nonce 标记。
+/// When the output of the non-interactive shell startup script exceeds 512 bytes, but remains within the bounded limit, the nonce marker on the individual lines should still be extracted correctly.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -688,7 +693,7 @@ async fn shell_probe_tolerates_startup_chatter_beyond_512_bytes() {
     server.shutdown().await;
 }
 
-/// 服务端发完 Success、marker、ExitStatus(0) 与 EOF 但滞后发送 Close 时，客户端应主动收尾并识别 shell。
+/// When the server sends Success, Marker, ExitStatus(0), and EOF, but fails to send Close in time, the client should take proactive action to complete the cleanup and identify the shell.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -726,7 +731,7 @@ async fn shell_probe_completes_on_exit_and_eof_without_waiting_for_remote_close(
     server.shutdown().await;
 }
 
-/// 恶意或异常远端在探测阶段输出超出有界上限的字节时仍必须中止探测并安全降级，不能无界缓冲。
+/// Even when malicious or abnormal remote devices produce amounts of data that exceed the upper limit of the buffer capacity during the detection phase, the detection process must be terminated immediately, and the security level must be lowered accordingly. Infinite buffering is not allowed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -765,7 +770,7 @@ async fn shell_probe_still_enforces_bounded_output_limit() {
     server.shutdown().await;
 }
 
-/// 应用保存器生成的 proxy-UUID scope 必须通过生产 SSH route 校验并到达同一 vault resolver。
+/// The proxy-UUID scope generated by the application storage tool must be verified through the production SSH route, and must also reach the same vault resolver.
 #[tokio::test]
 async fn generated_proxy_scope_reaches_runtime_credential_resolver() {
     let host_id = HostId::new();
@@ -845,7 +850,7 @@ async fn generated_proxy_scope_reaches_runtime_credential_resolver() {
     assert!(matches!(error, AppError::Infrastructure { .. }));
 }
 
-/// 已过期的关闭期限先取消底层 transport，下一次重试必须直接成功，不能靠忽略一次清理错误再确认。
+/// The cancelation of the expired closure period will first cancel the underlying transport. The next attempt must be successful; it is not allowed to ignore a cleanup error and then confirm it later.
 #[tokio::test]
 async fn expired_lease_close_cancels_transport_and_later_call_joins() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -882,7 +887,7 @@ async fn expired_lease_close_cancels_transport_and_later_call_joins() {
     server.shutdown().await;
 }
 
-/// 只对 nonce 已确认的 shell 用一次 exec 启动 hook，PTY 不承载初始化脚本；关闭到期仍保留 join owner。
+/// The exec command can only be used once to initiate the hook for those shells that have been confirmed. PTYs do not carry any initialization scripts. Even after the connection expires, the join owner remains intact.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -996,7 +1001,7 @@ async fn detected_zsh_fish_and_powershell_receive_their_shell_hook() {
     }
 }
 
-/// 结构化命令使用固定 payload，测试只验证 transport 事件，不依赖服务端 shell。
+/// Structured commands use a fixed payload. The test only verifies the transport events, without relying on the server-side shell.
 fn exec_request() -> ExecRequest {
     ExecRequest {
         program: "fixture-command".to_owned(),
@@ -1006,7 +1011,7 @@ fn exec_request() -> ExecRequest {
     }
 }
 
-/// 通过独立 SFTP channel 验证 ExtendedData 不会混入 SFTP 协议读取字节。
+/// It has been confirmed through the independent SFTP channel that ExtendedData data does not get mixed up with the bytes read via the SFTP protocol.
 #[tokio::test]
 async fn sftp_subsystem_discards_stderr_and_preserves_initial_protocol_bytes() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -1044,7 +1049,7 @@ async fn sftp_subsystem_discards_stderr_and_preserves_initial_protocol_bytes() {
     server.shutdown().await;
 }
 
-/// 未知主机不再阻断连接：握手自动信任并写入 known_hosts，认证只解析一次凭据。
+/// The unknown host no longer blocks the connection: The host is automatically trusted during the handshake process, and the information is written to known_hosts. Authentication is performed only once.
 #[tokio::test]
 async fn unknown_host_key_is_auto_trusted_and_connection_continues() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -1080,7 +1085,7 @@ async fn unknown_host_key_is_auto_trusted_and_connection_continues() {
     server.shutdown().await;
 }
 
-/// 已保存指纹变化时自动替换旧 key 并继续连接，不再因主机密钥变化阻断。
+/// When the fingerprint changes, the system will automatically replace the old key and continue the connection. No longer will interruptions occur due to changes in the host key.
 #[tokio::test]
 async fn changed_host_key_is_replaced_and_connection_continues() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -1131,7 +1136,7 @@ async fn changed_host_key_is_replaced_and_connection_continues() {
     server.shutdown().await;
 }
 
-/// 只读 known_hosts 中已保存的 key 直接放行，且不会尝试写入。
+/// Keys stored in the read-only `known_hosts` file are allowed to pass directly, without any attempt to write them down.
 #[tokio::test]
 async fn read_only_known_hosts_allows_a_known_key() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -1160,7 +1165,7 @@ async fn read_only_known_hosts_allows_a_known_key() {
     server.shutdown().await;
 }
 
-/// 写入失败只记录日志；未知主机仍完成握手和认证。
+/// If the write operation fails, only the log will be recorded. For hosts that are unknown, the handshake and authentication processes still proceed as normal.
 #[tokio::test]
 async fn read_only_known_hosts_unknown_key_is_fail_open() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -1203,7 +1208,7 @@ async fn read_only_known_hosts_unknown_key_is_fail_open() {
     server.shutdown().await;
 }
 
-/// 写入失败只记录日志；变化主机仍完成握手和认证。
+/// If the write operation fails, only the log will be recorded. The host still completes the handshake and authentication processes.
 #[tokio::test]
 async fn read_only_known_hosts_changed_key_is_fail_open() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -1245,7 +1250,7 @@ async fn read_only_known_hosts_changed_key_is_fail_open() {
     server.shutdown().await;
 }
 
-/// 网络在密钥交换完成前断开时必须保持通用 SSH 错误，不能伪装成 host_key_*。
+/// If the network disconnects before the key exchange is completed, a common SSH error should be reported instead of being disguised as a host_key_*.
 #[tokio::test]
 async fn network_failure_is_not_classified_as_host_key_error() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1305,7 +1310,7 @@ async fn network_failure_is_not_classified_as_host_key_error() {
     accept.await.expect("listener task completes");
 }
 
-/// 连接开始前取消必须在取密和网络操作前终止本次连接尝试。
+/// If cancellation is required before the connection begins, the attempt to establish the connection must be terminated before obtaining the password and performing network-related operations.
 #[tokio::test]
 async fn cancelled_connection_does_not_resolve_credentials() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -1332,7 +1337,7 @@ async fn cancelled_connection_does_not_resolve_credentials() {
     server.shutdown().await;
 }
 
-/// 连接建立后分别验证密码、公钥认证都能走运行态凭据适配器。
+/// After the connection is established, both password verification and public key authentication can be performed using the runtime credentials adapter.
 #[tokio::test]
 async fn password_and_private_key_authentication_complete_over_russh() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -1390,9 +1395,11 @@ async fn password_and_private_key_authentication_complete_over_russh() {
     server.shutdown().await;
 }
 
-/// 覆盖 Vault 与文件两种 RSA 私钥来源在只公布 rsa-sha2-512 的 peer 上完成认证。
-/// 该 fixture 对 SHA-1/SHA-2 都能验签，所以本用例只证明两种来源汇合后的密钥加载与
-/// 认证路径可用；真正“选中了哪个签名算法”由 agent 线协议的单元测试断言。
+/// The fixture covers both RSA private key sources, namely Vault and files. Authentication is
+/// performed only on peers that support rsa-sha2-512. This fixture can verify signatures using both
+/// SHA-1 and SHA-2. Therefore, this use case merely demonstrates that the key loading and
+/// authentication processes are functional after combining the two sources. Whether the actual
+/// signature algorithm is used is determined by the unit tests of the agent protocol assertion.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1475,9 +1482,10 @@ async fn rsa_private_key_sources_authenticate_against_sha2_advertising_server() 
     server.shutdown().await;
 }
 
-/// 以文件形式加载 OpenSSH 格式的 Ed25519 与 ECDSA P-256 私钥，验证常见客户端算法
-/// 都能走完整 handshake 与 public-key 认证。现有用例只覆盖 RSA 的 vault/文件来源，
-/// 这两种密钥使用不同的签名算法，必须在真实 russh peer 上分别回归。
+/// Load the Ed25519 and ECDSA P-256 private keys in OpenSSH format as files, and verify that common
+/// client algorithms can complete the entire handshake and public-key authentication. The existing
+/// use cases only cover RSA-based vault/file sources. These two types of keys use different
+/// signature algorithms, so they must be regressed on actual Russh peers separately.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1532,8 +1540,10 @@ async fn common_openssh_private_key_algorithms_authenticate_over_russh() {
     server.shutdown().await;
 }
 
-/// 覆盖带口令 OpenSSH 私钥的隔离解析器：key 与 passphrase 拆成独立引用，
-/// 与产品 vault 的解析粒度一致，便于在不改 profile 的前提下模拟用户更正口令后重试。
+/// Isolated resolver that covers the password and OpenSSH private key: The “key” and “passphrase”
+/// are separated into separate entries, similar to the resolution granularity used in product
+/// vaults. This allows for retrying the process after a user corrects the password, without
+/// requiring any changes to the profile settings.
 struct PassphraseCredentialResolver {
     key: Vec<u8>,
     passphrase: StdMutex<String>,
@@ -1541,7 +1551,7 @@ struct PassphraseCredentialResolver {
 }
 
 impl PassphraseCredentialResolver {
-    /// 先持有错误口令，让同一 service 的首个连接尝试进入真实解密失败分支。
+    /// First, hold an incorrect password in mind, so that the first connection attempt from the same service will fail to proceed to the actual decryption step.
     ///
     /// @author kongweiguang
     fn new(key: Vec<u8>, passphrase: &str) -> Arc<Self> {
@@ -1552,7 +1562,7 @@ impl PassphraseCredentialResolver {
         })
     }
 
-    /// 模拟用户在凭据库更正口令；只改运行态秘密，不触碰 profile 或密码学参数。
+    /// Simulates a user correcting the password in the secret store. Only the running state secret is modified, without affecting any profile or cryptographic parameters.
     ///
     /// @author kongweiguang
     fn set_passphrase(&self, passphrase: &str) {
@@ -1565,7 +1575,7 @@ impl PassphraseCredentialResolver {
 
 #[async_trait::async_trait]
 impl CredentialResolver for PassphraseCredentialResolver {
-    /// 每次认证都重新解析 key 和 passphrase，证明重试不会复用上一次失败的凭据。
+    /// Each authentication process requires re-parsing of the key and passphrase. This ensures that retries do not use the same credentials that failed in previous attempts.
     ///
     /// @author kongweiguang
     async fn resolve(
@@ -1592,8 +1602,10 @@ impl CredentialResolver for PassphraseCredentialResolver {
     }
 }
 
-/// 带口令私钥必须先经产品 `KeyPassphrase` 分支解密：错误口令只让本次认证失败，
-/// 用户更正口令后同一 service 重连必须成功，证明失败尝试已完整回收且每次认证都重新取密。
+/// The password and private key must be decrypted through the product `KeyPassphrase` branch first.
+/// An incorrect password will only cause this authentication to fail. After the user corrects the
+/// password, reconnection to the same service must be successful. This proves that any failed
+/// attempts have been fully reclaimed, and the secret key is re-obtained for each authentication.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1669,7 +1681,7 @@ async fn passphrase_private_key_retries_after_wrong_passphrase() {
     server.shutdown().await;
 }
 
-/// 单跳路由必须经已认证跳板的 direct-tcpip channel 到达目标；目标 host key 自动信任并尽力记录，不单独阻断。
+/// Single-hop routing must go through the authenticated gateway via a direct-tcpip channel to reach the target. The target host key is automatically trusted, and any records made during the process are retained without any separate blocking measures taken.
 #[tokio::test]
 async fn jump_host_routes_exec_over_authenticated_direct_tcpip_channel() {
     let jump_server = SshServerFixture::spawn(SshServerOptions {
@@ -1738,7 +1750,7 @@ async fn jump_host_routes_exec_over_authenticated_direct_tcpip_channel() {
     jump_server.shutdown().await;
 }
 
-/// exec stream 返回独立 stdout/stderr/退出状态，显式关闭 PTY 不触发断线重连且共享 lease 仍可用。
+/// The exec stream returns independent stdout/stderr/exit status. Explicitly closing the PTY does not trigger reconnection, and the shared lease remains available.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1867,8 +1879,10 @@ async fn exec_reports_streams_and_exit_without_closing_parent_lease() {
     server.shutdown().await;
 }
 
-/// 没有 ExitStatus/ExitSignal 的远端 channel close 必须分类为 typed disconnect；读到真实 channel end 后，
-/// writer shutdown 与 channel close 可安全收口，但仍须 join reader 并释放独占 lease。
+/// In cases where there is no ExitStatus/ExitSignal, a remote channel close must be categorized as
+/// a “typed disconnect”. After receiving confirmation from the actual channel endpoint, the writer
+/// can safely shut down and close the channel. However, it is still necessary to rejoin the reader
+/// and release the exclusive lease.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1950,7 +1964,7 @@ async fn unexpected_remote_pty_close_without_exit_status_is_retryable() {
     server.shutdown().await;
 }
 
-/// 真实 ExitStatus 保持正常退出分类；只有随后读到 channel end 才可跳过死 writer shutdown 与重复 Close。
+/// The real ExitStatus continues to maintain the normal exit classification. Only after encountering the channel end can we skip over those situations where the writer fails to shut down properly, or when the Close operation is performed multiple times.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2022,7 +2036,7 @@ async fn remote_exit_status_is_preserved_without_retryable_disconnect() {
     server.shutdown().await;
 }
 
-/// 真实 ExitSignal 保持正常退出分类；只有随后读到 channel end 才可跳过死 writer shutdown 与重复 Close。
+/// The real ExitSignal continues to maintain the normal exit process. Only after reading the channel’s end can we skip over those dead writers and repeated closes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2098,7 +2112,7 @@ async fn remote_exit_signal_is_preserved_without_retryable_disconnect() {
     server.shutdown().await;
 }
 
-/// 整条 accepted TCP 被硬断时，只在 Russh Handle join 后确认关闭，并立即允许首个新连接。
+/// When the entire accepted TCP connection is terminated, the connection is only truly closed after a successful attempt at joining using the Russh Handle. Immediately thereafter, the first new connection will be allowed to proceed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2199,7 +2213,7 @@ async fn hard_tcp_disconnect_joins_parent_before_close_ack_and_reconnect() {
     server.shutdown().await;
 }
 
-/// 让重复 Tab 走真实 PTY，再硬断 TCP，验证同一 pane 自动换代并拒绝旧按键。
+/// Let the repeated Tab keystrokes trigger a real PTY response. Then, forcibly terminate the TCP connection. This will ensure that the same keystrokes are used in subsequent operations, and any old keystrokes will be rejected.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2306,8 +2320,10 @@ async fn repeated_tab_stays_on_its_ssh_generation_across_automatic_reconnect() {
     server.shutdown().await;
 }
 
-/// 无额外环境的原始脚本应原样走 SSH exec，即使目标方言未知也不伪造 argv 解释。
-/// 捕获锁只覆盖原始 payload 断言，词法作用域结束后再等待 channel 和连接关闭。
+/// For raw scripts without any additional environments, they should be executed through SSH exec as
+/// is. Even if the target dialect is unknown, no argv interpretation should be forged. The capture
+/// lock only overrides the original payload assertion; after the lexical scope ends, it waits for
+/// the channel and connection to close.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2353,7 +2369,7 @@ async fn raw_shell_script_reaches_ssh_exec_without_dialect_reinterpretation() {
     server.shutdown().await;
 }
 
-/// SFTP-only profile 在任何 socket 与 credential resolver 调用前拒绝 exec/terminal 能力。
+/// The SFTP-only profile disables the ability to execute or access terminals before any calls to the credential resolver occur.
 #[tokio::test]
 async fn sftp_only_profile_rejects_terminal_before_secret_lookup() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -2383,7 +2399,7 @@ async fn sftp_only_profile_rejects_terminal_before_secret_lookup() {
     server.shutdown().await;
 }
 
-/// 服务器拒绝 PTY、shell 或 exec 时创建流程返回失败，不伪报已连接的会话。
+/// When the server refuses to accept PTY, shell, or exec requests, the creation process returns an error. No fake sessions are created.
 #[tokio::test]
 async fn server_channel_request_rejections_are_reported() {
     let pty_server = SshServerFixture::spawn(SshServerOptions {
@@ -2489,7 +2505,7 @@ async fn server_channel_request_rejections_are_reported() {
     exec_server.shutdown().await;
 }
 
-/// 当命令输出队列已满时 close 必须取消 reader send 并在有界时间内 join。
+/// When the command output queue is full, `close` must cancel the `reader send` and join within a bounded time frame.
 #[tokio::test]
 async fn close_cancels_reader_blocked_on_bounded_output_queue() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -2519,7 +2535,7 @@ async fn close_cancels_reader_blocked_on_bounded_output_queue() {
     server.shutdown().await;
 }
 
-/// 验证初始 deadline 已耗尽时会取消本 channel，后续仍能复用 stream owner 完成 join。
+/// If the initial deadline is exceeded, this channel will be canceled. However, the stream owner can still be reused to facilitate joining later.
 #[tokio::test]
 async fn expired_command_stream_close_can_be_retried() {
     let server = SshServerFixture::spawn(SshServerOptions {
@@ -2564,7 +2580,7 @@ async fn expired_command_stream_close_can_be_retried() {
     server.shutdown().await;
 }
 
-/// 验证取消后已排队事件可排空至 EOF，且关闭 exec channel 后同一 lease 仍可执行后续命令。
+/// After the verification is canceled, events queued for processing can be emptied until EOF. Additionally, even after closing the exec channel, commands for the same lease can still be executed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2643,8 +2659,10 @@ async fn cancelled_exec_channel_does_not_close_parent_lease() {
     server.shutdown().await;
 }
 
-/// 结构化 SSH 初始命令保持 argv 边界，并由可信 POSIX 方言编码为安全 exec payload。
-/// payload 比较保持在同一临界区，离开词法作用域后才能异步回收 channel 与独占 lease。
+/// The structured SSH initial command maintains the argv boundary and is encoded in a secure way
+/// using the trusted POSIX dialect to create a secure exec payload. The payload remains within the
+/// same critical area; only after leaving the lexical scope can the channel and exclusive lease be
+/// reclaimed asynchronously.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2711,8 +2729,10 @@ async fn ssh_initial_process_is_encoded_from_structured_arguments() {
     server.shutdown().await;
 }
 
-/// Shell 初始命令保留明确的原始脚本语义，不因目标 dialect 未知而被重新解释。
-/// 用词法边界限定捕获锁的存活期，保留原始断言且不让关闭等待持有同步锁。
+/// The initial commands of Shell retain the original script semantics, and are not redefined due to
+/// unknown target dialects. The lexical boundaries define the lifetime of locks, ensuring that the
+/// original assertions remain intact and preventing any processes from waiting for synchronization
+/// locks after they are closed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2762,7 +2782,7 @@ async fn ssh_initial_shell_command_preserves_raw_payload() {
     server.shutdown().await;
 }
 
-/// 结构化 Process 在方言未知时明确失败，并回收已经建立的 PTY 与 SSH lease。
+/// When the structured process fails due to unknown dialects, it will reclaim any previously established PTY and SSH leases.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2803,7 +2823,7 @@ async fn ssh_initial_process_rejects_unknown_shell_dialect() {
     server.shutdown().await;
 }
 
-/// 空程序在结构化命令边界明确拒绝，不能降级成 shell 字符串执行。
+/// Empty programs are explicitly rejected at the structured command boundaries. They cannot be converted into shell strings for execution.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2843,7 +2863,7 @@ async fn ssh_initial_process_rejects_empty_program() {
     server.shutdown().await;
 }
 
-/// 普通 SSH SessionTransport 关闭时应同时关闭本次 channel 与专属 peer lease。
+/// For a regular SSH session, when the Transport is closed, both the channel and the dedicated peer lease should also be terminated.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2872,7 +2892,7 @@ async fn ordinary_ssh_factory_close_releases_its_lease() {
     server.shutdown().await;
 }
 
-/// 取消发生在 server 已收到 PTY request 后，factory 仍须清理未发布 channel 和 lease。
+/// The cancel operation occurs after the server has received a PTY request, and the factory still needs to clean up the unpublished channels and leases.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2923,7 +2943,7 @@ async fn cancelled_ordinary_ssh_open_releases_its_lease() {
     server.shutdown().await;
 }
 
-/// 已耗尽的关闭期限会取消当前资源但保留 owner，后续 deadline 能完成 channel 与 lease 回收。
+/// The closed period that has expired will cancel the current resources, but the owner will be retained. Subsequent deadlines can be used to complete the reclaim of channels and leases.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2960,7 +2980,7 @@ async fn expired_ordinary_ssh_close_retains_owner_for_retry() {
     server.shutdown().await;
 }
 
-/// 关闭一个普通 pane 的 SSH lease 不得中断同一主机上另一个 pane 的 PTY。
+/// Closing the SSH lease for one ordinary panel does not affect the PTY status of another panel on the same host.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -3020,7 +3040,7 @@ async fn closing_one_ordinary_ssh_pane_keeps_sibling_pty_usable() {
     server.shutdown().await;
 }
 
-/// PTY 拒绝必须触发未发布连接的回收，不能把 lease 留在后台。
+/// The rejection of PTY must trigger the reclaim of unpublished connections, and leases cannot be left in the background.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -3056,7 +3076,7 @@ async fn rejected_ordinary_ssh_pty_releases_its_lease() {
     server.shutdown().await;
 }
 
-/// 显式无认证可直接建立终端、exec、SFTP 与 direct-tcpip 隧道，不解析或读取任何凭据。
+/// Explicit authentication-free mode allows for the establishment of tunnels for terminals, exec, SFTP, and direct-tcpip connections, without the need to parse or retrieve any credentials.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_none_accepts_terminal_exec_sftp_and_tunnel() {
@@ -3227,7 +3247,7 @@ async fn auth_none_accepts_terminal_exec_sftp_and_tunnel() {
     server.shutdown().await;
 }
 
-/// 无认证被拒且服务器公布 password 时只尝试一次空密码，随后继续完成真实连接。
+/// If authentication fails, and the server provides the password, only an empty password will be attempted once. After that, the actual connection will be established.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_none_rejection_with_password_offer_falls_back_to_empty_password_once() {
@@ -3259,7 +3279,7 @@ async fn auth_none_rejection_with_password_offer_falls_back_to_empty_password_on
     server.shutdown().await;
 }
 
-/// 服务器仅公布 PublicKey 时不得发送空密码，并保留脱敏的剩余方法诊断。
+/// When the server only exposes the PublicKey, it must not send an empty password. Additionally, methods for masking the remaining information should be utilized for diagnostic purposes.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_none_rejection_without_password_offer_does_not_send_empty_password() {
@@ -3294,7 +3314,7 @@ async fn auth_none_rejection_without_password_offer_does_not_send_empty_password
     server.shutdown().await;
 }
 
-/// partial_success 表示服务器仍要求额外认证，必须立即停止而不能回退空密码。
+/// "Partial-success" indicates that the server still requires additional authentication. It is necessary to stop immediately without allowing the password to remain empty.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_none_partial_success_stops_without_fallback() {
@@ -3332,7 +3352,7 @@ async fn auth_none_partial_success_stops_without_fallback() {
     server.shutdown().await;
 }
 
-/// none 拒绝并公布 Password 后立即取消，空密码步骤不得发送任何凭据请求。
+/// None. If the request is rejected and the password is disclosed, the cancelation will occur immediately. For empty passwords, no credential requests should be sent.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_none_cancelled_password_offer_does_not_send_empty_password() {
@@ -3364,7 +3384,7 @@ async fn auth_none_cancelled_password_offer_does_not_send_empty_password() {
     server.shutdown().await;
 }
 
-/// none 消耗大部分预算后，空密码回退仍受同一绝对 deadline 约束，不能重置新预算。
+/// When most of the budget is exhausted, the empty password fallback still adheres to the same absolute deadline, and a new budget cannot be reset.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_none_empty_password_fallback_shares_absolute_deadline() {
@@ -3401,7 +3421,7 @@ async fn auth_none_empty_password_fallback_shares_absolute_deadline() {
     server.shutdown().await;
 }
 
-/// 空密码阶段返回 partial_success 时直接报告额外认证，不得再次尝试空密码。
+/// When the empty password phase returns a PartialSuccess result, additional authentication should be performed immediately. No further attempts with an empty password are allowed.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_none_empty_password_partial_success_does_not_retry() {
@@ -3438,7 +3458,7 @@ async fn auth_none_empty_password_partial_success_does_not_retry() {
     server.shutdown().await;
 }
 
-/// 同一 lease 的通道锁等待必须可取消，不能在其它 channel 请求占用 handle 时无限阻塞。
+/// The lock waiting for the same lease channel must be cancelable. It cannot cause an infinite blockage when other channels request to occupy the handle.
 /// @author kongweiguang
 #[tokio::test]
 async fn channel_lock_wait_is_cancellable_while_peer_busy() {
@@ -3504,7 +3524,7 @@ async fn channel_lock_wait_is_cancellable_while_peer_busy() {
     server.shutdown().await;
 }
 
-/// 缺少认证或私钥来源时必须在任何网络连接前失败，避免静默降级为 Agent 或无认证。
+/// If the authentication credentials or private key source is missing, the process must fail before any network connections can be established. This prevents the system from silently downgrading to an unauthenticated state or using an insecure version of the Agent.
 /// @author kongweiguang
 #[tokio::test]
 async fn missing_or_incomplete_authentication_is_rejected_before_network() {
@@ -3538,7 +3558,7 @@ async fn missing_or_incomplete_authentication_is_rejected_before_network() {
     server.shutdown().await;
 }
 
-/// 空白或含控制字符的私钥路径在没有 Vault 私钥时必须在联网前被拒绝。
+/// Private key paths that contain blanks or control characters must be rejected before they can be used, especially when there is no Vault private key available.
 #[tokio::test]
 async fn invalid_private_key_path_is_rejected_before_network() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -3572,7 +3592,7 @@ async fn invalid_private_key_path_is_rejected_before_network() {
     server.shutdown().await;
 }
 
-/// 无认证请求超时与取消都必须严格遵守预算并回收握手资源。
+/// Both unauthorized requests and cancellations must comply with the budget constraints, and handshake resources should be reclaimed accordingly.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_none_timeout_and_cancel_are_bounded() {
@@ -3652,7 +3672,7 @@ async fn auth_none_timeout_and_cancel_are_bounded() {
     cancel_server.shutdown().await;
 }
 
-/// 跳板链同样支持显式无认证，并继续通过已认证跳板的 direct-tcpip 到达目标。
+/// The jump strap also supports explicit, unauthenticated connections. It continues to use the direct-tcpip protocol for reaching the target through already authenticated jump points.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_none_jump_chain_routes_exec_over_direct_tcpip() {
@@ -3734,7 +3754,7 @@ struct RetryableOpenFailureHandle {
 
 #[async_trait::async_trait]
 impl RemoteConnectionService for RetryableOpenFailureConnections {
-    /// 为失败清理用例返回一个隔离 lease，避免测试连接任何真实主机。
+    /// Return an isolated lease for failed use cases, preventing tests from connecting to any actual hosts.
     /// @author kongweiguang
     async fn connect(
         &self,
@@ -3752,13 +3772,13 @@ impl RemoteConnectionService for RetryableOpenFailureConnections {
 
 #[async_trait::async_trait]
 impl RemoteConnectionHandle for RetryableOpenFailureHandle {
-    /// 返回当前测试 lease 唯一允许访问的 host id。
+    /// Returns the host ID that is uniquely allowed to access during the current test.
     /// @author kongweiguang
     fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// 仅开放本测试所需的终端能力。
+    /// Only those terminal capabilities necessary for this test are enabled.
     /// @author kongweiguang
     fn capabilities(&self) -> ConnectionCapabilities {
         ConnectionCapabilities {
@@ -3770,13 +3790,13 @@ impl RemoteConnectionHandle for RetryableOpenFailureHandle {
         }
     }
 
-    /// 方言不参与本测试的 setup error 路径。
+    /// The dialect does not participate in the setup process of this test. There is an error related to this issue.
     /// @author kongweiguang
     fn shell_dialect(&self) -> RemoteShellDialect {
         RemoteShellDialect::Unknown
     }
 
-    /// 注入 PTY setup 主错误，使 factory 进入 lease rollback 分支。
+    /// A major error has occurred during the PTY setup process, causing the factory to enter the lease rollback branch.
     /// @author kongweiguang
     async fn open_terminal(
         &self,
@@ -3786,7 +3806,7 @@ impl RemoteConnectionHandle for RetryableOpenFailureHandle {
         Err(AppError::unsupported("injected PTY setup rejection"))
     }
 
-    /// 命令能力不属于本测试，调用时明确拒绝。
+    /// Command capabilities are not part of this test. Any attempts to invoke them will be explicitly rejected.
     /// @author kongweiguang
     async fn exec_stream(
         &self,
@@ -3796,7 +3816,7 @@ impl RemoteConnectionHandle for RetryableOpenFailureHandle {
         Err(AppError::unsupported("test exec stream is unused"))
     }
 
-    /// 原始 shell 命令能力不属于本测试，调用时明确拒绝。
+    /// The ability to execute raw shell commands is not included in this test. Such requests are explicitly rejected.
     /// @author kongweiguang
     async fn exec_shell(
         &self,
@@ -3806,7 +3826,7 @@ impl RemoteConnectionHandle for RetryableOpenFailureHandle {
         Err(AppError::unsupported("test shell command is unused"))
     }
 
-    /// SFTP 能力不属于本测试，调用时明确拒绝。
+    /// SFTP capabilities are not included in this test. Any attempts to use SFTP will be explicitly rejected.
     /// @author kongweiguang
     async fn open_sftp(
         &self,
@@ -3816,7 +3836,7 @@ impl RemoteConnectionHandle for RetryableOpenFailureHandle {
         Err(AppError::unsupported("test SFTP channel is unused"))
     }
 
-    /// 转发能力不属于本测试，调用时明确拒绝。
+    /// Forwarding capability is not part of this test. Any attempts to use it will be explicitly rejected.
     /// @author kongweiguang
     async fn open_tunnel(
         &self,
@@ -3826,7 +3846,7 @@ impl RemoteConnectionHandle for RetryableOpenFailureHandle {
         Err(AppError::unsupported("test tunnel channel is unused"))
     }
 
-    /// 远端 listener 能力不属于本测试，调用时明确拒绝。
+    /// The remote listener functionality is not part of this test. Any attempts to use it will be explicitly rejected.
     /// @author kongweiguang
     async fn request_remote_forward(
         &self,
@@ -3836,7 +3856,7 @@ impl RemoteConnectionHandle for RetryableOpenFailureHandle {
         Err(AppError::unsupported("test remote forward is unused"))
     }
 
-    /// 首次清理模拟可恢复超时，owner 重试后成功以证明 lease 可被继续接管。
+    /// The first cleanup of the simulation can be recovered after a timeout. The owner's successful retry proves that the lease can continue to be managed.
     /// @author kongweiguang
     async fn close_until(&self, _deadline: tokio::time::Instant, _reason: &str) -> AppResult<()> {
         if self.close_attempts.fetch_add(1, Ordering::Relaxed) == 0 {
@@ -3847,7 +3867,7 @@ impl RemoteConnectionHandle for RetryableOpenFailureHandle {
     }
 }
 
-/// 首次 rollback 失败时，factory 将 lease-only cleanup owner 交给 manager 可重试。
+/// If the first attempt at rolling back fails, the factory will assign the role of “lease-only cleanup owner” to the manager, allowing for a retry.
 ///
 /// @author kongweiguang
 #[tokio::test]

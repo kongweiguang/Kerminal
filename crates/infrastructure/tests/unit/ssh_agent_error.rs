@@ -1,10 +1,10 @@
-//! SSH agent 不可用时的公开错误契约。
+//! Public error contract when the SSH agent is unavailable.
 //!
 //! @author kongweiguang
 
 use kerminal_application::PublicErrorCode;
 
-/// 缺失 agent 使用认证错误码，让外部启动能提供显式密码重试，同时不泄露底层路径。
+/// A missing agent uses the authentication error code so external startup can offer an explicit password retry, without leaking the underlying path.
 ///
 /// @author kongweiguang
 #[test]

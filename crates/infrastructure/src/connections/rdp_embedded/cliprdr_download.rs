@@ -1,4 +1,4 @@
-//! 逐块下载远端剪贴板文件；实例只能由受管阻塞工作线程操作。
+//! Download the remote clipboard file block by block. The instance can only be operated on by managed blocking worker threads.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::{
     cliprdr_files::{MAX_FILE_BATCH, MAX_FILE_ENTRIES, validate_remote_name},
 };
 
-/// 网络和内存同时按块受限，不能把整个远端文件装入事件队列。
+/// Both network and memory resources are limited in terms of the number of blocks that can be processed at once. Therefore, the entire remote file cannot be loaded into the event queue.
 pub const DOWNLOAD_CHUNK_BYTES: u32 = 64 * 1024;
 
 struct Entry {
@@ -39,7 +39,7 @@ struct OpenFile {
     position: u64,
 }
 
-/// 一次批次只保留一个文件句柄及一个在途请求，避免并发重排和高句柄占用。
+/// In a single batch, only one file handle and one ongoing request are retained, to avoid concurrent rearrangements and high handle usage.
 pub struct RemoteClipboardDownload {
     batch: ClipboardBatchDirectory,
     entries: Vec<Entry>,
@@ -53,14 +53,14 @@ pub struct RemoteClipboardDownload {
     finished: bool,
 }
 
-/// 协议 actor 只接收下一条有界请求或完成路径，不接触同步文件句柄。
+/// The protocol actor only receives the next bounded request or completes the path, without touching the synchronization file handle.
 pub enum DownloadProgress {
     Request(FileContentsRequest),
     Complete { count: usize, paths: Vec<PathBuf> },
 }
 
 impl RemoteClipboardDownload {
-    /// 建立独占批次前再次校验路径、冲突和已声明的总大小。
+    /// Before establishing an exclusive batch, verify the path again, check for any conflicts, and determine the total size of the data involved.
     pub fn create(
         root: &Path,
         session_id: Uuid,
@@ -92,7 +92,7 @@ impl RemoteClipboardDownload {
         })
     }
 
-    /// 按描述符顺序创建目录或文件，并在每个文件只允许一个 SIZE/RANGE 请求在途。
+    /// Create directories or files in the order specified by the descriptors. Only one SIZE/RANGE request can be pending for each file at a time.
     pub fn next_step(&mut self, stream_id: u32) -> AppResult<DownloadProgress> {
         if self.cancel.is_cancelled() {
             return Err(cancelled());
@@ -166,7 +166,7 @@ impl RemoteClipboardDownload {
         }
     }
 
-    /// 只接受当前 stream 的有界响应；短块可继续请求，空块和越界必须失败。
+    /// Only bounded responses from the current stream are accepted. Short blocks can be requested continuously, while empty blocks or those that exceed the boundaries of the stream must result in a failure.
     pub fn receive(&mut self, response: &FileContentsResponse<'_>) -> AppResult<()> {
         if self.cancel.is_cancelled() {
             return Err(cancelled());
@@ -207,7 +207,7 @@ impl RemoteClipboardDownload {
         Ok(())
     }
 
-    /// 先释放文件句柄再删除未完成批次，避免 Windows 目录清理受打开句柄阻碍。
+    /// Release the file handle first, then delete the unfinished batch, to avoid being hindered by open handles during Windows directory cleanup.
     pub fn abort(&mut self) -> AppResult<()> {
         self.open = None;
         self.pending = None;
@@ -216,13 +216,13 @@ impl RemoteClipboardDownload {
 }
 
 impl Drop for RemoteClipboardDownload {
-    /// 先关文件再由批次 guard 清理，确保 Windows 不因句柄未释放遗留半成品。
+    /// First close the files, then use batch guard to clean them up, ensuring that Windows does not leave any semi-finished states due to unreleased handles.
     fn drop(&mut self) {
         self.open = None;
     }
 }
 
-/// 远端名称始终再次验证，排除重复、文件父路径与超过批次上限的元数据。
+/// The remote name is always verified again to prevent duplicates, errors in file paths, or metadata that exceeds the allowed batch limit.
 fn validate_entries(descriptors: &[FileDescriptor]) -> AppResult<(Vec<Entry>, Vec<PathBuf>, u64)> {
     if descriptors.is_empty() || descriptors.len() > MAX_FILE_ENTRIES {
         return Err(invalid());
@@ -279,7 +279,7 @@ fn validate_entries(descriptors: &[FileDescriptor]) -> AppResult<(Vec<Entry>, Ve
     Ok((entries, roots, total))
 }
 
-/// 逐层检查和创建目录，拒绝批次内被替换的链接或重解析点。
+/// Check and create directories layer by layer. Links or redirection points that have been replaced within a certain batch should be rejected.
 fn ensure_relative_directories(base: &Path, relative: &Path) -> AppResult<()> {
     ensure_existing_chain(base)?;
     let mut path = base.to_path_buf();
@@ -293,7 +293,7 @@ fn ensure_relative_directories(base: &Path, relative: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// 原子创建文件且不跟随末级链接，保持句柄直至该文件全部块写入完成。
+/// The atom creates a file without following the final link. The handle is maintained until all blocks of the file have been written.
 fn create_file(base: &Path, relative: &Path) -> AppResult<File> {
     let parent = relative.parent().ok_or_else(invalid)?;
     ensure_relative_directories(base, parent)?;
@@ -322,12 +322,12 @@ fn create_file(base: &Path, relative: &Path) -> AppResult<File> {
     Ok(file)
 }
 
-/// 下载取消与数据损坏分开报告，调用方据此中止并清理批次。
+/// Canceling the download should be reported separately from data corruption. The caller can then terminate and clean up the batch accordingly.
 fn cancelled() -> AppError {
     AppError::cancelled("RDP 剪贴板文件下载已取消")
 }
 
-/// 不将远端名称、数据或本机缓存路径放入公开错误。
+/// Do not include remote names, data, or local cache paths in the public error messages.
 fn invalid() -> AppError {
     AppError::invalid("RDP 剪贴板文件下载数据无效或过大")
 }

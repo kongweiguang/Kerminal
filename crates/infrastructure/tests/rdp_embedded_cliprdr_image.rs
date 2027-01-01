@@ -1,4 +1,4 @@
-//! RDP 图片剪贴板格式协商与回声抑制测试。
+//! RDP image clipboard format negotiation and echo suppression testing.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_infrastructure::{
     platform::rdp_clipboard::image::{decode_png, dib_to_png, encode_png},
 };
 
-/// 使用包含透明像素的小图，确保对协议格式的验证不会依赖系统剪贴板。
+/// Use small images containing transparent pixels. This ensures that the verification of the protocol format does not rely on the system’s clipboard.
 fn sample() -> ClipboardImage {
     let mut image = RgbaImage::new(2, 1);
     image.put_pixel(0, 0, Rgba([12, 34, 56, 78]));
@@ -28,7 +28,7 @@ fn sample() -> ClipboardImage {
     ClipboardImage::from_png(Arc::from(encode_png(image).expect("encode"))).expect("prepare")
 }
 
-/// 本地图片以 PNG 和 DIB 同时通告，远端按各自 ID 请求时获得正确内容。
+/// Local images are reported in both PNG and DIB formats. Remote servers can retrieve the correct content by requesting them based on their respective IDs.
 #[test]
 fn rdp_cliprdr_image_local_formats_and_responses() {
     let mut backend = TextClipboardBackend::default();
@@ -59,7 +59,7 @@ fn rdp_cliprdr_image_local_formats_and_responses() {
     );
 }
 
-/// PNG 与 DIB 重编码后像素相同仍应抑制回声，过期响应不能覆盖新复制。
+/// After re-coding PNG files into DIB format, the pixels should still maintain their original state, and echo effects must be suppressed. Expired responses cannot overwrite those newly copied.
 #[test]
 fn rdp_cliprdr_image_remote_echo_and_generation() {
     let mut backend = TextClipboardBackend::default();
@@ -98,7 +98,7 @@ fn rdp_cliprdr_image_remote_echo_and_generation() {
     assert!(!backend.accept_remote_image(*generation, &via_dib));
 }
 
-/// 远端先复制文本再复制旧图片时，旧的本地摘要不能吞掉新剪贴板事件。
+/// When copying text from the remote source and then copying the old image, the old local summary should not be overwritten by the new clipboard events.
 #[test]
 fn rdp_cliprdr_image_after_remote_text_is_not_an_echo() {
     let mut backend = TextClipboardBackend::default();
@@ -139,7 +139,7 @@ fn rdp_cliprdr_image_after_remote_text_is_not_an_echo() {
     assert!(backend.accept_remote_image(*generation, &received));
 }
 
-/// 同时提供文本和图片时，旧 UI 仍收到文本，图片事件也不会让文本回声重新通告。
+/// When both text and images are provided, the old UI will still receive the text. Additionally, events related to images will not cause the text to be re-notified.
 #[test]
 fn rdp_cliprdr_mixed_text_and_image_preserve_text_compatibility() {
     let mut backend = TextClipboardBackend::default();

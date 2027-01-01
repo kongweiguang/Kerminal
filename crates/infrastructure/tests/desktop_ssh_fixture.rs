@@ -1,10 +1,9 @@
-//! 为 GPUI 桌面验收生成全新、隔离的 SSH 配置根；默认不执行，也不连接网络。
+//! A new, isolated SSH configuration root is created for the GPUI desktop acceptance testing process. This configuration is not executed by default, and no network connection is established during the process.
 //!
-//! 显式环境参数：`KERMINAL_DESKTOP_SSH_FIXTURE_RUN_ID`、
-//! `KERMINAL_DESKTOP_SSH_FIXTURE_SOURCE_ROOT`、
-//! 可选 `KERMINAL_DESKTOP_SSH_FIXTURE_SEED_ROOT`（当前格式的公开展示 seed）、
-//! `KERMINAL_DESKTOP_SSH_FIXTURE_PRIVATE_KEY_PATH`、
-//! `KERMINAL_DESKTOP_SSH_FIXTURE_KNOWN_HOSTS_PATH`。
+//! Explicit environment parameters: `KERMINAL_DESKTOP_SSH_FIXTURE_RUN_ID`,
+//! `KERMINAL_DESKTOP_SSH_FIXTURE_SOURCE_ROOT`, optionally `KERMINAL_DESKTOP_SSH_FIXTURE_SEED_ROOT`
+//! (public demo seed in the current format), `KERMINAL_DESKTOP_SSH_FIXTURE_PRIVATE_KEY_PATH`,
+//! `KERMINAL_DESKTOP_SSH_FIXTURE_KNOWN_HOSTS_PATH`.
 //!
 //! @author kongweiguang
 
@@ -75,7 +74,7 @@ struct FixtureOutput {
     vault_key_pair_present: bool,
 }
 
-/// 该测试只在显式调用时写入新建的仓库 target 子目录，且不建立终端或发起网络连接。
+/// This test only writes data to the newly created repository directory when it is explicitly called. No terminal sessions are established, and no network connections are initiated.
 #[tokio::test]
 #[ignore = "仅由独立 GPUI 桌面验收显式生成隔离 SSH fixture"]
 async fn generate_desktop_ssh_fixture() {
@@ -90,7 +89,7 @@ async fn generate_desktop_ssh_fixture() {
     );
 }
 
-/// 在全部路径经过隔离校验后创建空配置根，再通过正式设置、vault 与主机用例生成数据。
+/// After all paths pass the isolation verification, an empty configuration root is created. Then, data is generated through formal settings, vaults, and host use cases.
 /// @author kongweiguang
 async fn generate_fixture() -> FixtureResult<FixtureOutput> {
     let layout = fixture_layout()?;
@@ -284,9 +283,12 @@ async fn generate_fixture() -> FixtureResult<FixtureOutput> {
     })
 }
 
-/// 从 crate manifest 定位工作树，并单独解析任务提供的只读 SSH 源目录和展示 seed。
-/// 源目录可以位于工作树之外，但不能与新建验收输出目录重叠。
-/// 显式 seed 仍须位于隔离输出父目录，避免修改历史 seed 来迁就当前 schema。
+/// The task tree is located in the crate manifest. The read-only SSH source directories provided by
+/// the tasks are parsed separately, and the seed values are displayed accordingly. The source
+/// directories can be located outside the task tree, but they must not overlap with the newly
+/// created acceptance output directories. The explicit seed values must still be stored within a
+/// separate output directory, to avoid modifying historical seed values in order to accommodate the
+/// current schema.
 /// @author kongweiguang
 fn fixture_layout() -> FixtureResult<FixtureLayout> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
@@ -323,8 +325,9 @@ fn fixture_layout() -> FixtureResult<FixtureLayout> {
     if !source_path.is_absolute() {
         return Err("SSH fixture 源目录必须为绝对路径");
     }
-    // 外部源目录本身就是信任锚点：其之上的系统路径链接由 canonicalize 解析，
-    // 根以下文件由 validate_source_file 继续检查。
+    // The external source directories themselves serve as trusted anchors. The system paths
+    // pointing to these directories are resolved using the canonicalize method, while files located
+    // below the root directory are further verified using the validate_source_file method.
     reject_reparse_components(&source_path, &source_path)?;
     let source_metadata =
         fs::symlink_metadata(&source_path).map_err(|_| "任务私有 SSH fixture 源目录不可用")?;
@@ -349,7 +352,7 @@ fn fixture_layout() -> FixtureResult<FixtureLayout> {
     })
 }
 
-/// 只接受显式绝对文件路径，并确认规范化文件仍位于任务指定的只读源目录。
+/// Only explicit absolute file paths are accepted. It is also necessary to ensure that the standardized files are still located in the read-only source directory specified by the task.
 /// @author kongweiguang
 fn validated_fixture_input(variable: &str, layout: &FixtureLayout) -> FixtureResult<PathBuf> {
     let value = env::var_os(variable).ok_or("缺少显式 SSH fixture 输入参数")?;
@@ -360,7 +363,7 @@ fn validated_fixture_input(variable: &str, layout: &FixtureLayout) -> FixtureRes
     validate_source_file(&path, &layout.ssh_source_root)
 }
 
-/// 拒绝受信根以下的链接组件，再用规范化路径二次确认源文件归属。
+/// Reject the link components located below the root level. Instead, use a standardized path to confirm once again which source file is being referred to.
 /// @author kongweiguang
 fn validate_source_file(path: &Path, source_root: &Path) -> FixtureResult<PathBuf> {
     reject_reparse_components(path, source_root)?;
@@ -377,7 +380,7 @@ fn validate_source_file(path: &Path, source_root: &Path) -> FixtureResult<PathBu
     Ok(canonical)
 }
 
-/// 仅从固定清单复制旧版展示 seed，避免连带搬运行态数据库、workspace 或旧 vault。
+/// Only copy the old version’s seeds from the fixed list, avoiding the need to transfer the active database, workspace, or old vault along with them.
 /// @author kongweiguang
 fn copy_r20_seed(seed_root: &Path, config_root: &Path, target_root: &Path) -> FixtureResult<usize> {
     let mut copied = 0;
@@ -406,7 +409,7 @@ fn copy_r20_seed(seed_root: &Path, config_root: &Path, target_root: &Path) -> Fi
     Ok(copied)
 }
 
-/// 仅将任务私有源目录内的 known_hosts 复制到隔离配置根，不修改源文件。
+/// Only the entries in the task’s private source directory that are listed in the known_hosts file are copied to the isolated configuration root. The original source files remain unchanged.
 /// @author kongweiguang
 fn copy_known_hosts(
     source: &Path,
@@ -420,7 +423,7 @@ fn copy_known_hosts(
     Ok(())
 }
 
-/// 在创建验收文件前验证路径位于工作树 target、根以下父级无链接且最终组件不存在。
+/// Before creating the acceptance documents, verify that the path lies within the working tree’s “target” section. Ensure that there are no links beneath the root level, and that the final component does not exist at all.
 /// @author kongweiguang
 fn validate_output_path(path: &Path, target_root: &Path) -> FixtureResult<()> {
     reject_reparse_components(path, target_root)?;
@@ -438,8 +441,10 @@ fn validate_output_path(path: &Path, target_root: &Path) -> FixtureResult<()> {
     }
 }
 
-/// 用最近存在祖先的规范路径重建新目标，统一 Windows 普通路径与 extended canonical prefix。
-/// 先检查原路径的 reparse 组件，再比较真实规范路径，避免仅靠字符串/prefix 猜测越界。
+/// Rebuilds new targets using the canonical path of the nearest existing ancestor, unifying normal
+/// Windows paths with extended canonical prefixes. First, check the reparse components of the
+/// original path, then compare it with the actual canonical path. This prevents unnecessary guesses
+/// based solely on strings/prefixes, thereby avoiding potential out-of-bounds situations.
 /// @author kongweiguang
 fn canonicalize_output_candidate(path: &Path) -> FixtureResult<PathBuf> {
     let mut existing_ancestor = path;
@@ -464,22 +469,27 @@ fn canonicalize_output_candidate(path: &Path) -> FixtureResult<PathBuf> {
     }
 }
 
-/// 两个根目录有包含关系时视为重叠，避免验收输出反向覆盖输入源。
+/// When two root directories have a containment relationship, they are considered to be overlapping. This prevents the output from overwriting the input sources.
 /// @author kongweiguang
 fn paths_overlap(left: &Path, right: &Path) -> bool {
     left.starts_with(right) || right.starts_with(left)
 }
 
-/// 只拒绝受信根以下的链接组件，根及其之上的系统路径链接放行。
+/// Only the link components below the root level are rejected. System paths starting from the root level are allowed to be used.
 ///
-/// macOS 的 `/var` 是指向 `/private/var` 的系统符号链接，而测试与验收目录通常位于
-/// `/var/folders/...`。若从文件系统根开始一律拒绝链接，合法路径会被误判越界。
-/// 根之上的链接由系统维护，最终位置由调用方的 `canonicalize` 统一解析并再次校验，
-/// 因此这里放行；根以下的链接仍必须拒绝，因为它能把读写重定向到任意位置，即使
-/// 暂时指回根内也会引入路径别名和竞态。
+/// In macOS, `/var` is a symbolic link to the system that points to `/private/var`. The test and
+/// acceptance directories are typically located at `/var/folders/...`. If all links starting from
+/// the file system root are rejected, legitimate paths may be misjudged as out-of-bounds. Links
+/// above the root are maintained by the system, and their final locations are resolved and verified
+/// by the caller’s `canonicalize`. Therefore, these links are allowed. However, links below the
+/// root must still be rejected, as they can redirect read and write operations to any location.
+/// Even if they temporarily point back to the root, it can still lead to path aliases and race
+/// conditions.
 ///
-/// 判断链接是否位于根之上时比较规范化路径：调用方可能传入 `/var/...` 拼写，而受信
-/// 根是 `/private/var/...`，直接做字符串前缀比较不可靠。
+/// When determining whether a link lies above the root directory, it’s necessary to compare the
+/// paths in a more standardized manner. The caller might provide a spelling of `/var/...`, while
+/// the root directory actually corresponds to `/private/var/...`. Direct string prefix comparisons
+/// aren’t reliable enough for this purpose.
 ///
 /// @author kongweiguang
 fn reject_reparse_components(path: &Path, trusted_root: &Path) -> FixtureResult<()> {
@@ -499,7 +509,7 @@ fn reject_reparse_components(path: &Path, trusted_root: &Path) -> FixtureResult<
             _ => current.push(component.as_os_str()),
         }
 
-        // Windows 盘符前缀本身不是文件系统节点；其后的根目录组件才可检查。
+        // The Windows drive letter prefix itself is not a file system node; it’s only the root directory component that can be checked.
         if matches!(component, Component::Prefix(_)) {
             continue;
         }
@@ -509,8 +519,11 @@ fn reject_reparse_components(path: &Path, trusted_root: &Path) -> FixtureResult<
                 let canonical_link = current
                     .canonicalize()
                     .map_err(|_| "无法解析 fixture 路径链接")?;
-                // 父目录已在根内说明链接本身位于根以下，即使它指回根的祖先也拒绝，
-                // 避免路径别名；只有受信根本身或它的祖先允许是链接。
+                // The parent directory is specified within the root directory. This means that any
+                // links that point to locations below the root directory will be rejected, even if
+                // they refer to ancestors of the root directory. This helps prevent the use of path
+                // aliases. Only the root directory itself or its ancestors are allowed to be linked
+                // to.
                 let link_is_below_root = current
                     .parent()
                     .and_then(|parent| parent.canonicalize().ok())
@@ -527,7 +540,7 @@ fn reject_reparse_components(path: &Path, trusted_root: &Path) -> FixtureResult<
     Ok(())
 }
 
-/// Windows reparse point 包含 junction/mount point，不能只依赖 Rust 的 symlink 判断。
+/// Windows reparse points include junctions/mount points, so we cannot rely solely on Rust's symlink detection.
 /// @author kongweiguang
 #[cfg(windows)]
 fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
@@ -538,14 +551,14 @@ fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
         || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
-/// 其它平台用文件类型检查符号链接；该 fixture seeder 仍可跨平台编译。
+/// Other platforms also support checking symbolic links using file type verification mechanisms. This fixture seeder can still be compiled across different platforms.
 /// @author kongweiguang
 #[cfg(not(windows))]
 fn is_link_or_reparse_point(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
-/// 避免读取异常大小的 task fixture，限制内存占用并保护验收过程不意外吞入大文件。
+/// Avoid reading task fixtures that are too large in size. This helps to limit memory usage and prevent unexpected processing of large files during the acceptance process.
 fn validate_fixture_size(path: &Path, maximum: u64, error: &'static str) -> FixtureResult<()> {
     let size = fs::metadata(path)
         .map_err(|_| "SSH fixture 输入文件不可用")?
@@ -556,7 +569,7 @@ fn validate_fixture_size(path: &Path, maximum: u64, error: &'static str) -> Fixt
     Ok(())
 }
 
-/// 将 run-id 限制为单一路径组件，拒绝分隔符、盘符及特殊目录。
+/// Limit the run-id to a single path component, and reject use of delimiters, drive letters, or special directories.
 fn is_safe_run_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 80
@@ -567,7 +580,7 @@ fn is_safe_run_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-/// 读取显式环境参数但不在失败信息中回显其内容，防止路径进入验收日志。
+/// Reads the explicit environment parameters, but does not display their contents in the failure messages. This helps prevent paths from being recorded in the acceptance logs.
 fn required_env(name: &str) -> FixtureResult<String> {
     env::var(name).map_err(|_| "缺少显式验收环境参数")
 }

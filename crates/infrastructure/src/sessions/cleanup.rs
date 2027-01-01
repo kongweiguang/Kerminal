@@ -1,10 +1,10 @@
-//! 会话创建/重连取消守卫与待清理资源重试状态机。
+//! Session creation/reconnect cancel guard and retry state machine for resources to be cleaned up.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 追踪一个由 manager-owned task 持有的创建流程，调用方 future 被丢弃也不会丢资源 owner。
+/// Tracks a creation flow owned by a manager-owned task, so dropping the caller future never loses the resource owner.
 pub(super) struct PendingCreationGuard {
     pub(super) manager: SessionManager,
     pub(super) cancellation: CancellationToken,
@@ -12,7 +12,7 @@ pub(super) struct PendingCreationGuard {
 }
 
 impl PendingCreationGuard {
-    /// 成功写入 registry 后解除自动取消，但仍由 Drop 通知 shutdown 创建流程已结束。
+    /// After successful writing to the registry, the automatic cancelation is lifted. However, the Drop will still notify that the shutdown process has been completed.
     ///
     /// @author kongweiguang
     pub(super) fn disarm(&mut self) {
@@ -21,7 +21,7 @@ impl PendingCreationGuard {
 }
 
 impl Drop for PendingCreationGuard {
-    /// Future 中途丢弃时取消未发布连接，并让 close_all 唤醒等待计数器。
+    /// When the Future is discarded midway, the unpublished connections are canceled, and the close_all function wakes up the waiting counter.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -33,7 +33,7 @@ impl Drop for PendingCreationGuard {
     }
 }
 
-/// caller future 被 abort 或 drop 时只通知 manager-owned 重启任务取消，不直接丢弃其清理 future。
+/// When the caller future is aborted or dropped, only notify the manager-owned restart task of cancellation instead of directly discarding its cleanup future.
 ///
 /// @author kongweiguang
 pub(super) struct RestartAbandonGuard {
@@ -41,7 +41,7 @@ pub(super) struct RestartAbandonGuard {
 }
 
 impl Drop for RestartAbandonGuard {
-    /// 将调用方生命周期结束转换成可观察取消信号，让后台任务完成当前 transport 收尾后再返回。
+    /// Convert the end of the caller's lifecycle into an observable cancel signal, allowing the background task to complete the current transport cleanup before returning.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -49,7 +49,7 @@ impl Drop for RestartAbandonGuard {
     }
 }
 
-/// 未发布或重连中的 transport 清理失败时，保存可再次 close/wait 的唯一控制 owner。
+/// When the cleanup of a transport that has not been published or is still in the process of reconnecting fails, the only control that can be saved for closing/waiting again is the owner.
 pub(super) enum PendingCleanupOwner {
     Transport {
         control: Arc<dyn SessionTransportControl>,
@@ -70,7 +70,7 @@ pub(super) enum PendingCleanupOwner {
     },
 }
 
-/// 关闭时可克隆的短期 cleanup 操作；容量 permit 始终留在 map 中直到操作确认成功。
+/// Short-term cleanup operations that can be cloned when the feature is disabled. The capacity permission remains in the map until the operation is successfully confirmed.
 pub(super) struct PendingCleanupAttempt {
     pub(super) identity: Arc<()>,
     pub(super) operation: PendingCleanupOperation,
@@ -83,7 +83,7 @@ pub(super) enum PendingCleanupOperation {
 }
 
 impl PendingCleanupOwner {
-    /// 克隆控制引用而不移动 permit，使 timeout 或 shutdown future 被丢弃后 map 仍保留资源 owner。
+    /// Clones the control reference without moving the permit, so the map retains the resource owner even if the timeout or shutdown future is dropped.
     ///
     /// @author kongweiguang
     pub(super) fn attempt(&self) -> PendingCleanupAttempt {
@@ -109,7 +109,7 @@ impl PendingCleanupOwner {
         }
     }
 
-    /// 返回条目的不可伪造身份，防止清理成功后误删并发替换的新 owner。
+    /// Return the non-falsifiable identity of the entry, to prevent accidental deletion and replacement of the new owner after the cleanup is completed.
     ///
     /// @author kongweiguang
     pub(super) fn identity(&self) -> &Arc<()> {
@@ -122,7 +122,7 @@ impl PendingCleanupOwner {
 }
 
 impl PendingCleanupAttempt {
-    /// 在同一绝对 deadline 内执行一次真实 close/wait/reader join，不消费 manager 保留的 owner。
+    /// Performs one real close/wait/reader join within the same absolute deadline without consuming the owner reserved by the manager.
     ///
     /// @author kongweiguang
     pub(super) async fn cleanup(self, deadline: Instant) -> AppResult<()> {
@@ -140,7 +140,7 @@ impl PendingCleanupAttempt {
     }
 }
 
-/// 记录 factory 主失败与资源回收失败，同时保持对外稳定的安全文案。
+/// Record the main failures of the factory and the failure to reclaim resources, while maintaining stable and secure messaging for external stakeholders.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -150,7 +150,7 @@ pub(super) struct OpenCleanupFailure {
 }
 
 impl std::fmt::Display for OpenCleanupFailure {
-    /// 输出稳定错误码而不展开主机、路径或 provider 错误文本。
+    /// Output a stable error code instead of expanding on the details of the host, path, or provider-related errors.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -164,7 +164,7 @@ impl std::fmt::Display for OpenCleanupFailure {
 }
 
 impl std::error::Error for OpenCleanupFailure {
-    /// 保留 factory 原始失败；清理失败也由此类型持有并以安全错误码记录。
+    /// The original failure is still retained as a “factory error”; cleanup failures are also recorded as such, using safe error codes.
     ///
     /// @author kongweiguang
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
@@ -172,7 +172,7 @@ impl std::error::Error for OpenCleanupFailure {
     }
 }
 
-/// 将并发清理失败聚合为一个对调用方可见的安全错误。
+/// Concatenate all failed concurrent cleanup operations into a single security error that can be reported to the caller.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -183,7 +183,7 @@ pub(super) struct PendingCleanupRetryFailure {
 }
 
 impl std::fmt::Display for PendingCleanupRetryFailure {
-    /// 只报告待清理数量与稳定错误码，不拼接动态底层错误文案。
+    /// Only report the number of items that need to be cleaned up, along with stable error codes. Do not combine information about dynamic underlying errors in the report.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -198,7 +198,7 @@ impl std::fmt::Display for PendingCleanupRetryFailure {
 }
 
 impl std::error::Error for PendingCleanupRetryFailure {
-    /// 保留首个具体清理错误；其余错误已逐项安全记录到诊断日志。
+    /// Only the first specific error was retained; all other errors have been safely recorded in the diagnostic logs.
     ///
     /// @author kongweiguang
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
@@ -206,7 +206,7 @@ impl std::error::Error for PendingCleanupRetryFailure {
     }
 }
 
-/// 区分自动恢复、手动重连和运行中主动重启，避免放宽既有 reconnect 状态契约。
+/// It is necessary to distinguish between automatic recovery, manual reconnection, and active restart during operation, to avoid relaxing the existing contract regarding reconnect states.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -217,7 +217,7 @@ pub(super) enum SessionRecoveryMode {
 }
 
 impl SessionRecoveryMode {
-    /// 用稳定的操作文案区分取消来源，调用方取消后仍由 manager 完成资源收尾。
+    /// Use stable operation descriptions to distinguish between cancel sources. After the caller cancels, the resource cleanup is still handled by the manager.
     ///
     /// @author kongweiguang
     pub(super) fn cancelled_error(self) -> AppError {
@@ -228,7 +228,7 @@ impl SessionRecoveryMode {
         })
     }
 
-    /// runtime 关闭时拒绝创建替代 transport，并保留现有会话清理 owner。
+    /// When the runtime is disabled, creating an alternative transport is refused, and the existing session is retained to clean up the owner.
     ///
     /// @author kongweiguang
     pub(super) fn runtime_closing_error(self) -> AppError {
@@ -239,7 +239,7 @@ impl SessionRecoveryMode {
         })
     }
 
-    /// 仅显式 restart 可从 Running 开始；自动与手动 reconnect 继续遵循既有事件门禁。
+    /// Only explicit restarts can start from the “Running” state; automatic and manual reconnections continue to follow the existing event-based gatekeeping mechanism.
     ///
     /// @author kongweiguang
     pub(super) fn started_event(self) -> SessionLifecycleEvent {
@@ -251,7 +251,7 @@ impl SessionRecoveryMode {
         }
     }
 
-    /// 主动 restart 的 close ACK 已确认资源退役，允许协议没有提供可用退出码。
+    /// The actively restarted close command has confirmed the decommissioning of the resource. The protocol does not provide an available exit code in this case.
     ///
     /// @author kongweiguang
     pub(super) fn accepts_unknown_exit_status(self, previous: SessionLifecycle) -> bool {
@@ -264,7 +264,7 @@ impl SessionRecoveryMode {
 }
 
 impl SessionManager {
-    /// 清理创建阶段的半成品；失败时把控制句柄与容量 slot 留在 manager 内供全局 shutdown 重试。
+    /// Clean up the semi-finished products from the creation phase; if there are failures, keep the control handle and capacity slots within the manager for global shutdown retries.
     ///
     /// @author kongweiguang
     pub(super) async fn cleanup_unpublished_transport(
@@ -280,7 +280,7 @@ impl SessionManager {
         .await
     }
 
-    /// 未发布 transport 清理失败时，把创建 ID guard 转交给 manager cleanup owner。
+    /// When unpublished transport cleanup fails, transfers the creation ID guard to the manager cleanup owner.
     ///
     /// @author kongweiguang
     pub(super) async fn cleanup_unpublished_transport_with_reservation(
@@ -317,7 +317,7 @@ impl SessionManager {
         }
     }
 
-    /// 关闭 factory 未交付的资源；失败时把 owner 与本次 slot 一起登记，等待显式重试或 shutdown。
+    /// Closes resources the factory never delivered; on failure the owner is registered together with this slot, awaiting explicit retry or shutdown.
     ///
     /// @author kongweiguang
     pub(super) async fn cleanup_failed_open(
@@ -363,7 +363,7 @@ impl SessionManager {
         )
     }
 
-    /// 清理已启动 reader 的未发布 session；失败时保留整个 ManagedSession 与其容量 permit。
+    /// Cleans up the unpublished session whose reader has started; on failure the whole ManagedSession and its capacity permit are retained.
     ///
     /// @author kongweiguang
     pub(super) async fn cleanup_unpublished_session(
@@ -398,7 +398,7 @@ impl SessionManager {
         }
     }
 
-    /// 清理 owner 登记前先封锁 ID，避免同一 key 在异步 map 写入间隙被重新创建。
+    /// Before clearing the owner's records, it is necessary to lock the ID temporarily, to prevent the same key from being recreated during asynchronous map writes.
     ///
     /// @author kongweiguang
     pub(super) fn mark_pending_cleanup(&self, session_id: &SessionId) {
@@ -409,7 +409,7 @@ impl SessionManager {
             .insert(session_id.clone());
     }
 
-    /// 仅在 cleanup map 已按 owner identity 移除条目后解除 ID 冲突屏障。
+    /// The ID conflict barrier is only removed after the entries on the cleanup map have been deleted using the owner’s identity.
     ///
     /// @author kongweiguang
     pub(super) fn clear_pending_cleanup(&self, session_id: &SessionId) {
@@ -420,7 +420,7 @@ impl SessionManager {
             .remove(session_id);
     }
 
-    /// 对已有待清理 owner 做一次有界重试；仍失败时保留 owner，不把失败条目从 registry 丢掉。
+    /// Perform a limited number of retries on those owners whose entries need to be cleaned up. If the attempts still fail, the failed entries will be retained in the registry, rather than being removed altogether.
     ///
     /// @author kongweiguang
     pub(super) async fn retry_pending_cleanup(
@@ -469,7 +469,7 @@ impl SessionManager {
         }
     }
 
-    /// 新建会话前并发重试全部已知 owner 一次；仍未释放的 slot 会阻止新的资源创建。
+    /// Before creating a new session, all known owners are retried once. Slots that have not been released will prevent the creation of new resources.
     ///
     /// @author kongweiguang
     pub(super) async fn retry_all_pending_cleanup(&self, deadline: Instant) -> AppResult<()> {

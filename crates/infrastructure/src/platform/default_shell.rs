@@ -1,4 +1,4 @@
-//! 从当前操作系统环境解析默认本地终端程序。
+//! Resolves the default local terminal program from the current operating-system environment.
 //!
 //! @author kongweiguang
 
@@ -16,19 +16,19 @@ use kerminal_application::AppError;
 #[cfg(unix)]
 use std::path::Path;
 
-/// 只解析平台默认目标；显式 Profile 始终由 ProfileService 优先选择。
+/// Resolves only the platform default target; explicit profiles are always preferred by ProfileService.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemDefaultLocalShellProvider;
 
 impl SystemDefaultLocalShellProvider {
-    /// 创建无状态平台适配器，避免 UI 自行猜测当前系统的 shell 和参数。
+    /// Creates the stateless platform adapter so the UI never guesses the current system's shell and arguments itself.
     pub const fn new() -> Self {
         Self
     }
 }
 
 impl DefaultLocalShellProvider for SystemDefaultLocalShellProvider {
-    /// 使用平台账户默认 shell 构造 PTY 目标，并将导出的 SHELL 与实际程序保持一致。
+    /// Builds the PTY target from the platform account default shell and keeps the exported SHELL consistent with the actual program.
     ///
     /// @author kongweiguang
     fn resolve_default(&self) -> AppResult<LocalSessionTarget> {
@@ -47,8 +47,8 @@ impl DefaultLocalShellProvider for SystemDefaultLocalShellProvider {
         #[cfg(unix)]
         let mut environment: std::collections::BTreeMap<OsString, OsString> = Default::default();
 
-        // 只有 Unix 默认 shell provider 能证明 program 本身就是账户 shell；Windows PowerShell
-        // 不应伪装成 Unix 的 $SHELL，显式 Profile 仍由调用方保留其原始环境。
+        // Only the Unix default-shell provider can prove the program itself is the account shell; Windows PowerShell
+        // must not masquerade as a Unix $SHELL, and explicit profiles still keep their original environment at the caller.
         #[cfg(unix)]
         environment.insert(OsString::from("SHELL"), program.clone());
 
@@ -62,7 +62,7 @@ impl DefaultLocalShellProvider for SystemDefaultLocalShellProvider {
     }
 }
 
-/// 保留既有 Windows PowerShell 默认入口，避免把 shell 选择混入 UI 或终端服务。
+/// Keeps the existing Windows PowerShell default entry so shell selection stays out of the UI and terminal services.
 #[cfg(windows)]
 fn windows_shell() -> (OsString, Vec<OsString>) {
     let system_root = env::var_os("SystemRoot").map(std::path::PathBuf::from);
@@ -79,7 +79,7 @@ fn windows_shell() -> (OsString, Vec<OsString>) {
     (program, vec![OsString::from("-NoLogo")])
 }
 
-/// 复用 portable-pty 的账户 shell 解析逻辑；拒绝相对路径或目录后再查询 passwd shell。
+/// Reuses portable-pty's account-shell resolution; rejects relative paths and directories before querying the passwd shell.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -91,7 +91,7 @@ fn unix_shell() -> AppResult<(OsString, Vec<OsString>)> {
         return Ok((OsString::from(selected), arguments));
     }
 
-    // get_shell() 会先读取 builder 的 SHELL 环境；清除无效值后才能确定地查 passwd。
+    // get_shell() reads the builder's SHELL environment first; invalid values must be cleared before passwd can be queried deterministically.
     builder.env_remove("SHELL");
     let account_shell = builder.get_shell();
     if usable_unix_shell(&account_shell) {
@@ -101,9 +101,9 @@ fn unix_shell() -> AppResult<(OsString, Vec<OsString>)> {
     Err(AppError::unsupported("未找到可用的本地 shell"))
 }
 
-/// macOS GUI 应用从 Finder/Dock 启动时不继承交互式 login PATH；
-/// 对受 shell integration 完整支持 `-l` 的 zsh/fish 默认附带 `-l`，保证 Homebrew/Cargo 等 PATH 就绪，
-/// bash 则保持空参数以避免 `--rcfile` 与 `-l` 冲突。
+/// macOS GUI apps launched from Finder/Dock do not inherit the interactive login PATH;
+/// zsh/fish, whose shell integration fully supports `-l`, get `-l` by default so Homebrew/Cargo PATH entries are ready,
+/// while bash keeps empty arguments to avoid a conflict between `--rcfile` and `-l`.
 ///
 /// @author kongweiguang
 #[cfg(any(unix, test))]
@@ -121,7 +121,7 @@ fn default_unix_shell_arguments(shell: &str, is_macos: bool) -> Vec<OsString> {
     }
 }
 
-/// 只接受 portable-pty 账户解析器选出的绝对文件，避免从 GUI 工作目录启动相对 shell。
+/// Accepts only absolute files chosen by portable-pty's account resolver, avoiding relative shells launched from the GUI working directory.
 ///
 /// @author kongweiguang
 #[cfg(unix)]

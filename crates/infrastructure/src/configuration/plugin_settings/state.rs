@@ -1,4 +1,4 @@
-//! 插件私有 JSON 状态使用共享存储锁和同目录原子提交。
+//! The private JSON state of plugins uses shared storage locks and atomic commits within the same directory.
 //! @author kongweiguang
 
 use super::{ConfigurationStore, ensure_active};
@@ -16,7 +16,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 每一级都拒绝符号链接和非目录，避免将插件身份映射到其他插件或用户路径。
+/// All levels require the rejection of symbolic links and non-directory entries. This helps prevent the mapping of plugin identities to other plugins or user paths.
 fn data_directory(root: &Path, plugin: &PluginId, create: bool) -> AppResult<Option<PathBuf>> {
     let mut directory = root.to_path_buf();
     for component in ["plugins", "data", plugin.as_str()] {
@@ -46,7 +46,7 @@ fn data_directory(root: &Path, plugin: &PluginId, create: bool) -> AppResult<Opt
     Ok(Some(directory))
 }
 
-/// 遇到链接或目录一律拒绝，避免覆盖插件数据以外的文件。
+/// All links or directories should be rejected to prevent the creation of files that could overwrite plugin data.
 fn state_mode(path: &Path) -> AppResult<CommitMode> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(CommitMode::CreateNew),
@@ -63,7 +63,7 @@ fn state_mode(path: &Path) -> AppResult<CommitMode> {
 
 #[async_trait]
 impl PluginStateRepository for ConfigurationStore {
-    /// 读取损坏或超限文件时保留原件，不能把它当成首次运行。
+    /// When reading corrupted or exceeded file sizes, it’s necessary to keep the original files. Do not consider these files as being run for the first time.
     async fn get(
         &self,
         plugin: &PluginId,
@@ -104,7 +104,7 @@ impl PluginStateRepository for ConfigurationStore {
         .map_err(|error| AppError::infrastructure_with_source("读取插件状态任务失败", error))?
     }
 
-    /// 在真实提交前重新检查取消和目标类型，提交结果未知时保留暂存材料。
+    /// Recheck the cancel and target types before actually submitting. Keep the temporary files in case the submission result is unknown.
     async fn set(
         &self,
         plugin: &PluginId,
@@ -146,7 +146,7 @@ impl PluginStateRepository for ConfigurationStore {
         })?
     }
 
-    /// 显式删除整个数据目录；部分删除或目录同步失败均保留未知结果，不能宣称已完成。
+    /// Explicit deletion of the entire data directory is performed. If partial deletion or directory synchronization fails, the results remain unknown, and it cannot be claimed that the deletion was successful.
     async fn delete_data(
         &self,
         plugin: &PluginId,

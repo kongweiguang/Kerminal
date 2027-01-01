@@ -1,4 +1,4 @@
-//! 本机受控 CLI spawn 错误的安全分类回归。
+//! The security classification of the CLI spawn error related to the regression of this machine.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::{AppError, PublicErrorCode};
 
 use super::local_spawn_failure;
 
-/// 分类提示变化时仍保留 Infrastructure code 和底层 spawn source。
+/// Even after the classification changes, the Infrastructure code and the underlying spawn source will remain intact.
 ///
 /// @author kongweiguang
 fn assert_infrastructure_source(
@@ -28,7 +28,7 @@ fn assert_infrastructure_source(
     );
 }
 
-/// 仅固定本机 Docker/Podman 命令缺失时给出可恢复的 CLI 安装提示。
+/// Only provides recoverable CLI installation instructions when local Docker/Podman commands are unavailable.
 ///
 /// @author kongweiguang
 #[test]
@@ -45,7 +45,7 @@ fn missing_known_container_cli_uses_safe_install_guidance() {
     );
 }
 
-/// 只有固定本机 CLI 的权限拒绝才显示权限/策略提示，不泄露本机路径。
+/// Only those who have the necessary permissions to disable the local CLI will see these permission/policy notifications. The actual path of the local system is not disclosed.
 ///
 /// @author kongweiguang
 #[test]
@@ -70,7 +70,7 @@ fn known_container_cli_permission_denied_is_actionable_without_path_details() {
     );
 }
 
-/// 自定义 cwd、其它程序和其它 OS 错误沿用通用提示，避免把歧义误报为依赖缺失。
+/// For custom CWD settings, other programs, and other OS-related errors, use general guidelines to avoid reporting ambiguities as signs of missing dependencies.
 ///
 /// @author kongweiguang
 #[test]

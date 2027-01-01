@@ -1,4 +1,4 @@
-//! 主题文件读取端口的预算、错误和不改写文件回归。
+//! Budget, error, and no-rewrite regression for the theme file reading port.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::{
     preferences::{MAX_THEME_IMPORT_BYTES, ThemeImportFileLoader},
 };
 
-/// 精确字节边界应保留原始内容，超限和不存在路径必须明确失败。
+/// The exact byte boundary preserves original content; oversize and missing paths must fail explicitly.
 ///
 /// @author kongweiguang
 #[tokio::test]

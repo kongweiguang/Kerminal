@@ -1,4 +1,4 @@
-//! 串口领域参数到官方 Tokio 串口驱动设置的契约测试。
+//! Testing the contract between the serial port parameters and the official Tokio serial port driver settings.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::{
     SerialSessionTransportControl, SerialSessionTransportFactory, SerialSettings,
 };
 
-/// 确认 UI/旧配置归一后的 5N2 软件流控参数不会被驱动适配器降级。
+/// It has been confirmed that the 5N2 software flow control parameters, after being normalized based on the UI/old configuration settings, will not be downgraded by the driver adapter.
 #[test]
 fn maps_each_serial_setting_without_fallback() {
     let target = SerialSessionTarget {
@@ -45,7 +45,7 @@ fn maps_each_serial_setting_without_fallback() {
     assert_eq!(settings.flow_control, FlowControl::Software);
 }
 
-/// 拒绝超出冻结旧版有效范围的波特率，避免依赖驱动自己的隐式纠正。
+/// Reject rates that exceed the range specified for frozen versions, to avoid relying on drivers for implicit corrections.
 #[test]
 fn rejects_baud_rate_outside_legacy_range() {
     let mut target = SerialSessionTarget::new(PathBuf::from("COM7"));
@@ -54,7 +54,7 @@ fn rejects_baud_rate_outside_legacy_range() {
     assert!(SerialSettings::from_target(&target).is_err());
 }
 
-/// 关闭 deadline 用尽时仍保留 JoinHandle，测试使用未发布的隔离 registry，后续关闭可等待同一设备 owner 释放。
+/// When the deadline is reached, the JoinHandle remains retained. Unpublished isolation registries are used in the testing process. In the future, these resources can be reclaimed by the same device’s owner.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -98,7 +98,7 @@ async fn close_timeout_retains_serial_owner_for_retry() {
     assert!(control.state.lock().await.task.is_none());
 }
 
-/// 阻塞设备 open 未完成时，取消错误携带 owner；deadline 超时后重复关闭仍能 join 同一任务。
+/// When the blocking device’s open operation is not completed, cancel the error and carry over the owner information. After the deadline times out, it is still possible to reclose the device and continue working on the same task.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -129,7 +129,7 @@ async fn cancelled_blocking_open_retains_cleanup_owner_until_worker_finishes() {
     assert!(owner.state.lock().await.task.is_none());
 }
 
-/// 在设备 open 尚未启动前取消不创建 cleanup owner，避免无意义地占住 session slot。
+/// Cancel before the device is opened. Do not create a cleanup owner to avoid unnecessarily occupying the session slot.
 ///
 /// @author kongweiguang
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! 使用真实 CliprdrClient 与会话文件调度验证协议。
+//! Use the real CliprdrClient and session file scheduling verification protocol.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@
 mod support;
 rdp_cliprdr_harness!();
 
-/// 本地目录通过真实格式列表登记，再按索引处理 SIZE 和带偏移的 RANGE。
+/// The local directory is registered using a list of actual formats, and then processed based on indexes for determining the SIZE and RANGE values with offsets.
 #[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_local_files_size_and_range() {
@@ -175,7 +175,7 @@ async fn rdp_cliprdr_protocol_local_files_size_and_range() {
     manager.shutdown().await.expect("worker shutdown");
 }
 
-/// 真正的 FormatListResponse 经过 backend 后才产生拖放输入；拒绝时不产生粘贴。
+/// The actual FormatListResponse object is processed by the backend before any drag-and-drop operations can occur. If the request is rejected, no paste operation will take place.
 #[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_drop_ack_and_fail() {
@@ -267,7 +267,7 @@ async fn rdp_cliprdr_protocol_drop_ack_and_fail() {
     manager.shutdown().await.expect("worker shutdown");
 }
 
-/// 非 Windows 平台未通告文件流能力时，本地文件复制与拖放应在入口立即失败，不扫描磁盘也不挂起等待通告。
+/// When non-Windows platforms do not support file stream functionality, local file copying and dragging operations should fail immediately upon initiation. The system will not scan the disk or wait for any notifications.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]

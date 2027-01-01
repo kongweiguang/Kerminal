@@ -1,4 +1,4 @@
-//! 三路实体合并、settings 本机字段保留与 host_groups 并集合并单元测试。
+//! Unit tests for three-way entity merge, settings local-field preservation, and host_groups union merge.
 //!
 //! @author kongweiguang
 
@@ -218,7 +218,7 @@ fn plan_diff_respects_scope_and_never_deletes_out_of_scope_remote_entities() {
         },
     );
 
-    // 本机关闭片段同步与本地主机同步：既不能删除远端片段，也不能误下载远端本地主机。
+    // With snippet sync and local-host sync disabled locally: remote snippets must not be deleted, and remote local hosts must not be downloaded by mistake.
     let scope = SyncScopeSettings {
         hosts_and_credentials: true,
         snippets_and_workflows: false,

@@ -1,4 +1,4 @@
-//! 在既有配置 CAS 上隔离插件节，状态文件单独置于插件数据目录。
+//! Isolate the plugin section on the existing CAS configuration. The status file should be placed in the separate plugin data directory.
 //! @author kongweiguang
 
 use std::collections::BTreeSet;
@@ -21,7 +21,7 @@ use super::ConfigurationStore;
 
 mod state;
 
-/// 只检查命名空间的结构和身份；实际字段由已安装清单的协议 schema 校验。
+/// Only the structure and identities of namespaces are checked; actual fields are verified based on the protocol schema defined in the installed inventory.
 pub(super) fn validate_namespaces(source: &str) -> AppResult<()> {
     let root: toml::Value =
         toml::from_str(source).map_err(|_| AppError::configuration_corrupt("插件设置"))?;
@@ -40,7 +40,7 @@ pub(super) fn validate_namespaces(source: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 解析当前插件节，不把其他插件的配置暴露给调用方。
+/// Parses the configuration of the current plugin section, ensuring that the settings of other plugins are not exposed to callers.
 fn decode(source: &str, plugin: &PluginId) -> AppResult<Option<Value>> {
     validate_namespaces(source)?;
     let root: toml::Value =
@@ -53,9 +53,9 @@ fn decode(source: &str, plugin: &PluginId) -> AppResult<Option<Value>> {
         .transpose()
 }
 
-/// 只读枚举 `settings.toml` 中 `[plugins.<id>]` 下所有合法且为表结构的插件身份。
+/// List all valid plugin identities under `[plugins.<id>]` in the read-only enumeration `settings.toml`. These plugins must conform to the table structure requirements.
 ///
-/// 供孤儿数据总览发现卸载后仅残留设置节（无 `plugins/data/<id>` 目录）的插件。
+/// After unmounting, only the plugins that have no `plugins/data/<id>` directory remain as residual settings.
 ///
 /// @author kongweiguang
 fn list_namespace_ids(source: &str) -> AppResult<BTreeSet<PluginId>> {
@@ -76,7 +76,7 @@ fn list_namespace_ids(source: &str) -> AppResult<BTreeSet<PluginId>> {
     Ok(ids)
 }
 
-/// 保留其它设置的原文和注释，仅替换目标插件整个表。
+/// Keep the original settings and comments intact. Only the entire table of the target plugin will be replaced.
 fn patch(
     source: Option<&str>,
     plugin: &PluginId,
@@ -120,7 +120,7 @@ fn patch(
     Ok(document.to_string())
 }
 
-/// 每次 I/O 前检查调用者的取消，不在持久提交之后伪装成已取消。
+/// Check the cancelation status of the caller before each I/O operation. Do not pretend that it has been canceled after persistent submission.
 fn ensure_active(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
         Err(AppError::cancelled("插件操作已取消"))
@@ -131,7 +131,7 @@ fn ensure_active(cancellation: &CancellationToken) -> AppResult<()> {
 
 #[async_trait]
 impl PluginSettingsRepository for ConfigurationStore {
-    /// 原文和 revision 来自同一个既有仓储，避免额外维护配置文件锁。
+    /// Both the original text and its revisions come from the same existing repository. This avoids the need for additional maintenance of configuration files.
     async fn load(
         &self,
         plugin: &PluginId,
@@ -152,7 +152,7 @@ impl PluginSettingsRepository for ConfigurationStore {
         }
     }
 
-    /// 双重 CAS 保证 patch 窗口中的外部修改也会产生冲突。
+    /// The dual CAS mechanism ensures that any external changes made in the patch window will also cause conflicts.
     async fn save(
         &self,
         plugin: &PluginId,
@@ -175,7 +175,7 @@ impl PluginSettingsRepository for ConfigurationStore {
             .await
     }
 
-    /// 无插件节时不创建文件；有节时只在 revision 未变化下提交删除。
+    /// No files are created when there are no plugins available; commits and deletions only occur when there are no changes to the revision.
     async fn delete(
         &self,
         plugin: &PluginId,
@@ -200,7 +200,7 @@ impl PluginSettingsRepository for ConfigurationStore {
             .map(Some)
     }
 
-    /// 只读扫描 `settings.toml` 中的 `[plugins.<id>]` 表键；文件尚未创建时返回空集合。
+    /// Read-only scan: retrieves the `[plugins.<id>]` key from `settings.toml`; returns an empty collection if the file has not been created yet.
     ///
     /// @author kongweiguang
     async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {

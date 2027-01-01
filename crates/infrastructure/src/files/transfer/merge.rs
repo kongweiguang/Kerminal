@@ -1,10 +1,10 @@
-//! 目录复制逐项合并决策；只替换同名文件，不删除目标目录独有内容。
+//! Per-item merge decisions for directory copies; only same-named files are replaced, and content unique to the target directory is never deleted.
 //!
 //! @author kongweiguang
 
 use kerminal_domain::files::FileEntryKind;
 
-/// 单个源项与目标项匹配后的最小提交动作，不含删除或整树替换选项。
+/// Minimal commit action after a source item is matched against a target item, with no delete or whole-tree replacement options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectoryMergeAction {
     CreateDirectory,
@@ -13,14 +13,14 @@ pub enum DirectoryMergeAction {
     ReplaceFile,
 }
 
-/// 文件类型冲突和不支持的源类型必须停止该项提交并保留已确认的其他结果。
+/// File type conflicts and unsupported source types must abort that item's commit while preserving other already-confirmed results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DirectoryMergeError {
     TargetTypeMismatch,
     UnsupportedSourceType,
 }
 
-/// 为一个源项选择目录合并动作；目标独有项不进入决策集合，因此不会被静默删除。
+/// Chooses the directory merge action for one source item; items unique to the target never enter the decision set, so they cannot be silently deleted.
 pub fn decide_directory_merge(
     source: FileEntryKind,
     destination: Option<FileEntryKind>,

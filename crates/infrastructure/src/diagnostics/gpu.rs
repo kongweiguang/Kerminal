@@ -1,4 +1,4 @@
-//! 本机 GPU 探测共享实现，供运行诊断与服务器资源页复用。
+//! This is a mechanism for sharing GPU detection capabilities, allowing for reuse during diagnostic processes and when accessing server resources.
 //!
 //! @author kongweiguang
 
@@ -22,14 +22,14 @@ const GPU_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 const GPU_PROBE_MAX_OUTPUT_BYTES: usize = 128 * 1024;
 
-/// 保留超时语义供资源页展示，同时兼容诊断契约较粗的 unavailable 分类。
+/// Retain the timeout semantics for display on resource pages, while being compatible with the more general "unavailable" classification used in diagnostic contracts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalGpuProbeFailure {
     Unavailable(DiagnosticUnavailableReason),
     TimedOut,
 }
 
-/// 已移除的通用诊断模块不再拥有此映射；GPU sysfs 仍保留原错误分类供调用方区分恢复方式。
+/// The removed general diagnostic module no longer has this mapping. The GPU sysfs interface still retains the original error categories, allowing callers to determine the appropriate recovery methods.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
@@ -44,7 +44,7 @@ pub(super) fn unavailable_for_io(error: io::Error) -> DiagnosticUnavailableReaso
     }
 }
 
-/// 让各消费者共用同一平台探测与命令执行路径，避免重复启动 GPU 工具或收集无关指标。
+/// Allows various consumers to share the same platform for detecting and executing commands, thereby avoiding the need to launch GPU tools repeatedly or collect irrelevant metrics.
 pub(crate) async fn probe_local_gpus(
     executor: &dyn OperationsCommandExecutor,
     cancellation: CancellationToken,
@@ -112,7 +112,7 @@ pub(crate) async fn probe_local_gpus(
 }
 
 #[cfg(target_os = "linux")]
-/// 通过 Linux DRM sysfs 识别显示设备；缺少厂商 CLI 时仍可保留设备身份。
+/// Devices are identified using the Linux DRM sysfs interface. Even when the manufacturer’s CLI is missing, the device identity can still be retained.
 fn probe_sysfs_gpus() -> Result<Vec<RuntimeGpuHealth>, DiagnosticUnavailableReason> {
     let drm_root = Path::new("/sys/class/drm");
     let mut gpus = Vec::new();
@@ -169,7 +169,7 @@ fn probe_sysfs_gpus() -> Result<Vec<RuntimeGpuHealth>, DiagnosticUnavailableReas
 }
 
 #[cfg(target_os = "windows")]
-/// 复用旧版只读 WMI 与性能计数器探测，不将其扩展成进程或存储全量诊断。
+/// Reuses the old version of WMI and performance counter monitoring mechanisms. Does not extend these capabilities to include full process or storage diagnostics.
 async fn probe_windows_gpus(
     executor: &dyn OperationsCommandExecutor,
     cancellation: CancellationToken,
@@ -236,7 +236,7 @@ $items | ConvertTo-Json -Compress
 }
 
 #[cfg(any(target_os = "windows", test))]
-/// 将 Windows WMI 与性能计数器合并的 JSON 映射为稳定 GPU 数据。
+/// Convert the JSON mapping that combines Windows WMI and performance counters into stable GPU data.
 pub(super) fn parse_windows_gpu_json(
     output: &[u8],
 ) -> Result<Vec<RuntimeGpuHealth>, DiagnosticUnavailableReason> {
@@ -272,7 +272,7 @@ pub(super) fn parse_windows_gpu_json(
 }
 
 #[cfg(target_os = "macos")]
-/// 使用系统报告读取 macOS 显示设备摘要，缺失信息保持为空。
+/// By using the system reports, we can retrieve the summary information of macOS display devices. Any missing data is represented as empty values.
 async fn probe_macos_gpus(
     executor: &dyn OperationsCommandExecutor,
     cancellation: CancellationToken,
@@ -288,8 +288,9 @@ async fn probe_macos_gpus(
 }
 
 #[cfg(any(target_os = "macos", test))]
-/// 解析 `system_profiler -json SPDisplaysDataType` 输出；同时兼容 Apple Silicon 的
-/// `spdisplays_vendor` / `spdisplays_vram_shared` 与独立显卡的 `sppci_vendor` / `spdisplays_vram`。
+/// Parsing `system_profiler -json SPDisplaysDataType` output; compatible with
+/// `spdisplays_vendor`/`spdisplays_vram_shared` when using Apple Silicon, as well as
+/// `sppci_vendor`/`spdisplays_vram` when using dedicated graphics cards.
 ///
 /// @author kongweiguang
 pub(super) fn parse_macos_gpu_json(
@@ -336,7 +337,7 @@ pub(super) fn parse_macos_gpu_json(
 }
 
 #[cfg(any(target_os = "macos", test))]
-/// 去除 `system_profiler` JSON 中的 `sppci_vendor_` / `spdisplays_vendor_` 内部前缀，返回可读厂商名。
+/// Remove the `sppci_vendor_`/`spdisplays_vendor_` prefixes from the `system_profiler` JSON format, so that the manufacturer names become readable.
 ///
 /// @author kongweiguang
 fn normalize_macos_gpu_vendor(raw: &str) -> String {
@@ -349,7 +350,7 @@ fn normalize_macos_gpu_vendor(raw: &str) -> String {
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-/// 通过共享运维执行器运行固定 argv，并交由其生命周期策略清理超时或取消的进程。
+/// Run fixed argv through the shared operation executor, and let its lifecycle policy handle processes that have timed out or been canceled.
 async fn run_bounded_command(
     executor: &dyn OperationsCommandExecutor,
     program: &str,
@@ -394,7 +395,7 @@ async fn run_bounded_command(
 }
 
 #[cfg(target_os = "linux")]
-/// 读取 sysfs 的短标识字段，缺失时留空而不记录设备路径。
+/// Read the short identifier field from the sysfs system. If this field is missing, leave it empty instead of recording the device path.
 fn read_trimmed(path: &Path) -> Option<String> {
     fs::read_to_string(path)
         .ok()
@@ -403,7 +404,7 @@ fn read_trimmed(path: &Path) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-/// 将 PCI vendor id 映射为稳定厂商名，未知厂商不猜测其品牌。
+/// Map PCI vendor IDs to stable vendor names. For unknown vendors, do not assign any default brands.
 fn vendor_name(vendor_id: &str) -> Option<&'static str> {
     match vendor_id.to_ascii_lowercase().as_str() {
         "0x1002" => Some("AMD"),
@@ -418,7 +419,7 @@ fn vendor_name(vendor_id: &str) -> Option<&'static str> {
 }
 
 #[cfg(target_os = "linux")]
-/// 过滤 NVIDIA 查询中的空值和 N/A 标记，保留不支持的度量为 None。
+/// Filter out empty values and markers indicating “N/A” from the NVIDIA query results. Only those metrics that are not supported should be retained, denoted as “None”.
 fn optional_command_text(value: &str) -> Option<String> {
     let value = value.trim();
     if value.is_empty() || value.eq_ignore_ascii_case("N/A") || value.eq_ignore_ascii_case("[N/A]")
@@ -429,7 +430,7 @@ fn optional_command_text(value: &str) -> Option<String> {
 }
 
 #[cfg(target_os = "linux")]
-/// 解析 NVIDIA CLI 的定长 CSV，延续诊断已有字段和计量单位。
+/// Parses fixed-length CSV formats using NVIDIA CLI, maintaining the ability to diagnose existing fields and units of measurement.
 pub(super) fn parse_nvidia_smi_gpus(output: &[u8]) -> Vec<RuntimeGpuHealth> {
     String::from_utf8_lossy(output)
         .lines()
@@ -438,7 +439,7 @@ pub(super) fn parse_nvidia_smi_gpus(output: &[u8]) -> Vec<RuntimeGpuHealth> {
 }
 
 #[cfg(target_os = "linux")]
-/// 把无标题 NVIDIA 查询结果行转换成摘要，保留 N/A 数值为未知。
+/// Convert the unlabeled NVIDIA query result rows into summaries. Values that are unknown will remain unmarked.
 fn parse_nvidia_smi_gpu_line(line: &str) -> Option<RuntimeGpuHealth> {
     let parts = line.split(',').map(str::trim).collect::<Vec<_>>();
     if parts.len() < 6 {
@@ -458,14 +459,14 @@ fn parse_nvidia_smi_gpu_line(line: &str) -> Option<RuntimeGpuHealth> {
 }
 
 #[cfg(target_os = "linux")]
-/// 解析真实有限浮点值，不支持的 NVIDIA 采样项继续保持未知。
+/// Parsing of real finite floating-point values is not supported. Any NVIDIA sampling items that cannot be processed will remain unknown.
 fn parse_optional_f32(value: &str) -> Option<f32> {
     let value = optional_command_text(value)?.parse::<f32>().ok()?;
     value.is_finite().then_some(value)
 }
 
 #[cfg(target_os = "linux")]
-/// 转换 MiB 文本为字节数；负数、非有限值和溢出均表示为未知。
+/// Convert MiB text into the number of bytes. Negative values, non-finite values, and overflow cases are represented as “unknown”.
 fn parse_mib_to_bytes(value: &str) -> Option<u64> {
     let mib = optional_command_text(value)?.parse::<f64>().ok()?;
     if !mib.is_finite() || mib < 0.0 {
@@ -476,8 +477,9 @@ fn parse_mib_to_bytes(value: &str) -> Option<u64> {
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos", test))]
-/// 只接受平台 JSON 中的非空字符串字段，防止错误类型混入设备名称。
-/// Linux GPU 探测不消费 JSON；测试构建仍保留 Windows/macOS 解析路径。
+/// Only non-empty string fields in the JSON format are accepted. This ensures that incorrect data
+/// is not mixed into the device names. The Linux GPU detection mechanism does not process JSON data
+/// at all. However, the test build still supports parsing paths for Windows/macOS systems.
 fn json_string(value: &serde_json::Value, key: &str) -> Option<String> {
     value
         .get(key)
@@ -488,7 +490,7 @@ fn json_string(value: &serde_json::Value, key: &str) -> Option<String> {
 }
 
 #[cfg(any(target_os = "windows", test))]
-/// 同时接受 WMI 的 JSON 整数和 PowerShell 序列化数字文本。
+/// It can simultaneously handle JSON formatted integer values from WMI, as well as PowerShell serialized numerical data.
 fn json_u64(value: &serde_json::Value, key: &str) -> Option<u64> {
     let value = value.get(key)?;
     if let Some(value) = value.as_u64() {
@@ -501,7 +503,7 @@ fn json_u64(value: &serde_json::Value, key: &str) -> Option<u64> {
 }
 
 #[cfg(any(target_os = "windows", test))]
-/// 只接受有限 GPU 百分比数值，防止 JSON 非法浮点进入响应。
+/// Only a limited percentage of GPUs are allowed, to prevent invalid floating-point numbers from being processed in the response.
 fn json_f32(value: &serde_json::Value, key: &str) -> Option<f32> {
     let value = value.get(key)?;
     let parsed = value
@@ -512,7 +514,7 @@ fn json_f32(value: &serde_json::Value, key: &str) -> Option<f32> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-/// 解析系统报告中的整数或常见 MB/GB 文本；单位不明时不输出容量。
+/// Parse integers or common unit sizes like MB/GB mentioned in system reports. Do not display capacity values if the unit is unclear.
 fn value_to_bytes(value: &serde_json::Value) -> Option<u64> {
     if let Some(value) = value.as_u64() {
         return Some(value);

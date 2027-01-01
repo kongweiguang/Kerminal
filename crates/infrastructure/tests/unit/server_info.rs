@@ -1,4 +1,4 @@
-//! Linux 进程投影保留总进程数与正在运行数的独立语义。
+//! In Linux, the concept of “projection of process numbers” maintains separate meanings for the total number of processes and the number of processes that are actually running.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use super::*;
 use kerminal_application::diagnostics::{DiagnosticUnavailableReason, RuntimeGpuHealth};
 use kerminal_domain::operations::{NetworkCounterSnapshot, ServerInfoProbeFailure};
 
-/// 本机一次性采集薄封装（测试专用，驱动两阶段 `LocalSystemSampler`）。
+/// This device supports one-time collection of thinly packaged data (for testing purposes only. The driver process is divided into two stages: `LocalSystemSampler`).
 ///
 /// @author kongweiguang
 fn collect_local_snapshot_with(
@@ -34,7 +34,7 @@ fn collect_local_snapshot_with(
     }
 }
 
-/// 便捷单次采样封装，复用持久采样器的两阶段测试驱动。
+/// Convenient single-sample packaging, utilizing a two-stage testing approach for reusable samplers.
 ///
 /// @author kongweiguang
 fn collect_local_snapshot(tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot> {
@@ -42,7 +42,7 @@ fn collect_local_snapshot(tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot>
     collect_local_snapshot_with(&mut sampler, tier)
 }
 
-/// 本机 uptime 只属于 Fast/Full 采样，避免 Slow/Static 单独请求伪装成新鲜 Fast 值。
+/// The uptime data for this machine is only available for Fast/Full sampling purposes. Avoid using Slow/Static sampling methods to obtain fresh Fast values.
 ///
 /// @author kongweiguang
 #[test]
@@ -57,7 +57,7 @@ fn local_uptime_is_present_only_in_fast_tiers() {
     }
 }
 
-/// 固定 CSV 字段恢复 NVIDIA 指标，N/A 保持未知而不是变成数值零。
+/// Fixed CSV fields are used to restore NVIDIA metrics. All other values remain unknown, without being set to zero.
 #[test]
 fn nvidia_smi_csv_preserves_optional_metrics() {
     let gpus =
@@ -76,7 +76,7 @@ fn nvidia_smi_csv_preserves_optional_metrics() {
     assert!(partial[0].utilization_percent.is_none());
 }
 
-/// lspci 回退只提供识别到的设备名称，不伪造运行中利用率或温度。
+/// The fallback only provides the names of devices that are identified, without fabricating actual utilization or temperature data.
 #[test]
 fn lspci_fallback_reports_device_identity_only() {
     let gpus = parse_lspci_gpus(
@@ -96,7 +96,7 @@ fn lspci_fallback_reports_device_identity_only() {
     assert!(gpus[0].utilization_percent.is_none());
 }
 
-/// Ascend 多行设备输出会把健康、chip/bus、AI Core 与 HBM 映射到同一设备。
+/// In the Ascend multi-row device configuration, components such as health status, chip/bus resources, AI Core, and HBM are all mapped to the same device.
 #[test]
 fn npu_smi_info_parses_device_and_chip_rows() {
     let output =
@@ -116,7 +116,7 @@ fn npu_smi_info_parses_device_and_chip_rows() {
     assert_eq!(npus[0].temperature_celsius, Some(44.0));
 }
 
-/// 探针退出类型只投影稳定原因，不把远端错误输出带进 UI。
+/// The probe exit type only displays the reasons for stability issues, without including any output related to remote errors in the UI.
 #[test]
 fn optional_probe_failure_is_classified_without_raw_output() {
     assert_eq!(
@@ -129,7 +129,7 @@ fn optional_probe_failure_is_classified_without_raw_output() {
     );
 }
 
-/// 本机 GPU 复用诊断字段时保留已知指标，未知功耗保持 None。
+/// When the GPU of this device is used for diagnostic purposes, known metrics will be retained; unknown power consumption values will remain as “None”.
 #[test]
 fn local_gpu_projection_preserves_only_measured_values() {
     let snapshots = runtime_gpus_to_snapshots(vec![RuntimeGpuHealth {
@@ -151,7 +151,7 @@ fn local_gpu_projection_preserves_only_measured_values() {
     assert_eq!(snapshots[0].power_watts, None);
 }
 
-/// GPU 不可用原因使用固定分类，防止本机探针文本进入运行态结果。
+/// The reason for the unavailable GPU is a fixed classification, to prevent local probe data from being included in the running state results.
 #[test]
 fn local_gpu_failure_maps_to_stable_probe_status() {
     assert_eq!(
@@ -172,7 +172,7 @@ fn local_gpu_failure_maps_to_stable_probe_status() {
     );
 }
 
-/// ps 的 R/R+ 才计入运行数，sleeping 和 stopped 进程仍计入总数。
+/// Only those processes with values of R/R+ are counted in the total number of running processes. Processes that are in the sleeping or stopped state are still included in the total count.
 #[test]
 fn linux_process_summary_counts_running_state_separately() {
     let output = "101 R 1.5 2.0 64 bash\n102 S 0.0 0.5 32 sshd: worker\n103 R+ 3.0 1.0 16 top\n104 T 0.0 0.1 8 stopped\ninvalid row\n";
@@ -213,7 +213,7 @@ fn linux_uptime_parser_keeps_invalid_samples_unknown() {
     assert_eq!(parse_linux_uptime("not-uptime"), None);
 }
 
-/// meminfo 的 Cached 原样换算字节；旧内核没有该行时维持未知且不影响必需字段。
+/// The Cached version of meminfo is converted to bytes as is. If the old kernel does not contain this field, it is left as unknown, without affecting the essential fields.
 ///
 /// @author kongweiguang
 #[test]
@@ -231,7 +231,7 @@ fn linux_memory_parser_keeps_cached_optional() {
     assert_eq!(legacy.available_bytes, Some(512 * 1024));
 }
 
-/// 合并脚本分段解析应兼容 LF/CRLF、忽略标记前噪音并保留各段内容与退出码。
+/// The merged script parsing should be compatible with LF/CRLF formats. Noise in front of the delimiters should be ignored, and the content of each segment along with the exit code should be retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -271,7 +271,7 @@ fn script_sections_parser_splits_crlf_and_lf_without_bleeding() {
     );
 }
 
-/// 合并脚本构造必须遵守零 sleep 差分、轻量 cpuinfo 与硬件负缓存跳过计划。
+/// The construction of the merge script must adhere to several principles: zero sleep intervals, minimal use of CPU resources, and avoidance of unnecessary caching operations.
 ///
 /// @author kongweiguang
 #[test]
@@ -319,7 +319,7 @@ fn linux_probe_script_respects_inline_delta_and_device_plan() {
     assert!(!cached_slow.contains("npu-smi"));
 }
 
-/// 跨帧 CPU tick 差分能算出总使用率与各核使用率，并准确识别重启导致的 tick 倒退。
+/// By calculating the difference in CPU usage between frames, it’s possible to determine the overall utilization and the usage of each core. This method also allows for accurate identification of any delays caused by restarts.
 ///
 /// @author kongweiguang
 #[test]
@@ -349,7 +349,7 @@ fn cpu_delta_computes_aggregate_and_per_core_and_detects_regression() {
     assert!(cpu_counters_regressed(&current, &rebooted));
 }
 
-/// 首帧网络速率仅在 `/proc/uptime` 差值形成合理有限窗口时推导，异常窗口保持 None。
+/// The network rate for the first frame is only calculated when there is a reasonable and finite window between the two values. In cases of abnormal windows, None is used instead.
 ///
 /// @author kongweiguang
 #[test]
@@ -373,7 +373,7 @@ fn first_frame_network_rate_uses_uptime_delta_and_rejects_invalid_window() {
     assert!(unknown[0].tx_bytes_per_second.is_none());
 }
 
-/// 负探针缓存只记忆确定的 NotFound(127)，绝不把 PermissionDenied/TimedOut 固化进负缓存。
+/// The negative probe cache only remembers the definite NotFound (127) and never stores PermissionDenied/TimedOut in the negative cache.
 ///
 /// @author kongweiguang
 #[test]
@@ -412,7 +412,7 @@ fn device_probe_cache_skips_not_found_and_does_not_cache_permission_or_timeout()
             probe_npu: false,
         }
     );
-    // 命中负缓存跳过脚本探测后，状态仍保持 Unavailable(NotFound) 契约。
+    // After the script detection is skipped due to the negative cache hit, the status remains Unavailable (NotFound). Contract.
     let cached_parsed = parse_script_device_probes(&HashMap::new(), next_plan);
     assert_eq!(
         cached_parsed.gpu_status,
@@ -427,7 +427,7 @@ fn device_probe_cache_skips_not_found_and_does_not_cache_permission_or_timeout()
         ))
     );
 
-    // 权限拒绝与超时不能被写入负缓存，确保下次刷新可重试恢复。
+    // Permission denied and timeout conditions cannot be written to the negative cache. Ensure that the next refresh attempt will succeed.
     let target_perm = ServerInfoTarget::Ssh {
         host_id: HostId::new(),
     };
@@ -456,7 +456,7 @@ fn device_probe_cache_skips_not_found_and_does_not_cache_permission_or_timeout()
     assert!(retry_plan.probe_npu);
 }
 
-/// 持久本机采样器在第二次 Fast 采样时直接差分 CPU，不再额外 sleep 200ms。
+/// The persistent local sampler directly measures the CPU usage during the second Fast sampling session, without any additional 200ms sleep periods.
 ///
 /// @author kongweiguang
 #[test]
@@ -477,7 +477,7 @@ fn local_sampler_reuses_cpu_baseline_without_sleeping_on_second_fast_sample() {
     );
 }
 
-/// 复用监控连接失效时只对传输层断开透明重建一次；认证失败、超时与远端退出码不得二次重撞。
+/// When the reused monitoring connection fails, only one transparent reconstruction is performed for the transport layer. Authentication failures, timeouts, and remote exit codes should not cause duplicate occurrences.
 ///
 /// @author kongweiguang
 #[test]

@@ -1,4 +1,4 @@
-//! 外部插件安装状态、启动快照与进程基础设施。
+//! The status of external plugins, as well as the startup of snapshots and process infrastructure.
 //! @author kongweiguang
 
 pub mod boot;

@@ -1,10 +1,10 @@
-//! 会话注册表、ID 墓碑预留、打开/附着编排与自动重连监督。
+//! Session registry, ID tombstone reservation, open/attach scheduling, and automatic reconnection monitoring.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 桌面、MCP、Agent 和运维操作共享的唯一 SessionService 实例。
+/// It represents the unique SessionService instance shared among desktop applications, MCPs, agents, and operations tasks.
 #[derive(Clone)]
 pub struct SessionManager {
     pub(super) factory: Arc<dyn SessionTransportFactory>,
@@ -29,7 +29,7 @@ pub struct SessionManager {
     pub(super) host_signals: broadcast::Sender<TerminalHostSignal>,
 }
 
-/// live、creating、pending-cleanup 与已发布 ID 墓碑必须在同一短临界区内维护。
+/// Live IDs, those in the creating state, those pending cleanup, and already published ID tombs must all be managed within the same short critical region.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -37,11 +37,11 @@ pub(super) struct SessionRegistry {
     pub(super) live: HashMap<SessionId, Arc<ManagedSession>>,
     pub(super) creating: HashSet<SessionId>,
     pub(super) pending_cleanup: HashSet<SessionId>,
-    /// 一旦发布就不复用 ID，避免旧 binding 与同 owner 的新会话发生 ABA。
+    /// Once a session is released, the ID will not be reused. This helps prevent ABA situations where an old binding conflicts with a new session belonging to the same owner.
     pub(super) published_ids: HashSet<SessionId>,
 }
 
-/// 由 manager-owned 创建任务持有；发布成功或清理 owner 接管前不可释放 ID。
+/// The task is held by the manager who created it. The ID cannot be released until the task is successfully published or the owner takes over.
 ///
 /// @author kongweiguang
 pub(super) struct SessionIdReservation {
@@ -51,7 +51,7 @@ pub(super) struct SessionIdReservation {
 }
 
 impl SessionIdReservation {
-    /// 在同一 registry 锁下把创建 reservation 原子转换为唯一 live owner，并留下永久墓碑。
+    /// Under the same registry lock, atomically converts the creation reservation into the unique live owner and leaves a permanent tombstone.
     ///
     /// @author kongweiguang
     pub(super) fn publish(&self, session: Arc<ManagedSession>) -> AppResult<()> {
@@ -75,7 +75,7 @@ impl SessionIdReservation {
 }
 
 impl Drop for SessionIdReservation {
-    /// future 失败或取消时释放创建标记；待清理 owner 通过 Arc 延长本 guard 生命周期。
+    /// When the future fails or cancels, the creation marker will be released. The owner who needs to be cleaned up can extend the lifecycle of this guard using Arc.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -89,7 +89,7 @@ impl Drop for SessionIdReservation {
     }
 }
 
-/// 保留 runtime 与调用方两种取消来源；拥有或借用同一对 token，不创建子 token 或合并取消语义。
+/// Retain both runtime and caller-based cancellation sources; if the same pair of tokens is owned or borrowed, no sub-tokens are created, and cancellation semantics are not merged.
 ///
 /// @author kongweiguang
 pub(super) struct SessionOpenCancellation<T> {
@@ -97,7 +97,7 @@ pub(super) struct SessionOpenCancellation<T> {
     pub(super) caller: T,
 }
 
-/// 一次 transport open 的 session 身份、清理资源与取消源保持同一所有权包络。
+/// The identity of the canceled transport open session, resource cleanup, and cancellation source remain within the same ownership envelope.
 ///
 /// @author kongweiguang
 pub(super) struct SessionOpenContext {
@@ -108,7 +108,7 @@ pub(super) struct SessionOpenContext {
 }
 
 impl SessionManager {
-    /// 注入 transport provider、应用 runtime 和明确的资源预算；可直接包装为 `Arc<dyn SessionService>`。
+    /// Injects the transport provider, application runtime and explicit resource budget; can be wrapped directly as `Arc<dyn SessionService>`.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -142,7 +142,7 @@ impl SessionManager {
         }
     }
 
-    /// 注入有界原始输出 recorder；VT reader 只尝试入队，不等待日志磁盘写入。
+    /// The output stream is injected into a bounded recorder. The VT reader only attempts to add data to the queue, without waiting for the log data to be written to disk.
     ///
     /// @author kongweiguang
     pub fn with_output_recorder(mut self, recorder: Arc<dyn SessionOutputRecorder>) -> Self {
@@ -150,7 +150,7 @@ impl SessionManager {
         self
     }
 
-    /// 通过 factory 建立 transport，再由统一 attach 路径登记和启动 reader task。
+    /// Create a transport through the factory mechanism, and then use a unified approach to register the attachment path and initiate the reader task.
     ///
     /// @author kongweiguang
     pub async fn create(&self, request: CreateSessionRequest) -> AppResult<SessionInfo> {
@@ -158,7 +158,7 @@ impl SessionManager {
             .await
     }
 
-    /// 将调用方取消与 manager shutdown 合并为本次创建的 token，并保证未发布资源被关闭。
+    /// Combine the caller's cancel operation with the manager shutdown into the newly created token, ensuring that any unpublished resources are closed properly.
     ///
     /// @author kongweiguang
     pub async fn create_cancellable(
@@ -170,7 +170,7 @@ impl SessionManager {
             .await
     }
 
-    /// 仅供内部恢复事务使用；显式 ID 与自动 ID 共享同一 live/creating/cleanup reservation gate。
+    /// For internal recovery transactions only; explicit and automatic IDs share the same live/creating/cleanup reservation gate.
     ///
     /// @author kongweiguang
     pub async fn create_with_session_id(
@@ -188,10 +188,13 @@ impl SessionManager {
         .await
     }
 
-    /// 把单次 provider 与创建流程交给 manager-owned task，调用方取消或 drop 时仍保留清理 owner。
+    /// Hands the one-shot provider plus creation flow to a manager-owned task so the cleanup owner is retained even if the caller cancels or drops.
     ///
-    /// 创建前先取得容量 permit，且在生命周期读门禁内登记任务；shutdown 写门禁通过后不会再有新任务越过扫描。
-    /// 未确认的发布结果仍按原顺序关闭，保留 manager 对迟到 transport 的清理所有权。
+    /// The system obtains the necessary permissions before creating tasks, and registers these
+    /// tasks within the specified lifecycle gates. Once the “shutdown” gate is passed, no new tasks
+    /// can proceed beyond these gates during the scanning process. Unconfirmed release results
+    /// continue to be executed in their original order, allowing the system to still take care of
+    /// any late-transmitted tasks.
     ///
     /// @author kongweiguang
     pub async fn create_with_transport_factory(
@@ -204,7 +207,7 @@ impl SessionManager {
             .await
     }
 
-    /// 在 manager-owned task 启动前预留目标 ID；同一门禁也拒绝成功发布过的 ID。
+    /// Reserve the target ID before the manager-owned task is initiated; the same gate will also reject IDs that have already been successfully published.
     ///
     /// @author kongweiguang
     pub(super) async fn create_with_transport_factory_and_id(
@@ -323,7 +326,7 @@ impl SessionManager {
         }
     }
 
-    /// 检查 live、creating 与 pending cleanup 并一次登记 ID；锁不跨越 provider 或异步调用。
+    /// Checks live, creating and pending cleanup then registers the ID in one pass; the lock never spans provider or async calls.
     ///
     /// @author kongweiguang
     pub(super) fn reserve_session_id(
@@ -349,7 +352,7 @@ impl SessionManager {
         }))
     }
 
-    /// 在 manager-owned task 中传递同一 open context，并把首帧 palette 一起送到 attach，避免拆散 ID、permit 与取消/清理 owner。
+    /// Passes the same open context through the manager-owned task and delivers the first-frame palette to attach together, avoiding splitting ID, permit and cancel/cleanup ownership.
     ///
     /// @author kongweiguang
     pub(super) async fn create_with_permit(
@@ -385,8 +388,8 @@ impl SessionManager {
         result
     }
 
-    /// 在关闭门禁与容量 permit 已确认后接入 transport，并原子地把 context reservation 转成 live；
-    /// engine 在 reader 启动前应用首帧 palette；若内部上下文缺少必需 owner，则先清理已打开的 transport。
+    /// Attaches the transport after the close gate and capacity permit are confirmed, atomically converting the context reservation to live;
+    /// The engine applies the first-frame palette before the reader starts; if the internal context lacks a required owner, the already-opened transport is cleaned up first.
     ///
     /// @author kongweiguang
     pub(super) async fn attach_with_permit(
@@ -641,7 +644,7 @@ impl SessionManager {
                 .cleanup_unpublished_session(session, error, Some(reservation))
                 .await);
         }
-        // 只有 session 已正式发布才登记对应的 transport；失败路径仍由原控制句柄回收。
+        // Only when the session is officially released will the corresponding transport be registered; in case of failure, the original control handle will still be reclaimed.
         let shell_generation = session.shell_integration.lock().await.session_generation;
         transport
             .control
@@ -650,7 +653,7 @@ impl SessionManager {
         Ok(session.state.lock().await.info.clone())
     }
 
-    /// 仅在短生命周期门禁内登记正在创建的操作，让 shutdown 可以随后取消并等待它们收尾。
+    /// Only the operations being created are registered within the short lifecycle of the gate, allowing the shutdown to be canceled later and waiting for them to complete their cleanup.
     ///
     /// @author kongweiguang
     pub(super) async fn register_pending_creation(
@@ -674,7 +677,7 @@ impl SessionManager {
         })
     }
 
-    /// 保留 caller 优先的取消判定；open context 让清理 owner 与 ID/permit 同步转移。
+    /// Keeps caller-first cancellation semantics; the open context lets the cleanup owner transfer in sync with ID/permit.
     ///
     /// @author kongweiguang
     pub(super) async fn open_transport_cancellable(
@@ -767,7 +770,7 @@ impl SessionManager {
         }
     }
 
-    /// 以 Notify 避免轮询，在统一 shutdown deadline 内等待已登记的创建流程释放资源。
+    /// Use Notify to avoid polling, and wait within the unified shutdown deadline for registered creation processes to release resources.
     ///
     /// @author kongweiguang
     pub(super) async fn wait_for_pending_creates(&self, deadline: Instant) -> bool {
@@ -782,7 +785,7 @@ impl SessionManager {
         }
     }
 
-    /// 查询显式 ID 并只在短 registry 临界区克隆 handle，后续异步操作不占用注册锁。
+    /// Query the explicit ID and clone the handle only during the short registry critical section. Subsequent asynchronous operations do not occupy the registration lock.
     ///
     /// @author kongweiguang
     pub(super) async fn session(&self, session_id: &SessionId) -> AppResult<Arc<ManagedSession>> {
@@ -795,7 +798,7 @@ impl SessionManager {
             .ok_or_else(|| AppError::not_found("终端会话不存在"))
     }
 
-    /// 使用桌面组合根提供的绝对 deadline 收拢所有 transport 与日志 writer。
+    /// Use the absolute deadline provided by the desktop combination root to complete the integration of all transport and log writers.
     ///
     /// @author kongweiguang
     pub async fn close_all_until(&self, deadline: Instant) -> AppResult<()> {

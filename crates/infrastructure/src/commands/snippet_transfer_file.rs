@@ -1,4 +1,4 @@
-//! 用户片段传输文件的有界读取与原子导出实现。
+//! Bounded read and atomic export implementation for user snippet transfer files.
 //!
 //! @author kongweiguang
 
@@ -20,13 +20,13 @@ use uuid::Uuid;
 
 use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
-/// 片段 JSON 文件不会保存在配置根中，路径只来自用户明确选择的系统文件对话框。
+/// Snippet JSON files are never stored in the config root; paths only come from the system file dialog explicitly chosen by the user.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemSnippetTransferFileAdapter;
 
 #[async_trait]
 impl SnippetTransferFilePort for SystemSnippetTransferFileAdapter {
-    /// 将磁盘读取放入 Tokio 阻塞池，并在每次分块读取时响应协作取消。
+    /// Move disk reads into the Tokio blocking pool and respond to cooperative cancellation on each chunked read.
     async fn read_import_file(
         &self,
         path: PathBuf,
@@ -45,7 +45,7 @@ impl SnippetTransferFilePort for SystemSnippetTransferFileAdapter {
         })?
     }
 
-    /// 在目标同目录写入 staging 并原子替换；提交未知或 worker 失去回执时不当作可重试失败。
+    /// Write staging in the target's directory and atomically replace; unknown commits or lost worker receipts are not treated as retryable failures.
     ///
     /// @author kongweiguang
     async fn write_export_file(
@@ -66,14 +66,14 @@ impl SnippetTransferFilePort for SystemSnippetTransferFileAdapter {
     }
 }
 
-/// 阻塞写入 worker 可能在原子替换后丢失回执，因此把 JoinError 保留为未知提交。
+/// The blocking write worker may lose its receipt after the atomic replace, so JoinError is preserved as an unknown commit.
 ///
 /// @author kongweiguang
 fn export_worker_join_error(source: tokio::task::JoinError) -> AppError {
     AppError::outcome_unknown_with_source("片段导出结果未知，请检查所选文件后再决定下一步", source)
 }
 
-/// 只接受普通 UTF-8 文件，并通过分块上限和取消检查防止读取任意大内容。
+/// Only accept regular UTF-8 files, with chunk limits and cancellation checks preventing reads of arbitrarily large content.
 fn read_import_file_blocking(
     path: &Path,
     max_bytes: usize,
@@ -114,7 +114,7 @@ fn read_import_file_blocking(
     String::from_utf8(bytes).map_err(|_| AppError::invalid("片段导入文件不是有效 UTF-8 文本"))
 }
 
-/// 将选中路径规范为现有父目录中的文件项，并选择不覆盖或原子替换提交策略。
+/// Normalize the chosen path into a file item within an existing parent directory, choosing either no-overwrite or atomic-replace commit strategy.
 fn export_destination(path: &Path) -> AppResult<(PathBuf, CommitMode)> {
     if path.as_os_str().is_empty() {
         return Err(AppError::invalid("片段导出文件路径无效"));
@@ -159,7 +159,7 @@ fn export_destination(path: &Path) -> AppResult<(PathBuf, CommitMode)> {
     Ok((destination, mode))
 }
 
-/// staging 与目标位于同一目录，确保提交可原子完成且取消不会留下半份 JSON。
+/// Staging lives in the same directory as the target, ensuring commits are atomic and cancellation never leaves half a JSON file.
 ///
 /// @author kongweiguang
 fn write_export_file_blocking(
@@ -217,7 +217,7 @@ fn write_export_file_blocking(
     }
 }
 
-/// 精确读回确认后才清理残留 staging；无法确认时保留尚存副本供后续人工检查。
+/// Clean up leftover staging only after exact read-back confirmation; when unconfirmable, keep the surviving copy for later manual inspection.
 ///
 /// @author kongweiguang
 fn reconcile_unknown_export_commit(
@@ -239,7 +239,7 @@ fn reconcile_unknown_export_commit(
     }
 }
 
-/// 创建唯一 staging 文件，保留系统默认权限并避免覆盖已有用户文件。
+/// Create a unique staging file, keeping system default permissions and never overwriting existing user files.
 fn create_staging_file(parent: &Path) -> AppResult<(PathBuf, File)> {
     for _ in 0..8 {
         let staging = parent.join(format!(
@@ -264,7 +264,7 @@ fn create_staging_file(parent: &Path) -> AppResult<(PathBuf, File)> {
     Err(AppError::infrastructure("无法分配唯一片段导出暂存文件"))
 }
 
-/// 只有普通目标的字节与导出正文完全一致时，才将未知提交收敛为可证明成功。
+/// Only when a regular target's bytes exactly match the export body is an unknown commit resolved into provable success.
 fn file_matches(path: &Path, expected: &[u8], max_bytes: usize) -> bool {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return false;

@@ -1,4 +1,4 @@
-//! 首次配置目录初始化与离线校验契约回归测试（不再托管 `.gitignore`）。
+//! The initial configuration of the directory and offline verification of the contract regression testing were performed for the first time (no longer managed by `.gitignore`).
 //!
 //! @author kongweiguang
 
@@ -34,7 +34,7 @@ impl Drop for TemporaryConfigRoot {
     }
 }
 
-/// 首次初始化不再创建或修改 `.gitignore`，但离线全范围校验必须直接通过且不自动生成密钥。
+/// During the initial initialization, `.gitignore` will not be created or modified. However, the offline full-checking process must be performed directly, without automatically generating any keys.
 #[test]
 fn fresh_initialization_does_not_manage_gitignore_and_passes_offline_validation() {
     let temp = TemporaryConfigRoot::new();
@@ -57,7 +57,7 @@ fn fresh_initialization_does_not_manage_gitignore_and_passes_offline_validation(
     assert_eq!(report.error_count, 0);
 }
 
-/// 损坏业务配置启动时保持原文并进入只读恢复态，不覆盖用户文件。
+/// When the system fails to start due to damaged configuration files, the original settings will be retained, and the system will enter a read-only recovery mode. User files will not be overwritten during this process.
 #[test]
 fn corrupt_settings_enters_readonly_recovery_without_overwriting_source() {
     let temp = TemporaryConfigRoot::new();

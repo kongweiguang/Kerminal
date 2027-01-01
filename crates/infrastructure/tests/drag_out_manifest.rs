@@ -1,4 +1,4 @@
-//! 虚拟文件清单对真实本机副本和受控远端目录的契约测试。
+//! Contract tests of the virtual file manifest against real local copies and controlled remote directories.
 //!
 //! @author kongweiguang
 
@@ -37,12 +37,12 @@ struct FixtureProvider {
 
 #[async_trait]
 impl FileAccessProvider for FixtureProvider {
-    /// 只接受本测试构造的远端端点，避免影响真实本机暂存校验。
+    /// Only accepts the remote endpoints constructed by this test, avoiding interference with real local staging validation.
     fn supports(&self, endpoint: &FileEndpoint) -> bool {
         matches!(endpoint, FileEndpoint::Remote { .. })
     }
 
-    /// 返回精确受控的目录响应，以验证异常条目和响应身份不会被默默忽略。
+    /// Returns precisely controlled directory responses to verify that anomalous entries and response identities are never silently ignored.
     async fn list_directory(
         &self,
         cancellation: CancellationToken,
@@ -58,7 +58,7 @@ impl FileAccessProvider for FixtureProvider {
             .ok_or_else(|| AppError::not_found("fixture directory missing"))
     }
 
-    /// 清单不应读取文件正文，误调用时立即失败而不是构造伪内容。
+    /// The manifest must never read file contents; a mistaken call fails immediately instead of fabricating content.
     async fn preview_file(
         &self,
         _: CancellationToken,
@@ -68,7 +68,7 @@ impl FileAccessProvider for FixtureProvider {
         Err(AppError::unsupported("fixture preview is unavailable"))
     }
 
-    /// 文件正文不参与清单枚举，避免测试替身掩盖错误调用。
+    /// File contents do not participate in manifest enumeration, so the test double cannot mask erroneous calls.
     async fn read_text_file(
         &self,
         _: CancellationToken,
@@ -78,7 +78,7 @@ impl FileAccessProvider for FixtureProvider {
         Err(AppError::unsupported("fixture read is unavailable"))
     }
 
-    /// 清单是只读用例，测试替身拒绝所有写入。
+    /// The manifest is a read-only use case; the test double rejects all writes.
     async fn write_text_file(
         &self,
         _: CancellationToken,
@@ -87,12 +87,12 @@ impl FileAccessProvider for FixtureProvider {
         Err(AppError::unsupported("fixture write is unavailable"))
     }
 
-    /// 清单无权新建源目录。
+    /// The manifest has no right to create source directories.
     async fn create_directory(&self, _: CancellationToken, _: FileEndpoint) -> AppResult<()> {
         Err(AppError::unsupported("fixture create is unavailable"))
     }
 
-    /// 清单无权修改源条目名称。
+    /// The manifest has no right to rename source entries.
     async fn rename(
         &self,
         _: CancellationToken,
@@ -102,12 +102,12 @@ impl FileAccessProvider for FixtureProvider {
         Err(AppError::unsupported("fixture rename is unavailable"))
     }
 
-    /// 清单无权修改源文件权限。
+    /// The manifest has no right to modify source file permissions.
     async fn chmod(&self, _: CancellationToken, _: FileEndpoint, _: u32) -> AppResult<()> {
         Err(AppError::unsupported("fixture chmod is unavailable"))
     }
 
-    /// 清单无权删除源条目。
+    /// The manifest has no right to delete source entries.
     async fn delete(
         &self,
         _: CancellationToken,
@@ -118,14 +118,14 @@ impl FileAccessProvider for FixtureProvider {
     }
 }
 
-/// 混合真实本机端口和确定的远端替身，书签根限定在测试临时目录。
+/// Mixes real local ports with a deterministic remote double; the bookmark root is confined to the test temp directory.
 ///
 /// @author kongweiguang
 fn service(root: &Path, listings: Vec<(FileEndpoint, DirectoryListing)>) -> FileService {
     service_with_counter(root, listings, Arc::new(AtomicUsize::new(0)))
 }
 
-/// 测试可观察目录读取次数，以验证同一次多选复用已有远端响应。
+/// The test observes directory read counts to verify that a multi-selection within one batch reuses existing remote responses.
 ///
 /// @author kongweiguang
 fn service_with_counter(
@@ -146,7 +146,7 @@ fn service_with_counter(
     .expect("fixture providers have disjoint endpoints")
 }
 
-/// 同目录多选只读取一次父目录，但每个选项仍使用完整端点和名称核对。
+/// Multi-selection within the same directory reads the parent only once, but every entry is still checked with the full endpoint and name.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -172,7 +172,7 @@ async fn selected_roots_share_one_parent_directory_read() -> AppResult<()> {
     Ok(())
 }
 
-/// 固定逻辑主机身份，测试 endpoint 的完整路径匹配而不连接 SSH。
+/// Uses a fixed logical host identity to test exact endpoint path matching without connecting over SSH.
 ///
 /// @author kongweiguang
 fn remote(path: &str) -> FileEndpoint {
@@ -183,7 +183,7 @@ fn remote(path: &str) -> FileEndpoint {
     .expect("valid remote path")
 }
 
-/// 构造只含清单关注字段的条目，其 endpoint 可被测试故意改成恶意结果。
+/// Builds entries containing only the fields the manifest cares about; the test can deliberately corrupt their endpoint into a malicious result.
 ///
 /// @author kongweiguang
 fn entry(path: &str, name: &str, kind: FileEntryKind, size: Option<u64>) -> FileEntry {
@@ -199,7 +199,7 @@ fn entry(path: &str, name: &str, kind: FileEntryKind, size: Option<u64>) -> File
     }
 }
 
-/// 目录身份独立于键，便于验证 provider 返回错误目录时被拒绝。
+/// Directory identity is independent of the key, making it easy to verify rejection when the provider returns the wrong directory.
 ///
 /// @author kongweiguang
 fn listing(path: &str, entries: Vec<FileEntry>) -> (FileEndpoint, DirectoryListing) {
@@ -207,7 +207,7 @@ fn listing(path: &str, entries: Vec<FileEntry>) -> (FileEndpoint, DirectoryListi
     (directory.clone(), DirectoryListing { directory, entries })
 }
 
-/// 根选择的顺序就是文件描述符根索引，测试只使用明确的非临时连接。
+/// Root selection order is the file descriptor root index; the test only uses explicit non-ephemeral connections.
 ///
 /// @author kongweiguang
 fn source(endpoint: FileEndpoint, name: &str, kind: TransferKind) -> DragOutSource {
@@ -219,7 +219,7 @@ fn source(endpoint: FileEndpoint, name: &str, kind: TransferKind) -> DragOutSour
     }
 }
 
-/// 文件、嵌套目录和空目录都必须保留，顺序独立于 provider 返回顺序。
+/// Files, nested directories, and empty directories must all be preserved, with ordering independent of provider return order.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -295,7 +295,7 @@ async fn manifest_preserves_selected_roots_nested_files_and_empty_directories() 
     Ok(())
 }
 
-/// 实际暂存根需与原清单的目录结构、类型及已知大小一致，新增项目也不能被忽略。
+/// The actual staging root must match the original manifest's directory structure, types, and known sizes; newly added entries must not be ignored either.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -386,7 +386,7 @@ async fn prepared_tree_is_checked_for_missing_extra_or_changed_entries() -> AppR
     Ok(())
 }
 
-/// Windows 设备别名、ADS、尾随空格和无法表示的单层名称不能进入文件描述符。
+/// Windows device aliases, ADS, trailing spaces, and unrepresentable single-level names must not enter file descriptors.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -447,7 +447,7 @@ async fn rejects_windows_reserved_and_unrepresentable_names() {
     }
 }
 
-/// 大小写冲突、特殊文件及伪造的直接子项都必须阻断整批，不能跳过坏项。
+/// Case collisions, special files, and forged direct children must block the whole batch; bad entries cannot be skipped.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -527,7 +527,7 @@ async fn rejects_collision_special_files_and_wrong_child_identity() {
     }
 }
 
-/// 260 UTF-16 单元的描述符会覆盖 NUL；259 单元仍应允许以免错误收紧边界。
+/// A 260 UTF-16-unit descriptor would overwrite the NUL; 259 units must still be allowed to avoid wrongly tightening the boundary.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -571,7 +571,7 @@ async fn checks_file_descriptor_utf16_path_limit() {
     }
 }
 
-/// 目录深度和条目总数采用固定预算；达到上限可用，超过上限整批失败。
+/// Directory depth and total entry count use fixed budgets; reaching the limit is fine, exceeding it fails the whole batch.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -658,7 +658,7 @@ async fn directory_depth_and_entry_limits_are_enforced() {
     }
 }
 
-/// 来源类型、目录回执身份和取消令牌属于清单冻结边界，不得被降级成空列表。
+/// Source type, directory receipt identity, and the cancellation token are part of the manifest freeze boundary and must not degrade into an empty list.
 ///
 /// @author kongweiguang
 #[tokio::test]

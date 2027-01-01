@@ -1,4 +1,4 @@
-//! RDP 事件流的快照一致性、瓦片合批与有界内存。
+//! Snapshot consistency of RDP event streams, tile batch processing, and bounded memory.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_application::connections::rdp_session::{
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-/// 每块使用独立字节，便于检测旧帧是否仍被广播队列持有。
+/// Each block uses a separate byte, which helps in detecting whether old frames are still held in the broadcast queue.
 fn tile(col: u16, bytes: Arc<[u8]>) -> RdpDirtyTile {
     RdpDirtyTile {
         col,
@@ -23,7 +23,7 @@ fn tile(col: u16, bytes: Arc<[u8]>) -> RdpDirtyTile {
     }
 }
 
-/// 订阅快照与后续瓦片更新原子衔接，快速更新可合并且不保留旧像素。
+/// Subscribing to snapshots and integrating them with subsequent tile updates allows for rapid updates without retaining old pixels.
 #[tokio::test]
 async fn rdp_events_coalesce_tiles_without_retaining_old_pixels() {
     let hub = events::EventHub::new();
@@ -83,7 +83,7 @@ async fn rdp_events_coalesce_tiles_without_retaining_old_pixels() {
     ));
 }
 
-/// 尺寸变化再次领先时禁止用新尺寸像素填充旧画布，应要求重新订阅。
+/// When the size changes again, it is not allowed to use new pixel sizes to fill the old canvas. You will need to subscribe again as requested.
 #[tokio::test]
 async fn rdp_events_resize_race_requires_resubscription() {
     let hub = events::EventHub::new();
@@ -123,7 +123,7 @@ async fn rdp_events_resize_race_requires_resubscription() {
     ));
 }
 
-/// 慢订阅者只持有最新图片；后续文本也会使旧图片通知失效。
+/// Slow subscribers only hold the latest images; any subsequent text will also render old image notifications ineffective.
 #[tokio::test]
 async fn rdp_events_coalesce_clipboard_images_without_retaining_old_data() {
     let hub = events::EventHub::new();

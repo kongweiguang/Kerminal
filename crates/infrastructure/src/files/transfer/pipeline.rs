@@ -1,14 +1,14 @@
-//! SFTP 写 ACK 记账；只有所有在途请求确认并完成 sync 后才推进可信断点。
+//! SFTP writes an acknowledgment record; only after all pending requests are confirmed and synchronization is completed, can a trusted checkpoint be established.
 //!
 //! @author kongweiguang
 
 use std::collections::VecDeque;
 
-/// 一个已提交给 SFTP client 的写请求序号，ACK 必须按请求顺序消费。
+/// It represents the serial number of the write request submitted to the SFTP client. Acknowledge messages must be processed in the order of the requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WriteTicket(u64);
 
-/// 流水线容量或服务器确认顺序不满足可信进度条件。
+/// The pipeline capacity or server confirmation order does not meet the required conditions for a reliable process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WritePipelineError {
     InvalidPolicy,
@@ -29,7 +29,7 @@ struct PendingWrite {
     bytes: u32,
 }
 
-/// 单传输流水线限制请求尺寸和未确认字节；检查点不推测服务端可能已经收到的内容。
+/// The single transfer pipeline limits the requested size and the number of unacknowledged bytes. Checkpoints do not infer what the server may have already received.
 #[derive(Debug)]
 pub struct SftpWriteAckPipeline {
     confirmed_offset: u64,
@@ -42,7 +42,7 @@ pub struct SftpWriteAckPipeline {
 }
 
 impl SftpWriteAckPipeline {
-    /// 从经验证的配置和上次可信偏移创建新流水线，不根据 partial 文件长度自推检查点。
+    /// Create a new pipeline based on the verified configuration and the last valid offset. Checkpoints will not be automatically generated based on the length of partial files.
     pub fn new(
         confirmed_offset: u64,
         pipeline_depth: usize,
@@ -65,7 +65,7 @@ impl SftpWriteAckPipeline {
         })
     }
 
-    /// 保留一个有界写请求槽；caller 只有在实际写入对应 packet 后才等待该 ticket 的 ACK。
+    /// A bounded write request slot is reserved for this purpose. The caller will only wait for the ACK of the ticket after actually writing the corresponding packet.
     pub fn reserve_write(&mut self, bytes: u32) -> Result<WriteTicket, WritePipelineError> {
         if bytes == 0 {
             return Err(WritePipelineError::EmptyWrite);
@@ -94,7 +94,7 @@ impl SftpWriteAckPipeline {
         Ok(ticket)
     }
 
-    /// 将一个 SFTP status ACK 与最早未确认写请求配对，拒绝重复或乱序回执。
+    /// Pair each SFTP status acknowledgment with the earliest unacknowledged write request. This ensures that duplicate or disordered acknowledgments are avoided.
     pub fn acknowledge(&mut self, ticket: WriteTicket) -> Result<(), WritePipelineError> {
         let Some(front) = self.pending.front().copied() else {
             return Err(WritePipelineError::UnexpectedAcknowledgement);
@@ -111,7 +111,7 @@ impl SftpWriteAckPipeline {
         Ok(())
     }
 
-    /// 在 SFTP flush 确认所有写请求且 fsync 成功后，原子推进检查点偏移。
+    /// After the SFTP flush confirms that all write requests have been processed, and fsync is successful, the atomic progress checkpoint offset is updated accordingly.
     pub fn confirm_synced(&mut self) -> Result<u64, WritePipelineError> {
         if !self.pending.is_empty() {
             return Err(WritePipelineError::AcknowledgementsPending);
@@ -127,17 +127,17 @@ impl SftpWriteAckPipeline {
         Ok(self.confirmed_offset)
     }
 
-    /// 返回 ACK 与 sync 均完成的偏移，只能用于发布 progress/checkpoint。
+    /// Returns the offset where both ACK and sync operations are completed. This parameter can only be used for publishing progress/checkpoints.
     pub const fn confirmed_offset(&self) -> u64 {
         self.confirmed_offset
     }
 
-    /// 返回尚未 ACK 或尚未 sync 的字节总量，限制实际在途内存窗口。
+    /// Returns the total number of bytes that have not yet been acknowledged or synchronized. This value reflects the actual memory window available for processing these bytes.
     pub const fn in_flight_bytes(&self) -> u64 {
         self.pending_bytes + self.acknowledged_since_sync
     }
 
-    /// 返回网络参数允许的最大在途字节窗口。
+    /// Returns the maximum amount of bytes that can be transmitted during the transmission process, as specified by the network parameters.
     pub const fn window_bytes(&self) -> u64 {
         self.window_bytes
     }

@@ -1,4 +1,4 @@
-//! 对 SSH exec quoting 做本机 shell 端到端检查。
+//! End-to-end checks of SSH exec quoting against local shells.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ mod exec;
 
 use exec::{ExecEncodingError, encode_exec_command, encode_shell_script};
 
-/// 建立可执行的 PowerShell 结构化请求，参数包含会触发变量展开的 shell 字符。
+/// Builds an executable PowerShell structured request whose arguments contain shell characters that would trigger variable expansion.
 fn request(program: &str, args: &[&str]) -> ExecRequest {
     ExecRequest {
         program: program.to_owned(),
@@ -29,7 +29,7 @@ fn request(program: &str, args: &[&str]) -> ExecRequest {
     }
 }
 
-/// 为原始 shell 脚本显式提供测试环境，覆盖旧 MCP 临时代理环境的同一安全编码路径。
+/// Explicitly provides a test environment for the raw shell script, covering the same safe encoding path used by the legacy MCP ephemeral agent environment.
 fn shell_script(script: &str, environment: &[(&str, &str)]) -> ShellScriptRequest {
     ShellScriptRequest {
         script: script.to_owned(),
@@ -40,7 +40,7 @@ fn shell_script(script: &str, environment: &[(&str, &str)]) -> ShellScriptReques
     }
 }
 
-/// 通过 pwsh 验证编码结果；Windows 探测必须禁用控制台窗口，避免后台测试抢占焦点。
+/// Verifies the encoding result through pwsh; the Windows probe must disable console windows so background tests never steal focus.
 fn run_powershell(command: &str) -> Option<std::process::Output> {
     let mut process = Command::new("pwsh");
     #[cfg(windows)]
@@ -51,8 +51,8 @@ fn run_powershell(command: &str) -> Option<std::process::Output> {
         .ok()
 }
 
-/// 使用可用的 fish 验证编码结果；原生进程与 WSL 探测在 Windows 均不得创建控制台窗口。
-/// wsl.exe 在未安装 fish 时仍可启动并返回非零码，必须单独探测，不能把缺工具当成编码失败。
+/// Verifies the encoding result with fish when available; neither the native process nor the WSL probe may create a console window on Windows.
+/// wsl.exe can still start and return a non-zero exit code when fish is missing, so availability must be probed separately; a missing tool must not be mistaken for an encoding failure.
 fn run_fish(command: &str) -> Option<std::process::Output> {
     let mut native = Command::new("fish");
     #[cfg(windows)]
@@ -78,7 +78,7 @@ fn run_fish(command: &str) -> Option<std::process::Output> {
     wsl.args(["-e", "fish", "-c", command]).output().ok()
 }
 
-/// 确认表达式注入载荷到达目标程序时仍是原始参数文本。
+/// Confirms the expression-injection payload reaches the target program as the original argument text.
 #[test]
 fn powershell_preserves_shell_metacharacters_as_argument_data() {
     let request = request("Write-Output", &["$(throw 'executed'); 'quoted'"]);
@@ -95,7 +95,7 @@ fn powershell_preserves_shell_metacharacters_as_argument_data() {
     );
 }
 
-/// 确认 native 程序的非零退出状态不会被 PowerShell 包装层吞掉。
+/// Confirms a native program's non-zero exit status is not swallowed by the PowerShell wrapper layer.
 #[test]
 fn powershell_preserves_native_nonzero_exit_code() {
     let request = request("cmd.exe", &["/c", "exit", "37"]);
@@ -112,7 +112,7 @@ fn powershell_preserves_native_nonzero_exit_code() {
     assert_eq!(output.status.code(), Some(37));
 }
 
-/// 确认启动失败不会沿用前一命令退出码并伪装成功。
+/// Confirms a launch failure does not inherit the previous command's exit code and masquerade as success.
 #[test]
 fn powershell_reports_missing_program_as_failure() {
     let request = request("kerminal-program-that-does-not-exist", &[]);
@@ -125,7 +125,7 @@ fn powershell_reports_missing_program_as_failure() {
     assert!(!output.status.success());
 }
 
-/// 拒绝由连字符开头的程序名，防止 POSIX shell 内建命令把它解释为选项。
+/// Rejects program names starting with a hyphen so POSIX shell builtins cannot interpret them as options.
 #[test]
 fn option_like_program_is_rejected() {
     let request = request("-program", &[]);
@@ -135,7 +135,7 @@ fn option_like_program_is_rejected() {
     );
 }
 
-/// 原始脚本没有额外环境值时保留 SSH exec 的原生脚本语义，包括未知方言主机。
+/// Raw scripts without extra environment values keep the native script semantics of SSH exec, including hosts with unknown dialects.
 #[test]
 fn raw_shell_script_without_environment_is_passed_through() {
     let request = shell_script("printf '%s\\n' user-script", &[]);
@@ -145,7 +145,7 @@ fn raw_shell_script_without_environment_is_passed_through() {
     );
 }
 
-/// PowerShell 环境值按 literal 编码，脚本本身仍是调用方明确提交的 shell source。
+/// PowerShell environment values are encoded literally; the script itself remains the shell source explicitly submitted by the caller.
 #[test]
 fn powershell_shell_environment_value_is_literal() {
     let request = shell_script(
@@ -165,7 +165,7 @@ fn powershell_shell_environment_value_is_literal() {
     );
 }
 
-/// 只有设置环境变量时才要求已知 shell 方言，避免未知方言误编码 assignment。
+/// A known shell dialect is only required when setting environment variables, avoiding mis-encoded assignments on unknown dialects.
 #[test]
 fn shell_environment_rejects_unknown_dialect_and_invalid_names() {
     let request = shell_script("true", &[("VALID_NAME", "value")]);
@@ -180,7 +180,7 @@ fn shell_environment_rejects_unknown_dialect_and_invalid_names() {
     );
 }
 
-/// Fish argv 编码应把单引号、反斜杠、换行、中文和命令替换字符原样交给目标程序。
+/// Fish argv encoding must hand single quotes, backslashes, newlines, CJK characters, and command substitution characters verbatim to the target program.
 #[test]
 fn fish_preserves_quotes_newlines_and_unicode_as_argument_data() {
     let payload = "中文\nquote' backslash\\ ; printf KERM_INJECTED $(printf INJECTED)";
@@ -195,7 +195,7 @@ fn fish_preserves_quotes_newlines_and_unicode_as_argument_data() {
     assert_eq!(output.stdout, format!("<{payload}>\n").as_bytes());
 }
 
-/// Fish 的导出变量与原始脚本处于同一 exec shell scope，且环境值不会被二次解释。
+/// Fish exported variables share the same exec shell scope as the raw script, and environment values are never reinterpreted.
 #[test]
 fn fish_shell_environment_stays_in_scope_and_literal() {
     let payload = "中文\nquoted' slash\\ $(printf INJECTED)";

@@ -1,4 +1,4 @@
-//! 打开共享目录前的阻塞预检和受管文件线程装配。
+//! Pre-checking for any blockages in the shared directory, and assembling managed file threads before opening it.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use super::super::{
     rdpdr_worker::{BlockingFolderBackend, DriveChannels},
 };
 
-/// 区分普通预检失败和线程异常，避免清理异常被当作成功回收。
+/// Differentiate between ordinary pre-check failures and thread exceptions, to avoid misinterpreting abnormal cleanup as successful reclamation.
 pub(super) struct PreparationFailure {
     pub reason: RdpCloseReason,
     pub error: Option<AppError>,
@@ -22,7 +22,7 @@ pub(super) struct PreparationFailure {
 }
 
 impl PreparationFailure {
-    /// 普通拒绝或取消不代表预检线程的回收失败。
+    /// A simple rejection or cancellation does not mean that the reclaim of the pre-check thread has failed.
     fn expected(reason: RdpCloseReason, error: Option<AppError>) -> Self {
         Self {
             reason,
@@ -31,7 +31,7 @@ impl PreparationFailure {
         }
     }
 
-    /// 线程 panic 需要保留错误供会话 owner 和 shutdown 观察。
+    /// Thread panics require error logs to be retained for review by the session owner and the shutdown process.
     fn task_failed(context: &'static str, error: tokio::task::JoinError) -> Self {
         Self {
             reason: RdpCloseReason::ProtocolError,
@@ -41,7 +41,7 @@ impl PreparationFailure {
     }
 }
 
-/// 预检在阻塞池执行；取消可及时反馈调用方，但 actor 仍等待未完成的预检任务。
+/// Pre-checking is executed in the blocking pool; canceling can provide timely feedback to the caller, but the actor still has to wait for the unfinished pre-checking tasks.
 pub(super) async fn prepare(
     folders: Vec<RdpSharedFolder>,
     open_cancel: &CancellationToken,
@@ -103,7 +103,7 @@ pub(super) async fn prepare(
     Ok(Some((DriveChannels { backend, drives }, worker)))
 }
 
-/// 就绪回执只发送一次；调用方已取消时不重放或转移资源。
+/// The ready receipt is sent only once; if the caller cancels it, resources are not replayed or transferred.
 fn notify(sender: &mut Option<oneshot::Sender<AppResult<()>>>, result: AppResult<()>) {
     if let Some(sender) = sender.take() {
         let _ = sender.send(result);

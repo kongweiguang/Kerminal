@@ -1,4 +1,4 @@
-//! 离线插件快照不得触发启动状态或待生效操作。
+//! Snapshot of offline plugins should not trigger any startup states or operations that are pending activation.
 //! @author kongweiguang
 
 use kerminal_domain::plugins::{PluginId, PluginSource, PluginVersion};
@@ -15,7 +15,7 @@ use std::{fs, path::Path};
 struct Validator;
 impl BootPackageValidator for Validator {
     type Manifest = ();
-    /// 只接受存在的夹具清单，确保目录自身不代表包可用。
+    /// Only those fixture lists that actually exist will be accepted. Make sure that the directory itself does not indicate that the package is available.
     fn validate(
         &self,
         directory: &Path,
@@ -46,7 +46,7 @@ fn write_minimal_package(root: &Path, id: &PluginId, version: &PluginVersion) {
     .unwrap();
 }
 
-/// 离线读取保留禁用插件声明，并且不触碰 `state.toml` 或创建锁文件。
+/// Offline reading preserves the declarations of disabled plugins, and does not touch `state.toml` or create lock files.
 #[test]
 fn snapshot_is_read_only_and_includes_disabled_packages() {
     let temp = tempfile::tempdir().unwrap();
@@ -71,7 +71,7 @@ fn snapshot_is_read_only_and_includes_disabled_packages() {
     assert!(!temp.path().join(".storage.lock").exists());
 }
 
-/// 不存在的配置根保持不存在，离线查询不能初始化用户数据目录。
+/// The configuration root remains non-existent. Offline queries cannot initialize the user data directory.
 #[test]
 fn missing_root_is_not_created() {
     let temp = tempfile::tempdir().unwrap();
@@ -84,7 +84,7 @@ fn missing_root_is_not_created() {
 struct ConcurrentValidator(PluginStore);
 impl BootPackageValidator for ConcurrentValidator {
     type Manifest = ();
-    /// 模拟另一个进程在包验证期间提交状态，检查快照不能混用两个版本。
+    /// Simulate another process submitting its status during the package verification process. Ensure that snapshots cannot mix two different versions together.
     fn validate(
         &self,
         _: &Path,
@@ -103,7 +103,7 @@ impl BootPackageValidator for ConcurrentValidator {
     }
 }
 
-/// 读取期间状态变化时拒绝结果，调用方必须重新建立一致快照。
+/// If the status changes during the reading process, a rejection result will be returned. The caller must recreate a consistent snapshot accordingly.
 #[test]
 fn changed_state_rejects_inconsistent_snapshot() {
     let temp = tempfile::tempdir().unwrap();

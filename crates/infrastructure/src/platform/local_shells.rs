@@ -1,4 +1,4 @@
-//! 使用有限文件元数据检查发现当前平台可用的本地 Shell。
+//! By checking the limited file metadata, we can determine which local shells are available on the current platform.
 //!
 //! @author kongweiguang
 
@@ -17,19 +17,19 @@ use tokio_util::sync::CancellationToken;
 
 const MAX_PATH_DIRECTORIES: usize = 256;
 
-/// 无状态平台发现器只查询安装路径，不运行 shell、VS 初始化批处理或用户 Profile。
+/// The stateless platform detector only checks the installation path, without running any shells, VS initialization scripts, or user profiles.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemLocalShellDiscovery;
 
 impl SystemLocalShellDiscovery {
-    /// 创建无状态发现器，使桌面 composition 显式注入而 UI 无需直接访问系统环境。
+    /// A stateless discovery agent is created, allowing the desktop composition to be explicitly injected into the system, thereby eliminating the need for the UI to directly access the system environment.
     pub const fn new() -> Self {
         Self
     }
 }
 
 impl LocalShellDiscovery for SystemLocalShellDiscovery {
-    /// 按当前操作系统列出已存在且可执行的候选；取消在每次受界路径探测间生效。
+    /// List existing and executable candidates based on the current operating system; cancel the effect between each boundary path detection.
     fn discover(&self, cancellation: &CancellationToken) -> AppResult<Vec<LocalShellCandidate>> {
         ensure_not_cancelled(cancellation)?;
         #[cfg(windows)]
@@ -47,7 +47,7 @@ impl LocalShellDiscovery for SystemLocalShellDiscovery {
     }
 }
 
-/// 每次系统元数据检查前响应取消，避免已关闭的编辑器接收过期结果。
+/// Cancel the response before each system metadata check to prevent closed editors from receiving outdated results.
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
         Err(AppError::cancelled("本地 Shell 发现已取消"))
@@ -56,7 +56,7 @@ fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     }
 }
 
-/// 沿 PATH 的有限前缀查找绝对可执行文件，并跳过当前目录等可变相对入口。
+/// Search for absolutely executable files along the specified path, and skip over variable relative entries such as those in the current directory.
 fn find_in_path(name: &OsStr, cancellation: &CancellationToken) -> AppResult<Option<PathBuf>> {
     let path_value = env::var_os("PATH").unwrap_or_default();
     for directory in env::split_paths(&path_value).take(MAX_PATH_DIRECTORIES) {
@@ -72,7 +72,7 @@ fn find_in_path(name: &OsStr, cancellation: &CancellationToken) -> AppResult<Opt
     Ok(None)
 }
 
-/// 只接受普通文件；Unix 还要求至少一个执行位，Windows 由 `.exe` 路径和文件存在性限定。
+/// Only ordinary files are accepted. Unix also requires at least one execution bit. In Windows, the selection is determined by the `.exe` path and the existence of the file itself.
 fn is_executable_file(path: &Path) -> bool {
     if !path.is_file() {
         return false;
@@ -94,7 +94,7 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-/// 同一 shell 只返回一个 PATH 优先项，并让取消和候选数量限制贯穿收集过程。
+/// The same shell only returns one PATH preference, and enforces the restrictions on the number of cancellations and candidates throughout the collection process.
 fn push_candidate(
     candidates: &mut Vec<LocalShellCandidate>,
     seen_ids: &mut HashSet<String>,
@@ -121,7 +121,7 @@ fn push_candidate(
     Ok(())
 }
 
-/// Windows 候选按常见开发流程排序，系统目录兜底不改变现有默认 PowerShell 解析行为。
+/// In Windows, the candidates are sorted according to the common development process. The system directory fallback mechanism does not change the existing default PowerShell parsing behavior.
 #[cfg(windows)]
 fn discover_windows(cancellation: &CancellationToken) -> AppResult<Vec<LocalShellCandidate>> {
     let mut candidates = Vec::new();
@@ -200,7 +200,7 @@ fn discover_windows(cancellation: &CancellationToken) -> AppResult<Vec<LocalShel
     Ok(candidates)
 }
 
-/// 在 PowerShell 常见安装根目录中补查 PATH 未登记的正式版、预览版与长期支持版。
+/// Search the common installation directory in PowerShell for official versions, preview versions, and long-term support versions of the software that are not listed in the PATH environment variable.
 #[cfg(windows)]
 fn find_installed_pwsh(cancellation: &CancellationToken) -> AppResult<Option<PathBuf>> {
     for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
@@ -221,7 +221,7 @@ fn find_installed_pwsh(cancellation: &CancellationToken) -> AppResult<Option<Pat
     Ok(None)
 }
 
-/// 在典型 Git for Windows 安装位置或 PATH 中定位 bash.exe，不把任意 Bash 误标为 Git Bash。
+/// Locate the bash.exe file in the typical Git for Windows installation directory or within the PATH environment variable. Ensure that no other Bash versions are mistakenly identified as Git Bash.
 #[cfg(windows)]
 fn find_git_bash(cancellation: &CancellationToken) -> AppResult<Option<PathBuf>> {
     let mut known_paths = Vec::new();
@@ -260,7 +260,7 @@ fn find_git_bash(cancellation: &CancellationToken) -> AppResult<Option<PathBuf>>
     Ok(None)
 }
 
-/// 检查路径中是否有 Git for Windows 安装目录，避免重复展示其它 Bash 发行版。
+/// Check whether there is a directory containing the Git for Windows installation file in the path. This helps prevent duplicate displays of information related to other Bash distributions.
 #[cfg(windows)]
 fn is_git_bash_path(path: &Path) -> bool {
     path.components().any(|component| {
@@ -271,7 +271,7 @@ fn is_git_bash_path(path: &Path) -> bool {
     })
 }
 
-/// 只枚举固定版本与 edition 位置，并返回每个版本的首个现存 VsDevCmd 启动项。
+/// Only versions and editions with specific IDs are listed. Additionally, the first available VsDevCmd startup item for each version is returned.
 #[cfg(windows)]
 fn discover_visual_studio_prompts(
     candidates: &mut Vec<LocalShellCandidate>,
@@ -357,7 +357,7 @@ fn discover_visual_studio_prompts(
     Ok(())
 }
 
-/// 把已发现的微软开发者批处理作为候选参数，仅在用户之后启动该候选时才会执行它。
+/// The identified Microsoft developer batch processes are listed as candidate parameters. These processes will only be executed after the user makes a decision regarding them.
 #[cfg(windows)]
 fn add_vs_prompt(
     candidates: &mut Vec<LocalShellCandidate>,
@@ -380,9 +380,10 @@ fn add_vs_prompt(
     )
 }
 
-/// Unix shell 按平台优先顺序提供稳定身份；PATH 之外只检查系统常见 bin 目录。
-/// macOS 默认 shell 为 zsh（系统自带 bash 为过时 3.2），且从 `.app` 启动时为支持 `-l` 的
-/// zsh/fish 附加 login 参数以加载 `.zprofile`/Homebrew PATH 并保留 shell integration。
+/// The Unix shell provides stable identities based on platform priorities; it only checks the
+/// common binary directories within the PATH. On macOS, the default shell is zsh (the built-in bash
+/// is outdated at version 3.2). When starting the system from `.app`, a login parameter is added to
+/// zsh/fish to load `.zprofile`/Homebrew PATH, while maintaining all shell functionalities.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -408,7 +409,7 @@ fn discover_unix(cancellation: &CancellationToken) -> AppResult<Vec<LocalShellCa
     Ok(candidates)
 }
 
-/// 返回按目标平台排序的 Unix 候选 shell 规格；macOS 优先展示 zsh，Linux 维持 bash 优先。
+/// Returns a list of Unix shell options, sorted by platform preference. For macOS, zsh is given priority; for Linux, bash remains the preferred option.
 ///
 /// @author kongweiguang
 #[cfg(any(unix, test))]
@@ -438,7 +439,7 @@ fn unix_shell_specs(is_macos: bool) -> [(&'static str, &'static str, &'static st
     }
 }
 
-/// 为 macOS 下受 shell integration 支持 login 模式的 shell 附加 `-l`，其余保持空参数。
+/// Add `-l` to the shells that support login mode in macOS, with all other parameters remaining empty.
 ///
 /// @author kongweiguang
 #[cfg(any(unix, test))]
@@ -450,7 +451,7 @@ fn unix_shell_default_arguments(id: &str, is_macos: bool) -> Vec<OsString> {
     }
 }
 
-/// 在少量标准安装目录内兜底查找，仍要求绝对路径和 Unix 执行权限。
+/// Fallback to a small number of standard installation directories for searching, still requiring absolute paths and Unix execution permissions.
 #[cfg(unix)]
 fn find_in_unix_system_dirs(
     command: &str,

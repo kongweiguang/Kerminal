@@ -1,4 +1,4 @@
-//! 使用真实锁定版 SFTP 协议验证暂存 marker 的断流取消与确认边界。
+//! Uses the real pinned SFTP protocol to verify staging-marker stream-cut cancellation and confirmation boundaries.
 //!
 //! @author kongweiguang
 
@@ -50,14 +50,14 @@ struct MarkerServer {
 impl Handler for MarkerServer {
     type Error = StatusReply;
 
-    /// 未覆盖的协议操作显式拒绝；不声明 fsync，专门覆盖 WRITE ACK 没有请求超时的路径。
+    /// Uncovered protocol operations are explicitly rejected; fsync is not advertised, deliberately covering the path where WRITE ACK has no request timeout.
     ///
     /// @author kongweiguang
     fn unimplemented(&self) -> Self::Error {
         StatusCode::OpUnsupported.into()
     }
 
-    /// 独占创建是 marker 所有权契约的一部分，测试不得通过覆盖文件放行。
+    /// Exclusive creation is part of the marker ownership contract, so the test must not pass by overwriting the file.
     ///
     /// @author kongweiguang
     async fn open(
@@ -78,7 +78,7 @@ impl Handler for MarkerServer {
         })
     }
 
-    /// 先确认客户端确实发送了数据，再模拟连接静默或带敏感文本的协议失败。
+    /// Confirms the client actually sent data first, then simulates connection silence or a protocol failure carrying sensitive text.
     ///
     /// @author kongweiguang
     async fn write(
@@ -114,7 +114,7 @@ impl Handler for MarkerServer {
         })
     }
 
-    /// 成功必须收到 CLOSE；仅写入缓冲区或发送 WRITE 不能冒充 marker 已完成。
+    /// Success must receive CLOSE; merely filling buffers or sending WRITE cannot masquerade as a completed marker.
     ///
     /// @author kongweiguang
     async fn close(&mut self, id: u32, _handle: String) -> Result<Status, Self::Error> {
@@ -128,7 +128,7 @@ impl Handler for MarkerServer {
     }
 }
 
-/// 只连接内存 duplex，不访问用户主机、配置根或凭据。
+/// Connects only an in-memory duplex; never touches user hosts, config roots, or credentials.
 ///
 /// @author kongweiguang
 async fn marker_session(stall_write: bool, fail_write: bool) -> (SftpSession, Arc<MarkerState>) {
@@ -147,7 +147,7 @@ async fn marker_session(stall_write: bool, fail_write: bool) -> (SftpSession, Ar
     (session, state)
 }
 
-/// 无 fsync 的服务器静默吞掉 WRITE ACK 时，取消仍须及时返回，不能依赖不存在的请求超时。
+/// When a server without fsync silently swallows the WRITE ACK, cancellation must still return promptly instead of relying on a nonexistent request timeout.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -180,7 +180,7 @@ async fn stalled_marker_write_ack_observes_cancellation() {
     assert_eq!(*state.received.lock().expect("marker bytes"), b"owner");
 }
 
-/// 正常创建须确认全部内容和 CLOSE，取消门禁不改变成功时的协议保证。
+/// Normal creation must confirm all bytes and CLOSE; the cancellation gate does not weaken the success-path protocol guarantee.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -208,7 +208,7 @@ async fn marker_success_confirms_bytes_and_close() {
         .expect("close successful SFTP channel");
 }
 
-/// 协议 WRITE 错误只能公开远端流失败，服务器返回的路径文本留在内部错误链。
+/// Protocol WRITE errors may only expose remote stream failure; server-returned path text stays in the internal error chain.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -247,14 +247,14 @@ struct ReadMarkerServer {
 impl Handler for ReadMarkerServer {
     type Error = StatusReply;
 
-    /// 未实现的协议操作拒绝，确保配额测试只使用声明的 SFTP 请求。
+    /// Unimplemented protocol operations are rejected so the quota test only uses the declared SFTP requests.
     ///
     /// @author kongweiguang
     fn unimplemented(&self) -> Self::Error {
         StatusCode::OpUnsupported.into()
     }
 
-    /// 协商真实客户端的单句柄限制，使未归还的配额在第二次读取时直接暴露。
+    /// Negotiates the real client's single-handle limit so unreturned quota is directly exposed on the second read.
     ///
     /// @author kongweiguang
     async fn init(
@@ -269,7 +269,7 @@ impl Handler for ReadMarkerServer {
         Ok(version)
     }
 
-    /// 四个无符号 64 位字段对应 OpenSSH limits，最后一个限制同时打开的句柄数。
+    /// Four unsigned 64-bit fields correspond to OpenSSH limits; the last one caps simultaneously open handles.
     ///
     /// @author kongweiguang
     async fn extended(
@@ -286,7 +286,7 @@ impl Handler for ReadMarkerServer {
         Ok(Packet::ExtendedReply(ExtendedReply { id, data }))
     }
 
-    /// 单独模拟只读 marker，避免把写入测试的独占创建语义引入此场景。
+    /// Simulates a read-only marker separately so the write test's exclusive-create semantics stay out of this scenario.
     ///
     /// @author kongweiguang
     async fn open(
@@ -304,7 +304,7 @@ impl Handler for ReadMarkerServer {
         })
     }
 
-    /// 模拟正常内容、协议读取失败和 EOF，覆盖读取本身与关闭请求的次序。
+    /// Simulates normal content, protocol read failure, and EOF, covering the ordering of the read itself versus the close request.
     ///
     /// @author kongweiguang
     async fn read(
@@ -328,7 +328,7 @@ impl Handler for ReadMarkerServer {
         })
     }
 
-    /// 记录每次关闭请求，也可注入关闭失败以核对首个读取错误不会被覆盖。
+    /// Records every close request and can inject close failure to verify the first read error is never overwritten.
     ///
     /// @author kongweiguang
     async fn close(&mut self, id: u32, _handle: String) -> Result<Status, Self::Error> {
@@ -345,7 +345,7 @@ impl Handler for ReadMarkerServer {
     }
 }
 
-/// 使用内存协议连接和真实配额协商，不依赖用户 SSH 配置或外部服务器。
+/// Uses in-memory protocol connections with real quota negotiation, independent of user SSH config or external servers.
 ///
 /// @author kongweiguang
 async fn read_marker_session(
@@ -371,7 +371,7 @@ async fn read_marker_session(
     )
 }
 
-/// 多轮有界读取必须持续归还客户端单句柄配额，单次 CLOSE 报文不足以证明配额回收。
+/// Repeated bounded reads must keep returning the client's single-handle quota; a single CLOSE packet is not proof of quota recycling.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -390,7 +390,7 @@ async fn marker_reads_reuse_single_client_handle() {
     session.close().await.expect("close SFTP channel");
 }
 
-/// 读取失败和超大 marker 都必须确认关闭，才能继续复用同一个受限连接。
+/// Read failures and oversized markers must both confirm close before the same limited connection can be reused.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -412,7 +412,7 @@ async fn marker_read_failures_and_oversize_release_handle() {
     }
 }
 
-/// 大小错误与关闭失败并存时保留原大小错误；无法确认的关闭留给 endpoint owner。
+/// When a size error and close failure coexist, the original size error is preserved; unconfirmable close is left to the endpoint owner.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -427,7 +427,7 @@ async fn oversized_marker_preserves_error_when_close_fails() {
     session.close().await.expect("close SFTP channel");
 }
 
-/// 即使内容读取成功，CLOSE 失败也不能报告 marker 已被安全读取和释放。
+/// Even when content reads succeed, CLOSE failure must not report the marker as safely read and released.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -458,14 +458,14 @@ struct CleanupDirectoryServer {
 impl Handler for CleanupDirectoryServer {
     type Error = StatusReply;
 
-    /// 测试只实现目录读取所需的协议请求，其他操作必须显式失败。
+    /// The test implements only the protocol requests needed for directory reads; everything else must fail explicitly.
     ///
     /// @author kongweiguang
     fn unimplemented(&self) -> Self::Error {
         StatusCode::OpUnsupported.into()
     }
 
-    /// 返回固定目录句柄，确保测试覆盖 OPENDIR 成功后的清理边界。
+    /// Returns a fixed directory handle so the test covers cleanup boundaries after a successful OPENDIR.
     ///
     /// @author kongweiguang
     async fn opendir(&mut self, id: u32, path: String) -> Result<Handle, Self::Error> {
@@ -476,7 +476,7 @@ impl Handler for CleanupDirectoryServer {
         })
     }
 
-    /// 在 READDIR 已抵达后注入失败或静默，避免测试只覆盖打开前取消。
+    /// Injects failure or silence only after READDIR has arrived, so the test is not limited to pre-open cancellation.
     ///
     /// @author kongweiguang
     async fn readdir(&mut self, _id: u32, handle: String) -> Result<Name, Self::Error> {
@@ -492,7 +492,7 @@ impl Handler for CleanupDirectoryServer {
         }
     }
 
-    /// 正常遍历先关闭目录句柄；失败和超时则依赖独立子通道退出回收句柄。
+    /// Normal traversal closes the directory handle first; failure and timeout rely on independent subchannel exit to recycle the handle.
     ///
     /// @author kongweiguang
     async fn close(&mut self, id: u32, handle: String) -> Result<Status, Self::Error> {
@@ -513,7 +513,7 @@ struct EofObservedStream {
 }
 
 impl AsyncRead for EofObservedStream {
-    /// 服务端确认读到 EOF，才能证明客户端确实关闭了本次子通道的写方向。
+    /// Only the server observing EOF proves the client really closed this subchannel's write direction.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -531,7 +531,7 @@ impl AsyncRead for EofObservedStream {
 }
 
 impl AsyncWrite for EofObservedStream {
-    /// 透传服务端响应，避免探针改变 SFTP 协议行为。
+    /// Passes server responses through unchanged so the probe does not alter SFTP protocol behavior.
     ///
     /// @author kongweiguang
     fn poll_write(
@@ -542,14 +542,14 @@ impl AsyncWrite for EofObservedStream {
         Pin::new(&mut self.inner).poll_write(cx, bytes)
     }
 
-    /// 保留 duplex 的正常 flush 语义，确保响应在等待 EOF 前已经送达。
+    /// Preserves normal duplex flush semantics so responses are delivered before EOF waiting.
     ///
     /// @author kongweiguang
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Pin::new(&mut self.inner).poll_flush(cx)
     }
 
-    /// 只关闭 fixture 的服务端写方向，客户端子通道寿命仍由被测 helper 控制。
+    /// Only closes the fixture's server write direction; the client subchannel lifetime stays under the tested helper's control.
     ///
     /// @author kongweiguang
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
@@ -557,7 +557,7 @@ impl AsyncWrite for EofObservedStream {
     }
 }
 
-/// 每次构造独立内存子通道，验证时不依赖或关闭真实 SSH lease。
+/// Builds an independent in-memory subchannel each time; verification neither depends on nor closes a real SSH lease.
 ///
 /// @author kongweiguang
 async fn cleanup_directory_session(
@@ -582,7 +582,7 @@ async fn cleanup_directory_session(
     (session, state)
 }
 
-/// 成功与 READDIR 失败都必须结束独立通道；正常遍历另需确认目录句柄 CLOSE。
+/// Both success and READDIR failure must end the independent channel; normal traversal additionally confirms the directory handle CLOSE.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -606,7 +606,7 @@ async fn cleanup_directory_success_and_failure_close_their_channels() {
     }
 }
 
-/// READDIR 已挂起后超时必须释放独占会话，服务端最终观察到该通道 EOF。
+/// Timing out with READDIR already pending must release the exclusive session, and the server eventually observes the channel EOF.
 ///
 /// @author kongweiguang
 #[tokio::test]

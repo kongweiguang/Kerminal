@@ -1,4 +1,4 @@
-//! 有界会话事件及可重订阅的最新画面快照。
+//! Bounded session events and the latest snapshot of the re-subscribable images.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 const EVENT_CAPACITY: usize = 128;
 
-/// 广播瓦片只发送代次通知，避免积压队列持有数百份整屏像素。
+/// The broadcast tile only sends generation notifications, avoiding the backlog of hundreds of full-screen pixels in the queue.
 #[derive(Clone)]
 enum Notification {
     Event(RdpSessionEvent),
@@ -29,7 +29,7 @@ enum Notification {
     ClipboardImage { generation: u64 },
 }
 
-/// 最新瓦片只保留一份；订阅者按代次提取增量，落后时可重建完整画面。
+/// Only one copy of the latest tile is retained. Subscribers can retrieve incremental updates based on their generation. In case of failure, the complete image can be restored.
 pub(super) struct EventHub {
     state: Mutex<EventState>,
     sender: broadcast::Sender<Notification>,
@@ -49,7 +49,7 @@ struct EventState {
 }
 
 impl EventHub {
-    /// 有界广播只传通知；最新状态在同一锁下保存，订阅时不会错过切换。
+    /// Limited broadcasting only delivers notifications; the latest status is stored within the same lock, ensuring that no switching events are missed during subscription.
     pub(super) fn new() -> Arc<Self> {
         let (sender, _) = broadcast::channel(EVENT_CAPACITY);
         Arc::new(Self {
@@ -72,7 +72,7 @@ impl EventHub {
         })
     }
 
-    /// 更新快照后发布轻量通知；图片只保留最新一份，避免慢订阅者积压大载荷。
+    /// After updating the snapshot, a lightweight notification is sent. Only the latest version of the image is retained to avoid overloading slow subscribers with too many notifications.
     pub(super) fn publish(&self, event: RdpSessionEvent) -> AppResult<()> {
         let mut state = self
             .state
@@ -116,12 +116,12 @@ impl EventHub {
                 Notification::Event(event)
             }
         };
-        // 没有观察者时广播失败不是协议故障；快照仍可被后续订阅读取。
+        // The failure of broadcasting when there are no observers is not a protocol failure; the snapshot can still be retrieved by subsequent subscribers.
         let _ = self.sender.send(notification);
         Ok(())
     }
 
-    /// 尺寸和完整帧在同一锁域替换，订阅者不能在重置与首帧之间读到空快照。
+    /// The size and the complete frame are replaced in the same lock domain. Subscribers cannot read an empty snapshot between the reset and the first frame.
     pub(super) fn publish_frame(
         &self,
         resize: Option<(u16, u16, u16)>,
@@ -160,7 +160,7 @@ impl EventHub {
         Ok(())
     }
 
-    /// 在同一锁内取得快照和增量游标，防止订阅瞬间丢失状态变更。
+    /// Obtain a snapshot and an incremental cursor within the same lock, to prevent the loss of state changes during subscription.
     pub(super) fn subscribe(self: &Arc<Self>) -> AppResult<Box<dyn RdpSessionEventStream>> {
         let state = self
             .state
@@ -204,7 +204,7 @@ impl EventHub {
     }
 }
 
-/// 尺寸通知和快照共用同一代次，避免旧尺寸通知绑定到新瓦片。
+/// Size notifications and snapshots share the same generation, ensuring that old size notifications are not tied to new tiles.
 fn apply_resize(state: &mut EventState, event: RdpSessionEvent) -> AppResult<Notification> {
     let RdpSessionEvent::FrameResized {
         width,
@@ -226,7 +226,7 @@ fn apply_resize(state: &mut EventState, event: RdpSessionEvent) -> AppResult<Not
     })
 }
 
-/// 瓦片代次必须单调，慢订阅者只获取各位置的最新完整像素。
+/// The generation of tiles must be monotonous. Slow subscribers only receive the latest complete pixels at each position.
 fn apply_tiles(state: &mut EventState, event: RdpSessionEvent) -> AppResult<Notification> {
     let RdpSessionEvent::TilesUpdated { generation, tiles } = event else {
         return Err(AppError::invalid("RDP 瓦片事件无效"));
@@ -254,7 +254,7 @@ struct EventStream {
 
 #[async_trait]
 impl RdpSessionEventStream for EventStream {
-    /// 落后或尺寸代次变化时显式失败；图片通知只交付仍然最新的载荷。
+    /// Explicit failure occurs when the generation number changes or the size changes. Image notifications are only delivered for those loads that remain up-to-date.
     async fn recv(&mut self, cancel: CancellationToken) -> AppResult<Option<RdpSessionEvent>> {
         loop {
             if cancel.is_cancelled() {
@@ -311,7 +311,7 @@ impl RdpSessionEventStream for EventStream {
                         if state.epoch != epoch {
                             return Err(AppError::conflict("RDP 画面尺寸已变化，请重新订阅"));
                         }
-                        // 较新的帧可能排在剪贴板或状态事件之后，不能借旧通知提前交付。
+                        // Newer frames may be placed after the clipboard or status events in the queue, and thus cannot be delivered earlier than the scheduled time.
                         if state.generation != generation
                             || state.generation <= self.seen_generation
                         {
@@ -343,12 +343,12 @@ impl RdpSessionEventStream for EventStream {
     }
 }
 
-/// 无法创建订阅时保留显式错误，因为应用层订阅方法本身不返回 Result。
+/// Unable to create a subscription with explicit error messages, as the application-level subscription methods do not return any results at all.
 pub(super) struct FailedEventStream(pub AppError);
 
 #[async_trait]
 impl RdpSessionEventStream for FailedEventStream {
-    /// 初始化失败不可伪装成正常结束。
+    /// Initialization failed; cannot mask this as a normal termination.
     async fn recv(&mut self, _cancel: CancellationToken) -> AppResult<Option<RdpSessionEvent>> {
         Err(self.0.clone())
     }

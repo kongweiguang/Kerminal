@@ -1,4 +1,4 @@
-//! 平台原生 RDP 客户端启动与子进程/临时文件生命周期适配。
+//! The native RDP client on the platform is designed to adapt to the lifecycle of child processes and temporary files.
 //!
 //! @author kongweiguang
 
@@ -42,26 +42,26 @@ use crate::process_tree::spawn::{ManagedTokioChild, ProcessSpawnOptions};
 use artifact::TemporaryRdpArtifact;
 use platform::build_launch_plan;
 
-/// 本机 RDP 测试能证实的启动层级；系统打开器不等同于已核验的 RDP 客户端。
+/// The RDP test conducted on this machine can confirm the level of startup. The system launcher is not equivalent to the verified RDP client.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum RdpProbeAvailability {
-    /// Windows 平台本机 MSTSC 客户端可用。
+    /// The MSTSC client for the Windows platform is available for use.
     #[cfg(target_os = "windows")]
     WindowsMstsc,
-    /// Linux 平台本机 FreeRDP 客户端可用。
+    /// The FreeRDP client is available for use on Linux platforms.
     #[cfg(target_os = "linux")]
     LinuxFreeRdp,
-    /// macOS 平台系统打开器可用（不证明已关联 RDP 客户端）。
+    /// The macOS platform system opener is available for use (no need to associate it with an RDP client).
     #[cfg(target_os = "macos")]
     MacSystemLauncher,
 }
 
-/// 只探测平台客户端或系统启动器是否存在，不创建临时文件、不启动客户端、不连接远端。
+/// It only checks whether the platform client or system launcher is present. No temporary files are created, no clients are launched, and no connections to remote servers are established.
 pub(super) fn probe_client_availability() -> AppResult<RdpProbeAvailability> {
     platform::probe_client_availability()
 }
 
-/// 独占管理由本次启动的 RDP 客户端；不接管用户手动打开的客户端进程。
+/// The RDP client launched this time is managed exclusively by this process. No user-manual opened client processes will be taken over.
 pub struct SystemRdpPlatformLauncher {
     runtime_directory: PathBuf,
     lifetime: CancellationToken,
@@ -71,13 +71,13 @@ pub struct SystemRdpPlatformLauncher {
 }
 
 impl SystemRdpPlatformLauncher {
-    /// 注入应用生命周期下的私有运行目录，避免 adapter 自行猜测持久化位置。
+    /// Inject the private runtime directory into the application lifecycle, to prevent the adapter from guessing the persistence location on its own.
     pub fn new(runtime_directory: PathBuf) -> AppResult<Self> {
         let status_hub = Arc::new(RdpLaunchStatusHub::new(128, 64)?);
         Self::with_status_hub(runtime_directory, status_hub)
     }
 
-    /// 与桌面注入的状态查询端口共享有界 launch 目录，避免 composition 拆成两份状态源。
+    /// It shares the bounded launch directory with the status query port used for desktop injections. This prevents the composition process from splitting into two separate state sources.
     pub fn with_status_hub(
         runtime_directory: PathBuf,
         status_hub: Arc<RdpLaunchStatusHub>,
@@ -94,12 +94,12 @@ impl SystemRdpPlatformLauncher {
         })
     }
 
-    /// 提供给应用装配层注入 UI 的同一个 launch 状态服务实例。
+    /// The same launch state service instance used for injecting UI elements into the application assembly layer is provided here.
     pub fn status_service(&self) -> Arc<dyn RdpLaunchStatusService> {
         self.status_hub.clone()
     }
 
-    /// 以固定宽限期转入绝对 deadline 关闭，便于普通退出路径复用可重试实现。
+    /// It involves transitioning to an absolute deadline for closure during a fixed grace period, allowing for retry capabilities when using standard exit paths.
     ///
     /// @author kongweiguang
     pub async fn shutdown(&self) -> AppResult<usize> {
@@ -107,7 +107,7 @@ impl SystemRdpPlatformLauncher {
             .await
     }
 
-    /// 取消全部受管 child 并在同一截止时间内 join；超时保留未完成 handle 供后续重试。
+    /// Cancel all managed children and join within the same deadline; unfinished tasks will be retained for subsequent retries if the timeout occurs.
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&self, deadline: tokio::time::Instant) -> AppResult<usize> {
@@ -166,7 +166,7 @@ impl SystemRdpPlatformLauncher {
 }
 
 impl Drop for SystemRdpPlatformLauncher {
-    /// 即使 composition root 忘记显式 shutdown，也先发取消信号供 owner 尽力回收。
+    /// Even if the composition root forgets to explicitly shut down, a cancel signal will still be sent first, allowing the owner to try their best to reclaim it.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -181,7 +181,7 @@ impl Drop for SystemRdpPlatformLauncher {
 
 #[async_trait]
 impl RdpPlatformLauncher for SystemRdpPlatformLauncher {
-    /// 请求 token 只约束启动和 registry 登记；登记后客户端归应用生命周期所有。
+    /// The request for a token only applies to initialization and registration in the registry. After registration, the client becomes part of the application’s lifecycle.
     ///
     /// @author kongweiguang
     async fn launch(
@@ -214,7 +214,7 @@ impl RdpPlatformLauncher for SystemRdpPlatformLauncher {
             return Err(publish_prelaunch_failure(&reporter, error));
         }
 
-        // registry 锁跨越 spawn 与登记，避免 shutdown 漏进程；等待锁期间仍可响应请求取消。
+        // The registry lock spans between spawning and registration, preventing process leaks during shutdown. Requests can still be responded to during the lock period.
         let registry = tokio::select! {
             biased;
             _ = cancel.cancelled() => None,
@@ -308,7 +308,7 @@ impl RdpPlatformLauncher for SystemRdpPlatformLauncher {
         }
         drop(registry);
 
-        // 回执区分本机受管进程与系统打开委派，不把本地请求结果当作远端登录证明。
+        // The receipt indicates whether the process is managed locally or delegated by the system. Local request results are not considered as proof of remote login.
         Ok(RdpLaunchReceipt {
             launch_id,
             endpoint,
@@ -318,7 +318,7 @@ impl RdpPlatformLauncher for SystemRdpPlatformLauncher {
     }
 }
 
-/// 保留子进程和临时文件直到系统客户端退出或应用关闭。
+/// Keep the subsystem processes and temporary files active until the system client exits or the application closes.
 struct ManagedClient {
     cancellation: CancellationToken,
     cleanup_deadline: watch::Sender<Option<tokio::time::Instant>>,
@@ -326,7 +326,7 @@ struct ManagedClient {
     status: RdpLaunchStatusReporter,
 }
 
-/// 监管平台 child，在退出或取消后回收子进程和临时文件；系统委派 app 不进入此 child 所有权。
+/// The supervision platform child will reclaim sub-procedures and temporary files after exiting or canceling. The system-appointed app does not gain ownership of this child.
 ///
 /// @author kongweiguang
 async fn supervise_client(
@@ -376,7 +376,7 @@ async fn supervise_client(
     }
 }
 
-/// 在应用退出时终止本 adapter 启动的 child，并等待内核确认进程回收。
+/// Terminate the child process initiated by this adapter when the application exits, and wait for the kernel to confirm that the process has been reclaimed.
 ///
 /// @author kongweiguang
 async fn wait_or_terminate_child(
@@ -409,7 +409,7 @@ async fn wait_or_terminate_child(
     }
 }
 
-/// 将已经由 wait/try_wait 确认的直接客户端退出映射为状态，失败码不包含路径或参数。
+/// Direct client exits that have been confirmed by wait/try_wait are now represented as status codes. The failure codes do not include any path or parameter information.
 ///
 /// @author kongweiguang
 fn child_exit_result(success: bool) -> AppResult<ChildCompletion> {
@@ -420,7 +420,7 @@ fn child_exit_result(success: bool) -> AppResult<ChildCompletion> {
     }
 }
 
-/// 在每次 shutdown 提供的绝对 deadline 内终止并回收进程树；超时保留 child 供新 deadline 重试。
+/// Terminate and reclaim the process tree within the absolute deadline provided for each shutdown operation; if the timeout occurs, retain the child process for retrying with a new deadline.
 ///
 /// @author kongweiguang
 async fn terminate_and_reap_child(
@@ -486,7 +486,7 @@ async fn terminate_and_reap_child(
             }
         }
 
-        // 截止时间已过时等待自然退出或下一次 shutdown 的新 deadline，不持有旧 wait future。
+        // The deadline has passed; the system will either exit naturally or proceed to the next shutdown period. There is no longer any need to hold onto the old deadline.
         let wait_or_update = if deadline_sender_open {
             tokio::select! {
                 biased;
@@ -518,7 +518,7 @@ async fn terminate_and_reap_child(
     }
 }
 
-/// 等待下一次轮询或立即接收更宽的新 deadline，避免短时间系统 wait 错误形成忙循环。
+/// Wait for the next polling interval, or immediately receive a new deadline to avoid short-term system waits that could lead to a busy cycle.
 ///
 /// @author kongweiguang
 async fn retry_backoff_or_deadline_update(
@@ -539,14 +539,14 @@ async fn retry_backoff_or_deadline_update(
     }
 }
 
-/// 区分客户端自行退出与 adapter 取消 broker，避免系统委派被错误记成已打开。
+/// It is necessary to distinguish between clients exiting on their own and adapters canceling the broker operation, to avoid misrecording system assignments as being open.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ChildCompletion {
     Exited,
     Cancelled,
 }
 
-/// 把双重回收错误保留在内部 source 链，同时向 UI 返回不含路径或凭据的固定文案。
+/// Retain the double reclaim errors within the internal source chain, while returning a fixed message to the UI that does not contain any paths or credentials.
 #[derive(Debug)]
 struct RdpShutdownFailure {
     process: AppError,
@@ -554,7 +554,7 @@ struct RdpShutdownFailure {
 }
 
 impl std::fmt::Display for RdpShutdownFailure {
-    /// 错误源文案保持固定，不展开平台命令行或临时文件路径。
+    /// The source of the error remains unchanged; no details about platform command lines or temporary file paths are provided.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
@@ -567,7 +567,7 @@ impl std::fmt::Display for RdpShutdownFailure {
 
 impl std::error::Error for RdpShutdownFailure {}
 
-/// 删除已结束但回收失败的 owner 条目，确保故障不会被后续启动静默忽略。
+/// Delete the entries of owners whose operations have been completed but still failed to be reclaimed. This ensures that any failures will not be ignored during subsequent silent startups.
 async fn reap_failed_clients(registry: &mut HashMap<Uuid, ManagedClient>) -> AppResult<()> {
     let finished_ids = registry
         .iter()
@@ -599,7 +599,7 @@ async fn reap_failed_clients(registry: &mut HashMap<Uuid, ManagedClient>) -> App
     Ok(())
 }
 
-/// 按当前平台的真实所有权模型选择终态语义，不把 LaunchServices broker 当作 RDP 客户端。
+/// Select the final state semantics based on the actual ownership model of the current platform. Do not treat the LaunchServices broker as a RDP client.
 fn current_platform_lifecycle() -> AppResult<RdpClientLifecycle> {
     if cfg!(any(target_os = "windows", target_os = "linux")) {
         Ok(RdpClientLifecycle::ManagedProcess)
@@ -610,7 +610,7 @@ fn current_platform_lifecycle() -> AppResult<RdpClientLifecycle> {
     }
 }
 
-/// 让所有发生在 spawn 前的错误也进入 launch 的终态，UI watcher 无需等待下一次启动才发现。
+/// Let all the errors that occur before spawning also be captured during the final state of the launch process. The UI watcher doesn’t need to wait until the next startup to notice these errors.
 fn publish_prelaunch_failure(reporter: &RdpLaunchStatusReporter, error: AppError) -> AppError {
     match reporter.publish(RdpLaunchStatus::Failed {
         code: error.public_code(),

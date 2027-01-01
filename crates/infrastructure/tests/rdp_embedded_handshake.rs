@@ -1,4 +1,4 @@
-//! 以锁定的 IronRDP/SSPI 类型核验握手参数和实际显示控制编码。
+//! Uses the locked IronRDP/SSPI mechanism to verify handshake parameters and the actual display control encoding.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use kerminal_application::connections::rdp_session::RdpSessionTarget;
 use kerminal_domain::{connections::HostEndpoint, identity::HostId};
 use kerminal_infrastructure::connections::rdp_embedded::channels::display_control_layout;
 
-/// 目标仅用于本地编码，不访问网络，也不读取真实凭据。
+/// The target is used only for local encoding purposes. It does not access any networks, nor does it read any actual credentials.
 fn target(username: &str, scale_percent: u16) -> RdpSessionTarget {
     RdpSessionTarget {
         host_id: HostId::new(),
@@ -42,7 +42,7 @@ fn target(username: &str, scale_percent: u16) -> RdpSessionTarget {
     }
 }
 
-/// 当前画布使用本机光标，禁用软件合成可防止出现两个指针。
+/// The current canvas uses the local cursor. Disabling software synthesis helps prevent the appearance of two pointers on the screen.
 #[test]
 fn rdp_connector_keeps_local_pointer_without_software_composition() {
     let config = connector_config(target("user", 100)).expect("connector config");
@@ -50,7 +50,7 @@ fn rdp_connector_keeps_local_pointer_without_software_composition() {
     assert!(!config.pointer_software_rendering);
 }
 
-/// 实际编码后仍携带上游可解码的 RemoteFX 客户端能力，并允许服务端使用有损位图。
+/// Even after encoding, it still retains the ability to be decoded by the upstream RemoteFX clients. Additionally, it allows the server to use lossy bitmaps.
 #[test]
 fn rdp_connector_encodes_remotefx_client_capability() {
     let config = connector_config(target("user", 100)).expect("connector config");
@@ -67,15 +67,15 @@ fn rdp_connector_encodes_remotefx_client_capability() {
     }));
 }
 
-/// 与上游监视器布局采用同一设备缩放档位，防止握手与窗口缩放的 DPI 不一致。
+/// The layout of the upstream monitor uses the same scaling level, to avoid inconsistencies between handshaking and window scaling DPIs.
 #[test]
 fn rdp_connector_and_displaycontrol_use_matching_valid_scale_factors() {
     for (desktop, device) in [(100, 100), (125, 100), (150, 140), (200, 180)] {
         let config = connector_config(target("user", desktop)).expect("connector config");
         assert_eq!(config.desktop_scale_factor, u32::from(desktop));
-        // connector 0.12 将 None 编码为 100，必须检验实际线值而非 Option 外形。
+        // In connector 0.12, the value “None” is encoded as 100. It’s necessary to verify the actual value of the wire instead of relying on the “Option” setting.
         assert_eq!(config.device_scale_factor.unwrap_or(100), device);
-        // 直接驱动上游 Basic Settings 序列并解码线上的 GCC，而非仅检查配置对象。
+        // It directly drives the processing of upstream Basic Settings data and decodes any errors encountered in the GCC process. Instead of simply checking the configuration objects alone.
         let mut connector =
             ClientConnector::new(config, "127.0.0.1:12345".parse().expect("local address"));
         connector.state = ClientConnectorState::BasicSettingsExchangeSendInitial {
@@ -128,7 +128,7 @@ fn rdp_connector_and_displaycontrol_use_matching_valid_scale_factors() {
     }
 }
 
-/// 验证用户名经过 connector 和 SSPI 的真实格式转换后仍保留身份与密码。
+/// Verified that the username is still processed through both Connector and SSPI protocols, ensuring that both identity and password information are preserved after conversion.
 #[test]
 fn rdp_credentials_preserve_down_level_upn_and_plain_names() {
     for (input, expected_user, expected_domain) in [

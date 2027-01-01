@@ -1,7 +1,8 @@
-//! 有界、可取消的 updater metadata 适配；安装仍由 cargo-packager-updater 执行。
+//! Adaptive update metadata with bounded, cancelable updates; installation is still performed by cargo-packager-updater.
 //!
-//! endpoint 占位符与安装路径遵循固定依赖 `cargo-packager-updater 0.2.3` 的公开行为，
-//! 不复制其实现；该依赖声明 Apache-2.0 OR MIT。metadata 使用 SDK 的公开 RemoteRelease 类型。
+//! The placeholder for the endpoint follows the fixed dependency `cargo-packager-updater 0.2.3` and
+//! does not replicate its implementation. This dependency is declared as Apache-2.0 or MIT. The
+//! metadata uses the public RemoteRelease type provided by the SDK.
 //!
 //! @author kongweiguang
 
@@ -22,16 +23,16 @@ use tokio_util::sync::CancellationToken;
 
 use super::settings::UpdaterSettings;
 
-/// 单个 release manifest 足以描述全部受支持平台，不接受无界的远端 JSON 响应。
+/// A single release manifest is sufficient to describe all supported platforms. Infinite lengths of JSON responses are not accepted.
 const MAX_METADATA_BODY_BYTES: u64 = 1024 * 1024;
 
-/// GitHub Releases 需要跨域跳转，单次可取消的检查仍共用一个总期限。
+/// GitHub Releases requires cross-domain redirection. The time limit for single cancelations still remains the same.
 const METADATA_CHECK_DEADLINE: Duration = Duration::from_secs(15);
 
-/// 限制重定向次数，并拒绝从 HTTPS feed 跳转到不安全地址。
+/// Limit the number of redirections, and prevent access from HTTPS feeds to insecure addresses.
 const MAX_METADATA_REDIRECTS: usize = 10;
 
-/// 按 SDK 当前 target 规则读取 endpoint，并区分检查超时与普通源错误，让界面能提示可重试原因。
+/// Read the endpoint according to the current target rules of the SDK, and distinguish between timeout errors and ordinary source errors, so that the interface can indicate the reasons for retrying.
 pub(super) async fn check(
     settings: &UpdaterSettings,
     cancellation: CancellationToken,
@@ -92,7 +93,7 @@ pub(super) async fn check(
     }
 }
 
-/// 以复用客户端访问 metadata，并在状态码、声明长度和每个响应块处落实边界。
+/// Reuse client access metadata, and establish clear boundaries regarding status codes, declaration lengths, and each response block.
 async fn fetch_release(
     client: &Client,
     url: Url,
@@ -118,7 +119,7 @@ async fn fetch_release(
     read_release_response(response, cancellation, max_bytes).await
 }
 
-/// 读取 SDK manifest 前检查响应体上限，避免 reqwest JSON helper 无界分配。
+/// Before reading the SDK manifest, check the maximum size of the response body to prevent unbounded allocation by the reqwest JSON helper library.
 async fn read_release_response(
     response: Response,
     cancellation: CancellationToken,
@@ -130,7 +131,7 @@ async fn read_release_response(
     read_release_body(response, cancellation, max_bytes).await
 }
 
-/// 读取响应体时按 chunk 累加限制；由调用边界负责校验生产网络 URL。
+/// Reading the response body is limited by chunk-based processing. It is the responsibility of the calling party to verify the URL used for communication with the server.
 async fn read_release_body(
     mut response: Response,
     cancellation: CancellationToken,
@@ -185,17 +186,17 @@ async fn read_release_body(
         .map_err(|error| AppError::infrastructure_with_source("更新源版本信息无效", error))
 }
 
-/// 对照 SDK 默认比较器判断新版本，避免引入另一套版本排序规则。
+/// The new version is compared with the default comparator used by the SDK. This prevents the introduction of another set of version sorting rules.
 fn release_is_newer(current_version: &Version, release: &RemoteRelease) -> bool {
     &release.version > current_version
 }
 
-/// 给生产默认客户端或私有测试信任根安装同一 HTTPS redirect policy。
+/// Install the same HTTPS redirect policy for both the default client devices used in production, as well as those used for private testing purposes.
 fn build_client(additional_trust_roots: &[Certificate]) -> AppResult<Client> {
     build_client_from_builder(Client::builder(), additional_trust_roots)
 }
 
-/// 仅注入证书信任材料；请求、跳转与最终响应仍由统一 HTTPS 策略校验。
+/// Only the elements related to certificate trust are injected into the request. Requests, redirects, and final responses are still verified using a unified HTTPS policy.
 fn build_client_from_builder(
     mut builder: ClientBuilder,
     additional_trust_roots: &[Certificate],
@@ -223,7 +224,7 @@ fn build_client_from_builder(
         .map_err(|error| AppError::infrastructure_with_source("无法初始化更新检查连接", error))
 }
 
-/// 构造 SDK 同款 OS、OS-ARCH 与 SemVer 三种 endpoint 模板值。
+/// Construct three types of endpoint templates: one for the same OS, another for OS-ARCH, and a third for SemVer.
 fn current_target() -> AppResult<(String, String, String)> {
     let json_target = cargo_packager_updater::target()
         .ok_or_else(|| AppError::unsupported("当前系统无法确定更新目标"))?;
@@ -235,7 +236,7 @@ fn current_target() -> AppResult<(String, String, String)> {
     Ok((target, json_target, arch))
 }
 
-/// 仅替换 SDK 支持的三个占位符；有效 SemVer 中只有 build metadata 的加号需转义。
+/// Only the three placeholders supported by the SDK need to be replaced. In valid SemVers, only the plus sign used in build metadata needs to be escaped.
 fn resolve_endpoint(
     endpoint: &Url,
     current_version: &Version,
@@ -254,7 +255,7 @@ fn resolve_endpoint(
     Url::parse(&endpoint).map_err(|_| AppError::invalid("更新地址模板无效"))
 }
 
-/// 把公开 SDK RemoteRelease 映射成其公开 Update 契约，继续调用 SDK 平台安装器。
+/// Map the public SDK RemoteRelease to its public Update contract, and continue to call the SDK platform installer.
 fn update_from_release(
     settings: &UpdaterSettings,
     release: RemoteRelease,
@@ -291,7 +292,7 @@ fn update_from_release(
     })
 }
 
-/// 保持当前 SDK 的平台安装目标约定；DEB 已在 settings 层拒绝应用内更新。
+/// The installation targets for the current SDK on the specified platform remain unchanged. In terms of DEB, in-app updates have been disabled at the settings level.
 fn current_install_path() -> AppResult<PathBuf> {
     #[cfg(target_os = "linux")]
     if let Some(appimage) = std::env::var_os("APPIMAGE") {
@@ -328,7 +329,7 @@ fn current_install_path() -> AppResult<PathBuf> {
         .ok_or_else(|| AppError::infrastructure("应用安装位置不可用"))
 }
 
-/// 用 SemVer 边界截断 notes，限制进入 GPUI 卡片的远端长文本。
+/// Use SemVer to truncate long notes at the boundary, thereby limiting the length of text that can be displayed in GPUI cards.
 fn bounded_notes(notes: Option<String>) -> Option<String> {
     notes.and_then(|mut value| {
         if value.is_empty() {
@@ -346,7 +347,7 @@ fn bounded_notes(notes: Option<String>) -> Option<String> {
     })
 }
 
-/// 同步检查更新任务在网络操作前后响应取消，避免已取消检查继续创建候选。
+/// The synchronization check for update tasks responds with a cancel message before and after network operations, preventing canceled checks from continuing to create candidates.
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
         Err(AppError::cancelled("检查更新已取消"))
@@ -355,7 +356,7 @@ fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     }
 }
 
-/// metadata endpoint 与跳转都必须使用无凭据 HTTPS，保留签名校验之外的传输保护。
+/// Both the metadata endpoint and the redirection process must use HTTPS without credentials, ensuring that transmission protection is provided beyond just signature verification.
 fn is_safe_https_url(url: &Url) -> bool {
     url.scheme() == "https"
         && url.host().is_some()
@@ -364,7 +365,7 @@ fn is_safe_https_url(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
-/// Metadata 与重定向目标只接受无凭据 HTTPS；本地测试 CA 只影响证书信任链。
+/// Metadata and redirection targets only support HTTPS without credentials. Local testing with a CA only affects the certificate trust chain.
 fn is_safe_metadata_url(url: &Url) -> bool {
     is_safe_https_url(url)
 }

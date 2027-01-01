@@ -1,4 +1,4 @@
-//! RDP 文本剪贴板的大小、协议编码与回声边界。
+//! The size of the RDP text clipboard, protocol encoding, and echo boundaries.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_infrastructure::connections::rdp_embedded::cliprdr::{
 };
 use kerminal_infrastructure::connections::rdp_embedded::cliprdr_limit::ClipboardPduLimit;
 
-/// 将一次远端 Unicode 格式变更转为已登记的请求代次。
+/// Convert a single remote Unicode format change into a registered request generation.
 fn request_remote(backend: &mut TextClipboardBackend) -> u64 {
     backend.on_remote_copy(&[ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]);
     let actions = backend.take_actions().expect("actions");
@@ -22,7 +22,7 @@ fn request_remote(backend: &mut TextClipboardBackend) -> u64 {
     *generation
 }
 
-/// 文本线数据包含 UTF-16 终止符，大小不能只按 UTF-8 计算。
+/// Text line data includes UTF-16 terminators, so its size cannot be calculated based solely on UTF-8 standards.
 #[test]
 fn rdp_cliprdr_enforces_size_and_unicode_format() {
     let mut backend = TextClipboardBackend::default();
@@ -60,7 +60,7 @@ fn rdp_cliprdr_enforces_size_and_unicode_format() {
     assert_eq!(response.to_unicode_string().expect("UTF-16"), "中文");
 }
 
-/// 本地到远端再回来的内容不重复投递；远端内容被本地回写时不再次广播。
+/// Content that is sent from the local system to the remote server and then back again will not be delivered again; similarly, when content from the remote server is written back to the local system, it will not be broadcast again.
 #[test]
 fn rdp_cliprdr_suppresses_bidirectional_echo_and_stale_results() {
     let mut backend = TextClipboardBackend::default();
@@ -105,7 +105,7 @@ fn rdp_cliprdr_suppresses_bidirectional_echo_and_stale_results() {
     );
 }
 
-/// 通道声明和压缩分片总量都在上游重组前受限，防止超大数据先耗尽内存。
+/// Both the channel declaration and the total amount of compressed slices are limited before upstream recombination, to prevent excessive data from consuming all memory.
 #[test]
 fn rdp_cliprdr_limits_fragments_before_reassembly() {
     use ironrdp_pdu::rdp::vc::{ChannelControlFlags, ChannelPduHeader};
@@ -136,7 +136,7 @@ fn rdp_cliprdr_limits_fragments_before_reassembly() {
     assert!(guard.inspect(&fragment).is_err());
 }
 
-/// 超大、未终止和无效 UTF-16 输入必须拒绝，不能生成截断的剪贴板事件。
+/// Super-large, unfinished, or invalid UTF-16 inputs must be rejected. No clipboard events with truncated content can be generated.
 #[test]
 fn rdp_cliprdr_rejects_oversize_and_invalid_remote_payload() {
     let mut backend = TextClipboardBackend::default();

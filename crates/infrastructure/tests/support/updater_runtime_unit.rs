@@ -1,4 +1,4 @@
-//! updater 操作门禁排队取消回归。
+//! Regression tests for updater operation-gate queueing cancellation.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use tokio::sync::watch;
 #[cfg(target_os = "linux")]
 use super::{AppImageSnapshot, appimage_snapshot, reconcile_appimage_install};
 
-/// 排队的检查或下载取消后立即退出等待，不抢占前一个操作持有的门禁。
+/// A queued check or download exits its wait immediately upon cancellation, without preempting the gate held by the previous operation.
 #[tokio::test]
 async fn queued_operation_cancellation_does_not_wait_for_gate_owner() {
     let gate = Mutex::new(());
@@ -44,7 +44,7 @@ async fn queued_operation_cancellation_does_not_wait_for_gate_owner() {
     assert_eq!(error.public_message(), "更新操作已取消");
 }
 
-/// 缺少 feed 时检查和下载明确返回不可用，但恢复记录仍可读取并由用户确认清理。
+/// Without a feed, check and download explicitly return unavailable, while recovery records remain readable and user-confirmed for cleanup.
 #[tokio::test]
 async fn missing_update_source_keeps_recovery_available() {
     let root = tempfile::tempdir().expect("create isolated updater recovery root");
@@ -101,7 +101,7 @@ async fn missing_update_source_keeps_recovery_available() {
     );
 }
 
-/// 目标快照未改变时 SDK 错误可安全归类为无副作用，保留同一包供重试。
+/// When the target snapshot is unchanged, SDK errors can be safely classified as side-effect-free, keeping the same package for retry.
 #[cfg(target_os = "linux")]
 #[test]
 fn appimage_sdk_error_with_identical_target_is_retryable() {
@@ -127,7 +127,7 @@ fn appimage_sdk_error_with_identical_target_is_retryable() {
     );
 }
 
-/// 损坏归档在真实 SDK 接管前被拒绝，原 AppImage 字节与执行权限均不得变化。
+/// Corrupted archives are rejected before the real SDK takes over; original AppImage bytes and execute permissions must not change.
 #[cfg(target_os = "linux")]
 #[test]
 fn malformed_appimage_archive_never_reaches_sdk_install() {
@@ -175,7 +175,7 @@ fn malformed_appimage_archive_never_reaches_sdk_install() {
     );
 }
 
-/// SDK 成功后目标必须仍是可执行普通文件，才能交给宿主重启。
+/// After SDK success the target must still be an executable regular file before it is handed to the host for restart.
 #[cfg(target_os = "linux")]
 #[test]
 fn appimage_success_requires_executable_target() {
@@ -207,7 +207,7 @@ fn appimage_success_requires_executable_target() {
     ));
 }
 
-/// 缓存路径异常导致清理失败时，已确认的安装结果仍须交给宿主重启。
+/// When cache-path anomalies make cleanup fail, the confirmed install result must still be handed to the host for restart.
 #[test]
 fn successful_install_remains_successful_when_cache_cleanup_fails() {
     use kerminal_application::{UpdateInstallDisposition, UpdateInstallResult};
@@ -231,7 +231,7 @@ fn successful_install_remains_successful_when_cache_cleanup_fails() {
     assert!(invalid_path.is_file());
 }
 
-/// SDK 已报错而目标文件发生变化时必须保留 Unknown，禁止按可重试失败处理。
+/// When the SDK errored and the target file has changed, Unknown must be preserved; retryable-failure handling is forbidden.
 #[cfg(target_os = "linux")]
 #[test]
 fn appimage_sdk_error_after_target_change_is_unknown() {

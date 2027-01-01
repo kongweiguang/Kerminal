@@ -1,4 +1,4 @@
-//! 串口调试控制的纯编解码与无硬件 actor 契约测试。
+//! Serial port debugging involves pure encoding/decoding functions, as well as tests for contracts without the need for hardware actors.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use kerminal_infrastructure::connections::serial::{
 };
 use tokio::io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
-// 同一源码以测试模块编译，使私有设备适配缝可注入短写和阻塞，而不为生产 API 暴露模拟设备。
+// The same source code is used for both testing and production purposes. This allows for the adaptation of private devices to inject short codes and block certain actions, while keeping the simulated devices hidden from production APIs.
 #[allow(dead_code)]
 #[path = "../src/connections/serial.rs"]
 mod serial_source;
@@ -27,7 +27,7 @@ mod serial_source;
 #[path = "support/serial_session_binding.rs"]
 mod serial_session_binding;
 
-/// 接受连续和分隔形式，且任何非法字符或半字节都不会产生部分结果。
+/// It accepts both continuous and separated formats. Any illegal characters or half-bytes will result in incomplete outputs.
 #[test]
 fn parses_complete_hex_bytes_and_rejects_bad_tokens() {
     assert_eq!(
@@ -47,7 +47,7 @@ fn parses_complete_hex_bytes_and_rejects_bad_tokens() {
     }
 }
 
-/// 验证 16 字节分组、列对齐、可打印范围和每行终端换行。
+/// Verified that the data is in 16-byte chunks, with columns aligned properly, within printable range, and with proper line terminators at the end of each line.
 #[test]
 fn formats_aligned_hex_and_printable_ascii_with_per_line_timestamp() {
     let bytes = b"Hello\x00\x7f0123456789";
@@ -62,7 +62,7 @@ fn formats_aligned_hex_and_printable_ascii_with_per_line_timestamp() {
     assert!(format_hex_dump(b"", Some("12:34:56.789")).is_empty());
 }
 
-/// 混合 CR、LF 和 CRLF 各归一为一个目标换行，不改变其他二进制字节。
+/// Combine CR, LF, and CRLF into a single target newline character. Do not change any other binary bytes.
 #[test]
 fn converts_all_line_endings_without_double_conversion() {
     let input = b"a\r\nb\rc\nd\x00";
@@ -80,7 +80,7 @@ fn converts_all_line_endings_without_double_conversion() {
     );
 }
 
-/// CRLF 跨片和空行均保持正确的行首状态，空片不会提前写入时间戳。
+/// CRLF maintains the correct line start status across slices and empty lines. Timestamps are not written into empty lines in advance.
 #[test]
 fn timestamps_follow_line_state_across_fragments() {
     let mut start = true;
@@ -105,7 +105,7 @@ fn timestamps_follow_line_state_across_fragments() {
     assert!(!start);
 }
 
-/// 模拟可观测线路状态，失败时不假装驱动已应用该线路。
+/// Simulates the state of observable routes. In case of failure, it does not attempt to continue driving the route after it has been applied.
 #[derive(Default)]
 struct MockSignals {
     dtr: Option<bool>,
@@ -121,7 +121,7 @@ struct MockSignals {
     written_bytes: usize,
 }
 
-/// 用 duplex 模拟设备；短写与可阻塞线路调用使生命周期边界无需真实串口即可验证。
+/// Use duplex simulation devices; short codes and blocking line calls allow verification without the need for a real serial port.
 struct MockSerial {
     stream: io::DuplexStream,
     signals: Arc<Mutex<MockSignals>>,
@@ -130,7 +130,7 @@ struct MockSerial {
 }
 
 impl AsyncRead for MockSerial {
-    /// 转发真实 Tokio 就绪行为，使测试覆盖 actor 的异步读取路径。
+    /// Forward the actual Tokyo-ready behavior, ensuring that tests can cover the asynchronous reading paths of the actors.
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -146,7 +146,7 @@ impl AsyncRead for MockSerial {
 }
 
 impl AsyncWrite for MockSerial {
-    /// 每次最多写两个字节，确保直接发送必须等待所有短写完成。
+    /// Each time, only two bytes can be written at a time. It is necessary to wait for all the short writes to complete before proceeding to the next one.
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -172,19 +172,19 @@ impl AsyncWrite for MockSerial {
         result
     }
 
-    /// 沿用 duplex 的 flush 语义，避免模拟端制造额外缓冲。
+    /// Adopt the “flush” semantics used in duplex architecture, to avoid creating additional buffering at the end-of-stream level.
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.stream).poll_flush(cx)
     }
 
-    /// 沿用 duplex 的关闭语义，允许对端观察资源释放。
+    /// Following the closed semantics of duplex, it allows the other party to observe the release of resources.
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }
 
 impl serial_source::SerialDevice for MockSerial {
-    /// 在可选门闩处模拟不可取消的系统调用，验证 deadline 不会虚报回收。
+    /// Simulate a system call that cannot be canceled at the optional latch position, to verify that the deadline will not be falsely reported as having been reclaimed.
     fn write_dtr(&mut self, level: bool) -> AppResult<()> {
         let should_panic = self.signals.lock().expect("signals lock").panic_on_dtr;
         assert!(!should_panic, "simulated serial control panic");
@@ -211,7 +211,7 @@ impl serial_source::SerialDevice for MockSerial {
         Ok(())
     }
 
-    /// 模拟第二路控制失败，以验证第一路成功状态仍可查询。
+    /// The simulation of the second control path failed. This confirms that the status of the first control path can still be verified.
     fn write_rts(&mut self, level: bool) -> AppResult<()> {
         let mut signals = self.signals.lock().expect("signals lock");
         if signals.fail_rts {
@@ -221,7 +221,7 @@ impl serial_source::SerialDevice for MockSerial {
         Ok(())
     }
 
-    /// 可切换半关闭语义，分别模拟原生串口断开与通用双向流。
+    /// The semi-closed state can be switched between, simulating both the situation where the native serial port is disconnected, and the situation where a general-purpose bidirectional stream is used.
     fn read_eof_is_disconnect(&self) -> bool {
         !self
             .signals
@@ -231,7 +231,7 @@ impl serial_source::SerialDevice for MockSerial {
     }
 }
 
-/// 在隔离的内存流上创建真实 actor 与注册表，不触碰本机串口。
+/// Create real actors and registers on the isolated memory stream, without accessing the local serial port.
 fn mock_session(
     gate: Option<std_mpsc::Receiver<()>>,
     started: Option<tokio::sync::oneshot::Sender<()>>,
@@ -258,7 +258,7 @@ fn mock_session(
     (transport, peer, registry, signals)
 }
 
-/// 默认配置对两个方向的控制字符、二进制字节和 CRLF 保持原样，包括设备短写。
+/// By default, the control characters for both directions, binary bytes, and CRLF are retained as they are, including the short forms used by devices.
 #[tokio::test]
 async fn default_actor_transfers_raw_bytes_and_unregisters_on_disconnect() {
     let (mut transport, mut peer, registry, _) = mock_session(None, None);
@@ -303,7 +303,7 @@ async fn default_actor_transfers_raw_bytes_and_unregisters_on_disconnect() {
     assert!(handle.send_hex("41").await.is_err());
 }
 
-/// 关闭终端输入后仍可接收设备末尾输出，避免破坏既有双向复制的半关闭语义。
+/// Even after closing the terminal and entering commands, you can still receive the output from the device. This avoids disrupting the existing semi-closed semantics of the two-way replication mechanism.
 #[tokio::test]
 async fn terminal_write_half_close_preserves_device_output() {
     let (mut transport, mut peer, registry, _) = mock_session(None, None);
@@ -330,7 +330,7 @@ async fn terminal_write_half_close_preserves_device_output() {
     assert!(registry.sessions().is_empty());
 }
 
-/// 设备读方向半关闭后继续向设备写入，直到两个方向均结束。
+/// After the read direction of the device is partially closed, continue writing data to the device until both directions are completed.
 #[tokio::test]
 async fn device_read_half_close_preserves_terminal_input() {
     let (mut transport, mut peer, registry, signals) = mock_session(None, None);
@@ -407,7 +407,7 @@ async fn device_read_half_close_preserves_terminal_input() {
     assert!(registry.sessions().is_empty());
 }
 
-/// 最后一个 transport 被丢弃后，即使设备没有输出也要自动取消并注销。
+/// After the last transport is discarded, the operation will automatically cancel and log out, even if there is no output from the device.
 #[tokio::test]
 async fn dropping_transport_releases_idle_device_and_registry_entry() {
     let (transport, _peer, registry, _) = mock_session(None, None);
@@ -422,7 +422,7 @@ async fn dropping_transport_releases_idle_device_and_registry_entry() {
     .expect("device owner released");
 }
 
-/// 实时模式支持逐片 Hex 提交和直接发送，两者回显都遵循接收显示格式。
+/// In real-time mode, both piece-by-piece submission of Hex data and direct transmission are supported. Both methods follow the same display format for the received data.
 #[tokio::test]
 async fn actor_sends_hex_after_enter_and_echoes_actual_bytes() {
     let (mut transport, mut peer, registry, _) = mock_session(None, None);
@@ -507,7 +507,7 @@ async fn actor_sends_hex_after_enter_and_echoes_actual_bytes() {
     assert!(registry.sessions().is_empty());
 }
 
-/// 显式开启行尾策略后，分片 CRLF 仍只变成一个目标换行。
+/// When the end-of-line strategy is enabled explicitly, the CRLF characters at the end of each line will still be treated as a single line break.
 #[tokio::test]
 async fn actor_normalizes_crlf_across_input_fragments() {
     let (mut transport, mut peer, registry, _) = mock_session(None, None);
@@ -558,7 +558,7 @@ async fn actor_normalizes_crlf_across_input_fragments() {
         .expect("close");
 }
 
-/// 接收与回显共享行首状态；跨片 CRLF 不重复添加时间戳，发送行尾按显式 LF 转换。
+/// Receive and display the status of shared lines at the beginning of each row. Timestamps are not repeated across different files, and the end of each row is converted using the explicit LF format.
 #[tokio::test]
 async fn actor_timestamps_fragments_and_local_text_echo() {
     let (mut transport, mut peer, registry, _) = mock_session(None, None);
@@ -616,7 +616,7 @@ async fn actor_timestamps_fragments_and_local_text_echo() {
         .expect("close");
 }
 
-/// 错误 Hex 行产生可见反馈且不会发出任何部分字节，随后可提交正确行。
+/// If there is an error in the Hex row, visible feedback will be displayed, but no actual bytes will be transmitted. You can then submit the correct row instead.
 #[tokio::test]
 async fn actor_rejects_bad_hex_line_and_accepts_retry() {
     let (mut transport, mut peer, registry, _) = mock_session(None, None);
@@ -665,7 +665,7 @@ async fn actor_rejects_bad_hex_line_and_accepts_retry() {
         .expect("close");
 }
 
-/// 线路 worker panic 时设备 owner 和注册项仍会回收，错误向调用者与生命周期入口传播。
+/// When the line worker panics, the device owner and registration entries will still be reclaimed, causing errors to be propagated to the caller and the lifecycle entry.
 #[tokio::test]
 async fn line_control_panic_releases_device_and_reports_failure() {
     let (transport, _peer, registry, signals) = mock_session(None, None);
@@ -685,7 +685,7 @@ async fn line_control_panic_releases_device_and_reports_failure() {
     assert!(registry.sessions().is_empty());
 }
 
-/// 设备写入卡住时 DTR 仍可执行并解除背压，避免数据与线路控制互锁。
+/// When the device tries to write data but encounters obstacles, the DTR signal can still be activated, thereby relieving backpressure and preventing mutual locking between data and line control signals.
 #[tokio::test]
 async fn line_control_can_release_stalled_device_write() {
     let (mut transport, mut peer, registry, signals) = mock_session(None, None);
@@ -735,7 +735,7 @@ async fn line_control_can_release_stalled_device_write() {
         .expect("close");
 }
 
-/// 输出侧持续背压时线路控制仍应可用，避免本地回显使硬件操作一起等待。
+/// Even when there is continuous backpressure on the output side, the circuit control should still be functional. This helps prevent local echoes from delaying the hardware operations.
 #[tokio::test]
 async fn line_control_remains_available_during_output_backpressure() {
     let (transport, peer, registry, _) = mock_session(None, None);
@@ -772,7 +772,7 @@ async fn line_control_remains_available_during_output_backpressure() {
     let _ = output.await;
 }
 
-/// DTR 成功、RTS 失败时保留真实的部分状态，后续重试只更改明确指定的线路。
+/// If DTR succeeds and RTS fails, only the actual status of the connection will be retained. Subsequent attempts to reconnect will only affect the specified lines.
 #[tokio::test]
 async fn line_control_reports_partial_failure_and_keeps_known_state() {
     let (transport, _peer, registry, signals) = mock_session(None, None);
@@ -815,7 +815,7 @@ async fn line_control_reports_partial_failure_and_keeps_known_state() {
         .expect("close");
 }
 
-/// 两次快速切换会合并 watch 通知，但旧的未提交 Hex 行仍必须被明确清除。
+/// Two rapid switches will merge the watch notifications together. However, any old, uncommitted Hex code lines must be explicitly removed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rapid_hex_mode_changes_discard_old_partial_input() {
     let (release, gate) = std_mpsc::channel();
@@ -894,7 +894,7 @@ async fn rapid_hex_mode_changes_discard_old_partial_input() {
         .expect("close");
 }
 
-/// 排队等待期间取消的调用不应在解除阻塞后仍对设备产生副作用。
+/// Calls that are canceled during the waiting period should not have any negative effects on the device after the blocking is lifted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn canceled_queued_hex_request_is_not_sent() {
     let (release, gate) = std_mpsc::channel();
@@ -937,7 +937,7 @@ async fn canceled_queued_hex_request_is_not_sent() {
         .expect("close");
 }
 
-/// 首次写入挂起后取消请求，设备恢复可写时不能再发出被取消的数据。
+/// If the request is canceled after the first write operation is suspended, the device will no longer be able to write the canceled data once it becomes writable again.
 #[tokio::test]
 async fn canceled_hex_request_is_not_sent_after_pending_write() {
     let (transport, mut peer, registry, signals) = mock_session(None, None);
@@ -985,7 +985,7 @@ async fn canceled_hex_request_is_not_sent_after_pending_write() {
         .expect("close");
 }
 
-/// 写端持续不可用时取消仍需唤醒 actor，以便其他直接发送请求继续排队完成。
+/// Even when the writing end is unavailable, the cancel operation still requires waking up the actor, so that other requests that are sent directly can continue to be queued and processed.
 #[tokio::test]
 async fn canceled_pending_hex_request_wakes_actor_without_device_readiness() {
     let (transport, _peer, registry, signals) = mock_session(None, None);
@@ -1014,7 +1014,7 @@ async fn canceled_pending_hex_request_wakes_actor_without_device_readiness() {
         .expect("close");
 }
 
-/// 驱动短写后失败时报告结果未知，避免把已发出的前缀当成可安全重试的数据。
+/// When the drive short write fails, the result is reported as unknown. This prevents any already issued prefixes from being considered safe for retrying.
 #[tokio::test]
 async fn partial_hex_write_reports_unknown_outcome() {
     let (transport, mut peer, registry, signals) = mock_session(None, None);
@@ -1031,7 +1031,7 @@ async fn partial_hex_write_reports_unknown_outcome() {
     assert!(registry.sessions().is_empty());
 }
 
-/// 线路任务已进入阻塞池队列但尚未执行时，取消请求必须阻止后续硬件副作用。
+/// When a line task has entered the congestion queue but has not yet been executed, canceling the request must prevent any subsequent hardware side effects.
 #[test]
 fn canceled_line_control_is_skipped_while_blocking_pool_is_full() {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -1062,7 +1062,7 @@ fn canceled_line_control_is_skipped_while_blocking_pool_is_full() {
                 })
                 .await
         });
-        // actor 被排队的线路 worker 占用后不会处理空发送，证明请求已离开 mpsc。
+        // While the actor is busy with a queued line worker it will not process empty sends, proving the request has left the mpsc channel.
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
                 if tokio::time::timeout(Duration::from_millis(20), handle.send_hex(""))
@@ -1101,7 +1101,7 @@ fn canceled_line_control_is_skipped_while_blocking_pool_is_full() {
     });
 }
 
-/// 被外层 timeout 取消的等待不应丢失阻塞 open 的 owner，也不能在重试时误报已释放。
+/// The waiting that is canceled by the outer timeout should not be lost, nor should it cause false reports of release during retries.
 #[tokio::test]
 async fn cancelled_open_cleanup_wait_preserves_owner() {
     let (release, wait) = std_mpsc::channel();
@@ -1134,7 +1134,7 @@ async fn cancelled_open_cleanup_wait_preserves_owner() {
         .expect("retry cleanup");
 }
 
-/// 阻塞系统调用未返回时 deadline 必须超时并保留 owner，释放门闩后允许重试关闭。
+/// When the system call is blocked and no response is received, the deadline must time out. The owner should be retained, and after releasing the lock, a retry to close the door is allowed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn close_deadline_retains_device_until_blocking_control_returns() {
     let (release, gate) = std_mpsc::channel();

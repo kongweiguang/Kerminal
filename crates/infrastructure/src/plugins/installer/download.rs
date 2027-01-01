@@ -1,10 +1,14 @@
-//! 可中断下载只写私有暂存文件；最终信任仍由签名目录的大小和摘要决定。
+//! Interrupted downloads only involve writing to the private temporary file. Ultimately, the decision of whether to trust the download or not still depends on the size and digest of the signature directory.
 //!
-//! 网络边界由同目录的 `network.rs` 承担：请求前完成 URL 授权、DNS 全量分类和
-//! 地址固定，逐跳接管重定向，并把 DNS、请求与 body 绑定到同一个绝对截止时间。
-//! 本模块仍是 `pub(super)` 私有入口，只接收已通过签名目录校验的资产，不对外
-//! 暴露任意 URL 下载能力。传输完成不等于完整性确认：size 与 SHA-256 仍由
-//! 安装器在解包前最终核验。
+//! The network boundary is managed by the `network.rs` file in the same directory. This file
+//! ensures that URL authorization, comprehensive DNS classification, and fixed addresses are
+//! performed before requests are sent. Redirection is handled at each step, and DNS settings,
+//! request data, and the body of the request are all tied to a single absolute deadline. This
+//! module remains a private entry point for `pub(super)`; it only accepts assets that have passed
+//! the signature verification process. Any ability to download content through external URLs is not
+//! available. The completion of transmission does not mean that the integrity of the data has been
+//! confirmed yet: the size of the file and its SHA-256 hash are still verified by the installer
+//! before the file is unpacked.
 //!
 //! @author kongweiguang
 
@@ -21,23 +25,26 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 以私有子模块嵌入现有网络边界，避免复制出第二套 URL/DNS/重定向策略。
+/// By embedding private sub-modules within the existing network infrastructure, it’s possible to avoid the need for a separate set of URL/DNS/routing policies.
 #[path = "network.rs"]
 mod network;
 
 use network::{AssetNetworkError, AssetNetworkSession};
 
-/// 重试共享同一个绝对截止时间；旧实现按单次请求计时，最坏会拉长到四次之和。
+/// All retries share the same absolute deadline. In the old implementation, the timing was based on individual requests, which could potentially lead to a total time extension of up to four times the original deadline.
 ///
-/// 这里取旧单次上限的四倍作为整体预算：正常包仍有充足时间，最坏等待与旧实现
-/// 同一量级，同时避免把一次已经耗尽的截止时间重新计时后继续请求。
+/// The overall budget is set at four times the previous maximum single-time limit. This ensures
+/// that normal packages still have enough time to complete their tasks, while minimizing delays
+/// compared to the old implementation. Additionally, it prevents re-requesting for tasks whose
+/// deadlines have already been reached.
 const DOWNLOAD_DEADLINE: Duration = Duration::from_secs(480);
 
-/// 保留旧实现的四次尝试上限；策略拒绝、取消和超时不进入可重试分支。
+/// Retain the four-try limit of the old implementation; policy rejection, cancellation, and timeout will not trigger the retry branch.
 const MAX_ATTEMPTS: usize = 4;
 
-/// 安装链路统一入口；绝对截止时间在这里一次性固定，测试通过 `download_until`
-/// 注入更短时限来验证超时路径，避免真实等待整个下载预算。
+/// Install a unified link entry point; the absolute deadline is fixed here at once. Test by
+/// injecting a shorter time limit to verify the timeout path, thereby avoiding the need to actually
+/// wait for the entire download process. `download_until`
 pub(super) async fn download(
     asset: &CatalogAsset,
     path: &Path,
@@ -55,11 +62,13 @@ pub(super) async fn download(
     .await
 }
 
-/// 带 deadline 的实际下载实现；测试用例通过它注入短时限验证超时路径。
+/// The actual download implementation with a deadline; the test case uses it to inject a short time limit to verify the timeout path.
 ///
-/// `_allow_loopback` 只保留旧调用点的参数位置：资产已由签名目录授权，局域网或
-/// 回环初始源必须继续可用，不能再拿旧白名单在这里二次拒绝。真正的边界由
-/// `AssetNetworkSession` 在请求前统一判定，重定向仍逐跳复核。
+/// `_allow_loopback` only retains the parameter positions from old call points: The asset has been
+/// authorized by the signature directory. Local area networks or loopback initial sources must
+/// remain available; no old allowlist can be used to reject requests again. The actual boundaries
+/// are determined by `AssetNetworkSession` before the request is made. Redirection still needs to
+/// be reviewed individually.
 pub(super) async fn download_until(
     asset: &CatalogAsset,
     path: &Path,
@@ -67,17 +76,22 @@ pub(super) async fn download_until(
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> AppResult<()> {
-    // 已取消的下载连地址校验和暂存检查都不应继续，避免取消被随后的策略错误掩盖。
+    // Canceled downloads should not continue even with checks for address verification and temporary storage. This helps prevent cancellations from being masked by subsequent policy errors.
     if cancellation.is_cancelled() {
         return Err(AppError::cancelled("插件下载已取消"));
     }
-    // 先复用网络模块的纯语法授权，让“地址不合法”与暂存状态无关：即使暂存恰好
-    // 已完整、无需再发请求，也不能把无效资产地址当成下载成功。
+    // First, use the pure syntax-based authorization for network modules. This ensures that
+    // “invalid addresses” are not considered related to any temporary storage status. Even if the
+    // temporary storage is complete and no further requests are needed, an invalid asset address
+    // cannot be considered as a successful download.
     network::validate_asset_url(&asset.url).map_err(AssetNetworkError::into_app_error)?;
-    // 用 symlink_metadata 显式拒绝链接与 Windows 重解析点：下载器不跟随链接写
-    // 暂存，防止暂存路径被替换成指向其他位置的入口。该检查只决定初始续传长度，
-    // 后续所有写入都通过 open_verified_staging 的 no-follow 打开 + 句柄级复核
-    // 进行，按名检查与按名打开之间的替换窗口由打开后的句柄证据兜底。
+    // Explicitly reject links to Windows re-resolution points using symlink_metadata: The
+    // downloader does not follow the link for staging purposes, preventing the staging path from
+    // being replaced with entries pointing to other locations. This check determines only the
+    // initial transfer length; all subsequent writes are performed through open_verified_staging's
+    // no-follow mechanism and handle-level verification. The replacement between name-based
+    // checking and name-based opening is handled by the evidence from the opened handle in the
+    // fallback case.
     let metadata = match tokio::fs::symlink_metadata(path).await {
         Ok(metadata) if is_reparse_or_symlink(&metadata) => {
             return Err(AppError::invalid("插件下载暂存路径不安全"));
@@ -92,14 +106,19 @@ pub(super) async fn download_until(
             ));
         }
     };
-    // 重试与 200 回退都会改写 offset；入口长度先按 symlink_metadata 记录，
-    // 打开时必须区分“入口原本不存在”与“原本存在后消失”：前者允许独占新建
-    // 常规暂存文件（首次安装的普通场景），后者只能失败，绝不重建。
+    // Both retrying and falling back to 200 will rewrite the offset. The entry length is first
+    // recorded according to symlink_metadata. When opening, it is necessary to distinguish between
+    // cases where the entry did not exist originally and cases where the entry existed but then
+    // disappeared. In the former case, a new regular temporary file can be created exclusively (for
+    // common scenarios during initial installation). In the latter case, the operation must fail,
+    // and no reconstruction will occur.
     let entry_staging_exists = metadata.is_some();
     let mut offset = metadata.as_ref().map_or(0, std::fs::Metadata::len);
-    // 打开时用于复核句柄长度的期望值：入口确认过的长度在本次会话内唯一可信；
-    // 200 回退会把 offset 归零重写，但文件在当前时刻仍是入口长度，因此这里
-    // 先固定保存，避免拿归零后的 offset 误判既有文件“被替换”。
+    // When opened, it is used to verify the expected value of the handle length: The length
+    // confirmed at the entry is uniquely reliable within this session. A fallback of 200 will reset
+    // the offset to zero, but the file will still have the original length at that moment.
+    // Therefore, it is necessary to save it temporarily to avoid misjudging the existing file as
+    // being replaced after the offset is reset.
     let entry_offset = offset;
     if offset > asset.size {
         return Err(AppError::invalid("插件暂存超过目录大小"));
@@ -109,19 +128,25 @@ pub(super) async fn download_until(
         total: asset.size,
     });
     if offset == asset.size {
-        // 入口发现的完整暂存属于上一次会话的遗留成果。此路径不发任何网络请求；
-        // 传输完成同样不代表完整性确认，size 与 SHA-256 由安装器最终核验。
-        // 磁盘 sync 由阻塞线程池执行、本身不可取消：取消与截止时间只能在调用
-        // 前拦截、在返回后复核；wall-clock 不保证有界，也不会中途丢弃仍在运行
-        // 的 OS 线程 IO——sync 自身会完整跑完，结果在复核点之后才被接受或拒绝。
+        // The complete cache found at the entry point is a remnant from the previous session. This
+        // path does not send any network requests; the completion of transmission does not indicate
+        // confirmation of integrity. The size and SHA-256 hash are finally verified by the
+        // installer. Disk synchronization is executed by a blocking thread pool, and cannot be
+        // canceled. Cancellations and deadlines can only be intercepted before the call is made,
+        // and rechecked after the return. The wall-clock time is not guaranteed to be bounded, and
+        // ongoing OS thread I/O operations will not be discarded mid-process. Synchronization
+        // itself will complete completely, and the results will only be accepted or rejected after
+        // the recheck point.
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("插件下载已取消"));
         }
         if Instant::now() >= deadline {
             return Err(AppError::timeout("插件下载"));
         }
-        // sync 等待期间 token 可能已取消、绝对截止时间可能已到期；磁盘调用不
-        // 可取消，因此完成后统一复核再声明成功，避免借捷径吞掉取消/超时。
+        // During the sync waiting period, the token may have been canceled, and the absolute
+        // deadline may have expired. Disk calls cannot be canceled; therefore, they must be
+        // reviewed after completion to ensure success. This helps prevent canceling or timeout
+        // issues from being overlooked.
         await_sync_then_verify(
             sync_verified_complete(path, asset.size),
             cancellation,
@@ -130,18 +155,23 @@ pub(super) async fn download_until(
         .await?;
         return Ok(());
     }
-    // 同一 session 在全部重试之间复用 pin：DNS rebinding 不能靠重新解析绕开，
-    // 重定向累积的固定地址也随本次下载一起结束。
+    // The same session can reuse its PIN between successive retries. DNS rebinding cannot be
+    // circumvented through re-resolution; the fixed addresses used for redirection also cease to be
+    // valid after this download.
     let mut session = AssetNetworkSession::system();
-    // 暂存句柄延迟到首次真正写入前才打开：策略拒绝、响应无效、取消、超限都在
-    // 打开之前返回，失败的下载不会留下新建的空暂存文件（生产语义里“已下载
-    // 一半”的遗留物只能来自真实写入）。一旦打开，同一句柄跨越所有重试与收尾
-    // sync 持有，绝不在检查之后重新按名打开：按名打开正是替换竞态的入口
-    // （检查到打开之间换文件、换链接），no-follow 打开 + 打开后立即复核
-    // 类型/长度 + 独占共享模式，把“先检查后截断”收敛成对同一句柄的判定。
+    // The cleanup of the handle is delayed until the first actual write operation. Race conditions,
+    // invalid responses, cancellations, and exceeding limits all return before the handle is
+    // opened. Failed downloads do not leave any empty temporary files; the remnants of "half
+    // downloaded" in production semantics can only come from actual writes. Once the handle is
+    // opened, it remains held across all retries and cleanup operations, and will never be reopened
+    // by name after checking. Reopening by name is the way to replace race conditions (switching
+    // files or links between checks). No-follow opening, followed by immediate review of
+    // type/length, and exclusive sharing mode ensure that "check first, then truncate" is converted
+    // into a determination based on the same handle.
     let mut staging: Option<tokio::fs::File> = None;
-    // ETag 值类型显式锚定为 HeaderValue：None 初始化无法从后续 insert(If-Range, ...)
-    // 与比较处推断出元素类型，E0282 要求在声明处给出。
+    // The ETag value type is explicitly set to HeaderValue: None. In initializations, the element
+    // type cannot be determined from subsequent inserts or comparison operations. According to
+    // E0282, the element type must be specified at the time of declaration.
     let mut strong_etag: Option<HeaderValue> = None;
     let mut last_error = None;
     for _ in 0..MAX_ATTEMPTS {
@@ -153,10 +183,13 @@ pub(super) async fn download_until(
             total: asset.size,
         });
         let mut headers = HeaderMap::new();
-        // 只有同次下载内确认的强 ETag 才允许发 Range 续传。服务器对不带
-        // If-Range 的 Range 请求返回 206 完全合法，但旧暂存可能是另一个版本的
-        // 同长度前缀，直接拼接会混合两个版本；没有可验证的强 ETag 时整包重取，
-        // 旧暂存在收到 200 并确认重写之前保持原样，取消或失败都不会提前销毁它。
+        // Only strong ETags confirmed within the same download session are allowed for range-based
+        // resume. The server is completely legitimate in returning 206 for range requests without
+        // the If-Range header. However, the old cache may contain a version with the same length
+        // prefix. Direct concatenation of these two versions could result in mixing of the two
+        // versions. When there is no verifiable strong ETag, the entire package is re-fetched. The
+        // old cache remains intact until it receives a 200 response and confirms the rewrite. It
+        // will not be destroyed in case of cancellation or failure.
         let mut resume_requested = false;
         if let Some(etag) = strong_etag.as_ref().filter(|_| offset > 0) {
             headers.insert(
@@ -167,16 +200,19 @@ pub(super) async fn download_until(
             headers.insert(IF_RANGE, etag.clone());
             resume_requested = true;
         }
-        // 请求、重定向、body 与每次重试共用同一个绝对截止时间。这里刻意不再给
-        // 单次尝试单独计时：否则一次慢但仍在推进的下载会在尝试上限处被截断，
-        // 而若把它当普通传输错误重试，又会掩盖“超时必须上抛”的契约。
+        // The request, redirection, and body share the same absolute deadline for each retry. It is
+        // intentional not to time each individual attempt separately: otherwise, a slow but still
+        // progressing download would be interrupted at the retry limit. On the other hand, if it is
+        // treated as an ordinary transmission error retry, the contract of “timeout must be raised”
+        // would be ignored.
         let mut response = match session
             .get(&asset.url, headers, deadline, cancellation)
             .await
         {
             Ok(response) => response,
-            // 只有连接/请求阶段的明确传输错误才重试；策略拒绝、取消和已耗尽的
-            // 截止时间必须原样上抛，不能被包装成普通重试。
+            // Only clear transmission errors during the connection/request phase will be retried.
+            // Policy-based rejections, cancellations, and exhausted deadlines must be thrown
+            // directly, and cannot be treated as ordinary retries.
             Err(error) if retryable_transport(&error) => {
                 last_error = Some(error.into_app_error());
                 continue;
@@ -185,9 +221,11 @@ pub(super) async fn download_until(
         };
         let response_etag = match classify_etag(response.headers()) {
             EtagPresence::Strong(value) => Some(value.clone()),
-            // 首次 200 携带弱值、畸形或多值 ETag 时不能当作续传锚点：把这类值
-            // 发进 If-Range 等于让服务器按无效条件判定版本。按原有无强 ETag
-            // 路径整包重取即可，不需要为此失败。
+            // When dealing with values that are weak, abnormal, or multi-valued ETags for the first
+            // time, they cannot be used as an anchor point for resending the request. In such
+            // cases, simply set the If-Range field to correspond to invalid conditions, thereby
+            // forcing the server to determine the version based on those invalid criteria. It’s not
+            // necessary to retry the entire request due to this failure.
             _ => None,
         };
         let mut response_end = asset.size;
@@ -197,9 +235,10 @@ pub(super) async fn download_until(
             }
             false
         } else if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-            // 206 只在本轮确实发出了 Range+If-Range 时才有可核对的前缀语义；
-            // 整包重取请求收到 206 说明服务器行为与请求不符，不能把剩余区间
-            // 拼到一个没有验证过的旧前缀后面。
+            // In this round, only when the Range+If-Range condition is satisfied can we obtain
+            // valid prefix semantics. If the server returns a 206 status code, it indicates that
+            // the server’s behavior does not match the request requirements. Therefore, the
+            // remaining segments cannot be combined into an unverified old prefix.
             if !resume_requested {
                 return Err(AppError::invalid("插件续传响应无效"));
             }
@@ -224,11 +263,14 @@ pub(super) async fn download_until(
             if total != asset.size || end < offset || end >= total {
                 return Err(AppError::invalid("插件续传范围不匹配"));
             }
-            // 已发送 Range+If-Range 的合法 206 不必回显 ETag：缺失不当作不匹配，
-            // 这里的范围校验与安装器最终 SHA/size 门禁继续兜底。但只要给出了
-            // ETag 头，就必须是单个合法强值且与续传锚点一致——弱值、畸形、
-            // 多值或不匹配都说明响应状态可疑，保守拒绝，不把"有头但解析失败"
-            // 当缺失放行。分类复用与 200 锚点同一个判定，避免两处标准漂移。
+            // The legitimate 206 responses sent with Range+If-Range do not need to include the ETag
+            // header. Mismatches are considered mismatched, but the range verification and the
+            // final SHA/size of the installer are still subject to fallback measures. However, as
+            // long as an ETag header is provided, it must be a single valid strong value that
+            // matches the anchor point of the subsequent request. Weak values, abnormal values,
+            // multiple values, or mismatches indicate suspicious response status, and such requests
+            // should be rejected. The classification rules for reuse are the same as those for the
+            // 200 anchor point, to avoid inconsistencies in standards between the two scenarios.
             match classify_etag(response.headers()) {
                 EtagPresence::Absent => {}
                 EtagPresence::Strong(value) => {
@@ -243,8 +285,11 @@ pub(super) async fn download_until(
             response_end = end + 1;
             true
         } else if response.status() == reqwest::StatusCode::OK {
-            // 续传请求被服务器以整包 200 回应（版本已变或临时不支持 Range）：
-            // 放弃旧前缀，从零重写，避免把未经验证的旧字节留在暂存里。
+            // The continuation request was rejected by the server, as it exceeded the maximum size
+            // of 200 bytes per request. This occurs when the version changes or if Range
+            // functionality is not supported temporarily. In such cases, the old prefixes must be
+            // abandoned, and everything needs to be rewritten from scratch, to prevent unverified
+            // old data from remaining in the cache.
             offset = 0;
             false
         } else {
@@ -253,8 +298,11 @@ pub(super) async fn download_until(
         if !append {
             strong_etag = response_etag;
         }
-        // 整包响应先按声明长度拒绝超限，避免把明显过大的 body 读进暂存；206 的
-        // 长度只是剩余区间，不能拿来和目录总大小比较，因此只检查从零写入的分支。
+        // The entire response is rejected if it exceeds the declared length, to prevent the loading
+        // of significantly large bodies into the cache. The length specified in a 206 response
+        // refers only to the remaining portion of the data, and cannot be used to compare with the
+        // total size of the directory. Therefore, only those branches that have been written from
+        // scratch are checked.
         if !append
             && response
                 .content_length()
@@ -262,12 +310,16 @@ pub(super) async fn download_until(
         {
             return Err(AppError::invalid("插件下载超过目录大小"));
         }
-        // 已通过响应判定、长度门禁才需要写句柄；此时才按入口状态决定创建
-        // 语义。入口原本不存在（首次市场安装的 pkg.kplugin 尚未创建）唯一
-        // 允许独占 create_new：并发出现的对象会让创建失败，绝不覆盖未知内容。
-        // 入口原本存在则必须原样打开：检查后被删除或替换都明确失败，不重建，
-        // 重建会把下载成果重新绑定到可疑路径。创建本身是有副作用操作，打开
-        // 前后都复核取消/截止：等待期间到达的取消或超时不再继续后续截断。
+        // Only when the gate passes the response check and the length is valid, it is necessary to
+        // write the handle. Only then does the creation follow the entrance status. If the entrance
+        // does not exist originally (the pkg.kplugin installed for the first time has not been
+        // created yet), only create_new is allowed. Concurrently created objects will cause the
+        // creation to fail, and unknown content will never be overwritten. If the entrance already
+        // exists, it must be opened as it is. Any deletions or replacements after checking will be
+        // clearly failed, and no reconstruction will occur. Reconstructing will rebind the
+        // downloaded results to suspicious paths. Creation itself is a side-effect operation, so
+        // cancel/cancellation deadlines must be reviewed before and after opening. Cancels or
+        // timeouts during the waiting period will not continue with subsequent truncation.
         let mut file = match staging.take() {
             Some(file) => file,
             None => {
@@ -276,8 +328,10 @@ pub(super) async fn download_until(
                 } else {
                     StagingCreate::Fresh
                 };
-                // 入口确认过的长度在会话内唯一可信；Fresh 新建文件必为 0。200
-                // 回退会把 offset 归零，因此不能用当时的 offset 复核既有文件。
+                // The length confirmed at the entry point is unique and reliable within the
+                // session. When creating a new file with Fresh, the value must be 0. A fallback of
+                // 200 will reset the offset, so it is not possible to use the original offset to
+                // verify existing files.
                 let expected = if matches!(create, StagingCreate::Fresh) {
                     0
                 } else {
@@ -291,13 +345,18 @@ pub(super) async fn download_until(
                 .await?
             }
         };
-        // 只写已验证句柄，绝不重新按名打开：截断动作发生在句柄复核之后
-        // （200 回退）或打开时已被长度复核约束（206 续传），检查与写入之间
-        // 不存在可替换窗口。从零重写先截断到 0 再 seek 到写入起点，保持长度
-        // 与位置语义一致；tokio File 的 set_len 不改变句柄。错误路径提前返回
-        // 时句柄被丢弃（关闭），由调用方决定清理暂存，不留半打开状态。
-        // 截断同样是有副作用操作，启动前与返回后都复核取消/截止：收到取消后
-        // 不得再销毁既有前缀；已经执行完的 OS 截断不能原子撤回，只能如实报告。
+        // Only write verified handles; never open again by name. The truncation occurs after the
+        // handle is reviewed (200 fallback) or when the length is already constrained during
+        // opening (206 resume). No alternative window exists between checking and writing.
+        // Rewriting from scratch involves truncating to 0 first, then seeking back to the starting
+        // point of writing, ensuring that the length and position remain consistent. The set_len
+        // function of tokio File does not change the handle. When the handle is discarded due to an
+        // error path returning early, the caller decides whether to clean up the temporary storage
+        // or leave it in a half-open state. Truncation is a potentially harmful operation, and
+        // cancellation/cancellation must be checked before and after execution: once cancellation
+        // is received, existing prefixes cannot be destroyed anymore. OS-truncated operations that
+        // have already been executed cannot be atomically undone; only accurate reports can be
+        // provided.
         if !append {
             guard_staging_side_effect(cancellation, deadline, async {
                 file.set_len(0)
@@ -310,58 +369,75 @@ pub(super) async fn download_until(
             .await
             .map_err(|e| AppError::infrastructure_with_source("定位插件下载暂存失败", e))?;
         let mut interrupted = false;
-        // 写循环的取消/截止与在途写边界（依据锁定 Tokio 1.53.1
-        // `fs/file.rs` 实现）：
-        // - `write_all` 在把缓冲交给阻塞线程池后即返回（poll_write 先
-        //   spawn_mandatory_blocking 再置 State::Busy），返回不证明 OS 写已
-        //   结束；句柄 drop 也不等待在途任务——阻塞任务持有 `Arc<std::fs::File>`
-        //   在后台静默完成且写错误丢失。因此任何提前返回前都必须先 `flush()`
-        //   排空在途写，否则把“写盘成败未知”的状态遗留给调用方。
-        // - `flush()` 只等待在途操作排空，不做每块 fsync，开销可接受；在途写
-        //   失败的错误经 flush 以 io::Error 呈现（或已在 write_all 返回时报出），
-        //   排空不会静默吞错。
-        // - 所有提前返回经 [`drain_inflight`]：它先无条件等待在途写完成（排空
-        //   不是新副作用，取消/过期也不能跳过），写盘错误优先上浮，再复核
-        //   取消/截止。只有真正的新副作用（创建、截断、下一次 write_all）才
-        //   先预检再执行：本循环中该预检就是每次写入前的 drain 调用——它同时
-        //   完成“排空上一块 + 复核是否允许新写入”两件事。
+        // Cancel/termination of the writing loop and the boundary of in-transit writing
+        // (implemented based on Locking Tokio 1.53.1 `fs/file.rs`):
+        // - `write_all` returns after handing the buffer to the blocking thread pool (poll_write
+        // first spawns_mandatory_blocking, then sets State::Busy). This return does not prove that
+        // the OS write operation has been completed. The handle drop also does not wait for the
+        // ongoing tasks—the blocking tasks hold `Arc<std::fs::File>` and complete silently in the
+        // background, with any write errors being lost. Therefore, any premature return must first
+        // `flush()` emptying the ongoing writes. Otherwise, the state of “unknown success or
+        // failure of disk writing” will be left behind for the caller.
+        // - `flush()` only waits for the ongoing operations to complete before performing any fsync
+        // operations. The overhead is acceptable. If there is a failure during the writing process,
+        // the error will be reported as an io::Error (or will be reported upon returning from
+        // write_all). The system will not silently ignore any errors that occur during this
+        // process.
+        // - All early returns are processed through [`drain_inflight`]: It waits unconditionally
+        // for the writing operation to complete (emptying the buffer is not a new side effect;
+        // canceling or expiration cannot be skipped). Write errors are prioritized for processing,
+        // followed by rechecking. Only real new side effects (such as creation, truncation, or next
+        // write_all) undergo pre-checking before execution. In this loop, the pre-checking involves
+        // calling drain before each write operation—this process also handles both “emptying the
+        // previous buffer” and checking whether new writes are allowed.”
         loop {
             let chunk = match response.chunk().await {
                 Ok(chunk) => chunk,
-                // 单次 body 传输错误才允许续传；超时、取消和策略错误在这里终止，
-                // 不能落到下一次尝试里被当成普通网络抖动。排空在途写后返回，
-                // 且写盘错误优先于传输错误：吞掉真实 io 错误会把坏盘伪成网络抖动。
+                // Only single body transmission errors are allowed to be retried; timeout,
+                // cancelation, and policy-related errors will be terminated here and cannot be
+                // considered as ordinary network jitter in the next attempt. Emptying the in-flight
+                // write operations is prioritized over transmission errors: ignoring actual IO
+                // errors can misattribute bad disks as network jitter.
                 Err(error) if retryable_transport(&error) => {
                     drain_inflight(&mut file, cancellation, deadline).await?;
                     last_error = Some(error.into_app_error());
                     interrupted = true;
                     break;
                 }
-                // 不可重试的传输错误同样先排空在途写，再原样上抛网络错误；
-                // 写盘失败已在上一行以真实 io 错误优先上抛。
+                // For transmission errors that cannot be retried, the data in transit is first
+                // cleared, and then the network error is raised as a fault. If there is a failure
+                // to write to the disk, it will be reported along with a detailed description of
+                // the actual IO error, as described in the previous line.
                 Err(error) => {
                     drain_inflight(&mut file, cancellation, deadline).await?;
                     return Err(error.into_app_error());
                 }
             };
             let Some(chunk) = chunk else {
-                // 正常 EOF 同样可能带着最后一次 write_all 的在途任务返回：
-                // 服务器端早于声明长度关闭连接时，EOF 不保证已写满。出口先
-                // 排空，使后续的长度不匹配判定与返回都建立在落盘可知之上。
+                // A normal EOF may also return with the ongoing task from the last `write_all`
+                // operation. When the server closes the connection before the declared length is
+                // reached, an EOF does not guarantee that the disk has been fully filled. The
+                // persistence of data ensures that any subsequent mismatches in length are based on
+                // information known from the persist to disk process.
                 drain_inflight(&mut file, cancellation, deadline).await?;
                 break;
             };
             if chunk.len() as u64 > response_end.saturating_sub(offset) {
-                // 超限拒绝前同样排空在途写：拒绝的是本 chunk，已收字节必须
-                // 落盘成败可知，不能带着在途任务返回。
+                // Before the rejection due to exceeding the limit, the in-transit writes are also
+                // emptied: The rejected chunk must be persisted to disk. Whether the persistence is
+                // successful or not cannot be determined; in-transit tasks cannot be returned
+                // without it.
                 drain_inflight(&mut file, cancellation, deadline).await?;
                 return Err(AppError::invalid("插件下载超过目录大小"));
             }
-            // chunk 已到手但尚未写入：启动新副作用前的预检点。取消或已过期
-            // 的预算不得再启动写入；在途写属于已启动副作用，先 flush 等待其
-            // 真实完成（不丢弃、不伪装回收），失败则以写盘错误优先上抛，
-            // 再按取消/截止报告——顺序与收尾 sync 的“结果优先、复核在后”
-            // 契约一致，避免取消把真实坏盘伪造成“用户取消成功”。
+            // Chunks that have been obtained but not yet written to: A pre-checkpoint before
+            // starting new side effects. Canceled or expired budgets cannot be written to again;
+            // in-progress writes belong to already started side effects. First, flush and wait for
+            // them to complete truly (without discarding or pretending to reclaim them). If it
+            // fails, prioritize raising the issue as a disk write error. Then, report the
+            // cancelation/cancellation deadline—the order is consistent with the “result-first,
+            // review-later” contract for cleanup, to avoid canceling real bad disks and pretending
+            // they are “user cancellation successes”.
             drain_inflight(&mut file, cancellation, deadline).await?;
             file.write_all(&chunk)
                 .await
@@ -374,19 +450,24 @@ pub(super) async fn download_until(
         }
         if interrupted {
             if offset == asset.size {
-                // body 以传输错误收尾时，即使已收满声明字节也不能声明完成：缺少
-                // 干净 EOF 说明帧结构可能被截断或篡改，这里按真实传输错误上抛。
-                // 暂存文件在本函数层面原样保留；但生产安装入口对下载失败会清理
-                // 暂存，且清理结果未知时也不伪称成功，所以“失败后字节可复用”只
-                // 是本函数对调用方的最小承诺，不能当成安装链路的普遍保证。
+                // When cleanup is performed due to transmission errors, even if all declared bytes
+                // have been transmitted, the completion cannot be claimed. The lack of a clean EOF
+                // may indicate that the frame structure has been truncated or altered. In such
+                // cases, real-time transmission errors are raised. The temporary files are retained
+                // at this function level; however, the production and installation processes will
+                // clean up any temporary files that fail to download. When the cleanup results are
+                // unknown, no success is claimed. Therefore, the claim that "bytes can be reused
+                // after failure" is only a minimum commitment made by this function to the caller,
+                // and should not be considered a general guarantee for the installation process.
                 return Err(last_error
                     .take()
                     .unwrap_or_else(|| AppError::infrastructure("插件下载中断，重试次数已用尽")));
             }
-            // 未收满的中断才允许进入下一轮，按强 ETag 决定续传或整包重取。
+            // Only those interruptions that have not yet been fully processed are allowed to proceed to the next round. Whether to continue the transfer or retrieve the entire package depends on the value of the ETag.
         } else if offset != response_end {
-            // 长度不匹配拒绝：EOF 出口已排空在途写并复核取消/截止，这里返回
-            // 时句柄上没有未知状态。
+            // Length mismatch rejection: The EOF outlet is empty. In-flight writing and review have
+            // been canceled/cancelled. When returning here, there are no unknown states in the
+            // handle.
             return Err(AppError::invalid("插件下载响应长度不匹配"));
         }
         progress.send_replace(InstallProgress::Downloading {
@@ -394,9 +475,11 @@ pub(super) async fn download_until(
             total: asset.size,
         });
         if offset == asset.size {
-            // 正常下载的收尾 sync 同样由阻塞线程池执行、不可取消：等待期间到达
-            // 的取消或已到期的截止时间必须复核，否则最后一次网络尝试会借 sync
-            // 吞掉用户已经发出的取消。sync 仍走同一个已验证句柄，不再按名打开。
+            // The cleanup for a normal download is also performed by the blocking thread pool, and
+            // it cannot be canceled. Any cancellations that occur during the waiting period or
+            // expiration times must be reviewed; otherwise, the last network attempt will be
+            // swallowed up by sync, causing the user’s cancellations to be ignored. Sync still uses
+            // the same verified handle, and does not open files based on their names.
             await_sync_then_verify(
                 async {
                     file.sync_all()
@@ -409,22 +492,27 @@ pub(super) async fn download_until(
             .await?;
             return Ok(());
         }
-        // 本轮未写完：把句柄放回槽位，下一轮续传或重试继续用同一句柄。EOF
-        // 与传输错误出口都已排空：下一轮即使连接/头校验立即失败，也不会带着
-        // 在途写丢弃句柄。
+        // This round is not completed yet: The handle is returned to its original position. In the
+        // next round, the same handle will be used for continued transmission or retrying. Both EOF
+        // and transmission error exits have been cleared: Even if the connection/header
+        // verification fails in the next round, no discarded handles will be left in transit.
         staging = Some(file);
     }
-    // 重试耗尽必须返回真实失败；保留最后一次可重试错误的原因，便于内部诊断，
-    // 其 URL 已由网络边界脱敏，不会进入界面或日志。
+    // If the number of retries reaches zero, a real failure must be reported. The reason for the
+    // last failed attempt is retained for internal troubleshooting purposes. This information’s URL
+    // has been masked by the network firewall, so it cannot be accessed through any interfaces or
+    // logged in any systems.
     Err(last_error.unwrap_or_else(|| AppError::infrastructure("插件下载中断，重试次数已用尽")))
 }
 
-/// sync 返回后的取消/截止复核；磁盘调用不可取消时的唯一把关点。
+/// The unique checkpoint when disk calls cannot be canceled, after the sync returns.
 ///
-/// 拦截只能在调用前、复核只能在返回后：sync 是阻塞线程池上的 OS 线程 IO，
-/// 不能在等待中途被丢弃或伪装成已回收，wall-clock 因此不保证有界。函数单独
-/// 提取为 `pub(super)`，让测试用已取消/已过期的确定参数直接判别这条把关逻辑，
-/// 不依赖不可靠的真实竞态时序。
+/// Race conditions can only occur before a call is made, and rechecks can only happen after a
+/// return. Sync blocks the OS threads on the thread pool during I/O operations. It cannot be
+/// discarded or disguised as having been reclaimed during the waiting process. Therefore, the
+/// wall-clock time is not guaranteed to be bounded. The function is extracted separately as
+/// `pub(super)`, allowing tests to directly determine whether the parameters are canceled/expired,
+/// without relying on unreliable race conditions.
 pub(super) fn verify_still_live(
     cancellation: &CancellationToken,
     deadline: tokio::time::Instant,
@@ -438,14 +526,18 @@ pub(super) fn verify_still_live(
     Ok(())
 }
 
-/// 等待给定落盘 future 完成后复核取消与截止时间；两条生产收尾共用此把关。
+/// Wait for the persist to disk future to complete, then review the cancel and deadline settings. This process is used for both production cleanup tasks.
 ///
-/// 磁盘调用不可取消：这里不丢弃仍在运行的 future，而是继续等待到它给出结果
-/// （成功或失败都原样透传），随后统一复核取消/截止，等待期间到达的取消或已
-/// 到期的截止时间因此不会借收尾 sync 被吞成成功。wall-clock 不受磁盘调用约束，
-/// 截止只能在返回后报告。把后置复核集中在一个被两条生产路径实际调用的函数里，
-/// 测试才能通过注入受控 future 在确定时序下判别“sync 挂起期间取消/过期”。
-/// 排空在途写走 [`drain_inflight`]，它复用本函数的“结果优先、复核在后”契约。
+/// The disk call cannot be canceled: Instead of discarding the still-running future, we continue to
+/// wait for it to provide results (either successful or failed, it will be passed through as is).
+/// Then, we can uniformly cancel/cancel the deadlines. Any cancellations or expiration times that
+/// occur during the waiting period will not be swallowed by the cleanup process and will not be
+/// marked as successful. The wall-clock time is not restricted by the disk call; deadlines can only
+/// be reported after returning from the call. The post-checking process is centralized within a
+/// function that is actually called by both production paths. Testing can be carried out by
+/// injecting controlled futures under determined timing to determine whether
+/// "cancelation/expiration during sync suspension" occurs. Emptying the in-transit writes
+/// [`drain_inflight`] reuses the "result-first, check-later" principle of this function.
 pub(super) async fn await_sync_then_verify(
     sync: impl Future<Output = AppResult<()>>,
     cancellation: &CancellationToken,
@@ -455,22 +547,29 @@ pub(super) async fn await_sync_then_verify(
     verify_still_live(cancellation, deadline)
 }
 
-/// 排空在途写统一入口：先无条件等待 flush 完成/失败，再复核取消/截止。
+/// Cancel the ongoing write operations: First, wait unconditionally for the flush to complete/fail, then recheck and cancel the operations.
 ///
-/// 排空（flush）不是新的磁盘写副作用，只是等待已启动 IO 完成，因此**不做
-/// 副作用预检**：即使令牌已取消或预算已过期，也必须先等 flush 给出结果并
-/// 处理其真实错误，再按取消/截止报告——否则预检会跳过 flush，把上一块已
-/// 启动的写重新遗留在后台（drop 句柄后阻塞任务静默完成、错误丢失）。写盘
-/// 错误优先于取消/截止上浮：坏盘不能被伪报成“用户取消”或“超时”。
-/// 实现就是 `await_sync_then_verify`（结果优先、复核在后），直接复用它保证
-/// 生产路径与已验证的收尾契约完全同源，不另建平行实现；写循环各提前返回
-/// （可重试/不可重试传输错误、超限、EOF 出口、每 chunk 写入前）都经此入口。
+/// Cleanup is not a new side effect of disk writing; it simply waits for the initiated I/O
+/// operations to complete. Therefore, **no pre-checking of side effects is performed**: Even if the
+/// token is canceled or the budget has expired, it is necessary to wait for the results of the
+/// cleanup and handle any real errors before canceling or reporting a timeout. Otherwise, the
+/// pre-checking will skip the cleanup process, leaving the previously initiated writes behind in
+/// the background (the task will be silently completed after the handle is dropped, resulting in
+/// lost errors). Disk writing errors take precedence over cancellations/timouts: faulty disks
+/// cannot be falsely reported as “user cancellation” or “timeout”. The implementation follows
+/// `await_sync_then_verify` (results are prioritized, with review coming later). This approach
+/// ensures that the production path is completely consistent with the verified cleanup processes,
+/// without creating parallel implementations. All returns from the write loop (including
+/// retry/non-retry for transmission errors, limit exceeded, EOF exits, and pre-write checks per
+/// chunk) pass through this entry point.
 ///
-/// 参数泛化为 `AsyncWrite + Unpin` 而非具体 `tokio::fs::File`：生产行为完全
-/// 不变（tokio File 的 flush 即等待内部阻塞池上的在途写排空，泛型不改变该
-/// 语义），泛化只为让测试能传入受控 flush 的 AsyncWrite 桩**直接驱动本生产
-/// 入口**，捕捉将来在外层重新加入前置取消检查之类的回归；不是为测试另建
-/// 第二入口。
+/// The parameter has been generalized to `AsyncWrite + Unpin` instead of the specific
+/// `tokio::fs::File`: The production behavior remains unchanged. The flush operation in tokio files
+/// simply waits for the ongoing write operations on the internal blocking pool to be completed. The
+/// generalization is only to allow tests to pass through AsyncWrite stubs that trigger the
+/// production entry directly. This helps to catch potential regressions that may occur when
+/// preconditions are rechecked at a later stage. It is not intended to create an additional entry
+/// for testing purposes.
 #[inline]
 pub(super) async fn drain_inflight<W: tokio::io::AsyncWrite + Unpin + ?Sized>(
     file: &mut W,
@@ -489,19 +588,24 @@ pub(super) async fn drain_inflight<W: tokio::io::AsyncWrite + Unpin + ?Sized>(
     .await
 }
 
-/// 包住有副作用的异步操作：启动前预检取消/截止，返回后再次复核。
+/// Canceling asynchronous operations with side effects: Pre-check and cancel before starting, re-review after returning.
 ///
-/// 响应的 `chunk()` 只在自身轮询时观察取消与截止，而 `session.get()` 返回到
-/// 首次写入之间还有创建暂存、截断等文件 await：令牌或截止时间恰好在这段窗口
-/// 到达时，若没有预检就会先创建空文件或先销毁既有前缀，之后才由 body 读到
-/// 取消。预检让“已取消/已过期”在副作用启动前终止；后置复核让等待期间到达的
-/// 取消/超时仍被如实报告，而不是被一次成功的打开或截断吞成继续写入。
+/// The `chunk()` response only observes cancellations and deadlines during its own polling. In
+/// contrast, the `session.get()` returns to the state before the first write operation, including
+/// stages such as creating temporary files and truncating them. Await: If the token or deadline
+/// occurs within this window, pre-checking will prevent the creation of empty files or the
+/// termination of existing prefixes. Only after that can the body read the cancellation
+/// information. Pre-checking ensures that “cancelled/expired” states are terminated before the side
+/// effects start; post-checking ensures that cancellations/timeouts that occur during the waiting
+/// period are still reported accurately, rather than being swallowed up by successful opening or
+/// truncation operations, leading to continued writing.
 ///
-/// 边界必须诚实：操作一旦真正开始，其 OS 副作用（CREATE_NEW、set_len）不能
-/// 原子撤回。这里不丢弃仍在运行的 future、不按名删除或恢复文件来伪装回收；
-/// 句柄由调用方作用域关闭，副作用状态如实保留给下一次会话重新判定。与
-/// `await_sync_then_verify` 一样，操作自身的失败优先原样透传，复核只决定
-/// 成功能否被接受。
+/// The boundary must be honest: once the operation actually starts, the side effects of the OS
+/// (CREATE_NEW, set_len) cannot be atomically revoked. No running futures are discarded, and files
+/// are not deleted or restored to pretend to be reclaimed. The handle is closed within the scope of
+/// the caller, and the state of the side effects is retained for re-determination in the next
+/// session. Similar to `await_sync_then_verify`, the failure of the operation itself is passed
+/// through unchanged; only whether the operation can be accepted is determined during review.
 pub(super) async fn guard_staging_side_effect<T>(
     cancellation: &CancellationToken,
     deadline: Instant,
@@ -513,14 +617,16 @@ pub(super) async fn guard_staging_side_effect<T>(
     Ok(value)
 }
 
-/// 完整暂存的句柄级复核与补同步；竞态窗口的判别点集中在这里。
+/// The handle-level review and synchronization of the complete temporary storage are carried out here. This is where the decision points for race conditions are determined.
 ///
-/// 以 `Existing` 语义打开（完整暂存必然在入口被观察到存在）：打开即用
-/// no-follow 与独占共享模式，打开后凭**句柄自身**的类型与长度复核，而不是
-/// 沿用入口检查的旧元数据：路径被删除时打开直接失败，绝不重建出零字节文件
-/// 伪报成功；被不同大小的文件替换时按句柄证据明确失败。`pub(super)` 是为了
-/// 把竞态窗口作为最小注入点暴露给测试，用删除/替换后的确定状态直接判别
-/// 该逻辑。
+/// Open with `Existing` semantics (complete temporary storage must be observed at the entry point):
+/// Open immediately in no-follow and exclusive sharing mode. After opening, verify based on the
+/// type and length of the **handle itself**, rather than using the old metadata checked at the
+/// entry point. If the path is deleted during the process, the operation fails directly; no
+/// zero-byte file will be recreated. A false success will be reported; if the handle is replaced by
+/// files of different sizes, a clear failure will be indicated based on the handle's evidence.
+/// `pub(super)` aims to expose the race condition as the minimum injection point for testing,
+/// allowing direct judgment based on the confirmed state after deletion/replacement.
 pub(super) async fn sync_verified_complete(path: &Path, expected_size: u64) -> AppResult<()> {
     let file = open_verified_staging(path, expected_size, StagingCreate::Existing).await?;
     file.sync_all()
@@ -529,42 +635,53 @@ pub(super) async fn sync_verified_complete(path: &Path, expected_size: u64) -> A
     Ok(())
 }
 
-/// 暂存的创建语义，由**入口观察到的存在性**决定，而不是由打开时刻猜测。
+/// The creation semantics of temporary objects is determined by the **existence observed at the entrance point**, rather than being inferred based on the moment of activation.
 ///
-/// 首次市场安装时安装器只建好 stage 目录，`pkg.kplugin` 尚不存在，下载器
-/// 必须能创建常规暂存文件；而入口已确认存在的暂存若在检查后消失，说明路径
-/// 已被第三方改动，重建会把下载成果重新绑定到可疑对象。两种情形靠入口的
-/// `symlink_metadata` 结果区分，不依赖“文件不存在就新建”的启发式。
+/// During the first installation, the installer only creates the stage directory; the `pkg.kplugin`
+/// does not exist yet. The downloader must be able to create temporary files. If the temporary
+/// files that are already present during the installation disappear after checking, it indicates
+/// that the path has been modified by third parties. Rebuilding will reattach the download results
+/// to the suspicious objects. Both situations can be distinguished based on the result of
+/// `symlink_metadata` in the entry file. This approach does not rely on the heuristic principle of
+/// creating new files when they don’t exist.
 #[derive(Clone, Copy)]
 pub(super) enum StagingCreate {
-    /// 入口已确认存在：只允许原样打开；消失、被替换或被追加别名都失败且不重建。
+    /// The entry has been confirmed to exist. It can only be opened as it is; attempts to remove it, replace it, or add an alternative alias are unsuccessful, and the entry will not be recreated.
     Existing,
-    /// 入口确认不存在：`create_new` 独占创建；并发出现的任何对象都使创建失败。
+    /// Confirmation shows that the entry does not exist: `create_new` is being used for exclusive creation. Any objects that appear concurrently will cause the creation to fail.
     Fresh,
 }
 
-/// 以 no-follow 打开暂存并在句柄上复核类型与长度，返回已验证的写入句柄。
+/// Open the temporary storage with no-follow, review the type and length of the handle, and return the verified write handle.
 ///
-/// 语义约束：
-/// - 创建模式见 [`StagingCreate`]：只有入口确认不存在时才 `create_new(true)`
-///   （Unix `O_CREAT|O_EXCL`、Windows `CREATE_NEW`），路径一旦已被占用（含
-///   悬空符号链接、重解析点）即失败，绝不跟随、截断或覆盖未知对象；入口确认
-///   存在时用 `create(false)`，文件消失后只失败、不重建。
-/// - Windows 用 `FILE_FLAG_OPEN_REPARSE_POINT`（0x0020_0000）打开最终组件：
-///   对符号链接会拿到链接自身（重解析属性可见）而不是目标文件，配合打开后
-///   的属性复核把链接/重解析点拒绝在写入之前——不带该标志时按名打开拿到
-///   的是目标句柄，句柄级 metadata 看不到链接，复核会失效。对常规文件该
-///   标志无副作用，常规打开照常成功。
-/// - Unix 用 `O_NOFOLLOW` 达成同样的最终组件 no-follow；openat 级祖先目录
-///   防护超出本文件能力，作为剩余边界如实声明。
-/// - 独占共享模式（Windows `share_mode(0)`）使并发按名替换即便成功也不能
-///   与本句柄同时打开写入，收缩攻击窗口；Unix 无对应共享语义，依赖布局层
-///   目录权限。
-/// - 打开后立即在句柄上复核：必须是常规文件、非链接/重解析点、长度等于期望
-///   值（Fresh 必为 0，Existing 为入口确认过的前缀长度），任何不符都拒绝，
-///   绝不以 create 重建。
-/// - 硬链接数大于 1 时拒绝：另一个名字指向同一 inode 意味着外部可以经由
-///   其他路径改写下载成果，下载器不接受这种别名。
+/// Semantic constraints:
+/// - For details on the creation mode, see [`StagingCreate`]: Only when the entry confirms that the
+///   object does not exist, `create_new(true)` is executed (Unix: `O_CREAT|O_EXCL`, Windows:
+/// `CREATE_NEW`). If the path is already occupied (including symbolic links or re-parse points),
+/// the operation fails. Unknown objects will never be followed, truncated, or overwritten. When the
+/// object is confirmed to exist, `create(false)` is used. If the file disappears, only a failure
+/// occurs, and no attempt is made to recreate it.
+/// - In Windows, the final component is opened using `FILE_FLAG_OPEN_REPARSE_POINT` (0x0020_0000).
+/// For symbolic links, only the link itself is obtained (the re-resolution properties are visible),
+/// not the target file. This approach allows for rejecting the link/re-resolution points before
+/// writing them. Without this flag, the link is opened by its name, and the target handle is
+/// obtained. The metadata at the handle level cannot be accessed, and the review process becomes
+/// ineffective. For regular files, this flag has no side effects, and the normal opening process
+/// proceeds as expected.
+/// - In Unix, `O_NOFOLLOW` is used to achieve the same effect of preventing certain components from
+/// being followed. However, the protection provided by openat for ancestor directories goes beyond
+/// what this file can handle. Therefore, any remaining risks are declared as such.
+/// - The exclusive sharing mode (Windows `share_mode(0)`) allows concurrent name-based replacement.
+/// However, even if this is successful, it cannot be opened and written simultaneously with this
+/// handle. This reduces the attack window. In Unix, there is no corresponding sharing semantics; it
+/// relies on directory permissions at the layout layer.
+/// - Upon opening, it must be checked against the specified handle immediately: the file must be a
+/// regular file, not a link or redirection point, and its length must match the expected value. For
+/// Fresh files, the length must be 0; for Existing files, it must be the prefix length confirmed
+/// during entry. Any discrepancies will be rejected, and no creation will be allowed.
+/// - Rejection occurs when the number of hard links exceeds 1. This means that one name points to
+/// the same inode, allowing external parties to access the download result through other paths.
+/// Downloaders do not support such aliases.
 pub(super) async fn open_verified_staging(
     path: &Path,
     expected_offset: u64,
@@ -580,23 +697,26 @@ pub(super) async fn open_verified_staging(
     }
     #[cfg(unix)]
     {
-        // `custom_flags` 是 tokio `OpenOptions` 的 inherent 方法（unix 块，
-        // 签名 i32），inherent 方法优先于 std 的 `OpenOptionsExt` trait 方法，
-        // 因此导入 std trait 会被判定未使用；跨平台都只调用 tokio API，两个
-        // 分支都不需要 std 扩展 trait，避免 clippy `-D warnings` 失败。
+        // `custom_flags` is an inherent method of tokio `OpenOptions` (Unix block, signature: i32).
+        // Inherent methods take precedence over the standard `OpenOptionsExt` trait methods.
+        // Therefore, importing the standard trait will be considered unused. Both branches only
+        // need to call the Tokio API; there is no need for any standard extension traits, thereby
+        // avoiding issues with Clippy `-D warnings`.
         options.custom_flags(libc::O_NOFOLLOW);
     }
     #[cfg(windows)]
     {
-        // 0x0020_0000 = FILE_FLAG_OPEN_REPARSE_POINT：见上方文档的 no-follow
-        // 语义。`custom_flags` 与 `share_mode` 均为 tokio `OpenOptions` 的
-        // inherent 方法（windows 块），无需 std 扩展 trait。
+        // 0x0020_0000 = FILE_FLAG_OPEN_REPARSE_POINT: See the description in the above document
+        // regarding the “no-follow” semantics. Both `custom_flags` and `share_mode` are inherent
+        // methods of tokio `OpenOptions` (for Windows platforms); no additional standard extension
+        // traits are required.
         options.custom_flags(0x0020_0000).share_mode(0);
     }
     let file = match options.open(path).await {
         Ok(file) => file,
-        // Fresh 模式下路径已被占用（含并发创建/链接替换）不是意外：拒绝创建
-        // 才是正确结果，不能回退成按名打开去覆写对方。
+        // In the fresh mode, the path is already occupied (including concurrent creation/linking
+        // replacement). This is not an accident: refusing to create is the correct approach. It
+        // cannot be reverted to allowing overwrite based on the name.
         Err(error) if fresh && error.kind() == std::io::ErrorKind::AlreadyExists => {
             return Err(AppError::invalid("插件下载暂存被并发创建"));
         }
@@ -621,25 +741,28 @@ pub(super) async fn open_verified_staging(
     Ok(file)
 }
 
-/// 句柄级硬链接数复核；无法确认链接数的平台必须拒绝，不把未知当已验证。
+/// Review the number of handle-level hard links; platforms that cannot confirm the number of links must be rejected, and unknown links should not be considered verified.
 ///
-/// Unix 直接读 `nlink`；Windows 标准库不暴露链接数，用
-/// `GetFileInformationByHandle` 取 `nNumberOfLinks`（workspace 已启用
-/// `Win32_Storage_FileSystem`）；其余平台按不可验证处理，拒绝打开。
+/// Unix directly reads `nlink`; the Windows standard library does not expose the number of links,
+/// so `nNumberOfLinks` is used instead of `GetFileInformationByHandle` (when
+/// `Win32_Storage_FileSystem` is enabled in the workspace); for other platforms, these values are
+/// treated as unverifiable and thus cannot be used.
 async fn ensure_single_link(file: &tokio::fs::File, metadata: &std::fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        // Unix 的 nlink 已由 metadata 完整给出，句柄参数只为与 Windows 分支共用
-        // 签名；显式消费它，避免 `-D warnings` 把跨平台未用参数判成错误。
+        // The nlink function in Unix is fully described in the metadata. The handle parameter is
+        // only shared with the Windows branch for signing purposes. Explicitly consuming it
+        // prevents `-D warnings` from interpreting unused parameters across platforms as errors.
         let _ = file;
         metadata.nlink() == 1
     }
     #[cfg(windows)]
     {
         let _ = metadata;
-        // 复用 `layout::is_single_link_handle` 的统一句柄级硬链接检查，避免重复 unsafe。
-        // 单次 Win32 同步查询无阻塞等待、纳秒级返回。
+        // Reuse the unified handle-level hard link check for `layout::is_single_link_handle`, to
+        // avoid duplicates and ensure non-blocking responses during single Win32 synchronization
+        // queries, with nanosecond-level response times.
         crate::plugins::layout::is_single_link_handle(file).unwrap_or(false)
     }
     #[cfg(not(any(unix, windows)))]
@@ -649,23 +772,26 @@ async fn ensure_single_link(file: &tokio::fs::File, metadata: &std::fs::Metadata
     }
 }
 
-/// 按 RFC 9110 entity-tag 语法对响应携带的 ETag 头做单一分类。
+/// According to the entity-tag syntax defined in RFC 9110, the ETag header contained in the response should be categorized systematically.
 ///
-/// 合法**强**校验值必须整体以 DQUOTE 开头并以 DQUOTE 结尾，引号内部每字节
-/// 符合 etagc（`0x21`、`0x23..=0x7E`、`0x80..=0xFF`）：该范围允许逗号，因此
-/// `"a,b"` 是合法强值；只有内部 DQUOTE 才使 `"a","b"` 这类形态非法。弱值
-/// `W/"…"` 不是强校验值，不能作为 If-Range 锚点。直接校验 HeaderValue 的
-/// 原始字节：合法 obs-text（0x80..=0xFF）不经过 UTF-8/可见 ASCII 的 to_str
-/// 约束，避免把合法值误拒。多个 ETag 头或单头内多值语义不明，同样可疑。
-/// 分类三态被两条生产路径共用：200 阶段只有 Strong 才保存为 If-Range 锚点
-/// （其余按无锚点整包重取），206 阶段 Absent 可接受、Strong 必须与锚点一致、
-/// Suspicious 一律拒绝；两处标准由此不会漂移。
+/// A valid **strong** validation value must begin with DQUOTE and end with DQUOTE. Within the
+/// quotes, each byte must comply with the etagc format (`0x21`, `0x23..=0x7E`, `0x80..=0xFF`).
+/// Commas are allowed within this range, so `"a,b"` is a valid strong value. Only internal DQUOTE
+/// characters make forms like `"a","b"` invalid. Weak values like `W/"…"` are not considered valid
+/// strong values and cannot be used as If-Range anchors. Direct verification of the raw bytes of
+/// HeaderValue is necessary: valid obs-text values (0x80..=0xFF) do not need to undergo
+/// UTF-8/visible ASCII conversion, thereby avoiding false rejects of valid values. Multiple ETags
+/// or multiple values within a single header are also suspicious. The three states of
+/// classification are shared by both production paths: during the 200 phase, only Strong values are
+/// used as If-Range anchors (all other values are discarded without an anchor). During the 206
+/// phase, Absent values are acceptable, Strong values must match the anchor value, and Suspicious
+/// values are rejected entirely. These standards remain consistent across both phases.
 fn classify_etag(headers: &HeaderMap) -> EtagPresence<'_> {
     let mut values = headers.get_all(ETAG).iter();
     let Some(first) = values.next() else {
         return EtagPresence::Absent;
     };
-    // 重复头（或合并后的多值）没有可判定语义，与畸形同视为可疑。
+    // Repetitive headers (or multiple values in combined forms) lack clear semantic meaning. Such situations are considered suspicious, just like abnormal data structures.
     if values.next().is_some() {
         return EtagPresence::Suspicious;
     }
@@ -683,18 +809,20 @@ fn classify_etag(headers: &HeaderMap) -> EtagPresence<'_> {
     }
 }
 
-/// ETag 头分类结果：无头、单个合法强值、或弱值/畸形/多值的可疑形态。
+/// ETag header classification results: No header, single valid strong values, or suspicious cases involving weak values, abnormal values, or multiple values.
 enum EtagPresence<'a> {
     Absent,
     Strong(&'a HeaderValue),
     Suspicious,
 }
 
-/// 请求与 body 阶段共用的可重试判定。
+/// A retryable decision-making mechanism that can be shared between the request and body phases.
 ///
-/// 策略拒绝、取消和超时在 `AssetNetworkError` 中各有独立分类，这里只放行传输层
-/// 失败。reqwest 会把流中途断开归到 decode 类而不是 body 类；下载没有启用内容
-/// 编码，所以下载路径上的 decode 失败就是传输被截断，只有这种中断才允许续传。
+/// Timeout, cancel, and policy rejection are categorized separately in `AssetNetworkError`; only
+/// transmission layer failures are allowed here. reqwest categorizes interruptions during the
+/// stream transmission under the decode category, rather than the body category. Since content
+/// encoding is not enabled for downloads, a decode failure on the download path means the
+/// transmission is interrupted. Only such interruptions are allowed to be resumed.
 fn retryable_transport(error: &AssetNetworkError) -> bool {
     let AssetNetworkError::Transport { source, .. } = error else {
         return false;
@@ -702,13 +830,15 @@ fn retryable_transport(error: &AssetNetworkError) -> bool {
     error.is_retryable() || source.is_body() || source.is_decode()
 }
 
-/// 判断暂存路径元数据是否为链接或 Windows 重解析点。
+/// Determine whether the temporary storage path metadata represents a link or a Windows redirection point.
 ///
-/// 非 Windows 平台 `is_symlink()` 即为完整判定；Windows 的 symlink 与 junction
-/// 都带有 `FILE_ATTRIBUTE_REPARSE_POINT`（0x400），`Metadata::is_symlink()` 只
-/// 识别其中一部分，因此按安装器既有 `safe_metadata` 的同一标准用属性位把全部
-/// 重解析点一并拒绝。该判定基于属性位的平台文档语义，不额外声称覆盖未列举的
-/// 文件系统形态。
+/// For non-Windows platforms, the `is_symlink()` indicates a full determination. On Windows
+/// systems, both symlinks and junction points carry the `FILE_ATTRIBUTE_REPARSE_POINT` (0x400)
+/// flag. The `Metadata::is_symlink()` flag is used to identify only some of these types. Therefore,
+/// the installer uses the same criteria with the `safe_metadata` flag to reject all potential
+/// renames. This determination is based on the semantic meaning of attribute flags in platform
+/// documentation. No claims are made regarding the applicability of this method to file system
+/// formats that are not listed in the document.
 fn is_reparse_or_symlink(metadata: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
     {

@@ -1,7 +1,10 @@
-//! 本地 / 网盘同步文件夹后端（iCloud Drive / OneDrive / Dropbox / Syncthing / SMB）。
+//! Backend for local/cloud storage synchronization folders (iCloud Drive, OneDrive, Dropbox, Syncthing, SMB).
 //!
-//! 仅向用户选定目录写入加密实体包与清单，通过同目录临时文件 + `sync_all` + 原子替换
-//! 避免网盘同步到半写文件，并用内容 SHA-256 作为虚拟 ETag 实现乐观并发保护。
+//! Only the encrypted data and related information are written to the selected directory. This
+//! approach prevents synchronization issues caused by temporary files in the same directory, as
+//! well as avoiding the risk of incomplete files being synced to the cloud storage. Additionally,
+//! SHA-256 hashing is used as the virtual ETag, thereby providing optimistic concurrency control
+//! mechanisms.
 //!
 //! @author kongweiguang
 
@@ -25,14 +28,14 @@ use super::{PutOutcome, PutPrecondition, RemoteObject, SyncBackend, validate_obj
 
 const MAX_OBJECT_BYTES: u64 = 32 * 1024 * 1024;
 
-/// 面向任意本机或网盘同步目录的对象存储后端。
+/// An object storage backend that can synchronize directories on any local machine or cloud storage service.
 #[derive(Clone)]
 pub(crate) struct FolderBackend {
     root: PathBuf,
 }
 
 impl FolderBackend {
-    /// 绑定同步文件夹根路径，构造阶段不做磁盘写入。
+    /// The root path of the synchronization folder is bound to the system. No disk writes are performed during the construction phase.
     pub(crate) fn new(directory_path: impl Into<PathBuf>) -> AppResult<Self> {
         let root = directory_path.into();
         if root.as_os_str().is_empty() {
@@ -41,7 +44,7 @@ impl FolderBackend {
         Ok(Self { root })
     }
 
-    /// 拼接并校验相对对象键，保证写入严格落在选定的同步目录内部。
+    /// Merge and verify the relative object keys to ensure that all writes occur within the specified synchronization directory.
     fn resolve_path(&self, key: &str) -> AppResult<PathBuf> {
         let segments = validate_object_key(key)?;
         let mut path = self.root.clone();
@@ -54,7 +57,7 @@ impl FolderBackend {
 
 #[async_trait]
 impl SyncBackend for FolderBackend {
-    /// 只校验同步目录路径（或其最近已存在父级）合法性，不做任何磁盘写入，也不创建 `blobs/`。
+    /// Only the validity of the synchronization directory path (or its nearest existing parent directory) is verified. No disk writes are performed, and no `blobs/`s are created.
     async fn probe(&self, cancellation: CancellationToken) -> AppResult<()> {
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("已取消同步文件夹检查"));
@@ -65,7 +68,7 @@ impl SyncBackend for FolderBackend {
             .map_err(|_| AppError::infrastructure("检查同步文件夹任务异常终止"))?
     }
 
-    /// 按需创建目标基础目录（不创建 `blobs/`），并写删单个无前导点临时文件验证写权限。
+    /// Create the target base directory as needed (do not create `blobs/`). Also, verify that write permissions are available by creating and deleting a single temporary file without a leading dot.
     async fn verify_write_access(&self, cancellation: CancellationToken) -> AppResult<()> {
         if cancellation.is_cancelled() {
             return Err(AppError::cancelled("已取消同步文件夹写权限检查"));
@@ -149,7 +152,7 @@ enum OwnedPrecondition {
     IfMatch(String),
 }
 
-/// 仅校验目标同步路径及其最近已存在父级是否为非符号链接的普通目录，不产生磁盘写入。
+/// Only the target synchronization path and its nearest existing parent directory are verified. It does not involve any disk writes.
 fn probe_directory(root: &Path) -> AppResult<()> {
     match fs::symlink_metadata(root) {
         Ok(meta) if meta.file_type().is_symlink() => {
@@ -170,9 +173,9 @@ fn probe_directory(root: &Path) -> AppResult<()> {
     }
 }
 
-/// 当目标目录尚不存在时，向上查找最近已存在的父级并校验其为非符号链接目录。
+/// When the target directory does not exist yet, try finding the nearest existing parent directory and ensure that it is not a symbolic link directory.
 ///
-/// 避免在 `probe` 阶段提前创建目录，同时在 `verify_write_access` 建目录前拦截非法父级。
+/// Avoid creating directories during the `probe` stage. Also, prevent illegal parent directory creations before the `verify_write_access` stage.
 fn validate_missing_directory_ancestor(root: &Path) -> AppResult<()> {
     for ancestor in root.ancestors().skip(1) {
         if ancestor.as_os_str().is_empty() {
@@ -198,10 +201,12 @@ fn validate_missing_directory_ancestor(root: &Path) -> AppResult<()> {
     Err(AppError::infrastructure("无法找到可用的同步文件夹父级目录"))
 }
 
-/// 在不创建 `blobs/` 子目录的前提下，确保基础目录存在并写删单个无前导点探测文件。
+/// Make sure that the base directory exists, and create one probe file without a leading dot. Do not create any `blobs/` subdirectories.
 ///
-/// 与远端对象后端保持一致：即使单独调用 `verify_write_access` 也能自包含完成安全校验，
-/// 且在 Windows 下先关闭文件句柄再删除，防止残留临时探测文件。
+/// Keep consistency with the backend of remote objects: Even when calling `verify_write_access`
+/// individually, the security verification can be completed automatically. Additionally, in Windows
+/// systems, it is necessary to close the file handle before deleting the file, to prevent the
+/// creation of temporary detection files.
 fn verify_directory_writable(root: &Path) -> AppResult<()> {
     match fs::symlink_metadata(root) {
         Ok(meta) if meta.file_type().is_symlink() => {
@@ -241,7 +246,7 @@ fn verify_directory_writable(root: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// 读取同步文件夹内单个对象并以 SHA-256 作为虚拟 ETag。
+/// Read a single object from the synchronized folder, using SHA-256 as the virtual ETag.
 fn read_object(path: &Path) -> AppResult<Option<RemoteObject>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
@@ -270,7 +275,7 @@ fn read_object(path: &Path) -> AppResult<Option<RemoteObject>> {
     }))
 }
 
-/// 原子写入同步对象并在提交前核对预期 ETag，模拟对象存储的条件写语义。
+/// Write data to the synchronization object and verify the expected ETag before committing the change. This simulates the conditional write semantics of COS.
 fn write_object(
     path: &Path,
     bytes: &[u8],

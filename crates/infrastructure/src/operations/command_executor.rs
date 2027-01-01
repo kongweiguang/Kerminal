@@ -1,4 +1,4 @@
-//! 将结构化运维调用适配到本机子进程或共享 SSH exec channel。
+//! Adapt structured operation and maintenance commands to local child processes or through shared SSH exec channels.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 const MAX_COMMAND_INPUT_BYTES: usize = 64 * 1024 * 1024;
 const LOCAL_CLEANUP_FALLBACK: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// 本机命令与已保存 SSH 主机共享同一结构化端口，不接受 shell 命令字符串。
+/// This local command uses the same structured port as the saved SSH host. It does not support shell command strings.
 pub struct StructuredOperationsCommandExecutor {
     remote_connections: Arc<dyn RemoteConnectionService>,
     lifecycle: Arc<StdMutex<ExecutorLifecycle>>,
@@ -59,7 +59,7 @@ struct CommandPermit {
     shutdown_ceiling: watch::Receiver<Option<Instant>>,
 }
 
-/// 单个上传预签的清理许可；状态决定 capability drop 能否证明 staging 从未建立。
+/// Uploading a single pre-signed cleanup license; the status determines whether it is possible to prove that staging environment was never established at all.
 struct ContainerStageCleanupCapabilityImpl {
     id: u64,
     staging_endpoint: FileEndpoint,
@@ -83,7 +83,7 @@ enum StageCapabilityPhase {
 }
 
 impl StructuredOperationsCommandExecutor {
-    /// 注入连接 service 以复用认证 lease；本机命令仍直接由 Tokio 启动，不经过 shell。
+    /// Inject the connection service to reuse the authentication lease. The local commands are still initiated by Tokio, without going through the shell.
     pub fn new(remote_connections: Arc<dyn RemoteConnectionService>) -> Self {
         let (active_count, _) = watch::channel(0);
         let (shutdown_ceiling, _) = watch::channel(None);
@@ -100,7 +100,7 @@ impl StructuredOperationsCommandExecutor {
         }
     }
 
-    /// 将调用取消 token 纳入统一退出目录，确保 shutdown 能打断连接、管道和子进程。
+    /// The cancel token will be included in a unified exit directory, ensuring that the shutdown process can interrupt connections, pipelines, and child processes.
     fn begin_command(&self, caller_cancel: &CancellationToken) -> AppResult<CommandPermit> {
         let mut lifecycle = lock_recover(&self.lifecycle);
         if !lifecycle.accepting {
@@ -133,7 +133,7 @@ impl StructuredOperationsCommandExecutor {
 }
 
 impl Drop for CommandPermit {
-    /// 命令 future 正常结束、失败或被取消时都从在途目录移除。
+    /// When the command “future” ends normally, fails, or is canceled, it will be removed from the in-transit directory.
     fn drop(&mut self) {
         let mut lifecycle = lock_recover(&self.lifecycle);
         lifecycle.active.remove(&self.id);
@@ -142,7 +142,7 @@ impl Drop for CommandPermit {
     }
 }
 
-/// 锁中毒时沿用已有命令目录，避免一个已退出任务阻断其余命令的清理。
+/// When lock poisoning occurs, the existing command directory is still used to avoid blocking the cleanup process of other commands due to one already terminated task.
 fn lock_recover<T>(mutex: &StdMutex<T>) -> StdMutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
@@ -150,7 +150,7 @@ fn lock_recover<T>(mutex: &StdMutex<T>) -> StdMutexGuard<'_, T> {
     }
 }
 
-/// Shutdown 等待 worker 与预签发 cleanup capability 两类资源，不能只统计在途命令。
+/// During shutdown, it is necessary to wait for workers to complete the issuance of two types of resources: cleanup capabilities. It’s not possible to simply count the number of commands that are currently in transit.
 fn tracked_resources(lifecycle: &ExecutorLifecycle) -> usize {
     lifecycle
         .active
@@ -160,7 +160,7 @@ fn tracked_resources(lifecycle: &ExecutorLifecycle) -> usize {
 
 #[async_trait]
 impl OperationsCommandExecutor for StructuredOperationsCommandExecutor {
-    /// 执行单个 argv 请求；取消只结束本次子进程或远端 exec channel。
+    /// Execute a single argv request; canceling only terminates the current subprocess or remote exec channel.
     async fn execute(
         &self,
         target: CommandExecutionTarget,
@@ -182,7 +182,7 @@ impl OperationsCommandExecutor for StructuredOperationsCommandExecutor {
         .result
     }
 
-    /// 通过 stdin 发送有界二进制数据，避免把文件内容拼入命令行或 shell 脚本。
+    /// Send bounded binary data via stdin, avoiding the need to paste the file content into command lines or shell scripts.
     async fn execute_with_input(
         &self,
         target: CommandExecutionTarget,
@@ -208,7 +208,7 @@ impl OperationsCommandExecutor for StructuredOperationsCommandExecutor {
         .result
     }
 
-    /// 启动有界双向流并把 permit 移入 worker，调用方提前 drop 时后台仍负责回收进程与 SSH lease。
+    /// Start a bounded bidirectional stream and move the permit to the worker. The caller should also handle the reclaiming of processes and SSH leases in the background before dropping them.
     async fn execute_stream(
         &self,
         target: CommandExecutionTarget,
@@ -230,7 +230,7 @@ impl OperationsCommandExecutor for StructuredOperationsCommandExecutor {
         ))
     }
 
-    /// 为单个 staging endpoint 预留清理 worker 计数；关闭普通 intake 后不再签发新能力。
+    /// The number of cleanup workers is reserved for a single staging endpoint. After the regular intake process is stopped, no new capabilities will be issued anymore.
     fn reserve_container_stage_cleanup(
         &self,
         request: ContainerStageCleanupRequest,
@@ -267,7 +267,7 @@ impl OperationsCommandExecutor for StructuredOperationsCommandExecutor {
         }))
     }
 
-    /// 关闭普通执行入口并取消常规命令；预签的 cleanup worker 只接收新 deadline，不被取消。
+    /// Close the regular execution entry and cancel the regular command; the pre-signed cleanup worker only receives new deadlines and is not canceled.
     fn begin_shutdown(&self, deadline: Instant) {
         let mut lifecycle = lock_recover(&self.lifecycle);
         lifecycle.accepting = false;
@@ -282,7 +282,7 @@ impl OperationsCommandExecutor for StructuredOperationsCommandExecutor {
             .send_replace(tracked_resources(&lifecycle));
     }
 
-    /// 重复使用 composition root 的 deadline 等待命令与未释放 cleanup capability 收尾。
+    /// The deadline for reusing the composition root has passed, and commands are still waiting. Additionally, the cleanup capabilities have not been released yet.
     async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
         let mut active_count = self.active_count.subscribe();
         self.begin_shutdown(deadline);
@@ -311,14 +311,14 @@ struct BufferedStreamOutcome {
 
 #[derive(Clone, Copy)]
 enum CleanupDeadline {
-    /// 普通命令只有进入失败清理时才开始计算本次预算，避免长命令拿到已经过期的时限。
+    /// Regular commands only start calculating the budget after a cleanup is performed, thereby avoiding situations where long commands exceed the expiration time.
     CommandBudget,
-    /// 预签发 staging 操作使用调用方传入的绝对时限，不能自行延长提交/清理窗口。
+    /// The pre-issuing staging operation uses an absolute time limit provided by the caller. It is not possible to extend the submission/cleanup window on one’s own.
     Fixed(Instant),
 }
 
 impl CleanupDeadline {
-    /// 将普通命令预算锚定到清理开始时，保留 staging 调用的绝对 deadline 语义。
+    /// Anchor the regular command budgets at the beginning of the cleanup process, ensuring that the absolute deadline for staging operations is maintained.
     fn resolve(self) -> Instant {
         match self {
             Self::CommandBudget => Instant::now() + LOCAL_CLEANUP_FALLBACK,
@@ -327,7 +327,7 @@ impl CleanupDeadline {
     }
 }
 
-/// 把结构化短命令收敛到与长流相同的 worker，使输出回收超时仍保留进程和清理 owner。
+/// Converge structured short commands to the same workers as long streams, so that the output reclaim timeout still retains the process and cleanup owner.
 ///
 /// @author kongweiguang
 fn spawn_command_stream(
@@ -338,7 +338,7 @@ fn spawn_command_stream(
     permit: CommandPermit,
 ) -> OperationsCommandStream {
     let cancellation = permit.cancel.clone();
-    // worker 结束时会取消自己的 token；父 token 只代表调用方取消，避免自然 EOF 冒充用户取消。
+    // When a worker terminates, its own token will be canceled. The parent token only represents the cancellation by the caller, to avoid natural EOF pretending to be a user’s cancellation.
     let worker_cancellation = cancellation.child_token();
     let cleanup_deadline = permit.cleanup_deadline.clone();
     let (event_sender, event_receiver) = tokio::sync::mpsc::channel(8);
@@ -373,7 +373,7 @@ fn spawn_command_stream(
     stream
 }
 
-/// 并行发送 stdin 与收集有界输出；清理未确认时返回错误但保留 stream worker 供 shutdown 重试。
+/// Send stdin data concurrently, while collecting bounded amounts of output. If there are unacknowledged errors, an error will be returned; however, the stream worker remains available for retry operations during shutdown.
 async fn collect_buffered_stream(
     stream: &mut OperationsCommandStream,
     input: Option<Vec<u8>>,
@@ -385,7 +385,7 @@ async fn collect_buffered_stream(
     let mut writer = Box::pin(async move {
         if let Some(input) = input {
             if input.is_empty() {
-                // 空 payload 仍须得到一次真实 writer ACK，区分“无输入命令”和“请求发送空文件”。
+                // An empty payload still requires a real-time acknowledgment from the writer. This is necessary to distinguish between cases where “no input commands were provided” and cases where an empty file was requested.
                 input_handle.write(Vec::new()).await?;
             } else {
                 for chunk in input.chunks(32 * 1024) {
@@ -412,7 +412,7 @@ async fn collect_buffered_stream(
                     if input_expected && error.public_code() != kerminal_application::PublicErrorCode::Cancelled {
                         input_incomplete = true;
                     } else if !input_expected && error.public_code() != kerminal_application::PublicErrorCode::Cancelled {
-                        // 未申请输入时，子进程退出可使冗余 EOF 失败；只有真实调用取消需要传播。
+                        // When no request is made to input, the exit of the child process can cause a redundant EOF failure; only actual calls to cancel need to be propagated.
                     } else {
                         input_error = Some(error.clone());
                     }
@@ -467,8 +467,10 @@ async fn collect_buffered_stream(
 
 #[async_trait]
 impl ContainerStageCleanupCapability for ContainerStageCleanupCapabilityImpl {
-    /// 唯一创建命令固定到预签端点；状态快照先释放同步锁，后续转换与异步命令由 operation 串行保护。
-    /// 任何不确定失败都保留 capability 供安全清理重试。
+    /// The unique creation command is fixed to the pre-signed endpoint; the status snapshot first
+    /// releases the synchronization lock, and subsequent conversions and asynchronous commands are
+    /// protected in a serial manner by operation. Any uncertain failures will retain the capability
+    /// for safe retry operations.
     ///
     /// @author kongweiguang
     async fn create_stage_until(&self, deadline: Instant) -> AppResult<StageCreationResult> {
@@ -498,7 +500,7 @@ impl ContainerStageCleanupCapability for ContainerStageCleanupCapabilityImpl {
                 *lock_recover(&self.phase) = StageCapabilityPhase::Created;
                 Ok(StageCreationResult::Created)
             }
-            // 脚本只在观察到已有路径时返回 41，此分支确认本次没有建立自己的 staging。
+            // The script only returns 41 when a valid path is found. It seems that this branch does not attempt to create its own staging environment.
             Some(41) if !result.truncated => {
                 *lock_recover(&self.phase) = StageCapabilityPhase::NotCreated;
                 release_stage_reservation(self.id, &self.lifecycle, &self.active_count);
@@ -508,7 +510,7 @@ impl ContainerStageCleanupCapability for ContainerStageCleanupCapabilityImpl {
         }
     }
 
-    /// 仅在 staging 不存在或 marker 匹配后删除并确认消失时释放 shutdown 预留计数。
+    /// The shutdown reservation count is released only when the resource no longer exists in the staging environment, or when the marker matching condition is satisfied, and it can be confirmed that the resource has indeed disappeared.
     async fn cleanup_until(&self, deadline: Instant) -> AppResult<()> {
         let _operation = self.operation.lock().await;
         self.close_pending_command(deadline).await?;
@@ -537,7 +539,7 @@ impl ContainerStageCleanupCapability for ContainerStageCleanupCapabilityImpl {
 }
 
 impl ContainerStageCleanupCapabilityImpl {
-    /// 重试上次 reserved command 的同一 stream owner，关闭确认后才允许发起下一条命令。
+    /// Retry the same stream owner used in the previous command. Only after confirmation can the next command be issued.
     async fn close_pending_command(&self, deadline: Instant) -> AppResult<()> {
         let mut pending = self.pending_command.lock().await;
         if let Some(stream) = pending.as_mut() {
@@ -547,7 +549,7 @@ impl ContainerStageCleanupCapabilityImpl {
         Ok(())
     }
 
-    /// 只接受调用方预签的 endpoint/marker；命令未确认清理时保留同一 stream 供后续 deadline 重试。
+    /// Only those endpoints/markers that have been pre-authorized by the caller can be used. If the command is not confirmed to be cleared, the same stream will remain available for subsequent retries within the specified deadline.
     async fn run_bound_command(
         &self,
         script: &'static str,
@@ -600,7 +602,7 @@ impl ContainerStageCleanupCapabilityImpl {
 }
 
 impl Drop for ContainerStageCleanupCapabilityImpl {
-    /// 未尝试创建 staging 时释放空预留；结果可能有副作用后必须让退出等待可见的 cleanup owner。
+    /// Failed to release empty reservations when attempting to create the staging environment. This may have adverse effects, so it’s necessary to assign a responsible person to handle any resulting issues.
     fn drop(&mut self) {
         if *lock_recover(&self.phase) == StageCapabilityPhase::Reserved {
             release_stage_reservation(self.id, &self.lifecycle, &self.active_count);
@@ -608,7 +610,7 @@ impl Drop for ContainerStageCleanupCapabilityImpl {
     }
 }
 
-/// 通过 reservation ID 登记 cleanup 命令；它不受普通 intake 开关与常规取消影响。
+/// Register the cleanup command using the reservation ID; it is not affected by the regular intake switch or cancellation procedures.
 fn begin_reserved_command(
     reservation_id: u64,
     deadline: Instant,
@@ -647,7 +649,7 @@ fn begin_reserved_command(
     })
 }
 
-/// Cleanup 成功回执或明确未创建结果才释放 executor 的 staging reservation。
+/// The staging reservation of the executor will only be released after successful cleanup operations, or when it is clear that no results were generated at all.
 fn release_stage_reservation(
     id: u64,
     lifecycle: &Arc<StdMutex<ExecutorLifecycle>>,
@@ -658,7 +660,7 @@ fn release_stage_reservation(
     active_count.send_replace(tracked_resources(&lifecycle));
 }
 
-/// 将 staging 控制命令的确定非零状态转为安全错误，不把缺失退出码解释成成功。
+/// Convert the non-zero status of the staging control commands into a security error. Missing exit codes will not be interpreted as successful results.
 fn stage_command_error(result: &CommandExecutionResult, context: &'static str) -> AppError {
     if result.truncated {
         AppError::infrastructure("容器 staging 控制命令输出不完整")
@@ -667,7 +669,7 @@ fn stage_command_error(result: &CommandExecutionResult, context: &'static str) -
     }
 }
 
-/// 拒绝不安全的 argv 与读取预算，并只以固定标签诊断原因，不记录命令值或路径。
+/// Rejecting unsafe argv values and reading operations. Only fixed-tagged reasons will be recorded, while command values and paths will not be stored.
 fn validate_invocation(
     invocation: &CommandInvocation,
     limits: CommandExecutionLimits,
@@ -757,7 +759,7 @@ fn validate_invocation(
     Ok(())
 }
 
-/// 在保留命令主错误的同时把 stream 或 lease 关闭失败挂入诊断链。
+/// Attempted to close the stream or lease while retaining the main error message; failed, and the system is now suspended for diagnosis.
 fn combine_cleanup<T>(result: AppResult<T>, cleanup: AppResult<()>) -> AppResult<T> {
     match (result, cleanup) {
         (Ok(value), Ok(())) => Ok(value),
@@ -767,7 +769,7 @@ fn combine_cleanup<T>(result: AppResult<T>, cleanup: AppResult<()>) -> AppResult
     }
 }
 
-/// 不同 stream 的事件由一个循环消费，可直接维护唯一总量预算。
+/// Events from different streams are processed in a loop, allowing for the maintenance of a unique total budget.
 fn append_bounded(
     target: &mut Vec<u8>,
     input: Vec<u8>,

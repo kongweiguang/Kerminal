@@ -1,4 +1,4 @@
-//! 本地候选路径边界与真实 Git 引用回归。
+//! Regression tests for local candidate path boundaries and real Git references.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use super::{is_network_or_device_path, resolve_directory};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-/// Git 夹具固定本地配置和禁用交互，避免执行用户的钩子或读取用户仓库设置。
+/// The Git fixture pins local configuration and disables interaction, avoiding user hooks or user repository settings.
 fn run_git(cwd: &Path, args: &[&str]) {
     let mut command = Command::new("git");
     command
@@ -47,7 +47,7 @@ fn run_git(cwd: &Path, args: &[&str]) {
     );
 }
 
-/// 每个仓库只创建一个空提交；显式禁用提交钩子和签名以隔离机器级行为。
+/// Each repository gets a single empty commit; commit hooks and signing are explicitly disabled to isolate machine-level behavior.
 fn initialize_repository(cwd: &Path) {
     std::fs::create_dir_all(cwd).expect("create isolated Git repository");
     run_git(cwd, &["init", "--quiet"]);
@@ -71,7 +71,7 @@ fn initialize_repository(cwd: &Path) {
     );
 }
 
-/// 只请求 Git 来源，使回归断言与本机 PATH 和历史数据无关。
+/// Only Git sources are requested, keeping regression assertions independent of the host PATH and history data.
 fn git_request(cwd: Option<&Path>) -> CommandSuggestionRequest {
     let input = "git checkout feature-";
     CommandSuggestionRequest {
@@ -92,7 +92,7 @@ fn git_request(cwd: Option<&Path>) -> CommandSuggestionRequest {
     }
 }
 
-/// 同时检查显示值和追加值，确保动态 refs 真正进入可用候选。
+/// Both display and append values are checked, ensuring dynamic refs truly enter usable candidates.
 async fn suggested_refs(cwd: &Path) -> Vec<String> {
     git_suggestions(&git_request(Some(cwd)), CancellationToken::new())
         .await
@@ -105,7 +105,7 @@ async fn suggested_refs(cwd: &Path) -> Vec<String> {
         .collect()
 }
 
-/// 在解析层拒绝 UNC 和设备路径；测试只构造路径值，不触碰网络或设备。
+/// UNC and device paths are rejected at the parsing layer; tests only construct path values, never touching networks or devices.
 #[cfg(windows)]
 #[test]
 fn windows_network_and_device_prefixes_are_rejected_without_io() {
@@ -132,7 +132,7 @@ fn windows_network_and_device_prefixes_are_rejected_without_io() {
     }
 }
 
-/// 连续查询必须反映当前仓库的分支、标签和目录变化，不能复用过期结果。
+/// Consecutive queries must reflect the current repository's branch, tag, and directory changes; stale results must not be reused.
 #[tokio::test]
 async fn local_git_refs_follow_repository_changes_and_current_directory() {
     let fixture = tempfile::tempdir().expect("create isolated Git fixture");
@@ -168,7 +168,7 @@ async fn local_git_refs_follow_repository_changes_and_current_directory() {
     );
 }
 
-/// 预先取消必须优先于缺少工作目录的降级，不应启动任何 Git 进程。
+/// Pre-cancellation must take precedence over missing-working-directory degradation; no Git process should start.
 #[tokio::test]
 async fn cancelled_local_git_request_stops_before_repository_lookup() {
     let cancellation = CancellationToken::new();

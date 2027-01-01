@@ -1,4 +1,4 @@
-//! Windows 原子提交的 staging 耐久化与只读冲突回归。
+//! The regression of staging durability and read-only features submitted by Windows Atoms.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use std::{
 
 use kerminal_infrastructure::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
-/// 在测试专属目录写入并关闭 staging writer，模拟下载完成后的提交输入。
+/// Test the writing process in the dedicated directory, then close the staging writer. This simulates the submission process after the download is completed.
 fn write_closed_stage(directory: &Path, name: &str, contents: &[u8]) -> PathBuf {
     let path = directory.join(name);
     let mut file = OpenOptions::new()
@@ -26,14 +26,14 @@ fn write_closed_stage(directory: &Path, name: &str, contents: &[u8]) -> PathBuf 
     path
 }
 
-/// 只在隔离目录测试文件上切换 Windows 的只读属性，清理时保证 TempDir 可删除。
+/// Only apply the read-only property to files located in the isolated directory. Ensure that TempDir is accessible for deletion during cleanup processes.
 fn set_readonly(path: &Path, readonly: bool) -> std::io::Result<()> {
     let mut permissions = fs::metadata(path)?.permissions();
     permissions.set_readonly(readonly);
     fs::set_permissions(path, permissions)
 }
 
-/// 写完并关闭 staging 文件后，CreateNew 仍必须用可 flush 的句柄同步并原子落位。
+/// After writing and closing the staging file, CreateNew still needs to be synchronized using a flushable handle and performed atomically.
 #[test]
 fn closed_stage_is_synced_before_create_new_commit() {
     let root = tempfile::tempdir().expect("create isolated commit root");
@@ -52,7 +52,7 @@ fn closed_stage_is_synced_before_create_new_commit() {
     );
 }
 
-/// 替换模式也要先完成 staging flush，不能把 closed writer 的内容误报为权限失败。
+/// The replacement process also requires completing the staging flush first. It’s important to avoid misreporting issues related to closed writers as potential permission failures.
 #[test]
 fn closed_stage_is_synced_before_replace_existing_commit() {
     let root = tempfile::tempdir().expect("create isolated commit root");
@@ -75,7 +75,7 @@ fn closed_stage_is_synced_before_replace_existing_commit() {
     );
 }
 
-/// 远端源权限可令 staging 只读；flush 时临时调整的只能是 staging，提交后仍保留只读语义。
+/// Remote source permissions can make the staging environment read-only. Any changes made during the flush operation are only applicable to the staging environment. After submission, the staging environment remains read-only as per the intended design.
 #[test]
 fn readonly_stage_can_be_created_and_remains_readonly() {
     let root = tempfile::tempdir().expect("create isolated commit root");
@@ -111,7 +111,7 @@ fn readonly_stage_can_be_created_and_remains_readonly() {
     assert!(!stage_remains);
 }
 
-/// 已存在的只读目标保持原内容；no-clobber 冲突同时保留 staging 及其原权限。
+/// Existing read-only targets will remain as is; for conflicts involving no-clobber settings, both the staging directory and its original permissions will be retained.
 #[test]
 fn readonly_stage_conflict_keeps_both_files_and_reports_already_exists() {
     let root = tempfile::tempdir().expect("create isolated commit root");
@@ -166,7 +166,7 @@ fn readonly_stage_conflict_keeps_both_files_and_reports_already_exists() {
     assert!(destination_cleanup.is_ok());
 }
 
-/// 既有只读用户文件仅改变目录项；纯 rename 不打开文件，也不触碰原始只读属性。
+/// Read-only user files only modify directory entries; a simple rename operation doesn’t actually open the file, nor does it affect the file’s read-only status.
 #[test]
 fn readonly_existing_file_move_preserves_attributes() {
     let root = tempfile::tempdir().expect("create isolated commit root");
@@ -193,7 +193,7 @@ fn readonly_existing_file_move_preserves_attributes() {
     );
 }
 
-/// 用户只读源遇到 no-clobber 冲突时原样保留，既有目标内容与属性也不变。
+/// When the user’s read-only source encounters a “no-clobber” conflict, the original state of the source remains intact. Both the target content and its properties remain unchanged.
 #[test]
 fn readonly_existing_file_move_conflict_preserves_both_files() {
     let root = tempfile::tempdir().expect("create isolated commit root");
@@ -243,7 +243,7 @@ fn readonly_existing_file_move_conflict_preserves_both_files() {
     assert!(destination_cleanup.is_ok());
 }
 
-/// 内容 staging 需先 flush；跨同卷目录 no-clobber 移动显式使用 staging 模式。
+/// The content needs to be flushed before staging it. Cross-volume directory operations that involve no-clobbering must use the staging mode explicitly.
 #[test]
 fn staged_file_move_no_replace_syncs_across_parent_directories() {
     let root = tempfile::tempdir().expect("create isolated commit root");
@@ -279,7 +279,7 @@ fn staged_file_move_no_replace_syncs_across_parent_directories() {
     );
 }
 
-/// 构造超过传统 MAX_PATH 的隔离目录，令测试覆盖直接调用 Win32 提交 API 的真实边界。
+/// It creates isolation directories that exceed the limits of the traditional MAX_PATH setting, ensuring that tests cover all possible boundary cases related to direct calls to the Win32 submission API.
 ///
 /// @author kongweiguang
 fn deep_test_directory(root: &Path) -> PathBuf {
@@ -299,7 +299,7 @@ fn deep_test_directory(root: &Path) -> PathBuf {
     directory
 }
 
-/// 两种文件提交都应使用能表达深路径的 Win32 名称，且不弱化原子 no-clobber/替换语义。
+/// Both types of file submissions should use Win32 names that clearly indicate the deep path, while still maintaining the atomic no-clobber/replacement semantics.
 ///
 /// @author kongweiguang
 #[test]

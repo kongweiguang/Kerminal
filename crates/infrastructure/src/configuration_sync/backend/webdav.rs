@@ -1,7 +1,8 @@
-//! 基于 `reqwest` 的极简 WebDAV 同步后端（兼容坚果云、群晖/飞牛 NAS、Nextcloud 等）。
+//! A simple WebDAV synchronization backend based on `reqwest` (compatible with NutzCloud, QNAP/FlyBird NAS, NextCloud, etc.).
 //!
-//! 只依赖标准 HTTP/WebDAV 原语（`PROPFIND/HEAD`、`MKCOL`、`GET`、`PUT`、`DELETE`），
-//! 无需复杂 XML 解析或目录枚举，并使用 `If-Match`/`If-None-Match` 实现并发写保护。
+//! It relies solely on standard HTTP/WebDAV primitives (`PROPFIND/HEAD`, `MKCOL`, `GET`, `PUT`,
+//! `DELETE`). This eliminates the need for complex XML parsing or directory enumeration processes.
+//! Additionally, `If-Match`/`If-None-Match` are used to ensure concurrent write protection.
 //!
 //! @author kongweiguang
 
@@ -20,7 +21,7 @@ use super::{
     SyncBackend, run_cancellable, validate_object_key, verify_object_write_access,
 };
 
-/// URL 路径段编码字符集（保留 RFC 3986 非保留字符）。
+/// URL path segment encoding character set (includes all characters except those marked as reserved in RFC 3986).
 const PATH_SEGMENT_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b' ')
     .add(b'"')
@@ -34,7 +35,7 @@ const PATH_SEGMENT_ENCODE_SET: &AsciiSet = &CONTROLS
     .add(b'<')
     .add(b'>');
 
-/// WebDAV 对象存储客户端；认证密码保存在零化字符串中。
+/// It is a WebDAV-based object storage client. The authentication password is stored in a zeroized string.
 pub(crate) struct WebDavBackend {
     client: Client,
     endpoint_url: String,
@@ -44,7 +45,7 @@ pub(crate) struct WebDavBackend {
 }
 
 impl WebDavBackend {
-    /// 构建复用的 HTTPS/HTTP 客户端，默认开启连接与请求超时保护。
+    /// Build a reusable HTTPS/HTTP client, with connection and request timeout protection enabled by default.
     pub(crate) fn new(config: WebDavBackendConfig, password: Zeroizing<String>) -> AppResult<Self> {
         crate::ensure_rustls_ring_provider();
         let client = Client::builder()
@@ -69,7 +70,7 @@ impl WebDavBackend {
         })
     }
 
-    /// 构造指定相对路径段对应的完整 URL。
+    /// Construct the complete URL corresponding to the specified relative path segment.
     fn build_url(&self, extra_segments: &[&str]) -> String {
         let mut url = self.endpoint_url.clone();
         for segment in &self.remote_prefix_segments {
@@ -83,7 +84,7 @@ impl WebDavBackend {
         url
     }
 
-    /// 按层级执行 `MKCOL`，兼容不支持递归建目录的 WebDAV 服务端（如坚果云/Nextcloud）。
+    /// Execute `MKCOL` at the hierarchical level. This method is compatible with WebDAV servers that do not support recursive directory creation (such as NutzCloud/Nextcloud).
     async fn ensure_collection(&self, extra_segments: &[&str]) -> AppResult<()> {
         let mut current = self.endpoint_url.clone();
         for segment in self
@@ -105,7 +106,7 @@ impl WebDavBackend {
                 .await
                 .map_err(|source| map_network_error("创建 WebDAV 目录失败", source))?;
             match response.status() {
-                // 201 新建成功；405/301/409/200 在不同 WebDAV 实现（坚果云/Nextcloud/群晖）中均可能表示目录已存在。
+                // 201 Created successfully. Errors like 405/301/409/200 indicate that the directory already exists in various WebDAV implementations, such as Nutanix Cloud Storage and QNAP.
                 StatusCode::CREATED
                 | StatusCode::OK
                 | StatusCode::NO_CONTENT
@@ -145,7 +146,7 @@ impl SyncBackend for WebDavBackend {
             match response.status() {
                 StatusCode::OK | StatusCode::MULTI_STATUS | StatusCode::NO_CONTENT => Ok(()),
                 StatusCode::NOT_FOUND => {
-                    // 远端同步子目录尚未创建属于正常新空间状态，再探测根端点确认认证有效。
+                    // The remote synchronization sub-directory has not been created yet. It is still in the normal state of a new space. Please try detecting the root endpoint again to confirm that the authentication is valid.
                     let root_resp = self
                         .client
                         .request(
@@ -174,7 +175,7 @@ impl SyncBackend for WebDavBackend {
                     }
                 }
                 StatusCode::METHOD_NOT_ALLOWED => {
-                    // 部分轻量 WebDAV 实现不允许对目录执行 PROPFIND，改用 OPTIONS 验证连通性与认证。
+                    // Some lightweight WebDAV implementations do not allow the execution of PROPFIND operations on directories. Instead, they use OPTIONS requests to verify connectivity and perform authentication.
                     let opt_resp = self
                         .client
                         .request(Method::OPTIONS, &self.endpoint_url)
@@ -207,7 +208,7 @@ impl SyncBackend for WebDavBackend {
         .await
     }
 
-    /// 仅按需创建配置的 `remote_path` 基础集合，不创建 `blobs/`，随后执行无前导点临时对象写删探测。
+    /// Only the `remote_path` base collection is created as needed. The `blobs/` collection is not created. Subsequently, a probe for writing or deleting temporary objects without a leading dot is performed.
     async fn verify_write_access(&self, cancellation: CancellationToken) -> AppResult<()> {
         run_cancellable(&cancellation, self.ensure_collection(&[])).await?;
         verify_object_write_access(self, cancellation).await
@@ -353,7 +354,7 @@ fn map_network_error(message: &'static str, source: reqwest::Error) -> AppError 
     }
 }
 
-/// 写请求发生超时或中途断流时服务端可能已提交，返回 `OutcomeUnknown` 阻止盲目重放。
+/// When the write request times out or is interrupted midway, the server may have already submitted the data. In such cases, `OutcomeUnknown` will be returned to prevent blind replay of the data.
 fn map_write_network_error(message: &'static str, source: reqwest::Error) -> AppError {
     if source.is_timeout() || source.is_body() || source.is_decode() {
         AppError::outcome_unknown_with_source(message, source)

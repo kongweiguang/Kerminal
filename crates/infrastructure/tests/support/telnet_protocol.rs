@@ -1,4 +1,4 @@
-//! Kerminal Telnet adapter 的线缆级契约回归测试。
+//! Wire-level contract regression tests for the Kerminal Telnet adapter.
 //!
 //! @author kongweiguang
 
@@ -25,12 +25,12 @@ use super::{
     TelnetSessionTransportFactory,
 };
 
-/// 创建领域尺寸时使用有效网格，避免测试夹具绕过生产尺寸不变量。
+/// Uses a valid grid when creating domain sizes, preventing the fixture from bypassing production size invariants.
 fn size(columns: u16, rows: u16) -> TerminalSize {
     TerminalSize::new(columns, rows, 0, 0).expect("non-zero test grid")
 }
 
-/// 关闭 deadline 用尽时保留 actor owner，之后可 join 同一 TCP 清理任务。
+/// Keeps the actor owner when the shutdown deadline expires, allowing the same TCP cleanup task to be joined afterwards.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -74,7 +74,7 @@ async fn close_timeout_retains_telnet_actor_for_retry() {
     assert!(control.state.lock().await.task.is_none());
 }
 
-/// 从已绑定回环 listener 构造显式 Telnet 目标，测试不依赖外部服务。
+/// Builds an explicit Telnet target from a bound loopback listener, so tests do not depend on external services.
 fn target(address: SocketAddr) -> SessionTarget {
     SessionTarget::Telnet(TelnetSessionTarget {
         host: address.ip().to_string(),
@@ -82,7 +82,7 @@ fn target(address: SocketAddr) -> SessionTarget {
     })
 }
 
-/// 确认双转义 IAC 在任何 TCP 分块边界下只恢复为一个终端数据字节。
+/// Confirms doubled IAC escapes collapse to a single terminal data byte at any TCP chunking boundary.
 #[test]
 fn preserves_escaped_iac_and_nvt_cr_nul_across_chunks() {
     let mut protocol = TelnetProtocol::new(size(80, 24));
@@ -97,7 +97,7 @@ fn preserves_escaped_iac_and_nvt_cr_nul_across_chunks() {
     assert_eq!(terminal_data, [b'H', b'i', 0xff, b'!', b'\r']);
 }
 
-/// 确认 BINARY 按方向协商：peer 的 WONT 不会关闭本地发送侧的 BINARY。
+/// Confirms BINARY is negotiated per direction: peer WONT does not disable BINARY on the local sending side.
 ///
 /// @author kongweiguang
 #[test]
@@ -125,7 +125,7 @@ fn binary_negotiation_preserves_bytes_and_nvt_encodes_enter() {
     assert_eq!(protocol.take_transmit(), [b'\r', b'\n']);
 }
 
-/// 确认启动时发出的 WILL TTYPE 被 DO 确认，而非重复发起同一协商。
+/// Confirms the startup WILL TTYPE is answered with DO rather than re-initiating the same negotiation.
 ///
 /// @author kongweiguang
 #[test]
@@ -155,7 +155,7 @@ fn answers_split_terminal_type_subnegotiation() {
     );
 }
 
-/// 确认初始 WILL NAWS、DO 确认后的尺寸子协商及运行时 resize 符合 wire 格式。
+/// Confirms the initial WILL NAWS, post-DO size subnegotiation, and runtime resizes follow the wire format.
 ///
 /// @author kongweiguang
 #[test]
@@ -177,7 +177,7 @@ fn sends_naws_on_negotiate_and_resize_with_iac_escaping() {
     );
 }
 
-/// 确认连接取消会释放当前 socket，且同一 factory 可以新建下一条独立会话。
+/// Confirms connection cancellation releases the current socket and the same factory can create another independent session.
 #[tokio::test]
 async fn cancellation_and_reconnect_release_each_tcp_session() {
     let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -230,7 +230,7 @@ async fn cancellation_and_reconnect_release_each_tcp_session() {
     second_peer.await.expect("second peer exits");
 }
 
-/// 确认终端输入半关闭仅发送 FIN，peer 的最终输出仍能通过同一 session 读回。
+/// Confirms half-closing terminal input sends only FIN and the peer's final output can still be read through the same session.
 #[tokio::test]
 async fn half_close_keeps_receiving_peer_tail() {
     let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -280,7 +280,7 @@ async fn half_close_keeps_receiving_peer_tail() {
     peer.await.expect("peer task exits");
 }
 
-/// 确认取消 token 在 connect 前已关闭时不会创建 socket 或返回成功 transport。
+/// Confirms that a cancellation token already closed before connect creates no socket and returns no successful transport.
 ///
 /// @author kongweiguang
 #[tokio::test]

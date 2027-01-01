@@ -1,6 +1,6 @@
-//! 命令历史精简 4 表 SQLite adapter（v4）、执行计划、批量偏好读取与行数裁剪集成测试。
+//! The command history has been streamlined to include only 4 tables related to the SQLite adapter (v4), execution plans, batch preference reading, and integration testing for row clipping.
 //!
-//! 测试仅使用随机临时配置根和人工命令，不读取用户配置或真实历史库。
+//! The test uses only random temporary configurations and manual commands, without reading any user-configured settings or actual historical data.
 //!
 //! @author kongweiguang
 
@@ -48,11 +48,11 @@ const REMOVED_TABLES: &[&str] = &[
     "command_suggestion_audit_events",
 ];
 
-/// 每项测试独占随机配置根，退出时仅清理本用例目录及 SQLite sidecar。
+/// Each test uses a randomly allocated root directory. When exiting, only the use case directory and the SQLite sidecar are cleaned up.
 struct TestRoot(PathBuf);
 
 impl TestRoot {
-    /// 创建独立临时根，避免并发测试共享数据库或接触用户正式目录。
+    /// Create a separate, temporary root directory to avoid sharing databases during concurrent tests, and to prevent access to users’ official directories.
     fn new() -> TestResult<Self> {
         let path =
             std::env::temp_dir().join(format!("kerminal-history-v4-{}", Uuid::new_v4().simple()));
@@ -60,25 +60,25 @@ impl TestRoot {
         Ok(Self(path))
     }
 
-    /// 返回该测试专属配置根路径。
+    /// Returns the root path of the configuration associated with this test.
     fn path(&self) -> &Path {
         &self.0
     }
 
-    /// 返回该测试专属 SQLite 主文件路径。
+    /// Returns the path to the SQLite database file used for this test.
     fn database_file(&self) -> PathBuf {
         self.0.join("data").join("command.sqlite")
     }
 }
 
 impl Drop for TestRoot {
-    /// 仅删除本测试创建的随机根目录。
+    /// Only the random root directory created during this test will be deleted.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 构造无额外上下文的命令历史写入 draft。
+/// The command history is written in a draft format, without any additional context.
 fn draft(command: &str, target: CommandHistoryTarget) -> CommandHistoryDraft {
     CommandHistoryDraft {
         command: command.to_owned(),
@@ -94,14 +94,14 @@ fn draft(command: &str, target: CommandHistoryTarget) -> CommandHistoryDraft {
     }
 }
 
-/// 读取给定 SQL 的 `EXPLAIN QUERY PLAN` 文本明细，便于断言索引命中与零临时排序。
+/// Read the detailed `EXPLAIN QUERY PLAN` text of the given SQL statement, which helps to verify that the index is hit and there is no temporary sorting.
 fn query_plan(connection: &Connection, sql: &str) -> TestResult<Vec<String>> {
     let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
     let rows = statement.query_map([], |row| row.get::<_, String>(3))?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
-/// 校验新库仅包含 4 张核心表、启用 WAL + synchronous=NORMAL + foreign_keys=ON，并使用规范枚举 `container`。
+/// Verifies the new database contains only the 4 core tables, has WAL + synchronous=NORMAL + foreign_keys=ON enabled, and uses the canonical `container` enum.
 #[tokio::test]
 async fn schema_v4_creates_four_lean_tables_with_optimal_pragmas() -> TestResult {
     let root = TestRoot::new()?;
@@ -141,7 +141,7 @@ async fn schema_v4_creates_four_lean_tables_with_optimal_pragmas() -> TestResult
     assert_eq!(stored_target, "container");
     assert!(created_at_unix_ms > 0);
 
-    // 确认冗余索引已移除，避免额外写入放大。
+    // Confirmed that redundant indexes have been removed, preventing additional writes from causing amplification.
     let dup_index_count: i64 = connection.query_row(
         "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name IN (
             'idx_command_history_target_recent',
@@ -155,7 +155,7 @@ async fn schema_v4_creates_four_lean_tables_with_optimal_pragmas() -> TestResult
     Ok(())
 }
 
-/// 验证写入、过滤、字面 LIKE 转义、精确范围清理、幂等删除与敏感命令拦截闭环。
+/// End-to-end verification, idempotent operations for writing, filtering, literal LIKE escape, precise range cleaning, idempotent deletion, and sensitive command interception.
 #[tokio::test]
 async fn repository_filters_searches_deletes_and_clears_by_target() -> TestResult {
     let root = TestRoot::new()?;
@@ -239,7 +239,7 @@ async fn repository_filters_searches_deletes_and_clears_by_target() -> TestResul
     Ok(())
 }
 
-/// 同一毫秒内的历史记录必须按 `created_at_unix_ms DESC, rowid DESC` 确定性倒序返回。
+/// History records within the same millisecond must return in deterministic order `created_at_unix_ms DESC, rowid DESC`.
 #[tokio::test]
 async fn same_millisecond_entries_order_deterministically_by_rowid_desc() -> TestResult {
     let root = TestRoot::new()?;
@@ -266,7 +266,7 @@ async fn same_millisecond_entries_order_deterministically_by_rowid_desc() -> Tes
     Ok(())
 }
 
-/// 精确 UTF-8 范围前缀过滤须正确处理 Unicode、通配符字面量及最大码点边界。
+/// For precise UTF-8 range-based filtering, it is essential to handle Unicode characters, wildcard literals, and the boundaries of maximum code points correctly.
 #[tokio::test]
 async fn list_prefix_preserves_exact_unicode_and_max_scalar_boundaries() -> TestResult {
     let root = TestRoot::new()?;
@@ -302,7 +302,7 @@ async fn list_prefix_preserves_exact_unicode_and_max_scalar_boundaries() -> Test
     Ok(())
 }
 
-/// 通过 `EXPLAIN QUERY PLAN` 证明核心读写路径命中复合/覆盖索引且无全表扫描或临时 B-tree 排序。
+/// Proves via `EXPLAIN QUERY PLAN` that core read/write paths hit composite/covering indexes with no full table scans or temporary B-tree sorts.
 #[tokio::test]
 async fn core_queries_use_composite_and_covering_indexes_without_temp_sort() -> TestResult {
     let root = TestRoot::new()?;
@@ -367,7 +367,7 @@ async fn core_queries_use_composite_and_covering_indexes_without_temp_sort() -> 
     Ok(())
 }
 
-/// 批量偏好读取通过单条分组 `IN` 查询返回最多 500 个去重键对应的持久化行。
+/// Batch preference retrieval allows querying up to 500 persistent entries, with each entry corresponding to a specific key. These entries are returned through individual groups of `IN` objects.
 #[tokio::test]
 async fn snippet_preferences_list_batches_mixed_origins_and_deduplicates() -> TestResult {
     let root = TestRoot::new()?;
@@ -402,7 +402,7 @@ async fn snippet_preferences_list_batches_mixed_origins_and_deduplicates() -> Te
             snippet_id: format!("snip-{index}"),
         });
     }
-    // 补充缺失键与重复键，验证总数上限 500 内去重且只返回真实存在行。
+    // Replace missing or duplicate keys. Ensure that the total number of entries is within 500. Only those truly existent rows will be returned.
     for index in 0..100_usize {
         keys.push(SnippetPreferenceKey {
             origin: SnippetCatalogOrigin::User,
@@ -423,7 +423,7 @@ async fn snippet_preferences_list_batches_mixed_origins_and_deduplicates() -> Te
     Ok(())
 }
 
-/// 首次写入自动将超限的 `command_history` 与 `snippet_usage_receipts` 裁剪至 50,000 行，且不破坏偏好统计。
+/// On first write, automatically trims oversized `command_history` and `snippet_usage_receipts` to 50,000 rows without corrupting preference statistics.
 #[tokio::test]
 async fn automatic_row_cap_prunes_excess_history_and_snippet_receipts() -> TestResult {
     let root = TestRoot::new()?;
@@ -491,7 +491,7 @@ async fn automatic_row_cap_prunes_excess_history_and_snippet_receipts() -> TestR
     Ok(())
 }
 
-/// 任何旧版或未来版本均返回 `UnsupportedSchemaVersion` 并保持原字节与目录完全不变。
+/// For any older versions or future versions, return `UnsupportedSchemaVersion`, and keep all bytes and directories unchanged.
 #[tokio::test]
 async fn mismatched_schema_versions_are_rejected_without_mutation() -> TestResult {
     for version in [0_u32, 1, 2, 3, 5] {
@@ -543,7 +543,7 @@ async fn mismatched_schema_versions_are_rejected_without_mutation() -> TestResul
     Ok(())
 }
 
-/// 损坏字节与缺列结构都映射为 `CorruptDatabase` 且保留原文件供外部恢复。
+/// Both damaged bytes and missing columns are represented as `CorruptDatabase`, while the original file remains intact for potential recovery by external parties.
 #[tokio::test]
 async fn corrupt_database_and_incomplete_v4_schema_report_corrupt_without_overwrite() -> TestResult
 {
@@ -593,7 +593,7 @@ async fn corrupt_database_and_incomplete_v4_schema_report_corrupt_without_overwr
     Ok(())
 }
 
-/// 确认命令历史 draft 保留领域类型化上下文身份。
+/// Confirmed. Command history: drafts retain the contextual information related to domain types.
 #[test]
 fn history_draft_accepts_typed_context_without_stringly_typed_conversion() -> TestResult {
     let mut command = draft("echo typed context", CommandHistoryTarget::Ssh);

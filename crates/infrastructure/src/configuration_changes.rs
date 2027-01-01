@@ -1,4 +1,4 @@
-//! 配置文件变更监听器；把文件系统事件合并后交给共享 ConfigurationStore 重扫。
+//! Configuration file changes are notified to the listener; after merging file system events, they are sent to the shared ConfigurationStore for re-scans.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ enum WatchInput {
     Rescan,
 }
 
-/// 唯一配置 watcher 的所有权对象；关闭时先停止系统观察，再等待合并线程退出。
+/// It is the only object configured with a watcher, responsible for managing system monitoring activities. When this object is disabled, the system’s monitoring functions will be stopped first, followed by waiting for the merging thread to complete its tasks.
 pub struct ConfigurationChangeWatcher {
     stop: Arc<AtomicBool>,
     watcher: Option<RecommendedWatcher>,
@@ -35,13 +35,15 @@ pub struct ConfigurationChangeWatcher {
 }
 
 impl ConfigurationChangeWatcher {
-    /// 订阅配置根目录并启动有界事件合并线程，避免 GPUI 主线程执行目录扫描。
+    /// Configure the root directory for subscription purposes, and initiate the bounded event merging thread. This helps prevent the GPUI main thread from being burdened with unnecessary directory scanning tasks.
     pub fn start(configuration: ConfigurationStore) -> AppResult<Self> {
         let root = configuration.root().to_path_buf();
-        // macOS 的 FSEvents 上报的是真实路径（如 `/private/var/...`），而配置根可能
-        // 是带符号链接的 `/var/...`；notify 内部按规范化路径过滤事件，但把原始
-        // FSEvents 路径交给回调。启动时只规范化一次并保存，避免每个事件都做一次
-        // 系统调用，也避免事件因前缀不匹配被整体丢弃。
+        // In macOS, FSEvents reports the actual path to the file (e.g., `/private/var/...`), while
+        // the configuration root might be a symbolic link pointing to `/var/...`. The Notify
+        // library filters events based on the normalized path, but retains the original FSEvents
+        // path for use in callback functions. During initialization, the path is standardized once
+        // and saved for later use. This avoids making system calls for each event, as well as
+        // preventing events from being discarded due to mismatched prefixes.
         let canonical_root = root.canonicalize().ok();
         let (sender, receiver) = mpsc::sync_channel(EVENT_QUEUE_CAPACITY);
         let overflowed = Arc::new(AtomicBool::new(false));
@@ -87,7 +89,7 @@ impl ConfigurationChangeWatcher {
         })
     }
 
-    /// 到绝对 deadline 前等待线程退出；超时保留 JoinHandle 供 composition root 再次关闭。
+    /// Wait for the thread to exit before the absolute deadline; if the timeout occurs, retain the JoinHandle for the composition root to close later.
     pub async fn shutdown_until(&mut self, deadline: Instant) -> AppResult<()> {
         self.stop.store(true, Ordering::Release);
         self.watcher.take();
@@ -118,8 +120,11 @@ impl ConfigurationChangeWatcher {
     }
 }
 
-/// 重扫标记优先处理；仅忽略明确的只读打开/读取事件，写关闭和未知事件仍进入有界队列。
-/// Linux 会报告被监听配置目录与文件的 OPEN；这些事件来自本应用的只读扫描，若转成配置变化会自激重扫。
+/// Marked events are processed with priority; only those explicitly marked as read-only operations
+/// are ignored. Write operations and unknown events still get processed in the bounded queue. Linux
+/// will report any OPEN events related to directories and files that are monitored. These events
+/// come from the application’s own read-only scanning process. If these events indicate changes in
+/// configuration, they will trigger a re-scanner.
 ///
 /// @author kongweiguang
 fn enqueue_event(sender: &SyncSender<WatchInput>, overflowed: &AtomicBool, event: Event) {
@@ -143,7 +148,7 @@ fn enqueue_event(sender: &SyncSender<WatchInput>, overflowed: &AtomicBool, event
     }
 }
 
-/// 将系统 watcher 错误折叠为完整重扫，不把平台错误文本传给配置消费者。
+/// The system’s watcher function is configured to perform an incomplete re-scroll instead of sending any error messages to the configuration consumer.
 fn enqueue_rescan(sender: &SyncSender<WatchInput>, overflowed: &AtomicBool) {
     match sender.try_send(WatchInput::Rescan) {
         Ok(()) => {}
@@ -152,10 +157,11 @@ fn enqueue_rescan(sender: &SyncSender<WatchInput>, overflowed: &AtomicBool) {
     }
 }
 
-/// 在独立线程中合并短时间内的保存事件，再统一刷新恢复态和订阅通知。
+/// Merge the event records from short periods of time within independent threads, and then refresh the state and send notifications collectively.
 ///
-/// `canonical_root` 是启动时规范化的配置根，用于匹配 macOS FSEvents 上报的
-/// 真实路径；为 `None` 时只按原始根匹配。
+/// `canonical_root` is the root configuration used during initialization, designed to match the
+/// actual path reported by macOS FSEvents. When `None` is set, only the original root value will be
+/// used for matching purposes.
 fn run_worker(
     configuration: ConfigurationStore,
     root: PathBuf,
@@ -217,12 +223,13 @@ fn run_worker(
     }
 }
 
-/// 把批次内路径归一到配置根，只接受配置资产与本地 profile 恢复 journal。
+/// Map all paths within a batch to the configured root directory. Only assets that are configured in the system and those recovered from the local profile will be accepted for restoration.
 ///
-/// 同时尝试原始根与启动时规范化的根：macOS FSEvents 上报 `/private/var/...`
-/// 这类真实路径，而配置根可能仍是 `/var/...` 符号链接路径，只按原始根
-/// `strip_prefix` 会把所有事件静默丢弃。事件路径本身不再逐个规范化，避免
-/// 每个事件一次系统调用。
+/// Attempting both the original root path and the normalized root path during initialization: macOS
+/// FSEvents reports events using real path names like `/private/var/...`, while the configuration
+/// root might still be a symbolic link to `/var/...`. If only the original root path `strip_prefix`
+/// is used, all events will be silently discarded. The event paths are no longer normalized
+/// individually, thereby avoiding multiple system calls for each event.
 fn merge_input(
     input: WatchInput,
     root: &Path,
@@ -248,7 +255,7 @@ fn merge_input(
     }
 }
 
-/// 只把正式配置文档或默认 profile 的恢复 journal 交给业务层，忽略 Git、日志和 vault 事件。
+/// Only the recovery logs from the official configuration documents or default profiles should be handed over to the business layer. Git, logs, and vault events should be ignored in this process.
 fn is_relevant_path(relative: &Path, full_rescan: &mut bool) -> bool {
     let components = relative
         .components()
@@ -274,7 +281,7 @@ fn is_relevant_path(relative: &Path, full_rescan: &mut bool) -> bool {
     }
 }
 
-/// 识别当前文件化配置目录，不让运行态和密钥目录触发全目录解析。
+/// Identifies the current file configuration directory, preventing full directory parsing from occurring during runtime and when dealing with key directories.
 fn is_configuration_directory(directory: &str) -> bool {
     matches!(directory, "profiles" | "hosts" | "snippets" | "workflows")
 }

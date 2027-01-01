@@ -1,4 +1,4 @@
-//! MCP 服务令牌复用现有 Vault 加密格式与 pair 事务。
+//! The MCP service token utilizes the existing Vault encryption format and Pair transactions for encryption purposes.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use super::{
 };
 
 impl VaultStore {
-    /// 在同一存储锁中读取或首次创建服务令牌，避免两个设置请求生成不同值。
+    /// Read the service token from the same storage lock, or create it for the first time. This ensures that both requests generate the same value.
     fn mcp_token_sync(&self, create: bool) -> Result<Zeroizing<String>, VaultError> {
         let _guard = self
             .storage
@@ -92,7 +92,7 @@ impl VaultStore {
 
 #[async_trait]
 impl McpTokenStore for VaultStore {
-    /// 只在用户首次启用局域网时创建，已有引用缺失时拒绝自动换发。
+    /// It is created only when the user first enables the local network connection. If there are already references to this item, an automatic replacement will not be performed.
     async fn load_or_create(&self, reference: Option<&str>) -> AppResult<McpAccessToken> {
         if reference.is_some_and(|reference| reference != MCP_TOKEN_REFERENCE) {
             return Err(AppError::invalid("MCP 令牌引用无效"));

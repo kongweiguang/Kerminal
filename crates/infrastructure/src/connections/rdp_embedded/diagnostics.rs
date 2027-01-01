@@ -1,4 +1,4 @@
-//! IronRDP 认证、传输和远端断线的安全分类。
+//! IronRDP provides secure authentication, transmission, and remote connection mechanisms.
 //!
 //! @author kongweiguang
 
@@ -19,10 +19,10 @@ use ironrdp_session::GracefulDisconnectReason;
 use kerminal_application::{AppError, PublicErrorCode, connections::rdp_session::RdpCloseReason};
 
 const NETWORK_INTERRUPTED: &str = "RDP 连接已中断，请检查网络后重试";
-// SSPI 0.23 未为 Windows 的 STATUS_ACCESS_DENIED 提供具名常量。
+// SSPI 0.23 does not provide a named constant for the STATUS_ACCESS_DENIED status in Windows.
 const STATUS_ACCESS_DENIED: NStatusCode = NStatusCode(0xc000_0022);
 
-/// CredSSP 的 TSRequest 将服务端 NTSTATUS 包在 InvalidToken 中；只识别明确的账户或凭据状态。
+/// CredSSP’s TSRequest returns the server-side NTSTATUS code as InvalidToken; it only recognizes specific account or credentials-related errors.
 fn credential_status(status: NStatusCode) -> bool {
     matches!(
         status,
@@ -48,7 +48,7 @@ fn credential_status(status: NStatusCode) -> bool {
     )
 }
 
-/// 上游可能用 General/Custom 包装来源；遍历类型化错误链，不能按诊断字符串猜密码错误。
+/// The source of the data may be indicated using either “General” or “Custom” labels. It’s necessary to trace the chain of errors involved, as it’s not possible to guess the password based solely on the diagnostic string.
 fn authentication_failure(error: &(dyn Error + 'static)) -> bool {
     let mut current = Some(error);
     while let Some(source) = current {
@@ -73,7 +73,7 @@ fn authentication_failure(error: &(dyn Error + 'static)) -> bool {
     false
 }
 
-/// 只把明确的套接字断开类错误识别为网络中断，避免把协议或 TLS 错误误报为断线。
+/// Only those cases where the specific socket connection is clearly broken can be identified as network interruptions. This helps prevent false alarms regarding protocol or TLS errors, which might be caused by actual connections being lost.
 pub(super) fn is_transport_failure(error: &(dyn Error + 'static)) -> bool {
     let mut current = Some(error);
     while let Some(source) = current {
@@ -99,7 +99,7 @@ pub(super) fn is_transport_failure(error: &(dyn Error + 'static)) -> bool {
     false
 }
 
-/// 认证、超时和明确的传输故障贯穿握手与重激活，不能统一降为协议错误。
+/// Timeout, authentication issues, and other transmission failures can occur during the handshake and reactivation process. These issues cannot be simply attributed to protocol errors.
 pub(super) fn failure_reason(error: &AppError) -> RdpCloseReason {
     match error.public_code() {
         PublicErrorCode::AuthenticationFailed => RdpCloseReason::AuthFailed,
@@ -119,7 +119,7 @@ pub(super) fn failure_reason(error: &AppError) -> RdpCloseReason {
     }
 }
 
-/// 认证、传输和协议错误分别保留类型与原始来源；公开文案不展开服务器返回的内容。
+/// Authentication, transmission, and protocol-related errors are categorized according to their origins; the publicly available information does not include details about the content returned by the server.
 pub(super) fn map_connector_error(error: ConnectorError, context: &'static str) -> AppError {
     if authentication_failure(&error) {
         AppError::authentication_failed().with_source(error)
@@ -130,7 +130,7 @@ pub(super) fn map_connector_error(error: ConnectorError, context: &'static str) 
     }
 }
 
-/// 非 NLA 会在活动阶段返回 LogonErrors；只对明确凭据失败中止并提供密码重试。
+/// Non-NLA instances will return LogonErrors during the activity phase. Only cases where credentials are explicitly failed will be terminated, and users will be given the option to try again with a new password.
 pub(super) fn logon_error_is_auth_failure(info: &LogonErrorsInfo) -> bool {
     match info.error_type {
         LogonErrorNotificationType::AccessDenied => true,
@@ -147,7 +147,7 @@ pub(super) fn logon_error_is_auth_failure(info: &LogonErrorsInfo) -> bool {
     }
 }
 
-/// IronRDP 将服务器 ErrorInfo 转成英文描述；仅识别固定上游值，其余内容不直接显示。
+/// IronRDP converts the server's ErrorInfo into English descriptions. Only fixed upstream values are displayed; other information is not shown directly.
 pub(super) fn remote_disconnect_message(reason: &GracefulDisconnectReason) -> &'static str {
     match reason {
         GracefulDisconnectReason::UserInitiated => "远端用户已断开 RDP 会话",

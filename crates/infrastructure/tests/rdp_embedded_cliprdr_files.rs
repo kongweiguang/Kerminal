@@ -1,4 +1,4 @@
-//! RDP 文件清单和范围读取的纯协议测试。
+//! Pure protocol tests involving reading of RDP files and determining their scope.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_infrastructure::connections::rdp_embedded::cliprdr_files::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 原始文件索引与 PackedFileList 顺序一致，范围请求从指定偏移读取。
+/// The order of the original files is consistent with that of PackedFileList. Range requests are read from the specified offset.
 #[test]
 fn rdp_cliprdr_file_tree_and_range_requests() {
     let root = tempfile::tempdir().expect("temp");
@@ -76,7 +76,7 @@ fn rdp_cliprdr_file_tree_and_range_requests() {
     assert!(read_local_file(&entries, &request, &cancel).is_err());
 }
 
-/// 扫描后父目录若被替换为链接，范围读取不得跟随到快照以外的文件。
+/// After scanning, if the parent directory is replaced with a link, range reading cannot be applied to files other than those in the snapshot.
 #[test]
 fn rdp_cliprdr_local_range_rejects_replaced_parent_junction() {
     let root = tempfile::tempdir().expect("temp");
@@ -122,7 +122,7 @@ fn rdp_cliprdr_local_range_rejects_replaced_parent_junction() {
     );
 }
 
-/// Windows 设备名、绝对路径和遍历在任何宿主平台都必须拒绝。
+/// Windows device names, absolute paths, and traversal operations must be prohibited on any host platform.
 #[test]
 fn rdp_cliprdr_rejects_dangerous_remote_names() {
     for name in [
@@ -146,7 +146,7 @@ fn rdp_cliprdr_rejects_dangerous_remote_names() {
     );
 }
 
-/// 循环链接不能触发递归扫描；无符号链接权限的 Windows 使用目录联接验证重解析点。
+/// Cyclic links cannot trigger recursive scans. In Windows systems with unsigned link permissions, directory links are used to verify reparse points.
 #[test]
 fn rdp_cliprdr_rejects_symlink_loops() {
     let root = tempfile::tempdir().expect("temp");
@@ -157,7 +157,7 @@ fn rdp_cliprdr_rejects_symlink_loops() {
     std::os::unix::fs::symlink(&folder, &link).expect("symlink");
     #[cfg(windows)]
     if std::os::windows::fs::symlink_dir(&folder, &link).is_err() {
-        // 普通账户也可创建 junction，确保测试不会因缺少特权而静默跳过。
+        // Regular accounts can also be used to create junctions, ensuring that tests are not silently skipped due to lack of necessary privileges.
         let output = std::process::Command::new("cmd.exe")
             .args(["/C", "mklink", "/J"])
             .arg(&link)

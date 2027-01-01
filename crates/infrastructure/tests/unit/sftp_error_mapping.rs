@@ -1,4 +1,4 @@
-//! 协议错误只公开固定原因，不能把远端动态文本带入传输卡片。
+//! Protocol errors only expose fixed reasons; remote dynamic text must never reach transfer cards.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use kerminal_application::PublicErrorCode;
 
 use super::{SftpError, map_sftp_error};
 
-/// 配额失败应有可判读原因，同时隔离库错误中可能携带的主机、路径和凭据文本。
+/// Quota failures keep a readable reason while isolating host, path, and credential text the library error may carry.
 ///
 /// @author kongweiguang
 #[test]

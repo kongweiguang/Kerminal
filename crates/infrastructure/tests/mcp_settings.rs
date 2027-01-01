@@ -1,4 +1,4 @@
-//! MCP 设置和服务专用 Vault 令牌的隔离回归。
+//! Regression of the isolation of Vault tokens dedicated to MCP settings and services.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_infrastructure::{
 };
 use std::{fs, sync::Arc};
 
-/// 令牌只在显式创建后存在；缺失引用不自动换发，密文文件不含令牌正文。
+/// The token exists only after it is explicitly created. Missing references will not result in an automatic replacement of the token. Encrypted files do not contain the token’s actual content.
 #[tokio::test]
 async fn mcp_vault_token_is_stable_and_encrypted() {
     let root = tempfile::tempdir().unwrap();
@@ -35,7 +35,7 @@ async fn mcp_vault_token_is_stable_and_encrypted() {
     assert!(!format!("{first:?}").contains(first.secret()));
 }
 
-/// 用缺少自动启动字段的真实旧配置验证安全默认值，并确保更新保留原文扩展。
+/// Use the original configuration without the automatic startup field to verify the default security settings. Also, make sure that any changes made retain the original extensions.
 #[tokio::test]
 async fn settings_preserve_extensions_and_identify_legacy_terminal_theme() {
     let root = tempfile::tempdir().unwrap();
@@ -78,7 +78,7 @@ async fn settings_preserve_extensions_and_identify_legacy_terminal_theme() {
     assert!(!saved.settings.terminal.legacy_color_scheme_missing);
 }
 
-/// 后台只调整 MCP 时没有窗口外观上下文，必须保留旧浅深主题而不是写入默认主题。
+/// When making adjustments to the MCP in the background, there is no window appearance context available. Therefore, it’s necessary to retain the previous light/dark theme, rather than using the default theme.
 #[tokio::test]
 async fn unrelated_mcp_save_keeps_unresolved_legacy_terminal_themes() {
     let root = tempfile::tempdir().unwrap();

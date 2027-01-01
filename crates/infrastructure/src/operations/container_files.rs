@@ -1,6 +1,6 @@
-//! Docker/Podman 容器文件系统适配器。
+//! Docker/Podman container file system adapter.
 //!
-//! 文件内容通过 exec stdin/stdout 传递，路径始终作为 argv；目录枚举使用 BusyBox/GNU 通用 stat 格式。
+//! The content of the file is passed through exec stdin/stdout. The path is always included in the argv array. Directory enumeration is performed using the BusyBox/GNU universal stat format.
 //!
 //! @author kongweiguang
 
@@ -35,18 +35,18 @@ const EXIT_WRONG_TYPE: i32 = 42;
 const METADATA_READ_SCRIPT: &str = "set -eu; p=$1; limit=$2; [ ! -L \"$p\" ] || exit 42; [ -f \"$p\" ] || exit 40; size=$(stat -c '%s' -- \"$p\") || exit 127; modified=$(stat -c '%Y' -- \"$p\") || exit 127; mode=$(stat -c '%a' -- \"$p\") || exit 127; printf '%s\\0%s\\0%s\\0' \"$size\" \"$modified\" \"$mode\"; head -c \"$limit\" -- \"$p\"";
 const LIST_DIRECTORY_SCRIPT: &str = "set -eu; p=$1; [ -d \"$p\" ] || exit 40; for entry in \"$p\"/* \"$p\"/.[!.]* \"$p\"/..?*; do [ -e \"$entry\" ] || [ -L \"$entry\" ] || continue; name=${entry##*/}; if [ -L \"$entry\" ]; then kind=l; elif [ -d \"$entry\" ]; then kind=d; elif [ -f \"$entry\" ]; then kind=f; else kind=o; fi; metadata=$(stat -c '%s %Y %a' -- \"$entry\") || exit 127; size=${metadata%% *}; metadata=${metadata#* }; modified=${metadata%% *}; mode=${metadata#* }; printf '%s\\0%s\\0%s\\0%s\\0%s\\0' \"$name\" \"$kind\" \"$size\" \"$modified\" \"$mode\"; done";
 
-/// 通过已装配的运维命令端口访问本机或已保存主机上的容器文件，不持有第二套 SSH 连接。
+/// Access the local machine or containers on the saved hosts via the configured Ops command port. No additional SSH connection is required.
 pub struct ContainerFileProvider {
     commands: Arc<dyn OperationsCommandExecutor>,
 }
 
 impl ContainerFileProvider {
-    /// 注入共享结构化命令端口；本适配器不接受 shell 原文或临时凭据。
+    /// Structured commands are being sent to the shared port. This adapter does not accept raw shell commands or temporary credentials.
     pub fn new(commands: Arc<dyn OperationsCommandExecutor>) -> Self {
         Self { commands }
     }
 
-    /// 通过 runtime exec 构造固定脚本调用，确保容器路径仅作为独立参数传递。
+    /// Use runtime exec to construct fixed script calls. Ensure that the container path is passed as a separate parameter only.
     async fn run(
         &self,
         cancellation: CancellationToken,
@@ -97,12 +97,12 @@ impl ContainerFileProvider {
 
 #[async_trait]
 impl FileAccessProvider for ContainerFileProvider {
-    /// 只匹配容器 endpoint；Local 和 SFTP 目标由各自 provider 处理。
+    /// Only container endpoints are matched; local and SFTP targets are handled by their respective providers.
     fn supports(&self, endpoint: &FileEndpoint) -> bool {
         matches!(endpoint, FileEndpoint::Container { .. })
     }
 
-    /// 用 shell glob 枚举并按 NUL 分隔返回元数据，兼容 Alpine BusyBox 而不依赖 GNU find 扩展。
+    /// Use the shell glob command to enumerate files, and separate the results with NUL characters. This method is compatible with Alpine BusyBox, and does not rely on the GNU find extension.
     async fn list_directory(
         &self,
         cancellation: CancellationToken,
@@ -135,7 +135,7 @@ impl FileAccessProvider for ContainerFileProvider {
         })
     }
 
-    /// 读取不超过调用方预算的二进制前缀，并附带远端文件大小和基础元数据。
+    /// Reads binary prefixes that do not exceed the budget set by the caller. The result includes information about the size of the remote file and basic metadata.
     async fn preview_file(
         &self,
         cancellation: CancellationToken,
@@ -168,7 +168,7 @@ impl FileAccessProvider for ContainerFileProvider {
         })
     }
 
-    /// 只为完整 UTF-8 文本建立内容摘要；超限前缀可预览但被标记只读。
+    /// Content summaries are created only for complete UTF-8 encoded texts. Prefixes that exceed the allowed limit can be previewed, but are marked as read-only.
     async fn read_text_file(
         &self,
         cancellation: CancellationToken,
@@ -210,7 +210,7 @@ impl FileAccessProvider for ContainerFileProvider {
         })
     }
 
-    /// 在容器内以同目录临时文件提交，CreateNew 使用硬链接防止覆盖既有路径。
+    /// Temporary files should be submitted in the same directory as the container. CreateNew uses hard links to prevent overwriting existing files.
     async fn write_text_file(
         &self,
         cancellation: CancellationToken,
@@ -254,7 +254,7 @@ impl FileAccessProvider for ContainerFileProvider {
                 revision.content_digest.unwrap_or_default(),
             ]);
         }
-        // 一旦提交命令发出，调用方取消不能丢弃可能已完成 rename 的回执；命令仍由固定超时和应用 shutdown 管理。
+        // Once the command is submitted, the caller's cancel operation cannot discard receipts that may have already been completed for renaming. The command is still managed by fixed timeouts and shutdown operations.
         let result = self
             .run(
                 CancellationToken::new(),
@@ -276,7 +276,7 @@ impl FileAccessProvider for ContainerFileProvider {
         })
     }
 
-    /// 递归创建目录；已存在目录幂等成功，文件或符号链接冲突明确返回 Conflict。
+    /// Recursively create directories; if a directory already exists, idempotent operation succeeded. If there is a conflict between files or symbolic links, "Conflict" will be returned.
     async fn create_directory(
         &self,
         cancellation: CancellationToken,
@@ -297,7 +297,7 @@ impl FileAccessProvider for ContainerFileProvider {
         Ok(())
     }
 
-    /// 重命名前再次核对两端点属于同一容器，且不覆盖已存在目标。
+    /// Please confirm again that both endpoints belong to the same container, and that the new target does not overwrite any existing targets.
     async fn rename(
         &self,
         cancellation: CancellationToken,
@@ -324,7 +324,7 @@ impl FileAccessProvider for ContainerFileProvider {
         Ok(())
     }
 
-    /// 使用显式八进制权限值调用 chmod，不接收任意 mode 文本。
+    /// Use explicit octal permission values when calling chmod. No arbitrary mode text is allowed.
     async fn chmod(
         &self,
         cancellation: CancellationToken,
@@ -349,7 +349,7 @@ impl FileAccessProvider for ContainerFileProvider {
         Ok(())
     }
 
-    /// 容器目录支持递归删除；根目录、父路径和符号链接目录均在脚本边界拒绝。
+    /// Container directories support recursive deletion. The root directory, parent paths, and symbolic link directories are all rejected at the script boundary.
     async fn delete(
         &self,
         cancellation: CancellationToken,
@@ -383,7 +383,7 @@ impl FileAccessProvider for ContainerFileProvider {
     }
 }
 
-/// 在容器文件入口集中做路径归一化，避免 MCP、UI 和传输调用各自解释反斜杠及父级段。
+/// Path normalization is performed at the container file entry point to avoid issues where MCP, UI, and transmission processes interpret backslashes and parent segments differently.
 fn normalize_container_endpoint(endpoint: &FileEndpoint) -> AppResult<FileEndpoint> {
     let FileEndpoint::Container {
         host_id,
@@ -408,7 +408,7 @@ fn normalize_container_endpoint(endpoint: &FileEndpoint) -> AppResult<FileEndpoi
     })
 }
 
-/// 只接受容器端点、绝对路径和保守容器名，避免路径逃逸和 flag 注入。
+/// It only accepts container endpoints, absolute paths, and names that are clearly identifiable. This helps to prevent path escape attacks and flag injection attacks.
 fn container_endpoint(
     endpoint: &FileEndpoint,
 ) -> AppResult<(Option<&HostId>, ContainerRuntime, &str, &RemotePath)> {
@@ -431,7 +431,7 @@ fn container_endpoint(
     Ok((host_id.as_ref(), *runtime, container_id, path))
 }
 
-/// 拒绝以选项语法开头或含分隔控制字符的容器标识。
+/// Reject containers that start with option syntax or contain separator characters.
 fn validate_container_id(value: &str) -> AppResult<()> {
     let mut characters = value.chars();
     if !characters
@@ -447,12 +447,12 @@ fn validate_container_id(value: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 检查每个 POSIX 路径段，删除和读取都不能绕过容器绝对路径边界。
+/// Check each POSIX path segment. Neither deletion nor reading can bypass the container’s absolute path boundaries.
 fn contains_parent_segment(path: &str) -> bool {
     path.split('/').any(|segment| segment == "..")
 }
 
-/// 把运行时枚举映射为固定 CLI 名称，配置数据不能指定可执行文件。
+/// Map the runtime enumerations to fixed CLI names. The configuration data cannot specify executable files.
 fn runtime_program(runtime: ContainerRuntime) -> &'static str {
     match runtime {
         ContainerRuntime::Docker => "docker",
@@ -460,7 +460,7 @@ fn runtime_program(runtime: ContainerRuntime) -> &'static str {
     }
 }
 
-/// 将结构化退出码映射为可恢复的文件错误，原始 stderr 不进入用户可见消息。
+/// Structured exit codes are mapped to recoverable file errors. The original stderr messages are not displayed as visible to users.
 fn ensure_success(result: &CommandExecutionResult) -> AppResult<()> {
     if !result.input_complete {
         return Err(AppError::outcome_unknown_with_source(
@@ -485,13 +485,13 @@ fn ensure_success(result: &CommandExecutionResult) -> AppResult<()> {
     }
 }
 
-/// 保存未完整发送时的原始有界回执，供内部诊断核对退出码与 stdout/stderr，不进入日志文案。
+/// Saves the original bounded response message when it is not fully sent, for internal debugging purposes. This allows verification of exit codes and stdout/stderr values. No log entries are generated during this process.
 struct IncompleteContainerInput {
     result: CommandExecutionResult,
 }
 
 impl fmt::Debug for IncompleteContainerInput {
-    /// 诊断只显示长度与状态，容器文件正文可能包含敏感数据，不展开字节内容。
+    /// The diagnosis only shows the length and status of the file. The actual content of the container file may contain sensitive data, so we do not provide details of the byte-level content.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("IncompleteContainerInput")
@@ -504,7 +504,7 @@ impl fmt::Debug for IncompleteContainerInput {
 }
 
 impl fmt::Display for IncompleteContainerInput {
-    /// 错误链保留结果对象，但显示固定摘要以免文件正文流入用户日志。
+    /// The error chain retains the result objects, but a fixed summary is displayed to prevent the file content from being included in the user’s logs.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("容器文件命令未确认完整 stdin 交付")
     }
@@ -512,7 +512,7 @@ impl fmt::Display for IncompleteContainerInput {
 
 impl Error for IncompleteContainerInput {}
 
-/// 已触及容器运行时后，取消、超时或传输故障都可能丢失变更回执，必须先回读核验。
+/// After touching the container runtime, canceling, encountering a timeout, or experiencing transmission failures may result in the loss of change receipts. It is necessary to read-back and verify them first.
 ///
 /// @author kongweiguang
 fn map_container_mutation_outcome_error(error: AppError) -> AppError {
@@ -524,7 +524,7 @@ fn map_container_mutation_outcome_error(error: AppError) -> AppError {
     }
 }
 
-/// 结构化列表不得接受被输出预算截断的 NUL 记录。
+/// Structured lists cannot contain NUL records that result from truncated budget outputs.
 fn ensure_complete(result: &CommandExecutionResult) -> AppResult<()> {
     if result.truncated {
         Err(AppError::infrastructure("容器目录条目超过读取上限"))
@@ -533,7 +533,7 @@ fn ensure_complete(result: &CommandExecutionResult) -> AppResult<()> {
     }
 }
 
-/// 按五字段记录解析 shell 枚举结果；保留不完整记录拒绝，防止截断元数据误指向路径。
+/// Parses shell enumeration results based on records with five fields. Incomplete records are rejected to prevent errors in metadata pointing to incorrect paths.
 ///
 /// @author kongweiguang
 fn parse_directory_entries(output: &[u8], directory: &FileEndpoint) -> AppResult<Vec<FileEntry>> {
@@ -602,7 +602,7 @@ fn parse_directory_entries(output: &[u8], directory: &FileEndpoint) -> AppResult
         .collect()
 }
 
-/// 解析元数据前缀并把余下字节视为文件内容，避免用文本分隔符切坏二进制预览。
+/// Parse the metadata prefixes, and consider the remaining bytes as part of the file content. This prevents any damage to the binary preview caused by text-based separators.
 fn parse_metadata_prefix(output: &[u8]) -> AppResult<(FileRevision, Vec<u8>)> {
     let mut separators = output
         .iter()
@@ -633,7 +633,7 @@ fn parse_metadata_prefix(output: &[u8]) -> AppResult<(FileRevision, Vec<u8>)> {
     ))
 }
 
-/// 在 revision 字段始终使用 ASCII 的约束下解析十进制大小。
+/// Under the constraint that the revision field must always be in ASCII format, the decimal size is parsed accordingly.
 fn parse_ascii_u64(value: &[u8]) -> AppResult<u64> {
     std::str::from_utf8(value)
         .ok()
@@ -641,14 +641,14 @@ fn parse_ascii_u64(value: &[u8]) -> AppResult<u64> {
         .ok_or_else(|| AppError::infrastructure("容器文件大小元数据无效"))
 }
 
-/// 解析有限长度 ASCII metadata，避免把二进制内容转换成路径或时间字段。
+/// Parses ASCII metadata with a limited length, avoiding the need to convert binary data into paths or time fields.
 fn parse_ascii_string(value: &[u8]) -> AppResult<String> {
     std::str::from_utf8(value)
         .map(str::to_owned)
         .map_err(|_| AppError::infrastructure("容器文件 metadata 编码无效"))
 }
 
-/// 构造固定提交脚本；expected metadata 均由 argv 传入而不是拼接入脚本。
+/// The construction and submission scripts are fixed in place; all expected metadata values are passed via argv, rather than being inserted into the scripts themselves.
 fn write_script(strategy: &WriteTextStrategy) -> &'static str {
     match strategy {
         WriteTextStrategy::CreateNew => {
@@ -663,7 +663,7 @@ fn write_script(strategy: &WriteTextStrategy) -> &'static str {
     }
 }
 
-/// 比较用户打开文件时得到的完整摘要，若无摘要则比较可用的 metadata。
+/// Compare the complete summary obtained when the user opens the file. If there is no summary, then compare the available metadata.
 fn revision_matches(expected: &FileRevision, current: &FileRevision) -> bool {
     if let Some(expected_digest) = &expected.content_digest {
         current.content_digest.as_ref() == Some(expected_digest)
@@ -674,7 +674,7 @@ fn revision_matches(expected: &FileRevision, current: &FileRevision) -> bool {
     }
 }
 
-/// 根据原始文本识别行尾形态，保存时不把 CRLF 文档悄悄转换成 LF。
+/// Identifies the line ending format based on the original text. When saving the file, it converts CRLF-encoded files silently into LF format.
 fn line_ending(text: &str) -> LineEnding {
     let crlf = text.as_bytes().windows(2).any(|window| window == b"\r\n");
     let bare_lf =
@@ -688,7 +688,7 @@ fn line_ending(text: &str) -> LineEnding {
     }
 }
 
-/// 对文件内容计算 SHA-256，作为编辑冲突检测中的强 revision 字段。
+/// Calculate the SHA-256 hash of the file content, which will be used as a strong revision field for detecting editing conflicts.
 fn sha256_hex(content: &[u8]) -> String {
     let digest = Sha256::digest(content);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()

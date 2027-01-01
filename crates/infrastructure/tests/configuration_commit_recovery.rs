@@ -1,4 +1,4 @@
-//! Windows 配置提交失败后的恢复材料契约。
+//! Materials for restoring after the Windows configuration submission failed.
 //!
 //! @author kongweiguang
 
@@ -12,8 +12,10 @@ use kerminal_application::{
 };
 use kerminal_infrastructure::configuration::ConfigurationStore;
 
-/// 用真实拒绝删除共享的句柄触发 ReplaceFileW 失败；未知结果不能删掉仍存在的提交字节。
-/// 目标与暂存分别回读，避免只验证错误分类而漏掉恢复材料被清理的问题。
+/// Using the handle that actually refuses to delete the shared file causes the ReplaceFileW
+/// operation to fail; unknown results mean that existing committed bytes cannot be deleted. Reading
+/// back both the target and the temporary storage helps avoid missing any recovery materials that
+/// may have been cleaned up, especially when only errors are verified.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -28,7 +30,7 @@ async fn unknown_settings_replace_preserves_stage_and_previous_document() {
     let original_bytes = fs::read(&path).expect("读取基线原文");
     let blocker = fs::OpenOptions::new()
         .read(true)
-        .share_mode(3) // FILE_SHARE_READ | FILE_SHARE_WRITE；只阻断替换所需的 DELETE 共享。
+        .share_mode(3) // FILE_SHARE_READ | FILE_SHARE_WRITE; Only DELETE sharing required for replacement is blocked.
         .open(&path)
         .expect("锁住隔离目标的删除共享");
     let mut pending = original.settings.clone();

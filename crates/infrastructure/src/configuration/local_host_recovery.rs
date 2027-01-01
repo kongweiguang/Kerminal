@@ -1,4 +1,4 @@
-//! 本地主机环境引用的跨进程恢复日志。
+//! Cross-process recovery logs referenced by the local host environment.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ const RECOVERY_PATH: &str = ".storage-transactions/local-host-environment.json";
 const OPERATION_LOCK_PATH: &str = ".storage-transactions/local-host-operation.lock";
 const MAX_RECOVERY_BYTES: u64 = 16 * 1024;
 
-/// 日志仅保存不透明引用与 CAS 基线；密文仍由 Vault 自己的事务管理。
+/// Logs only store information related to opaque references and CAS baselines. Encrypted data is still managed by Vault’s own transactions.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RecoveryDocument {
@@ -31,7 +31,7 @@ struct RecoveryDocument {
 }
 
 impl ConfigurationStore {
-    /// 独立文件锁覆盖异步事务全程；不持有共享存储锁，避免与 vault 或配置读写死锁。
+    /// The independent file lock covers the entire process of asynchronous transactions; it does not hold any shared storage locks, thus avoiding deadlocks with the vault or configuration read/write operations.
     ///
     /// @author kongweiguang
     pub(crate) fn acquire_local_host_operation(&self) -> AppResult<fs::File> {
@@ -86,7 +86,7 @@ impl ConfigurationStore {
         }
     }
 
-    /// 先登记唯一操作，进程退出后仍可从 host 当前引用确定密文去留。
+    /// First, register the unique operation. After the process exits, it is still possible to determine whether the ciphertext remains or has been removed from the current references on the host.
     ///
     /// @author kongweiguang
     pub(crate) fn begin_local_host_recovery(
@@ -132,7 +132,7 @@ impl ConfigurationStore {
         })
     }
 
-    /// 只读取有界、非链接日志并重新验证引用归属，损坏记录不能触发任意凭据删除。
+    /// Only bounded, non-linked logs are read, and reference ownership is re-verified. Damaged records cannot trigger any credential deletion operations.
     ///
     /// @author kongweiguang
     pub(crate) fn pending_local_host_recovery(
@@ -144,7 +144,7 @@ impl ConfigurationStore {
         read_recovery_document(&self.inner.root)
     }
 
-    /// 仅删除与已完成操作完全一致的日志，重复清理缺失记录保持幂等。
+    /// Only logs that are completely identical to the completed operations will be deleted. Repeated cleanup of missing records ensures idempotence.
     ///
     /// @author kongweiguang
     pub(crate) fn finish_local_host_recovery(
@@ -179,7 +179,7 @@ impl ConfigurationStore {
     }
 }
 
-/// 保持恢复目录为应用拥有的普通目录，拒绝符号链接并限制 Unix 访问权限。
+/// Keep the recovery directory as a regular directory owned by the application. Avoid using symbolic links, and restrict Unix access rights.
 ///
 /// @author kongweiguang
 fn ensure_recovery_directory(root: &Path) -> AppResult<()> {
@@ -211,7 +211,7 @@ fn ensure_recovery_directory(root: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// 解码前校验目录与文件类型，再转换为受限制的恢复令牌。
+/// Verify the directory structure and file types before decoding them. Then, convert these data into restricted recovery tokens.
 ///
 /// @author kongweiguang
 fn read_recovery_document(root: &Path) -> AppResult<Option<LocalHostSaveRecoveryToken>> {

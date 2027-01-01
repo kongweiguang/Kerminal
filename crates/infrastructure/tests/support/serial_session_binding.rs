@@ -1,4 +1,4 @@
-//! 真实串口 actor 的 SessionId 与代次登记契约，使用内存设备避免硬件依赖。
+//! The SessionId of the real serial port actor is registered in the contract, using memory devices to avoid hardware dependencies.
 //!
 //! @author kongweiguang
 
@@ -8,12 +8,12 @@ use kerminal_application::sessions::{
 };
 use kerminal_domain::identity::SessionId;
 
-/// 只向 SessionManager 交付一次真实串口测试 transport，确保绑定来自资源发布而非设备名称。
+/// Only one real serial port test transport is delivered to the SessionManager at a time. This ensures that the connection is established based on the resource name, rather than the device name.
 struct SingleSerialFactory(Mutex<Option<SessionTransport>>);
 
 #[async_trait::async_trait]
 impl SessionTransportFactory for SingleSerialFactory {
-    /// 已取走 transport 不能重复交付；重连必须取得新设备实例。
+    /// Once the transport has been removed, it cannot be re-delivered. A reconnection is necessary to obtain a new device instance.
     ///
     /// @author kongweiguang
     async fn open(
@@ -30,7 +30,7 @@ impl SessionTransportFactory for SingleSerialFactory {
     }
 }
 
-/// SessionManager 正式发布后注册表必须能按返回的 session 和应用 generation 查到设备，关闭后立即失效。
+/// After the SessionManager is officially released, the registry must be able to locate devices based on the returned session and application generation numbers. This functionality will become ineffective once the process is stopped.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -80,7 +80,7 @@ async fn manager_publishes_and_removes_serial_session_binding() {
     drop(peer);
 }
 
-/// 两个同名设备必须通过实例 UUID 区分；旧实例退出不能移除新代次，关闭后旧句柄不可写。
+/// Two devices with the same name must be distinguished by their instance UUIDs. If an old instance is terminated, the new generation cannot be removed. After it is closed, the old handle becomes unwriteable.
 ///
 /// @author kongweiguang
 #[tokio::test]

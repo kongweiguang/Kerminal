@@ -1,4 +1,4 @@
-//! 片段传输文件适配器的有界读写与未知提交回读测试。
+//! Tested the bounded read-write and unknown commit read-back capabilities of the segment transfer file adapter.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_infrastructure::commands::SystemSnippetTransferFileAdapter;
 use tempfile::tempdir;
 use tokio_util::sync::CancellationToken;
 
-/// 读取接口只接受普通 UTF-8 文件并返回文本供现有 JSON 预览用例解析。
+/// The reading interface only accepts ordinary UTF-8 files and returns text for previewing existing JSON data.
 #[tokio::test]
 async fn reads_bounded_utf8_import_file() {
     let directory = tempdir().expect("temporary directory");
@@ -24,7 +24,7 @@ async fn reads_bounded_utf8_import_file() {
     assert!(source.contains("schemaVersion"));
 }
 
-/// 超出调用方上限的源文件不会被完整读取或返回。
+/// Source files that exceed the limit set by the caller will not be fully processed or returned.
 #[tokio::test]
 async fn rejects_import_file_over_limit() {
     let directory = tempdir().expect("temporary directory");
@@ -38,7 +38,7 @@ async fn rejects_import_file_over_limit() {
     assert!(result.is_err());
 }
 
-/// 导出新文件后可通过相同目标读回确认精确内容。
+/// After exporting the new file, you can confirm the accuracy of the content by reading it back using the same target.
 #[tokio::test]
 async fn atomically_creates_export_file() {
     let directory = tempdir().expect("temporary directory");
@@ -58,7 +58,7 @@ async fn atomically_creates_export_file() {
     assert_eq!(fs::read_to_string(path).expect("read export file"), source);
 }
 
-/// 明确选择已有普通文件作为目标时使用原子替换，不留下半份正文。
+/// When explicitly choosing an existing ordinary file as the target, use atomic replacement to ensure that no partial copies of the original file remain.
 #[tokio::test]
 async fn atomically_replaces_existing_export_file() {
     let directory = tempdir().expect("temporary directory");
@@ -74,7 +74,7 @@ async fn atomically_replaces_existing_export_file() {
     assert_eq!(fs::read_to_string(path).expect("read export file"), source);
 }
 
-/// 符号链接导入目标拒绝跟随，避免路径选择器意图被重定向。
+/// Symbolic links are imported into the target directory without any restrictions. This helps prevent the path selector from being redirected in unintended ways.
 #[cfg(unix)]
 #[tokio::test]
 async fn rejects_import_symlink() {

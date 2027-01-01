@@ -1,4 +1,4 @@
-//! Russh 运行时资源的同步登记与可重复异步回收。
+//! Russh allows for the synchronous registration of runtime resources and the repeatable, asynchronous reclaiming of those resources.
 //!
 //! @author kongweiguang
 
@@ -24,24 +24,24 @@ use super::{HostEndpoint, RusshHandler, RusshPeerSession, make_peer_session, rus
 const CLEANUP_GRACE: Duration = Duration::from_millis(500);
 const MAX_ROUTE_OWNERS: usize = 256;
 
-/// SSH adapter 清理 owner 的只读状态。
+/// The SSH adapter has cleared the read-only status of the owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RusshConnectionCleanupStatus {
-    /// 是否仍接受新的 SSH 连接请求。
+    /// Should new SSH connection requests still be accepted?
     pub accepting_connections: bool,
-    /// 已建立且最后一个 lease/channel owner 尚未释放的连接路由数量。
+    /// Number of connection routes that have been established, but whose current owners have not yet released them.
     pub active_peer_owners: usize,
-    /// 活跃或待清理 SSH 路由占用的有界 admission 配额数。
+    /// The limited admission quota allocated for currently active or need-to-be-cleaned SSH routes.
     pub reserved_route_owners: usize,
-    /// 每次接受新路由递增，避免同数量连接替换掩盖变化。
+    /// Each time a new route is accepted, it’s important to avoid situations where the same number of connections being replaced obscures any changes that occur.
     pub route_generation: u64,
-    /// 等待 join 的 SSH session 数量。
+    /// Number of SSH sessions waiting to be joined.
     pub pending_sessions: usize,
-    /// 等待握手 task 完成或 join 的数量。
+    /// Waiting for the number of tasks that have completed the handshake or joined the group.
     pub pending_handshakes: usize,
 }
 
-/// 持有握手 task 的 JoinHandle，使调用方取消后仍可继续回收。
+/// The JoinHandle holding the handshake task allows the caller to continue reclaiming resources even after cancellation.
 pub(super) type ConnectTask = JoinHandle<Result<Handle<RusshHandler>, russh::Error>>;
 
 struct PendingState {
@@ -51,7 +51,7 @@ struct PendingState {
     handshakes: HashMap<usize, Arc<PendingHandshakeCleanup>>,
 }
 
-/// 持有准入配额，直到 route owner 释放且该路由所有异步清理均确认完成。
+/// Hold the admission quota until the route owner releases it, and all asynchronous cleanup tasks for that route are completed.
 pub(super) struct RusshCleanupReservation {
     state: StdMutex<ReservationState>,
 }
@@ -63,7 +63,7 @@ struct ReservationState {
 }
 
 impl RusshCleanupReservation {
-    /// 新增一个已登记的 session/handshake 清理项，阻止 route 配额过早归还。
+    /// A new cleanup step for registered sessions/handshakes has been added, afin to prevent the premature return of route quotas.
     fn add_pending_cleanup(&self) {
         let mut state = self
             .state
@@ -72,7 +72,7 @@ impl RusshCleanupReservation {
         state.pending_cleanups += 1;
     }
 
-    /// 清理项从 pending owner 移除后归还其计数；route 未结束时仍保留配额。
+    /// After the cleanup items are removed from the pending state, their counts are restored to normal. Quotas remain intact until the routing process is completed.
     fn complete_pending_cleanup(&self) {
         let mut state = self
             .state
@@ -82,7 +82,7 @@ impl RusshCleanupReservation {
         Self::release_if_idle(&mut state);
     }
 
-    /// 显式关闭或最后 Drop 完成后关闭 route admission；残留清理由 pending owner 继续计费。
+    /// The route admission is explicitly disabled, or is turned off after the last drop completes. Any remaining charges will continue to be billed by the pending owner.
     pub(super) fn finish_route(&self) {
         let mut state = self
             .state
@@ -92,7 +92,7 @@ impl RusshCleanupReservation {
         Self::release_if_idle(&mut state);
     }
 
-    /// 仅在 route 与清理项都完成后释放 semaphore permit，避免清理 owner 超预算积累。
+    /// The semaphore permit will only be released after both the routing and cleanup processes are completed, to prevent excessive accumulation of resources by the owner during the cleanup process.
     fn release_if_idle(state: &mut ReservationState) {
         if !state.route_active && state.pending_cleanups == 0 {
             drop(state.permit.take());
@@ -100,7 +100,7 @@ impl RusshCleanupReservation {
     }
 }
 
-/// 只拥有尚未完成的 SSH 清理项，不缓存活跃 peer 或 channel wrapper。
+/// Only those unfinished SSH cleanup tasks are processed. Active peers and channel wrappers are not cached.
 pub(super) struct PendingRusshCleanup {
     state: StdMutex<PendingState>,
     admission: Arc<Semaphore>,
@@ -110,7 +110,7 @@ pub(super) struct PendingRusshCleanup {
 }
 
 impl PendingRusshCleanup {
-    /// 创建空的清理 owner；活跃连接只在最后一个 lease/channel owner 释放后才登记。
+    /// An empty cleanup owner is created. Active connections will only be registered after the last lease/channel owner has been released.
     pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             state: StdMutex::new(PendingState {
@@ -126,7 +126,7 @@ impl PendingRusshCleanup {
         })
     }
 
-    /// 返回清理状态快照，不把内部锁或 SSH handle 暴露给 composition root。
+    /// Return the cleanup status snapshot, without exposing the internal locks or SSH handles to the composition root.
     pub(super) fn status(&self, accepting_connections: bool) -> RusshConnectionCleanupStatus {
         self.prune_completed();
         let state = self
@@ -143,7 +143,7 @@ impl PendingRusshCleanup {
         }
     }
 
-    /// 拒绝超出固定预算的新路由，避免待 join 的 SSH task/future 无界积累。
+    /// Reject any new routes that exceed the designated budget, to prevent the accumulation of unreachable SSH tasks/future requirements.
     pub(super) fn reserve(self: &Arc<Self>) -> AppResult<Arc<RusshCleanupReservation>> {
         self.prune_completed();
         let permit = Arc::clone(&self.admission)
@@ -159,7 +159,7 @@ impl PendingRusshCleanup {
         }))
     }
 
-    /// 只从 pending store 移除已收到真实 join 确认的 owner，并归还对应 route 配额。
+    /// Only those owners whose real join confirmations have been received will be removed from the pending list. The corresponding route quotas will also be reallocated to these owners.
     fn prune_completed(&self) {
         let mut state = self
             .state
@@ -193,18 +193,18 @@ impl PendingRusshCleanup {
         }
     }
 
-    /// 记录一条 lease 生命周期，使服务关闭能等待最后一个 channel clone 释放。
+    /// Record a lease lifecycle, ensuring that the service can wait for the last channel clone to be released before shutting down.
     fn owner_created(&self) {
         self.active_peer_owners.fetch_add(1, Ordering::AcqRel);
     }
 
-    /// 先登记未完成 session 再减少 owner 数量，避免 shutdown 越过刚释放的资源。
+    /// First, register the unfinished sessions. Then, reduce the number of owners involved, so as to prevent the system from shutting down while still using the just released resources.
     fn owner_released(&self) {
         self.active_peer_owners.fetch_sub(1, Ordering::AcqRel);
         self.owner_released.notify_waiters();
     }
 
-    /// 同步取消并保留未完成的路由 session，按 Arc 身份去重。
+    /// Cancel and retain the unfinished routing sessions simultaneously. Replicate them using Arc identity.
     pub(super) fn retain_sessions(
         &self,
         sessions: &[Arc<RusshPeerSession>],
@@ -231,7 +231,7 @@ impl PendingRusshCleanup {
         }
     }
 
-    /// 调用方取消或 future 被丢弃后，保留仍在运行的握手任务。
+    /// If the caller cancels or the future is discarded, only the ongoing handshake tasks will be retained.
     fn retain_handshake(&self, handshake: Arc<PendingHandshakeCleanup>) {
         handshake.cancel();
         if handshake.is_complete() {
@@ -248,7 +248,7 @@ impl PendingRusshCleanup {
         }
     }
 
-    /// 返回是否仍有待回收的退役 session 或已取消握手，避免热路径在空队列时额外异步调度。
+    /// Check whether there are still retired sessions that need to be reclaimed or handshake operations that have been canceled. This prevents additional asynchronous scheduling during hot paths with an empty queue.
     ///
     /// @author kongweiguang
     pub(super) fn has_pending(&self) -> bool {
@@ -259,7 +259,7 @@ impl PendingRusshCleanup {
         !state.sessions.is_empty() || !state.handshakes.is_empty()
     }
 
-    /// 无等待快速收割已断开的 session 和已结束的握手 `JoinHandle`，避免健康主机建连被卡死的黑洞主机队头阻塞。
+    /// No waiting is required for quickly terminating interrupted sessions and ending failed connections `JoinHandle`. This prevents healthy hosts from being blocked by those malfunctioning hosts that refuse to connect.
     ///
     /// @author kongweiguang
     pub(super) async fn reap_finished_now(&self) {
@@ -299,8 +299,10 @@ impl PendingRusshCleanup {
         self.prune_completed();
     }
 
-    /// 在运行期并发有界回收已取消的握手和最后 Drop 留下的 session，及时归还 256 路由配额并关闭迟到连接。
-    /// 先执行零等待快速收割，再并发关闭剩余项，避免单台黑洞主机串行饿死其余已结束任务。
+    /// During the runtime, reclaim the canceled handshakes and sessions left after the last Drop.
+    /// Promptly return the 256 routing quota and close late connections. First, perform zero-wait
+    /// rapid reclaiming, then concurrently close the remaining items to prevent a single blackhole
+    /// host from starving out the remaining completed tasks.
     ///
     /// @author kongweiguang
     pub(super) async fn reap_pending_until(&self, deadline: tokio::time::Instant) {
@@ -343,7 +345,7 @@ impl PendingRusshCleanup {
         self.prune_completed();
     }
 
-    /// 等待所有 lease/channel owner 释放，再用同一绝对期限重试握手和 session 清理。
+    /// Wait for all lease/channel owners to release their resources, then try the handshake and session cleanup again, using the same absolute duration.
     pub(super) async fn drain_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         while self.active_peer_owners.load(Ordering::Acquire) != 0 {
             let released = self.owner_released.notified();
@@ -395,7 +397,7 @@ impl PendingRusshCleanup {
             .cloned()
             .collect();
         for handshake in handshakes {
-            // 已被其他 owner 确认结束的握手不需要剩余预算，与前面的 session 路径一致。
+            // Handshakes that have been confirmed by other owners as having ended no longer require any remaining budget. This is consistent with the previous session’s requirements.
             if handshake.is_complete() {
                 continue;
             }
@@ -419,14 +421,16 @@ impl PendingRusshCleanup {
                 first_error.unwrap_or_else(|| AppError::timeout("SSH cleanup remains pending"))
             );
         }
-        // 剩余 owner 为空说明过程中记录的错误都对应已 join 的任务；具体错误已在产生
-        // 处保留脱敏诊断，不能再用已关闭资源阻塞退出、插件重启或更新安装。
+        // The remaining owners being empty indicates that all errors recorded during the process
+        // correspond to tasks that have already been joined. Specific error details are retained
+        // for further analysis. It is not recommended to attempt to exit the system by blocking
+        // resources, restarting plugins, or updating components.
         Ok(())
     }
 }
 
 impl Drop for PendingRusshCleanup {
-    /// 最后一个 service owner 异常释放时同步取消底层 I/O；正常路径仍须先调用 shutdown_until 完成 join。
+    /// When the last service owner releases abnormally, the underlying I/O is canceled synchronously. For normal paths, it is still necessary to call shutdown_until before completing the join process.
     fn drop(&mut self) {
         let state = self
             .state
@@ -441,7 +445,7 @@ impl Drop for PendingRusshCleanup {
     }
 }
 
-/// 所有 terminal、exec、SFTP 和 tunnel peer clone 共用的最终 Drop owner。
+/// The final Drop owner is shared by all terminal, exec, SFTP, and tunnel peer clones.
 pub(super) struct RusshPeerLifetimeOwner {
     cleanup: Arc<PendingRusshCleanup>,
     reservation: Arc<RusshCleanupReservation>,
@@ -451,7 +455,7 @@ pub(super) struct RusshPeerLifetimeOwner {
 }
 
 impl RusshPeerLifetimeOwner {
-    /// 为每条路由计数一次，并让该 owner 被所有 peer/channel clone 共享。
+    /// Count each route once, and make this information available to all peer/channels that clone that route.
     pub(super) fn new(
         cleanup: Arc<PendingRusshCleanup>,
         reservation: Arc<RusshCleanupReservation>,
@@ -468,7 +472,7 @@ impl RusshPeerLifetimeOwner {
         })
     }
 
-    /// 只有所有 Russh task handle 确实完成后才释放活跃 owner 计数。
+    /// The active owner count will only be released after all related Russh task handles have been completed.
     pub(super) fn mark_closed(&self) {
         if self
             .sessions
@@ -481,7 +485,7 @@ impl RusshPeerLifetimeOwner {
         }
     }
 
-    /// 幂等释放唯一的活跃 peer 计数，支持显式 close 与最后 Drop 两条收尾路径。
+    /// Idempotent release of the unique active peer count, supporting both explicit close and last-drop cleanup methods.
     fn release_once(&self) {
         if !self.released.swap(true, Ordering::AcqRel) {
             self.cleanup.owner_released();
@@ -490,7 +494,7 @@ impl RusshPeerLifetimeOwner {
 }
 
 impl Drop for RusshPeerLifetimeOwner {
-    /// 最后一个 clone Drop 时同步取消并转交未完成 session，不创建脱离 owner 的后台任务。
+    /// When the last clone is dropped, the synchronization is canceled and the unfinished session is transferred. No background tasks are created to handle the situation without involving the owner.
     fn drop(&mut self) {
         if !self
             .sessions
@@ -507,7 +511,7 @@ impl Drop for RusshPeerLifetimeOwner {
     }
 }
 
-/// 路由 guard 在握手链组装期间持有 session；失败 Drop 会登记清理并关闭 route owner。
+/// The routing guard retains the session during the handshake process. If there is a failure, the session will be terminated, and the route owner will be notified to close the route accordingly.
 pub(super) struct SessionSetGuard {
     cleanup: Arc<PendingRusshCleanup>,
     reservation: Arc<RusshCleanupReservation>,
@@ -516,7 +520,7 @@ pub(super) struct SessionSetGuard {
 }
 
 impl SessionSetGuard {
-    /// 建立空路由 guard；Drop 路径只同步登记，不启动脱离 owner 的清理任务。
+    /// An empty routing guard is created. The dropped paths are only registered synchronously; no cleanup tasks are performed to remove them from the system.
     pub(super) fn new(
         cleanup: Arc<PendingRusshCleanup>,
         reservation: Arc<RusshCleanupReservation>,
@@ -529,17 +533,17 @@ impl SessionSetGuard {
         }
     }
 
-    /// 在下一个可能取消路由的 await 前接管已连接 hop。
+    /// Take control of the connected hop before the next possible cancelable await.
     pub(super) fn push(&mut self, session: Arc<RusshPeerSession>) {
         self.sessions.push(session);
     }
 
-    /// 按路由顺序借出 session，清理时会反向关闭跳板。
+    /// Sessions are borrowed in the order of their routing. When cleaning up, the bounce nodes will be closed in the reverse order.
     pub(super) fn sessions(&self) -> &[Arc<RusshPeerSession>] {
         &self.sessions
     }
 
-    /// 将完整路由交给下一 owner，转移期间不留下异步生命周期空档。
+    /// The entire routing process is handed over to the next owner. During the transition period, no asynchronous lifecycle gaps are allowed to occur.
     pub(super) fn into_sessions(mut self) -> Vec<Arc<RusshPeerSession>> {
         self.armed = false;
         std::mem::take(&mut self.sessions)
@@ -547,7 +551,7 @@ impl SessionSetGuard {
 }
 
 impl Drop for SessionSetGuard {
-    /// 路由取消时保留所有未完成 Russh handle，不丢弃最后一个 Arc。
+    /// When canceling the route, all unfinished Russh handles will be retained, and the last Arc will not be discarded.
     fn drop(&mut self) {
         if self.armed {
             self.cleanup
@@ -557,7 +561,7 @@ impl Drop for SessionSetGuard {
     }
 }
 
-/// 持有握手 task 的 Tokio JoinHandle，以及成功握手后尚待关闭的 Russh session。
+/// It represents a Tokio JoinHandle associated with a handshake task. It also refers to the Russh session that has been successfully established but yet to be closed.
 pub(super) struct PendingHandshakeCleanup {
     _reservation: Arc<RusshCleanupReservation>,
     endpoint: HostEndpoint,
@@ -574,7 +578,7 @@ enum HandshakeState {
 }
 
 impl PendingHandshakeCleanup {
-    /// 在调用方超时或取消前独占接收 `'static` 握手任务。
+    /// Exclusively receive the `'static` handshake task before the caller times out or cancels it.
     pub(super) fn new(
         reservation: Arc<RusshCleanupReservation>,
         endpoint: HostEndpoint,
@@ -592,7 +596,7 @@ impl PendingHandshakeCleanup {
         })
     }
 
-    /// 等待握手结果；加锁与等待均受同一绝对 deadline 约束，超时只退出等待不丢弃 JoinHandle。
+    /// Waiting for the handshake result; both locking and waiting are subject to the same absolute deadline. If the timeout occurs, only the waiting process will be terminated, and the JoinHandle will not be discarded.
     ///
     /// @author kongweiguang
     pub(super) async fn session_until(
@@ -639,17 +643,17 @@ impl PendingHandshakeCleanup {
         }
     }
 
-    /// 登记前先取消 transport；保留的 JoinHandle 仍可由后续 drain join。
+    /// Cancel the transport before registration. The reserved JoinHandle can still be drained later.
     pub(super) fn cancel(&self) {
         self.transport_cancel.cancel();
     }
 
-    /// 判断握手任务及其创建的 Russh session 是否都已结束。
+    /// Determine whether the handshake task and the associated Russh session have both been completed.
     pub(super) fn is_complete(&self) -> bool {
         self.complete.load(Ordering::Acquire)
     }
 
-    /// 非阻塞检查握手任务是否已经结束；若已结束则立刻 join 并归还状态，若有迟到 session 则返回给调用方断连。
+    /// Non-blocking mechanism to check whether the handshake task has completed. If it is completed, the session will be immediately joined, and the status will be returned to the caller. If there are any late sessions, they will be returned to the caller, causing the connection to be terminated.
     ///
     /// @author kongweiguang
     async fn try_reap_finished_now(&self) -> Option<Arc<RusshPeerSession>> {
@@ -697,11 +701,14 @@ impl PendingHandshakeCleanup {
         }
     }
 
-    /// 收尾遗弃的握手，并在同一 deadline 内关闭迟到成功的 session。
+    /// Clean up any abandoned sessions, and close any successfully completed sessions within the same deadline.
     ///
-    /// 握手 task 已在本次 join 中结束时不会留下 session 或 socket；其失败只说明本次
-    /// 连接没有建立。若继续把它当作待清理资源，桌面退出、插件重启和更新安装会被
-    /// 已关闭任务的重放错误挡住；只有仍在运行、未 join 的握手才保留超时错误重试。
+    /// The handshake task will not leave any session or socket after this join process ends. Its
+    /// failure simply indicates that the connection was not established during this process. If it
+    /// is still considered a resource that needs to be cleaned up, desktop exits, plugin restarts,
+    /// and updated installations will be blocked by the replay errors of the closed tasks. Only
+    /// those handshakes that are still running and have not yet been joined will retain the ability
+    /// to retry due to timeout errors.
     ///
     /// @author kongweiguang
     pub(super) async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -746,8 +753,10 @@ impl PendingHandshakeCleanup {
         result
     }
 
-    /// 保留 handler 记录的内部决策错误（例如公钥无法序列化），其余 KEX/网络失败一律
-    /// 保持通用 SSH 分类；主机密钥已默认信任，不再由已观察状态改写错误类型。
+    /// Internal decision-making errors, such as issues with serializing public keys, are recorded
+    /// in the handler’s logs. All other KEX/network-related failures are categorized under the
+    /// general SSH errors. Host keys are already trusted by default, so no error types will be
+    /// modified based on observed states.
     fn map_connect_error(&self, error: russh::Error) -> AppError {
         if let Some(error) = self
             .decision_error
@@ -761,7 +770,7 @@ impl PendingHandshakeCleanup {
     }
 }
 
-/// 将已取消或被丢弃的连接 future 同步转交给服务 cleanup owner。
+/// The connections that have been canceled or discarded will be transferred to the service cleanup owner for handling.
 pub(super) struct HandshakeRegistrationGuard {
     cleanup: Arc<PendingRusshCleanup>,
     handshake: Arc<PendingHandshakeCleanup>,
@@ -769,7 +778,7 @@ pub(super) struct HandshakeRegistrationGuard {
 }
 
 impl HandshakeRegistrationGuard {
-    /// 保护从启动握手 task 到把 session 交给路由 owner 之间的生命周期空档。
+    /// Protects the entire lifecycle period from the initial handshake with the router task until the session is successfully handed over to the routing owner.
     pub(super) fn new(
         cleanup: Arc<PendingRusshCleanup>,
         handshake: Arc<PendingHandshakeCleanup>,
@@ -781,12 +790,12 @@ impl HandshakeRegistrationGuard {
         }
     }
 
-    /// 任务失败或 session 已转交后，解除握手登记 guard。
+    /// After the task fails or the session is transferred to another party, the handshake registration mechanism is terminated.
     pub(super) fn disarm(&mut self) {
         self.armed = false;
     }
 
-    /// 返回超时错误前，把仍运行的握手 task 转给服务清理 owner。
+    /// Before returning a timeout error, transfer the still running handshake tasks to the service for cleanup by the owner.
     pub(super) fn retain(&mut self) {
         if self.armed {
             self.cleanup.retain_handshake(Arc::clone(&self.handshake));
@@ -796,7 +805,7 @@ impl HandshakeRegistrationGuard {
 }
 
 impl Drop for HandshakeRegistrationGuard {
-    /// Rust future 被取消不会停止 russh task，因此同步保留可 join 的 task owner。
+    /// The cancellation of the Rust future does not stop the russh task from continuing to run. Therefore, the task owners that can be joined remain synchronized.
     fn drop(&mut self) {
         if self.armed {
             self.cleanup.retain_handshake(Arc::clone(&self.handshake));

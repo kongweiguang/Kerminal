@@ -1,6 +1,6 @@
-//! 凭据 vault 与 schema 1 key 文档的隔离集成测试。
+//! Isolated integration tests for the credential vault and schema 1 key documents.
 //!
-//! 所有路径均使用临时目录，fixture 中的口令和 key 是人工测试数据。
+//! All paths use temporary directories; the passphrases and keys in fixtures are synthetic test data.
 //!
 //! @author kongweiguang
 
@@ -41,7 +41,7 @@ const FROZEN_FIXTURE_NONCE: &str = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX";
 const FROZEN_FIXTURE_CIPHERTEXT: &str =
     "+Kt3C+Wg6INcKkq36yHRhj8vTdGUtT2bHmlMwVLfkQapkVTJIhvcaJnQsG5mn/A=";
 
-/// 只在兼容测试中固定 v0.3.45 key 字段，避免新旧实现共享同一解析路径。
+/// Pins v0.3.45 key fields only inside compatibility tests so old and new implementations never share the same parsing path.
 #[derive(Deserialize)]
 struct FrozenLegacyVaultKey {
     schema_version: u32,
@@ -51,14 +51,14 @@ struct FrozenLegacyVaultKey {
     master_key: String,
 }
 
-/// 只在兼容测试中固定 v0.3.45 vault 根对象字段。
+/// Pins v0.3.45 vault root object fields only inside compatibility tests.
 #[derive(Deserialize)]
 struct FrozenLegacyVault {
     schema_version: u32,
     entries: Vec<FrozenLegacyVaultEntry>,
 }
 
-/// 只在兼容测试中固定旧格式 entry 字段，不为测试正文派生 Debug。
+/// Pins legacy entry fields only inside compatibility tests, without deriving Debug for test bodies.
 #[derive(Deserialize)]
 struct FrozenLegacyVaultEntry {
     id: String,
@@ -72,7 +72,7 @@ struct FrozenLegacyVaultEntry {
     updated_at: String,
 }
 
-/// 固定旧版 key、nonce、AAD 与密文，并区分引用 namespace 与实际 credential kind。
+/// Pins the legacy key, nonce, AAD, and ciphertext, while distinguishing the reference namespace from the actual credential kind.
 ///
 /// @author kongweiguang
 #[test]
@@ -107,11 +107,11 @@ fn v0_3_45_fixture_has_frozen_xchacha_ciphertext_bytes() {
     assert!(entry.ciphertext == FROZEN_FIXTURE_CIPHERTEXT);
 }
 
-/// 为每个集成测试创建互不共享的配置根，避免接触用户真实凭据。
+/// Creates a per-test unshared config root so user credentials are never touched.
 struct TestRoot(PathBuf);
 
 impl TestRoot {
-    /// 用随机子目录隔离并发测试，测试结束后只清理本测试创建的路径。
+    /// Random subdirectories isolate concurrent tests, and cleanup only removes paths this test created.
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "kerminal-vault-test-{}",
@@ -121,20 +121,20 @@ impl TestRoot {
         Self(path)
     }
 
-    /// 向 adapter 提供测试专属 root 的只读路径。
+    /// Provides the adapter with a read-only path to the test-owned root.
     fn path(&self) -> &Path {
         &self.0
     }
 }
 
 impl Drop for TestRoot {
-    /// 仅删除随机测试目录，绝不从环境变量或用户配置路径推导清理目标。
+    /// Only deletes the random test directory; cleanup targets are never derived from environment variables or user config paths.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 把静态旧格式 fixture 复制到临时用户数据根，不复用或读取默认配置目录。
+/// Copies the static legacy fixtures into the temporary user data root, never reusing or reading the default config directory.
 fn install_legacy_pair(root: &Path, include_key: bool) {
     let secrets = root.join("secrets");
     fs::create_dir_all(&secrets).expect("create isolated secrets directory");
@@ -144,12 +144,12 @@ fn install_legacy_pair(root: &Path, include_key: bool) {
     fs::write(secrets.join("vault.toml"), FIXTURE_VAULT).expect("write fixture vault");
 }
 
-/// 构造与 legacy fixture 完全一致的 opaque ref，测试不需在外部复制秘密字段。
+/// Builds the opaque ref identical to the legacy fixture so tests never copy secret fields externally.
 fn fixture_reference() -> CredentialRef {
     CredentialRef::new(FIXTURE_REFERENCE.to_owned()).expect("valid fixture reference")
 }
 
-/// 验证冻结的 schema 1 key/vault 可以解密旧条目，并经应用凭据用例增删新秘密。
+/// Verifies the frozen schema 1 key/vault can decrypt legacy entries, and that application credential use cases can add and remove new secrets.
 #[tokio::test]
 async fn legacy_fixture_resolves_and_service_round_trips_without_secret_leakage() {
     let root = TestRoot::new();
@@ -216,7 +216,7 @@ async fn legacy_fixture_resolves_and_service_round_trips_without_secret_leakage(
     );
 }
 
-/// 验证新建 key/vault 继续输出冻结 v0.3.45 schema、AAD、nonce 与 AEAD tag 长度。
+/// Verifies newly created key/vault pairs keep emitting the frozen v0.3.45 schema, AAD, nonce, and AEAD tag lengths.
 #[tokio::test]
 async fn fresh_pair_preserves_v0_3_45_schema_and_wire_lengths() {
     let root = TestRoot::new();
@@ -271,7 +271,7 @@ async fn fresh_pair_preserves_v0_3_45_schema_and_wire_lengths() {
     assert_eq!(ciphertext.len(), "fresh-pair manual test secret".len() + 16);
 }
 
-/// 验证当前 resolver 对缺失 AAD fail closed，旧数据必须先经过显式迁移。
+/// Verifies the current resolver fails closed on missing AAD; legacy data must go through explicit migration first.
 #[tokio::test]
 async fn current_resolver_rejects_entry_without_saved_aad() {
     let root = TestRoot::new();
@@ -302,7 +302,7 @@ async fn current_resolver_rejects_entry_without_saved_aad() {
     }
 }
 
-/// 验证同步到新设备的密文缺少本机 key 时仍可启动并导入匹配 key 恢复访问。
+/// Verifies ciphertext synced to a new device without the local key still starts up and regains access after importing the matching key.
 #[tokio::test]
 async fn ciphertext_only_sync_state_can_import_its_matching_key() {
     let root = TestRoot::new();
@@ -354,7 +354,7 @@ async fn ciphertext_only_sync_state_can_import_its_matching_key() {
     );
 }
 
-/// 验证错误 key 导入不覆盖 pair，dry-run 不落盘且真实轮换保留旧凭据可读。
+/// Verifies wrong-key imports never overwrite the pair, dry-runs never hit disk, and real rotation keeps legacy credentials readable.
 #[tokio::test]
 async fn invalid_import_and_rotation_preserve_recoverable_pair() {
     let root = TestRoot::new();
@@ -434,7 +434,7 @@ async fn invalid_import_and_rotation_preserve_recoverable_pair() {
     assert!(backups >= 2);
 }
 
-/// 验证进程中断留下 active journal 时，首次 key readiness 查询先恢复完整旧 pair。
+/// Verifies that when a process interruption leaves an active journal, the first key readiness query first restores the complete old pair.
 #[tokio::test]
 async fn active_pair_journal_restores_both_files_before_readiness() {
     let root = TestRoot::new();
@@ -473,7 +473,7 @@ async fn active_pair_journal_restores_both_files_before_readiness() {
     );
 }
 
-/// 验证 Git sync 获取共享锁时会拒绝无法恢复的半提交 pair，不读取或覆盖原 vault。
+/// Verifies Git sync lock acquisition rejects an unrecoverable half-committed pair without reading or overwriting the original vault.
 #[test]
 fn sync_lock_rejects_unrecoverable_pair_journal() {
     let root = TestRoot::new();
@@ -496,7 +496,7 @@ fn sync_lock_rejects_unrecoverable_pair_journal() {
     assert!(active.exists(), "recovery evidence must remain available");
 }
 
-/// 验证损坏 pair 仍可打开主应用、显示 typed 原因，显式恢复后读取旧 fixture。
+/// Verifies a corrupt pair still lets the main app open with a typed reason, and that explicit recovery reads the legacy fixture.
 #[tokio::test]
 async fn corrupt_pair_is_visible_until_explicit_validated_restore() {
     let root = TestRoot::new();
@@ -594,7 +594,7 @@ async fn corrupt_pair_is_visible_until_explicit_validated_restore() {
     );
 }
 
-/// 分别拒绝未知 key/vault schema，并确保只读诊断与失败读取保留原文件字节。
+/// Rejects unknown key/vault schemas separately and ensures read-only diagnostics and failed reads preserve original file bytes.
 #[tokio::test]
 async fn future_key_and_vault_schemas_are_visible_and_preserved() {
     let future_key = std::str::from_utf8(FIXTURE_KEY)
@@ -658,7 +658,7 @@ async fn future_key_and_vault_schemas_are_visible_and_preserved() {
     }
 }
 
-/// 验证 key 文件导入支持验证预演，导出需显式选择新建或覆盖并使用私有原子文件。
+/// Verifies key file import supports validation preview, and export requires explicitly choosing create-new or overwrite with private atomic files.
 #[tokio::test]
 async fn selected_key_file_import_and_export_use_explicit_path_modes() {
     let root = TestRoot::new();
@@ -731,7 +731,7 @@ async fn selected_key_file_import_and_export_use_explicit_path_modes() {
     );
 }
 
-/// 验证 Unix key、密文和目录权限维持 owner-only，Windows 由 profile ACL 继承。
+/// Verifies Unix key, ciphertext, and directory permissions stay owner-only, while Windows inherits them from the profile ACL.
 #[cfg(unix)]
 #[test]
 fn vault_files_have_owner_only_permissions() {

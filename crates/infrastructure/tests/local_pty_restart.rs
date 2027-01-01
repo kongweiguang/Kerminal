@@ -1,4 +1,4 @@
-//! 通过真实平台 PTY 验证 restart 保持身份、结束旧进程并在新代次恢复输出。
+//! Verifies through a real platform PTY that restart preserves identity, terminates the old process, and resumes output in the new generation.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 const READY_PREFIX: &str = "KERMINAL_RESTART_PROCESS=";
 
-/// 为测试生成不读取用户设置的本地 shell 命令；命令输出标记后保持进程运行供重启终止。
+/// Builds a local shell command for the test that does not read user settings; it emits a marker then stays alive so restart can terminate it.
 ///
 /// @author kongweiguang
 fn restart_target() -> Option<LocalSessionTarget> {
@@ -56,7 +56,7 @@ fn restart_target() -> Option<LocalSessionTarget> {
     }
 }
 
-/// 在 Windows 上探测隔离测试可用的系统 PowerShell，避免用户 profile 与 AutoRun 影响进程。
+/// Probes the system PowerShell available to isolated tests on Windows, avoiding user profiles and AutoRun interference.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -74,7 +74,7 @@ fn windows_shell_program() -> Option<OsString> {
         })
 }
 
-/// 为每个测试创建独立 manager，确保只验证真实 local-PTY transport 的重建。
+/// Creates an independent manager per test, ensuring only real local-PTY transport recreation is verified.
 ///
 /// @author kongweiguang
 fn manager() -> SessionManager {
@@ -85,7 +85,7 @@ fn manager() -> SessionManager {
     )
 }
 
-/// 轮询真实 VT 快照直到出现当前 PID 对应的 shell 标记，避免把旧代次残留当成新输出。
+/// Polls real VT snapshots until the shell marker for the current PID appears, avoiding stale output from the previous generation.
 ///
 /// @author kongweiguang
 async fn wait_for_marker(
@@ -117,7 +117,7 @@ async fn wait_for_marker(
     .expect("shell startup marker reached the VT engine");
 }
 
-/// 通过操作系统进程表确认 Unix shell 的 PID 已退出，僵尸进程也视为已结束执行。
+/// Confirms via the OS process table that the Unix shell PID has exited; a zombie is also treated as no longer executing.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -135,7 +135,7 @@ fn process_is_running(pid: u32) -> bool {
             .starts_with('Z')
 }
 
-/// 在有界时间内等待 Unix shell 退出，避免成功重启后仍遗留第一代本地进程。
+/// Waits with a bounded deadline for the Unix shell to exit, so a successful restart cannot leave the first-generation local process behind.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -149,7 +149,7 @@ async fn wait_for_old_process_exit(pid: u32) {
     .expect("old local shell process exited after restart");
 }
 
-/// 固定 Windows 进程对象而非 PID 字符串，避免退出后 PID 重用造成错误判定。
+/// Pins the Windows process object rather than a PID string, avoiding wrong conclusions from PID reuse after exit.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -159,7 +159,7 @@ fn open_process_handle(pid: u32) -> std::io::Result<std::os::windows::io::OwnedH
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
 
-    // PTY child 属于当前测试用户，只请求等待与读取退出码所需的进程权限。
+    // The PTY child belongs to the current test user; request only the process rights needed to wait and read the exit code.
     let raw = unsafe {
         OpenProcess(
             PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
@@ -170,11 +170,11 @@ fn open_process_handle(pid: u32) -> std::io::Result<std::os::windows::io::OwnedH
     if raw.is_null() {
         return Err(std::io::Error::last_os_error());
     }
-    // SAFETY: OpenProcess 返回新拥有的句柄，由 OwnedHandle 恰好关闭一次。
+    // SAFETY: OpenProcess returns a newly owned handle, closed exactly once by OwnedHandle.
     Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
 }
 
-/// 读取 Windows 内核进程对象的实际退出码；STILL_ACTIVE 表示旧 PTY shell 尚未结束。
+/// Reads the actual exit code of the Windows kernel process object; STILL_ACTIVE means the old PTY shell has not ended.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -189,7 +189,7 @@ fn process_exit_code(handle: &std::os::windows::io::OwnedHandle) -> std::io::Res
     Ok((code != 259).then_some(code))
 }
 
-/// 有界等待 Windows 固定进程对象变为 signaled，验证 ConPTY restart 已结束旧 PowerShell。
+/// Waits with a bounded deadline for the pinned Windows process object to become signaled, verifying ConPTY restart ended the old PowerShell.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -209,13 +209,13 @@ async fn wait_for_old_process_exit(handle: &std::os::windows::io::OwnedHandle) {
     .expect("old local shell process exited after restart");
 }
 
-/// 使用真实 local-PTY 重启同一会话，核对旧进程退出、新代次输出以及最终 close 清理。
+/// Restarts the same session through a real local PTY, checking old process exit, new-generation output, and final close cleanup.
 ///
 /// @author kongweiguang
 #[tokio::test]
 async fn local_pty_restart_reuses_identity_and_replaces_process() {
     let Some(target) = restart_target() else {
-        // Windows 无系统 PowerShell 时无法创建本地 ConPTY shell；其余平台 shell 路径固定。
+        // Without a system PowerShell on Windows, a local ConPTY shell cannot be created; on other platforms the shell path is fixed.
         return;
     };
     let manager = manager();

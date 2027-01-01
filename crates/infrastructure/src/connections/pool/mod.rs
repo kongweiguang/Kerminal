@@ -1,6 +1,6 @@
-//! 辅助 SSH 操作的按主机复用连接池；将命令建议、SFTP 交互浏览、监控与短命令复用到单条已认证连接。
+//! An auxiliary SSH operation mechanism that utilizes host-based connection pools. It combines command suggestions, SFTP interactions, monitoring functions, and short commands into a single authenticated connection.
 //!
-//! 交互终端 PTY、端口转发与批量传输仍保持独占连接，避免面板关闭或大文件传输干扰前台终端输入。
+//! Interactive terminals, port forwarding, and batch transfers still maintain exclusive connections. This ensures that the panel does not close or large file transfers do not interfere with user input in the foreground.
 //!
 //! @author kongweiguang
 
@@ -39,27 +39,27 @@ use lease::{LeaseSlotGuard, PooledLeaseHandle};
 
 const DEFAULT_IDLE_TTL: Duration = Duration::from_secs(120);
 const DEFAULT_MAX_POOLED_HOSTS: usize = 16;
-// OpenSSH 默认 MaxSessions=10；池内单连接并发通道上限收敛到 6，为协议开销与快速回收留足余量。
+// By default, OpenSSH sets MaxSessions to 10. The maximum number of concurrent connections per pool is limited to 6, ensuring sufficient capacity for protocol overhead and quick reclaiming of resources.
 const DEFAULT_MAX_CHANNELS_PER_HOST: usize = 6;
 const POOL_EVICT_CLOSE_TIMEOUT: Duration = Duration::from_millis(500);
 const MIN_REAPER_POLL_INTERVAL: Duration = Duration::from_millis(20);
 const MAX_REAPER_POLL_INTERVAL: Duration = Duration::from_secs(30);
 
-/// 辅助 SSH 连接池的容量与空闲策略配置。
+/// Configures the capacity of the auxiliary SSH connection pool and the idle resource management policy.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PooledRemoteConnectionConfig {
-    /// 空闲连接最长驻留时间，超时后在下次访问或后台回收时关闭。
+    /// The maximum duration for idle connections. If the time limit is exceeded, the connection will be closed during the next access or by the system reclaiming it in the background.
     pub idle_ttl: Duration,
-    /// 池内最多同时缓存的主机连接数，超出时按 LRU 淘汰最久未用的空闲连接。
+    /// The maximum number of host connections that can be cached simultaneously within the pool. When this limit is reached, the least recently used idle connections will be removed using the LRU mechanism.
     pub max_hosts: usize,
-    /// 单条复用 SSH 连接允许同时打开的 exec/SFTP 通道上限，防止踩中远端 MaxSessions。
+    /// The maximum number of exec/SFTP channels that can be opened simultaneously through a single SSH connection. This prevents exceeding the remote MaxSessions limit.
     pub max_channels_per_host: usize,
 }
 
 impl Default for PooledRemoteConnectionConfig {
-    /// 采用默认 120s 空闲超时、最多 16 台主机与单连接 6 路并发通道预算。
+    /// The default settings are a idle timeout of 120 seconds, with a maximum of 16 hosts and 6 concurrent channels per connection.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -71,10 +71,13 @@ impl Default for PooledRemoteConnectionConfig {
     }
 }
 
-/// 包装底层 `RemoteConnectionService` 的按主机复用池；仅复用 `Exec`/`Sftp`，透传 `Terminal`/`Tunnel`。
+/// The packaging layer `RemoteConnectionService` is managed by the host reuse pool; only `Exec`/`Sftp` are reused, while `Terminal`/`Tunnel` are passed through directly.
 ///
-/// 同主机并发首连或断线恢复合并到同一 single-flight 建连任务：调用方因连续按键取消时只退出自身等待，
-/// 共享建连继续收尾入池，从根源消除快速输入导致的半途握手中断与服务端防爆破封禁。
+/// Cancel the first connection or resume the connection after a disconnection on the same host and
+/// merge it into the same single-flight connection task. When the caller cancels due to continuous
+/// button presses, they only exit their own session and the shared connection continues to be
+/// cleaned up and added to the pool. This eliminates the interruption of the handshake at
+/// mid-process caused by rapid input, as well as the server-side anti-bursting bans.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -87,7 +90,7 @@ struct PoolInner {
     hosts: Arc<dyn HostConnectionRepository>,
     config: PooledRemoteConnectionConfig,
     state: StdMutex<PoolState>,
-    /// 每次有池条目进入底层 `lease.close_until` 前递增，供 `activity()` 检测并避免跨锁扣减竞态。
+    /// Every time a pool entry enters the underlying layer, it increments by one. This value is then used by `activity()` to detect and prevent race conditions caused by cross-lock reductions.
     close_epoch: AtomicU64,
     shutting_down: AtomicBool,
     shutdown: CancellationToken,
@@ -97,7 +100,7 @@ struct PoolState {
     entries: HashMap<HostId, Arc<PooledHostEntry>>,
     connecting: HashMap<HostId, Arc<InFlightConnect>>,
     retired_connecting: Vec<Arc<InFlightConnect>>,
-    /// 仅当 `entry.closed == true` 时才从 `retired` 摘除，保证 `shutdown_until` 绝不漏掉正在关闭的条目。
+    /// It is only removed from `retired` when `entry.closed == true` occurs. This ensures that `shutdown_until` never misses any entries that are being closed.
     retired: Vec<Arc<PooledHostEntry>>,
     reaper_running: bool,
     next_generation: u64,
@@ -128,7 +131,7 @@ struct InFlightConnect {
 }
 
 impl PooledHostEntry {
-    /// 记录一次新建立并已通过能力校验的复用连接及其并发通道配额。
+    /// Record the newly established multiplex connection that has passed the capability verification, along with its concurrent channel quota.
     ///
     /// @author kongweiguang
     fn new(
@@ -156,7 +159,7 @@ impl PooledHostEntry {
         }
     }
 
-    /// 刷新最近使用时间，用于 LRU 淘汰与空闲 TTL 判定。
+    /// Refresh the last used time, which is used for LRU elimination and idle TTL determination.
     ///
     /// @author kongweiguang
     pub(super) fn touch(&self) {
@@ -166,7 +169,7 @@ impl PooledHostEntry {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = StdInstant::now();
     }
 
-    /// 读取最近活跃时刻。
+    /// Read the most recent active moment.
     ///
     /// @author kongweiguang
     fn last_used_at(&self) -> StdInstant {
@@ -176,7 +179,7 @@ impl PooledHostEntry {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// 判断连接是否既无在途通道也无存活租约句柄。
+    /// Determine whether the connection has neither active channels nor valid lease handles.
     ///
     /// @author kongweiguang
     fn is_idle(&self) -> bool {
@@ -184,14 +187,14 @@ impl PooledHostEntry {
             && self.active_leases.load(Ordering::Acquire) == 0
     }
 
-    /// 判断连接是否超过空闲 TTL 且当前没有活动通道或存活租约。
+    /// Determine whether the connection has exceeded the available TTL, and there are no active channels or lease agreements currently.
     ///
     /// @author kongweiguang
     fn is_idle_expired(&self, now: StdInstant, idle_ttl: Duration) -> bool {
         self.is_idle() && now.saturating_duration_since(self.last_used_at()) > idle_ttl
     }
 
-    /// 判断底层条目是否已损坏、已关闭或已封闸。
+    /// Determine whether the underlying entries are damaged, disabled, or locked.
     ///
     /// @author kongweiguang
     pub(super) fn is_unhealthy(&self) -> bool {
@@ -201,14 +204,14 @@ impl PooledHostEntry {
             || !self.lease.is_alive()
     }
 
-    /// 标记底层传输已异常，禁止后续借出并允许尽快关闭底层租约。
+    /// Indicated that the underlying transmission process encountered an error. Subsequent loans are prohibited. It is recommended to terminate the underlying lease contract as soon as possible.
     ///
     /// @author kongweiguang
     pub(super) fn mark_broken(&self) {
         self.broken.store(true, Ordering::Release);
     }
 
-    /// 判断复用连接当前是否仍可安全借出。
+    /// Determine whether the reused connection is still safe for lending.
     ///
     /// @author kongweiguang
     fn is_reusable(&self, profile: &HostConnectionProfile, intent: ConnectionIntent) -> bool {
@@ -224,8 +227,11 @@ impl PooledHostEntry {
         }
     }
 
-    /// 原子尝试独占全部通道槽位并关闭信号量，确保打开通道与空闲关闭彻底互斥；
-    /// 对仍健康且存在存活 `PooledLeaseHandle` 的条目拒绝关闸，避免提前抽走调用方刚借出的租约。
+    /// The atom attempts to monopolize all channel slots and close the semaphore, ensuring that
+    /// opening channels and closing them when they are idle are completely mutually exclusive.
+    /// Entries that are still healthy and have a `PooledLeaseHandle` value will not be denied the
+    /// opportunity to close, preventing the caller from prematurely taking away the leases that
+    /// have just been borrowed.
     ///
     /// @author kongweiguang
     pub(super) fn try_seal_idle(&self) -> bool {
@@ -253,8 +259,9 @@ impl PooledHostEntry {
         }
     }
 
-    /// 串行且幂等地关闭底层租约，在真正调用底层 `close_until` 之前即标记 `closing_started`
-    /// 并推进 `close_epoch`，保证 `activity()` 绝不会把已释放的池连接误扣到活跃交互终端上。
+    /// It idempotently closes the underlying lease, marking `closing_started` and advancing
+    /// `close_epoch` before actually calling `close_until`. This ensures that `activity()` will
+    /// never mistakenly reattach a released pool to an active interactive terminal.
     ///
     /// @author kongweiguang
     pub(super) async fn close_underlying_until(
@@ -284,7 +291,7 @@ impl PooledHostEntry {
 }
 
 impl PooledRemoteConnectionService {
-    /// 使用默认策略包装底层连接服务与主机配置仓储。
+    /// The underlying connection services and host configurations are packaged using the default policies.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -294,7 +301,7 @@ impl PooledRemoteConnectionService {
         Self::with_config(backend, hosts, PooledRemoteConnectionConfig::default())
     }
 
-    /// 允许测试与调用方显式指定空闲 TTL、主机容量和单连接并发通道上限。
+    /// It allows the tester and the caller to explicitly specify the idle TTL, host capacity, and the maximum number of concurrent channels per connection.
     ///
     /// @author kongweiguang
     pub fn with_config(
@@ -326,7 +333,7 @@ impl PooledRemoteConnectionService {
         }
     }
 
-    /// 返回当前池中处于活跃（非退役）状态的主机连接数量，供测试与诊断验证复用效果。
+    /// Returns the number of active (non-decommissioned) hosts in the pool, which is useful for testing and diagnosing the effectiveness of reuse mechanisms.
     ///
     /// @author kongweiguang
     pub fn pooled_host_count(&self) -> usize {
@@ -338,8 +345,10 @@ impl PooledRemoteConnectionService {
             .len()
     }
 
-    /// 停止新池化建连、并发取消在途 single-flight 任务并在同一绝对截止时间内并发关闭全部池内连接。
-    /// 未能在期限内关闭的连接继续保留在退役队列，供后续重试退出而不静默丢失清理责任。
+    /// Stop new pool creation and connection establishment. Cancel any ongoing single-flight tasks.
+    /// Close all connections within the same absolute deadline. Connections that cannot be closed
+    /// within the deadline will remain in the decommissioning queue, allowing for subsequent
+    /// retries without risk of losing cleanup responsibilities.
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
@@ -349,9 +358,12 @@ impl PooledRemoteConnectionService {
 
 #[async_trait]
 impl RemoteConnectionService for PooledRemoteConnectionService {
-    /// 扣除确已持证且全程未进入关闭流程的纯空闲池化连接数，避免后台热缓存导致扩展重启误报；
-    /// 通过 `close_epoch` 前后夹逼与 `min(idle_before, idle_after)` 保证只扣减在 `backend.activity()`
-    /// 采样瞬间必然仍占着底层 route permit 的空闲条目，宁可保守多报，绝不漏报活跃交互终端。
+    /// After deducting those idle connections that indeed have valid licenses and have not
+    /// undergone any shutdown processes during the measurement period, we can avoid false positives
+    /// due to background thermal caching mechanisms. By using `close_epoch` and
+    /// `min(idle_before, idle_after)` to ensure that only those idle entries that are still
+    /// occupied by underlying route permits at the moment of sampling are considered for deduction.
+    /// We prefer to report more errors than missing any active interactive terminals.
     ///
     /// @author kongweiguang
     fn activity(&self) -> AppResult<RemoteConnectionActivity> {
@@ -369,11 +381,11 @@ impl RemoteConnectionService for PooledRemoteConnectionService {
                 });
             }
         }
-        // 极端高频并发关闭风暴下保守回退为后端真实计数，绝不隐藏活跃终端。
+        // Under extreme high-frequency concurrency scenarios, the conservative fallback mechanism ensures that the actual number of active terminals is displayed on the backend, without any attempts to hide this information.
         self.inner.backend.activity()
     }
 
-    /// `Terminal` 与 `Tunnel` 直接透传为独占连接；`Exec` 与 `Sftp` 经按主机复用池返回共享租约。
+    /// `Terminal` and `Tunnel` are passed through directly, forming an exclusive connection; `Exec` and `Sftp` are returned through the host reuse pool, resulting in a shared lease.
     ///
     /// @author kongweiguang
     async fn connect(
@@ -398,14 +410,14 @@ impl RemoteConnectionService for PooledRemoteConnectionService {
 }
 
 impl PoolInner {
-    /// 检查连接池是否已进入关闭阶段。
+    /// Check whether the connection pool has entered the shutdown phase.
     ///
     /// @author kongweiguang
     pub(super) fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(Ordering::Acquire) || self.shutdown.is_cancelled()
     }
 
-    /// 统计当前池中既未进入关闭流程、也无活跃通道的空闲连接数，供 `activity()` 夹逼计算。
+    /// Count the number of idle connections in the current pool that have neither entered the shutdown process nor have active channels, for use in `activity()` calculation.
     ///
     /// @author kongweiguang
     fn idle_pooled_count(&self) -> usize {
@@ -427,8 +439,9 @@ impl PoolInner {
         active_table_idle + retired_idle
     }
 
-    /// 按统一绝对截止时间并发收回全部在途 single-flight 任务与池内/退役租约，
-    /// 避免单台断网黑洞主机串行耗尽整个应用的关闭时间预算。
+    /// All ongoing single-flight tasks as well as pool-related leases will be terminated according
+    /// to a unified deadline. This prevents any single host from becoming overwhelmed, thereby
+    /// avoiding the potential shutdown of the entire application due to insufficient resources.
     ///
     /// @author kongweiguang
     async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
@@ -437,7 +450,7 @@ impl PoolInner {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            // 在持锁期间置位 shutting_down，与 acquire_entry 锁内复核构成严格互斥，消除 TOCTOU。
+            // During the period when the lock is held, the shutting_down flag is set. This combination with the acquire_entry lock ensures strict mutual exclusion, thereby eliminating potential race conditions due to shared resources.
             self.shutting_down.store(true, Ordering::Release);
             self.shutdown.cancel();
 
@@ -524,7 +537,7 @@ impl PoolInner {
             }
         }
 
-        // single-flight 建连任务退出期间可能向 retired 写回，重新收拢并按 generation 去重。
+        // During the exit process of single-flight connection tasks, data may be written back to the “retired” state. After exiting, the data will be reassembled and deduplicated based on the “generation” information.
         let (late_entries, late_retired) = {
             let mut state = self
                 .state
@@ -568,7 +581,7 @@ impl PoolInner {
                 continue;
             }
             let entry_clone = Arc::clone(&entry);
-            // 提前标记 closing_started 并推进 close_epoch，再并发关闭底层租约。
+            // Mark “closing_started” in advance, advance to “close_epoch”, and then simultaneously terminate the underlying leases.
             entry_clone.closing_started.store(true, Ordering::Release);
             self.close_epoch.fetch_add(1, Ordering::AcqRel);
             close_joins.spawn(async move {
@@ -628,8 +641,10 @@ impl PoolInner {
         }
     }
 
-    /// 获取或建立目标主机的复用条目；`after_generation` 用于断线重试时避免再次命中刚淘汰的旧代际，
-    /// 命中热缓存时在锁内原子持有 `LeaseSlotGuard`，不阻塞等待无关退役条目关闭。
+    /// Obtain or create a duplicate entry for the target host. `after_generation` is used to
+    /// prevent re-encountering recently evicted entries during retries. When hitting the hot cache,
+    /// `LeaseSlotGuard` is atomically held within the lock, ensuring that no blocking occurs while
+    /// waiting for unrelated, already-evicted entries to be closed.
     ///
     /// @author kongweiguang
     pub(super) async fn acquire_entry(
@@ -654,8 +669,9 @@ impl PoolInner {
         };
         let capabilities = ConnectionCapabilities::for_protocol(profile.protocol);
         require_pool_capability(capabilities, intent)?;
-        // SSH 主机统一用 Exec 意图建池，单条连接同时承载 Exec 与 SFTP 并只探测一次 shell；
-        // SFTP-only 主机继续用 Sftp 意图建池，不触发 shell 探测。
+        // SSH hosts are managed using the Exec method. Each connection can handle both Exec and
+        // SFTP protocols, and shell detection is performed only once. SFTP-only hosts, on the other
+        // hand, are managed using the Sftp method, with no shell detection performed at all.
         let dial_intent = match profile.protocol {
             RemoteProtocol::Ssh => ConnectionIntent::Exec,
             RemoteProtocol::Sftp => ConnectionIntent::Sftp,
@@ -669,7 +685,7 @@ impl PoolInner {
                     .state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                // 锁内复核关闭状态，防止 shutdown_until 返回后仍派生新的后台 single-flight 任务。
+                // The lock-level review function is disabled, to prevent new background tasks from being generated after the shutdown_until period has ended.
                 if self.is_shutting_down() {
                     return Err(AppError::cancelled("SSH 连接池正在关闭"));
                 }
@@ -693,11 +709,11 @@ impl PoolInner {
                         AcquireDecision::Wait(in_flight.result_rx.clone())
                     } else {
                         if let Some(superseded) = state.connecting.remove(&host_id) {
-                            // 配置变更取代旧建连时立即取消旧建连，避免其继续占用后端路由配额。
+                            // When configuration changes replace the old connections, the old connections should be immediately canceled to prevent them from continuing to occupy the backend routing quota.
                             superseded.cancel.cancel();
                             state.retired_connecting.push(superseded);
                         }
-                        // 池容量满时优先淘汰最久未用且无活跃租约/通道的空闲主机；全忙则回退为独立连接避免死锁。
+                        // When the pool capacity is full, priority will be given to eliminating idle hosts that have not been used for a long time and have no active leases/channels. If the pool is completely busy, it will fall back to using independent connections to avoid deadlock.
                         let mut bypass_pool = false;
                         while state.entries.len() + state.connecting.len() >= self.config.max_hosts
                         {
@@ -771,7 +787,7 @@ impl PoolInner {
                             }
                         }
                     };
-                    // 在持锁状态下原子绑定 `active_leases`，确保不会拿到已被并发回收封闸的条目。
+                    // The atom is bound to `active_leases` in a locked state, ensuring that entries that have been reclaimed concurrently cannot be accessed.
                     let attached = {
                         let state = self
                             .state
@@ -805,8 +821,10 @@ impl PoolInner {
         Ok(AcquireOutcome::Unpooled(lease))
     }
 
-    /// 派生按主机唯一 single-flight 建连任务；完成入池后立刻通过 `watch` 唤醒等待者，
-    /// 不把等待者阻塞在旧退役连接的关闭上，淘汰与回收交由后台 reaper 并发推进。
+    /// The task is initiated uniquely for each host, in a single-flight manner. Once it enters the
+    /// pool, it immediately wakes up the waiters through `watch` without blocking the waiters due
+    /// to the closure of old, retired connections. The elimination and reclaim processes are
+    /// handled by the background reaper concurrently.
     ///
     /// @author kongweiguang
     fn spawn_single_flight_dial(
@@ -851,7 +869,7 @@ impl PoolInner {
                             state.connecting.remove(&task_host_id);
                         }
                         if pool.is_shutting_down() {
-                            // 关闭阶段直接交给 state.retired，由 shutdown_until 按统一 deadline 回收。
+                            // During the shutdown phase, it is directly handed over to state.retired, and will be reclaimed by shutdown_until according to a unified deadline.
                             push_retired_unique(&mut state.retired, entry);
                             (SingleFlightInsert::ShuttingDown, false)
                         } else if !is_current {
@@ -916,7 +934,7 @@ impl PoolInner {
         result_rx
     }
 
-    /// 锁内摘除坏条目并移入退役队列；返回是否需要同步尝试关闭以及是否需要启动后台回收循环。
+    /// Remove the faulty entries from the lock and move them to the retired queue. Determine whether synchronization attempts are needed to close the lock, and whether it is necessary to start the background reclaim cycle.
     ///
     /// @author kongweiguang
     fn evict_entry_locked(&self, entry: &Arc<PooledHostEntry>) -> (bool, bool) {
@@ -942,7 +960,7 @@ impl PoolInner {
         (should_close, spawn_reaper)
     }
 
-    /// 将指定条目从活跃表移入退役队列并尝试在短预算内关闭；关闭完成前始终留在 `state.retired`。
+    /// The specified item will be moved from the active list to the retired queue. We will try to close it within a short period of time. The item will remain in the `state.retired` state until the closing process is completed.
     ///
     /// @author kongweiguang
     pub(super) async fn evict_entry(self: &Arc<Self>, entry: &Arc<PooledHostEntry>) {
@@ -956,7 +974,7 @@ impl PoolInner {
         }
     }
 
-    /// 供通道与租约 Drop 等同步路径登记已损坏条目，避免阻塞 Drop 线程。
+    /// The synchronization paths for channels, leases, and Drop have been damaged. This prevents blocking of the Drop thread.
     ///
     /// @author kongweiguang
     pub(super) fn evict_entry_sync(self: &Arc<Self>, entry: &Arc<PooledHostEntry>) {
@@ -966,8 +984,10 @@ impl PoolInner {
         }
     }
 
-    /// 唯一后台回收协程循环（调用前已在 `PoolState` 锁内将 `reaper_running` 置为 `true`）；
-    /// 仅持有弱引用，在池彻底清空或进入关闭态时在锁内清零标志并退出，消除弱内存序竞态。
+    /// The race condition is only triggered when the coroutine is reclaimed before calling
+    /// `PoolState`; it holds a weak reference. When the pool is completely cleared or enters a
+    /// closed state, the flag within the lock is cleared, and the coroutine exits, thereby
+    /// eliminating race conditions due to weak memory ordering.
     ///
     /// @author kongweiguang
     fn spawn_idle_reaper_loop(self: &Arc<Self>) {
@@ -1024,8 +1044,11 @@ impl PoolInner {
         });
     }
 
-    /// 在短预算内并发尽力关闭已空闲的退役连接：单台黑洞主机不会阻塞其他健康退役连接的关闭，
-    /// 仅当真正关闭完成后才从 `state.retired` 摘除；若仍有未关闭条目则确保后台 reaper 持续接力。
+    /// With a limited budget, efforts should be made to shut down those idle, inactive connections.
+    /// A single blackhole host will not block the shutdown of other active connections. Only after
+    /// the connection is completely shut down can it be removed from `state.retired`. If there are
+    /// still unshut-down connections, ensure that the background process continues to handle these
+    /// connections accordingly.
     ///
     /// @author kongweiguang
     async fn close_retired_best_effort(self: &Arc<Self>, entries: Vec<Arc<PooledHostEntry>>) {
@@ -1095,7 +1118,7 @@ enum AcquireOutcome {
     Unpooled(RemoteConnectionLease),
 }
 
-/// 在持锁状态下统一清理已完成的旧建连句柄，并将损坏或空闲过期的条目移入退役队列。
+/// In the locked state, all completed old connection handles are cleared, and any damaged or expired entries are moved to the retired queue.
 ///
 /// @author kongweiguang
 fn retire_stale_entries(state: &mut PoolState, now: StdInstant, idle_ttl: Duration) {
@@ -1117,7 +1140,7 @@ fn retire_stale_entries(state: &mut PoolState, now: StdInstant, idle_ttl: Durati
     }
 }
 
-/// 当池内存在任意活跃、退役或待清理条目且尚未运行回收循环时，在锁内占位并返回 `true`。
+/// When there are any active, retired, or pending to be cleaned entries in the pool, and the reclaim cycle has not yet been executed, the placeholder will remain in the lock and `true` will be returned.
 ///
 /// @author kongweiguang
 fn ensure_reaper_flag(state: &mut PoolState) -> bool {
@@ -1129,7 +1152,7 @@ fn ensure_reaper_flag(state: &mut PoolState) -> bool {
     }
 }
 
-/// 在联网与查池之前先按目标协议执行 fail-closed 能力校验，确保 SFTP-only 目标不会请求 Exec。
+/// Before connecting to the network and querying the pool, it is necessary to perform a fail-closure capability verification based on the target protocol. This ensures that SFTP-only targets will not attempt to execute any commands.
 ///
 /// @author kongweiguang
 fn require_pool_capability(
@@ -1149,8 +1172,9 @@ fn require_pool_capability(
     }
 }
 
-/// 清理已关闭退役项并返回仍待关闭的空闲条目快照；未关闭条目留在 `state.retired`，
-/// 确保并行 `shutdown_until` 绝不会遗漏正在后台关闭中的连接。
+/// Clean up the closed and retired items, and return the snapshots of the remaining idle items that
+/// still need to be closed. The unclosed items remain in `state.retired`, ensuring that parallel
+/// `shutdown_until` never misses any connections that are being closed in the background.
 ///
 /// @author kongweiguang
 fn snapshot_idle_retired(state: &mut PoolState) -> Vec<Arc<PooledHostEntry>> {
@@ -1168,7 +1192,7 @@ fn snapshot_idle_retired(state: &mut PoolState) -> Vec<Arc<PooledHostEntry>> {
         .collect()
 }
 
-/// 按 generation 去重写入退役列表，避免多通道同时报错时重复登记同一连接。
+/// Write the decommissioned items in the channel-based order to avoid duplicate registration of the same connection when multiple channels report errors simultaneously.
 ///
 /// @author kongweiguang
 fn push_retired_unique(retired: &mut Vec<Arc<PooledHostEntry>>, entry: Arc<PooledHostEntry>) {

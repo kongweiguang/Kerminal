@@ -1,4 +1,4 @@
-//! 在 IronRDP 改写文件名前校验原始 FileGroupDescriptorW 响应。
+//! Before reverting the file name in IronRDP, it is necessary to verify the original FileGroupDescriptorW response.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ const FILE_ATTRIBUTES_FLAG: u32 = 4;
 const FILE_SIZE_FLAG: u32 = 0x40;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
 
-/// 在上游解码及清洗前检查完整原始 PDU，拒绝截断、隐藏后缀及路径碰撞。
+/// Before decoding and cleaning, ensure that the entire original PDU is intact. Any attempts to truncate parts of the PDU, hide certain fields, or handle conflicting paths should be avoided.
 pub fn validate_file_list_pdu(pdu: &[u8]) -> AppResult<()> {
     if pdu.len() < 8 || read_u16(pdu, 0)? != FORMAT_DATA_RESPONSE {
         return Err(invalid());
@@ -80,7 +80,7 @@ pub fn validate_file_list_pdu(pdu: &[u8]) -> AppResult<()> {
             }
         }
     }
-    // 远端不能把某个普通文件同时声明为另一文件的父目录。
+    // In the remote scenario, it’s not possible to declare a regular file as the parent directory of another file at the same time.
     for name in &names {
         let mut parent = name.as_str();
         while let Some((prefix, _)) = parent.rsplit_once('\\') {
@@ -93,19 +93,19 @@ pub fn validate_file_list_pdu(pdu: &[u8]) -> AppResult<()> {
     Ok(())
 }
 
-/// 固定宽度读取只接受完整字段，不依赖宿主对齐或字节序。
+/// Fixed-width reading only accepts complete fields, without relying on the host's alignment or byte order.
 fn read_u16(bytes: &[u8], offset: usize) -> AppResult<u16> {
     let value = bytes.get(offset..offset + 2).ok_or_else(invalid)?;
     Ok(u16::from_le_bytes([value[0], value[1]]))
 }
 
-/// 文件计数、属性和大小均来自不可信字节流，须先检查切片边界。
+/// The file count, attributes, and size all come from an unreliable byte stream. It is necessary to check the slice boundaries first.
 fn read_u32(bytes: &[u8], offset: usize) -> AppResult<u32> {
     let value = bytes.get(offset..offset + 4).ok_or_else(invalid)?;
     Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
-/// 固定错误文案不包含远端提供的文件名。
+/// The fixed error message does not include the file name provided from the remote side.
 fn invalid() -> AppError {
     AppError::invalid("远端 RDP 剪贴板文件列表无效或过大")
 }

@@ -1,4 +1,4 @@
-//! 未保存连接探测 adapter 的外置单元测试；不进行网络或设备访问。
+//! The external unit test for the connection detection adapter has not been saved yet. No network or device access is performed during this process.
 //!
 //! @author kongweiguang
 
@@ -38,7 +38,7 @@ struct FixedKnownHosts {
 
 #[async_trait]
 impl KnownHostsRepository for FixedKnownHosts {
-    /// 测试仓储返回固定状态，避免用真实用户 known_hosts 或访问网络。
+    /// The testing storage returns a fixed state, preventing the use of real users’ known_hosts information or access to the network.
     async fn inspect(
         &self,
         _endpoint: &HostEndpoint,
@@ -47,7 +47,7 @@ impl KnownHostsRepository for FixedKnownHosts {
         Ok(self.status.clone())
     }
 
-    /// 统计任何 known_hosts 记录写入，验证 probe 只允许内存 pin。
+    /// Count the number of entries in the known_hosts file. It should be noted that the probe only allows memory-based authentication.
     async fn record(&self, _endpoint: &HostEndpoint, _identity: &HostKeyIdentity) -> AppResult<()> {
         self.trust_calls.fetch_add(1, Ordering::Relaxed);
         Ok(())
@@ -58,7 +58,7 @@ struct UnusedCredentials;
 
 #[async_trait]
 impl CredentialResolver for UnusedCredentials {
-    /// 非 SSH 探测不得请求认证材料；若路由误入凭据解析则让测试明确失败。
+    /// Any request for authentication materials should be initiated through SSH protocol. If the request is sent via an incorrect route, the test will fail.
     ///
     /// @author kongweiguang
     async fn resolve(
@@ -77,14 +77,14 @@ struct ProbeControl {
 
 #[async_trait]
 impl SessionTransportControl for ProbeControl {
-    /// 临时探测不调整尺寸；仅保留接口以复用生产 transport contract。
+    /// Temporary detectors do not have their dimensions adjusted; only the interfaces are retained for reuse in the production transport contract.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 按次数模拟 cleanup 可重试失败，验证 probe 不会丢弃底层 control owner。
+    /// The cleanup process can be retried if it fails due to insufficient attempts. It’s ensured that the probe mechanism will not discard any underlying control records.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -96,7 +96,7 @@ impl SessionTransportControl for ProbeControl {
         }
     }
 
-    /// 测试 transport 没有子进程，仅提供无错误的最终退出收据。
+    /// The testing transport does not have child processes; it only provides a final exit report indicating no errors occurred.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -116,7 +116,7 @@ struct FakeTransportFactory {
 
 #[async_trait]
 impl SessionTransportFactory for FakeTransportFactory {
-    /// 只记录并返回内存 stream，避免测试拨号、访问设备或创建 SessionInfo。
+    /// Only the memory stream is recorded and returned, thereby avoiding the need to perform tests related to dialing, accessing devices, or creating SessionInfo objects.
     ///
     /// @author kongweiguang
     async fn open(
@@ -145,7 +145,7 @@ struct RetryableOpenCleanup {
 
 #[async_trait]
 impl SessionOpenCleanupOwner for RetryableOpenCleanup {
-    /// 首次关闭失败以证明错误携带的 owner 会留到 probe shutdown 再次关闭。
+    /// The first attempt to shut down the system failed. The error message indicating the reason for the failure will be retained, and will be used during the next attempt to shut down the system.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -163,7 +163,7 @@ struct FailedOpenFactory {
 
 #[async_trait]
 impl SessionTransportFactory for FailedOpenFactory {
-    /// 模拟已取得资源后 open 失败，并把唯一清理 owner 交给调用方。
+    /// Attempt to open the resource failed after simulating the acquisition of resources. The unique identifier is now handed over to the caller.
     ///
     /// @author kongweiguang
     async fn open(
@@ -186,7 +186,7 @@ struct CancellationWaitingFactory {
 
 #[async_trait]
 impl SessionTransportFactory for CancellationWaitingFactory {
-    /// 等待 probe shutdown 发出 token，再以无资源错误结束 worker，固定取消与 join 顺序。
+    /// Wait for the probe to shut down and issue a token. Then, terminate the worker due to resource exhaustion. The cancel operation and join order are fixed.
     ///
     /// @author kongweiguang
     async fn open(
@@ -211,7 +211,7 @@ struct DelayedOpenFactory {
 
 #[async_trait]
 impl SessionTransportFactory for DelayedOpenFactory {
-    /// 故意不响应取消，验证 shutdown 超时后 TaskTracker 仍拥有 worker 的清理 future。
+    /// Deliberately not responding to the cancel request. After the shutdown verification timeout, TaskTracker still retains the cleanup future of the worker.
     ///
     /// @author kongweiguang
     async fn open(
@@ -234,7 +234,7 @@ impl SessionTransportFactory for DelayedOpenFactory {
     }
 }
 
-/// 为协议探测准备不指向真实设备或网络的最小目标模型。
+/// Prepare a minimal target model that does not point to any actual devices or networks for protocol detection purposes.
 ///
 /// @author kongweiguang
 fn transient_target(protocol: RemoteProtocol) -> ConnectionProbeTarget {
@@ -268,7 +268,7 @@ fn transient_target(protocol: RemoteProtocol) -> ConnectionProbeTarget {
     }
 }
 
-/// Telnet probe 复用现有 factory 并直接关闭临时 transport，不创建应用级会话记录。
+/// The Telnet probe reuses the existing factory and directly closes the temporary transport, without creating application-level session records.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -317,7 +317,7 @@ async fn telnet_probe_reuses_factory_and_closes_transient_transport() {
     assert_eq!(control.close_calls.load(Ordering::Acquire), 1);
 }
 
-/// 串口关闭首次失败时保留 control，应用 shutdown 用新总 deadline 重试并回收。
+/// When the serial port closure fails for the first time, keep the control settings. Use a new deadline to retry the operation, and then reclaim the resources.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -382,7 +382,7 @@ async fn failed_transport_close_is_retained_for_shutdown_retry() {
     assert!(backend.pending_cleanup.owners.lock().await.is_empty());
 }
 
-/// open 失败并携带 owner 时，cleanup 失败不会丢失资源，shutdown 再次接管同一 owner。
+/// When the “open” operation fails and the owner information is also lost, the resources will not be deleted during the “cleanup” process. In such cases, the system can still take over control of the same owner once again during the “shutdown” phase.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -421,7 +421,7 @@ async fn failed_open_owner_is_retained_until_shutdown() {
     assert!(backend.pending_cleanup.owners.lock().await.is_empty());
 }
 
-/// shutdown 封闭 intake、取消活动探测并等待 worker 收尾，避免迟到 owner 漏出 shutdown。
+/// Clean up the closed intake, cancel the active detection, and wait for the worker to complete the cleanup. This prevents the owner from being delayed due to the shutdown.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -467,7 +467,7 @@ async fn shutdown_cancels_and_joins_probe_workers_before_draining_cleanup() {
     );
 }
 
-/// shutdown deadline 到期只结束等待，不丢 task owner；后续释放后可用新 deadline 排空。
+/// The shutdown deadline will only terminate the waiting process, without losing any tasks associated with it. After the deadline passes, the system can be reoccupied using a new deadline.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -516,7 +516,7 @@ async fn shutdown_timeout_keeps_worker_tracked_for_a_later_drain() {
     assert_eq!(control.close_calls.load(Ordering::Acquire), 1);
 }
 
-/// 对 loopback 执行完整探测，断言本机状态与 TCP 状态分开返回且不启动 RDP 客户端。
+/// Perform a full detection on the loopback device. The local status and TCP status are reported separately, and the RDP client is not initiated.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -553,7 +553,7 @@ async fn rdp_probe_reports_local_and_loopback_states_independently() {
     drop(listener);
 }
 
-/// 内置模式仍执行真实 TCP 探测，但结果不依赖系统是否安装外部客户端。
+/// The built-in mode still performs real TCP scans, but the results are independent of whether the system has an external client installed or not.
 /// @author kongweiguang
 #[tokio::test]
 async fn rdp_embedded_probe_checks_loopback_without_external_client() {
@@ -583,7 +583,7 @@ async fn rdp_embedded_probe_checks_loopback_without_external_client() {
     assert_eq!(result.remote_tcp, RdpTcpReachability::Reachable);
 }
 
-/// Windows loopback 拒绝在验证机约 2.05 秒返回；测试单独留 5 秒预算，仍验证真实拒绝类别且不改生产 deadline。
+/// Windows Loopback failed to return the verification result within 2.05 seconds. I tried setting a separate timeout of 5 seconds, but it still resulted in a true failure message. The production deadline was not changed either.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -613,7 +613,7 @@ async fn rdp_tcp_probe_reports_loopback_connection_refused() {
     );
 }
 
-/// 预取消令牌优先于连接 future，保证取消反馈不会被改写成网络错误。
+/// The pre-cancel token takes precedence over the connection future, ensuring that cancel feedback is not misinterpreted as a network error.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -634,7 +634,7 @@ async fn rdp_tcp_probe_preserves_cancellation() {
     );
 }
 
-/// pending loopback测试 future 只用于隔离 deadline 行为，超时必须保留 timeout 错误类别。
+/// The pending loopback test future is only used to isolate deadline-related behaviors. If a timeout occurs, the timeout error category must be retained.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -678,7 +678,7 @@ struct SftpDirectoryFixtureHandler {
 }
 
 impl Drop for SftpDirectoryFixtureHandler {
-    /// 测试服务在底层流 EOF 后通知等待方，确认取消确实释放了 SFTP channel。
+    /// The test service notifies the waiting party after the underlying stream reaches EOF, ensuring that the SFTP channel is indeed released upon cancellation.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -690,14 +690,14 @@ impl Drop for SftpDirectoryFixtureHandler {
 impl russh_sftp::server::Handler for SftpDirectoryFixtureHandler {
     type Error = russh_sftp::server::StatusReply;
 
-    /// 测试协议未覆盖的操作全部 fail closed，避免 fixture 隐式接受额外能力。
+    /// All operations that are not covered by the test protocols were successfully failed, thereby preventing the fixture from implicitly accepting any additional capabilities.
     ///
     /// @author kongweiguang
     fn unimplemented(&self) -> Self::Error {
         russh_sftp::protocol::StatusCode::OpUnsupported.into()
     }
 
-    /// 记录客户端打开的精确路径，并按用例模拟目录不存在或权限拒绝。
+    /// Record the exact path that the client opens, and simulate a situation where the directory does not exist or access is denied according to the use case.
     ///
     /// @author kongweiguang
     async fn opendir(
@@ -722,7 +722,7 @@ impl russh_sftp::server::Handler for SftpDirectoryFixtureHandler {
         })
     }
 
-    /// 在 SFTP READDIR 阶段提供 EOF，或等待取消用例释放，覆盖 session 收尾时机。
+    /// In the SFTP READDIR phase, provide EOF, or wait for the cancel use case to release, thereby covering the timing of session cleanup.
     ///
     /// @author kongweiguang
     async fn readdir(
@@ -743,7 +743,7 @@ impl russh_sftp::server::Handler for SftpDirectoryFixtureHandler {
         Err(russh_sftp::protocol::StatusCode::Eof.into())
     }
 
-    /// CLOSE 请求幂等确认；验证重点是 channel shutdown 与连接 lease 回收。
+    /// The CLOSE request requires idempotent confirmation; the key verification points are channel shutdown and connection lease reclaiming.
     ///
     /// @author kongweiguang
     async fn close(
@@ -767,28 +767,28 @@ struct SftpDirectoryFixtureHandle {
 
 #[async_trait]
 impl RemoteConnectionHandle for SftpDirectoryFixtureHandle {
-    /// 返回仅用于测试 lease 绑定的 host id。
+    /// The return value is used only for testing the host ID bound to the lease.
     ///
     /// @author kongweiguang
     fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// SFTP fixture 只开放文件能力，防止探测测试误用终端或隧道接口。
+    /// The SFTP fixture only provides file transfer capabilities, preventing any misuse of terminals or tunnel interfaces during testing.
     ///
     /// @author kongweiguang
     fn capabilities(&self) -> ConnectionCapabilities {
         ConnectionCapabilities::for_protocol(RemoteProtocol::Sftp)
     }
 
-    /// Fixture 不提供 shell 方言，确保测试不依赖远端命令执行。
+    /// Fixture does not provide any shell dialects, ensuring that testing does not rely on remote command execution.
     ///
     /// @author kongweiguang
     fn shell_dialect(&self) -> RemoteShellDialect {
         RemoteShellDialect::Unknown
     }
 
-    /// 探测 fixture 不支持终端打开。
+    /// The detection fixture does not support opening the terminal.
     ///
     /// @author kongweiguang
     async fn open_terminal(
@@ -801,7 +801,7 @@ impl RemoteConnectionHandle for SftpDirectoryFixtureHandle {
         ))
     }
 
-    /// 探测 fixture 不支持 exec 请求。
+    /// The detection fixture does not support executing requests.
     ///
     /// @author kongweiguang
     async fn exec_stream(
@@ -814,7 +814,7 @@ impl RemoteConnectionHandle for SftpDirectoryFixtureHandle {
         ))
     }
 
-    /// 探测 fixture 不支持原始 shell 请求。
+    /// The detection fixture does not support processing original shell requests.
     ///
     /// @author kongweiguang
     async fn exec_shell(
@@ -827,7 +827,7 @@ impl RemoteConnectionHandle for SftpDirectoryFixtureHandle {
         ))
     }
 
-    /// 为每个测试打开隔离 duplex channel，并运行真实锁定版 SFTP server 协议处理器。
+    /// Open a separate duplex channel for each test, and run the real-locked version of the SFTP server protocol processor.
     ///
     /// @author kongweiguang
     async fn open_sftp(
@@ -849,7 +849,7 @@ impl RemoteConnectionHandle for SftpDirectoryFixtureHandle {
         Ok(SftpChannelHandle::new(Box::new(client)))
     }
 
-    /// 探测 fixture 不支持 direct-tcpip。
+    /// The detection fixture does not support direct-tcpip.
     ///
     /// @author kongweiguang
     async fn open_tunnel(
@@ -862,7 +862,7 @@ impl RemoteConnectionHandle for SftpDirectoryFixtureHandle {
         ))
     }
 
-    /// 探测 fixture 不支持远端监听。
+    /// The detection fixture does not support remote listening capabilities.
     ///
     /// @author kongweiguang
     async fn request_remote_forward(
@@ -875,7 +875,7 @@ impl RemoteConnectionHandle for SftpDirectoryFixtureHandle {
         ))
     }
 
-    /// 记录探测 lease 的唯一关闭事实，便于失败和取消测试断言资源回收。
+    /// Record the unique closure facts of the lease detection, to facilitate the reclaiming of failed and canceled test assertion resources.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant, _reason: &str) -> AppResult<()> {
@@ -890,7 +890,7 @@ struct SftpDirectoryFixtureService {
 
 #[async_trait]
 impl RemoteConnectionService for SftpDirectoryFixtureService {
-    /// 仅返回绑定到 fixture host 的 SFTP lease，不建立外部连接。
+    /// Only the SFTP leases associated with the fixture host are returned. No external connections are established.
     ///
     /// @author kongweiguang
     async fn connect(
@@ -907,7 +907,7 @@ impl RemoteConnectionService for SftpDirectoryFixtureService {
     }
 }
 
-/// 构造只用于一个目录探测用例的内存 SFTP server 与 lease 生命周期记录器。
+/// Construct an SFTP server and a lease lifecycle recorder that are used only for directory detection use cases.
 ///
 /// @author kongweiguang
 fn sftp_directory_fixture(
@@ -935,7 +935,7 @@ fn sftp_directory_fixture(
     (Arc::new(SftpDirectoryFixtureService { handle }), state)
 }
 
-/// 真实执行 SFTP INIT/OPENDIR/READDIR 并验证配置路径被读取后完成 session 与 lease 收尾。
+/// Actually execute SFTP INIT/OPENDIR/READDIR, and verify that the configured paths are read correctly before concluding the session and lease.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -971,7 +971,7 @@ async fn sftp_probe_requires_listable_start_directory_and_releases_resources() {
     wait_for_sftp_fixture_channel_close(&state).await;
 }
 
-/// SSH 主认证成功后报告独立 SFTP 结果，成功附加检查仍回收 session 与 lease。
+/// After the SSH primary authentication is successful, a separate SFTP result is reported. However, the additional checks still lead to the reclaiming of the session and lease.
 /// @author kongweiguang
 #[tokio::test]
 async fn ssh_probe_reports_optional_sftp_success_separately() {
@@ -1001,7 +1001,7 @@ async fn ssh_probe_reports_optional_sftp_success_separately() {
     wait_for_sftp_fixture_channel_close(&state).await;
 }
 
-/// SSH 认证成功仍是主结果；SFTP 子系统不可用作为附加失败返回且关闭所有资源。
+/// The success of SSH authentication is still the main failure indicator. Additionally, SFTP subsystem is unavailable, resulting in all resources being terminated.
 /// @author kongweiguang
 #[tokio::test]
 async fn ssh_probe_keeps_authentication_success_when_optional_sftp_fails() {
@@ -1033,7 +1033,7 @@ async fn ssh_probe_keeps_authentication_success_when_optional_sftp_fails() {
     wait_for_sftp_fixture_channel_close(&state).await;
 }
 
-/// 远端拒绝打开起始目录时返回失败，并且仍关闭 SFTP session 与连接 lease。
+/// Failed to open the starting directory from the remote side. The SFTP session and connection are still closed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1062,7 +1062,7 @@ async fn sftp_probe_rejects_inaccessible_start_directory_and_releases_resources(
     wait_for_sftp_fixture_channel_close(&state).await;
 }
 
-/// 取消挂起的 READDIR 后先释放 session 与 lease，再释放 fixture handler，验证取消路径资源闭环。
+/// After canceling the suspended READDIR, first release the session and lease, then release the fixture handler. Verify that the canceled path resources are properly ended-end-connected.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1109,7 +1109,7 @@ async fn sftp_probe_cancellation_closes_session_and_lease() {
     wait_for_sftp_fixture_channel_close(&state).await;
 }
 
-/// 有界等待 SFTP 对端 handler 因 session 关闭而释放，避免只断言 lease 计数漏掉 channel 泄漏。
+/// The bounded wait feature ensures that the SFTP peer handler is released when the session closes, preventing any leakage of channels due to a single assertion of the lease count.
 ///
 /// @author kongweiguang
 async fn wait_for_sftp_fixture_channel_close(state: &SftpDirectoryFixtureState) {

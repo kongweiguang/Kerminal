@@ -1,4 +1,4 @@
-//! RDP 画面尺寸变化时的重激活序列。
+//! A sequence of actions to take when the RDP screen size changes.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use super::{ActiveConnection, CONNECT_TIMEOUT, supports_fast_input};
 use crate::connections::rdp_embedded::{diagnostics::map_connector_error, events::EventHub};
 
 impl ActiveConnection {
-    /// 按上游 activation 序列协商新尺寸，期间保留旧帧并继续输出 BGRA 瓦片。
+    /// Negotiate new dimensions based on the upstream activation sequence. During this process, old frames will be retained, and BGRA tiles will continue to be generated.
     pub(super) async fn reactivate(
         &mut self,
         open_cancel: &CancellationToken,
@@ -53,7 +53,7 @@ impl ActiveConnection {
         else {
             return Err(AppError::capability_not_supported("RDP server redirection"));
         };
-        // 先验证并分配有尺寸上限的帧缓冲，不能让远端尺寸先触发无上限解码图像分配。
+        // First, verify and allocate frame buffers with size limits. It’s important to prevent situations where unlimited decoding of images occurs due to the absence of size constraints.
         self.presentation
             .reactivate(desktop_size.width, desktop_size.height)?;
         let image = DecodedImage::new(PixelFormat::BgrA32, desktop_size.width, desktop_size.height);

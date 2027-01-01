@@ -1,4 +1,4 @@
-//! 插件主机配置、真实 watcher 和运行提供方的隔离闭环。
+//! The configuration of the plugin host, the isolation between the real watcher and the running provider, all form an end-to-end system.
 //!
 //! @author kongweiguang
 
@@ -70,7 +70,7 @@ struct FixtureProbeBackend {
 
 #[async_trait]
 impl ConnectionProbeBackend for FixtureProbeBackend {
-    /// 用真实探测目标验证临时凭据经过贡献分派后仍然存在。
+    /// It has been confirmed through real-time detection that temporary credentials still exist after being distributed.
     async fn probe(
         &self,
         target: ConnectionProbeTarget,
@@ -89,7 +89,7 @@ impl ConnectionProbeBackend for FixtureProbeBackend {
 }
 
 impl HostConfigurationCodec for FixtureCodec {
-    /// 测试 codec 必须真实拒绝错误版本与字段，才能验证各入口复用同一规则。
+    /// The tested codec must be able to correctly reject incorrect versions and fields, so that it can be verified that all entries follow the same rules.
     fn decode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
         if version != 1
             || configuration
@@ -102,7 +102,7 @@ impl HostConfigurationCodec for FixtureCodec {
         Ok(configuration.clone())
     }
 
-    /// 测试写入与读取使用同一规则，确保错误不是由测试替身自行放宽。
+    /// Both writing and reading operations follow the same rules. This ensures that any errors are not caused by the test proxy overriding these rules.
     fn encode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
         self.decode(version, configuration)
     }
@@ -121,21 +121,21 @@ enum ReferenceClaim {
 struct ReferenceCodec(ReferenceClaim);
 
 impl HostConfigurationCodec for ReferenceCodec {
-    /// 复用正常配置校验，使引用回归经过与真实插件相同的解码入口。
+    /// Reuse the normal configuration verification process, ensuring that the reference undergoes the same decoding process as the actual plugin.
     ///
     /// @author kongweiguang
     fn decode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
         FixtureCodec.decode(version, configuration)
     }
 
-    /// 保持编码和解码一致，确保测试中的引用真实写入插件配置。
+    /// Ensure that the encoding and decoding processes are consistent. This ensures that any references used in the tests actually correspond to entries in the plugin configuration.
     ///
     /// @author kongweiguang
     fn encode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
         self.decode(version, configuration)
     }
 
-    /// 分别模拟完整声明、无引用声明和提取失败，验证宿主不得自行猜测字段。
+    /// Simulate complete declarations, no-reference declarations, and extraction failures respectively. Verify that the host cannot guess fields on its own.
     ///
     /// @author kongweiguang
     fn credential_references(
@@ -160,7 +160,7 @@ impl HostConfigurationCodec for ReferenceCodec {
     }
 }
 
-/// 用有界等待固定清理扫描时序，验证配置写入必须等扫描与密文处理完成。
+/// Using bounded waiting times to determine the optimal scanning sequence. It should be ensured that configuration writing is performed only after the scanning and ciphertext processing are completed.
 ///
 /// @author kongweiguang
 struct BlockingReferenceCodec {
@@ -170,21 +170,21 @@ struct BlockingReferenceCodec {
 }
 
 impl HostConfigurationCodec for BlockingReferenceCodec {
-    /// 使用现有样本的真实配置校验，避免并发测试额外放宽插件格式。
+    /// Use the actual configurations of existing samples for verification, to avoid additional requirements for plugin formats during concurrent testing.
     ///
     /// @author kongweiguang
     fn decode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
         FixtureCodec.decode(version, configuration)
     }
 
-    /// 编码沿用相同约束，让写入线程经过正常配置事务。
+    /// The encoding follows the same constraints, ensuring that the writing threads operate under normal transaction configurations.
     ///
     /// @author kongweiguang
     fn encode(&self, version: u32, configuration: &toml::Value) -> AppResult<toml::Value> {
         self.decode(version, configuration)
     }
 
-    /// 首次提取时通知测试并等待释放，其后按实际配置返回完整引用集合。
+    /// Notify the tester during the first extraction, and wait for the resources to be released. After that, return the complete set of references according to the actual configuration.
     ///
     /// @author kongweiguang
     fn credential_references(
@@ -225,7 +225,7 @@ struct UnknownSaveVault {
 
 #[async_trait]
 impl CredentialVaultRepository for UnknownSaveVault {
-    /// 实际密封完成后模拟丢失回执，令恢复用例处理真实 vault 中的候选引用。
+    /// After the actual sealing is completed, simulate the loss of the receipt, allowing the recovery use case to handle the candidate references in the real vault.
     ///
     /// @author kongweiguang
     async fn save(
@@ -243,14 +243,14 @@ impl CredentialVaultRepository for UnknownSaveVault {
         }
     }
 
-    /// 查询仍由真实 vault 执行，避免内存状态掩盖凭据丢失。
+    /// The query is still executed by the actual vault, ensuring that memory states do not mask the loss of credentials.
     ///
     /// @author kongweiguang
     async fn contains(&self, reference: &CredentialRef) -> AppResult<bool> {
         self.inner.contains(reference).await
     }
 
-    /// 删除转交真实 vault，以验证恢复流程的实际磁盘副作用。
+    /// Delete the transferred real vault to verify the actual disk impacts of the recovery process.
     ///
     /// @author kongweiguang
     async fn remove(&self, reference: &CredentialRef) -> AppResult<bool> {
@@ -273,7 +273,7 @@ struct FixtureProvider {
 
 #[async_trait]
 impl HostTypeProvider for FixtureProvider {
-    /// 可由测试暂停实际提供方，验证配置变更和取消发生在运行期间。
+    /// It is possible to pause the actual provider during testing to verify that configuration changes and cancellations occur during operation.
     async fn test(&self, _host: &PluginHost, cancel: CancellationToken) -> AppResult<()> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if cancel.is_cancelled() {
@@ -292,7 +292,7 @@ impl HostTypeProvider for FixtureProvider {
         Ok(())
     }
 
-    /// 等待门由测试持有，以稳定复现配置更新和取消发生在提供方执行期间。
+    /// Wait for the door to be held by the tester, to ensure that configuration updates and cancellations occur during the execution by the provider.
     async fn open(
         &self,
         _host: &PluginHost,
@@ -325,12 +325,12 @@ struct ForgedBuiltinProvider;
 
 #[async_trait]
 impl HostTypeProvider for ForgedBuiltinProvider {
-    /// 测试替身不接受扩展主机，避免混淆被测身份分支。
+    /// The test proxy does not support extended hosts, which helps prevent confusion between the identities being tested.
     async fn test(&self, _host: &PluginHost, _cancel: CancellationToken) -> AppResult<()> {
         Err(AppError::unsupported("测试仅覆盖内置主机"))
     }
 
-    /// 测试替身不为扩展主机构造打开意图。
+    /// The test dummy does not attempt to create any intentions related to extended master nodes.
     async fn open(
         &self,
         _host: &PluginHost,
@@ -339,7 +339,7 @@ impl HostTypeProvider for ForgedBuiltinProvider {
         Err(AppError::unsupported("测试仅覆盖内置主机"))
     }
 
-    /// 模拟提供方试图把当前内置配置重定向到其他主机。
+    /// The simulated provider attempts to redirect the current built-in configuration to another host.
     async fn open_builtin(
         &self,
         host: &BuiltinHost,
@@ -352,7 +352,7 @@ impl HostTypeProvider for ForgedBuiltinProvider {
     }
 }
 
-/// 构造无凭据的 SSH 样本，避免运行接口测试依赖外部网络或 Vault。
+/// Create an SSH instance without any credentials, thereby avoiding the need to rely on external networks or the Vault for testing purposes.
 fn builtin_remote_draft(id: HostId) -> HostDraft {
     HostDraft {
         id: Some(id),
@@ -380,7 +380,7 @@ fn builtin_remote_draft(id: HostId) -> HostDraft {
     }
 }
 
-/// 配置目录冻结后才装配运行服务时，列表和打开操作都必须看到同一提供方。
+/// When the configuration directory is frozen, the service must be installed and run using the same provider. Both listing and opening operations require the use of the same provider.
 #[tokio::test]
 async fn runtime_provider_can_bind_after_configuration_initialization() {
     let root = tempfile::tempdir().expect("隔离配置根");
@@ -431,7 +431,7 @@ async fn runtime_provider_can_bind_after_configuration_initialization() {
     ));
 }
 
-/// 内置本地与 SSH 使用真实仓储读回并返回既有连接入口所需的原始身份。
+/// It includes a built-in mechanism for reading from the local storage and SSH servers, as well as returning the original credentials required to maintain the existing connection.
 #[tokio::test]
 async fn builtin_runtime_returns_typed_remote_and_local_intents() {
     let root = tempfile::tempdir().expect("隔离配置根");
@@ -483,7 +483,7 @@ async fn builtin_runtime_returns_typed_remote_and_local_intents() {
     }
 }
 
-/// 草稿和已保存主机经同一提供方探测，临时输入与真实结果不可降级为普通成功。
+/// Both the draft and saved hosts can be checked by the same provider. However, the temporary results cannot be upgraded to regular successful statuses.
 #[tokio::test]
 async fn builtin_probe_routes_draft_and_preserves_typed_results() {
     let root = tempfile::tempdir().expect("隔离配置根");
@@ -548,7 +548,7 @@ async fn builtin_probe_routes_draft_and_preserves_typed_results() {
     assert_eq!(backend.calls.load(Ordering::SeqCst), 2);
 }
 
-/// 运行提供方不能借内置或 RDP 意图切换到其他持久化主机。
+/// The running provider cannot switch to another persistent host using built-in functions or RDP protocols.
 #[tokio::test]
 async fn provider_rejects_cross_host_builtin_and_rdp_intents() {
     let root = tempfile::tempdir().expect("隔离配置根");
@@ -585,7 +585,7 @@ async fn provider_rejects_cross_host_builtin_and_rdp_intents() {
     }
 }
 
-/// 每个测试共享同一冻结目录，生产扫描和主机仓储因此观察到同一 codec。
+/// All tests use the same frozen directory, ensuring that all production scans and host repositories utilize the same codec.
 fn catalog(provider: Option<Arc<FixtureProvider>>) -> Arc<HostConfigurationCatalog> {
     let mut host_type =
         HostConfigurationType::new("example.plugin", "example-host", Arc::new(FixtureCodec))
@@ -596,7 +596,7 @@ fn catalog(provider: Option<Arc<FixtureProvider>>) -> Arc<HostConfigurationCatal
     host_configuration_catalog(vec![host_type]).expect("冻结测试目录")
 }
 
-/// 附加运行实现不能改变六类配置的 codec 约束；伪造实现和错绑协议仍需在扫描前拒绝。
+/// The additional implementations cannot modify the codec constraints defined in the six categories. Falsified implementations and those that use incorrect protocols still need to be rejected before scanning begins.
 #[test]
 fn builtin_codecs_allow_runtime_providers_but_reject_substitution() {
     let root = tempfile::tempdir().expect("隔离配置根");
@@ -643,7 +643,7 @@ fn builtin_codecs_allow_runtime_providers_but_reject_substitution() {
     assert!(ConfigurationStore::initialize_with_host_types(root.path(), mismatched).is_err());
 }
 
-/// 创建主机只使用非秘密字段，避免把测试数据路径或凭据带入共享环境。
+/// When creating hosts, only non-sensitive fields should be used. Avoid introducing any test data or credentials into the shared environment.
 fn draft(id: HostId, group_id: Option<&str>, address: &str) -> PluginHostDraft {
     PluginHostDraft {
         id: Some(id),
@@ -662,7 +662,7 @@ fn draft(id: HostId, group_id: Option<&str>, address: &str) -> PluginHostDraft {
     }
 }
 
-/// 真实仓储与 Vault 覆盖删除、替换和插件引用声明，防止仅用内存替身漏掉目录投影。
+/// The Real Storage and Vault mechanisms ensure that deletions, replacements, and plugin references are properly handled. This prevents any discrepancies in the directory structure that might occur due to reliance on memory-based proxies alone.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -813,7 +813,7 @@ async fn credential_cleanup_requires_complete_plugin_reference_coverage() {
     }
 }
 
-/// 未知密封回执后原主机可被替换为插件；恢复必须保留插件已经接管的候选引用。
+/// After the unknown sealed receipt is processed, the original host can be replaced with a plugin. It is necessary to retain the candidate references that were managed by the plugin during the recovery process.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -922,7 +922,7 @@ async fn unknown_credential_save_recovery_preserves_reference_in_replacement_plu
     }
 }
 
-/// 本地环境引用属于同一凭据目录，覆盖结果必须包含它以供各类候选清理复用。
+/// Local environment references belong to the same secrets directory. Any overwriting results should include this environment for reuse in various cleanup processes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -967,7 +967,7 @@ async fn credential_reference_coverage_includes_local_environment() {
     }
 }
 
-/// 为环境保存与恢复测试复用稳定主机 ID，避免环境数据以明文写入文件配置。
+/// Use stable host IDs for testing and recovery purposes, to avoid storing environmental data in plain text within file configurations.
 ///
 /// @author kongweiguang
 fn local_environment_draft(id: &HostId, value: &str) -> LocalHostDraft {
@@ -985,7 +985,7 @@ fn local_environment_draft(id: &HostId, value: &str) -> LocalHostDraft {
     }
 }
 
-/// 已确认的插件引用保留密文，但不能使已提交的本地主机事务永久占用恢复门禁。
+/// The confirmed plugin references are kept in ciphertext, but this does not prevent the submitted local host transactions from permanently occupying the recovery gate.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1091,7 +1091,7 @@ async fn local_environment_cleanup_preserves_known_plugin_references() {
     }
 }
 
-/// 未知引用覆盖须保留本地恢复记录；覆盖重新可证明后只清理旧环境并保留当前环境。
+/// For cases where unknown references are overwritten, it is necessary to retain the local recovery records. After the overwriting is verified again, only the old environment will be cleaned up, while the current environment remains intact.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1204,7 +1204,7 @@ async fn local_environment_recovery_waits_for_complete_plugin_coverage() {
     );
 }
 
-/// 扫描和删除之间不得让共享协调器的配置写入穿插，释放后写入与重试按顺序完成。
+/// There should be no interruption in the process of writing the shared coordinator’s configuration between scanning and deletion steps. The write operations after freeing up resources should be performed in a sequential manner, with retries handled accordingly.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1330,7 +1330,7 @@ async fn atomic_cleanup_serializes_configuration_writes() {
     assert!(!vault.contains(&reference).await.expect("无引用后已清理"));
 }
 
-/// 等待指定恢复态的真实 watcher 通知，并过滤同一次文件修改产生的中间事件。
+/// Wait for notifications from the designated “true watcher” regarding the recovery status, and filter out any intermediate events that occurred during the same file modification process.
 async fn wait_for_mode(
     changes: &mut kerminal_application::configuration_changes::ConfigurationChangeSubscription,
     expected: ConfigurationMode,
@@ -1355,7 +1355,7 @@ async fn wait_for_mode(
     .expect("等待 watcher 更新恢复态");
 }
 
-/// 同一 codec 控制保存、读回、外部修改、只读 validator 和恢复门禁。
+/// The same codec is used to control saving, reading back, external modification, read-only validation, and restoring the gate.
 #[tokio::test]
 async fn codec_round_trip_and_watcher_recovery_use_the_shared_catalog() {
     let root = tempfile::tempdir().expect("隔离配置根");
@@ -1441,7 +1441,7 @@ async fn codec_round_trip_and_watcher_recovery_use_the_shared_catalog() {
         .expect("关闭 watcher");
 }
 
-/// 未安装提供方的原文仍参与分组事务，且不能被错误解码或打开。
+/// The original text provided by the provider is still used in group transactions, and cannot be incorrectly decoded or opened.
 #[tokio::test]
 async fn missing_provider_preserves_configuration_through_group_deletion() {
     let root = tempfile::tempdir().expect("隔离配置根");
@@ -1526,7 +1526,7 @@ async fn missing_provider_preserves_configuration_through_group_deletion() {
     );
 }
 
-/// 成功结果必须属于当前提供方并有正版本，身份或版本不匹配不能进入工作区。
+/// The successful results must belong to the current provider and have a positive version. If the identity or version does not match, the workspace cannot be accessed.
 #[tokio::test]
 async fn provider_open_checks_content_identity_and_version() {
     for (content_provider, content_version, accepted) in [
@@ -1568,7 +1568,7 @@ async fn provider_open_checks_content_identity_and_version() {
     }
 }
 
-/// 探测期间修改主机后，提供方的成功或失败都不能作为当前配置的回执。
+/// If the host is modified during the detection process, whether the provider succeeds or fails cannot be considered as a valid response to the request.
 #[tokio::test]
 async fn provider_test_rejects_result_after_configuration_changes() {
     for fail_test in [false, true] {
@@ -1609,7 +1609,7 @@ async fn provider_test_rejects_result_after_configuration_changes() {
     }
 }
 
-/// 运行前取消不调用提供方，运行中取消传入提供方，配置变更使迟到意图失效。
+/// If canceled before execution, the provider will not be called. If canceled during execution, the provider will receive the input. Any changes to the configuration will render the late-intent ineffective.
 #[tokio::test]
 async fn provider_receives_cancellation_and_stale_open_is_rejected() {
     let root = tempfile::tempdir().expect("隔离配置根");
@@ -1686,8 +1686,10 @@ async fn provider_receives_cancellation_and_stale_open_is_rejected() {
     );
 }
 
-/// 纯当前格式守卫下，无格式标记且含插件主机文件的目录无论是否提供 codec 目录都必须进入
-/// 受保护恢复窗口并拒绝自动改写或删除用户原始配置字节。
+/// Under the current format protection mechanism, directories that contain no format markers and
+/// plugin-host files must enter the protected recovery window. Whether or not a codec directory is
+/// provided, these directories will still be subject to protection measures, and any attempts to
+/// automatically overwrite or delete user-defined configuration settings will be rejected.
 #[test]
 fn legacy_migration_uses_the_supplied_codec_catalog() {
     let root = tempfile::tempdir().expect("隔离配置根");

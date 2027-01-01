@@ -1,4 +1,4 @@
-//! 传输恢复仓储使用任务私有目录验证当前格式，不连接 SSH 或访问真实用户数据。
+//! Verifying the current format for task-specific directories used in transmission recovery and storage purposes. No SSH connection is required, nor is access to real-user data necessary.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use kerminal_infrastructure::storage::{StorageCoordinator, StorageLockError};
 use russh::keys::{HashAlg, ssh_key::PublicKey};
 use tokio_util::sync::CancellationToken;
 
-/// 隔离样本模拟继任任务沿用旧 owner；短暂存名绑定原 owner，不从最终文件名推导。
+/// The isolated samples used in the successor task still use the original owner. The temporary naming scheme binds the samples to the original owner, and the final file name is not used for determining the owner.
 /// @author kongweiguang
 fn record(root: &std::path::Path) -> TransferRecoveryRecord {
     let destination = FileEndpoint::Local {
@@ -80,7 +80,7 @@ fn record(root: &std::path::Path) -> TransferRecoveryRecord {
     }
 }
 
-/// 同一 owner 的完整非秘密事实可跨实例读取，实际目标和 stage token 无损保留。
+/// The complete non-secret information about the same owner can be accessed across instances. The actual target and stage token are retained without any loss.
 #[tokio::test]
 async fn recovery_round_trip_preserves_exact_target_and_ownership() {
     let temporary = tempfile::tempdir().expect("isolated fixture");
@@ -125,7 +125,7 @@ async fn recovery_round_trip_preserves_exact_target_and_ownership() {
     }
 }
 
-/// 复制中的断点无需预读完整源；重开仓储仍保留前缀证据，畸形的可选完整摘要继续拒绝。
+/// Breakpoints during replication do not need to read the entire source code in advance. When the warehouse is reopened, the prefix evidence remains intact. However, any potentially incomplete summaries will still be rejected.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -172,7 +172,7 @@ async fn streaming_checkpoint_without_full_digest_round_trips() {
     );
 }
 
-/// 拖出暂存的恢复用途必须跨重启保留，普通记录仍写旧版本供旧版本读取。
+/// The restored data should be kept in a temporary storage mode, and must be retained across restarts. The original records can still be written in the old version, so that the old version can continue to access them.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -214,7 +214,7 @@ async fn drag_staging_purpose_is_durable_and_uses_versioned_format() {
     assert_eq!(after["schemaVersion"], 1);
 }
 
-/// 来源与拖出标记共享版本 3，重开后身份精确一致，旧版本不能伪装携带新字段。
+/// The source and extraction markers share version 3. After reopening, the identities remain accurate. Old versions cannot be manipulated to include new fields.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -259,7 +259,7 @@ async fn scoped_origins_round_trip_and_reject_downgraded_documents() {
     }
 }
 
-/// 损坏或未来文档不能用空默认值覆盖，保存失败后逐字保留旧材料。
+/// Damaged or outdated documents cannot be overwritten with empty default values. Any attempts to save such documents will fail, and the old data will be retained exactly as it was.
 #[tokio::test]
 async fn corrupt_document_blocks_writes_without_overwriting_evidence() {
     let temporary = tempfile::tempdir().expect("isolated fixture");
@@ -287,7 +287,7 @@ async fn corrupt_document_blocks_writes_without_overwriting_evidence() {
     );
 }
 
-/// 已取消用例不创建存储目录或恢复文件，避免关闭后的迟到任务产生新写入。
+/// Canceled use cases will not create storage directories or restore files, to avoid new writes for late tasks after the process is stopped.
 #[tokio::test]
 async fn cancelled_recovery_read_has_no_storage_side_effects() {
     let temporary = tempfile::tempdir().expect("isolated fixture");
@@ -299,7 +299,7 @@ async fn cancelled_recovery_read_has_no_storage_side_effects() {
     assert!(!root.exists());
 }
 
-/// 冷归档保存完整事实；普通更新、删除和重复归档都不能覆盖或擦除核对与 ownership 证据。
+/// Cold archiving preserves all relevant facts; normal updates, deletions, and duplicate archiving cannot cover or erase any evidence related to verification and ownership information.
 /// @author kongweiguang
 #[tokio::test]
 async fn archived_recovery_keeps_checkpoint_and_cleanup_ownership() {
@@ -347,7 +347,7 @@ async fn archived_recovery_keeps_checkpoint_and_cleanup_ownership() {
     );
 }
 
-/// 真实根锁冲突必须保留 typed source；调用方显式重读后恢复，不做忙等或写重试。
+/// In cases of real root lock conflicts, it is necessary to retain the typed source code. After the caller explicitly rereads the data, the conflict is resolved, without any need for waiting or retrying operations.
 /// @author kongweiguang
 #[tokio::test]
 async fn recovery_list_preserves_storage_lock_source_for_explicit_retry() {
@@ -380,8 +380,11 @@ async fn recovery_list_preserves_storage_lock_source_for_explicit_retry() {
     assert!(!root.join("data/transfer-recovery.json").exists());
 }
 
-/// 并发恢复读取与主机信任读取必须在共享根锁下排队，而非被误判为另一个进程的活锁。
-/// 预热阻塞池后先持有同一 coordinator 的锁，再观察两项异步读取保持等待；释放后均应成功。
+/// Concurrent recovery operations and read operations that require host trust must be queued under
+/// the shared root lock. They should not be misdiagnosed as livelock caused by another process.
+/// After preheating the blocking pool, attempt to acquire the lock for the same coordinator. Then
+/// observe whether both asynchronous read operations remain waiting in the queue; if both are
+/// released successfully, then everything is fine.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -436,7 +439,7 @@ async fn recovery_and_known_hosts_serialize_on_the_shared_process_coordinator() 
     assert!(!root.join("data/transfer-recovery.json").exists());
 }
 
-/// 旧版本把归档留在 active；读取必须无副作用且可见，明确写操作才先存冷档再释放槽位。
+/// In the old version, archives were kept in the active state. Reading operations had to be painless and visible. Only when a write operation was performed did the archive need to be stored in a cold state before the corresponding slot could be released.
 /// @author kongweiguang
 #[tokio::test]
 async fn legacy_archives_are_visible_read_only_then_migrate_before_upsert() {
@@ -504,7 +507,7 @@ async fn legacy_archives_are_visible_read_only_then_migrate_before_upsert() {
     );
 }
 
-/// 模拟冷档已提交但 active 移除前中断；相同双份可幂等收敛，矛盾双份必须保留并报错。
+/// The simulated cold standby has been submitted, but the interruption was removed before it became active. The same double copies can converge idempotently, while contradictory double copies must be retained and an error will be reported.
 /// @author kongweiguang
 #[tokio::test]
 async fn archive_duplicate_copy_is_idempotent_but_conflicting_facts_are_rejected() {
@@ -598,7 +601,7 @@ async fn archive_duplicate_copy_is_idempotent_but_conflicting_facts_are_rejected
     );
 }
 
-/// active 真实达到 5000 条后归档一项即可重新入队；冷历史不占原文档的计数和字节预算。
+/// Once the number of active items reaches 5000, they can be archived and re-added to the queue. Cold historical data does not affect the original document’s count or byte budget.
 /// @author kongweiguang
 #[tokio::test]
 async fn archiving_releases_a_slot_at_the_actual_active_capacity_limit() {
@@ -666,7 +669,7 @@ async fn archiving_releases_a_slot_at_the_actual_active_capacity_limit() {
     );
 }
 
-/// 分页只解析本页档案；其它页损坏不会被预先全量加载，访问该页时必须明确失败而非跳过。
+/// Paging only parses the files on this page. Pages with errors will not be loaded in full beforehand. When accessing such pages, it’s necessary to specify that the request failed, rather than having it skipped automatically.
 /// @author kongweiguang
 #[tokio::test]
 async fn archive_pages_are_bounded_and_corruption_is_not_silently_skipped() {
@@ -737,7 +740,7 @@ async fn archive_pages_are_bounded_and_corruption_is_not_silently_skipped() {
     );
 }
 
-/// 旧任意 ID 仅进入内容，磁盘使用固定键；错误文件名与内容 ID 的组合不能被当作可信冷档。
+/// The old arbitrary ID is only used for accessing content. Disk usage is fixed. A combination of the incorrect file name and content ID cannot be considered valid for storing data.
 /// @author kongweiguang
 #[tokio::test]
 async fn archive_file_keys_are_safe_and_must_match_the_original_identity() {
@@ -781,7 +784,7 @@ async fn archive_file_keys_are_safe_and_must_match_the_original_identity() {
     );
 }
 
-/// 取消发生在提交前不得创建冷档或删除 active；未知目录项不能因形似内部暂存名被吞掉。
+/// Canceling should not occur before submission; no cold files should be created or active items deleted. Unknown directory items cannot be overwritten due to similarities with internal temporary filenames.
 /// @author kongweiguang
 #[tokio::test]
 async fn archive_cancellation_and_unrecognized_entries_preserve_evidence() {
@@ -834,7 +837,7 @@ async fn archive_cancellation_and_unrecognized_entries_preserve_evidence() {
     );
 }
 
-/// 不相关目标、伪 owner 和跨目录断点不能作为有效恢复材料写入，失败不创建新文档。
+/// Unrelated targets, fake owners, and cross-directory breakpoints cannot be used as valid recovery items. In such cases, no new document will be created due to failure.
 /// @author kongweiguang
 #[tokio::test]
 async fn invalid_recovery_scope_and_staging_identity_are_rejected() {
@@ -879,7 +882,7 @@ async fn invalid_recovery_scope_and_staging_identity_are_rejected() {
     );
 }
 
-/// 目录合并允许根内子项，但不能把名字相似的旁系目录或含 .. 的路径当成后代。
+/// Directory merging allows for the inclusion of subdirectories within the root directory. However, directories with similar names, or those containing paths like “..”, cannot be considered as descendants of the root directory.
 /// @author kongweiguang
 #[tokio::test]
 async fn directory_recovery_accepts_children_without_expanding_root_scope() {

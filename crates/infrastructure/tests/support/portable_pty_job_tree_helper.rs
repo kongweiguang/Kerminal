@@ -1,4 +1,4 @@
-//! 由 `portable_pty_job_list` 在测试临时目录编译并启动的 Windows 子进程探针。
+//! The Windows sub-process probe, compiled and launched in the test temporary directory by `portable_pty_job_list`.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use std::process::Command;
 use std::thread;
 use std::time::Duration;
 
-/// 先派生一个立即常驻的孙进程，再用文件发布 PID，稳定暴露 spawn 后加入 Job 的竞态窗口。
+/// First, create a thread process that remains active immediately. Then, use files to publish the PID, and systematically expose the race condition that occurs after spawning the Job.
 ///
 /// @author kongweiguang
 fn main() {
@@ -19,7 +19,7 @@ fn main() {
     }
 }
 
-/// 根据阶段参数运行根进程或常驻孙进程；两者都必须由同一个 Job Object 收回。
+/// Run the root process or persistent descendant processes based on the phase parameters. Both must be managed by the same Job Object.
 ///
 /// @author kongweiguang
 fn run() -> io::Result<()> {

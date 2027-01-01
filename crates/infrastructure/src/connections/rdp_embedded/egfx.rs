@@ -1,4 +1,4 @@
-//! EGFX 动态通道及逐个逻辑帧提取上游合成结果。
+//! EGFX dynamically processes channels and extracts upstream synthesis results frame by frame.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use ironrdp_egfx::{
 use ironrdp_graphics::zgfx;
 use ironrdp_pdu::{PduError, PduResult, decode_err, pdu_other_err};
 
-// 单个网络消息可能包含多个完整帧；限制尚未交给 actor 的像素，避免远端放大内存。
+// A single network message may contain multiple complete frames. This helps to limit the number of pixels that remain unprocessed by the actor, thereby avoiding excessive memory usage from the remote side.
 const MAX_PENDING_BYTES: usize = 256 * 1024 * 1024;
 const MAX_PENDING_FRAMES: usize = 4096;
 const HEADER_SIZE: usize = 8;
@@ -33,8 +33,10 @@ pub(super) struct DecoderState {
 
 pub(super) type SharedDecoder = Arc<Mutex<DecoderState>>;
 
-/// 同一连接复用解码器状态，通道关闭后仍能识别先前的解码失败。
-/// 非 Windows 下由 `#[path]` 集成测试 `rdp_embedded_egfx` 直接调用，`lib --test` 目标不引用。
+/// The state of the decoder is reused across different channels. Even after the channel is closed,
+/// previous decoding failures can still be identified. In non-Windows environments, this is
+/// integrated by `#[path]` and tested directly by `rdp_embedded_egfx`; `lib --test` targets are not
+/// referenced.
 ///
 /// @author kongweiguang
 #[cfg(any(windows, test))]
@@ -46,7 +48,7 @@ pub(super) fn share_decoder(decoder: Box<dyn H264Decoder>) -> SharedDecoder {
     }))
 }
 
-/// 有序保留输出重置和每个 EndFrame，避免同一 DVC 消息中的相邻帧混在一起。
+/// It’s important to maintain a proper order when resetting the output and handling each EndFrame. This ensures that adjacent frames from the same DVC message aren’t mixed together.
 pub(super) enum GraphicsEvent {
     Reset { width: u32, height: u32 },
     Frame { updates: Vec<OutputUpdate> },
@@ -60,22 +62,22 @@ enum Signal {
 struct Handler(mpsc::Sender<Signal>);
 
 impl GraphicsPipelineHandler for Handler {
-    /// 把重置与帧完成按协议顺序交给通道适配器；实际尺寸发布推迟到完整首帧。
+    /// Resets and frame completion are handed over to the channel adapter in accordance with the protocol sequence; the actual size release is postponed until the complete first frame is received.
     fn on_reset_graphics(&mut self, width: u32, height: u32) {
         let _ = self.0.send(Signal::Reset(width, height));
     }
 
-    /// 回调发生时合成器已提交，但仍由客户端持有；适配器在当前 PDU 返回后提取。
+    /// When the callback occurs, the synthesizer has already submitted the data, but it is still held by the client. The adapter will retrieve this data after the current PDU is returned.
     fn on_frame_complete(&mut self, _frame_id: u32) {
         let _ = self.0.send(Signal::Frame);
     }
 }
 
-/// 通道关闭再打开时复用已初始化的系统解码器，避免在 Tokio 线程上重新等待 COM 启动。
+/// When the channel is closed and then reopened, the initialized system decoder is reused, avoiding the need to wait for COM to start on the Tokio thread.
 struct DecoderLease(SharedDecoder);
 
 impl H264Decoder for DecoderLease {
-    /// 解码器由当前会话独占；锁中毒时显式返回解码失败。
+    /// The decoder is exclusive to the current session. When lock poisoning occurs, a failure to decode will be explicitly reported.
     fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
         let mut state = self
             .0
@@ -89,7 +91,7 @@ impl H264Decoder for DecoderLease {
         result
     }
 
-    /// AVC444 需要实际 YUV 平面，不能将 RGBA 输出误报为支持双视图合成。
+    /// AVC444 requires actual YUV data. It is not possible to falsely report that the RGBA format supports dual-view synthesis.
     fn decode_yuv420(&mut self, data: &[u8]) -> DecoderResult<Yuv420Frame> {
         let mut state = self
             .0
@@ -103,21 +105,21 @@ impl H264Decoder for DecoderLease {
         result
     }
 
-    /// 以底层解码器的真实能力决定是否向服务器通告 AVC444。
+    /// It depends on the actual capabilities of the underlying decoder to decide whether to notify the server about AVC444 or not.
     fn supports_yuv420(&self) -> bool {
         self.0
             .lock()
             .is_ok_and(|state| state.usable && state.decoder.supports_yuv420())
     }
 
-    /// 解码器出错后重新打开通道时禁止继续通告已失效的 AVC 能力。
+    /// When the decoder encounters an error and the channel is reopened, it is prohibited from continuing to announce the invalid AVC capabilities.
     fn wait_until_ready(&mut self) -> bool {
         self.0
             .lock()
             .is_ok_and(|mut state| state.usable && state.decoder.wait_until_ready())
     }
 
-    /// 重置仅作用于本会话的解码器，防止新流引用旧通道的 H.264 状态。
+    /// The reset only applies to the decoder in this session, to prevent new streams from referencing the old channel’s H.264 state.
     fn reset(&mut self) {
         match self.0.lock() {
             Ok(mut state) if state.usable => state.decoder.reset(),
@@ -127,7 +129,7 @@ impl H264Decoder for DecoderLease {
     }
 }
 
-/// 初始化句柄归会话所有；握手取消后仍须等待阻塞任务结束，不能提前宣称已回收。
+/// The initialized handle is owned by the session. Even after the handshake is canceled, it is still necessary to wait for the blocking task to finish. It cannot be declared as reclaimed in advance.
 #[derive(Default)]
 pub(super) struct DecoderInitialization {
     #[cfg(windows)]
@@ -137,7 +139,7 @@ pub(super) struct DecoderInitialization {
 }
 
 impl DecoderInitialization {
-    /// 系统解码器自行管理 COM/MF 线程，耗时初始化不占用 Tokio 工作线程。
+    /// The system decoder automatically manages COM/MF threads. The time required for initialization does not involve any resources from Tokio’s worker threads.
     #[cfg(windows)]
     pub(super) fn start(&mut self) {
         use ironrdp_egfx_native::{MediaFoundationH264Decoder, YuvMatrix};
@@ -146,11 +148,11 @@ impl DecoderInitialization {
         }));
     }
 
-    /// 非 Windows 不创建系统线程，允许上游只通告不需要 AVC 的能力。
+    /// In non-Windows environments, no system threads are created, allowing upstream components to only notify about those capabilities that do not require AVC.
     #[cfg(not(windows))]
     pub(super) fn start(&mut self) {}
 
-    /// JoinHandle 通过可取消的借用等待；取消后句柄仍可由会话清理阶段等待。
+    /// The JoinHandle waits for the borrow to be canceled; even after cancellation, the handle can still be waited for during the session cleanup phase.
     #[cfg(windows)]
     pub(super) async fn finish(&mut self) -> Option<SharedDecoder> {
         let result = self.task.as_mut()?.await;
@@ -168,17 +170,19 @@ impl DecoderInitialization {
         }
     }
 
-    /// 非 Windows 无需等待平台资源。
+    /// For systems that aren’t based on Windows operating systems, there’s no need to wait for platform resources to be available.
     #[cfg(not(windows))]
     pub(super) async fn finish(&mut self) -> Option<SharedDecoder> {
         None
     }
 }
 
-/// 保留上游 ZGFX 历史，并在每个 EndFrame/ResetGraphics 后提取结果。
+/// Retain the history of ZGFX operations, and extract the results after each EndFrame/ResetGraphics operation.
 ///
-/// 上游一次 process 会吞下多个 PDU，而 drain_output 不包含帧边界；因此先用同版本
-/// ZGFX 解压并按合法 PDU 长度切组，再以未压缩 ZGFX 包交给原客户端逐组处理。
+/// In the upstream process, multiple PDUs are combined into a single packet. Since the drain_output
+/// does not include frame boundaries, it is necessary to decompress the data using the same version
+/// of ZGFX, and then split the data into packets of the correct length. Finally, the uncompressed
+/// ZGFX packets are sent back to the original client for processing.
 pub(super) struct GraphicsChannel {
     client: GraphicsPipelineClient,
     decoder: Option<SharedDecoder>,
@@ -190,7 +194,7 @@ pub(super) struct GraphicsChannel {
 }
 
 impl GraphicsChannel {
-    /// 每次通道重建都使用新合成器和压缩历史，解码器仅复用同一会话的系统资源。
+    /// Each time the channel is recreated, a new synthesizer and compression history are used. The decoder only reuses the system resources from the same session.
     pub(super) fn new(decoder: Option<SharedDecoder>) -> Self {
         let (sender, signals) = mpsc::channel();
         let lease = decoder
@@ -207,23 +211,23 @@ impl GraphicsChannel {
         }
     }
 
-    /// 只有服务端完成图形能力协商后才停用旧位图流的提交。
+    /// The submission of the old bitmap stream will only be stopped after the server has completed the negotiation regarding graphics capabilities.
     pub(super) fn is_active(&self) -> bool {
         self.client.is_active()
     }
 
-    /// actor 在发送协议回复后一次取走已完成帧，避免跨网络包持有旧画面。
+    /// After sending a protocol response, the actor retrieves only those frames that have been processed, thereby avoiding the need to retain outdated images across different network segments.
     pub(super) fn take_events(&mut self) -> VecDeque<GraphicsEvent> {
         self.pending_bytes = 0;
         std::mem::take(&mut self.pending)
     }
 
-    /// 已完成帧先回写确认并交付；同消息后续失败再由 actor 终止连接。
+    /// The frame has been successfully written back and delivered. If the operation fails later, the actor will terminate the connection.
     pub(super) fn take_error(&mut self) -> Option<PduError> {
         self.deferred_error.take()
     }
 
-    /// 帧边界之前不能静默跳过未配置的 AVC 解码器，否则空画面会冒充成功帧。
+    /// Do not silently skip unconfigured AVC decoders before the frame boundaries. Otherwise, empty frames will be treated as valid frames.
     fn validate_codec(&self, pdu: &[u8]) -> PduResult<()> {
         let codec = pdu
             .get(10..12)
@@ -254,7 +258,7 @@ impl GraphicsChannel {
         }
     }
 
-    /// 当前消息已有完整帧时保留其回执与输出，随后再传播后一帧的失败。
+    /// When the current message contains a complete frame, both the receipt and output of that frame are retained. Only in case the next frame fails will the failure be reported.
     fn defer_failure(
         &mut self,
         responses: Vec<DvcMessage>,
@@ -268,13 +272,13 @@ impl GraphicsChannel {
         }
     }
 
-    /// 逐组交付协议数据并立即取走对应帧；回调与输出队列始终按同一顺序。
+    /// Deliver protocol data group by group, and immediately retrieve the corresponding frames. The callbacks and output queues always follow the same order.
     fn process_group(&mut self, channel_id: u32, bytes: &[u8]) -> PduResult<Vec<DvcMessage>> {
         let dropped = self.client.dropped_updates();
         let responses = self
             .client
             .process(channel_id, &zgfx::wrap_uncompressed(bytes))?;
-        // 上游遇到解码错误会跳过区域；禁止把不完整画面伪装成成功帧。
+        // If a decoding error occurs upstream, the corresponding area will be skipped. It is also prohibited to disguise incomplete frames as valid frames.
         if self.client.dropped_updates() != dropped {
             return Err(pdu_other_err!("EGFX surface decoding failed"));
         }
@@ -311,17 +315,17 @@ impl GraphicsChannel {
 impl_as_any!(GraphicsChannel);
 
 impl DvcProcessor for GraphicsChannel {
-    /// 沿用上游通道名，服务端和 Drdynvc 无需感知帧边界适配器。
+    /// Continue using the same name for the upstream channel. The server and Drdynvc do not need to be aware of the frame boundary adapter.
     fn channel_name(&self) -> &str {
         CHANNEL_NAME
     }
 
-    /// 让上游按真实 H.264/YUV 能力生成能力通告。
+    /// Let the upstream party generate capacity reports based on their actual H.264/YUV processing capabilities.
     fn start(&mut self, channel_id: u32) -> PduResult<Vec<DvcMessage>> {
         self.client.start(channel_id)
     }
 
-    /// 逐帧校验并处理，后续坏帧不能吞掉已经完成的帧及其确认。
+    /// Check each frame individually and process them properly. Any subsequent corrupted frames should not be allowed to overwrite the completed frames and their corresponding acknowledgments.
     fn process(&mut self, channel_id: u32, payload: &[u8]) -> PduResult<Vec<DvcMessage>> {
         let mut data = Vec::new();
         self.decompressor
@@ -373,7 +377,7 @@ impl DvcProcessor for GraphicsChannel {
         Ok(responses)
     }
 
-    /// 上游关闭时结束旧图形流；工厂会为服务端重开通道创建新的处理器。
+    /// When the upstream is closed, the old graphic stream ends; the factory will create a new processor to reopen the channel for the server.
     fn close(&mut self, channel_id: u32) {
         self.client.close(channel_id);
     }

@@ -1,4 +1,4 @@
-//! 远程连接基础设施适配器。
+//! Remote connection to the infrastructure adapter.
 //!
 //! @author kongweiguang
 

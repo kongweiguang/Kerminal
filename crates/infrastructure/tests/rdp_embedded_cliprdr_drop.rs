@@ -1,4 +1,4 @@
-//! RDP 拖放格式确认、超时与输入顺序测试。
+//! RDP drag-and-drop format confirmation, timeout, and input order testing.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_infrastructure::connections::rdp_embedded::cliprdr_drop::{
     ClipboardDropTracker, DropAcknowledgement,
 };
 
-/// 较早的普通通告 ACK 不能触发拖放，匹配 ACK 后才精确发出鼠标和 Ctrl+V。
+/// Earlier general notifications cannot trigger drag-and-drop operations. Only after matching the notification do mouse movement and the use of Ctrl+V become possible.
 #[test]
 fn rdp_cliprdr_drop_waits_for_matching_ack_and_clicks_target() {
     let now = Instant::now();
@@ -65,7 +65,7 @@ fn rdp_cliprdr_drop_waits_for_matching_ack_and_clicks_target() {
     );
 }
 
-/// 拒绝、超时、取消和旧代次的 ACK 均不能产生粘贴动作。
+/// Rejection, timeout, cancellation, and ACKs from older generations cannot trigger the paste action.
 #[test]
 fn rdp_cliprdr_drop_rejection_timeout_and_stale_ack_are_safe() {
     let now = Instant::now();

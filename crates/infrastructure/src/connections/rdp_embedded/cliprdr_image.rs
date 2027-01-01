@@ -1,4 +1,4 @@
-//! RDP 图片内容的有界转换与像素摘要。
+//! RDP allows for bounded transformations of image content, as well as pixel summarization.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::platform::rdp_clipboard::image::{decode_png, dib_to_png, png_to_dib};
 
-/// 缓存两种协议格式及像素摘要，使 DIB 转码后的回声仍可被识别。
+/// Caches both protocol formats and pixel summaries, ensuring that the Echo image after transcoding as a DIB format can still be recognized.
 #[derive(Clone)]
 pub struct ClipboardImage {
     pub png: Arc<[u8]>,
@@ -18,7 +18,7 @@ pub struct ClipboardImage {
 }
 
 impl ClipboardImage {
-    /// 在阻塞线程预先验证图片，网络回调只复制已准备好的有界载荷。
+    /// The blocking thread performs pre-validation on images. The network callback only copies the bounded payloads that have been prepared.
     pub fn from_png(png: Arc<[u8]>) -> AppResult<Self> {
         let image = decode_png(&png)?;
         let mut digest = Sha256::new();
@@ -30,7 +30,7 @@ impl ClipboardImage {
         Ok(Self { png, dib, hash })
     }
 
-    /// 将远端 DIB 转为 PNG 后使用相同像素摘要，避免编码差异导致循环回写。
+    /// Convert the remote DIB files to PNG format. Use the same pixel description for both formats, to avoid any issues caused by differences in encoding methods, which could lead to unnecessary re-writes.
     pub fn from_dib(dib: &[u8]) -> AppResult<Self> {
         Self::from_png(Arc::from(dib_to_png(dib)?))
     }

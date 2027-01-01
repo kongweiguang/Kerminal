@@ -1,4 +1,4 @@
-//! Shell integration 协议状态机、命令块追踪与受管命令编码。
+//! Shell integration protocol state machine, command block tracking, and managed command encoding.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use super::*;
 pub(super) struct ShellIntegrationState {
     pub(super) observed: bool,
     pub(super) prompt_started: bool,
-    // 与可被写入主动关闭的 prompt_ready 分开，标记本 epoch 的首次 B 已被消费。
+    // This flag indicates that the first instance of B has been consumed during this epoch, unlike the prompt_ready field, which can be updated after the process terminates.
     pub(super) prompt_end_observed: bool,
     pub(super) prompt_ready: bool,
     pub(super) prompt_line_dirty: bool,
@@ -32,7 +32,7 @@ pub(super) struct ShellIntegrationState {
     pub(super) host_command_started: Option<Instant>,
 }
 
-/// 将应用块映射到当前 TerminalEngine 的不透明转录 ID；不向业务 DTO 暴露 engine 句柄。
+/// Maps application blocks to opaque transcript IDs of the current TerminalEngine; never exposes engine handles to business DTOs.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
@@ -41,7 +41,7 @@ pub(super) enum CommandBlockCapture {
     Evicted,
 }
 
-/// 一次已校验但尚未完成 transport 写入的输入意图；仅完整送入的一字节 Enter 可跨 OSC 边界等待原 flush。
+/// An input intent that is validated but not yet fully written to the transport; only a completely delivered one-byte Enter may wait across OSC boundaries for the original flush.
 ///
 /// @author kongweiguang
 pub(super) struct PendingTerminalInputWrite {
@@ -57,7 +57,7 @@ pub(super) struct PendingTerminalInputWrite {
     pub(super) prompt_ended_after_command: bool,
 }
 
-/// 仅供建议追加的零字节取消使用；不得据此回退输入代数或恢复旧候选。
+/// It is only for the purpose of canceling additional zero bytes as a suggestion; it should not be used to revert the input algebraic structure or restore old candidates.
 ///
 /// @author kongweiguang
 pub(super) struct UnwrittenSuggestionRecovery {
@@ -67,7 +67,7 @@ pub(super) struct UnwrittenSuggestionRecovery {
     pub(super) prompt_line_dirty: bool,
 }
 
-/// 只暂存一条与 UI generation 对齐的正文，等 writer flush 和真实 OSC C 两项证据都到齐。
+/// Stages only one body aligned with the UI generation, waiting until both the writer flush and the real OSC C evidence arrive.
 ///
 /// @author kongweiguang
 pub(super) struct PendingCommandBlockSubmission {
@@ -80,14 +80,14 @@ pub(super) struct PendingCommandBlockSubmission {
 }
 
 impl ShellIntegrationState {
-    /// 单调推进命令块版本，使合并订阅丢事件后仍可通过快照发现变化。
+    /// The monotonous progress command block version allows for detecting changes after merging subscriptions and losing events.
     ///
     /// @author kongweiguang
     pub(super) fn bump_command_block_revision(&mut self) {
         self.command_block_revision = self.command_block_revision.wrapping_add(1);
     }
 
-    /// 只终结当前真实 OSC C 对应的 Running 块；查找与状态校验均成功后才推进 revision，不推测退出码。
+    /// Only terminates the Running block corresponding to the current real OSC C; revision advances only after lookup and state validation succeed, never speculating exit codes.
     ///
     /// @author kongweiguang
     pub(super) fn mark_active_command_unknown(
@@ -107,7 +107,7 @@ impl ShellIntegrationState {
         false
     }
 
-    /// 生命周期退出时丢弃尚未关联的正文候选，并将无 D 证明的 Running 块转成 Unknown。
+    /// When the lifecycle ends, any unfinished text candidates will be discarded. Additionally, those Running blocks that lack D-proofing will be marked as Unknown.
     ///
     /// @author kongweiguang
     pub(super) fn end_command_tracking(&mut self, reason: CommandBlockUnknownReason) -> bool {
@@ -116,7 +116,7 @@ impl ShellIntegrationState {
         self.mark_active_command_unknown(reason)
     }
 
-    /// 重连时清除旧 prompt projection，保留递增计数并推进 generation，拒绝旧 UI 结果。
+    /// When reconnecting, clear the old prompt projections. Keep the incremental count and continue with the generation process. Reject the old UI results.
     ///
     /// @author kongweiguang
     pub(super) fn reset_for_reconnect(&mut self) {
@@ -146,7 +146,7 @@ impl ShellIntegrationState {
         self.next_command_block_ordinal = next_command_block_ordinal;
     }
 
-    /// OSC C 是唯一命令块起点；只关联同一 prompt/input generation 的 UI 候选正文。
+    /// OSC C is the only command block starting point; it only relates to those UI candidates that share the same prompt/input generation mechanism.
     ///
     /// @author kongweiguang
     pub(super) fn begin_command_block(&mut self) -> Option<CommandBlockId> {
@@ -204,7 +204,7 @@ impl ShellIntegrationState {
         associated_id
     }
 
-    /// OSC D 只更新当前未结束的 C 块，退出码缺失时保留 Finished(None) 而非伪造成功。
+    /// OSC D only updates the C blocks that are not yet completed. When the exit code is missing, it retains the value “Finished(None)” instead of pretending to indicate success.
     ///
     /// @author kongweiguang
     pub(super) fn finish_command_block(&mut self, exit_code: Option<i32>) {
@@ -224,7 +224,7 @@ impl ShellIntegrationState {
         }
     }
 
-    /// 仅保留最近固定数量的失效 block ID，使迟到 UI 查询明确看到 Evicted 而非空成功。
+    /// Only a fixed number of invalid block IDs are retained. This ensures that the UI displays “Evicted” for those blocks that have been evicted, rather than showing “Success” for all blocks.
     ///
     /// @author kongweiguang
     pub(super) fn remember_evicted_command_block(&mut self, id: CommandBlockId) {
@@ -237,7 +237,7 @@ impl ShellIntegrationState {
     }
 }
 
-/// 当前租期的 ID 与取消原因只在 manager 内部绑定，不从用户命令字符串推断相关性。
+/// The ID of the current rental period and the reason for cancellation are only bound within the manager’s internal system. The correlation is not inferred from the user’s command string.
 pub(super) struct ActiveShellCommand {
     pub(super) command_id: String,
     pub(super) cancellation: CancellationToken,
@@ -246,7 +246,7 @@ pub(super) struct ActiveShellCommand {
     pub(super) started: bool,
 }
 
-/// 广播事件携带 monotonic per-session 序列和仅由活跃租期产生的 request ID 关联。
+/// Broadcast events are associated with a monotonic sequence per session, along with a request ID that is unique to the active period of time during which the event occurred.
 #[derive(Clone, Debug)]
 pub(super) struct ShellRuntimeEvent {
     pub(super) sequence: u64,
@@ -254,14 +254,14 @@ pub(super) struct ShellRuntimeEvent {
     pub(super) command_id: Option<String>,
 }
 
-/// 异步任务被取消或 future 被 drop 时中断当前 lease，防止遗留的成功关联状态。
+/// When an asynchronous task is canceled or the future is dropped, the current lease is interrupted to prevent any remaining successfully associated states from being left behind.
 pub(super) struct CancelShellCommandOnDrop {
     pub(super) cancellation: CancellationToken,
     pub(super) armed: bool,
 }
 
 impl CancelShellCommandOnDrop {
-    /// 正常完成且已清理 active marker 后解除 drop 取消。
+    /// After the normal completion and the active markers are cleared, the drop cancellation is lifted.
     ///
     /// @author kongweiguang
     pub(super) fn disarm(&mut self) {
@@ -270,7 +270,7 @@ impl CancelShellCommandOnDrop {
 }
 
 impl Drop for CancelShellCommandOnDrop {
-    /// future 被 runtime 丢弃时通知等待逻辑，不把仍运行的命令伪装为完成。
+    /// When the `future` is discarded by the runtime, a notification is sent to the waiting logic. Any still-running commands are not disguised as having been completed.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -280,8 +280,8 @@ impl Drop for CancelShellCommandOnDrop {
     }
 }
 
-/// 按引擎提供的有序事件推进 OSC 状态与转录关联；flush ticket 与 capture 仍只归属原命令和 generation。
-/// 同一 A 后重复 B 只是 Readline 重绘，须在取消输入和发布事件前忽略；真实新 A 仍推进 epoch。
+/// Advances OSC state and transcript association in the ordered event sequence provided by the engine; the flush ticket and capture still belong only to the original command and generation.
+/// A repeated B after the same A is just a Readline repaint and must be ignored before input cancellation and event publication; a genuinely new A still advances the epoch.
 ///
 /// @author kongweiguang
 pub(super) async fn apply_terminal_output_events(
@@ -309,7 +309,7 @@ pub(super) async fn apply_terminal_output_events(
         {
             continue;
         }
-        // 只让完整写入的一字节 Enter 对应的同一命令块 C→D→A→B 保留原 flush ticket。
+        // Only the byte that was completely written to is considered. The same command block corresponding to this byte (C→D→A→B) remains with its original flush ticket.
         let keep_command_write = pending_command_write_accepts_marker(&shell, marker);
         let cancelled_input = shell.pending_input_write.as_ref().is_some_and(|pending| {
             if keep_command_write {
@@ -427,7 +427,7 @@ pub(super) async fn apply_terminal_output_events(
             }
         };
         if cancelled_input {
-            // 前缀可能已到达 PTY，因此保守地让新 prompt 重新确认输入状态。
+            // It is possible that the prefix has already reached PTY. Therefore, it’s safer to let the new prompt confirm the input status again.
             shell.external_input_since_prompt = true;
             shell.ui_input_projection_valid = false;
             shell.prompt_line_dirty = true;
@@ -441,7 +441,7 @@ pub(super) async fn apply_terminal_output_events(
     }
 }
 
-/// 只保留匹配同一单字节 Enter 与命令块的 flush ticket，拒绝跨 prompt 或无正文候选的输入。
+/// Keeps only flush tickets matching the same single-byte Enter plus command block, rejecting inputs that cross prompts or have no body candidate.
 ///
 /// @author kongweiguang
 pub(super) fn pending_command_write_accepts_marker(
@@ -505,7 +505,7 @@ pub(super) fn pending_command_write_accepts_marker(
     }
 }
 
-/// 同锁读取生命周期与输入上下文，保留重连代次和会话状态之间的一致性。
+/// The read lifecycle of the same lock is synchronized with the input context, maintaining consistency between the reconnect generation and session state.
 ///
 /// @author kongweiguang
 pub(super) async fn terminal_command_context_for(
@@ -527,7 +527,7 @@ pub(super) async fn terminal_command_context_for(
     )
 }
 
-/// 从 reader 与 UI 写入共用的短锁快照构造可验证上下文，不读取终端文本。
+/// The context can be verified from the short lock snapshots shared between the reader and the UI, without reading terminal text.
 ///
 /// @author kongweiguang
 pub(super) fn terminal_command_context_from_state(
@@ -604,11 +604,11 @@ pub(super) enum ShellInputOrigin {
     External,
 }
 
-/// 递增共享输入代数并保留 workflow 空行约束；raw MCP/Agent 输入使 UI 建议上下文失效。
+/// Increase the algebraic complexity of shared inputs, while maintaining the constraint regarding empty lines in the workflow. The raw MCP/Agent inputs will make the UI suggestions ineffective.
 ///
 /// @author kongweiguang
 pub(super) fn mark_shell_input(shell: &mut ShellIntegrationState, origin: ShellInputOrigin) -> u64 {
-    // 任意后续输入会改变候选正文与 PTY wire 顺序的对应关系；专用 UI submit 会在此后重新登记。
+    // Any subsequent inputs will change the order of the candidate text and the PTY wire connections. The dedicated UI submission function will re-register these changes afterward.
     shell.pending_command_submission = None;
     shell.input_generation = shell.input_generation.wrapping_add(1);
     if shell.prompt_started || shell.prompt_ready {
@@ -631,7 +631,7 @@ pub(super) fn mark_shell_input(shell: &mut ShellIntegrationState, origin: ShellI
     shell.input_generation
 }
 
-/// 只识别终端输入事件本身携带的提交字符，不从回显或屏幕内容推断用户是否执行命令。
+/// It only recognizes the submission characters carried by the terminal input events. It does not rely on the output or screen content to determine whether the user has actually executed any commands.
 ///
 /// @author kongweiguang
 pub(super) fn input_submits_prompt(event: &TerminalInputEvent) -> bool {
@@ -650,7 +650,7 @@ pub(super) fn input_submits_prompt(event: &TerminalInputEvent) -> bool {
     }
 }
 
-/// 在关闭、重连或用户抢占输入时取消活跃命令租期，并记录导致结果未知的原因。
+/// Cancel the active command lease when it is closed, reconnection occurs, or the user preempts the input, and record the reasons that lead to unknown results.
 ///
 /// @author kongweiguang
 pub(super) async fn interrupt_active_shell_command(session: &ManagedSession, reason: u8) {
@@ -661,7 +661,7 @@ pub(super) async fn interrupt_active_shell_command(session: &ManagedSession, rea
     }
 }
 
-/// 只移除匹配的请求 ID，避免较晚结束的旧 caller 清掉后续租期。
+/// Only the matching request IDs are removed, to prevent older calls from affecting subsequent rental periods.
 ///
 /// @author kongweiguang
 pub(super) async fn clear_active_shell_command(session: &ManagedSession, command_id: &str) {
@@ -675,7 +675,7 @@ pub(super) async fn clear_active_shell_command(session: &ManagedSession, command
     }
 }
 
-/// 保留既有 8000 字符多行工作流契约，同时拒绝无法安全送入 PTY 的控制字符。
+/// Retain the existing contract with more than 8,000 characters and multiple lines. At the same time, reject any control characters that cannot be safely transmitted to PTY.
 ///
 /// @author kongweiguang
 pub(super) fn validate_shell_command_request(request: &ShellCommandRequest) -> AppResult<()> {
@@ -702,7 +702,7 @@ pub(super) fn validate_shell_command_request(request: &ShellCommandRequest) -> A
     Ok(())
 }
 
-/// 用已确认的 shell dialect 将脚本编码为单行并在当前作用域求值；POSIX 可打印文本保留可读性，控制字符不得作为 PTY 输入。
+/// Encodes the script as a single line using the confirmed shell dialect and evaluates it in the current scope; POSIX printable text stays readable and control characters must never reach the PTY input.
 ///
 /// @author kongweiguang
 pub(super) fn encode_managed_shell_command(
@@ -744,16 +744,16 @@ pub(super) fn encode_managed_shell_command(
     }
 }
 
-/// 单引号字面量不提前展开脚本中的变量、命令替换或引号，避免数据在 eval 之前被解释。
+/// Single quotes should not be used to enclose variables, command substitutions, or other quotes within the script. This helps ensure that data is not interpreted until the time of evaluation.
 ///
 /// @author kongweiguang
 pub(super) fn quote_posix_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// 将任意 UTF-8 脚本编码为单行 Fish 表达式，并在当前 shell scope 中只 eval 一次。
+/// Encode any UTF-8 script into a single-line Fish expression, and evaluate it only once within the current shell context.
 ///
-/// 每个 Unicode scalar 都使用 Fish printf 支持的 \UXXXXXXXX 表示；string collect 保留脚本内 LF 为单个 eval 参数。
+/// Every Unicode scalar uses the \UXXXXXXXX form supported by Fish printf; `string collect` keeps in-script LF as a single eval argument.
 /// @author kongweiguang
 pub(super) fn encode_fish_managed_command(command: &str) -> String {
     use std::fmt::Write as _;
@@ -764,7 +764,7 @@ pub(super) fn encode_fish_managed_command(command: &str) -> String {
     format!("eval (builtin printf '%b' '{encoded}' | string collect --no-trim-newlines)")
 }
 
-/// 所有不能由本租期真实 C/D 证明的结果均保留 request ID 并标为 Unknown。
+/// All results that cannot be proven through the actual C/D data during this rental period will be retained with a “Unknown” label, along with their respective request IDs.
 ///
 /// @author kongweiguang
 pub(super) fn shell_command_unknown(

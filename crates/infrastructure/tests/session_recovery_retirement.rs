@@ -1,4 +1,4 @@
-//! 退役中的旧 transport 错误不能把 Starting 污染成新代次失败。
+//! The failure of the old transport in retirement cannot be blamed on the new generation that caused the starting pollution.
 //!
 //! @author kongweiguang
 
@@ -49,7 +49,7 @@ enum InjectedFailure {
     ParserResponseWrite,
 }
 
-/// 阻塞首代 close ACK，保证错误注入发生在 Starting 已发布、旧 reader 尚未 join 的窗口。
+/// Block the first generation of close ACK messages. This ensures that error injections occur during the window when the new readers have already been deployed, while the old readers have not yet joined the network.
 struct RetirementBarrierControl {
     close_calls: AtomicUsize,
     close_entered: Arc<Notify>,
@@ -59,7 +59,7 @@ struct RetirementBarrierControl {
 }
 
 impl RetirementBarrierControl {
-    /// 为旧 owner 保存独立 close 计数与 reader peer，失败时让相同资源可再次收尾。
+    /// Save the independent close count and reader peer for the old owner. If it fails, allow the same resources to be cleaned up again.
     ///
     /// @author kongweiguang
     fn new(
@@ -80,14 +80,14 @@ impl RetirementBarrierControl {
 
 #[async_trait]
 impl SessionTransportControl for RetirementBarrierControl {
-    /// 保持 fake transport 不依赖原生 PTY 尺寸，只让 manager 的退役门禁决定顺序。
+    /// Ensure that the fake transport does not rely on the native PTY size, and let only the manager’s retirement gate decision determine the order.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 在首次 close 暂停确认；失败时不释放 peer，供恢复路径重试同一 owner。
+    /// The pause is confirmed during the first attempt at closing. If it fails, the peer will not be released, allowing for retrying the same operation with the same owner in the future.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -105,7 +105,7 @@ impl SessionTransportControl for RetirementBarrierControl {
         Ok(())
     }
 
-    /// fake control 在确认 close 后立即返回退出状态，避免测试被 child watcher 时序主导。
+    /// The fake control returns to the exit state immediately after confirming the close operation, thereby preventing the test from being dominated by the timing of the child watcher.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -113,21 +113,21 @@ impl SessionTransportControl for RetirementBarrierControl {
     }
 }
 
-/// 新 transport 的 close 只丢弃 duplex peer，使 manager 的真实 reader 收到 EOF 并可 join。
+/// The new `close` method of the transport only discards the duplex peer, allowing the actual reader of the manager to receive an EOF signal and thus join the session.
 struct PeerControl {
     peer: Mutex<Option<DuplexStream>>,
 }
 
 #[async_trait]
 impl SessionTransportControl for PeerControl {
-    /// 新代次使用同尺寸 fake control，无需引入 native resize 副作用。
+    /// The new generation uses fake controls of the same size, eliminating the need for any side effects related to native resizing.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// close ACK 同时结束 reader peer，避免测试留存受管 Tokio task。
+    /// Close the ACK process, thereby terminating the reader peer process. This prevents any remaining managed Tokio tasks from continuing to run.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -135,7 +135,7 @@ impl SessionTransportControl for PeerControl {
         Ok(())
     }
 
-    /// peer 被 close 后无需等待外部 child，返回固定的成功状态。
+    /// After a peer is closed, there is no need to wait for any external children to respond. A fixed success status will be returned.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -143,13 +143,13 @@ impl SessionTransportControl for PeerControl {
     }
 }
 
-/// 在测试触发后让旧 reader 只返回一次 I/O 错误，不用 sleep 猜测 PTY 调度顺序。
+/// After the test is triggered, the old reader is forced to report an I/O error only once. This prevents it from attempting to guess the PTY scheduling order through sleep operations.
 struct ErrorOnSignalReader {
     failure: oneshot::Receiver<()>,
 }
 
 impl AsyncRead for ErrorOnSignalReader {
-    /// 以 oneshot 作为显式调度屏障，让用例在旧代退役开始后精确注入 read Err。
+    /// Using oneshot as an explicit scheduling barrier, allowing the use case to be precisely injected with a read Err after the old generation is retired.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -166,13 +166,13 @@ impl AsyncRead for ErrorOnSignalReader {
     }
 }
 
-/// 只在 parser 生成 PTY response 时失败，记录调用次数证明测试确实经过 writer 失败支路。
+/// It only fails when the parser generates a PTY response. Recording the number of calls indicates that the test indeed involves a failure path through the writer.
 struct FailingResponseWriter {
     write_attempts: Arc<AtomicUsize>,
 }
 
 impl AsyncWrite for FailingResponseWriter {
-    /// parser response 的首次写入立即失败，外部命令输入和数据并非本用例的触发路径。
+    /// The first write of the parser response failed immediately. The external command input and data are not the triggering path for this use case.
     ///
     /// @author kongweiguang
     fn poll_write(
@@ -184,14 +184,14 @@ impl AsyncWrite for FailingResponseWriter {
         Poll::Ready(Err(io::Error::other("test parser response write failure")))
     }
 
-    /// 无缓冲 writer 的 flush 不增加与 parser response 写失败无关的调度因素。
+    /// The flush operation performed by the buffer-less writer does not increase any scheduling factors that are related to failed write operations due to parser responses.
     ///
     /// @author kongweiguang
     fn poll_flush(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
     }
 
-    /// retirement 会先 shutdown writer；保留 writer 对象使后续 parser response 仍能走失败回执路径。
+    /// During retirement, the “writer” component will be shut down first. By retaining this “writer” object, it is ensured that subsequent parser responses can still follow the failed notification path.
     ///
     /// @author kongweiguang
     fn poll_shutdown(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -199,7 +199,7 @@ impl AsyncWrite for FailingResponseWriter {
     }
 }
 
-/// 把故障限制在首代 transport，后续代可由 manager 正常关闭与 join。
+/// Limit the failures to the first-generation transports. Subsequent generations can be properly shut down and rejoined by the manager.
 struct RecoveryFactory {
     opens: AtomicUsize,
     failure: InjectedFailure,
@@ -212,7 +212,7 @@ struct RecoveryFactory {
 }
 
 impl RecoveryFactory {
-    /// 为第一代独立安装可控 reader、parser writer 与 close barrier，后续代使用可正常回收的 peer。
+    /// It involves installing the first-generation independent components such as controllable readers, parser writers, and close barriers. Subsequent generations can use these components that are easily reclaimable.
     ///
     /// @author kongweiguang
     fn new(failure: InjectedFailure, fail_first_close: bool) -> Self {
@@ -236,7 +236,7 @@ impl RecoveryFactory {
         }
     }
 
-    /// 在 close barrier 已进入后注入指定的旧 transport 故障，不向日志输出终端正文。
+    /// After passing through the “close barrier”, specify the old transport failure to be injected. The detailed information of this failure will not be logged to the log output terminal.
     ///
     /// @author kongweiguang
     async fn inject_failure(&self) {
@@ -266,7 +266,7 @@ impl RecoveryFactory {
 
 #[async_trait]
 impl SessionTransportFactory for RecoveryFactory {
-    /// 第一代按用例返回 read-error 或 parser-response-error transport，后续 open 返回可正常关闭的 reader。
+    /// In the first generation, read-error or parser-response-error transport errors were returned. In subsequent versions, readers that can be properly closed when opened are returned.
     ///
     /// @author kongweiguang
     async fn open(
@@ -316,7 +316,7 @@ impl SessionTransportFactory for RecoveryFactory {
     }
 }
 
-/// 统一固定退出结果，避免 fake transport 通过 native child 状态制造额外状态变化。
+/// Unify the fixed exit results to prevent fake transports from creating additional state changes through native child states.
 ///
 /// @author kongweiguang
 fn successful_exit_status() -> SessionExitStatus {
@@ -327,7 +327,7 @@ fn successful_exit_status() -> SessionExitStatus {
     }
 }
 
-/// 创建拥有本地假 shell 的真实 SessionManager session，不访问用户 shell 或外部主机。
+/// Create a real SessionManager session with a local fake shell, without accessing the user’s shell or any external hosts.
 ///
 /// @author kongweiguang
 async fn create_session(factory: Arc<RecoveryFactory>) -> (Arc<SessionManager>, SessionInfo) {
@@ -359,7 +359,7 @@ async fn create_session(factory: Arc<RecoveryFactory>) -> (Arc<SessionManager>, 
     (manager, info)
 }
 
-/// 在旧 control 的 close ACK 被阻塞时注入失败，使 reader join 必须先处理退役回执再发布新代次。
+/// When the close ACK of the old control is blocked, the injection fails. As a result, reader joins must first process the decommissioning acknowledgment before publishing a new generation.
 ///
 /// @author kongweiguang
 async fn exercise_retiring_failure(failure: InjectedFailure, fail_first_close: bool) {

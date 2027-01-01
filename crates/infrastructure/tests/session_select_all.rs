@@ -1,4 +1,4 @@
-//! 通过生产 SessionManager 验证全选绑定校验和会话生命周期。
+//! Verify the binding verification and session lifecycle by generating a SessionManager.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ struct SelectAllFactory {
 
 #[async_trait]
 impl SessionTransportFactory for SelectAllFactory {
-    /// 建立真实 SessionManager reader/writer 路径，并让测试显式控制 PTY 输出与 EOF。
+    /// Create a valid SessionManager reader/writer path, and ensure that the test explicitly controls PTY output and EOF operations.
     ///
     /// @author kongweiguang
     async fn open(
@@ -57,14 +57,14 @@ struct SelectAllControl {
 
 #[async_trait]
 impl SessionTransportControl for SelectAllControl {
-    /// 假 transport 无需调整容量，但保留完整控制端口行为。
+    /// For fake transports, there is no need to adjust the capacity; however, the behavior of the control ports must be maintained intact.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 仅在真实 close 流程中丢弃 peer，使 manager reader 看见 EOF 并收尾。
+    /// Only discard the peer during the actual close process, so that the manager reader can see EOF and complete the cleanup.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -72,7 +72,7 @@ impl SessionTransportControl for SelectAllControl {
         Ok(())
     }
 
-    /// 测试会话使用确定退出状态，避免依赖机器上的 shell。
+    /// The test session uses a definitive exit status to avoid relying on the shell on the machine.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -84,7 +84,7 @@ impl SessionTransportControl for SelectAllControl {
     }
 }
 
-/// 创建唯一的可见 UI session，返回生产服务和负责显式释放 reader 的 peer holder。
+/// Create a unique, visible UI session. This session will be used to return the service responsible for producing the results, as well as the peer holder responsible for explicitly releasing the readers.
 ///
 /// @author kongweiguang
 async fn create_ui_session() -> (
@@ -122,7 +122,7 @@ async fn create_ui_session() -> (
     (manager, factory, info.session_id, owner)
 }
 
-/// 等待 production reader 把指定文本送入活动终端引擎，不依赖可合并 watch 的通知次数。
+/// Wait for the production reader to send the specified text to the activity terminal engine. This process does not depend on the number of notifications that can be merged together.
 ///
 /// @author kongweiguang
 async fn wait_until_output_contains(
@@ -150,15 +150,18 @@ async fn wait_until_output_contains(
     .expect("reader publishes peer output");
 }
 
-/// 等待 production reader 把 peer 输出送入活动终端引擎，不依赖可合并 watch 的通知次数。
+/// Wait for the production reader to send the peer’s output to the activity terminal engine. This process does not depend on the number of notifications that can be merged together.
 ///
 /// @author kongweiguang
 async fn wait_until_output(manager: &dyn SessionService, session_id: &SessionId) {
     wait_until_output_contains(manager, session_id, "visible-content").await;
 }
 
-/// 精确绑定成功时全选当前 session；陈旧代次或不存在目标都不能改变已有选择或重定向。
-/// 无效目标样本复制 owner，保留完整原绑定用于关闭后的拒绝断言，确保生命周期覆盖不被部分移动打断。
+/// When the precise binding is successful, all selections for the current session are selected.
+/// Invalid targets or non-existent targets cannot change the existing selections or redirect the
+/// user. Invalid target samples will be copied as owners, and the original bindings will remain
+/// intact for use in assertions after the process is terminated. This ensures that the lifecycle
+/// coverage is not interrupted by partial moves.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -222,7 +225,7 @@ async fn select_all_requires_exact_visible_session_binding() {
     assert!(manager.select_all_ui(binding).await.is_err());
 }
 
-/// 原子 `clear_scrollback_ui` 仅接受精确匹配的可见绑定，过期 generation、错目标与已关闭会话一律拒绝。
+/// The atom `clear_scrollback_ui` only accepts visible bindings that match exactly. It refuses any expired generation, incorrect targets, and closed sessions.
 ///
 /// @author kongweiguang
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! 原生操作系统能力适配器。
+//! Native operating-system capability adapters.
 //!
 //! @author kongweiguang
 

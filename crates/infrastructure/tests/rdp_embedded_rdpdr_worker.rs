@@ -1,4 +1,4 @@
-//! RDPDR 阻塞工作线程的截止时间与真实资源回收。
+//! The deadline for blocking work threads by RDPDR is different from the actual resource reclaim time.
 //!
 //! @author kongweiguang
 
@@ -40,14 +40,14 @@ struct StalledBackend {
 }
 
 impl std::fmt::Debug for StalledBackend {
-    /// 测试后端只展示类型，不输出测试请求内容。
+    /// The backend only displays the types, without displaying the actual test requests.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("StalledBackend")
     }
 }
 
 impl Drop for StalledBackend {
-    /// 只有工作线程实际退出并释放后端才记录句柄已回收。
+    /// Only when the working thread actually exits and releases the backend does it record that the handle has been reclaimed.
     fn drop(&mut self) {
         self.dropped.store(true, Ordering::Release);
     }
@@ -56,7 +56,7 @@ impl Drop for StalledBackend {
 impl_as_any!(StalledBackend);
 
 impl RdpdrBackend for StalledBackend {
-    /// 重置完成时通知测试，便于确认旧代次回复已被丢弃。
+    /// Notify the test when the reset is completed, so that it can be confirmed that the responses from the old generation have been discarded.
     fn reset(&mut self) -> PduResult<()> {
         if let Some(sender) = self.reset_completed.take() {
             let _ = sender.send(());
@@ -64,7 +64,7 @@ impl RdpdrBackend for StalledBackend {
         Ok(())
     }
 
-    /// 测试不依赖服务器通告结果。
+    /// The testing does not rely on server notifications.
     fn handle_server_device_announce_response(
         &mut self,
         _pdu: ServerDeviceAnnounceResponse,
@@ -72,7 +72,7 @@ impl RdpdrBackend for StalledBackend {
         Ok(())
     }
 
-    /// 智能卡请求沿用上游明确失败实现，避免产生未回复的请求。
+    /// Smart card requests continue to use the upstream-defined failure mechanism to prevent unnecessary requests from being sent.
     fn handle_scard_call(
         &mut self,
         req: DeviceControlRequest<ScardIoCtlCode>,
@@ -81,7 +81,7 @@ impl RdpdrBackend for StalledBackend {
         NoopRdpdrBackend.handle_scard_call(req, call)
     }
 
-    /// 模拟不可立即取消的系统文件调用，直到测试显式释放线程。
+    /// Simulate system file calls that cannot be canceled immediately, until the thread is explicitly released during testing.
     fn handle_drive_io_request(
         &mut self,
         _req: ServerDriveIoRequest,
@@ -96,7 +96,7 @@ impl RdpdrBackend for StalledBackend {
     }
 }
 
-/// 真实原生后端经阻塞队列返回读写和只读设备各自的 completion。
+/// The real native backend returns the completion of both read and read-only devices through the blocking queue.
 #[tokio::test]
 async fn rdp_rdpdr_worker_routes_real_device_requests() {
     let temp = tempfile::tempdir().expect("isolated roots");
@@ -188,7 +188,7 @@ async fn rdp_rdpdr_worker_routes_real_device_requests() {
         .expect("worker task");
 }
 
-/// 等待原生线程处理完成，再读取真实设备确认结果。
+/// Wait for the native thread to complete processing, then read the confirmation results from the actual device.
 async fn mounted_names(proxy: &mut rdpdr_worker::BlockingFolderBackend) -> Vec<String> {
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
@@ -205,7 +205,7 @@ async fn mounted_names(proxy: &mut rdpdr_worker::BlockingFolderBackend) -> Vec<S
     .expect("mounted names deadline")
 }
 
-/// 只有服务器接受的共享名进入元数据，重置或拒绝会移除旧结果。
+/// Only those shared names that are accepted by the server will be included in the metadata. Any resets or rejections will result in the removal of old results.
 #[tokio::test]
 async fn rdp_rdpdr_worker_tracks_server_accepted_drives() {
     let (started_tx, _started_rx) = tokio::sync::oneshot::channel();
@@ -258,7 +258,7 @@ async fn rdp_rdpdr_worker_tracks_server_accepted_drives() {
         .expect("worker task");
 }
 
-/// 重置期间迟到的旧 IRP 结果不能投到新设备代次。
+/// Old IRP results that are delayed during the reset period cannot be transferred to the new generation.
 #[tokio::test]
 async fn rdp_rdpdr_worker_discards_stale_results_after_reset() {
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();
@@ -310,7 +310,7 @@ async fn rdp_rdpdr_worker_discards_stale_results_after_reset() {
         .expect("worker task");
 }
 
-/// 超时时原阻塞任务仍存活；释放后必须实际 join 并观察后端析构。
+/// When the timeout occurs, the originally blocked task still remains alive. After releasing it, it is necessary to perform an actual join and observe the backend deconstruction process.
 #[tokio::test]
 async fn rdp_rdpdr_worker_timeout_retains_blocking_owner() {
     let (started_tx, started_rx) = tokio::sync::oneshot::channel();

@@ -1,6 +1,6 @@
-//! 命令建议反馈、评分聚合与保留期清理的 SQLite 适配器。
+//! SQLite adapter for command suggestion feedback, score aggregation and retention cleanup.
 //!
-//! 仅操作精简后的 `command_suggestion_feedback` 表，并通过覆盖索引直接返回净反馈分以闭环排序。
+//! Only operates on the minimal `command_suggestion_feedback` table, and returns net feedback scores directly through a covering index for closed-loop ranking.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ const MILLIS_PER_DAY: i64 = 86_400_000;
 
 #[async_trait]
 impl CommandSuggestionFeedbackRepository for SqliteCommandHistoryRepository {
-    /// 短 SQLite 写入在线程池执行，阻止 UI executor 执行同步磁盘等待。
+    /// Short SQLite writes run on the thread pool, keeping synchronous disk waits off the UI executor.
     async fn record_feedback(&self, request: CommandSuggestionFeedbackRequest) -> AppResult<()> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.record_feedback_sync(request))
@@ -38,7 +38,7 @@ impl CommandSuggestionFeedbackRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 按目标与远端主机聚合候选净反馈分（accepted = +1，dismissed = -1），闭环建议排序。
+    /// Aggregate candidate net feedback scores per target and remote host (accepted = +1, dismissed = -1) for closed-loop suggestion ranking.
     async fn candidate_scores(
         &self,
         target: CommandHistoryTarget,
@@ -54,7 +54,7 @@ impl CommandSuggestionFeedbackRepository for SqliteCommandHistoryRepository {
         })?
     }
 
-    /// 在一笔即时事务内清理过期反馈行；保留周期采用 UTC Unix 毫秒。
+    /// Clean up expired feedback rows within one immediate transaction; the retention period uses UTC Unix milliseconds.
     async fn prune_expired(
         &self,
         feedback_retention_days: u32,
@@ -70,7 +70,7 @@ impl CommandSuggestionFeedbackRepository for SqliteCommandHistoryRepository {
 }
 
 impl SqliteCommandHistoryRepository {
-    /// 校验反馈正文并在 adapter 边界再次拒绝疑似秘密，避免绕过用例时落入历史库。
+    /// Validate feedback bodies and reject suspected secrets again at the adapter boundary, so bypassing the use case cannot drop them into the history database.
     ///
     /// @author kongweiguang
     fn record_feedback_sync(&self, request: CommandSuggestionFeedbackRequest) -> AppResult<()> {
@@ -125,7 +125,7 @@ impl SqliteCommandHistoryRepository {
             .map_err(|source| sqlite_error("提交命令建议反馈事务失败", source))
     }
 
-    /// 区分 `remote_host_id IS NULL` 与 `= ?2` 两种精确谓词，命中覆盖索引且免除回表与临时排序。
+    /// Distinguish the two exact predicates `remote_host_id IS NULL` and `= ?2`, hitting the covering index without table lookups or temporary sorting.
     ///
     /// @author kongweiguang
     fn candidate_scores_sync(
@@ -188,7 +188,7 @@ impl SqliteCommandHistoryRepository {
         Ok(scores)
     }
 
-    /// 清理超过保留期的反馈行；已移除独立审计表，`audit_deleted` 固定返回 0。
+    /// Clean up feedback rows beyond the retention period; the standalone audit table was removed, so `audit_deleted` always returns 0.
     ///
     /// @author kongweiguang
     fn prune_expired_sync(
@@ -235,7 +235,7 @@ impl SqliteCommandHistoryRepository {
     }
 }
 
-/// 将反馈正文转为稳定数据库值，并对 snippet 永不保留展开命令。
+/// Convert feedback bodies into stable database values, and never persist expanded commands for snippets.
 fn normalize_feedback(request: CommandSuggestionFeedbackRequest) -> AppResult<NormalizedFeedback> {
     let (replacement_text, input, source_id) = if request.provider
         == SuggestionProviderKind::Snippet
@@ -296,7 +296,7 @@ fn normalize_feedback(request: CommandSuggestionFeedbackRequest) -> AppResult<No
     })
 }
 
-/// 反馈内部值只在事务构造期间存在，不对调用方暴露或派生 Debug。
+/// Internal feedback values exist only during transaction construction, never exposed to callers or derived Debug.
 struct NormalizedFeedback {
     action: CommandSuggestionFeedbackAction,
     provider: SuggestionProviderKind,
@@ -312,7 +312,7 @@ struct NormalizedFeedback {
     shell: Option<String>,
 }
 
-/// 仅接受可读的片段标识，避免把任意正文伪装成 snippet 来源 ID。
+/// Only accept readable snippet identifiers, preventing arbitrary text from masquerading as a snippet source ID.
 fn safe_snippet_id(value: &str) -> bool {
     !value.is_empty()
         && value.chars().count() <= 160
@@ -321,13 +321,13 @@ fn safe_snippet_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
 
-/// 将保留天数约束在 1 到 3650 天，并以 Unix 毫秒计算 UTC 截止点。
+/// Constrain retention days to 1..3650 and compute the UTC cutoff in Unix milliseconds.
 fn retention_cutoff(now_unix_ms: i64, retention_days: u32) -> i64 {
     let days = retention_days.clamp(1, MAX_RETENTION_DAYS) as i64;
     now_unix_ms.saturating_sub(days.saturating_mul(MILLIS_PER_DAY))
 }
 
-/// 映射 action 到数据库固定文本，避免把 serde 表示作为持久化契约。
+/// Map actions to fixed database text, avoiding serde representation as the persistence contract.
 const fn action_as_str(action: CommandSuggestionFeedbackAction) -> &'static str {
     match action {
         CommandSuggestionFeedbackAction::Accepted => "accepted",
@@ -335,7 +335,7 @@ const fn action_as_str(action: CommandSuggestionFeedbackAction) -> &'static str 
     }
 }
 
-/// 直接映射全部 8 个规范来源枚举，使反馈表准确区分本地与远端路径/命令。
+/// Directly map all 8 canonical source enums, so the feedback table accurately distinguishes local vs remote paths/commands.
 ///
 /// @author kongweiguang
 const fn provider_as_str(provider: SuggestionProviderKind) -> &'static str {
@@ -351,7 +351,7 @@ const fn provider_as_str(provider: SuggestionProviderKind) -> &'static str {
     }
 }
 
-/// 将 SQLite 错误包装为稳定错误，不回显 SQL 参数或候选正文。
+/// Wrap SQLite errors into stable errors that never echo SQL parameters or candidate bodies.
 fn sqlite_error(context: &'static str, source: rusqlite::Error) -> AppError {
     AppError::infrastructure_with_source(context, source)
 }

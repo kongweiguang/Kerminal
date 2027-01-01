@@ -1,11 +1,11 @@
-//! 保护同一 SSH 流的协议和 Shell 交接边界。
+//! Guards the protocol/shell handoff boundary on the same SSH stream.
 //!
 //! @author kongweiguang
 
 use super::{Stop, ZmodemDirection, active_wire_prefix, exit_prompt};
 
 #[test]
-/// 远端 CAN 或 OSC 被拆成多块时，解析器仍保留原字节以便证实退出。
+/// When remote CAN or OSC bytes arrive split across chunks, the parser still retains the original bytes to prove the exit.
 fn active_wire_retains_split_remote_exit() {
     for direction in [ZmodemDirection::Upload, ZmodemDirection::Download] {
         for length in 1..5 {
@@ -29,7 +29,7 @@ fn active_wire_retains_split_remote_exit() {
 }
 
 #[test]
-/// 单个 A 可以是下载内容，退出标记和紧邻的下一次提示符才能组成恢复依据。
+/// A lone A may be download content; only the exit marker plus the immediately adjacent next prompt together form valid recovery evidence.
 fn download_requires_correlated_shell_markers() {
     let direction = ZmodemDirection::Download;
     let data = b"payload\x1b]133;A\x07";

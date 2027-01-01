@@ -1,4 +1,4 @@
-//! Windows 提交路径的词法转换边界。
+//! Lexical conversion boundaries for Windows commit paths.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::{ffi::OsString, io::ErrorKind, os::windows::ffi::OsStringExt, path::Pat
 
 use crate::storage::windows_api_path;
 
-/// 去掉 Win32 终止 NUL 并解码测试路径，便于精确核对命名空间前缀。
+/// Strips the Win32 terminating NUL and decodes test paths, enabling exact verification of namespace prefixes.
 ///
 /// @author kongweiguang
 fn decode_api_path(encoded: &[u16]) -> String {
@@ -20,7 +20,7 @@ fn decode_api_path(encoded: &[u16]) -> String {
         .into_owned()
 }
 
-/// 盘符路径扩展为 Win32 长路径形式，正斜杠也在边界统一成反斜杠。
+/// Drive-letter paths expand to Win32 long-path form, and forward slashes are normalized to backslashes at the boundary.
 ///
 /// @author kongweiguang
 #[test]
@@ -31,7 +31,7 @@ fn drive_paths_use_extended_prefix_and_normalized_separators() {
     assert_eq!(decode_api_path(&encoded), r"\\?\C:\Users\Example\file.txt");
 }
 
-/// 普通 UNC 路径映射到 UNC 扩展命名空间，保留服务器与共享名。
+/// Ordinary UNC paths map to the UNC extended namespace, preserving server and share names.
 ///
 /// @author kongweiguang
 #[test]
@@ -45,7 +45,7 @@ fn unc_paths_use_extended_unc_prefix() {
     );
 }
 
-/// 已扩展盘符和 UNC 路径保持原命名空间，不会重复添加前缀。
+/// Already-extended drive and UNC paths keep their namespace; prefixes are never added twice.
 ///
 /// @author kongweiguang
 #[test]
@@ -59,7 +59,7 @@ fn existing_extended_paths_are_preserved() {
     assert_eq!(decode_api_path(&unc), r"\\?\UNC\server\share\existing.txt");
 }
 
-/// 相对提交路径只按当前工作目录词法绝对化，不要求待提交目标已存在。
+/// Relative commit paths are only lexically absolutized against the current working directory; the commit target need not exist.
 ///
 /// @author kongweiguang
 #[test]
@@ -74,7 +74,7 @@ fn relative_paths_are_absolutized_without_resolving_the_target() {
     assert!(!path.exists(), "path conversion must not create the target");
 }
 
-/// 嵌入 NUL 在调用元数据或提交 API 前按无效输入拒绝。
+/// Embedded NULs are rejected as invalid input before metadata or commit APIs are called.
 ///
 /// @author kongweiguang
 #[test]
@@ -85,7 +85,7 @@ fn embedded_nul_is_rejected_as_invalid_input() {
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
 }
 
-/// 不完整 UNC 名称不得被当成当前工作目录下的普通绝对路径。
+/// Incomplete UNC names must not be treated as ordinary absolute paths under the current working directory.
 ///
 /// @author kongweiguang
 #[test]

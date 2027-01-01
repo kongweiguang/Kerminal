@@ -1,4 +1,4 @@
-//! Vault adapter 的安全错误边界。
+//! The security error boundaries of the Vault adapter.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::{error::Error, fmt, io};
 
 use kerminal_application::AppError;
 
-/// 将未提交、提交未知和恢复故障分开表达，不携带 key、plaintext 或 TOML 原文。
+/// The unsubmitted, submitted-but-uncertain, and recovered cases are represented separately. None of the original key, plaintext, or TOML data is included in the output.
 #[derive(Debug)]
 pub enum VaultError {
     Io(io::Error),
@@ -24,7 +24,7 @@ pub enum VaultError {
 }
 
 impl fmt::Display for VaultError {
-    /// 返回稳定摘要，避免把解析上下文或凭据标识拼入公开错误文本。
+    /// Return the stable summary instead of including details about the parsed context or credentials in the error message. This helps prevent potential security issues.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Io(_) => "vault storage I/O failed",
@@ -44,7 +44,7 @@ impl fmt::Display for VaultError {
 }
 
 impl Error for VaultError {
-    /// 只保留文件系统错误作为诊断来源，不暴露解析错误中的 TOML 文本。
+    /// Only file system errors are kept as sources for diagnosis, while the TOML text contained in parsing errors is not exposed.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
@@ -57,13 +57,13 @@ impl Error for VaultError {
 }
 
 impl From<io::Error> for VaultError {
-    /// 将文件错误保留为内部诊断，但让 Display 始终不含路径或文件内容。
+    /// File errors are kept for internal analysis purposes, but the display always shows nothing related to the path or file content.
     fn from(error: io::Error) -> Self {
         Self::Io(error)
     }
 }
 
-/// 让上层按确定未提交、结果未知或恢复状态选择后续动作，不把未知映射成可盲重试冲突。
+/// Let the upper levels choose appropriate actions based on whether the result is unknown, pending submission, or requires recovery. Unknown results will not be treated as opportunities for blind retries.
 pub(super) fn to_app_error(context: &'static str, error: VaultError) -> AppError {
     match error {
         error @ VaultError::CommitNotCommitted(_) => {

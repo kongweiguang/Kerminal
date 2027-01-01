@@ -1,4 +1,4 @@
-//! 终端自动重连的无状态资格与退避策略；SessionManager 负责持有唯一运行态和取消任务。
+//! A stateless qualification and backoff strategy for automatic reconnection of terminals; SessionManager is responsible for maintaining the unique running state and canceling tasks.
 //!
 //! @author kongweiguang
 
@@ -17,18 +17,18 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-// 网络闪断常来自坞站/显示器切换或 VPN 抖动；退避预算覆盖约两分钟，仍在有限次数内收敛。
+// Network disconnections often occur due to switching between docking stations/monitors or VPN jitter. The backoff budget covers about two minutes, and the issue can still be resolved within a limited number of attempts.
 const MAX_ATTEMPTS: u8 = 8;
 const INITIAL_DELAY: Duration = Duration::from_secs(1);
 const MAX_DELAY: Duration = Duration::from_secs(30);
-/// 同一主机两次自动重连尝试间的最小错峰间隔，防止多 Tab/分屏齐发踩爆防爆破限流。
+/// The minimum interval between two automatic reconnection attempts on the same host, to prevent multiple tabs/spill pane requests from overwhelming the anti-burst traffic limit.
 const HOST_RECONNECT_MIN_GAP: Duration = Duration::from_secs(2);
-/// 同主机自动重连建连失败时的初始共享冷却与上限（3s → 6s → 12s → 24s → 30s）。
+/// The initial sharing cooldown and upper limit (3s → 6s → 12s → 24s → 30s) during the failed reconnection attempt will be applied automatically when the host reconnects.
 const HOST_FAILURE_INITIAL_COOLDOWN: Duration = Duration::from_secs(3);
 const HOST_FAILURE_MAX_COOLDOWN: Duration = Duration::from_secs(30);
 const MAX_TRACKED_HOST_RECONNECTS: usize = 64;
 
-/// 供 Manager 在每次断线时重新评估的纯策略；尝试计数与任务生命周期仍由唯一会话 owner 持有。
+/// A pure strategy that the manager can re-evaluate each time a connection is lost; attempts to count tasks whose lifecycle is still held by a single session owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct AutoReconnectPolicy {
     max_attempts: u8,
@@ -37,7 +37,7 @@ pub(crate) struct AutoReconnectPolicy {
 }
 
 impl Default for AutoReconnectPolicy {
-    /// 限制重试总量和指数退避上限，避免短暂断线造成持续连接风暴。
+    /// Limit the total number of retries and the maximum exponential backoff value, to avoid persistent connection storms caused by temporary disconnections.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -49,7 +49,7 @@ impl Default for AutoReconnectPolicy {
     }
 }
 
-/// 单次断线输入；generation 由现有 SessionManager incarnation 递增，不由策略另建状态。
+/// Input for a single disconnect; generation is incremented by the existing SessionManager incarnation rather than a separate policy state.
 ///
 /// @author kongweiguang
 pub(crate) struct AutoReconnectContext<'a> {
@@ -62,7 +62,7 @@ pub(crate) struct AutoReconnectContext<'a> {
     pub session_generation: u64,
 }
 
-/// 重连资格拒绝原因可用于内部诊断与策略测试，不映射为面向用户的新错误码。
+/// The reasons for rejecting reconnection can be used for internal diagnosis and policy testing, and are not mapped to new error codes that are user-facing.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,7 +79,7 @@ pub(crate) enum AutoReconnectSuppression {
     AttemptsExhausted,
 }
 
-/// 传给 Manager-owned sleeper 的不可变计划；过期 generation 不得启动新 transport。
+/// The immutable plan handed to the Manager-owned sleeper; an expired generation must not start a new transport.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -89,7 +89,7 @@ pub(crate) struct AutoReconnectPlan {
     pub session_generation: u64,
 }
 
-/// 资格通过时给出下一次有界尝试；策略本身不创建任务或 second session registry。
+/// When the qualification is successful, the next bounded attempt will be provided. The strategy itself does not create any tasks or a “second session registry”.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -99,10 +99,11 @@ pub(crate) enum AutoReconnectDecision {
 }
 
 impl AutoReconnectPolicy {
-    /// 仅允许 UI 拥有的交互式 SSH 会话因 typed disconnect 进入重试队列。
+    /// Only the interactive SSH sessions owned by the UI can be placed back into the retry queue due to typed disconnect.
     ///
-    /// 设置开关应取当前 `TerminalSettings.auto_reconnect`；每次重试前还需调用
-    /// `validate_plan`，这样关闭设置或会话 generation 改变会使已排队计划失效。
+    /// The setting switch should be set to the current `TerminalSettings.auto_reconnect`; before
+    /// each retry, it is necessary to call `validate_plan`. Otherwise, changes to the off-setting
+    /// or session generation will cause the queued plans to become invalid.
     ///
     /// @author kongweiguang
     pub(crate) fn decide(
@@ -131,9 +132,11 @@ impl AutoReconnectPolicy {
         if context.exit_status.is_some() {
             return AutoReconnectDecision::Suppressed(AutoReconnectSuppression::HasExitStatus);
         }
-        // 已进入重试循环后，旧 transport 的收尾超时或重连时的建连失败（如 sshd 重启后的
-        // connection refused）仍指向同一次断线，允许继续按退避重试；首次失败的普通超时
-        // 与连接错误仍不触发自动重连。认证、host key 和冲突错误不会进入此分支。
+        // After entering the retry loop, if the cleanup of the old transport times out or the
+        // reconnection fails (such as a connection being refused after sshd restarts), it still
+        // points to the same disconnection. In this case, retrying can continue. However, the
+        // first-time failed timeouts and connection errors do not trigger automatic reconnection.
+        // Authentication, host key, and conflict errors will not be processed in this branch.
         let transport_failure_inside_retry_cycle = context.attempts_started > 0
             && matches!(
                 context.failure.public_code(),
@@ -159,7 +162,7 @@ impl AutoReconnectPolicy {
         })
     }
 
-    /// 在 sleeper 醒来后复核实时设置、取消与 generation，避免旧目标或手动关闭后复活。
+    /// After waking up from the sleep mode, review the real-time settings and cancel the generation process to prevent old targets from resuming after being manually disabled.
     ///
     /// @author kongweiguang
     pub(crate) fn validate_plan(
@@ -181,14 +184,14 @@ impl AutoReconnectPolicy {
         Ok(())
     }
 
-    /// 返回当前策略允许的最大自动重连次数，供运行态投影展示进度。
+    /// Returns the maximum number of automatic reconnections allowed by the current policy, for display of progress during runtime projection.
     ///
     /// @author kongweiguang
     pub(crate) fn max_attempts(self) -> u8 {
         self.max_attempts
     }
 
-    /// 按尝试序号指数增长并封顶，确保连续断线既有恢复机会也有有限重试节奏。
+    /// The number of attempts increases exponentially, with a maximum limit. This ensures that even in cases of continuous disconnection, there is still a chance for recovery, along with a limited number of retries.
     ///
     /// @author kongweiguang
     fn delay_for_attempt(self, attempt: u8) -> Duration {
@@ -200,7 +203,7 @@ impl AutoReconnectPolicy {
     }
 }
 
-/// 单台主机的共享自动重连门禁与冷却状态，确保同主机多会话断线时串行试探并错峰恢复。
+/// A single host can automatically reconnect to the gate and cooling system when sessions are disconnected. This ensures that multiple sessions on the same host can be reconnected in a serial manner, avoiding peak times for recovery.
 ///
 /// @author kongweiguang
 struct HostReconnectSlot {
@@ -211,16 +214,16 @@ struct HostReconnectSlot {
     last_touched: Instant,
 }
 
-/// 持有同主机自动重连串行锁的守卫，确保释放前必须登记成功或失败，或由 Drop 安全放行。
+/// Guards who hold serial locks that automatically reconnect to the same host must be registered as successful or failed before they can be released, or they must be safely released by Drop.
 ///
 /// @author kongweiguang
 pub(crate) struct HostReconnectPermit {
     _guard: OwnedMutexGuard<()>,
 }
 
-/// 按 HostId 协调多会话自动重连，避免多 Tab/分屏同时断线在短窗内并发建连触发服务端封禁。
+/// Reconnect multiple sessions based on HostId to avoid blocking the server when multiple tabs or split panes disconnect simultaneously within a short period of time.
 ///
-/// 手动重连不经过此门禁，但在成功时会清零对应主机的失败冷却。
+/// The manual reconnection does not go through this gate, but the failure cooldown of the corresponding host will be cleared upon success.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -232,7 +235,7 @@ pub(crate) struct HostReconnectCoordinator {
 }
 
 impl Default for HostReconnectCoordinator {
-    /// 使用默认 2 秒同主机错峰间隔与 3s→30s 失败共享冷却。
+    /// Uses the default interval of 2 seconds for staggering access to the same host, along with a shared cooling mechanism for failures occurring within the range of 3 seconds to 30 seconds.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -245,7 +248,7 @@ impl Default for HostReconnectCoordinator {
 }
 
 impl HostReconnectCoordinator {
-    /// 供产品默认和单元测试构造指定错峰/冷却参数的协调器。
+    /// This component is responsible for coordinating the adjustment of peak/cooling parameters during product development and unit testing processes.
     ///
     /// @author kongweiguang
     pub(crate) fn new(
@@ -261,8 +264,10 @@ impl HostReconnectCoordinator {
         }
     }
 
-    /// 获取同主机串行自动重连许可，并等待主机级错峰/失败冷却窗口到期；
-    /// 取消或手动建连/重连成功清零冷却时立即唤醒，不把同主机会话困在旧冷却睡眠里。
+    /// Obtain the permission for automatic reconnection of serial connections to the same host, and
+    /// wait for the host-level cooling window for error-free operation/failure to expire. When the
+    /// cancel or manual reconnection is successful, it will immediately wake up the system,
+    /// preventing any session on the same host from being trapped in the old cooling state.
     ///
     /// @author kongweiguang
     pub(crate) async fn acquire(
@@ -299,7 +304,7 @@ impl HostReconnectCoordinator {
         Some(HostReconnectPermit { _guard: guard })
     }
 
-    /// 一次自动重连成功：归零失败冷却，并保留短错峰间隔让同主机其他断线会话有序恢复。
+    /// Success in reconnecting automatically once: The cooldown period is reset, and a short interval between peaks is maintained to allow other sessions on the same host to resume in an orderly manner.
     ///
     /// @author kongweiguang
     pub(crate) fn record_auto_success(&self, host_id: &HostId) {
@@ -315,7 +320,7 @@ impl HostReconnectCoordinator {
         }
     }
 
-    /// 一次自动重连建连/超时/认证失败：推进该主机共享冷却窗口，阻止同主机其他会话继续撞墙。
+    /// Reconnect after a timeout or authentication failure: Proceed with the host’s shared cooling window to prevent other sessions on the same host from continuing to fail.
     ///
     /// @author kongweiguang
     pub(crate) fn record_auto_failure(&self, host_id: &HostId) {
@@ -344,7 +349,7 @@ impl HostReconnectCoordinator {
         slot.last_touched = now;
     }
 
-    /// 手动建连或手动重连成功时立刻解除旧的主机冷却状态，并唤醒正在等待旧冷却的同主机任务。
+    /// The old host’s cooling state will be immediately terminated when a manual reconnection is successful, and tasks that were waiting for the old cooling state will be awakened.
     ///
     /// @author kongweiguang
     pub(crate) fn clear_cooldown(&self, host_id: &HostId) {
@@ -366,7 +371,7 @@ impl HostReconnectCoordinator {
         }
     }
 
-    /// 读取当前主机的串行 gate 与唤醒器，并在超容量时淘汰已空闲的最旧槽位，防止表无界增长。
+    /// Read the serial gate and wake-up device information of the current host. When the capacity exceeds the limit, eliminate the oldest idle slots to prevent the table from growing indefinitely.
     ///
     /// @author kongweiguang
     fn host_gate(&self, host_id: &HostId) -> (Arc<AsyncMutex<()>>, Arc<Notify>) {
@@ -408,7 +413,7 @@ impl HostReconnectCoordinator {
         (gate, wake)
     }
 
-    /// 返回目标主机当前的共享冷却截止时刻；不持锁跨越任何异步等待。
+    /// Returns the current sharing cooldown period for the target host. No locks are held, and no asynchronous waits occur during the process.
     ///
     /// @author kongweiguang
     fn next_allowed_at(&self, host_id: &HostId) -> Option<Instant> {

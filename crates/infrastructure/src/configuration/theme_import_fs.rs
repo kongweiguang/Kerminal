@@ -1,4 +1,4 @@
-//! 主题导入文件的有界读取；解析和 UI 决策留给调用方。
+//! The bounded reading of the theme import file is handled by the caller. Parsing and UI-related decisions are left to the caller to handle.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_application::{
     preferences::{MAX_THEME_IMPORT_BYTES, ThemeImportFileLoader},
 };
 
-/// 把用户选定路径的磁盘访问放到 Tokio blocking pool，避免占用 UI 或异步 worker。
+/// Move the disk access related to the selected user path to the Tokio blocking pool, thereby avoiding interference with the UI or asynchronous workers.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Default)]
@@ -18,7 +18,7 @@ pub struct LocalThemeImportFileLoader;
 
 #[async_trait]
 impl ThemeImportFileLoader for LocalThemeImportFileLoader {
-    /// 实际读取至多预算加一字节，不能只依赖 metadata 检查并发增长的文件。
+    /// The actual amount of data read is at most one byte more than the budgeted amount. We cannot rely solely on metadata to detect files that are growing in size due to concurrency issues.
     ///
     /// @author kongweiguang
     async fn load_theme_file(&self, path: &Path, max_bytes: usize) -> AppResult<Vec<u8>> {

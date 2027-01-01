@@ -1,4 +1,4 @@
-//! SSH Agent 转发协议门禁与 PTY 回执的隔离 loopback 测试。
+//! The SSH Agent forwarding protocol tests the isolation of the gate and the PTY acknowledgment.
 //! @author kongweiguang
 
 mod support;
@@ -49,7 +49,7 @@ struct TestHandler {
 impl server::Handler for TestHandler {
     type Error = russh::Error;
 
-    /// 固定测试凭据，避免请求系统凭据库。
+    /// Fix the test credentials to avoid accessing the system’s credential database during testing.
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         Ok(if user == "test" && password == "test" {
             Auth::Accept
@@ -58,7 +58,7 @@ impl server::Handler for TestHandler {
         })
     }
 
-    /// 暴露本次 SSH session 的 server handle，以便模拟未请求的恶意入站通道。
+    /// Expose the server handle of this SSH session, in order to simulate unrequested malicious inbound channels.
     async fn channel_open_session(
         &mut self,
         channel: russh::Channel<server::Msg>,
@@ -70,7 +70,7 @@ impl server::Handler for TestHandler {
         Ok(())
     }
 
-    /// 暴露真实 channel close，验证参数失败不会只丢弃本地 handle。
+    /// If the real channel is exposed and closed, the failure to verify the parameters will not result in discarding only the local handle.
     async fn channel_close(
         &mut self,
         channel: russh::ChannelId,
@@ -80,7 +80,7 @@ impl server::Handler for TestHandler {
         Ok(())
     }
 
-    /// 显式回写 channel 回执，使转发请求不能误消费后续 PTY 的成功消息。
+    /// Explicitly rewriting the channel receipt ensures that forwarded requests cannot accidentally consume the success messages from subsequent PTYs.
     async fn agent_request(
         &mut self,
         channel: russh::ChannelId,
@@ -95,7 +95,7 @@ impl server::Handler for TestHandler {
         Ok(true)
     }
 
-    /// 允许确认、拒绝或暂不回执，以验证转发授权在 PTY 不同阶段的收尾。
+    /// Allow confirmation, rejection, or temporary non-response to verify the cleanup of forwarding authorization at different stages of PTY.
     async fn pty_request(
         &mut self,
         channel: russh::ChannelId,
@@ -118,7 +118,7 @@ impl server::Handler for TestHandler {
         Ok(())
     }
 
-    /// 探测命令确认后结束，容器 exec 则保持 PTY，供 lease 和 Agent 联合关闭测试。
+    /// After the detection command is confirmed, the process ends. The container exec remains in a PTY state, allowing for testing of shutdown operations involving both the lease mechanism and the Agent.
     async fn exec_request(
         &mut self,
         channel: russh::ChannelId,
@@ -136,7 +136,7 @@ impl server::Handler for TestHandler {
         Ok(())
     }
 
-    /// 保持 shell channel 活跃，以便测试服务端发起的入站 Agent 请求。
+    /// Keep the shell channel active, so that we can test the incoming agent requests sent by the server.
     async fn shell_request(
         &mut self,
         channel: russh::ChannelId,
@@ -147,7 +147,7 @@ impl server::Handler for TestHandler {
     }
 }
 
-/// 单个真实 russh 服务端只监听 loopback，并在 lease 关闭后 join。
+/// Individual real-russh server instances only listen on the loopback interface. They will join the network after the lease expires.
 async fn server(
     allow_agent: bool,
 ) -> (
@@ -161,7 +161,7 @@ async fn server(
     (address, handles, requests, task)
 }
 
-/// 可控 PTY 回执用于覆盖授权确认后的失败和取消，不阻塞 SSH server 消息循环。
+/// The controllable PTY receipt is used to cover failures and cancellations after authorization confirmation, without blocking the SSH server’s message loop.
 async fn server_with_pty(
     allow_agent: bool,
     pty_reply: PtyReply,
@@ -195,7 +195,7 @@ async fn server_with_pty(
     let task = tokio::spawn(async move {
         let (stream, _) = listener.accept().await?;
         let running = server::run_stream(Arc::new(config), stream, handler).await?;
-        // Windows 主动关闭底层 socket 时服务端可返回 ConnectionAborted；仅豁免已确认结束的常见断连。
+        // When Windows actively closes the underlying socket, the server can return the status “ConnectionAborted”. This applies only to those cases where the connection has been officially terminated.
         match running.await {
             Ok(()) | Err(russh::Error::Disconnect) => Ok(()),
             Err(russh::Error::IO(error))
@@ -215,7 +215,7 @@ async fn server_with_pty(
     (address, rx, requests, pty_requests, task)
 }
 
-/// 测试显式开关，不读取任何真实用户配置或密钥。
+/// The test involves explicitly checking the switches, without reading any real-user configurations or keys.
 fn client(
     address: std::net::SocketAddr,
     forward_agent: bool,
@@ -246,7 +246,7 @@ fn client(
     )
 }
 
-/// 使用常规 shell 路径触发 PTY，不启动外部进程。
+/// Using conventional shell paths to trigger PTY, without launching any external processes.
 fn terminal_request() -> TerminalOpenRequest {
     TerminalOpenRequest {
         term: "xterm".into(),
@@ -259,7 +259,7 @@ fn terminal_request() -> TerminalOpenRequest {
     }
 }
 
-/// 未开启时没有转发请求，服务端强行打开的 Agent channel 也必须被拒绝。
+/// When it is not enabled, there should be no forwarding of requests. Even if the agent channel is forced to open by the server, it must still be rejected.
 #[tokio::test]
 async fn disabled_forwarding_refuses_unsolicited_agent_channel() {
     let (address, mut handles, requests, server_task) = server(true).await;
@@ -308,7 +308,7 @@ async fn disabled_forwarding_refuses_unsolicited_agent_channel() {
         .expect("session");
 }
 
-/// 显式启用时恰好发送一次转发请求，并先等待其回执再启动 PTY。
+/// When enabled explicitly, only one forwarding request will be sent. Wait for the response from the recipient before proceeding with PTY.
 #[tokio::test]
 async fn enabled_forwarding_is_requested_and_confirmed_for_pty() {
     let (address, _handles, requests, server_task) = server(true).await;
@@ -349,7 +349,7 @@ async fn enabled_forwarding_is_requested_and_confirmed_for_pty() {
         .expect("session");
 }
 
-/// 在独立测试子进程中设置 SSH_AUTH_SOCK，避免修改宿主进程或读取真实 Agent。
+/// Set SSH_AUTH_SOCK in the independent test sub-process to avoid modifying the host process or reading the real Agent.
 #[cfg(unix)]
 #[tokio::test]
 async fn unix_agent_forwarding_socket_roundtrip() {
@@ -440,7 +440,7 @@ async fn unix_agent_forwarding_socket_roundtrip() {
             .expect("fake agent closes"),
         0
     );
-    // Agent channel 没有 PTY 身份；第一条终端关闭后原桥接被回收，但第二条仍可请求新批次。
+    // The agent channel does not have a PTY identity. After the first terminal is closed, the original bridge connection is reclaimed. However, the second terminal can still request a new batch of connections.
     let next = tokio::time::timeout(Duration::from_secs(3), server_handle.channel_open_agent())
         .await
         .expect("new channel timeout")
@@ -488,7 +488,7 @@ async fn unix_agent_forwarding_socket_roundtrip() {
         .expect("session");
 }
 
-/// 隔离 Unix Agent 与真实 SSH 通道同时验证远程容器关闭，不能等到 transport Drop 才回收 lease。
+/// Isolate the Unix Agent from the actual SSH channel. Verify that the remote container is shut down simultaneously. Do not wait for the transport to drop before reclaiming the lease.
 #[cfg(unix)]
 #[tokio::test]
 async fn remote_container_close_drains_active_agent_and_ssh_lease() {
@@ -592,7 +592,7 @@ async fn remote_container_close_drains_active_agent_and_ssh_lease() {
         .expect("session");
 }
 
-/// 已确认转发但 PTY 被拒绝时，准入不得继续留在存活的 SSH lease 中。
+/// When the forwarding is confirmed but the PTY request is rejected, the admission cannot continue to remain in the active SSH lease.
 #[cfg(unix)]
 #[tokio::test]
 async fn rejected_pty_revokes_confirmed_agent_grant() {
@@ -603,14 +603,14 @@ async fn rejected_pty_revokes_confirmed_agent_grant() {
     .await;
 }
 
-/// 取消等待中的 PTY 时，已建立的 Agent bridge 必须在 open 返回前结束。
+/// When canceling the PTY that is waiting, the established Agent bridge must be terminated before returning to the open state.
 #[cfg(unix)]
 #[tokio::test]
 async fn cancelled_pty_joins_active_agent_bridge() {
     check_failed_pty_grant("cancelled_pty_joins_active_agent_bridge", PtyReply::Pending).await;
 }
 
-/// 子进程固定隔离 Agent socket，验证失败与取消都撤销准入并回收真实桥接。
+/// The child process permanently isolates the Agent socket. Both failed verification and cancel operations will revoke the admission and reclaim the actual bridging resources.
 #[cfg(unix)]
 async fn check_failed_pty_grant(test_name: &str, pty_reply: PtyReply) {
     use tokio::{io::AsyncReadExt, net::UnixListener};
@@ -727,7 +727,7 @@ async fn check_failed_pty_grant(test_name: &str, pty_reply: PtyReply) {
         .expect("session");
 }
 
-/// 参数校验失败时必须发送该 channel 的关闭消息，且不依赖 lease Drop。
+/// When parameter validation fails, it is necessary to send a message to close the channel. This process does not depend on the lease being dropped.
 #[tokio::test]
 async fn invalid_pty_request_closes_its_channel() {
     let (address, mut handles, requests, server_task) = server(true).await;
@@ -784,7 +784,7 @@ async fn invalid_pty_request_closes_its_channel() {
         .expect("session");
 }
 
-/// 服务端拒绝转发时不能把拒绝当成 PTY 成功，连接仍可按原 deadline 回收。
+/// When the server refuses to forward the request, it cannot be considered a successful connection. The connection can still be reclaimed according to the original deadline.
 #[tokio::test]
 async fn rejected_agent_request_does_not_start_terminal() {
     let (address, _handles, requests, server_task) = server(false).await;

@@ -1,4 +1,4 @@
-//! RDP endpoint、临时文件脱敏和客户端探测的隔离契约测试。
+//! Testing the isolation of RDP endpoints, temporary file masking, and client detection in a contract-based manner.
 //!
 //! @author kongweiguang
 
@@ -15,16 +15,16 @@ use tokio::sync::{Semaphore, watch};
 use uuid::Uuid;
 
 use super::{ManagedClient, SystemRdpPlatformLauncher, artifact};
-// 客户端探测与启动计划只在 Windows 与 Linux 用例中调用。
+// The client detection and startup process are only called in the Windows and Linux use cases.
 #[cfg(any(windows, target_os = "linux"))]
 use super::platform;
 
-/// 为平台测试创建唯一目录，避免并行运行时覆盖用户文件或其它测试产物。
+/// Create a unique directory for platform testing purposes, to prevent any potential overwriting of user files or other test results during parallel execution.
 fn temporary_directory() -> PathBuf {
     std::env::temp_dir().join(format!("kerminal-rdp-test-{}", Uuid::new_v4()))
 }
 
-/// 构造能覆盖 IPv6、可选用户名语义的 RDP endpoint。
+/// It allows creating RDP endpoints that can support IPv6 protocols, along with optional user name-based semantics.
 fn endpoint(username: &str) -> HostEndpoint {
     HostEndpoint {
         host: "2001:db8::20".to_owned(),
@@ -33,7 +33,7 @@ fn endpoint(username: &str) -> HostEndpoint {
     }
 }
 
-/// 确认空用户名允许系统客户端提示，IPv6 端点保持无歧义且不虚构 password 字段。
+/// Confirm that empty username values are allowed, as per system client requirements. Also, ensure that IPv6 endpoints are clearly defined, and there are no fictitious password fields involved.
 #[test]
 fn rdp_file_omits_empty_username_and_requests_prompt() {
     let content = artifact::rdp_file_content(&endpoint("  "), None, &Default::default());
@@ -44,7 +44,7 @@ fn rdp_file_omits_empty_username_and_requests_prompt() {
     assert!(!content.contains("password 51:b:"));
 }
 
-/// 确认已有用户名和 DPAPI 密文字段只按 RDP 的受控格式序列化。
+/// Confirm that the username and DPAPI password fields are filled in correctly. Only then should the data be serialized in the controlled format specified by RDP.
 #[test]
 fn rdp_file_contains_only_supplied_ciphertext() {
     let content =
@@ -56,7 +56,7 @@ fn rdp_file_contains_only_supplied_ciphertext() {
     assert!(!content.contains("plain-password"));
 }
 
-/// 显示配置必须进入实际 RDP 文件，不允许表单保存成功但客户端始终以全屏启动。
+/// The displayed configuration must be based on the actual RDP file. It is not allowed for the form to be saved successfully, but the client to still start in full screen mode.
 ///
 /// @author kongweiguang
 #[test]
@@ -76,7 +76,7 @@ fn rdp_file_respects_window_mode_and_paired_dimensions() {
     assert!(!fullscreen.contains("desktopwidth:"));
 }
 
-/// 确认 CR/LF 注入和空 endpoint 被拒绝，不能附加额外 RDP 属性或改写目标。
+/// It has been confirmed that attempts to inject CR/LF data into the system, as well as attempting to connect to empty endpoints, are rejected. No additional RDP properties can be applied, and the target cannot be modified at all.
 #[test]
 fn rejects_endpoint_line_injection() {
     let mut invalid = endpoint("alice\r\npassword 51:b:plaintext");
@@ -86,7 +86,7 @@ fn rejects_endpoint_line_injection() {
     assert!(artifact::validate_endpoint(&invalid).is_err());
 }
 
-/// 确认受管 `.rdp` 文件使用安全创建路径，并在进程 owner 完成后删除。
+/// Confirm that the safe path is used to store the managed `.rdp` file. Delete the path after the process is completed.
 #[tokio::test]
 async fn explicit_cleanup_removes_rdp_artifact() {
     let directory = temporary_directory();
@@ -108,7 +108,7 @@ async fn explicit_cleanup_removes_rdp_artifact() {
     fs::remove_dir(&directory).expect("remove empty test directory");
 }
 
-/// 超过关闭 deadline 时保留 owner task，允许应用在清理宽限期内再次等待同一 worker。
+/// If the deadline for closing the task is exceeded, the task will still be retained, allowing the application to wait for the same worker again during the grace period.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -167,7 +167,7 @@ async fn shutdown_timeout_retains_client_worker_for_retry() {
     assert!(launcher.clients.lock().await.is_empty());
 }
 
-/// 验证 RDP child 经统一 process-tree wrapper 创建后仍可正常等待和回收。
+/// Verified that the RDP child can still wait and reclaim resources after being created using the unified process-tree wrapper.
 ///
 /// @author kongweiguang
 #[cfg(any(unix, windows))]
@@ -204,7 +204,7 @@ async fn managed_process_tree_spawn_reaps_successful_child() {
     assert!(status.success());
 }
 
-/// 确认 PATH 搜索按候选目录和名称顺序选择真实可执行文件。
+/// Confirm that the PATH search selects the actual executable file based on the ordered list of candidate directories and names.
 #[cfg(any(windows, target_os = "linux"))]
 #[test]
 fn executable_probe_uses_ordered_directories() {
@@ -224,7 +224,7 @@ fn executable_probe_uses_ordered_directories() {
     fs::remove_dir(&second).expect("remove second directory");
 }
 
-/// 在 Unix 测试文件上设置执行权限，使探测规则与 FreeRDP 启动要求一致。
+/// Set execution permissions for the test files on Unix systems, ensuring that the detection rules match the requirements established during the FreeRDP startup process.
 #[cfg(any(windows, target_os = "linux"))]
 fn mark_executable(path: &Path) {
     #[cfg(unix)]
@@ -242,7 +242,7 @@ fn mark_executable(path: &Path) {
     }
 }
 
-/// Windows 主机实际调用 DPAPI 并检查密文、文件内容与 owner cleanup。
+/// The Windows host actually calls DPAPI, and checks the ciphertext, file contents, as well as performs owner cleanup operations.
 #[cfg(target_os = "windows")]
 #[tokio::test]
 async fn windows_launch_plan_keeps_dpapi_password_out_of_argv_and_cleans_file() {

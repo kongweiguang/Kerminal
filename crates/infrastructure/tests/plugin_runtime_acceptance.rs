@@ -1,4 +1,4 @@
-//! 真实 Windows Sidecar 验证重启预算和心跳；独立数据根不读取用户凭据或占用桌面。
+//! True Windows Sidecar ensures that both restart budgets and heartbeat notifications are properly processed. The independent data root does not access user credentials or occupy the desktop resources.
 //! @author kongweiguang
 #![cfg(windows)]
 
@@ -15,7 +15,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 显式定位 pwsh，避免 PATH 差异让测试错误调用 Windows PowerShell 或用户脚本。
+/// Explicitly specify the location of Windows PowerShell, to avoid test failures due to differences in the PATH environment variable, which could lead to incorrect execution of Windows PowerShell or user scripts.
 fn powershell() -> PathBuf {
     let result = Command::new("where.exe")
         .creation_flags(0x08000000)
@@ -26,7 +26,7 @@ fn powershell() -> PathBuf {
     PathBuf::from(paths.lines().next().expect("PowerShell 7 installed"))
 }
 
-/// 测试进程使用生产监督器和受限环境；不通过 mock 缩短退避或心跳时间。
+/// The testing process utilizes both production supervisors and restricted environments. Mock scenarios are not used to reduce the timeout or heartbeat time.
 fn supervisor(root: &Path, script: &str) -> ProcessSupervisor {
     ProcessSupervisor::new(
         vec![PluginProcessSpec {
@@ -50,7 +50,7 @@ fn supervisor(root: &Path, script: &str) -> ProcessSupervisor {
     .expect("supervisor")
 }
 
-/// 前四次握手后退出，只有人工重试产生的第五代正常服务，证明三次自动重启是有界的。
+/// After the first four handshakes, the system exits. Only the fifth attempt, which is carried out manually, results in a normal service. This proves that the number of automatic restarts is manageable.
 #[tokio::test]
 async fn three_automatic_restarts_exhaust_budget_and_manual_retry_recovers() {
     let root = tempfile::tempdir().expect("isolated process root");
@@ -124,7 +124,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         .expect("reap retry process");
 }
 
-/// 第一个真实进程不响应心跳，监督器按生产时间回收它并启动能够回复的下一代。
+/// The first real process does not respond to the heartbeat signal. The supervisor reclaims it based on the production time and starts the next generation that can respond.
 #[tokio::test]
 async fn missed_heartbeat_reaps_process_and_recovers_next_generation() {
     let root = tempfile::tempdir().expect("isolated heartbeat root");

@@ -1,4 +1,4 @@
-//! Windows 构建产物经 WSL 真实 PTY 执行，覆盖 checkout 换行对远端 shell 的影响。
+//! Windows build artifacts execute through a real WSL PTY, covering the effect of checkout line endings on remote shells.
 //!
 //! @author kongweiguang
 
@@ -13,8 +13,8 @@ use kerminal_domain::connections::RemoteShellDialect;
 
 use super::remote_interactive_startup;
 
-/// 必须使用 Windows 编译时嵌入的脚本，而不是由 WSL 重新编译后的 LF 副本。
-/// WSL 是显式验收前提；普通测试不隐式启动发行版，也不修改用户 shell 配置。
+/// Must use the script embedded at Windows compile time, not an LF copy recompiled by WSL.
+/// WSL is an explicit acceptance precondition; ordinary tests never implicitly start a distribution or modify user shell configuration.
 ///
 /// @author kongweiguang
 #[test]

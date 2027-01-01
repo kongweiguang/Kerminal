@@ -1,4 +1,4 @@
-//! 有界构造 RDP 文件列表及验证远端文件名。
+//! List of bounded construction RDP files, and verify the names of remote files.
 //!
 //! @author kongweiguang
 
@@ -18,12 +18,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::cliprdr_cache::{ensure_existing_chain_under, is_link_path};
 
-/// 文件清单和请求块分别受限，避免一次复制占用无界资源。
+/// The list of files and individual request blocks are each limited in size, thereby preventing the potential consumption of unlimited resources due to single transfers.
 pub const MAX_FILE_ENTRIES: usize = 2_000;
 pub const MAX_FILE_RANGE: u32 = 4 * 1024 * 1024;
 pub const MAX_FILE_BATCH: u64 = 512 * 1024 * 1024;
 
-/// 保存协议索引对应的原始绝对路径与规范化信任基目录，不能从远端请求中拼接本地路径。
+/// The original absolute path and normalized trust base directory corresponding to the saved protocol index must be retained. It is not possible to concatenate local paths from remote requests.
 #[derive(Clone, Debug)]
 pub struct LocalFileEntry {
     pub descriptor: FileDescriptor,
@@ -33,8 +33,10 @@ pub struct LocalFileEntry {
     pub directory: bool,
 }
 
-/// 遍历本地树时拒绝符号链接、名称代理重解析点、重复名称与过长协议路径；
-/// 用户显式选定路径的父目录先规范化，避免 macOS `/var`/`/tmp` 与 Windows OneDrive 祖先目录被误拒。
+/// When traversing local directories, symbolic links, name resolution points, duplicate names, and
+/// overly long protocol paths are ignored. The parent directories of the paths selected by the user
+/// are normalized first, afin to avoid false rejects related to macOS `/var`/`/tmp` or Windows
+/// OneDrive ancestor directories.
 ///
 /// @author kongweiguang
 pub fn collect_local_files(
@@ -68,7 +70,7 @@ pub fn collect_local_files(
     Ok(output)
 }
 
-/// 深度优先维护 wire 相对路径，并对信任根之下的每层重新检查取消与链接类型。
+/// Deeply prioritize maintaining the relative paths of wires, and recheck the cancel and link types for each level below the trusted root.
 ///
 /// @author kongweiguang
 fn collect_one(
@@ -143,7 +145,7 @@ fn collect_one(
     Ok(())
 }
 
-/// 所有外部读请求都按快照索引取文件，限制范围并在 I/O 前后检查取消。
+/// All external read requests retrieve files based on the snapshot index. The scope of the operation is limited, and cancel operations are checked before and after I/O.
 pub fn read_local_file(
     entries: &[LocalFileEntry],
     request: &FileContentsRequest,
@@ -195,8 +197,10 @@ pub fn read_local_file(
     #[cfg(windows)]
     {
         use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        // 对普通文件加 FILE_FLAG_OPEN_REPARSE_POINT 防 TOCTOU 替换成链接；
-        // 对已验证非名称代理的 OneDrive 云文件不加该标志，允许系统按需水合并读取内容。
+        // For ordinary files, add the FILE_FLAG_OPEN_REPARSE_POINT flag to prevent TOCTOU attacks
+        // by replacing the original link with a pointer. For OneDrive cloud files that are
+        // confirmed not to be name-based proxies, this flag should not be applied, allowing the
+        // system to merge and read the content as needed.
         if metadata.file_attributes() & 0x0400 == 0 {
             options.custom_flags(0x0020_0000);
         }
@@ -230,7 +234,7 @@ pub fn read_local_file(
     ))
 }
 
-/// 把协议相对路径逐段验证后再交给文件系统，禁止跨平台路径语义绕过。
+/// Verify the relative paths of the protocols segment by segment before passing them to the file system. Cross-platform path semantics should be avoided at all costs.
 pub fn validate_remote_name(name: &str) -> AppResult<PathBuf> {
     if name.is_empty()
         || name.starts_with(['/', '\\'])
@@ -247,7 +251,7 @@ pub fn validate_remote_name(name: &str) -> AppResult<PathBuf> {
     Ok(path)
 }
 
-/// 拒绝设备名、相对路径和 Windows 会折叠或重新解释的字符。
+/// Reject device names, relative paths, and those characters that Windows considers to be ambiguous or potentially misleading.
 fn validate_component(name: &str) -> AppResult<()> {
     if name.is_empty()
         || matches!(name, "." | "..")
@@ -258,7 +262,7 @@ fn validate_component(name: &str) -> AppResult<()> {
     {
         return Err(invalid());
     }
-    // Windows 会忽略设备名与扩展名之间的尾随空格。
+    // Windows ignores any trailing spaces between the device name and the file extension.
     let stem = name
         .split('.')
         .next()
@@ -300,7 +304,7 @@ fn validate_component(name: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 对外使用固定错误文案，不泄露远端或本机文件名。
+/// Use fixed error messages when communicating with external parties, and do not reveal the names of files on either the remote or local system.
 fn invalid() -> AppError {
     AppError::invalid("RDP 剪贴板文件列表或请求无效")
 }

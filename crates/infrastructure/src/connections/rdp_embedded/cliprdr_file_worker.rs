@@ -1,4 +1,4 @@
-//! 受管阻塞线程处理剪贴板文件扫描、范围读取和流式写入。
+//! The managed blocking thread is responsible for processing clipboard operations, range reading, and streaming writes.
 //!
 //! @author kongweiguang
 
@@ -58,7 +58,7 @@ enum Command {
     },
 }
 
-/// 完成通知携带原始代次，actor 必须在回复或发布之前再次核对。
+/// The completion notification should include the original generation information. The actor must recheck this information before responding or publishing anything.
 pub(super) enum Completion {
     Scanned {
         generation: u64,
@@ -76,7 +76,7 @@ pub(super) enum Completion {
     CleanupFailed(AppError),
 }
 
-/// actor 只使用非阻塞 try_send/try_recv；关闭时先断开队列再等待真实线程退出。
+/// The actor only uses non-blocking try_send/try_recv operations. When shutting down, it first disconnects from the queue, then waits for the actual thread to exit.
 pub(super) struct FileWorker {
     requests: Option<SyncSender<Command>>,
     completions: Option<Receiver<Completion>>,
@@ -84,7 +84,7 @@ pub(super) struct FileWorker {
 }
 
 impl FileWorker {
-    /// 同一会话独占线程和缓存身份，所有磁盘读写均不在 Tokio actor 上执行。
+    /// The same session exclusively occupies a thread and caches the identity. All disk read and write operations are not performed on the Tokio actor.
     pub(super) fn start(session_id: Uuid, root: PathBuf, close: CancellationToken) -> Self {
         let (requests, request_rx) = mpsc::sync_channel(CAPACITY);
         let (completion_tx, completions) = mpsc::sync_channel(CAPACITY);
@@ -98,7 +98,7 @@ impl FileWorker {
         }
     }
 
-    /// 扫描任务绑定取消 token，新的剪贴板代次可使递归扫描提前结束。
+    /// The scan task is canceled using a token. A new clipboard generation can be used to end the recursive scanning earlier.
     pub(super) fn scan(
         &self,
         generation: u64,
@@ -112,7 +112,7 @@ impl FileWorker {
         })
     }
 
-    /// 范围读取只使用扫描时获得的本机快照，不拼接远端提供的路径。
+    /// Range reading only uses the local snapshot obtained during scanning, without combining the paths provided from remote locations.
     pub(super) fn read(
         &self,
         generation: u64,
@@ -128,7 +128,7 @@ impl FileWorker {
         })
     }
 
-    /// 批次准备和首次磁盘创建都进入阻塞队列，网络 actor 不等待文件系统。
+    /// Both batch preparation and initial disk creation processes are delayed in the blocking queue. The network actor does not wait for the file system to complete before proceeding.
     pub(super) fn start_download(
         &self,
         generation: u64,
@@ -146,7 +146,7 @@ impl FileWorker {
         }))
     }
 
-    /// 每次最多提交一个已限制大小的远端块，写入结束后才请求下一块。
+    /// Only one block with a limited size can be submitted at a time. The next block can only be requested after the current one is written to the destination.
     pub(super) fn feed_download(
         &self,
         generation: u64,
@@ -160,12 +160,12 @@ impl FileWorker {
         })
     }
 
-    /// 取消通过同一 FIFO 清理未完成批次，防止与前一块写入并发删除。
+    /// Cancel the processing of unfinished batches through the same FIFO, to prevent concurrent deletion with previous writes.
     pub(super) fn abort_download(&self, generation: u64) -> AppResult<()> {
         self.enqueue(Command::AbortDownload { generation })
     }
 
-    /// 队列满或线程退出必须显式失败，不能在 actor 中等待磁盘线程腾出位置。
+    /// If the queue is full or the thread exits, a explicit failure must be reported. It’s not possible to wait in the actor until there is enough space on the disk for the thread to continue working.
     fn enqueue(&self, command: Command) -> AppResult<()> {
         self.requests
             .as_ref()
@@ -179,7 +179,7 @@ impl FileWorker {
             })
     }
 
-    /// 每轮只提取当前可用通知，避免阻塞会话输入和绘制。
+    /// In each session, only the currently available notifications are extracted to avoid blocking the input and rendering processes.
     pub(super) fn take_completions(&self) -> AppResult<Vec<Completion>> {
         let receiver = self
             .completions
@@ -198,7 +198,7 @@ impl FileWorker {
         Ok(result)
     }
 
-    /// 断开完成队列后等待线程，避免关闭期间工作线程卡在有界回执队列。
+    /// Wait for the threads after disconnecting from the queue, to prevent any issues during shutdown due to stuck worker threads in the bounded message queue.
     pub(super) async fn shutdown(mut self) -> AppResult<()> {
         self.requests.take();
         self.completions.take();
@@ -211,7 +211,7 @@ impl FileWorker {
     }
 }
 
-/// 顺序执行单个受管会话的阻塞 I/O，并在退出前中止尚未完成的下载。
+/// Sequentially execute the blocking I/O operations of a managed session, and abort any unfinished downloads before exiting.
 fn run(
     session_id: Uuid,
     root: &std::path::Path,
@@ -310,7 +310,7 @@ fn run(
     cleanup_empty_session(root, session_id)
 }
 
-/// 准备失败时同步报告清理失败，不能只在 Drop 中记录并伪装为已回收。
+/// When preparation fails, a synchronization report should be generated to indicate the failure. It cannot be simply recorded in the Drop and pretended to be reclaimed.
 fn prepare_download(
     slot: &mut Option<(u64, RemoteClipboardDownload)>,
     root: &std::path::Path,

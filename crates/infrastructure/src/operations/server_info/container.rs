@@ -1,4 +1,4 @@
-//! 容器（Docker / Podman）资源 stats 与容器内分层详情采样。
+//! Container (Docker/Podman) resources statistics, including detailed information on layers within the container.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ use super::probes::{
 const CONTAINER_COMMAND_LIMIT: usize = 256 * 1024;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(6);
 
-/// 绑定容器命令所需身份，避免采样 helper 的参数在调用链上分离。
+/// Bind the container commands to the appropriate identities, to prevent the parameters of the helper functions from being separated during the invocation chain.
 struct ContainerCommandContext<'a> {
     host_id: Option<HostId>,
     runtime_program: &'a str,
@@ -44,7 +44,7 @@ struct ContainerCommandContext<'a> {
 }
 
 impl SystemServerInfoCollector {
-    /// stats 与容器内慢探针分层读取；可选探针失败不会遮蔽其他资源状态。
+    /// Stats and slow probe data within the container are read in layers; it is optional that probe failures do not affect the status of other resources.
     ///
     /// @author kongweiguang
     pub(super) async fn collect_container(
@@ -215,8 +215,10 @@ impl SystemServerInfoCollector {
         Ok(snapshot)
     }
 
-    /// 优先通过单次 `sh -c` 合并脚本采集容器静态与慢速详情；若容器不含 `sh`（NotFound），
-    /// 自动回退至逐命令 `runtime exec` 探测，保持单探针失败不影响其余字段的容错语义。
+    /// Prioritize the collection of static and slow details of containers through a single `sh -c`
+    /// merge script. If the container does not contain `sh` (NotFound), automatically fall back to
+    /// the per-command `runtime exec` detection. This ensures that the failure of a single probe
+    /// does not affect the fault tolerance of other fields.
     ///
     /// @author kongweiguang
     async fn collect_container_details(
@@ -270,7 +272,7 @@ impl SystemServerInfoCollector {
                 return Ok(());
             }
 
-            // 磁盘
+            // Disk
             match section_exit_code(&sections, SEC_DISKS_RC) {
                 Some(0) => {
                     let disk_text = sections.get(SEC_DISKS).map(String::as_str).unwrap_or("");
@@ -292,7 +294,7 @@ impl SystemServerInfoCollector {
                 }
             }
 
-            // 网络计数器（容器内 /proc/net/dev 优先，读失败时保留 stats 提供的 container 汇总计数）
+            // Network counters (Prefer using /proc/net/dev within the container. If reading the data fails, use the aggregated counts provided by stats instead.)
             match section_exit_code(&sections, SEC_NET_DEV_RC) {
                 Some(0) => {
                     let net_text = sections.get(SEC_NET_DEV).map(String::as_str).unwrap_or("");
@@ -319,7 +321,7 @@ impl SystemServerInfoCollector {
                 }
             }
 
-            // 进程
+            // processes
             match section_exit_code(&sections, SEC_PROCESSES_RC) {
                 Some(0) => {
                     let ps_text = sections
@@ -364,8 +366,9 @@ impl SystemServerInfoCollector {
             return Ok(());
         }
 
-        // 无 `sh` 的 distroless/极简容器（127 NotFound 或部分 runc 返回 126 PermissionDenied）：
-        // 降级为逐命令固定 argv 探测，尽力读取可用字段。
+        // No distroless/simplified containers with `sh` available (127 NotFound, or those where
+        // runc returns 126 PermissionDenied). It’s necessary to revert to a command-by-command
+        // approach for argv detection, and try to retrieve any available fields.
         if matches!(
             script_status,
             ServerInfoProbeStatus::Unavailable(
@@ -400,7 +403,7 @@ impl SystemServerInfoCollector {
         Ok(())
     }
 
-    /// 针对不含 `/bin/sh` 的容器逐项尝试固定 argv 探针，保证容错不退化。
+    /// Attempt to fix the argv probe for each container that does not contain `/bin/sh`, to ensure that fault tolerance does not deteriorate.
     ///
     /// @author kongweiguang
     async fn collect_container_details_without_shell(
@@ -609,7 +612,7 @@ impl SystemServerInfoCollector {
         Ok(())
     }
 
-    /// 容器探针用固定 argv 调用 runtime exec，避免 shell 拼接容器名或内部路径。
+    /// Container probes use fixed argv to call runtime exec, preventing the shell from concatenating container names or internal paths.
     async fn execute_container_command(
         &self,
         host_id: Option<HostId>,
@@ -652,7 +655,7 @@ impl SystemServerInfoCollector {
             .map_err(|_| AppError::infrastructure("容器资源采样结果不是 UTF-8"))
     }
 
-    /// 可选容器命令失败时只投影脱敏状态，取消则仍终止当前快照请求。
+    /// If the optional container command fails, only the masked state will be preserved. If the cancel button is clicked, the current snapshot request will still be terminated.
     async fn probe_container_command(
         &self,
         host_id: Option<HostId>,

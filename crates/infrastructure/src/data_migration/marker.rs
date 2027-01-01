@@ -1,8 +1,8 @@
-//! `.kerminal-format.toml` 当前格式标记的严格只读校验与初始化写入。
+//! Strict read-only validation and initialization write for the `.kerminal-format.toml` current-format marker.
 //!
-//! 只接受当前格式（`data_format = 4`, `migration_contract = 5`）；任何旧版本、未来版本
-//! （含超出 `u32::MAX` 的原始十进制赋值）、损坏或超大标记都会 fail closed 并保护原根，
-//! 绝不覆盖用户数据。
+//! Accepts only the current format (`data_format = 4`, `migration_contract = 5`); any legacy, future
+//! (including raw decimal assignments exceeding `u32::MAX`), corrupt, or oversized marker fails closed and protects the original root,
+//! never overwriting user data.
 //!
 //! @author kongweiguang
 
@@ -19,10 +19,10 @@ pub(super) const MARKER_FILE_NAME: &str = ".kerminal-format.toml";
 pub(super) const CURRENT_DATA_FORMAT: u32 = 4;
 pub(super) const CURRENT_MIGRATION_CONTRACT: u32 = 5;
 const MAX_MARKER_BYTES: u64 = 4 * 1024;
-/// 超大 marker 只读取有限前缀用于诊断版本号，绝不把未知内容当作可覆盖输入。
+/// For an oversized marker only a bounded prefix is read to diagnose the version, never treating unknown content as overwritable input.
 const MAX_MARKER_PROBE_BYTES: u64 = 64 * 1024;
 
-/// 严格数据代标记分类；除 `Missing` 与 `Current` 外一律进入受保护恢复窗口。
+/// Strict classification of the data-generation marker; everything except `Missing` and `Current` enters the protected recovery window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum MarkerRead {
     Missing,
@@ -30,19 +30,19 @@ pub(super) enum MarkerRead {
     Blocked(DataMigrationBlocker),
 }
 
-/// 从 marker 原文尽力提取的整数代信息，仅供恢复窗口诊断展示。
+/// Best-effort integer generation info extracted from the raw marker text, for diagnostic display in the recovery window only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct MarkerFields {
     pub data_format: Option<u32>,
     pub migration_contract: Option<u32>,
 }
 
-/// 同时返回严格分类与可见版本号，使未来或不受支持格式在恢复窗口保留检测值。
+/// Returns both the strict classification and the visible version, so future or unsupported formats retain their detected value in the recovery window.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct MarkerReadDetails {
     pub state: MarkerRead,
     pub fields: MarkerFields,
-    /// `true` 表示 marker 超过安全读取上限，必须保留原根进入 `RootProtected` 恢复窗口。
+    /// `true` means the marker exceeds the safe read limit and the original root must be kept in the `RootProtected` recovery window.
     pub protected_unclassifiable: bool,
 }
 
@@ -53,7 +53,7 @@ struct FormatMarker {
     migration_contract: u32,
 }
 
-/// 只从普通小文件读取 marker 并保留可见版本号，绝不跟随链接或读取无界内容。
+/// Reads the marker only from a small plain file and keeps the visible version, never following symlinks or reading unbounded content.
 ///
 /// @author kongweiguang
 pub(super) fn read_marker_detailed(root: &Path) -> AppResult<MarkerReadDetails> {
@@ -99,7 +99,7 @@ pub(super) fn read_marker_detailed(root: &Path) -> AppResult<MarkerReadDetails> 
     classify_marker_bytes_detailed(&bytes)
 }
 
-/// 先探测未来版本号（避免新版本新增字段被 `deny_unknown_fields` 误报为损坏），再做严格字段校验。
+/// Detects a future version first (so new fields are not misreported as corruption by `deny_unknown_fields`), then performs strict field validation.
 ///
 /// @author kongweiguang
 pub(super) fn classify_marker_bytes_detailed(bytes: &[u8]) -> AppResult<MarkerReadDetails> {
@@ -129,7 +129,7 @@ pub(super) fn classify_marker_bytes_detailed(bytes: &[u8]) -> AppResult<MarkerRe
         data_format: data_format_raw.map(saturate_u32),
         migration_contract: migration_contract_raw.map(saturate_u32),
     };
-    // 未来版本比较必须在窄化到 u32 之前完成，避免 >u32::MAX 被误判为损坏 marker。
+    // Future-version comparison must happen before narrowing to u32, otherwise >u32::MAX is misclassified as a corrupt marker.
     if let Some(data_format) = data_format_raw
         && data_format > i64::from(CURRENT_DATA_FORMAT)
     {
@@ -177,7 +177,7 @@ pub(super) fn classify_marker_bytes_detailed(bytes: &[u8]) -> AppResult<MarkerRe
     })
 }
 
-/// 生成当前格式的 `.kerminal-format.toml` 字节，只在初始化空根时原子写入。
+/// Produces the `.kerminal-format.toml` bytes for the current format, written atomically only when initializing an empty root.
 ///
 /// @author kongweiguang
 pub(super) fn current_marker_bytes() -> Vec<u8> {
@@ -187,7 +187,7 @@ pub(super) fn current_marker_bytes() -> Vec<u8> {
     .into_bytes()
 }
 
-/// TOML 解析器拒绝超大整数时，仍从顶层原始赋值中保守识别未来版本。
+/// When the TOML parser rejects an oversized integer, conservatively identifies a future version from top-level raw assignments.
 fn raw_future_marker(text: &str) -> Option<MarkerReadDetails> {
     let mut fields = MarkerFields::default();
     let mut data_future = None;
@@ -240,7 +240,7 @@ fn raw_future_marker(text: &str) -> Option<MarkerReadDetails> {
     })
 }
 
-/// 找到引号外的首个赋值等号，避免把引号键或注释中的 `=` 误当成赋值。
+/// Finds the first assignment `=` outside quotes, avoiding mistaking `=` in quoted keys or comments for an assignment.
 fn raw_assignment(line: &str) -> Option<(&str, &str)> {
     let mut quote = None;
     let mut escaped = false;
@@ -271,7 +271,7 @@ fn raw_assignment(line: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// 解码受控键名；双引号键交给 TOML 解析器反转义以完整兼容 `\u`/`\U`。
+/// Decodes a bounded key name; double-quoted keys go through the TOML parser's unescaping for full `\u`/`\U` compatibility.
 fn raw_key_name(raw: &str) -> Option<String> {
     let key = raw.trim();
     if key.len() >= 2 {
@@ -293,7 +293,7 @@ fn raw_key_name(raw: &str) -> Option<String> {
     (!key.is_empty()).then(|| key.to_owned())
 }
 
-/// 提取正整数十进制数字；负数、浮点、十六进制均不参与未来版本比较。
+/// Extracts positive decimal integer digits; negative, floating-point, and hexadecimal values do not participate in future-version comparison.
 fn raw_positive_digits(value: &str) -> Option<String> {
     let value = value.trim_start();
     let value = value.strip_prefix('+').unwrap_or(value);
@@ -318,7 +318,7 @@ fn raw_positive_digits(value: &str) -> Option<String> {
     (!digits.is_empty()).then_some(digits)
 }
 
-/// 去除前导零后做任意精度十进制比较，覆盖超过 `u64::MAX` 的整数。
+/// Strips leading zeros and performs arbitrary-precision decimal comparison, covering integers beyond `u64::MAX`.
 fn raw_digits_exceed(digits: &str, upper: u32) -> bool {
     let significant = digits.trim_start_matches('0');
     let significant = if significant.is_empty() {
@@ -331,7 +331,7 @@ fn raw_digits_exceed(digits: &str, upper: u32) -> bool {
         || significant.len() == upper.len() && significant > upper.as_str()
 }
 
-/// 将任意长度十进制数字饱和到 `u32`。
+/// Saturates an arbitrary-length decimal digit string to `u32`.
 fn raw_saturated_u32(digits: &str) -> u32 {
     if raw_digits_exceed(digits, u32::MAX) {
         u32::MAX
@@ -345,7 +345,7 @@ fn raw_saturated_u32(digits: &str) -> u32 {
     }
 }
 
-/// 从有限前缀尽力提取版本号，供超大标记的恢复诊断使用。
+/// Best-effort version extraction from a bounded prefix, used for recovery diagnostics of oversized markers.
 fn probe_marker_fields(bytes: &[u8]) -> MarkerFields {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return MarkerFields::default();
@@ -362,19 +362,19 @@ fn probe_marker_fields(bytes: &[u8]) -> MarkerFields {
     }
 }
 
-/// 只接受非负 TOML 整数，避免负数或类型错误参与版本比较。
+/// Accepts only non-negative TOML integers, preventing negative or mistyped values from entering version comparison.
 fn probe_i64(value: Option<&toml::Value>) -> Option<i64> {
     value
         .and_then(toml::Value::as_integer)
         .filter(|number| *number >= 0)
 }
 
-/// DTO 只携带 `u32`，比较仍在前置的 `i64` / 任意精度路径上完成。
+/// The DTO carries only `u32`; comparison still happens on the preceding `i64` / arbitrary-precision path.
 fn saturate_u32(value: i64) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-/// 构造损坏标记的统一分类。
+/// Constructs the uniform classification for a corrupt marker.
 fn corrupt_marker() -> MarkerReadDetails {
     MarkerReadDetails {
         state: MarkerRead::Blocked(DataMigrationBlocker::MarkerCorrupt),

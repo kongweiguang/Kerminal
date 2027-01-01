@@ -1,4 +1,4 @@
-//! 路径书签的版本化 JSON 存储；只接受配置根目录注入，不自行推导真实用户目录。
+//! The path bookmark stores data in a versioned JSON format. It only accepts configurations that specify the root directory; it does not attempt to determine the actual user directory itself.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ const BOOKMARK_LIMIT_PER_TARGET: usize = 100;
 const MAX_BOOKMARK_PATH_BYTES: usize = 4_096;
 const MAX_BOOKMARK_LABEL_CHARS: usize = 200;
 
-/// 书签持久化复用旧版 schema 和目标 tag，仓储句柄共享写锁避免进程内读改写丢更新。
+/// The bookmark mechanism allows for the persistent reuse of old versions of schemas and target tags. The storage handle shares a write lock to avoid data loss during read operations within the process.
 #[derive(Clone)]
 pub struct JsonFileBookmarkRepository {
     path: Arc<PathBuf>,
@@ -43,7 +43,7 @@ struct BookmarkDocument {
 }
 
 impl JsonFileBookmarkRepository {
-    /// 将工作区配置根转换为固定数据路径；测试通过临时目录隔离，不触碰真实用户数据。
+    /// Convert the workspace configuration root to a fixed data path; the test is conducted through a temporary directory isolation, without affecting real user data.
     pub fn new(config_root: impl Into<PathBuf>) -> Self {
         Self {
             path: Arc::new(config_root.into().join("data").join("sftp-bookmarks.json")),
@@ -51,7 +51,7 @@ impl JsonFileBookmarkRepository {
         }
     }
 
-    /// 读取并校验完整文档；损坏、未知字段或未来版本均阻止写入覆盖原数据。
+    /// Read and verify the entire document. Writing new data that contains errors, unknown fields, or is not compatible with future versions will cause an error.
     async fn read_document(&self, cancellation: &CancellationToken) -> AppResult<BookmarkDocument> {
         let raw = match tokio::select! {
             biased;
@@ -68,7 +68,7 @@ impl JsonFileBookmarkRepository {
         Ok(document)
     }
 
-    /// 先完整编码到同目录临时文件并刷盘，再原子替换数据文件以避免半份 JSON。
+    /// First, encode the entire data into a temporary file in the same directory, then write the data to disk. This ensures that the data is completely replaced, avoiding any incomplete JSON files.
     async fn write_document(
         &self,
         document: &BookmarkDocument,
@@ -164,7 +164,7 @@ impl JsonFileBookmarkRepository {
 
 #[async_trait]
 impl FileBookmarkRepository for JsonFileBookmarkRepository {
-    /// 返回目标书签的最近收藏优先视图，损坏数据按恢复错误返回而非伪装为空。
+    /// Return to the recent favorites view of the target bookmark. Damaged data will be returned as recovery errors, rather than being represented as empty entries.
     async fn list(
         &self,
         cancellation: CancellationToken,
@@ -187,7 +187,7 @@ impl FileBookmarkRepository for JsonFileBookmarkRepository {
         Ok(bookmarks)
     }
 
-    /// 收藏或取消收藏是幂等状态赋值；每个目标最多一百条并保留旧 schema 字段。
+    /// Storing or canceling a favorite is an idempotent operation; each target can have up to one hundred favorites, and the old schema fields are retained.
     async fn set(
         &self,
         cancellation: CancellationToken,
@@ -244,7 +244,7 @@ impl FileBookmarkRepository for JsonFileBookmarkRepository {
     }
 }
 
-/// 创建空 schema 1 文档，与已发布配置文件保持相同根字段。
+/// Create an empty schema document with the same root fields as the published configuration file.
 fn empty_document() -> BookmarkDocument {
     BookmarkDocument {
         bookmarks: Vec::new(),
@@ -252,7 +252,7 @@ fn empty_document() -> BookmarkDocument {
     }
 }
 
-/// 校验整个文档中的版本、规范路径、稳定目标和去重约束，拒绝部分恢复后覆盖数据。
+/// Verifies all versions, standard paths, stable targets, and duplicate avoidance constraints within the entire document. Data that overwrites other data after restoration is rejected.
 fn validate_document(document: &BookmarkDocument) -> AppResult<()> {
     if document.schema_version != BOOKMARK_SCHEMA_VERSION {
         return Err(AppError::configuration_corrupt("SFTP 路径书签"));
@@ -280,7 +280,7 @@ fn validate_document(document: &BookmarkDocument) -> AppResult<()> {
     Ok(())
 }
 
-/// 目标身份只包含稳定 ID 和协议类型，拒绝控制字符以及可能被误用为路径段的空值。
+/// The target identity should only contain a stable ID and protocol type. Characters that could be used as control characters, as well as empty values that might be misinterpreted as path segments, should be avoided.
 fn validate_target(target: &BookmarkTarget) -> AppResult<()> {
     let safe_identifier = |value: &str| {
         !value.trim().is_empty() && value.len() <= 512 && !value.chars().any(char::is_control)
@@ -303,7 +303,7 @@ fn validate_target(target: &BookmarkTarget) -> AppResult<()> {
     }
 }
 
-/// SSH 与容器路径沿用旧版 POSIX 规范化；本机路径仅去空白并拒绝控制字符。
+/// SSH and container paths follow the old version of POSIX standardization. Local paths are simply cleared of any whitespace, and any control characters are rejected.
 fn normalize_bookmark_path(target: &BookmarkTarget, path: &str) -> AppResult<String> {
     if path.chars().any(char::is_control) {
         return Err(AppError::invalid("文件书签路径不能包含控制字符"));
@@ -332,7 +332,7 @@ fn normalize_bookmark_path(target: &BookmarkTarget, path: &str) -> AppResult<Str
     Ok(normalized)
 }
 
-/// 规范显示标签长度并将空白标签归一为 None，防止 UI 输入保存成无意义差异。
+/// The length of tags is standardized, and empty tags are treated as None. This prevents the UI input data from being saved as meaningless differences.
 fn normalize_label(label: Option<String>) -> AppResult<Option<String>> {
     let Some(label) = label else { return Ok(None) };
     let label = label.trim();
@@ -342,7 +342,7 @@ fn normalize_label(label: Option<String>) -> AppResult<Option<String>> {
     Ok((!label.is_empty()).then(|| label.to_owned()))
 }
 
-/// 按最近收藏优先排序，时间相同再用规范路径稳定排序。
+/// Sort the results in order of recent favorites. If two items have the same time, they will be sorted based on the standardized path.
 fn sort_bookmarks(bookmarks: &mut [FileBookmark]) {
     bookmarks.sort_by(|left, right| {
         right
@@ -352,7 +352,7 @@ fn sort_bookmarks(bookmarks: &mut [FileBookmark]) {
     });
 }
 
-/// 生成 Unix 毫秒时间戳；时钟倒退时落在零并由文档校验拒绝负值。
+/// Generate a Unix milliseconds timestamp. When the timestamp is set to zero due to backward adjustment, it will be rejected by the document validation mechanism due to negative values.
 fn current_unix_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -360,7 +360,7 @@ fn current_unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// 临时 JSON 与目标同目录，避免替换跨卷并让重命名保持原子操作。
+/// The temporary JSON file is placed in the same directory as the target file. This avoids the need for cross-volume replacements, and ensures that renaming operations are performed efficiently.
 fn temporary_sibling(path: &Path) -> PathBuf {
     let name = path
         .file_name()
@@ -369,7 +369,7 @@ fn temporary_sibling(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{name}-{}.partial", Uuid::new_v4()))
 }
 
-/// 把相对配置根固定到当前目录，使共享提交 helper 收到稳定的绝对路径。
+/// Fix the relative configuration root to the current directory, ensuring that the shared submission helper receives a stable absolute path.
 ///
 /// @author kongweiguang
 fn absolute_path(path: &Path) -> io::Result<PathBuf> {
@@ -380,7 +380,7 @@ fn absolute_path(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// 把原子提交的未知结果保留为带 source 的基础设施错误，调用方必须重读书签文件。
+/// Keep the unknown results submitted by the atom as infrastructure errors with a `source` parameter. The caller must reread the token file to obtain the correct results.
 ///
 /// @author kongweiguang
 fn map_commit_error(error: AtomicCommitError) -> AppError {
@@ -394,7 +394,7 @@ fn map_commit_error(error: AtomicCommitError) -> AppError {
     }
 }
 
-/// 在文件事务的可取消阶段尽早终止请求，避免继续读取或创建新的暂存内容。
+/// Terminate the request as early as possible during the cancelable phase of the file transaction, to avoid further reading or creation of new temporary content.
 ///
 /// @author kongweiguang
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
@@ -405,7 +405,7 @@ fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     }
 }
 
-/// 只在原子提交启动之前响应取消；提交一旦移交后台线程就必须等待确定结果。
+/// Responds to cancellations only before the atomic operation is initiated. Once the submission is transferred to the background thread, it must wait for a definite result.
 ///
 /// @author kongweiguang
 async fn ensure_before_commit(cancellation: &CancellationToken, temporary: &Path) -> AppResult<()> {
@@ -417,7 +417,7 @@ async fn ensure_before_commit(cancellation: &CancellationToken, temporary: &Path
     }
 }
 
-/// 清理临时文件失败时只记录错误类型，不覆盖导致本次提交失败的原始结果。
+/// When attempting to clean up temporary files, only the type of error is recorded. The original results that led to this failure remain unchanged.
 ///
 /// @author kongweiguang
 async fn cleanup_temporary(path: &Path) {
@@ -428,7 +428,7 @@ async fn cleanup_temporary(path: &Path) {
     }
 }
 
-/// 将文件系统错误保留为内部 source，公开错误只呈现稳定的安全文案。
+/// File system errors should be kept as internal issues only. Publicly reported errors should only include information related to stable security issues.
 fn map_io_error(error: io::Error) -> AppError {
     match error.kind() {
         io::ErrorKind::PermissionDenied => AppError::conflict("SFTP 书签文件权限不足"),

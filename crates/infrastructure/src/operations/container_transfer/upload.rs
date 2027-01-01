@@ -1,4 +1,4 @@
-//! 本机到容器的 tar 流式上传与逐项目标提交。
+//! Streaming upload from the local machine to the container using tar format, with each item being submitted individually.
 //!
 //! @author kongweiguang
 
@@ -46,7 +46,7 @@ const STAGE_SCRIPT: &str = "set -eu; stage=$1; owner=$2; marker=\"$stage/.kermin
 const MKDIR_SCRIPT: &str = "set -eu; d=$1; if [ -L \"$d\" ]; then exit 42; elif [ -d \"$d\" ]; then exit 43; elif [ -e \"$d\" ]; then exit 41; else mkdir -- \"$d\"; fi";
 const COMMIT_FILE_SCRIPT: &str = "set -eu; s=$1; d=$2; overwrite=$3; [ -f \"$s\" ] && [ ! -L \"$s\" ] || exit 40; if [ -L \"$d\" ]; then exit 42; fi; if [ -e \"$d\" ]; then [ \"$overwrite\" = yes ] && [ -f \"$d\" ] || exit 41; fi; if [ \"$overwrite\" = yes ]; then mv -fT -- \"$s\" \"$d\"; else mv -nT -- \"$s\" \"$d\"; [ ! -e \"$s\" ] || exit 41; fi";
 
-/// 打包源、staging owner 和提交目录作为同一发送请求，避免归档身份在参数间错配。
+/// Package the source files, staging directory, and submission directory into a single transmission request. This helps prevent any mismatches between the parameters related to archiving and transmission processes.
 struct ArchiveSendRequest<'a> {
     endpoint: &'a FileEndpoint,
     owner: &'a str,
@@ -56,7 +56,7 @@ struct ArchiveSendRequest<'a> {
     archive_name: &'a str,
 }
 
-/// 完成打包后经有界 stdin 写入容器 staging；数据提交屏障与可重试 staging 清理分开线性化。
+/// After packaging is completed, the data is written to the staging area via the bounded stdin interface. The data submission mechanism and the cleanup process for the staging area are processed separately and in a linear manner.
 ///
 /// @author kongweiguang
 pub(super) async fn upload(
@@ -222,7 +222,7 @@ pub(super) async fn upload(
                     .await;
             (with_cleanup_error(error, cleanup_result), cleanup_state)
         } else {
-            // command 仍在后台清理时，TransferService owner 会先 close stream 再清理 staging。
+            // While the command is still being executed for cleanup, the TransferService owner will first close the stream, followed by the staging environment itself.
             (error, cleanup)
         };
         if retryable_after_cleanup {
@@ -357,8 +357,10 @@ pub(super) async fn upload(
     })
 }
 
-/// 启动 streaming worker 并并行推进 tar producer 与 stdin/output consumer，取消仍归原传输 owner。
-/// finish 回执结束后释放 stream 锁，再进入可能重试同一 owner 的失败清理。
+/// Start the streaming worker and proceed with the tar producer and stdin/output consumer in
+/// parallel. Cancel operations that still belong to the original transfer owner. After the finish
+/// acknowledgment is completed, release the stream lock, and then proceed with the failed cleanup
+/// process, which may require retrying with the same owner.
 ///
 /// @author kongweiguang
 async fn send_archive(
@@ -492,7 +494,7 @@ async fn send_archive(
             retryable_after_cleanup: false,
         });
     }
-    // 结束回执可能失败并需要再次锁定同一个 stream 清理；先结束锁的作用域，避免错误分支自锁。
+    // Ending the confirmation process may fail, and it may be necessary to lock the same stream again to clean up the situation. It’s important to terminate the lock mechanism promptly, to prevent unexpected self-locking scenarios.
     let finish_result = {
         let mut guard = stream.lock().await;
         guard.finish().await
@@ -542,7 +544,7 @@ async fn send_archive(
     Ok(())
 }
 
-/// 在目标提交前交付回执缺失时创建可重试失败；队列仍会先拒绝尚有 cleanup owner 的重试。
+/// When the delivery receipt is missing before the target is submitted, retries will fail. The queue will still reject any attempts with still active cleanup owners.
 fn incomplete_input_failure(
     destination: Option<FileEndpoint>,
     cleanup: TransferCleanupState,
@@ -560,13 +562,13 @@ fn incomplete_input_failure(
     )
 }
 
-/// 将 tar 写入拆为小块，以固定内存上限在 blocking producer 与异步 SSH/CLI writer 间传递。
+/// The tar file is divided into smaller chunks, allowing for more efficient utilization of memory. These chunks are then transmitted between the blocking producer and the asynchronous SSH/CLI writer.
 struct ChannelWriter {
     sender: mpsc::Sender<Vec<u8>>,
 }
 
 impl Write for ChannelWriter {
-    /// 有界分块发送；consumer 取消或命令提前退出后向 tar reader 返回 BrokenPipe。
+    /// Limited block transmission; when the consumer cancels or exits prematurely, it returns BrokenPipe to the tar reader.
     fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
         for chunk in buffer.chunks(ARCHIVE_CHUNK_BYTES) {
             self.sender
@@ -576,13 +578,13 @@ impl Write for ChannelWriter {
         Ok(buffer.len())
     }
 
-    /// mpsc 在 send 成功时已把内容交给唯一 consumer，无额外用户态缓冲需要 flush。
+    /// Once the message is successfully sent by MPSC, it is already delivered to the designated consumer. There is no need to flush any additional user-level buffers.
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
 
-/// Join blocking tar 遍历并将 I/O 与 worker panic 映射为固定安全错误。
+/// The JoinBlockingTar method traverses the data structure and maps I/O operations along with worker panics to fixed security errors.
 async fn join_archive_producer(producer: Option<JoinHandle<io::Result<()>>>) -> AppResult<()> {
     let Some(producer) = producer else {
         return Ok(());
@@ -595,7 +597,7 @@ async fn join_archive_producer(producer: Option<JoinHandle<io::Result<()>>>) -> 
         .map_err(|source| AppError::infrastructure_with_source("读取本机归档源失败", source))
 }
 
-/// 对目录项逐一申请不可取消提交许可，文件以同目录 mv 原子发布，目录只创建缺失节点。
+/// Cancel each directory item one by one, and apply for non-cancelable submission permissions. Files are published using the same directory’s mv command. Only missing nodes in the directory need to be created.
 async fn commit_manifest(
     commands: &dyn OperationsCommandExecutor,
     context: &TransferExecutionContext,
@@ -717,7 +719,7 @@ async fn commit_manifest(
     Ok(changed)
 }
 
-/// 由容器 endpoint 更换 path 而保留 host/runtime/container 身份。
+/// The path is changed using the container endpoint, while the identity of the host/runtime/container remains unchanged.
 fn endpoint_at(
     endpoint: &FileEndpoint,
     path: kerminal_domain::files::RemotePath,
@@ -739,7 +741,7 @@ fn endpoint_at(
     })
 }
 
-/// 将 manifest 相对项安全追加到目标根路径，文件系统段已由本机扫描和 tar validator 校验。
+/// The safe relative items of the manifest have been added to the target root path. The file system segments have been scanned by the local system and verified by the tarValidator.
 fn path_with_relative(
     base: &kerminal_domain::files::RemotePath,
     relative: &[String],
@@ -751,20 +753,20 @@ fn path_with_relative(
     Ok(path)
 }
 
-/// 清理与命令必须共享队列绝对 deadline；普通传输使用短固定预算完成取消回收。
+/// The cleanup and commands must share the queue’s absolute deadline; regular transmissions use a short, fixed budget to complete the cancelation and reclaim process.
 fn cleanup_deadline(context: &TransferExecutionContext) -> Instant {
     context
         .shutdown_deadline()
         .unwrap_or_else(|| Instant::now() + Duration::from_secs(5))
 }
 
-/// 对远端目标提交命令错误做确定退出码映射；其它返回丢失都可能已发生 rename。
+/// If errors occur while issuing commands to remote targets, a specific exit code will be assigned as a result. Other cases of lost returns may indicate that the object has been renamed.
 enum CommitStepError {
     Known(AppError),
     Unknown,
 }
 
-/// 只把容器文件 endpoint 转为 argv 文本，不使用宿主平台路径规则。
+/// Only convert the container file endpoint to argv text, without using the host platform path rules.
 fn container_path(endpoint: &FileEndpoint) -> AppResult<String> {
     let FileEndpoint::Container { path, .. } = endpoint else {
         return Err(AppError::unsupported("容器 staging endpoint 类型无效"));
@@ -772,7 +774,7 @@ fn container_path(endpoint: &FileEndpoint) -> AppResult<String> {
     Ok(path.as_str().to_owned())
 }
 
-/// 提交回执未知时禁止自动重试，但仍把 staging capability 交给 cleanup 队列。
+/// When the receipt of the submission is unknown, automatic retries are disabled. However, the tasks still continue to be processed in the cleanup queue.
 fn unknown_commit_with_cleanup(
     destination: Option<FileEndpoint>,
     cleanup: TransferCleanupState,
@@ -787,7 +789,7 @@ fn unknown_commit_with_cleanup(
     ))
 }
 
-/// 转换 tar 命令的明确非零退出；缺失状态与普通 remote exit 分别保持可见。
+/// The tar command should return a non-zero exit status. The missing state should be indicated separately from the usual remote exit status.
 fn stream_exit_error(code: Option<i32>) -> AppError {
     match code {
         Some(40) => AppError::not_found("容器传输源不存在"),

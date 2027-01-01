@@ -1,4 +1,4 @@
-//! Agent 用例与真实 local PTY 的纵向生命周期回归。
+//! The use case of the agent regresses with the longitudinal lifecycle of the actual local PTY.
 //!
 //! @author kongweiguang
 
@@ -62,7 +62,7 @@ const CUSTOM_AGENT_ID: &str = "11111111-1111-4111-8111-111111111111";
 struct TestRoot(PathBuf);
 
 impl TestRoot {
-    /// 每次运行使用独立临时根，避免读写正式 `.kerminal` 或与并行测试冲突。
+    /// Each time it is run, a separate temporary root directory is used to avoid conflicts with the official `.kerminal` file system or parallel testing processes.
     fn new() -> Self {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -76,14 +76,14 @@ impl TestRoot {
         Self(path)
     }
 
-    /// 返回已创建的临时数据根，让测试适配器保持和产品相同的受管路径结构。
+    /// Return to the created temporary data root, ensuring that the test adapter maintains the same managed path structure as the production environment.
     fn path(&self) -> &std::path::Path {
         &self.0
     }
 }
 
 impl Drop for TestRoot {
-    /// 临时根归本测试独占，测试结束后只清理该 UUID 路径。
+    /// The temporary root return test is conducted in a separate environment. After the test is completed, only the UUID path will be cleaned up.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
@@ -95,7 +95,7 @@ struct MemoryConfigurationRepository {
 }
 
 impl MemoryConfigurationRepository {
-    /// 替换仅存在内存中的 settings，模拟外部编辑器修改所选 launcher。
+    /// The replacement only affects the settings stored in memory. It simulates the process of modifying the selected launcher using an external editor.
     async fn replace_settings(&self, settings: &SettingsSnapshot) {
         *self.settings.write().await = Some(settings.clone());
     }
@@ -103,7 +103,7 @@ impl MemoryConfigurationRepository {
 
 #[async_trait]
 impl SettingsRepository for MemoryConfigurationRepository {
-    /// 返回 typed launcher 设置，避免生命周期测试自己维护应用序列化格式。
+    /// Return to the typed launcher settings. This prevents lifecycle tests from requiring you to manually maintain the application’s serialization format.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         let settings = self.settings.read().await.clone();
         let revision = settings
@@ -115,7 +115,7 @@ impl SettingsRepository for MemoryConfigurationRepository {
         })
     }
 
-    /// 生命周期测试只读设置，不模拟用户保存或文件 codec。
+    /// Lifecycle testing uses read-only settings; it does not simulate user actions such as saving files or using specific file compression codescs.
     async fn save_settings(
         &self,
         _settings: SettingsSnapshot,
@@ -129,7 +129,7 @@ impl SettingsRepository for MemoryConfigurationRepository {
 
 #[async_trait]
 impl ConfigurationRepository for MemoryConfigurationRepository {
-    /// 测试设置始终可读写，且不会触碰正式配置目录或恢复状态。
+    /// The test settings are always readable and writable, and they do not affect the official configuration files or the recovery state.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationRecoveryState {
             mode: ConfigurationMode::ReadWrite,
@@ -137,14 +137,14 @@ impl ConfigurationRepository for MemoryConfigurationRepository {
         }
     }
 
-    /// 配置原文不属于 Agent 生命周期 fake 的职责，设置读取统一走 typed port。
+    /// The original configuration does not fall within the responsibilities of the “Agent Lifecycle” category. It is recommended to set all readings to go through the typed port.
     async fn read(&self, _path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         Err(AppError::unsupported(
             "Agent lifecycle settings fake is typed-only",
         ))
     }
 
-    /// 测试设置通过显式替换更新，拒绝伪造 PreferencesService 的持久化成功。
+    /// The test configuration successfully rejected any attempts to forge the persistent storage of PreferencesService through explicit replacement updates.
     async fn write(
         &self,
         _path: ConfigDocumentPath,
@@ -156,7 +156,7 @@ impl ConfigurationRepository for MemoryConfigurationRepository {
         ))
     }
 
-    /// 测试仓储不播种配置指南，仅满足设置读取的恢复态契约。
+    /// Test the storage unseeding configuration guide, which only meets the requirements for setting read recovery state contracts.
     fn configuration_guide_status(&self) -> ConfigurationGuideStatus {
         ConfigurationGuideStatus::Current
     }
@@ -167,22 +167,22 @@ struct EmptyProfileRepository;
 
 #[async_trait]
 impl ProfileRepository for EmptyProfileRepository {
-    /// 测试不定义显式 profile，Windows 自定义命令使用正式平台默认 shell provider。
+    /// The test does not define any explicit profiles. Windows custom commands use the default shell provider provided by the operating system.
     async fn list_profiles(&self) -> AppResult<Vec<TerminalProfile>> {
         Ok(Vec::new())
     }
 
-    /// ProfileService 仅需列举默认目标；编辑查询接口在该测试中保持空。
+    /// For ProfileService, only the default targets need to be listed. The editing and querying interfaces remain empty during this testing phase.
     async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
         Ok(Vec::new())
     }
 
-    /// 测试未保存 profile，因此单项读取明确返回不存在。
+    /// The test did not save any profiles, so single-item readings clearly indicate that the item does not exist.
     async fn get_profile(&self, _id: &str) -> AppResult<Option<VersionedProfile>> {
         Ok(None)
     }
 
-    /// Lifecycle 测试不写 profile，避免把测试设置更新误当成 profile 持久化行为。
+    /// Lifetime testing does not generate a profile file, thereby avoiding the risk of mistaking the updates to test settings as permanent changes to the profile file.
     async fn save_profile(
         &self,
         _draft: ProfileDraft,
@@ -193,7 +193,7 @@ impl ProfileRepository for EmptyProfileRepository {
         ))
     }
 
-    /// Lifecycle 测试不删除 profile，避免产生未覆盖的存储副作用。
+    /// Lifecycle testing does not delete the profiles, thereby avoiding any potential side effects related to unovered storage.
     async fn delete_profile(
         &self,
         _id: &str,
@@ -204,7 +204,7 @@ impl ProfileRepository for EmptyProfileRepository {
         ))
     }
 
-    /// Lifecycle 测试不切换默认 profile，保持测试 shell 选择确定。
+    /// For lifecycle testing, do not switch to the default profile. Keep the selected test shell unchanged.
     async fn set_default_profile(
         &self,
         _id: &str,
@@ -216,7 +216,7 @@ impl ProfileRepository for EmptyProfileRepository {
     }
 }
 
-/// 用真实子进程见证记录每次启动；先隔开 libtest 状态行，避免 PTY 软换行破坏就绪标记。
+/// Each startup is recorded using real child processes. Please separate the “libtest” status lines to prevent PTY newline characters from interfering with the indication of readiness.
 ///
 /// @author kongweiguang
 #[test]
@@ -249,9 +249,9 @@ fn fake_agent_cli_process() {
     std::thread::sleep(Duration::from_secs(90));
 }
 
-/// 独立验证真实 CLI 消费固定公开文本，不记录任意输入；阻塞 stdin 由有界通道隔离，精确单测试进程最多存活 10 分钟。
+/// Independently verifies the real CLI consumes fixed public text without logging arbitrary input; blocking stdin is isolated by a bounded channel, and each exact test process lives at most 10 minutes.
 ///
-/// 输入行最多 256 字节、总量最多 64 KiB；读线程在截止后可随专用 libtest 进程结束，不能在超时路径等待它解锁 stdin。
+/// Input lines are capped at 256 bytes and 64 KiB total; after the deadline the read thread may end with the dedicated libtest process, so the timeout path must not wait for it to release stdin.
 /// @author kongweiguang
 #[test]
 #[ignore = "launched as a child process for native GPUI Agent input acceptance"]
@@ -266,7 +266,7 @@ fn fake_agent_cli_echo_process() {
     const EXIT: &[u8] = b"KERMINAL_GPUI_AGENT_EXIT";
     const MAX_LINE_BYTES: usize = 256;
     const MAX_TOTAL_BYTES: usize = 64 * 1024;
-    // 原生逐步快照与归档、联合退出需要充分时间，同时保留上限，防止验收 fixture 无限遗留。
+    // Native incremental snapshots and archiving processes require sufficient time. Additionally, there must be limits on retention to prevent excessive retention of acceptance fixtures.
     const MAX_LIFETIME: Duration = Duration::from_secs(10 * 60);
 
     enum StdinEvent {
@@ -394,7 +394,7 @@ fn fake_agent_cli_echo_process() {
     }
 }
 
-/// Windows Custom 会把整串交给 PowerShell，故显式使用调用运算符；其他平台保持精确 argv 解析输入。
+/// Windows Custom hands the whole string to PowerShell, so the call operator is used explicitly; other platforms keep exact argv-parsed input.
 ///
 /// @author kongweiguang
 fn custom_cli_fixture_command(executable: &Path, marker: &str, witness: &Path) -> String {
@@ -409,7 +409,7 @@ fn custom_cli_fixture_command(executable: &Path, marker: &str, witness: &Path) -
     )
 }
 
-/// 只接受一次真实启动的单个 PID，避免 registry 中未留下会话的额外进程被误判为没有启动。
+/// Only accepts one instance of a real process per session, to avoid misidentifying additional processes in the registry as not being running.
 ///
 /// @author kongweiguang
 fn single_fixture_process_id(witness: &Path) -> Option<u32> {
@@ -419,7 +419,7 @@ fn single_fixture_process_id(witness: &Path) -> Option<u32> {
     lines.next().is_none().then_some(pid)
 }
 
-/// 先结束 libtest 的活动状态行再写 marker，避免 80 列 PTY 将两者软换行后破坏整串匹配；原生 stdout 仍验证真实 PTY 输出。
+/// End the libtest active status line before writing the marker, so an 80-column PTY cannot soft-wrap the two together and break full-string matching; native stdout still verifies real PTY output.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -448,7 +448,7 @@ fn fake_agent_cli_exit_process() {
         .expect("controlled Agent CLI marker is flushed to native stdout");
 }
 
-/// 用隔离 settings 选择自定义 CLI，并复用真实 SessionManager/ConPTY 生命周期。
+/// Use the “Isolation Settings” option to select “Custom CLI”, and reuse the lifecycle of the actual SessionManager/ConPTY.
 fn local_session_service() -> Arc<dyn SessionService> {
     Arc::new(SessionManager::new(
         Arc::new(LocalPtySessionTransportFactory::new()),
@@ -457,8 +457,9 @@ fn local_session_service() -> Arc<dyn SessionService> {
     ))
 }
 
-/// 构造一个经设置 schema 验证的 custom launcher 定义，不通过 shell 求值命令字符串。
-/// 使用结构体更新语法一次构造目标快照，避免默认值与后续赋值分离。
+/// Construct a custom launcher definition that is validated by the specified schema, without using
+/// shell evaluation commands. Use the structured update syntax to create the target snapshot in one
+/// go, ensuring that default values are not separated from subsequent assignments.
 ///
 /// @author kongweiguang
 fn selected_custom_settings(command: String) -> SettingsSnapshot {
@@ -475,7 +476,7 @@ fn selected_custom_settings(command: String) -> SettingsSnapshot {
     }
 }
 
-/// 等待本次 PTY 输出中出现唯一 marker，使用 engine 有界纯文本快照而不是读取文件旁路。
+/// Wait for the unique marker to appear in this PTY output. Use the engine’s bounded plain-text snapshot instead of reading the file directly.
 async fn wait_for_marker(
     sessions: &dyn SessionService,
     session_id: kerminal_domain::identity::SessionId,
@@ -503,7 +504,7 @@ async fn wait_for_marker(
     .unwrap_or(Ok(false))
 }
 
-/// 等待指定真实 PTY 进入 Exited；有界轮询避免用固定延时掩盖进程退出竞态。
+/// Waiting for the specified real PTY to enter the Exited state; bounded polling prevents using fixed delays to mask process exit race conditions.
 #[cfg(windows)]
 async fn wait_for_terminal_exit(
     sessions: &dyn SessionService,
@@ -527,7 +528,7 @@ async fn wait_for_terminal_exit(
     }
 }
 
-/// 仅保留受控 CLI marker、Rust test harness 固定状态和 PowerShell 错误类别，避免输出环境或路径。
+/// Keeps only controlled CLI markers, fixed Rust test harness states and PowerShell error categories, avoiding any environment or path output.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -576,7 +577,7 @@ fn controlled_cli_output_excerpt(snapshot: &str, marker: &str) -> String {
     }
 }
 
-/// 在同一有界轮询中分别记录子测试 marker、PowerShell 返回 sentinel 和快照窗口元数据。
+/// In the same bounded polling, record the sub-test markers, PowerShell return sentinels, and snapshot window metadata separately.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -649,7 +650,7 @@ struct WindowsProcessObservation {
     image_matches_launch: Option<bool>,
 }
 
-/// 只读探测真实 PTY child 的 PID、活性和映像身份，不记录命令行或绝对路径。
+/// Only reads the PID, status, and image identity of the actual PTY child node. No command lines or absolute paths are recorded.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -665,7 +666,7 @@ fn observe_windows_process(pid: Option<u32>, expected_image: &Path) -> WindowsPr
     let Some(pid) = pid else {
         return WindowsProcessObservation::default();
     };
-    // SAFETY: 仅申请有限查询权限，不操作目标进程；成功句柄在本函数末尾关闭。
+    // SECURITY: Only limited query permissions are requested, no operations are performed on the target process; the successful handle is closed at the end of this function.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
         let liveness = if unsafe { GetLastError() } == ERROR_INVALID_PARAMETER {
@@ -680,7 +681,7 @@ fn observe_windows_process(pid: Option<u32>, expected_image: &Path) -> WindowsPr
     }
 
     let mut exit_code = 0;
-    // SAFETY: 输出指针指向有效的栈变量，句柄来自上面的 OpenProcess。
+    // SAFETY: The output pointer points to a valid stack variable. The handle comes from the previously opened process.
     let exit_status_known = unsafe { GetExitCodeProcess(handle, &mut exit_code) } != 0;
     let liveness = if !exit_status_known {
         WindowsProcessLiveness::Unknown
@@ -692,7 +693,7 @@ fn observe_windows_process(pid: Option<u32>, expected_image: &Path) -> WindowsPr
 
     let mut image_buffer = vec![0_u16; 32_768];
     let mut image_length = image_buffer.len() as u32;
-    // SAFETY: buffer 长度与 image_length 一致，查询使用同一只读进程句柄。
+    // SAFETY: The buffer length is the same as image_length. Both queries use the same read-only process handle.
     let image_matches_launch = if unsafe {
         QueryFullProcessImageNameW(handle, 0, image_buffer.as_mut_ptr(), &mut image_length)
     } != 0
@@ -704,7 +705,7 @@ fn observe_windows_process(pid: Option<u32>, expected_image: &Path) -> WindowsPr
         None
     };
 
-    // SAFETY: 该有限权限句柄由本函数创建，且在离开前恰好关闭一次。
+    // SAFETY: This limited-privilege handle is created by this function, and is closed exactly once before leaving.
     let closed = unsafe { CloseHandle(handle) } != 0;
     WindowsProcessObservation {
         liveness: if closed {
@@ -716,7 +717,7 @@ fn observe_windows_process(pid: Option<u32>, expected_image: &Path) -> WindowsPr
     }
 }
 
-/// 关闭 ACK 后仍有界回读原 PID；复用只读进程探针，不以 registry 移除替代真实进程结束。
+/// Even after disabling ACK, the original PID is still read-back; the read-only probe is reused, and the real process is not terminated by removing it from the registry.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -735,7 +736,7 @@ async fn wait_for_windows_process_exit(pid: Option<u32>, expected_image: &Path) 
     .is_ok()
 }
 
-/// 以文件系统解析后的 Windows 路径比较启动器身份，路径不可解析时保持未知而不猜测。
+/// The startup agent’s identity is determined based on the Windows path obtained from the file system parsing. If the path cannot be resolved, it is considered unknown and no guesses are made.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -750,7 +751,7 @@ fn windows_path_identity_matches(actual: &Path, expected: &Path) -> Option<bool>
     }
 }
 
-/// 新建 Custom 没有恢复声明入口；真实关闭后继续必须拒绝且不能另启进程，归档仍应保留历史。
+/// The newly created Custom instance does not have a recovery statement interface. After it is truly closed, any attempts to re-open the process should be rejected. The archived data still needs to be retained as historical records.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -941,9 +942,9 @@ async fn new_custom_cli_rejects_resume_without_spawning_and_archives() {
     );
 }
 
-/// 只为导入兼容样本一次性播种旧版允许显式 provider 的 schema 1 文档，不修改新建 Custom 的能力。
+/// Seeds schema-1 documents once for import compatibility samples where the old version allowed explicit provider, without changing what newly created Custom entries can do.
 ///
-/// 冻结 v0.3.45 的 AgentSessionCreateRequest.provider 可保存恢复命令；该样本不代表旧 UI 有此配置入口。
+/// Freezes v0.3.45 where AgentSessionCreateRequest.provider can persist a restore command; this sample does not imply the old UI exposed such a setting.
 /// @author kongweiguang
 async fn seed_legacy_custom_session(
     workspace: &dyn AgentWorkspaceRepository,
@@ -1004,7 +1005,7 @@ async fn seed_legacy_custom_session(
     Ok(id)
 }
 
-/// 只恢复已导入的 Custom 显式命令，证明真实 PTY 使用保存的恢复参数而非旧创建命令或当前设置。
+/// Only those custom explicit commands that have been imported are restored. This indicates that the actual PTY uses the parameters saved from previous restores, rather than the originally created commands or current settings.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1143,8 +1144,10 @@ async fn legacy_custom_cli_resumes_saved_command_and_archives() {
     );
 }
 
-/// Windows Custom CLI 退出后必须关闭真实 child；受限诊断用于区分 launcher、helper 与 PTY 输出阶段。
-/// 短命 CLI 允许探测时已退出；若 PID 仍活跃，必须核对映像，避免把其它进程当作本次原生 child。
+/// After a Windows custom CLI exits, the actual child process must be terminated. Bound diagnostics
+/// help to distinguish between the launcher, helper processes, and PTY output stages. Short-lived
+/// CLIs can be terminated during detection. If the PID is still active, it’s necessary to check the
+/// image to prevent other processes from being treated as part of this child process.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1381,8 +1384,8 @@ async fn windows_custom_cli_exit_marks_agent_stale_and_rejects_terminal_write() 
         evidence.witness_matches,
         "the controlled CLI reached its fixture-only witness path"
     );
-    // Exited 只会在 reader EOF 后的 wait_exit 成功时写入；本地 PTY 的 wait_exit
-    // 等待 spawn_child_monitor 对同一个 portable-pty Child 调用 wait() 的结果。
+    // Exited is only written when wait_exit succeeds after reader EOF; a local PTY's wait_exit
+    // Awaits the result of spawn_child_monitor calling wait() on the same portable-pty Child.
     assert!(
         evidence.terminal_exited && evidence.exit_code.is_some(),
         "PTY records the native child wait result; last_lifecycle={:?}, last_exit_code={:?}, process_after_exit_wait={:?}",

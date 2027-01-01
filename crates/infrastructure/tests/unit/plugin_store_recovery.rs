@@ -1,16 +1,16 @@
-//! 验证未知提交的持久记录、保守读回和显式处理门禁（v3 TOML 状态）。
+//! Verify the persistent records submitted by unknown parties, handle readbacks conservatively, and explicitly manage gate operations (v3 TOML status).
 //! @author kongweiguang
 
 use kerminal_domain::plugins::PluginId;
 
 use super::*;
 
-/// 使用独立配置根和新协调器，模拟后续进程重新打开同一份插件状态。
+/// By using independently configured roots and new coordinators, we can simulate the process of reopening the same plugin state in subsequent steps.
 fn recovery_store(root: &Path) -> PluginStore {
     PluginStore::new(StorageCoordinator::new(root)).unwrap()
 }
 
-/// 构造带唯一启用标记的 v3 候选状态，避免与空状态或基线混淆。
+/// Define the unique v3 candidate state that is only activated in certain construction zones. This helps to avoid confusion with empty states or baseline states.
 fn candidate_state(tag: &str) -> PluginStoreState {
     let mut state = PluginStoreState::default();
     state
@@ -19,12 +19,12 @@ fn candidate_state(tag: &str) -> PluginStoreState {
     state
 }
 
-/// 将 v3 状态序列化为 `state.toml` 字节。
+/// Serializes the v3 state into `state.toml` bytes.
 fn toml_bytes(state: &PluginStoreState) -> Vec<u8> {
     toml::to_string_pretty(state).unwrap().into_bytes()
 }
 
-/// 在原子提交前后注入同一种未知结果，确保判断依赖读回而非错误本身。
+/// Insert the same unknown result before and after the atomic operation is performed. This ensures that the decision is based on readbacks, rather than any errors that may occur during the operation.
 fn inject_unknown(store: &PluginStore, apply: bool) -> (PathBuf, PluginStoreState) {
     let current = store.load().unwrap();
     let mut candidate = current.state.clone();
@@ -66,7 +66,7 @@ fn inject_unknown(store: &PluginStore, apply: bool) -> (PathBuf, PluginStoreStat
 }
 
 #[test]
-/// 已生效的未知提交在重启后可被识别，处理前不能写入或清理版本。
+/// Any effective unknown commits can be identified after a restart. No versions should be written to or cleared before processing these commits.
 fn applied_unknown_survives_restart_and_blocks_writes_and_cleanup() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -108,7 +108,7 @@ fn applied_unknown_survives_restart_and_blocks_writes_and_cleanup() {
 }
 
 #[test]
-/// 权威文件仍等于基线时只确认未生效，处理记录不会偷偷执行候选。
+/// Authoritative documents still only indicate that certain settings are not currently active. No processing actions will be carried out on those settings secretly.
 fn unchanged_baseline_is_not_applied_and_resolution_never_replays() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -134,7 +134,7 @@ fn unchanged_baseline_is_not_applied_and_resolution_never_replays() {
 }
 
 #[test]
-/// 首次创建的缺失基线与旧格式缺失基线证据必须分别判断。
+/// For the first baseline created, it is necessary to separately evaluate whether it belongs to the old format or not.
 fn absent_known_baseline_differs_from_legacy_unknown() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -163,7 +163,7 @@ fn absent_known_baseline_differs_from_legacy_unknown() {
 }
 
 #[test]
-/// 两端都不相等时保留分叉证据；显式接受当前状态不会覆盖当前文件。
+/// When both ends are not equal, it’s necessary to retain the bifurcation evidence. Explicitly accepting the current state will not overwrite the existing file.
 fn diverged_authoritative_state_is_preserved() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -185,7 +185,7 @@ fn diverged_authoritative_state_is_preserved() {
 }
 
 #[test]
-/// 检查之后权威内容变化会使处理凭据失效，恢复材料必须保留。
+/// After the check, any changes to the authoritative content will render the processed credentials ineffective. Therefore, it is necessary to retain the original materials for future use.
 fn changed_authoritative_state_rejects_stale_inspection() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -207,7 +207,7 @@ fn changed_authoritative_state_rejects_stale_inspection() {
 }
 
 #[test]
-/// 即使新材料同样合法，只要内容摘要变化也不能用旧凭据删除它。
+/// Even if the new material is legal, if there are any changes to the content summary, the old material cannot be used to delete it.
 fn changed_recovery_record_rejects_stale_inspection() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -225,7 +225,7 @@ fn changed_recovery_record_rejects_stale_inspection() {
 }
 
 #[test]
-/// 损坏、目录和过大的同名材料都阻断写入且不能通过恢复接口删除。
+/// Damaged files, directories, and files with the same name but larger sizes cannot be written to, and also cannot be deleted through the recovery interface.
 fn invalid_recovery_entries_are_preserved_and_block_writes() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -259,7 +259,7 @@ fn invalid_recovery_entries_are_preserved_and_block_writes() {
 }
 
 #[test]
-/// 未知格式、缺失基线、重复字段及异常摘要都不能被当成可接受的恢复证据。
+/// Formats that are unknown, missing baselines, duplicate fields, and invalid summary data cannot be considered acceptable recovery evidence.
 fn malformed_or_future_recovery_envelopes_remain_blocking() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -294,7 +294,7 @@ fn malformed_or_future_recovery_envelopes_remain_blocking() {
 }
 
 #[test]
-/// 权威状态损坏时不能核对或移除候选，必须保留两份原始文件等待恢复。
+/// When the authoritative state is damaged, no candidates can be verified or removed. It’s necessary to keep two copies of the original files in order to facilitate recovery.
 fn corrupt_authoritative_state_preserves_recovery_record() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -310,7 +310,7 @@ fn corrupt_authoritative_state_preserves_recovery_record() {
 }
 
 #[test]
-/// 多条记录必须逐条显式处理，解决其中一条不能解除其他记录的写入门禁。
+/// Multiple records must be explicitly processed one by one to avoid the situation where the writing of one record prevents the gate from being unlocked for other records.
 fn multiple_records_keep_gate_until_each_is_resolved() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -336,7 +336,7 @@ fn multiple_records_keep_gate_until_each_is_resolved() {
 }
 
 #[test]
-/// 明确未提交和正常提交都清理恢复记录，不把可判定失败伪装成未知结果。
+/// It has been determined that both cases of failure to submit the data and those where the submission was successful are properly recorded for recovery. Any attempts to misrepresent failed attempts as unknown results will be prevented.
 fn known_outcomes_clear_recovery_records() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -367,7 +367,7 @@ fn known_outcomes_clear_recovery_records() {
 }
 
 #[test]
-/// 恢复记录发布本身未知时状态尚未提交；已出现的材料仍需显式读回处理。
+/// The recovery of the record has not been completed yet; the status is still unknown. Any existing materials still need to be explicitly read back into the system.
 fn unknown_recovery_publication_does_not_commit_state() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -398,7 +398,7 @@ fn unknown_recovery_publication_does_not_commit_state() {
 }
 
 #[test]
-/// 已提交后的清理失败必须暴露状态已生效，避免调用方据错误盲目重放。
+/// If cleanup fails after it has been submitted, the status must be exposed so that callers can avoid blindly repeating the same errors.
 fn failed_recovery_cleanup_reports_committed_state() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -433,7 +433,7 @@ fn failed_recovery_cleanup_reports_committed_state() {
 }
 
 #[test]
-/// 删除完成后的同步未知与原状态是否提交分别报告，随后必须重新发现记录。
+/// After the deletion is completed, it is necessary to report whether the synchronization has been committed or not. Subsequently, the records must be re-identified.
 fn unknown_recovery_cleanup_reports_both_outcomes() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -462,7 +462,7 @@ fn unknown_recovery_cleanup_reports_both_outcomes() {
 
 #[cfg(windows)]
 #[test]
-/// Windows junction 不应被当作可读取的恢复文件，也不能触碰其目录目标。
+/// Windows Junction files should not be considered as readable recovery files, and their directory structures should also not be accessed.
 fn junction_recovery_is_preserved() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());
@@ -497,7 +497,7 @@ fn junction_recovery_is_preserved() {
 
 #[cfg(unix)]
 #[test]
-/// 静态符号链接必须作为危险材料保留，不能读取或删除其目标。
+/// Static symbolic links must be treated as dangerous elements; their targets cannot be read from or deleted.
 fn symbolic_link_recovery_is_preserved() {
     let root = tempfile::tempdir().unwrap();
     let store = recovery_store(root.path());

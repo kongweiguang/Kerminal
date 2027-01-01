@@ -1,4 +1,4 @@
-//! 通过真实 SessionManager reader 和 writer 验证私有快照隔离及一次性追加。
+//! Verified the isolation of private snapshots and one-time addition through real SessionManager readers and writers.
 //!
 //! @author kongweiguang
 
@@ -50,7 +50,7 @@ struct Recorder(StdMutex<Vec<u8>>);
 
 #[async_trait]
 impl SessionOutputRecorder for Recorder {
-    /// 保留原始输出以断言过滤发生在日志边界之前，而不是只隐藏界面文本。
+    /// Keep the original output to ensure that filtering occurs at the log boundary, rather than only hiding the interface text.
     ///
     /// @author kongweiguang
     fn try_record_output(&self, _: &SessionId, _: u64, bytes: &[u8]) -> OutputRecordResult {
@@ -61,14 +61,14 @@ impl SessionOutputRecorder for Recorder {
         OutputRecordResult::Queued
     }
 
-    /// 测试 recorder 无后台 worker，关闭时只返回未启用状态。
+    /// The testing recorder has no background workers. When turned off, it remains in an inactive state.
     ///
     /// @author kongweiguang
     async fn finish_session(&self, _: &SessionId, _: Instant) -> AppResult<SessionLogState> {
         Ok(SessionLogState::inactive())
     }
 
-    /// 不创建后台资源，因此应用关闭无需附加等待。
+    /// No backend resources are created, so the application can be closed without any additional waiting time.
     ///
     /// @author kongweiguang
     async fn shutdown_until(&self, _: Instant) -> AppResult<()> {
@@ -80,14 +80,14 @@ impl SessionOutputRecorder for Recorder {
 struct Factory {
     peer: Mutex<Option<DuplexStream>>,
     suffix_gate: Option<Arc<SuffixGate>>,
-    /// 启用 Windows ConPTY 能力，仅用于验证 reader 合批与私有帧过滤的真实接线。
+    /// Enable the Windows CONPTY capability. This is used solely for verifying the correctness of the rules regarding reader aggregation and private frame filtering.
     conpty: bool,
     ssh_powershell: bool,
     ssh_bash: bool,
     write_gate: Option<Arc<WriteGate>>,
 }
 
-/// 让 reader 在 transport 写上产生确定性背压，用来区分“批次已处理完”和“只处理了首段”。
+/// Let the reader generate a deterministic backpressure during the transport process, thereby distinguishing between situations where “all batches have been processed” and those where only the first segment of each batch has been processed.
 #[derive(Default)]
 struct WriteGate {
     blocked: AtomicBool,
@@ -97,7 +97,7 @@ struct WriteGate {
 }
 
 impl WriteGate {
-    /// 解除背压并唤醒被挂起的 writer，避免测试结束时留下阻塞的 reader task。
+    /// Remove the backpressure and wake up any suspended writers, ensuring that there are no blocked reader tasks remaining at the end of the test.
     ///
     /// @author kongweiguang
     fn release(&self) {
@@ -108,7 +108,7 @@ impl WriteGate {
     }
 }
 
-/// 只阻塞被测后缀，探测帧仍走真实 writer，避免通过人为抢锁模拟不可能的时序。
+/// Only the target suffix is blocked; the probe frames still go through the real writer. This prevents any attempts to simulate impossible timing conditions by artificially blocking locks.
 #[derive(Default)]
 struct SuffixGate {
     blocked: AtomicBool,
@@ -124,7 +124,7 @@ struct ObservedReader {
 }
 
 impl AsyncRead for ObservedReader {
-    /// 通知首段确实已读取，让测试在发送恢复段前建立底层分片边界。
+    /// It has been confirmed that the first segment of the notification has been successfully read. Now, the test can proceed to establish the boundaries of the underlying shards before sending the recovery segment.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -151,7 +151,7 @@ struct GatedWriter {
 }
 
 impl AsyncWrite for GatedWriter {
-    /// 根据测试模式在首字节前或首字节后制造背压，并保持探测帧的真实 FIFO 顺序。
+    /// In the test mode, backpressure is created before or after the first byte, while maintaining the original FIFO order of the probe frames.
     ///
     /// @author kongweiguang
     fn poll_write(
@@ -162,7 +162,7 @@ impl AsyncWrite for GatedWriter {
         if let Some(gate) = &self.write_gate
             && gate.blocked.load(Ordering::Acquire)
         {
-            // 先保存 waker 再通知测试，确保测试解除背压时一定能重新调度 writer。
+            // First, save the Waker, then notify the tester. This ensures that when the backpressure is removed during testing, the writer will still be scheduled again.
             *gate.waker.lock().expect("gate waker") = Some(cx.waker().clone());
             gate.waiting.notify_one();
             return Poll::Pending;
@@ -184,7 +184,7 @@ impl AsyncWrite for GatedWriter {
         Pin::new(&mut self.inner).poll_write(cx, bytes)
     }
 
-    /// 仅可在测试指定的后缀之后注入 flush 故障，其他帧仍使用原双工流。
+    /// The “flush” failure can only be applied after certain suffixes in the test scenario. Other frames continue to use the original duplex mode.
     ///
     /// @author kongweiguang
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -200,7 +200,7 @@ impl AsyncWrite for GatedWriter {
         Pin::new(&mut self.inner).poll_flush(cx)
     }
 
-    /// 关闭仍沿用原传输，防止测试控制器持有额外的 writer。
+    /// Disabling this option will ensure that the original transmission method is still used, thereby preventing the test controller from having additional writers.
     ///
     /// @author kongweiguang
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -210,7 +210,7 @@ impl AsyncWrite for GatedWriter {
 
 #[async_trait]
 impl SessionTransportFactory for Factory {
-    /// 用内存双工流保留实际 reader/writer 路径及预先生成的独立 nonce。
+    /// Use memory duplexing to preserve the actual reader/writer paths, as well as the pre-generated unique nonce values.
     ///
     /// @author kongweiguang
     async fn open(
@@ -247,28 +247,28 @@ impl SessionTransportFactory for Factory {
     }
 }
 
-/// 声明 Windows ConPTY 能力，使真实 reader 走本地合批路径；其余行为与通用控制一致。
+/// Declare Windows CONPTY capabilities, ensuring that real readers use local approval paths for processing; other behaviors follow the general control rules.
 struct ConPtyControl;
 
 struct Control;
 
 #[async_trait]
 impl SessionTransportControl for Control {
-    /// 测试 transport 的尺寸不依赖原生窗口。
+    /// The size of the transport component does not depend on the native window it is located in.
     ///
     /// @author kongweiguang
     async fn resize(&self, _: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试控制器不持有 duplex 对端；测试先释放对端，manager 才能确认 reader 已退出。
+    /// The test controller does not hold a duplex counterpart; the counterpart must be released first for the manager to confirm that the reader has indeed exited the system.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
 
-    /// 返回确定退出状态，不把快照成功当成命令执行。
+    /// Return to the confirmed exit state, and do not consider the snapshot as a successful command execution.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -282,28 +282,28 @@ impl SessionTransportControl for Control {
 
 #[async_trait]
 impl SessionTransportControl for ConPtyControl {
-    /// 声明本地 ConPTY 合批能力，让 reader 实际走“隐藏后等待重绘”的路径。
+    /// It declares the ability to approve local changes in conjunction with other processes, allowing the reader to follow the path of “hiding the element and waiting for it to be redrawn”.
     ///
     /// @author kongweiguang
     fn terminal_resize_capability(&self) -> TerminalResizeCapability {
         TerminalResizeCapability::WindowsConPty
     }
 
-    /// 测试 transport 的尺寸不依赖原生窗口。
+    /// The size of the transport component does not depend on the native window it is located in.
     ///
     /// @author kongweiguang
     async fn resize(&self, _: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试控制器不持有 duplex 对端；测试先释放对端，manager 才能确认 reader 已退出。
+    /// The test controller does not hold a duplex counterpart; the counterpart must be released first for the manager to confirm that the reader has indeed exited the system.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
 
-    /// 返回确定退出状态，不把快照成功当成命令执行。
+    /// Return to the confirmed exit state, and do not consider the snapshot as a successful command execution.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -315,7 +315,7 @@ impl SessionTransportControl for ConPtyControl {
     }
 }
 
-/// 创建单次绑定的会话，以小 read chunk 强制跨包解析与日志分流。
+/// Create a single-bound session, using small read chunks to enforce cross-package parsing and log splitting.
 ///
 /// @author kongweiguang
 async fn setup() -> (
@@ -327,7 +327,7 @@ async fn setup() -> (
     setup_with_suffix_gate(None).await
 }
 
-/// 仅选定的测试启用后缀背压，其余测试继续使用同一个真实 reader/writer 契约。
+/// Only the selected tests use the suffix backpressure, while all other tests continue to use the same real reader/writer contract.
 ///
 /// @author kongweiguang
 async fn setup_with_suffix_gate(
@@ -348,7 +348,7 @@ async fn setup_with_suffix_gate(
     .await
 }
 
-/// 以 ConPTY 能力和一次性 writer 背压创建真实会话，用于验证 reader 合批的端到端接线。
+/// Create real sessions using the capabilities of ConPTY and one-time writer backpressure, to verify the end-to-end connectivity of readers.
 ///
 /// @author kongweiguang
 async fn setup_redraw_transport(
@@ -372,7 +372,7 @@ async fn setup_redraw_transport(
     .await
 }
 
-/// 共用会话创建与握手；调用方只决定 transport 能力、背压与单次读取上限。
+/// Shared sessions are created and established during the handshake process. The caller only determines the transport capabilities, backpressure, and the maximum number of single reads.
 ///
 /// @author kongweiguang
 async fn setup_with(
@@ -448,21 +448,21 @@ async fn setup_with(
     (manager, recorder, binding, peer)
 }
 
-/// 统一构造协议消息，保证测试输入本身不被当成可信命令或写入历史。
+/// Standardize the format of protocol messages to ensure that test inputs are not treated as valid commands or used in historical records.
 ///
 /// @author kongweiguang
 fn frame(nonce: &str, encoded_input: &str, cursor: usize) -> Vec<u8> {
     format!("\x1b]6977;Kerminal;1;S;{nonce};bash;scalar;{cursor};5.2;/private/path;{encoded_input};0\x07").into_bytes()
 }
 
-/// 超限帧不携带正文；Shell 类型和版本仍需与本连接协商结果完全相符。
+/// Overlimit frames do not carry any actual data; the type and version of the Shell still need to match exactly with the results of the negotiation carried out with this connection.
 ///
 /// @author kongweiguang
 fn oversized_refusal(nonce: &str, shell: &str, version: &str) -> Vec<u8> {
     format!("\x1b]6977;Kerminal;1;R;{nonce};{shell};input_too_long;{version}\x07").into_bytes()
 }
 
-/// 证明探测只写协商键，不夹带待执行命令或回车。
+/// It has been proven that the probe only sends out negotiation messages, without including any commands or commands to be executed.
 ///
 /// @author kongweiguang
 async fn expect_probe(peer: &mut DuplexStream) {
@@ -474,7 +474,7 @@ async fn expect_probe(peer: &mut DuplexStream) {
     assert_eq!(&actual, PROBE);
 }
 
-/// 请求真实快照并由受控 shell 返回带私有正文的分包帧。
+/// Request a real snapshot and have the controlled shell return a packet frame with private text.
 ///
 /// @author kongweiguang
 async fn read_snapshot(
@@ -497,7 +497,7 @@ async fn read_snapshot(
     request.await.expect("request join").expect("snapshot")
 }
 
-/// 快照文本和目录既不进入日志，也不进入外部可见的终端文本；追加只写后缀一次。
+/// The snapshot text and directory are neither logged nor displayed in any external terminal text; the append operation only writes the suffix once.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -566,10 +566,11 @@ async fn private_frames_are_filtered_and_append_is_confirmed_once() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 真实 ConPTY 合批路径下，隐藏与重绘之间的私有帧不能把首段单独发布：
-/// writer 背压时最终快照必须已经包含重绘文本，私有帧不进入日志或可见文本。
+/// In the real ConPTY combined approval path, private frames that are hidden or repainted cannot be
+/// published separately. When the writer experiences backpressure, the final snapshot must already
+/// include the repainted text. Private frames do not appear in the log or as visible text.
 ///
-/// 旧接线会在首段交付后立刻发布并等待 writer；这里在背压点读取快照即可确定性地识别。
+/// The old wiring will be released immediately after the first delivery and will wait for the writer. Here, reading the snapshot at the backpressure point can ensure a reliable identification.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -577,19 +578,19 @@ async fn conpty_batch_publishes_redraw_only_after_private_frame() {
     verify_redraw_transport(false).await;
 }
 
-/// 即使远端将同一 PowerShell 重绘拆成 SSH 消息，也只发布最终快照。
+/// Even if the same PowerShell command is repainted as an SSH message from the remote side, only the final snapshot will be published.
 #[tokio::test]
 async fn ssh_powershell_batch_publishes_redraw_only_after_private_frame() {
     verify_redraw_transport(true).await;
 }
 
-/// 用同一个交付断言验证两个启用合批的生产入口，避免仅测试策略常量。
+/// Use the same delivery assertion to verify two production entries that are enabled for batch processing, to avoid testing only policy constants.
 async fn verify_redraw_transport(ssh_powershell: bool) {
     let gate = Arc::new(WriteGate::default());
     let (manager, recorder, binding, mut peer) =
         setup_redraw_transport(ssh_powershell, Arc::clone(&gate)).await;
     gate.blocked.store(true, Ordering::Release);
-    // 首段携带光标查询以制造响应背压，私有帧、重绘和恢复光标随后到达。
+    // The first segment contains a cursor-based query mechanism, used to generate a response backpressure. Subsequently, private frames, repaints, and the cursor are processed.
     peer.write_all(HIDE_AND_QUERY).await.expect("hide");
     tokio::time::timeout(Duration::from_secs(2), gate.hide_read.notified())
         .await
@@ -635,7 +636,7 @@ async fn verify_redraw_transport(ssh_powershell: bool) {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 让第一段产生终端查询回复来卡住 reader：如果擦除独立发布，背压时快照会只剩空行。
+/// Let the first paragraph generate terminal query responses to block the reader: If the deletion is performed independently, the snapshot will only contain empty lines during backpressure.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -704,8 +705,10 @@ async fn ssh_bash_probe_keeps_prompt_visible_across_transport_reads() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 用户取消发生在追加准入之后但首字节之前时，只允许重新读取当前行；不得自动重放原候选。
-/// 受控 writer 保证真正经历背压，而不是用调度延迟猜测是否已有后缀送达。
+/// When the user cancels the operation after adding the admission but before the first byte, only
+/// the current row can be read again. The original candidate cannot be automatically replayed. The
+/// controlled writer ensures that it actually experiences backpressure, rather than guessing
+/// whether the suffix has been delivered based on scheduling delays.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -799,7 +802,7 @@ async fn cancelled_unwritten_append_recovers_same_prompt_without_replay() {
         initial_context.prompt_line_empty
     );
 
-    // 只有用户重新选择候选后才写入一次；恢复快照本身不复用旧候选。
+    // Only when the user re-selects the candidate again will it be written to the snapshot once; the recovered snapshot itself will not reuse the old candidate.
     gate.blocked.store(false, Ordering::Release);
     let cloned = Arc::clone(&manager);
     let retry = tokio::spawn(async move {
@@ -831,7 +834,7 @@ async fn cancelled_unwritten_append_recovers_same_prompt_without_replay() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 被直接丢弃的 future 必须异步清除零字节票据，但不能凭旧候选重发或回退输入代数。
+/// Fallback should directly discard any future messages that are not valid. However, zero-byte tickets cannot be resent or reverted using the old candidates.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -895,7 +898,7 @@ async fn dropped_unwritten_append_recovers_same_prompt_without_replay() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 部分后缀已被 transport 接受后取消，结果必须保持未知，不能走零字节恢复。
+/// Some suffixes have been canceled after being accepted by transport. The result must remain unknown, and zero-byte recovery cannot be performed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -948,7 +951,7 @@ async fn cancelled_partially_written_append_remains_unknown() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 完整后缀已经到达 transport 但 flush 失败，不能把确认失败降级为零字节取消。
+/// The complete suffix has reached the “transport” state, but the “flush” operation failed. Therefore, it is not possible to downgrade the confirmed failure to zero bytes and cancel the operation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -994,7 +997,7 @@ async fn failed_append_flush_remains_unknown() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 新提示符取消旧追加后不能用旧行凭据恢复，只有后续真正的新提示符能重置上下文。
+/// The new prompt cannot be restored using the old additional credentials after cancellation. Only the subsequent new prompt can reset the context.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1081,7 +1084,7 @@ async fn unwritten_append_crossing_prompt_does_not_restore_old_context() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 错 nonce 的帧不能满足请求，且在相同 reader 顺序中始终不会泄漏正文。
+/// Frames with incorrect nonce values cannot be accepted as valid requests. Additionally, the actual content of the frame will never be disclosed, regardless of the order in which the frames are presented.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1132,7 +1135,7 @@ async fn wrong_nonce_cannot_satisfy_an_outstanding_probe() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// future 被丢弃后仍排空唯一迟到响应，新请求不能在排空前向 Shell 发出探测。
+/// Even after the “future” is discarded, only the last response that was sent will be cleared. New requests cannot send probes to the Shell before the deadline.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1180,7 +1183,7 @@ async fn dropping_probe_drains_late_frame_before_next_request() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 新输入引发协作取消时排空旧帧，后续查询继续使用同一 transport。
+/// When the new input causes the collaboration to be canceled, the old frames are emptied. Subsequent queries will continue to use the same transport.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1227,7 +1230,7 @@ async fn cancelled_probe_drains_late_frame_and_recovers_for_new_input() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 已发送但始终无响应的探测超时后必须关闭能力，不能把迟到帧配给新请求。
+/// The ability must be disabled after a probe is sent but never responds, and late frames cannot be allocated to new requests.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1278,7 +1281,7 @@ async fn cancelled_probe_without_a_response_eventually_disables_transport() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 私有帧超限只关闭增强能力；正文不进入日志，普通终端输入仍然可用。
+/// Only the enhanced functionality related to private frames is disabled when the limit is exceeded. The actual content remains in the log, and input via ordinary terminals continues to work as usual.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1320,7 +1323,7 @@ async fn oversized_private_frame_disables_only_the_editing_capability() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 同一 prompt 的 UI 输入变化后消费旧帧，允许下一次探测读取新版本。
+/// After changes are made to the UI input for the same prompt, the old frame will be consumed. This allows the next detection to use the new version of the input data.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1356,7 +1359,7 @@ async fn ui_edit_during_probe_discards_old_frame_and_allows_retry() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 输入版本变化后旧响应必须消费但不能交付；外部输入仍阻止新探测。
+/// After the version is changed, the old responses must be consumed but cannot be delivered. External inputs still prevent the creation of new detections.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1419,7 +1422,7 @@ async fn intervening_input_rejects_snapshot_and_prevents_replay() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// UI 粘贴只失效推测投影，真实快照可在不改变输入代次时恢复后续建议。
+/// The UI paste function only works for projected images. Real snapshots can be restored without changing the input generation. This is a recommended approach.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1458,7 +1461,7 @@ async fn shell_snapshot_recovers_invalidated_ui_projection_without_changing_vers
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 已提交 Enter 优先于旧投影失效状态，禁止在命令执行窗口注入探测键。
+/// Already submitted. “Enter” will take precedence over the old projection failure status. It is not allowed to inject any detection keys into the command execution window.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1509,7 +1512,7 @@ async fn submitted_prompt_cannot_be_recovered_from_invalidated_projection() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 追加后目录发生变化时保留已写入事实但报告结果未知，绝不重新发送后缀。
+/// When the directory changes after an addition is performed, any already written facts will be retained, but the reporting results remain unknown. In such cases, no re-sending of the files is carried out.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1552,7 +1555,7 @@ async fn append_readback_with_changed_directory_is_outcome_unknown() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 含控制字符或超过任一尺寸上限的后缀在探测和 writer 准入前直接拒绝。
+/// Subdomains containing control characters or exceeding any size limit will be directly rejected before the detection and writer admission process.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1577,7 +1580,7 @@ async fn invalid_suffix_is_rejected_before_any_additional_wire_write() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 上限使用包含边界的比较：多字节后缀按字节计量，完整输入则按 Unicode 标量计量。
+/// The upper limit for usage includes boundary-based calculations: Multi-byte suffixes are measured on a byte-by-byte basis, while complete inputs are measured using Unicode scalars.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1622,7 +1625,7 @@ async fn append_accepts_exact_character_and_byte_limits() {
     }
 }
 
-/// 接近上限的正文仍可读取；超限响应只结束本次请求，缩短后同一连接立即恢复。
+/// The text that exceeds the upper limit can still be read. If the request exceeds the limit, only the current request will be terminated, and the connection will immediately resume after the limit is reached.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1644,7 +1647,7 @@ async fn oversized_refusal_recovers_in_same_session_after_shorter_input() {
         4_000
     );
 
-    // 4001 与 8001 由 Shell 统一报告超限，不向私有帧重复输出正文。
+    // 4001 and 8001 are reported as exceeding the limit by Shell. The text portion of the message is not repeated for private frames.
     for _length in [4_001, 8_001] {
         let cloned = Arc::clone(&manager);
         let requested_binding = binding.clone();
@@ -1686,7 +1689,7 @@ async fn oversized_refusal_recovers_in_same_session_after_shorter_input() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 错 nonce、Shell 或版本的拒绝帧不能抢走当前请求；正确帧仍可返回原始快照。
+/// Invalid nonce, Shell, or version rejection frames cannot take over the current request; valid frames can still return the original snapshot.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1720,7 +1723,7 @@ async fn forged_oversized_refusals_cannot_settle_pending_probe() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 接受建议前的重读遇到超限时不写后缀，也不能把未发送误报为未知结果。
+/// Before accepting any suggestions, it’s important to ensure that no excessive amounts of data are transmitted. Additionally, false positives that haven’t been sent should not be treated as unknown results.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1760,7 +1763,7 @@ async fn oversized_refusal_before_append_does_not_write_or_poison_session() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 取消的旧探测仍先排空超限响应，不能将其错误交给新请求或永久占住槽位。
+/// The old detectors that are canceled will still be emptied first, and their excessive responses cannot be passed on to new requests or occupy slots permanently.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1807,7 +1810,7 @@ async fn cancelled_oversized_refusal_drains_before_next_probe() {
     manager.close(binding.session_id).await.expect("close");
 }
 
-/// 后缀已写入后回读被拒绝时必须报告未知结果，绝不重放已经送出的字节。
+/// When the read-back is rejected after the suffix has been written, an unknown result must be reported. No bytes that have already been sent should be replayed.
 ///
 /// @author kongweiguang
 #[tokio::test]

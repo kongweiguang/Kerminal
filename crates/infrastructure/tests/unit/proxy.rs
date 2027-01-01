@@ -1,4 +1,4 @@
-//! proxy 私有单元测试。
+//! Private unit tests for the proxy module.
 //
 // @author kongweiguang
 
@@ -16,7 +16,7 @@ struct TestCredentials;
 
 #[async_trait]
 impl CredentialResolver for TestCredentials {
-    /// 返回一次性 SOCKS5 测试密码，确保代理 adapter 通过 vault port 取密。
+    /// Returns a one-shot SOCKS5 test password, ensuring the proxy adapter fetches secrets through the vault port.
     async fn resolve(
         &self,
         _reference: &CredentialRef,
@@ -31,7 +31,7 @@ impl CredentialResolver for TestCredentials {
     }
 }
 
-/// 真实执行 SOCKS5 用户名密码握手，再验证 tunnel payload 双向到达 loopback 服务。
+/// Performs a real SOCKS5 username/password handshake, then verifies tunnel payloads reach the loopback service in both directions.
 #[tokio::test]
 async fn socks5_password_authentication_tunnels_bytes_to_target() {
     let target_listener = TcpListener::bind("127.0.0.1:0")

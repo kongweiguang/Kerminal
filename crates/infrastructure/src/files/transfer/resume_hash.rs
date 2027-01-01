@@ -1,4 +1,4 @@
-//! 进程内续传哈希状态，只缓存已经同步的单文件检查点。
+//! In-process resume hash state, caching only single-file checkpoints that have already been synchronized.
 //!
 //! @author kongweiguang
 
@@ -31,7 +31,7 @@ struct ResumeHashEntry {
 }
 
 impl ResumeHashCache {
-    /// 同一暂存只保留最后一个同步点，容量耗尽时淘汰最早记录并让后续调用从头重试。
+    /// Only the latest sync point is kept per staging entry; when capacity is exhausted the oldest record is evicted and later calls retry from scratch.
     ///
     /// @author kongweiguang
     pub(super) fn insert(
@@ -69,7 +69,7 @@ impl ResumeHashCache {
         );
     }
 
-    /// 必须同时匹配规范源、完整断点和哈希状态，不能仅凭暂存 token 恢复数据流。
+    /// The canonical source, the full resume offset, and the hash state must all match; a data stream must not be restored from the staging token alone.
     ///
     /// @author kongweiguang
     pub(super) fn get(
@@ -89,7 +89,7 @@ impl ResumeHashCache {
             .then(|| entry.hasher.clone())
     }
 
-    /// 只回收本次已登记 owner 的状态；可恢复的返回断点必须与缓存完整一致。
+    /// Only reclaims state registered by the current owner; the returned resume offset must exactly match the cached one to be usable.
     ///
     /// @author kongweiguang
     pub(super) fn finish_attempt(

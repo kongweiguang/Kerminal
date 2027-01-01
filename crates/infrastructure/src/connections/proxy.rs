@@ -1,4 +1,4 @@
-//! HTTP CONNECT 与 SOCKS5 stream 建立；认证材料只短暂存在于零化缓冲中。
+//! Establishing an HTTP CONNECT connection via SOCKS5 stream; authentication credentials are stored temporarily in a cache.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-/// 先连接代理，再通过代理建立到第一跳 SSH peer 的原始字节流；每个协议分支直接返回同一结果类型。
+/// First, connect to the proxy, and then use the proxy to establish a raw byte stream with the first SSH peer. Each protocol branch returns the same result type.
 ///
 /// @author kongweiguang
 pub(super) async fn connect_via_proxy(
@@ -71,7 +71,7 @@ pub(super) async fn connect_via_proxy(
     }
 }
 
-/// 使用 CONNECT 建立代理隧道，并逐字节读取响应头以免吞掉 SSH 握手数据。
+/// Use CONNECT to establish a proxy tunnel, and read the response headers byte by byte to avoid capturing the SSH handshake data.
 ///
 /// @author kongweiguang
 async fn http_connect(
@@ -83,7 +83,7 @@ async fn http_connect(
 ) -> AppResult<()> {
     let authority = format_authority(&target.host, target.port);
     let mut request = Zeroizing::new(String::new());
-    // 向 `String` 写入 `fmt::Write` 仅受 OOM 约束，语法上不会返回 `fmt::Error`。
+    // Writing `fmt::Write` to `String` is only subject to the constraints imposed by OOM. Grammatically, it cannot result in `fmt::Error`.
     let _ = write!(
         request,
         "CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n"
@@ -136,7 +136,7 @@ async fn http_connect(
     Err(AppError::infrastructure("HTTP 代理响应头超出限制"))
 }
 
-/// 复用 tokio-socks 的认证和协议实现，并保留本 adapter 的取消与目标地址校验边界。
+/// Reuse the authentication and protocol implementation of tokio-socks, while retaining the cancel function of this adapter and the boundary for target address verification.
 async fn socks5_connect(
     stream: TcpStream,
     proxy: &ProxyProfile,
@@ -152,7 +152,7 @@ async fn socks5_connect(
     Ok(Box::new(connected.into_inner()))
 }
 
-/// 在单一 future 中分派认证方式，避免 opaque future 类型差异泄漏到取消选择。
+/// Assign authentication methods within a single future to prevent discrepancies in the opaque future type from being leaked during cancellation.
 async fn connect_socks5(
     stream: TcpStream,
     proxy: &ProxyProfile,
@@ -176,7 +176,7 @@ async fn connect_socks5(
     }
 }
 
-/// 检查代理只依赖 host/port；其 username 允许为空以表达无认证代理。
+/// The check proxy only requires a host/IP address and port. The username can be left empty, indicating that there is no authentication required for the proxy.
 fn validate_proxy_endpoint(endpoint: &HostEndpoint) -> AppResult<()> {
     if endpoint.host.trim().is_empty()
         || endpoint.port == 0
@@ -188,14 +188,14 @@ fn validate_proxy_endpoint(endpoint: &HostEndpoint) -> AppResult<()> {
     Ok(())
 }
 
-/// 校验 SSH 目标 host/port 并确保其 authority 不会改变 HTTP 或 SOCKS 协议结构。
+/// Verify the SSH target host and port, ensuring that their authority does not affect the HTTP or SOCKS protocol.
 fn validate_target(target: &HostEndpoint) -> AppResult<()> {
     target
         .validate()
         .map_err(|_| AppError::invalid("SSH endpoint 无效"))
 }
 
-/// 为 IPv6 literal 补上方括号，生成 HTTP CONNECT 所需的 authority。
+/// Appends square brackets to the IPv6 literal, thereby generating the authority required for HTTP CONNECT requests.
 fn format_authority(host: &str, port: u16) -> String {
     if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]:{port}")

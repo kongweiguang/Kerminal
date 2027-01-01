@@ -1,4 +1,4 @@
-//! RDPDR 路径语法和根目录预检；实际文件操作还需目录句柄约束。
+//! The RDPDR path syntax and root directory pre-checking are necessary; actual file operations still require the constraint of a directory handle.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_infrastructure::connections::rdp_embedded::rdpdr_path::{
     RelativePath, canonical_is_within_root, canonical_root, check_canonical_containment,
 };
 
-/// 目录静态通道在上游重组前拒绝超限消息，避免恶意写请求耗尽内存。
+/// The static channel refuses to receive excessive messages before reassembly at the upstream, to prevent malicious write requests from consuming all memory resources.
 #[test]
 fn rdp_rdpdr_rejects_oversized_channel_message() {
     use ironrdp_pdu::rdp::vc::{ChannelControlFlags, ChannelPduHeader};
@@ -22,7 +22,7 @@ fn rdp_rdpdr_rejects_oversized_channel_message() {
     assert!(limit.inspect(&payload).is_err());
 }
 
-/// 所有平台都按同一规则拒绝混合分隔符穿越、绝对路径和设备别名。
+/// All platforms follow the same rules: they reject any attempts to use mixed path separators, absolute paths, or device aliases.
 #[test]
 fn rdp_rdpdr_rejects_traversal_rooted_and_device_paths() {
     for path in [
@@ -57,7 +57,7 @@ fn rdp_rdpdr_rejects_traversal_rooted_and_device_paths() {
     );
 }
 
-/// 父目录和已有目标都使用规范路径判断，兄弟目录同名前缀不能被当作子目录。
+/// Both the parent directory and existing targets are determined using standardized paths. Brothers directories with the same name cannot be considered as sub-directories.
 #[test]
 fn rdp_rdpdr_canonical_check_rejects_outside_parent_and_target() {
     let directory = tempfile::tempdir().expect("temporary root");
@@ -79,7 +79,7 @@ fn rdp_rdpdr_canonical_check_rejects_outside_parent_and_target() {
     assert!(!canonical_is_within_root(&root, &other));
 }
 
-/// 系统允许创建目录符号链接时验证真实逃逸；否则保持路径语法与确定性的兄弟根检查。
+/// The system allows the creation of directory symbolic links, but requires that the real escape path be verified. Otherwise, the original path syntax and deterministic root check mechanisms will still be used.
 #[test]
 fn rdp_rdpdr_symlink_escape_is_rejected_when_available() {
     let directory = tempfile::tempdir().expect("temporary root");

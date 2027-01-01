@@ -1,4 +1,4 @@
-//! RDP 系统剪贴板的纯格式回归测试，不访问真实剪贴板。
+//! A pure-format regression test of the RDP system clipboard, without accessing the actual clipboard.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_infrastructure::platform::rdp_clipboard::{
     image::{MAX_IMAGE_BYTES, decode_png, dib_to_png, encode_png, png_to_dib},
 };
 
-/// 多文件和中文路径保留顺序，末尾缺失时不能当成完整路径表。
+/// The order in which files and Chinese pathnames are stored is important. If a pathname lacks certain components at the end, it cannot be considered a complete path.
 #[test]
 fn rdp_clipboard_dropfiles_round_trip_and_reject_truncation() {
     let root = std::env::temp_dir();
@@ -27,7 +27,7 @@ fn rdp_clipboard_dropfiles_round_trip_and_reject_truncation() {
     assert!(encode_dropfiles(&[]).is_err());
 }
 
-/// 旧式 ANSI 路径列表同样需要两个 NUL 终止符，且不能绕过绝对路径要求。
+/// The traditional ANSI path format also requires two NUL characters at the end, and it is not possible to bypass the absolute path requirements.
 #[test]
 fn rdp_clipboard_dropfiles_ansi_and_bad_paths() {
     let path = std::env::temp_dir().join("rdp-ansi.txt");
@@ -44,7 +44,7 @@ fn rdp_clipboard_dropfiles_ansi_and_bad_paths() {
     assert!(encode_dropfiles(&["relative.txt".into()]).is_err());
 }
 
-/// PNG 和 DIB 往返同时核对行方向、色序与半透明像素。
+/// PNG and DIB formats are processed simultaneously, with attention paid to the direction of lines, color order, and transparency of pixels.
 #[test]
 fn rdp_clipboard_png_dib_preserves_pixels_and_alpha() {
     let mut original = RgbaImage::new(2, 2);
@@ -58,7 +58,7 @@ fn rdp_clipboard_png_dib_preserves_pixels_and_alpha() {
     assert_eq!(result, original);
 }
 
-/// 24 位 DIB 的行填充与底向上顺序必须与 Windows 一致。
+/// The row filling and bottom-up order of the 24-bit DIB must be consistent with those used in Windows.
 #[test]
 fn rdp_clipboard_dib_24_bit_padding_and_limits() {
     let mut dib = vec![0u8; 48];
@@ -83,7 +83,7 @@ fn rdp_clipboard_dib_24_bit_padding_and_limits() {
     assert!(decode_png(&vec![0; MAX_IMAGE_BYTES + 1]).is_err());
 }
 
-/// 自定义位域顺序及 alpha 不能被误当作标准 BGRA；重叠掩码应拒绝。
+/// The order of custom bitfields and the alpha value should not be confused with standard BGRA values. Overlapping masks should be rejected.
 #[test]
 fn rdp_clipboard_dib_bitfields_masks() {
     let mut dib = vec![0u8; 60];

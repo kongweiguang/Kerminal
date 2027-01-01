@@ -1,4 +1,4 @@
-//! 在 SSH exec channel 中启动默认交互 shell，并让 PTY stdin 只承载用户输入。
+//! Launch the default interactive shell via the SSH exec channel, ensuring that the PTY stdin is used solely for receiving user input.
 //!
 //! @author kongweiguang
 
@@ -30,21 +30,23 @@ mod pty_tests;
 #[path = "../../tests/unit/remote_startup_wsl.rs"]
 mod wsl_tests;
 
-/// 交互 shell 的 exec 启动脚本；PTY 输入通道不再承载启动脚本或初始 cwd。
+/// The exec startup script of the interactive shell; the PTY input channel no longer carries the startup script or the initial working directory.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RemoteInteractiveStartup {
     pub(crate) exec_command: String,
-    /// 该位只表示 hook 随已确认 exec 请求启动，不代表 OSC 133 已经到达。
+    /// This indicator only indicates that the hook is activated upon confirming the exec request. It does not mean that OSC 133 has actually been reached.
     pub(crate) shell_integration_enabled: bool,
-    /// 随 exec bootstrap 生成，不接受远端输出自行认领其他会话的 nonce。
+    /// Generated along with the exec bootstrap. Nonces for other sessions that are recognized independently from remote outputs cannot be accepted.
     pub(crate) editing_nonce: Option<String>,
 }
 
-/// 按精确 shell kind 构造 exec 启动命令；未知 shell 保留原 request_shell 路径。
+/// Builds the exec startup command from the exact shell kind; unknown shells keep the original request_shell path.<CR>
 ///
-/// 当前 Bash 路径通过 ENV 启动文件先建立受控 hook，再以真实 login+interactive 方式加载
-/// 用户配置。Zsh/Fish/PowerShell 同样把用户 cwd 和 hook 放到各自配置完成后的启动阶段。
-/// 启动脚本由 exec channel 传输，避免 PTY canonical 行上限和启动时序竞争。
+/// The current Bash path first sets up the controlled hook through the ENV startup file, then loads
+/// it as a regular login/interactive shell. Similarly, Zsh/Fish/PowerShell also place the current
+/// working directory and any additional hooks into the startup phase, after their own
+/// configurations are completed. The startup script is transmitted via the exec channel, thereby
+/// avoiding issues related to PTY canonical lines or competing processes during startup.
 ///
 /// @author kongweiguang
 pub(crate) fn remote_interactive_startup(
@@ -94,7 +96,7 @@ pub(crate) fn remote_interactive_startup(
     }))
 }
 
-/// shell kind 本身是 nonce 探测结果，足以映射其固定脚本语法；未知和其他 shell 不猜方言。
+/// The “shell kind” itself represents the results of nonce detection, and it is sufficient to map this to a fixed script syntax. Unknown shells are not considered for guessing their language characteristics.
 ///
 /// @author kongweiguang
 fn shell_kind_dialect(kind: RemoteShellKind) -> Option<RemoteShellDialect> {
@@ -106,7 +108,7 @@ fn shell_kind_dialect(kind: RemoteShellKind) -> Option<RemoteShellDialect> {
     }
 }
 
-/// 生成 Bash ENV 启动器，在 stdin 尚未交给 readline 前按原 login profile 顺序安装 hook。
+/// Generates the Bash ENV launcher that installs the hook in the original login profile order before stdin is handed to readline.<CR>
 ///
 /// @author kongweiguang
 fn bash_startup_command(working_directory: Option<&str>) -> String {
@@ -131,7 +133,7 @@ fn bash_startup_command(working_directory: Option<&str>) -> String {
     ))
 }
 
-/// 构造 Zsh 临时 ZDOTDIR wrappers，使 cwd 与 hook 在用户 .zlogin 之后安装。
+/// Constructs temporary ZDOTDIR wrappers for Zsh so cwd and hook install after the user's .zlogin.<CR>
 ///
 /// @author kongweiguang
 fn zsh_startup_command(working_directory: Option<&str>) -> String {
@@ -152,7 +154,7 @@ fn zsh_startup_command(working_directory: Option<&str>) -> String {
     ))
 }
 
-/// 在每个 Zsh 临时启动文件中先切回用户目录，再由共享包装脚本加载用户文件。
+/// In each Zsh initialization file, first switch back to the user directory, and then the shared packaging script will load the user files.
 ///
 /// @author kongweiguang
 fn zsh_startup_scripts(working_directory: Option<&str>) -> (String, String, String, String) {
@@ -178,7 +180,7 @@ fn zsh_startup_scripts(working_directory: Option<&str>) -> (String, String, Stri
     (zshenv, zprofile, zshrc, zlogin)
 }
 
-/// Fish 的 --init-command 在用户 config.fish 后、交互输入前运行短 hook 与 cwd。
+/// Fish's --init-command runs the short hook and cwd after the user config.fish but before interactive input.<CR>
 ///
 /// @author kongweiguang
 fn fish_startup_command(working_directory: Option<&str>) -> String {
@@ -196,7 +198,7 @@ fn fish_startup_command(working_directory: Option<&str>) -> String {
     fish_exec_wrapper(&wrapper)
 }
 
-/// PowerShell 保留 profiles，以 child -Login/-NoExit 执行 hook 和 cwd，并在 finally 清理私有目录。
+/// PowerShell keeps profiles enabled, runs the hook and cwd via child -Login/-NoExit, and cleans up the private directory in finally.<CR>
 ///
 /// @author kongweiguang
 fn powershell_startup_command(working_directory: Option<&str>) -> String {
@@ -261,7 +263,7 @@ fn powershell_startup_command(working_directory: Option<&str>) -> String {
     )
 }
 
-/// POSIX exec wrapper 独占本次 mktemp 目录，并在交互 child 返回后通过 trap 清理该目录。
+/// The POSIX exec wrapper exclusively owns this mktemp directory and cleans it up via trap after the interactive child returns.<CR>
 ///
 /// @author kongweiguang
 fn posix_exec_wrapper(child_script: &str) -> String {
@@ -271,7 +273,7 @@ fn posix_exec_wrapper(child_script: &str) -> String {
     )
 }
 
-/// 构造仅清理本次私有目录的 POSIX 主体，供启动器共用并直接验证内部顺序。
+/// This operation only cleans the POSIX structures related to this private directory, allowing the launcher to share these structures and verify their internal order directly.
 ///
 /// @author kongweiguang
 fn posix_exec_wrapper_body(child_script: &str) -> String {
@@ -287,7 +289,7 @@ fn posix_exec_wrapper_body(child_script: &str) -> String {
     wrapper
 }
 
-/// Fish 外层命令使用其单引号规则编码完整 POSIX wrapper，不把 shell 语法混作 PTY 输入。
+/// Fish's outer command encodes the complete POSIX wrapper with its single-quote rules, never mixing shell syntax into PTY input.<CR>
 ///
 /// @author kongweiguang
 fn fish_exec_wrapper(child_script: &str) -> String {
@@ -295,21 +297,21 @@ fn fish_exec_wrapper(child_script: &str) -> String {
     format!("'/bin/sh' -c {}", fish_quote(&wrapper))
 }
 
-/// POSIX shell single-quote 仅允许关闭引号再编码单引号，阻止 cwd/script 逃出数据上下文。
+/// POSIX shell single-quoting only permits closing the quote then re-encoding the quote character, preventing cwd/script from escaping the data context.<CR>
 ///
 /// @author kongweiguang
 fn posix_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// Fish literal 单引号规则对反斜杠和引号分别转义，不能复用 POSIX 引用函数。
+/// The Fish literal single quote rule treats backslashes and quotes differently during escaping process. It does not allow reuse of POSIX quotation functions.
 ///
 /// @author kongweiguang
 fn fish_quote(value: &str) -> String {
     format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
-/// PowerShell 单引号字面量用成对引号表示内部引号，不执行任意路径内容。
+/// In PowerShell, literal strings containing single quotes are denoted by paired quotation marks. This prevents any execution of content located within those quotes.
 ///
 /// @author kongweiguang
 fn powershell_quote(value: &str) -> String {

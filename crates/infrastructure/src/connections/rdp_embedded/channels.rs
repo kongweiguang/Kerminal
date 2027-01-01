@@ -1,4 +1,4 @@
-//! 内置 RDP 动态显示通道的消息构造。
+//! The built-in RDP dynamic display channel message structure.
 //!
 //! @author kongweiguang
 
@@ -12,17 +12,17 @@ use kerminal_application::{
 
 use super::dvc_channel::DvcChannel;
 
-/// 创建独立的动态通道处理器；真正发送前仍需等待服务端能力通告。
+/// Create a separate dynamic channel processor; it is still necessary to wait for the server's capability announcement before actual transmission can occur.
 pub fn display_control_client() -> DisplayControlClient {
     DisplayControlClient::new(|_| Ok(Vec::new()))
 }
 
-/// RDPDR 所需的音频通道只通告空格式，不启用音频播放。
+/// The audio channels required by RDPDR only announce the empty format, and audio playback is not enabled.
 pub fn drive_redirection_audio() -> Rdpsnd {
     Rdpsnd::new(Box::new(NoopRdpsndBackend))
 }
 
-/// 与初始尺寸共用边界；上游会把 100..=500 的桌面比例映射到 100、140 或 180 的设备档位。
+/// It shares its boundaries with the initial size. At the upstream end, the desktop resolution of 100..=500 will be mapped to device resolutions of 100, 140, or 180.
 pub fn display_control_layout(
     width: u16,
     height: u16,
@@ -38,7 +38,7 @@ pub fn display_control_layout(
     .map_err(|error| AppError::infrastructure_with_source("构造 RDP 显示布局失败", error))
 }
 
-/// 显示控制状态从包装后的同一 DRDYNVC 获取，不改变未创建与未就绪的区别。
+/// The display of the control status is obtained from the same DRDYNVC after packaging. This approach does not create any distinction between items that have not been created yet and those that are already ready for use.
 pub(super) fn display_control_ready(stage: &mut ActiveStage) -> Option<bool> {
     let channel = stage.get_svc_processor::<DvcChannel>()?;
     if let Some(display) = channel.client.get_dvc::<DisplayControlClient>() {
@@ -51,7 +51,7 @@ pub(super) fn display_control_ready(stage: &mut ActiveStage) -> Option<bool> {
     }
 }
 
-/// 通道未就绪时明确报错；上游会在编码时按服务端通告限制适配布局。
+/// A clear error message will be displayed when the channel is not ready. The upstream will adapt the layout according to the restrictions announced by the server during encoding.
 pub fn encode_display_control_resize(
     stage: &mut ActiveStage,
     width: u16,

@@ -1,7 +1,8 @@
-//! 基于 `reqwest` + 纯 Rust AWS Signature V4 的极简 S3 兼容同步后端。
+//! A simple, lightweight S3-compatible synchronization backend, based on `reqwest` + pure Rust-based AWS Signature V4 technology.
 //!
-//! 兼容 Cloudflare R2、AWS S3、阿里云 OSS、腾讯云 COS、Backblaze B2 与自建 MinIO，
-//! 仅使用 `HEAD`/`GET`/`PUT`/`DELETE` 四个标准对象接口，零重型云厂商 SDK 依赖。
+//! It is compatible with Cloudflare R2, AWS S3, Alibaba Cloud OSS, Tencent Cloud COS, Backblaze B2,
+//! and self-built MinIO storage systems. It utilizes only the three standard object interfaces:
+//! `HEAD`/`GET`/`PUT`/`DELETE`. No dependencies on third-party cloud vendor SDKs are required.
 //!
 //! @author kongweiguang
 
@@ -28,14 +29,14 @@ use super::{
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// AWS SigV4 URI 编码规则：仅保留 `A-Z a-z 0-9 - _ . ~`。
+/// AWS SigV4 URI encoding rules: Only `A-Z a-z 0-9 - _ . ~` should be retained.
 const AWS_URI_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
     .remove(b'.')
     .remove(b'~');
 
-/// 极简 S3 兼容对象存储客户端。
+/// A minimalistic S3-compatible object storage client.
 pub(crate) struct S3Backend {
     client: Client,
     config: S3BackendConfig,
@@ -43,7 +44,7 @@ pub(crate) struct S3Backend {
 }
 
 impl S3Backend {
-    /// 构建 S3 客户端；校验 Endpoint URL 可解析并具备有效主机名。
+    /// Created an S3 client. Verified that the endpoint URL is valid and contains a proper hostname.
     pub(crate) fn new(
         config: S3BackendConfig,
         secret_access_key: Zeroizing<String>,
@@ -68,7 +69,7 @@ impl S3Backend {
         })
     }
 
-    /// 按 `force_path_style` 构造目标对象或 Bucket 的 `(完整 URL, Host 头, Canonical URI)`。
+    /// Builds `(full URL, Host header, Canonical URI)` for the target object or bucket according to `force_path_style`.
     fn build_target(
         &self,
         object_segments: Option<&[&str]>,
@@ -120,7 +121,7 @@ impl S3Backend {
         Ok((url, host_header, canonical_uri))
     }
 
-    /// 使用标准 AWS Signature V4 对任意 S3 请求生成签名头并发送。
+    /// Use the standard AWS Signature V4 method to generate a signature header for each S3 request, and send it along with the request.
     async fn send_signed(
         &self,
         method: Method,
@@ -244,7 +245,7 @@ impl SyncBackend for S3Backend {
     }
 
     async fn ensure_namespace(&self, _cancellation: CancellationToken) -> AppResult<()> {
-        // 对象存储键空间扁平，不需要显式创建前缀目录。
+        // CSP uses a flat key space structure, eliminating the need to create explicit prefix directories.
         Ok(())
     }
 
@@ -368,7 +369,7 @@ impl SyncBackend for S3Backend {
     }
 }
 
-/// 按 AWS SigV4 规范依次对 Date / Region / Service / aws4_request 派生签名密钥并输出十六进制签名。
+/// Derive the signature key based on Date/Region/Service/aws4_request in accordance with the AWS SigV4 specifications, and then output the hexadecimal representation of the signature.
 pub(crate) fn compute_sigv4_signature(
     secret_key: &str,
     date_stamp: &str,

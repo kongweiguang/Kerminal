@@ -1,4 +1,4 @@
-//! `SessionService` 契约实现；热路径快照读取零锁直取 `FrameSlot`。
+//! `SessionService` Contract implementation; read the zero-lock directly from the snapshot on the hot path. `FrameSlot`
 //!
 //! @author kongweiguang
 
@@ -6,14 +6,14 @@ use super::*;
 
 #[async_trait]
 impl SessionService for SessionManager {
-    /// 订阅同一 manager 的固定容量广播；慢消费者可观察 Lagged 后继续接收。
+    /// Subscribe to the fixed-capacity broadcasts of the same manager. Slow consumers can continue to receive these broadcasts after observing any potential delays.
     ///
     /// @author kongweiguang
     fn subscribe_host_signals(&self) -> broadcast::Receiver<TerminalHostSignal> {
         self.host_signals.subscribe()
     }
 
-    /// 清除引擎历史和未完成命令计时，并立即唤醒快照消费者。
+    /// Clear the engine history and unfinished command timers, and immediately wake up the snapshot consumer.
     ///
     /// @author kongweiguang
     async fn clear_scrollback(&self, session_id: SessionId) -> AppResult<()> {
@@ -25,7 +25,7 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 在相同 session 与 shell 锁内原子核验可见 owner/generation 后清理屏幕与历史，消除检查与清理间的重连竞态。
+    /// Atomically re-verifies the visible owner/generation under the same session and shell locks before clearing screen and history, eliminating the reconnect race between check and clear.
     ///
     /// @author kongweiguang
     async fn clear_scrollback_ui(&self, binding: UiSessionBinding) -> AppResult<()> {
@@ -42,7 +42,7 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 查找和滚动在同一引擎锁内完成，避免输出改变历史后跳到错误位置。
+    /// Finding and scrolling through results is done within the same engine, thereby avoiding situations where the output changes after the historical data has been updated, leading to incorrect results.
     ///
     /// @author kongweiguang
     async fn jump_prompt(&self, session_id: SessionId, previous: bool) -> AppResult<Option<usize>> {
@@ -60,7 +60,7 @@ impl SessionService for SessionManager {
         Ok(offset)
     }
 
-    /// 复用引擎已完成转录及 UTF-8 字节边界，不暴露活动命令的不完整输出。
+    /// The multiplexing engine has completed the transcription process, and all UTF-8 byte boundaries have been properly handled. As a result, the incomplete output of active commands is no longer displayed.
     ///
     /// @author kongweiguang
     async fn last_command_output(
@@ -73,14 +73,14 @@ impl SessionService for SessionManager {
         Ok(state.engine.last_command_output(max_bytes))
     }
 
-    /// 通过已注入的多协议 factory 建立唯一终端会话。
+    /// Establish a unique terminal session through the injected multi-protocol factory.
     ///
     /// @author kongweiguang
     async fn create(&self, request: CreateSessionRequest) -> AppResult<SessionInfo> {
         SessionManager::create(self, request).await
     }
 
-    /// 将 UI 或 MCP 的取消 token 直接传至 provider，以关闭未发布的 PTY 或远端 channel。
+    /// Passes the UI or MCP cancellation token straight to the provider so unpublished PTYs or remote channels can be closed.
     ///
     /// @author kongweiguang
     async fn create_cancellable(
@@ -91,7 +91,7 @@ impl SessionService for SessionManager {
         SessionManager::create_cancellable(self, request, cancellation).await
     }
 
-    /// 将内部恢复用的预分配 ID 交给 registry gate 与 manager-owned 创建任务。
+    /// Provide the pre-allocated IDs for internal recovery purposes to the registry gateway and the manager-owned tasks.
     ///
     /// @author kongweiguang
     async fn create_with_session_id(
@@ -103,7 +103,7 @@ impl SessionService for SessionManager {
         SessionManager::create_with_session_id(self, request, session_id, cancellation).await
     }
 
-    /// 使用调用方的一次性 factory，但复用 manager 的容量、取消、publication 与 cleanup 所有权。
+    /// Uses the caller's one-shot factory but reuses the manager's capacity, cancellation, publication and cleanup ownership.
     ///
     /// @author kongweiguang
     async fn create_with_transport_factory(
@@ -115,7 +115,7 @@ impl SessionService for SessionManager {
         SessionManager::create_with_transport_factory(self, request, factory, cancellation).await
     }
 
-    /// 先复制 live handle 快照并释放 registry 锁，再逐个读取异步状态以避免锁跨 await。
+    /// First, copy the snapshot of the live handle and release the registry lock. Then, read the asynchronous status one by one to avoid locking across await operations.
     ///
     /// @author kongweiguang
     async fn list(&self, filter: SessionFilter) -> AppResult<Vec<SessionInfo>> {
@@ -146,7 +146,7 @@ impl SessionService for SessionManager {
         Ok(result)
     }
 
-    /// 返回 transport 与 OSC tracker 实际确认的运行态信息，不猜 shell 类型或启动脚本路径。
+    /// Returns runtime information actually confirmed by the transport and OSC tracker, never guessing shell type or startup script path.
     ///
     /// @author kongweiguang
     async fn runtime_metadata(&self, session_id: SessionId) -> AppResult<SessionRuntimeMetadata> {
@@ -164,7 +164,7 @@ impl SessionService for SessionManager {
         })
     }
 
-    /// 非视图调用只消费实际 shell markers、owner 与输入 generation。
+    /// Non-view calls only process the actual shell markers, owners, and input generations.
     ///
     /// @author kongweiguang
     async fn terminal_command_context(
@@ -175,7 +175,7 @@ impl SessionService for SessionManager {
         Ok(terminal_command_context_for(&session).await.1)
     }
 
-    /// 工作台在同一把状态锁下核对 owner、生命周期与代次，防止跨重连拼出错误的只读绑定。
+    /// The workbench checks the owner, lifecycle, and generation under the same state lock to prevent errors in read-only bindings due to reconnections.
     ///
     /// @author kongweiguang
     async fn terminal_view_context(
@@ -203,7 +203,7 @@ impl SessionService for SessionManager {
         }))
     }
 
-    /// 能力握手与命令生命周期分开校验，允许失效的 UI 投影通过真实 Shell 快照恢复。
+    /// The verification of capability handshake and command lifecycle is separated. It allows for the restoration of invalid UI projections through real shell snapshots.
     ///
     /// @author kongweiguang
     async fn shell_editing_availability(
@@ -214,7 +214,7 @@ impl SessionService for SessionManager {
         Ok(editing_runtime::availability(&session, &binding).await)
     }
 
-    /// 只向目标连接发送协商的只读探测，版本变化或取消时不返回旧输入。
+    /// Only send negotiated read-only probes to the target connection. No old inputs are returned in case of version changes or cancellations.
     ///
     /// @author kongweiguang
     async fn request_shell_editing_snapshot(
@@ -226,7 +226,7 @@ impl SessionService for SessionManager {
         editing_runtime::request(session, binding, cancellation).await
     }
 
-    /// 对原始快照执行一次有界追加并回读，不自动执行或重放命令。
+    /// Perform bounded append and read-back operations on the original snapshot, without automatically executing or replaying commands.
     ///
     /// @author kongweiguang
     async fn append_shell_editing_suffix(
@@ -239,16 +239,16 @@ impl SessionService for SessionManager {
         editing_runtime::append(session, snapshot, suffix, cancellation).await
     }
 
-    /// 原样向单一 writer 队列写协议字节，锁保证同一 session 内调用顺序。
+    /// Protocol bytes are written to the single writer queue without any modification. Locks are used to ensure that the calls within the same session are executed in the correct order.
     ///
     /// @author kongweiguang
-    /// 只对持有原分屏绑定的调用方投影对应传输。
+    /// Only the caller who originally bound to the split pane will be projected for the corresponding transmission.
     async fn zmodem_status(&self, binding: UiSessionBinding) -> AppResult<Option<ZmodemStatus>> {
         let session = self.session(&binding.session_id).await?;
         Ok(zmodem_runtime::status(&session, &binding).await)
     }
 
-    /// 以完整代次和操作 ID 提交确认或取消，禁止过期面板操作。
+    /// Submit confirmations or cancellations using the complete generation and operation ID. Expired panel operations are prohibited.
     async fn respond_zmodem(
         &self,
         binding: UiSessionBinding,
@@ -266,7 +266,7 @@ impl SessionService for SessionManager {
             .map(|_| ())
     }
 
-    /// 原子回报 Manager 准入的 shell 前态，并复用 raw write 的唯一有序管道。
+    /// Admit the previous state of the shell managed by the atomic return manager, and reuse the unique ordered pipeline for raw writes.
     ///
     /// @author kongweiguang
     async fn write_with_receipt(
@@ -278,14 +278,14 @@ impl SessionService for SessionManager {
         write_session_input_with_receipt(session, bytes).await
     }
 
-    /// 消费组合根提供的唯一 settings snapshot；关闭时取消每个会话的等待重连 token。
+    /// A unique settings snapshot provided by the consumption combination root; cancels the wait-for-reconnect token for each session when canceled.
     ///
     /// @author kongweiguang
     async fn set_auto_reconnect_enabled(&self, enabled: bool) -> AppResult<()> {
         self.update_auto_reconnect_setting(enabled).await
     }
 
-    /// 根据当前引擎协商模式编码按键、IME、粘贴、鼠标或焦点事件。
+    /// Encodes keys, IME input, paste operations, mouse events, and focus changes based on the current engine negotiation mode.
     ///
     /// @author kongweiguang
     async fn write_input(&self, session_id: SessionId, event: TerminalInputEvent) -> AppResult<()> {
@@ -297,7 +297,7 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 将精确绑定到可见 UI/Agent owner 的事件写入共享 writer；Agent 输入始终使建议投影失效。
+    /// Writes events precisely bound to the visible UI/Agent owner into the shared writer; Agent input always invalidates the suggestion projection.
     ///
     /// @author kongweiguang
     async fn write_ui_input(
@@ -320,9 +320,9 @@ impl SessionService for SessionManager {
         .await
     }
 
-    /// 在唯一 writer gate 内复核当前 UI binding，并将命令正文与 Enter 一次提交。
+    /// Review the current UI bindings within the unique “Writer Gate” mechanism. Submit both the command text and the Enter key simultaneously.
     ///
-    /// 不检查 prompt readiness，以免把命令面板限制为 shell integration 场景；失败可能表示部分投递，调用方不得重放。
+    /// Does not check prompt readiness, so the command palette is not limited to shell integration scenarios; failure may mean partial delivery, so the caller must not replay.
     ///
     /// @author kongweiguang
     async fn submit_ui_command_line(
@@ -345,9 +345,9 @@ impl SessionService for SessionManager {
         .await
     }
 
-    /// 对用户点击的片段复用同一 writer gate 与 Paste+Enter 编码，只放宽片段多行的 bracketed-paste 限制。
+    /// For user-clicked snippets, reuse the same writer gate and Paste+Enter encoding, only relaxing the bracketed-paste restriction for multi-line snippets.
     ///
-    /// 目标仍必须是当前 Running UI owner 和 generation；不会读取 prompt、OSC marker 或 shell 方言。
+    /// The target must still be the current Running UI owner and generation; it does not read the prompt, OSC markers or shell dialect.
     ///
     /// @author kongweiguang
     async fn submit_ui_snippet_command_line(
@@ -370,7 +370,7 @@ impl SessionService for SessionManager {
         .await
     }
 
-    /// 将 UI 自己维护的命令文本与一次 Enter 绑定；无法证明投影时仍发送 Enter，但正文留未知。
+    /// Bind the UI-defined command text to a single Enter key input. It’s impossible to verify whether Enter is still sent during the projection process, but the exact content of the text remains unknown.
     ///
     /// @author kongweiguang
     async fn write_ui_command_submission(
@@ -394,7 +394,7 @@ impl SessionService for SessionManager {
         .await
     }
 
-    /// 与兼容 API 共用同一个 writer gate，并返回 gate 对精确 binding/context 正文关联的证明。
+    /// Shares the same writer gate with the compat API and returns the gate's proof of exact binding/context body association.
     ///
     /// @author kongweiguang
     async fn write_ui_command_submission_with_receipt(
@@ -418,7 +418,7 @@ impl SessionService for SessionManager {
         .await
     }
 
-    /// 在唯一 writer 准入点复核 Agent owner/generation，并将已确认多行正文与 Enter 合成一次写入。
+    /// Re-verifies the Agent owner/generation at the single writer admission point and combines the confirmed multi-line body with Enter into one write.
     ///
     /// @author kongweiguang
     async fn write_agent_submission(
@@ -534,7 +534,7 @@ impl SessionService for SessionManager {
         })
     }
 
-    /// 提供权威有界命令块快照；订阅通知可能合并，消费者必须按会话 ID 重新读此接口。
+    /// Provide authoritative and bounded snapshot of the command block; subscription notifications may be merged, and consumers must read this interface again based on the session ID.
     ///
     /// @author kongweiguang
     async fn command_block_snapshot(
@@ -560,7 +560,7 @@ impl SessionService for SessionManager {
         })
     }
 
-    /// 先验证块仍在有界权威快照中，再由同一 engine 读取对应 capture，不从屏幕网格猜输出。
+    /// First, verify that the block is still stored in a bounded authoritative snapshot. Then, use the same engine to read the corresponding capture, rather than guessing the output from the screen grid.
     ///
     /// @author kongweiguang
     async fn command_block_output(
@@ -660,10 +660,14 @@ impl SessionService for SessionManager {
         Ok(snapshot)
     }
 
-    /// 先切换 VT 网格，使 resize 等待期间到达的字节按新尺寸解析；只有 transport ACK 后才提交公开尺寸。
-    /// 主调整与失败补偿都完整等待 transport 自身回执，并在 operation_gate 内串行；不能 timeout-drop
-    /// 一个可能仍有 spawn_blocking native 工作的 future，否则迟到的旧尺寸会越过后续重试生效。
-    /// 正常退出时只回滚历史网格，不再碰已结束的 transport； opt-in 诊断只记录尺寸、光标坐标和耗时。
+    /// First, switch the VT grid so that the bytes arriving during the resizing wait process are
+    /// parsed at the new size. The public size is only committed after the transport ACK is
+    /// received. Both the primary resizing and failure compensation processes fully wait for the
+    /// transport to complete before proceeding. They must not time out or cause delays, as this
+    /// could lead to stale sizes taking effect after subsequent retries. During normal exit, only
+    /// the historical grid is rolled back, and no more operations involving completed transports
+    /// are performed. Opt-in diagnostics only record dimensions, cursor coordinates, and processing
+    /// time.
     ///
     /// @author kongweiguang
     async fn resize(&self, session_id: SessionId, size: TerminalSize) -> AppResult<()> {
@@ -675,10 +679,10 @@ impl SessionService for SessionManager {
         resize_session_locked(&session, size, self.config.terminal_limits).await
     }
 
-    /// 按可见终端 binding 串行缩放；退出历史只重排 engine，不触碰已经结束的 transport。
+    /// Perform serial scaling based on visible terminals; only rearrange the history engine, without affecting those transports that have already completed their operations.
     ///
-    /// operation/input gate 先于 state/shell 锁获取，重连不能在 binding 校验后替换 generation；
-    /// Running 复用 engine-first + transport ACK/补偿路径；结束态和已证明的 Closed 历史仅调整 engine 网格。
+    /// The operation/input gate is acquired before the state/shell locks, so reconnect cannot swap the generation after binding validation;
+    /// Running reuses the engine-first + transport ACK/compensation path; terminal states and proven Closed history only adjust the engine grid.
     ///
     /// @author kongweiguang
     async fn resize_ui_view(&self, binding: UiSessionBinding, size: TerminalSize) -> AppResult<()> {
@@ -716,8 +720,10 @@ impl SessionService for SessionManager {
         resize_session_locked(&session, size, self.config.terminal_limits).await
     }
 
-    /// 返回引擎生成的 typed view snapshot；无待刷新突发批次时零锁直读 `FrameSlot`，
-    /// 否则先补发最新帧以保证与 `plaintext_snapshot` 之间的 read-your-writes 一致性。
+    /// Returns the typed view snapshot generated by the engine. When there are no pending updates
+    /// to refresh, direct reading is possible without any locks `FrameSlot`. Otherwise, the latest
+    /// frame is republished first to ensure consistency between reads and writes
+    /// `plaintext_snapshot`.
     ///
     /// @author kongweiguang
     async fn render_snapshot(
@@ -737,7 +743,7 @@ impl SessionService for SessionManager {
         Ok(snapshot)
     }
 
-    /// 重连期间让原可见 owner 保留上一帧，等生命周期事件补读；真正失效的绑定仍按历史访问门禁拒绝。
+    /// During the reconnection period, the original visible owner is allowed to retain the data from the previous frame until the lifecycle events are processed. However, any truly invalid bindings will still be rejected based on historical access records.
     ///
     /// @author kongweiguang
     async fn render_snapshot_ui(
@@ -788,7 +794,7 @@ impl SessionService for SessionManager {
         Ok(snapshot)
     }
 
-    /// 让主题切换与 OSC 查询共享 engine 的一份颜色解析表，并发送新 revision 触发所有 view 重绘。
+    /// Lets theme switching and OSC queries share one engine color resolution table, and sends a new revision to trigger repaints of all views.
     ///
     /// @author kongweiguang
     async fn set_palette(&self, session_id: SessionId, palette: TerminalPalette) -> AppResult<()> {
@@ -799,7 +805,7 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 把设置页 scrollback 变更同步到既有引擎；引擎按自身网格预算裁剪而不重新创建 PTY。
+    /// Synchronize the changed scrollback settings from the configuration page to existing engines. The engines will clip based on their own grid budgets, without re-creating PTY.
     ///
     /// @author kongweiguang
     async fn set_scrollback_limit(&self, session_id: SessionId, lines: usize) -> AppResult<usize> {
@@ -810,7 +816,7 @@ impl SessionService for SessionManager {
         Ok(applied)
     }
 
-    /// 返回独立的 bounded plaintext view，不让 MCP 从绘制 runs 反推内容。
+    /// Return to the independent bounded plaintext view. Ensure that the MCP cannot infer the content from the rendered runs.
     ///
     /// @author kongweiguang
     async fn plaintext_snapshot(
@@ -827,7 +833,7 @@ impl SessionService for SessionManager {
             .plaintext_snapshot(request))
     }
 
-    /// 调整共享引擎的显示 offset，不改变 PTY 状态或重建窗口。
+    /// Adjusting the display offset of the shared engine does not affect the PTY status or require reconfiguration of the window.
     ///
     /// @author kongweiguang
     async fn scroll(&self, session_id: SessionId, request: ScrollRequest) -> AppResult<()> {
@@ -838,8 +844,10 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 在持有会话状态与 shell generation 锁期间校验绑定并提交滚动，关闭重连的 TOCTOU 窗口。
-    /// 滚动仅访问引擎历史，因此 Exited/Failed 可查看；Starting/Closing/Closed 不接受新 view 操作。
+    /// During the period when the session state and shell generation lock are held, verify the
+    /// binding and submit the scrolling operation. Close the reconnecting TOCTOU window. Scrolling
+    /// only accesses the engine's history, so Exited/Failed can be viewed; Starting/Closing/Closed
+    /// operations do not allow for new view operations.
     ///
     /// @author kongweiguang
     async fn scroll_ui(&self, binding: UiSessionBinding, request: ScrollRequest) -> AppResult<()> {
@@ -855,10 +863,12 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 在相同 session 与 shell generation 锁内跳到绝对历史位置，防止失效 UI 绑定改写新视口。
+    /// Jumps to an absolute history position within the same session and shell generation locks, preventing a stale UI binding from rewriting the new viewport.
     ///
-    /// offset 由 engine 按当前 history 上限裁剪。键盘输入在写 PTY 前会请求回到底部；
-    /// 仅在位置真正变化时通知订阅者，避免旧画面和真实回显争用同一个快照通道。
+    /// The offset is clipped by the engine based on the current upper limit of the history.
+    /// Keyboard input will be requested to reach the bottom before writing to PTY; Subscribers are
+    /// notified only when there is a real change in position, to avoid conflicts between old images
+    /// and actual displays using the same snapshot channel.
     ///
     /// @author kongweiguang
     async fn scroll_ui_to_offset(&self, binding: UiSessionBinding, offset: usize) -> AppResult<()> {
@@ -878,7 +888,7 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 设置由 Alacritty selection 模型解释的共享网格选择。
+    /// Set up the shared grid selection to be determined by the Alacritty selection model.
     ///
     /// @author kongweiguang
     async fn set_selection(
@@ -893,7 +903,7 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 在相同 session 锁内校验可见 owner/generation 并选择活动 grid，禁止快照后再写造成的边界竞态。
+    /// Validates the visible owner/generation and selects the active grid within the same session lock, forbidding boundary races from writes after snapshotting.
     ///
     /// @author kongweiguang
     async fn select_all_ui(&self, binding: UiSessionBinding) -> AppResult<()> {
@@ -909,10 +919,12 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 在 session 与 shell generation 锁内更新可见选择，防止迟到拖选事件写入重连后的新视图。
+    /// Update the visible selection within the session and shell generation lock to prevent late selection events from being written to the newly connected view.
     ///
-    /// 只有带 gesture token 的连续拖动保留 Alacritty anchor；清除操作始终直接清理有效选择，
-    /// 而失效 token 被拒绝且不发绘制通知，避免已结束手势复活或覆盖新选择。
+    /// Only those continuous drag operations that involve a gesture token will retain the Alacritty
+    /// anchor. Clear operations simply remove the currently selected items from the screen. Invalid
+    /// tokens are rejected without any notification, thereby preventing completed gestures from
+    /// being revived or overriding new selections.
     ///
     /// @author kongweiguang
     async fn set_ui_selection(
@@ -925,10 +937,12 @@ impl SessionService for SessionManager {
             .await
     }
 
-    /// 在可见 owner、generation 与会话锁都稳定后复查取消 token，再提交终端选区。
+    /// After confirming that the visible owner, generation, and session locks are stable, cancel the token and then submit the terminal selection.
     ///
-    /// UI 可取消等待中的旧 pointer move；token 在等待锁期间取消时必须在修改 engine 前退出，
-    /// 否则迟到 move 可能覆盖新手势。连续有效手势仍由 engine 保留 Alacritty 原 anchor。
+    /// The UI may cancel a pending old pointer movement. If the token is canceled while waiting for
+    /// the lock, it must exit the system before attempting to mutate the engine’s state. Otherwise,
+    /// delayed movements might overwrite the previous gestures. Continuous valid gestures will
+    /// still be retained by the engine, with their original anchors preserved.
     ///
     /// @author kongweiguang
     async fn set_ui_selection_cancellable(
@@ -948,10 +962,12 @@ impl SessionService for SessionManager {
         .await
     }
 
-    /// 在同一 engine 锁内提交拖选起点的 revision CAS；后续 Move 沿用已确认的 Alacritty anchor。
+    /// Commits the revision CAS for the drag-selection start point within the same engine lock; subsequent Move events reuse the confirmed Alacritty anchor.
     ///
-    /// 过期的新手势仍需送入 engine 以登记 token tombstone，禁止其迟到 Move 重建 anchor；
-    /// revision mismatch 只回冲突，不发绘制通知或改写原选择。
+    /// Expired new gestures must still be fed into the engine in order to register the
+    /// corresponding tokens. This prevents any late “Move” events from being able to rebuild
+    /// anchors. Any conflicts related to version mismatches will only result in warnings, without
+    /// any drawing notifications or changes to the original selections.
     ///
     /// @author kongweiguang
     async fn set_ui_selection_cancellable_with_revision(
@@ -974,9 +990,9 @@ impl SessionService for SessionManager {
         .await
     }
 
-    /// 在 session generation 锁内用快照 origin 和端点行 witness 映射拖选，确保持续输出后仍命中原内容。
+    /// Maps the drag selection inside the session generation lock using the snapshot origin and endpoint-line witness, ensuring the original content is still hit after continuous output.
     ///
-    /// Engine 同时校验尺寸、grid epoch、历史边界和行文字/宽度/wrap；失效坐标返回冲突并保留确认选区。
+    /// The engine validates size, grid epoch, history bounds and line text/width/wrap together; stale coordinates return conflict and the confirmed selection is retained.
     ///
     /// @author kongweiguang
     async fn set_ui_selection_cancellable_in_viewport(
@@ -999,7 +1015,7 @@ impl SessionService for SessionManager {
         .await
     }
 
-    /// 使用 engine 的 wrap、选择和宽字符实现提取文本。
+    /// Use the `wrap`, `select`, and `wide_char` functions of the engine to extract text from the input data.
     ///
     /// @author kongweiguang
     async fn selected_text(&self, session_id: SessionId) -> AppResult<Option<String>> {
@@ -1020,7 +1036,7 @@ impl SessionService for SessionManager {
         Ok(state.engine.selected_text())
     }
 
-    /// 按可见终端绑定只读导出当前屏幕与历史输出，兼容断开后的只读历史窗格且不改动用户选区。
+    /// Bind the current screen and historical outputs to the visible terminals. This function is compatible with disconnected read-only history panels, and does not affect the user’s selection of terminals.
     ///
     /// @author kongweiguang
     async fn export_terminal_text_ui(
@@ -1037,7 +1053,7 @@ impl SessionService for SessionManager {
         Ok(state.engine.export_text(max_bytes))
     }
 
-    /// 在 bounded grid 与 scrollback 中执行请求的字面或正则查询。
+    /// Perform literal or regular expression queries on requests within a bounded grid context, including scenarios with scrollbacks.
     ///
     /// @author kongweiguang
     async fn search(
@@ -1049,9 +1065,9 @@ impl SessionService for SessionManager {
             .await
     }
 
-    /// 等待 session 锁时监听取消，并在引擎的有界扫描检查点中止全历史查询。
+    /// When waiting for the session lock, the monitoring is canceled, and the full history query is terminated at the bounded scan checkpoint of the engine.
     ///
-    /// 命中只在完整搜索成功时返回；取消与无效正则分别映射为取消和输入错误，绝不回传部分结果。
+    /// The “hit” status is only returned when the full search is successful. The “cancel” and “invalid regular expression” statuses are respectively mapped to “cancel” and “input error”. No partial results will be returned at all.
     ///
     /// @author kongweiguang
     async fn search_cancellable(
@@ -1080,10 +1096,10 @@ impl SessionService for SessionManager {
             })
     }
 
-    /// 在固定 UI binding 下原子重查；预览保留 viewport，显式定位由一次性门提交滚动。
+    /// Under fixed UI bindings, atomic rechecks are performed. The preview retains the viewport, and explicit positioning is handled by the one-time door mechanism for scrolling purposes.
     ///
-    /// 搜索、坐标映射与 viewport 更新共用 state 锁；输出、裁剪和 resize 只能发生在本次操作之前或之后，
-    /// 因而返回 revision 能与结果坐标一一对应。取消与显式滚动通过 CAS 门线性化，预览不触碰 viewport。
+    /// Search, coordinate mapping and viewport updates share the state lock; output, trimming and resize can only happen before or after this operation,
+    /// so the returned revision maps one-to-one with result coordinates. Cancellation and explicit scrolls linearize through the CAS gate; previews never touch the viewport.
     ///
     /// @author kongweiguang
     async fn search_ui_cancellable(
@@ -1118,7 +1134,7 @@ impl SessionService for SessionManager {
             return Err(AppError::cancelled("终端搜索已取消"));
         }
 
-        // UI 结果保持正向稳定顺序；方向只决定首次 Reveal 的默认选中位置，后续索引因此不漂移。
+        // The UI results remain in a consistently positive order. The direction only determines the default selection position for the first reveal, and thus the subsequent indices do not change accordingly.
         let mut engine_request = request.request.clone();
         engine_request.backwards = false;
         let mut result = state
@@ -1209,7 +1225,7 @@ impl SessionService for SessionManager {
         })
     }
 
-    /// 用原有显式 target 重建已退出 transport；pending token 与发布门禁阻止 shutdown 后复活。
+    /// Rebuilds the exited transport with the original explicit target; the pending token and publication gate prevent resurrection after shutdown.
     ///
     /// @author kongweiguang
     async fn reconnect_cancellable(
@@ -1225,7 +1241,7 @@ impl SessionService for SessionManager {
         .await
     }
 
-    /// 返回当前会话的自动重连状态与最近断线原因，供 UI 在退避与建连全程稳定展示。
+    /// Return the automatic reconnection status of the current session and the reason for the recent disconnection, so that the UI can display a stable experience throughout the process of avoiding disconnections and establishing new connections.
     ///
     /// @author kongweiguang
     async fn reconnect_status(&self, session_id: SessionId) -> AppResult<SessionReconnectStatus> {
@@ -1243,7 +1259,7 @@ impl SessionService for SessionManager {
         })
     }
 
-    /// 显式取消后台自动重连并广播生命周期变化，让 UI 立即退出重连态并保留终端历史。
+    /// Explicitly cancel the background automatic reconnection and broadcast the lifecycle changes. This will cause the UI to immediately exit the reconnection state while retaining the terminal’s historical state.
     ///
     /// @author kongweiguang
     async fn cancel_auto_reconnect(&self, session_id: SessionId) -> AppResult<()> {
@@ -1259,7 +1275,7 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 对当前 session 执行原位重启，沿用同一身份并仅在旧资源退役 ACK 后发布新代次。
+    /// Perform an in-place restart for the current session. Keep the same identity and only release new generations after the old resources are retired and their acknowledgments are issued.
     ///
     /// @author kongweiguang
     async fn restart_cancellable(
@@ -1274,7 +1290,7 @@ impl SessionService for SessionManager {
             return Err(SessionRecoveryMode::ExplicitRestart.runtime_closing_error());
         }
 
-        // caller future 的生命周期短于 transport 清理；manager-owned task 必须活到生命周期收敛。
+        // The caller future is shorter-lived than transport cleanup; the manager-owned task must survive until the lifecycle converges.
         let abandoned = CancellationToken::new();
         let _abandonment = RestartAbandonGuard {
             cancellation: abandoned.clone(),
@@ -1332,14 +1348,14 @@ impl SessionService for SessionManager {
         }
     }
 
-    /// 关闭指定 session，取消 reader 并等待 transport child/channel 的关闭结果。
+    /// Closes the specified session, cancels the reader and awaits the close result of the transport child/channel.
     ///
     /// @author kongweiguang
     async fn close(&self, session_id: SessionId) -> AppResult<()> {
         SessionService::close_until(self, session_id, Instant::now() + self.config.close_wait).await
     }
 
-    /// 在共享绝对 deadline 内关闭指定 session；移除时核对 Arc owner，防止迟到的同 ID 关闭删掉新会话。
+    /// Closes the specified session within the shared absolute deadline; the Arc owner is checked on removal so a late close with the same ID cannot delete the new session.
     ///
     /// @author kongweiguang
     async fn close_until(&self, session_id: SessionId, deadline: Instant) -> AppResult<()> {
@@ -1374,14 +1390,14 @@ impl SessionService for SessionManager {
         Ok(())
     }
 
-    /// 先禁止发布并通知全部 transport，再并发收尾且逐条记录错误，避免首条失败跳过后续清理。
+    /// First, prohibit the publication of all transports and notify them all. Then, perform cleanup operations one by one to identify and correct errors. This will prevent subsequent cleanup operations from being performed if the first attempt fails.
     ///
     /// @author kongweiguang
     async fn close_all(&self) -> AppResult<()> {
         SessionManager::close_all_until(self, Instant::now() + self.config.close_wait).await
     }
 
-    /// 给 UI 或 MCP 订阅同一个 session 的合并变化信号。
+    /// Subscribe to the same merge events for both UI and MCP purposes.
     ///
     /// @author kongweiguang
     async fn subscribe(&self, session_id: SessionId) -> AppResult<SessionSubscription> {
@@ -1390,7 +1406,7 @@ impl SessionService for SessionManager {
         ))
     }
 
-    /// 在干净 prompt 上执行脚本；UI binding 在 operation/input gate 内复验，防止检查后重连换代再注入。
+    /// Executes the script on a clean prompt; the UI binding is re-verified inside the operation/input gate to prevent injection after a post-check reconnect generation change.
     ///
     /// @author kongweiguang
     async fn execute_shell_command(

@@ -1,4 +1,4 @@
-//! 更新 metadata 传输边界与打包清单 SDK 契约测试。
+//! Tests for updater metadata transfer boundaries and packaged-manifest SDK contracts.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::super::tls_test_support as tls;
 
 const MAX_BODY_BYTES: u64 = 64;
 
-/// 在独立 HTTPS listener 读完客户端请求头后才回包，避免测试服务端抢在请求提交前响应。
+/// Replies only after the isolated HTTPS listener has read the full client request headers, preventing the test server from responding before the request is submitted.
 async fn local_response(
     status: &str,
     headers: &str,
@@ -28,7 +28,7 @@ async fn local_response(
 ) -> (Response, JoinHandle<()>) {
     let (listener, address) = tls::bind_loopback().await;
     let acceptor = tls::test_tls_acceptor();
-    // Tokio task 需要 `'static` 所有权；复制原始文本可保持测试响应的 HTTP 字节语义不变。
+    // Tokio tasks require `'static` ownership; copying the raw text preserves the test response's HTTP byte semantics.
     let status = status.to_owned();
     let headers = headers.to_owned();
     let server = tokio::spawn(async move {
@@ -57,7 +57,7 @@ async fn local_response(
     (response, server)
 }
 
-/// 只读到 CRLFCRLF 后即停止，避免 fixture 在响应前吞掉额外请求数据或无限读取。
+/// Stops reading right after CRLFCRLF, preventing the fixture from swallowing extra request data or reading indefinitely before responding.
 async fn read_request_head<S>(stream: &mut S) -> std::io::Result<()>
 where
     S: AsyncRead + Unpin,
@@ -89,7 +89,7 @@ where
     }
 }
 
-/// 写入完整普通或 chunked HTTPS/HTTP 响应，保留头部终止空行供 reqwest 正常解析。
+/// Writes complete plain or chunked HTTPS/HTTP responses, preserving the header-terminating blank line so reqwest parses them normally.
 async fn write_response<S>(mut stream: S, status: &str, headers: &str, body: &[u8], chunked: bool)
 where
     S: AsyncWrite + Unpin,
@@ -107,7 +107,7 @@ where
     let _ = stream.flush().await;
 }
 
-/// 读取由打包清单生成器冻结的真实 JSON，再通过 SDK RemoteRelease 自定义解析器解码。
+/// Reads real JSON frozen by the packaged-manifest generator and decodes it via the SDK RemoteRelease custom parser.
 fn packaging_manifest_fixture() -> Vec<u8> {
     std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -116,7 +116,7 @@ fn packaging_manifest_fixture() -> Vec<u8> {
     .expect("read packaging-generated updater manifest")
 }
 
-/// SDK 解析打包器生成的多平台 feed 后，应继续提供签名、URL 和安装格式契约。
+/// After the SDK parses a multi-platform feed produced by the packager, signature, URL, and install-format contracts must remain intact.
 #[tokio::test]
 async fn reads_packaging_generated_manifest_through_sdk_remote_release() {
     let fixture = packaging_manifest_fixture();
@@ -143,7 +143,7 @@ async fn reads_packaging_generated_manifest_through_sdk_remote_release() {
     assert!(!release.signature("linux-x86_64").unwrap().is_empty());
 }
 
-/// 声明的响应体超限时必须在读取和分配 body 前立即拒绝。
+/// When the declared response body exceeds the limit, rejection must happen immediately before reading or allocating the body.
 #[tokio::test]
 async fn rejects_metadata_with_oversized_content_length() {
     let (response, server) = local_response(
@@ -161,7 +161,7 @@ async fn rejects_metadata_with_oversized_content_length() {
     assert_eq!(error.public_message(), "更新 metadata 超过允许的大小限制");
 }
 
-/// 未声明 Content-Length 时仍需按 chunk 累加，防止 chunked feed 绕过内存上限。
+/// Without Content-Length, sizes must still accumulate per chunk so a chunked feed cannot bypass the memory cap.
 #[tokio::test]
 async fn rejects_chunked_metadata_when_cumulative_bytes_exceed_limit() {
     let (response, server) = local_response(
@@ -179,7 +179,7 @@ async fn rejects_chunked_metadata_when_cumulative_bytes_exceed_limit() {
     assert_eq!(error.public_message(), "更新 metadata 超过允许的大小限制");
 }
 
-/// SDK 约定用 204 表示无更新；不继续解析空 body 或尝试后续 endpoint。
+/// The SDK uses 204 to mean no update; do not parse an empty body or try subsequent endpoints.
 #[tokio::test]
 async fn maps_no_content_to_no_update() {
     let (response, server) = local_response(
@@ -197,7 +197,7 @@ async fn maps_no_content_to_no_update() {
     assert!(result.is_none());
 }
 
-/// 复现正式源超过原先三秒时限的响应，确保正常的慢连接仍可完成检查。
+/// Reproduces a production-source response slower than the former three-second limit, ensuring normal slow connections can still complete the check.
 #[tokio::test]
 async fn check_waits_for_a_slow_metadata_response() {
     let (listener, address) = tls::bind_loopback().await;
@@ -232,7 +232,7 @@ async fn check_waits_for_a_slow_metadata_response() {
     server.await.expect("join slow metadata fixture");
 }
 
-/// metadata client 必须在网络层停止 HTTPS 到 HTTP 的跳转，不能请求降级目标。
+/// The metadata client must stop HTTPS-to-HTTP redirects at the network layer and never request downgraded targets.
 #[tokio::test]
 async fn metadata_client_does_not_follow_loopback_http_redirect() {
     let (response, server) = local_response(
@@ -250,7 +250,7 @@ async fn metadata_client_does_not_follow_loopback_http_redirect() {
     assert_eq!(error.public_message(), "更新源未能提供版本信息");
 }
 
-/// 本地测试根证书只放宽证书链，不允许 loopback HTTP 绕过 metadata 的传输策略。
+/// The local test root CA only relaxes the certificate chain; loopback HTTP must not bypass the metadata transfer policy.
 #[test]
 fn metadata_policy_rejects_loopback_http_even_with_a_test_root() {
     let insecure = cargo_packager_updater::reqwest::Url::parse("http://127.0.0.1:8080/feed.json")
@@ -262,7 +262,7 @@ fn metadata_policy_rejects_loopback_http_even_with_a_test_root() {
     assert!(super::is_safe_metadata_url(&secure));
 }
 
-/// 新版本排序及平台缺失错误沿用 SDK RemoteRelease 与 semver 类型。
+/// New-version ordering and missing-platform errors follow the SDK RemoteRelease and semver types.
 #[test]
 fn uses_sdk_version_ordering_and_reports_missing_target() {
     let release: RemoteRelease =
@@ -275,7 +275,7 @@ fn uses_sdk_version_ordering_and_reports_missing_target() {
     assert!(release.download_url("windows-arm64").is_err());
 }
 
-/// 错误版本必须经 SDK 的 SemVer 解析失败，不能因字符串排序生成候选。
+/// Invalid versions must fail SDK SemVer parsing; string ordering must never yield a candidate.
 #[test]
 fn rejects_invalid_sdk_release_version() {
     let invalid = br#"{
@@ -293,7 +293,7 @@ fn rejects_invalid_sdk_release_version() {
     assert!(serde_json::from_slice::<RemoteRelease>(invalid).is_err());
 }
 
-/// 映射为 SDK Update 后继续让 cargo-packager 决定平台安装目标和格式操作。
+/// After mapping to SDK Update, cargo-packager still decides the platform install target and format operations.
 #[test]
 fn maps_real_packaging_release_to_sdk_update() {
     use cargo_packager_updater::reqwest::Url;

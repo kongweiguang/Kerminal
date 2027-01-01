@@ -1,11 +1,11 @@
-//! 启动时执行 5 步幂等收敛、冻结插件选择，并把包损坏隔离在单个插件范围内。
+//! During startup, perform 5 idempotent operations to converge the selection of plugins, and isolate any package corruption within a single plugin.
 //!
-//! 收敛顺序固定为：
-//! 1. 清理 `.staging/` 残留；
-//! 2. 清理 `.trash/` 残留；
-//! 3. 原子应用 `.pending/<id>`（旧目录移入 `.trash/` -> 新目录移入 `plugins/<id>` -> 清 `.trash/`）；
-//! 4. 执行 `.pending/<id>.remove`（删 `plugins/<id>`、清理 `state.toml` 中该条目及关联 `dev_links`）；
-//! 5. 扫描 `plugins/*/` 与 `dev_links`，与 `state.toml`（`schema = 3`）对齐并构建激活清单。
+//! The order of convergence is fixed as follows:
+//! 1. Clean up remnants of `.staging/`;
+//! 2. Clean up remnants of `.trash/`;
+//! 3. Atomic application `.pending/<id>` (Old directories moved to `.trash/` -> New directories moved to `plugins/<id>` -> Cleared `.trash/`);
+//! 4. Execute `.pending/<id>.remove` (remove `plugins/<id>`, clean up the entry in `state.toml`, and related `dev_links`);
+//! 5. Scanned `plugins/*/` and `dev_links`, aligned with `state.toml` (`schema = 3`), and then generated an activation list.
 //!
 //! @author kongweiguang
 
@@ -31,11 +31,11 @@ use super::{
 };
 use crate::storage::remove_file_with_parent_sync;
 
-/// 宿主通过同一协议校验器实现该端口，启动和安装不能各自解释清单。
+/// The host uses the same protocol verifier to access this port. The startup and installation processes do not need to be explained separately.
 pub trait BootPackageValidator {
     type Manifest: Clone;
 
-    /// 调用方已限定版本目录；实现仍须核对清单、包内容、身份与 API 兼容性。
+    /// The caller has specified a specific version directory. It’s still necessary to verify the list of items, package contents, as well as compatibility issues related to identities and APIs.
     fn validate(
         &self,
         directory: &Path,
@@ -45,7 +45,7 @@ pub trait BootPackageValidator {
     ) -> Result<Self::Manifest, BootPackageError>;
 }
 
-/// 启动与安装共用 protocol crate 的包校验，不在基础设施复制清单规则。
+/// Enabled the use of package verification for protocols that require installation. Inventory rules are not replicated across infrastructure components.
 pub struct ProtocolBootValidator {
     pub host_api: String,
     pub platform: kerminal_plugin_protocol::Platform,
@@ -54,7 +54,7 @@ pub struct ProtocolBootValidator {
 impl BootPackageValidator for ProtocolBootValidator {
     type Manifest = PreparedPlugin;
 
-    /// 来源授权保留命名空间；身份、API 与当前平台都必须与包内容一致。
+    /// The source must be authorized to retain the namespace; both the identity, API, and current platform details must match those in the package content.
     fn validate(
         &self,
         directory: &Path,
@@ -68,7 +68,7 @@ impl BootPackageValidator for ProtocolBootValidator {
 }
 
 impl ProtocolBootValidator {
-    /// 只完成包级校验并返回已验证内容，不提前构造 UI 资源快照。
+    /// Only the package-level verification is completed, and the verified content is returned. No UI resource snapshots are created in advance.
     ///
     /// @author kongweiguang
     pub(super) fn validated_package(
@@ -119,7 +119,7 @@ pub(super) const MAX_UI_RESOURCE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_UI_SNAPSHOT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_UI_SNAPSHOT_FILES: usize = 1024;
 
-/// 从同一受验包形成不可变快照；本函数只应在启动工作线程或后台执行器调用。
+/// Create an immutable snapshot from the same test package. This function should only be called when starting worker threads or background executors.
 fn prepare_plugin(
     directory: &Path,
     id: &PluginId,
@@ -202,7 +202,7 @@ fn prepare_plugin(
     })
 }
 
-/// 图标值可能深藏在容器节点中；只收集清点内的实际文件，不把图标名当作路径。
+/// The icon values may be stored within the container nodes. Only the actual files involved in the inventory process are collected, and the icon names are not used as part of the path.
 fn collect_icon_paths(
     node: &serde_json::Value,
     files: &BTreeMap<String, kerminal_plugin_protocol::PackageFile>,
@@ -228,7 +228,7 @@ fn collect_icon_paths(
     }
 }
 
-/// 再次检查路径每一级及打开句柄，防止资源阶段跟随链接或读取超过清点大小。
+/// Check each level of the path again and open the handle to prevent resources from exceeding the allocated size during linking or reading.
 pub(super) fn read_snapshot_file(
     root: &Path,
     path: &str,
@@ -284,7 +284,7 @@ pub(super) fn read_snapshot_file(
     Ok(bytes)
 }
 
-/// Unix 从打开的文件句柄核对链接数，避免资源读取绕过包目录边界。
+/// Unix checks the number of links from the opened file handles, to prevent resource reading from bypassing the package directory boundary.
 #[cfg(unix)]
 fn ensure_single_open_link(_file: &File, metadata: &fs::Metadata) -> Result<(), BootPackageError> {
     use std::os::unix::fs::MetadataExt;
@@ -294,7 +294,7 @@ fn ensure_single_open_link(_file: &File, metadata: &fs::Metadata) -> Result<(), 
     Ok(())
 }
 
-/// Windows 标准库不暴露链接数，复用 `layout::is_single_link_handle` 的统一句柄检查。
+/// The Windows standard library does not expose the number of links. Instead, it uses a unified handle check implemented through `layout::is_single_link_handle`.
 #[cfg(windows)]
 fn ensure_single_open_link(file: &File, _metadata: &fs::Metadata) -> Result<(), BootPackageError> {
     let single = layout::is_single_link_handle(file).map_err(|_| BootPackageError::Unavailable)?;
@@ -304,28 +304,28 @@ fn ensure_single_open_link(file: &File, _metadata: &fs::Metadata) -> Result<(), 
     Ok(())
 }
 
-/// 无法确认硬链接的平台必须拒绝读取，而不是把未知风险当作已验证。
+/// Platforms with unverified hard links must be denied access, rather than treating these risks as legitimate.
 #[cfg(not(any(unix, windows)))]
 fn ensure_single_open_link(_file: &File, _metadata: &fs::Metadata) -> Result<(), BootPackageError> {
     Err(BootPackageError::Unavailable)
 }
 
-/// 读取翻译时保留协议的重复键拒绝语义，避免与已验证的解释产生分歧。
+/// When reading the translation, it is necessary to retain the semantic distinction between duplicate keys used in the protocol. This ensures that there are no discrepancies with the validated interpretations.
 struct LocaleDictionary(BTreeMap<String, String>);
 
 impl<'de> Deserialize<'de> for LocaleDictionary {
-    /// 只接受字符串字典；重复键不允许被 JSON 解析器静默覆盖。
+    /// Only strings and dictionaries are accepted as input. Duplicate keys cannot be silently overwritten by the JSON parser.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct DictionaryVisitor;
         impl<'de> Visitor<'de> for DictionaryVisitor {
             type Value = LocaleDictionary;
 
-            /// 错误只描述格式，避免回显插件提供的翻译内容。
+            /// Errors should only describe the format, avoiding any translation content provided by the echo plugins.
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 formatter.write_str("a translation object without duplicate keys")
             }
 
-            /// 逐项检查重复身份，不接受嵌套结构或非字符串翻译。
+            /// Check each identity individually. Nested structures or non-string translations are not accepted.
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
                 let mut entries = BTreeMap::new();
                 while let Some((key, value)) = map.next_entry::<String, String>()? {
@@ -340,20 +340,20 @@ impl<'de> Deserialize<'de> for LocaleDictionary {
     }
 }
 
-/// 固定错误类别供界面展示，避免把不可信清单正文和本机路径带入状态。
+/// Fixed error categories are used for display purposes, to avoid introducing unreliable information or local paths into the system.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BootPackageError {
     Missing,
     Corrupt,
     Incompatible,
     Unavailable,
-    /// 旧 script 清单仍保留目录以便卸载，但当前协议不再解析或执行。
+    /// The old script list is still retained in a directory for unmounting purposes, but the current protocol no longer parses or executes it.
     Unsupported,
-    /// 手工放入的插件尚未确认启用。
+    /// The plugins that were manually installed have not been confirmed to be enabled yet.
     Unconfirmed,
 }
 
-/// 安装选择与声明一并冻结；禁用插件仍可提供静态主机配置校验信息。
+/// The installation process is frozen together with the declaration phase. Disabling plugins still allows for the display of static hosting configuration information.
 #[derive(Clone, Debug)]
 pub struct BootPlugin<M> {
     pub id: PluginId,
@@ -363,12 +363,12 @@ pub struct BootPlugin<M> {
     pub manifest: M,
 }
 
-/// 快照只在 5 步收敛和状态提交后返回，调用方不能注册未收敛的待生效版本。
+/// The snapshot is only returned after 5 steps of convergence and state submission. The caller cannot register unconverged versions that are yet to take effect.
 #[derive(Clone, Debug)]
 pub struct BootSnapshot<M> {
     pub boot_id: String,
     pub safe_mode: bool,
-    /// 本次启动是否完全绕过磁盘启动事务，仅加载内置能力。
+    /// Does this startup process completely bypass the traditional disk boot procedure, and only loads the built-in capabilities?
     pub builtin_only: bool,
     pub store: PluginStoreSnapshot,
     pub plugins: Vec<BootPlugin<M>>,
@@ -376,10 +376,10 @@ pub struct BootSnapshot<M> {
     pub cleanup_failed: bool,
 }
 
-/// 离线快照同时返回可用声明和拒绝原因，不伪造启动事务标记。
+/// The offline snapshot also returns both available declarations and reasons for rejection, without falsifying the transaction start flag.
 pub type StaticPluginSnapshot<M> = (Vec<BootPlugin<M>>, BTreeMap<PluginId, BootPackageError>);
 
-/// 无窗口运行态只读快照：不执行任何目录修改或状态升级，仅按当前磁盘目录与状态只读投影。
+/// Snapshot in windowless running mode: No directory modifications or status upgrades are performed. Only the current disk directory and status are read-only.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -389,7 +389,7 @@ pub struct StaticPluginCatalogSnapshot<M> {
 }
 
 impl<M> BootSnapshot<M> {
-    /// 安全模式与禁用状态只影响加载，不抹除已校验的声明和持久身份。
+    /// The safe mode and disabled state only affect the loading process; they do not delete any verified declarations or persistent identities.
     pub fn enabled_plugins(&self) -> impl Iterator<Item = &BootPlugin<M>> {
         self.plugins
             .iter()
@@ -398,8 +398,10 @@ impl<M> BootSnapshot<M> {
 }
 
 impl PluginStore {
-    /// 离线工具只读取已生效版本，不创建锁、不应用 `.pending/`、不修改 `state.toml` 或 `.boot.toml`。
-    /// 两次读取状态确保包校验期间安装选择没有改变；不可用包保留为拒绝项。
+    /// The offline tool only reads the effective version of the package. It does not create locks,
+    /// apply `.pending/`, or modify `state.toml` or `.boot.toml`. The state is checked twice to
+    /// ensure that the installation choices remain unchanged during the package verification
+    /// process. Inaccessible packages are marked as rejected.
     ///
     /// @author kongweiguang
     pub fn read_static_plugins<V: BootPackageValidator>(
@@ -410,8 +412,11 @@ impl PluginStore {
         Ok((snapshot.plugins, snapshot.rejected))
     }
 
-    /// 纯只读加载当前磁盘与 `dev_links` 中的已就绪外部包，绝不写入任何磁盘状态或启动标记。
-    /// 通过前后两次状态比对确保读取期间未被并发改写，冲突时明确返回错误而不拼接半新视图。
+    /// It only reads the current disk state and the ready external packages stored in `dev_links`.
+    /// It never writes any information related to the disk’s state or startup markers. By comparing
+    /// the state before and after reading, it ensures that no concurrent modifications occur during
+    /// the reading process. In case of conflicts, an error is clearly reported instead of combining
+    /// half-finished data into a single view.
     ///
     /// @author kongweiguang
     pub fn read_static_catalog<V: BootPackageValidator>(
@@ -447,8 +452,9 @@ impl PluginStore {
         Ok(StaticPluginCatalogSnapshot { plugins, rejected })
     }
 
-    /// 5 步幂等启动收敛：在统一存储锁内按固定顺序收敛磁盘目录与 `state.toml`（`schema = 3`），
-    /// 并维护独立的 `.boot.toml` 早崩保护标记。任意一步中断重启重跑结果一致。
+    /// Idempotent 5-step startup convergence: Converge disk directories and `state.toml`
+    /// (`schema = 3`) in a unified storage lock, maintaining an independent `.boot.toml` early
+    /// failure protection flag. The results of any interruption or restart are consistent.
     ///
     /// @author kongweiguang
     pub fn begin_startup<V: BootPackageValidator>(
@@ -475,17 +481,17 @@ impl PluginStore {
 
             let mut next = current.state.clone();
 
-            // 第 1 步：清理 `.staging/` 残留目录。
+            // Step 1: Clean up the remaining directories related to `.staging/`.
             let mut cleanup_failed = !layout::cleanup_staging(self.root()).unwrap_or(false);
-            // 第 2 步：清理 `.trash/` 残留目录。
+            // Step 2: Clean up the remaining directories related to `.trash/`.
             cleanup_failed |= !layout::cleanup_trash(self.root()).unwrap_or(false);
 
             let mut rejected = BTreeMap::new();
-            // 第 3 步：原子应用 `.pending/<id>`（旧版先移 `.trash/`，再重命名新版本，随后清 `.trash/`）。
+            // Step 3: Apply the atomic application `.pending/<id>` (first remove `.trash/` for older versions, then rename the new version, and finally clear `.trash/`).
             cleanup_failed |= apply_pending_packages(self.root(), &mut next, &mut rejected)?;
-            // 第 4 步：执行 `.pending/<id>.remove`（删 `plugins/<id>`、清理 `state.toml` 与 `dev_links`）。
+            // Step 4: Execute `.pending/<id>.remove` (Delete `plugins/<id>`, clean up `state.toml` and __CODE3%).
             cleanup_failed |= apply_pending_removals(self.root(), &mut next, &mut rejected)?;
-            // 第 5 步：扫描 `plugins/*/` 与 `dev_links`，与 `state.toml`（schema = 3）对齐、清理无效记录并构建激活清单。
+            // Step 5: Scan `plugins/*/` and `dev_links`, align them with `state.toml` (schema = 3), clean up invalid records, and generate an activation list.
             let plugins =
                 align_and_build_plugins(self.root(), validator, &mut next, &mut rejected)?;
 
@@ -508,8 +514,9 @@ impl PluginStore {
         })
     }
 
-    /// 纯内存的内置模式快照：不读取、创建或清理 `plugins/` 任何条目，
-    /// 因此未来 schema、分叉恢复记录或不安全目录保持 100% 原样。
+    /// Snapshot in pure memory built-in mode: No entries are read, created, or cleared `plugins/`.
+    /// Therefore, the schema, fork recovery records, and insecure directories remain 100% intact in
+    /// the future.
     ///
     /// @author kongweiguang
     pub fn builtin_only_snapshot<M>(&self, requested_safe_mode: bool) -> BootSnapshot<M> {
@@ -524,8 +531,9 @@ impl PluginStore {
         }
     }
 
-    /// 与正常启动对称的内置模式入口；保留校验器参数只为调用方统一装配，
-    /// 绝不调用 `begin_startup()`、不写 `.boot.toml` 或状态文件。
+    /// It serves as an internal mode entry, similar to the normal startup process. The verifier
+    /// parameters are kept unchanged, allowing them to be uniformly configured by the caller.
+    /// Neither `begin_startup()` is called, nor are `.boot.toml` or state files used in this mode.
     ///
     /// @author kongweiguang
     pub fn begin_builtin_only_startup<V: BootPackageValidator>(
@@ -537,11 +545,13 @@ impl PluginStore {
     }
 }
 
-/// 第 3 步：原子应用 `.pending/<id>`。
+/// Step 3: Apply the atomic function `.pending/<id>`.
 ///
-/// 对每个有效且非保留身份的 `.pending/<id>`：若旧 `plugins/<id>` 存在，先原子移入
-/// `.trash/<id>-<uuid>`，再将 `.pending/<id>` 原子重命名到 `plugins/<id>`，随后立即清理
-/// `.trash/`。若在移入 `.trash/` 后崩溃，下次重启经第 2 步清 `.trash/` 后第 3 步重放移动即可幂等恢复。
+/// For each valid and non-reserved `.pending/<id>`: If the old `plugins/<id>` exists, first move
+/// the atoms to `.trash/<id>-<uuid>`, then rename the `.pending/<id>` atoms to `plugins/<id>`.
+/// Subsequently, clean up `.trash/`. If a crash occurs after moving to `.trash/`, restarting next
+/// time will allow for idempotent recovery by replaying the movement after step 2, using `.trash/`
+/// for cleanup.
 ///
 /// @author kongweiguang
 fn apply_pending_packages(
@@ -605,7 +615,7 @@ fn apply_pending_packages(
                     continue;
                 };
                 if layout::move_directory(&target_path, &trash_path, &operation_id).is_err() {
-                    // 单插件目录被占用或搬移失败时仅隔离该插件并保留 .pending 供下次重试，绝不阻断整个应用启动。
+                    // When the single plugin directory is occupied or needs to be moved, only that plugin will be isolated. The plugin’s state will be saved in a.pending format for retrying later. The entire application will not be interrupted during this process.
                     rejected.insert(id, BootPackageError::Corrupt);
                     cleanup_failed = true;
                     continue;
@@ -629,11 +639,13 @@ fn apply_pending_packages(
     Ok(cleanup_failed)
 }
 
-/// 第 4 步：执行 `.pending/<id>.remove`。
+/// Step 4: Execute `.pending/<id>.remove`.
 ///
-/// 先移除 `plugins/<id>`（若为内置保留身份则拒绝删目录并记入 `rejected`，若已不存在则幂等跳过），
-/// 再清理 `state.enabled` 与 `state.dev_links` 中该插件条目，最后移除 `.pending/<id>.remove` 标记文件；
-/// 注意绝不删除 `plugins/data/<id>/` 用户数据。
+/// First, remove `plugins/<id>` (if it represents a built-in reserved identity, then refuse to
+/// delete the directory and record it in `rejected`; if it no longer exists, idempotently skip this
+/// step). Then, clean up the plugin entries in `state.enabled` and `state.dev_links`. Finally,
+/// remove the `.pending/<id>.remove` marker file. Note that the `plugins/data/<id>/` user data must
+/// not be deleted at all.
 ///
 /// @author kongweiguang
 fn apply_pending_removals(
@@ -680,7 +692,7 @@ fn apply_pending_removals(
             continue;
         }
         if is_reserved_plugin_id(id.as_str()) {
-            // 保留身份绝不执行目录删除，但清理遗留的移除标记与状态条目。
+            // Retain the identity, but do not perform any directory deletion operations. Instead, clean up any remaining markers and status entries.
             rejected.insert(id.clone(), BootPackageError::Unsupported);
             state.enabled.remove(&id);
             state.dev_links.remove(&id);
@@ -692,8 +704,11 @@ fn apply_pending_removals(
         let target_path = layout::package_directory(root, &id);
         match fs::symlink_metadata(&target_path) {
             Ok(meta) if meta.is_dir() && safe_metadata(&meta) => {
-                // 先移入 `.trash/` 再清理，避免删除中途中断造成半残包目录被第 5 步认领；
-                // 单插件移除失败时保留 `.remove` 标记等待下次启动重试，绝不阻断应用启动。
+                // First, move the files to `.trash/` before cleaning up. This prevents
+                // interruptions during the deletion process, ensuring that any partially deleted
+                // files are still available for use in step 5. If a single plugin removal fails,
+                // mark it as `.remove` and wait until the next startup attempt to retry. In no case
+                // should the application’s operation be interrupted during this process.
                 let operation_id = uuid::Uuid::new_v4().to_string();
                 let Ok(trash_path) = layout::trash_directory(root, &id, &operation_id) else {
                     cleanup_failed = true;
@@ -723,15 +738,19 @@ fn apply_pending_removals(
     Ok(cleanup_failed)
 }
 
-/// 第 5 步：扫描 `plugins/*/` 与已登记 `dev_links`，与 `state.toml` 对齐、清理无效记录并构建激活清单。
+/// Step 5: Scan `plugins/*/` and the registered `dev_links`. Align with `state.toml`, clean up invalid records, and generate an activation list.
 ///
-/// 规则取舍：
-/// - 占用内置保留身份（如 `kerminal.core`）的外部目录或记录绝不进入运行激活清单；
-///   记录从 `state.enabled` / `state.dev_links` 清理，并将该身份记入 `rejected`。
-/// - 无效或缺失的 `dev_links` 路径直接从 `state.dev_links` 清除；若无对应 `plugins/<id>/`，
-///   其 `state.enabled` 孤儿条目一并清理。
-/// - 磁盘新发现的手动放入目录（未在 `state.enabled` 登记）绝不自动写入 `state.enabled`，
-///   保持未确认状态且 `enabled = false`，直到用户在扩展页完成指纹确认。
+/// Decision-making regarding rules:
+/// - External directories or records that occupy built-in reserved identities (such as
+/// `kerminal.core`) will never be included in the active list. Records related to `state.enabled`
+/// and `state.dev_links` will be cleared, and the identity will be recorded in `rejected`.
+/// - Invalid or missing `dev_links` paths are directly removed from `state.dev_links`. If there is
+/// no corresponding `plugins/<id>/`, then its associated `state.enabled` entries will also be
+/// cleared.
+/// - Any newly discovered disks that are manually placed into the directory (not registered in
+/// `state.enabled`) will not be automatically written to `state.enabled`. They remain unconfirmed,
+/// at `enabled = false`, until the user completes the fingerprint verification on the extended
+/// page.
 ///
 /// @author kongweiguang
 fn align_and_build_plugins<V: BootPackageValidator>(
@@ -770,7 +789,7 @@ fn align_and_build_plugins<V: BootPackageValidator>(
         Err(error) => return Err(PluginStoreError::Io(error)),
     }
 
-    // 校验并清理无效 `dev_links`。
+    // Invalid `dev_links` has been corrected and removed.
     let mut valid_dev_links = BTreeMap::new();
     let dev_keys: Vec<_> = state.dev_links.keys().cloned().collect();
     for id in dev_keys {
@@ -790,7 +809,7 @@ fn align_and_build_plugins<V: BootPackageValidator>(
         }
     }
 
-    // 清理 `state.enabled` 中的无效/保留/缺失记录。
+    // Clean up all invalid, reserved, or missing records in `state.enabled`.
     let enabled_keys: Vec<_> = state.enabled.keys().cloned().collect();
     for id in enabled_keys {
         if is_reserved_plugin_id(id.as_str()) {
@@ -803,13 +822,15 @@ fn align_and_build_plugins<V: BootPackageValidator>(
         }
     }
 
-    // 有效 dev_link 优先默认启用；磁盘新发现的手动 drop-in 绝不写入 `state.enabled`，
-    // 保留未登记状态以强制走扩展页指纹确认，启动清单中按缺省 `false` 保持停用。
+    // The effective dev_link setting is enabled by default. Any newly discovered manual drop-ins on
+    // disks will never be written to `state.enabled`; they remain unregistered, forcing the use of
+    // extended page fingerprints for verification. All items listed in the inventory are set to be
+    // disabled, according to the default setting of `false`.
     for id in valid_dev_links.keys() {
         state.enabled.entry(id.clone()).or_insert(true);
     }
 
-    // 合并磁盘目录与有效 dev_links（dev_links 优先），校验并构造激活清单。
+    // Merge the disk directories with valid dev_links (devlinks take precedence). Then verify and generate an activation list.
     let mut resolved = disk_dirs;
     for (id, path) in valid_dev_links {
         resolved.insert(id, path);
@@ -834,7 +855,7 @@ fn align_and_build_plugins<V: BootPackageValidator>(
     Ok(plugins)
 }
 
-/// 纯只读枚举 `plugins/*/` 与 `dev_links` 中的包目录，供 `read_static_catalog` 使用。
+/// Only read-only access is granted to the package directories in `plugins/*/` and `dev_links`; these directories are used by `read_static_catalog`.
 ///
 /// @author kongweiguang
 fn collect_static_candidates(
@@ -874,7 +895,7 @@ fn collect_static_candidates(
     Ok(candidates)
 }
 
-/// 探测包清单版本号并调用统一校验器构建运行清单；旧 script 包归类为 `Unsupported`。
+/// Extract the version number of the detection package and use it to call the unified verifier for generating the execution list. The old script package is categorized as `Unsupported`.
 ///
 /// @author kongweiguang
 pub(super) fn read_discovered_package<V: BootPackageValidator>(
@@ -911,7 +932,7 @@ pub(super) fn read_discovered_package<V: BootPackageValidator>(
     Ok((version, manifest))
 }
 
-/// 状态文件、恢复材料、共享目录与点目录都不是插件身份。
+/// Status files, recovery materials, shared directories, and point directories are not considered to be part of the plugin’s identity.
 pub(super) fn is_reserved_plugin_entry(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     name.starts_with('.')
@@ -923,7 +944,7 @@ pub(super) fn is_reserved_plugin_entry(name: &str) -> bool {
         || (lower.starts_with("state-recovery-") && lower.ends_with(".json"))
 }
 
-/// 受限只读探测只取 id、version 与运行类型，不解析视图、不执行、不写回。
+/// The restricted read detection only retrieves the ID, version, and execution type. It does not parse the view data, execute any operations, or write anything back to the database.
 pub(super) struct ProbedManifest {
     pub id: String,
     pub version: String,
@@ -960,7 +981,7 @@ pub(super) fn probe_manifest(directory: &Path) -> Option<ProbedManifest> {
     })
 }
 
-/// Windows junction 与其他重解析点都不允许参与启动和清理路径。
+/// Windows Junction points, along with other redirection points, are not allowed to be used as part of the startup or cleanup paths.
 fn safe_metadata(metadata: &fs::Metadata) -> bool {
     layout::safe_metadata(metadata)
 }

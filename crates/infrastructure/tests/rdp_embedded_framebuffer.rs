@@ -1,4 +1,4 @@
-//! 验证 RDP 瓦片的色彩、脏区和边界裁切。
+//! Verify the colors, dirty areas, and border cuts of the RDP tiles.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use ironrdp_pdu::{
 use ironrdp_session::{fast_path::ProcessorBuilder, image::DecodedImage};
 use kerminal_infrastructure::connections::rdp_embedded::framebuffer::{TILE_SIZE, TileFramebuffer};
 
-/// 测试矩形按 IronRDP 的包含右下边界语义构造。
+/// The test involves constructing rectangles using the right-bottom boundary-based semantics defined by IronRDP.
 fn rect(left: u16, top: u16, right: u16, bottom: u16) -> InclusiveRectangle {
     InclusiveRectangle {
         left,
@@ -23,7 +23,7 @@ fn rect(left: u16, top: u16, right: u16, bottom: u16) -> InclusiveRectangle {
     }
 }
 
-/// 非对称红蓝值能发现通道被错误地直接复制或重复交换。
+/// Asymmetric red-blue values can detect situations where channels are incorrectly copied or repeatedly swapped.
 #[test]
 fn rdp_framebuffer_converts_rgba_and_copies_bgra() {
     let mut framebuffer = TileFramebuffer::new(2, 1).expect("framebuffer");
@@ -49,7 +49,7 @@ fn rdp_framebuffer_converts_rgba_and_copies_bgra() {
     assert!(framebuffer.take_dirty_tiles().is_empty());
 }
 
-/// 通过上游实际位图处理器验证原始、交错 RLE 和 RDP6 输出均使用目标 BGRA 通道顺序。
+/// It is verified through the upstream actual bitmap processor that the original, interlaced RLE, and RDP6 outputs all use the same target BGRA channel order.
 #[test]
 fn rdp_framebuffer_bgra_decodes_raw_rle_and_rdp6() {
     let mut processor = ProcessorBuilder {
@@ -62,7 +62,7 @@ fn rdp_framebuffer_bgra_decodes_raw_rle_and_rdp6() {
     .build();
     let mut image = DecodedImage::new(PixelFormat::BgrA32, 2, 1);
     let rect = rect(0, 0, 1, 0);
-    // 24 位原始位图每行补齐到 4 字节；RLE color-image 则无行填充。
+    // The 24-bit original bitmap is padded to 4 bytes per row; in contrast, RLE color images do not require row padding.
     let raw = [3, 2, 1, 6, 5, 4, 0, 0];
     let rle = [0x82, 3, 2, 1, 6, 5, 4];
     for (data, flags) in [
@@ -118,7 +118,7 @@ fn rdp_framebuffer_bgra_decodes_raw_rle_and_rdp6() {
     assert_eq!(&*framebuffer.take_dirty_tiles()[0].bgra_bytes, image.data());
 }
 
-/// RemoteFX 解码器先产出 RGBA 瓦片，再通过上游 ImageRegion 转写 BGRA 目标缓冲。
+/// The RemoteFX decoder first generates RGBA tiles, which are then converted into BGRA format by the upstream ImageRegion module.
 #[test]
 fn rdp_framebuffer_remotefx_tile_conversion_uses_bgra_destination() {
     let source = [1, 2, 3, 255, 4, 5, 6, 255];
@@ -139,7 +139,7 @@ fn rdp_framebuffer_remotefx_tile_conversion_uses_bgra_destination() {
     assert_eq!(destination, [3, 2, 1, 255, 6, 5, 4, 255]);
 }
 
-/// 包含边界的矩形同时标记四个瓦片，边缘瓦片只包含有效像素。
+/// Rectangles that include boundaries mark four tiles simultaneously. The edge tiles only contain valid pixels.
 #[test]
 fn rdp_framebuffer_dirty_rectangle_and_edge_tiles() {
     let (width, height) = (257_u16, 259_u16);
@@ -186,7 +186,7 @@ fn rdp_framebuffer_dirty_rectangle_and_edge_tiles() {
     assert_eq!(TILE_SIZE, 256);
 }
 
-/// 分辨率变化不泄漏旧像素，非法尺寸与区域失败时保留已有画面。
+/// The resolution can be changed without leaking any old pixels. If an illegal size or area is encountered, the existing image will still be retained.
 #[test]
 fn rdp_framebuffer_resize_and_invalid_input() {
     let mut framebuffer = TileFramebuffer::new(3, 1).expect("framebuffer");

@@ -1,4 +1,4 @@
-//! SSH channel 请求回执等待辅助：复用统一的 deadline/取消语义与初始化缓冲上限。
+//! Helpers for awaiting SSH channel request replies: reuse the unified deadline/cancellation semantics and initialization buffer bound.
 //!
 //! @author kongweiguang
 
@@ -10,12 +10,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::{CLOSE_OPERATION_TIMEOUT, MAX_SUBSYSTEM_SETUP_BYTES};
 
-/// 尽力关闭单个失败通道并设置固定上界，清理路径不能吞掉外层请求的错误。
+/// Best-effort close of a single failed channel with a fixed bound; the cleanup path must not swallow the outer request's error.
 pub(super) async fn close_channel_best_effort(channel: &mut russh::Channel<Msg>) {
     let _ = tokio::time::timeout(CLOSE_OPERATION_TIMEOUT, channel.close()).await;
 }
 
-/// 在绝对 deadline 内读取下一条 channel 消息，统一处理取消、关闭信号与超时收尾。
+/// Reads the next channel message within an absolute deadline, uniformly handling cancellation, close signals, and timeout finalization.
 ///
 /// @author kongweiguang
 async fn next_channel_reply(
@@ -61,7 +61,7 @@ async fn next_channel_reply(
     }
 }
 
-/// 等待 Agent 请求的明确回执，不能把该回执误认成后续 PTY 请求的结果。
+/// Waits for the explicit reply to the Agent request; that reply must not be mistaken for the result of a later PTY request.
 ///
 /// @author kongweiguang
 pub(super) async fn await_agent_forward_reply(
@@ -106,7 +106,7 @@ pub(super) async fn await_agent_forward_reply(
     }
 }
 
-/// 在 request session channel 上等待服务器 Success/Failure，避免把未受理的 exec 当作成功启动。
+/// Waits for server Success/Failure on the request session channel, avoiding treating an unacknowledged exec as a successful start.
 pub(super) async fn await_session_request_reply(
     mut channel: russh::Channel<Msg>,
     cancel: &CancellationToken,
@@ -176,7 +176,7 @@ pub(super) async fn await_session_request_reply(
     }
 }
 
-/// 等待 SFTP subsystem 受理，并保留确认前已到达的协议字节以免丢失初始化包。
+/// Waits for SFTP subsystem acceptance while preserving protocol bytes that arrived before confirmation, so the initialization packet is not lost.
 pub(super) async fn await_subsystem_reply(
     mut channel: russh::Channel<Msg>,
     cancel: &CancellationToken,

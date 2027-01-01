@@ -1,4 +1,4 @@
-//! 使用隔离的回环端点验证 RDP 断线事件和资源关闭。
+//! Use isolated loopback endpoints to verify RDP connection failures and resource shutdowns.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_infrastructure::connections::rdp_embedded::IronRdpSessionFactory;
 use tokio::{io::AsyncReadExt, net::TcpListener};
 use tokio_util::sync::CancellationToken;
 
-/// 本地对端在收到真实协商请求后断开，避免依赖外部服务器或固定端口。
+/// The local peer disconnects after receiving the actual negotiation request, thereby avoiding reliance on external servers or fixed ports.
 #[tokio::test]
 async fn rdp_negotiation_drop_publishes_network_error_and_closes() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");

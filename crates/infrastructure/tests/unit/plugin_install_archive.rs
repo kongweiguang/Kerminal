@@ -1,4 +1,4 @@
-//! 插件归档的路径、条目边界与流式摘要验证回归。
+//! The path for archiving plugins, the boundaries of entries, and the verification of streaming summaries should be consistent with regression.
 //! @author kongweiguang
 
 use flate2::{Compression, write::GzEncoder};
@@ -8,8 +8,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::{ArchiveExpectation, unpack_stream, unpack_verified};
 
-/// 仅测试使用的无期望值解压入口：生产安装链一律走 `unpack_verified`，把该入口
-/// 留在测试模块里，既不把未认证路径编进产物，也避免 src 出现 cfg(test) 项。
+/// Only the unvalidated decompression entry is used for testing purposes. In production
+/// installations, the `unpack_verified` path is always used. This entry is kept within the testing
+/// module, ensuring that unauthenticated paths are not included in the final product. Additionally,
+/// the cfg(test) entry is avoided in the src directory.
 fn unpack(
     archive_path: &std::path::Path,
     destination: &std::path::Path,
@@ -20,7 +22,7 @@ fn unpack(
     unpack_stream(file, destination, cancellation, None)
 }
 
-/// 构造原始 header 的未压缩 tar，允许测试正常 builder 会主动拒绝的危险路径。
+/// The uncompressed tar file that contains the original header structure allows for testing dangerous paths that normal builders would automatically reject.
 fn raw_tar(entries: &[(&str, tar::EntryType, &[u8])]) -> Vec<u8> {
     let mut tar = tar::Builder::new(Vec::new());
     for (name, kind, bytes) in entries {
@@ -36,27 +38,31 @@ fn raw_tar(entries: &[(&str, tar::EntryType, &[u8])]) -> Vec<u8> {
     tar.into_inner().expect("tar finish")
 }
 
-/// 把一段字节经 gzip 压缩为一个完整成员。
+/// Compress a segment of bytes using gzip to create a complete member.
 fn gzip(bytes: &[u8]) -> Vec<u8> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
     encoder.write_all(bytes).expect("gzip write");
     encoder.finish().expect("gzip finish")
 }
 
-/// 构造单成员 gzip tar 归档，与既有用例的输入形态保持一致。
+/// Construct a single-member gzip tar archive, ensuring it matches the input format of existing use cases.
 fn archive(entries: &[(&str, tar::EntryType, &[u8])]) -> Vec<u8> {
     gzip(&raw_tar(entries))
 }
 
-/// 多成员 gzip：同一份合法 tar 拆成前后两段分别压缩，两段都是成员的一部分。
+/// Multi-member gzip compression: The same legal tar archive is split into two parts, and each part is compressed separately. Both parts are considered to be part of the overall archive.
 ///
-/// 拆分点必须落在条目数据区，绝不能切进末尾 1024 字节结束块：tar 迭代在遇到
-/// 第一个零块时消费它并结束，尾检要求其后仍有完整零块；若结束块被切成 512+512
-/// 两块，仍可满足，但若切出不足 512 字节的残块就会把合法归档误判为缺结束块。
-/// 这里按“去掉结束块后的正文长度”对半取块对齐点，保证结束块完整留在第二成员。
+/// The splitting point must be located within the entry’s data area; it cannot extend beyond the
+/// last 1024 bytes. When tar encounters a zero block, it consumes it and terminates the processing.
+/// The final check ensures that there are still complete zero blocks after the termination block.
+/// If the termination block is divided into two parts of 512 bytes each, it’s still possible to
+/// meet the requirements. However, if the remaining part is less than 512 bytes, it may lead to
+/// misidentifying a valid archive as one with an incomplete termination block. Here, the splitting
+/// points are determined based on half the length of the text after removing the termination block,
+/// ensuring that the termination block remains intact in the second member of the archive.
 fn multi_member_gzip(entries: &[(&str, tar::EntryType, &[u8])]) -> Vec<u8> {
     let raw = raw_tar(entries);
-    // raw_tar 末尾固定 1024 字节结束块，正文 = 总长 - 1024，按 512 对齐取中点。
+    // The raw_tar file has a fixed ending block of 1024 bytes at the end. The actual content of the file is calculated as follows: total length – 1024. Then, the value is rounded to the nearest multiple of 512.
     let body = raw.len().saturating_sub(1024);
     let split = (body / 2 / 512) * 512;
     assert!(split > 0 && split < body, "样本正文应足够分成两个非空成员");
@@ -65,7 +71,7 @@ fn multi_member_gzip(entries: &[(&str, tar::EntryType, &[u8])]) -> Vec<u8> {
     bytes
 }
 
-/// 每个样本使用隔离目录，防止残留文件改变后续碰撞结果。
+/// Each sample uses an isolated directory to prevent residual files from affecting subsequent collision results.
 fn attempt(bytes: &[u8]) -> bool {
     let root = tempfile::tempdir().expect("temporary root");
     let source = root.path().join("package.kplugin");
@@ -75,7 +81,7 @@ fn attempt(bytes: &[u8]) -> bool {
     unpack(&source, &destination, &CancellationToken::new()).is_ok()
 }
 
-/// 计算字节的 SHA-256 并输出小写十六进制，与签名目录落盘格式一致。
+/// Calculate the SHA-256 hash of the bytes and output the result in lowercase hexadecimal format, which is consistent with the persistence to disk format of the signature directory.
 fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -83,7 +89,7 @@ fn digest(bytes: &[u8]) -> String {
     crate::encode_lower_hex(&hasher.finalize())
 }
 
-/// unpack_verified 的便捷封装：按给定字节构造期望值并返回完整错误供精确断言。
+/// A convenient encapsulation of unpack_verified: constructs the expected value based on the given bytes and returns a complete error for precise assertion.
 fn run_verified(bytes: &[u8], size: u64, sha256: &str, cancelled: bool) -> Result<(), AppError> {
     let root = tempfile::tempdir().expect("temporary root");
     let source = root.path().join("package.kplugin");
@@ -101,12 +107,12 @@ fn run_verified(bytes: &[u8], size: u64, sha256: &str, cancelled: bool) -> Resul
     unpack_verified(&source, &destination, &cancellation, &expected)
 }
 
-/// 便捷封装：只关心成败的用例使用。
+/// Convenient encapsulation: Use use cases that only concern success or failure.
 fn attempt_verified(bytes: &[u8], size: u64, sha256: &str, cancelled: bool) -> bool {
     run_verified(bytes, size, sha256, cancelled).is_ok()
 }
 
-/// 受控 reader：每次 `read` 调用后回调一次，供测试在读取间隙精确触发取消。
+/// Controlled reader: Called once after each `read` invocation, allowing testing to precisely trigger cancellation during read intervals.
 struct StepReader<'a> {
     data: Cursor<Vec<u8>>,
     after_read: &'a dyn Fn(usize),
@@ -119,7 +125,7 @@ impl Read for StepReader<'_> {
     }
 }
 
-/// 直接驱动共享核心，允许注入受控压缩源与指定取消令牌，供读取间隙取消回归使用。
+/// Directly drives the shared core, allowing the injection of controlled compression sources and specified cancel tokens for use in reading gaps during regression.
 fn run_stream_with<R: Read>(
     source: R,
     size: u64,
@@ -136,7 +142,7 @@ fn run_stream_with<R: Read>(
     unpack_stream(source, &destination, cancellation, Some(&expected))
 }
 
-/// 普通嵌套文件应能解压，危险条目则不能依赖平台文件系统自行拒绝。
+/// Normal nested files should be able to be decompressed. Dangerous entries, however, cannot rely on the platform’s file system to automatically reject them.
 #[test]
 fn archive_rejects_traversal_links_and_case_collisions() {
     assert!(attempt(&archive(&[(
@@ -162,7 +168,7 @@ fn archive_rejects_traversal_links_and_case_collisions() {
     }
 }
 
-/// 未读到 gzip 校验尾部不能把截断数据当成已经解压成功。
+/// If the gzip verification header is not read properly, the truncated data cannot be considered to have been successfully decompressed.
 #[test]
 fn archive_rejects_truncated_gzip() {
     let mut bytes = archive(&[("data.txt", tar::EntryType::Regular, b"data")]);
@@ -170,7 +176,7 @@ fn archive_rejects_truncated_gzip() {
     assert!(!attempt(&bytes));
 }
 
-/// 内容与期望完全一致时验证解压必须成功，证明正向路径可用。
+/// When the content matches expectations, it is necessary to ensure that the decompression process succeeds, and that the specified path is accessible.
 #[test]
 fn verified_accepts_matching_archive() {
     let bytes = archive(&[
@@ -189,17 +195,17 @@ fn verified_accepts_matching_archive() {
     ));
 }
 
-/// 摘要按压缩字节流计算：内容正确但期望摘要错误必须拒绝，不能返回成功。
+/// Abstract: If the digest is calculated based on the compressed byte stream, and the content is correct but the expected digest is incorrect, the request must be rejected, and no success should be returned.
 #[test]
 fn verified_rejects_wrong_digest() {
     let bytes = archive(&[("data.txt", tar::EntryType::Regular, b"payload")]);
     let mut wrong = digest(&bytes);
-    // 翻转首字符构造必然不同且格式合法的摘要。
+    // The summary is constructed by flipping the first character, resulting in a unique and properly formatted summary.
     wrong.replace_range(0..1, if wrong.starts_with('0') { "1" } else { "0" });
     assert!(!attempt_verified(&bytes, bytes.len() as u64, &wrong, false));
 }
 
-/// 期望大小与压缩流长度不一致必须拒绝，防止签名目录与实际包错配。
+/// If the expected size of the compressed stream does not match the actual length of the compressed data, a refusal should be made to prevent any mismatches between the signature directory and the actual package content.
 #[test]
 fn verified_rejects_wrong_size() {
     let bytes = archive(&[("data.txt", tar::EntryType::Regular, b"payload")]);
@@ -217,12 +223,12 @@ fn verified_rejects_wrong_size() {
     ));
 }
 
-/// 截断的归档无论期望值如何都不能通过：gzip CRC 或 tar 尾检先失败。
+/// Regardless of the expectations, truncated archives cannot be validated properly. Either the gzip CRC check fails, or the tar file header verification fails.
 #[test]
 fn verified_rejects_truncated_stream() {
     let mut bytes = archive(&[("data.txt", tar::EntryType::Regular, b"data")]);
     bytes.truncate(bytes.len() - 5);
-    // 用被截断数据自身作期望也必须失败，防止攻击者按损坏流伪造期望值。
+    // Using the truncated data itself as an expectation also fails, thereby preventing attackers from manipulating the expected values based on corrupted streams.
     assert!(!attempt_verified(
         &bytes,
         bytes.len() as u64,
@@ -231,7 +237,7 @@ fn verified_rejects_truncated_stream() {
     ));
 }
 
-/// gzip 成员之后附加的坏尾部必须在尾检阶段被拒绝，摘要比对不能先于尾检放行。
+/// Any invalid trailer appended after the gzip member must be rejected during the trailer verification phase. The summary comparison cannot proceed before the trailer verification is completed.
 #[test]
 fn verified_rejects_corrupt_trailing_garbage() {
     let mut bytes = archive(&[("data.txt", tar::EntryType::Regular, b"data")]);
@@ -244,14 +250,18 @@ fn verified_rejects_corrupt_trailing_garbage() {
     ));
 }
 
-/// 同一 gzip 成员内、tar 结束块之后的非零解压尾部必须被拒绝。
+/// Non-zero decompression parts that occur after the end of the tar archive, within the same gzip member, must be rejected.
 ///
-/// 与“gzip 成员之后附加垃圾”不同：这里把非零字节拼在解压后的 tar 流里再整体
-/// 压缩，压缩层与 CRC 完全合法，只有 tar 尾检能发现未声明内容，因此精确命中
-/// “插件归档尾部含未声明内容”分支；期望值按实际压缩字节计算，排除摘要干扰。
+/// Different from the scenario where “garbage is appended to the gzip-compressed files after the
+/// members are extracted”: In this case, non-zero bytes are placed within the decompressed tar
+/// stream before being compressed as a whole. The compression process and CRC check are completely
+/// legitimate. Only a careful examination of the end of the tar file would reveal any undeclared
+/// content. Thus, it can be determined that the condition “undeclared content present at the end of
+/// the archive” is satisfied. The expected results are calculated based on the actual number of
+/// compressed bytes, thereby eliminating any interference from the digest.
 #[test]
 fn verified_rejects_nonzero_tail_inside_member() {
-    // 合法条目 + 结束块，再追加一个非零块，全部放进同一个 gzip 成员。
+    // Legal entries + an end block, followed by another non-zero block. All these elements are placed within the same gzip container.
     let mut raw = raw_tar(&[("data.txt", tar::EntryType::Regular, b"data")]);
     raw.extend_from_slice(&[0x7fu8; 512]);
     let bytes = gzip(&raw);
@@ -265,15 +275,18 @@ fn verified_rejects_nonzero_tail_inside_member() {
     }
 }
 
-/// 块对齐但缺少 tar 结束块的归档必须被拒绝，即便末尾 1024 字节恰好全零。
+/// Archives that are block-aligned but lack the appropriate end-block marker at the end must be rejected, even if those last 1024 bytes are exactly zero.
 ///
-/// 构造 1024 字节全零条目数据且不写结束块：解压流 = 512 字节头 + 1024 字节零，
-/// 最后 1024 字节全为零，旧尾检（只验“最后 1024 字节为零”）会误判为合法。
-/// 期望 size/SHA 按实际压缩字节给出，证明拒绝来自格式判定而非摘要；对应的正向
-/// 样本（同样数据 + 结束块）必须通过。
+/// Construct a 1024-byte data structure consisting solely of zeros, with no end block. The
+/// extracted stream consists of a 512-byte header followed by 1024 bytes of zeros. The last 1024
+/// bytes are completely zero. If the old checksum is used (only verifying that the last 1024 bytes
+/// are zero), it may be misjudged as valid. The expected size and SHA hash should match the actual
+/// compressed data size. Any rejection should be based on errors in the format, not the digest
+/// itself. The corresponding positive samples (same data, but with the end block included) must
+/// pass the validation.
 #[test]
 fn verified_rejects_block_aligned_archive_without_end_blocks() {
-    // 1024 字节零数据：无结束块时迭代在数据末尾直接 EOF，尾部无剩余零块。
+    // 1024 bytes of zeros: When there is no end block, the iteration ends directly at the end of the data. There are no remaining zero blocks at the end.
     let payload = [0u8; 1024];
     let mut builder = tar::Builder::new(Vec::new());
     let mut header = tar::Header::new_ustar();
@@ -285,9 +298,9 @@ fn verified_rejects_block_aligned_archive_without_end_blocks() {
     builder
         .append(&header, Cursor::new(payload))
         .expect("tar entry");
-    // 用 into_inner 会补写结束块，这里取未 finish 的原始字节再 gzip。
+    // Using “into_inner” will fill in the end block. In this case, the unprocessed bytes from before the “finish” signal are used for compression using gzip.
     let raw = builder.get_ref().clone();
-    // 前提自检：解压流最后 1024 字节确实全零，旧检查会被骗过。
+    // Prerequisite check: The last 1024 bytes of the compressed stream are indeed all zero. This old check mechanism can be exploited.
     assert_eq!(raw.len(), 1536);
     assert!(raw[raw.len() - 1024..].iter().all(|byte| *byte == 0));
     let bytes = gzip(&raw);
@@ -299,7 +312,7 @@ fn verified_rejects_block_aligned_archive_without_end_blocks() {
         }
         other => panic!("缺少结束块必须报结束块缺失，实际：{other:?}"),
     }
-    // 正向对照：同样条目数据补上结束块后必须通过，证明拒绝只针对结束块缺失。
+    // Positive control: After adding the ending block to the data for the same entry, it should still pass the validation. This indicates that the rejection occurs only due to the absence of the ending block.
     let with_end = gzip(&raw_tar(&[("zero.bin", tar::EntryType::Regular, &payload)]));
     assert!(attempt_verified(
         &with_end,
@@ -309,9 +322,9 @@ fn verified_rejects_block_aligned_archive_without_end_blocks() {
     ));
 }
 
-/// 多成员 gzip（concatenation）应被完整展开并整体验证，正向必须成功。
+/// The multi-member gzip (concatenation) operation should be performed completely, with all steps verified properly. The entire process must succeed.
 ///
-/// 两段压缩取自同一份合法 tar，第二段不含独立 tar 结束块，整体尾检应通过。
+/// The two segments of the compressed file originate from the same valid tar archive. The second segment does not contain a separate tar archive termination block. The overall file should be validated accordingly.
 #[test]
 fn verified_accepts_multi_member_gzip() {
     let bytes = multi_member_gzip(&[
@@ -326,15 +339,16 @@ fn verified_accepts_multi_member_gzip() {
     ));
 }
 
-/// 第二个 gzip 成员的 CRC 损坏必须在解码阶段失败，不能靠摘要比对兜底放行。
+/// The CRC of the second gzip member is damaged, which means the decoding phase must fail. It cannot be allowed to pass through relying on summary comparison as a fallback solution.
 #[test]
 fn verified_rejects_corrupt_second_member_crc() {
     let mut bytes = multi_member_gzip(&[
         ("a.txt", tar::EntryType::Regular, b"first".as_slice()),
         ("b.txt", tar::EntryType::Regular, b"second".as_slice()),
     ]);
-    // gzip 成员尾部 8 字节是 CRC32(4)+ISIZE(4)；翻转倒数第 5 字节（CRC32 末字节）
-    // 只破坏第二成员的 CRC 校验，不波及压缩数据、ISIZE 或 tar 结构。
+    // The last 8 bytes of a gzip compressed file contain the CRC32 value (4 bytes) plus the ISIZE
+    // value (4 bytes). If the fifth byte from the end is flipped, it will only affect the CRC check
+    // of the second member, without affecting the compressed data, ISIZE, or the tar structure.
     let last = bytes.len() - 5;
     bytes[last] ^= 0xff;
     assert!(!attempt_verified(
@@ -345,7 +359,7 @@ fn verified_rejects_corrupt_second_member_crc() {
     ));
 }
 
-/// 取消令牌在解压前已触发时，验证解压必须以明确的 Cancelled 错误失败。
+/// When the cancel token is triggered before decompression, the decompression must fail with a clear “Cancelled” error.
 #[test]
 fn verified_rejects_cancelled() {
     let bytes = archive(&[("data.txt", tar::EntryType::Regular, b"data")]);
@@ -356,20 +370,26 @@ fn verified_rejects_cancelled() {
         matches!(error, AppError::Cancelled { .. }),
         "取消必须报告 Cancelled 类别，实际：{error:?}"
     );
-    // 未取消时同样输入必须成功，证明上面的失败来自取消而非摘要。
+    // Even when canceled, the input must still be successful. This proves that the failure is due to cancellation rather than the summary itself.
     assert!(attempt_verified(&bytes, bytes.len() as u64, &digest, false));
 }
 
-/// 压缩输入超过期望大小必须即时失败：大量空 gzip 成员几乎不产生解压字节，
-/// 若只等 EOF 才比对，压缩输入可以在解压限额之外被无界撑大；限流须读取中生效。
+/// Compressed input that exceeds the desired size must fail immediately. A large number of empty
+/// gzip members essentially result in no decompression bytes at all. If the compression is allowed
+/// to continue indefinitely until the end of the file is reached, then the compressed size can grow
+/// beyond the allowable limit. This rate-limiting mechanism should be applied during the reading
+/// process.
 ///
-/// 生产限额是 expected.size+1，预算耗尽后还有 1 字节试探读，因此底层交付恰好
-/// 停在 expected_size+2：用受控 reader 累计交付字节数并断言该精确值，同时断言
-/// 错误是携带固定预算文案的 Invalid 类别，确保失败确实命中预算而非任意解码错误。
+/// The production limit is expected.size+1. After the budget runs out, there is still one byte of
+/// trial reading available. Therefore, the underlying delivery stops exactly at expected.size+2.
+/// The controlled reader accumulates the total number of bytes delivered and asserts this exact
+/// value. At the same time, it asserts that the error is of the Invalid category, which indicates a
+/// fixed budget violation. This ensures that the failure is indeed due to a budget violation,
+/// rather than any decoding errors.
 #[test]
 fn verified_rejects_compressed_input_over_limit() {
     use std::cell::Cell;
-    // 单个空成员约 20 余字节，拼 64 个把输入撑到 1KB 以上，而期望大小只有 1。
+    // A single empty member occupies approximately 20 bytes. When combined with 64 such members, the total size can exceed 1 KB. However, the expected size should be only 1 byte.
     let empty_member = gzip(&[]);
     let mut bytes = Vec::new();
     for _ in 0..64 {
@@ -385,14 +405,14 @@ fn verified_rejects_compressed_input_over_limit() {
     let cancellation = CancellationToken::new();
     let error = run_stream_with(reader, expected_size, &digest(&bytes), &cancellation)
         .expect_err("压缩输入超限必须失败");
-    // 错误必须是预算超限的 Invalid 且携带固定文案，不能是取消或其他任意类别。
+    // The error must be an invalid entry that exceeds the budget limit. It cannot be canceled or belong to any other category.
     match &error {
         AppError::Invalid { context } => {
             assert_eq!(*context, "插件归档压缩输入超过限额");
         }
         other => panic!("超限必须报 Invalid 预算错误，实际：{other:?}"),
     }
-    // 底层交付精确停在 expected_size+2：expected+1 的预算 + 1 字节超限试探读。
+    // The underlying delivery process stops precisely at a budget of expected_size+2:expected+1. Additionally, there is a one-byte overflow attempt during the read operation.
     assert_eq!(
         delivered.get(),
         expected_size + 2,
@@ -400,10 +420,10 @@ fn verified_rejects_compressed_input_over_limit() {
     );
 }
 
-/// 普通解码错误必须保持 Infrastructure 类别，与预算超限互不混淆。
+/// Regular decoding errors must be categorized under the “Infrastructure” category. They should not be confused with cases where budgets exceed the allowed limits.
 #[test]
 fn verified_reports_plain_decode_error_as_infrastructure() {
-    // 非 gzip 的垃圾数据：MultiGzDecoder 首读解析头部即失败，属普通解码错误。
+    // Non-gzip junk data: The MultiGzDecoder fails to parse the headers during the initial decoding process. This is a common decoding error.
     let bytes = vec![0u8; 1024];
     let cancellation = CancellationToken::new();
     let error = run_stream_with(
@@ -421,13 +441,14 @@ fn verified_reports_plain_decode_error_as_infrastructure() {
     }
 }
 
-/// EOF 后才触发的取消必须被最终复核捕获：解码与 tar 迭代全程未取消，
-/// 读到 EOF 的那一刻取消，随后任何出口都不能返回成功。
+/// The cancel operations that are triggered after reaching the EOF must be captured during the
+/// final review: The decode and tar iterations should not be canceled at all. Canceling only when
+/// reaching the EOF will ensure that no successful exit is possible afterward.
 #[test]
 fn verified_cancels_after_eof_before_success() {
     let bytes = archive(&[("data.txt", tar::EntryType::Regular, b"data")]);
     let cancellation = CancellationToken::new();
-    // 首次读到 0 字节（EOF）即取消：此后进入尾读循环，入口检查必须命中。
+    // Cancel the process when only 0 bytes are read (EOF): After that, it enters the end-of-file loop, and the entry check must be successful.
     let reader = StepReader {
         data: Cursor::new(bytes.clone()),
         after_read: &|read| {
@@ -444,19 +465,21 @@ fn verified_cancels_after_eof_before_success() {
     );
 }
 
-/// 压缩源读取间隙的取消必须被识别：MultiGzDecoder 单次 read 可能连续消费大量空
-/// gzip 成员而不产出解压字节，外层 entry/tail 循环等不到检查点；取消错误按
-/// Cancelled 类别精确浮出，且不能在取消后返回成功。
+/// The cancellation of the compression source read interval must be recognized: A single read by
+/// MultiGzDecoder may consume a large number of empty gzip members without generating any
+/// decompressed bytes. Inner loop iterations may not reach the checkpoint in time; cancellations
+/// errors are accurately categorized as “Cancelled”, and no success can be returned after
+/// cancellation.
 #[test]
 fn verified_cancels_between_source_reads() {
-    // 多个空成员：解码器要读完整个输入才能结束，取消必然发生在读取间隙。
+    // Multiple empty members: The decoder must read the entire input before it can finish, and cancellation will inevitably occur during the reading gaps.
     let empty_member = gzip(&[]);
     let mut bytes = Vec::new();
     for _ in 0..64 {
         bytes.extend_from_slice(&empty_member);
     }
     let cancellation = CancellationToken::new();
-    // 第一次底层读取返回后立即取消：下一次读取边界的检查必须命中。
+    // Cancel immediately after the first underlying read returns: The next read boundary check must be successful.
     let reader = StepReader {
         data: Cursor::new(bytes),
         after_read: &|_| cancellation.cancel(),
@@ -469,14 +492,15 @@ fn verified_cancels_between_source_reads() {
     );
 }
 
-/// 解压开始前已取消时必须在首次读取边界失败。
+/// If the cancelation occurs before the decompression starts, it is necessary to fail at the first read boundary.
 ///
-/// 注意实际命中点：`MultiGzDecoder::new` 构造时立即解析 gzip 头，触发
-/// `HashingReader` 的首次读取；预取消在这里就被标记错误捕获，并未走到
-/// entry 循环或尾读入口。entry 循环内与 EOF 后的取消由其他用例分别覆盖。
+/// Note: During the construction of `MultiGzDecoder::new`, the gzip header is parsed immediately,
+/// triggering the first read of `HashingReader`. Pre-cancellations are marked as errors here, and
+/// do not proceed to the entry loop or final read. The cancellations within the entry loop and
+/// after EOF are covered by other use cases.
 #[test]
 fn verified_rejects_pre_cancelled_at_first_read() {
-    // 只含 gzip 头和一个空 deflate 块的合法空成员，解压后是 0 字节即空 tar。
+    // It consists of a gzip header and an empty deflate block. After decompression, it results in 0 bytes, meaning it’s essentially an empty tar file.
     let bytes = gzip(&[]);
     let cancellation = CancellationToken::new();
     cancellation.cancel();
@@ -488,16 +512,19 @@ fn verified_rejects_pre_cancelled_at_first_read() {
     );
 }
 
-/// 大条目读取过程中的取消必须被识别，覆盖 entry 循环内的晚阶段读取。
+/// The cancellation during the large-item reading process must be recognized, and it should override the late-stage reading within the entry loop.
 ///
-/// 条目内容必须不可压缩：全零/重复字节经 deflate 后只有几百字节，落在解码器
-/// 32KB 预读内，根本不会有第二次源读取。这里用确定性伪随机字节，压缩后仍远超
-/// 64KB；累计交付超过 64KB 时取消，此时 tar 正在读取条目内容，取消由
-/// `HashingReader` 的读取边界捕获，经 entry 读取路径映射为 Cancelled。
+/// The content of the entry must not be compressible: All zeros or repeated bytes will only result
+/// in a few hundred bytes after deflating, which falls within the 32KB pre-reading range of the
+/// decoder. There will be no need for a second source read. Here, deterministic pseudo-random bytes
+/// are used, and the compressed size still exceeds 64KB significantly. When the total size exceeds
+/// 64KB, the cancel operation is performed. At this point, tar is reading the entry content, and
+/// the cancel operation is captured by the reading boundary defined by `HashingReader`. This is
+/// then mapped to Cancelled in the entry reading path.
 #[test]
 fn verified_cancels_during_large_entry_read() {
     use std::cell::Cell;
-    // 确定性伪随机：线性同余序列，压缩率接近 1，保证输入远大于 64KB。
+    // Deterministic Pseudo-Randomness: Linear congruence sequences with a compression ratio of nearly 1. Ensures that the input size is significantly larger than 64KB.
     let mut state = 0x2545_f491_4f6c_dd1du64;
     let payload: Vec<u8> = (0..200 * 1024)
         .map(|_| {
@@ -537,11 +564,16 @@ fn verified_cancels_during_large_entry_read() {
     );
 }
 
-/// 模拟预检后暂存文件被替换：期望值取自原包，实际解压读到替换后的包必须被拒绝。
+/// Files saved after the simulated pre-check stage were replaced. The expected content comes from the original package, but the actual extracted content from the replaced package must be rejected.
 ///
-/// 实现顺序是先解压写文件、尾检通过后才比对摘要，因此合法替换包的成员文件会写入
-/// 隔离目的目录；本测试固定“摘要不匹配返回错误、不提交”这一归档层行为，暂存与
-/// 解压材料的清理由调用方负责。安装编排只在成功返回后继续校验与提交。
+/// The implementation sequence is as follows: first, the files are decompressed and written to the
+/// destination directory. Only after a final check confirms that everything is correct will the
+/// digest be compared with the actual content. Therefore, the member files of the legitimate
+/// replacement package will be saved in the isolated destination directory. In this test, we have
+/// set the archiving behavior to “return an error if the digest does not match, without proceeding
+/// with the submission”. The responsibility for storing temporary files during the decompression
+/// process lies with the caller. Installation orchestration will only proceed with verification and
+/// submission after successful completion.
 #[test]
 fn verified_rejects_swapped_input_after_preflight() {
     let original = archive(&[("data.txt", tar::EntryType::Regular, b"original")]);
@@ -550,12 +582,12 @@ fn verified_rejects_swapped_input_after_preflight() {
     let source = root.path().join("package.kplugin");
     let destination = root.path().join("extract");
     std::fs::create_dir(&destination).expect("extract directory");
-    // 预检阶段按原包计算 size/摘要（等价于签名目录里登记的值）。
+    // During the pre-check phase, the size and summary of the package are calculated based on its original size (this value is equivalent to the value registered in the signature directory).
     let expected = ArchiveExpectation {
         size: original.len() as u64,
         sha256: digest(&original),
     };
-    // 预检之后、解压之前，攻击者把暂存文件原位替换成另一份合法归档。
+    // After the pre-checking process is completed, but before decompression, the attacker replaces the temporary files with another legitimate archive file.
     std::fs::write(&source, &replaced).expect("write swapped archive");
     let cancellation = CancellationToken::new();
     let result = unpack_verified(&source, &destination, &cancellation, &expected);
@@ -564,6 +596,6 @@ fn verified_rejects_swapped_input_after_preflight() {
         matches!(error, AppError::Invalid { .. }),
         "摘要不匹配应报 Invalid 类别，实际：{error:?}"
     );
-    // 解压材料可能已写入目的目录；未提交的决定权在调用方，归档层只保证失败。
+    // The extracted materials may have already been written to the destination directory. The decision regarding whether to commit these materials lies with the caller. The archiving layer only ensures that failures are handled properly.
     assert!(destination.join("data.txt").exists());
 }

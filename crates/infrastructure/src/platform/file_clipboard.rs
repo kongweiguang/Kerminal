@@ -1,4 +1,4 @@
-//! 将已下载的本机路径写入操作系统文件剪贴板。
+//! Writes downloaded local paths to the operating-system file clipboard.
 //!
 //! @author kongweiguang
 
@@ -15,13 +15,13 @@ use async_trait::async_trait;
 use kerminal_application::{AppError, AppResult, files::clipboard_download::FileClipboardPort};
 use kerminal_domain::files::TransferKind;
 
-/// 使用 Downloads 目录与原生文件列表剪贴板，复制完成后让用户可继续使用下载文件。
+/// Uses the Downloads directory and the native file-list clipboard so the user can keep working with the downloaded files after copying.
 pub struct SystemFileClipboard {
     downloads_directory: PathBuf,
 }
 
 impl SystemFileClipboard {
-    /// 解析与 main 相同的系统下载目录；不在构造时创建目录或触碰剪贴板。
+    /// Resolves the same system Downloads directory as main; neither creates the directory nor touches the clipboard at construction time.
     pub fn new() -> AppResult<Self> {
         let downloads_directory = dirs::download_dir()
             .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
@@ -37,7 +37,7 @@ impl SystemFileClipboard {
 
 #[async_trait]
 impl FileClipboardPort for SystemFileClipboard {
-    /// 先在 blocking pool 创建同目录唯一目标，供统一 TransferService 执行原子提交。
+    /// First reserves a unique target in the same directory on the blocking pool for the shared TransferService to commit atomically.
     async fn reserve_download_target(
         &self,
         name: String,
@@ -52,7 +52,7 @@ impl FileClipboardPort for SystemFileClipboard {
             })?
     }
 
-    /// CF_HDROP 只发布完整路径；失败时不清理已下载文件，保留 main 的 Downloads 行为。
+    /// CF_HDROP publishes only full paths; on failure the downloaded files are left in place, matching main's Downloads behavior.
     async fn publish_files(&self, paths: Vec<PathBuf>) -> AppResult<()> {
         self.ensure_supported()?;
         let expected_directory = self.downloads_directory.clone();
@@ -73,7 +73,7 @@ impl FileClipboardPort for SystemFileClipboard {
         })?
     }
 
-    /// 仅删除下载目录直接子项；远端传输仍活动或结果未知时由 application 保留目标。
+    /// Deletes only direct children of the Downloads directory; application keeps the target while a remote transfer is still active or its outcome is unknown.
     async fn remove_download_target(&self, path: PathBuf, kind: TransferKind) -> AppResult<()> {
         let directory = self.downloads_directory.clone();
         tokio::task::spawn_blocking(move || remove_download_target(&directory, &path, kind))
@@ -83,7 +83,7 @@ impl FileClipboardPort for SystemFileClipboard {
             })?
     }
 
-    /// Windows 提供 CF_HDROP；其它平台按 main 的系统文件列表能力返回不支持。
+    /// Windows provides CF_HDROP; other platforms report unsupported according to main's native file-list capability.
     fn ensure_supported(&self) -> AppResult<()> {
         #[cfg(windows)]
         {
@@ -96,7 +96,7 @@ impl FileClipboardPort for SystemFileClipboard {
     }
 }
 
-/// 预留名称采用 main 的非法字符替换和编号规则，并通过 create_new 抵御并发覆盖。
+/// Reserved names follow main's illegal-character replacement and numbering rules, using create_new to guard against concurrent overwrites.
 fn reserve_unique_download_path(
     downloads_directory: &Path,
     remote_name: &str,
@@ -132,7 +132,7 @@ fn reserve_unique_download_path(
     }
 }
 
-/// 删除只允许发生在下载目录第一层，且根据 symlink metadata 移除链接本身而不跟随。
+/// Deletion is confined to the first level of the Downloads directory and uses symlink metadata to remove the link itself without following it.
 fn remove_download_target(
     downloads_directory: &Path,
     path: &Path,
@@ -161,7 +161,7 @@ fn remove_download_target(
     result.map_err(|source| AppError::infrastructure_with_source("删除剪贴板下载目标失败", source))
 }
 
-/// 以主平台 Windows 文件名规则替换危险字符，并为点名或空名提供稳定后备名。
+/// Replaces dangerous characters using the primary Windows filename rules and provides stable fallback names for dot-only or empty names.
 fn safe_local_entry_name(name: &str, fallback: &str) -> String {
     let candidate = name
         .trim()
@@ -184,7 +184,7 @@ fn safe_local_entry_name(name: &str, fallback: &str) -> String {
     }
 }
 
-/// 保留常见扩展名位置，编号后的目标仍由文件管理器按原类型识别。
+/// Preserves common extension positions so numbered targets are still recognized by the file manager with their original type.
 fn split_local_file_name(file_name: &str) -> (String, String) {
     let path = Path::new(file_name);
     let stem = path
@@ -201,7 +201,7 @@ fn split_local_file_name(file_name: &str) -> (String, String) {
     (stem, extension)
 }
 
-/// 通过 create_new 或 create_dir 原子占名，返回的文件/目录由传输队列覆盖填充。
+/// Atomically reserves a name with create_new or create_dir; the returned file/directory is populated by the transfer queue.
 fn reserve_local_path(path: &Path, kind: TransferKind) -> AppResult<bool> {
     let result = match kind {
         TransferKind::File => OpenOptions::new()
@@ -221,7 +221,7 @@ fn reserve_local_path(path: &Path, kind: TransferKind) -> AppResult<bool> {
     }
 }
 
-/// 写入前验证文件存在且直接位于本机下载目录，拒绝空列表和可被调用方替换的路径。
+/// Before writing, verifies the file exists and lies directly in the local Downloads directory, rejecting empty lists and caller-swappable paths.
 fn validate_clipboard_paths(downloads_directory: &Path, paths: &[PathBuf]) -> AppResult<()> {
     if paths.is_empty() {
         return Err(AppError::invalid("系统文件剪贴板路径不能为空"));
@@ -240,7 +240,7 @@ fn validate_clipboard_paths(downloads_directory: &Path, paths: &[PathBuf]) -> Ap
     Ok(())
 }
 
-/// 固定不支持文案与 main 一致，避免非 Windows 构造出不可粘贴的伪成功状态。
+/// Keeps the fixed unsupported message identical to main so non-Windows builds cannot fabricate a pasteable pseudo-success state.
 #[cfg(not(windows))]
 fn unsupported_clipboard(action: &str) -> AppError {
     AppError::unsupported(if action == "写入" {
@@ -259,7 +259,7 @@ const CLIPBOARD_INITIAL_BACKOFF: Duration = Duration::from_millis(5);
 #[cfg(windows)]
 const CLIPBOARD_MAX_BACKOFF: Duration = Duration::from_millis(25);
 
-/// RAII 管理短命剪贴板 owner 窗口，确保打开剪贴板失败或作用域退出时均释放 HWND。
+/// RAII guard for the short-lived clipboard owner window, ensuring the HWND is released both when opening the clipboard fails and on scope exit.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -269,7 +269,7 @@ struct OwnedClipboardOwner(windows_sys::Win32::Foundation::HWND);
 impl Drop for OwnedClipboardOwner {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: self.0 由 CreateWindowExW 成功创建且由本守卫独占持有。
+            // SAFETY: self.0 was successfully created by CreateWindowExW and is exclusively owned by this guard.
             unsafe {
                 let _ = windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(self.0);
             }
@@ -277,7 +277,7 @@ impl Drop for OwnedClipboardOwner {
     }
 }
 
-/// 持有 `OpenClipboard` 成功打开的剪贴板会话与 owner 窗口；析构时先关闭剪贴板再销毁窗口。
+/// Holds a clipboard session successfully opened by `OpenClipboard` plus the owner window; Drop closes the clipboard before destroying the window.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -287,10 +287,10 @@ pub(super) struct OpenClipboardGuard {
 
 #[cfg(windows)]
 impl OpenClipboardGuard {
-    /// 使用隐藏的 STATIC 窗口作为 clipboard owner，避免 NULL owner 使 EmptyClipboard 后写入失败。
+    /// Uses a hidden STATIC window as the clipboard owner so a NULL owner cannot make writes after EmptyClipboard fail.
     ///
-    /// Win32 未提供剪贴板解锁的内核等待事件，因此仅允许在阻塞线程池调用，并以总截止时间与
-    /// 指数退避有界重试；失败时先捕获 `OpenClipboard` 的错误码，避免被 `DestroyWindow` 覆盖。
+    /// Win32 provides no kernel wait event for clipboard unlock, so calls are allowed only on the blocking thread pool with bounded retries using a total deadline and
+    /// exponential backoff; on failure the `OpenClipboard` error code is captured first so `DestroyWindow` cannot overwrite it.
     ///
     /// @author kongweiguang
     pub(super) fn open() -> AppResult<Self> {
@@ -303,7 +303,7 @@ impl OpenClipboardGuard {
         // UTF-16 "STATIC\0"
         const STATIC_CLASS: [u16; 7] = [83, 84, 65, 84, 73, 67, 0];
         const EMPTY_TITLE: [u16; 1] = [0];
-        // SAFETY: 静态常量均以 NUL 结尾，不传额外窗口创建参数。
+        // SAFETY: all static constants are NUL-terminated and no extra window-creation parameters are passed.
         let owner: HWND = unsafe {
             CreateWindowExW(
                 0,
@@ -331,11 +331,11 @@ impl OpenClipboardGuard {
         let deadline = Instant::now() + CLIPBOARD_OPEN_TIMEOUT;
         let mut backoff = CLIPBOARD_INITIAL_BACKOFF;
         loop {
-            // SAFETY: owner.0 在本守卫存活期间为有效隐藏窗口句柄。
+            // SAFETY: owner.0 is a valid hidden window handle for the lifetime of this guard.
             if unsafe { OpenClipboard(owner.0) } != 0 {
                 return Ok(Self { owner });
             }
-            // 必须在 owner 析构调用 DestroyWindow 前保存错误码，避免被后者覆写。
+            // The error code must be saved before owner's Drop calls DestroyWindow, which would overwrite it.
             let source = io::Error::last_os_error();
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -344,7 +344,7 @@ impl OpenClipboardGuard {
                     source,
                 ));
             }
-            // 调用方均为 spawn_blocking 阻塞工作线程；Win32 无剪贴板释放等待句柄。
+            // All callers are spawn_blocking workers; Win32 offers no clipboard-release wait handle.
             std::thread::sleep(backoff.min(remaining));
             backoff = (backoff * 2).min(CLIPBOARD_MAX_BACKOFF);
         }
@@ -353,20 +353,20 @@ impl OpenClipboardGuard {
 
 #[cfg(windows)]
 impl Drop for OpenClipboardGuard {
-    /// 先关闭剪贴板，再由 `owner` 析构销毁短命窗口；已交给系统的内存由系统持有。
+    /// Closes the clipboard first, then lets `owner` drop to destroy the short-lived window; memory already handed to the system is owned by the system.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
-        // SAFETY: 仅在 OpenClipboard 成功返回后构造 OpenClipboardGuard，此处成对关闭。
+        // SAFETY: OpenClipboardGuard is constructed only after OpenClipboard succeeds, and closes the pair here.
         unsafe {
             let _ = windows_sys::Win32::System::DataExchange::CloseClipboard();
         }
-        // `self.owner` 在本函数返回后自动 DestroyWindow。
+        // `self.owner` is automatically DestroyWindow'd after this function returns.
         let _ = self.owner.0;
     }
 }
 
-/// RAII 持有已锁定的 `HGLOBAL` 内存，确保即使拷贝期间发生异常也能配对调用 `GlobalUnlock`。
+/// RAII holder for a locked `HGLOBAL` buffer, ensuring `GlobalUnlock` is paired even if copying fails midway.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -377,11 +377,11 @@ pub(super) struct GlobalLockGuard {
 
 #[cfg(windows)]
 impl GlobalLockGuard {
-    /// 锁定有效全局内存句柄；返回空指针时保留系统错误码供调用方诊断。
+    /// Locks a valid global memory handle; on a null return preserves the system error code for caller diagnostics.
     ///
     /// @author kongweiguang
     pub(super) fn lock(memory: windows_sys::Win32::Foundation::HGLOBAL) -> io::Result<Self> {
-        // SAFETY: 调用方保证 memory 为有效的 GMEM_MOVEABLE/剪贴板全局内存句柄。
+        // SAFETY: caller guarantees memory is a valid GMEM_MOVEABLE/clipboard global memory handle.
         let ptr = unsafe { windows_sys::Win32::System::Memory::GlobalLock(memory) };
         if ptr.is_null() {
             return Err(io::Error::last_os_error());
@@ -389,7 +389,7 @@ impl GlobalLockGuard {
         Ok(Self { memory, ptr })
     }
 
-    /// 返回当前已锁定缓冲区的起始地址，生命周期绑定到本守卫。
+    /// Returns a pointer to the start of the currently locked buffer, with lifetime bound to this guard.
     pub(super) fn as_ptr(&self) -> *mut core::ffi::c_void {
         self.ptr
     }
@@ -398,14 +398,14 @@ impl GlobalLockGuard {
 #[cfg(windows)]
 impl Drop for GlobalLockGuard {
     fn drop(&mut self) {
-        // SAFETY: GlobalLockGuard 仅在 GlobalLock 成功返回非空指针后构造。
+        // SAFETY: GlobalLockGuard is constructed only after GlobalLock returns a non-null pointer.
         unsafe {
             let _ = windows_sys::Win32::System::Memory::GlobalUnlock(self.memory);
         }
     }
 }
 
-/// 统一管理未移交系统的可移动全局剪贴板内存，避免在多条失败分支手写 `GlobalFree`。
+/// Manages movable global clipboard memory not yet handed to the system, avoiding manual `GlobalFree` across multiple failure branches.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -413,7 +413,7 @@ pub(super) struct OwnedGlobal(windows_sys::Win32::Foundation::HGLOBAL);
 
 #[cfg(windows)]
 impl OwnedGlobal {
-    /// 分配可移动全局内存并复制非空载荷；空字节拒绝分配，避免 Win32 零字节句柄锁失败。
+    /// Allocates movable global memory and copies a non-empty payload; empty bytes are rejected to avoid Win32 zero-byte handle-lock failures.
     ///
     /// @author kongweiguang
     pub(super) fn from_bytes(bytes: &[u8]) -> AppResult<Self> {
@@ -422,7 +422,7 @@ impl OwnedGlobal {
         if bytes.is_empty() {
             return Err(AppError::invalid("系统剪贴板数据不能为空"));
         }
-        // SAFETY: GMEM_MOVEABLE 与非零长度满足 SetClipboardData 的全局内存契约。
+        // SAFETY: GMEM_MOVEABLE and a non-zero length satisfy SetClipboardData's global memory contract.
         let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes.len()) };
         if memory.is_null() {
             return Err(AppError::infrastructure_with_source(
@@ -434,19 +434,19 @@ impl OwnedGlobal {
         let guard = GlobalLockGuard::lock(owned.0).map_err(|source| {
             AppError::infrastructure_with_source("锁定系统剪贴板内存失败", source)
         })?;
-        // SAFETY: guard.as_ptr() 可写且容量恰好为 bytes.len()，与 bytes 源切片无重叠。
+        // SAFETY: guard.as_ptr() is writable with capacity exactly bytes.len() and does not overlap the bytes source slice.
         unsafe {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), guard.as_ptr().cast::<u8>(), bytes.len());
         }
         Ok(owned)
     }
 
-    /// 借出底层 `HGLOBAL` 供 `SetClipboardData` 使用。
+    /// Borrows the underlying `HGLOBAL` for `SetClipboardData`.
     pub(super) fn as_raw(&self) -> windows_sys::Win32::Foundation::HGLOBAL {
         self.0
     }
 
-    /// 在 `SetClipboardData` 成功后放弃本地所有权，由 Windows 接管内存释放。
+    /// Relinquishes local ownership after `SetClipboardData` succeeds so Windows handles releasing the memory.
     pub(super) fn release_ownership(&mut self) {
         self.0 = std::ptr::null_mut();
     }
@@ -454,12 +454,12 @@ impl OwnedGlobal {
 
 #[cfg(windows)]
 impl Drop for OwnedGlobal {
-    /// 只有未移交系统的全局内存由本地释放。
+    /// Only global memory not handed to the system is released locally.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
         if !self.0.is_null() {
-            // SAFETY: self.0 由 GlobalAlloc 成功返回且尚未移交系统。
+            // SAFETY: self.0 was returned successfully by GlobalAlloc and has not been handed to the system.
             unsafe {
                 let _ = windows_sys::Win32::Foundation::GlobalFree(self.0);
             }
@@ -467,7 +467,7 @@ impl Drop for OwnedGlobal {
     }
 }
 
-/// 复用对齐无关的安全 `encode_dropfiles` 编码器生成 Unicode `CF_HDROP` 载荷。
+/// Reuses the alignment-agnostic safe `encode_dropfiles` encoder to build the Unicode `CF_HDROP` payload.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -478,14 +478,14 @@ pub(super) fn write_windows_file_clipboard(paths: &[PathBuf]) -> AppResult<()> {
     let mut memory = OwnedGlobal::from_bytes(&payload)?;
 
     let _clipboard = OpenClipboardGuard::open()?;
-    // SAFETY: _clipboard 已持有当前线程打开的剪贴板。
+    // SAFETY: _clipboard already holds the clipboard opened on the current thread.
     if unsafe { EmptyClipboard() } == 0 {
         return Err(AppError::infrastructure_with_source(
             "清空旧系统剪贴板失败",
             io::Error::last_os_error(),
         ));
     }
-    // SAFETY: memory 为有效的 GMEM_MOVEABLE 句柄；仅在 SetClipboardData 返回非空时转移所有权。
+    // SAFETY: memory is a valid GMEM_MOVEABLE handle; ownership transfers only when SetClipboardData returns non-null.
     if unsafe { SetClipboardData(CF_HDROP, memory.as_raw()) }.is_null() {
         return Err(AppError::infrastructure_with_source(
             "写入系统文件剪贴板失败",

@@ -1,9 +1,9 @@
-//! 写穿式内存配置索引：由 `ConfigurationStore` 写入路径与 `ConfigurationChangeWatcher` 协同失效。
+//! Write-through in-memory config index: invalidated cooperatively by `ConfigurationStore` write paths and `ConfigurationChangeWatcher`.
 //!
-//! 设计约束：
-//! - 使用 `arc_swap::ArcSwapOption` 实现无锁只读快照访问，绝不跨越 `.await` 或磁盘 I/O 持锁；
-//! - 索引只缓存已通过完整校验的成功快照，任何损坏/事务未完成状态绝不作为成功缓存；
-//! - 写入 CAS 校验永远以磁盘原始字节为准，内存索引只服务于只读目录/列表/设置查询。
+//! Design constraints:
+//! - Use `arc_swap::ArcSwapOption` for lock-free read-only snapshot access; never hold a lock across `.await` or disk I/O;
+//! - Only fully validated successful snapshots are cached; corrupt or unfinished-transaction states are never cached as success;
+//! - CAS write validation always relies on raw on-disk bytes; the memory index only serves read-only directory/list/settings queries.
 //!
 //! @author kongweiguang
 
@@ -17,18 +17,18 @@ pub use kerminal_application::connections::management::HostCatalogSnapshot;
 use kerminal_application::connections::management::HostGroupSnapshot;
 use kerminal_application::preferences::{VersionedProfile, VersionedSettings};
 
-/// 索引内部缓存条目：持有 `application` 权威的零克隆、已预排序 `Arc<HostCatalogSnapshot>` 与一致性元数据戳。
+/// Internal cache entry holding the `application`-authoritative, zero-clone, pre-sorted `Arc<HostCatalogSnapshot>` and consistent metadata stamps.
 #[derive(Clone)]
 pub(crate) struct CachedHostCatalog {
     pub(crate) snapshot: Arc<HostCatalogSnapshot>,
-    /// 非 watcher 模式下记录 `hosts/` 目录 mtime，用于廉价检测外部新建/删除/重命名。
+    /// In non-watcher mode, record `hosts/` directory mtime for cheap detection of external create/delete/rename.
     pub(crate) directory_modified: Option<SystemTime>,
-    /// 缓存构建时是否观察到活跃 watcher（无活跃 watcher 时仍会快速复核）。
+    /// Whether an active watcher was observed when the cache entry was built (a quick re-check still runs without one).
     pub(crate) cached_with_watcher: bool,
 }
 
 impl CachedHostCatalog {
-    /// 从单轮解码的三类主机向量构造共享快照条目，内存中仅保存一份预排序切片。
+    /// Build a shared snapshot entry from one decode pass over the three host vectors, keeping only one pre-sorted slice in memory.
     pub(crate) fn from_snapshot(
         snapshot: HostCatalogSnapshot,
         directory_modified: Option<SystemTime>,
@@ -42,7 +42,7 @@ impl CachedHostCatalog {
     }
 }
 
-/// 文件或目录的轻量元数据戳；无活跃 watcher 时用于检测绕过仓储的外部变更。
+/// Lightweight metadata stamp of a file or directory, used to detect external changes bypassing the repository when no watcher is active.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct EntryStamp {
     pub(crate) len: u64,
@@ -50,7 +50,7 @@ pub(crate) struct EntryStamp {
 }
 
 impl EntryStamp {
-    /// 读取指定路径的 `symlink_metadata` 戳；不存在时返回 `None`。
+    /// Read the `symlink_metadata` stamp of the given path; return `None` if absent.
     pub(crate) fn read(path: &std::path::Path) -> Option<Self> {
         let meta = std::fs::symlink_metadata(path).ok()?;
         Some(Self {
@@ -60,7 +60,7 @@ impl EntryStamp {
     }
 }
 
-/// 带有可选无-watcher 元数据戳的缓存值。
+/// Cached value with an optional no-watcher metadata stamp.
 #[derive(Clone, Debug)]
 pub(crate) struct StampedEntry<T> {
     pub(crate) value: Arc<T>,
@@ -68,13 +68,13 @@ pub(crate) struct StampedEntry<T> {
     pub(crate) cached_with_watcher: bool,
 }
 
-/// 绑定在 `ConfigurationStoreInner` 上的无锁写穿内存索引。
+/// Lock-free write-through in-memory index bound to `ConfigurationStoreInner`.
 ///
-/// 采用 `arc_swap::ArcSwapOption` 存储各配置槽位的不可变 `Arc` 快照，只读热路径
-/// 零锁、零写争用（仅一次原子指针加载 + 引用计数递增）。
-/// 活性 watcher 计数（`active_watchers`）为 0 时，读取热路径仍会做一次轻量
-/// `.storage-transactions` 存在性检查与元数据戳核对，以兼顾独立仓储/测试中的直接文件变更；
-/// watcher 运行期间直接信任事件驱动的增量失效，把 500–5,000 台主机目录查询压入微秒级。
+/// Uses `arc_swap::ArcSwapOption` to store immutable `Arc` snapshots for each config slot, so read hot paths have
+/// zero locks and zero write contention (just one atomic pointer load plus refcount increment).
+/// When the active-watcher count (`active_watchers`) is 0, the read hot path still performs a lightweight
+/// `.storage-transactions` existence check and metadata-stamp verification, covering direct file changes in standalone repositories/tests;
+/// while a watcher runs, event-driven incremental invalidation is trusted directly, pushing 500–5,000 host directory queries into microseconds.
 ///
 /// @author kongweiguang
 pub(crate) struct ConfigurationIndex {
@@ -86,7 +86,7 @@ pub(crate) struct ConfigurationIndex {
 }
 
 impl ConfigurationIndex {
-    /// 构造空索引；所有槽位按需懒加载，不增加启动期阻塞 I/O。
+    /// Construct an empty index; all slots load lazily on demand, adding no startup blocking I/O.
     pub(crate) fn new() -> Self {
         Self {
             hosts: ArcSwapOption::empty(),
@@ -97,7 +97,7 @@ impl ConfigurationIndex {
         }
     }
 
-    /// 登记一个活跃 `ConfigurationChangeWatcher`，返回 RAII 守卫在关闭时自动注销。
+    /// Register an active `ConfigurationChangeWatcher`, returning an RAII guard that automatically unregisters on drop.
     pub(crate) fn register_watcher(self: &Arc<Self>) -> WatcherRegistration {
         self.active_watchers.fetch_add(1, Ordering::Release);
         WatcherRegistration {
@@ -105,27 +105,27 @@ impl ConfigurationIndex {
         }
     }
 
-    /// 当前是否有至少一个 `ConfigurationChangeWatcher` 正在监听配置目录。
+    /// Whether at least one `ConfigurationChangeWatcher` is currently listening to the config directory.
     pub(crate) fn has_active_watcher(&self) -> bool {
         self.active_watchers.load(Ordering::Acquire) > 0
     }
 
-    /// 读取当前缓存的主机目录快照；无锁 `ArcSwapOption::load_full`，不触碰磁盘。
+    /// Read the current cached host catalog snapshot via lock-free `ArcSwapOption::load_full`, without touching disk.
     pub(crate) fn get_hosts(&self) -> Option<Arc<CachedHostCatalog>> {
         self.hosts.load_full()
     }
 
-    /// 原子替换经完整校验的主机目录快照。
+    /// Atomically replace the fully validated host catalog snapshot.
     pub(crate) fn set_hosts(&self, catalog: Arc<CachedHostCatalog>) {
         self.hosts.store(Some(catalog));
     }
 
-    /// 读取当前缓存的主机分组快照（含构建时的元数据戳与 watcher 状态）。
+    /// Read the current cached host-group snapshot (including build-time metadata stamps and watcher state).
     pub(crate) fn get_groups(&self) -> Option<Arc<StampedEntry<HostGroupSnapshot>>> {
         self.groups.load_full()
     }
 
-    /// 写穿更新主机分组快照。
+    /// Write-through update of the host-group snapshot.
     pub(crate) fn set_groups(
         &self,
         groups: Arc<HostGroupSnapshot>,
@@ -139,12 +139,12 @@ impl ConfigurationIndex {
         })));
     }
 
-    /// 读取当前缓存的版本化 profile 列表。
+    /// Read the current cached versioned profile list.
     pub(crate) fn get_profiles(&self) -> Option<Arc<StampedEntry<Vec<VersionedProfile>>>> {
         self.profiles.load_full()
     }
 
-    /// 写入经完整校验的版本化 profile 列表。
+    /// Write the fully validated versioned profile list.
     pub(crate) fn set_profiles(
         &self,
         profiles: Arc<Vec<VersionedProfile>>,
@@ -158,12 +158,12 @@ impl ConfigurationIndex {
         })));
     }
 
-    /// 读取当前缓存的版本化设置快照。
+    /// Read the current cached versioned settings snapshot.
     pub(crate) fn get_settings(&self) -> Option<Arc<StampedEntry<VersionedSettings>>> {
         self.settings.load_full()
     }
 
-    /// 写穿更新已验证的版本化设置快照。
+    /// Write-through update of the validated versioned settings snapshot.
     pub(crate) fn set_settings(
         &self,
         settings: Arc<VersionedSettings>,
@@ -177,7 +177,7 @@ impl ConfigurationIndex {
         })));
     }
 
-    /// 按变更相对路径精准失效受影响槽位；出现事务日志、目录级事件或 `full_rescan` 时清空全部。
+    /// Precisely invalidate affected slots by changed relative path; clear all slots on transaction logs, directory-level events or `full_rescan`.
     pub(crate) fn invalidate_paths(&self, relative_paths: &[String], full_rescan: bool) {
         if full_rescan {
             self.invalidate_all();
@@ -200,27 +200,27 @@ impl ConfigurationIndex {
         }
     }
 
-    /// 精确失效主机缓存（供主机写/删/分组迁移写穿路径调用）。
+    /// Precisely invalidate the host cache (used by host write/delete/group-migration write-through paths).
     pub(crate) fn invalidate_hosts(&self) {
         self.hosts.store(None);
     }
 
-    /// 精确失效分组缓存。
+    /// Precisely invalidate the group cache.
     pub(crate) fn invalidate_groups(&self) {
         self.groups.store(None);
     }
 
-    /// 精确失效 profile 列表缓存。
+    /// Precisely invalidate the profile list cache.
     pub(crate) fn invalidate_profiles(&self) {
         self.profiles.store(None);
     }
 
-    /// 精确失效设置缓存。
+    /// Precisely invalidate the settings cache.
     pub(crate) fn invalidate_settings(&self) {
         self.settings.store(None);
     }
 
-    /// 清空所有缓存槽位；进入只读恢复或外部重扫时调用。
+    /// Clear every cache slot; called on entering read-only recovery or external rescan.
     pub(crate) fn invalidate_all(&self) {
         self.hosts.store(None);
         self.groups.store(None);
@@ -229,13 +229,13 @@ impl ConfigurationIndex {
     }
 }
 
-/// 绑定 `ConfigurationChangeWatcher` 生命周期的注册句柄；drop 时自动扣减活跃计数。
+/// Registration handle bound to `ConfigurationChangeWatcher` lifetime; drop automatically decrements the active count.
 pub(crate) struct WatcherRegistration {
     index: Arc<ConfigurationIndex>,
 }
 
 impl Drop for WatcherRegistration {
-    /// 监听器停止或启动失败回滚时自动撤销活跃标记，后续查询立即恢复轻量磁盘复核。
+    /// When a listener stops or startup rolls back, automatically revoke the active mark so later queries resume lightweight disk verification.
     fn drop(&mut self) {
         self.index.active_watchers.fetch_sub(1, Ordering::Release);
     }

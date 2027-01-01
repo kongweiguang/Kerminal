@@ -1,4 +1,4 @@
-//! SSH 可执行命令建议来自固定 PATH 查询与一层 SFTP 目录项。
+//! SSH executable command suggestions come from a fixed PATH query plus one level of SFTP directory entries.
 //!
 //! @author kongweiguang
 
@@ -26,7 +26,7 @@ const POSIX_BUILTINS: &[&str] = &[
     "unalias", "unset", "wait",
 ];
 
-/// 只在有待补全的裸命令名时请求可信 SSH shell kind，空前缀不扫描整个 PATH。
+/// Only request the trusted SSH shell kind when a bare command name awaits completion; empty prefixes never scan the whole PATH.
 pub(super) fn requires_remote_query(prefix: &ParsedPrefix) -> bool {
     is_command_position(prefix)
         && !prefix.token.value.is_empty()
@@ -34,8 +34,8 @@ pub(super) fn requires_remote_query(prefix: &ParsedPrefix) -> bool {
         && !prefix.token.value.contains('\\')
 }
 
-/// 只在首个 shell token 上补全可执行名，避免把命令参数误作 PATH 查询。
-/// 缓存命中时复用该主机已验证的 shell 身份，无需外层先建连。
+/// Only complete executable names on the first shell token, avoiding mistaking command arguments for PATH queries.
+/// On cache hit, reuse the host's verified shell identity without requiring the outer layer to connect first.
 ///
 /// @author kongweiguang
 pub(super) async fn suggestions(
@@ -98,8 +98,8 @@ pub(super) async fn suggestions(
     Ok(candidates)
 }
 
-/// 通过一个固定 argv 读取 PATH，再最多枚举十二个目录且只接受明确可执行文件属性。
-/// 先查缓存与退避，命中时零建连返回；未命中时优先复用当前 lease 的单一 SFTP 通道扫完所有 PATH 目录。
+/// Read PATH through one fixed argv, then enumerate at most twelve directories accepting only explicit executable file attributes.
+/// Check cache and backoff first — a hit returns with zero connects; on miss, prefer reusing the current lease's single SFTP channel to scan all PATH directories.
 ///
 /// @author kongweiguang
 async fn executable_names(
@@ -159,7 +159,7 @@ async fn executable_names(
                 source: SuggestionProviderKind::RemoteCommand,
                 program,
                 arguments,
-                // PATH 扫描与当前工作目录无关，不传 `request.cwd` 以避免目录被删或失效挂载导致探测失败。
+                // PATH scanning is independent of the current working directory; `request.cwd` is not passed so deleted directories or stale mounts cannot fail the probe.
                 working_directory: None,
             },
         )
@@ -267,8 +267,8 @@ async fn executable_names(
         query.mark_host_failure_recorded();
         Ok(None)
     } else {
-        // 总预算耗尽时只返回已扫到的部分结果，同时对当前键与主机记短退避，
-        // 并标记本次请求已记录主机冷却，避免 `suggest()` 误以为完全成功而清零冷却。
+        // When the total budget is exhausted, return only the partial results scanned so far, record short backoff for the current key and host,
+        // and mark this request as having recorded host cooldown, so `suggest()` does not mistake it for full success and zero the cooldown.
         provider
             .executables
             .mark_failure(key, super::REMOTE_FAILURE_BACKOFF)
@@ -279,7 +279,7 @@ async fn executable_names(
     }
 }
 
-/// 只接受无截断的可信 shell PATH 输出；PowerShell 的格式化表格需按名称列提取值列。
+/// Only accept untruncated, trusted shell PATH output; PowerShell's formatted tables require extracting value columns by column name.
 fn path_value(output: &[u8], shell: ShellFamily) -> Option<String> {
     let text = std::str::from_utf8(output).ok()?;
     let value = match shell {
@@ -300,7 +300,7 @@ fn path_value(output: &[u8], shell: ShellFamily) -> Option<String> {
     Some(value)
 }
 
-/// 将 PATH 项限制为可由 POSIX SFTP RemotePath 表示的绝对路径，并跳过相对或未展开变量。
+/// Constrain PATH entries to absolute paths representable as POSIX SFTP RemotePath, skipping relative or unexpanded variables.
 fn path_directories(value: &str, shell: ShellFamily) -> Vec<kerminal_domain::files::RemotePath> {
     let delimiter = match shell {
         ShellFamily::Posix | ShellFamily::Fish => ':',
@@ -315,7 +315,7 @@ fn path_directories(value: &str, shell: ShellFamily) -> Vec<kerminal_domain::fil
         .collect()
 }
 
-/// Windows drive 路径映射为 OpenSSH SFTP 常用的 `/C:/...` 形式，UNC 和相对路径保持关闭。
+/// Windows drive paths map to the `/C:/...` form common in OpenSSH SFTP; UNC and relative paths stay closed.
 fn path_directory(entry: &str, shell: ShellFamily) -> Option<kerminal_domain::files::RemotePath> {
     let entry = entry.trim();
     if entry.is_empty() || entry.chars().any(char::is_control) {
@@ -349,7 +349,7 @@ fn path_directory(entry: &str, shell: ShellFamily) -> Option<kerminal_domain::fi
     super::parse_remote_path(&normalized)
 }
 
-/// 只有在字符串开头确为 drive-letter 绝对路径时才将 PATH 分隔符解释为 Windows 分号。
+/// Only interpret PATH separators as Windows semicolons when the string starts with a genuine drive-letter absolute path.
 fn looks_like_windows_path(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() >= 3

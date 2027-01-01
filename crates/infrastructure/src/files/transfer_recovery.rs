@@ -1,4 +1,4 @@
-//! 当前传输恢复材料的原子存储；运行态租约、认证和进程句柄不进入磁盘模型。
+//! The atomic storage of the currently transmitted recovery material; running leases, authentication, and process handles do not enter the disk model.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use crate::storage::{AtomicCommitError, CommitMode, StorageCoordinator, commit_s
 const MAX_DOCUMENT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_RECORDS: usize = 5_000;
 
-/// 只接受已解析的隔离或正式配置根；所有实例共用 storage coordinator 的跨进程门禁。
+/// Only parsed isolated or formally configured roots are accepted; all instances share the cross-process gate of the storage coordinator.
 #[derive(Clone)]
 pub struct JsonTransferRecoveryRepository {
     storage: Arc<StorageCoordinator>,
@@ -73,7 +73,7 @@ struct StoredRecord {
     archived: bool,
 }
 
-/// 持久化来源独立于应用模型，旧文档缺少该字段时保持未分配。
+/// The persistence source is independent of the application model. When old documents lack this field, it remains unassigned.
 #[derive(Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -131,15 +131,17 @@ struct StoredStagingOwnership {
 }
 
 impl JsonTransferRecoveryRepository {
-    /// 独立使用时构造不访问文件系统；桌面组合根应注入共享 coordinator，避免同进程锁冲突。
+    /// When used independently, the construction does not access the file system. The desktop combination root should inject a shared coordinator to avoid conflicts with locks within the same process.
     ///
     /// @author kongweiguang
     pub fn new(config_root: impl Into<PathBuf>) -> Self {
         Self::with_storage_coordinator(StorageCoordinator::new(config_root))
     }
 
-    /// 与配置、known_hosts 等 adapter 共用同一进程锁和根目录锁，避免同进程误判为外部活锁。
-    /// 不在仓储内新建 coordinator：独立 Mutex 会让合法并发操作 fail-fast 为 Locked。
+    /// Share the same process lock and root directory lock with adapters such as configuration and
+    /// known_hosts, to avoid misclassification of concurrent operations as external deadlocks. Do
+    /// not create a new coordinator within the repository: independent Mutexes will ensure that
+    /// legitimate concurrent operations are treated as “locked” immediately.
     ///
     /// @author kongweiguang
     pub fn with_storage_coordinator(storage: StorageCoordinator) -> Self {
@@ -149,8 +151,11 @@ impl JsonTransferRecoveryRepository {
         }
     }
 
-    /// active 与冷档共用跨进程根锁；读取不隐式搬迁，明确写操作才执行先存档后移除。
-    /// 保留根锁错误的具体来源，交由调用方显式重读，不把锁竞争伪装成空列表或隐式重试写入。
+    /// Both active mode and cold mode use the cross-process root lock. Reading data does not
+    /// involve implicit relocation; only explicit write operations will be executed, with archiving
+    /// occurring before removal. The specific source of root lock errors is left to the caller to
+    /// handle explicitly. Lock contention is not disguised as an empty list, nor is it handled
+    /// through implicit retries.
     /// @author kongweiguang
     async fn transact<T: Send + 'static>(
         &self,
@@ -193,7 +198,7 @@ impl JsonTransferRecoveryRepository {
 
 #[async_trait]
 impl TransferRecoveryRepository for JsonTransferRecoveryRepository {
-    /// 只读投影待恢复项；冷档优先且必须与双份 active 事实严格一致，不能启动时自动改盘。
+    /// The items to be restored are read-only. Cold backup should be prioritized, and they must strictly match the dual-active states. The files cannot be automatically modified during startup.
     /// @author kongweiguang
     async fn list(
         &self,
@@ -214,7 +219,7 @@ impl TransferRecoveryRepository for JsonTransferRecoveryRepository {
         .await
     }
 
-    /// 写前幂等搬迁旧归档以释放原容量；已冷归档 ID 不能被迟到进度或普通 upsert 覆写。
+    /// Perform an idempotent operation before writing to free up the original capacity of the old archive. Cold archived IDs cannot be overwritten by late progress or regular upserts.
     /// @author kongweiguang
     async fn upsert(
         &self,
@@ -236,7 +241,7 @@ impl TransferRecoveryRepository for JsonTransferRecoveryRepository {
         .await
     }
 
-    /// 删除只操作 active，不删除冷档；写前搬迁旧归档时先保存全部证据再释放原文档槽位。
+    /// Only the active archives are deleted; cold archives are not removed. When moving old archives, all relevant evidence must be saved first, after which the original storage space can be released.
     /// @author kongweiguang
     async fn remove(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         let id = id.clone();
@@ -249,7 +254,7 @@ impl TransferRecoveryRepository for JsonTransferRecoveryRepository {
         .await
     }
 
-    /// 冷档提交确认后才原子移除 active；中断留下的双份只允许完全相同的事实幂等收敛。
+    /// Only after the cold submission confirmation can the atoms be removed from the active state; the duplicate copies left by interruptions can only converge under identical conditions.
     /// @author kongweiguang
     async fn archive(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         let id = id.clone();
@@ -267,7 +272,7 @@ impl TransferRecoveryRepository for JsonTransferRecoveryRepository {
         .await
     }
 
-    /// 扫描目录只保留 limit+1 个键；仅反序列化返回页，旧 active 归档也参与同一稳定分页。
+    /// When scanning the directory, only the first limit+1 keys are retained. Only the pages returned during deserialization are considered. All previously active entries are also included in this stable pagination mechanism.
     /// @author kongweiguang
     async fn list_archived(
         &self,
@@ -288,13 +293,13 @@ impl TransferRecoveryRepository for JsonTransferRecoveryRepository {
     }
 }
 
-/// 路径只使用固定 SHA256 ID 派生键，兼容旧不透明 ID 而不引入路径注入或超长文件名。
+/// The path uses fixed SHA256-based keys for identification, ensuring compatibility with older, opaque IDs without the need for path injection or overly long file names.
 /// @author kongweiguang
 fn archive_key(id: &TransferId) -> String {
     crate::encode_lower_hex(&Sha256::digest(id.as_str().as_bytes()))
 }
 
-/// 冷档与 active 同属配置根，目录链接或其它对象不能成为恢复材料的新落点。
+/// Both “cold storage” and “active state” belong to the same configuration category. Directory links or other objects cannot serve as new targets for restoration purposes.
 /// @author kongweiguang
 fn archive_directory(active_path: &Path) -> AppResult<PathBuf> {
     let directory = active_path
@@ -310,7 +315,7 @@ fn archive_directory(active_path: &Path) -> AppResult<PathBuf> {
     Ok(directory)
 }
 
-/// 单档沿用原 schema 和校验器；文件名、记录 ID、归档标记必须一致，不接收半档或错档。
+/// The single file must use the original schema and validation tools. The file name, record ID, and archiving flag must all be consistent. Half-files or files with incorrect timestamps will not be accepted.
 /// @author kongweiguang
 fn read_archive(active_path: &Path, id: &TransferId) -> AppResult<Option<TransferRecoveryRecord>> {
     read_archive_key(active_path, &archive_key(id)).and_then(|record| {
@@ -322,7 +327,7 @@ fn read_archive(active_path: &Path, id: &TransferId) -> AppResult<Option<Transfe
     })
 }
 
-/// 分页按固定文件键读取一份冷档，拒绝与内容 ID 不匹配的档案，哈希碰撞也不能覆写证据。
+/// Paging reads a copy of the cold storage file using the fixed-file key. Files that do not match the specified content ID will be rejected. Additionally, evidence cannot be overwritten if there is a hash collision.
 /// @author kongweiguang
 fn read_archive_key(active_path: &Path, key: &str) -> AppResult<Option<TransferRecoveryRecord>> {
     let path = archive_directory(active_path)?.join(format!("{key}.json"));
@@ -338,7 +343,7 @@ fn read_archive_key(active_path: &Path, key: &str) -> AppResult<Option<TransferR
     Ok(records.pop())
 }
 
-/// 只允许归档标记从 false 变 true；ownership、checkpoint、未知标记和核对事实均逐字段保留。
+/// Only the archive flag can change from false to true. Ownership, checkpoint, unknown flags, and other related information will remain intact, field by field.
 /// @author kongweiguang
 fn compare_archived_record(
     active: &TransferRecoveryRecord,
@@ -355,7 +360,7 @@ fn compare_archived_record(
     }
 }
 
-/// 冷档先以现有原子提交保存完整证据，已存在档只比较不更新，未知回执保留 active 供回读。
+/// For cold archives, the existing data is used to submit and preserve complete evidence. Existing archives are only compared without being updated. Unknown receipts are retained in an active state for read-back purposes.
 /// @author kongweiguang
 fn store_archive(
     active_path: &Path,
@@ -373,7 +378,7 @@ fn store_archive(
         write_document(&path, vec![archived], cancellation, true)?;
     }
     let path = archive_directory(active_path)?.join(format!("{}.json", archive_key(&record.id)));
-    // 回读到冷档不等于确认上次未知提交已耐久；再次同步后才能删除 active 的唯一旧回执。
+    // Reading back to the cold state does not mean that the previously unknown submissions have been confirmed as valid. Only after synchronization again can the only old receipt of the active state be deleted.
     fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -399,7 +404,7 @@ fn store_archive(
     Ok(())
 }
 
-/// 只有明确写操作才迁移旧档或收敛双份；任何冷档失败都会阻止新 IO 并保留原 active 文档。
+/// Only when the operation is clearly specified will old files be migrated or duplicate files be consolidated. Any failure in cold storage process will prevent new I/O operations from proceeding, and the original active documents will remain intact.
 /// @author kongweiguang
 fn migrate_archived_records(
     path: &Path,
@@ -418,7 +423,7 @@ fn migrate_archived_records(
     Ok(())
 }
 
-/// 扫描内存为单页加一个哨兵，不建立全历史索引；异常目录项不会被悄悄当作不存在。
+/// The memory scan includes a single page along with a sentinel mechanism. No full historical index is created; exception-related entries are not considered to exist at all.
 /// @author kongweiguang
 fn read_archive_page(
     path: &Path,
@@ -450,7 +455,7 @@ fn read_archive_page(
                 }
                 let name = entry.file_name();
                 let name = name.to_str().ok_or_else(corrupt)?;
-                // 只识别本仓储的固定随机暂存名，未知目录项仍须报损坏并保留。
+                // It only recognizes the fixed random temporary storage names used in this warehouse. Any unknown directory items must be reported as damaged and retained.
                 if name
                     .strip_prefix(".kr-")
                     .and_then(|nonce| nonce.strip_suffix(".tmp"))
@@ -506,7 +511,7 @@ fn read_archive_page(
     })
 }
 
-/// 取消只在持久化线性化之前生效，已保存冷档不能因 UI 取消而回滚或丢弃。
+/// The cancel operation only takes effect before the persistence linearization. Saved cold saves cannot be rolled back or discarded due to the cancel operation in the UI.
 /// @author kongweiguang
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
@@ -516,12 +521,12 @@ fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     }
 }
 
-/// 迁移预检复用同一解析器；只校验当前格式，不从旧 PID、lease 或临时文件猜测任务。
+/// Migrate data using the same parser. Only the current format is verified; no attempts are made to infer tasks from old PIDs, leases, or temporary files.
 pub fn validate_transfer_recovery_document(source: &str) -> AppResult<()> {
     decode_records(source).map(|_| ())
 }
 
-/// 损坏、未来版本及过大数据一律阻止写入，不能回退为空仓储。
+/// Damage, future versions, and excessive data will all be prevented from being written. It cannot be set back to an empty storage.
 fn decode_records(source: &str) -> AppResult<Vec<TransferRecoveryRecord>> {
     if source.len() as u64 > MAX_DOCUMENT_BYTES {
         return Err(corrupt());
@@ -549,7 +554,7 @@ fn decode_records(source: &str) -> AppResult<Vec<TransferRecoveryRecord>> {
         .collect()
 }
 
-/// 目标必须是普通文件；符号链接或目录不作为可信恢复源，也不被后续原子替换覆盖。
+/// The target must be an ordinary file; symbolic links or directories are not considered reliable recovery sources, and will not be overwritten by subsequent atomic replacements.
 fn read_records(path: &Path) -> AppResult<Vec<TransferRecoveryRecord>> {
     match fs::symlink_metadata(path) {
         Ok(metadata)
@@ -563,7 +568,7 @@ fn read_records(path: &Path) -> AppResult<Vec<TransferRecoveryRecord>> {
     decode_records(&fs::read_to_string(path).map_err(io_error)?)
 }
 
-/// 写入前先校验全部事实，使用随机短暂存名和现有原子提交；未知结果保留证据不重放。
+/// Before writing, verify all facts thoroughly. Use random, temporary names for storage, and utilize existing atomic commits. Any unknown results should be recorded as evidence to prevent replay attacks.
 /// @author kongweiguang
 fn write_records(
     path: &Path,
@@ -573,8 +578,10 @@ fn write_records(
     write_document(path, records, cancellation, false)
 }
 
-/// active 可原子替换，冷档只能排他新建；两者复用同一耐久提交及未知回执分类。
-/// 未知结果保留原始系统原因，同时保持公开文案和暂存证据不变。
+/// The "active" status allows for atomic replacements, while the "cold storage" mode only permits
+/// exclusive new creations. Both modes use the same durability requirements and unknown response
+/// categories. For cases with unknown results, the original system reasons are retained, while the
+/// public documentation and temporary evidence remain unchanged.
 /// @author kongweiguang
 fn write_document(
     path: &Path,
@@ -663,8 +670,11 @@ fn write_document(
     }
 }
 
-/// 恢复事实只允许原请求范围内的实际目标；继任任务可保留旧 owner，但必须匹配原暂存命名和 token。
-/// 流式传输的部分断点可尚无完整摘要，已确认前缀仍须有效；已有完整摘要不能接受畸形值。
+/// Only those actual targets within the original request range can be restored. Successive tasks
+/// can retain the old owner, but the temporary storage name and token must still match those of the
+/// original request. For streaming scenarios, some breakpoints may not have complete summaries;
+/// however, the confirmed prefixes must remain valid. Those with complete summaries cannot accept
+/// invalid values.
 /// @author kongweiguang
 fn validate_record(record: &TransferRecoveryRecord) -> AppResult<()> {
     if record.drag_staging && !matches!(&record.request.destination, FileEndpoint::Local { .. }) {
@@ -744,7 +754,7 @@ fn validate_record(record: &TransferRecoveryRecord) -> AppResult<()> {
     Ok(())
 }
 
-/// 冲突改名只允许在原目标同目录内选名，覆盖和跳过不能借恢复记录改换目标。
+/// Conflicting name changes only allow selecting a name within the same directory as the original target. Overwriting or skipping this process will prevent any recovery of the original target.
 /// @author kongweiguang
 fn permitted_root_destination(request: &TransferRequest, actual: &FileEndpoint) -> bool {
     if request.conflict_policy == ConflictPolicy::Rename {
@@ -754,7 +764,7 @@ fn permitted_root_destination(request: &TransferRequest, actual: &FileEndpoint) 
     }
 }
 
-/// 目录合并可登记根下子项，文件传输则只接受固定实际目标；不依赖文件存在或跟随链接。
+/// Directory merging allows for the registration of sub-items under the root directory. File transfer, however, only accepts a fixed target location; it does not depend on the existence of files or follows any links.
 /// @author kongweiguang
 fn permitted_owned_destination(record: &TransferRecoveryRecord, actual: &FileEndpoint) -> bool {
     let Some(root) = record.actual_destination.as_ref() else {
@@ -764,7 +774,7 @@ fn permitted_owned_destination(record: &TransferRecoveryRecord, actual: &FileEnd
         || (record.request.kind == TransferKind::Directory && endpoint_is_descendant(root, actual))
 }
 
-/// 比较纯路径组件而不是字符串前缀，拒绝目录名相似和含父级跳转的伪后代。
+/// Prefer using pure path components rather than string prefixes. Discourage the use of directory names that are similar to each other, as well as those that involve parent-level redirects.
 /// @author kongweiguang
 fn endpoint_is_descendant(root: &FileEndpoint, candidate: &FileEndpoint) -> bool {
     if !root.same_filesystem(candidate) {
@@ -807,7 +817,7 @@ fn endpoint_is_descendant(root: &FileEndpoint, candidate: &FileEndpoint) -> bool
     }
 }
 
-/// 根暂存名绑定原 owner；目录子项使用短随机名，其真实 owner 仍由 token/marker 核验而非当前任务 ID 推测。
+/// The root storage name is bound to the original owner. Directory items use short, random names, but their actual owners are still determined by tokens/markers, rather than being inferred from the current task ID.
 /// @author kongweiguang
 fn staging_name_matches(endpoint: &FileEndpoint, owner: &TransferId, allow_child: bool) -> bool {
     let name = match endpoint {
@@ -842,7 +852,7 @@ fn staging_name_matches(endpoint: &FileEndpoint, owner: &TransferId, allow_child
 }
 
 impl StoredRecord {
-    /// 存储 DTO 只映射非秘密业务事实，不把后端或运行时类型泄露进格式。
+    /// The storage DTO only maps non-secret business facts, without revealing any information about backend or runtime types during the formatting process.
     fn from_record(record: &TransferRecoveryRecord) -> Self {
         Self {
             id: record.id.clone(),
@@ -888,7 +898,7 @@ impl StoredRecord {
         }
     }
 
-    /// 未知枚举不默认解释为安全状态，避免未来格式被旧应用盲目覆盖。
+    /// The unknown enumeration is not interpreted as a security status by default. This helps prevent future formats from being accidentally overwritten by older applications.
     fn into_record(self) -> AppResult<TransferRecoveryRecord> {
         Ok(TransferRecoveryRecord {
             id: self.id,
@@ -938,7 +948,7 @@ impl StoredRecord {
 }
 
 impl StoredOrigin {
-    /// 显式映射来源，避免让应用枚举的内部表示隐式成为持久化契约。
+    /// Explicitly map the source to avoid making the internal representation of the application enumeration implicit in the persistent contract.
     ///
     /// @author kongweiguang
     fn from_origin(origin: &TransferOrigin) -> Self {
@@ -956,7 +966,7 @@ impl StoredOrigin {
         }
     }
 
-    /// 严格反序列化稳定身份，禁止按端点或主机猜测来源。
+    /// Strictly prevents deserialization of stable identities. It is forbidden to guess the source based on endpoints or hosts.
     ///
     /// @author kongweiguang
     fn into_origin(self) -> TransferOrigin {
@@ -969,7 +979,7 @@ impl StoredOrigin {
     }
 }
 
-/// 普通记录继续使用旧格式，不为非拖出传输写入新增字段。
+/// Regular records will continue to use the old format. No new fields will be added for transactions that are not intended to be transferred out of the system.
 ///
 /// @author kongweiguang
 fn is_false(value: &bool) -> bool {
@@ -977,7 +987,7 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl StoredEndpoint {
-    /// 路径按原协议编码，远端 POSIX 路径不套用宿主 Windows 路径规范。
+    /// The path is encoded according to the original protocol. The remote POSIX path does not follow the host Windows path specification.
     fn from_endpoint(endpoint: &FileEndpoint) -> Self {
         match endpoint {
             FileEndpoint::Local { path } => Self::Local { path: path.clone() },
@@ -999,7 +1009,7 @@ impl StoredEndpoint {
         }
     }
 
-    /// 反序列化重做路径不变量校验，但不会连接主机或检查目标存在性。
+    /// The deserialization process includes verification of the reredo path’s immutability. However, no connection to the host is established, and the existence of the target is not checked.
     fn into_endpoint(self) -> AppResult<FileEndpoint> {
         Ok(match self {
             Self::Local { path } if path.as_os_str().is_empty() => return Err(corrupt()),
@@ -1028,7 +1038,7 @@ impl StoredEndpoint {
 }
 
 impl StoredCheckpoint {
-    /// 检查点保留原 stage owner 和 token，重启不生成新所有者冒认旧暂存。
+    /// Checkpoints retain the original stage owner and token. When restarted, no new owner is created; instead, the old checkpoint is used instead.
     fn from_checkpoint(value: &TransferCheckpoint) -> Self {
         Self {
             source_size: value.source_revision.size,
@@ -1044,7 +1054,7 @@ impl StoredCheckpoint {
         }
     }
 
-    /// 所有 stage 和实际目标均从持久材料还原，不从最终文件名推断临时文件位置。
+    /// All stages and actual targets are restored from persistent materials, rather than inferring the location of temporary files based on the final file names.
     fn into_checkpoint(self) -> AppResult<TransferCheckpoint> {
         Ok(TransferCheckpoint {
             source_revision: FileRevision {
@@ -1064,7 +1074,7 @@ impl StoredCheckpoint {
 }
 
 impl StoredStagingOwnership {
-    /// 创建意图独立于可信字节断点，崩溃发生在首块写入前也能定位随机暂存及原 owner。
+    /// The creation intent is independent of the trusted byte breakpoints. Crashes can be detected even before the first block is written, allowing for the identification of random caches and the original owner of the data.
     fn from_ownership(ownership: &TransferStagingOwnership) -> Self {
         Self {
             staging_destination: StoredEndpoint::from_endpoint(&ownership.staging_destination),
@@ -1074,7 +1084,7 @@ impl StoredStagingOwnership {
         }
     }
 
-    /// 还原只表示登记过的清理责任，不证明 marker 或数据对象确已创建。
+    /// Restoring only represents registered cleanup responsibility; it does not prove the marker or data object was actually created.
     fn into_ownership(self) -> AppResult<TransferStagingOwnership> {
         Ok(TransferStagingOwnership {
             staging_destination: self.staging_destination.into_endpoint()?,
@@ -1085,7 +1095,7 @@ impl StoredStagingOwnership {
     }
 }
 
-/// 随机暂存必须是同目录对象，不能利用恢复文件把清理所有权扩展到其它目录或文件系统。
+/// The randomly stored objects must be from the same directory. It is not allowed to use recovery files to extend the ownership of these objects to other directories or file systems.
 fn same_parent_directory(left: &FileEndpoint, right: &FileEndpoint) -> bool {
     if !left.same_filesystem(right) {
         return false;
@@ -1101,7 +1111,7 @@ fn same_parent_directory(left: &FileEndpoint, right: &FileEndpoint) -> bool {
     }
 }
 
-/// marker token 保持与队列及执行器一致的固定小写十六进制，不接收任意路径或文本。
+/// The marker token should be in lowercase hexadecimal format, and must match the format used by the queue and executor. No arbitrary paths or text should be used as the marker token.
 fn valid_staging_token(token: &str) -> bool {
     token.len() == 32
         && token
@@ -1109,12 +1119,12 @@ fn valid_staging_token(token: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// 对外仅给出固定数据集名称，不把敏感目录或 JSON 正文放入错误摘要。
+/// Only the name of the dataset is provided; sensitive directories or the actual JSON content are not included in the error description.
 fn corrupt() -> AppError {
     AppError::configuration_corrupt("传输恢复材料")
 }
 
-/// IO 原因交给结构化诊断，界面使用脱敏业务提示。
+/// IO-related issues are handled through structured diagnostics. For interfaces involving sensitive data, masking services are used to protect user information.
 fn io_error(error: io::Error) -> AppError {
     AppError::infrastructure_with_source("传输恢复材料读写失败", error)
 }

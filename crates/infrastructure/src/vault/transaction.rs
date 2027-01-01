@@ -1,4 +1,4 @@
-//! vault/key 配对文件的可恢复写事务。
+//! Resumable write operations for vault/key pairing files.
 //!
 //! @author kongweiguang
 
@@ -23,28 +23,28 @@ pub(super) const VAULT_RELATIVE_PATH: &str = "secrets/vault.toml";
 const JOURNAL_RELATIVE_PATH: &str = "secrets/.vault-transaction";
 const ACTIVE_JOURNAL_NAME: &str = "active";
 
-/// 同一次变更中可分别更新 key 或 vault；journal 始终备份和恢复完整 pair。
+/// During this same change process, either the key or the vault can be updated separately. The journal is always backed up and restored as a complete pair.
 pub(super) struct PairUpdate<'a> {
     pub key: Option<&'a [u8]>,
     pub vault: Option<&'a [u8]>,
 }
 
-/// 保留 key、vault 各自可缺失且独立零化的读取结果形状，不合并其生命周期。
+/// It retains the read results of both “key” and “vault” elements, allowing them to exist independently without merging their lifecycle processes.
 ///
 /// @author kongweiguang
 type OptionalVaultFilePair = (Option<Zeroizing<Vec<u8>>>, Option<Zeroizing<Vec<u8>>>);
 
-/// 返回由 root 约束的 vault 文件绝对路径。
+/// Returns the absolute path to the vault file, which is controlled by the root account.
 pub(super) fn key_path(storage: &StorageCoordinator) -> PathBuf {
     storage.root().join(KEY_RELATIVE_PATH)
 }
 
-/// 返回同步允许的加密 vault 文件绝对路径。
+/// Returns the absolute path to the encrypted vault file where synchronization is allowed.
 pub(super) fn vault_path(storage: &StorageCoordinator) -> PathBuf {
     storage.root().join(VAULT_RELATIVE_PATH)
 }
 
-/// 在调用方持有共享 coordinator lock 时检查路径并读取可选的常规文件。
+/// Check the path and read any optional regular files when the caller holds the shared coordinator lock.
 pub(super) fn read_optional(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, VaultError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
@@ -58,8 +58,10 @@ pub(super) fn read_optional(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, V
     }
 }
 
-/// 读取 key/vault 时统一拒绝半成对状态，确保缺 key 的密文不会被默认值覆盖。
-/// 返回类型别名只收敛签名复杂度，不改变 key/vault 顺序或各自的零化边界。
+/// When reading keys/vaults, devices uniformly reject entries that are in a half-paired state. This
+/// ensures that ciphertexts without corresponding keys will not be overwritten by default values.
+/// The return type aliases only reduce the complexity of signatures, without affecting the order of
+/// keys/vaults or their zeroing boundaries.
 ///
 /// @author kongweiguang
 pub(super) fn read_pair(storage: &StorageCoordinator) -> Result<OptionalVaultFilePair, VaultError> {
@@ -69,8 +71,10 @@ pub(super) fn read_pair(storage: &StorageCoordinator) -> Result<OptionalVaultFil
     Ok((key, vault))
 }
 
-/// 启动诊断只读检查 pair；不存在的 secrets 目录保持不存在，避免 readiness 查询写用户目录。
-/// 与写路径共享 pair 类型，但该分支不创建目录、不恢复事务或改动凭据文件。
+/// Start the diagnostic read-only check for the pair. The non-existent secrets directory is left
+/// unchanged, to avoid affecting the readiness checks related to the user directory. The pair type
+/// is shared with the write path, but this branch does not create directories, restore
+/// transactions, or modify credential files.
 ///
 /// @author kongweiguang
 pub(super) fn read_pair_readonly(
@@ -93,7 +97,7 @@ pub(super) fn read_pair_readonly(
     ))
 }
 
-/// 使用 journal 在两个文件之间建立 crash-recoverable commit point。
+/// Use the “journal” to create a crash-recoverable commit point between the two files.
 pub(super) fn commit_pair_updates(
     storage: &StorageCoordinator,
     update: PairUpdate<'_>,
@@ -149,7 +153,7 @@ pub(super) fn commit_pair_updates(
         };
     }
 
-    // journal 从 active 原子转为 committed 后，新 pair 才成为可见的完整提交。
+    // Only after the journal has been changed from “active” to “committed”, does the new pair become visible as a complete submission.
     let committed = journal_root.join(format!("committed-{token}"));
     if let Err(error) = fs::rename(&active, &committed) {
         return match recover_active(storage) {
@@ -163,13 +167,13 @@ pub(super) fn commit_pair_updates(
         return Err(VaultError::CommitOutcomeUnknown(Box::new(error)));
     }
     if remove_tree_if_present(&committed).is_err() {
-        // 目录项已同步，业务修改已耐久提交；保留标记供下次恢复清理，不误报为失败。
+        // Directory entries have been synchronized, and any changes to the data have been successfully committed. The markers are retained for future cleanup purposes, to avoid false failures.
         warn!("vault transaction cleanup pending after durable commit");
     }
     Ok(())
 }
 
-/// 恢复未完成的旧 pair，并清理已提交或尚未进入 commit point 的 staging 目录。
+/// Restore the unfinished old pairs, and clean up the staging directory that has already been committed or not yet reached the commit point.
 pub(super) fn recover_pending(storage: &StorageCoordinator) -> Result<(), VaultError> {
     match fs::symlink_metadata(storage.root().join("secrets")) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -194,7 +198,7 @@ pub(super) fn recover_pending(storage: &StorageCoordinator) -> Result<(), VaultE
     Ok(())
 }
 
-/// 把 key TOML 原子导出到用户选定的外部路径，并要求覆盖意图由调用方明确传入。
+/// Export the TOML key to the specified external path. It is important to note that the destination path must be explicitly provided by the caller.
 pub(super) fn export_key_file(
     destination: &Path,
     bytes: &[u8],
@@ -255,7 +259,7 @@ pub(super) fn export_key_file(
     commit_result
 }
 
-/// 在同步端持有整段存储锁前先完成 vault 恢复，避免上传或下载到 key/vault 中间态。
+/// Before holding the entire storage lock on the synchronization side, it is necessary to complete the recovery of the vault. This prevents any intermediate states during the upload or download process involving the key/vault.
 pub fn lock_for_sync(
     storage: &StorageCoordinator,
 ) -> Result<crate::storage::StorageLock<'_>, VaultError> {
@@ -264,7 +268,7 @@ pub fn lock_for_sync(
     Ok(guard)
 }
 
-/// 对一份 legacy key/vault 文件创建不覆盖的 .bak 时间戳备份。
+/// Create a backup file with a.bak extension for the legacy key/vault configuration. This backup will not overwrite any existing files.
 pub(super) fn create_legacy_backup(
     storage: &StorageCoordinator,
     source_path: &Path,
@@ -280,7 +284,7 @@ pub(super) fn create_legacy_backup(
     Ok(backup)
 }
 
-/// 若 active journal 存在则按完整 pair 回滚；重复恢复可以安全重试。
+/// If the active journal exists, it will be rolled back as a complete pair. Repeated recoveries can be safely retried.
 fn recover_active(storage: &StorageCoordinator) -> Result<(), VaultError> {
     let journal_root = storage.root().join(JOURNAL_RELATIVE_PATH);
     let active = journal_root.join(ACTIVE_JOURNAL_NAME);
@@ -313,7 +317,7 @@ fn recover_active(storage: &StorageCoordinator) -> Result<(), VaultError> {
     Ok(())
 }
 
-/// pair 已被回滚到旧值后，统一报告业务变更确定没有提交。
+/// After the pair was rolled back to its old value, it was reported that no business changes were committed.
 fn as_not_committed(error: VaultError) -> VaultError {
     match error {
         VaultError::CommitNotCommitted(source) | VaultError::CommitOutcomeUnknown(source) => {
@@ -323,7 +327,7 @@ fn as_not_committed(error: VaultError) -> VaultError {
     }
 }
 
-/// 将备份原子还原，或删除原本不存在的新文件；操作可重复执行。
+/// Restore the backup atoms, or delete those new files that actually did not exist in the beginning. This operation can be repeated as needed.
 fn restore_target(
     storage: &StorageCoordinator,
     backup: &Path,
@@ -338,7 +342,7 @@ fn restore_target(
     }
 }
 
-/// 创建私有 staging 文件并通过共享存储原子 primitive 替换目标。
+/// Create a private staging folder and replace the original target with the new folder using the Shared Storage atomic primitive.
 fn atomic_write(
     storage: &StorageCoordinator,
     target: &Path,
@@ -374,7 +378,7 @@ fn atomic_write(
     result.and(cleanup)
 }
 
-/// 不覆盖已存在的备份名，并保持 Unix key/ciphertext 文件只对当前用户可读。
+/// Do not overwrite existing backup files. Also, ensure that the Unix key/ciphertext files are only readable to the current user.
 fn atomic_create(
     storage: &StorageCoordinator,
     target: &Path,
@@ -404,7 +408,7 @@ fn atomic_create(
     result.and(cleanup)
 }
 
-/// 使用 create_new 防止 staging/backup 被并发覆盖，并在写入后 flush 到磁盘。
+/// Use create_new to prevent the staging/backup data from being overwritten concurrently. After writing the data, it should be flushed to the disk.
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -416,7 +420,7 @@ fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
     Ok(())
 }
 
-/// 确保 secrets 目录不可由其它本机用户枚举，并拒绝 symlink 目录替换。
+/// Ensure that the secrets directory cannot be enumerated by other local users, and prevent the use of symbolic links to replace the original directory.
 fn ensure_secrets_dir(root: &Path) -> Result<(), VaultError> {
     let secrets = root.join("secrets");
     match fs::symlink_metadata(&secrets) {
@@ -434,7 +438,7 @@ fn ensure_secrets_dir(root: &Path) -> Result<(), VaultError> {
     Ok(())
 }
 
-/// 创建 journal 子目录并拒绝将本地 recovery 状态重定向到外部路径。
+/// Create a journal subdirectory, and prevent the local recovery status from being redirected to an external path.
 fn ensure_directory(path: &Path) -> Result<(), VaultError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
@@ -448,7 +452,7 @@ fn ensure_directory(path: &Path) -> Result<(), VaultError> {
     }
 }
 
-/// 删除恢复后已无用的事务目录，不跟随目录 symlink。
+/// Deletes the transaction log that is no longer needed. This does not affect any symbolic links to the directory.
 fn remove_tree_if_present(path: &Path) -> Result<(), VaultError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
@@ -461,7 +465,7 @@ fn remove_tree_if_present(path: &Path) -> Result<(), VaultError> {
     }
 }
 
-/// 删除原本不存在的文件回滚产物；symlink 不会被跟随或误当成常规文件。
+/// Delete the rollback artifacts of files that never existed; symlinks will not be followed or mistaken for regular files.
 fn remove_file_if_present(path: &Path) -> Result<(), VaultError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
@@ -473,7 +477,7 @@ fn remove_file_if_present(path: &Path) -> Result<(), VaultError> {
     }
 }
 
-/// 对旧目标文件先收紧 Unix 权限，确保原子替换失败也不会继续暴露旧 key。
+/// First, tighten the Unix permissions on the old target files. This ensures that even if the atomic replacement fails, the old keys will not be exposed anymore.
 fn ensure_private_existing_file(path: &Path) -> Result<(), VaultError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
@@ -485,13 +489,13 @@ fn ensure_private_existing_file(path: &Path) -> Result<(), VaultError> {
     }
 }
 
-/// 创建用户私有目录；Windows 使用用户配置目录继承 ACL，Unix 显式设 0700。
+/// Create a private directory for the user. In Windows, the directory inherits the ACL settings configured for the user. In Unix systems, the permissions are explicitly set to 0700.
 fn create_private_directory(path: &Path) -> Result<(), VaultError> {
     fs::create_dir(path)?;
     set_private_directory_permissions(path)
 }
 
-/// 同步目录项提交，令 journal 建立和清理顺序具备崩溃恢复边界。
+/// Synchronize the submission of directory items, ensuring that the creation and cleanup operations of the journal are performed in a consistent manner, thereby providing a reliable crash recovery mechanism.
 fn sync_directory(path: &Path) -> Result<(), VaultError> {
     #[cfg(unix)]
     std::fs::File::open(path)?
@@ -502,7 +506,7 @@ fn sync_directory(path: &Path) -> Result<(), VaultError> {
     Ok(())
 }
 
-/// 在支持的平台上为新 staging 文件设置 owner-only 权限。
+/// Set the "owner-only" permissions for the new staging files on the supported platforms.
 pub(super) fn set_private_creation_mode(options: &mut OpenOptions) {
     #[cfg(unix)]
     {
@@ -513,7 +517,7 @@ pub(super) fn set_private_creation_mode(options: &mut OpenOptions) {
     let _ = options;
 }
 
-/// Unix secrets 目录限制为 owner-only；Windows 显式设置当前用户的可继承 ACL。
+/// The Unix secrets directory is restricted to owners only; in Windows, the current user’s inheritable ACL is explicitly defined.
 pub(super) fn set_private_directory_permissions(path: &Path) -> Result<(), VaultError> {
     #[cfg(unix)]
     {
@@ -527,7 +531,7 @@ pub(super) fn set_private_directory_permissions(path: &Path) -> Result<(), Vault
     Ok(())
 }
 
-/// Unix vault/key 文件只允许 owner 读写；Windows 显式限制当前用户的访问权限。
+/// Unix vault/key files allow only the owner to read and write them; Windows explicitly restricts the access rights of the current user.
 pub(super) fn set_private_file_permissions(path: &Path) -> Result<(), VaultError> {
     #[cfg(unix)]
     {
@@ -541,7 +545,7 @@ pub(super) fn set_private_file_permissions(path: &Path) -> Result<(), VaultError
     Ok(())
 }
 
-/// 递归收紧 secrets 中旧 key、vault、备份及 journal 文件的访问权限。
+/// Recursively revokes access to old keys, vaults, backups, and journal files within the secrets directory.
 fn secure_existing_tree(directory: &Path) -> Result<(), VaultError> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;
@@ -562,7 +566,7 @@ fn secure_existing_tree(directory: &Path) -> Result<(), VaultError> {
     Ok(())
 }
 
-/// 在 Windows 上把 DACL 限定为当前用户 SID；规范化路径以支持相对路径及长路径。
+/// On Windows, define the DACL using the current user’s SID. Normalize the path to support relative and long paths.
 #[cfg(windows)]
 fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultError> {
     use std::{
@@ -588,24 +592,24 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
     };
 
     const MAX_TOKEN_USER_BYTES: u32 = 4096;
-    // 编译期保证 Vec<u64> 缓冲区满足 TOKEN_USER 的对齐要求。
+    // The compilation process ensures that the Vec<u64> buffer meets the alignment requirements specified in TOKEN_USER.
     const {
         assert!(align_of::<TOKEN_USER>() <= align_of::<u64>());
     }
 
     struct AclHandle(*mut windows_sys::Win32::Security::ACL);
     impl Drop for AclHandle {
-        /// 释放 SetEntriesInAclW 通过 LocalAlloc 分配的 ACL 缓冲区。
+        /// Release the ACL buffer allocated through LocalAlloc, used for storing SetEntriesInAclW.
         fn drop(&mut self) {
             if !self.0.is_null() {
-                // SAFETY: self.0 由 SetEntriesInAclW 成功返回并由本守卫独占持有。
+                // SECURITY: value self.0 is successfully returned by SetEntriesInAclW, and is held exclusively by this guardian.
                 unsafe { LocalFree(self.0.cast()) };
             }
         }
     }
 
     let mut raw_token = ptr::null_mut();
-    // SAFETY: GetCurrentProcess 返回当前进程伪句柄，raw_token 指向有效可写输出槽位。
+    // SAFETY: GetCurrentProcess returns the handle of the current process, and raw_token points to a valid, writable output slot.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw_token) } == 0 {
         return Err(VaultError::from(std::io::Error::last_os_error()));
     }
@@ -614,10 +618,10 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
             "OpenProcessToken returned null handle",
         )));
     }
-    // SAFETY: raw_token 由 OpenProcessToken 成功返回且非空，由 OwnedHandle 独占接管释放。
+    // SAFETY: raw_token was returned non-null by a successful OpenProcessToken and is exclusively owned and released by OwnedHandle.<CR>
     let token = unsafe { OwnedHandle::from_raw_handle(raw_token) };
     let mut required = 0_u32;
-    // SAFETY: 空缓冲区与 0 长度用于探测 TokenUser 所需字节数。
+    // SECURITY: Empty buffer areas and lengths of 0 bytes are used to determine the number of bytes required by TokenUser.
     let probe_ok = unsafe {
         GetTokenInformation(
             token.as_raw_handle(),
@@ -643,7 +647,7 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
         )));
     }
     let mut token_user_storage = vec![0_u64; (required as usize).div_ceil(size_of::<u64>())];
-    // SAFETY: token_user_storage 的可写字节容量至少为 required，且满足 TOKEN_USER 对齐。
+    // SAFETY: token_user_storage has at least `required` writable bytes and satisfies TOKEN_USER alignment.<CR>
     if unsafe {
         GetTokenInformation(
             token.as_raw_handle(),
@@ -662,7 +666,7 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
             "truncated TokenUser response",
         )));
     }
-    // SAFETY: 上方已通过编译期对齐断言及运行时字节下界校验，且 Win32 已初始化 TOKEN_USER。
+    // SAFETY: The assertion above has been aligned with the compilation period assertion and the runtime byte lower bound verification. Additionally, Win32 has initialized TOKEN_USER.
     let token_user = unsafe { &*token_user_storage.as_ptr().cast::<TOKEN_USER>() };
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: 0x001F_01FF,
@@ -681,7 +685,7 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
         },
     };
     let mut acl = ptr::null_mut();
-    // SAFETY: entry 指向有效的当前用户 SID（存活于 token_user_storage），acl 为可写输出槽。
+    // SAFETY: entry points to a valid current-user SID (living in token_user_storage), and acl is a writable output slot.<CR>
     let status = unsafe { SetEntriesInAclW(1, &entry, ptr::null(), &mut acl) };
     if status != ERROR_SUCCESS {
         return Err(VaultError::from(std::io::Error::from_raw_os_error(
@@ -694,15 +698,16 @@ fn set_windows_private_acl(path: &Path, is_directory: bool) -> Result<(), VaultE
         )));
     }
     let _acl = AclHandle(acl);
-    // SetNamedSecurityInfoW 不会像 Rust 文件 API 一样自动处理超长相对路径。
-    // Windows canonicalize 返回带扩展前缀的已存在路径，避免回退到不安全的宽松 ACL。
+    // The SetNamedSecurityInfoW function does not automatically handle extremely long relative
+    // paths, unlike the Rust file API. Windows canonicalizes existing paths with extended prefixes,
+    // preventing fallback to insecure, loose ACLs.
     let canonical_path = fs::canonicalize(path)?;
     let path = canonical_path
         .as_os_str()
         .encode_wide()
         .chain(Some(0))
         .collect::<Vec<_>>();
-    // SAFETY: path 为以 NUL 结尾的规范化 UTF-16 路径，acl 在 _acl 存活期间有效。
+    // SECURITY: The path is a normalized UTF-16 path that ends with NUL. The ACL is valid during the period when _acl exists.
     let status = unsafe {
         SetNamedSecurityInfoW(
             path.as_ptr(),

@@ -1,4 +1,4 @@
-//! Tokio serial transport 与串口设备目录适配器。
+//! Tokio Serial Transport and Serial Device Directory Adapter.
 //!
 //! @author kongweiguang
 
@@ -44,12 +44,12 @@ use tokio_serial::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// 按字节而非 Unicode 字符解析，确保非法字符和未配对半字节不会被静默跳过。
+/// Parses data by byte rather than Unicode characters. This ensures that invalid characters and unpaired half-bytes are silently skipped over.
 pub fn parse_hex_payload(input: &str) -> AppResult<Vec<u8>> {
     parse_hex_payload_bounded(input, usize::MAX)
 }
 
-/// 发送入口在解析时施加字节上限，不限制分隔符数量，也不先分配超额结果。
+/// The sending interface imposes a maximum number of bytes during parsing. The number of separators is not limited, and no excess resources are allocated for handling such cases.
 fn parse_hex_payload_bounded(input: &str, limit: usize) -> AppResult<Vec<u8>> {
     let mut result = Vec::new();
     for token in input
@@ -81,7 +81,7 @@ fn parse_hex_payload_bounded(input: &str, limit: usize) -> AppResult<Vec<u8>> {
     Ok(result)
 }
 
-/// 仅接受 ASCII 十六进制数字，避免区域设置改变串口数据的解释。
+/// Only ASCII hexadecimal numbers are accepted. This helps prevent misinterpretation of serial data due to differences in regional settings.
 fn hex_digit(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -91,7 +91,7 @@ fn hex_digit(byte: u8) -> Option<u8> {
     }
 }
 
-/// 固定对齐十六进制列并转义不可打印字节，终端可直接消费每行的 CRLF。
+/// The hexadecimal columns are aligned precisely, and any non-printable bytes are escaped. The terminal can directly process each line as CRLF-separated data.
 pub fn format_hex_dump(bytes: &[u8], timestamp: Option<&str>) -> Vec<u8> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut result = Vec::new();
@@ -126,12 +126,12 @@ pub fn format_hex_dump(bytes: &[u8], timestamp: Option<&str>) -> Vec<u8> {
     result
 }
 
-/// 把 CRLF 作为一个换行，其余 CR 或 LF 各自转换一次，供完整输入片段复用。
+/// Treat CRLF as a line break. All other CR or LF characters should be converted separately, so that the complete input segment can be reused.
 pub fn apply_line_ending(bytes: &[u8], ending: SerialLineEnding) -> Vec<u8> {
     normalize_line_endings(bytes, ending, &mut false)
 }
 
-/// 以 LF 作为终端换行边界；CR 是光标回车，因此跨片 CRLF 不会插入额外前缀。
+/// Using LF as the terminal newline delimiter; CR is used for cursor movement. Therefore, CRLF delimiters between files do not require any additional prefixes.
 pub fn prepend_line_timestamps(bytes: &[u8], at_line_start: &mut bool, timestamp: &str) -> Vec<u8> {
     let mut result = Vec::new();
     for &byte in bytes {
@@ -149,7 +149,7 @@ pub fn prepend_line_timestamps(bytes: &[u8], at_line_start: &mut bool, timestamp
     result
 }
 
-/// 保留跨片 CR 状态，既能立即发送单独回车，也不会把后续 LF 再转换一次。
+/// Keeping the cross-sheet CR state allows for immediate sending of individual responses, without the need to re-convert any subsequent LF messages.
 fn normalize_line_endings(
     bytes: &[u8],
     ending: SerialLineEnding,
@@ -177,14 +177,14 @@ fn normalize_line_endings(
     result
 }
 
-/// DTR/RTS 没有可移植的输出状态读取接口；None 表示本会话尚未成功设置该线路。
+/// DTR/RTS does not have a portable interface for reading output status; "None" indicates that this session has not successfully set up the line yet.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SerialLineControlState {
     pub dtr: Option<bool>,
     pub rts: Option<bool>,
 }
 
-/// 一个设备实例的独立标识和命令入口；它不等同于应用层 SessionId。
+/// It is a unique identifier for a device instance, as well as an entry point for commands. It is not equivalent to the SessionId at the application layer.
 #[derive(Clone)]
 pub struct SerialSessionControlHandle {
     id: Uuid,
@@ -199,32 +199,32 @@ pub struct SerialSessionControlHandle {
 }
 
 impl SerialSessionControlHandle {
-    /// 使用独立 UUID 区分重连或同一设备的不同 transport 实例。
+    /// Use a unique UUID to distinguish between reconnections or different transport instances of the same device.
     pub fn id(&self) -> Uuid {
         self.id
     }
 
-    /// 返回原始设备名，方便装配方关联对应的连接目标。
+    /// Returns the original device name, which facilitates the installation of connections associated with the formula.
     pub fn device(&self) -> &str {
         &self.device
     }
 
-    /// 设置会即时通知 actor；首次显式设置才启用换行转换，以维持默认原样透传。
+    /// The setting will be notified to the actor immediately. Only when explicitly set for the first time will the line break conversion be enabled to maintain the default pass through state.
     pub fn set_display_options(&self, options: SerialDisplayOptions) -> AppResult<()> {
         self.update_display(options, true)
     }
 
-    /// 恢复会话启动时的所有默认值和原样行尾，使调试模式可完整退出。
+    /// Restore all default values and the original row endings from when the session was initiated, allowing the debugging mode to be fully exited.
     pub fn reset_display_options(&self) -> AppResult<()> {
         self.update_display(SerialDisplayOptions::default(), false)
     }
 
-    /// 领域默认 LF 同时用于初始透传和显式转换，此标记让调用方区分两种生效状态。
+    /// By default, the domain is set to LF, which is used for both pass through and explicit conversion. This flag allows the caller to distinguish between these two states of activation.
     pub fn is_line_ending_normalization_enabled(&self) -> bool {
         self.display.borrow().normalize_lines
     }
 
-    /// 统一检查会话生命周期，防止关闭中的设备再次接受显示设置。
+    /// Unify the inspection of the session lifecycle to prevent devices that are being shut down from accepting display settings again.
     fn update_display(
         &self,
         options: SerialDisplayOptions,
@@ -251,12 +251,12 @@ impl SerialSessionControlHandle {
         Ok(())
     }
 
-    /// 保留调用方所选配置，即使会话刚结束也可读取最后一次生效值。
+    /// Retain the configurations selected by the caller, so that the last valid value can be read even after the session has ended.
     pub fn display_options(&self) -> SerialDisplayOptions {
         self.display.borrow().options.clone()
     }
 
-    /// 等待 actor 在唯一设备 owner 上完成操作；部分成功时已成功线路不会被伪装成回滚。
+    /// Wait for the actor to complete the operation on the unique device owner. If some operations are successful, the successful lines will not be disguised as rollbacks.
     pub async fn set_line_control(
         &self,
         control: SerialLineControl,
@@ -284,13 +284,16 @@ impl SerialSessionControlHandle {
             .map_err(|_| AppError::conflict("串口会话已关闭"))?
     }
 
-    /// 先验证整个输入并限制排队字节，再等待驱动实际写入，避免错误输入部分发送。
-    /// 取消与首次写入尝试并发时结果可能未知，调用方重试前需核对设备；已开始的短写会继续完成。
+    /// First, verify the entire input and limit the number of bytes to be queued. Then, wait for
+    /// the driver to actually write the data, to avoid sending incorrect input parts. The results
+    /// of canceling attempts at the same time as the initial write attempt may be unknown.
+    /// Therefore, the caller must check the device before retrying. Any already started short
+    /// writes will continue to be completed.
     pub async fn send_hex(&self, input: &str) -> AppResult<usize> {
         if self.cancellation.is_cancelled() {
             return Err(AppError::conflict("串口会话已关闭"));
         }
-        // 先预留有限队列槽，再分配解码结果，避免大量并发等待者各自持有满额缓冲。
+        // First, reserve a limited number of queue slots, then allocate the decoding results. This prevents a large number of concurrent processors from having full buffers to store their results.
         let permit = tokio::select! {
             biased;
             _ = self.cancellation.cancelled() => return Err(AppError::conflict("串口会话已关闭")),
@@ -313,7 +316,7 @@ impl SerialSessionControlHandle {
     }
 }
 
-/// 可注入的轻量目录只保存活动 transport，关闭和异常退出均由注册租约移除。
+/// The lightweight directory that can be injected only stores active transports. Transports that are disabled or terminated due to errors will be removed from the registered leases.
 #[derive(Clone, Default)]
 pub struct SerialControlRegistry {
     entries: Arc<StdMutex<BTreeMap<Uuid, SerialSessionControlHandle>>>,
@@ -321,7 +324,7 @@ pub struct SerialControlRegistry {
 }
 
 impl SerialControlRegistry {
-    /// 返回当前活动实例的快照，调用方无需持锁即可访问会话。
+    /// Return the snapshot of the currently active instance. The caller does not need to hold a lock to access the session.
     pub fn sessions(&self) -> Vec<SerialSessionControlHandle> {
         self.entries
             .lock()
@@ -331,7 +334,7 @@ impl SerialControlRegistry {
             .collect()
     }
 
-    /// 按 transport UUID 精确查找，断开后的旧标识不会命中重连实例。
+    /// Search precisely by transport UUID. Old identifiers that have been disconnected will not be matched with reconnection instances.
     pub fn get(&self, id: Uuid) -> Option<SerialSessionControlHandle> {
         self.entries
             .lock()
@@ -340,7 +343,7 @@ impl SerialControlRegistry {
             .cloned()
     }
 
-    /// 会话发布后才关联实际 transport UUID 与应用代次；断开的 actor 不得重新登记。
+    /// The actual transport UUID and application generation are associated only after the session is published. Actors that have been disconnected cannot be re-registered.
     ///
     /// @author kongweiguang
     fn bind(&self, session_id: &SessionId, generation: u64, id: Uuid) {
@@ -358,7 +361,7 @@ impl SerialControlRegistry {
         }
     }
 
-    /// 注册与设备 owner 同寿命的租约，避免取消或 panic 时遗留可操作的旧句柄。
+    /// Register a lease that lasts as long as the device owner’s lifespan, to avoid leaving any operational old handles in case of cancellation or panic.
     fn register(
         &self,
         device: String,
@@ -405,7 +408,7 @@ impl SerialControlRegistry {
     }
 }
 
-/// actor 退出时先禁用旧句柄，再移除目录项，覆盖异常和任务取消路径。
+/// When the actor exits, the old handle is first disabled, then the directory entry is removed, and any exceptions or task cancellation paths are overwritten.
 struct SerialRegistration {
     registry: SerialControlRegistry,
     id: Uuid,
@@ -414,7 +417,7 @@ struct SerialRegistration {
 }
 
 impl Drop for SerialRegistration {
-    /// 租约拥有注销职责，避免任何提前返回或 panic 绕过资源清理。
+    /// The lease agreement includes a mechanism for canceling leases, preventing any premature returns or situations where resources need to be cleaned up in a hurry.
     fn drop(&mut self) {
         self.alive.store(false, Ordering::Release);
         self.registry
@@ -430,9 +433,9 @@ impl Drop for SerialRegistration {
     }
 }
 
-/// 公开应用端口只返回同一会话代次的活动实例，重连后的 UUID 不会被旧调用方取得。
+/// The public application port only returns active instances from the same session generation. The UUID after reconnection will not be obtained by the previous caller.
 impl SerialDebugRegistry for SerialControlRegistry {
-    /// 查找先固定 UUID，再检查句柄存活；任何并发注销都使返回句柄自行拒绝写入。
+    /// First, find the fixed UUID, then check whether the handle is still valid. Any concurrent cancellation will cause the returned handle to refuse writing by itself.
     ///
     /// @author kongweiguang
     fn for_session(
@@ -456,7 +459,7 @@ impl SerialDebugRegistry for SerialControlRegistry {
 
 #[async_trait]
 impl SerialDebugControl for SerialSessionControlHandle {
-    /// 所有字段来自当前 actor 的确认状态；已关闭句柄不能报告可操作快照。
+    /// All fields refer to the confirmation status of the current actor; handles that are closed cannot report operable snapshots.
     ///
     /// @author kongweiguang
     fn snapshot(&self) -> AppResult<SerialDebugSnapshot> {
@@ -474,21 +477,21 @@ impl SerialDebugControl for SerialSessionControlHandle {
         })
     }
 
-    /// 共享显示状态由原 transport 的 watch 通道接收，不能转发给后继串口实例。
+    /// The shared display status is received through the watch channel of the original transport and cannot be forwarded to subsequent serial port instances.
     ///
     /// @author kongweiguang
     fn update_display(&self, options: SerialDisplayOptions) -> AppResult<()> {
         self.set_display_options(options)
     }
 
-    /// 使用原实例的有界队列及设备写入回执。
+    /// Utilize the bounded queues and device write receipts from the original instance.
     ///
     /// @author kongweiguang
     async fn send_hex(&self, text: &str) -> AppResult<usize> {
         SerialSessionControlHandle::send_hex(self, text).await
     }
 
-    /// 失败后仍可通过 snapshot 读取部分成功的线路，避免错误回执伪装成回滚。
+    /// Even after a failure, it is still possible to read some successfully processed routes through snapshots, thereby avoiding errors where error receipts are mistaken for rollbacks.
     ///
     /// @author kongweiguang
     async fn set_line_control(&self, control: SerialLineControl) -> AppResult<SerialDebugSnapshot> {
@@ -497,7 +500,7 @@ impl SerialDebugControl for SerialSessionControlHandle {
     }
 }
 
-/// 显式设置与领域默认值分开记录，兼容默认 LF 和历史原样透传两个约束。
+/// Explicitly setting the values to be recorded separately from the default values in the domain, ensuring compatibility with both default LF and pass through constraints.
 #[derive(Clone, Default)]
 struct DisplayState {
     options: SerialDisplayOptions,
@@ -506,28 +509,28 @@ struct DisplayState {
     line_generation: u64,
 }
 
-/// 数据发送和线路控制分别排队，线路调整不能被设备写入背压卡住。
+/// Data transmission and line control are processed in separate queues. Line adjustments cannot be recorded by devices, resulting in backpressure issues.
 struct SerialLineCommand {
     control: SerialLineControl,
     reply: oneshot::Sender<AppResult<SerialLineControlState>>,
     request_cancel: CancellationToken,
 }
 
-/// 有界队列预留槽后才解码，避免并发请求在队列外无限累积分配。
+/// Decoding is only performed after reserving slots for the bounded queue, thereby preventing concurrent requests from accumulating indefinitely outside the queue.
 struct SerialSendCommand {
     bytes: Vec<u8>,
     reply: oneshot::Sender<AppResult<usize>>,
     request_cancel: CancellationToken,
 }
 
-/// 串口桥接只使用固定容量的 duplex buffer，反向复制会随终端读写速度施加背压。
+/// Serial bridge only uses a fixed-sized duplex buffer. The reverse copying process is affected by the read/write speed of the terminal, resulting in some backpressure.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SerialRuntimeConfig {
     pub channel_buffer_bytes: usize,
 }
 
 impl Default for SerialRuntimeConfig {
-    /// 限制单个串口会话的排队字节数，避免断开或 UI 停顿时无界积压数据。
+    /// Limit the number of bytes queued for a single serial port session, to avoid unbounded data accumulation during disconnections or UI pauses.
     fn default() -> Self {
         Self {
             channel_buffer_bytes: 256 * 1024,
@@ -535,7 +538,7 @@ impl Default for SerialRuntimeConfig {
     }
 }
 
-/// 将领域串口目标的每项线制设置一对一映射到 tokio-serial 设置。
+/// Map each line configuration for the domain serial port targets to corresponding settings in tokio-serial.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct SerialSettings {
     baud_rate: u32,
@@ -546,7 +549,7 @@ struct SerialSettings {
 }
 
 impl SerialSettings {
-    /// 在打开设备前校验目标，避免驱动以隐式默认值修正损坏的旧配置。
+    /// Before turning on the device, verify the target configuration to prevent the driver from attempting to repair corrupted settings using implicit default values.
     fn from_target(target: &SerialSessionTarget) -> AppResult<Self> {
         if target.baud_rate < 300 || target.baud_rate > 4_000_000 {
             return Err(AppError::invalid("串口波特率必须在 300 到 4000000 之间"));
@@ -577,14 +580,14 @@ impl SerialSettings {
     }
 }
 
-/// 创建本地异步串口会话；串口不支持 PTY 窗口尺寸语义。
+/// Create a local asynchronous serial port session; the serial port does not support PTY window size semantics.
 pub struct SerialSessionTransportFactory {
     config: SerialRuntimeConfig,
     registry: SerialControlRegistry,
 }
 
 impl SerialSessionTransportFactory {
-    /// 注入会话缓冲预算，便于平台装配和资源边界测试使用相同实现。
+    /// Inject the session buffer budget to facilitate the use of the same implementation for platform assembly and resource boundary testing.
     pub fn new(config: SerialRuntimeConfig) -> AppResult<Self> {
         if config.channel_buffer_bytes == 0 {
             return Err(AppError::invalid("串口通道缓冲容量必须大于零"));
@@ -595,12 +598,12 @@ impl SerialSessionTransportFactory {
         })
     }
 
-    /// 返回与此工厂共享的活动会话目录，装配方需在把工厂擦除为 trait 前持有它。
+    /// Returns the active session directory shared with this factory. The container must hold this directory until the factory is erased as a trait.
     pub fn registry(&self) -> SerialControlRegistry {
         self.registry.clone()
     }
 
-    /// 注入共享目录，允许组合根和多个工厂使用同一会话查询入口。
+    /// Inject the shared directory, allowing the root and multiple factories to use the same session query entry.
     pub fn with_registry(
         config: SerialRuntimeConfig,
         registry: SerialControlRegistry,
@@ -613,7 +616,7 @@ impl SerialSessionTransportFactory {
 
 #[async_trait]
 impl SessionTransportFactory for SerialSessionTransportFactory {
-    /// 按领域参数打开唯一目标设备；取消只作用于打开阶段，生命周期关闭交由 control 管理。
+    /// Open the unique target device based on the domain parameter; the cancel function only applies during the opening phase, while the lifecycle management is handled by the control system.
     ///
     /// @author kongweiguang
     async fn open(
@@ -643,7 +646,7 @@ impl SessionTransportFactory for SerialSessionTransportFactory {
         let stream = tokio::select! {
             biased;
             _ = cancel.cancelled() => {
-                // Windows CreateFile 和 Unix open 都不可由 Tokio 中止；owner 保留 join handle，接手迟到设备句柄。
+                // Both Windows CreateFile and Unix open operations cannot be aborted by Tokio. The owner retains the join handle, taking over the late-arriving device handle.
                 let cleanup = SerialOpenCleanupOwner::new(open);
                 return Err(SessionTransportOpenError::with_cleanup(
                     AppError::cancelled("串口打开已取消"),
@@ -669,21 +672,21 @@ impl SessionTransportFactory for SerialSessionTransportFactory {
     }
 }
 
-/// 保留不可取消的阻塞设备打开任务，直到迟到的 stream 被关闭或原生 open 返回错误。
+/// Keep the non-cancelable blocking devices open until the delayed stream is closed or a error is returned from the native open operation.
 ///
 /// @author kongweiguang
 pub(crate) struct SerialOpenCleanupOwner {
     state: Mutex<SerialOpenCleanupState>,
 }
 
-/// 在锁内保留未完成的 JoinHandle，超时或等待 future 被取消都不会遗失回收入口。
+/// The unfinished JoinHandle is retained within the lock. It will not be lost if the timeout occurs or when the future is canceled.
 struct SerialOpenCleanupState {
     task: Option<JoinHandle<tokio_serial::Result<SerialStream>>>,
     finished: bool,
 }
 
 impl SerialOpenCleanupOwner {
-    /// 把唯一串口 open task 移交给可由 SessionManager 重试的 owner。
+    /// Transfer the responsibility for opening the unique serial port to someone who can be retried by SessionManager.
     ///
     /// @author kongweiguang
     pub(crate) fn new(task: JoinHandle<tokio_serial::Result<SerialStream>>) -> Self {
@@ -698,7 +701,7 @@ impl SerialOpenCleanupOwner {
 
 #[async_trait]
 impl SessionOpenCleanupOwner for SerialOpenCleanupOwner {
-    /// 共用绝对 deadline 等待阻塞 open 完成；超时保留 handle，成功 stream 在此处立即 Drop。
+    /// Wait for the blocking of the open to complete within the shared absolute deadline; if the timeout occurs, the handle will be retained, and the successfully streamed data will be dropped immediately here.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -720,7 +723,7 @@ impl SessionOpenCleanupOwner for SerialOpenCleanupOwner {
             Ok(Ok(stream)) => drop(stream),
             Ok(Err(_)) => {}
             Err(error) => {
-                // worker 已结束且栈展开会 Drop 局部资源；首轮报告 panic，重试即可确认已清理。
+                // The worker has completed its tasks, and when the stack is expanded, some resources will be released. If there was a panic during the first round of reporting, simply retrying will ensure that all resources are properly cleared.
                 return Err(AppError::infrastructure_with_source(
                     "串口取消打开 task 异常退出",
                     error,
@@ -731,7 +734,7 @@ impl SessionOpenCleanupOwner for SerialOpenCleanupOwner {
     }
 }
 
-/// 返回拥有所有权的 UTF-8 设备名，以满足阻塞打开 task 的 `'static` 生命周期约束。
+/// Return the name of the UTF-8 device that owns the ownership, in order to meet the `'static` lifecycle constraints related to blocking and opening tasks.
 ///
 /// @author kongweiguang
 fn serial_device_name(device: &Path) -> AppResult<String> {
@@ -744,34 +747,35 @@ fn serial_device_name(device: &Path) -> AppResult<String> {
     Ok(value.to_owned())
 }
 
-/// 对真实驱动和测试设备保留相同的唯一 owner，线路调用由阻塞 worker 执行。
+/// The same unique owner is retained for both real-world drivers and test devices. Route calls are executed by blocking workers.
 pub(crate) trait SerialDevice: AsyncRead + AsyncWrite + Unpin + Send + 'static {
-    /// 线路错误必须返回给请求者，避免把驱动拒绝当成状态变更。
+    /// Route errors must be returned to the requester, to avoid confusing driver rejects with actual state changes.
     fn write_dtr(&mut self, level: bool) -> AppResult<()>;
-    /// 硬件流控可能占用 RTS，因此不能忽略驱动的拒绝。
+    /// Hardware-based flow control may consume RTS resources, so it’s important not to ignore the rejection messages from the driver.
     fn write_rts(&mut self, level: bool) -> AppResult<()>;
-    /// 原生串口没有独立的读半关闭；读 EOF 视为设备断开以便注销资源。
+    /// The native serial port does not have an independent mode for reading data in a semi-closed state. Reading the end of the file is considered as indicating that the device is disconnected, thereby allowing the resource to be released.
     fn read_eof_is_disconnect(&self) -> bool {
         true
     }
 }
 
 impl SerialDevice for SerialStream {
-    /// 保留底层错误源，不把驱动拒绝线路设置误报成成功。
+    /// Retain the underlying error sources, and avoid reporting false successes due to incorrect settings in the driver’s rejection mechanisms.
     fn write_dtr(&mut self, level: bool) -> AppResult<()> {
         self.write_data_terminal_ready(level)
             .map_err(|error| AppError::infrastructure_with_source("设置串口 DTR 失败", error))
     }
 
-    /// RTS 可能受硬件流控限制，必须把驱动错误返回给调用方。
+    /// RTS may be limited by hardware-based flow control mechanisms. Therefore, driver-related errors must be reported to the caller.
     fn write_rts(&mut self, level: bool) -> AppResult<()> {
         self.write_request_to_send(level)
             .map_err(|error| AppError::infrastructure_with_source("设置串口 RTS 失败", error))
     }
 }
 
-/// 建立有限缓冲和唯一设备 actor；注册租约与设备共同结束，支持关闭超时重试。
-/// 调试通道与线路共享状态一起移交 actor，保持它们属于同一个设备实例。
+/// Establish a limited buffer and a unique device actor; register the lease with the device to
+/// terminate it together. Support for closing timeout retries is available. The debugging channel
+/// and line share the status with the actor, ensuring that they belong to the same device instance.
 ///
 /// @author kongweiguang
 pub(crate) fn make_serial_transport<D: SerialDevice>(
@@ -816,7 +820,7 @@ pub(crate) fn make_serial_transport<D: SerialDevice>(
     SessionTransport::new(reader, writer, control)
 }
 
-/// 保存尚未完整写入的单次发送，确保设备短写不会造成数据交错或提前确认。
+/// Save single transmissions that have not been fully written to the storage system. This ensures that short writes by devices do not lead to data interleaving or premature confirmation of data.
 struct PendingSerialSend {
     bytes: Vec<u8>,
     offset: usize,
@@ -825,7 +829,7 @@ struct PendingSerialSend {
     request_cancel: Option<CancellationToken>,
 }
 
-/// Hex 终端输入按回车提交，跨片保存半字节与 CRLF 状态并限制单行长度。
+/// Enter the command at the Hex terminal. Save the data in half-bytes, along with CRLF delimiters. Also, limit the length of each line of data.
 #[derive(Default)]
 struct HexInputState {
     line: Vec<u8>,
@@ -833,7 +837,7 @@ struct HexInputState {
     previous_cr: bool,
 }
 
-/// 汇总同一设备上的读写就绪事件，以单次可变借用支持不可克隆的 SerialStream。
+/// Summarize the read and write readiness events on the same device, to support non-clonable SerialStream with a single variable borrow.
 enum SerialIoEvent {
     Read(io::Result<usize>),
     Write(io::Result<usize>),
@@ -841,7 +845,7 @@ enum SerialIoEvent {
     SendCancelled,
 }
 
-/// 同时注册读写唤醒；两个方向都未就绪时让 Tokio 调度其他会话。
+/// Register both read and write capabilities for the session. When neither direction is ready, let Tokio schedule other sessions.
 async fn serial_io_event<D: SerialDevice>(
     serial: &mut D,
     read_buffer: &mut [u8],
@@ -873,7 +877,7 @@ async fn serial_io_event<D: SerialDevice>(
     .await
 }
 
-/// 调试通道及线路状态共同归属一个串口 actor，随设备实例整体移交。
+/// The status of the debugging channel and lines is collectively managed by a single serial port actor, and is transferred along with the overall device instance.
 struct SerialActorInputs {
     commands: mpsc::Receiver<SerialSendCommand>,
     line_commands: mpsc::Receiver<SerialLineCommand>,
@@ -881,8 +885,10 @@ struct SerialActorInputs {
     shared_line_state: Arc<StdMutex<SerialLineControlState>>,
 }
 
-/// 分方向施加背压，并在所有等待点优先响应关闭；阻塞线路调用保留 owner 直至真实结束。
-/// 调试入口与共享状态作为同一实例的上下文传入，避免混淆不同设备的控制通道。
+/// Apply backpressure in different directions, and prioritize closing at all pending points; block
+/// line calls until the actual end of the process. The debugging entry and shared state are passed
+/// as part of the same instance’s context, to avoid confusion between control channels of different
+/// devices.
 ///
 /// @author kongweiguang
 async fn run_serial_actor<D: SerialDevice>(
@@ -1020,7 +1026,7 @@ async fn run_serial_actor<D: SerialDevice>(
             },
             changed = display.changed() => {
                 if changed.is_ok() {
-                    // changed() 已标记版本已读，此处仍需应用其完整快照。
+                    // Changed(). The marked version has been read; the full snapshot still needs to be applied here.
                     apply_serial_display(
                         display.borrow_and_update().clone(),
                         &mut active_display,
@@ -1049,7 +1055,7 @@ async fn run_serial_actor<D: SerialDevice>(
                         return Ok(serial_exit("serial device disconnected"));
                     }
                     SerialIoEvent::Read(Ok(0)) => {
-                        // 保留输出方向以承载后续本地回显，两个方向结束且输出排空后再关闭。
+                        // Keep the output direction open for subsequent local echoing purposes. Close the system after both directions have been used, and ensure that any remaining output is properly drained.
                         device_read_closed = true;
                     }
                     SerialIoEvent::Read(Ok(count)) => append_serial_output(
@@ -1132,7 +1138,7 @@ async fn run_serial_actor<D: SerialDevice>(
                 );
                 let count = result.map_err(|error| AppError::infrastructure_with_source("串口终端输入失败", error))?;
                 if count == 0 {
-                    // 保留设备到终端的输出方向，和 copy_bidirectional 的半关闭语义一致。
+                    // Retaining the output direction of the device to the terminal is consistent with the semi-closed semantics of `copy_bidirectional`.
                     if !hex_input.line.is_empty() || hex_input.overflow {
                         output.extend_from_slice("\r\n[未提交的十六进制输入已取消]\r\n".as_bytes());
                         at_line_start = true;
@@ -1141,7 +1147,7 @@ async fn run_serial_actor<D: SerialDevice>(
                     input_closed = true;
                     continue;
                 }
-                // 读取可能与配置切换并发；暂存一个有界片段，在最新模式满足背压后处理。
+                // Reading may occur concurrently with the switching of configurations. The data is temporarily stored in a bounded segment, and processed after the latest mode satisfies the backpressure conditions.
                 staged_input = Some(terminal_buffer[..count].to_vec());
             }
             command = commands.recv(), if can_receive_command => {
@@ -1163,7 +1169,7 @@ async fn run_serial_actor<D: SerialDevice>(
                         let worker_cancellation = cancellation.clone();
                         let worker = tokio::task::spawn_blocking(move || {
                             let mut state = line_state;
-                            // 阻塞池可能排队很久；只有真正开始前仍有效的请求才可触碰线路。
+                            // The blocking pool may have a long queue of pending requests. Only those requests that are still valid before the process actually starts can be processed.
                             let result = if request_cancel.is_cancelled() || worker_cancellation.is_cancelled() {
                                 Err(AppError::cancelled("串口线路控制已取消"))
                             } else {
@@ -1192,7 +1198,7 @@ async fn run_serial_actor<D: SerialDevice>(
     }
 }
 
-/// 在处理刚就绪的数据前再次读取配置，避免已完成设置却仍按旧模式解释输入。
+/// Read the configuration again before processing the newly processed data. This ensures that even if the settings have been completed, the input values will still be interpreted according to the previous mode.
 fn refresh_serial_display(
     display: &mut watch::Receiver<DisplayState>,
     active: &mut DisplayState,
@@ -1213,7 +1219,7 @@ fn refresh_serial_display(
     }
 }
 
-/// 模式切换明确丢弃未提交的 Hex 行并提示，防止它在下次开启时意外发出。
+/// When the mode is switched, any uncommitted Hex lines will be explicitly discarded, and a prompt will be displayed to prevent such lines from being executed during the next operation.
 fn apply_serial_display(
     next: DisplayState,
     active: &mut DisplayState,
@@ -1236,7 +1242,7 @@ fn apply_serial_display(
     *active = next;
 }
 
-/// 仅在驱动确认后更新各路状态；第二路失败时第一路的真实状态仍保留。
+/// The status of each path will only be updated after confirmation by the driver. If the second path fails, the actual status of the first path will still be retained.
 fn apply_serial_line_control<D: SerialDevice>(
     serial: &mut D,
     state: &mut SerialLineControlState,
@@ -1253,7 +1259,7 @@ fn apply_serial_line_control<D: SerialDevice>(
     Ok(*state)
 }
 
-/// 允许终端逐字符输入和粘贴多行；坏行不会污染其他完整行或部分发出。
+/// It allows terminals to input and paste multiple lines of text character by character. Invalid lines will not contaminate other valid lines or entire records.
 fn collect_hex_input(bytes: &[u8], state: &mut HexInputState, limit: usize) -> (Vec<u8>, bool) {
     let mut output = Vec::new();
     let mut invalid = false;
@@ -1292,7 +1298,7 @@ fn collect_hex_input(bytes: &[u8], state: &mut HexInputState, limit: usize) -> (
     (output, invalid)
 }
 
-/// 所有输出共用行首状态；未开启格式化时直接追加原始字节并只检查最后一个字节。
+/// All output shares the same initial state. When formatting is not enabled, the original bytes are simply appended, and only the last byte is checked.
 fn append_serial_output(
     output: &mut Vec<u8>,
     bytes: &[u8],
@@ -1314,13 +1320,13 @@ fn append_serial_output(
     }
 }
 
-/// 使用 UTC 系统时间，避免依赖未启用的 chrono 本地时钟 feature 或阻塞时区查询。
+/// Use the UTC system time to avoid relying on the deprecated `choro local clock` feature or encountering delays during time zone queries.
 fn current_timestamp() -> String {
     let now: chrono::DateTime<chrono::Utc> = SystemTime::now().into();
     now.format("%H:%M:%S%.3f").to_string()
 }
 
-/// 将串口和终端结束原因保留在标准会话终态中，供现有生命周期代码处理。
+/// The reasons for ending the serial port and terminal are retained in the standard session state, so that they can be processed by the existing lifecycle code.
 fn serial_exit(reason: &str) -> SessionExitStatus {
     SessionExitStatus {
         code: None,
@@ -1329,7 +1335,7 @@ fn serial_exit(reason: &str) -> SessionExitStatus {
     }
 }
 
-/// 部分写入后的失败不能按完全未发送处理，调用方须先核对设备状态再决定是否重试。
+/// If a failure occurs after part of the data has been written, it cannot be treated as a complete failure. The caller must first check the device’s status before deciding whether to retry or not.
 fn fail_pending(pending: &mut Option<PendingSerialSend>, error: &AppError) {
     if let Some(mut send) = pending.take()
         && let Some(reply) = send.reply.take()
@@ -1343,7 +1349,7 @@ fn fail_pending(pending: &mut Option<PendingSerialSend>, error: &AppError) {
     }
 }
 
-/// 串口设备读取与终端输出共享同一个 Tokio task，避免双向写竞争和轮询线程。
+/// Serial devices use the same Tokio task for reading data and outputting results, thereby avoiding conflicts during bidirectional writing operations and reducing the need for polling threads.
 struct SerialSessionTransportControl {
     registry: SerialControlRegistry,
     id: Uuid,
@@ -1351,15 +1357,15 @@ struct SerialSessionTransportControl {
     state: Mutex<SerialControlState>,
 }
 
-/// 最后一个 transport 控制引用释放时请求关闭，避免静默设备占用端口。
+/// The last transport control reference is released during shutdown, preventing silent devices from occupying ports.
 impl Drop for SerialSessionTransportControl {
-    /// Drop 只发出取消信号，真正释放仍由设备 owner 和显式 close 等待。
+    /// “Drop” only sends a cancel signal; the actual release still depends on the device owner and explicit close operations.
     fn drop(&mut self) {
         self.cancellation.cancel();
     }
 }
 
-/// 串行化对 join handle 的消费，并缓存首次终态供重复 close/wait 调用。
+/// Serialize the consumption of the join handle, and cache the final state for repeated close/wait calls.
 struct SerialControlState {
     task: Option<JoinHandle<AppResult<SessionExitStatus>>>,
     finished: Option<AppResult<SessionExitStatus>>,
@@ -1367,14 +1373,14 @@ struct SerialControlState {
 
 #[async_trait]
 impl SessionTransportControl for SerialSessionTransportControl {
-    /// 由 SessionManager 在发布后绑定 UUID 和会话代次；旧 transport 关闭不会移除新绑定。
+    /// The SessionManager binds the UUID and session generation after the release; the new binding will not be removed if the old transport is disabled.
     ///
     /// @author kongweiguang
     fn bind_session(&self, session_id: &SessionId, session_generation: u64) {
         self.registry.bind(session_id, session_generation, self.id);
     }
 
-    /// 调整终端 emulator 的显示尺寸；串口线路本身没有 PTY 的窗口尺寸控制协议。
+    /// Adjust the display size of the terminal emulator. The serial port itself does not have any protocol for controlling the window size of PTY interfaces.
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         if self.cancellation.is_cancelled() {
             return Err(AppError::conflict("串口会话已关闭"));
@@ -1382,7 +1388,7 @@ impl SessionTransportControl for SerialSessionTransportControl {
         Ok(())
     }
 
-    /// 用调用方统一的截止时间取消双向拷贝；超时后保留 task 句柄供下一次关闭继续 join。
+    /// Cancel the bidirectional copy using a unified deadline set by the caller; retain the task handle in case it is needed for subsequent closures.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -1390,19 +1396,19 @@ impl SessionTransportControl for SerialSessionTransportControl {
         self.finish_until(Some(deadline)).await.map(|_| ())
     }
 
-    /// 等待设备断开或显式关闭，不把设备访问错误伪装成正常终端退出。
+    /// Wait for the device to disconnect or be explicitly turned off. Do not mask any errors related to device access as normal terminal exits.
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
         self.finish().await
     }
 }
 
 impl SerialSessionTransportControl {
-    /// 缓存 task 终态，使 close 与 wait_exit 可重复调用且不丢失首次错误。
+    /// Cache the final state of tasks, allowing for repeated invocation of `close` and `wait_exit` without losing any information from previous errors.
     async fn finish(&self) -> AppResult<SessionExitStatus> {
         self.finish_until(None).await
     }
 
-    /// 按同一绝对截止时间获取状态锁并 join；超时路径不消费仍在运行的 JoinHandle。
+    /// Obtain the state lock and join at the same absolute deadline; paths that exceed the deadline will not consume any still-running JoinHandles.
     ///
     /// @author kongweiguang
     async fn finish_until(
@@ -1442,13 +1448,13 @@ impl SerialSessionTransportControl {
     }
 }
 
-/// 使用 tokio-serial 只读枚举系统当前串口，并将第三方类型映射成应用 DTO。
+/// Use tokio-serial to read-only enumerate the current serial ports, and map third-party types into application-specific DTOs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TokioSerialPortRepository;
 
 #[async_trait]
 impl SerialPortRepository for TokioSerialPortRepository {
-    /// 把可能阻塞的系统设备枚举移出 Tokio worker，取消后不会杀掉共享 runtime 线程。
+    /// Remove the system devices that may cause blocking from the Tokio worker. After cancellation, the shared runtime threads will not be terminated.
     async fn list(&self, cancel: CancellationToken) -> AppResult<Vec<SerialPortDescriptor>> {
         if cancel.is_cancelled() {
             return Err(AppError::cancelled("串口设备枚举已取消"));

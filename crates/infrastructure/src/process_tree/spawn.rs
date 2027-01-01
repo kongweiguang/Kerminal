@@ -1,6 +1,6 @@
-//! 统一启动受管 Tokio 子进程并保留平台进程组或 Job 的生命周期。
+//! Unified startup of managed Tokio child processes, while maintaining the lifecycle of the platform process group or job.
 //!
-//! 该模块已由 `process_tree.rs` 注册，运维命令和 RDP 连接共用同一 spawn wrapper。
+//! This module has been registered by `process_tree.rs`. Both operation commands and RDP connections use the same spawn wrapper.
 //! @author kongweiguang
 
 use std::{
@@ -14,34 +14,41 @@ use std::{
     },
 };
 
-/// 子进程平台选项；Windows 创建标志必须经 process-wrap wrapper 合并，不能直接写回 Command。
+/// Subprocess platform options; the creation flags for Windows must be merged through the process-wrap wrapper, and cannot be written directly back into the Command.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct ProcessSpawnOptions {
-    /// Tokio child drop 时是否要求整个 Windows Job 或 Unix process group 一起终止。
+    /// When dealing with Tokyo Child Drop, does it require the entire Windows job or Unix process group to be terminated together?
     pub(crate) kill_on_drop: bool,
-    /// Windows `PROCESS_CREATION_FLAGS` 位；其他平台忽略该平台专用值。
+    /// For Windows platforms, the `PROCESS_CREATION_FLAGS` bit must be set; values specific to other platforms can be ignored.
     pub(crate) windows_creation_flags: u32,
 }
 
-/// 拥有 Tokio child 和平台进程树 wrapper 的单一回收句柄。
+/// Has a single reclaim handle that contains the Tokio child and the platform process tree wrapper.
 pub(crate) struct ManagedTokioChild {
     inner: Box<dyn process_wrap::tokio::ChildWrapper>,
     kill_on_drop: bool,
-    /// 是否已确认直接子进程被回收；Drop 只在尚未确认时补发终止。
+    /// Has it been confirmed that the direct child process has been reclaimed? The Drop will only be issued when it has not yet been confirmed.
     ///
-    /// 用 `Arc` 而非普通 bool，是因为 `wait()` 返回借用式 future，需要在 future
-    /// 完成后从外部写入该标志；确认回收后再次 killpg 可能命中已被复用的 pgid，
-    /// 误杀属于其它进程组的进程。
+    /// The reason for using `Arc` instead of a regular bool is that `wait()` returns a borrowed
+    /// future. This means that the flag needs to be set after the future is completed, and this
+    /// process must be done from outside the process. If the killpg command is executed again after
+    /// confirming the reclaimation, it may hit a pgid that has already been reused, thereby
+    /// accidentally killing processes belonging to other process groups.
     reaped: Arc<AtomicBool>,
 }
 
-/// Drop 必须先让 wrapper 终止整个进程组或 Job，再交给字段析构。
+/// The Drop method must ensure that the wrapper terminates the entire process group or job before handing over the responsibility to the field destructor.
 ///
-/// process-wrap 的 `KillOnDrop` 只是把 `kill_on_drop` 写进 Tokio Command；Tokio 在 Child
-/// 析构时仅向直接子进程发信号。Unix 上直接子进程是进程组组长，孙进程仍留在组内继续运行，
-/// 会逃过回收并占住继承的管道；Windows 上 Job 句柄关闭虽会兜底，但显式终止能让回收时机确定。
-/// 只有在尚未确认回收时才补发终止：组长已退出后 pgid 可能被系统复用，再次 killpg 会误杀
-/// 无关进程组。Drop 无法传播错误，进程组已消失（ESRCH）或 Job 已空都属于正常情况。
+/// The `KillOnDrop` in process-wrap simply writes `kill_on_drop` into the Tokio Command. When a
+/// child process is destroyed, Tokio only signals the direct child processes. On Unix, direct child
+/// processes are part of a process group, and grandchild processes remain within the group to
+/// continue running, thus avoiding reclaiming and retaining the inherited pipes. On Windows,
+/// although closing a Job handle may result in a fallback mechanism, an explicit termination can
+/// ensure that the reclaiming opportunity is determined properly. Termination is only issued when
+/// reclaiming has not been confirmed yet: after the leader process exits, the pgid may be reused by
+/// the system, and attempting to kill the process group again may accidentally kill unrelated
+/// process groups. Drop cannot propagate errors; situations where the process group has disappeared
+/// (ESRCH) or the Job is empty are considered normal.
 impl Drop for ManagedTokioChild {
     fn drop(&mut self) {
         if self.kill_on_drop && !self.reaped.load(Ordering::Acquire) {
@@ -51,7 +58,7 @@ impl Drop for ManagedTokioChild {
 }
 
 impl super::ProcessTreeGuard {
-    /// 配置并启动 Tokio child；统一保留当前 kill-on-drop 与 Windows 创建标志语义。
+    /// Configured and launched the Tokio child process. Maintain the same semantics for the “kill-on-drop” feature as well as the Windows-based creation mechanism.
     pub(crate) fn spawn_tokio(
         command: tokio::process::Command,
         options: ProcessSpawnOptions,
@@ -103,29 +110,29 @@ impl super::ProcessTreeGuard {
 }
 
 impl ManagedTokioChild {
-    /// 暴露被 wrapper 持有的 PID，供诊断使用；进程树身份仍由本对象持有。
+    /// The PID that is held by the wrapper is exposed for diagnostic purposes; the process tree identity remains owned by this object.
     pub(crate) fn id(&self) -> Option<u32> {
         self.inner.id()
     }
 
-    /// 允许现有 Tokio 命令沿用原有异步 stdin pump。
+    /// Existing Tokio commands can continue to use the existing asynchronous stdin pump mechanism.
     pub(crate) fn stdin(&mut self) -> &mut Option<tokio::process::ChildStdin> {
         self.inner.stdin()
     }
 
-    /// 允许现有 Tokio 命令沿用原有异步 stdout reader。
+    /// Existing Tokio commands can continue to use the existing asynchronous stdout reader.
     pub(crate) fn stdout(&mut self) -> &mut Option<tokio::process::ChildStdout> {
         self.inner.stdout()
     }
 
-    /// 允许现有 Tokio 命令沿用原有异步 stderr reader。
+    /// Existing Tokio commands can continue to use the default asynchronous stderr reader.
     pub(crate) fn stderr(&mut self) -> &mut Option<tokio::process::ChildStderr> {
         self.inner.stderr()
     }
 
-    /// 查看直接 child 的退出状态，不消费拥有 Job/process group 的 wrapper。
+    /// Check the exit status of directly subordinate processes. Wrappers that belong to certain job/process groups will not be consumed.
     ///
-    /// 一旦观察到退出状态就记录“已确认回收”，避免后续 Drop 对可能被复用的 pgid 再次 killpg。
+    /// Once the exit state is observed, record "Reclaimed Confirmed" to prevent subsequent Drop operations from killing pgids that could be reused.
     pub(crate) fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
         let status = self.inner.try_wait()?;
         if status.is_some() {
@@ -134,9 +141,9 @@ impl ManagedTokioChild {
         Ok(status)
     }
 
-    /// 返回借用式 wait future；deadline 超时只丢 future，调用方仍持有 child 可重试清理。
+    /// Return the borrowed state; when the deadline times out, only the future state is lost. The caller still holds the child state, allowing for retrying the cleanup process.
     ///
-    /// future 成功返回后写入“已确认回收”标志；Drop 需要看到该标志才能跳过重复终止。
+    /// After successful retrieval, the “reclaimed” flag will be set. The Drop process requires seeing this flag to avoid repeated termination attempts.
     pub(crate) fn wait(
         &mut self,
     ) -> Pin<Box<dyn Future<Output = io::Result<ExitStatus>> + Send + '_>> {
@@ -150,19 +157,24 @@ impl ManagedTokioChild {
         })
     }
 
-    /// Windows Job 的立即终止路径；调用方仍须在原 deadline 内 wait/reap。
-    /// Unix 必须走带宽限期的进程组收尾，因此此方法只在 Windows 编译。
+    /// The path for immediately terminating a Windows job; the caller must still wait/reap within
+    /// the original deadline. In Unix, it is necessary to clean up the process group that has
+    /// reached its bandwidth limit. Therefore, this method is only applicable when compiled for
+    /// Windows.
     #[cfg(windows)]
     pub(crate) fn start_kill_tree(&mut self) -> io::Result<()> {
         start_kill_tokio(&mut *self.inner)
     }
 
-    /// Unix 先向进程组发送 HUP，再在 deadline 内等待原有宽限期并 KILL；Windows 直接终止 Job。
+    /// In Unix, the system first sends a HUP signal to the process group, then waits within the specified deadline for the original grace period to expire, and finally terminates the process. On Windows, the job is terminated directly.
     ///
-    /// 这里不能因为 `Ok(())` 就把 `reaped` 置位：`terminate_tokio_process_group` 在 SIGHUP
-    /// 返回 ESRCH/EPERM 时会提前返回，尚未发送 SIGKILL；Windows 的 Job 终止也只表示请求已提交。
-    /// 只有 `try_wait` 观察到 Some 或 `wait` 成功才代表直接子进程确实被回收，未确认时 Drop
-    /// 仍需要按平台兜底终止，否则残留的进程组或 Job 可能继续占用管道。
+    /// Here, we cannot set `reaped` just because of `Ok(())`: When `terminate_tokio_process_group`
+    /// returns ESRCH/EPERM due to SIGHUP, it will return earlier, and SIGKILL has not been sent
+    /// yet. In Windows, job termination only indicates that the request has been submitted. Only
+    /// when `try_wait` observes Some or `wait` succeeds can it be determined that the direct child
+    /// process has indeed been reclaimed. Before confirmation, Drop still needs to perform a
+    /// fallback termination according to the platform's requirements; otherwise, the remaining
+    /// process group or job may continue to occupy the pipeline.
     pub(crate) async fn terminate_tree_until(
         &mut self,
         deadline: tokio::time::Instant,
@@ -180,20 +192,25 @@ impl ManagedTokioChild {
             Err(unsupported_platform())
         };
         if result.is_ok() {
-            // 终止路径可能已在宽限期后观察到直接子进程退出；同步“已回收”标志，避免 Drop
-            // 对可能被复用的 pgid 再补发信号。确认失败时保持未回收状态，交给 wait/reap 路径。
+            // The terminating path may have observed the direct child process exiting after the
+            // grace period; synchronize the "reclaimed" flag to prevent Drop from sending signals
+            // again to the pgid that could be reused. If confirmation fails, maintain the
+            // unreclaimed state and pass it to the wait/reap path.
             let _ = self.try_wait();
         }
         result
     }
 }
 
-/// Unix 上 signal 仅命中由 ProcessGroup wrapper 创建的子进程组，宽限等待不越过共享 deadline。
+/// On Unix, signals are only delivered to the child process groups created by the ProcessGroup wrapper. There is a grace period during which waiting times cannot exceed the shared deadline.
 ///
-/// 宽限之后先确认直接子进程是否已退出：`ProcessGroupChild::try_wait` 只有在整个进程组
-/// 都被回收（`waitpid` 返回 ECHILD）时才给出 `Some`，此时 pgid 可能已被系统复用，再发
-/// SIGKILL 会误伤无关进程组。`try_wait` 自身失败时不阻断终止，仍按原路径尝试关闭进程组，
-/// 由信号侧对 ESRCH/EPERM 的容错兜底。
+/// After the grace period, it is necessary to confirm whether the direct child process has
+/// terminated: `ProcessGroupChild::try_wait` is only given when the entire process group is
+/// reclaimed (`waitpid` returns ECHILD). In this case, pgid may have been reused by the system, and
+/// issuing another SIGKILL will mistakenly affect unrelated process groups. If `try_wait` fails,
+/// the process will not be blocked; instead, it will attempt to terminate the process group along
+/// its original path. Any errors related to ESRCH/EPERM will be handled through a fallback
+/// mechanism.
 #[cfg(unix)]
 async fn terminate_tokio_process_group(
     child: &mut dyn process_wrap::tokio::ChildWrapper,
@@ -216,16 +233,19 @@ async fn terminate_tokio_process_group(
     start_kill_tokio(child)
 }
 
-/// 判断进程组信号失败是否只表示“组已消失或不再属于我们”。
+/// Determining whether a process group signal failure indicates that the “group has disappeared or no longer belongs to us” is not sufficient.
 ///
-/// 进程组由本模块创建并拥有，正常路径不会出现 EPERM；一旦出现，说明组长退出后 pgid
-/// 已被系统复用或组已脱离，继续发信号只会误伤无关进程。其它错误仍原样返回，不吞掉。
+/// The process group is created and owned by this module. Therefore, the EPERM error should never
+/// occur. If it does occur, it indicates that the group leader has exited, and the pgid has been
+/// reclaimed by the system or the group has been disconnected from its original context. Continuing
+/// to send signals would only cause unnecessary damage to unrelated processes. Other errors are
+/// still returned as they were, without any attempts to ignore them.
 #[cfg(unix)]
 fn process_group_is_gone(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(libc::ESRCH) | Some(libc::EPERM))
 }
 
-/// 对 Tokio child 统一映射 process-wrap 的进程树 kill；进程组已消失或不再属于我们时视为成功。
+/// The process tree for the “process-wrap” function in Tokio child is terminated. If the process group no longer exists or no longer belongs to us, then the operation is considered successful.
 fn start_kill_tokio(child: &mut dyn process_wrap::tokio::ChildWrapper) -> io::Result<()> {
     match child.start_kill() {
         Ok(()) => Ok(()),
@@ -235,7 +255,7 @@ fn start_kill_tokio(child: &mut dyn process_wrap::tokio::ChildWrapper) -> io::Re
     }
 }
 
-/// 不支持的平台拒绝创建裸子进程，防止调用方误以为已获得进程树所有权。
+/// Platforms that do not support this feature will be prevented from creating bare-processes. This helps prevent callers from assuming they have ownership of the process tree.
 #[cfg(not(any(unix, windows)))]
 fn unsupported_platform() -> io::Error {
     io::Error::new(
@@ -244,7 +264,7 @@ fn unsupported_platform() -> io::Error {
     )
 }
 
-/// 不允许调用方绕过 Job membership 或让子进程在 wrapper 完成分配后仍保持挂起。
+/// It is not allowed for the caller to bypass the job membership mechanism, or to keep the child process in a suspended state after the wrapper has completed its allocation process.
 #[cfg(windows)]
 fn validate_windows_creation_flags(flags: u32, forbidden: u32) -> io::Result<()> {
     if flags & forbidden != 0 {

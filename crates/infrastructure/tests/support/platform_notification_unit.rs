@@ -1,4 +1,4 @@
-//! 系统通知 adapter 的边界测试；故意不向真实桌面发送通知。
+//! The system sends notifications to the adapter for boundary testing purposes; intentionally avoid sending notifications to the actual desktop environment.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use crate::platform::notification::NotifyRustAdapter;
 use kerminal_application::platform::NotificationPort;
 use kerminal_application::{AppError, platform::NotificationPayload};
 
-/// 原生边界拒绝越长文案，避免绕过 application 策略直接调用 OS 通知 API。
+/// It’s better to use longer descriptions to indicate that the native boundary rejects certain requests, thereby preventing direct invocation of the OS notification API without going through the application’s policies.
 #[tokio::test]
 async fn adapter_rejects_unbounded_payload_without_touching_os() {
     let result = NotifyRustAdapter
@@ -18,7 +18,7 @@ async fn adapter_rejects_unbounded_payload_without_touching_os() {
     assert!(matches!(result, Err(AppError::Invalid { .. })));
 }
 
-/// 空标题与 NUL 字节作为格式错误处理，不在 notification crate 中补默认值。
+/// Empty titles and NUL bytes are treated as format errors, and therefore no default values are provided in the notification crate.
 #[tokio::test]
 async fn adapter_rejects_invalid_native_text() {
     let empty_title = NotifyRustAdapter

@@ -1,4 +1,4 @@
-//! 可见终端绑定下的退出历史尺寸回流、失效目标拒绝与 revision guarded 拖选。
+//! It can be seen that there are issues related to the retrieval of previous screen sizes when the terminal is bound to a specific target, ineffective target rejection, and difficulties in selecting items using the “revision guarded” method.
 //!
 //! @author kongweiguang
 
@@ -341,7 +341,7 @@ async fn wait_for_exited(manager: &SessionManager, session_id: &SessionId) -> Se
     .expect("reader publishes a confirmed exited lifecycle")
 }
 
-/// 普通与预留 ID 两种创建入口的首次快照都应读到请求色盘，避免首个 OSC 查询抢在异步主题同步之前。
+/// Both the regular and reserved ID methods of creating snapshots should read from the request color palette to avoid the first OSC query being executed before the asynchronous topic synchronization.
 ///
 /// @author kongweiguang
 #[tokio::test]

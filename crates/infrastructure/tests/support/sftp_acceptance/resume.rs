@@ -1,4 +1,4 @@
-//! 大文件取消、可信 checkpoint 重试与完整远端内容对账。
+//! Large-file cancellation, trusted-checkpoint retry, and full remote-content reconciliation.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::{
     OPERATION_TIMEOUT, SftpAcceptanceFixture, log_transfer_snapshot, remote_child, request,
     require, run_stage, run_transfer, wait_for_terminal,
 };
-/// 取消一份大文件并用服务端可信 checkpoint 重试，随后下载并逐字节摘要校验。
+/// Cancels a large file, retries it with a server-side trusted checkpoint, then downloads it and verifies the byte-level digest.
 ///
 /// @author kongweiguang
 pub(super) async fn exercise_cancel_and_trusted_resume(
@@ -148,7 +148,7 @@ pub(super) async fn exercise_cancel_and_trusted_resume(
     .await?;
     Ok(())
 }
-/// 流式生成固定长度且含全部字节值的测试源文件，避免为大文件同时保留两份内存缓冲。
+/// Streams a fixed-length test source file containing all byte values, avoiding two in-memory buffers for the large file.
 fn create_large_file(path: &Path, length: u64) -> io::Result<String> {
     let mut file = File::create(path)?;
     let mut digest = Sha256::new();
@@ -169,7 +169,7 @@ fn create_large_file(path: &Path, length: u64) -> io::Result<String> {
     ))
 }
 
-/// 以固定内存块计算对账摘要，使断点恢复验收能够覆盖整个远端文件。
+/// Computes the reconciliation digest in fixed memory blocks so resume acceptance can cover the entire remote file.
 fn sha256_file(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut digest = Sha256::new();

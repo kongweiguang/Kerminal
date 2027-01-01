@@ -1,4 +1,4 @@
-//! 首次插件启动与格式迁移按生产顺序共存，插件异常材料不再阻断整个数据根。
+//! The initial startup of plugins and the format conversion process will continue to occur in the order they are required. Any errors encountered by the plugins will not cause the entire data structure to be disrupted.
 //! @author kongweiguang
 
 use kerminal_application::data_migration::{DataMigrationReadiness, DataMigrationRepository};
@@ -9,7 +9,7 @@ use kerminal_infrastructure::{
 };
 use kerminal_plugin_protocol::Platform;
 
-/// 先初始化当前格式根，再执行插件启动快照；重复启动与幂等 precheck 均保留状态原文。
+/// First, initialize the root of the current format. Then, execute the plugin startup snapshot. Repeating the startup process and performing idempotent prechecks will preserve the original state.
 #[test]
 fn first_plugin_boot_does_not_block_fresh_root_migration() {
     let root = tempfile::tempdir().expect("隔离数据根");
@@ -47,8 +47,10 @@ fn first_plugin_boot_does_not_block_fresh_root_migration() {
     assert!(store.begin_startup(&validator, false).is_ok());
 }
 
-/// 旧 schema 1 或损坏状态自动保留副本后清理，未来 schema >= 4 保留原样并降级内置模式；
-/// 两种路径都不允许覆盖原始状态文件，也不应让数据根进入不可恢复的永久阻断。
+/// After the old schema 1 or damaged schemas are automatically backed up and then cleared, schemas
+/// from version 4 onwards will remain unchanged, with the built-in mode being used instead. Neither
+/// of these approaches allows overwriting of the original state files. Additionally, data should
+/// never be left in a state where it cannot be restored or recovered.
 #[test]
 fn unrecognized_plugin_state_heals_or_degrades_without_overwriting() {
     for (relative, bytes, expects_builtin_only) in [
@@ -92,7 +94,7 @@ fn unrecognized_plugin_state_heals_or_degrades_without_overwriting() {
     }
 }
 
-/// 用户根目录的普通笔记不会被插件自愈顺手改写；插件目录里的散落文件会被保留到恢复区。
+/// Regular notes located in the user’s root directory will not be automatically modified by the plugin. Instead, files stored in the plugin directory will be preserved in the recovery area.
 #[test]
 fn plugin_recovery_never_overwrites_unrelated_user_notes() {
     let root = tempfile::tempdir().expect("隔离数据根");

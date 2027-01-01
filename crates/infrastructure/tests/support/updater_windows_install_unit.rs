@@ -1,10 +1,10 @@
-//! Windows 安装路径资格回归；不读取或写入真实用户注册表。
+//! Windows install-path eligibility regression; never reads or writes the real user registry.
 //!
 //! @author kongweiguang
 
 use super::{cleanup_stale_directory, decode_install_directory, installed_binary_matches};
 
-/// 兼容 NSIS 实际带引号的路径，同时拒绝空值、单个引号和不完整注册值。
+/// Tolerates the quoted paths NSIS actually writes, while rejecting empty values, lone quotes, and incomplete registry values.
 #[test]
 fn registry_install_path_accepts_only_complete_quoting() {
     let quoted: Vec<_> = "\"C:\\Users\\User Name\\Kerminal\"\0"
@@ -19,7 +19,7 @@ fn registry_install_path_accepts_only_complete_quoting() {
     }
 }
 
-/// 只有登记目录内的 Kerminal 主程序可更新，临时测试 EXE 与其他目录一律拒绝。
+/// Only the Kerminal main binary inside the registered directory may update; temporary test EXEs and other directories are always rejected.
 #[test]
 fn executable_must_match_registered_install_directory() {
     let root = tempfile::tempdir().expect("isolated installation fixture");
@@ -45,7 +45,7 @@ fn executable_must_match_registered_install_directory() {
     ));
 }
 
-/// 热替换残留清理仅删除 `.stale` 下的 `.old` 常规文件，并在清空后移除 `.stale` 目录。
+/// Hot-replacement cleanup only deletes regular `.old` files under `.stale` and removes the `.stale` directory once emptied.
 ///
 /// @author kongweiguang
 #[test]
@@ -65,7 +65,7 @@ fn stale_cleanup_removes_released_old_files_and_empty_directory() {
     assert!(!stale_dir.exists());
 }
 
-/// 主程序暂存文件与其他可释放的同目录文件一并清理；锁定的 `.old` 文件跳过且不阻断清理。
+/// The main-binary staging file is cleaned up together with other releasable files in the same directory; locked `.old` files are skipped without blocking cleanup.
 ///
 /// @author kongweiguang
 #[test]
@@ -97,7 +97,7 @@ fn stale_cleanup_removes_unlocked_main_and_skips_locked_sibling() {
     drop(locked_file);
 }
 
-/// `.stale` 中若包含非 `.old` 文件则不误删，且非空 `.stale` 目录保留不报错。
+/// Non-`.old` files inside `.stale` must not be deleted, and a non-empty `.stale` directory is preserved without error.
 ///
 /// @author kongweiguang
 #[test]

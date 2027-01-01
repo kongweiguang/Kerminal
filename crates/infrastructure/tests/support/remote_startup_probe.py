@@ -12,7 +12,7 @@ import tempfile
 import time
 
 
-# 等待具体协议边界后才发送输入；失败只报告阶段，避免泄露环境或命令正文。
+# Wait until the specific protocol boundaries are determined before sending the input. If there is a failure, only the stage of the process will be reported, to avoid revealing any details about the environment or the actual commands used.
 # @author kongweiguang
 def wait_for(fd, output, predicate):
     deadline = time.monotonic() + 15
@@ -33,7 +33,7 @@ def wait_for(fd, output, predicate):
             output.extend(chunk)
 
 
-# pty.fork 为子进程建立独立会话，finally 只终止本次拥有的进程组。
+# The pty.fork creates a separate session for the child process, and finally terminates only the process group currently in use.
 # @author kongweiguang
 def probe(shell, command):
     with tempfile.TemporaryDirectory(prefix="kerminal-startup-") as root:
@@ -54,7 +54,7 @@ def probe(shell, command):
                      and b"\x1b]133;B\x07" in data)
             if b"command not found" in output or b"syntax error" in output:
                 raise RuntimeError("shell emitted a startup error")
-            # 输出拼接的标识，避免将输入回显误认为命令确已执行。
+            # Output the identification of the concatenated results, to avoid confusing the input display as actual command execution.
             os.write(fd, b"printf 'KERM_%s_%s\\n' STARTUP OK\r")
             wait_for(fd, output, lambda data: b"KERM_STARTUP_OK\r\n" in data
                      and b"\x1b]133;D;0\x07" in data
@@ -68,7 +68,7 @@ def probe(shell, command):
                     if os.waitstatus_to_exitcode(status) != 23:
                         raise RuntimeError("startup wrapper changed the exit code")
                     break
-                # 持续排空 PTY，不能让退出提示阻塞子进程。
+                # Continuously empty the PTY; avoid letting the exit prompt block sub-processes.
                 if select.select([fd], [], [], 0.05)[0]:
                     try:
                         os.read(fd, 4096)

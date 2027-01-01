@@ -1,4 +1,4 @@
-//! SSH 会话优雅断开与绝对截止时间回收逻辑，精确区分本地取消与真实 transport 故障。
+//! Graceful SSH session disconnect and absolute-deadline reclamation logic, precisely distinguishing local cancellation from real transport failures.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use super::{
     russh_error, streams::LocalSshTransportCancelled,
 };
 
-/// 对已建立的连接链发送显式 disconnect；失败的 session 立即转给服务级 owner 重试。
+/// Sends an explicit disconnect on established connection chains; a failed session is immediately handed to the service-level owner for retry.
 pub(super) async fn disconnect_sessions(
     sessions: &[Arc<RusshPeerSession>],
     pending_cleanup: &PendingRusshCleanup,
@@ -44,8 +44,8 @@ pub(super) async fn disconnect_sessions(
     }
 }
 
-/// 先取消并等待 Agent 转发，再请求 SSH disconnect 并 join；已取消的 socket 只重试 join。
-/// 只有截止时间前仍未 join 的 Handle 才继续持有 transport；连接结束后的错误只作诊断。
+/// Cancels and awaits Agent forwarding first, then requests SSH disconnect and joins; an already-cancelled socket only retries the join.
+/// Only Handles still unjoined before the deadline keep holding the transport; errors after the connection has ended are diagnostic only.
 ///
 /// @author kongweiguang
 pub(super) async fn disconnect_one_session_until(
@@ -75,7 +75,7 @@ pub(super) async fn disconnect_one_session_until(
                 .map_err(|_| AppError::timeout("SSH session handle lock"))?
         }
     };
-    // 另一个 owner 可能在等待 mutex 时已 join task，因此再次检查后不重 poll 已完成 oneshot。
+    // Another owner may have joined the task while waiting on the mutex, so re-check and never re-poll a completed oneshot.
     if session.disconnected.load(Ordering::Acquire) {
         return Ok(());
     }
@@ -118,7 +118,7 @@ pub(super) async fn disconnect_one_session_until(
     };
 
     if exit.is_some() {
-        // 只在 Handle Future 真正完成后置位，避免重试时重复 poll 已完成的 oneshot receiver。
+        // Set only after the Handle future truly completes, avoiding re-polling a completed oneshot receiver on retry.
         session.disconnected.store(true, Ordering::Release);
     }
     session_cleanup_result(
@@ -129,11 +129,11 @@ pub(super) async fn disconnect_one_session_until(
     )
 }
 
-/// 只有未在截止时间内 join 的会话才仍持有 socket 与 russh task。
+/// Only sessions not joined within the deadline still hold the socket and russh task.
 ///
-/// Handle Future 完成即证明会话任务与底层 transport 已经结束，此时无论 join 返回
-/// 什么错误都不存在可继续清理的资源；若仍把它报告为失败，插件重启或更新安装会
-/// 因为“已关闭资源”被假失败挡住并让用户手动重试。已 join 的异常只保留脱敏诊断。
+/// Completion of the Handle future proves the session task and underlying transport have ended; whatever error join returns then,
+/// no cleanable resource remains. Reporting it as failure anyway would block plugin restarts or update installs with a fake
+/// "resource already closed" failure and force manual user retry. Joined exceptions are kept only as redacted diagnostics.
 ///
 /// @author kongweiguang
 pub(super) fn session_cleanup_result(
@@ -164,7 +164,7 @@ pub(super) fn session_cleanup_result(
     Ok(())
 }
 
-/// 只分类 Handle join 后的终止结果；调用方不得用它豁免仍运行的 task、channel writer 或非终止 IO 错误。
+/// Classifies only termination results after a Handle join; callers must not use it to excuse still-running tasks, channel writers, or non-terminal IO errors.
 ///
 /// @author kongweiguang
 pub(super) fn is_confirmed_remote_transport_end(error: &russh::Error) -> bool {
@@ -186,7 +186,7 @@ pub(super) fn is_confirmed_remote_transport_end(error: &russh::Error) -> bool {
     }
 }
 
-/// 只接受本地已入队 disconnect sentinel 或已取消 socket 的私有 IO source，保留其它已知任务错误。
+/// Accepts only the private IO source of a locally enqueued disconnect sentinel or a cancelled socket; other known task errors are preserved.
 ///
 /// @author kongweiguang
 pub(super) fn is_expected_local_disconnect(

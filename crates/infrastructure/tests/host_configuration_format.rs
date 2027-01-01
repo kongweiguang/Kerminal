@@ -1,4 +1,4 @@
-//! Host schema v3 串口格式的配置仓储与迁移闭环。
+//! Configuration repository and migration loop closure for the Host schema v3 serial port format.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ const LEGACY_SERIAL_HOST: &str =
 const CURRENT_SERIAL_HOST: &str =
     include_str!("../../../tests/fixtures/configuration/host-schema-v3-serial.toml");
 
-/// 新旧 RDP 配置经真实 CAS 往返，旧模式缺省和可选只读字段保持兼容。
+/// Old and new RDP configurations round-trip through real CAS, keeping legacy mode defaults and optional read-only fields compatible.
 /// @author kongweiguang
 #[tokio::test]
 async fn host_configuration_format_rdp_options_roundtrip_and_legacy_defaults() {
@@ -147,7 +147,7 @@ async fn host_configuration_format_rdp_options_roundtrip_and_legacy_defaults() {
     assert!(!legacy.rdp_display.shared_folders[0].read_only);
 }
 
-/// 文件校验入口拒绝错误枚举、形状、重复名称与相对路径，并保留原始配置供恢复。
+/// The file validation entry rejects wrong enums, shapes, duplicate names, and relative paths while preserving the original configuration for recovery.
 /// @author kongweiguang
 #[tokio::test]
 async fn host_configuration_format_rdp_invalid_fields_enter_recovery() {
@@ -198,7 +198,7 @@ async fn host_configuration_format_rdp_invalid_fields_enter_recovery() {
     }
 }
 
-/// 全部高级字段走真实配置 CAS 及 reader，再次编辑继续携带原值，不把回显当作实际持久化。
+/// All advanced fields go through real configuration CAS and the reader; re-editing keeps the original values instead of mistaking echo for actual persistence.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -284,7 +284,7 @@ async fn host_advanced_options_round_trip_through_current_configuration() {
     }
 }
 
-/// SSH 新选项经过真实保存、profile 解码及旧字段缺省，非法输入保留原文并进入恢复。
+/// New SSH options go through real save, profile decoding, and legacy field defaults; invalid input preserves the original bytes and enters recovery.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -386,7 +386,7 @@ async fn ssh_terminal_security_options_roundtrip_and_legacy_defaults() {
     }
 }
 
-/// 验证当前 TOML 缺少新增 SFTP 字段时按安全默认值读取，且测试主机不含凭据材料。
+/// Verifies that a current TOML missing the newly added SFTP fields reads with safe defaults, and the test host contains no credential material.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -459,7 +459,7 @@ async fn omitted_sftp_options_read_as_current_defaults() {
     assert_eq!(host.note, None);
 }
 
-/// SFTP-only 旧配置即使写着 enabled=false 仍可用；显式保存时规范化配置字段。
+/// An SFTP-only legacy configuration remains usable even when written as enabled=false; explicit saves normalize the configuration fields.
 /// @author kongweiguang
 #[tokio::test]
 async fn sftp_only_legacy_disabled_flag_is_normalized_on_read_and_explicit_save() {
@@ -527,7 +527,7 @@ async fn sftp_only_legacy_disabled_flag_is_normalized_on_read_and_explicit_save(
     );
 }
 
-/// 验证可选备注经创建、编辑与回读保留多行，并拒绝非法配置而保留源文件。
+/// Verifies the optional note keeps multiple lines through create, edit, and read-back, and that invalid configuration is rejected while preserving the source file.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -603,7 +603,7 @@ async fn host_note_round_trips_and_invalid_notes_enter_read_only_recovery() {
     }
 }
 
-/// 让测试草稿使用设备路径作为领域 endpoint 投影，但只通过 serial 值对象持久化配置。
+/// Lets the test draft use the device path as the domain endpoint projection, while persisting configuration only through the serial value object.
 ///
 /// @author kongweiguang
 fn serial_draft(id: HostId, tags: Vec<String>) -> HostDraft {
@@ -640,7 +640,7 @@ fn serial_draft(id: HostId, tags: Vec<String>) -> HostDraft {
     }
 }
 
-/// 真实主机用例拒绝串口保留 tag，并验证普通标签与 typed 表均能写入和读回。
+/// The real host use case rejects the serial reserved tag, and verifies plain labels and typed tables can both be written and read back.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -723,7 +723,7 @@ async fn current_writer_and_reader_keep_serial_data_in_the_typed_table() {
     assert_eq!(readback.tags, ["lab", "favorite", "FAVORITE"]);
 }
 
-/// 当前 reader 接受专用 serial 表，并把设备值投影到既有领域 endpoint。
+/// The current reader accepts the dedicated serial table and projects the device value onto the existing domain endpoint.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -752,7 +752,7 @@ async fn current_serial_fixture_reads_without_endpoint_duplication() {
     assert_eq!(host.tags, ["lab"]);
 }
 
-/// 含旧 schema-v2 主机且无当前标记的非空目录必须进入受保护恢复态且不覆盖原文。
+/// A non-empty directory containing schema-v2 hosts without a current marker must enter the protected recovery state without overwriting the original bytes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -772,7 +772,7 @@ async fn legacy_serial_migration_applies_and_current_reader_reads_back() {
     );
 }
 
-/// schema-v2 输入在普通启动时只读拒绝，原字节留给显式迁移入口处理。
+/// schema-v2 input is rejected read-only during normal startup; the original bytes are left for the explicit migration entry to handle.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -798,7 +798,7 @@ async fn current_reader_rejects_legacy_serial_without_rewriting_it() {
     assert_eq!(fs::read(&path).expect("拒绝后 host 仍保持原字节"), original);
 }
 
-/// 当前 schema 拒绝短别名与缺失串口字段，验证器和 reader 都保留原始文档。
+/// The current schema rejects short aliases and missing serial fields; both the validator and reader preserve the original document.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -849,7 +849,7 @@ async fn current_reader_rejects_serial_aliases_and_missing_fields() {
     }
 }
 
-/// 当前非串口主机不得携带 serial 表，网络 endpoint 不覆盖或忽略该冲突字段。
+/// A current non-serial host must not carry a serial table; the network endpoint neither overrides nor ignores this conflicting field.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -882,7 +882,7 @@ async fn current_nonserial_host_rejects_serial_table() {
     assert_eq!(fs::read(&path).expect("读取原始文档"), source.as_bytes());
 }
 
-/// 显式无认证主机与无认证跳板经真实文件读写往返，只写 auth_type = "none" 而不产出凭据引用。
+/// Explicit no-auth hosts and no-auth jump hosts round-trip through real file IO, writing only auth_type = "none" without producing credential references.
 /// @author kongweiguang
 #[tokio::test]
 async fn no_auth_host_and_jump_round_trip_without_credential_references() {
@@ -950,7 +950,7 @@ async fn no_auth_host_and_jump_round_trip_without_credential_references() {
     );
 }
 
-/// 无认证混入引用、用于非 SSH/SFTP 协议或使用未知 auth_type 时不得进入普通读取。
+/// No-auth mixed with references, used for non-SSH/SFTP protocols, or carrying an unknown auth_type must not enter normal reading.
 /// @author kongweiguang
 #[tokio::test]
 async fn invalid_no_auth_and_auth_type_values_are_rejected_without_rewrite() {
@@ -999,7 +999,7 @@ async fn invalid_no_auth_and_auth_type_values_are_rejected_without_rewrite() {
     }
 }
 
-/// 主机与跳板的已声明私钥路径必须非空白且无控制字符，否则启动校验进入恢复态且不改写。
+/// Declared private key paths of hosts and jump hosts must be non-blank and free of control characters, otherwise startup validation enters recovery without rewriting.
 /// @author kongweiguang
 #[tokio::test]
 async fn invalid_private_key_paths_are_rejected_without_rewrite() {
@@ -1074,7 +1074,7 @@ async fn invalid_private_key_paths_are_rejected_without_rewrite() {
     }
 }
 
-/// 私钥认证尚未配置路径与凭据材料时仍可正常读取、编辑并保存，不能误判为损坏配置。
+/// Private key authentication without a configured path or credential material can still be read, edited, and saved normally; it must not be misjudged as corrupted configuration.
 #[tokio::test]
 async fn key_host_without_private_key_material_remains_editable() {
     let root = tempdir().expect("isolated root");
@@ -1148,7 +1148,7 @@ async fn key_host_without_private_key_material_remains_editable() {
     );
 }
 
-/// 跳板认证字段组合与目标共用规则：非法组合在启动校验阶段就拒绝，不进入普通解码。
+/// Jump host authentication field combinations share the target rules: illegal combinations are rejected during startup validation and never enter normal decoding.
 /// @author kongweiguang
 #[tokio::test]
 async fn invalid_jump_authentication_fields_are_rejected_without_rewrite() {

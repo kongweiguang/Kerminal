@@ -1,4 +1,4 @@
-//! 通过可阻塞的 fake transport 固定 resize 顺序、reader 并发和失败补偿语义。
+//! The resizing order, concurrency of readers, and failure compensation mechanisms are determined through the use of blocking fake transports.
 //!
 //! @author kongweiguang
 
@@ -35,7 +35,7 @@ struct ResizeFactory {
 
 #[async_trait]
 impl SessionTransportFactory for ResizeFactory {
-    /// 使用真实 SessionManager reader/writer 与 VT engine，只替换不确定的系统 PTY 控制面。
+    /// By using actual SessionManager reader/writer components along with the VT engine, only those parts of the system that are not certain can be replaced.
     ///
     /// @author kongweiguang
     async fn open(
@@ -61,7 +61,7 @@ struct ResizeControl {
 }
 
 struct ResizePlan {
-    /// 模拟 resize 返回前 native 侧已发生的尺寸副作用；None 用于表示副作用结果未知。
+    /// Before returning the simulated resize result, the native side’s size changes should be reported; “None” indicates that the outcome of the change is unknown.
     applied_size: Option<TerminalSize>,
     result: Result<(), &'static str>,
     entered: Option<Arc<Notify>>,
@@ -70,7 +70,7 @@ struct ResizePlan {
 
 #[async_trait]
 impl SessionTransportControl for ResizeControl {
-    /// 在进入 ACK/错误之前记录可能已生效的 native 尺寸，以验证补偿不能假定 Err 无副作用。
+    /// Before proceeding to ACK/error handling, it is necessary to record the possible native dimensions. This helps ensure that compensation measures are not based on assumptions about the absence of side effects caused by errors.
     ///
     /// @author kongweiguang
     async fn resize(&self, size: TerminalSize) -> AppResult<()> {
@@ -97,7 +97,7 @@ impl SessionTransportControl for ResizeControl {
             .map_err(kerminal_application::AppError::infrastructure)
     }
 
-    /// 关闭时释放测试 peer，让生产 reader 经 EOF 路径收尾，不泄漏会话任务。
+    /// When closing, release the test peer, allowing the production reader to complete the session through the EOF path without leaking any session tasks.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -110,7 +110,7 @@ impl SessionTransportControl for ResizeControl {
         Ok(())
     }
 
-    /// 等待测试明确触发 EOF/关闭后再报告退出，避免真实 SessionManager child watcher 误判新会话已退出。
+    /// Wait for the test to explicitly trigger an EOF/close before reporting exit, to avoid the real SessionManager child watcher misjudging that a new session has been exited.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -127,7 +127,7 @@ impl SessionTransportControl for ResizeControl {
     }
 }
 
-/// 构造经生产 manager 的隔离本地会话，并让 fake transport 从确认尺寸开始计数。
+/// Create a isolated local session with the production manager, and have the fake transport start counting from the confirmation of dimensions.
 ///
 /// @author kongweiguang
 async fn create_session(
@@ -174,7 +174,7 @@ async fn create_session(
         })
         .await
         .expect("create isolated resize test session");
-    // 创建路径会先确认一次初始 PTY 尺寸；单独断言后清零，后续序列只比较被测调整而不掩盖创建行为。
+    // When creating a path, the initial PTY size is confirmed first. After the assertion is performed, it is cleared. Subsequent comparisons only consider the adjustments made to the system, without masking the creation process.
     {
         let mut calls = factory.control.calls.lock().await;
         assert_eq!(*calls, vec![initial_size]);
@@ -183,7 +183,7 @@ async fn create_session(
     (manager, factory, info.session_id, initial_size)
 }
 
-/// 等待固定 VT 序列在目标几何下写入指定 cell，超时只作失败看门狗而不驱动调度。
+/// Wait for a fixed VT sequence to be written to the specified cell under the target geometry. If the timeout occurs, it will only trigger a failure watchdog, without affecting scheduling.
 ///
 /// @author kongweiguang
 async fn wait_for_target_cursor(
@@ -211,7 +211,7 @@ async fn wait_for_target_cursor(
     .expect("reader processes VT output using the pending target grid")
 }
 
-/// 等待 production lifecycle observer 消化 fake peer EOF，而不是依赖一次 yield 的调度偶然性。
+/// Wait for the production lifecycle observer to process the fake peer EOF, rather than relying on the randomness of a single yield operation.
 ///
 /// @author kongweiguang
 async fn wait_for_lifecycle(
@@ -238,7 +238,7 @@ async fn wait_for_lifecycle(
     .expect("session lifecycle reaches expected state")
 }
 
-/// 通过快照的 cell span 精确检查目标列，不用 UTF-8 字节偏移猜测终端光标。
+/// Precisely check the target column using the cell span of the snapshot, instead of guessing the terminal cursor based on UTF-8 byte offsets.
 ///
 /// @author kongweiguang
 fn snapshot_has_cell(snapshot: &RenderSnapshot, row: u16, column: u16, text: &str) -> bool {
@@ -256,7 +256,7 @@ fn snapshot_has_cell(snapshot: &RenderSnapshot, row: u16, column: u16, text: &st
         })
 }
 
-/// 只用 peer 写入真实 VT 字节，并以 yield 等待 reader 的状态更新，不持有 session state 锁。
+/// Only use peers to write the actual VT bytes, and update the state by waiting for the reader to respond. Do not hold any session state locks.
 ///
 /// @author kongweiguang
 async fn write_fixture_output(factory: &ResizeFactory, bytes: &[u8]) {
@@ -271,7 +271,7 @@ async fn write_fixture_output(factory: &ResizeFactory, bytes: &[u8]) {
         .expect("write fixed VT fixture");
 }
 
-/// 证明目标尺寸在 transport ACK 前已供 reader 使用，且公开 SessionInfo 仍保留确认尺寸。
+/// Prove that the target size has been available for use by the reader before the transport ACK is sent. Additionally, it should be ensured that the SessionInfo remains publicly accessible, along with the confirmed size of the data packet.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -359,7 +359,7 @@ async fn reader_uses_engine_first_resize_while_native_ack_is_blocked() {
         .expect("close isolated resize test session");
 }
 
-/// 验证 native Err 即使可能已有副作用也会补偿一次，且失败视图回到最后确认尺寸。
+/// The verification of the native Err value will still be performed, even if there may be some side effects. In case of failure, the interface will revert to the last confirmed dimensions.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -423,7 +423,7 @@ async fn native_failure_compensates_and_publishes_engine_rollback() {
         .expect("close isolated resize test session");
 }
 
-/// 自然退出与 native resize 重叠时只回滚可保留的 VT 历史网格，不向已结束 control 发补偿请求。
+/// When natural exit overlaps with native resize, only the VT history grids that can be retained will be rolled back. No compensation requests will be sent to the terminated controls.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -498,7 +498,7 @@ async fn natural_exit_during_native_failure_returns_conflict_without_compensatio
         .expect("close naturally exited isolated test session");
 }
 
-/// 用明确的补偿 Err 表达 transport 状态未知，并证明显式同目标重试不会被本地尺寸短路。
+/// The error message should clearly indicate that the transport status is unknown. It should also be ensured that the optimization algorithm and retry mechanisms do not lead to short circuits due to local dimensions.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -589,7 +589,7 @@ async fn failed_compensation_reports_unknown_and_same_target_retry_reaches_trans
         .expect("close isolated resize test session");
 }
 
-/// 补偿未 ACK 时保持 operation_gate，避免下一次 resize 越过可能仍在执行的旧尺寸 native 操作。
+/// Keep the operation_gate active when acknowledgment is not received, to prevent any potential issues during the next resize process, especially when old-sized native operations may still be ongoing.
 ///
 /// @author kongweiguang
 #[tokio::test]

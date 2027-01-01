@@ -1,4 +1,4 @@
-//! 冻结的 command-specs/v1 资源及静态建议行为测试。
+//! Tested the frozen command-specs/v1 resources, as well as all static recommended behaviors.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_domain::commands::{
 use kerminal_infrastructure::commands::StaticSpecSuggestionProvider;
 use tokio_util::sync::CancellationToken;
 
-/// 保证所有冻结资源都能被程序内置解析，避免发行后才发现某个 TOML 没进入二进制。
+/// Ensured that all frozen resources can be properly parsed by the program, preventing issues where certain TOML entries are not recognized during binary compilation.
 #[test]
 fn embeds_all_frozen_v1_specs() {
     let provider = StaticSpecSuggestionProvider::new().expect("frozen specs should parse");
@@ -22,7 +22,7 @@ fn embeds_all_frozen_v1_specs() {
     );
 }
 
-/// 验证静态枚举只在声明的参数位置补全，不能把资源名重复建议为后续自由参数。
+/// It can be verified that the static enumeration only fills in the parameters specified in the declaration. Resource names should not be recommended as additional free parameters.
 #[tokio::test]
 async fn enum_values_are_limited_to_their_declared_position() {
     let provider = StaticSpecSuggestionProvider::new().expect("frozen specs should parse");
@@ -71,7 +71,7 @@ async fn enum_values_are_limited_to_their_declared_position() {
     }));
 }
 
-/// 防止换行或控制字符把另一条命令伪装成当前命令的静态补全上下文。
+/// Prevent line breaks or special characters from masking another command as the current command. This provides a static completion context for commands.
 #[tokio::test]
 async fn control_characters_suppress_static_suggestions() {
     let provider = StaticSpecSuggestionProvider::new().expect("frozen specs should parse");
@@ -83,7 +83,7 @@ async fn control_characters_suppress_static_suggestions() {
     assert!(candidates.is_empty());
 }
 
-/// 验证危险子命令只出现在主动菜单，且多字节前缀的替换范围按 Unicode 标量计数。
+/// It has been verified that dangerous subcommands only appear in the active menu. Additionally, the replacement range for multi-byte prefixes is calculated based on Unicode scalars.
 #[tokio::test]
 async fn dangerous_subcommands_are_menu_only_and_ranges_use_scalars() {
     let provider = StaticSpecSuggestionProvider::new().expect("frozen specs should parse");
@@ -117,7 +117,7 @@ async fn dangerous_subcommands_are_menu_only_and_ranges_use_scalars() {
     );
 }
 
-/// 创建不依赖用户数据或当前终端的静态建议请求。
+/// Create static recommendation requests that do not rely on user data or the current terminal state.
 fn suggestion_request(
     input: &str,
     shell: &str,

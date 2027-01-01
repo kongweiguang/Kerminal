@@ -1,4 +1,4 @@
-//! `SystemFileClipboard` 的路径分配、边界和 Win32 payload 单元测试。
+//! Unit tests for `SystemFileClipboard` path allocation, boundaries, and Win32 payloads.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use super::{
     split_local_file_name,
 };
 
-/// 将 Windows 不可用字符改为下划线，并丢弃路径分隔以阻止下载目录逃逸。
+/// Replaces characters invalid on Windows with underscores and drops path separators to prevent download-directory escape.
 #[test]
 fn local_name_sanitization_removes_path_components_and_invalid_chars() {
     assert_eq!(
@@ -21,7 +21,7 @@ fn local_name_sanitization_removes_path_components_and_invalid_chars() {
     assert_eq!(safe_local_entry_name("...", "remote-file"), "remote-file");
 }
 
-/// 同名目标通过原子占名获得编号后缀，并保留扩展名。
+/// Same-named targets gain numbered suffixes through atomic name claiming, preserving the extension.
 #[test]
 fn download_targets_are_unique_and_keep_file_extension() {
     let directory = tempfile::tempdir().expect("temporary downloads directory");
@@ -41,7 +41,7 @@ fn download_targets_are_unique_and_keep_file_extension() {
     assert!(Path::new(&second).is_file());
 }
 
-/// 目录目标按 main 的行为也占用唯一目录名，避免空目录 placeholder 与真实目录冲突。
+/// Directory targets also claim unique directory names as in main, avoiding conflicts between empty-directory placeholders and real directories.
 #[test]
 fn directory_download_targets_reserve_unique_directories() {
     let directory = tempfile::tempdir().expect("temporary downloads directory");
@@ -61,7 +61,7 @@ fn directory_download_targets_reserve_unique_directories() {
     assert!(second.is_dir());
 }
 
-/// 编号操作只拆分最后一个扩展名，兼容无扩展和点开头文件。
+/// Numbering splits only the final extension, remaining compatible with extensionless and dot-leading files.
 #[test]
 fn local_file_names_split_extensions_without_losing_dotfiles() {
     assert_eq!(
@@ -74,7 +74,7 @@ fn local_file_names_split_extensions_without_losing_dotfiles() {
     );
 }
 
-/// 失败清理只接受本服务下载目录的直接子项，避免调用方路径误删到其它目录。
+/// Failure cleanup only accepts direct children of this service's download directory, preventing caller paths from deleting into other directories.
 #[test]
 fn cleanup_rejects_targets_outside_the_download_directory() {
     let downloads = tempfile::tempdir().expect("temporary downloads directory");
@@ -91,7 +91,7 @@ mod windows_tests {
 
     use crate::platform::rdp_clipboard::dropfiles::encode_dropfiles;
 
-    /// Shell 文件列表使用对齐无关编码器生成 UTF-16 与双 NUL 结束符，避免路径拼接歧义。
+    /// Shell file lists use an alignment-agnostic encoder producing UTF-16 with a double-NUL terminator, avoiding path concatenation ambiguity.
     #[test]
     fn dropfiles_payload_contains_unicode_paths_and_double_terminator() {
         let paths = [

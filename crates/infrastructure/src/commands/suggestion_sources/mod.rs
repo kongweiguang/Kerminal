@@ -1,7 +1,7 @@
-//! 面向已绑定 SSH session 的路径、可执行命令与 Git 建议适配器。
+//! Path, executable-command and Git suggestion adapters for bound SSH sessions.
 //!
-//! 本模块仅执行固定只读探测，通过 FileService 与已认证 SSH lease 访问远端；
-//! 用户输入只用于本地前缀筛选，不会拼入远端命令。
+//! This module only executes fixed read-only probes, accessing remotes through FileService and authenticated SSH leases;
+//! user input is only used for local prefix filtering, never concatenated into remote commands.
 //!
 //! @author kongweiguang
 
@@ -73,8 +73,8 @@ const DIRECTORY_CACHE_CAPACITY: usize = 128;
 const COMMAND_CACHE_CAPACITY: usize = 64;
 const GIT_CACHE_CAPACITY: usize = 64;
 const SHELL_CACHE_CAPACITY: usize = 64;
-// 典型 Linux 发行版 `/usr/bin` 常包含 2,000~4,000 个可执行项；若上限仅 1,024 且按字典序截断，
-// 会把字母后半段（sh/ssh/sudo/systemctl/vim 等）整段裁掉，因此放宽至有界的 8,192。
+// A typical Linux distribution's `/usr/bin` often contains 2,000–4,000 executables; a limit of only 1,024 with lexicographic truncation
+// would cut off the whole second half of the alphabet (sh/ssh/sudo/systemctl/vim etc.), so it is relaxed to a bounded 8,192.
 const MAX_DIRECTORY_CACHE_ENTRIES: usize = 8_192;
 const MAX_PATH_ENTRIES: usize = 80;
 const MAX_COMMAND_ENTRIES: usize = 8_192;
@@ -85,8 +85,8 @@ const MAX_REQUEST_INPUT_CHARACTERS: usize = 4_096;
 const MAX_REQUEST_CWD_CHARACTERS: usize = 4_096;
 const MAX_REQUEST_CONTEXT_CHARACTERS: usize = 1_024;
 
-/// 将一次建议请求的目标绑定、取消令牌和共享操作/清理期限一起传给各来源。
-/// 来源只读取同一份上下文，避免拆散会话验证与资源清理预算。
+/// Pass one suggestion request's target binding, cancellation token and shared operation/cleanup deadline to every source.
+/// Sources only read the same context, so session validation and resource-cleanup budget are never split apart.
 struct RemoteSuggestionQuery<'a> {
     request: &'a CommandSuggestionRequest,
     prefix: &'a syntax::ParsedPrefix,
@@ -100,7 +100,7 @@ struct RemoteSuggestionQuery<'a> {
 }
 
 impl RemoteSuggestionQuery<'_> {
-    /// 标记本次请求内已触发主机级失败退避，阻止 `suggest()` 末尾因返回部分结果而误清冷却。
+    /// Mark that this request already triggered host-level failure backoff, preventing `suggest()` from wrongly clearing the cooldown when partial results are returned.
     ///
     /// @author kongweiguang
     pub(super) fn mark_host_failure_recorded(&self) {
@@ -108,7 +108,7 @@ impl RemoteSuggestionQuery<'_> {
     }
 }
 
-/// 固定只读远端命令的来源、argv 与工作目录，不接受用户输入拼接到程序参数。
+/// Fixed read-only remote commands' source, argv and working directory; user input is never concatenated into program arguments.
 pub(super) struct ReadOnlyCommand {
     pub(super) source: SuggestionProviderKind,
     pub(super) program: &'static str,
@@ -116,7 +116,7 @@ pub(super) struct ReadOnlyCommand {
     pub(super) working_directory: Option<String>,
 }
 
-/// Host 上的一层目录投影；保留只读补全所需字段，不缓存远端属性和文件内容。
+/// One directory-level projection on the host; only fields needed for read-only completion are kept, remote attributes and file contents are never cached.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct CachedDirectoryEntry {
     pub(super) name: String,
@@ -124,31 +124,31 @@ pub(super) struct CachedDirectoryEntry {
     pub(super) executable: bool,
 }
 
-/// 只控制配置仓储是否处于可用读写态；用户来源选择由 application 按请求快照传入。
+/// Only controls whether the config repository is in usable read-write state; user source selection is passed by application per request snapshot.
 #[derive(Clone, Default)]
 pub struct RemoteSuggestionPolicy {
     runtime_available: Arc<AtomicBool>,
 }
 
 impl RemoteSuggestionPolicy {
-    /// 根据设置仓储恢复态初始化硬门禁，不把持久用户偏好混入共享 provider 状态。
+    /// Initialize the hard gate from the settings repository recovery state, never mixing persisted user preferences into shared provider state.
     pub fn new(runtime_available: bool) -> Self {
         Self {
             runtime_available: Arc::new(AtomicBool::new(runtime_available)),
         }
     }
 
-    /// 配置恢复或有效重载后更新唯一硬门禁，不受 UI 预览值或旧 watcher 快照影响。
+    /// Update the single hard gate after config recovery or effective reload, unaffected by UI preview values or stale watcher snapshots.
     pub fn set_runtime_available(&self, available: bool) {
         self.runtime_available.store(available, Ordering::Release);
     }
 
-    /// 在每个远端连接和 I/O 前读取恢复态门禁，关闭时任何远端来源都不能继续探测。
+    /// Read the recovery-state gate before every remote connection and I/O; when closed, no remote source may continue probing.
     pub fn runtime_available(&self) -> bool {
         self.runtime_available.load(Ordering::Acquire)
     }
 
-    /// 为远端 provider 提供恢复态的最后一道门禁；具体来源是否被用户选中由请求列表决定。
+    /// Provide the last-line recovery gate for the remote provider; whether a concrete source is user-selected is decided by the request list.
     pub(super) fn allows(&self, provider: SuggestionProviderKind) -> bool {
         self.runtime_available()
             && matches!(
@@ -160,7 +160,7 @@ impl RemoteSuggestionPolicy {
     }
 }
 
-/// 连接文件与结构化命令端口，缓存受容量和 TTL 双重限制，不持久化远端清单。
+/// Connect file and structured command ports; the cache is bounded by both capacity and TTL, never persisting remote inventories.
 pub struct RemoteCommandSuggestionProvider {
     files: FileService,
     connections: Arc<dyn RemoteConnectionService>,
@@ -176,14 +176,14 @@ pub struct RemoteCommandSuggestionProvider {
     git_remotes: BoundedAsyncCache<(String, String), Vec<String>>,
 }
 
-/// 保留超时中的连接/channel task 与 SSH owner，后续建议或桌面退出时继续 join 和清理。
+/// Keep timed-out connection/channel tasks with their SSH owner, so later suggestions or desktop exit can continue joining and cleaning up.
 struct PendingRemoteCleanup {
     operation: Option<PendingRemoteOperation>,
     stream: Option<CommandStreamHandle>,
     lease: Option<RemoteConnectionLease>,
 }
 
-/// 一次连接或 exec 若跨过请求 deadline，JoinHandle 仍由 provider 持有并可继续等待。
+/// If one connection or exec crosses the request deadline, the JoinHandle is still held by the provider and can keep waiting.
 enum PendingRemoteOperation {
     Connecting(JoinHandle<AppResult<RemoteConnectionLease>>),
     Executing {
@@ -193,7 +193,7 @@ enum PendingRemoteOperation {
 }
 
 impl PendingRemoteCleanup {
-    /// 在同一绝对期限内先关闭 exec channel、再关闭持有它的 SSH lease；任一失败都保留 owner。
+    /// Within the same absolute deadline, close the exec channel first, then the SSH lease holding it; any failure preserves the owner.
     async fn close_until(&mut self, deadline: Instant) -> AppResult<()> {
         if let Some(mut operation) = self.operation.take() {
             let mut pending_error = None;
@@ -232,7 +232,7 @@ impl PendingRemoteCleanup {
 }
 
 impl RemoteCommandSuggestionProvider {
-    /// 复用正式 SFTP 与 SSH 连接 adapter；缓存仅服务补全，不形成第二套认证体系。
+    /// Reuse the production SFTP and SSH connection adapters; the cache only serves completion and never forms a second authentication system.
     pub fn new(
         files: FileService,
         connections: Arc<dyn RemoteConnectionService>,
@@ -259,7 +259,7 @@ impl RemoteCommandSuggestionProvider {
         }
     }
 
-    /// 注入主机管理端口，使复用当前 lease 扫描 PATH 时仍遵循主机级 SFTP 开关门禁。
+    /// Inject the host management port, so PATH scanning reusing the current lease still honors the host-level SFTP switch gate.
     ///
     /// @author kongweiguang
     pub fn with_host_management(mut self, host_management: HostManagementService) -> Self {
@@ -267,7 +267,7 @@ impl RemoteCommandSuggestionProvider {
         self
     }
 
-    /// 记录目标主机的一次远端补全失败并推进指数退避，防止故障或限流主机在连续按键下反复建连。
+    /// Record one remote-completion failure for the target host and advance exponential backoff, preventing faulty or rate-limited hosts from reconnecting under continuous keystrokes.
     ///
     /// @author kongweiguang
     pub(super) async fn mark_host_failure(&self, host_id: &HostId, authentication_failed: bool) {
@@ -276,7 +276,7 @@ impl RemoteCommandSuggestionProvider {
             .await;
     }
 
-    /// 在应用退出阶段 join 仍待关闭的建议通道，避免 deadline 超时时丢弃底层 SSH owner。
+    /// During application exit, join suggestion channels still pending closure, so deadline timeouts never drop the underlying SSH owner.
     pub async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
         let _guard = timeout_at(deadline, self.remote_exec_gate.lock())
             .await
@@ -284,7 +284,7 @@ impl RemoteCommandSuggestionProvider {
         self.flush_pending_cleanup(deadline).await
     }
 
-    /// 重试唯一待清理 owner；仍未关闭时阻止新连接，避免累积无法 join 的 SSH 资源。
+    /// Retry the single pending-cleanup owner; if still not closed, block new connections to avoid accumulating unjoinable SSH resources.
     async fn flush_pending_cleanup(&self, deadline: Instant) -> AppResult<()> {
         let pending = self.pending_cleanup.lock().await.take();
         let Some(mut pending) = pending else {
@@ -297,9 +297,9 @@ impl RemoteCommandSuggestionProvider {
         Ok(())
     }
 
-    /// 关闭活动 lease；失败时将拥有式句柄交回单槽清理 owner，禁止 fire-and-forget。
+    /// Close the active lease; on failure, hand the owning handle back to the single-slot cleanup owner — fire-and-forget is forbidden.
     async fn close_lease(&self, lease: RemoteConnectionLease, deadline: Instant) -> AppResult<()> {
-        // channel 关闭失败时 pending slot 已持有 lease clone；重复关闭会破坏后续重试。
+        // When channel close fails, the pending slot already holds the lease clone; closing again would break later retries.
         if self.pending_cleanup.lock().await.is_some() {
             return Ok(());
         }
@@ -319,7 +319,7 @@ impl RemoteCommandSuggestionProvider {
         }
     }
 
-    /// 只在取消时显式取消连接任务；若任务未及时完成，将 JoinHandle 收回清理槽而不 detach。
+    /// Only explicitly cancel the connection task on cancellation; if the task does not finish in time, reclaim the JoinHandle into the cleanup slot instead of detaching.
     async fn connect_for_suggestions(
         &self,
         host_id: &HostId,
@@ -364,7 +364,7 @@ impl RemoteCommandSuggestionProvider {
         }
     }
 
-    /// 先在本请求清理预算内等待并释放资源；期限不足时持有同一 JoinHandle 供退出流程继续 join。
+    /// First wait and release resources within this request's cleanup budget; when the deadline is insufficient, keep the same JoinHandle for the exit flow to continue joining.
     async fn retain_or_close(
         &self,
         mut pending_operation: PendingRemoteCleanup,
@@ -379,7 +379,7 @@ impl RemoteCommandSuggestionProvider {
         }
     }
 
-    /// 通过同一个已认证 lease 执行固定 argv，并把超时/取消/输出上限纳入单一请求预算。
+    /// Execute fixed argv through the same authenticated lease, folding timeout/cancellation/output limits into a single request budget.
     async fn execute_read_only(
         &self,
         query: &RemoteSuggestionQuery<'_>,
@@ -460,8 +460,8 @@ impl RemoteCommandSuggestionProvider {
         output
     }
 
-    /// 返回缓存命中或单目录 SFTP 结果，超时、失败与取消都会阻止失败快照进入缓存。
-    /// 主机处于失败冷却期时直接快速降级，不发起新的远端 SFTP 建连。
+    /// Return cache hits or single-directory SFTP results; timeouts, failures and cancellation all prevent failure snapshots from entering the cache.
+    /// When the host is in failure cooldown, degrade fast directly without initiating new remote SFTP connections.
     ///
     /// @author kongweiguang
     pub(super) async fn directory_entries(
@@ -578,9 +578,9 @@ impl RemoteCommandSuggestionProvider {
         Ok(Some(entries))
     }
 
-    /// 批量读取 PATH 目录清单：命中缓存的目录零 I/O，未命中目录优先在当前已认证 lease 上
-    /// 复用单一 SFTP 会话依次读取，把原本最多 12 次独立 SSH 建连收敛为 0 次额外建连。
-    /// 若 lease 不支持直接 open_sftp（如单测夹具），自动回退到 FileService 路径。
+    /// Batch-read PATH directory listings: cached directories cost zero I/O, uncached ones are preferably read sequentially over a single SFTP session
+    /// reusing the currently authenticated lease, converging up to 12 independent SSH connections into 0 extra connections.
+    /// If the lease does not support direct open_sftp (e.g. unit-test fixtures), automatically fall back to the FileService path.
     ///
     /// @author kongweiguang
     pub(super) async fn batch_directory_entries(
@@ -635,7 +635,7 @@ impl RemoteCommandSuggestionProvider {
                         PublicErrorCode::Unsupported | PublicErrorCode::CapabilityNotSupported
                     ) =>
                 {
-                    // 测试 lease 或纯 exec 适配器不提供直接 SFTP 通道时回退到 FileService。
+                    // Fall back to FileService when the test lease or pure-exec adapter provides no direct SFTP channel.
                 }
                 Err(error) => return Err(error),
             }
@@ -662,7 +662,7 @@ impl RemoteCommandSuggestionProvider {
                         PublicErrorCode::NotFound | PublicErrorCode::Conflict
                     ) =>
                 {
-                    // PATH 中包含不存在或无权限目录在 Linux 很常见；缓存空项并继续扫描其余目录。
+                    // Nonexistent or permission-denied directories in PATH are common on Linux; cache empty entries and keep scanning the rest.
                     let key = (host_id.as_str().to_owned(), directory.as_str().to_owned());
                     self.directories.insert(key, Vec::new()).await;
                 }
@@ -672,8 +672,8 @@ impl RemoteCommandSuggestionProvider {
         Ok((results, completed_all))
     }
 
-    /// 复用当前已认证 SSH lease 打开唯一 SFTP 会话并顺序枚举未命中的 PATH 目录。
-    /// 单目录不存在或无权限仅缓存空列表并继续，传输层错误及时中断并关闭 SFTP 通道。
+    /// Reuse the currently authenticated SSH lease to open a single SFTP session and enumerate uncached PATH directories sequentially.
+    /// A single missing or permission-denied directory only caches an empty list and continues; transport-layer errors interrupt promptly and close the SFTP channel.
     ///
     /// @author kongweiguang
     async fn read_directories_on_lease(
@@ -788,8 +788,8 @@ impl RemoteCommandSuggestionProvider {
                         StatusCode::NoSuchFile | StatusCode::PermissionDenied | StatusCode::Failure
                     ) =>
                 {
-                    // SFTP v3 将 ENOTDIR/ELOOP 等目录打开错误统一映射为 StatusCode::Failure；
-                    // 单条无效 PATH 项缓存为空并跳过，避免中断后续 `/usr/bin` 扫描或误伤整机冷却。
+                    // SFTP v3 maps directory-open errors like ENOTDIR/ELOOP uniformly to StatusCode::Failure;
+                    // a single invalid PATH entry is cached as empty and skipped, avoiding interruption of the subsequent `/usr/bin` scan or wrongly cooling down the whole host.
                     self.directories.insert(key, Vec::new()).await;
                 }
                 Err(SftpError::Timeout) => {
@@ -812,7 +812,7 @@ impl RemoteCommandSuggestionProvider {
         Ok((results, completed_all))
     }
 
-    /// 复用主机的 SFTP 开关门禁；未装配 HostManagementService 时默认放行由连接层能力校验。
+    /// Reuse the host's SFTP switch gate; when HostManagementService is not assembled, the connection layer's capability check decides by default.
     ///
     /// @author kongweiguang
     async fn sftp_allowed_for_host(
@@ -833,7 +833,7 @@ impl RemoteCommandSuggestionProvider {
         }))
     }
 
-    /// 执行总预算内的只读操作；取消或超时时先通知子任务，再给协议适配器短暂收尾窗口。
+    /// Execute read-only operations within the total budget; on cancellation or timeout, notify the child task first, then give the protocol adapter a short closing window.
     pub(super) async fn run_bounded<T, Build, Fut>(
         &self,
         cancellation: &CancellationToken,
@@ -872,7 +872,7 @@ impl RemoteCommandSuggestionProvider {
         }
     }
 
-    /// 远端 host 执行路径中的任意错误都降级为无补全，不能拖垮本地历史或片段 provider。
+    /// Any error in the remote host execution path degrades to no completions, never dragging down local history or snippet providers.
     pub(super) fn request_host(
         request: &CommandSuggestionRequest,
         cancellation: &CancellationToken,
@@ -889,8 +889,8 @@ impl RemoteCommandSuggestionProvider {
         Ok(HostId::parse(value).ok())
     }
 
-    /// 可执行命令来自远端绝对 PATH 目录（相对 `.` 已在扫描前剔除），与当前 `cwd` 无关；
-    /// 缓存键只绑定 `host_id` 与 `session_id`，避免每次 `cd` 切换目录都失效并重复触发 SSH 建连与 PATH 扫描。
+    /// Executable commands come from remote absolute PATH directories (relative `.` was filtered out before scanning), independent of the current `cwd`;
+    /// the cache key only binds `host_id` and `session_id`, so every `cd` directory switch does not invalidate it and re-trigger SSH connects and PATH scans.
     ///
     /// @author kongweiguang
     pub(super) fn command_cache_key(
@@ -903,7 +903,7 @@ impl RemoteCommandSuggestionProvider {
         )
     }
 
-    /// 计算工作目录缓存键，保留主机边界并统一缺省 cwd 的表示。
+    /// Compute the working-directory cache key, keeping host boundaries and a unified representation for missing cwd.
     pub(super) fn cwd_cache_key(
         host_id: &HostId,
         request: &CommandSuggestionRequest,
@@ -917,7 +917,7 @@ impl RemoteCommandSuggestionProvider {
 
 #[async_trait::async_trait]
 impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
-    /// 三类建议由同一 adapter 协调，避免为相同远端目标重复装配连接服务。
+    /// All three suggestion kinds are coordinated by the same adapter, avoiding duplicate connection-service assembly for the same remote target.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         vec![
             SuggestionProviderKind::RemotePath,
@@ -926,7 +926,7 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
         ]
     }
 
-    /// Git 统一入口支持本地与 SSH；路径和 PATH 远端来源只属于 SSH。
+    /// Git's unified entry supports local and SSH; path and PATH remote sources are SSH-only.
     fn supports_provider_target(
         &self,
         provider: SuggestionProviderKind,
@@ -944,7 +944,7 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
         }
     }
 
-    /// 仅处理明确 SSH session 和用户输入前缀，过期、超时、未知 shell 或恢复态关闭均安全降级。
+    /// Only handle explicit SSH sessions and user-input prefixes; expiry, timeout, unknown shell or closed recovery state all degrade safely.
     async fn suggest(
         &self,
         request: CommandSuggestionRequest,
@@ -1002,7 +1002,7 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
         let Some(host_id) = Self::request_host(&request, &cancellation)? else {
             return Ok(Vec::new());
         };
-        // 路径仅做本地词法编码；涉及远端命令时仍由认证 lease 确认 Shell 类型。
+        // Paths only get local lexical encoding; when remote commands are involved, the authenticated lease still confirms the Shell type.
         let path_only = requested(&request, SuggestionProviderKind::RemotePath)
             && !requested(&request, SuggestionProviderKind::RemoteCommand)
             && !requested(&request, SuggestionProviderKind::Git);
@@ -1092,8 +1092,8 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
         } else {
             None
         };
-        // 拿到执行槽后复核缓存、shell 探测结果与主机退避：并发等待期间前一个请求可能已回填缓存、
-        // 确认不支持的 shell 或触发主机冷却，避免重复建连。
+        // After acquiring the execution slot, re-check cache, shell probe results and host backoff: during concurrent waits a previous request may have refilled the cache,
+        // confirmed an unsupported shell or triggered host cooldown — avoiding duplicate connects.
         let needs_ssh = if needs_ssh {
             let still_backing_off = self.host_failures.is_backing_off(host_id.as_str()).await;
             if still_backing_off {
@@ -1258,7 +1258,7 @@ impl CommandSuggestionProvider for RemoteCommandSuggestionProvider {
     }
 }
 
-/// 仅对连接、超时和认证类故障触发主机级冷却；路径不存在、权限不足、取消和能力不支持不误伤同主机。
+/// Only connection, timeout and authentication failures trigger host-level cooldown; missing paths, permission errors, cancellation and unsupported capabilities never punish the host.
 ///
 /// @author kongweiguang
 fn should_mark_host_failure(error: &AppError) -> bool {
@@ -1270,7 +1270,7 @@ fn should_mark_host_failure(error: &AppError) -> bool {
     )
 }
 
-/// Git 探测必须绑定已确认的远端绝对目录，不能让 SSH 默认目录代替实时 cwd。
+/// Git probing must bind a confirmed remote absolute directory; the SSH default directory must never substitute for the live cwd.
 fn is_absolute_remote_cwd(cwd: &str) -> bool {
     let bytes = cwd.as_bytes();
     cwd.starts_with('/')
@@ -1280,7 +1280,7 @@ fn is_absolute_remote_cwd(cwd: &str) -> bool {
             && matches!(bytes[2], b'\\' | b'/'))
 }
 
-/// 以单一期限读取有限 stdout，非零退出、截断输出、错误流或取消均不能伪装成有效候选。
+/// Read bounded stdout with a single deadline; non-zero exit, truncated output, error stream or cancellation must never masquerade as valid candidates.
 async fn collect_command_output(
     stream: &mut CommandStreamHandle,
     cancellation: &CancellationToken,

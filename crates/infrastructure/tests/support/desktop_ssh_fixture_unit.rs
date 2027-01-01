@@ -1,4 +1,4 @@
-//! SSH 验收 seeder 的路径边界测试；只使用临时目录和无效演示字节。
+//! Tested the path of the SSH acceptance seeder; only temporary directories and invalid demonstration data were used.
 //!
 //! @author kongweiguang
 
@@ -13,8 +13,10 @@ use super::{paths_overlap, validate_output_path, validate_source_file};
 struct TemporaryDirectory(PathBuf);
 
 impl TemporaryDirectory {
-    /// 测试使用独立临时目录，避免并行执行时共享 fixture 或触碰验收数据。
-    /// 纳秒时间戳在 Windows 上精度有限，追加进程内序号保证并行测试不会拿到同一路径。
+    /// Tests are conducted using independent temporary directories, to avoid sharing fixtures or
+    /// affecting acceptance data during parallel execution. Nanosecond timestamps have limited
+    /// accuracy on Windows systems. By adding serial numbers within each process, it ensures that
+    /// parallel tests do not access the same paths.
     /// @author kongweiguang
     fn new() -> Self {
         use std::sync::atomic::{AtomicUsize, Ordering};
@@ -33,7 +35,7 @@ impl TemporaryDirectory {
         Self(path)
     }
 
-    /// 暴露临时根供单个路径断言使用，不共享生产配置根。
+    /// The temporary root is used for individual path assertions and does not share the production configuration root.
     /// @author kongweiguang
     fn path(&self) -> &Path {
         &self.0
@@ -41,14 +43,14 @@ impl TemporaryDirectory {
 }
 
 impl Drop for TemporaryDirectory {
-    /// 测试结束后删除自己创建的临时 fixture，不清理任何共享目录。
+    /// After the testing is completed, delete the temporary fixtures you created. Do not clean any shared directories.
     /// @author kongweiguang
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 只接受显式源目录内规范化后的普通文件，避免外部绝对路径扩大读取范围。
+/// It only accepts regular files that have been normalized within the explicit source directory. This prevents external absolute paths from expanding the scope of the file to be read.
 /// @author kongweiguang
 #[test]
 fn source_file_must_canonicalize_inside_explicit_root() {
@@ -67,7 +69,7 @@ fn source_file_must_canonicalize_inside_explicit_root() {
     assert!(validate_source_file(&outside, &canonical_root).is_err());
 }
 
-/// 绝对路径中出现父级跳转时直接拒绝，避免以规范化结果掩盖越界输入。
+/// Directly reject requests with parent-level redirects in absolute paths, to prevent invalid inputs from being masked by standardized results.
 /// @author kongweiguang
 #[test]
 fn source_file_rejects_parent_traversal() {
@@ -84,7 +86,7 @@ fn source_file_rejects_parent_traversal() {
     assert!(validate_source_file(&traversing_path, &canonical_root).is_err());
 }
 
-/// 输出检查同时约束 target 范围和 run/文件不覆盖，保持 seeder 可安全重试。
+/// The output check also imposes restrictions on the range of targets, and ensures that runs/files are not overwritten. This ensures that the seeder can retry safely.
 /// @author kongweiguang
 #[test]
 fn output_must_be_new_and_inside_target() {
@@ -111,7 +113,7 @@ fn output_must_be_new_and_inside_target() {
     assert!(validate_output_path(&outside, &canonical_target).is_err());
 }
 
-/// 源与输出必须互不包含，以免复制过程覆盖任务私有 fixture。
+/// The source and destination must not contain any overlapping areas, to prevent the replication process from overwriting the private fixtures associated with the task.
 /// @author kongweiguang
 #[test]
 fn source_and_output_roots_must_not_overlap() {
@@ -124,7 +126,7 @@ fn source_and_output_roots_must_not_overlap() {
     assert!(paths_overlap(&source_root, &nested_root));
 }
 
-/// 不允许验收输出通过 target 内的符号链接落到另一个目录。
+/// It is not allowed for the output to point to symbolic links within the target directory, or to other directories.
 /// @author kongweiguang
 #[cfg(unix)]
 #[test]
@@ -146,7 +148,7 @@ fn output_rejects_symlink_parent() {
     assert!(validate_output_path(&alias.join("new-run"), &canonical_target).is_err());
 }
 
-/// 符号链接即使最终仍指向源根内的文件也拒绝，避免路径别名带来竞态和歧义。
+/// Symbolic links refuse to point to files within the source root, even if they do eventually point to such files. This prevents race conditions and ambiguity caused by path aliases.
 /// @author kongweiguang
 #[cfg(unix)]
 #[test]
@@ -167,10 +169,11 @@ fn source_file_rejects_symlink_alias() {
     assert!(validate_source_file(&alias, &canonical_root).is_err());
 }
 
-/// 受信根之上的系统链接（如 macOS 的 /var -> /private/var）必须放行。
+/// The system links located above the trusted root directory must be allowed. For example, in macOS, directories like /var should be accessible as /private/var.
 ///
-/// 该用例固定“根以上链接允许、根以下链接拒绝”的边界，避免以后又把系统路径
-/// 误判为越界；根以下链接的拒绝由上面的别名用例覆盖。
+/// This use case adheres to the boundary of "allowing links above the root, while rejecting links
+/// below the root". This prevents future misjudgments of system paths as exceeding the boundary.
+/// The rejection of links below the root is covered by the corresponding alias use cases.
 /// @author kongweiguang
 #[cfg(unix)]
 #[test]

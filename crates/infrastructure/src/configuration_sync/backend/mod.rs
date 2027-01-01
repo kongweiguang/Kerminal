@@ -1,7 +1,9 @@
-//! 零服务端同步存储后端统一抽象：仅需 5 个原子对象操作原语。
+//! Unified abstraction for zero-server synchronization storage backend: Only 5 atomic object operations are required.
 //!
-//! 任何提供按相对键读写字节与乐观并发条件写（ETag）的存储介质均可作为后端，
-//! 彻底解耦同步合并逻辑与底层传输协议。
+//! Any storage medium that supports reading and writing bytes using relative keys, as well as
+//! writing ETags based on optimistic concurrency control mechanisms, can serve as the backend. This
+//! approach completely decouples the synchronization and merging logic from the underlying
+//! transmission protocols.
 //!
 //! @author kongweiguang
 
@@ -21,62 +23,64 @@ use uuid::Uuid;
 
 use super::secrets::StoredSyncSecrets;
 
-/// 单次网络请求的统一超时预算，避免网络黑洞永久挂死同步单飞门禁。
+/// A unified timeout budget for each individual network request, to prevent network blackouts from permanently causing synchronization to fail and the gate to operate independently.
 pub(crate) const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// 写权限探测临时对象的清理超时预算，避免请求取消或远端异常时再额外阻塞 30 秒。
+/// The timeout for cleaning up the temporary object used for writing permission detection is set. This prevents additional blocking for 30 seconds in case of request cancellation or remote errors.
 const WRITE_PROBE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 从远端读取到的对象字节及可选版本标签（ETag 或 SHA-256）。
+/// The object bytes retrieved from the remote server, along with any optional version tags (ETag or SHA-256).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct RemoteObject {
     pub bytes: Vec<u8>,
     pub etag: Option<String>,
 }
 
-/// 乐观并发条件写预期。
+/// Optimize the expectations for optimistic concurrency conditions during writing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PutPrecondition<'a> {
-    /// 不附带条件（用于不可变内容寻址 Blob 或强制覆盖）。
+    /// Without any conditions (used for addressing immutable content or for forced overwriting).
     Unconditional,
-    /// 仅当对象尚不存在时允许写入（用于首次初始化 `key-envelope.json` 或 `manifest.enc`）。
+    /// Writing is only allowed if the object does not already exist (used for initializing `key-envelope.json` or `manifest.enc`).
     IfNoneMatch,
-    /// 仅当远端当前 ETag 匹配预期值时允许写入（用于无锁更新 `manifest.enc`）。
+    /// Writing is only allowed if the current ETag on the remote side matches the expected value (used for lock-free updates `manifest.enc`).
     IfMatch(&'a str),
 }
 
-/// 写入回执：将并发冲突（412 Precondition Failed）与真实错误分开，供引擎自动重合并重试。
+/// Write back to the receipt: Separate concurrent conflicts (412 Precondition Failed) from actual errors, so that the engine can merge them automatically and retry the operation.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PutOutcome {
     Written { etag: Option<String> },
     PreconditionFailed,
 }
 
-/// 同步存储后端最小原语端口；所有实现必须拒绝路径穿越并遵循 `CancellationToken`。
+/// It indicates the minimum port number for the synchronization storage backend. All implementations must ensure that no paths are allowed to traverse through this port, and all actions must follow the `CancellationToken` rules.
 #[async_trait]
 pub(crate) trait SyncBackend: Send + Sync {
-    /// 检查连通性、凭据与路径有效性；不得创建 `blobs/` 子目录或修改任何远端业务对象。
+    /// Check the connectivity, validity of credentials, and path settings. Do not create `blobs/` subdirectories or modify any remote business objects.
     async fn probe(&self, cancellation: CancellationToken) -> AppResult<()>;
 
-    /// 验证实际写权限；不创建 `blobs/` 业务子目录，也不残留临时探测对象。
+    /// Verified the actual write permissions; no `blobs/` business subdirectories were created, and no temporary detection objects remained.
     ///
-    /// 默认按扁平对象存储处理，直接执行临时对象写删；需要预先确保基础目录存在的
-    /// 后端（如 WebDAV、Folder）自行覆写本方法。
+    /// By default, it is handled as a flat object storage system, and temporary objects are written
+    /// to or deleted directly. However, if you need to ensure that the underlying directory exists
+    /// in advance, then the backend services responsible for handling these operations (such as
+    /// WebDAV or Folder services) should overwrite this method accordingly.
     async fn verify_write_access(&self, cancellation: CancellationToken) -> AppResult<()> {
         verify_object_write_access(self, cancellation).await
     }
 
-    /// 仅在真实启用同步（`setup_and_enable`）时调用，用于创建含 `blobs/` 的完整目录结构。
+    /// Called only when synchronization is enabled (`setup_and_enable`). It is used to create a complete directory structure that includes `blobs/`.
     async fn ensure_namespace(&self, cancellation: CancellationToken) -> AppResult<()>;
 
-    /// 读取相对键对象；不存在返回 `Ok(None)`。
+    /// Reading the value of the relative key object; if it does not exist, `Ok(None)` will be returned.
     async fn get(
         &self,
         key: &str,
         cancellation: CancellationToken,
     ) -> AppResult<Option<RemoteObject>>;
 
-    /// 写入相对键对象；支持条件写乐观并发控制。
+    /// Writes to relative key objects. Supports conditional write operations for optimistic concurrency control.
     async fn put(
         &self,
         key: &str,
@@ -85,15 +89,17 @@ pub(crate) trait SyncBackend: Send + Sync {
         cancellation: CancellationToken,
     ) -> AppResult<PutOutcome>;
 
-    /// 幂等删除相对键对象；对象已不存在视为成功。
+    /// Idempotent deletion of the relative key object; if the object no longer exists, it is considered a success.
     async fn delete(&self, key: &str, cancellation: CancellationToken) -> AppResult<()>;
 }
 
-/// 写入并按需清理无前导点临时对象以核实远端写权限。
+/// Write data and clean up any temporary objects that do not have a leading point, to ensure proper remote write permissions.
 ///
-/// 不调用 `ensure_namespace`，避免连通性测试提前创建 `blobs/` 业务子目录；
-/// 仅在写入已落盘或结果不确定（超时/取消/`OutcomeUnknown`）时才在独立短超时内尝试清理，
-/// 避免对 401/403 等明确拒绝写入的响应发出多余 `DELETE` 或在取消后再次长时间阻塞。
+/// Do not call `ensure_namespace` to avoid creating `blobs/` sub-directories during connectivity
+/// tests. Attempt to clean up within a short timeout only when the data has been persisted to disk
+/// or the result is uncertain (timeout/cancelation/`OutcomeUnknown`). This prevents excessive
+/// `DELETE` responses for clear denials such as 401/403, and avoids long-term blocking after
+/// cancellations.
 pub(super) async fn verify_object_write_access<B: SyncBackend + ?Sized>(
     backend: &B,
     cancellation: CancellationToken,
@@ -131,7 +137,7 @@ pub(super) async fn verify_object_write_access<B: SyncBackend + ?Sized>(
     }
 }
 
-/// 校验并规范化远端对象相对键，阻止绝对路径、反斜杠或 `..` 路径穿越。
+/// Verify and standardize the relative paths of remote objects, preventing absolute paths, backslashes, or `..`-based paths from being used.
 pub(crate) fn validate_object_key(key: &str) -> AppResult<Vec<&str>> {
     let trimmed = key.trim();
     if trimmed.is_empty()
@@ -151,7 +157,7 @@ pub(crate) fn validate_object_key(key: &str) -> AppResult<Vec<&str>> {
     Ok(segments)
 }
 
-/// 合并请求中显式提供的新凭据与本机已保存凭据，构造对应的运行时 `SyncBackend`。
+/// The new credentials explicitly provided in the merge request are combined with the credentials already stored locally, to form the corresponding runtime `SyncBackend` value.
 ///
 /// @author kongweiguang
 pub(crate) fn build_backend(
@@ -191,7 +197,7 @@ pub(crate) fn build_backend(
     }
 }
 
-/// 在异步网络调用上统一叠加取消信号，取消时立即中止等待并返回 `AppError::cancelled`。
+/// Unify the cancellation signal for asynchronous network calls. When canceling, immediately terminate the process and return to `AppError::cancelled`.
 pub(crate) async fn run_cancellable<T, F>(
     cancellation: &CancellationToken,
     future: F,

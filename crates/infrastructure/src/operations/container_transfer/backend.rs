@@ -1,4 +1,4 @@
-//! 容器传输后端的路由、目标选择和错误分类。
+//! The container is responsible for routing messages, determining targets, and classifying errors that occur during transmission.
 //!
 //! @author kongweiguang
 
@@ -37,13 +37,13 @@ pub(super) const STREAM_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 pub(crate) const CREATE_STAGE_SCRIPT: &str = "set -eu; parent=$1; stage_name=$2; owner=$3; stage=\"${parent%/}/$stage_name\"; [ -d \"$parent\" ] && [ ! -L \"$parent\" ] || exit 40; [ ! -e \"$stage\" ] && [ ! -L \"$stage\" ] || exit 41; mkdir -m 700 -- \"$stage\" || exit 42; marker=\"$stage/.kerminal-owner\"; (set -C; printf '%s\\n' \"$owner\" > \"$marker\") || exit 43; [ -f \"$marker\" ] && [ ! -L \"$marker\" ] && [ \"$(cat -- \"$marker\")\" = \"$owner\" ] || exit 44";
 pub(crate) const CLEANUP_STAGE_SCRIPT: &str = "set -eu; parent=$1; stage_name=$2; owner=$3; stage=\"${parent%/}/$stage_name\"; marker=\"$stage/.kerminal-owner\"; if [ ! -e \"$stage\" ] && [ ! -L \"$stage\" ]; then exit 0; fi; [ -d \"$stage\" ] && [ ! -L \"$stage\" ] || exit 44; [ -f \"$marker\" ] && [ ! -L \"$marker\" ] || exit 45; [ \"$(cat -- \"$marker\")\" = \"$owner\" ] || exit 46; rm -rf -- \"$stage\" || exit 47; [ ! -e \"$stage\" ] && [ ! -L \"$stage\" ] || exit 48";
 
-/// 由唯一运维命令端口执行容器文件传输，凭据、SSH route 与任务队列都由既有服务管理。
+/// Container file transfers are performed through the unique operation command port. Secrets, SSH routes, and task queues are all managed by existing services.
 pub struct ContainerTransferBackend {
     pub(super) commands: Arc<dyn OperationsCommandExecutor>,
 }
 
 impl ContainerTransferBackend {
-    /// 装配时与 SFTP backend 一同注入 TransferService，不创建容器专用队列。
+    /// During assembly, TransferService is injected along with the SFTP backend. No dedicated queue is created for containers.
     pub fn new(commands: Arc<dyn OperationsCommandExecutor>) -> Self {
         Self { commands }
     }
@@ -51,7 +51,7 @@ impl ContainerTransferBackend {
 
 #[async_trait]
 impl TransferBackend for ContainerTransferBackend {
-    /// 仅接本机与容器之间的单段传输；远程 SSH/SFTP 仍交给统一 SFTP backend。
+    /// Only single-stage transfers between this device and containers are supported; remote SSH/SFTP connections are still handled by the unified SFTP backend.
     fn supports(&self, request: &kerminal_domain::files::TransferRequest) -> bool {
         matches!(
             (&request.source, &request.destination),
@@ -60,7 +60,7 @@ impl TransferBackend for ContainerTransferBackend {
         )
     }
 
-    /// 对跨队列重试固定实际目标；非 seekable tar stream 不伪造可信断点。
+    /// Fixed the retry behavior across queues; for non-seekable tar streams, no fake “trusted breakpoints” were created.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -107,7 +107,7 @@ impl TransferBackend for ContainerTransferBackend {
     }
 }
 
-/// 统一创建无断点后端失败，容器 tar 管道不声明无法验证的续传能力。
+/// Failed to create the backend without breakpoints. The container’s tar pipeline cannot be verified for its ability to handle continuous updates.
 fn failed(
     kind: TransferFailureKind,
     retryable: bool,
@@ -123,7 +123,7 @@ fn failed(
     ))
 }
 
-/// 构造容器内 sh -c 固定脚本调用；路径、标识和策略始终占独立 argv 槽位。
+/// The `sh-c` command is used to execute fixed scripts within the container. Paths, identifiers, and policies always occupy separate slots in the argv array.
 pub(super) fn container_invocation(
     endpoint: &FileEndpoint,
     script: &'static str,
@@ -146,7 +146,7 @@ pub(super) fn container_invocation(
     ))
 }
 
-/// 把 transfer ID 映射为固定长度 owner marker，避免不透明 ID 进入路径或脚本语法。
+/// Map the transfer ID to a fixed-length “owner marker” to prevent opaque IDs from being used in path or script syntax.
 pub(crate) fn stage_owner_marker(transfer_id: &TransferId) -> String {
     let digest = Sha256::digest(transfer_id.as_str().as_bytes());
     let compact = digest[..16]
@@ -156,7 +156,7 @@ pub(crate) fn stage_owner_marker(transfer_id: &TransferId) -> String {
     format!("kerminal-transfer-{compact}")
 }
 
-/// 用同一容器 endpoint 构造专属 staging 命令，所有动态值仍是独立 argv 参数。
+/// Use the same container endpoint to create a custom staging command. All dynamic values remain as independent argv parameters.
 pub(crate) fn stage_cleanup_invocation(
     endpoint: &FileEndpoint,
     owner: &str,
@@ -170,7 +170,7 @@ pub(crate) fn stage_cleanup_invocation(
     )
 }
 
-/// 用固定小预算读取 metadata 或提交回执；输出被截断时不解析为成功。
+/// Using a fixed small budget to read metadata or submit receipts; if the output is truncated, it is not considered a successful operation.
 pub(super) async fn execute_control(
     commands: &dyn OperationsCommandExecutor,
     endpoint: &FileEndpoint,
@@ -196,7 +196,7 @@ pub(super) async fn execute_control(
     Ok(result)
 }
 
-/// 为文件流启动有界双向 worker，长传输依靠队列 idle deadline 取消而非缓冲整个文件。
+/// Start a bounded bidirectional worker for the file stream. Long transfers rely on the queue’s idle deadline to cancel, rather than buffering the entire file.
 pub(super) async fn open_stream(
     commands: &dyn OperationsCommandExecutor,
     endpoint: &FileEndpoint,
@@ -218,7 +218,7 @@ pub(super) async fn open_stream(
         .await
 }
 
-/// 根据明确退出码分类容器端脚本失败，只有固定前置检查失败可断言未发生提交。
+/// Based on the clear exit code classification, container-side script failures can be asserted only when fixed pre-checking failures occur.
 pub(super) fn ensure_success(result: &CommandExecutionResult) -> AppResult<()> {
     if result.truncated {
         return Err(AppError::infrastructure("容器传输控制输出不完整"));
@@ -235,7 +235,7 @@ pub(super) fn ensure_success(result: &CommandExecutionResult) -> AppResult<()> {
     }
 }
 
-/// 读取容器路径基础类型；不跟随链接，文件大小可作为准确传输总量。
+/// Reads the container path as a basic type. Does not follow any links; the file size is used as the accurate total transfer amount.
 pub(super) async fn probe_container(
     commands: &dyn OperationsCommandExecutor,
     endpoint: &FileEndpoint,
@@ -273,7 +273,7 @@ pub(super) async fn probe_container(
     Ok(RemoteObject { kind, size })
 }
 
-/// 目标探测只比较普通文件/目录；链接和特殊对象不能被覆盖或用于逃逸路径。
+/// Target detection only compares ordinary files/directories. Links and special objects cannot be overwritten or used in escape paths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RemoteObjectKind {
     Missing,
@@ -283,14 +283,14 @@ pub(super) enum RemoteObjectKind {
     Other,
 }
 
-/// 容器目标基础元数据不缓存权限或凭据，仅供传输冲突决策使用。
+/// The basic metadata of container targets is not cached, including permissions and credentials. This information is used solely for making decisions regarding conflicts during transmission.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct RemoteObject {
     pub kind: RemoteObjectKind,
     pub size: Option<u64>,
 }
 
-/// 选择一次并固定冲突策略结果；Skip 不打开流，Rename 只在原目录寻找一个空目标。
+/// Choose one option to fix the conflict resolution strategy. “Skip” means not processing the stream at all. “Rename” means searching for an empty destination directory within the original directory.
 pub(super) async fn select_remote_destination(
     commands: &dyn OperationsCommandExecutor,
     requested: &FileEndpoint,
@@ -353,7 +353,7 @@ pub(super) async fn select_remote_destination(
     }
 }
 
-/// 为本机目标规范化父目录并完成与远端相同的顶层冲突选择。
+/// Standardize the parent directory for this local target, and ensure that the top-level directory configuration matches that of the remote server.
 ///
 /// @author kongweiguang
 pub(super) fn select_local_destination(
@@ -424,7 +424,7 @@ pub(super) fn select_local_destination(
     }
 }
 
-/// 顶层 Skip/Overwrite 和目录 merge 都不允许文件与目录互相代替，也不跟随符号链接。
+/// In the top-level settings, both “Skip/Overwrite” and “Directory Merge” functions prevent files and directories from replacing each other. These functions also do not take into account symbolic links.
 fn validate_existing_kind(
     existing: RemoteObject,
     requested: TransferKind,
@@ -451,7 +451,7 @@ fn validate_existing_kind(
     }
 }
 
-/// 可靠进度仅包含实际复制的数据字节；已提交 entry/bytes 由 queue receipt 独立统计。
+/// The reliable progress metric only includes the number of bytes of data that have actually been copied; the number of bytes of entries that have been submitted is calculated separately, based on the queue receipt status.
 pub(super) fn report_progress(
     context: &TransferExecutionContext,
     bytes: u64,
@@ -469,7 +469,7 @@ pub(super) fn report_progress(
     });
 }
 
-/// 建立安全失败投影；部分提交后的连接问题不再允许整项自动重放。
+/// Failed to establish a secure connection for projection; some connections that were partially established now cannot be automatically replayed as a whole.
 pub(super) fn app_failure(
     error: AppError,
     destination: Option<FileEndpoint>,
@@ -483,8 +483,10 @@ pub(super) fn app_failure(
     )
 }
 
-/// 取消只有在资源释放得到确认后才映射为 Cancelled，否则保留 Pending owner 的失败态。
-/// 仅记录应用固定的安全码和文案，便于诊断阶段故障而不暴露路径、命令或源错误详情。
+/// Cancel is only marked as “Cancelled” after the resource release is confirmed. Otherwise, it
+/// remains in the “Pending owner” failed state. Only the fixed security codes and descriptions are
+/// recorded, which helps in diagnosing faults during the diagnostic phase without exposing details
+/// about paths, commands, or source errors.
 ///
 /// @author kongweiguang
 pub(super) fn app_failure_with_cleanup(
@@ -533,13 +535,13 @@ pub(super) fn app_failure_with_cleanup(
     ))
 }
 
-/// 单独保留 staging 能力，以便 TransferService 在普通 command intake 关闭后重试清理。
+/// The staging capability is kept separate, so that the TransferService can attempt to clean up again after normal command intake stops.
 pub(super) struct ContainerStageCleanupOwner {
     capability: Arc<dyn ContainerStageCleanupCapability>,
 }
 
 impl ContainerStageCleanupOwner {
-    /// 只保存预签且绑定 endpoint 的能力，不保存可供调用者改写的路径或命令参数。
+    /// Only those pre-signed and bound to an endpoint are saved. Paths and command parameters that can be modified by callers are not saved.
     pub(super) fn new(capability: Arc<dyn ContainerStageCleanupCapability>) -> Self {
         Self { capability }
     }
@@ -547,7 +549,7 @@ impl ContainerStageCleanupOwner {
 
 #[async_trait]
 impl ContainerPostStreamCleanup for ContainerStageCleanupOwner {
-    /// stream worker 确认关闭后才能删除该 worker 专属的远端 staging。
+    /// The stream worker must be confirmed to have been shut down before the remote staging environment associated with that worker can be deleted.
     async fn cleanup_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.capability.cleanup_until(deadline).await
     }
@@ -555,13 +557,13 @@ impl ContainerPostStreamCleanup for ContainerStageCleanupOwner {
 
 #[async_trait]
 impl TransferResourceCleanup for ContainerStageCleanupOwner {
-    /// 供 TransferService 保存资源 owner，并在同一能力上以新的 absolute deadline 重试。
+    /// It provides the TransferService with information about the resource owner, allowing it to attempt the operation again with a new absolute deadline.
     async fn cleanup_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.capability.cleanup_until(deadline).await
     }
 }
 
-/// 先直接尝试清理 staging；失败时返回保有同一 capability 的队列 owner。
+/// First, try cleaning up the staging environment. If it fails, return to the queue owner who still has the same capabilities available for handling tasks.
 pub(super) async fn cleanup_stage_capability(
     capability: Arc<dyn ContainerStageCleanupCapability>,
     deadline: tokio::time::Instant,
@@ -575,14 +577,14 @@ pub(super) async fn cleanup_stage_capability(
     }
 }
 
-/// 传输 worker 仍持有资源时，让队列保存可重试清理的真实 OperationsCommandStream owner。
+/// When the transmission worker still holds the resources, let the queue retain the actual OperationsCommandStream owner, enabling retry operations for cleanup.
 pub(super) struct ContainerStreamCleanupOwner {
     stream: Arc<Mutex<OperationsCommandStream>>,
     after_close: Option<Arc<dyn ContainerPostStreamCleanup>>,
 }
 
 impl ContainerStreamCleanupOwner {
-    /// 克隆同一个 stream Arc，确保失败结果和后续清理重试共用真实 worker。
+    /// Clone the same stream Arc. This ensures that both failed results and subsequent cleanup attempts utilize the same real worker.
     pub(super) fn new(stream: Arc<Mutex<OperationsCommandStream>>) -> Self {
         Self {
             stream,
@@ -590,7 +592,7 @@ impl ContainerStreamCleanupOwner {
         }
     }
 
-    /// 在关闭流之后再执行该传输专属清理，避免清理动作与仍运行的命令竞争。
+    /// Perform the necessary cleanup operations after shutting down the stream. This ensures that the cleanup processes do not interfere with any still-running commands.
     pub(super) fn with_after_close(
         stream: Arc<Mutex<OperationsCommandStream>>,
         after_close: Arc<dyn ContainerPostStreamCleanup>,
@@ -602,16 +604,16 @@ impl ContainerStreamCleanupOwner {
     }
 }
 
-/// 资源 owner 在原始命令关闭后执行的单次、幂等 staging 清理动作。
+/// The resource owner performs a single, idempotent staging cleanup action after the original command is terminated.
 #[async_trait]
 pub(super) trait ContainerPostStreamCleanup: Send + Sync {
-    /// 使用清理队列给出的绝对 deadline，超时后由同一 owner 再次尝试。
+    /// Use the absolute deadline provided by the queue cleanup mechanism. If the timeout occurs, the same owner will try again.
     async fn cleanup_until(&self, deadline: tokio::time::Instant) -> AppResult<()>;
 }
 
 #[async_trait]
 impl TransferResourceCleanup for ContainerStreamCleanupOwner {
-    /// 按队列传入的绝对 deadline 重试关闭；超时后仍保留 stream 和 worker completion owner。
+    /// Retry with the absolute deadline specified by the queue; retain the stream and worker completion owner even after a timeout occurs.
     async fn cleanup_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         let mut stream = self.stream.lock().await;
         stream.close_until(deadline).await?;
@@ -623,16 +625,16 @@ impl TransferResourceCleanup for ContainerStreamCleanupOwner {
     }
 }
 
-/// 流式操作错误携带清理所有权，避免把关闭超时伪装成资源已释放。
+/// Streaming operations errors should carry cleanup notifications to avoid mistaking the timeout of closing operations for a release of resources.
 pub(super) struct ContainerStreamFailure {
     pub error: AppError,
     pub cleanup: TransferCleanupState,
-    /// 仅表示输入未确认、且目标提交屏障尚未跨越；队列会先强制清理 owner 再允许显式重试。
+    /// It indicates that the input has not been confirmed yet, and the target submission barrier has not been crossed yet. The queue will first attempt to clean up the “owner” information, and then allow for an explicit retry.
     pub retryable_after_cleanup: bool,
 }
 
 impl ContainerStreamFailure {
-    /// 尚未取得 stream 资源的失败明确标记 Released，避免为不存在的 worker 建空 owner。
+    /// Failures in obtaining stream resources are explicitly marked as “Released”. This prevents the creation of empty owners for workers that actually do not exist.
     pub(super) fn released(error: AppError) -> Self {
         Self {
             error,
@@ -641,14 +643,14 @@ impl ContainerStreamFailure {
         }
     }
 
-    /// 将目标提交前的输入回执缺失标为可在清理 owner 释放后重试。
+    /// The feedback form before submitting the target is missing. It can be resubmitted after the issue is resolved by the owner.
     pub(super) fn retryable_after_cleanup(mut self) -> Self {
         self.retryable_after_cleanup = true;
         self
     }
 }
 
-/// 先释放流，再执行其私有 staging 清理；任一步失败都把仍可重试的 owner 交给队列。
+/// First, release the stream, then perform cleanup operations on its private staging environment. If any step fails, the owner can be reallocated to the queue so that it can still be tried again.
 pub(super) async fn close_failed_stream_with_cleanup(
     stream: Arc<Mutex<OperationsCommandStream>>,
     error: AppError,
@@ -669,7 +671,7 @@ pub(super) async fn close_failed_stream_with_cleanup(
     }
 }
 
-/// 保留主操作分类，并把流、进程或本机 worker 清理失败附加为可诊断 source。
+/// Keep the main operation category intact. Mark any failures in cleaning up streams, processes, or local workers as diagnostic sources for further analysis.
 pub(super) fn with_cleanup_error(primary: AppError, cleanup: AppResult<()>) -> AppError {
     match cleanup {
         Ok(()) => primary,
@@ -684,7 +686,7 @@ pub(super) fn with_cleanup_error(primary: AppError, cleanup: AppResult<()>) -> A
     }
 }
 
-/// 已取得队列提交许可后，未收到成功回执的任何命令错误都必须标为 CommitUnknown。
+/// After obtaining permission to submit a queue, any command errors that result in no successful acknowledgment must be marked as “CommitUnknown”.
 pub(super) fn unknown_commit(destination: Option<FileEndpoint>) -> TransferExecutionError {
     TransferExecutionError::Failed(TransferExecutionFailure::new(
         TransferFailureKind::CommitUnknown,
@@ -696,7 +698,7 @@ pub(super) fn unknown_commit(destination: Option<FileEndpoint>) -> TransferExecu
     ))
 }
 
-/// 检查远端源与请求类型完全一致；符号链接和其他对象在 tar 前 fail closed。
+/// It was checked that the remote source matches the requested type exactly. Symbolic links and other objects are properly closed before tar is executed.
 pub(super) fn validate_remote_source(
     object: RemoteObject,
     requested: TransferKind,
@@ -709,7 +711,7 @@ pub(super) fn validate_remote_source(
     }
 }
 
-/// 返回最终操作目标中的 basename 和 parent，不把容器 path 按宿主平台解析。
+/// Return the basename and parent of the final operation target, without parsing the container path according to the host platform.
 pub(super) fn remote_parent_name(
     endpoint: &FileEndpoint,
 ) -> AppResult<(kerminal_domain::files::RemotePath, String)> {
@@ -730,7 +732,7 @@ pub(super) fn remote_parent_name(
     Ok((parent, name))
 }
 
-/// 返回同一路径端点的顶层规范，不允许 retry 将本机目标切换成 SSH 或另一个容器。
+/// Returns the top-level specifications of the same path endpoint. Retrying to switch the local target to SSH or another container is not allowed.
 pub(super) fn ensure_same_destination_kind(
     requested: &FileEndpoint,
     actual: &FileEndpoint,
@@ -757,7 +759,7 @@ pub(super) fn ensure_same_destination_kind(
     }
 }
 
-/// 将本机目标预检错误映射成安全固定类别，同时保留操作系统错误供内部诊断。
+/// Map pre-checked errors related to the local target device to secure categories. At the same time, operating system-related errors are retained for internal diagnosis purposes.
 fn io_failure(context: &'static str, error: io::Error) -> AppError {
     match error.kind() {
         io::ErrorKind::NotFound => AppError::not_found(context),

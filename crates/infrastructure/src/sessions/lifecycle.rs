@@ -1,10 +1,10 @@
-//! 会话生命周期转换、历史访问门禁、优雅关闭与资源回收。
+//! Session lifecycle transition, historical access to the gate, graceful shutdown, and resource reclaiming.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 通过领域状态机推进同一 session incarnation，拒绝关闭后到达的 reader 回执。
+/// Advance the same session incarnation through the domain state machine. Reject any reader receipts that arrive after the session has been closed.
 ///
 /// @author kongweiguang
 pub(super) fn transition_session_lifecycle(
@@ -52,7 +52,7 @@ pub(super) fn prepare_close_history_proof(
 /// Centralizes bound history admission; Closed is readable only while its ended-origin cleanup owner remains.
 ///
 /// @author kongweiguang
-/// 无锁版本：直接依据 `PublishedFrame` 不可变元数据校验可见终端绑定与历史访问权限。
+/// Lock-free version: Directly relies on `PublishedFrame` to verify the visibility of terminal bindings and historical access rights, using immutable metadata for verification.
 ///
 /// @author kongweiguang
 pub(super) fn ui_history_access_is_current_meta(
@@ -102,7 +102,7 @@ pub(super) fn ui_history_access_is_current(
     )
 }
 
-/// 同一原子选择提交支持旧 revision CAS 与可随输出重基准的 viewport 两种坐标来源。
+/// The same atomic selection can support both old revision CAS-based methods and viewport coordinates that can be re-referenced during output.
 ///
 /// @author kongweiguang
 pub(super) enum UiSelectionCoordinates {
@@ -110,9 +110,9 @@ pub(super) enum UiSelectionCoordinates {
     Viewport(SelectionViewport),
 }
 
-/// 在可见 owner、session generation 与 engine 锁保持期间提交选择，避免迟到 UI 手势污染新会话。
+/// Commits the selection while the visible owner, session generation and engine locks are held, preventing late UI gestures from polluting the new session.
 ///
-/// 取消检查必须位于锁之后；坐标校验失败不改写确认选择，也不发布绘制 revision。
+/// The cancel operation must be performed after the lock. If the coordinate verification fails, no changes should be made to the confirmed selection, and no drawing revisions should be published.
 ///
 /// @author kongweiguang
 pub(super) async fn apply_ui_selection(
@@ -154,9 +154,9 @@ pub(super) async fn apply_ui_selection(
     Ok(())
 }
 
-/// 在 close ACK 后统一解释退出等待结果，避免重连与关闭对同一资源采用不同的回收证明。
+/// After the close ACK, the exit waiting results are interpreted uniformly to avoid different reclaim proofs for the same resource during reconnection and shutdown.
 ///
-/// typed remote disconnect 只使退出码未知；其它错误或 deadline 到期都不能证明 worker 已回收。
+/// A typed remote disconnect only makes the exit code unknown; other errors or deadline expiry cannot prove the worker has been reclaimed.
 ///
 /// @author kongweiguang
 pub(super) async fn wait_for_closed_transport_exit(
@@ -186,8 +186,10 @@ pub(super) async fn wait_for_closed_transport_exit(
     }
 }
 
-/// 关闭单条 transport 并完整 join reader；close_until 已确认清理后允许取消态只表示退出码未知。
-/// 其它错误或 deadline 仍失败并保留 registry，不能把未确认资源回收当作成功。
+/// Closes a single transport and fully joins the reader; after close_until confirms cleanup, a
+/// cancelled state only means the exit code is unknown. Other errors or deadlines still fail, and
+/// the registry remains intact. Unconfirmed resources cannot be considered successful after
+/// reclaiming them.
 ///
 /// @author kongweiguang
 pub(super) async fn close_managed_session(
@@ -270,7 +272,7 @@ pub(super) async fn close_managed_session(
             None => control.close_until(deadline).await,
         };
         // @author kongweiguang
-        // 远端断线只会让退出码不可知；close_until 仍承担 channel 与 reader 清理确认，任何失败都必须保留会话 owner 供重试。
+        // A remote disconnect only makes the exit code unknown; close_until still owns channel and reader cleanup confirmation, and any failure must retain the session owner for retry.
         close_result?;
         let observed_status = match wait_for_closed_transport_exit(
             control.as_ref(),
@@ -284,8 +286,11 @@ pub(super) async fn close_managed_session(
             Err(error)
                 if error.public_code() == kerminal_application::PublicErrorCode::Cancelled =>
             {
-                // close_until 已确认 transport 回收；SSH PTY reader 对本地主动 Close 会报告 Cancelled，
-                // 此时取消只说明没有可靠退出码，不能把已完成清理的 close 再记成失败。
+                // The close_until operation has confirmed the successful completion of the
+                // transport recovery process. The SSH PTY reader indicates that the operation was
+                // canceled due to a locally initiated close. In this case, canceling the operation
+                // simply means that there is no reliable exit code available; therefore, the
+                // completed close cannot be recorded as a failure.
                 tracing::debug!(
                     session_id = %session.session_id,
                     "transport close was confirmed; exit status ended through intentional cancellation"
@@ -355,7 +360,7 @@ pub(super) async fn close_managed_session(
     close_attempt
 }
 
-/// 复制 live handle 后按统一预算收尾；移除时核对 Arc owner，且 registry 锁不跨越 await。
+/// Copies the live handle then tears down within the unified budget; the Arc owner is checked on removal and the registry lock never spans an await.
 ///
 /// @author kongweiguang
 pub(super) async fn close_all_until(manager: &SessionManager, deadline: Instant) -> AppResult<()> {
@@ -454,7 +459,7 @@ pub(super) async fn close_all_until(manager: &SessionManager, deadline: Instant)
         sessions.push((session, was_disconnected));
     }
 
-    // 先并发停止所有写端并发出 close，之后再逐会话等待退出，防止前一条拖住其余会话。
+    // First, stop all write ends from issuing the `close` command concurrently. Then, wait for each session to exit one by one to prevent the current session from delaying the rest of the sessions.
     let mut notifications = tokio::task::JoinSet::new();
     for (session, _) in &sessions {
         let session = Arc::clone(session);
@@ -603,7 +608,7 @@ pub(super) async fn close_all_until(manager: &SessionManager, deadline: Instant)
     }
 }
 
-/// 关闭 managed writer 的写半部以便 bounded PTY bridge 能收到 EOF 并完成阻塞任务。
+/// Closes the write half of the managed writer so the bounded PTY bridge receives EOF and finishes its blocking task.
 ///
 /// @author kongweiguang
 pub(super) async fn shutdown_session_writer(
@@ -629,7 +634,7 @@ pub(super) async fn shutdown_session_writer(
     result
 }
 
-/// 在关闭 session 时排空原始输出队列并 join 日志 writer，遵守统一 deadline。
+/// When the session is terminated, the original output queue should be cleared, and the log writer should be engaged again. All processes must adhere to the same deadline.
 ///
 /// @author kongweiguang
 pub(super) async fn finish_output_recording(
@@ -679,7 +684,7 @@ pub(super) async fn mark_closed_history_recording_failure(session: &ManagedSessi
     }
 }
 
-/// 有界回收尚未进入 registry 的 transport，避免取消或容量错误把调用方卡在关闭请求中。
+/// Reclaim transports that are not yet in the registry, to avoid canceling or capacity errors that could lock out callers from closing requests.
 ///
 /// @author kongweiguang
 pub(super) async fn close_unpublished_transport(
@@ -702,9 +707,9 @@ pub(super) async fn close_unpublished_transport(
     }
 }
 
-/// 重连任一步失败时先更新脱敏失败原因再发布生命周期变更，确保订阅方读到最新原因而非旧值。
+/// After a reconnect fails, update the reason for the failure and then publish the lifecycle change. This ensures that subscribers receive the latest information instead of the old value.
 ///
-/// 主动取消不覆盖既有断线原因，避免把原网络故障抹成空说明。
+/// Canceling actively will not overwrite the existing reasons for disconnection, thus avoiding erasing the original network failures as if they never happened.
 ///
 /// @author kongweiguang
 pub(super) async fn mark_reconnect_failed(session: &ManagedSession, failure: Option<&AppError>) {
@@ -734,7 +739,7 @@ pub(super) async fn mark_reconnect_failed(session: &ManagedSession, failure: Opt
     publish_frame_meta_only(session, &mut state, revision, SessionChangeKind::Lifecycle);
 }
 
-/// 等待同一会话的 reader 清理；超时保留 JoinHandle，以便 close/reconnect 可再次收尾。
+/// Waits for the reader cleanup of the same session; on timeout the JoinHandle is retained so close/reconnect can finish again.
 ///
 /// @author kongweiguang
 pub(super) async fn join_reader(session: &ManagedSession, deadline: Instant) -> AppResult<()> {
@@ -755,7 +760,7 @@ pub(super) async fn join_reader(session: &ManagedSession, deadline: Instant) -> 
     }
 }
 
-/// 向订阅方广播一次生命周期变化，避免后台自动重连进入退避或取消时 UI 状态滞后。
+/// Broadcast the lifecycle change to the subscriber once, to avoid lag in the UI state during automatic reconnection or cancellation in the background.
 ///
 /// @author kongweiguang
 pub(super) fn notify_lifecycle_change(session: &ManagedSession) {

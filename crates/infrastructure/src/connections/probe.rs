@@ -1,4 +1,4 @@
-//! 未保存主机连接测试的协议适配器；只复用现有 SSH、终端会话和 RDP 客户端探测。
+//! The protocol adapter for host connection testing has not been saved; only existing SSH, terminal session, and RDP client detections are reused.
 //!
 //! @author kongweiguang
 
@@ -48,7 +48,7 @@ use zeroize::Zeroizing;
 use super::rdp::RdpProbeAvailability;
 use super::{RusshRemoteConnectionDependencies, RusshRemoteConnectionService, rdp};
 
-/// 保存探测期间需要的适配器和失败清理 owner，不注册应用终端会话。
+/// Save the adapters required during detection and the owner responsible for failure cleanup. Do not register application terminal sessions.
 #[derive(Clone)]
 pub struct SystemConnectionProbe {
     credentials: Arc<dyn CredentialResolver>,
@@ -58,14 +58,14 @@ pub struct SystemConnectionProbe {
     pending_cleanup: Arc<ProbeCleanupRegistry>,
 }
 
-/// 在同一把 intake 锁内登记 worker，保证 shutdown 封口后没有迟到任务。
+/// Workers are registered within the same intake lock, ensuring that there are no late tasks after the shutdown process is completed.
 #[derive(Clone)]
 struct ProbeWorkerSupervisor {
     state: Arc<StdMutex<ProbeWorkerState>>,
     tasks: TaskTracker,
 }
 
-/// probe 的活动取消令牌只服务于任务协调，不承担连接或持久化资源注册。
+/// The cancel token used by probe serves only for task coordination and does not handle connection or persistent resource registration.
 #[derive(Default)]
 struct ProbeWorkerState {
     accepting: bool,
@@ -73,7 +73,7 @@ struct ProbeWorkerState {
     active: BTreeMap<u64, CancellationToken>,
 }
 
-/// 一次探测共用的操作和资源清理绝对截止时间。
+/// There is a strict deadline for completing the detection process and clearing up any unused resources.
 #[derive(Clone, Copy)]
 struct ProbeDeadlines {
     operation: tokio::time::Instant,
@@ -81,7 +81,7 @@ struct ProbeDeadlines {
 }
 
 impl ProbeDeadlines {
-    /// 从一次开始时刻固定总探测时间与有限清理窗口，后续阶段不重置计时。
+    /// Starting from a fixed total detection time and a limited cleanup window, the timer will not be reset in subsequent stages.
     ///
     /// @author kongweiguang
     fn from_timeout(timeout: Duration) -> Self {
@@ -94,7 +94,7 @@ impl ProbeDeadlines {
 }
 
 impl ProbeWorkerSupervisor {
-    /// 建立只在 desktop composition 的共享 Tokio runtime 内运行的受监督任务集合。
+    /// Create a set of supervised tasks that run only within the shared Tokio runtime environment on the desktop.
     ///
     /// @author kongweiguang
     fn new() -> Self {
@@ -107,7 +107,7 @@ impl ProbeWorkerSupervisor {
         }
     }
 
-    /// 检查关闭状态、登记取消源并立刻把 future 放进 tracker，避免 spawn/shutdown 竞态。
+    /// Check the shutdown status, cancel the registration source, and immediately put the future into the tracker to avoid race conditions during spawn/shutdown.
     ///
     /// @author kongweiguang
     fn spawn<T, F>(
@@ -146,7 +146,7 @@ impl ProbeWorkerSupervisor {
         Ok(receiver)
     }
 
-    /// 关闭 intake 并取消快照内全部活动 worker；重复调用可继续等待上次超时的任务。
+    /// Close the intake and cancel all active workers within the snapshot; continue to call the function to wait for tasks that timed out previously.
     ///
     /// @author kongweiguang
     fn begin_shutdown(&self) {
@@ -164,7 +164,7 @@ impl ProbeWorkerSupervisor {
         }
     }
 
-    /// 保留 TaskTracker 作为唯一 join owner，超时只结束本次等待而不丢 worker future。
+    /// Keep TaskTracker as the only join owner. Timeout will only end this waiting process without losing the worker future.
     ///
     /// @author kongweiguang
     async fn wait_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -173,7 +173,7 @@ impl ProbeWorkerSupervisor {
             .map_err(|_| AppError::timeout("连接测试 worker 收尾"))
     }
 
-    /// worker 发送结果后移除其取消源；TaskTracker 仍负责确认 task 完全退出。
+    /// After the worker sends the result, its cancel source is removed; TaskTracker continues to ensure that the task completely exits.
     ///
     /// @author kongweiguang
     fn finish(&self, worker_id: u64) {
@@ -185,14 +185,14 @@ impl ProbeWorkerSupervisor {
     }
 }
 
-/// worker future panic 或正常返回时都释放活动取消令牌，TaskTracker 另行保留 join 生命周期。
+/// Whether it is during a worker future panic or a normal return, the active cancel tokens will be released. The TaskTracker will retain the join lifecycle for itself.
 struct ProbeWorkerCompletion {
     supervisor: ProbeWorkerSupervisor,
     worker_id: u64,
 }
 
 impl Drop for ProbeWorkerCompletion {
-    /// 用 drop guard 避免 panic 路径将取消令牌留在活动表中。
+    /// Use a drop guard to prevent panic paths from leaving the token in the active table.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -200,13 +200,13 @@ impl Drop for ProbeWorkerCompletion {
     }
 }
 
-/// 只保留上次有限清理窗口内仍未关闭的资源，供应用退出时用统一 deadline 收尾。
+/// Only the resources that were not closed during the last cleanup process will be retained. These resources can be cleaned up at a unified deadline when the application exits.
 #[derive(Default)]
 struct ProbeCleanupRegistry {
     owners: Mutex<Vec<PendingProbeCleanup>>,
 }
 
-/// 探测器能够重试关闭的资源所有者；成功关闭后即从集合移除。
+/// The detector can attempt to close the resources owned by the resource owner again. Once successful, the resource will be removed from the collection.
 enum PendingProbeCleanup {
     Open(Arc<dyn SessionOpenCleanupOwner>),
     Transport(Arc<dyn SessionTransportControl>),
@@ -214,7 +214,7 @@ enum PendingProbeCleanup {
 }
 
 impl PendingProbeCleanup {
-    /// 用应用退出传入的同一绝对 deadline 再次关闭资源，不在 owner 间重置预算。
+    /// Use the same absolute deadline to close the resources again, without resetting the budget among the owners.
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         match self {
             Self::Open(owner) => owner.close_until(deadline).await,
@@ -225,14 +225,14 @@ impl PendingProbeCleanup {
 }
 
 impl ProbeCleanupRegistry {
-    /// 保留仍持有底层 handle 的 owner，避免超时错误返回后 task/control 一起失去管理者。
+    /// Retain the owner who still holds the underlying handle, to avoid losing the manager of tasks/controls after a timeout error occurs.
     ///
     /// @author kongweiguang
     async fn retain(&self, owner: PendingProbeCleanup) {
         self.owners.lock().await.push(owner);
     }
 
-    /// 应用退出时批量重试尚未释放的 probe 资源，并保留失败项供下一次 shutdown 调用。
+    /// When the application exits, it will attempt to reallocate the probe resources that have not been released yet. Any failed attempts will be retained for use in the next shutdown process.
     ///
     /// @author kongweiguang
     async fn shutdown_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -271,8 +271,9 @@ impl ProbeCleanupRegistry {
 }
 
 impl SystemConnectionProbe {
-    /// 复用 composition root 的外部凭据解析、known_hosts 记录和 transport factory，避免创建应用会话。
-    /// 活动 worker 与遗留清理 owner 分开持有，调用方可单独关闭并排空本适配器。
+    /// Reuse the composition root for external credential parsing, known_hosts records, and
+    /// transport factories, to avoid creating application sessions. The active worker is separate
+    /// from the legacy cleanup owner; callers can individually close and clear this adapter.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -289,8 +290,10 @@ impl SystemConnectionProbe {
         }
     }
 
-    /// 应用退出时使用共享绝对 deadline 收尾超时探测留下的 owner。
-    /// 先封闭并等待 worker，再清理它们可能刚登记的资源，避免 shutdown 后出现迟到 owner。
+    /// When the application exits, use the shared absolute deadline to clean up any remaining
+    /// owners that were detected during the timeout. First, close and wait for the workers, then
+    /// clean up the resources they may have just registered, to avoid delays in releasing ownership
+    /// after shutdown.
     ///
     /// @author kongweiguang
     pub async fn shutdown_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -299,8 +302,10 @@ impl SystemConnectionProbe {
         self.pending_cleanup.shutdown_until(deadline).await
     }
 
-    /// 按目标协议选用唯一适配器；RDP 根据模式判断本机能力并独立检查 TCP，不读取密码。
-    /// 为每次请求固定总探测时限与后续清理上限，取消只打断 I/O 不丢失 worker 所有权。
+    /// Select a unique adapter according to the target protocol; RDP determines the local
+    /// capabilities based on the mode and independently checks TCP, without reading passwords. A
+    /// fixed total probing time limit and subsequent cleanup limits are set for each request.
+    /// Canceling only interrupts I/O without losing ownership of the worker.
     ///
     /// @author kongweiguang
     async fn probe_inner(
@@ -360,8 +365,11 @@ impl SystemConnectionProbe {
         }
     }
 
-    /// 连接测试直接使用正式 known_hosts 执行握手，未知主机由默认信任策略自动放行并尽力记录；
-    /// 不再做只读指纹检查或一次性 pin，避免连接前预检与随后真实连接出现两套判定。
+    /// The connection test uses the official known_hosts file to perform the handshake process.
+    /// Unknown hosts are automatically allowed through the default trust policy, and any attempts
+    /// to connect to such hosts are recorded. There is no need for read-only fingerprint checks or
+    /// one-time PIN verification procedures. This avoids having two different sets of rules applied
+    /// during the pre-connection check and during the actual connection.
     ///
     /// @author kongweiguang
     async fn probe_ssh(
@@ -391,8 +399,10 @@ impl SystemConnectionProbe {
         combine_cleanup(result, shutdown)
     }
 
-    /// 直接复用 composition 注入的 factory，打开临时 transport 并在返回前关闭，不创建 SessionInfo。
-    /// 临时 open 不登记会话；transport 或 open 错误 owner 只能按统一清理预算关闭。
+    /// Directly reuse the factory injected by the composition, open the temporary transport and
+    /// close it before returning. No SessionInfo is created. Temporary opens are not registered as
+    /// sessions; errors in transport or opening can only be handled according to a unified cleanup
+    /// budget.
     ///
     /// @author kongweiguang
     async fn probe_terminal_transport(
@@ -443,8 +453,10 @@ impl SystemConnectionProbe {
         combine_cleanup(outcome, cleanup)
     }
 
-    /// 超时后把 open 错误携带的唯一 owner 留到应用 shutdown，遵守 factory 的清理契约。
-    /// Factory 失败若携带资源 owner，就在本次窗口内关闭或转交应用退出清理集合。
+    /// After the timeout, the unique owner associated with the open error will be retained until
+    /// the application shuts down, in accordance with the factory's cleaning contract. If the
+    /// factory fails and carries the resource owner, the application will be closed or handed over
+    /// to the cleanup process within this window.
     ///
     /// @author kongweiguang
     async fn finish_open_error(
@@ -468,8 +480,10 @@ impl SystemConnectionProbe {
         combine_cleanup(Err(operation_error), cleanup)
     }
 
-    /// 在固定清理 deadline 内关闭成功 transport；失败时保留 control 供 app shutdown 处理。
-    /// 关闭失败的 control 必须继续存活，避免其内部 JoinHandle 随局部 transport 丢失。
+    /// Successfully shut down the transport within the specified cleanup deadline; if unsuccessful,
+    /// retain control for further handling by the application during shutdown. The failed control
+    /// must continue to exist, to prevent the JoinHandle it contains from being lost along with the
+    /// local transport.
     ///
     /// @author kongweiguang
     async fn close_transport(
@@ -486,8 +500,10 @@ impl SystemConnectionProbe {
         result
     }
 
-    /// SSH service 关闭失败时保留其 pending cleanup 队列，不丢失后续 shutdown 入口。
-    /// 保留 russh service 的 pending peer cleanup，让 composition 在 shutdown 时统一重试。
+    /// When the SSH service fails to shut down, its pending cleanup tasks will be retained, so that
+    /// subsequent shutdowns can continue to run. The pending peer cleanup tasks related to the
+    /// russh service will also be preserved, allowing the system to retry these tasks during
+    /// shutdown.
     ///
     /// @author kongweiguang
     async fn close_ssh_service(
@@ -507,8 +523,10 @@ impl SystemConnectionProbe {
 
 #[async_trait]
 impl ConnectionProbeBackend for SystemConnectionProbe {
-    /// 把 worker 放进现有 Tokio runtime，使调用方取消或销毁 future 时仍能走清理路径。
-    /// 受 supervisor 的 intake gate 与 TaskTracker 共同约束，确保应用 shutdown 可取消和 join。
+    /// Place the worker in the existing Tokio runtime, so that when the caller cancels or
+    /// terminates the future, the cleanup process can still proceed. It is constrained by both the
+    /// supervisor’s intake gate and TaskTracker, ensuring that the application’s shutdown can be
+    /// canceled and resumed.
     ///
     /// @author kongweiguang
     async fn probe(
@@ -538,14 +556,14 @@ impl ConnectionProbeBackend for SystemConnectionProbe {
     }
 }
 
-/// 在 UI future 被销毁时通知已脱离调用栈的 worker 取消，并让 worker 自己完成资源收尾。
+/// Notify the workers who have left the call stack to cancel their tasks when the UI future is destroyed, and let the workers handle the cleanup of resources themselves.
 struct CancelWorkerOnDrop {
     token: CancellationToken,
     completed: bool,
 }
 
 impl Drop for CancelWorkerOnDrop {
-    /// 只在调用方提前离开时取消 worker；正常完成后不打断已经返回的结果。
+    /// The worker will only be canceled when the caller leaves early. After the normal completion, the returned results will not be interrupted.
     fn drop(&mut self) {
         if !self.completed {
             self.token.cancel();
@@ -553,14 +571,14 @@ impl Drop for CancelWorkerOnDrop {
     }
 }
 
-/// 将主机草稿副本暴露给既有 SSH 连接服务，不接触磁盘主机目录。
+/// Expose the host’s draft copy to existing SSH connection services, without accessing the disk or host directory.
 struct ProbeHostRepository {
     profile: HostConnectionProfile,
 }
 
 #[async_trait]
 impl HostConnectionRepository for ProbeHostRepository {
-    /// 只返回本次探测的单一 profile，避免临时 HostId 指向其它已保存主机。
+    /// Only returns the single profile obtained from this detection, to avoid temporary HostIds pointing to other already saved hosts.
     async fn load(
         &self,
         host_id: &kerminal_domain::identity::HostId,
@@ -573,7 +591,7 @@ impl HostConnectionRepository for ProbeHostRepository {
     }
 }
 
-/// 优先解析这次输入的零化材料，其余 opaque refs 仍交给正式 vault resolver。
+/// Priority will be given to parsing the inputted “zeroed materials”. All other opaque references will still be handled by the official vault resolver.
 struct ProbeCredentialResolver {
     saved: Arc<dyn CredentialResolver>,
     transient: Vec<ProbeCredential>,
@@ -581,7 +599,7 @@ struct ProbeCredentialResolver {
 
 #[async_trait]
 impl CredentialResolver for ProbeCredentialResolver {
-    /// 只按随机引用匹配本次输入；未匹配时不猜材料，退回原 vault 解析器。
+    /// Only those items that match the random references in the input will be selected. Those that do not match will not be guessed, and instead, they will be sent back to the original vault parser for processing.
     async fn resolve(
         &self,
         reference: &kerminal_domain::connections::CredentialRef,
@@ -608,7 +626,7 @@ impl CredentialResolver for ProbeCredentialResolver {
     }
 }
 
-/// 构造只持有本次 profile 与应用正式 SSH 端口的 russh service。
+/// This configuration only involves creating a Russh service that has access to the SSH port used by this profile and the application.
 fn create_ssh_service(
     hosts: Arc<dyn HostConnectionRepository>,
     credentials: Arc<dyn CredentialResolver>,
@@ -623,8 +641,10 @@ fn create_ssh_service(
     ))
 }
 
-/// 建立 SSH 认证连接；SFTP-only 目标只读列出配置的起始目录，并逐阶段保留取消与清理 owner。
-/// 本函数自己收拢 SFTP session 与连接 lease，避免外层取消选择直接丢弃仍持有资源的 future。
+/// Establish an SSH authentication connection; for SFTP-only targets, only the starting directory
+/// of the configuration is listed, and the cancellation and cleanup processes are performed step by
+/// step. This function automatically closes the SFTP session and the connection lease, preventing
+/// any resources from being discarded if they are still held by other processes.
 ///
 /// @author kongweiguang
 async fn connect_and_check_sftp(
@@ -693,7 +713,7 @@ async fn connect_and_check_sftp(
     combine_cleanup(result, lease_cleanup)
 }
 
-/// 把 SFTP 子系统检测结果与 session 清理分开，使 SSH 认证成功可保留为主结果。
+/// Separate the results of SFTP subsystem checks from those related to session cleanup. This ensures that successful SSH authentication is retained as the primary result.
 /// @author kongweiguang
 async fn probe_sftp_directory(
     lease: &RemoteConnectionLease,
@@ -751,14 +771,14 @@ async fn probe_sftp_directory(
     SftpProbeAttempt { result, cleanup }
 }
 
-/// 一次性 SFTP 检查将操作失败与清理失败分开，不能把资源回收错误伪装成能力不可用。
+/// The one-time SFTP check separates operation failures from cleanup failures, preventing the error of resource reclaiming being disguised as a capability unavailability issue.
 struct SftpProbeAttempt {
     result: AppResult<()>,
     cleanup: AppResult<()>,
 }
 
 impl SftpProbeAttempt {
-    /// 尚未建立 session 时只保留操作错误，连接 lease 仍由调用方关闭。
+    /// When a session has not been established yet, only error messages will be retained. The connection lease is still closed by the caller.
     /// @author kongweiguang
     fn failed(error: AppError) -> Self {
         Self {
@@ -768,7 +788,7 @@ impl SftpProbeAttempt {
     }
 }
 
-/// 在统一资源回收期限内结束只读探测使用的 SFTP session。
+/// End the SFTP session used for read-only detection within the unified resource reclaim period.
 ///
 /// @author kongweiguang
 async fn close_probe_sftp_session(
@@ -785,7 +805,7 @@ async fn close_probe_sftp_session(
     }
 }
 
-/// 把目录存在性与权限错误映射为稳定应用错误，不在公开文案中回显远端路径。
+/// Map directory existence and permission-related errors to stable application errors. Remote paths will not be displayed in the public documentation.
 ///
 /// @author kongweiguang
 fn map_sftp_probe_error(error: SftpError) -> AppError {
@@ -800,7 +820,7 @@ fn map_sftp_probe_error(error: SftpError) -> AppError {
     }
 }
 
-/// 内置模式跳过外部客户端发现；两种模式都返回真实 TCP 结果而不执行认证。
+/// In the built-in mode, external client discovery is skipped. Both modes return actual TCP results, without performing any authentication processes.
 ///
 /// @author kongweiguang
 async fn probe_rdp_connectivity(
@@ -844,7 +864,7 @@ async fn probe_rdp_connectivity(
     ))
 }
 
-/// 使用 Tokio TCP 连接验证目标端口；连接成功后立即关闭 socket，不发送 RDP 数据。
+/// Use Tokio TCP to connect to the target port. After the connection is established, close the socket immediately, without sending any RDP data.
 ///
 /// @author kongweiguang
 async fn probe_rdp_tcp(
@@ -860,7 +880,7 @@ async fn probe_rdp_tcp(
     .await
 }
 
-/// 将连接 future 与同一绝对截止时间和取消令牌绑定，便于 loopback 测试稳定覆盖边界。
+/// Bind the connection to the same absolute deadline and cancel token, to ensure stable coverage of the boundary during loopback testing.
 ///
 /// @author kongweiguang
 async fn probe_rdp_tcp_with<F>(
@@ -890,7 +910,7 @@ where
     .await
 }
 
-/// 把 socket 错误归入不含主机名的稳定类别，供 UI 解释可达性但不泄露输入地址。
+/// Socket errors are categorized into a stable category that does not include host names. This classification allows the UI to indicate reachability without revealing the actual input address.
 ///
 /// @author kongweiguang
 fn classify_rdp_tcp_failure(kind: std::io::ErrorKind) -> RdpTcpFailure {
@@ -901,7 +921,7 @@ fn classify_rdp_tcp_failure(kind: std::io::ErrorKind) -> RdpTcpFailure {
     }
 }
 
-/// 把取消或总 deadline 统一映射为可读错误，避免路由继续启动新的 SSH peer。
+/// It is recommended to standardize the cancellation or overall deadline as readable errors, so that routing does not continue to initiate new SSH peers.
 ///
 /// @author kongweiguang
 fn ensure_probe_active(
@@ -917,8 +937,10 @@ fn ensure_probe_active(
     Ok(())
 }
 
-/// 为可安全丢弃的 TCP 阶段和持有清理 owner 的 SSH 阶段统一应用取消与绝对 deadline。
-/// Telnet/Serial 的 `factory.open` 必须活到返回 transport 或 cleanup owner，不能在 deadline 丢弃。
+/// For TCP phases that can be safely discarded, and for SSH phases where the cleanup owner is
+/// involved, a unified cancellation mechanism should be applied, taking into account the absolute
+/// deadline. For Telnet/Serial, `factory.open` must survive until it returns to the transport or
+/// the cleanup owner; it cannot be discarded before the deadline.
 ///
 /// @author kongweiguang
 async fn await_probe_operation<T, F>(
@@ -939,7 +961,7 @@ where
     }
 }
 
-/// 追加清理错误作为诊断根因，保留首个错误作为稳定的主错误。
+/// Additional cleanup errors are used to help diagnose the root cause of the problem. Only the first identified error will be retained as the primary error for resolution.
 ///
 /// @author kongweiguang
 fn append_cleanup_error(primary: Option<AppError>, next: AppError) -> Option<AppError> {
@@ -949,7 +971,7 @@ fn append_cleanup_error(primary: Option<AppError>, next: AppError) -> Option<App
     })
 }
 
-/// 保留主要失败原因，同时将资源释放失败挂入脱敏诊断链。
+/// Keep the main cause of the failure, and simultaneously attach the resource release failure to the masking diagnostic chain for further analysis.
 fn combine_cleanup<T>(operation: AppResult<T>, cleanup: AppResult<()>) -> AppResult<T> {
     match (operation, cleanup) {
         (Ok(value), Ok(())) => Ok(value),
@@ -959,7 +981,7 @@ fn combine_cleanup<T>(operation: AppResult<T>, cleanup: AppResult<()>) -> AppRes
 }
 
 impl fmt::Debug for SystemConnectionProbe {
-    /// 依赖对象不用于诊断输出，避免连接探测日志携带存储或主机索引信息。
+    /// Dependency objects are not used for diagnostic purposes. It’s important to avoid including storage or host-related information in connection detection logs.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("SystemConnectionProbe([redacted dependencies])")
     }

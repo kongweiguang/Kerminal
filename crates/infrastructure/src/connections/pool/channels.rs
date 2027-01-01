@@ -1,5 +1,7 @@
-//! 复用连接池包装的 SFTP 与命令流通道：通过 RAII 守卫归还通道配额并感知底层断线；
-//! 池满回退到独立 `Unpooled` 租约时，由通道在结束或 Drop 时尽力回收独占连接。
+//! The SFTP and command stream channel wrapped in the reuse connection pool: The channel quota is
+//! reclaimed through RAII protection, and underlying disconnections are detected. When the pool is
+//! full, it reverts to using the independent `Unpooled` lease. The channel will try its best to
+//! reclaim the exclusive connections when they are terminated or dropped.
 //!
 //! @author kongweiguang
 
@@ -28,7 +30,7 @@ use super::{
     lease::{ActiveChannelGuard, should_evict_entry},
 };
 
-/// 持有通道 RAII 守卫的 SFTP 流包装器；`inner` 声明在 `guard` 之前以确保先释放底层通道再归还配额。
+/// An SFTP stream wrapper that holds a channel RAII guard; `inner` is declared before `guard` to ensure that the underlying channel is released first before the quota is returned.
 ///
 /// @author kongweiguang
 pub(super) struct PooledSftpChannel {
@@ -37,7 +39,7 @@ pub(super) struct PooledSftpChannel {
 }
 
 impl PooledSftpChannel {
-    /// 识别底层 socket/channel 断裂类 I/O 错误，及时把坏连接从池中摘除。
+    /// Identify underlying socket/channel-related I/O errors, and promptly remove faulty connections from the pool.
     ///
     /// @author kongweiguang
     fn observe_io_error(&self, error: &io::Error) {
@@ -54,7 +56,7 @@ impl PooledSftpChannel {
 }
 
 impl AsyncRead for PooledSftpChannel {
-    /// 透传 SFTP 读流并在遇到底层传输断裂时标记复用连接失效。
+    /// Pass through the SFTP read stream and mark the reuse connection as invalid when there is a failure in the underlying transmission.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -71,7 +73,7 @@ impl AsyncRead for PooledSftpChannel {
 }
 
 impl AsyncWrite for PooledSftpChannel {
-    /// 透传 SFTP 写流并在遇到底层传输断裂时标记复用连接失效。
+    /// Pass through SFTP write streams and mark the reuse connection as invalid when underlying transmission breaks.
     ///
     /// @author kongweiguang
     fn poll_write(
@@ -86,7 +88,7 @@ impl AsyncWrite for PooledSftpChannel {
         result
     }
 
-    /// 透传 flush 并观测传输断裂。
+    /// Pass through the device and observe any transmission failures that occur.
     ///
     /// @author kongweiguang
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -97,7 +99,7 @@ impl AsyncWrite for PooledSftpChannel {
         result
     }
 
-    /// 透传 SFTP 子通道半关闭，不影响同一底层 SSH 连接上的其他通道。
+    /// Pass through the SFTP sub-channel partially, without affecting other channels connected to the same underlying SSH connection.
     ///
     /// @author kongweiguang
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -105,8 +107,10 @@ impl AsyncWrite for PooledSftpChannel {
     }
 }
 
-/// 持有通道 RAII 守卫的 exec 命令流包装器；`inner` 声明在 `guard` 之前以确保释放顺序严格，
-/// 显式 `close_until` 成功后立即释放 `guard` 归还并发槽位，无需等外层变量离开作用域。
+/// The exec command stream wrapper that holds a channel RAII guard; `inner` is declared before
+/// `guard` to ensure strict release order. After the explicit `close_until` is successful, `guard`
+/// is immediately released, and the concurrency slot is returned without waiting for the outer
+/// variables to exit the scope.
 ///
 /// @author kongweiguang
 pub(super) struct PooledCommandStream {
@@ -116,7 +120,7 @@ pub(super) struct PooledCommandStream {
 
 #[async_trait]
 impl RemoteCommandStream for PooledCommandStream {
-    /// 读取命令事件；遇到底层传输断裂时标记复用连接损坏以便后续请求自动重建。
+    /// Read command events; when underlying transmission fails, mark the connection as damaged so that it can be re-established automatically during subsequent requests.
     ///
     /// @author kongweiguang
     async fn next_event(&mut self) -> AppResult<Option<CommandEvent>> {
@@ -130,14 +134,14 @@ impl RemoteCommandStream for PooledCommandStream {
         result
     }
 
-    /// 返回底层命令流的 stdin 句柄。
+    /// Returns the stdin handle of the underlying command stream.
     ///
     /// @author kongweiguang
     fn input_handle(&self) -> CommandInputHandle {
         self.inner.input_handle()
     }
 
-    /// 仅关闭当前 exec 通道，不关闭共享的底层 SSH 连接；关闭成功后立即释放通道槽位。
+    /// Only the current exec channel is closed, not the shared underlying SSH connection. After the closure, the channel slot will be released immediately.
     ///
     /// @author kongweiguang
     async fn close_until(&mut self, deadline: Instant) -> AppResult<()> {
@@ -155,7 +159,7 @@ impl RemoteCommandStream for PooledCommandStream {
     }
 }
 
-/// 透明恢复阶段因池满回退到独立 `Unpooled` 连接时，由 SFTP 通道承接该连接并在 Drop 时异步收尾。
+/// During the transparent recovery phase, if the pool is full, the connection will fall back to the independent `Unpooled` connection. In this case, the SFTP channel will take over the connection, and the cleanup will be performed asynchronously at the time of dropping.
 ///
 /// @author kongweiguang
 pub(super) struct UnpooledSftpChannel {
@@ -164,7 +168,7 @@ pub(super) struct UnpooledSftpChannel {
 }
 
 impl UnpooledSftpChannel {
-    /// 绑定独立 SFTP 通道与独占底层租约，避免白白丢弃刚刚建立的健康连接。
+    /// Bind a separate SFTP channel to an exclusive underlying lease, so as to avoid wasting the newly established healthy connection.
     ///
     /// @author kongweiguang
     pub(super) fn new(inner: SftpChannelHandle, lease: RemoteConnectionLease) -> Self {
@@ -176,7 +180,7 @@ impl UnpooledSftpChannel {
 }
 
 impl Drop for UnpooledSftpChannel {
-    /// 在有 Tokio 运行时上下文时异步短超时关闭独占租约；无运行时则交由 `RemoteConnectionLease` Drop 兜底。
+    /// When the Tokio runtime context is available, the exclusive lease is terminated after a short timeout. When the runtime is not available, it is handled by `RemoteConnectionLease` Drop as a fallback.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -221,7 +225,7 @@ impl AsyncWrite for UnpooledSftpChannel {
     }
 }
 
-/// 透明恢复阶段因池满回退到独立 `Unpooled` 连接时，由命令流承接并在关闭/Drop 时回收独占租约。
+/// During the transparent recovery phase, if the pool is full, it will fall back to using independent `Unpooled` connections. The command stream will take over this process, and the exclusive leases will be reclaimed when the connection is closed/Dropped.
 ///
 /// @author kongweiguang
 pub(super) struct UnpooledCommandStream {
@@ -230,7 +234,7 @@ pub(super) struct UnpooledCommandStream {
 }
 
 impl UnpooledCommandStream {
-    /// 绑定独立命令流与独占底层租约。
+    /// Bind the independent command stream to a exclusive underlying lease.
     ///
     /// @author kongweiguang
     pub(super) fn new(inner: CommandStreamHandle, lease: RemoteConnectionLease) -> Self {
@@ -242,7 +246,7 @@ impl UnpooledCommandStream {
 }
 
 impl Drop for UnpooledCommandStream {
-    /// 若调用方未显式 `close_until`，在 Tokio 上下文中异步回收独占租约。
+    /// If the caller does not explicitly set `close_until`, the exclusive lease will be reclaimed asynchronously within the Tokio context.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {

@@ -1,4 +1,4 @@
-//! 拖出暂存复用真实传输后端的生命周期回归。
+//! Drag out the lifecycle of temporary storage and reuse, which is then used for actual transmission at the backend.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::local_transfer_service;
 
-/// 文件适配器使用隔离的书签根，测试不访问真实用户配置。
+/// The file adapter uses isolated bookmarks as the root, ensuring that tests do not access actual user configurations.
 ///
 /// @author kongweiguang
 fn file_service(root: PathBuf) -> FileService {
@@ -32,7 +32,7 @@ fn file_service(root: PathBuf) -> FileService {
     .expect("test file service")
 }
 
-/// 多选必须等所有真实文件和空目录提交后才返回，owner 释放后后台清理暂存。
+/// For multi-selection options, it is necessary to wait until all actual files and empty directories have been submitted before the results are returned. After the owner’s rights are released, the temporary storage space will be cleaned up by the system.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -131,7 +131,7 @@ async fn staging_multiple_entries_keeps_empty_directories_until_owner_is_dropped
     transfers.shutdown().await.expect("queue shutdown");
 }
 
-/// 整次多选拖出及未知结果证据都绑定发起面板；旧入口仍不归入任意面板。
+/// All the selected items can be dragged out, and results are uncertain. These items are all associated with the originating panel; the old entry points still cannot be assigned to any panel.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -223,7 +223,7 @@ async fn staging_keeps_original_origin_for_multiple_entries_and_recovery() {
     transfers.shutdown().await.expect("queue shutdown");
 }
 
-/// 目标名称冲突与取消不能产生第二个写入或向系统暴露半成品。
+/// The conflict between target names and cancellations prevents any second write operations or exposure of semi-finished products to the system.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -271,7 +271,7 @@ async fn staging_rejects_colliding_names_and_pre_cancelled_gestures() {
     transfers.shutdown().await.expect("queue shutdown");
 }
 
-/// 未确认的目标复制保留暂存和恢复证据，清理历史也不能抹掉恢复入口。
+/// Unconfirmed target copies retain temporary storage and recovery capabilities. Even after clearing the history, the recovery points cannot be erased.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -335,7 +335,7 @@ async fn unknown_delivery_exposes_evidence_after_history_is_cleared() {
     transfers.shutdown().await.expect("queue shutdown");
 }
 
-/// 暂存适配器与虚拟文件清单使用同一 Windows 保留设备名边界。
+/// The temporary storage adapter uses the same Windows-reserved device name format as the virtual file list.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -358,7 +358,7 @@ struct DelayedReleaseBackend {
 
 #[async_trait::async_trait]
 impl TransferBackend for DelayedReleaseBackend {
-    /// 后端只接收本机来源与目标，避免测试意外访问任何外部连接。
+    /// The backend only receives requests from within the local network; any attempts to access external connections are prevented. This ensures that tests are conducted without risk of accidentally accessing external resources.
     ///
     /// @author kongweiguang
     fn supports(&self, request: &kerminal_domain::files::TransferRequest) -> bool {
@@ -366,7 +366,7 @@ impl TransferBackend for DelayedReleaseBackend {
             && matches!(request.destination, FileEndpoint::Local { .. })
     }
 
-    /// 先确认文件提交，再延迟模拟协议资源关闭，复现提交与完整收尾之间的窗口。
+    /// First, confirm the file submission. Then, delay the closure of the simulation protocol resources. This will create a window between the submission and the final cleanup process.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -411,7 +411,7 @@ impl TransferBackend for DelayedReleaseBackend {
     }
 }
 
-/// Succeeded 只证明提交，原生拖放必须继续等待后端释放资源及 worker 收尾。
+/// Successfully completing the process only proves that the submission is done. The native drag-and-drop operation still needs to wait for the backend to release resources and for the worker to complete its cleanup tasks.
 ///
 /// @author kongweiguang
 #[tokio::test]

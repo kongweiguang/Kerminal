@@ -1,7 +1,9 @@
-//! 插件资产安全网络模块的授权、DNS 固定、重定向与取消回归。
+//! Authorization for the plugin asset security network module, DNS fixation, redirection, and cancelation of regression.
 //!
-//! 这里只覆盖可离线执行的策略和本机回环连接；真实公网/TLS、代理环境与跨平台
-//! DNS 行为仍需在单独接线验收中执行，不能由本文件结果外推。
+//! Only those policies that can be executed offline and involve local loopback connections are
+//! covered in this document. Real-world public network/TLS interactions, proxy environments, and
+//! cross-platform DNS operations still need to be tested during separate acceptance procedures, and
+//! cannot be inferred from the results presented in this document.
 //!
 //! @author kongweiguang
 
@@ -33,14 +35,19 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 回环网络用例的绝对期限：macOS 慢 runner 上建立连接、读取响应头或完成三跳
-/// 重定向可能停顿数秒，5 秒会把环境抖动误报成 Timeout。这里只放宽等待上限，
-/// 各用例对状态码、重定向次数、body 超时和拒绝语义的断言都不变。
+/// Absolute duration for loopback network use cases: On macOS slow runners, establishing a
+/// connection, reading response headers, or completing a three-hop redirection may take several
+/// seconds. A delay of 5 seconds could lead to misreporting environmental jitter as a Timeout.
+/// Here, only the waiting time limit is relaxed. The assertions regarding status codes, number of
+/// redirections, body timeout, and rejection semantics remain unchanged across all use cases.
 const SLOW_RUNNER_DEADLINE: Duration = Duration::from_secs(30);
 
-/// 仅测试使用的连接超时构造器：连接超时是单次尝试预算而非安全边界，测试需要
-/// 缩短它才能确定性触发连接阶段超时；生产入口仍固定 10 秒。构造器定义在测试
-/// 模块里，让该入口在生产目标里不参与编译，也避免 src 保留 cfg(test) 项。
+/// Only the connection timeout constructor used for testing is involved: the connection timeout is
+/// a one-time attempt limit rather than a security boundary. Testing requires reducing this value
+/// to ensure that the connection phase timeout is definitely triggered. The production entry
+/// remains fixed at 10 seconds. The constructor is defined in the test module, so that this entry
+/// does not participate in compilation during production operations. This also prevents the src
+/// file from retaining the cfg(test) entry.
 impl NetworkPolicy {
     fn with_connect_timeout(
         resolver: Arc<dyn AssetAddressResolver>,
@@ -53,14 +60,14 @@ impl NetworkPolicy {
     }
 }
 
-/// 静态解析器记录调用次数，用来证明重试和同域名重定向不会再次解析。
+/// The static resolver keeps track of the number of calls made, thereby ensuring that retries and redirects to the same domain name are not processed again.
 struct CountingResolver {
     answers: Mutex<HashMap<String, Vec<IpAddr>>>,
     calls: AtomicUsize,
 }
 
 impl CountingResolver {
-    /// 只保存 IP 而由 resolve 补齐端口，确保测试覆盖“同一解析结果用于不同端口”的 pin 复用。
+    /// Only the IP addresses are saved, and the port numbers are determined through resolution. This ensures that tests can cover scenarios where the same resolution results are used for different ports.
     fn new(answers: Vec<(&str, Vec<IpAddr>)>) -> Arc<Self> {
         Arc::new(Self {
             answers: Mutex::new(
@@ -76,7 +83,7 @@ impl CountingResolver {
 
 #[async_trait]
 impl AssetAddressResolver for CountingResolver {
-    /// 把测试预置的 IP 补齐目标端口；调用计数在真正返回结果前递增。
+    /// Complete the configuration of the test IP address and target port. The call count will increase until actual results are returned.
     async fn resolve(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         let ips = self
@@ -93,18 +100,18 @@ impl AssetAddressResolver for CountingResolver {
     }
 }
 
-/// 永不返回的解析器用于验证取消和绝对截止时间能中断 DNS 等待。
+/// A parser that never returns is used to verify that cancellations and absolute deadlines can interrupt DNS waiting.
 struct PendingResolver;
 
 #[async_trait]
 impl AssetAddressResolver for PendingResolver {
-    /// 永不完成的解析器把测试控制点放在 DNS 等待上，避免真实网络或解析缓存干扰。
+    /// The never-ending parser places test control points on the DNS waiting queue, thereby avoiding interference from real-world networks or parsing caches.
     async fn resolve(&self, _host: &str, _port: u16) -> io::Result<Vec<SocketAddr>> {
         std::future::pending::<io::Result<Vec<SocketAddr>>>().await
     }
 }
 
-/// 读取完整请求头，测试据此断言 Range、凭据和 Host 是否被正确保留或剥离。
+/// Read the entire request header to test whether the Range, credentials, and Host fields are correctly retained or discarded according to the assertion.
 async fn read_request_head(stream: &mut TcpStream) -> String {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 1024];
@@ -117,13 +124,13 @@ async fn read_request_head(stream: &mut TcpStream) -> String {
     String::from_utf8(buffer).expect("request head is valid UTF-8")
 }
 
-/// 写出完整 HTTP/1.1 响应并刷新，避免测试服务器在客户端读取前提前退出。
+/// Generate a complete HTTP/1.1 response and refresh the page. This ensures that the test server does not exit before it can be processed by the client.
 async fn write_response(stream: &mut TcpStream, response: &[u8]) {
     stream.write_all(response).await.expect("response write");
     stream.flush().await.expect("response flush");
 }
 
-/// 依次返回指定次数的相对 302，最后返回 200，用于验证允许的三跳链。
+/// Return a relative 302 status code exactly the specified number of times, with the last request returning a 200 status code. This is used to verify that the allowed three-hop chain configuration is valid.
 async fn serve_redirects_then_ok(listener: TcpListener, redirects: usize) {
     for index in 0..=redirects {
         let (mut stream, _) = listener.accept().await.expect("accept");
@@ -144,7 +151,7 @@ async fn serve_redirects_then_ok(listener: TcpListener, redirects: usize) {
     }
 }
 
-/// 只返回 302；第四跳必须被客户端拒绝，因此服务器只需要处理四次请求。
+/// It only returns a 302 response; therefore, the fourth request must be rejected by the client. As a result, the server only needs to handle four requests in total.
 async fn serve_only_redirects(listener: TcpListener, redirects: usize) {
     for index in 0..redirects {
         let (mut stream, _) = listener.accept().await.expect("accept");
@@ -157,9 +164,11 @@ async fn serve_only_redirects(listener: TcpListener, redirects: usize) {
     }
 }
 
-/// 发送响应头与部分 body 后保持连接，用于证明 body 阶段仍受取消和截止时间约束。
-/// `tokio::spawn` 无需 await，这里必须是普通函数：若声明为 async fn，调用方
-/// 直接拿到未展开的 future，会让外层 timeout 只等到 JoinHandle 而跳过服务器。
+/// After sending the response header and part of the body, keep the connection open to ensure that
+/// the body phase is still subject to cancellation and deadline constraints. `tokio::spawn` does
+/// not require await; this must be a regular function. If it is declared as an async fn, the caller
+/// will directly obtain the unexpanded future, causing the outer timeout to wait only for the
+/// JoinHandle, thereby skipping the server.
 fn serve_stalled_body(listener: TcpListener) -> JoinHandle<()> {
     tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.expect("accept");
@@ -174,16 +183,21 @@ fn serve_stalled_body(listener: TcpListener) -> JoinHandle<()> {
     })
 }
 
-/// 接受 TCP 连接后保持流打开、不回复任何 TLS 字节的服务器：客户端的 TLS 握手
-/// 在发出 ClientHello 后只能等 `connect_timeout` 到期，且服务器从未参与握手，
-/// 因此不依赖证书信任或握手完成，连接阶段超时确定性触发。
+/// A server that maintains the TCP connection after accepting it, without returning any TLS bytes:
+/// The client's TLS handshake can only wait for `connect_timeout` to expire after sending the
+/// ClientHello. Since the server never participates in the handshake, it does not rely on
+/// certificate trust or handshake completion. Therefore, the timeout during the connection phase is
+/// determined by chance.
 fn serve_stalled_tls_handshake(listener: TcpListener) -> JoinHandle<()> {
     tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.expect("accept");
-        // 持续读但永不写：单次 read 会立即读到客户端的 ClientHello 字节并返回，
-        // 若随之退出 task 会 drop 流、提前关闭连接，客户端收到的是连接关闭而非
-        // 停留在握手等待；只有读到 EOF/错误（测试结束、客户端 abort）才退出，
-        // 保证 TLS 连接始终停在建立阶段，直到 connect_timeout 或绝对截止时间到期。
+        // Continuous reading, but never writing: Each read operation will immediately retrieve the
+        // ClientHello bytes and return them. If the process exits prematurely, the stream will be
+        // dropped and the connection will be closed. The client will thus receive an indication
+        // that the connection has been closed, rather than continuing to wait for the handshake to
+        // complete. The process only exits when EOF or an error occurs (i.e., the test ends or the
+        // client aborts it). This ensures that the TLS connection remains in the establishment
+        // phase until either the connect_timeout expires or a predefined deadline arrives.
         let mut pending = [0u8; 64];
         loop {
             match stream.read(&mut pending).await {
@@ -194,12 +208,12 @@ fn serve_stalled_tls_handshake(listener: TcpListener) -> JoinHandle<()> {
     })
 }
 
-/// 测试样本只接受合法 IP 字面量，避免字符串分类表掩盖 URL 解析差异。
+/// Test samples can only accept legal IP addresses. This prevents string classification tables from masking differences in URL parsing.
 fn parse_ip(value: &str) -> IpAddr {
     value.parse().expect("valid IP literal")
 }
 
-/// 初始 URL 只放宽协议和主机；凭据、片段、缺失主机仍必须在发送前拒绝。
+/// The initial URL only allows for modifications to the protocol and host name. Credentials, segments, and missing hosts still need to be rejected before the request can be sent.
 #[test]
 fn asset_urls_require_http_scheme_and_reject_credentials_fragments_and_missing_hosts() {
     let accepted = validate_asset_url("https://[::1]:8443/asset?mirror=cn").expect("ipv6 asset");
@@ -234,18 +248,19 @@ fn asset_urls_require_http_scheme_and_reject_credentials_fragments_and_missing_h
     assert!(validate_asset_url("").is_err());
     assert!(validate_asset_url("https:///missing").is_err());
     assert!(validate_asset_url("http:").is_err());
-    // 0 端口随共享契约在语法层失败关闭；市场登记侧没有传输层兜底，两端必须一致。
+    // Port 0 will be closed at the syntax level due to issues with the shared contract. There is no fallback mechanism at the transport layer on the market registration side, so both ends must be consistent.
     assert!(matches!(
         validate_asset_url("http://example.com:0/asset"),
         Err(AssetNetworkError::InvalidUrl(UrlRejection::ZeroPort))
     ));
 }
 
-/// 解析器会静默修复歧义 authority，或丢弃空 userinfo；必须在原文边界拒绝。
+/// The parser will silently resolve ambiguous entries in the “authority” field, or discard any empty values in the “userinfo” field. Such changes must be made at the boundaries of the original text.
 ///
-/// 锁定 url 2.5.8 的 `tests/unit.rs` 明确 `http:///mozilla.org` 可恢复解析，
-/// 且 `http://@emptyuser.com/`、`http://:@emptypass.com/` 序列化时丢掉空凭据，
-/// 因此仅检查解析后的 `username()`/`password()` 不足以覆盖这些输入。
+/// The `tests/unit.rs` of the URL 2.5.8 is locked. However, the `http:///mozilla.org` can still be
+/// resolved. Additionally, `http://@emptyuser.com/` and `http://:@emptypass.com/` discard empty
+/// credentials during serialization. Therefore, checking only the resolved
+/// `username()`/`password()` is not sufficient to cover all possible scenarios.
 #[test]
 fn raw_authority_ambiguity_and_empty_userinfo_are_rejected() {
     for value in [
@@ -270,7 +285,7 @@ fn raw_authority_ambiguity_and_empty_userinfo_are_rejected() {
         Err(AssetNetworkError::InvalidUrl(UrlRejection::UserInfo))
     ));
 
-    // 控制字符、DEL 与反斜杠会被解析器裁剪、忽略或当成斜杠，属于解析歧义。
+    // Control characters, DEL, and backslashes will be clipped by the parser, ignored, or treated as slashes. This constitutes a parsing ambiguity.
     for value in [
         "https://example.com/a\tb",
         " https://example.com/asset",
@@ -283,7 +298,7 @@ fn raw_authority_ambiguity_and_empty_userinfo_are_rejected() {
     }
 }
 
-/// 原文检查只针对 authority，不能误伤 path/query 中的 `@`、Unicode 与 IDN。
+/// The original text check is only applicable to the “authority” field. It cannot accidentally affect values like `@`, Unicode, and IDN in the “path/query” field.
 #[test]
 fn raw_authority_check_keeps_legitimate_paths_queries_and_idn() {
     for value in [
@@ -296,7 +311,7 @@ fn raw_authority_check_keeps_legitimate_paths_queries_and_idn() {
         "https://[2001:db8::1]:8443/asset",
         "HTTPS://example.com/asset",
     ] {
-        // 片段必须由解析后的统一校验拒绝，这里只断言原文检查没有提前误判。
+        // The fragment must be rejected by the unified verification after parsing. Here, it is only asserted that the original text check did not result in any false positives in advance.
         let result = validate_asset_url(value);
         assert!(
             !matches!(
@@ -308,20 +323,20 @@ fn raw_authority_check_keeps_legitimate_paths_queries_and_idn() {
             "{value}"
         );
     }
-    // 可规范化 IDN 交由 url crate 做 IDNA 转换，不因原文含 Unicode 而被拒绝。
+    // Standardized IDN values can be processed by URL Crate for IDNA conversion. This method ensures that IDs containing Unicode characters are not rejected.
     let idn = validate_asset_url("https://例子.测试/asset").expect("idn asset");
     assert!(
         idn.host_str().is_some_and(|host| host.starts_with("xn--")),
         "{idn}"
     );
     assert!(validate_asset_url("https://example.com/路径@名/asset").is_ok());
-    // 宿主 idna 1.1.0 已证实的 A-label 必须与共享契约一致地接受，防止市场登记
-    // 侧再次出现误拒（如 xn--2ba 解码为 ¿）。
+    // Host idna 1.1.0, the confirmed A-label must be consistent with the shared contract to prevent
+    // further errors in market registration (for example, xn--2ba decoded as ¿).
     assert!(validate_asset_url("https://xn--2ba.tv/asset").is_ok());
     assert!(validate_asset_url("https://xn--fsq.tv/path").is_ok());
 }
 
-/// 分类表覆盖公网、私网、回环、链路本地、CGNAT、保留、过渡和 IPv4 映射形式。
+/// The classification table covers various mapping methods, including public networks, private networks, loop addresses, local links, CGNAT scenarios, reserved addresses, transitional addresses, and IPv4 mappings.
 #[test]
 fn ip_classification_is_conservative_for_special_and_transition_ranges() {
     let cases: &[(&str, IpClass)] = &[
@@ -378,7 +393,7 @@ fn ip_classification_is_conservative_for_special_and_transition_ranges() {
         ("3fff::1", IpClass::NonPublic),
         ("5f00::1", IpClass::NonPublic),
         ("2606:4700:4700::1111", IpClass::Public),
-        // reviewer 证实过的漏网段：尾部曾默认 Public，会破坏保守边界。
+        // The reviewed sections have been confirmed to be problematic: the end parts of these sections were originally set to be public, which can lead to breaking the conservative boundaries.
         ("::ffff:0:10.0.0.1", IpClass::NonPublic),
         ("::1:0:0:0:1", IpClass::NonPublic),
         ("fe00::1", IpClass::NonPublic),
@@ -389,7 +404,7 @@ fn ip_classification_is_conservative_for_special_and_transition_ranges() {
         ("c000::1", IpClass::NonPublic),
         ("3ffe::1", IpClass::NonPublic),
         ("::ffff:0:8.8.8.8", IpClass::NonPublic),
-        // 全球单播 2000::/3 的正常公网地址不被过度阻断。
+        // Normal public network addresses for global unicast services on the 2000::/3 range are not subject to excessive blocking.
         ("2000::1", IpClass::Public),
         ("2606:4700::1", IpClass::Public),
         ("2a00::1", IpClass::Public),
@@ -401,7 +416,7 @@ fn ip_classification_is_conservative_for_special_and_transition_ranges() {
     }
 }
 
-/// 公网与私网混合的 DNS 必须在构造连接前拒绝，且只解析一次。
+/// DNS entries that combine public and private networks must be rejected before they are used in establishing connections, and should be resolved only once.
 #[tokio::test]
 async fn mixed_public_and_private_dns_is_rejected_before_connecting() {
     let resolver = CountingResolver::new(vec![(
@@ -434,7 +449,7 @@ async fn mixed_public_and_private_dns_is_rejected_before_connecting() {
     assert_eq!(resolver.calls.load(Ordering::SeqCst), 1);
 }
 
-/// 解析结果含组播等禁止目标时整体拒绝，不能挑选其中“安全”的地址继续连接。
+/// When the analysis results indicate that certain targets are prohibited from use (such as those involving multicast), the entire connection attempt is rejected. It’s not possible to select any “safe” addresses to continue the connection with.
 #[tokio::test]
 async fn prohibited_dns_answers_are_rejected_before_connecting() {
     let resolver = CountingResolver::new(vec![(
@@ -461,7 +476,7 @@ async fn prohibited_dns_answers_are_rejected_before_connecting() {
     ));
 }
 
-/// 空解析结果不是“没有限制”，而是解析失败，不能继续建立连接。
+/// The parsing result indicates that there are no restrictions at all. Instead, the parsing failed, and it is not possible to continue establishing the connection.
 #[tokio::test]
 async fn empty_dns_answer_is_a_resolve_failure() {
     let resolver = CountingResolver::new(vec![("empty.test", Vec::new())]);
@@ -482,7 +497,7 @@ async fn empty_dns_answer_is_a_resolve_failure() {
     assert!(!error.is_retryable());
 }
 
-/// 签名初始源允许回环/局域网；重试复用同一 session 时不能重新解析或换地址。
+/// The initial source for signing allows communication over loopback/local networks. When retrying using the same session, it is not possible to re-parse the address or change the destination.
 #[tokio::test]
 async fn signed_loopback_source_is_allowed_and_resolution_stays_pinned_across_retries() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -533,7 +548,7 @@ async fn signed_loopback_source_is_allowed_and_resolution_stays_pinned_across_re
     );
 }
 
-/// 三跳同域名相对重定向应成功且只解析一次；第四个重定向响应必须终止。
+/// The third redirection with the same domain name should be successful, and only once. The fourth redirection response must be terminated.
 #[tokio::test]
 async fn three_redirects_are_followed_and_a_fourth_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -583,7 +598,7 @@ async fn three_redirects_are_followed_and_a_fourth_is_rejected() {
     );
 }
 
-/// Location 的降级、凭据和片段检查必须在解析目标后、建立连接前完成。
+/// The processes of downgrading the location information, verifying credentials, and checking fragments must be completed after the target is resolved, but before a connection is established.
 #[test]
 fn redirect_target_rejects_downgrades_and_credentials_fragments() {
     let secure = Url::parse("https://public.example/asset").expect("url");
@@ -612,7 +627,7 @@ fn redirect_target_rejects_downgrades_and_credentials_fragments() {
     assert!(redirect_target(&secure, "/next").is_ok());
     assert!(redirect_target(&secure, "https://cdn.example/asset").is_ok());
 
-    // 网络路径引用同样会经过原文 authority 检查：空 userinfo 不能在 join 后被丢弃。
+    // Network path references also undergo an authority check at the source. Empty userinfo values cannot be discarded after joining the network.
     for location in [
         "//@host/path",
         "//:@host/path",
@@ -621,7 +636,7 @@ fn redirect_target_rejects_downgrades_and_credentials_fragments() {
     ] {
         assert!(redirect_target(&secure, location).is_err(), "{location}");
     }
-    // 普通相对路径、带 @ 的 path/query 与安全的网络路径引用必须继续可用。
+    // Normal relative paths, paths/queries with @ symbols, and secure network path references must remain accessible.
     assert_eq!(
         redirect_target(&secure, "//cdn.example/asset")
             .expect("network path reference")
@@ -642,7 +657,7 @@ fn redirect_target_rejects_downgrades_and_credentials_fragments() {
     );
 }
 
-/// 可跟随的重定向状态缺少 Location 时不能退化成“成功”或继续当前请求。
+/// When the redirection status is valid but lacks information about the destination location, the request cannot be considered “successful”, and the current request will not continue.
 #[tokio::test]
 async fn redirect_without_location_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -674,7 +689,7 @@ async fn redirect_without_location_is_rejected() {
     server.await.expect("server");
 }
 
-/// 公网进入非公网的边界规则与非公网转公网/非公网内部的允许方向。
+/// Boundary rules for allowing access from the public network to private networks, as well as directions in which traffic can flow from private networks to the public network/backward.
 #[test]
 fn public_to_non_public_redirects_are_rejected() {
     assert!(matches!(
@@ -688,8 +703,9 @@ fn public_to_non_public_redirects_are_rejected() {
     assert!(authorize_redirect(AddressNature::Public, AddressNature::Public).is_ok());
 }
 
-/// 曾被误判 Public 的 IPv6 目标在公网→目标同 scheme 跳转中必须按非公网拒绝；
-/// 不经过 HTTPS 降级路径，直接用 http→http 验证地址分类本身。
+/// IPv6 targets that were previously misclassified as “Public” must be rejected during the
+/// redirection to targets using the same scheme. They cannot use the HTTPS downgrade path; instead,
+/// they must directly use HTTP to verify their address classification.
 #[test]
 fn public_to_misclassified_v6_ranges_is_rejected_as_non_public() {
     for target in [
@@ -701,7 +717,7 @@ fn public_to_misclassified_v6_ranges_is_rejected_as_non_public() {
         "8000::1",
         "c000::1",
     ] {
-        // 先确认分类层已经把目标归为非公网，再断言跳转授权会拒绝。
+        // First, confirm that the classification layer has marked the target as non-public network. Only then can we assert that the redirect authorization will be rejected.
         assert_eq!(
             classify_ip(parse_ip(target)),
             IpClass::NonPublic,
@@ -721,7 +737,7 @@ fn public_to_misclassified_v6_ranges_is_rejected_as_non_public() {
     }
 }
 
-/// 提取 HostInfo 中的 IP 字面量，测试用；域名形式不存在直接 IP。
+/// Extract the IP address from HostInfo. This is for testing purposes; domain names do not directly correspond to IP addresses.
 fn info_id_ip(info: &HostInfo) -> IpAddr {
     match &info.id {
         HostId::Ip(ip) => *ip,
@@ -729,7 +745,7 @@ fn info_id_ip(info: &HostInfo) -> IpAddr {
     }
 }
 
-/// 两个混合 DNS 场景：IPv4 公网/私网组合与上述 IPv6 漏网段参与组合，都必须拒绝。
+/// Two types of mixed DNS scenarios: combinations of IPv4 public/private network addresses, along with those IPv6 addresses that are not covered by any other networks. All such addresses must be rejected.
 #[tokio::test]
 async fn mixed_dns_including_misclassified_v6_ranges_is_rejected() {
     for (host, answers) in [
@@ -775,7 +791,7 @@ async fn mixed_dns_including_misclassified_v6_ranges_is_rejected() {
     }
 }
 
-/// 同 origin 重定向保留 Authorization/Cookie 与 Range/If-Range，但始终不发 Referer。
+/// Same-origin redirects still retain the Authorization/Cookie and Range/If-Range headers, but never include the Referer header.
 #[tokio::test]
 async fn same_origin_redirect_keeps_authorization_cookie_and_range() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -834,7 +850,7 @@ async fn same_origin_redirect_keeps_authorization_cookie_and_range() {
     server.await.expect("server");
 }
 
-/// 跨 origin 只允许携带安全业务头，Authorization/Cookie/Referer/代理凭据必须清空。
+/// Cross-origin requests only allow the transmission of secure headers. Fields such as Authorization/Cookie/Referer and proxy credentials must be cleared.
 #[tokio::test]
 async fn cross_origin_redirect_strips_credentials_but_keeps_range() {
     let target = TcpListener::bind("127.0.0.1:0").await.expect("target");
@@ -901,7 +917,7 @@ async fn cross_origin_redirect_strips_credentials_but_keeps_range() {
     target_server.await.expect("target server");
 }
 
-/// IP 字面量不经过 reqwest resolver 覆盖，因此禁止地址必须在请求前由本模块拒绝。
+/// Since the IP literals are not covered by the Request Resolver, any addresses that are prohibited must be rejected by this module before the request can be processed.
 #[tokio::test]
 async fn prohibited_ip_literal_targets_are_rejected_without_connecting() {
     for (url, expected) in [
@@ -939,7 +955,7 @@ async fn prohibited_ip_literal_targets_are_rejected_without_connecting() {
     }
 }
 
-/// DNS 等待必须同时响应取消和绝对截止时间，不能先建立连接再检查。
+/// DNS waits for responses to both the cancel and absolute expiration times. It cannot establish a connection first before checking the conditions.
 #[tokio::test]
 async fn dns_wait_observes_cancellation_and_absolute_deadline() {
     let mut session = AssetNetworkSession::new(NetworkPolicy::new(Arc::new(PendingResolver)));
@@ -980,7 +996,7 @@ async fn dns_wait_observes_cancellation_and_absolute_deadline() {
     canceller.await.expect("canceller");
 }
 
-/// 响应头已返回但 body 未结束也必须受同一绝对截止时间约束。
+/// Even if the response headers have been returned, but the body still hasn’t been completed, it must still be subject to the same absolute deadline constraint.
 #[tokio::test]
 async fn body_read_observes_absolute_deadline() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -988,8 +1004,9 @@ async fn body_read_observes_absolute_deadline() {
     let server = serve_stalled_body(listener);
 
     let mut session = AssetNetworkSession::system();
-    // 放宽后的预算只是给 macOS 慢 runner 留出建立回环连接和读完响应头的环境余量；
-    // 被验证的语义仍是 body 读取受同一绝对期限约束，而不是放宽超时判断。
+    // The relaxed budget only provides enough resources for the macOS slow runner to establish
+    // loopback connections and read response headers. The verified semantics still require the body
+    // to be read within the same absolute time limit, rather than relaxing the timeout judgment.
     let mut response = session
         .get(
             &format!("http://127.0.0.1:{port}/stalled"),
@@ -1015,7 +1032,7 @@ async fn body_read_observes_absolute_deadline() {
         .expect("server");
 }
 
-/// body 读取等待期间取消必须立即生效，并关闭连接而不是继续缓冲。
+/// The cancellation must take effect immediately during the body reading wait period. The connection should be closed instead of continuing to buffer data.
 #[tokio::test]
 async fn body_read_observes_cancellation() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -1055,7 +1072,7 @@ async fn body_read_observes_cancellation() {
         .expect("server");
 }
 
-/// 网络错误转成应用错误时保留取消、超时和策略边界，供未来下载器直接接线。
+/// When the network error is converted into an application error, it is necessary to retain information such as cancel, timeout, and policy boundaries, so that the downloader can use this information directly in the future.
 #[test]
 fn network_errors_map_to_stable_application_codes() {
     let cases = [
@@ -1082,7 +1099,7 @@ fn network_errors_map_to_stable_application_codes() {
     }
 }
 
-/// 传输错误只能暴露固定文案，不能把 reqwest 错误里携带的 query 令牌带回上层。
+/// Transmission errors only reveal fixed strings of text, and cannot retrieve the query token carried in the error message and send it back to the upper level.
 #[tokio::test]
 async fn transport_errors_do_not_expose_query_tokens() {
     let mut session = AssetNetworkSession::system();
@@ -1110,13 +1127,16 @@ async fn transport_errors_do_not_expose_query_tokens() {
     }
 }
 
-/// 连接阶段的 `connect_timeout` 到期而绝对截止时间尚有余量时，错误必须是可重试
-/// 的传输错误，而不是把单次尝试预算伪报成整段下载超时。
+/// When the `connect_timeout` in the connection phase expires, but there is still some time left
+/// until the absolute deadline, the error must be a retryable transmission error. It should not be
+/// misreported as a timeout for the entire download process during a single attempt.
 ///
-/// 确定性来源：服务器接受 TCP 后把 TLS 握手挂起，`connect_timeout` 覆盖整个
-/// 连接建立（reqwest connect.rs 的 `with_timeout` 包住 connector 调用），因此
-/// 300ms 的连接窗口在回环上必然先于 10s 的绝对截止时间耗尽。HTTPS 响应头永远
-/// 不会返回，error 只能来自连接阶段，分类归属无歧义。
+/// Source of certainty: After the server accepts the TCP connection, it suspends the TLS handshake.
+/// `connect_timeout` covers the entire connection establishment process (the `with_timeout` packets
+/// in reqwest connect.rs encapsulate the calls made by the connector). Therefore, the 300ms
+/// connection timeout will inevitably expire before the 10-second deadline. HTTPS response headers
+/// will never be returned; any errors must occur during the connection phase. There is no ambiguity
+/// regarding the category to which these errors belong.
 #[tokio::test]
 async fn connect_phase_timeout_is_a_retryable_transport_error() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -1153,11 +1173,13 @@ async fn connect_phase_timeout_is_a_retryable_transport_error() {
     let _ = server.await;
 }
 
-/// 绝对截止时间先于连接阶段耗尽时，`with_control` 的 Timeout 必须优先上抛，
-/// 不能被后来的 reqwest 超时映射覆盖；这是取消/截止时间与单次尝试预算的边界。
+/// When the absolute deadline occurs before the connection phase is exhausted, the Timeout of
+/// `with_control` must be prioritized and passed up to higher levels. It cannot be overridden by
+/// subsequent request timeouts. This represents the boundary between the cancel/cancellation time
+/// and the budget for a single attempt.
 ///
-/// 用同一个 TLS 停滞服务器：截止时间 100ms 远短于 5s 的 connect_timeout，
-/// biased select 的 deadline 分支必然先触发。
+/// Using the same TLS stalemate server: The deadline of 100ms is much shorter than the 5-second
+/// connect_timeout. Therefore, the biased select mechanism will definitely trigger first.
 #[tokio::test]
 async fn absolute_deadline_still_wins_over_connect_phase() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -1194,8 +1216,9 @@ async fn absolute_deadline_still_wins_over_connect_phase() {
     let _ = server.await;
 }
 
-/// 只返回单个固定地址的解析器，让 TLS 测试把回环地址固定给任意域名，
-/// 与生产 `resolve_to_addrs` 的 pin 路径一致，不触发真实 DNS。
+/// It returns a resolver that only responds to a single fixed address. This allows the TLS test to
+/// assign the loopback address to any domain name, ensuring that the path matches that of the
+/// production `resolve_to_addrs` pin. This prevents any real DNS queries from being triggered.
 struct SingleAddressResolver {
     address: SocketAddr,
 }

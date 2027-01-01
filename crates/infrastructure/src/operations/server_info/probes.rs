@@ -1,4 +1,4 @@
-//! Linux 合并探针脚本构造、分段解析、GPU/NPU 探针输出解析与稳定失败分类。
+//! Linux probe script construction, segmented parsing, GPU/NPU probe output parsing, and stable failure classification.
 //!
 //! @author kongweiguang
 
@@ -45,7 +45,7 @@ pub(super) const SEC_GPU_LSPCI_RC: &str = "GPU_LSPCI_RC";
 pub(super) const SEC_NPU: &str = "NPU";
 pub(super) const SEC_NPU_RC: &str = "NPU_RC";
 
-/// 控制 Slow/Full 脚本中哪些可选硬件探针需要实际执行；命中负缓存时直接跳过。
+/// Control which optional hardware probes in the Slow/Full script actually need to be executed; those that hit negative caches can be skipped directly.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,7 +65,7 @@ impl Default for DeviceProbePlan {
     }
 }
 
-/// 描述一次 Linux SSH 单命令合并采集脚本应包含的分段与采样模式。
+/// Describe the segments and sampling patterns that should be included in a single-command collection script for Linux SSH.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,13 +73,15 @@ pub(super) struct LinuxProbeScriptOptions {
     pub collect_static: bool,
     pub collect_fast: bool,
     pub collect_slow: bool,
-    /// 为 true 时在脚本内执行 `sleep 0.2` 并读取前后两帧 `/proc/stat` 与 `/proc/net/dev`；
-    /// 为 false 时零 sleep 单次读取，由 Rust 侧与上一帧基线差分。
+    /// When set to true, `sleep 0.2` will be executed within the script, and `/proc/stat` and
+    /// `/proc/net/dev` from the previous frame will be read. When set to false, only a single read
+    /// will be performed after a short sleep period. The difference between the current frame and
+    /// the previous frame is calculated by Rust.
     pub inline_cpu_delta: bool,
     pub device_plan: DeviceProbePlan,
 }
 
-/// 描述一次可选硬件探测解析结果及应更新到负缓存的观测状态。
+/// Describe the results of optional hardware detection and analysis, as well as the observation states that need to be updated in the negative cache.
 ///
 /// @author kongweiguang
 #[derive(Debug, Default)]
@@ -88,14 +90,15 @@ pub(super) struct ParsedDeviceProbes {
     pub gpu_status: Option<ServerInfoProbeStatus>,
     pub npus: Vec<NpuSnapshot>,
     pub npu_status: Option<ServerInfoProbeStatus>,
-    /// `Some(true)` 表示本次明确观测到 NotFound(127)，`Some(false)` 表示观测到存在或非 NotFound 错误，
-    /// `None` 表示本次未执行该探针（沿用既有缓存）。
+    /// `Some(true)` indicates that a NotFound error (127) was explicitly observed this time.
+    /// `Some(false)` indicates that a valid or non-NotFound error was detected. `None` indicates
+    /// that this probe was not executed this time (continuing with the existing cache).
     pub nvidia_not_found: Option<bool>,
     pub lspci_not_found: Option<bool>,
     pub npu_not_found: Option<bool>,
 }
 
-/// 将单命令内捕获的退出码映射为稳定探针状态，兼容 GNU/BusyBox `timeout` 超时退出码。
+/// Map the exit code captured within a single command to a stable probe state, compatible with the GNU/BusyBox `timeout` timeout exit code.
 ///
 /// @author kongweiguang
 pub(super) fn probe_exit_status(code: i32) -> ServerInfoProbeStatus {
@@ -108,7 +111,7 @@ pub(super) fn probe_exit_status(code: i32) -> ServerInfoProbeStatus {
     ServerInfoProbeStatus::Unavailable(failure)
 }
 
-/// 仅将受支持的固定错误码投影给 UI，不把远端 stderr、设备路径或主机输入写入快照。
+/// Only the supported fixed error codes are projected to the UI. The remote stderr, device paths, and host inputs are not written to the snapshot.
 pub(super) fn failure_status(error: &AppError) -> ServerInfoProbeStatus {
     let failure = match error {
         AppError::RemoteExit { status: Some(126) } => ServerInfoProbeFailure::PermissionDenied,
@@ -126,10 +129,11 @@ pub(super) fn failure_status(error: &AppError) -> ServerInfoProbeStatus {
     ServerInfoProbeStatus::Unavailable(failure)
 }
 
-/// 构造单个 POSIX `sh` 脚本以在一次 SSH exec 中完成整个层级的 Linux 主机指标采集。
+/// Create a single POSIX `sh` script to perform the collection of all Linux host metrics at once, through a single SSH exec.
 ///
-/// 非 Linux 主机在首段 `uname -s` 判定后即刻退出，避免误读 `/proc`；
-/// 硬件可选探针先经 `command -v` 预检并配合 `timeout 4` 防止驱动挂死阻塞主监控数据。
+/// Non-Linux hosts will exit immediately after the first `uname -s` determination, to avoid
+/// misinterpretation `/proc`; optional hardware probes are pre-checked by `command -v` and
+/// protected by `timeout 4` to prevent driver deadlocks and blocking of main monitoring data.
 ///
 /// @author kongweiguang
 pub(super) fn build_linux_probe_script(options: LinuxProbeScriptOptions) -> String {
@@ -205,7 +209,7 @@ pub(super) fn build_linux_probe_script(options: LinuxProbeScriptOptions) -> Stri
     script
 }
 
-/// 当检测到远端 `/proc/stat` tick 倒退（如主机重启）时，用单次轻量双采脚本立即恢复 CPU% 与基线。
+/// When a backtracking of `/proc/stat` ticks at the remote end is detected (e.g., due to a host reboot), a single lightweight recovery script can be used to restore the CPU utilization to its baseline value.
 ///
 /// @author kongweiguang
 pub(super) fn build_linux_cpu_recovery_script() -> String {
@@ -223,9 +227,9 @@ pub(super) fn build_linux_cpu_recovery_script() -> String {
     script
 }
 
-/// 构造容器内单次 `sh -c` 合并探针脚本，将 Static 与 Slow 探针合并为 1 次 runtime exec。
+/// Construct a probe script for a single `sh -c` merge within the container. Combine the Static and Slow probes into one runtime execution.
 ///
-/// 每个子探针独立上报退出码，容器缺少单个工具（如 `ps`、`df`、`nvidia-smi`）不会阻断其他字段。
+/// Each probe independently reports the exit code. If a container lacks certain tools (such as `ps`, `df`, `nvidia-smi`), it will not block other fields.
 ///
 /// @author kongweiguang
 pub(super) fn build_container_detail_script(
@@ -244,7 +248,7 @@ pub(super) fn build_container_detail_script(
     script
 }
 
-/// 追加静态系统标识、主机名与可选轻量 CPU 型号段，避免全量传输 `/proc/cpuinfo`。
+/// Additional static system identifiers, host names, and optional lightweight CPU models are included to avoid full transmission of `/proc/cpuinfo`.
 ///
 /// @author kongweiguang
 fn append_static_sections(script: &mut String, include_cpuinfo: bool) {
@@ -266,7 +270,7 @@ fn append_static_sections(script: &mut String, include_cpuinfo: bool) {
     }
 }
 
-/// 追加磁盘、可选网卡（容器 Slow）、进程以及带 `command -v` 预检的 GPU/NPU 段。
+/// Additional disks, optional network cards (for containers), processes, and GPU/NPU segments with `command -v` pre-checking.
 ///
 /// @author kongweiguang
 fn append_slow_sections(script: &mut String, include_net_dev: bool, device_plan: DeviceProbePlan) {
@@ -325,9 +329,9 @@ fn append_slow_sections(script: &mut String, include_net_dev: bool, device_plan:
     }
 }
 
-/// 按唯一边界标记 `===KERMINAL_SI_<NAME>===` 切分合并脚本输出，保留各段原始行内容。
+/// Split and merge the script output based on the unique boundary marker `===KERMINAL_SI_<NAME>===`. Keep the original line contents of each segment intact.
 ///
-/// 兼容 LF 与 CRLF 行尾；忽略首个标记前的噪音文本。
+/// Supports both LF and CRLF line endings. Noise text before the first delimiter is ignored.
 ///
 /// @author kongweiguang
 pub(super) fn parse_script_sections(output: &str) -> HashMap<&str, String> {
@@ -355,14 +359,14 @@ pub(super) fn parse_script_sections(output: &str) -> HashMap<&str, String> {
     sections
 }
 
-/// 读取脚本输出中某段的数字退出码；缺失或格式非法返回 None。
+/// Read the numerical exit code specified in the script output. If the value is missing or incorrect, return None.
 ///
 /// @author kongweiguang
 pub(super) fn section_exit_code(sections: &HashMap<&str, String>, key: &str) -> Option<i32> {
     sections.get(key)?.trim().parse::<i32>().ok()
 }
 
-/// 从合并脚本输出中解析 GPU（nvidia-smi + lspci 回退）与 NPU 状态，并输出负缓存观测结果。
+/// Parse the GPU (nvidia-smi + lspci fallback) and NPU status from the merged script output, and output the negative cache observation results.
 ///
 /// @author kongweiguang
 pub(super) fn parse_script_device_probes(
@@ -371,7 +375,7 @@ pub(super) fn parse_script_device_probes(
 ) -> ParsedDeviceProbes {
     let mut parsed = ParsedDeviceProbes::default();
 
-    // GPU：优先 nvidia-smi，缺失或无结果时按计划回退 lspci。
+    // GPU: Prioritize nvidia-smi. If it is missing or returns no results, then fall back to lspci as planned.
     let mut nvidia_status = ServerInfoProbeStatus::Unavailable(ServerInfoProbeFailure::NotFound);
     let mut gpus = Vec::new();
     let mut resolved_gpu_status =
@@ -501,7 +505,7 @@ pub(super) fn parse_script_device_probes(
     parsed
 }
 
-/// 当 nvidia-smi 遇到权限、超时或命令失败时保留更具体的错误分类，否则回落到 lspci 状态。
+/// When nvidia-smi encounters permissions issues, timeouts, or command failures, it retains more specific error categories. Otherwise, it reverts to the lspci state.
 ///
 /// @author kongweiguang
 fn merge_gpu_fallback_status(
@@ -520,7 +524,7 @@ fn merge_gpu_fallback_status(
     }
 }
 
-/// 将 nvidia-smi 的逗号分隔输出映射成可缺省的度量，不支持或 N/A 值保持未知。
+/// Convert the comma-separated output from nvidia-smi into default values. Values that are not supported should be represented as “N/A”; unknown values should remain unmarked.
 pub(super) fn parse_nvidia_smi_csv(
     output: &str,
 ) -> Result<Vec<GpuSnapshot>, ServerInfoProbeFailure> {
@@ -550,7 +554,7 @@ pub(super) fn parse_nvidia_smi_csv(
     Ok(gpus)
 }
 
-/// 从 lspci 的设备类别行提取 GPU 名称，回退探针只承诺设备识别、不伪造运行计量。
+/// Extract the GPU name from the device category row of lspci. The fallback probe only guarantees device identification, without attempting to falsify performance metrics.
 pub(super) fn parse_lspci_gpus(output: &str) -> Vec<GpuSnapshot> {
     output
         .lines()
@@ -593,7 +597,7 @@ pub(super) fn parse_lspci_gpus(output: &str) -> Vec<GpuSnapshot> {
         .collect()
 }
 
-/// 解析 npu-smi 的设备与后续 chip 行；格式未识别时报告 InvalidData 而不返回假空列表。
+/// Parses the NPU-SMI format and identifies relevant devices and subsequent chip rows. If the format cannot be recognized, it reports InvalidData instead of returning an empty list.
 pub(super) fn parse_npu_smi_info(output: &str) -> Result<Vec<NpuSnapshot>, ServerInfoProbeFailure> {
     let mut devices = Vec::<NpuSnapshot>::new();
     let mut active_device = None;
@@ -659,12 +663,12 @@ pub(super) fn parse_npu_smi_info(output: &str) -> Result<Vec<NpuSnapshot>, Serve
     Ok(devices)
 }
 
-/// NPU 状态列使用 npu-smi 已知健康枚举，表头/分隔线不会被当作设备行。
+/// The NPU status column uses the known health enumeration format defined in npu-smi. Header/splitters are not considered as part of the device row information.
 fn is_npu_health(value: &str) -> bool {
     matches!(value, "OK" | "Warning" | "Alarm" | "Critical" | "UNKNOWN")
 }
 
-/// 解析人类可读计量中的数字片段；单位和标点不会被错误拼进浮点输入。
+/// Parses numerical segments in human-readable formats; units and punctuation marks are prevented from being incorrectly incorporated into floating-point representations.
 fn numeric_values(value: &str) -> Vec<f64> {
     value
         .split(|character: char| !(character.is_ascii_digit() || character == '.'))
@@ -673,41 +677,41 @@ fn numeric_values(value: &str) -> Vec<f64> {
         .collect()
 }
 
-/// 从形如“已用 / 总量”的 NPU 内存字段读取两个非负数。
+/// Read two non-negative values from the NPU memory field, in the format “Used / Total”.
 fn number_pair(value: &str) -> Option<(f64, f64)> {
     let mut values = numeric_values(value).into_iter();
     Some((values.next()?, values.next()?))
 }
 
-/// 从单个探针字段提取首个有限非负数。
+/// Extract the first finite non-negative value from a single probe field.
 fn first_number(value: &str) -> Option<f64> {
     numeric_values(value).into_iter().next()
 }
 
-/// 百分比只接受设备能表达的 0–100 区间。
+/// The percentage should be within the range of 0 to 100, as determined by the device.
 fn percent_field(value: Option<&str>) -> Option<f64> {
     let value = first_number(value?)?;
     (value <= 100.0).then_some(value)
 }
 
-/// 转换 MiB 数值，范围或单位未知时保留 None。
+/// Keep “None” if the value of MiB, range, or unit is unknown.
 fn mib_field(value: Option<&str>) -> Option<u64> {
     mib_bytes(first_number(value?)?)
 }
 
-/// 只转换有限、非负且未溢出的 MiB 数值。
+/// Only those MiB values that are finite, non-negative, and not exceeding the maximum allowed range will be converted.
 fn mib_bytes(value: f64) -> Option<u64> {
     let bytes = value * 1024.0 * 1024.0;
     (bytes.is_finite() && bytes <= u64::MAX as f64).then_some(bytes as u64)
 }
 
-/// 解析温度或功耗字段；N/A、空值与非法范围仍以未知表示。
+/// Parsing temperature or power consumption fields; values that are N/A, empty, or outside the valid range are still represented as “unknown”.
 fn number_field(value: Option<&str>) -> Option<f64> {
     let number = first_number(value?)?;
     (number <= 100_000.0).then_some(number)
 }
 
-/// 仅将明确的 N/A/空值转换成 None，保留原始版本标签用于诊断展示。
+/// Only those cases where the value is clearly N/A or empty will be converted to None. The original version labels remain intact for diagnostic purposes.
 fn optional_field(value: Option<&str>) -> Option<String> {
     let value = value?.trim();
     (!value.is_empty()

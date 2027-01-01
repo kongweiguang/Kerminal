@@ -1,9 +1,10 @@
-//! 外部插件目录的唯一权威只读分类器与遗留材料自愈隔离入口。
+//! It serves as the only authoritative read-only classifier for external plugin directories, as well as providing an isolated entry point for legacy materials.
 //!
-//! 分类器把 `plugins/` 下每个直接子项归入已知当前布局、无害系统垃圾、
-//! 可自动隔离残留或受保护问题；预检阶段绝不写盘，只有显式调用
-//! `reconcile_with_quarantine` 或迁移锁内入口才会把可恢复材料移入
-//! `.kerminal-recovery/<timestamp>-<uuid>/originals/plugins/`。
+//! The classifier categorizes each direct sub-item under `plugins/` as either known current layout,
+//! harmless system garbage, or items that can be automatically isolated or protected. During the
+//! pre-check phase, no files are written to disk. Only when explicitly calling
+//! `reconcile_with_quarantine` or migrating the entry inside the lock will recoverable materials be
+//! moved to `.kerminal-recovery/<timestamp>-<uuid>/originals/plugins/`.
 //!
 //! @author kongweiguang
 
@@ -44,26 +45,26 @@ const LEGACY_RESIDUE_DIRECTORIES: [&str; 6] = [
     "backup",
 ];
 
-/// 分类结果决定插件布局是否可直接放行；受保护材料降级为内置模式而不是阻断整个应用。
+/// The classification result determines whether the plugin layout can be allowed directly; protected materials are downgraded to built-in mode instead of blocking the entire application.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PluginLayoutClass {
     Fresh,
     Current,
-    /// 保留兼容变体；新分类器不再用阻断换取安全，受保护布局进入 `Current` + 内置模式。
+    /// Retain compatible variants; the new classifier no longer uses blocking for security purposes. The protected layout enters `Current` + built-in mode.
     Recovery,
 }
 
-/// 只读分类携带结构化问题、兼容旧阻断字段与隔离计划；不包含任何磁盘写入副作用。
+/// The read-only classification involves structural issues, is compatible with older blocking fields and isolation mechanisms. It does not involve any side effects related to disk writes.
 ///
 /// @author kongweiguang
 pub struct PluginLayoutInspection {
     pub class: PluginLayoutClass,
-    /// 保留旧字段供尚未升级的调用方识别真阻断；自愈与内置降级分支保持为空。
+    /// Old fields are retained for those who have not been upgraded to recognize genuine blockages. Self-healing mechanisms and built-in degradation mechanisms remain inactive.
     pub blockers: Vec<DataMigrationBlocker>,
     pub notices: Vec<DataMigrationNotice>,
-    /// 结构化问题列表；同时提供字段与方法，兼容预检与恢复摘要两条消费链。
+    /// It consists of a structured list of questions. Additionally, it provides fields and methods, enabling compatibility with both pre-checking and recovery summarization mechanisms.
     pub issues: Vec<DataMigrationIssue>,
     root: PathBuf,
     quarantine: Vec<PluginQuarantineEntry>,
@@ -71,8 +72,9 @@ pub struct PluginLayoutInspection {
     maintenance_required: bool,
 }
 
-/// 单个待隔离项记录原始路径、受控相对路径与分类码；`copy_before_remove`
-/// 用于恢复记录，要求先完整复制并同步恢复副本再移除原文件。
+/// Each item to be isolated includes information about the original path, controlled relative path,
+/// and classification code. `copy_before_remove` is used for restoration purposes. It is necessary
+/// to fully copy the file and synchronize the restored copy before removing the original file.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PluginQuarantineEntry {
     pub source: PathBuf,
@@ -81,7 +83,7 @@ pub struct PluginQuarantineEntry {
     pub copy_before_remove: bool,
 }
 
-/// 单个已隔离条目只暴露受控相对路径、原因码与影响等级，供恢复摘要展示。
+/// A single isolated entry only reveals the controlled relative path, cause code, and impact level, which are used to display in the recovery summary.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,7 +94,7 @@ pub struct QuarantinedPluginItem {
     pub impact: RecoveryImpact,
 }
 
-/// 隔离执行回执；受保护布局返回 `builtin_only = true` 且不创建恢复目录。
+/// Isolated execution receipt; the protected layout returns `builtin_only = true` and does not create a recovery directory.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -103,14 +105,14 @@ pub struct PluginQuarantineReport {
 }
 
 impl PluginQuarantineReport {
-    /// 判断本次是否实际移动或复制了文件，避免为无操作创建空恢复目录。
+    /// Determine whether the file has been actually moved or copied. This helps prevent the creation of empty recovery directories due to no actual changes having occurred.
     ///
     /// @author kongweiguang
     pub fn is_empty(&self) -> bool {
         self.recovery_dir_relative_path.is_none() && self.items.is_empty()
     }
 
-    /// 转换为应用层恢复记录，保持单一受控相对路径与原因码语义。
+    /// Converted to application-level recovery records, maintaining a single, controlled relative path and reason code semantics.
     ///
     /// @author kongweiguang
     pub fn recovered_items(&self) -> Vec<RecoveredItem> {
@@ -126,8 +128,9 @@ impl PluginQuarantineReport {
             .collect()
     }
 
-    /// 生成工作台恢复摘要；内置模式由 `PluginLayoutInspection::requires_builtin_only()` 单独表达，
-    /// 不再混入恢复摘要制造全局降级标记。
+    /// Generating a summary of the restoration process. The "built-in mode" is represented by
+    /// `PluginLayoutInspection::requires_builtin_only()`, preventing any global degradation markers
+    /// from being created during the restoration process.
     ///
     /// @author kongweiguang
     pub fn recovery_summary(&self) -> StartupRecoverySummary {
@@ -141,7 +144,7 @@ impl PluginQuarantineReport {
 }
 
 impl PluginLayoutInspection {
-    /// 数据迁移预检需要单独判断插件屏障；受保护布局以降级内置模式放行而不是整体阻断。
+    /// For data migration pre-checking, it is necessary to separately determine the plugin barriers. The protected layouts are allowed to operate in a degraded built-in mode instead of being completely blocked.
     ///
     /// @author kongweiguang
     pub fn readiness(&self) -> PluginLayoutReadiness {
@@ -156,21 +159,21 @@ impl PluginLayoutInspection {
         }
     }
 
-    /// 自动隔离与恢复记录清理仍需进入维护事务；受保护布局保持零写入，不触发维护。
+    /// The cleaning of automatic isolation and recovery records still requires access to maintenance tasks. The protected layout remains with zero writes, thus not triggering any maintenance actions.
     ///
     /// @author kongweiguang
     pub fn requires_migration(&self) -> bool {
         self.maintenance_required
     }
 
-    /// 返回结构化问题列表副本，供预检汇总与启动分流直接消费。
+    /// Return to the structured question list copy, which can be directly used for pre-checking, summarization, and distribution purposes.
     ///
     /// @author kongweiguang
     pub fn issues(&self) -> Vec<DataMigrationIssue> {
         self.issues.clone()
     }
 
-    /// 返回待隔离原始绝对路径与原因码，调用方只读核对计划而不触发写盘。
+    /// Returns the original absolute path and error code that need to be isolated. The caller only reads the information from the plan, without any attempt to write data to disk.
     ///
     /// @author kongweiguang
     pub fn quarantine_paths(&self) -> Vec<(PathBuf, String)> {
@@ -180,7 +183,7 @@ impl PluginLayoutInspection {
             .collect()
     }
 
-    /// 返回相对数据根的待隔离路径与原因码，直接供恢复计划适配器转换为受控计划项。
+    /// Returns the path and reason code related to the data element that needs to be isolated. These values are used directly by the recovery plan adapter to convert the element into a controllable item.
     ///
     /// @author kongweiguang
     pub fn quarantine_relative_paths(&self) -> Vec<(PathBuf, String)> {
@@ -195,29 +198,30 @@ impl PluginLayoutInspection {
             .collect()
     }
 
-    /// 暴露完整隔离计划条目，供恢复引擎复用同一来源路径与移除语义。
+    /// The entire isolation plan is exposed for reuse by the recovery engine, utilizing the same source path and eliminating any semantic differences.
     ///
     /// @author kongweiguang
     pub fn quarantine_entries(&self) -> &[PluginQuarantineEntry] {
         &self.quarantine
     }
 
-    /// 未来 schema、不安全路径或无法证明的恢复记录要求真正内置模式，禁止任何插件写盘。
+    /// In the future, schemas that involve insecure paths or recovery records that cannot be proven to be valid will require a truly native implementation. Any plugins are prohibited from writing data to the disk.
     ///
     /// @author kongweiguang
     pub fn requires_builtin_only(&self) -> bool {
         self.builtin_only_required
     }
 
-    /// 返回预检绑定的数据根，隔离操作必须落回同一根下的受控恢复目录。
+    /// Return to the root data structure where the pre-checking operation was performed. All isolated operations must be carried out in the controlled recovery directory under the same root structure.
     ///
     /// @author kongweiguang
     pub fn root(&self) -> &Path {
         &self.root
     }
 
-    /// 执行隔离计划：受保护布局零写入，可恢复材料先完整保留到
-    /// `.kerminal-recovery/<timestamp>-<uuid>/originals/plugins/` 再移除原项。
+    /// Execute isolation plan: The protected layout has zero writes. The materials can be fully
+    /// retained in `.kerminal-recovery/<timestamp>-<uuid>/originals/plugins/` before the original
+    /// items are removed.
     ///
     /// @author kongweiguang
     pub fn reconcile_with_quarantine(&self) -> AppResult<PluginQuarantineReport> {
@@ -290,14 +294,14 @@ impl PluginLayoutInspection {
     }
 }
 
-/// 一次隔离操作独占一个时间戳 + UUID 批次，路径固定且可审计。
+/// Each isolation operation uses a separate batch of timestamps and UUIDs. The path is fixed and can be audited.
 struct RecoveryBatch {
     relative_directory: String,
     originals_directory: PathBuf,
 }
 
 impl RecoveryBatch {
-    /// 逐级核对并创建恢复目录；任何已有链接、重解析点或同名普通文件都拒绝跟随。
+    /// Check and create recovery directories step by step. Any existing links, redirections, or ordinary files with the same name should be rejected.
     ///
     /// @author kongweiguang
     fn create(root: &Path) -> AppResult<Self> {
@@ -320,7 +324,7 @@ impl RecoveryBatch {
     }
 }
 
-/// 只读入口：不创建根目录、锁、日志、恢复目录或状态；供数据迁移预检和目录装配共用。
+/// Read-only entry point: Does not create root directories, locks, logs, recovery directories, or status information. Used for pre-checking data migration and organizing directories.
 ///
 /// @author kongweiguang
 pub fn inspect(root: &Path) -> AppResult<PluginLayoutInspection> {
@@ -360,7 +364,7 @@ pub fn inspect(root: &Path) -> AppResult<PluginLayoutInspection> {
         }
         let relative_path = format!("{}/{}", layout::PLUGINS_DIRECTORY, name);
 
-        // 链接、重解析点和未知文件类型绝不跟随、绝不自动隔离，保留现场并降级内置模式。
+        // Links, redirection points, and files of unknown types will never be ignored or automatically isolated. The system will remain operational, but all such cases will be handled in a degraded manner.
         if !layout::safe_metadata(&entry.metadata) {
             state.protected_issue(
                 "plugin_unsafe_root",
@@ -422,7 +426,7 @@ pub fn inspect(root: &Path) -> AppResult<PluginLayoutInspection> {
     Ok(state.finish())
 }
 
-/// 执行一次完整只读分类后再隔离；确保分类与落盘使用同一规则来源。
+/// Persist to disk the entire read-only classification before isolating it. Ensure that the classification and persist to disk use the same rule source.
 ///
 /// @author kongweiguang
 pub fn reconcile_with_quarantine(root: &Path) -> AppResult<PluginQuarantineReport> {
@@ -444,7 +448,7 @@ struct InspectionBuilder {
 }
 
 impl InspectionBuilder {
-    /// 初始化当前次分类的兼容字段；所有阻断语义由结构化 issues 表达。
+    /// Initializes the compatible fields for this classification. All blocking semantics are represented using structured issues.
     ///
     /// @author kongweiguang
     fn new(root: &Path) -> Self {
@@ -457,7 +461,7 @@ impl InspectionBuilder {
         }
     }
 
-    /// 可自动隔离的残留统一发 Notice 与隔离计划，迁移维护阶段保留副本后移除。
+    /// Residual issues that can be automatically isolated should be addressed through notifications and isolation plans. Copies of these issues should be retained during the migration and maintenance phase, before they are completely removed.
     ///
     /// @author kongweiguang
     fn auto_issue(
@@ -485,7 +489,7 @@ impl InspectionBuilder {
         });
     }
 
-    /// 受保护问题只降级外部插件能力，不添加阻断项，也不进入自动隔离计划。
+    /// The protected status only reduces the capabilities of external plugins. It does not involve any blocking measures, nor does it trigger automatic isolation procedures.
     ///
     /// @author kongweiguang
     fn protected_issue(
@@ -507,8 +511,9 @@ impl InspectionBuilder {
         });
     }
 
-    /// `.boot.toml` 与 store 共用探测器：可证明损坏的标记自动隔离，
-    /// 过大或未来 schema 的标记保持原样并降级内置模式。
+    /// `.boot.toml` shares detectors with store: It can ensure that damaged markers are
+    /// automatically isolated. Those that are too large or don’t match the current schema will
+    /// remain as they are, and the built-in mode will be used instead.
     ///
     /// @author kongweiguang
     fn classify_boot_marker(
@@ -543,7 +548,7 @@ impl InspectionBuilder {
         }
     }
 
-    /// 区分当前/旧版/损坏/未来 TOML 状态；超限文件与未来大整数 schema 都不能被当成损坏文件归档。
+    /// Differentiate between current/old versions, damaged files, and future-compatible TOML formats. Files that exceed the allowed limit or those belonging to future-proof schemas cannot be archived as damaged files.
     ///
     /// @author kongweiguang
     fn classify_toml_state(
@@ -591,8 +596,10 @@ impl InspectionBuilder {
         }
     }
 
-    /// 区分旧版 `state.json`（含 schema 1/2/3）、损坏、超限与未来 JSON 状态；
-    /// `state.json` 已不再原地升级，旧格式统一走 `.kerminal-recovery/` 保留副本后隔离。
+    /// It is necessary to distinguish between old versions of `state.json` (including schemas
+    /// 1/2/3), damaged files, files that exceed the maximum size, and future JSON formats. Files
+    /// with the `state.json` format will no longer be upgraded in place; all old formats will be
+    /// transferred to `.kerminal-recovery/` for preservation and subsequent isolation.
     ///
     /// @author kongweiguang
     fn classify_json_state(
@@ -635,8 +642,9 @@ impl InspectionBuilder {
         Ok(())
     }
 
-    /// 恢复记录通过只读 disposition 判定自动处理或降级内置：只有 Applied/NotApplied
-    /// 可证明解除死锁，分叉与旧格式无基线证据必须原样保留。
+    /// The recovery records are automatically processed or downgraded based on the read-only
+    /// disposition. Only “Applied/NotApplied” can prove the resolution of the deadlock. There is no
+    /// baseline evidence for forks or old formats, so they must be retained as they are.
     ///
     /// @author kongweiguang
     fn classify_recovery(&mut self, entry: &InspectionEntry, relative_path: &str) -> AppResult<()> {
@@ -675,7 +683,7 @@ impl InspectionBuilder {
         }
     }
 
-    /// 汇总分类：受保护布局稳定落在 `Current`，自动隔离残留同样不阻断维护流程。
+    /// Summary of categories: The protected layout remains stable at `Current`, and the automatic isolation of remaining elements does not interrupt the maintenance process.
     ///
     /// @author kongweiguang
     fn finish(self) -> PluginLayoutInspection {
@@ -700,7 +708,7 @@ impl InspectionBuilder {
     }
 }
 
-/// 空或仅含全新控制项的预检结果不创建任何目录。
+/// Pre-check results that contain only empty or invalid control items will not result in the creation of any directories.
 fn fresh_inspection(root: &Path) -> PluginLayoutInspection {
     PluginLayoutInspection {
         class: PluginLayoutClass::Fresh,
@@ -714,7 +722,7 @@ fn fresh_inspection(root: &Path) -> PluginLayoutInspection {
     }
 }
 
-/// 根目录本身不安全时构造单个受保护问题，保持原始目录零改动。
+/// When the root directory itself is not secure, it’s necessary to create a single, protected entity to address the issue. The original directory should remain unchanged during this process.
 fn protected_inspection(root: &Path, issue: DataMigrationIssue) -> PluginLayoutInspection {
     PluginLayoutInspection {
         class: PluginLayoutClass::Current,
@@ -728,8 +736,10 @@ fn protected_inspection(root: &Path, issue: DataMigrationIssue) -> PluginLayoutI
     }
 }
 
-/// 插件目录的局部 I/O 失败只降级外部插件，不能把数据迁移预检变成整根错误。
-/// 调用方保留原始 error source 到 tracing；该返回值不携带路径或目录正文。
+/// If there is a local I/O failure in the plugin directory, only the external plugins will be
+/// downgraded. It is not possible to convert the data migration pre-check error into a full-fledged
+/// error. The caller retains the original error source for tracing purposes; this return value does
+/// not contain any information about the path or directory details.
 pub(crate) fn builtin_fallback_inspection(root: &Path) -> PluginLayoutInspection {
     protected_inspection(
         root,
@@ -745,8 +755,9 @@ pub(crate) fn builtin_fallback_inspection(root: &Path) -> PluginLayoutInspection
     )
 }
 
-/// Windows/macOS 的大小写不敏感文件系统上，控制文件名按 ASCII 忽略大小写比较；
-/// 读取与隔离仍使用目录项返回的真实路径。
+/// On Windows/macOS, where case-insensitivity is allowed in file naming, file names are compared
+/// using ASCII characters, with case being ignored. Reading and isolating files still involves
+/// using the actual path returned by the directory entries.
 fn control_name_eq(actual: &str, expected: &str) -> bool {
     if cfg!(any(windows, target_os = "macos")) {
         actual.eq_ignore_ascii_case(expected)
@@ -755,19 +766,19 @@ fn control_name_eq(actual: &str, expected: &str) -> bool {
     }
 }
 
-/// 系统自动生成的垃圾文件直接忽略，不参与分类、阻断或隔离。
+/// The junk files generated automatically by the system are simply ignored, and do not undergo any classification, blocking, or isolation processes.
 fn is_os_junk(name: &str) -> bool {
     OS_JUNK.iter().any(|junk| control_name_eq(name, junk))
 }
 
-/// 已知旧版遗留目录必须优先于插件身份解析，避免同名普通目录被误认为插件。
+/// It is known that legacy directories must take precedence over plugin-related identifications. This ensures that ordinary directories with the same name are not mistakenly identified as plugins.
 fn is_legacy_residue(name: &str) -> bool {
     LEGACY_RESIDUE_DIRECTORIES
         .iter()
         .any(|legacy| control_name_eq(name, legacy))
 }
 
-/// 崩溃临时文件只识别已知 Kerminal 命名，其他普通文件走未知材料隔离。
+/// Crash-related temporary files are only identified by their known names in the Kerminal environment. Other ordinary files are handled using isolated methods for handling unknown types of files.
 fn is_crash_temp(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.starts_with(".tmp")
@@ -775,7 +786,7 @@ fn is_crash_temp(name: &str) -> bool {
         || (lower.starts_with(".dev-reload-result.") && lower.ends_with(".tmp"))
 }
 
-/// 当前布局共享目录名单；错误类型由分类器转成可恢复或受保护分支。
+/// Current layout shares the directory list; error types are converted from classification categories to recoverable or protected branches.
 fn is_known_directory(name: &str) -> bool {
     [
         layout::DATA_DIRECTORY,
@@ -789,7 +800,7 @@ fn is_known_directory(name: &str) -> bool {
     .any(|expected| control_name_eq(name, expected))
 }
 
-/// 按名称排序收集直接子项，保持诊断顺序稳定且绝不跟随链接读取目录。
+/// Sort the collected direct sub-items by name, ensuring that the order of diagnosis remains stable. Additionally, never follow links to read the directory contents.
 fn list_entries(directory: &Path) -> AppResult<Vec<InspectionEntry>> {
     let mut entries = Vec::new();
     for entry in fs::read_dir(directory).map_err(|source| io_error("读取插件目录失败", source))?
@@ -808,20 +819,20 @@ fn list_entries(directory: &Path) -> AppResult<Vec<InspectionEntry>> {
     Ok(entries)
 }
 
-/// 状态文件读取结果必须区分“不可读/非普通文件”与“超过上限”，避免把超限未来文件误当损坏文件归档。
+/// The results of the state file reading process must be distinguished between “unreadable/non-normal files” and “files that have exceeded the maximum allowed limit”. This helps prevent the mistake of archiving future files as damaged files due to exceeding the limit.
 enum StateFileRead {
     Bytes(Vec<u8>),
     Oversized,
     Invalid,
 }
 
-/// schema 在 narrowing 到 `u32` 前先与当前代比较，覆盖 `> u32::MAX` 的未来整数。
+/// The schema compares itself with the current generation before narrowing down to `u32`. It covers the future integers that will be covered by `> u32::MAX`.
 enum StateSchema {
     Value(u32),
     Future(String),
 }
 
-/// 正整数 schema 先按 `u64` 与当前代比较；只有不超过当前代的值才允许窄化。
+/// For positive integers, the schema first compares `u64` with the current generation. Only values that are not greater than the current generation can be narrowed down.
 fn classify_schema(value: u64) -> StateSchema {
     if value > u64::from(PLUGIN_STORE_SCHEMA) {
         StateSchema::Future(value.to_string())
@@ -830,7 +841,7 @@ fn classify_schema(value: u64) -> StateSchema {
     }
 }
 
-/// 以 no-follow 与字节上限安全读取状态文件；超限单独返回，绝不进入自动隔离分支。
+/// Files are read in a secure manner with no-follow behavior, and the maximum size of each file is strictly enforced. Any files that exceed this limit will be returned separately, and will never enter the automatic isolation process.
 fn read_state_file(path: &Path, metadata: &Metadata) -> AppResult<StateFileRead> {
     if !metadata.is_file() || !layout::safe_metadata(metadata) {
         return Ok(StateFileRead::Invalid);
@@ -859,7 +870,7 @@ fn read_state_file(path: &Path, metadata: &Metadata) -> AppResult<StateFileRead>
     Ok(StateFileRead::Bytes(bytes))
 }
 
-/// 尽最大努力从 `state.toml` 原文提取顶层 `schema`；解析器溢出时回退到原始整数 token 扫描。
+/// Make every effort to extract the top-level `schema` from `state.toml`; when the parser overflows, revert to the original integer token scanning.
 fn probe_toml_schema(bytes: &[u8]) -> Option<StateSchema> {
     let text = std::str::from_utf8(bytes).ok()?;
     if let Ok(value) = toml::from_str::<toml::Value>(text)
@@ -877,7 +888,7 @@ fn probe_toml_schema(bytes: &[u8]) -> Option<StateSchema> {
     }
 }
 
-/// 将共享 JSON 数字分类映射为插件布局的 schema 分类。
+/// Map the shared JSON digital classification to the schema classification of the plugin layout.
 fn map_json_schema_number(number: store::JsonSchemaNumber) -> Option<StateSchema> {
     match number {
         store::JsonSchemaNumber::Value(value) => Some(classify_schema(value)),
@@ -886,7 +897,7 @@ fn map_json_schema_number(number: store::JsonSchemaNumber) -> Option<StateSchema
     }
 }
 
-/// 从旧 `state.json` 原文提取顶层 `schema`；解析失败时回退到顶层原始整数扫描。
+/// Extract the top-level `schema` from the old `state.json`; if parsing fails, revert to the top-level original integer scanning.
 fn probe_json_schema(bytes: &[u8]) -> Option<StateSchema> {
     match serde_json::from_slice::<serde_json::Value>(bytes) {
         Ok(value) => value
@@ -900,7 +911,7 @@ fn probe_json_schema(bytes: &[u8]) -> Option<StateSchema> {
     }
 }
 
-/// 逐级核对并创建受控目录链，拒绝任何链接、重解析点或同名文件占位。
+/// Check and create the controlled directory chain step by step. Reject any links, re-parsements, or files with the same name as placeholders.
 fn ensure_safe_directory_chain(root: &Path, segments: &[&str]) -> AppResult<PathBuf> {
     let mut current = root.to_path_buf();
     for segment in segments {
@@ -940,7 +951,7 @@ fn ensure_safe_directory_chain(root: &Path, segments: &[&str]) -> AppResult<Path
     Ok(current)
 }
 
-/// 恢复记录必须先完整复制并同步到恢复区再删除原文件；复制失败时原文件绝不移动。
+/// To restore a file, it must first be fully copied and synchronized to the recovery area. Only after that can the original file be deleted. If the copying fails, the original file will not be moved at all.
 fn copy_regular_file_preserving_original(
     source: &Path,
     destination: &Path,
@@ -994,7 +1005,7 @@ fn copy_regular_file_preserving_original(
     Ok(())
 }
 
-/// 将底层 I/O 错误包装为不泄露内部路径细节的 `AppError::infrastructure_with_source`。
+/// Wrap the underlying I/O errors as `AppError::infrastructure_with_source`, which does not reveal any details about the internal paths involved.
 fn io_error(message: &'static str, source: io::Error) -> AppError {
     AppError::infrastructure_with_source(message, source)
 }

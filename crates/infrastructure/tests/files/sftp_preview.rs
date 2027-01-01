@@ -1,16 +1,16 @@
-//! SFTP 预览的 UTF-8 截断边界回归测试。
+//! UTF-8 truncation boundary regression tests for SFTP preview.
 //!
 //! @author kongweiguang
 
 use super::is_binary_preview;
 
-/// UTF-8 多字节字符只在预算边界处不完整时保留可读前缀。
+/// Multi-byte UTF-8 characters keep the readable prefix when they are incomplete only at the budget boundary.
 #[test]
 fn incomplete_truncated_utf8_tail_is_not_binary() {
     assert!(!is_binary_preview(&[0xe4, 0xb8], true));
 }
 
-/// 非尾部坏字节、未截断不完整字符和 NUL 都维持二进制分类。
+/// Non-trailing bad bytes, non-truncated incomplete characters, and NUL bytes all keep the binary classification.
 #[test]
 fn invalid_utf8_or_nul_is_binary() {
     assert!(is_binary_preview(&[0xe4, 0xb8], false));

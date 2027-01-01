@@ -1,4 +1,4 @@
-//! 本地 Shell 平台发现器的元数据与取消边界测试。
+//! Metadata and cancellation-boundary tests for the local shell platform discoverer.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
-/// 发现过程必须先响应取消，不读取 PATH 或返回看似成功的空列表。
+/// Discovery must respond to cancellation first, neither reading PATH nor returning an empty list that looks successful.
 #[test]
 fn cancelled_discovery_returns_cancelled_error() {
     let cancellation = CancellationToken::new();
@@ -21,7 +21,7 @@ fn cancelled_discovery_returns_cancelled_error() {
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
 }
 
-/// 平台结果只包含有稳定 ID、绝对 executable 路径的有限候选，不触发任何候选进程。
+/// Platform results contain only bounded candidates with stable IDs and absolute executable paths, never launching any candidate process.
 #[test]
 fn discovered_candidates_are_bounded_and_have_absolute_programs() {
     let candidates = SystemLocalShellDiscovery::new()
@@ -42,7 +42,7 @@ fn discovered_candidates_are_bounded_and_have_absolute_programs() {
     }
 }
 
-/// Unix 权限位不满足时不能把普通文本文件当作 shell，Windows 则以实际存在的 exe 为界。
+/// Unsatisfied Unix permission bits must not treat plain text files as shells; on Windows the boundary is an actually existing exe.
 #[test]
 fn executable_file_check_rejects_missing_paths() {
     let directory = tempfile::tempdir().expect("创建隔离测试目录");
@@ -65,7 +65,7 @@ fn executable_file_check_rejects_missing_paths() {
     assert!(is_executable_file(&executable));
 }
 
-/// 候选收集的内部辅助保持零化无关，确保候选 argv 可直接用 OsString 承载空格路径。
+/// Internal helpers for candidate collection stay zeroization-agnostic, ensuring candidate argv can carry space-containing paths directly as OsString.
 #[test]
 fn shell_candidates_keep_arguments_as_separate_os_strings() {
     let directory = tempfile::tempdir().expect("创建隔离测试目录");
@@ -98,7 +98,7 @@ fn shell_candidates_keep_arguments_as_separate_os_strings() {
     assert_eq!(candidates[0].args(), args.as_slice());
 }
 
-/// macOS 候选列表优先展示 zsh 并为 zsh/fish 附带 `-l`，Linux 维持 bash 优先与空参数。
+/// The macOS candidate list prefers zsh and attaches `-l` for zsh/fish, while Linux keeps bash first with empty arguments.
 ///
 /// @author kongweiguang
 #[test]

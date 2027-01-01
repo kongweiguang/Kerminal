@@ -1,11 +1,15 @@
-//! 可恢复下载、安全网络边界和主动取消的本地传输回归。
+//! Local transmission with recoverable downloads, secure network boundaries, and proactive cancellation will be restored.
 //!
-//! 所有用例只连接 127.0.0.1 上临时启动的服务端，不访问互联网；真实公网/TLS、
-//! 代理环境与跨平台 DNS 行为仍需单独接线验收，不能由本文件结果外推。超时路径
-//! 通过 `download_until` 注入短 deadline 验证，不等待真实下载预算。
+//! All use cases only connect to the temporarily launched server at 127.0.0.1, without accessing
+//! the internet. Real public network/TLS, proxy environments, and cross-platform DNS behaviors
+//! still require separate verification and cannot be inferred from the results of this document.
+//! The timeout path is verified by injecting a short deadline through `download_until`, without
+//! waiting for actual download operations to occur.
 //!
-//! 传输完成不代表完整性确认：size 与 SHA-256 由安装器最终核验，本文件只证明
-//! 传输层契约（续传判别、取消、策略、重试上限与落盘时机）。
+//! The completion of transmission does not mean the integrity has been confirmed: The size and
+//! SHA-256 hash will be verified by the installer at the end. This file only proves the contract at
+//! the transmission layer (continuation determination, cancellation, policies, maximum retries, and
+//! timing of persistence to disk).
 //!
 //! @author kongweiguang
 
@@ -35,31 +39,40 @@ use super::{
 };
 use reqwest::header::{ETAG, HeaderMap, HeaderValue};
 
-/// 注入 deadline 的慢 runner 余量：CI 上线程调度可能停顿数十到数百毫秒，
-/// 50ms 级窗口会在用例断言“deadline 尚未到期”之前就过期，把真实超时路径
-/// 误判成环境抖动。这些用例随后都显式 sleep 到 deadline，放宽只增加等待上限，
-/// 不改变“到期后必须报 Timeout”的断言。
+/// Injecting a slow runner margin for the deadline: Thread scheduling on the CI may pause by dozens
+/// to hundreds of milliseconds. A 50ms window will expire before the use case assertion states that
+/// “the deadline has not yet expired”, leading to misjudgment of the actual timeout path as
+/// environmental jitter. These use cases then explicitly sleep until the deadline, only increasing
+/// the waiting time limit without changing the assertion that “a timeout must be reported after
+/// expiration”.
 const INJECTED_DEADLINE_SLACK: Duration = Duration::from_secs(1);
 
-/// 按 RFC 9110 entity-tag 语法直接判别 `classify_etag` 的三态分类。
+/// According to the syntax defined in RFC 9110, the triple classification of `classify_etag` can be determined directly.
 ///
-/// 合法强值、含逗号强值、obs-text 强值都判定为 Strong；弱值、内部引号、
-/// 多头、非引号形态都不得当作强锚点。每个 case 注明判定理由，防回归时
-/// 把逗号或 obs-text 误判回非法。实现放在本测试文件内、经 `#[path]` 子模块
-/// 引用源码，保持私有分类函数可访问而源码不内联测试体。
+/// Regression, comma-containing values, and obs-text values are all considered strong anchors. Weak
+/// values, internal quotation marks, long-tail values, and non-quotation mark values cannot be
+/// considered strong anchors either. The reasons for each decision are clearly stated to prevent
+/// misjudgment of commas or obs-text as illegal anchors during regression testing. The
+/// implementation is placed within this test file, and the source code is referenced through the
+/// `#[path]` sub-module. This ensures that private functions remain accessible while the source
+/// code is not inline with the test body.
 fn single(value: &[u8]) -> HeaderValue {
     HeaderValue::from_bytes(value).expect("header value")
 }
 
-/// 锁定 `classify_etag` 对三类易错形态的契约，防止判定标准回归漂移。
+/// Lock `classify_etag` to the contract for these three types of error-prone forms, preventing the judgment criteria from drifting back.
 ///
-/// 弱值必须留在 Suspicious：`W/"…"` 一旦被误判成强值就会作为 If-Range 锚点
-/// 发出，服务器据此做版本判定等于用弱校验值续传，曾在本任务中真实发生；
-/// 逗号必须放行为 Strong：etagc 字节范围包含 0x2C，`"a,b"` 是合法强值，误拒
-/// 会让可用锚点退化为整包重取；obs-text 必须放行为 Strong：分类走
-/// `HeaderValue::as_bytes` 原始字节而非 `to_str`，合法非 UTF-8 标签不能被
-/// UTF-8 约束误拒。三态的其余形态（内部引号、重复头、非引号、未闭合）一并
-/// 锚定，保证 200 锚点与 206 回显两条生产路径共用同一标准。
+/// The "weak" value must remain under the category Suspicious:`W/"…"`. If misclassified as a
+/// "strong" value, it will be treated as an If-Range anchor point. The server then uses this value
+/// to determine the version, resulting in the transmission of the file with a weak verification
+/// method. This has indeed happened in this task. The comma should be placed in the "Strong"
+/// category, with the tag etagc having a byte range that includes 0x2C. `"a,b"` is a valid strong
+/// value. If the request is rejected incorrectly, the available anchors will be used to re-download
+/// the entire package. The obs-text should also be placed in the "Strong" category, with the
+/// classification based on `HeaderValue::as_bytes` rather than `to_str`. Valid non-UTF-8 tags
+/// cannot be rejected due to incorrect validation rules. All other possible states (internal
+/// quotes, repeated headers, non-quoted characters, unclosed tags) are also considered as anchors.
+/// This ensures that both the 200 response and the 206 response follow the same standards.
 #[test]
 fn classify_etag_follows_rfc_9110_entity_tag_syntax() {
     let strong = |value: &[u8]| {
@@ -76,29 +89,29 @@ fn classify_etag_follows_rfc_9110_entity_tag_syntax() {
             "{why} must be suspicious"
         );
     };
-    // 基本强值。
+    // Basic strength values.
     strong(b"\"v1\"");
-    // etagc 允许逗号："a,b" 是合法强值，不能因逗号误拒。
+    // eTagC allows commas as separators. Values like “a,b” are valid strong values, and should not be rejected due to a comma being used incorrectly.
     strong(b"\"a,b\"");
-    // obs-text（0x80..=0xFF）在 etagc 中合法；HeaderValue 原始字节校验
-    // 必须放行，不经过 to_str 的 UTF-8 约束。
+    // obs-text (0x80..0xFF) is valid in etagc; the original bytes of HeaderValue must be allowed to
+    // pass through, without any constraints related to UTF-8 encoding.
     strong(b"\"\xE4\xB8\xAD\"");
-    // 空引号体仍是合法强值。
+    // Empty quotation marks are still considered valid strong values.
     strong(b"\"\"");
-    // 弱值不是强校验值，绝不能发进 If-Range。
+    // The weak value is not a strong verification value; it must never be included in the If-Range.
     let mut weak = HeaderMap::new();
     weak.insert(ETAG, single(b"W/\"weak\""));
     suspicious(weak, "weak etag");
-    // 内部 DQUOTE 使 "a","b" 非法；逗号合法但引号不合法。
+    // Inside DQUOTE makes “a” and “b” become invalid. Commas are valid, but quotes are not allowed.
     let mut internal_quote = HeaderMap::new();
     internal_quote.insert(ETAG, single(b"\"a\",\"b\""));
     suspicious(internal_quote, "internal dquote");
-    // 重复头语义不明。
+    // The repetition of the head element has no clear meaning.
     let mut duplicated = HeaderMap::new();
     duplicated.insert(ETAG, single(b"\"v1\""));
     duplicated.append(ETAG, single(b"\"v1\""));
     suspicious(duplicated, "duplicate headers");
-    // 非引号形态与未闭合引号。
+    // Non-quoted forms and unclosed quotation marks.
     let mut unquoted = HeaderMap::new();
     unquoted.insert(ETAG, single(b"v1"));
     suspicious(unquoted, "unquoted");
@@ -107,14 +120,14 @@ fn classify_etag_follows_rfc_9110_entity_tag_syntax() {
     suspicious(unclosed, "unclosed quote");
 }
 
-/// 无 ETag 头是 Absent：206 回显缺失时依赖该态放行。
+/// When the ETag header is absent, it relies on status code 206 to determine whether the request should be processed.
 #[test]
 fn classify_etag_reports_absent_for_missing_header() {
     let headers = HeaderMap::new();
     assert!(matches!(classify_etag(&headers), EtagPresence::Absent));
 }
 
-/// 读到请求头结束并统一小写，方便断言方法与 Range/If-Range；body 不在测试范围内。
+/// Read until the end of the request headers and convert all characters to lowercase. This makes it easier to use assertion methods with Range/If-Range. The body is not within the testing scope.
 async fn read_request_head(stream: &mut TcpStream) -> String {
     let mut request = [0u8; 4096];
     let mut read = 0;
@@ -126,8 +139,10 @@ async fn read_request_head(stream: &mut TcpStream) -> String {
     String::from_utf8_lossy(&request[..read]).to_ascii_lowercase()
 }
 
-/// 带超时接受连接；超时表示客户端不再发起请求，服务端任务据此自然结束，
-/// 这样“策略拒绝不重试”“重试上限为四次”都能用连接次数做断言。
+/// Accept connections with a timeout setting; a timeout indicates that the client no longer
+/// initiates requests, and the server's tasks naturally end accordingly. This allows for assertions
+/// such as "policy-based rejection without retrying" or "maximum retries of four" to be implemented
+/// using the number of connections.
 async fn accept_before(listener: &TcpListener, timeout: Duration) -> Option<TcpStream> {
     match tokio::time::timeout(timeout, listener.accept()).await {
         Ok(Ok((stream, _))) => Some(stream),
@@ -135,7 +150,7 @@ async fn accept_before(listener: &TcpListener, timeout: Duration) -> Option<TcpS
     }
 }
 
-/// 组装最小资产条目，避免每个用例重复填写无关字段。
+/// Assemble the minimum asset entries to avoid repeating irrelevant fields for each use case.
 fn asset(url: String, size: u64) -> CatalogAsset {
     CatalogAsset {
         platform: Platform::Any,
@@ -145,10 +160,11 @@ fn asset(url: String, size: u64) -> CatalogAsset {
     }
 }
 
-/// 目录已验签的资产可能来自局域网或回环；旧验收开关为 false 时也必须能下载。
+/// Assets whose directories have been verified for signatures can come from the local network or loopback networks. Even when the old verification flag is set to “false”, the assets still must be downloadable.
 ///
-/// 资产授权已由签名目录完成，下载器不能再用旧白名单二次拒绝初始源；真正的
-/// 网络边界由共享 session 在请求前完成 URL、DNS 和地址分类。
+/// Asset authorization has been completed in the signed directory. The downloader cannot use the
+/// old allowlist to reject the initial source again. The actual network boundary is determined by
+/// the shared session before the request, which categorizes URLs, DNS, and addresses.
 #[tokio::test]
 async fn signed_loopback_asset_downloads_without_acceptance_switch() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -177,7 +193,7 @@ async fn signed_loopback_asset_downloads_without_acceptance_switch() {
     assert_eq!(std::fs::read(path).expect("download bytes"), b"lan");
 }
 
-/// 策略拒绝必须先于网络连接：非 HTTP(S) 或带 userinfo 的地址不能被重试吞掉。
+/// Policy-based rejections must occur before any network connections are established. URLs that are not of the HTTP(S) format, or those with the `userinfo` parameter, cannot be retried and ignored.
 #[tokio::test]
 async fn unsupported_or_credential_urls_are_rejected_before_connecting() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -201,7 +217,7 @@ async fn unsupported_or_credential_urls_are_rejected_before_connecting() {
     }
 }
 
-/// 实际重定向要经过共享 session 的逐跳授权，最终响应仍写进同一暂存文件。
+/// Actual redirection requires per-hop authorization through the shared session. The final response is still written to the same temporary file.
 #[tokio::test]
 async fn follows_authorized_redirect_to_signed_asset() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -245,7 +261,7 @@ async fn follows_authorized_redirect_to_signed_asset() {
     assert_eq!(std::fs::read(path).expect("download bytes"), b"cdn");
 }
 
-/// 重定向到组播等禁止目标时由策略直接终止，不能当成传输抖动重试或继续连接。
+/// When redirecting to multicast or other prohibited targets, the process should be terminated directly by the policy. It cannot be treated as a retry for transmission jitter or a continuation of the connection.
 #[tokio::test]
 async fn prohibited_redirect_target_is_rejected_without_retry() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -253,11 +269,14 @@ async fn prohibited_redirect_target_is_rejected_without_retry() {
     let requests = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&requests);
     let server = tokio::spawn(async move {
-        // 策略拒绝发生在第二跳连接之前，因此只能观察到第一跳请求。
-        // 首跳窗口是环境准备余量：慢 runner 上客户端完成 URL 校验、pinning 和
-        // 建 client 可能远超 500ms，窗口过短会让连接错误（Infrastructure）冒充
-        // 策略拒绝（Invalid），把用例变成环境抖动；这里只放宽等待时间，
-        // “策略拒绝不重试”仍由请求次数断言保证，不涉及任何超时语义。
+        // The policy rejection occurs before the second hop connection, so only the first hop
+        // request can be observed. The first-hop window serves as a margin for environmental
+        // preparation: on slow runners, the time it takes for the client to complete URL
+        // verification, pinning, and other processes may exceed 500ms. A too-short window can lead
+        // to connection errors being misdiagnosed as policy rejections, turning use cases into
+        // environmental fluctuations. Here, only the waiting time is relaxed. The guarantee of “no
+        // retry for policy rejections” remains ensured by the number of requests, without any
+        // consideration of timeout semantics.
         while let Some(mut stream) = accept_before(&listener, Duration::from_secs(5)).await {
             counter.fetch_add(1, Ordering::SeqCst);
             read_request_head(&mut stream).await;
@@ -291,7 +310,7 @@ async fn prohibited_redirect_target_is_rejected_without_retry() {
     assert!(!path.exists(), "policy rejection must not create staging");
 }
 
-/// 目录大小是硬上限：声明长度超过目录大小的整包响应在读取前就被拒绝。
+/// The directory size represents a hard limit: any request whose declaration length exceeds the maximum allowed for the directory size will be rejected before even attempting to be read.
 #[tokio::test]
 async fn oversized_content_length_is_rejected_before_body_write() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -320,7 +339,7 @@ async fn oversized_content_length_is_rejected_before_body_write() {
     server.await.expect("server");
 }
 
-/// 续传时服务器换了 ETag 说明内容已变，不能把新字节拼到旧前缀后面。
+/// During the continuation of the transfer, it was detected that the ETag has changed on the server. Therefore, the new data cannot be appended after the old data.
 #[tokio::test]
 async fn changed_etag_on_resume_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -343,8 +362,10 @@ async fn changed_etag_on_resume_is_rejected() {
                     .expect("first response");
             } else {
                 assert!(request.contains("if-range: \"v1\""), "{request}");
-                // 客户端可能在读完响应头后立即因 ETag 不匹配断开，因此这里不把
-                // 写回失败当测试失败；断言点在客户端返回的错误与请求次数。
+                // The client may disconnect immediately after reading the response header due to an
+                // mismatch in the ETag. Therefore, a write-back failure is not considered a test
+                // failure here. The assertion point is the error returned by the client and the
+                // number of requests made.
                 let _ = stream
                     .write_all(
                         b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 3-5/6\r\nETag: \"v2\"\r\nConnection: close\r\n\r\ndef",
@@ -375,7 +396,7 @@ async fn changed_etag_on_resume_is_rejected() {
     assert_eq!(std::fs::read(path).expect("partial bytes"), b"abc");
 }
 
-/// 无强 ETag 时不得发送 Range：中断后只能整包重取，旧暂存不拼接其他版本前缀。
+/// When there is no strong ETag, a Range request cannot be sent. After an interruption, the entire package must be re-downloaded. Old versions cannot be concatenated with other versions’ prefixes.
 #[tokio::test]
 async fn resume_without_strong_etag_refetches_whole_resource() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -390,7 +411,7 @@ async fn resume_without_strong_etag_refetches_whole_resource() {
             let index = counter.fetch_add(1, Ordering::SeqCst);
             let request = read_request_head(&mut stream).await;
             if index == 0 {
-                // 首次响应不带任何 ETag，且在声明长度前截断。
+                // The first response does not include any ETags, and the data is truncated before reaching the declared length.
                 stream
                     .write_all(
                         b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc",
@@ -398,7 +419,7 @@ async fn resume_without_strong_etag_refetches_whole_resource() {
                     .await
                     .expect("truncated response");
             } else {
-                // 续传请求绝不能带 Range/If-Range，否则旧前缀可能属于另一版本。
+                // Continued requests must not include a Range/If-Range header. Otherwise, the old prefix might belong to another version.
                 assert!(!request.contains("range:"), "{request}");
                 assert!(!request.contains("if-range:"), "{request}");
                 stream
@@ -435,7 +456,7 @@ async fn resume_without_strong_etag_refetches_whole_resource() {
     );
 }
 
-/// 已有部分文件但没有可验证的强 ETag 时，从零重取而不是对未知前缀发 Range。
+/// When some files exist, but there is no valid ETag available for verification, it’s better to retrieve the data from scratch rather than using a Range request for unknown prefixes.
 #[tokio::test]
 async fn existing_partial_without_etag_refetches_from_zero() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -452,7 +473,7 @@ async fn existing_partial_without_etag_refetches_from_zero() {
     });
     let root = tempfile::tempdir().expect("temporary root");
     let path = root.path().join("download");
-    // 上一会话遗留的部分文件，本次下载没有任何已确认的强 ETag。
+    // Some files from the previous session remain unprocessed. There are no confirmed strong ETags for this download.
     std::fs::write(&path, b"old").expect("stale partial");
     let (progress, _) = watch::channel(InstallProgress::Preparing);
     download(
@@ -472,12 +493,15 @@ async fn existing_partial_without_etag_refetches_from_zero() {
     );
 }
 
-/// 畸形或重复的 ETag 头不能成为续传锚点：截断 200 之后必须整包重取。
+/// Mismatched or duplicate ETags cannot be used as a resume anchor point. After a 200 status code is returned, the entire package must be re-downloaded.
 ///
-/// 单头 `"a","b"`（内部引号）按 entity-tag 字节语法不是合法强值；重复 ETag
-/// 头同样语义不明。若旧实现放行其中之一，第二个请求会带上无效 If-Range；
-/// 正确行为是与无锚点路径一致——断言第二请求不带 Range/If-Range，且随后
-/// 合法整包 200 成功，不从疑似异版本前缀续传。
+/// The single-head `"a","b"` (internal quotation marks) does not follow the valid strong value
+/// syntax based on entity-tag byte grammar. Repeating the ETag header also lacks clarity in
+/// semantics. If either of these conditions is allowed in the old implementation, the second
+/// request will include an invalid If-Range header. The correct behavior should be consistent with
+/// the anchorless path—that is, the second request should not include Range/If-Range headers, and
+/// subsequent requests should successfully return a 200 status code without attempting to continue
+/// the transfer from a suspected different version prefix.
 #[tokio::test]
 async fn malformed_or_duplicate_etag_anchor_does_not_send_range() {
     for (label, anchor) in [
@@ -498,7 +522,7 @@ async fn malformed_or_duplicate_etag_anchor_does_not_send_range() {
                 let index = counter.fetch_add(1, Ordering::SeqCst);
                 let request = read_request_head(&mut stream).await;
                 if index == 0 {
-                    // 截断响应携带可疑锚点：内容同长度但版本不同。
+                    // The truncated response contains suspicious anchor points. The content is the same, but the version is different.
                     let response = format!(
                         "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n{anchor}Connection: close\r\n\r\nabc"
                     );
@@ -542,7 +566,7 @@ async fn malformed_or_duplicate_etag_anchor_does_not_send_range() {
     }
 }
 
-/// 弱 ETag（W/ 前缀）不是强校验值：即使出现也不允许带 If-Range 续传。
+/// Weak ETags (with the "W/" prefix) are not considered strong verification values. Even if such tags are encountered, it is not allowed to use the If-Range header for continued transmission.
 #[tokio::test]
 async fn weak_etag_is_not_used_for_conditional_resume() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -564,7 +588,7 @@ async fn weak_etag_is_not_used_for_conditional_resume() {
                     .await
                     .expect("truncated response");
             } else {
-                // 弱值不能作为锚点：不得发送 Range，也不得携带 If-Range。
+                // Weak values cannot be used as anchors: Neither Range requests nor If-Range messages should be sent.
                 assert!(!request.contains("range:"), "{request}");
                 assert!(!request.contains("if-range:"), "{request}");
                 stream
@@ -596,7 +620,7 @@ async fn weak_etag_is_not_used_for_conditional_resume() {
     );
 }
 
-/// 有强 ETag 时中断后必须带 Range 与 If-Range 续传，剩余字节拼接后完整。
+/// When there is a strong ETag, it’s necessary to include the Range and If-Range headers during the resumption of the transfer. The remaining bytes should be concatenated together to form a complete transfer.
 #[tokio::test]
 async fn interrupted_download_resumes_with_matching_range() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -647,7 +671,7 @@ async fn interrupted_download_resumes_with_matching_range() {
     );
 }
 
-/// 续传请求被服务器以 200 整包回应（合法行为）时，旧前缀必须被整包重写。
+/// When the server responds to the continuation request with a 200 status code (which is a legitimate response), the old prefix must be overwritten entirely.
 #[tokio::test]
 async fn resume_answered_with_full_200_rewrites_from_zero() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -664,8 +688,10 @@ async fn resume_answered_with_full_200_rewrites_from_zero() {
                     .await
                     .expect("first response");
             } else {
-                // 服务器对带 If-Range 的请求回 200：可能是版本已变或临时不支持
-                // Range；这是合法响应，客户端必须从零重写而不是报错。
+                // The server returns a 200 status code for requests with the If-Range header. This
+                // could indicate that the version has changed or that Range requests are not
+                // supported currently. This is a legitimate response; the client must reissue the
+                // request from scratch, rather than encountering an error.
                 assert!(request.contains("range: bytes=3-"), "{request}");
                 stream
                     .write_all(
@@ -696,12 +722,15 @@ async fn resume_answered_with_full_200_rewrites_from_zero() {
     );
 }
 
-/// 未发送 Range 的请求收到意外 206 时必须拒绝：没有 If-Range 保护就不存在
-/// 可核对的前缀语义，不能把剩余区间拼到未验证的旧暂存后面。
+/// Requests with an unvalidated Range field must be rejected when returning the 206 status code.
+/// Without proper protection against If-Range requests, there is no point in using prefixes as
+/// semantic markers; therefore, any remaining ranges should not be combined with those that have
+/// not been verified yet.
 ///
-/// 注：本用例只覆盖"未发 Range 却收到 206"的门禁分支；206 内部的
-/// Content-Range 总量/区间/ETag 校验由 `resume_206_*` 系列在真正发出
-/// Range+If-Range 的前提下逐一覆盖。
+/// Note: This use case only covers the gate branch where "Range is not sent but 206 is received".
+/// The verification of the Content-Range, total amount/range/ETag within 206 is handled by the
+/// `resume_206_*` series, which covers these verifications one by one when the Range+If-Range is
+/// actually sent.
 #[tokio::test]
 async fn unexpected_206_without_range_request_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -716,7 +745,7 @@ async fn unexpected_206_without_range_request_is_rejected() {
             let index = counter.fetch_add(1, Ordering::SeqCst);
             let request = read_request_head(&mut stream).await;
             if index == 0 {
-                // 首次截断且无 ETag，客户端下一轮只能整包重取。
+                // This is the first time that truncation has occurred, and there is no ETag information available. In the next round, the client will have to obtain the entire package again.
                 stream
                     .write_all(
                         b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc",
@@ -724,8 +753,10 @@ async fn unexpected_206_without_range_request_is_rejected() {
                     .await
                     .expect("truncated response");
             } else {
-                // 客户端没发 Range；服务器违规回 206。Content-Range 故意与“假如有
-                // 旧前缀”匹配，用来证明拒绝来自“没发 Range”，而不是范围不匹配。
+                // The client did not send a Range header; the server responded with status 206. The
+                // Content-Range header is deliberately set to match the expected value, thereby
+                // proving that the refusal comes from those who did not send a Range header at all,
+                // rather than due to a mismatch in ranges.
                 assert!(!request.contains("range:"), "{request}");
                 stream
                     .write_all(
@@ -755,11 +786,11 @@ async fn unexpected_206_without_range_request_is_rejected() {
         2,
         "rejection must not trigger another retry"
     );
-    // 从零重取的请求从未确认旧前缀，暂存只能保留首回合已落盘的字节。
+    // Requests to retrieve from scratch never confirm the old prefixes. The persistence only retains the bytes that have already been persisted to disk during the first round.
     assert_eq!(std::fs::read(path).expect("stale prefix"), b"abc");
 }
 
-/// 已取消请求不应建立网络连接或创建下载文件。
+/// Canceled requests should not result in the establishment of network connections or the creation of download files.
 #[tokio::test]
 async fn cancelled_download_does_not_create_staging_file() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -781,7 +812,7 @@ async fn cancelled_download_does_not_create_staging_file() {
     assert!(!path.exists());
 }
 
-/// 服务器保留半响应不结束，确保取消命中真实流读取等待，并验证连接、重试与落盘均收尾。
+/// The server persists to disk without completing the process, ensuring that cancellations are processed in real-time. It also verifies that connections, retries, and persistence to disk are all completed properly.
 #[tokio::test]
 async fn cancellation_during_partial_response_closes_connection_and_stops_writes() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -877,13 +908,15 @@ async fn cancellation_during_partial_response_closes_connection_and_stops_writes
     );
 }
 
-/// 已完整但未 sync 的遗留暂存不发任何网络请求，补一次落盘同步后声明完成；
-/// 最终完整性仍由安装器 SHA 门禁核验。取消语义由另一用例单独保证。
+/// The persisted to disk data that has not been synced yet will not send any network requests.
+/// After a final persistence to disk synchronization, the process is considered complete. The
+/// ultimate integrity is still verified by the installer’s SHA gate verification. The cancellation
+/// semantics are guaranteed by another use case.
 #[tokio::test]
 async fn complete_staging_syncs_without_any_request() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let server = tokio::spawn(async move {
-        // 任何连接都说明完整暂存路径误发了网络请求。
+        // Any connection indicates that the complete temporary storage path was incorrectly transmitted to the network.
         if let Some(mut stream) = accept_before(&listener, Duration::from_millis(300)).await {
             let request = read_request_head(&mut stream).await;
             panic!("complete staging must not send requests: {request}");
@@ -906,7 +939,7 @@ async fn complete_staging_syncs_without_any_request() {
     assert_eq!(std::fs::read(path).expect("unchanged bytes"), b"abcdef");
 }
 
-/// 取消优先于“完整暂存直接完成”的捷径：已取消的调用不得声称成功。
+/// Canceling takes precedence over the shortcut of “completely saving and then completing directly”. Canceled calls cannot be claimed as successful.
 #[tokio::test]
 async fn cancelled_call_rejects_even_complete_staging() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -925,11 +958,11 @@ async fn cancelled_call_rejects_even_complete_staging() {
     .await
     .expect_err("cancellation must win over the early-return shortcut");
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
-    // 取消只决定本次调用的结果，不销毁既有的完整暂存。
+    // Cancel only determines the result of this call, without destroying any existing complete caches.
     assert_eq!(std::fs::read(path).expect("staging untouched"), b"abcdef");
 }
 
-/// 已到期的截止时间同样不得借“完整暂存捷径”伪报成功。
+/// Expired deadlines should also not be falsely reported as successful using the “full temporary storage shortcut”.
 #[tokio::test]
 async fn expired_deadline_rejects_complete_staging_shortcut() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -941,7 +974,7 @@ async fn expired_deadline_rejects_complete_staging_shortcut() {
         &path,
         &progress,
         &CancellationToken::new(),
-        // 已经过去的 deadline：捷径不得绕过同一绝对截止时间。
+        // The deadline that has already passed cannot be bypassed. There is no way to skip this critical deadline.
         tokio::time::Instant::now() - Duration::from_millis(1),
     )
     .await
@@ -949,15 +982,16 @@ async fn expired_deadline_rejects_complete_staging_shortcut() {
     assert_eq!(error.public_code(), PublicErrorCode::Timeout);
 }
 
-/// 元数据检查后文件被删除：句柄级复核必须失败，且绝不重建零字节文件伪报成功。
+/// The file is deleted after metadata verification: The handle-level review must fail, and zero-byte files should never be recreated after a successful false positive.
 ///
-/// 通过 `sync_verified_complete` 注入点在确定状态下复现竞态窗口的两种结局；
-/// 全链路窗口仍由下载器内部顺序执行，无法从外部确定性交错。
+/// By using `sync_verified_complete`, it is possible to reproduce the two possible outcomes of the
+/// race condition window under certain conditions. The full-link window still executes in a
+/// sequential manner within the downloader, and cannot be determined from an external perspective.
 #[tokio::test]
 async fn complete_staging_deleted_before_open_fails_without_recreating() {
     let root = tempfile::tempdir().expect("temporary root");
     let path = root.path().join("download");
-    // 文件在入口检查后被删除的确定等价状态：打开时已不存在。
+    // The file has been confirmed to have been deleted after being checked at the entrance: It no longer exists when opened.
     let error = sync_verified_complete(&path, 6)
         .await
         .expect_err("missing staging must fail instead of being recreated");
@@ -968,7 +1002,7 @@ async fn complete_staging_deleted_before_open_fails_without_recreating() {
     );
 }
 
-/// 元数据检查后文件被不同大小的文件替换：按句柄证据失败，不沿用旧长度。
+/// After metadata checking, the file is replaced with files of different sizes. The handling evidence indicates failure, so the old length will not be used anymore.
 #[tokio::test]
 async fn complete_staging_replaced_with_wrong_size_is_rejected() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -985,8 +1019,10 @@ async fn complete_staging_replaced_with_wrong_size_is_rejected() {
     );
 }
 
-/// 打开校验入口对正确状态的既有暂存必须放行：no-follow 打开常规文件、
-/// 长度与期望一致、无别名链接，是续传与完整捷径路径的公共前置。
+/// The verification entry must allow access to all files that are in the correct state. These files
+/// should not have any “no-follow” tags, and their lengths should match the expected values.
+/// Additionally, they should not contain any alias links. These files serve as common prerequisites
+/// for subsequent uploads and complete shortcut paths.
 #[tokio::test]
 async fn open_verified_staging_accepts_regular_file_of_expected_length() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -997,11 +1033,13 @@ async fn open_verified_staging_accepts_regular_file_of_expected_length() {
         .expect("regular staging file must pass the verified open");
 }
 
-/// 暂存路径是符号链接时，no-follow 打开必须拒绝且绝不写入链接目标。
+/// When it comes to temporary storage paths, these are symbolic links. In cases where “no-follow” is enabled, such paths must be completely rejected and never written to the target location.
 ///
-/// Windows 上不带 OPEN_REPARSE_POINT 的按名打开会拿到目标句柄、句柄级
-/// metadata 看不到链接；本用例证明打开阶段的 no-follow 标志真正生效。创建
-/// 符号链接需要特权（SeCreateSymbolicLink），不可用时跳过而不是误报。
+/// On Windows, opening a file by name without using OPEN_REPARSE_POINT will result in obtaining the
+/// target handle. However, metadata at the handle level cannot be accessed, and links are not
+/// visible. This use case demonstrates that the no-follow flag during the opening phase actually
+/// takes effect. Creating symbolic links requires privileges (SeCreateSymbolicLink). If this
+/// privilege is not available, it should be skipped instead of causing an error.
 #[cfg(unix)]
 #[tokio::test]
 async fn open_verified_staging_rejects_symlink_without_touching_target() {
@@ -1021,10 +1059,11 @@ async fn open_verified_staging_rejects_symlink_without_touching_target() {
     );
 }
 
-/// Windows 重解析点（junction/符号链接）同样被 no-follow 打开拒绝。
+/// Windows junction points/symbol links are also blocked due to the no-follow policy.
 ///
-/// 创建 junction/symlink 通常需要管理员或开发者模式；探测失败时跳过该
-/// 用例，权限可用时证明 OPEN_REPARSE_POINT 打开让链接自身属性可见并被拒。
+/// Creating a junction/symlink usually requires administrator or developer privileges. If the
+/// attempt fails, this use case will be skipped. When permissions are available, OPEN_REPARSE_POINT
+/// can be used to make the link's own properties visible and enable rejection of the link.
 #[cfg(windows)]
 #[tokio::test]
 async fn open_verified_staging_rejects_windows_reparse_points() {
@@ -1039,15 +1078,17 @@ async fn open_verified_staging_rejects_windows_reparse_points() {
         .output()
         .expect("spawn mklink");
     if !created.status.success() {
-        // 无创建重解析点权限的环境：如实跳过，不冒充覆盖。
+        // Environment without permissions to create redirection points: Such environments will be simply skipped, and no attempt will be made to overwrite them.
         return;
     }
     let error = open_verified_staging(&link, 0, StagingCreate::Existing)
         .await
         .expect_err("reparse-point staging must be rejected");
-    // 重解析点若被 OPEN_REPARSE_POINT 成功打开，句柄属性复核报 Invalid；若
-    // Windows 以对有写权限的目录句柄拒绝打开（ERROR_ACCESS_DENIED），则表现为
-    // Infrastructure。两种结局都必须在写入前失败，不能用单一错误类别排除平台差异。
+    // If the reparable point is successfully opened using OPEN_REPARSE_POINT, the handle properties
+    // will be reported as Invalid. If Windows refuses to open the handle of a directory with write
+    // permissions (ERROR_ACCESS_DENIED), it will be indicated as Infrastructure. Both outcomes must
+    // fail before writing can occur; platform differences cannot be ruled out using a single error
+    // category.
     assert!(
         matches!(
             error.public_code(),
@@ -1057,10 +1098,11 @@ async fn open_verified_staging_rejects_windows_reparse_points() {
     );
 }
 
-/// 硬链接别名：另一个名字指向同一 inode 时必须拒绝。
+/// Hard link aliases: It is necessary to reject any attempts to use another name that points to the same inode.
 ///
-/// 别名路径允许外部在本下载器之外继续改写"已验证"的 inode；硬链接创建
-/// 无需特权，本用例在默认测试环境即可确定性运行（Windows 与 Unix 同语义）。
+/// The alias path allows external parties to continue modifying the "verified" inode beyond this
+/// downloader. Creating hard links does not require any special privileges. This use case can be
+/// reliably executed in the default testing environment (same semantics for Windows and Unix).
 #[tokio::test]
 async fn open_verified_staging_rejects_hardlink_aliases() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -1083,16 +1125,19 @@ async fn open_verified_staging_rejects_hardlink_aliases() {
         .await
         .expect_err("multi-link staging must be rejected");
     assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    // 原名文件本身未被动过：拒绝发生在打开校验，不写任何字节。
+    // The original file has not been modified at all: no changes are made during the verification process, and no bytes are written to it at all.
     assert_eq!(std::fs::read(&original).expect("original"), b"abc");
 }
 
-/// 入口确认存在、打开时却已消失：必须明确失败，绝不重建暂存。
+/// The entry was confirmed to exist, but it disappeared once it was opened. It’s essential to acknowledge this failure clearly; no attempt should be made to restore the temporary state.
 ///
-/// 直接调用打开入口并传 `Existing`，在确定状态下复现“检查后消失”的结局：
-/// 重建会把下载成果绑定到已被第三方改动的路径，也会把失败伪装成可从零开始
-/// 的新会话。全链路窗口由同一次调用的入口观察 + 延迟打开顺序保证，无法从
-/// 外部确定性交错，因此这里只判别打开入口在该结局下的确定行为。
+/// Directly call the entry point and pass in `Existing`. In a confirmed state, reproduce the
+/// "disappearing after checking" outcome: The reconstruction will bind the downloaded results to
+/// paths that have been modified by third parties, and also mask failures as new sessions that can
+/// be started from scratch. The full-link window is ensured by observing the same entry point and
+/// delaying the opening sequence. It is impossible to determine the interleaving from the outside.
+/// Therefore, only the confirmed behavior of opening the entry point under this outcome is
+/// considered here.
 #[tokio::test]
 async fn existing_staging_vanished_before_open_fails_without_recreating() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -1107,12 +1152,15 @@ async fn existing_staging_vanished_before_open_fails_without_recreating() {
     );
 }
 
-/// 入口确认不存在后路径被并发占用：独占创建必须失败且不覆盖对方。
+/// After confirming that the entry point does not exist, the path is occupied concurrently by multiple processes. Exclusive creation must fail, and no other processes are allowed to occupy the same path.
 ///
-/// 覆盖竞态的“文件先出现”结局：`Fresh` 先于任何写入按名创建，若此时路径已被
-/// 占用（并发创建、链接替换），`create_new` / `O_EXCL` 返回已存在，下载器据此
-/// 明确失败；绝不能回退成按名打开后截断，把未知对象当成自己的暂存。内容保持
-/// 原样是断言关键：失败路径没有任何写入时机。
+/// To overcome the race condition where "the file appears first" scenario occurs: `Fresh` is
+/// created before any writes are made according to the name. If the path is already occupied at
+/// this time (due to concurrent creation or link replacement), `create_new` / `O_EXCL` will return
+/// that the file already exists, causing the downloader to fail explicitly. It is absolutely
+/// unacceptable to fall back to opening the file by name and then truncating it, treating an
+/// unknown object as one's own temporary storage. Keeping the content unchanged is crucial for
+/// ensuring assertion: there is no opportunity for any writes during the failure.
 #[tokio::test]
 async fn fresh_creation_never_overwrites_concurrently_appeared_file() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -1134,12 +1182,15 @@ async fn fresh_creation_never_overwrites_concurrently_appeared_file() {
     );
 }
 
-/// 首次市场安装：入口不存在时以独占创建得到常规暂存文件并完成首次下载。
+/// First-time market installation: When the entry point does not exist, a dedicated file is created to store the data, and the initial download is completed.
 ///
-/// 生产安装器的 `stage` 只创建目录，`pkg.kplugin` 在首次下载前并不存在；
-/// 旧实现用 `create(false)` 打开，导致所有首次下载在发网络请求前失败。本用例
-/// 从空目录开始走完整下载链路，断言请求是整包、字节与进度正确、最终文件是
-/// 常规文件，证明 Fresh 模式恢复首次安装路径而不只是打开入口能返回句柄。
+/// The `stage` for generating the installer only creates directories. The `pkg.kplugin` does not
+/// exist before the first download. The old implementation uses `create(false)`, resulting in all
+/// first-time downloads failing before making network requests. This use case starts from an empty
+/// directory and completes the entire download process. The assertion checks that the request is
+/// for the entire package, that bytes and progress are correct, and that the final file is a
+/// regular file. This proves that the Fresh mode restores the path of the first installation,
+/// rather than just returning a handle after opening the entry point.
 #[tokio::test]
 async fn missing_staging_supports_first_download_end_to_end() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -1185,7 +1236,7 @@ async fn missing_staging_supports_first_download_end_to_end() {
     );
 }
 
-/// 续传仍走已验证句柄：既有前缀 + 强 ETag 场景在加固后继续成功。
+/// The continued transmission still uses the already verified handle. In scenarios with a prefix and strong ETag, the transmission still succeeds after reinforcement.
 #[tokio::test]
 async fn verified_handle_resume_completes_from_existing_prefix() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -1240,20 +1291,24 @@ async fn verified_handle_resume_completes_from_existing_prefix() {
     );
 }
 
-/// 取消恰在“chunk 已返回、写入未启动”窗口：写入不得启动，前缀原样。
+/// Canceling occurs just when the “Chunk Returned, Writing Not Started” window appears: Writing cannot start, and the prefix remains unchanged.
 ///
-/// 生产写循环在每个 chunk 写入前经 `await_sync_then_verify`（flush 排空 +
-/// 预检）把关；本用例用门闩受控 future 直接复现该序列的确定时序：先证明
-/// flush 已进入等待、取消在写入启动前到达，再放行，断言 Cancelled。真实
-/// 生产循环是否调用同一把关由代码结构保证（唯一写入预检点）。
+/// The production write cycle is validated by `await_sync_then_verify` (flush and pre-check) before
+/// each chunk is written. In this use case, the sequence is replicated using a controlled future
+/// mechanism: first, it is proven that the flush operation has entered the waiting state; then, the
+/// cancel operation occurs before the writing process starts, followed by the release of the
+/// resource. The assertion “Cancelled” is satisfied. Whether the actual production cycle also uses
+/// the same validation mechanism is ensured by the code structure (there is only one pre-check
+/// point for writing).
 #[tokio::test]
 async fn cancellation_between_chunk_and_write_prevents_the_write() {
     use std::task::Poll;
     let (flush_released, flush_gate) = oneshot::channel::<()>();
     let cancellation = CancellationToken::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    // 受控序列 = 生产预检点的实际调用：flush（此处以挂起门闩代表在途写排空）
-    // 之后、写入启动之前复核取消/截止。
+    // Controlled sequence = The actual call at the pre-check point during production: after
+    // flushing (here, the suspension of the write operation indicates that the in-transit write is
+    // cleared), and before the writing process starts, the cancel/termination is reviewed.
     let mut check = std::pin::pin!(await_sync_then_verify(
         async {
             let _ = flush_gate.await;
@@ -1267,7 +1322,7 @@ async fn cancellation_between_chunk_and_write_prevents_the_write() {
         matches!(check.as_mut().poll(&mut context), Poll::Pending),
         "flush must be entered before the cancellation is observed"
     );
-    // flush 等待期间取消：后置复核必须改报取消，写入不会启动。
+    // Cancel during the flush waiting period: The post-review must be marked as canceled; writing will not proceed.
     cancellation.cancel();
     flush_released.send(()).expect("release flush");
     let error = check
@@ -1276,10 +1331,12 @@ async fn cancellation_between_chunk_and_write_prevents_the_write() {
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
 }
 
-/// chunk 到手但预算已过期：写入不得启动。
+/// The chunk has been obtained, but the budget has expired. Writing cannot be initiated at this time.
 ///
-/// 与取消用例同一预检点，截止时间维度：先证明把关已进入等待且 deadline
-/// 未到，再等真实到期、放行 flush，断言 Timeout 而非继续写入。
+/// At the same pre-check point as the cancel use case, the deadline dimension: first prove that the
+/// check has entered the waiting state and the deadline has not yet passed. Then wait for the
+/// actual expiration and release the flush operation. Assert a Timeout instead of continuing to
+/// write data.
 #[tokio::test]
 async fn expired_deadline_between_chunk_and_write_prevents_the_write() {
     use std::task::Poll;
@@ -1311,17 +1368,22 @@ async fn expired_deadline_between_chunk_and_write_prevents_the_write() {
     assert_eq!(error.public_code(), PublicErrorCode::Timeout);
 }
 
-/// 全链路：chunk 间取消不得启动后续写入，已写前缀保留且在途写已排空。
+/// Full-link: Cancellations between chunks must not trigger subsequent writes. The already written prefixes are retained, and any ongoing writes have been canceled.
 ///
-/// 服务器先发 3 字节（触发一次真实 write_all，write_all 返回时 OS 写可能在
-/// 途），随后等客户端取消再确认连接收尾；客户端在等待第二个 chunk 的
-/// `chunk()` 挂起期间被取消。取消后严格断言文件就是前缀 `abc`：进度到 3/6
-/// 只证明 `write_all` 返回，不证明落盘；若提前返回路径缺少排空（drop 句柄
-/// 不等待在途阻塞任务），本断言会与后台写任务竞争且在慢盘上观察到空文件或
-/// 缺失前缀。诚实边界：测试无法控制“write_all 已返回但 OS 写仍在途”的精确
-/// 时刻（真实磁盘 IO 不可注入），排空是否生效由代码结构（唯一出口经
-/// `drain_inflight`）与该强断言共同约束，存在理论上仍观察不到的窗口；OS 写
-/// 一旦启动不能撤回，测试只断言可观察状态。
+/// The server first persists 3 bytes to disk (triggering a real write_all operation; the OS write
+/// may still be in progress when write_all returns). Then, it waits for the client to cancel before
+/// confirming the connection’s cleanup. The client is canceled while waiting for the second chunk
+/// of `chunk()` to be suspended. After cancellation, the file is strictly asserted to have a prefix
+/// of `abc`: reaching 3/6 only proves that `write_all` was returned, but does not prove that the
+/// data has been persisted to disk. If the return path is completed prematurely without any empty
+/// handling (handle not waiting for pending blocking tasks), this assertion will compete with
+/// background writing tasks, and an empty file or missing prefix will be observed on slow disks.
+/// Honest boundaries: Testing cannot control the exact moment when "write_all has been returned,
+/// but OS write is still in progress" (real disk I/O cannot be injected). Whether the emptying
+/// process takes effect is constrained by the code structure (the only exit point is through
+/// `drain_inflight`) and this strong assertion. There may still be windows where nothing can be
+/// observed theoretically. Once OS write starts, it cannot be stopped; testing only asserts
+/// observable states.
 #[tokio::test]
 async fn cancellation_between_chunks_writes_no_further_bytes_and_drains_inflight() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -1334,7 +1396,7 @@ async fn cancellation_between_chunks_writes_no_further_bytes_and_drains_inflight
             .await
             .expect("partial body");
         stream.flush().await.expect("flush");
-        // 客户端取消后必须关闭连接：读到 EOF（Ok(0)）或重置都算收尾。
+        // After the client cancels the operation, the connection must be closed: Reading an EOF (Ok(0)) or resetting can be considered as a cleanup.
         let mut pending = [0u8; 1];
         let closed = tokio::time::timeout(Duration::from_secs(2), stream.read(&mut pending)).await;
         match closed {
@@ -1360,7 +1422,7 @@ async fn cancellation_between_chunks_writes_no_further_bytes_and_drains_inflight
             .await
         }
     });
-    // 门闩语义：进度到 3/6 说明第一段已 write_all 返回；此时取消。
+    // Cancel: When the progress reaches 3/6, it means that the first segment has been written_all and returned. At this point, the cancel operation can be performed.
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             receiver.changed().await.expect("download progress");
@@ -1385,9 +1447,11 @@ async fn cancellation_between_chunks_writes_no_further_bytes_and_drains_inflight
         .expect_err("cancelled download must not report success");
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
     server.await.expect("server");
-    // 严格断言：write_all 已成功返回、且提前返回路径排空在途写之后，磁盘上
-    // 必须是确定的前缀 abc。若排空缺失，drop 句柄会让在途阻塞任务带着
-    // Arc<File> 竞争完成，慢环境下可观察到空文件或部分字节。
+    // Strict assertion: The `write_all` function has successfully returned, and the path to which
+    // it was sent has been cleared. After that, the disk must contain a definite prefix, such as
+    // “abc”. If the clearing process fails, the `drop` handle will cause the pending tasks to
+    // compete for completion with an Arc<File>. In slow environments, empty files or partially
+    // empty bytes may be observed.
     assert_eq!(
         std::fs::read(&path).expect("staging readable after cancel"),
         b"abc",
@@ -1395,17 +1459,19 @@ async fn cancellation_between_chunks_writes_no_further_bytes_and_drains_inflight
     );
 }
 
-/// 短 body 正常 EOF 且长度不足：EOF 出口必须先排空在途写，再按长度不匹配拒绝。
+/// Short body length, normal EOF status, but insufficient length: The EOF exit point must first empty any pending writes, and then a refusal due to mismatch in length can be issued.
 ///
-/// 服务器用 `Transfer-Encoding: chunked` 发送 3 字节后以干净的 0 长度终止块
-/// 结束（真实 `Ok(None)` EOF）：对带 Content-Length 的响应，提前关闭在
-/// hyper 中是 `IncompleteBody` 传输错误（已核对 hyper-1.12.0 decode.rs），
-/// 不是正常 EOF，因此必须用 chunked 干净终止来产生 `chunk() == Ok(None)` 的
-/// 确定路径。EOF 时 offset=3 < response_end=6：若 EOF 出口直接 break 返回而
-/// 不 flush，drop 句柄会让最后一次 write_all 的在途任务在后台静默完成、错误
-/// 丢失，返回“长度不匹配”时磁盘状态未知。本用例在错误返回后立即读文件，
-/// 严格断言 3 字节全部可见（排空生效）；错误为长度不匹配，证明走到了长度
-/// 判定而不是写盘或传输错误。
+/// The server sends a 3-byte chunk using `Transfer-Encoding: chunked`, and terminates the block
+/// with a clean 0-length (actual `Ok(None)` EOF). For responses with Content-Length, the
+/// termination in hyper is `IncompleteBody` due to transmission errors (verified in hyper-1.12.0
+/// decode.rs). This is not a normal EOF, so a clean chunked termination is required to generate a
+/// `chunk() == Ok(None)` for a definite path. When EOF occurs, offset=3 and response_end=6: If the
+/// EOF exit directly breaks and returns without flushing, dropping the handle will cause the last
+/// pending write_all task to complete silently in the background, resulting in errors being lost.
+/// When returning “length mismatch”, the disk status is unknown. In this use case, the file is read
+/// immediately after an error return. The assertion ensures that all 3 bytes are visible (emptying
+/// takes effect); the error is due to length mismatch, indicating that the issue lies with length
+/// determination rather than writing to the disk or transmission errors.
 #[tokio::test]
 async fn short_body_eof_length_mismatch_drains_inflight_before_returning() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -1420,7 +1486,7 @@ async fn short_body_eof_length_mismatch_drains_inflight_before_returning() {
             .await
             .expect("short chunked body with clean terminator");
         stream.flush().await.expect("flush");
-        // 终止块之后 drop：chunk() 在干净帧结束处返回 Ok(None)。
+        // After the termination block, execute drop(): chunk() returns Ok(None) at the end of the clean frame.
     });
     let root = tempfile::tempdir().expect("temporary root");
     let path = root.path().join("download");
@@ -1440,8 +1506,9 @@ async fn short_body_eof_length_mismatch_drains_inflight_before_returning() {
         "clean EOF with fewer bytes must fail at the length gate after draining"
     );
     server.await.expect("server");
-    // 排空生效的直接证据：错误返回后读到的就是已写满的 3 字节，而不是与
-    // 后台写任务竞争的不确定状态。
+    // Direct evidence that the empty operation takes effect: After a failure to complete the write
+    // operation, what is read is actually the fully filled 3-byte value, rather than the uncertain
+    // state that would normally be used for competing with background write operations.
     assert_eq!(
         std::fs::read(&path).expect("drained prefix"),
         b"abc",
@@ -1449,25 +1516,29 @@ async fn short_body_eof_length_mismatch_drains_inflight_before_returning() {
     );
 }
 
-/// 合法 206 分段收尾后下一轮立即失败：句柄放回槽位前必须已排空在途写。
+/// Legal 206: After the cleanup, the next round will immediately fail. The handle must be emptied before being returned to the slot.
 ///
-/// 三轮构造，全部走真实生产路径：
-/// 1. 200 带 Content-Length: 6 的前缀 "abc" 后异常截断（无终止块）——在
-///    hyper 中是 IncompleteBody 传输错误，可重试分支记录 last_error 并
-///    保留前缀，第一轮的写入经排空后落盘可知；
-/// 2. 续传请求（Range+If-Range）回合法 206 `bytes 3-4/6`，只补 2 字节，
-///    本轮 offset(3) == response_end(5) 且未满目录大小，正常进入下一轮，
-///    句柄带已排空状态放回槽位；
-/// 3. 续传请求收到 404，触发不可重试的“插件续传响应无效”，立即失败。
-/// 确定断言：失败返回后前缀 abcde 全部可见。404 而非连接重置：重置在头部
-/// 阶段可能被 reqwest 归类为可重试传输错误进入第四轮，时序不确定。所有
-/// 连接与 join 带有限超时，避免服务器缺陷卡死测试。
+/// Three-wheeled structure, following all real production processes:
+/// 1. Persist to disk with a prefix "abc" resulted in abnormal truncation (no termination block).
+///    In Hyper, this is considered an IncompleteBody transmission error. It’s possible to retry the
+///    process by recording the last_error and retaining the prefix. The first round of writes can be
+///    confirmed after being emptied and then persisted to disk.
+/// 2. Range+If-Range request. The response is valid (`bytes 3-4/6`). Only 2 bytes need to be
+///    padded. In this round, offset(3) equals response_end(5), and the size is not less than the
+///    directory size. Proceed to the next round normally. The handle is returned to the slot after
+///    being marked as emptied.
+/// 3. The resume request received a 404 error, triggering an non-retryable "plugin resume response
+///    invalid" condition, resulting in immediate failure. Confirm the assertion: after a failure is
+///    returned, all prefixes abcde will be visible. Instead of connection reset, the reset may be
+///    classified as a retryable transmission error by Reqwest during the fourth round of testing, with
+///    uncertain timing. All connections and joins have limited timeouts to avoid server crashes during
+///    testing.
 #[tokio::test]
 async fn resume_round_with_immediate_failure_keeps_prefix_observable() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let address = listener.local_addr().expect("address");
     let server = tokio::spawn(async move {
-        // 第一轮：声明 6 字节、只发 3 字节后关闭 → IncompleteBody 可重试。
+        // First round: 6 bytes of declaration, only 3 bytes are sent before the process is terminated. This error can be retried. → IncompleteBody
         let mut first = tokio::time::timeout(Duration::from_secs(2), listener.accept())
             .await
             .expect("first accept in time")
@@ -1480,7 +1551,7 @@ async fn resume_round_with_immediate_failure_keeps_prefix_observable() {
             .expect("truncated first response");
         first.flush().await.expect("first flush");
         drop(first);
-        // 第二轮：合法 206 只补 2 字节（3..5），干净收尾。
+        // Second round: Legal. 206 items, with an additional 2 bytes added (3..5). Cleanup completed.
         let mut second = tokio::time::timeout(Duration::from_secs(2), listener.accept())
             .await
             .expect("second accept in time")
@@ -1497,7 +1568,7 @@ async fn resume_round_with_immediate_failure_keeps_prefix_observable() {
             .expect("partial 206 response");
         second.flush().await.expect("second flush");
         drop(second);
-        // 第三轮：续传请求直接 404，不可重试，立即失败。
+        // Third round: The continue request results in a 404 error. No retrying is possible; the request fails immediately.
         let mut third = tokio::time::timeout(Duration::from_secs(2), listener.accept())
             .await
             .expect("third accept in time")
@@ -1543,25 +1614,28 @@ async fn resume_round_with_immediate_failure_keeps_prefix_observable() {
     );
 }
 
-/// 受控 AsyncWrite 桩：`poll_flush` 挂在门闩上，直接驱动生产 `drain_inflight`。
+/// Controlled AsyncWrite stubs: `poll_flush` is attached to the latch, directly triggering the generation of `drain_inflight`.
 ///
-/// 生产入口已泛化为 `AsyncWrite + Unpin`，因此测试可以传桩而不再经由另一层
-/// helper：本桩的 flush 只在收到释放信号后才 Ready（成功路径），或在首次
-/// poll 即返回预设错误（失败路径）。它直接证明排空契约本身——先无条件等待
-/// 已启动 IO，再复核取消/截止。
+/// The production entry has been generalized to `AsyncWrite + Unpin`. Therefore, the test can
+/// proceed without going through another layer of helpers. The flushing of this entry is only
+/// considered ready when a release signal is received (successful path), or an error is returned
+/// upon the first poll (failed path). This directly demonstrates that the contract itself involves
+/// unconditional waiting for the initiated IO operations, followed by a review of
+/// cancellations/cancellations.
 struct GatedFlush {
     gate: oneshot::Receiver<()>,
-    /// 预设的 flush 错误：Some 时首次 poll 即返回（失败路径不依赖门闩）。
+    /// Preset flush error: In some cases, the first poll results in an failure. The failure path does not depend on whether the door is locked or not.
     flush_error: Option<std::io::Error>,
-    /// 首次 poll 标记：证明取消/过期没有把 flush 跳过。用共享原子而非普通
-    /// 字段：`pin!(drain_inflight(&mut stub, ..))` 在整个 future 生命周期内
-    /// 独占 `stub`，外部直接读 `stub.polled` 会触发 E0503（借用冲突）；原子
-    /// 让测试与桩各自持有一份句柄，互不借用。
+    /// Marked as a first poll: It proves that the cancel/expiration did not skip the flush. Using a
+    /// shared atom instead of a regular field: `pin!(drain_inflight(&mut stub, ..))` exclusively
+    /// holds `stub` throughout the entire future lifecycle. Direct reading of `stub.polled` from
+    /// outside will trigger E0503 (borrow conflict). The atomic design ensures that both the test
+    /// and the stager each hold a handle, without borrowing from each other.
     polled: Arc<AtomicBool>,
 }
 
 impl tokio::io::AsyncWrite for GatedFlush {
-    /// 排空路径不写入，只观察 flush；误用立即 panic，防止静默假绿。
+    /// The empty path does not trigger any writes; only the “flush” operation is observed. Any misuse will cause an immediate panic, thereby preventing silent false positives.
     fn poll_write(
         self: Pin<&mut Self>,
         _cx: &mut std::task::Context<'_>,
@@ -1570,10 +1644,12 @@ impl tokio::io::AsyncWrite for GatedFlush {
         panic!("GatedFlush must never be written to");
     }
 
-    /// 门闩 flush：首次 poll 记录已进入等待；预设错误存在时立即返回该错误
-    /// （失败优先契约的注入点），否则等释放信号。锁定 Tokio 1.53.1 的
-    /// `oneshot::error::TryRecvError` 只有 `Empty`（尚未发送）与 `Closed`
-    /// （发送端已丢弃）两个变体；后者按完成收尾，避免测试自身挂死。
+    /// Cleanup: The first poll records that the process is in a waiting state; if a preset error
+    /// occurs, the error is immediately returned (for contracts with failure priority). Otherwise,
+    /// it waits for the release signal. Locking `oneshot::error::TryRecvError` in Tokio 1.53.1 has
+    /// only two variants: `Empty` (not yet sent) and `Closed` (sent by the sender but discarded).
+    /// The latter variant is processed after cleanup to avoid testing issues that could cause the
+    /// system to crash.
     fn poll_flush(
         self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
@@ -1595,9 +1671,11 @@ impl tokio::io::AsyncWrite for GatedFlush {
         }
     }
 
-    /// 关闭复用 flush 门闩：生产 `drain_inflight` 只调用 flush，从不 shutdown，
-    /// 因此这里让 shutdown 委托给同一门闩，避免为测试桩引入第二套“完成”语义
-    /// 而掩盖排空契约；若将来生产改为 shutdown，本桩的行为仍与 flush 一致。
+    /// Close the reuse flush latch: The production of `drain_inflight` only calls flush, never
+    /// shutdown. Therefore, it is necessary to delegate the shutdown task to the same latch, to
+    /// avoid introducing a second “completion” semantics for test stubs, which could obscure the
+    /// meaning of the empty operation. If in the future, the production method is changed to
+    /// shutdown, the behavior of this stub will still be consistent with flush.
     fn poll_shutdown(
         self: Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
@@ -1606,13 +1684,14 @@ impl tokio::io::AsyncWrite for GatedFlush {
     }
 }
 
-/// 已取消后调用生产排空入口：仍必须等待未完成的 flush，再按取消报告。
+/// After cancellation, call the production empty entry: You must still wait for the unfinished flush before canceling the report.
 ///
-/// 直接驱动生产 `drain_inflight`（AsyncWrite 泛型注入受控桩）：桩已取消的
-/// token 下仍被 poll 到 Pending 并等待门闩释放，之后入口先接受排空结果
-/// （成功）再复核取消，返回 Cancelled。若将来在外层重新加入前置取消检查，
-/// 桩的 flush 不会被 poll（`polled == false`），`Poll::Pending` 断言失败，
-/// 回归被本用例直接捕获。
+/// Directly trigger production `drain_inflight` (AsyncWrite generic injection controlled stubs):
+/// The stub is still polled as Pending under the canceled token, waiting for the lock to be
+/// released. After that, the entry first accepts the empty result (successful), then checks if the
+/// cancelation was successful, returning Cancelled. If a pre-cancelation check is added again at
+/// the outer layer in the future, the stub’s flush will not be polled (`polled == false`).
+/// `Poll::Pending` assertion fails, and the regression is directly captured by this use case.
 #[tokio::test]
 async fn drain_inflight_with_cancelled_token_still_awaits_flush_before_reporting() {
     use std::task::Poll;
@@ -1643,14 +1722,16 @@ async fn drain_inflight_with_cancelled_token_still_awaits_flush_before_reporting
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
 }
 
-/// 调用时预算已过期，排空仍必须先行：先 flush 等待，再报 Timeout。
+/// The budget has expired during the call. It is still necessary to perform an empty operation first: wait for the operation to complete, then report a timeout error.
 ///
-/// deadline 在**首次 poll 之前**就构造为已过期（`now - 1ms`），并在 poll 前
-/// 断言这一前提：若生产入口在外层先检查 timeout 再 flush，本用例会直接返回
-/// Timeout、flush 永不被 poll，`Poll::Pending` 与 `polled` 断言同时失败。
-/// 门闩不释放时 future 保持 Pending（证明已进入真实 flush 等待，而非同步
-/// 立刻返回）；随后释放门闩，排空结果先被接受，再报 Timeout。无需任何固定
-/// 睡眠，时序由门闩而非时钟控制。
+/// The deadline is considered to have expired **before the first poll**, and this assumption is
+/// asserted before the poll: if the production entry checks for timeout first and then flushes,
+/// this use case will directly return "Timeout", and the flush operation will never be polled. Both
+/// `Poll::Pending` and `polled` assertions fail simultaneously. When the latch is not released, the
+/// future remains pending (indicating that it has entered a real flush wait state, rather than
+/// immediately returning). After the latch is released, the empty result is accepted first,
+/// followed by a report of "Timeout". No fixed sleep is required; the timing is controlled by the
+/// latch, not the clock.
 #[tokio::test]
 async fn drain_inflight_with_expired_deadline_still_awaits_flush_before_reporting() {
     use std::task::Poll;
@@ -1662,7 +1743,7 @@ async fn drain_inflight_with_expired_deadline_still_awaits_flush_before_reportin
         polled: Arc::clone(&polled),
     };
     let cancellation = CancellationToken::new();
-    // 调用时已过期：首次 poll 前就成立，而不是等待期间才到期。
+    // Called after it has expired: This condition is met immediately upon the first poll, rather than waiting until the expiration period has passed.
     let deadline = tokio::time::Instant::now() - Duration::from_millis(1);
     assert!(
         tokio::time::Instant::now() >= deadline,
@@ -1685,10 +1766,11 @@ async fn drain_inflight_with_expired_deadline_still_awaits_flush_before_reportin
     assert_eq!(error.public_code(), PublicErrorCode::Timeout);
 }
 
-/// flush 自身失败时写盘错误优先于取消/截止：坏盘不能被伪报成用户取消。
+/// When the flush operation fails, writing to the disk will take precedence over cancellation/cancellation: faulty disks cannot be falsely reported as canceled by the user.
 ///
-/// 桩的 flush 注入真实 io::Error；调用发生在已取消、已过期的最坏组合下，
-/// 排空结果仍必须先被接受并以 Infrastructure 上浮。
+/// The flush operation of the pile results in a real io::Error. This occurs in the worst-case
+/// scenario where the operation has been canceled or has expired. The empty result must still be
+/// accepted and processed using the Infrastructure method.
 #[tokio::test]
 async fn drain_inflight_reports_flush_failure_over_cancellation() {
     let (flush_released, gate) = oneshot::channel::<()>();
@@ -1707,38 +1789,41 @@ async fn drain_inflight_reports_flush_failure_over_cancellation() {
         PublicErrorCode::Infrastructure,
         "real write failure must outrank cancellation"
     );
-    // 失败路径在首次 poll 即返回：门闩从未被消费，发送端仍持有。
+    // The failure path is reported during the first poll: The lock has never been consumed, and the sender still holds it.
     assert!(
         flush_released.send(()).is_ok(),
         "the flush error path must not wait for the gate release"
     );
 }
 
-/// 生产收尾路径确实经过后置复核：sync 挂起期间到达的取消不得伪报成功。
+/// The cleanup process for production indeed involves post-review: cancellations that occur during the sync suspension must not be falsely reported as successful.
 ///
-/// 用受控 future 构成确定性时序：把 `await_sync_then_verify` pin 在本地后先
-/// 轮询到 Pending（证明把关入口已真正等待 sync 且尚未完成），再取消 token，
-/// 然后释放 sync 让它正常完成——若收尾缺少取消复核，这一步会错误地返回 Ok。
-/// 测试辅助的受控 future 不执行真实磁盘 IO；两条生产分支是否真实调用同一把关
-/// 函数由代码结构保证（两处收尾都调用 `await_sync_then_verify`），删除该把关
-/// 时本用例会直接失败。
+/// Use a controlled future to establish a deterministic sequence of actions: First, poll the
+/// `await_sync_then_verify` pin to check if it is in the Pending state (indicating that the
+/// synchronization has been initiated but not yet completed). Then, cancel the token and release
+/// the synchronization process so that it can complete properly. If the cleanup step lacks
+/// cancellation verification, this step will incorrectly return an OK result. The test-assisted
+/// controlled future does not actually perform any disk I/O operations. Whether the two production
+/// branches actually call the same synchronization function is ensured by the code structure (both
+/// cleanup steps call `await_sync_then_verify`). If this function is removed, this use case will
+/// fail directly.
 #[tokio::test]
 async fn cancellation_arriving_during_sync_is_reported_after_completion() {
     use std::task::Poll;
     let (release, gate) = oneshot::channel::<()>();
-    // pin! 的 future 内部借用 token，token 必须绑定到变量，生命周期覆盖整个 await。
+    // Borrowing the token within the `future` context is necessary. The token must be bound to a variable, and its lifecycle covers the entire `await` period.
     let cancellation = CancellationToken::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let mut check = std::pin::pin!(await_sync_then_verify(
         async {
-            // 受控 sync：收到释放信号前一直挂起，模拟不可取消的磁盘调用。
+            // Controlled sync: The process remains suspended until the release signal is received, simulating an uncancelable disk call.
             let _ = gate.await;
             Ok(())
         },
         &cancellation,
         deadline,
     ));
-    // 先驱动到 Pending：复核入口确实在等待 sync，此刻取消发生在完成之前。
+    // First, it is driven to Pending: The review entry is indeed waiting for synchronization. Canceling now occurs before it is completed.
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     assert!(
         matches!(check.as_mut().poll(&mut context), Poll::Pending),
@@ -1752,11 +1837,14 @@ async fn cancellation_arriving_during_sync_is_reported_after_completion() {
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
 }
 
-/// 受控 sync 等待期间 deadline 到期：复核必须在 sync 返回后报告超时。
+/// During the controlled sync wait period, the deadline expires: The review must report a timeout after the sync returns.
 ///
-/// 截止点设在未来、经断言确认未到期后才进入等待，再用真实时钟 sleep 到期并
-/// 释放受控 sync——时序“Pending → deadline 到期 → sync 完成”由此完全确定；
-/// 若收尾缺少截止复核，sync 成功会被错误地当成下载成功。
+/// The deadline is set for the future. Only after it has been confirmed by the assertion as not yet
+/// reached will it enter the waiting state. Then, the real clock will sleep until the deadline
+/// arrives, and the controlled sync will be released. The sequence is “Pending → deadline arrives →
+/// sync completed”. This ensures that everything is properly sequenced. If there is no confirmation
+/// of the deadline during the cleanup process, the successful sync will be mistakenly considered as
+/// a successful download.
 #[tokio::test]
 async fn deadline_expiring_during_sync_is_reported_after_completion() {
     use std::task::Poll;
@@ -1780,7 +1868,7 @@ async fn deadline_expiring_during_sync_is_reported_after_completion() {
         tokio::time::Instant::now() < deadline,
         "deadline must still be in the future when sync starts waiting"
     );
-    // 等到 deadline 真实到期后再释放 sync：过期发生在 sync 等待期间。
+    // Wait until the deadline actually arrives before releasing the sync state: Expiration occurs during the sync waiting period.
     tokio::time::sleep_until(deadline).await;
     release.send(()).expect("release controlled sync");
     let error = check
@@ -1789,7 +1877,7 @@ async fn deadline_expiring_during_sync_is_reported_after_completion() {
     assert_eq!(error.public_code(), PublicErrorCode::Timeout);
 }
 
-/// sync 本身失败时错误原样透传，复核不吞也不改写失败原因。
+/// If the sync itself fails, the error will be passed through as is. The review will not either swallow or rewrite the reason for the failure.
 #[tokio::test]
 async fn sync_failure_is_passed_through_before_any_success() {
     let error = await_sync_then_verify(
@@ -1802,7 +1890,7 @@ async fn sync_failure_is_passed_through_before_any_success() {
     assert_eq!(error.public_code(), PublicErrorCode::Infrastructure);
 }
 
-/// 正常同步且无取消、截止未到时才允许成功；取消与截止同时成立时取消优先。
+/// Normal synchronization, with no cancellation allowed unless it is necessary. Only successful operations will be accepted when the cancellation and deadline conditions are met. In such cases, cancellation takes precedence over other considerations.
 #[tokio::test]
 async fn successful_sync_with_live_token_and_future_deadline_succeeds() {
     await_sync_then_verify(
@@ -1823,10 +1911,12 @@ async fn successful_sync_with_live_token_and_future_deadline_succeeds() {
     );
 }
 
-/// 取消先于副作用：首次路径的独占创建必须在启动前被拦截。
+/// Cancel comes before side effects: The exclusive creation of the first path must be intercepted before it starts.
 ///
-/// 预检在 `CREATE_NEW` 之前；令牌已取消时打开 future 不会被轮询，路径保持
-/// 不存在。删除预检会让空暂存在取消后仍被创建，本用例即回归该缺陷。
+/// The pre-check occurs before `CREATE_NEW`; when the token is canceled, opening the “future” will
+/// not be polled, and the path remains non-existent. Deleting the pre-check will result in an empty
+/// temporary storage that is still created even after the cancelation. This use case reflects this
+/// flaw.
 #[tokio::test]
 async fn cancelled_staging_creation_never_starts() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -1847,13 +1937,16 @@ async fn cancelled_staging_creation_never_starts() {
     );
 }
 
-/// 取消先于副作用：既有前缀不得在收到取消后仍被截断。
+/// Canceling should occur before any side effects: Prefixes cannot be truncated even after a cancelation is issued.
 ///
-/// 打开验证通过后直接调用带守卫的 `set_len`：令牌已取消时预检拦在截断前，
-/// 文件内容必须原样保留。删除守卫会让 body 读取处的取消晚于一次真实截断。
-/// 断言分两步：先用**句柄自身**确认长度未变，再显式 drop 句柄后按路径读
-/// 完整前缀——`share_mode(0)` 的独占句柄存活时 Windows 按名读取会得到
-/// ERROR_SHARING_VIOLATION，测试不能把这一借用冲突误判成生产截断。
+/// After the verification is passed, directly call the guarded `set_len`: When the token is
+/// canceled, a pre-check will occur before truncation. The file content must be retained as it is.
+/// Deleting the guard will cause the cancellation at the body reading point to occur later than a
+/// real truncation. The assertion involves two steps: first, use the **handle itself** to confirm
+/// that the length remains unchanged, then explicitly drop the handle and read the entire
+/// prefix—the exclusive handle of `share_mode(0)`. When Windows reads by name during this process,
+/// it will throw an ERROR_SHARING_VIOLATION error. It’s important not to mistake this borrowing
+/// conflict for a production truncation.
 #[tokio::test]
 async fn cancelled_staging_truncation_never_starts() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -1876,7 +1969,7 @@ async fn cancelled_staging_truncation_never_starts() {
     .await
     .expect_err("pre-cancelled truncation must not start");
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
-    // metadata 走句柄信息查询而非按名打开，独占共享模式下仍可读。
+    // Metadata uses handle information for queries rather than opening files by name. It can still be accessed in exclusive sharing mode.
     assert_eq!(
         file.metadata().await.expect("prefix via handle").len(),
         3,
@@ -1890,7 +1983,7 @@ async fn cancelled_staging_truncation_never_starts() {
     );
 }
 
-/// 截止时间已过：首次路径的创建同样不得启动。
+/// Deadline has passed: The creation of the first path cannot be initiated either.
 #[tokio::test]
 async fn expired_deadline_blocks_staging_creation_before_it_starts() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -1910,12 +2003,14 @@ async fn expired_deadline_blocks_staging_creation_before_it_starts() {
     );
 }
 
-/// 取消在等待创建期间到达：按取消报告，但不伪装成“没有创建过”。
+/// Cancel will be received during the waiting period for creation: Report the cancelation, but do not disguise it as “no creation has occurred”.
 ///
-/// oneshot 门闩把时序固定为“operation 已进入等待 → 取消 → 放行真实打开”：
-/// 后置复核必须把原本成功的打开改报为 Cancelled；同时断言空暂存确实存在，
-/// 诚实呈现 `CREATE_NEW` 这个 OS 副作用已启动、无法原子撤回的边界。实现不得
-/// 按名删除或丢弃仍在运行的 future 来伪装回收。
+/// The oneshot mechanism fixes the timing as follows: "Operation has entered a waiting state →
+/// Cancel → Release and actually open": Post-review must report any successful openings as
+/// Cancelled. At the same time, it should assert that empty temporary storage indeed exists, and
+/// honestly present the fact that `CREATE_NEW` this OS side effect has been activated and cannot be
+/// atomically revoked. It is not allowed to delete or discard running futures in order to pretend
+/// to reclaim them.
 #[tokio::test]
 async fn cancellation_during_staging_creation_is_reported_after_side_effect() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -1959,14 +2054,17 @@ async fn cancellation_during_staging_creation_is_reported_after_side_effect() {
     );
 }
 
-/// 取消在等待截断期间到达：按取消报告，已执行的前缀截断如实保留。
+/// Cancel will be applied during the waiting period for truncation: Reports of cancellation will be honored, and any previously executed prefix truncations will be retained as is.
 ///
-/// 与创建用例对称：`set_len(0)` 在取消之后才放行，后置复核改报 Cancelled；
-/// 文件已被截为空是 OS 副作用，不能原子恢复，也不应按名重建旧前缀。
-/// 时序全部由门闩与一次确定 poll 控制（无 sleep）：Pending 证明放行前截断
-/// 未启动；future 用拥有型 `Pin<Box<_>>` 持有，await 完成时随 future 一起
-/// drop 内部独占句柄，之后才按路径读取——`pin!` 的临时值会活到函数末尾，
-/// 在 `share_mode(0)` 下会让 Windows 按名读取得到 ERROR_SHARING_VIOLATION。
+/// Symmetric to the creation of use cases: `set_len(0)` is only released after cancellation.
+/// Post-processing will result in a "Cancelled" report. If the file is empty, it’s an OS-side issue
+/// that cannot be recovered atomically, nor can the old prefix be reconstructed based on its name.
+/// All timing is controlled by the “latch” and a single “poll” operation (without sleep). “Pending”
+/// indicates that the file is not released yet; it remains unstarted. “Future” is held by the
+/// ownership of `Pin<Box<_>>`, and when awaited, it drops along with the “future”. The internal
+/// exclusive handle is then used to read `pin!`’s temporary value until the end of the function.
+/// Under `share_mode(0)`, Windows will attempt to read the value, resulting in an
+/// ERROR_SHARING_VIOLATION error.
 #[tokio::test]
 async fn cancellation_during_staging_truncation_is_reported_after_side_effect() {
     use std::task::Poll;
@@ -1977,14 +2075,16 @@ async fn cancellation_during_staging_truncation_is_reported_after_side_effect() 
         .await
         .expect("verified existing staging");
     let cancellation = CancellationToken::new();
-    // 本用例只验证取消维度；给足预算，避免慢机器上被超时分支抢先（无 sleep，
-    // 正常路径不会接近该预算）。
+    // This use case only verifies the cancel dimension scenario. Provide sufficient budget to avoid
+    // being preempted by timeout branches on slow machines (without sleep, the normal path will not
+    // approach this budget).
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let (release, gate) = oneshot::channel::<()>();
     let (started_sender, started) = oneshot::channel::<()>();
     let guarded_cancellation = cancellation.clone();
-    // 拥有型 future：内部 `file` 的所有权随 future 一起释放，await 结束即
-    // 关闭独占句柄；不用 `pin!` 以免临时值被延长到函数末尾。
+    // Owned future: The ownership of the internal `file` is released along with the future. The
+    // exclusive handle is closed when the await operation ends. Using `pin!` is not necessary, as
+    // it would prolong the temporary value until the end of the function.
     let mut guarded = Box::pin(async move {
         let operation = async move {
             let _ = started_sender.send(());
@@ -2001,17 +2101,19 @@ async fn cancellation_during_staging_truncation_is_reported_after_side_effect() 
         "truncation must be parked at the gate before it is released"
     );
     started.await.expect("operation must reach its await point");
-    // 门闩尚未释放：上面的 Pending 已证明 `set_len` 未启动；入口长度 3 由
-    // `open_verified_staging` 的 expected_offset 在打开时复核过，这里不再
-    // 按名读取（独占句柄仍被 future 持有）。
+    // The lock is not released yet: The “Pending” status above has proven that `set_len` has not
+    // been initiated. The entry length of 3 has been checked against the expected_offset of
+    // `open_verified_staging` during opening. Therefore, it will not be read by name again (the
+    // exclusive handle is still held by future).
     cancellation.cancel();
     release.send(()).expect("release truncation");
     let error = guarded
         .await
         .expect_err("post-await check must report the cancellation");
     assert_eq!(error.public_code(), PublicErrorCode::Cancelled);
-    // await 消费了拥有型 future，其内部独占句柄已随之 drop；此时按路径读取
-    // 不会与测试自身的句柄冲突，截断这一已发生的副作用如实保留。
+    // The handle used to hold the consumed ownership-based future has been dropped. At this point,
+    // reading the path will not conflict with the handle used to test itself. This side effect that
+    // has already occurred is simply retained as it is.
     assert_eq!(
         std::fs::read(&path).expect("truncated staging").len(),
         0,
@@ -2019,7 +2121,7 @@ async fn cancellation_during_staging_truncation_is_reported_after_side_effect() 
     );
 }
 
-/// 截止时间在等待截断期间到期：按超时报告，截断已发生时不回滚。
+/// The deadline expired during the waiting period for truncation: According to the timeout report, no rollback will occur if the truncation happens.
 #[tokio::test]
 async fn expired_deadline_during_staging_truncation_is_reported_after_side_effect() {
     let root = tempfile::tempdir().expect("temporary root");
@@ -2050,7 +2152,7 @@ async fn expired_deadline_during_staging_truncation_is_reported_after_side_effec
         tokio::time::Instant::now() < deadline,
         "deadline must still be in the future when truncation starts waiting"
     );
-    // 让截止时间在截断等待期间真实到期，再放行真实的 OS 截断。
+    // Let the deadline actually expire during the waiting period, then allow the actual OS termination to occur.
     tokio::time::sleep_until(deadline).await;
     release.send(()).expect("release truncation");
     let error = guarded
@@ -2065,8 +2167,9 @@ async fn expired_deadline_during_staging_truncation_is_reported_after_side_effec
     );
 }
 
-/// 恶意服务器不能把范围声明接不到请求前缀之后：真正发出 Range 后，总量与
-/// 起点任一不符都必须拒绝。
+/// After the malicious server fails to declare that it cannot receive requests with the specified
+/// range, it will still attempt to send the request. However, any request that does not meet the
+/// specified range will be rejected.
 #[tokio::test]
 async fn mismatched_content_range_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2100,11 +2203,13 @@ async fn mismatched_content_range_is_rejected() {
     assert_eq!(std::fs::read(path).unwrap(), b"abc");
 }
 
-/// 合法 206 不必回显 ETag：确实缺失时只要范围校验通过就允许续传。
+/// Legal. 206. No need to display ETag. If it is indeed missing, continuous transmission is allowed as long as the range validation fails.
 ///
-/// 截断 200 建立强 ETag 锚点，第二次真正发出 Range+If-Range 后服务器回 206
-/// 且不带任何 ETag 头——旧实现把缺失 ETag 当不匹配错误终止；最终完整性仍由
-/// 安装器 SHA/size 门禁保证，本用例只证明传输层接受这种合法形态。
+/// Truncate 200 to establish a strong ETag anchor point. After the second request sends a
+/// Range+If-Range header, the server returns a 206 status code without any ETag headers. The old
+/// implementation would terminate the process as an error due to the missing ETag. Ultimately, the
+/// integrity is still guaranteed by the installer's SHA/size and gate control mechanisms. This use
+/// case only demonstrates that the transport layer accepts this legitimate format.
 #[tokio::test]
 async fn resume_206_without_echoed_etag_succeeds() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2121,7 +2226,7 @@ async fn resume_206_without_echoed_etag_succeeds() {
                     .await
                     .expect("first response");
             } else {
-                // 确认续传锚点确实发出，且 206 不回显任何 ETag。
+                // Confirmed that the subsequent transfer of the anchor point was successful. Additionally, the 206 response does not include any ETag information.
                 assert!(request.contains("range: bytes=3-"), "{request}");
                 assert!(request.contains("if-range: \"keep\""), "{request}");
                 stream
@@ -2153,7 +2258,7 @@ async fn resume_206_without_echoed_etag_succeeds() {
     );
 }
 
-/// 206 回显了弱 ETag：有头但不是强值，说明状态可疑，必须保守拒绝。
+/// 206 returned a weak ETag: It has a header, but the value is not strong. This indicates that the status is suspicious, and it’s necessary to reject the request conservatively.
 #[tokio::test]
 async fn resume_206_with_weak_echoed_etag_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2200,10 +2305,10 @@ async fn resume_206_with_weak_echoed_etag_is_rejected() {
     );
 }
 
-/// 206 回显畸形或多个 ETag 值：解析失败说明响应状态可疑，不能当缺失放行。
+/// 206 Invalid response or multiple ETags: Parsing failure indicates suspicious response status. Such cases cannot be allowed to pass without proper handling.
 #[tokio::test]
 async fn resume_206_with_malformed_or_multiple_etags_is_rejected() {
-    // 同一参数化框架跑两种可疑回显：非法引号形态、重复 ETag 头。
+    // Two suspicious output formats were observed using the same parameterization framework: invalid quotation marks and duplicate ETag headers.
     for (label, echo) in [
         ("malformed", "ETag: v1\r\n"),
         ("multiple", "ETag: \"v1\"\r\nETag: \"v1\"\r\n"),
@@ -2235,8 +2340,10 @@ async fn resume_206_with_malformed_or_multiple_etags_is_rejected() {
         let path = root.path().join("download");
         std::fs::write(&path, b"abc").expect("seed partial");
         let (progress, _) = watch::channel(InstallProgress::Preparing);
-        // 直接从有偏移、有强 ETag 锚点的状态起步需要完整两步握手；这里复用
-        // 截断建立锚点的同构流程，让第二次请求真正携带 Range+If-Range。
+        // Starting from a state where there are offsets and strong ETags as anchors requires a
+        // complete two-step handshake process. In this case, we reuse the same mechanism used for
+        // establishing anchors by truncating the request parameters. This ensures that the second
+        // request actually includes both Range and If-Range headers.
         let error = tokio::time::timeout(
             Duration::from_secs(5),
             download(
@@ -2254,7 +2361,7 @@ async fn resume_206_with_malformed_or_multiple_etags_is_rejected() {
         ));
         assert_eq!(error.public_code(), PublicErrorCode::Invalid);
         server.await.expect("server");
-        // 旧前缀不能被可疑响应拼接；首轮截断字节保留。
+        // Old prefixes cannot be concatenated with suspicious responses; the first set of truncated bytes remains intact.
         let prefix = std::fs::read(&path).expect("staging bytes");
         assert!(
             prefix.starts_with(b"abc") && prefix.len() <= 6,
@@ -2263,7 +2370,7 @@ async fn resume_206_with_malformed_or_multiple_etags_is_rejected() {
     }
 }
 
-/// 206 回显了不同的强 ETag：版本已变，拒绝与既有用例同一判别。
+/// 206 displayed different strong ETags: the version has changed, and it is rejected as it conflicts with existing use cases.
 #[tokio::test]
 async fn resume_206_with_explicitly_different_etag_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2310,11 +2417,12 @@ async fn resume_206_with_explicitly_different_etag_is_rejected() {
     );
 }
 
-/// 真正发出 Range 后，206 的区间起点与请求前缀不衔接必须拒绝。
+/// When the “Range” is actually sent out, it is necessary to reject any requests where the starting point of the 206 range does not match the request prefix.
 ///
-/// 样本 `bytes 1-5/6` 的 start 与请求 `bytes=3-` 不符，在前缀匹配处失败；
-/// end=5 并不小于 offset=3，本用例只覆盖起点不衔接分支，终点校验由
-/// `resume_206_with_*` 其余用例分别命中。
+/// The start of use case `bytes 1-5/6` does not match the request `bytes=3-`, resulting in a
+/// failure at the prefix matching stage. End=5 is not less than offset=3. This use case only covers
+/// the starting point and does not connect to any branches. The endpoint validation is handled by
+/// `resume_206_with_*`, while other use cases are validated separately.
 #[tokio::test]
 async fn resume_206_with_mismatched_range_start_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2337,7 +2445,7 @@ async fn resume_206_with_mismatched_range_start_is_rejected() {
                     .expect("first response");
             } else {
                 assert!(request.contains("range: bytes=3-"), "{request}");
-                // 请求从字节 3 续传，响应却声称从字节 1 开始：起点不衔接。
+                // The request continues from byte 3, but the response claims to start from byte 1. The starting points are not consistent.
                 let _ = stream
                     .write_all(
                         b"HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nContent-Range: bytes 1-5/6\r\nConnection: close\r\n\r\ndef",
@@ -2359,9 +2467,12 @@ async fn resume_206_with_mismatched_range_start_is_rejected() {
     .await
     .expect_err("range start disconnected from the confirmed prefix must be rejected");
     assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    // public_message 区分拒绝来源：起点不衔接在前缀匹配处失败，报"范围无效"；
-    // 后续响应长度校验（offset != response_end）也会报 Invalid，但文案是
-    // "响应长度不匹配"，因此固定文案能把头部范围校验与其余 Invalid 路径区分开。
+    // For the public_message case, there is a distinction between rejected requests and those that
+    // fail due to incorrect prefix matching. In such cases, the error message will be “Invalid
+    // range”. Additionally, checks for response length consistency (offset!= response_end) will
+    // also result in an Invalid error. However, since the error message is clear enough, it’s
+    // possible to distinguish between these errors and those caused by other issues. Therefore,
+    // using a fixed error message can help differentiate between these errors more effectively.
     assert_eq!(error.public_message(), "插件续传范围无效");
     server.await.expect("server");
     assert_eq!(
@@ -2377,11 +2488,13 @@ async fn resume_206_with_mismatched_range_start_is_rejected() {
     );
 }
 
-/// 真正发出 Range 后，206 区间终点低于已确认前缀必须拒绝。
+/// After the Range is actually sent out, any end point within the range of 206 should be rejected, as they contain prefixes that have already been confirmed to be invalid.
 ///
-/// 样本 `bytes 3-2/6`：start 与请求衔接，但 end=2 < offset=3，命中
-/// `end < offset` 校验；total=6 与目录一致，不会先被总量检查抢先拒绝。
-/// 请求次数断言把头部范围校验的即时拒绝与 body/传输错误（会重试）区分开。
+/// Sample `bytes 3-2/6`: The start part is connected to the request, but end=2 < offset=3. It
+/// matches `end < offset` validation criteria. Total=6 is consistent with the directory structure,
+/// so it will not be rejected due to excessive quantity checks. The request count assertion
+/// distinguishes between immediate rejections due to header range errors and errors in the
+/// body/transmission (which will be retried).
 #[tokio::test]
 async fn resume_206_with_end_below_confirmed_offset_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2425,8 +2538,10 @@ async fn resume_206_with_end_below_confirmed_offset_is_rejected() {
     .await
     .expect_err("range end below the confirmed prefix must be rejected");
     assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    // end < offset 在头部校验处失败，报"范围不匹配"；删除该校验后空响应会在
-    // 后续长度检查报另一条 Invalid 文案，固定文案因此把两者区分开。
+    // Error occurred during header verification at the <offset> position, resulting in an “Invalid
+    // Range” error message. After removing this verification mechanism, an empty response will be
+    // returned during subsequent length checks, leading to another Invalid error message.
+    // Therefore, the fixed code needs to distinguish between these two situations.
     assert_eq!(error.public_message(), "插件续传范围不匹配");
     server.await.expect("server");
     assert_eq!(
@@ -2442,11 +2557,13 @@ async fn resume_206_with_end_below_confirmed_offset_is_rejected() {
     );
 }
 
-/// 真正发出 Range 后，206 区间终点越过总量边界必须拒绝。
+/// After the Range is actually issued, any end point within the 206 range that exceeds the total limit must be rejected.
 ///
-/// 样本 `bytes 3-6/6`：start 衔接、total=6 与目录一致，但 6 字节资源的合法
-/// 终点最多是 5，`end >= total` 必须拒绝；响应体不再提供任何数据，错误只能
-/// 来自头部校验。请求次数断言同样排除 body/传输错误路径的假绿。
+/// Sample `bytes 3-6/6`: The start boundary is consistent with the total of 6 bytes, which matches
+/// the directory structure. However, the valid end point for 6-byte resources is at most 5 bytes.
+/// `end >= total` must reject such requests. The response body contains no data, and any errors
+/// must originate from the header verification. The request count assertion also excludes false
+/// positives due to errors in the body or transmission process.
 #[tokio::test]
 async fn resume_206_with_end_at_or_beyond_total_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2490,8 +2607,10 @@ async fn resume_206_with_end_at_or_beyond_total_is_rejected() {
     .await
     .expect_err("range end at or beyond the total must be rejected");
     assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    // end >= total 在头部校验处失败，报"范围不匹配"；空响应若无此校验会落到
-    // 后续长度检查的另一条 Invalid 文案，固定文案把两者区分开。
+    // If end >= total is true at the header validation step, it will result in an "range mismatch"
+    // error. In cases where there is no such validation, the issue will be handled during
+    // subsequent length checks, and a separate Invalid message will be generated to distinguish
+    // between these two situations.
     assert_eq!(error.public_message(), "插件续传范围不匹配");
     server.await.expect("server");
     assert_eq!(
@@ -2507,7 +2626,7 @@ async fn resume_206_with_end_at_or_beyond_total_is_rejected() {
     );
 }
 
-/// 真正发出 Range 后，206 声称的总量与目录大小不符必须拒绝。
+/// After the actual range is determined, the total amount claimed by 206 does not match the directory size specified. Therefore, this request must be rejected.
 #[tokio::test]
 async fn resume_206_with_wrong_total_is_rejected() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2525,7 +2644,7 @@ async fn resume_206_with_wrong_total_is_rejected() {
                     .expect("first response");
             } else {
                 assert!(request.contains("range: bytes=3-"), "{request}");
-                // 区间衔接但总量与签名目录不符：另一版本或伪造声明。
+                // The intervals between sections are consistent, but the total amount does not match the information in the signature directory. There seems to be another version of the document, or perhaps the statements are falsified.
                 let _ = stream
                     .write_all(
                         b"HTTP/1.1 206 Partial Content\r\nContent-Length: 7\r\nContent-Range: bytes 3-9/10\r\nConnection: close\r\n\r\ndefghij",
@@ -2547,8 +2666,10 @@ async fn resume_206_with_wrong_total_is_rejected() {
     .await
     .expect_err("total mismatch against the signed size must be rejected");
     assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    // total 不符在头部校验处失败，报"范围不匹配"；删除该校验后截断响应会落到
-    // 后续长度检查的另一条 Invalid 文案，固定文案把两者区分开。
+    // The total value does not match the values at the header verification step, resulting in an
+    // “Invalid Range” error message. After removing this verification step, any response that is
+    // truncated will be flagged as an “Invalid” entry. The fixed format allows for a clear
+    // distinction between these two types of errors.
     assert_eq!(error.public_message(), "插件续传范围不匹配");
     server.await.expect("server");
     assert_eq!(
@@ -2558,10 +2679,12 @@ async fn resume_206_with_wrong_total_is_rejected() {
     );
 }
 
-/// etagc 允许逗号：合法强值 "a,b" 必须作为锚点发送 If-Range 并成功续传。
+/// ETAGC allows commas as part of the value. A valid strong value like “a,b” must be sent as an If-Range request, and the transfer must succeed.
 ///
-/// 若分类误把逗号当非法，此用例会退化为整包重取，第二请求不再携带
-/// If-Range，断言即失败——防止逗号误拒回归。
+/// If the classification mistakenly treats commas as invalid characters, this use case will
+/// degenerate into re-fetching the entire package. The second request will no longer carry an
+/// If-Range parameter, resulting in an assertion failure—this prevents commas from being wrongly
+/// rejected during regression.
 #[tokio::test]
 async fn comma_inside_etag_is_a_valid_strong_anchor() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2578,7 +2701,7 @@ async fn comma_inside_etag_is_a_valid_strong_anchor() {
                     .await
                     .expect("first response");
             } else {
-                // 锚点确实以合法强值形态发出，206 按同值回显。
+                // The anchor point is indeed sent in the form of a valid constant value. The number 206 is displayed as part of this constant value.
                 assert!(request.contains("range: bytes=3-"), "{request}");
                 assert!(request.contains("if-range: \"a,b\""), "{request}");
                 stream
@@ -2610,11 +2733,13 @@ async fn comma_inside_etag_is_a_valid_strong_anchor() {
     );
 }
 
-/// body 以传输错误收尾时，即使已收满声明字节也不能把异常吞成成功。
+/// When the cleanup is completed due to transmission errors, even if all declared bytes have been processed, the exceptions cannot be ignored as if they were successful.
 ///
-/// 用不发送终止块的 chunked 响应让错误确定性出现：已发送的数据正好等于声明
-/// 长度，但缺少终结块（0 长度块），读取端只能得到传输错误或 deadline 超时，
-/// 不可能在流正常结束上误判成功。
+/// Using a chunked response without sending the termination block can lead to error certainty: The
+/// data that has been sent is exactly equal to the declared length, but there is a missing
+/// termination block (a block of length 0). As a result, the receiver can only detect transmission
+/// errors or deadline timeouts. It is impossible to correctly determine the normal end of the
+/// stream.
 #[tokio::test]
 async fn body_error_at_full_size_is_a_failure_not_success() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2622,8 +2747,9 @@ async fn body_error_at_full_size_is_a_failure_not_success() {
     let server = tokio::spawn(async move {
         let mut stream = listener.accept().await.expect("accept").0;
         read_request_head(&mut stream).await;
-        // 声明“再读 6 字节就完”的 chunked 帧，但永远不发送 0 长度终止块；
-        // 6 个数据字节与目录大小一致，可成功落满暂存。
+        // It indicates a chunked frame with 6 bytes remaining to be read, but no termination block
+        // of length 0 is sent. The 6 data bytes match the directory size, allowing for successful
+        // storage of all data in memory.
         stream
             .write_all(
                 b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: keep-alive\r\n\r\n6\r\nabcdef\r\n",
@@ -2631,18 +2757,21 @@ async fn body_error_at_full_size_is_a_failure_not_success() {
             .await
             .expect("chunked body without terminator");
         stream.flush().await.expect("flush");
-        // 保持连接打开：客户端要么在等待终止块时撞上注入的 deadline，要么因
-        // 连接被外部关闭得到传输错误；两种路径都必须失败而非成功。
+        // Keep the connection open: The client will either encounter a timeout when trying to
+        // terminate the process, or receive a transmission error due to the connection being closed
+        // by external factors. Both scenarios must lead to failure, not success.
         let mut pending = [0u8; 1];
         let _ = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut pending)).await;
     });
     let root = tempfile::tempdir().expect("temporary root");
     let path = root.path().join("download");
     let (progress, _) = watch::channel(InstallProgress::Preparing);
-    // 注入 deadline 验证超时路径，不等待真实下载预算；5 秒是慢 runner 的
-    // 环境余量（macOS CI 上客户端可能在 800ms 内还没发完请求头就断开，
-    // 服务端会因此看不到完整请求）。服务端不发终止块，deadline 仍必然在
-    // body 读取阶段到期，断言内容不变；外层窗口相应留出 5 秒收尾余量。
+    // Inject a timeout path for the deadline verification, without waiting for the actual download
+    // budget to complete. A 5-second delay is the remaining time for the slow runner environment
+    // (on macOS CI, the client may disconnect before the request headers are fully sent, causing
+    // the server to miss the entire request). The server does not send a termination block, but the
+    // deadline will still expire during the body reading phase. The assertion remains unchanged.
+    // The outer window also reserves a 5-second cleanup period.
     let error = tokio::time::timeout(
         Duration::from_secs(10),
         download_until(
@@ -2669,7 +2798,7 @@ async fn body_error_at_full_size_is_a_failure_not_success() {
     );
 }
 
-/// 重试次数用尽后必须返回失败，且服务器只收到四次请求，不能无限续传。
+/// Once the number of retries reaches zero, a failure must be reported. Additionally, the server can only handle up to four requests at a time; further retries are not allowed.
 #[tokio::test]
 async fn exhausted_attempts_return_failure_after_four_requests() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
@@ -2683,8 +2812,10 @@ async fn exhausted_attempts_return_failure_after_four_requests() {
             };
             counter.fetch_add(1, Ordering::SeqCst);
             read_request_head(&mut stream).await;
-            // 每次都在声明长度前断开，让客户端只能通过续传继续；无 ETag 时每次
-            // 都是整包重取，请求次数仍是四次。
+            // Every time, the connection is terminated before the declaration of the length,
+            // allowing the client to continue only through further uploads. When ETag is not
+            // available, the entire package needs to be re-downloaded each time. The total number
+            // of requests remains four.
             stream
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc")
                 .await

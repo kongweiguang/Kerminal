@@ -1,4 +1,4 @@
-//! 按通道帧、文件 I/O 回执和拖放输入的顺序驱动剪贴板。
+//! The clipboard is driven in the order of channel frames, file I/O receipts, and drag-and-drop inputs.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use crate::connections::rdp_embedded::{
     worker_clipboard_files::ClipboardFileManager, worker_clipboard_io::report,
 };
 
-/// 文件失败只上报状态；网络编码和写入仍沿用会话原有错误分类。
+/// File failures are only reported in terms of their status; network encoding and writing still follow the same error classification used for sessions.
 pub(super) async fn process(
     connection: &mut ActiveConnection,
     translator: &mut RdpInputTranslator,

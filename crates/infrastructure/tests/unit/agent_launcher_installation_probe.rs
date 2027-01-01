@@ -1,4 +1,4 @@
-//! PATH 探测只确认固定 CLI 文件存在，且整个过程不会执行命令。
+//! PATH probing only confirms the fixed CLI file exists and never executes any command.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::executable_on_path;
 
-/// 覆盖 Unix 命令名和 Windows PATHEXT 分支，避免 UI 把目录项误报为安装状态。
+/// Covers Unix command names and Windows PATHEXT branches so the UI never misreports directory entries as installation state.
 #[test]
 fn checks_path_file_names_without_running_the_command() {
     let directory = tempdir().expect("temporary PATH directory");
@@ -46,7 +46,7 @@ fn checks_path_file_names_without_running_the_command() {
     );
 }
 
-/// 取消信号必须在访问 PATH 目录之前收敛，不让已失效刷新提交过期状态。
+/// Cancellation must settle before PATH directories are touched, so a stale refresh cannot commit outdated state.
 #[test]
 fn honors_cancellation_before_scanning_path() {
     let cancellation = CancellationToken::new();

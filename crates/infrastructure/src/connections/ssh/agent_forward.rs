@@ -1,4 +1,4 @@
-//! SSH Agent channel 的有界准入、PTY 授权和连接级回收。
+//! Bounded admission, PTY authorization, and connection-level reclamation for SSH Agent channels.
 //!
 //! @author kongweiguang
 
@@ -24,11 +24,11 @@ const AGENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 const WINDOWS_ERROR_PIPE_BUSY: i32 = 231;
 
-/// 把平台连接过程与字节桥接分开，便于在不接触真实系统 Agent 时验证同一协议路径。
+/// Separates the platform connection step from byte bridging so the same protocol path can be verified without touching a real system Agent.
 type AgentConnectFuture = Pin<Box<dyn Future<Output = io::Result<Box<dyn AsyncDuplex>>> + Send>>;
 type AgentConnector = dyn Fn() -> AgentConnectFuture + Send + Sync;
 
-/// 每个 SSH peer 的转发准入和任务 owner；所有入站、授权与关闭共用一把锁。
+/// Per-SSH-peer forwarding admission and task owner; all inbound, authorization, and close operations share a single lock.
 pub(super) struct AgentForward {
     enabled: bool,
     state: Mutex<AgentState>,
@@ -46,14 +46,14 @@ struct AgentState {
     retired: Vec<Arc<AgentEpoch>>,
 }
 
-/// SSH 入站 Agent channel 不携带来源 PTY；每次撤销授权时退役当前批次以保守隔离。
+/// Inbound SSH Agent channels carry no originating PTY; each revocation retires the current batch for conservative isolation.
 struct AgentEpoch {
     cancel: CancellationToken,
     tasks: TaskTracker,
 }
 
 impl AgentEpoch {
-    /// 子 token 让连接关闭覆盖所有批次，单个批次关闭不取消同连接的后续 PTY。
+    /// Child tokens let connection close cover all batches, while closing one batch does not cancel later PTYs on the same connection.
     fn new(parent: &CancellationToken) -> Arc<Self> {
         Arc::new(Self {
             cancel: parent.child_token(),
@@ -61,21 +61,21 @@ impl AgentEpoch {
         })
     }
 
-    /// 先阻止新任务登记，再取消已有字节桥接；调用者须在 owner 锁内执行。
+    /// Blocks new task registration first, then cancels existing byte bridges; callers must run this inside the owner lock.
     fn retire(&self) {
         self.cancel.cancel();
         self.tasks.close();
     }
 }
 
-/// 授权跟随单个 PTY 的控制器和读泵；失败或 Drop 时同步撤销，关闭可重复等待。
+/// The authorization follows a single PTY's controller and read pump; revoked synchronously on failure or Drop, close may be awaited repeatedly.
 pub(in crate::connections) struct AgentGrant {
     owner: Arc<AgentForward>,
     retired: Mutex<Option<Vec<Arc<AgentEpoch>>>>,
 }
 
 impl AgentGrant {
-    /// 原子撤销一次授权，并保存本次需确认回收的批次供超时后重试。
+    /// Atomically revokes one authorization and saves the batch that must be confirmed reclaimed, for retry after timeout.
     pub(in crate::connections) fn revoke(&self) {
         let mut retired = self
             .retired
@@ -86,7 +86,7 @@ impl AgentGrant {
         }
     }
 
-    /// 共享调用方的绝对期限；任何仍未结束的批次都不能伪装为关闭成功。
+    /// Shares the caller's absolute deadline; any batch not yet finished must not masquerade as a successful close.
     pub(in crate::connections) async fn close_until(
         &self,
         deadline: tokio::time::Instant,
@@ -108,19 +108,19 @@ impl AgentGrant {
 }
 
 impl Drop for AgentGrant {
-    /// 无法异步等待的 Drop 也先撤销准入；连接级跟踪器继续保留尚未结束的任务。
+    /// Even a Drop that cannot be awaited revokes admission first; the connection-level tracker keeps unfinished tasks.
     fn drop(&mut self) {
         self.revoke();
     }
 }
 
 impl AgentForward {
-    /// 使用系统 Agent 连接器，调用方必须显式启用后才能创建授权。
+    /// Uses the system Agent connector; callers must explicitly enable it before creating authorizations.
     pub(super) fn new(enabled: bool) -> Arc<Self> {
         Self::with_connector(enabled, Arc::new(system_agent_connector))
     }
 
-    /// 连接器属于当前 peer，不共享全局环境或测试状态；所有字节传输仍复用同一 owner。
+    /// The connector belongs to the current peer and shares no global environment or test state; all byte transfers still reuse the same owner.
     fn with_connector(enabled: bool, connector: Arc<AgentConnector>) -> Arc<Self> {
         Arc::new(Self {
             enabled,
@@ -132,7 +132,7 @@ impl AgentForward {
         })
     }
 
-    /// 服务端确认请求后创建 PTY 授权；相同连接可有多个独立 PTY。
+    /// Creates a PTY authorization after the server confirms the request; one connection may host multiple independent PTYs.
     pub(super) fn arm(self: &Arc<Self>) -> Option<Arc<AgentGrant>> {
         let mut state = self
             .state
@@ -151,7 +151,7 @@ impl AgentForward {
         }))
     }
 
-    /// 撤销一个 PTY 时退役全部当前桥接；无法识别来源的协议通道不能留给其他 PTY。
+    /// Revoking one PTY retires all current bridges; protocol channels whose origin cannot be identified must not be left for other PTYs.
     fn revoke(&self) -> Vec<Arc<AgentEpoch>> {
         let mut state = self
             .state
@@ -169,7 +169,7 @@ impl AgentForward {
         state.retired.clone()
     }
 
-    /// 在同一临界区登记任务与批次，避免关闭恰好越过尚未登记的转发任务。
+    /// Registers the task and its batch in the same critical section, so a close cannot slip past a not-yet-registered forwarding task.
     pub(super) fn accept(&self, channel: Channel<Msg>, reply: ChannelOpenHandle) {
         let state = self
             .state
@@ -221,7 +221,7 @@ impl AgentForward {
         }));
     }
 
-    /// 连接结束同步停止所有批次；实际任务仍由同一跟踪器保留到显式等待完成。
+    /// Connection end synchronously stops all batches; the actual tasks remain in the same tracker until explicitly awaited.
     pub(super) fn cancel(&self) {
         let mut state = self
             .state
@@ -235,7 +235,7 @@ impl AgentForward {
         self.tasks.close();
     }
 
-    /// 只有连接上的全部桥接任务完成后，才允许 lease 报告已关闭。
+    /// The lease may only report closed once all bridge tasks on the connection have completed.
     pub(super) async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.cancel();
         tokio::time::timeout_at(deadline, self.tasks.wait())
@@ -244,7 +244,7 @@ impl AgentForward {
     }
 }
 
-/// 平台连接器只传递字节流，不记录密钥材料，也不在系统 Agent 不可用时切换目标。
+/// The platform connector only passes byte streams, never records key material, and never switches targets when the system Agent is unavailable.
 fn system_agent_connector() -> AgentConnectFuture {
     Box::pin(async {
         connect_system_agent()
@@ -253,7 +253,7 @@ fn system_agent_connector() -> AgentConnectFuture {
     })
 }
 
-/// 固定每方向缓冲上限，并让取消立即结束两个方向的 I/O。
+/// Fixed per-direction buffer bound; cancellation immediately ends I/O in both directions.
 async fn bridge<A, B>(remote: &mut A, agent: &mut B, cancel: &CancellationToken)
 where
     A: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -273,13 +273,13 @@ where
 #[path = "../../../tests/unit/ssh_agent_forward_lifecycle.rs"]
 mod tests;
 
-/// Windows 使用 OpenSSH 标准命名管道，不读取或记录 Agent 协议正文。
+/// On Windows uses the OpenSSH standard named pipe, never reading or recording Agent protocol payloads.
 #[cfg(windows)]
 async fn connect_system_agent() -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
     connect_named_agent(r"\\.\pipe\openssh-ssh-agent").await
 }
 
-/// 繁忙管道短暂重试，外层连接期限与取消信号共同限制等待时间。
+/// Briefly retries a busy pipe; the outer connection deadline and cancellation signal jointly bound the wait.
 #[cfg(windows)]
 async fn connect_named_agent(
     path: &str,
@@ -295,7 +295,7 @@ async fn connect_named_agent(
     }
 }
 
-/// Unix 只连接系统提供的 SSH_AUTH_SOCK，未配置或失效均拒绝该通道。
+/// On Unix only connects to the system-provided SSH_AUTH_SOCK; unconfigured or invalid sockets reject the channel.
 #[cfg(unix)]
 async fn connect_system_agent() -> io::Result<tokio::net::UnixStream> {
     let path = std::env::var_os("SSH_AUTH_SOCK")

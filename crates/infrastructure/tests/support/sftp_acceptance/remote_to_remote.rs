@@ -1,4 +1,4 @@
-//! 双远端 SFTP 传输与两跳连接验收，不把同机 fixture 误当成同 endpoint 优化。
+//! Acceptance of dual-remote SFTP transfer and two-hop connections, without mistaking the same-host fixture for a same-endpoint optimization.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use super::{
     AcceptanceResult, SftpAcceptanceFixture, remote_child, request, require, run_transfer,
 };
 
-/// 在不同 HostId 和独立随机目录间双向复制文件与目录，并从两端回读以验证来源未受损。
+/// Copies files and directories in both directions between distinct HostIds and independent random directories, reading back from both ends to verify the source is intact.
 ///
 /// @author kongweiguang
 pub(super) async fn exercise_remote_to_remote(fixture: &SftpAcceptanceFixture) -> AcceptanceResult {
@@ -313,7 +313,7 @@ pub(super) async fn exercise_remote_to_remote(fixture: &SftpAcceptanceFixture) -
     Ok(())
 }
 
-/// 从 fixture 自有 endpoint 中提取 POSIX 路径，防止测试拼接未校验的远端路径。
+/// Extracts POSIX paths from the fixture-owned endpoint, preventing tests from concatenating unvalidated remote paths.
 ///
 /// @author kongweiguang
 fn endpoint_path(
@@ -325,8 +325,8 @@ fn endpoint_path(
     }
 }
 
-/// 在指定 HostId 与已隔离目录下创建文本文件，保持 remote source/target 分别可检查。
-/// 写入回执只需确认成功，具体 revision 由后续回读断言验证。
+/// Creates text files under the given HostId and isolated directory, keeping remote source and target separately inspectable.
+/// The write receipt only needs to confirm success; the exact revision is verified by later read-back assertions.
 ///
 /// @author kongweiguang
 async fn write_remote_text(
@@ -350,7 +350,7 @@ async fn write_remote_text(
     Ok(())
 }
 
-/// 读取小型 UTF-8 远端文件并拒绝截断或二进制预览。
+/// Reads small UTF-8 remote files and rejects truncated or binary previews.
 ///
 /// @author kongweiguang
 async fn read_remote_text(

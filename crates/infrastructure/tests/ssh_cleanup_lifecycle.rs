@@ -1,4 +1,4 @@
-//! 验证 SSH lease 最后释放、channel clone 与可重试服务 shutdown 的资源归属。
+//! Verify the ownership of resources involved in the final release of the SSH lease, channel cloning, and retryable service shutdowns.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use support::ssh_harness::{
     connection_service,
 };
 
-/// 构造只指向 loopback fixture 的密码认证 profile，并在独立内存仓储中预先信任其 host key。
+/// This mechanism creates a password authentication profile that points to a loopback fixture. The host key associated with this fixture is pre-confirmed in a separate memory repository.
 fn test_service(
     server: &SshServerFixture,
 ) -> (
@@ -61,7 +61,7 @@ fn test_service(
     )
 }
 
-/// 删除最终 lease 后，Russh handle 必须留在 service owner 内直到真实 join 完成。
+/// After the final lease is deleted, the Russh handle must remain within the service owner until the actual joining process is complete.
 #[tokio::test]
 async fn final_lease_drop_is_drained_by_service_shutdown() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -87,7 +87,7 @@ async fn final_lease_drop_is_drained_by_service_shutdown() {
     server.shutdown().await;
 }
 
-/// 父 lease 值被丢弃后，channel clone 仍持有共享 peer 生命周期。
+/// After the parent lease value is discarded, the channel clone still retains ownership of the shared peer’s lifecycle.
 #[tokio::test]
 async fn sftp_channel_clone_delays_last_drop_cleanup_until_channel_release() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -124,7 +124,7 @@ async fn sftp_channel_clone_delays_last_drop_cleanup_until_channel_release() {
     server.shutdown().await;
 }
 
-/// 已显式 join 的连接在 lease 最后 Drop 时不再进入 pending cleanup。
+/// Connections that have been explicitly joined will no longer be listed under the “Pending Cleanup” category when leases are terminated.
 #[tokio::test]
 async fn explicit_close_does_not_register_completed_session_on_drop() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -153,7 +153,7 @@ async fn explicit_close_does_not_register_completed_session_on_drop() {
     server.shutdown().await;
 }
 
-/// shutdown 到期后仍保留 pending owner，下一次更晚的同一服务 shutdown 可以继续 join。
+/// Even after the shutdown period expires, if a service still has pending owners, it can continue to join the service during a later shutdown.
 #[tokio::test]
 async fn expired_shutdown_keeps_cleanup_owner_for_retry() {
     let server = SshServerFixture::spawn(SshServerOptions::default())
@@ -194,7 +194,7 @@ async fn expired_shutdown_keeps_cleanup_owner_for_retry() {
     server.shutdown().await;
 }
 
-/// 取消中的 SSH 握手在运行期必须及时回收，不能持续堆积 pending_handshakes 耗尽 256 路由配额。
+/// The SSH handshake that is in the cancel state must be reclaimed in a timely manner during operation. The pending handshakes cannot continue to accumulate, otherwise the 256 routing quota will be exhausted.
 ///
 /// @author kongweiguang
 #[tokio::test]

@@ -1,8 +1,10 @@
-//! 本机同步敏感凭据存取：优先系统钥匙串（`keyring`），不可用时自动降级为受保护加密文件。
+//! Synchronized access to sensitive credentials on this device: Priority is given to using the system keychain (`keyring`). If this fails, a protected encrypted file will be used instead.
 //!
-//! WebDAV 密码、S3 Secret Access Key 与同步口令绝不写入普通 `sync/config.toml` 或日志；
-//! 降级文件 `secrets/sync-secrets.enc` 使用本机 Vault 主密钥执行 XChaCha20-Poly1305 加密，
-//! 并施加与 `vault-key.toml` 相同的仅限当前用户权限（Unix 0600 / Windows SID DACL）。
+//! The WebDAV password, S3 Secret Access Key, and synchronization credentials are never stored in
+//! the regular `sync/config.toml` or log files. The `secrets/sync-secrets.enc` file is encrypted
+//! using XChaCha20-Poly1305 encryption with the local Vault master key. Additionally, it implements
+//! the same access control mechanisms as `vault-key.toml`—only allowing access from the current
+//! user, with Unix 0600 permissions or Windows SID DACL restrictions.
 //!
 //! @author kongweiguang
 
@@ -30,7 +32,7 @@ const LOCAL_SECRETS_MAGIC: &[u8; 4] = b"KSS1";
 const LOCAL_SECRETS_AAD: &[u8] = b"kerminal-local-sync-secrets-v1";
 const NONCE_BYTES: usize = 24;
 
-/// 保存在本机钥匙串或加密文件中的同步敏感凭据集；禁止实现 `Debug`。
+/// Sensitive credentials stored in the local keychain or encrypted files; `Debug` is not allowed.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StoredSyncSecrets {
@@ -51,7 +53,7 @@ pub(crate) struct StoredSyncSecrets {
     pub s3_secret_access_key: Option<Zeroizing<String>>,
 }
 
-/// 封装本机同步凭据的读取、写入与清理；自动化测试可禁用系统钥匙串避免污染宿主机。
+/// Encapsulate the reading, writing, and cleanup of local synchronization credentials; automated testing can disable the system keychain to avoid contaminating the host.
 #[derive(Clone)]
 pub(crate) struct LocalSyncSecretStore {
     root: PathBuf,
@@ -60,7 +62,7 @@ pub(crate) struct LocalSyncSecretStore {
 }
 
 impl LocalSyncSecretStore {
-    /// 生产默认构造：优先使用系统钥匙串，在无 keyring 的 Linux 桌面/容器自动回退加密文件。
+    /// Default fallback: Prioritize using the system keychain. In Linux desktops/containers without a keychain, automatically fallback to encrypted files.
     pub(crate) fn new(root: PathBuf, vault: VaultStore) -> Self {
         Self {
             root,
@@ -69,7 +71,7 @@ impl LocalSyncSecretStore {
         }
     }
 
-    /// 隔离测试专用构造：仅使用配置根目录内的受保护加密文件，不触碰宿主 OS 钥匙串。
+    /// Isolation test-specific construction: Only uses the protected encrypted files within the configuration root directory, without touching the host OS keychain.
     pub(crate) fn file_only_for_tests(root: PathBuf, vault: VaultStore) -> Self {
         Self {
             root,
@@ -78,7 +80,7 @@ impl LocalSyncSecretStore {
         }
     }
 
-    /// 读取已保存的同步凭据；均不存在时返回 `Ok(None)`。
+    /// Failed to read the saved synchronization credentials. If none of them exist, `Ok(None)` will be returned as the result.
     ///
     /// @author kongweiguang
     pub(crate) fn load(&self) -> AppResult<Option<StoredSyncSecrets>> {
@@ -99,7 +101,7 @@ impl LocalSyncSecretStore {
         self.load_from_encrypted_file()
     }
 
-    /// 保存同步凭据；优先写入系统钥匙串并清除冗余降级文件，若钥匙串不可用则原子写入加密文件。
+    /// Saves synchronization credentials. Prioritizes writing them to the system keychain and removes any redundant or outdated files. If the keychain is unavailable, the credentials are written directly to an encrypted file.
     ///
     /// @author kongweiguang
     pub(crate) fn save(&self, secrets: &StoredSyncSecrets) -> AppResult<()> {
@@ -117,7 +119,7 @@ impl LocalSyncSecretStore {
         self.save_to_encrypted_file(encoded.as_bytes())
     }
 
-    /// 停用并清理本机保存的所有同步凭据（同时清理钥匙串与降级加密文件）。
+    /// Disable and clean up all synchronization credentials stored on this device. This includes cleaning up the key chain as well as any downgrade encryption files that may be present.
     ///
     /// @author kongweiguang
     pub(crate) fn clear(&self) -> AppResult<()> {
@@ -129,7 +131,7 @@ impl LocalSyncSecretStore {
         self.remove_encrypted_file()
     }
 
-    /// 按配置根目录的 SHA-256 前缀区分钥匙串条目，使正式根与测试隔离根互不串号。
+    /// Keychain entries are organized based on the SHA-256 hash value of their root directory. This ensures that the official root directory and the test environment roots are not assigned the same serial numbers.
     fn keyring_entry(&self) -> Result<keyring::Entry, keyring::Error> {
         let account = format!(
             "root-{}",
@@ -216,7 +218,7 @@ impl LocalSyncSecretStore {
                 owner_only_permissions: true,
             },
             |staged| {
-                // 提交前即施加 Unix 0600 / Windows SID DACL，避免密文文件出现短暂过宽权限窗口。
+                // Before submitting the file, apply Unix 0600 permissions or Windows SID DACL restrictions to prevent any temporary excessive permissions issues for the encrypted file.
                 let _ = VaultStore::apply_owner_only_permissions(staged);
             },
             || match fs::symlink_metadata(&destination) {

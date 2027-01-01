@@ -1,4 +1,4 @@
-//! 工作区文件仓储隔离验证首次创建、revision CAS 与提交前取消。
+//! Isolated workspace file repository tests for first creation, revision CAS, and pre-commit cancellation.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 struct TemporaryRoot(PathBuf);
 
 impl TemporaryRoot {
-    /// 每个测试独占带随机 ID 的临时目录，避免触碰用户的 `~/.kerminal`。
+    /// Each test owns a randomly identified temporary directory, never touching the user's `~/.kerminal`.
     fn new() -> Self {
         let path =
             std::env::temp_dir().join(format!("kerminal-workspace-{}", uuid::Uuid::new_v4()));
@@ -28,18 +28,18 @@ impl TemporaryRoot {
 }
 
 impl Drop for TemporaryRoot {
-    /// 测试结束仅删除本 fixture 自己创建的随机目录。
+    /// Cleanup only removes the random directory created by this fixture.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 构造真实仓储 adapter，但将所有文件限制在测试自有临时根。
+/// Builds the real repository adapter while confining all files to the test's own temporary root.
 fn store(root: &TemporaryRoot) -> WorkspaceSessionStore {
     WorkspaceSessionStore::new(StorageCoordinator::new(root.0.clone()), true)
 }
 
-/// 通过 typed snapshot 改动受 CAS 保护的 owned 字段，不直接拼接数据库或 JSON 写路径。
+/// Mutates CAS-protected owned fields through a typed snapshot instead of hand-crafting database or JSON write paths.
 fn with_selected_machine(
     mut document: WorkspaceSessionDocument,
     machine_id: &str,
@@ -52,7 +52,7 @@ fn with_selected_machine(
     document
 }
 
-/// 首次 Missing 保存使用 create-new，读回 revision 与 typed 空/更新 snapshot 保持一致。
+/// The initial Missing save uses create-new, and the read-back revision stays consistent with the typed empty/updated snapshot.
 #[tokio::test]
 async fn missing_revision_creates_and_roundtrips_v3_document() {
     let root = TemporaryRoot::new();
@@ -91,7 +91,7 @@ async fn missing_revision_creates_and_roundtrips_v3_document() {
     );
 }
 
-/// 先提交新 revision 再提交旧 revision，验证冲突且 session 原始字节不变。
+/// Commits a newer revision then an older one, verifying conflict while session bytes stay unchanged.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -152,7 +152,7 @@ async fn stale_revision_conflicts_without_replacing_latest_document() {
     );
 }
 
-/// Missing CAS 在目标文件已经存在时必须拒绝写入，不能退化成无条件替换。
+/// Missing CAS must reject writes when the target file already exists, never degrading into an unconditional replace.
 #[tokio::test]
 async fn missing_revision_never_clobbers_an_existing_session() {
     let root = TemporaryRoot::new();
@@ -193,7 +193,7 @@ async fn missing_revision_never_clobbers_an_existing_session() {
     );
 }
 
-/// 写入提交前取消不创建 session 文件，后续 load 仍精确返回 Missing。
+/// Cancellation before commit creates no session file, and a subsequent load still returns exactly Missing.
 #[tokio::test]
 async fn cancellation_before_save_keeps_session_missing() {
     let root = TemporaryRoot::new();
@@ -216,7 +216,7 @@ async fn cancellation_before_save_keeps_session_missing() {
     );
 }
 
-/// 0.4 运行态只接受 v3；旧版与未来版读取为不支持，保存不能覆盖原文或改动用户副本。
+/// The 0.4 runtime only accepts v3; older and future versions load as unsupported and saves neither overwrite original bytes nor alter user backups.
 #[tokio::test]
 async fn non_v3_versions_are_read_only_and_preserve_user_files() {
     for version in [1_u64, 2, 4] {
@@ -271,7 +271,7 @@ async fn non_v3_versions_are_read_only_and_preserve_user_files() {
     }
 }
 
-/// 无版本号的文件属于无效当前 schema；Missing CAS 也不能把它替换为空 v3 布局。
+/// A file without a version number is invalid for the current schema; even Missing CAS must not replace it with an empty v3 layout.
 #[tokio::test]
 async fn session_without_version_is_invalid_and_never_clobbered() {
     let root = TemporaryRoot::new();

@@ -1,7 +1,8 @@
-//! 用真实 Unix PTY 验证 SSH Zsh/Fish 启动命令的配置、工作目录和退出闭环。
+//! Verify the configuration, working directory, and exit status of the SSH Zsh/Fish startup command using the real Unix PTY.
 //!
-//! 所有 HOME、配置目录、临时目录与 profile 标记均限制在单个 TempDir；终端字节只保留在
-//! 有界内存中，不输出或保存用户 profile、命令回显或实际路径。
+//! All HOME directories, configuration files, temporary directories, and profile information are
+//! stored within a single TempDir. Terminal output is limited to bounded memory space; no user
+//! profiles, command output, or actual paths are displayed or saved.
 //!
 //! @author kongweiguang
 
@@ -32,7 +33,7 @@ const OSC_D_ZERO: &[u8] = b"\x1b]133;D;0\x07";
 const CWD_OK_TOKEN: &str = "KERM_CWD_OK_91F2";
 const CWD_WRONG_TOKEN: &str = "KERM_CWD_WRONG_61D0";
 
-/// 找到 PATH 中真实安装的 shell；缺少该 shell 时由各用例明确报告跳过能力。
+/// Find the actually installed shell in the PATH directory; when this shell is missing, it should be reported by each use case as a skipable issue.
 ///
 /// @author kongweiguang
 fn find_shell(program: &str) -> Option<PathBuf> {
@@ -41,7 +42,7 @@ fn find_shell(program: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// 用安装中的 Zsh 执行生产启动命令，验证 login 配置链与受控 cwd。
+/// Execute the production startup command using Zsh during installation. Verify that the login configuration chain works correctly, as well as the controlled current directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -54,7 +55,7 @@ fn zsh_remote_startup_runs_login_profiles_and_cleans_owned_directory() {
         .unwrap_or_else(|reason| panic!("real Zsh PTY startup failed: {reason}"));
 }
 
-/// 用安装中的 Fish 执行生产启动命令，验证交互 config、init hook 与受控 cwd。
+/// Use the Fish tool in use to execute the production startup commands. Verify that interactive configuration options, initialization hooks, and controlled working directory functions are properly implemented.
 ///
 /// @author kongweiguang
 #[test]
@@ -67,7 +68,7 @@ fn fish_remote_startup_runs_interactive_config_and_cleans_owned_directory() {
         .unwrap_or_else(|reason| panic!("real Fish PTY startup failed: {reason}"));
 }
 
-/// 用隔离且含 URI 保留字符的真实目录验证启动及 OSC7；fixture 不触碰用户文件或配置。
+/// Use a isolated directory that contains URI reserved characters to verify the startup process and OSC7. The fixture does not access user files or configurations.
 ///
 /// @author kongweiguang
 fn run_remote_startup_case(
@@ -170,7 +171,7 @@ fn run_remote_startup_case(
     result
 }
 
-/// 测试独立按 UTF8 字节构造最窄 file URI，避免测试把生产 hook 的未编码输出也当作正确。
+/// The test should be conducted by constructing the narrowest possible file URI using UTF8 bytes. This ensures that the results do not rely on uncoded output from the production hook, thereby avoiding any potential errors in the testing process.
 ///
 /// @author kongweiguang
 fn osc7_directory_marker(path: &str) -> Vec<u8> {
@@ -188,7 +189,7 @@ fn osc7_directory_marker(path: &str) -> Vec<u8> {
     marker.into_bytes()
 }
 
-/// 写入只会被测试子 shell 读取的哨兵配置；HOME 中的 decoy 可发现错误目录回退。
+/// The write operation will only be read by the test sub-shell. The decoy in HOME can detect errors and trigger a fallback.
 ///
 /// @author kongweiguang
 fn write_private_profiles(
@@ -250,7 +251,7 @@ fn write_private_profiles(
     Ok(())
 }
 
-/// 通过不会包含私有路径的固定命令验证 shell 最终位于带空格和单引号的目标目录。
+/// By using a fixed command that does not include private paths, it is ensured that the shell ultimately reaches the target directory, which contains spaces and single quotes.
 ///
 /// @author kongweiguang
 fn cwd_check_command(kind: RemoteShellKind) -> &'static str {
@@ -265,7 +266,7 @@ fn cwd_check_command(kind: RemoteShellKind) -> &'static str {
     }
 }
 
-/// 返回 fixture 自定义且不含私有路径的可见提示符，避免 OSC 到达被误认为 prompt 已呈现。
+/// Return to the custom prompt that is not part of any private paths, thereby avoiding the possibility of OSC mistakenly assuming that the prompt has been displayed.
 ///
 /// @author kongweiguang
 fn fixture_prompt(kind: RemoteShellKind) -> &'static [u8] {
@@ -276,7 +277,7 @@ fn fixture_prompt(kind: RemoteShellKind) -> &'static [u8] {
     }
 }
 
-/// 有界 PTY 所有者同时保存 process-group guard、reader 和原始字节，以便失败时只清理本测试。
+/// Boundless PTY owners can also keep track of process-group guards, readers, and original bytes. This ensures that only the relevant tests are cleaned up in case of failures.
 ///
 /// @author kongweiguang
 struct PtyRun {
@@ -292,14 +293,14 @@ struct PtyRun {
     finished: bool,
 }
 
-/// Reader 线程只向固定容量 channel 发送块或 EOF，不累积完整输出或记录正文。
+/// The Reader thread only sends blocks or EOF to the fixed-capacity channels. It does not accumulate entire outputs or record the entire text.
 enum ReaderEvent {
     Bytes(Vec<u8>),
     Eof,
     Error,
 }
 
-/// 单个真实 PTY 启动要固定的隔离目录；字段各自参与环境注入，保持显式命名而不合并路径。
+/// Each independent real PTY launch requires a fixed isolation directory. The fields involved in the injection process should be named explicitly, without any path merging occurring between them.
 ///
 /// @author kongweiguang
 struct PtyRunPaths<'a> {
@@ -312,8 +313,10 @@ struct PtyRunPaths<'a> {
 }
 
 impl PtyRun {
-    /// 以真实 shell `-c` 执行 production exec 字符串，并从 spawn 起持有 PTY 进程组。
-    /// 隔离目录多且语义独立，聚合为一个上下文，避免启动参数继续膨胀。
+    /// Execute the production exec string using the actual shell `-c`; maintain the PTY process
+    /// group starting from the spawn point. Multiple isolated directories with independent
+    /// semantics are combined into a single context, preventing the startup parameters from
+    /// becoming too large.
     ///
     /// @author kongweiguang
     fn spawn(
@@ -390,7 +393,7 @@ impl PtyRun {
         })
     }
 
-    /// 等待生产 hook 输出首个完整 OSC 133 prompt 周期后再发送用户输入。
+    /// Wait for the production hook to output a complete OSC 133 prompt sequence before sending the user input.
     ///
     /// @author kongweiguang
     fn wait_for_initial_prompt(
@@ -405,7 +408,7 @@ impl PtyRun {
         })
     }
 
-    /// 等待固定 cwd 结果、真实 C/D 命令边界和下一次 A/B prompt 均已输出。
+    /// Waiting for the fixed CWD results, the actual C/D command boundaries, and the next A/B prompt to be displayed.
     ///
     /// @author kongweiguang
     fn wait_for_cwd_command_cycle(&mut self, deadline: Instant) -> Result<(), &'static str> {
@@ -422,7 +425,7 @@ impl PtyRun {
         Ok(())
     }
 
-    /// 写入一条固定测试命令并使用 PTY 的 CR 作为 Enter，避免改动环境内真实 shell 配置。
+    /// Write a fixed test command and use the CR key from PTY as the Enter key input. This prevents any changes to the actual shell configuration within the environment.
     ///
     /// @author kongweiguang
     fn write_line(&mut self, line: &str) -> Result<(), &'static str> {
@@ -437,7 +440,7 @@ impl PtyRun {
             .map_err(|_| "fixed test input could not be sent through the PTY")
     }
 
-    /// 收到完整 child exit 与 reader EOF 后才确认自然退出和尾部字节都已回收。
+    /// Only after receiving complete child exits and a Reader EOF signal can we ensure that both natural exits and trailing bytes have been properly reclaimed.
     ///
     /// @author kongweiguang
     fn finish_natural_exit(&mut self, deadline: Instant) -> Result<(), &'static str> {
@@ -468,7 +471,7 @@ impl PtyRun {
         Ok(())
     }
 
-    /// 等待有界输出 predicate，同时把提前 exit、reader 失败和预算耗尽作为真实失败。
+    /// Wait for a bounded output. Consider premature exits, reader failures, and budget exhaustion as actual failures.
     ///
     /// @author kongweiguang
     fn wait_for(
@@ -496,7 +499,7 @@ impl PtyRun {
         }
     }
 
-    /// 在一个 PTY 总 deadline 内取一块输出；输出上限避免 shell profile 无限刷屏占用内存。
+    /// Extract an output file within the total deadline specified in PTY. The maximum output size should be controlled to prevent the shell profile from consuming too much memory due to excessive output data.
     ///
     /// @author kongweiguang
     fn receive_one(&mut self, deadline: Instant, retain_bytes: bool) -> Result<(), &'static str> {
@@ -524,7 +527,7 @@ impl PtyRun {
         Ok(())
     }
 
-    /// 测试失败时仅终止本 PTY 的进程组，并在有限时间内消费 reader 后释放其句柄。
+    /// When the test fails, only the process group of this PTY is terminated. After consuming the reader within a limited time, the handle of the reader is released.
     ///
     /// @author kongweiguang
     fn abort_owned_process_group(&mut self) {
@@ -571,7 +574,7 @@ impl PtyRun {
                 let _ = reader_thread.join();
             }
         } else {
-            // 进程组已定向终止；若内核 reader 仍未给 EOF，不能无界 join 测试线程。
+            // The process group has been terminated. If the kernel reader still hasn’t reached EOF by then, it’s not possible to perform unbounded join tests on the threads.
             self.reader_thread.take();
         }
         self.finished = true;
@@ -579,7 +582,7 @@ impl PtyRun {
 }
 
 impl Drop for PtyRun {
-    /// 对 panic/早退路径执行同样的有界、仅限本 PTY 进程组的清理。
+    /// Perform similar, bounded cleanup operations on the panic/early-termination paths, but only for this PTY process group.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -589,7 +592,7 @@ impl Drop for PtyRun {
     }
 }
 
-/// 持续读 PTY 并通过有界 channel 交付数据，避免 shell 输出与测试写输入互相阻塞。
+/// Continuously read from the PTY interface and deliver data through a bounded channel. This helps prevent conflicts between shell output and test write operations.
 ///
 /// @author kongweiguang
 fn read_pty(mut reader: Box<dyn Read + Send>, sender: SyncSender<ReaderEvent>) {
@@ -609,7 +612,7 @@ fn read_pty(mut reader: Box<dyn Read + Send>, sender: SyncSender<ReaderEvent>) {
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            // Unix PTY master 在最后一个 slave 关闭后可用 EIO 表示 EOF。
+            // After the last slave closes down, the Unix PTY master becomes available, and EIO signals the end of the connection.
             Err(error) if error.raw_os_error() == Some(libc::EIO) => {
                 let _ = sender.send(ReaderEvent::Eof);
                 return;
@@ -622,7 +625,7 @@ fn read_pty(mut reader: Box<dyn Read + Send>, sender: SyncSender<ReaderEvent>) {
     }
 }
 
-/// 列出本次私有 TMPDIR 中专用前缀的真实 wrapper 目录，不读取其中脚本正文。
+/// List the actual wrapper directories for the private TMPDIR environment. The script text within these directories will not be read.
 ///
 /// @author kongweiguang
 fn wrapper_directories(private_tmp: &Path) -> io::Result<Vec<PathBuf>> {
@@ -637,7 +640,7 @@ fn wrapper_directories(private_tmp: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(directories)
 }
 
-/// 只在所有实际 Profile marker 次数精确匹配且 HOME decoy 未运行时通过。
+/// This condition is only satisfied when all actual occurrences of the Profile marker match precisely, and the HOME decoy is not running at the same time.
 ///
 /// @author kongweiguang
 fn profile_load_counts_match(
@@ -668,14 +671,14 @@ fn profile_load_counts_match(
     }
 }
 
-/// 比较固定 profile 标记的字节数，不把 profile 正文或临时路径写入诊断。
+/// Compare the number of bytes marked as the profile. Do not write the profile text or temporary paths into the diagnostic output.
 ///
 /// @author kongweiguang
 fn marker_file_matches(path: PathBuf, expected_count: usize) -> bool {
     fs::read(path).is_ok_and(|actual| actual == vec![b'x'; expected_count])
 }
 
-/// 验证两个 prompt 周期以及 C→D(0)→A→B 的真实 OSC 顺序。
+/// Verify the true OSC sequence of the two prompt cycles, as well as the sequence C→D(0)→A→B.
 ///
 /// @author kongweiguang
 fn osc_prompt_cycles_are_ordered(output: &[u8]) -> bool {
@@ -693,7 +696,7 @@ fn osc_prompt_cycles_are_ordered(output: &[u8]) -> bool {
         && a[1] < b[1]
 }
 
-/// 确认 cwd 查询命令的真实 shell cycle 与第二次 prompt 均到达。
+/// Confirmed that the cwd query command indeed completes both the initial shell cycle and the second prompt display.
 ///
 /// @author kongweiguang
 fn cwd_command_cycle_is_complete(output: &[u8], success_token: &[u8]) -> bool {
@@ -704,7 +707,7 @@ fn cwd_command_cycle_is_complete(output: &[u8], success_token: &[u8]) -> bool {
         && marker_count(output, OSC_B) >= 2
 }
 
-/// 查找固定 OSC 序列的 byte offsets，以检验事件顺序而不是只做终端正文 contains。
+/// Find the byte offsets of the fixed OSC sequences, in order to verify the sequence of events rather than simply checking if the terminal text matches the expected pattern.
 ///
 /// @author kongweiguang
 fn marker_positions(output: &[u8], marker: &[u8]) -> Vec<usize> {
@@ -718,21 +721,21 @@ fn marker_positions(output: &[u8], marker: &[u8]) -> Vec<usize> {
         .collect()
 }
 
-/// 统计固定协议标记，不解释或记录 shell 输出中的其它控制字节。
+/// Count the number of fixed protocol markers. Do not interpret or record any other control bytes in the shell output.
 ///
 /// @author kongweiguang
 fn marker_count(output: &[u8], marker: &[u8]) -> usize {
     marker_positions(output, marker).len()
 }
 
-/// 匹配固定安全 token；该 helper 不格式化或返回任何 PTY 输出内容。
+/// Matches a fixed security token. This helper function does not perform any formatting or return any PTY output data.
 ///
 /// @author kongweiguang
 fn contains(output: &[u8], token: &[u8]) -> bool {
     !token.is_empty() && output.windows(token.len()).any(|window| window == token)
 }
 
-/// 拒绝 bootstrap 源码标记和连续八进制转义回显，避免只检查 prompt 而漏掉刷屏回归。
+/// Reject the use of bootstrap source code markers and continuous octal escape sequences. This prevents checking only the prompt while missing out on potential regression issues caused by excessive scrolling.
 ///
 /// @author kongweiguang
 fn has_bootstrap_echo(output: &[u8]) -> bool {

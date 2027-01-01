@@ -1,4 +1,4 @@
-//! Git 建议仅查询本地 refs 和 remote 名称，状态参数来自固定候选表。
+//! Git suggestions only query local refs and remote names; status arguments come from a fixed candidate table.
 //!
 //! @author kongweiguang
 
@@ -66,7 +66,7 @@ const REF_COMMANDS: &[&str] = &[
     "switch",
 ];
 
-/// 区分需要实时远端查询的 Git 缓存类别，使外层在建连前即可精确判断是否命中缓存。
+/// Distinguish Git cache categories needing live remote queries, so the outer layer can precisely decide cache hits before connecting.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -75,7 +75,7 @@ pub(super) enum GitRemoteQueryKind {
     Remotes,
 }
 
-/// 返回当前前缀真正需要查询的远端 Git 缓存类别；静态子命令与 status 参数不建立连接。
+/// Return the remote Git cache category the current prefix truly needs; static subcommands and status arguments never establish connections.
 ///
 /// @author kongweiguang
 pub(super) fn required_remote_query_kind(prefix: &ParsedPrefix) -> Option<GitRemoteQueryKind> {
@@ -100,8 +100,8 @@ pub(super) fn required_remote_query_kind(prefix: &ParsedPrefix) -> Option<GitRem
     None
 }
 
-/// Git 前缀只在命令确为 git 时触发固定子命令、status 参数或只读 refs 查询。
-/// 缓存命中时直接复用已缓存结果，不再要求外层先建立新的 SSH 连接。
+/// Git prefixes only trigger fixed subcommands, status arguments or read-only refs queries when the command is really git.
+/// On cache hit, reuse cached results directly, never requiring the outer layer to establish a new SSH connection first.
 ///
 /// @author kongweiguang
 pub(super) async fn suggestions(
@@ -183,7 +183,7 @@ pub(super) async fn suggestions(
     Ok(candidates)
 }
 
-/// 将固定 Git 操作结果缓存 60 秒；先查缓存再依赖 lease，首次 miss 只调用只读 argv。
+/// Cache fixed Git operation results for 60 seconds; check cache before relying on the lease, first miss only invokes read-only argv.
 ///
 /// @author kongweiguang
 async fn git_refs(
@@ -289,7 +289,7 @@ async fn git_refs(
         .await)
 }
 
-/// remote 名称供 fetch/pull/push 的第一参数使用，先查缓存再依赖 lease，不加载凭据或展开远端 URL。
+/// Remote names serve the first argument of fetch/pull/push; check cache before relying on the lease, never loading credentials or expanding remote URLs.
 ///
 /// @author kongweiguang
 async fn git_remotes(
@@ -388,7 +388,7 @@ async fn git_remotes(
         .await)
 }
 
-/// 安全 ASCII Git token 保持旧版裸替换；命令选项前缀不作为引用建议，其他名称走现有转义器。
+/// Safe ASCII Git tokens keep legacy bare substitution; command option prefixes are never quoted as suggestions, other names go through the existing escaper.
 ///
 /// @author kongweiguang
 fn quote_git_reference(reference: &str, _shell: ShellFamily) -> Option<&str> {
@@ -398,8 +398,8 @@ fn quote_git_reference(reference: &str, _shell: ShellFamily) -> Option<&str> {
     Some(reference)
 }
 
-/// 把 refs 中匹配前缀的名称绑定到用户光标位置，同时避免 shell 元字符执行。
-/// 普通 ref 延续旧版裸替换；包含特殊字符的 ref 使用可信 shell 方言引用。
+/// Bind refs names matching the prefix to the user's cursor position while preventing shell metacharacter execution.
+/// Plain refs keep legacy bare substitution; refs with special characters use trusted shell dialect quoting.
 ///
 /// @author kongweiguang
 fn ref_candidates(
@@ -432,7 +432,7 @@ fn ref_candidates(
         .collect()
 }
 
-/// 固定词表只承担常用子命令和 status 参数提示，不执行 git status 或用户输入。
+/// The fixed word list only provides common subcommand and status-argument hints, never executing git status or user input.
 fn static_candidates(
     query: &super::RemoteSuggestionQuery<'_>,
     typed: &str,

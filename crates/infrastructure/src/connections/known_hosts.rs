@@ -1,4 +1,4 @@
-//! OpenSSH known_hosts 持久化适配器，复用应用存储锁与原子替换边界。
+//! The OpenSSH known_hosts persistence adapter utilizes application-side storage locks and atomic replacement mechanisms to ensure stability.
 //!
 //! @author kongweiguang
 
@@ -27,14 +27,14 @@ const MAX_KNOWN_HOSTS_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_STAGED_FILE_ATTEMPTS: usize = 16;
 static STAGING_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
-/// 将 OpenSSH known_hosts 文件绑定到统一用户数据目录；只读模式供沙箱或受限 host 使用。
+/// Bind the OpenSSH known_hosts file to a unified user data directory. The read-only mode is available for use by sandboxes or restricted hosts.
 pub struct KnownHostsStore {
     storage: StorageCoordinator,
     writable: bool,
 }
 
 impl KnownHostsStore {
-    /// 由 composition root 注入共用的存储协调器，known_hosts 固定使用其根目录下的标准文件名。
+    /// The shared storage coordinator is injected through the composition root. The known_hosts file always uses the standard file name located in its root directory.
     pub fn new(storage: StorageCoordinator, writable: bool) -> Self {
         Self { storage, writable }
     }
@@ -42,7 +42,7 @@ impl KnownHostsStore {
 
 #[async_trait]
 impl KnownHostsRepository for KnownHostsStore {
-    /// 在共享存储锁保护下读取并分类 key；russh 负责 OpenSSH 主机名与哈希匹配。
+    /// Keys are read and categorized under the protection of shared storage locks. Russh is responsible for ensuring that the OpenSSH host name matches the generated hash value.
     async fn inspect(
         &self,
         endpoint: &HostEndpoint,
@@ -54,7 +54,7 @@ impl KnownHostsRepository for KnownHostsStore {
         tokio::task::spawn_blocking(move || {
             let _storage_lock = storage.lock().map_err(storage_lock_error)?;
             let path = storage.root().join(KNOWN_HOSTS_FILE);
-            // 分类本身交给 russh 的 matcher，但仍先按共享读取边界拒绝符号链接和超大文件。
+            // The classification task is entrusted to Russh’s matcher. However, symbolic links and extremely large files are still rejected based on the shared read boundary criteria.
             read_known_hosts(&path)?;
             classify_key(&endpoint, &identity, &path)
         })
@@ -64,7 +64,7 @@ impl KnownHostsRepository for KnownHostsStore {
         })?
     }
 
-    /// 严格模式检查撤销标记后再分类；自动信任路径继续保留原有兼容语义。
+    /// After the revocation of markers in the strict mode, classification can be performed again. The automatic trust paths remain compatible with their original semantics.
     async fn inspect_strict(
         &self,
         endpoint: &HostEndpoint,
@@ -86,12 +86,12 @@ impl KnownHostsRepository for KnownHostsStore {
         })?
     }
 
-    /// 自动信任仍沿用允许轮换的原有 upsert 行为。
+    /// Automatic trust still uses the same upsert mechanism that allows for rotation.
     async fn record(&self, endpoint: &HostEndpoint, identity: &HostKeyIdentity) -> AppResult<()> {
         self.record_with_policy(endpoint, identity, false).await
     }
 
-    /// 首次信任与分类在同一存储锁下完成，避免确认期间覆盖另一密钥。
+    /// The process of establishing trust and classification is performed simultaneously within the same storage lock. This ensures that no key data is overwritten during the confirmation phase.
     async fn record_unknown(
         &self,
         endpoint: &HostEndpoint,
@@ -102,8 +102,10 @@ impl KnownHostsRepository for KnownHostsStore {
 }
 
 impl KnownHostsStore {
-    /// 共享 `.storage.lock` 覆盖读取、分类、staging、比较和原子提交；只有同锁的写者被串行化。
-    /// 显式首次信任遇到同算法变化时必须拒绝；非合作进程在最终比较与重命名之间仍可能竞争。
+    /// Serializing `.storage.lock` covers reading, classification, staging, comparison, and atomic
+    /// submission. Only writers that share the same lock are serialized. Explicit trust must be
+    /// refused whenever there are changes to the same algorithm. Non-cooperative processes may
+    /// still compete between final comparison and renaming.
     async fn record_with_policy(
         &self,
         endpoint: &HostEndpoint,
@@ -136,8 +138,9 @@ impl KnownHostsStore {
                             "SSH host key rotation storage is read-only",
                         ));
                     }
-                    // 并发编辑只让本次后台替换失败；调用方记录 warning，
-                    // 连接仍然完成，原 known_hosts 内容保持不变。
+                    // Concurrent editing only results in failures during background replacements.
+                    // The caller will receive a warning message, but the connection will still be
+                    // established, and the contents of the known_hosts file remain unchanged.
                     let updated = replace_known_host_contents(
                         &endpoint,
                         &previous_fingerprint_sha256,
@@ -195,7 +198,7 @@ impl KnownHostsStore {
     }
 }
 
-/// 撤销标记中的同一公钥在严格模式下一律拒绝；哈希主机名无法可靠逆推时保守适用。
+/// The same public key used in the revocation marker will be rejected in strict mode. When it is not possible to reliably reverse the hash of the hostname, this rule should be applied conservatively.
 fn reject_revoked_key(existing: &[u8], identity: &HostKeyIdentity) -> AppResult<()> {
     let text = std::str::from_utf8(existing).map_err(|error| {
         AppError::infrastructure_with_source("SSH known_hosts encoding is invalid", error)
@@ -226,7 +229,7 @@ fn reject_revoked_key(existing: &[u8], identity: &HostKeyIdentity) -> AppResult<
     Ok(())
 }
 
-/// 校验 OpenSSH 公钥文本与独立算法/指纹字段一致，避免上层拼造信任记录。
+/// Verify that the OpenSSH public key text matches the values in the “algorithm/fingerprint” field. This helps prevent any attempts to manipulate the trust records at a higher level.
 fn parse_identity(identity: &HostKeyIdentity) -> AppResult<PublicKey> {
     let key = PublicKey::from_openssh(&identity.public_key_openssh)
         .map_err(|error| AppError::infrastructure_with_source("SSH 主机公钥格式无效", error))?;
@@ -238,11 +241,14 @@ fn parse_identity(identity: &HostKeyIdentity) -> AppResult<PublicKey> {
     Ok(key)
 }
 
-/// 按 endpoint 的已有公钥分类；只有与新 key 同算法的记录才能作为轮换前值。
+/// Categorized by the existing public keys of each endpoint. Only those records that use the same algorithm as the new key can be used as previous values for the rotation process.
 ///
-/// 不同算法（如同时保存的 rsa 与 ed25519）是 OpenSSH 的正常多密钥布局，
-/// 不能把另一算法的 key 误当成“变化”，否则自动记录会删掉仍有效的旧算法记录。
-/// 自动信任沿用历史行为：@revoked 行不参与普通分类；严格模式另行检查撤销记录。
+/// Different algorithms, such as RSA and Ed25519 that are stored simultaneously, are a normal
+/// multi-key layout in OpenSSH. It is not advisable to mistake the keys of another algorithm for
+/// changes. Otherwise, the automatic recording mechanism will delete any records of the still valid
+/// old algorithms. The system automatically trusts historical behaviors: rows marked as @revoked
+/// are not included in regular classifications; revoked records are checked separately in strict
+/// mode.
 fn classify_key(
     endpoint: &HostEndpoint,
     identity: &HostKeyIdentity,
@@ -265,15 +271,17 @@ fn classify_key(
     }
 }
 
-/// 用 russh 的 OpenSSH parser 匹配明文或哈希主机名，避免另建指纹数据库失去旧记录兼容。
+/// Use Russh’s OpenSSH parser to match plaintext or hashed hostnames, thereby avoiding the need to create a separate fingerprint database and maintaining compatibility with existing records.
 fn matching_keys(endpoint: &HostEndpoint, path: &Path) -> AppResult<Vec<PublicKey>> {
     known_hosts::known_host_keys_path(&endpoint.host, endpoint.port, path)
         .map(|records| records.into_iter().map(|(_, key)| key).collect())
         .map_err(|error| AppError::infrastructure_with_source("SSH known_hosts 解析失败", error))
 }
 
-/// russh 解析器跳过 `#` 注释时不递增行号，直接用它删行会在注释后错位。
-/// 在同一份读取字节上重建“parser 行号 → 真实行号”，只跳过注释行且保留真实行号。
+/// The Russh parser skips `#` comments without incrementing the line numbers. If lines are deleted
+/// using this mechanism, the line numbers will become incorrect after the comments are removed.
+/// It’s necessary to reassign the “parser-generated line numbers” to the actual line numbers, while
+/// still keeping the comments intact.
 fn real_line_numbers(text: &str) -> Vec<usize> {
     text.split_inclusive('\n')
         .enumerate()
@@ -282,7 +290,7 @@ fn real_line_numbers(text: &str) -> Vec<usize> {
         .collect()
 }
 
-/// 构造与旧 Kerminal 一致的 host 或 `[host]:port` 字段，并拒绝会变成多列的地址。
+/// Create a host field that matches the structure of the old Kerminal system, or use the `[host]:port` field. Addresses that cannot be processed should be rejected.
 fn host_pattern(endpoint: &HostEndpoint) -> AppResult<String> {
     if endpoint.host.trim().is_empty()
         || endpoint.host.chars().any(|character| {
@@ -298,7 +306,7 @@ fn host_pattern(endpoint: &HostEndpoint) -> AppResult<String> {
     }
 }
 
-/// 只为 Unknown 写入完整的 OpenSSH 公钥行，不保存 fingerprint-only 的无效条目。
+/// Only the complete OpenSSH public key entry for the “Unknown” users is written to the file. Ineffective entries that only contain the fingerprint are not saved.
 fn append_known_host(
     endpoint: &HostEndpoint,
     identity: &HostKeyIdentity,
@@ -324,10 +332,11 @@ fn append_known_host(
     Ok(output)
 }
 
-/// 替换当前 endpoint 上所有与新 key 同算法的旧记录，并保留其它算法和其它主机行。
+/// Replace all old records on the current endpoint that use the same algorithm as the new key. Other algorithms and records from other hosts will remain intact.
 ///
-/// 只删除同算法旧行：OpenSSH 允许同一 endpoint 同时保存不同算法的 key，
-/// 轮换 ed25519 时删除 rsa 会让仍有效的备选算法失效。
+/// Only keys that use the same algorithm as the old one will be deleted. OpenSSH allows multiple
+/// algorithms to be stored for the same endpoint. Deleting rsa when ed25519 is used ensures that
+/// any remaining valid alternative algorithms are also removed.
 fn replace_known_host_contents(
     endpoint: &HostEndpoint,
     expected_previous_fingerprint_sha256: &str,
@@ -364,7 +373,7 @@ fn replace_known_host_contents(
         {
             expected_previous_matched = true;
         }
-        // parser 行号从 1 开始并跳过注释；映射回真实行号后才能删除正确记录。
+        // The parser uses line numbers starting from 1, and ignores any comments within the lines. The correct record can only be deleted after the line numbers are mapped back to their actual values.
         let real_line = parser_lines
             .get(parser_line.saturating_sub(1))
             .copied()
@@ -413,7 +422,7 @@ fn replace_known_host_contents(
     }
 }
 
-/// hashed endpoint 只能删整条哈希记录；明文逗号列表则仅移除当前精确 host:port。
+/// The “hashed endpoint” option can only delete entire hash records. For the plain-text comma-separated list, only the specific host:port combination will be removed.
 fn remove_endpoint_from_known_host_line(
     line: &str,
     endpoint_pattern: &str,
@@ -451,7 +460,7 @@ fn remove_endpoint_from_known_host_line(
     }
 }
 
-/// 提交前回读 staging 文件，确认新 key 可匹配且旧指纹已从该 endpoint 移除。
+/// Read-back the staging file before submission to ensure that the new key matches and the old fingerprint has been removed from that endpoint.
 fn validate_replaced_host_key(
     endpoint: &HostEndpoint,
     previous_fingerprint: &str,
@@ -476,10 +485,12 @@ fn validate_replaced_host_key(
     }
 }
 
-/// 在发布 staging 前复核完整原文件，拒绝覆盖 stage 期间可见的外部编辑。
+/// Before releasing the staging version, ensure that all original files are reviewed carefully. Any external edits made during the staging phase must be avoided.
 ///
-/// 同一 `.storage.lock` 的进程由 `StorageCoordinator` 串行化；提交器没有跨进程原子 CAS，
-/// 因此该检查只能缩小非合作写者在检查后、rename 前修改文件的竞态窗口。
+/// The process with the same `.storage.lock` is serialized by `StorageCoordinator`; the committer
+/// does not have a cross-process atomic CAS operation, so this check can only reduce the race
+/// condition window in which non-cooperative writers modify the file after the check and before the
+/// rename operation.
 fn commit_staged_known_hosts_replacement(
     target: &Path,
     staging_path: &Path,
@@ -507,7 +518,7 @@ fn commit_staged_known_hosts_replacement(
     Ok(())
 }
 
-/// 通过同目录 create_new staging 保证原文件保持完整，最终 rename 由共享原子提交器负责。
+/// By using the `create_new staging` command in the same directory, the original files are kept intact. The final renaming process is handled by the shared atomic committer.
 fn write_staging_file(destination: &Path, contents: &[u8]) -> AppResult<PathBuf> {
     let parent = destination
         .parent()
@@ -553,7 +564,7 @@ fn write_staging_file(destination: &Path, contents: &[u8]) -> AppResult<PathBuf>
     Err(AppError::conflict("SSH known_hosts staging name collision"))
 }
 
-/// 在提交器报告未知结果时回读目标；字节完全匹配才把操作视为已完成。
+/// Read-back the target when the submitter reports an unknown result; the operation is considered complete only if the bytes match exactly.
 fn resolve_commit_error(target: &Path, expected: &[u8], error: AtomicCommitError) -> AppResult<()> {
     match error {
         AtomicCommitError::NotCommitted(error) => Err(AppError::infrastructure_with_source(
@@ -573,7 +584,7 @@ fn resolve_commit_error(target: &Path, expected: &[u8], error: AtomicCommitError
     }
 }
 
-/// 检查文件类型和 4 MiB 上限后有界读取，拒绝把损坏或异常文件当成空信任库。
+/// After checking the file type and ensuring that the maximum size is 4 MiB, we can proceed with bounded read operations. However, damaged or abnormal files will not be accepted as valid trust libraries.
 fn read_known_hosts(path: &Path) -> AppResult<Vec<u8>> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -608,7 +619,7 @@ fn read_known_hosts(path: &Path) -> AppResult<Vec<u8>> {
     Ok(content)
 }
 
-/// 仅返回固定存储错误上下文；锁路径和系统错误不进入公开消息。
+/// Only the context of fixed storage errors is returned; lock paths and system errors are not included in the publicly available information.
 fn storage_lock_error(error: StorageLockError) -> AppError {
     AppError::infrastructure_with_source("SSH known_hosts storage lock failed", error)
 }

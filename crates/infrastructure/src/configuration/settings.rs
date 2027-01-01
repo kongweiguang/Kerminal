@@ -1,4 +1,4 @@
-//! settings.toml 的磁盘 DTO、解码与保留式 patch。
+//! Disk DTO, decoding, and retention-based patches for settings.toml file.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use kerminal_application::{AppError, AppResult};
 
 mod patch;
 
-/// 磁盘 DTO 固定旧版 appearance 嵌套结构，避免应用投影改变文件 schema。
+/// The disk DTO retains the nested structure from older versions, thereby preventing changes to the file schema caused by application projections.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct SettingsDocument {
@@ -27,9 +27,9 @@ struct SettingsDocument {
     desktop_notifications: DesktopNotificationSettings,
     external_launch: ExternalLaunchSettings,
     mcp: kerminal_application::preferences::settings::McpSettings,
-    /// 顶层 camelCase 键 `autoCheckUpdates`；缺省启用后台静默检查更新。
+    /// Top-level CamelCase key: `autoCheckUpdates`; by default, background silent checks for updates are enabled.
     auto_check_updates: bool,
-    /// 顶层 camelCase 键 `pluginCatalogUrl`；空串表示官方默认来源。
+    /// The top-level CamelCase key is `pluginCatalogUrl`; an empty string indicates the official default source.
     plugin_catalog_url: String,
     agent_launcher: AgentLauncherSettings,
     sftp: SftpPerformanceSettings,
@@ -37,7 +37,7 @@ struct SettingsDocument {
     workbench_layout: WorkbenchLayoutSettings,
 }
 
-/// appearance 表承载语言、背景与透明度设置，字段名沿用旧 TOML 契约。
+/// The appearance field carries information about the language, background, and transparency settings. The field name follows the old TOML contract conventions.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 struct AppearanceSettings {
@@ -52,14 +52,14 @@ struct AppearanceSettings {
 }
 
 impl Default for SettingsDocument {
-    /// 缺省磁盘字段映射自应用默认值，首次读取不因此创建或改写文件。
+    /// The default disk field maps to the application’s default values. Therefore, no files are created or modified during the first read operation.
     fn default() -> Self {
         Self::from_snapshot(SettingsSnapshot::default())
     }
 }
 
 impl SettingsDocument {
-    /// 将应用投影转换为兼容磁盘 DTO，显式把扁平 appearance 字段放回子表。
+    /// The application’s projection data has been converted into a compatible DTO format, with the flat “appearance” fields explicitly stored in subtables.
     ///
     /// @author kongweiguang
     fn from_snapshot(settings: SettingsSnapshot) -> Self {
@@ -90,7 +90,7 @@ impl SettingsDocument {
         }
     }
 
-    /// 将磁盘层级转换成 application 快照，不把文件表结构传给用例或 UI。
+    /// Convert the disk level to an application snapshot, without passing the file table structure to the use case or UI.
     ///
     /// @author kongweiguang
     fn into_snapshot(self) -> SettingsSnapshot {
@@ -120,7 +120,7 @@ impl SettingsDocument {
     }
 }
 
-/// 在基础设施边界读取旧文件结构；未知键由 TOML 解析器忽略并由原文仓储保留。
+/// The old file structure is read at the infrastructure boundary; unknown keys are ignored by the TOML parser and retained in the original storage.
 pub(super) fn decode_settings(source: &str) -> Result<SettingsSnapshot, toml::de::Error> {
     let document = toml::from_str::<toml::Value>(source)?;
     let legacy_color_scheme_missing = document
@@ -136,7 +136,7 @@ pub(super) fn decode_settings(source: &str) -> Result<SettingsSnapshot, toml::de
     Ok(settings)
 }
 
-/// 对原始 TOML 做注释和扩展字段保留式更新，仅在创建文件时初始化 schema 版本。
+/// Annotations and extended field updates can be performed on the original TOML file. The schema version is only initialized when the file is created.
 pub(super) fn patch_settings_document(
     source: Option<&str>,
     settings: &SettingsSnapshot,
@@ -150,13 +150,13 @@ pub(super) fn patch_settings_document(
     if source.is_none() {
         document["schema_version"] = toml_edit::value(1);
     }
-    // serde 的数组投影可能由数组表变为内联数组；先保留原行以便按 ID 归还扩展字段。
+    // The array projections of serde may change from array tables to inline arrays. Please keep the original rows intact, so that extended fields can be returned based on IDs.
     let original_schemes = document
         .get("terminal")
         .and_then(toml_edit::Item::as_table_like)
         .and_then(|terminal| terminal.get("customColorSchemes"))
         .cloned();
-    // serde 不序列化 None；必须显式删除旧引用，否则取消选择后再次读取会复活旧值。
+    // serde does not support serialization for None; it is necessary to explicitly delete old references. Otherwise, re-reading after canceling the selection will restore the old values.
     if settings.terminal.custom_color_scheme_id.is_none()
         && let Some(terminal) = document
             .get_mut("terminal")
@@ -164,7 +164,7 @@ pub(super) fn patch_settings_document(
     {
         terminal.remove("customColorSchemeId");
     }
-    // 遗留 toolRail.bottom 已在归一化时并入 zones 并清空，保存时删除旧键避免与 zones 并存。
+    // The `toolRail.bottom` data has been incorporated into the `zones` during normalization process, and any outdated entries have been deleted to prevent conflicts with the existing `zones`.
     if settings.tool_rail.bottom.is_empty()
         && let Some(tool_rail) = document
             .get_mut("toolRail")
@@ -184,7 +184,7 @@ pub(super) fn patch_settings_document(
     Ok(document.to_string())
 }
 
-/// 按自定义色盘 ID 恢复原数组表或内联行，避免 serde 投影丢弃扩展字段。
+/// Restore the original array table or inline rows based on the custom color palette ID. This prevents the serde serialization process from discarding any extended fields.
 ///
 /// @author kongweiguang
 fn preserve_custom_scheme_extensions(original: &toml_edit::Item, current: &mut toml_edit::Item) {
@@ -219,7 +219,7 @@ fn preserve_custom_scheme_extensions(original: &toml_edit::Item, current: &mut t
                     row.insert(key, item);
                 }
             }
-            // TOML 输出按文档位置排序；沿用目标槽位的位置，防止重排后回到旧顺序。
+            // The TOML output is sorted by the position of each document. The position of each target slot is also retained, ensuring that the order remains unchanged after any rearrangements.
             let position = old_rows.get(index).and_then(toml_edit::Table::position);
             set_palette_table_position(&mut row, position);
             merged.push(row);
@@ -256,7 +256,7 @@ fn preserve_custom_scheme_extensions(original: &toml_edit::Item, current: &mut t
     }
 }
 
-/// 将色盘及其嵌套扩展绑定到同一输出槽位，避免重排时子表落到另一条色盘下。
+/// Bind the color palettes and their nested elements to the same output slot. This ensures that when there are rearrangements, the sub-tables remain under the same color palette.
 fn set_palette_table_position(table: &mut toml_edit::Table, position: Option<isize>) {
     table.set_position(position);
     for (_, item) in table.iter_mut() {
@@ -270,7 +270,7 @@ fn set_palette_table_position(table: &mut toml_edit::Table, position: Option<isi
     }
 }
 
-/// 更新已知值时复用原值及数组元素装饰，让注释随未变更的颜色保留。
+/// When updating known values, the original values and array elements are reused for decoration. Comments are kept in the same color as the unchanged parts.
 fn preserve_palette_value(existing: &toml_edit::Value, incoming: &mut toml_edit::Value) {
     *incoming.decor_mut() = existing.decor().clone();
     if let (Some(old), Some(new)) = (existing.as_array(), incoming.as_array_mut()) {
@@ -285,7 +285,7 @@ fn preserve_palette_value(existing: &toml_edit::Value, incoming: &mut toml_edit:
     }
 }
 
-/// 只把经过领域校验的投影写成嵌套磁盘表，避免 TOML patch 依赖应用 DTO 的 serde 形状。
+/// Only the projections that have passed domain validation are written as nested disk tables. This helps prevent TOML patches from relying on Serde’s serialization format used by application DTOs.
 fn serialize_settings_document(settings: &SettingsSnapshot) -> AppResult<DocumentMut> {
     toml_edit::ser::to_document(&SettingsDocument::from_snapshot(settings.clone()))
         .map_err(|error| AppError::configuration_corrupt("设置").with_source(error))

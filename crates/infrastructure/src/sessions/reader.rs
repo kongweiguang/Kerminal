@@ -1,14 +1,14 @@
-//! 终端读泵、批次交付、8ms 尾部刷新与退出/故障状态收口。
+//! Terminal readback, batch delivery, 8ms interval for updating status information, and handling exit/fault conditions.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl SessionManager {
-    /// 在注入的 Tokio runtime 上消费有界 PTY 输出；日志、解析、响应与关闭仍顺序处理，条件合并不截断 reader。
+    /// Consumes bounded PTY output on the injected Tokio runtime; logging, parsing, response and close are still processed in order, and condition merging must not truncate the reader.
     ///
     /// @author kongweiguang
-    /// 原始 SSH 读取与终端视图共用一个所有者，传输结束后才能交还尾随输出。
+    /// In the original SSH implementation, the ownership of the file is shared with the terminal’s view. The file must be returned to its original state after the transmission is completed.
     pub(super) fn spawn_reader(
         &self,
         session: Arc<ManagedSession>,
@@ -25,7 +25,7 @@ impl SessionManager {
         self.runtime.spawn(async move {
             let session_generation = session.shell_session_generation();
             let bell_stop = CancellationToken::new();
-            // reader 被异常中止时也要取消子任务，不能留下脱离会话的响铃 owner。
+            // When the reader is abruptly terminated, the sub-task should also be canceled. There should be no ringing notifications left that indicate the task has left the session.
             let _bell_stop_guard = bell_stop.clone().drop_guard();
             let bell_worker = tokio::spawn({
                 let publisher = session.host_signals.clone();
@@ -38,7 +38,7 @@ impl SessionManager {
                 }
             });
             let mut buffer = vec![0_u8; maximum_chunk];
-            // 门控只读当前代 EditingRuntime；重连替换后旧 reader 的克隆会因代次不符自动失效。
+            // Gating only reads the current generation. Reconnecting will replace the clone of the old reader, but the clone will automatically become invalid due to mismatched generations.
             let bash_probe = editing_runtime::BashProbeGate::new(
                 Arc::clone(&session.shell_editing),
                 transport_generation,
@@ -49,8 +49,11 @@ impl SessionManager {
             if zmodem_runtime::enabled(&session).await {
                 reader.enable_zmodem();
             }
-            // 回写失败后留给读泵确认真实退出的绝对截止时间；Some 表示不再向坏 writer 交付。
-            // 只对已识别的 SSH 当前代启用，避免把任意 I/O 错误猜成可重连的断线。
+            // The absolute deadline left after the write-back failure, to ensure that the read pump
+            // can accurately detect a real exit; "Some" indicates that no more data will be
+            // delivered to the faulty writer. This feature is only enabled for identified SSH
+            // generations, to avoid misinterpreting any I/O errors as potentially reconnectionable
+            // disconnections.
             let mut exit_confirmation_deadline: Option<Instant> = None;
             let mut pending_frame_deadline: Option<Instant> = None;
             loop {
@@ -85,7 +88,7 @@ impl SessionManager {
                     ReaderEvent::Cancelled => break,
                     ReaderEvent::End => {
                         let remaining = reader.finish();
-                        // 回写已失败时仍解析剩余普通前缀并发布通知，只不再写坏 writer。
+                        // Even if the write operation fails, the remaining regular prefixes will still be parsed and notifications will be sent. Only bad writers will not be allowed to be written to anymore.
                         let write_responses = exit_confirmation_deadline.is_none();
                         let mut confirmation_deadline = exit_confirmation_deadline;
                         let context = ReaderDeliveryContext {
@@ -107,11 +110,14 @@ impl SessionManager {
                                 mark_writer_failure(&session, transport_generation).await;
                                 break;
                             }
-                            // 只在首次写失败时建立确认 deadline，不重复延长。
+                            // A confirmation deadline is only established during the first attempt at writing; it is not extended repeatedly.
                             confirmation_deadline.get_or_insert(Instant::now() + close_wait);
                         }
-                        // EOF 已确认读端结束：即使回写失败也交给 wait_exit 取得 typed 结果，
-                        // 由现有重连门禁决定是否重试，而不是把写失败本身当成断线。
+                        // EOF has confirmed that the read end has ended: Even if the write
+                        // operation fails, it will be handed over to wait_exit to obtain a typed
+                        // result. Whether to retry or not is determined by the currently
+                        // reconnecting gate, rather than treating the write failure as a
+                        // disconnection.
                         {
                             let mut state = session.state.lock().await;
                             flush_pending_frame(&session, &mut state);
@@ -168,8 +174,11 @@ impl SessionManager {
                         break;
                     }
                     ReaderEvent::Data(filtered) => {
-                        // 回写失败后继续按原顺序解析、记录日志、推进帧与发布通知，
-                        // 但不再向已经失败的 writer 重试，避免背压挂住或误判断线。
+                        // If the write operation fails, the system will continue to process the
+                        // data in the original order, log the events, and send notifications.
+                        // However, no more retries will be attempted on those writers that have
+                        // already failed, to avoid causing additional stress or misjudgments due to
+                        // repeated attempts.
                         let write_responses = exit_confirmation_deadline.is_none();
                         let detected = reader.take_zmodem();
                         let write_responses = write_responses && detected.is_none();
@@ -199,9 +208,9 @@ impl SessionManager {
                                 mark_writer_failure(&session, transport_generation).await;
                                 break;
                             }
-                            // 只登记首个失败时刻；确认窗口到期后仍按原失败路径收口。
+                            // Only the first failure moment is registered; if the confirmation window expires, the system will still attempt to recover using the original failed path.
                             if exit_confirmation_deadline.is_none() {
-                                // 停止合批但保留私有帧过滤，保证定时读取不会丢弃跨 await 暂存的字节。
+                                // Stop merging batches, but keep the private frame filtering enabled. This ensures that timed reads will not discard any bytes stored during the await phase.
                                 reader.disable_coalescing();
                                 exit_confirmation_deadline = Some(Instant::now() + close_wait);
                             }
@@ -230,7 +239,7 @@ impl SessionManager {
         })
     }
 
-    /// 在独立受管 task 中观察 native child；状态确认后只启动非破坏性 release，不结束 reader/writer。
+    /// Observes the native child in a dedicated managed task; after state confirmation only a non-destructive release is started, without terminating reader/writer.
     ///
     /// @author kongweiguang
     pub(super) fn spawn_child_exit_observer(
@@ -284,17 +293,17 @@ impl SessionManager {
     }
 }
 
-/// 一个批次内累积的可见输出结果；transport 写入、关闭与变更发布都延迟到批次末尾。
+/// The cumulative visible output results for a particular batch. Operations such as writing data to the transport system, closing connections, and making changes to the release schedule are all delayed until the end of the batch.
 #[derive(Default)]
 pub(super) struct ReaderBatchDelivery {
     pub(super) writes: Vec<Vec<u8>>,
     pub(super) close_requested: bool,
     pub(super) title_changed: bool,
-    /// 任一片段产生了 shell/转录事件；这类批次不能只靠 Title 通知消费者。
+    /// Any of these segments can trigger shell/transcription events. These batches cannot rely solely on the title to inform consumers.
     pub(super) had_events: bool,
 }
 
-/// 批次交付所需的 transport 上下文；_reader 侧状态与 output_recorder 仍由调用方持有。
+/// Transport context needed for batch delivery; _reader-side state and the output_recorder remain owned by the caller.
 #[derive(Clone, Copy)]
 pub(super) struct ReaderDeliveryContext<'a> {
     pub(super) output_recorder: Option<&'a Arc<dyn SessionOutputRecorder>>,
@@ -302,15 +311,20 @@ pub(super) struct ReaderDeliveryContext<'a> {
     pub(super) transport_generation: u64,
     pub(super) close_wait: Duration,
     pub(super) editing_invalidated: bool,
-    /// 回写失败后仍交付输出，但不再向坏 writer 重试 PTY 响应。
+    /// Even if the write operation fails, the output will still be delivered. However, no further attempts will be made to send PTY responses to the faulty writer.
     pub(super) write_responses: bool,
 }
 
-/// 交付一个 reader 批次的可见输出与私有帧：同一状态守护内保持 VT 与帧认证的原始顺序，
-/// 批次末尾只发布一次变更，释放状态后才写 PTY 响应，隐藏/恢复之间的中间重绘不会对外可见。
+/// Deliver the visible output and private frames to a specific batch of readers. Within the same
+/// state management system, the original order of VT and frame authentication should be maintained.
+/// Only one change per batch will be published at the end of the batch. The PTY response is sent
+/// only after the state has been released. Any intermediate rendering changes between
+/// hiding/recovering phases will not be visible to external parties.
 ///
-/// `write_responses` 为 false 时仍完成解析、日志、帧生命周期和通知，只跳过已失败 writer 的
-/// parser 响应，保证 SSH 断线确认窗口内不丢失输出也不重复撞坏 transport。
+/// When `write_responses` is false, parsing, logging, frame lifecycle management, and notification
+/// operations still proceed as normal. Only those parsers that have already encountered errors will
+/// respond. This ensures that no output is lost, and no duplicate attempts to communicate with the
+/// transport occur during the SSH connection termination process.
 ///
 /// @author kongweiguang
 pub(super) async fn deliver_reader_batch(
@@ -326,7 +340,7 @@ pub(super) async fn deliver_reader_batch(
         let mut state = session.state.lock().await;
         let mut offset = 0;
         for frame in frames {
-            // 帧偏移来自同一过滤结果，防御性截断避免异常偏移越界后重复处理尾部字节。
+            // The frame offsets come from the same filtering results. Protective truncation is used to prevent abnormal offsets from causing repeated processing of the last bytes of the frame.
             let boundary = frame.visible_offset.min(visible.len());
             delivered |= deliver_visible_segment(
                 session,
@@ -356,8 +370,11 @@ pub(super) async fn deliver_reader_batch(
         )
         .await;
         if delivered || accepted || context.editing_invalidated {
-            // 编辑接受/失效或任一解析事件都可能改变可见状态，不能用 Title 覆盖；只有
-            // 纯标题变化的批次保留既有 Title 语义，其余仍按 Output 唤醒消费者。
+            // Editing the acceptance/rejection status, or changing any parsing events, can affect
+            // the visible state of the component. The “Title” field cannot be used to override
+            // these changes. Only batches where there is a change in the title retain the original
+            // semantic meaning; all other batches continue to trigger consumers based on the
+            // “Output” field.
             let output_change = accepted || context.editing_invalidated || delivery.had_events;
             let title_only = delivery.title_changed && !output_change;
             let _ = publish_reader_batch(session, &mut state, title_only);
@@ -377,8 +394,9 @@ pub(super) async fn deliver_reader_batch(
     Ok(())
 }
 
-/// 在批次已持有的会话状态锁内处理一个可见片段；只登记 PTY 响应和关闭请求，
-/// transport 写入留到批次结束后，避免持锁等待 I/O。
+/// Process a visible segment within the session lock held by the batch; only register PTY responses
+/// and close requests. Write operations should be performed after the batch is completed to avoid
+/// waiting for I/O while holding the lock.
 ///
 /// @author kongweiguang
 pub(super) async fn deliver_visible_segment(
@@ -446,9 +464,9 @@ pub(super) async fn deliver_visible_segment(
     true
 }
 
-/// 将 VT 响应按序写回对应 transport；施加有界 deadline 防止半开 SSH 连接拖住 reader 主循环。
+/// Writes VT responses back to the corresponding transport in order; a bounded deadline prevents half-open SSH connections from stalling the reader main loop.
 ///
-/// opt-in 只摘录首个 CPR 坐标，且不能把它当作 native resize 确认。
+/// The opt-in mechanism only extracts the first coordinate in the CPR sequence. This cannot be used as a confirmation for native resizing operations.
 ///
 /// @author kongweiguang
 pub(super) async fn write_parser_responses(
@@ -500,7 +518,7 @@ pub(super) async fn write_parser_responses(
         .map_err(io_transport_error)
 }
 
-/// 发布与当前 transport generation 匹配的原生退出状态，并只为首次观察建立共享收尾 deadline。
+/// Publishes the native exit state matching the current transport generation, and establishes the shared teardown deadline only on first observation.
 ///
 /// @author kongweiguang
 pub(super) async fn publish_native_child_exit(
@@ -548,7 +566,7 @@ pub(super) async fn publish_native_child_exit(
     Some(deadline)
 }
 
-/// 在同一绝对 deadline 内 join native-exit observer；超时保留 JoinHandle 供关闭或重连重试。
+/// Joins the native-exit observer within the same absolute deadline; on timeout the JoinHandle is retained for close or reconnect retry.
 ///
 /// @author kongweiguang
 pub(super) async fn join_child_exit_observer(
@@ -577,7 +595,7 @@ pub(super) async fn join_child_exit_observer(
     }
 }
 
-/// reader EOF 后使用 native exit 首次建立的同一 deadline 完成输入收口、transport drain 与状态确认。
+/// After reader EOF, use the same deadline first established by native exit to finish input draining, transport drain and state confirmation.
 ///
 /// @author kongweiguang
 pub(super) async fn mark_reader_exit(
@@ -587,7 +605,7 @@ pub(super) async fn mark_reader_exit(
     close_wait: Duration,
     confirmation_deadline: Option<Instant>,
 ) -> Option<AppError> {
-    // 回写失败后的确认窗口沿用首次失败建立的绝对 deadline，writer 收尾不能延长总预算。
+    // The confirmation window after the write-back failure follows the same absolute deadline set during the first failure. The writer’s cleanup cannot extend the total budget.
     let fallback_deadline = confirmation_deadline.unwrap_or_else(|| Instant::now() + close_wait);
     let mut failure = None;
     match tokio::time::timeout_at(fallback_deadline, control.observe_child_exit()).await {
@@ -596,7 +614,7 @@ pub(super) async fn mark_reader_exit(
                 publish_native_child_exit(session, transport_generation, status, fallback_deadline)
                     .await
             {
-                // EOF 已证明管道读端结束；Unsupported 可安全降级到 drain 后显式 Close。
+                // EOF has been determined to represent the end of the pipeline. “Unsupported” can be safely downgraded to “drain” before explicitly closing the stream.
                 if let Err(error) = control.release_after_child_exit_until(deadline).await
                     && error.public_code() != kerminal_application::PublicErrorCode::Unsupported
                 {
@@ -622,15 +640,16 @@ pub(super) async fn mark_reader_exit(
         .await
         .unwrap_or(fallback_deadline);
 
-    // EOF 表示 writer bridge 不再能被 PTY 读取；只在此处关闭 app 写半部，保留 native writer 到此刻。
+    // EOF means the writer bridge can no longer be read by the PTY; only here close the app write half, keeping the native writer until this point.
     if let Err(error) = shutdown_session_writer(session, deadline).await {
         failure.get_or_insert(error);
     }
     let observed_status = match tokio::time::timeout_at(deadline, control.wait_exit()).await {
         Ok(Ok(status)) => Some(status),
         Ok(Err(error)) => {
-            // 回写已失败时 writer shutdown 错误先记录；wait_exit 的 typed 断线必须覆盖它，
-            // 否则自动重连门禁会把这次真实断线误判为普通写失败。
+            // When the write operation fails, record the error message first. The typed disconnect
+            // from wait_exit must cover this error; otherwise, the gate will automatically
+            // reconnect, and the actual disconnect will be misdiagnosed as a normal write failure.
             if confirmation_deadline.is_some() && error.is_retryable_remote_disconnect() {
                 failure = Some(error);
             } else {
@@ -694,7 +713,7 @@ pub(super) async fn mark_reader_exit(
     failure
 }
 
-/// 把当前 transport 的 reader I/O 失败发布为 failed；退役门禁和 generation 一起隔离旧 owner 回执。
+/// Publishes reader I/O failure of the current transport as failed; the retirement gate and generation together isolate stale owner receipts.
 ///
 /// @author kongweiguang
 pub(super) async fn mark_reader_failure(
@@ -738,10 +757,11 @@ pub(super) async fn mark_reader_failure(
     publish_frame_meta_only(session, &mut state, revision, SessionChangeKind::Lifecycle);
 }
 
-/// parser response 写失败本身不足以证明连接已断；只让已识别 SSH 当前代的读泵继续确认。
+/// The failure to write the parser response does not necessarily indicate a connection breakdown. It’s sufficient to allow the currently identified SSH read pump to continue its operations.
 ///
-/// 退役中的旧代、已换代、非 SSH 目标和已离开 Running 的会话仍走原立即失败路径，
-/// 不把任意 I/O 错误当成可重试的远端断线。
+/// Session that are in retirement, have been replaced, do not belong to SSH, or have stopped
+/// running will still follow the original failure path. No I/O errors will be considered retryable
+/// due to remote disconnection.
 ///
 /// @author kongweiguang
 pub(super) async fn ssh_parser_failure_keeps_reader(
@@ -762,7 +782,7 @@ pub(super) async fn ssh_parser_failure_keeps_reader(
         && state.info.lifecycle == SessionLifecycle::Running
 }
 
-/// parser response 写失败只影响当前 transport；旧 generation 在退役门禁中不得污染 Starting owner。
+/// A parser response write failure affects only the current transport; old generations must not pollute the Starting owner through the retirement gate.
 ///
 /// @author kongweiguang
 pub(super) async fn mark_writer_failure(session: &ManagedSession, transport_generation: u64) {

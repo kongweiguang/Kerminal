@@ -1,4 +1,4 @@
-//! 外部启动目标的短期内存 host 与凭据仓储。
+//! The short-term memory storage for hosts and credentials used by external launch targets.
 //!
 //! @author kongweiguang
 
@@ -41,7 +41,7 @@ struct TemporaryEntry {
     lease_scopes: usize,
 }
 
-/// 同一短期仓储解析临时 profile 和密码，并按每个独立消费者的 RAII scope 管理生命周期。
+/// The same short-term storage mechanism is used to manage temporary profiles and passwords. Each individual consumer’s lifecycle is managed according to their own RAII scope.
 #[derive(Clone)]
 pub struct ExternalRuntimeRegistry {
     saved_hosts: Arc<dyn HostConnectionRepository>,
@@ -50,7 +50,7 @@ pub struct ExternalRuntimeRegistry {
 }
 
 impl ExternalRuntimeRegistry {
-    /// 以现有 host/vault 端口作 fallback；临时目标始终优先由 external ID 内存映射处理。
+    /// Using the existing host/vault ports as a fallback option; temporary targets are always processed via external ID memory mapping.
     pub fn new(
         saved_hosts: Arc<dyn HostConnectionRepository>,
         saved_credentials: Arc<dyn CredentialResolver>,
@@ -62,7 +62,7 @@ impl ExternalRuntimeRegistry {
         }
     }
 
-    /// 返回仍有消费者持有的外部目标数，供容量边界测试和运行态检查使用。
+    /// It returns the number of external targets still held by consumers, which is useful for capacity boundary testing and operational checks.
     pub async fn active_target_count(&self) -> usize {
         self.temporary.lock().map_or(0, |entries| entries.len())
     }
@@ -70,7 +70,7 @@ impl ExternalRuntimeRegistry {
 
 #[async_trait]
 impl ExternalTemporaryTargetRegistry for ExternalRuntimeRegistry {
-    /// 只创建进程内 profile 并登记初始 owner；唯一性、容量和引用计数由同一短锁保证。
+    /// Only the profile within the process is created, and the initial owner is registered. The uniqueness, capacity, and reference count are ensured by the same short lock.
     async fn register(
         &self,
         target: ExternalTemporaryTargetSpec,
@@ -130,8 +130,10 @@ impl ExternalTemporaryTargetRegistry for ExternalRuntimeRegistry {
         ExternalTargetLease::new_registered(host_id, Arc::new(self.clone()))
     }
 
-    /// 用户明确输入密码时允许临时 SSH agent 目标改用本次密码；显式私钥不能被隐式替换。
-    /// 凭据只写入该 external host 的零化内存槽，不与持久化主机共享引用。
+    /// When a user explicitly enters a password, it is allowed for the SSH agent target to
+    /// temporarily use that password. Explicitly specified private keys cannot be replaced
+    /// implicitly. Credentials are only written to the zeroed memory slots of that external host;
+    /// they are not shared with the persistent host.
     ///
     /// @author kongweiguang
     async fn set_password(&self, host_id: &HostId, password: Zeroizing<String>) -> AppResult<()> {
@@ -162,9 +164,13 @@ impl ExternalTemporaryTargetRegistry for ExternalRuntimeRegistry {
             entry.profile.authentication = Some(authentication);
             entry.password_reference = reference;
         } else if entry.password.is_some() {
-            // 仅在更新已有密码时刷新临时凭据引用版本：首次为预分配的 PasswordPrompt 填入密码时
-            // 保持原 `password_reference` 不变，避免破坏已加载 profile 的调用方；后续改密时刷新版本，
-            // 使 `HostConnectionProfile` 发生变化从而让连接池立即淘汰旧认证连接并取消过时的 single-flight 建连。
+            // Only refresh the temporary credential reference version when updating an existing
+            // password: Keep the original `password_reference` unchanged when filling in the
+            // password for the pre-assigned PasswordPrompt for the first time, to avoid damaging
+            // the caller of the already loaded profile. Later, when changing the password, refresh
+            // the version so that `HostConnectionProfile` changes, thereby allowing the connection
+            // pool to immediately discard old authenticated connections and cancel outdated
+            // single-flight connections.
             entry.password_version = entry.password_version.wrapping_add(1).max(1);
             let refreshed_reference = CredentialRef::new(format!(
                 "external:{}:target:{}:v{}",
@@ -182,7 +188,7 @@ impl ExternalTemporaryTargetRegistry for ExternalRuntimeRegistry {
         Ok(())
     }
 
-    /// 应用退出时清空所有临时 profile 与 Zeroizing 密码；旧 lease 后续 Drop 安全忽略。
+    /// When the application exits, all temporary profiles and Zeroizing passwords are cleared. Previously used leases will be ignored in future security checks.
     async fn clear_all(&self) -> AppResult<()> {
         let removed = {
             let mut entries = self
@@ -197,7 +203,7 @@ impl ExternalTemporaryTargetRegistry for ExternalRuntimeRegistry {
 }
 
 impl ExternalTargetLeaseOwner for ExternalRuntimeRegistry {
-    /// 只允许有效 external ID 增加一个独立消费者计数，清理后的目标不可复活。
+    /// Only valid external IDs are allowed to increment the independent consumer count. Targets that have been cleared cannot be restored.
     fn retain_scope(&self, host_id: &HostId) -> AppResult<()> {
         if !host_id.as_str().starts_with("external:") {
             return Err(AppError::invalid("只能保留临时外部连接"));
@@ -216,7 +222,7 @@ impl ExternalTargetLeaseOwner for ExternalRuntimeRegistry {
         Ok(())
     }
 
-    /// 最后一个独立消费者释放时同步删除 entry，使凭据析构立即执行零化。
+    /// When the last independent consumer releases, the entry is deleted synchronously, ensuring that the zeroization process is executed immediately upon destruction of the credential.
     fn release_scope(&self, host_id: &HostId) {
         if !host_id.as_str().starts_with("external:") {
             return;
@@ -241,7 +247,7 @@ impl ExternalTargetLeaseOwner for ExternalRuntimeRegistry {
 
 #[async_trait]
 impl HostConnectionRepository for ExternalRuntimeRegistry {
-    /// external ID 只能命中进程内快照；调用方必须持有 lease 才能保证重连期间目标有效。
+    /// The external ID can only hit the snapshot within the process. The caller must hold a lease to ensure that the target remains valid during the reconnect process.
     async fn load(&self, host_id: &HostId) -> AppResult<HostConnectionProfile> {
         if host_id.as_str().starts_with("external:") {
             return self
@@ -255,7 +261,7 @@ impl HostConnectionRepository for ExternalRuntimeRegistry {
         self.saved_hosts.load(host_id).await
     }
 
-    /// 内存临时目标只支持 SSH/SFTP；保存主机的 RDP 快照必须继续委托给真实仓储。
+    /// The memory temporary target only supports SSH/SFTP; saving the host’s RDP snapshot must be delegated to a real storage system.
     async fn load_rdp_host(&self, host_id: &HostId) -> AppResult<RdpHostSnapshot> {
         if host_id.as_str().starts_with("external:") {
             return Err(AppError::capability_not_supported("external RDP host"));
@@ -266,7 +272,7 @@ impl HostConnectionRepository for ExternalRuntimeRegistry {
 
 #[async_trait]
 impl CredentialResolver for ExternalRuntimeRegistry {
-    /// 临时 ref 只在注册项内解开；普通 ref 委托加密 vault，取消状态不跨越 resolver。
+    /// Temporary references are only resolved within the registered items; regular references involve encryption vaults, and the cancel status does not cross resolvers.
     async fn resolve(
         &self,
         reference: &CredentialRef,
@@ -296,7 +302,7 @@ impl CredentialResolver for ExternalRuntimeRegistry {
     }
 }
 
-/// 接受外部启动用例已经补全用户名的 SSH/SFTP 目标，并再次限制内存端口的输入边界。
+/// Accept the externally initiated use case, which completes the SSH/SFTP targets with the username, and again limit the input boundaries of the memory port.
 fn validate_target(target: &ExternalTemporaryTargetSpec) -> AppResult<()> {
     if !matches!(
         target.identity.protocol,
@@ -330,7 +336,7 @@ fn validate_target(target: &ExternalTemporaryTargetSpec) -> AppResult<()> {
     Ok(())
 }
 
-/// 将外部认证提示映射为运行 profile 与不可持久化密码引用；私钥路径已是拥有值，无需再包装复制。
+/// Map external authentication prompts to runtime profiles and non-persistent password references. The private key path already has a corresponding value, so there is no need for further packaging or copying.
 ///
 /// @author kongweiguang
 fn authentication_for(

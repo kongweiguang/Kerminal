@@ -1,8 +1,9 @@
-//! 双向 RPC 的帧限制、背压、取消和来源身份回归。
+//! Regulatory limitations, backpressure, cancellation, and source identity regression in two-way RPC frames.
 //! @author kongweiguang
 
-// process/supervisor 只服务于 Windows 的真实进程回收用例；Unix 上无条件导入会触发
-// `-D warnings` 的 unused_imports，因此按平台收窄，rpc 仍供跨平台用例使用。
+// The process/supervisor only serves the reclaim of real processes in Windows. In Unix systems,
+// unconditional imports will trigger `-D warnings` for unused_imports. Therefore, the scope is
+// limited by platform, but rpc is still available for cross-platform use cases.
 use kerminal_infrastructure::plugins::rpc;
 #[cfg(windows)]
 use kerminal_infrastructure::plugins::{process, supervisor};
@@ -36,7 +37,7 @@ struct Router {
 
 #[async_trait]
 impl PluginHostRouter for Router {
-    /// 阻塞回调以观察双向请求配额，同时核对身份由宿主提供。
+    /// Block the callback to monitor the bidirectional request quota, and verify the identity provided by the host.
     async fn route(
         &self,
         plugin: &PluginId,
@@ -55,7 +56,7 @@ impl PluginHostRouter for Router {
     }
 }
 
-/// 在内存双工管道运行真实连接，避免依赖本地桌面或用户配置。
+/// Run real connections through the memory-dual pipe mechanism, avoiding reliance on local desktops or user configurations.
 fn connection(
     router: Option<Arc<dyn PluginHostRouter>>,
 ) -> (
@@ -76,7 +77,7 @@ fn connection(
     (connection, plugin_reader, plugin_writer)
 }
 
-/// 接收完整一行协议帧，超时明确使测试失败。
+/// If a complete protocol frame is received, the timeout will definitely cause the test to fail.
 async fn next_frame(reader: &mut BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>) -> Value {
     let mut line = String::new();
     tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut line))
@@ -87,7 +88,7 @@ async fn next_frame(reader: &mut BufReader<tokio::io::ReadHalf<tokio::io::Duplex
 }
 
 #[tokio::test]
-/// 超额请求不得排队占用无限内存，取消已提交请求必须发对应 ID。
+/// Excessive requests should not queue up and occupy unlimited memory. Canceled requests must be processed using the corresponding IDs.
 async fn host_backpressure_and_cancellation_are_bounded() {
     let (connection, reader, _writer) = connection(None);
     let mut reader = BufReader::new(reader);
@@ -141,7 +142,7 @@ async fn host_backpressure_and_cancellation_are_bounded() {
 }
 
 #[tokio::test]
-/// 插件侧同样最多保留 64 个回调，多余请求应收到标准 overloaded。
+/// On the plugin side, a maximum of 64 callbacks can be retained. Any excess requests will be treated as standard overloaded requests.
 async fn plugin_backpressure_returns_protocol_error() {
     let router = Arc::new(Router {
         entered: AtomicUsize::new(0),
@@ -164,7 +165,7 @@ async fn plugin_backpressure_returns_protocol_error() {
 }
 
 #[tokio::test]
-/// 超限无换行帧会关闭连接，不继续分配或接受后续消息。
+/// If a frame exceeds the allowed limit without any line breaks, the connection will be terminated. No further messages will be allocated or received.
 async fn oversized_unterminated_frame_closes_connection() {
     let (connection, _reader, mut writer) = connection(None);
     writer
@@ -177,7 +178,7 @@ async fn oversized_unterminated_frame_closes_connection() {
 }
 
 #[tokio::test]
-/// 前缀错误的回执不会匹配宿主请求，累计三次协议错误后连接关闭。
+/// Receptions with incorrect prefixes will not match the host request. If there are three consecutive protocol errors, the connection will be terminated.
 async fn invalid_response_identity_eventually_closes_connection() {
     let (connection, _reader, mut writer) = connection(None);
     for _ in 0..3 {
@@ -192,7 +193,7 @@ async fn invalid_response_identity_eventually_closes_connection() {
 }
 
 #[tokio::test]
-/// 绝对截止时间过后不得把带副作用的请求或通知放入发送队列。
+/// Requests or notifications with side effects must not be placed in the sending queue after the absolute deadline has passed.
 async fn expired_deadlines_never_send_frames() {
     let (connection, reader, _writer) = connection(None);
     let mut reader = BufReader::new(reader);
@@ -219,7 +220,7 @@ async fn expired_deadlines_never_send_frames() {
 }
 
 #[tokio::test]
-/// 已取消的排队请求不能在优先取消帧之后被写出并意外执行。
+/// Canceled queued requests cannot be written out and executed unexpectedly after the priority cancel frame.
 async fn cancelled_queued_request_is_never_sent_later() {
     let (host, plugin) = tokio::io::duplex(64);
     let (host_reader, host_writer) = split(host);
@@ -288,7 +289,7 @@ mod windows_process {
         process::Command,
     };
 
-    /// 使用测试宿主已安装的 pwsh 作为真实 Sidecar，避免假造进程回收结果。
+    /// Use the PWSH installed on the test host as the real Sidecar to avoid falsifying the reclaim results.
     fn powershell() -> PathBuf {
         let output = Command::new("where.exe")
             .creation_flags(0x08000000)
@@ -299,7 +300,7 @@ mod windows_process {
         PathBuf::from(path.lines().next().expect("pwsh path"))
     }
 
-    /// 完整握手后创建受同一 Job 管理的子进程，关闭请求会使直接进程正常退出。
+    /// After a complete handshake is completed, sub-processes managed by the same job are created. Closing the request will cause these sub-processes to exit properly.
     fn fixture_script() -> &'static str {
         r#"
 $ErrorActionPreference = 'Stop'
@@ -320,7 +321,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 "#
     }
 
-    /// 给真实监督器提供隔离数据与日志目录，不读取或覆盖用户目录。
+    /// Provide a separate directory for storing data and logs, ensuring that these files are not read from or overwritten by the user’s own directories. This is important for maintaining the integrity of the monitoring system.
     fn spec(root: &std::path::Path) -> PluginProcessSpec {
         PluginProcessSpec {
             id: PluginId::parse("acme.notes").expect("id"),
@@ -341,7 +342,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     }
 
     #[tokio::test]
-    /// 握手、调用和关闭经过实际 Windows Job，结束后子进程也必须消失。
+    /// After a handshake, call, or close operation is completed through the actual Windows Job system, the child process must also be terminated.
     async fn shutdown_reaps_the_real_windows_process_tree() {
         let root = tempfile::tempdir().expect("temporary root");
         let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
@@ -365,7 +366,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             .expect("action");
         assert_eq!(response["ok"], true);
         let pid = std::fs::read_to_string(root.path().join("data/child.pid")).expect("child pid");
-        // 关闭前固定孙进程身份；关闭后按 PID 查询会被系统复用出的新进程误判。
+        // After disabling this feature, the identity of the persistent process will be lost. If you try to query the processes by PID after disabling this feature, the system may reuse the results from previous queries, leading to incorrect results.
         let watch = ProcessWatch::open(&pid).expect("open child process watch");
         supervisor
             .shutdown_until(Instant::now() + Duration::from_secs(6))
@@ -379,7 +380,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     }
 
     #[tokio::test]
-    /// 开发重启必须回收旧进程、分配新代次，并拒绝旧代次的迟到调用。
+    /// When restarting development, it is necessary to reclaim old processes, allocate new generations, and reject late calls from old generations.
     async fn restart_reaps_old_generation_before_starting_new_process() {
         let root = tempfile::tempdir().expect("temporary root");
         let executor = ApplicationTaskExecutor::new(tokio::runtime::Handle::current());
@@ -428,17 +429,19 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             .expect("shutdown");
     }
 
-    /// 替换隔离测试进程的脚本，仍通过相同监督器和系统管道执行握手。
+    /// The script for replacing the isolated test process is still executed, and the handshake process continues to be carried out using the same supervisors and system pipelines.
     fn spec_with_script(root: &std::path::Path, script: &str) -> PluginProcessSpec {
         let mut spec = spec(root);
         spec.arguments[3] = OsString::from(script);
         spec
     }
 
-    /// 只等待夹具主动写入的 PID 文件，避免用固定延时猜测握手是否开始。
+    /// It simply waits for the fixture to actively write the PID file, thereby avoiding the need to use fixed delays to determine whether the handshake has begun.
     ///
-    /// `WriteAllText` 会先创建空文件再写入，负载高时读取方可能看到空内容；
-    /// 只有解析成正整数才算发布完成，否则继续轮询。
+    /// `WriteAllText` will first create an empty file before writing the actual data. When the load
+    /// is high, the recipient may see only empty content. Only when the data is successfully parsed
+    /// as a positive integer can the publishing process be considered complete; otherwise, the
+    /// process will continue with further polling.
     async fn wait_for_pid(root: &std::path::Path) -> String {
         tokio::time::timeout(Duration::from_secs(8), async {
             loop {
@@ -455,19 +458,22 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         .expect("fixture pid")
     }
 
-    /// 关闭前固定目标进程身份：持有同步句柄后，关闭后等待的是原进程本身，
-    /// 同时阻止 PID 在断言期间被系统复用给无关进程。
+    /// Closing a target process with a fixed identity: After obtaining the synchronization handle,
+    /// the process that waits after closing is the original process itself. This prevents the PID
+    /// from being reused by the system for unrelated processes during the assertion period.
     ///
-    /// CI 并行负载下，夹具退出后 PID 会立刻被新的 pwsh/conhost 复用；只按 PID 查询
-    /// 会把无关进程误判为未回收。句柄等待一旦进程退出就立即返回，不会放宽
-    /// “关闭后必须真实回收”的语义：进程仍存活时等待超时，测试照样失败。
+    /// Under parallel load of CI, once the fixture exits, the PID is immediately reclaimed by the
+    /// new pwsh/conhost. Querying only by PID may lead to misidentifying unrelated processes as not
+    /// being reclaimed. The handle waits for the process to exit immediately, without relaxing the
+    /// requirement that processes must be truly reclaimed after shutdown. If the wait times out
+    /// while the process is still alive, the test will still fail.
     struct ProcessWatch {
         pid: String,
         handle: std::os::windows::io::OwnedHandle,
     }
 
     impl ProcessWatch {
-        /// 进程已提前消失时返回 None；夹具会睡眠 60 秒，提前消失只可能是已被回收。
+        /// When the process disappears prematurely, it returns None. The fixture will sleep for 60 seconds. Premature disappearance is likely due to the process being reclaimed.
         fn open(pid: &str) -> std::io::Result<Option<Self>> {
             use std::os::windows::io::{FromRawHandle, OwnedHandle};
             use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, GetLastError};
@@ -498,7 +504,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
             }))
         }
 
-        /// 有界等待该精确进程退出；进程一退出立即返回，只有超时才判定为仍未回收。
+        /// The bounded waiting period is for the precise process to exit; once the process exits, it returns immediately. Only when the timeout occurs is it determined that it has not been reclaimed yet.
         fn wait_for_exit(&self, timeout: Duration) -> std::io::Result<bool> {
             use windows_sys::Win32::Foundation::{GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT};
             use windows_sys::Win32::System::Threading::WaitForSingleObject;
@@ -523,9 +529,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         }
     }
 
-    /// 关闭后必须确认原进程真实退出，关闭回执不能替代实际回收。
+    /// After closing, it is necessary to ensure that the original process has truly terminated. Closing the receipt does not replace the actual reclaiming of resources.
     ///
-    /// 句柄仍持有期间 PID 不会被复用，此时再查进程表才能确认该 PID 已不可见。
+    /// The handle remains held during this period, and the PID will not be reused. In this case, you need to check the process table again to confirm that the PID is no longer visible.
     fn assert_reaped(watch: Option<ProcessWatch>) {
         let Some(watch) = watch else {
             return;
@@ -549,7 +555,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     }
 
     #[tokio::test]
-    /// 握手中的错误身份不能成为就绪进程，失败后仍须保留 owner 并实际回收。
+    /// The incorrect identity held in the hand cannot be considered a ready process. After failure, the owner must still be retained, and the resource must be reclaimed.
     async fn handshake_identity_mismatch_is_rejected_and_reaped() {
         let root = tempfile::tempdir().expect("temporary root");
         let script = r#"
@@ -580,7 +586,7 @@ Start-Sleep -Seconds 60
     }
 
     #[tokio::test]
-    /// 关闭期间可以打断尚未回复的握手，不能遗失已经创建的子进程所有权。
+    /// During the shutdown period, any unfinished handshakes can be interrupted. However, the ownership of the created child processes cannot be lost.
     async fn shutdown_interrupts_inflight_handshake_and_reaps_process() {
         let root = tempfile::tempdir().expect("temporary root");
         let script = r#"
@@ -612,7 +618,7 @@ Start-Sleep -Seconds 60
     }
 
     #[tokio::test]
-    /// 首次崩溃后的自动恢复必须产生新代次，旧代次请求不能被重放到新进程。
+    /// The automatic recovery after the first crash must result in a new generation. Requests from the old generation cannot be reallocated to the new process.
     async fn crashed_process_restarts_with_a_new_generation() {
         let root = tempfile::tempdir().expect("temporary root");
         let script = r#"
@@ -682,7 +688,7 @@ struct OrderedRouter {
 
 #[async_trait]
 impl PluginHostRouter for OrderedRouter {
-    /// 同步补丁将标签写入共享序列，模拟应用层在读取器线程内提交。
+    /// Synchronous patching involves writing tags to the shared sequence, simulating the process of submitting requests at the application layer within the reader thread.
     fn ordered_view_update(
         &self,
         _: &PluginId,
@@ -694,7 +700,7 @@ impl PluginHostRouter for OrderedRouter {
         Ok(json!({}))
     }
 
-    /// 第一条普通通知等待测试释放，验证后续通知不能抢先完成。
+    /// The first ordinary notification is waiting to be released for testing. It should be verified that subsequent notifications cannot be processed before this one.
     async fn route(
         &self,
         _: &PluginId,
@@ -721,7 +727,7 @@ impl PluginHostRouter for OrderedRouter {
     }
 }
 
-/// 使用独立同步信号避免依赖调度时序或固定睡眠。
+/// Use independent synchronization signals to avoid relying on fixed scheduling sequences or constant sleep periods.
 fn ordered_router() -> Arc<OrderedRouter> {
     Arc::new(OrderedRouter {
         entries: Arc::new(Mutex::new(Vec::new())),
@@ -731,7 +737,7 @@ fn ordered_router() -> Arc<OrderedRouter> {
     })
 }
 
-/// 按真实换行分帧发送插件消息，测试不绕过连接的解码路径。
+/// Send plugin messages in frames based on actual line breaks. The test does not attempt to bypass the decoding process during transmission.
 async fn send_frame(writer: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>, frame: Value) {
     let mut bytes = serde_json::to_vec(&frame).expect("frame");
     bytes.push(b'\n');
@@ -739,7 +745,7 @@ async fn send_frame(writer: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>, 
 }
 
 #[tokio::test]
-/// 插件推送、请求回执与后续推送都按输入管道的顺序提交。
+/// Plugin updates, request acknowledgments, and subsequent notifications are all submitted in the order they are received.
 async fn view_updates_and_observed_reply_follow_frame_order() {
     let router = ordered_router();
     let (connection, reader, mut writer) = connection(Some(router.clone()));
@@ -792,7 +798,7 @@ async fn view_updates_and_observed_reply_follow_frame_order() {
 }
 
 #[tokio::test]
-/// 即使第一条通知执行缓慢，第二条也不能越过它；其他同步帧仍可被读取。
+/// Even if the first notification takes some time to be processed, the second one still cannot override it; other synchronization frames can still be read.
 async fn ordinary_notifications_are_serialized() {
     let router = ordered_router();
     let (connection, reader, mut writer) = connection(Some(router.clone()));
@@ -838,7 +844,7 @@ async fn ordinary_notifications_are_serialized() {
 }
 
 #[tokio::test]
-/// 通知队列耗尽时关闭连接，避免无界累积或伪装成已处理。
+/// When the notification queue becomes full, connections will be closed to prevent unbounded accumulation or misrepresentation of processed messages.
 async fn overflowing_notification_queue_closes_connection() {
     let router = ordered_router();
     let (connection, _reader, mut writer) = connection(Some(router.clone()));
@@ -865,7 +871,7 @@ async fn overflowing_notification_queue_closes_connection() {
 }
 
 #[tokio::test]
-/// 仅业务码允许显式提取限长清理文案，普通错误及诊断展示保持脱敏。
+/// Only business codes allow explicit extraction of limit lengths for cleaning purposes. General error and diagnostic information remains masked.
 async fn remote_business_errors_preserve_only_sanitized_explicit_text() {
     let (connection, reader, mut writer) = connection(None);
     let mut reader = BufReader::new(reader);
@@ -925,7 +931,7 @@ async fn remote_business_errors_preserve_only_sanitized_explicit_text() {
 }
 
 #[tokio::test]
-/// 取消后的迟到回执不得触发观察器，即使连接随后仍可接收视图更新。
+/// The cancellation of the late receipt does not trigger any observers, even if the connection can still receive view updates later on.
 async fn cancelled_reply_never_runs_observer() {
     let router = ordered_router();
     let (connection, reader, mut writer) = connection(Some(router.clone()));
@@ -970,7 +976,7 @@ async fn cancelled_reply_never_runs_observer() {
 }
 
 #[tokio::test]
-/// 每个脚本执行中断计入同一协议错误预算，第三次错误关闭连接。
+/// Any interruptions during the execution of each script will be counted as part of the same protocol error budget. After the third occurrence of such errors, the connection will be terminated.
 async fn script_execution_interruptions_share_protocol_error_budget() {
     let (connection, _reader, mut writer) = connection(None);
     for _ in 0..2 {
@@ -999,7 +1005,7 @@ struct DelayedCleanupRouter {
 
 #[async_trait]
 impl PluginHostRouter for DelayedCleanupRouter {
-    /// 模拟取消后仍需异步清理的宿主调用，以检验关闭回执不会抢在资源释放之前。
+    /// Simulate host calls that still need to be canceled asynchronously after cancellation, to ensure that closing acknowledgments do not occur before resources are released.
     async fn route(
         &self,
         _: &PluginId,
@@ -1020,7 +1026,7 @@ impl PluginHostRouter for DelayedCleanupRouter {
 }
 
 #[tokio::test]
-/// 超时不得声称宿主回调已经回收；释放资源后可用新的截止时间重试。
+/// If a timeout occurs, do not claim that the host callback has been reclaimed. Instead, release the resources and try again with a new deadline.
 async fn close_waits_for_cancelled_host_request_cleanup() {
     let router = Arc::new(DelayedCleanupRouter {
         entered: Semaphore::new(0),
@@ -1057,7 +1063,7 @@ async fn close_waits_for_cancelled_host_request_cleanup() {
 }
 
 #[test]
-/// `SystemExternalBrowserAdapter` 只接受无内嵌凭据的 `https://` 链接，并构造无 shell 的系统启动参数。
+/// `SystemExternalBrowserAdapter` only accepts `https://` links that do not contain any embedded credentials. It also generates system startup parameters without the need for a shell environment.
 ///
 /// @author kongweiguang
 fn external_browser_url_validation_and_invocation_enforce_https_only() {
@@ -1102,7 +1108,7 @@ mod windows_oneshot {
         sync::atomic::AtomicUsize,
     };
 
-    /// 定位测试宿主上的 pwsh，避免引入伪造进程句柄。
+    /// Locate the pwsh on the host to avoid introducing fake process handles.
     fn powershell() -> PathBuf {
         let output = Command::new("where.exe")
             .creation_flags(0x08000000)
@@ -1113,7 +1119,7 @@ mod windows_oneshot {
         PathBuf::from(path.lines().next().expect("pwsh path"))
     }
 
-    /// 构造 Oneshot 测试进程规格，不启用常驻握手。
+    /// Configured for One-Shot testing processes, with no persistent handshake mechanism enabled.
     fn oneshot_spec(
         root: &std::path::Path,
         plugin_id: &str,
@@ -1147,7 +1153,7 @@ mod windows_oneshot {
 
     #[async_trait]
     impl PluginHostRouter for OneshotBidirectionalRouter {
-        /// Oneshot 请求期间反向回调宿主 API，必须携带插件身份与零代次。
+        /// During a one-shot request, the reverse callback to the host API is necessary. It is essential to include the plugin identity and zero generation.
         async fn route(
             &self,
             plugin: &PluginId,
@@ -1168,7 +1174,7 @@ mod windows_oneshot {
     unsafe impl Send for OneshotProcessWatch {}
 
     impl OneshotProcessWatch {
-        /// 在释放句柄前锁定孙进程，避免 PID 复用造成误判。
+        /// Lock the child process before releasing the handle to avoid misjudgment caused by PID reuse.
         fn open(pid: &str) -> Option<Self> {
             let pid: u32 = pid.trim().parse().ok()?;
             let handle = unsafe {
@@ -1191,7 +1197,7 @@ mod windows_oneshot {
     }
 
     #[tokio::test]
-    /// Oneshot 单次往返支持双向 JSON-RPC Host API，结束后立即彻底回收子进程树。
+    /// One-shot round-trip support for bidirectional JSON-RPC Host APIs. The child process tree is completely reclaimed immediately after the operation ends.
     async fn oneshot_roundtrip_supports_bidirectional_host_api_and_reaps_children() {
         let root = tempfile::tempdir().expect("temp root");
         let script = r#"
@@ -1266,10 +1272,10 @@ $hostResp = ([Console]::In.ReadLine()) | ConvertFrom-Json
     }
 
     #[tokio::test]
-    /// Oneshot 执行超时或取消时立即终止进程树且不留僵尸，等锁同样受截止时间约束。
+    /// When the one-shot execution times out or is canceled, the process tree will be terminated immediately without leaving any zombies. Similarly, locks are also subject to time limits.
     async fn oneshot_enforces_per_plugin_and_global_semaphores_with_deadline_reaping() {
         let root = tempfile::tempdir().expect("temp root");
-        // 读取到单条请求后睡眠等待被取消或超时；写出标记文件以确认真实进入进程。
+        // After reading a single request, it will sleep and wait until the cancel or timeout occurs; then write the marker file to confirm that the process has actually started.
         let slow_script = r#"
 $ErrorActionPreference = 'Stop'
 $null = [Console]::In.ReadLine()
@@ -1306,7 +1312,7 @@ $req = ([Console]::In.ReadLine()) | ConvertFrom-Json
             ProcessSupervisor::new_with_oneshot(Vec::new(), specs, executor).expect("supervisor"),
         );
 
-        // 1. 验证单插件并发上限为 4：先占用 4 个槽位，第 5 个在短截止时间内超时失败。
+        // 1. The concurrent processing limit for the verification plugin is set to 4. First, 4 slots will be occupied. The 5th slot will fail due to a timeout within a short deadline.
         let slow_id = PluginId::parse("acme.slow-one").expect("id");
         let cancel_group = CancellationToken::new();
         let mut held = Vec::new();
@@ -1347,7 +1353,7 @@ $req = ([Console]::In.ReadLine()) | ConvertFrom-Json
             assert!(result.is_err());
         }
 
-        // 2. 验证全局并发上限为 16：5 个插件共占满 16 槽位（4 + 4*3），第 17 个请求因无全局槽位超时。
+        // 2. The global concurrency limit is verified to be 16: 5 plugins occupy 16 slots in total (4 + 4*3). The 17th request times out due to lack of global slots.
         let global_cancel = CancellationToken::new();
         let mut global_held = Vec::new();
         let mut allocations = Vec::new();
@@ -1400,7 +1406,7 @@ $req = ([Console]::In.ReadLine()) | ConvertFrom-Json
             let _ = task.await.expect("join");
         }
 
-        // 信号量全部释放后，fast-one 可立即正常完成。
+        // After all the semaphores are released, fast-one can now proceed normally.
         let ok = supervisor
             .call(
                 &fast_id,
@@ -1421,7 +1427,7 @@ $req = ([Console]::In.ReadLine()) | ConvertFrom-Json
     }
 
     #[tokio::test]
-    /// Oneshot 停服超期导致 `finish_oneshot` 未能按截止时间回收任务时，`shutdown_until` 必须如实返回错误而非伪造 `Ok(())`。
+    /// When the OneShot service is suspended due to expiration, and `finish_oneshot` fails to reclaim tasks by the deadline, `shutdown_until` must report errors accurately instead of fabricating `Ok(())`.
     ///
     /// @author kongweiguang
     async fn oneshot_shutdown_reports_finish_oneshot_timeout_failure_instead_of_fake_ok() {
@@ -1432,7 +1438,7 @@ $req = ([Console]::In.ReadLine()) | ConvertFrom-Json
 
         #[async_trait]
         impl PluginHostRouter for SlowHostRouter {
-            /// 阻塞一次在途宿主回调直到测试放行，以确定性触发 `finish_oneshot` 的 `close_until` 超时。
+            /// Block the in-transit host callback until the test is completed, thereby deterministically triggering the `close_until` timeout of `finish_oneshot`.
             async fn route(
                 &self,
                 _plugin: &PluginId,
@@ -1502,7 +1508,7 @@ $null = [Console]::In.ReadLine()
         let pid = std::fs::read_to_string(&pid_path).expect("oneshot pid file");
         let watch = OneshotProcessWatch::open(&pid);
 
-        // 传入已过期的关闭截止时间，迫使 finish_oneshot 的 close_until 与 wait 确定性超期失败
+        // The passed in closure deadline is already expired. This causes the `close_until` method of `finish_oneshot` to fail due to a deterministic expiration issue.
         let first_shutdown = supervisor
             .shutdown_until(Instant::now() - Duration::from_millis(10))
             .await;
@@ -1512,8 +1518,11 @@ $null = [Console]::In.ReadLine()
         );
         let _ = call_task.await;
 
-        // 等子进程被 force_stop 终止并确保 finish_oneshot 已因在途回调阻塞而将 FailedProcess 入队；
-        // 回调尚未放行前，以短截止时间再次停服仍必须如实报错并保留待回收所有权。
+        // Wait for the child process to be terminated using force_stop, and ensure that the
+        // FailedProcess is enqueued due to blocking caused by ongoing callback operations. Before
+        // the callback is released, attempting to stop the service again with a short deadline
+        // still requires an accurate error message to be reported, and the ownership must be
+        // retained for reclaiming it later.
         if let Some(watch) = watch {
             let _ = unsafe {
                 windows_sys::Win32::System::Threading::WaitForSingleObject(watch.0, 5000)
@@ -1528,7 +1537,7 @@ $null = [Console]::In.ReadLine()
             "pending oneshot cleanup must keep failing while host callback is still blocked"
         );
 
-        // 放行在途回调后，新截止时间的停服重试必须成功清空待回收队列并返回 Ok(())。
+        // After releasing the in-transit callback, the retry attempts for the new expiration time must be successful. The queue to be reclaimed should then be cleared, and an OK response should be returned.
         release.notify_waiters();
         let recovered_shutdown = supervisor
             .shutdown_until(Instant::now() + Duration::from_secs(5))
@@ -1540,7 +1549,7 @@ $null = [Console]::In.ReadLine()
     }
 
     #[tokio::test]
-    /// 运行期 Oneshot 偶发清理超期将进程所有权转入 `pending_oneshot_cleanups`，随后自愈且绝不永久毒化后续正常停服。
+    /// During operation, any unexpected cleanup actions due to expiration will result in the transfer of process ownership to `pending_oneshot_cleanups`. After that, the system will automatically recover, and no permanent damage will be caused to the service.
     ///
     /// @author kongweiguang
     async fn oneshot_runtime_reap_delay_recovers_without_poisoning_subsequent_shutdown() {
@@ -1551,7 +1560,7 @@ $null = [Console]::In.ReadLine()
 
         #[async_trait]
         impl PluginHostRouter for DelayedHostRouter {
-            /// 阻塞运行期宿主回调以触发 `finish_oneshot` 默认 2 秒清理预算超期，随后放行验证自愈。
+            /// During the blocked operation period, the host callback is triggered to trigger `finish_oneshot`. By default, a cleanup is performed after 2 seconds if the budget expires, and then verification is carried out to self-heal the issue.
             async fn route(
                 &self,
                 _plugin: &PluginId,
@@ -1623,14 +1632,14 @@ $null = [Console]::In.ReadLine()
         let pid = std::fs::read_to_string(&pid_path).expect("oneshot pid file");
         let watch = OneshotProcessWatch::open(&pid);
 
-        // 运行期取消请求：默认 2 秒清理预算内回调仍阻塞，触发 finish_oneshot 超期并推入待回收队列
+        // Cancel during runtime: By default, callbacks within the budget are cleared every 2 seconds. If they remain blocked, the `finish_oneshot` function will be triggered, and the callbacks will be placed in the reclaim queue.
         cancel.cancel();
         let call_result = call_task.await.expect("join");
         assert!(call_result.is_err());
 
-        // 等待超过 2 秒确保运行期 finish_oneshot 确实超期并将 FailedProcess 推入 pending_oneshot_cleanups
+        // Wait for more than 2 seconds to ensure that the `finish_oneshot` period actually expires, and then mark `FailedProcess` as pending for cleanup.
         tokio::time::sleep(Duration::from_millis(2400)).await;
-        // 放行在途回调后，正常停服必须成功回收并自愈，不得被历史运行期偶发超期永久毒化
+        // After releasing the in-transit callback, the normal service suspension must be successfully completed through reclaiming the resources. It should not be permanently damaged due to occasional overdue issues during previous operations.
         release.notify_waiters();
 
         let shutdown_result = supervisor

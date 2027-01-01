@@ -1,4 +1,4 @@
-//! 共享存储锁的旧版 v1 互读、故障关闭与并发回归。
+//! The old version of shared storage lock allows mutual read operations, fault tolerance, and concurrent access.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use std::{
 use kerminal_infrastructure::storage::{StorageCoordinator, StorageLockError};
 use sysinfo::{Pid, System};
 
-/// 写入与冻结旧版 FileStore 一致的人工 owner 记录，不包含任何用户数据或秘密。
+/// Manually created ownership records, similar to those used in older versions of FileStore, are written here. These records do not contain any user data or sensitive information.
 fn write_v1_owner(path: &Path, pid: u32, process_started_at_unix_seconds: u64, nonce: &str) {
     let created_at_unix_ms = 1_800_000_000_000_u64;
     let text = format!(
@@ -27,7 +27,7 @@ fn write_v1_owner(path: &Path, pid: u32, process_started_at_unix_seconds: u64, n
     fs::write(path, text).expect("write synthetic legacy lock metadata");
 }
 
-/// 读取当前测试进程启动时间，用于构造旧版能识别的活跃 owner。
+/// Read the startup time of the current testing process, which is used to create an active “owner” that can be recognized by older versions.
 fn current_process_started_at() -> u64 {
     let system = System::new_all().expect("read system processes");
     system
@@ -37,7 +37,7 @@ fn current_process_started_at() -> u64 {
         .expect("read current test process start time")
 }
 
-/// 选择当前平台可表示范围内的高位 PID，避免 Unix 将测试 PID 转换溢出。
+/// Select a high PID within the range allowed by the current platform. This prevents the Unix system from encountering overflow issues during the conversion of test PIDs.
 fn unused_process_id() -> u32 {
     let system = System::new_all().expect("read system processes");
     #[cfg(windows)]
@@ -50,7 +50,7 @@ fn unused_process_id() -> u32 {
         .expect("find an unused synthetic process id")
 }
 
-/// 锁持有期间仍允许旧 v1 reader 从第二句柄读取固定字段，释放时只删自己的 nonce 文件。
+/// During the lock period, it is still allowed for the old v1 reader to read fixed fields from the second handle. When the lock is released, only the own nonce file will be deleted.
 #[test]
 fn publishes_legacy_v1_metadata_and_removes_owned_lock() {
     let root = tempfile::tempdir().expect("create isolated storage root");
@@ -89,7 +89,7 @@ fn publishes_legacy_v1_metadata_and_removes_owned_lock() {
     assert!(!lock_path.exists(), "released owner record must be removed");
 }
 
-/// 有效的旧版活动 owner 必须被新 adapter 识别为冲突，而不能按陈旧文件覆盖。
+/// Effective old version activities must be identified as conflicting by the new adapter. They cannot be overwritten with outdated files.
 #[test]
 fn rejects_live_legacy_v1_owner_without_changing_it() {
     let root = tempfile::tempdir().expect("create isolated storage root");
@@ -112,7 +112,7 @@ fn rejects_live_legacy_v1_owner_without_changing_it() {
     );
 }
 
-/// 空文件、损坏 TOML 和未来版本都必须保留并报告，不得被误清理成可写状态。
+/// Empty files, corrupted TOML files, and versions in the future must be kept intact and reported accordingly. They should not be mistakenly converted into writable states.
 #[test]
 fn rejects_invalid_or_future_metadata_without_overwriting() {
     for invalid in [
@@ -136,7 +136,7 @@ fn rejects_invalid_or_future_metadata_without_overwriting() {
     }
 }
 
-/// 只有 PID 不存在的旧 owner 可回收；新 owner 发布后释放回到无锁状态。
+/// Only the old owner whose PID no longer exists can be reclaimed. After the new owner is released, it will return to a locked-free state.
 #[test]
 fn reclaims_only_provably_stale_legacy_owner() {
     let root = tempfile::tempdir().expect("create isolated storage root");
@@ -163,7 +163,7 @@ fn reclaims_only_provably_stale_legacy_owner() {
 }
 
 #[cfg(unix)]
-/// Unix pid_t 转换溢出属于未知状态，必须保留原 owner 而不能回收。
+/// The overflow during the conversion from Unix pid_t to another type is considered an unknown condition. Therefore, the original owner must be retained and cannot be reclaimed.
 #[test]
 fn preserves_legacy_owner_when_pid_exceeds_pid_t_range() {
     let root = tempfile::tempdir().expect("create isolated storage root");
@@ -179,7 +179,7 @@ fn preserves_legacy_owner_when_pid_exceeds_pid_t_range() {
     );
 }
 
-/// nonce 已变化时旧守卫必须保留新 owner 文件，避免释放路径误删接管者状态。
+/// When the nonce changes, the old guard must retain the new owner’s files, to prevent the release of the path from causing the controller to be deleted.
 #[test]
 fn release_preserves_replaced_owner_nonce() {
     let root = tempfile::tempdir().expect("create isolated storage root");
@@ -202,7 +202,7 @@ fn release_preserves_replaced_owner_nonce() {
     );
 }
 
-/// 已被其他 handle 排他锁定的陈旧文件不能被新 coordinator 回收或改写。
+/// Old files that have been exclusively locked by other handles cannot be reclaimed or rewritten by the new coordinator.
 #[test]
 fn stale_recovery_respects_an_existing_os_file_lock() {
     let root = tempfile::tempdir().expect("create isolated storage root");
@@ -231,7 +231,7 @@ fn stale_recovery_respects_an_existing_os_file_lock() {
     assert!(!lock_path.exists());
 }
 
-/// 多个共享同一 coordinator 的线程同时争锁时，stale 回收与受保护区始终串行。
+/// When multiple threads sharing the same coordinator attempt to acquire locks at the same time, the reclaim process for stale locks and protected areas always occurs in a serial manner.
 #[test]
 fn concurrent_stale_recovery_is_serialized_for_shared_coordinator() {
     const WORKERS: usize = 6;
@@ -280,7 +280,7 @@ fn concurrent_stale_recovery_is_serialized_for_shared_coordinator() {
     assert!(!lock_path.exists(), "last owner removes its v1 metadata");
 }
 
-/// 独立 coordinator 通过旧文件对象锁串行回收，且并发接管时至多一方取得 owner。
+/// The independent coordinator reclaims resources through the old file object lock mechanism, and during concurrent access, at most one party can become the owner of the resource.
 #[test]
 fn concurrent_stale_recovery_is_serialized_across_coordinators() {
     const WORKERS: usize = 8;
@@ -298,8 +298,10 @@ fn concurrent_stale_recovery_is_serialized_across_coordinators() {
     let successes = Arc::new(AtomicUsize::new(0));
     let locked = Arc::new(AtomicUsize::new(0));
     let unexpected = Arc::new(AtomicUsize::new(0));
-    // 并发回收在 Windows 上可能把 delete-pending 的瞬时冲突暴露成 I/O 错误；
-    // 记录错误种类与 errno，让失败信息能区分路径竞争和真实权限/磁盘故障。
+    // Concurrency-based reclaiming in Windows may expose temporary conflicts that are marked as
+    // “delete-pending” as I/O errors. It’s important to record the types of errors along with the
+    // errno value, so that failure messages can distinguish between path conflicts and actual
+    // permissions/disk failures.
     let unexpected_details = Arc::new(Mutex::new(Vec::<String>::new()));
     let overlap_detected = Arc::new(AtomicBool::new(false));
     let release_owner = Arc::new((Mutex::new(false), Condvar::new()));
@@ -389,7 +391,7 @@ fn concurrent_stale_recovery_is_serialized_across_coordinators() {
     }
 
     assert_eq!(observed_successes, 1);
-    // 先断言“没有意外错误”，否则 locked 计数失败会掩盖具体 errno，无法区分瞬时竞争与真实故障。
+    // First, assert that there are no unexpected errors. Otherwise, the failure of the locked count will mask the specific errno value, making it impossible to distinguish between temporary conflicts and real failures.
     assert_eq!(
         observed_unexpected, 0,
         "unexpected lock errors must be zero; observed: {observed_unexpected_details:?}"

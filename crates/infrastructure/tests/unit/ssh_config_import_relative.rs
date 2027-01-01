@@ -1,4 +1,4 @@
-//! 相对 Include 使用 OpenSSH 用户目录而非自定义配置文件目录。
+//! Relative Include paths resolve against the OpenSSH user directory, not the custom config file directory.
 //! @author kongweiguang
 
 #[cfg(unix)]
@@ -7,7 +7,7 @@ use super::{open_ssh_config_file, preview_blocking};
 use std::fs;
 use tempfile::tempdir;
 
-/// 隔离两套目录，证明自定义配置路径不会改变相对 Include 的解析根。
+/// Isolates the two directory sets to prove a custom config path never changes the resolution root of relative Include.
 #[test]
 fn relative_include_uses_user_ssh_directory() {
     let root = tempdir().expect("temporary root");
@@ -34,7 +34,7 @@ fn relative_include_uses_user_ssh_directory() {
     );
 }
 
-/// 已打开句柄必须指向根内，即使上游调用方误传了根外路径也不会读取正文。
+/// The opened handle must point inside the root, so even if an upstream caller passes an outside-root path the body is never read.
 #[test]
 fn include_file_handle_is_checked_before_read() {
     let temp = tempdir().expect("temporary root");
@@ -49,7 +49,7 @@ fn include_file_handle_is_checked_before_read() {
     assert!(open_ssh_config_file(&outside, Some(&root)).is_err());
 }
 
-/// 同一预览固定首次 Include 根，根目录链接被切换后也不能改读另一目录。
+/// A single preview pins the first Include root; swapping the root symlink afterwards cannot redirect reads to another directory.
 #[cfg(unix)]
 #[test]
 fn include_root_is_pinned_across_symlink_replacement() {
@@ -75,7 +75,7 @@ fn include_root_is_pinned_across_symlink_replacement() {
     );
 }
 
-/// 规范化后文件被替换为根外链接时，句柄复核必须在读取前识别目标。
+/// When the canonicalized file is replaced by a symlink outside the root, the handle re-check must detect the target before reading.
 #[cfg(unix)]
 #[test]
 fn replaced_include_path_cannot_bypass_open_handle_check() {

@@ -1,4 +1,4 @@
-//! SSH bootstrap 验收专用的有界全流统计，不保存、输出或持久化原始终端字节。
+//! Bounded full-stream statistics dedicated to SSH bootstrap acceptance, without storing, printing, or persisting raw terminal bytes.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_application::{
 };
 use kerminal_domain::identity::SessionId;
 
-/// 全流证据只含计数；完整表示 recorder 覆盖连续 reader 回调并完成收尾，不证明远端进程退出。
+/// Full-stream evidence contains counts only; completeness means the recorder covered consecutive reader callbacks and finished teardown, not that the remote process exited.
 #[derive(Clone, Copy, Default)]
 pub(super) struct OutputStreamEvidence {
     pub(super) bytes: u64,
@@ -35,7 +35,7 @@ pub(super) struct OutputStreamEvidence {
     pub(super) complete: bool,
 }
 
-/// 固定数量的模式状态跨 chunk 延续，不缓存终端文本，也不从已裁切的快照推测完整输出。
+/// A fixed set of pattern states carries across chunks, with no terminal text cached and no inference of full output from truncated snapshots.
 #[derive(Default)]
 struct OutputStreamScan {
     evidence: OutputStreamEvidence,
@@ -50,7 +50,7 @@ struct OutputStreamScan {
 }
 
 impl OutputStreamScan {
-    /// sequence 从一开始且必须连续；缺口次数统计不连续回调，而不是猜测缺失字节数。
+    /// Sequence starts at one and must be contiguous; gap counts track non-contiguous callbacks rather than guessing missing byte counts.
     ///
     /// @author kongweiguang
     fn push_chunk(&mut self, sequence: u64, bytes: &[u8]) {
@@ -70,7 +70,7 @@ impl OutputStreamScan {
         }
     }
 
-    /// 只保存八进制数字与已匹配 token 数；相邻的三段转义必须连续，避免隔着正文误判前缀。
+    /// Stores only octal digits and matched token counts; adjacent three-segment escapes must be consecutive, avoiding false prefix matches across body text.
     ///
     /// @author kongweiguang
     fn scan_octal_byte(&mut self, byte: u8) {
@@ -105,7 +105,7 @@ impl OutputStreamScan {
         self.octal_prefix_tokens = 0;
     }
 
-    /// 只认完整结束的 OSC 133 A/B；支持 BEL、ST 与跨 chunk 分隔，残缺前缀不能算 shell 就绪。
+    /// Only accepts fully terminated OSC 133 A/B, supporting BEL, ST, and chunk boundaries; a partial prefix must not count as a ready shell.
     ///
     /// @author kongweiguang
     fn scan_osc_byte(&mut self, byte: u8) {
@@ -166,7 +166,7 @@ struct OutputRecorderState {
     scan: OutputStreamScan,
 }
 
-/// reader 内同步扫描固定状态，无队列、磁盘或原文缓存；锁争用也必须变成显式不完整证据。
+/// Synchronously scans fixed state inside the reader with no queue, disk, or raw-text cache; lock contention must also become explicit incomplete evidence.
 #[derive(Default)]
 pub(super) struct FullStreamRecorder {
     state: Mutex<OutputRecorderState>,
@@ -174,7 +174,7 @@ pub(super) struct FullStreamRecorder {
 }
 
 impl FullStreamRecorder {
-    /// 仅在会话统一关闭后读取统计，失败回调独立计数，不能因丢掉某个 chunk 得出零泄漏结论。
+    /// Reads statistics only after unified session shutdown, counting failed callbacks independently; dropping a chunk must not yield a false zero-leak conclusion.
     ///
     /// @author kongweiguang
     pub(super) fn evidence(&self) -> OutputStreamEvidence {
@@ -203,7 +203,7 @@ impl FullStreamRecorder {
 
 #[async_trait]
 impl SessionOutputRecorder for FullStreamRecorder {
-    /// try_lock 保持 reader 不阻塞；争用或毒化会报告失败并永久标记本次扫描不完整。
+    /// try_lock keeps the reader non-blocking; contention or poisoning reports failure and permanently marks this scan incomplete.
     ///
     /// @author kongweiguang
     fn try_record_output(
@@ -238,7 +238,7 @@ impl SessionOutputRecorder for FullStreamRecorder {
         OutputRecordResult::Queued
     }
 
-    /// 此测试没有 writer；仅记录生命周期回调，绝不将它等同远端进程退出确认。
+    /// This test has no writer; it records lifecycle callbacks only and never equates them with remote process exit confirmation.
     ///
     /// @author kongweiguang
     async fn finish_session(
@@ -264,7 +264,7 @@ impl SessionOutputRecorder for FullStreamRecorder {
         Ok(SessionLogState::inactive())
     }
 
-    /// 扫描器只有内存中的有限状态，没有额外任务需要等待或生成日志文件。
+    /// The scanner holds only bounded in-memory state, with no extra tasks to await and no log files to produce.
     ///
     /// @author kongweiguang
     async fn shutdown_until(&self, _deadline: std::time::Instant) -> AppResult<()> {
@@ -272,7 +272,7 @@ impl SessionOutputRecorder for FullStreamRecorder {
     }
 }
 
-/// 每个可能的分块边界都必须得到同样结果，避免 bootstrap 回显刚好跨 reader chunk 就漏检。
+/// Every possible chunking boundary must yield the same result, avoiding missed detections when bootstrap echo happens to split across reader chunks.
 ///
 /// @author kongweiguang
 #[test]
@@ -291,7 +291,7 @@ fn full_stream_scanner_preserves_patterns_across_every_chunk_boundary() {
     }
 }
 
-/// 普通正文隔断八进制序列，残缺或错误 OSC 不得升级成已观测到的 shell marker。
+/// Ordinary body text interrupts octal sequences; partial or malformed OSC must never be promoted into an observed shell marker.
 ///
 /// @author kongweiguang
 #[test]
@@ -307,7 +307,7 @@ fn full_stream_scanner_rejects_interrupted_and_unterminated_markers() {
     assert_eq!(scan.evidence.sequence_gap_count, 1);
 }
 
-/// 即便跨 chunk 每次只收到一个字节，正常结束的 recorder 也能形成完整脱敏证据。
+/// Even with one byte per chunk, a normally finished recorder produces complete redacted evidence.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -351,7 +351,7 @@ async fn full_stream_recorder_finishes_contiguous_bytewise_output() {
     assert!(!empty_stream.complete);
 }
 
-/// 重复 sequence、锁争用、序列缺口和收尾后回调全部可见，不能靠零计数伪造完整扫描。
+/// Duplicate sequences, lock contention, sequence gaps, and post-teardown callbacks are all visible; zero counts must not fake a complete scan.
 ///
 /// @author kongweiguang
 #[tokio::test]

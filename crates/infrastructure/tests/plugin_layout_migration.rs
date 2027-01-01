@@ -1,4 +1,4 @@
-//! schema 2 → schema 3 平滑升级、不支持格式拦截与 5 步幂等启动收敛验证。
+//! The smooth upgrade from schema 2 to schema 3 is supported. Format interception is not allowed, and the convergence verification for the 5-step idempotent startup process is also supported.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_infrastructure::{
 };
 use kerminal_plugin_protocol::Platform;
 
-/// 写入最小可通过协议校验的测试插件目录。
+/// The test plugins that meet the minimum validation requirements have been written into the directory for storage.
 fn write_valid_package(directory: &Path, id: &str, version: &str) {
     std::fs::create_dir_all(directory).expect("创建包目录");
     let publisher = id.split_once('.').map(|(left, _)| left).unwrap_or(id);
@@ -35,8 +35,10 @@ fn write_valid_package(directory: &Path, id: &str, version: &str) {
     .expect("写入清单");
 }
 
-/// 旧版 `schema = 2`（`state.json` 或 `state.toml`）不再原地升级；预检将其标为 `plugin_legacy_state`，
-/// 锁内维护隔离到 `.kerminal-recovery/` 并保留原字节副本，启动收敛随后创建全新 `schema = 3`。
+/// The old versions of `schema = 2` (`state.json` or __CODE2), cannot be upgraded in place. These
+/// versions are marked as `plugin_legacy_state` during the pre-check process. The isolated areas
+/// within the locked regions are maintained at `.kerminal-recovery/`, and original byte copies are
+/// retained. After the convergence process is completed, a new `schema = 3` will be created.
 #[test]
 fn schema2_state_is_quarantined_without_silent_upgrade() {
     for legacy_is_json in [false, true] {
@@ -137,7 +139,7 @@ pending_failures = []
     }
 }
 
-/// 旧 schema 1、损坏状态与未知普通材料自动隔离并保留副本；未来 schema 保持零写入并降级内置模式。
+/// For the old schema, any damaged components will be automatically isolated from other materials, and copies of those components will be retained. In the future, this schema will continue to require zero writes, and its internal mode will be downgraded accordingly.
 #[test]
 fn unsupported_schema_and_unknown_material_are_handled_without_bricking() {
     for (relative, bytes) in [
@@ -192,7 +194,7 @@ fn unsupported_schema_and_unknown_material_are_handled_without_bricking() {
     assert!(!root.join(".kerminal-recovery").exists());
 }
 
-/// 5 步启动收敛必须在 `.staging/`、`.trash/`、`.pending/<id>` 和 `.pending/<id>.remove` 共存时保持幂等。
+/// The 5-step startup process must be idempotent when `.staging/`, `.trash/`, `.pending/<id>`, and `.pending/<id>.remove` coexist.
 #[test]
 fn five_step_startup_convergence_handles_staging_trash_pending_and_remove() {
     let temp = tempfile::tempdir().expect("隔离数据根");
@@ -203,15 +205,15 @@ fn five_step_startup_convergence_handles_staging_trash_pending_and_remove() {
     std::fs::create_dir_all(plugins.join(".trash/stale")).expect("trash 残留");
     std::fs::write(plugins.join(".trash/stale/tmp"), b"y").unwrap();
 
-    // 既有激活插件 acme.notes 1.0.0，排队更新到 1.1.0。
+    // The plugin acme.notes 1.0.0 has been activated. It is currently waiting to be updated to version 1.1.0.
     write_valid_package(&plugins.join("acme.notes"), "acme.notes", "1.0.0");
     write_valid_package(&plugins.join(".pending/acme.notes"), "acme.notes", "1.1.0");
 
-    // 既有激活插件 acme.old，排队移除。
+    // The plugin acme.old has been activated. It is currently being removed from the queue.
     write_valid_package(&plugins.join("acme.old"), "acme.old", "1.0.0");
     std::fs::write(plugins.join(".pending/acme.old.remove"), b"").unwrap();
 
-    // 初次状态登记两个插件都为启用，同时还带一条无效的 dev_link 与缺失插件记录。
+    // In the initial state registration, both plugins are enabled. Additionally, there is one invalid dev_link record, along with a record indicating that one of the plugins is missing.
     let initial = format!(
         r#"
 schema = 3
@@ -241,7 +243,7 @@ marketplace_sources = []
         platform: Platform::current().expect("测试平台"),
     };
 
-    // 第一次启动收敛应完整执行 5 步，第二次重跑完全幂等。
+    // The first startup should complete all 5 steps, while the second restart is completely idempotent.
     for _ in 0..2 {
         let boot = store
             .begin_startup(&validator, false)

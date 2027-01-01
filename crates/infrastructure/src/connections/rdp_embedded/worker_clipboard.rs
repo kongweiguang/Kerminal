@@ -1,4 +1,4 @@
-//! 将剪贴板回调转换为实际 SVC 消息，避免在 IronRDP 回调中重入通道。
+//! Convert the clipboard callback into an actual SVC message to avoid reentrancy of the channel in the IronRDP callback.
 //!
 //! @author kongweiguang
 
@@ -19,14 +19,14 @@ use super::{
     worker_clipboard_io::{report, submit_file_response},
 };
 
-/// 读取可变通道时明确验证 backend 身份，避免误投其他静态通道。
+/// When reading variable channels, it is necessary to explicitly verify the backend identity to avoid accidentally sending data to other static channels.
 pub(super) fn clipboard(stage: &mut ActiveStage) -> AppResult<&mut CliprdrClient> {
     stage
         .get_svc_processor_mut::<CliprdrClient>()
         .ok_or_else(|| AppError::capability_not_supported("RDP clipboard channel"))
 }
 
-/// 缓存本地文本后按真实就绪状态发送格式列表；初始化期间由通道回调完成通告。
+/// Cache the local text and send the format list in the actual ready state; the notification is completed by the channel callback during initialization.
 pub(super) fn set_text(stage: &mut ActiveStage, text: String) -> AppResult<Option<Vec<u8>>> {
     let channel = clipboard(stage)?;
     let backend = channel
@@ -50,7 +50,7 @@ pub(super) fn set_text(stage: &mut ActiveStage, text: String) -> AppResult<Optio
         .map_err(|error| AppError::infrastructure_with_source("编码 RDP 剪贴板通告失败", error))
 }
 
-/// 图片已在阻塞线程完成转码，通道就绪时立即按两个原生格式通告。
+/// The image has been transcoded in the blocking thread. Once the channel is ready, it will be notified in two native formats immediately.
 pub(super) fn set_image(
     stage: &mut ActiveStage,
     image: ClipboardImage,
@@ -77,13 +77,13 @@ pub(super) fn set_image(
         .map_err(|error| AppError::infrastructure_with_source("编码 RDP 剪贴板通告失败", error))
 }
 
-/// 已编码帧与拖放输入分开返回，actor 在同一连接上保持发送顺序。
+/// The encoded frames are sent separately from the dragged-and-dropped inputs. Actors maintain their transmission order over the same connection.
 pub(super) struct ClipboardDrain {
     pub(super) frames: Vec<Vec<u8>>,
     pub(super) input: Vec<RdpInputCommand>,
 }
 
-/// 按回调顺序处理格式和响应；文件 I/O 交给受管阻塞线程。
+/// Handle formats and responses in the order specified by the callback function. File I/O operations are handled by the managed blocking threads.
 pub(super) async fn drain(
     stage: &mut ActiveStage,
     metadata: &mut RdpSessionMetadata,

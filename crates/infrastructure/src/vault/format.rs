@@ -1,4 +1,4 @@
-//! 当前 schema 1 的 vault 序列化与加密格式；历史字段修复只发生在一次性迁移边界。
+//! The current serialization and encryption format for vaults in schema 1. Historical field corrections only apply during one-time migration processes.
 //!
 //! @author kongweiguang
 
@@ -20,10 +20,10 @@ pub(super) const VAULT_ALGORITHM: &str = "xchacha20poly1305";
 const KEY_BYTES: usize = 32;
 const NONCE_BYTES: usize = 24;
 
-/// 使用 serde TOML 字符串字段但在内存中及时清除 master key 编码。
+/// Use serde TOML string fields, and promptly clear the master key encoding from memory.
 pub(super) struct SecretString(Zeroizing<String>);
 
-/// key schema 1 的内部表示；故意不实现 Debug，避免误打印 master key。
+/// Internal representation of key schema 1; deliberately not implementing Debug to prevent accidental printing of the master key.
 #[derive(Serialize, Deserialize)]
 pub(super) struct VaultKeyFile {
     pub schema_version: u32,
@@ -33,7 +33,7 @@ pub(super) struct VaultKeyFile {
     pub master_key: SecretString,
 }
 
-/// 当前 vault schema 1 根对象，字段结构稳定并拒绝未知版本。
+/// The current vault schema consists of 1 root object. The field structure is stable, and versions older than the current version are not allowed.
 #[derive(Serialize, Deserialize)]
 pub(super) struct VaultFile {
     pub schema_version: u32,
@@ -41,7 +41,7 @@ pub(super) struct VaultFile {
     pub entries: Vec<VaultEntry>,
 }
 
-/// 单条 schema 1 密文；不实现 Debug 以免日志暴露凭据索引或完整密文。
+/// Each schema contains one encrypted piece of data. Do not implement the “Debug” option, to avoid exposing credentials or the entire encrypted data in log files.
 #[derive(Serialize, Deserialize)]
 pub(super) struct VaultEntry {
     pub id: String,
@@ -57,19 +57,19 @@ pub(super) struct VaultEntry {
 }
 
 impl SecretString {
-    /// 将 serde 解码出的 master key 文本放入 zeroize 存储。
+    /// Place the master key text decoded by serde in the zeroize storage.
     pub(super) fn new(value: String) -> Self {
         Self(Zeroizing::new(value))
     }
 
-    /// 读取 key 编码只用于 Base64 解码或 TOML 序列化。
+    /// Reading key encoding is only used for Base64 decoding or TOML serialization purposes.
     pub(super) fn as_str(&self) -> &str {
         self.0.as_str()
     }
 }
 
 impl Serialize for SecretString {
-    /// 按旧版 key TOML 输出 Base64 文本，不将内部容器暴露到通用 DTO。
+    /// Output the Base64-encoded text using the old-style TOML format. This ensures that internal containers are not exposed as generic DTOs.
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
@@ -79,7 +79,7 @@ impl Serialize for SecretString {
 }
 
 impl<'de> Deserialize<'de> for SecretString {
-    /// 反序列化后立即把 master key 文本放进自动清除的包装。
+    /// After deserialization, the master key text is placed into an automatically cleared container for deletion.
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -89,13 +89,13 @@ impl<'de> Deserialize<'de> for SecretString {
 }
 
 impl std::fmt::Debug for SecretString {
-    /// 防止通过容器调试输出间接打印 master key。
+    /// Prevent the master key from being printed out through container debugging output.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("SecretString([redacted])")
     }
 }
 
-/// 解码并验证 master key 字段，返回释放时清零的原始 32 字节 key。
+/// Decodes and verifies the master key field, returning the original 32-byte key, which is reset to zero during release.
 pub(super) fn decode_key(key: &VaultKeyFile) -> Result<Zeroizing<Vec<u8>>, VaultError> {
     if key.schema_version != KEY_SCHEMA_VERSION
         || key.key_id.trim().is_empty()
@@ -115,7 +115,7 @@ pub(super) fn decode_key(key: &VaultKeyFile) -> Result<Zeroizing<Vec<u8>>, Vault
     Ok(decoded)
 }
 
-/// 生成当前 key schema 1 的随机 XChaCha20-Poly1305 master key。
+/// Generating a random XChaCha20-Poly1305 master key for the current key schema 1.
 pub(super) fn new_key() -> Result<VaultKeyFile, VaultError> {
     let mut bytes = Zeroizing::new(vec![0_u8; KEY_BYTES]);
     getrandom::fill(bytes.as_mut_slice()).map_err(|_| VaultError::InvalidData)?;
@@ -128,7 +128,7 @@ pub(super) fn new_key() -> Result<VaultKeyFile, VaultError> {
     })
 }
 
-/// 按当前 schema 1 的 XChaCha20-Poly1305 + Base64 编码写入单条密文记录。
+/// Write one encrypted record using the XChaCha20-Poly1305 + Base64 encoding method, based on the current schema 1.
 pub(super) fn encrypt(
     key: &VaultKeyFile,
     entry_id: &str,
@@ -165,7 +165,7 @@ pub(super) fn encrypt(
     })
 }
 
-/// 按当前 schema 1 的引用绑定解密；缺失或错误 AAD 必须先经一次性迁移修复。
+/// Decrypt using the reference bindings defined in the current schema 1. Any missing or incorrect AAD entries must be repaired through a one-time migration process.
 pub(super) fn decrypt(
     key: &VaultKeyFile,
     entry: &VaultEntry,
@@ -206,7 +206,7 @@ pub(super) fn decrypt(
     Ok(plaintext)
 }
 
-/// 严格读取持久化 AAD 并核对 entry ID，阻止运行时悄悄兜底解密旧条目。
+/// Strictly read the persistent AAD and verify the entry ID to prevent old entries from being decrypted secretly during runtime.
 pub(super) fn associated_data(entry: &VaultEntry) -> Result<Vec<u8>, VaultError> {
     let decoded = decode_associated_data(entry)?;
     if decoded != entry.id.as_bytes() {
@@ -215,7 +215,7 @@ pub(super) fn associated_data(entry: &VaultEntry) -> Result<Vec<u8>, VaultError>
     Ok(decoded)
 }
 
-/// 统一拒绝空字段与错误 Base64，让解密、导入校验和密钥轮换共享当前格式边界。
+/// We recommend using a uniform format for rejecting empty fields and incorrect Base64 encoding. This will ensure that decryption, import validation, and key rotation can all use the same format standards.
 fn decode_associated_data(entry: &VaultEntry) -> Result<Vec<u8>, VaultError> {
     if entry.associated_data.is_empty() {
         return Err(VaultError::InvalidData);
@@ -225,14 +225,14 @@ fn decode_associated_data(entry: &VaultEntry) -> Result<Vec<u8>, VaultError> {
         .map_err(|_| VaultError::InvalidData)
 }
 
-/// 读取 schema 1 key TOML，并在任何写入前验证全部必需字段。
+/// Read the schema from a TOML file, and verify that all required fields are present before any data is written.
 pub(super) fn parse_key(source: &str) -> Result<VaultKeyFile, VaultError> {
     let key: VaultKeyFile = toml::from_str(source).map_err(|_| VaultError::InvalidData)?;
     decode_key(&key)?;
     Ok(key)
 }
 
-/// 按当前字段顺序和 pretty TOML 语义导出 key 文档。
+/// Export the key document according to the current field order and the semantics of pretty TOML.
 pub(super) fn encode_key(key: &VaultKeyFile) -> Result<Zeroizing<String>, VaultError> {
     decode_key(key)?;
     toml::to_string_pretty(key)
@@ -240,7 +240,7 @@ pub(super) fn encode_key(key: &VaultKeyFile) -> Result<Zeroizing<String>, VaultE
         .map_err(|_| VaultError::InvalidData)
 }
 
-/// 读取 schema 1 vault；未知版本或重复 entry id 会 fail closed。
+/// Reading the schema of vault 1; operations will fail due to unknown versions or duplicate entry IDs.
 pub(super) fn parse_vault(source: &str) -> Result<VaultFile, VaultError> {
     let vault: VaultFile = toml::from_str(source).map_err(|_| VaultError::InvalidData)?;
     if vault.schema_version != VAULT_SCHEMA_VERSION {
@@ -257,12 +257,12 @@ pub(super) fn parse_vault(source: &str) -> Result<VaultFile, VaultError> {
     Ok(vault)
 }
 
-/// 按当前 vault schema 1 字段序列化密文集合。
+/// Serialize the ciphertext collection based on the current vault schema, with 1 field per item.
 pub(super) fn encode_vault(vault: &VaultFile) -> Result<String, VaultError> {
     toml::to_string_pretty(vault).map_err(|_| VaultError::InvalidData)
 }
 
-/// 返回与旧 key/vault 文件一致的 Unix 秒时间戳文本。
+/// Returns a Unix timestamp text that is identical to the value of the old key/vault file.
 pub(super) fn timestamp() -> String {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -1,4 +1,4 @@
-//! 文件删除结果阶段的私有回归测试。
+//! Private regression tests for the file-removal outcome stages.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::io;
 
 use super::{AtomicCommitError, remove_file_with_parent_sync_using};
 
-/// 删除前路径缺失必须保持为明确未提交，且不进入父目录同步阶段。
+/// A missing path before removal must stay explicitly uncommitted and never enter the parent-directory sync stage.
 #[test]
 fn missing_delete_target_is_not_committed() {
     let root = tempfile::tempdir().expect("创建隔离目录");
@@ -23,9 +23,9 @@ fn missing_delete_target_is_not_committed() {
     assert!(!sync_called.get(), "未 unlink 时不应执行目录同步");
 }
 
-/// unlink 已发生而目录同步失败时必须标记未知，调用方不能把它当作安全重试的失败。
+/// When unlink already happened but directory sync fails, the outcome must be marked unknown; callers cannot treat it as a safely retryable failure.
 ///
-/// 用通用 I/O 错误注入同步失败，不额外引入会影响提交结果分类的错误类型。
+/// Uses a generic I/O error to inject the sync failure, without introducing error types that would affect outcome classification.
 #[test]
 fn parent_sync_failure_after_unlink_is_commit_unknown() {
     let root = tempfile::tempdir().expect("创建隔离目录");

@@ -1,4 +1,4 @@
-//! Agent workspace 持久化事务 journal、崩溃前滚恢复与未发布首次创建预留回收。
+//! The agent workspace persists the transaction journal, performs crash-consistent rollback recovery, and reclaims unused resources that were reserved during the initial creation process.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ use super::{
     },
 };
 
-/// 持久化 journal 只存固定路径与哈希，不重复写入包含 launch env 的文档正文。
+/// The persistent journal only stores the fixed path and hash values. It does not re-write the document content that includes the launch environment information.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct WorkspaceTransactionJournal {
@@ -42,7 +42,7 @@ pub(super) struct WorkspaceTransactionJournal {
     pub(super) entries: Vec<WorkspaceTransactionEntry>,
 }
 
-/// Preparing 只允许清理其登记的 staging；Prepared 才能按 CAS 顺序前滚目标文件。
+/// Only those with the “Preparing” status are allowed to clean up the staging areas they have registered with. Only those with the “Prepared” status can roll back target files in accordance with the specified CAS order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum WorkspaceTransactionPhase {
@@ -50,7 +50,7 @@ pub(super) enum WorkspaceTransactionPhase {
     Prepared,
 }
 
-/// 每项 journal 绑定固定文档类型、兄弟 staging 路径及提交前后的原始字节哈希。
+/// Each journal is associated with a specific document type, as well as the corresponding staging path. Additionally, the original byte hash of the file before and after submission is also recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct WorkspaceTransactionEntry {
@@ -61,7 +61,7 @@ pub(super) struct WorkspaceTransactionEntry {
     pub(super) after_sha256: String,
 }
 
-/// 发布失败时只用持锁回读判定首次创建未提交，不能依据 Win32 错误码推定结果。
+/// When the release fails, only read-back with a lock can be used to determine whether the first creation was not committed. It is not possible to infer the result based on the Win32 error code.
 ///
 /// @author kongweiguang
 pub(super) fn publish_prepared_journal(
@@ -86,7 +86,7 @@ pub(super) fn publish_prepared_journal(
     }
 }
 
-/// 识别首次创建的私有事务形状，避免把历史更新或 resume 误判为可回收预留。
+/// Identify the shape of the first-created private transaction to avoid misclassifying historical updates or resumes as recyclable reservations.
 ///
 /// @author kongweiguang
 fn is_initial_creation(journal: &WorkspaceTransactionJournal) -> bool {
@@ -100,8 +100,10 @@ fn is_initial_creation(journal: &WorkspaceTransactionJournal) -> bool {
         && journal.entries.iter().any(|entry| entry.kind == "provider")
 }
 
-/// 仅在 Prepared 没有发布、所有目标仍缺失且目录只含本次记录的材料时回收预留。
-/// 同时兼容旧读路径先清掉 Preparing 及文档 staging 后只剩 Prepared 暂存的现场。
+/// The reclamation will only occur when “Prepared” has not been released, all targets are still
+/// missing, and the directory contains only materials from this recording. It is also compatible
+/// with scenarios where the old read paths have cleared “Preparing” and “Document Staging”, leaving
+/// only “Prepared” materials stored temporarily.
 ///
 /// @author kongweiguang
 pub(super) fn discard_unpublished_creation(
@@ -118,7 +120,7 @@ pub(super) fn discard_unpublished_creation(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_error(error)),
     }
-    // 只接受创建入口生成的 UUID，历史 opaque ID 继续走普通损坏校验。
+    // Only UUIDs generated during the creation of entry points are accepted. Historical opaque IDs will still undergo standard corruption verification processes.
     if !Uuid::parse_str(id.as_str()).is_ok_and(|uuid| uuid.to_string() == id.as_str()) {
         return Ok(false);
     }
@@ -153,7 +155,7 @@ pub(super) fn discard_unpublished_creation(
         owned_paths.insert(journal_stage);
         staged
     } else if let Some(active) = active {
-        // 进程可能在写 Prepared 暂存之前退出，活 Preparing 同样禁止提交任何目标。
+        // The process may exit before it can write to the Prepared cache. Similarly, any attempts to commit changes during the Preparing phase are also prohibited.
         active
     } else {
         return Ok(false);
@@ -187,8 +189,11 @@ pub(super) fn discard_unpublished_creation(
         return Ok(false);
     }
 
-    // 在删除任何证据前原子移出列表目录；中途失败仍保留可诊断材料，且不能覆盖其他目录。
-    // temp 属于配置同步保护范围，删除受阻时私有暂存也不会进入 Git。
+    // Before deleting any evidence, the atom should be removed from the list directory. If the
+    // deletion fails during the process, diagnostic materials should still be retained, and no
+    // other directories should be overwritten. The “temp” directory is part of the configuration
+    // synchronization protection mechanism; if deletion is blocked, temporary files will not be
+    // moved to Git.
     let archive = root
         .join("temp")
         .join(format!(".aborted-agent-creation-{}", Uuid::new_v4()));
@@ -209,7 +214,7 @@ pub(super) fn discard_unpublished_creation(
     Ok(true)
 }
 
-/// 逐项移除登记的材料，避免并发写入的未登记文件随隔离目录一起删除。
+/// Remove the registered materials one by one. Avoid deleting any unregistered files that are being written concurrently, as they might also be deleted along with the isolated directories.
 ///
 /// @author kongweiguang
 fn remove_archived_creation(
@@ -245,7 +250,7 @@ fn remove_archived_creation(
     sync_fs::remove_dir(archive).map_err(pending)
 }
 
-/// 仅接受唯一且由 journal 写入器格式化的暂存名，避免多笔事务之间借用证据。
+/// Only accepts unique temporary names formatted by the journal writer, to avoid borrowing evidence between multiple transactions.
 ///
 /// @author kongweiguang
 fn find_unpublished_journal_stage(session_root: &Path) -> AppResult<Option<PathBuf>> {
@@ -271,7 +276,7 @@ fn find_unpublished_journal_stage(session_root: &Path) -> AppResult<Option<PathB
     Ok(stage)
 }
 
-/// 清理前枚举实际目录，避免把未登记的文件、目录或链接当作本次创建的副产物。
+/// Enumerate the actual directories before cleaning up, to avoid including unregistered files, directories, or links as part of the created results.
 ///
 /// @author kongweiguang
 fn contains_only_creation_paths(
@@ -297,7 +302,7 @@ fn contains_only_creation_paths(
     Ok(true)
 }
 
-/// 在锁内幂等恢复一个 session journal；第三方内容不匹配时保留 journal 与 staging。
+/// Within the lock, idempotent operations are used to restore a session journal; when third-party content does not match, the journal and staging environments are retained.
 ///
 /// @author kongweiguang
 pub(super) fn recover_workspace_transaction(
@@ -422,7 +427,7 @@ pub(super) fn recover_workspace_transaction(
     Ok(())
 }
 
-/// 写入或替换 journal 时也用固定兄弟 staging，提交未知时绝不继续改用户文档。
+/// When writing or replacing entries in the journal, it is always done using the fixed-staging directory. If the submission fails to complete successfully, no further changes will be made to the user’s documentation.
 pub(super) fn write_journal(
     session_root: &Path,
     journal: &WorkspaceTransactionJournal,
@@ -431,7 +436,7 @@ pub(super) fn write_journal(
     write_journal_with_commit(session_root, journal, mode, commit_staged_file)
 }
 
-/// 保持失败路径与真实临时文件一致，使测试能在原子发布边界注入未知结果。
+/// Keep the failure paths consistent with the actual temporary files, allowing tests to inject unknown results at the atomic release boundary.
 ///
 /// @author kongweiguang
 fn write_journal_with_commit(
@@ -479,7 +484,7 @@ fn write_journal_with_commit(
     }
 }
 
-/// 校验 journal schema、会话归属、固定 document kind 与哈希格式后才允许恢复文件。
+/// The file can be restored only after verifying the journal schema, session ownership, fixed document type, and hash format.
 ///
 /// @author kongweiguang
 pub(super) fn validate_journal(
@@ -540,7 +545,7 @@ pub(super) fn validate_journal(
     Ok(())
 }
 
-/// 校验 resume journal 的 intended hashes 与三份 after bytes 精确一致，防止前滚重构后的参数覆盖外部写入。
+/// It is necessary to ensure that the intended hashes recorded in the resume journal exactly match those obtained from the three subsequent byte samples. This helps prevent any overwriting of external data due to reconfiguration processes.
 ///
 /// @author kongweiguang
 fn validate_resume_checkpoint_journal_intent(
@@ -576,7 +581,7 @@ fn validate_resume_checkpoint_journal_intent(
     Ok(())
 }
 
-/// 从已提交目标或登记 staging 取出 after bytes；缺失时结果未知，不把它推断为已清理。
+/// After bytes are retrieved from the submitted targets or those registered in the staging phase. If it is missing, the result is unknown, and it cannot be assumed to have been cleared.
 ///
 /// @author kongweiguang
 fn read_entry_after_bytes(
@@ -600,7 +605,7 @@ fn read_entry_after_bytes(
     ))
 }
 
-/// Journal 恢复前核验 checkpoint stage/target 仍属于同 attempt 的 Committed marker。
+/// During the recovery process, it is confirmed that the checkpoint stage/target still belongs to the same attempt, as indicated by the Committed marker.
 ///
 /// @author kongweiguang
 fn validate_resume_checkpoint_journal_entry(
@@ -650,7 +655,7 @@ fn validate_resume_checkpoint_journal_entry(
     Ok(())
 }
 
-/// 将 journal entry 的相对 target/staging 解析回受限 session 目录内的固定路径。
+/// Parse the relative target/staging information of the journal entry into fixed paths within the restricted session directory.
 ///
 /// @author kongweiguang
 fn validated_entry_paths(
@@ -661,7 +666,7 @@ fn validated_entry_paths(
     Ok((kind, stage))
 }
 
-/// 只接受 `kind` 白名单对应目标和 UUID 命名的同目录 staging，不解释任意 journal 路径。
+/// Only accepts targets corresponding to the `kind` allowlist and directories named with UUIDs in the staging directory. No explanation for any journal paths is required.
 ///
 /// @author kongweiguang
 fn validated_entry_paths_with_target(
@@ -704,7 +709,7 @@ fn validated_entry_paths_with_target(
     Ok((kind, target, staging))
 }
 
-/// 只在完整提交后的 Prepared journal 中清理生成的 staging 文件。
+/// The generated staging files are only cleared in the Prepared Journal after the submission is complete.
 fn verify_staging_after_hash(
     root: &Path,
     session_root: &Path,
@@ -721,7 +726,7 @@ fn verify_staging_after_hash(
     Ok(())
 }
 
-/// 删除已提交 transaction 的残留 staging 前再次验证正文哈希，外部文件不会被误删。
+/// After deleting a submitted transaction, verify the hash of the text again in the staging environment to ensure that external files are not accidentally removed.
 pub(super) fn remove_stage_if_matching(
     root: &Path,
     session_root: &Path,
@@ -741,7 +746,7 @@ pub(super) fn remove_stage_if_matching(
     })
 }
 
-/// 清除 Preparing 阶段登记的部分 staging；目标文档尚未触碰，异常时保留 journal 重试恢复。
+/// Cleared the partially processed data registered during the Preparing stage. The target document has not been accessed yet; in case of any errors, a journal will be retained for retry purposes.
 pub(super) fn remove_prepared_stage(stage: &Path) -> std::io::Result<()> {
     match sync_fs::symlink_metadata(stage) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
@@ -762,7 +767,7 @@ pub(super) fn remove_prepared_stage(stage: &Path) -> std::io::Result<()> {
     }
 }
 
-/// 删除固定 journal 并同步 session 目录；失败时调用方保留恢复态或返回未知结果。
+/// Delete the fixed journal and synchronize the session directory. If there is a failure, the caller should retain the previous state or return an unknown result.
 pub(super) fn remove_journal(session_root: &Path, journal_path: &Path) -> AppResult<()> {
     sync_fs::remove_file(journal_path).map_err(|error| {
         AppError::outcome_unknown_with_source("Agent transaction cleanup is pending", error)

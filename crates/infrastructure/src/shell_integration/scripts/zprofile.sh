@@ -1,5 +1,5 @@
 # @author kongweiguang
-# 登录 shell 的用户 profile 必须在临时 hook rc 之前按原顺序执行。
+# The user’s profile, who is logged in to the shell, must execute before the temporary hook script. This execution order should remain unchanged.
 
 if [[ -r "$ZDOTDIR/.zprofile" ]]; then
     source "$ZDOTDIR/.zprofile"

@@ -1,4 +1,4 @@
-//! 把 RDPDR 同步文件操作移到受管阻塞任务，避免占用共享异步运行时。
+//! Moves synchronous RDPDR file operations onto managed blocking tasks to avoid blocking the shared async runtime.
 //!
 //! @author kongweiguang
 
@@ -50,13 +50,13 @@ struct Completion {
     mounted: Option<(u32, bool)>,
 }
 
-/// 静态通道拥有代理，actor 单独持有阻塞任务，关闭时才能等待文件句柄真实释放。
+/// Static channels have a proxy, and the actor holds the blocking tasks separately. The file handle is not actually released until the channel is closed.
 pub(super) struct DriveChannels {
     pub(super) backend: BlockingFolderBackend,
     pub(super) drives: Vec<(u32, String)>,
 }
 
-/// 同步回调只排队；文件句柄与阻塞调用由受管线程独占。
+/// Synchronous callbacks only queue up; file handles and blocking calls are exclusively handled by the managed thread.
 pub(super) struct BlockingFolderBackend {
     requests: SyncSender<Request>,
     completions: Receiver<Completion>,
@@ -67,7 +67,7 @@ pub(super) struct BlockingFolderBackend {
 }
 
 impl std::fmt::Debug for BlockingFolderBackend {
-    /// 不输出本地路径或请求内容，避免泄露共享目录资料。
+    /// Do not output the local path or request content, to prevent revealing information about shared directories.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("BlockingFolderBackend")
@@ -77,7 +77,7 @@ impl std::fmt::Debug for BlockingFolderBackend {
 }
 
 impl BlockingFolderBackend {
-    /// 创建有界请求与回复通道，后台任务结束前由会话 owner 持有其 JoinHandle。
+    /// Create a bounded request and response channel. The JoinHandle of the session owner will be held until the background task is completed.
     pub(super) fn start(
         backend: Box<dyn RdpdrBackend>,
         drives: &[(u32, String)],
@@ -109,7 +109,7 @@ impl BlockingFolderBackend {
         )
     }
 
-    /// 队列满或已关闭时立即返回协议错误，不让 UI 线程或 actor 阻塞。
+    /// When the queue is full or closed, a protocol error will be returned immediately, preventing any UI threads or actors from being blocked.
     fn enqueue(&self, command: Command) -> PduResult<()> {
         let request = Request {
             generation: self.generation.load(Ordering::Acquire),
@@ -123,7 +123,7 @@ impl BlockingFolderBackend {
             })
     }
 
-    /// 只上报服务器已接受的设备名，拒绝结果不会被误当作已挂载。
+    /// Only the device names that have been accepted by the server are reported. Rejection results will not be mistakenly considered as mounted.
     pub(super) fn take_mounted_names(&mut self) -> Option<Vec<String>> {
         if !self.names_changed {
             return None;
@@ -141,7 +141,7 @@ impl BlockingFolderBackend {
 impl_as_any!(BlockingFolderBackend);
 
 impl RdpdrBackend for BlockingFolderBackend {
-    /// 重置推进代次，旧操作的迟到响应不能进入新 RDPDR 通道。
+    /// Reset the generation. The late responses from the old operations cannot be transferred to the new RDPDR channel.
     fn reset(&mut self) -> PduResult<()> {
         self.generation
             .try_update(Ordering::AcqRel, Ordering::Acquire, |generation| {
@@ -153,18 +153,18 @@ impl RdpdrBackend for BlockingFolderBackend {
         self.enqueue(Command::Reset)
     }
 
-    /// 恢复操作和后续 IRP 共用同一 FIFO，确保请求不会越过重置。
+    /// The recovery operation and any subsequent IRPs share the same FIFO, ensuring that no requests are lost due to resets.
     fn restore_drive(&mut self, device_id: u32) -> PduResult<()> {
         self.enqueue(Command::Restore(device_id))
     }
 
-    /// 被拒绝的设备由原生后端释放句柄，其完成通知仍走有界回收队列。
+    /// The device that is rejected will have its handle released by the native backend, and its completion notification will still be processed through the bounded reclaim queue.
     fn remove_drive(&mut self, device_id: u32) -> PduResult<Vec<SvcMessage>> {
         self.enqueue(Command::Remove(device_id))?;
         Ok(Vec::new())
     }
 
-    /// 按设备 ID 转交确认；只有原生恢复和确认处理完成后才更新挂载元数据。
+    /// Confirm by device ID; the mount metadata will only be updated after the native recovery and confirmation processes are completed.
     fn handle_server_device_announce_response(
         &mut self,
         pdu: ServerDeviceAnnounceResponse,
@@ -175,7 +175,7 @@ impl RdpdrBackend for BlockingFolderBackend {
         self.enqueue(Command::Announce(pdu))
     }
 
-    /// 未通告智能卡时直接返回明确的服务不可用响应。
+    /// If the smart card is not recognized, a clear response indicating that the service is unavailable will be returned.
     fn handle_scard_call(
         &mut self,
         req: DeviceControlRequest<ScardIoCtlCode>,
@@ -184,13 +184,13 @@ impl RdpdrBackend for BlockingFolderBackend {
         NoopRdpdrBackend.handle_scard_call(req, call)
     }
 
-    /// 延迟完成是上游 RDPDR 的正式契约，actor 后续负责轮询并发送每个回复。
+    /// Delayed completion is an official requirement of the upstream RDPDR contract. The actor is responsible for polling and sending each response subsequently.
     fn handle_drive_io_request(&mut self, req: ServerDriveIoRequest) -> PduResult<Vec<SvcMessage>> {
         self.enqueue(Command::Request(req))?;
         Ok(Vec::new())
     }
 
-    /// 控制请求及其原始输入必须保持完整，再由共享只读门禁决定拒绝或处理。
+    /// The control request and its original input must be kept intact, and then the shared read-only gate will decide whether to reject or process it.
     fn handle_drive_device_control(
         &mut self,
         req: DecodedDeviceControlRequest<AnyIoCtlCode>,
@@ -199,7 +199,7 @@ impl RdpdrBackend for BlockingFolderBackend {
         Ok(Vec::new())
     }
 
-    /// 只转交当前代次的回复；陈旧回复不能污染重新宣布后的设备。
+    /// Only replies from the current generation are transferred; outdated replies cannot contaminate the devices after they are reannounced.
     fn poll_deferred_messages(&mut self) -> PduResult<Vec<SvcMessage>> {
         let mut messages = Vec::new();
         loop {
@@ -227,7 +227,7 @@ impl RdpdrBackend for BlockingFolderBackend {
     }
 }
 
-/// 阻塞线程串行处理 IRP 与原生延迟回复；取消后丢弃队列并在退出时释放句柄。
+/// The blocking thread processes IRPs serially, along with native delayed responses. After cancellation, the queue is discarded and the handle is released upon exit.
 fn run_backend(
     mut backend: Box<dyn RdpdrBackend>,
     requests: Receiver<Request>,

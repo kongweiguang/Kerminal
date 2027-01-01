@@ -1,4 +1,4 @@
-//! RDPDR 路径语法与已授权根目录的校验。
+//! RDPDR path syntax and verification of authorized root directory.
 //!
 //! @author kongweiguang
 
@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 
 use kerminal_application::{AppError, AppResult};
 
-/// 已解析路径只含普通名称；绝对路径、设备路径和父目录均不能进入后续操作。
+/// The parsed path only contains ordinary names; absolute paths, device paths, and parent directories cannot be used for subsequent operations.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelativePath {
     components: Vec<String>,
 }
 
 impl RelativePath {
-    /// 同时识别两种分隔符，防止跨平台路径把 `..` 藏在另一种斜杠中。
+    /// It can identify both types of separators, thereby preventing situations where `..` is hidden behind another slash symbol across different platforms.
     pub fn parse(path: &str) -> AppResult<Self> {
         if path.starts_with(['/', '\\'])
             || path.contains('\0')
@@ -44,7 +44,7 @@ impl RelativePath {
         Ok(Self { components })
     }
 
-    /// RDPDR 协议允许一个反斜杠表示共享根；只剥离这个协议前缀，不接受 UNC 或主机绝对路径。
+    /// The RDPDR protocol allows an escape character to indicate a shared root directory. Only this prefix should be used; UNC or absolute host paths are not supported.
     pub fn parse_wire(path: &str) -> AppResult<Self> {
         if path.starts_with("\\\\") || path.starts_with('/') {
             return Err(AppError::invalid("RDP 共享路径包含主机根前缀"));
@@ -52,18 +52,18 @@ impl RelativePath {
         Self::parse(path.strip_prefix('\\').unwrap_or(path))
     }
 
-    /// 只暴露已经验证的单个名称，供平台句柄逐级解析。
+    /// Only the individually verified names are exposed, allowing for step-by-step parsing of the platform handles.
     pub fn components(&self) -> impl DoubleEndedIterator<Item = &str> + ExactSizeIterator {
         self.components.iter().map(String::as_str)
     }
 
-    /// 构造仅供诊断与预检的相对路径；实际读写仍须使用目录句柄避免竞态。
+    /// Construct relative paths for diagnostic and pre-checking purposes only; actual reading and writing still require the use of directory handles to avoid race conditions.
     pub fn as_path_buf(&self) -> PathBuf {
         self.components.iter().collect()
     }
 }
 
-/// 拒绝 Windows 设备别名，避免跨平台配置在 Windows 上访问系统设备。
+/// Reject Windows device aliases to avoid cross-platform configurations that could allow access to system devices from Windows systems.
 fn is_windows_device_name(name: &str) -> bool {
     let stem = name
         .split('.')
@@ -84,7 +84,7 @@ fn is_windows_device_name(name: &str) -> bool {
     matches!(chars.next(), Some('1'..='9' | '¹' | '²' | '³')) && chars.next().is_none()
 }
 
-/// 规范化根目录并确认它存在；该路径检查不是实际打开文件的权限边界。
+/// Standardized the root directory and confirmed that it exists. This path validation does not involve actual permissions to open files.
 pub fn canonical_root(path: &Path) -> AppResult<PathBuf> {
     if !path.is_absolute() {
         return Err(AppError::invalid("RDP 共享目录必须是绝对路径"));
@@ -99,7 +99,7 @@ pub fn canonical_root(path: &Path) -> AppResult<PathBuf> {
     Ok(root)
 }
 
-/// 预检已有目标或待创建目标的父目录；仅供提前报错，不能替代句柄相对操作。
+/// Pre-check the parent directory of existing targets or targets to be created. This is only for early error reporting purposes and cannot replace relative operations related to handles.
 pub fn check_canonical_containment(
     root: &Path,
     path: &RelativePath,
@@ -121,7 +121,7 @@ pub fn check_canonical_containment(
     Ok(())
 }
 
-/// 只比较规范路径的完整组件，避免共享名同前缀的兄弟目录被放行。
+/// Only the complete paths are compared to ensure that sibling directories with the same name and prefix are excluded from the comparison.
 pub fn canonical_is_within_root(root: &Path, candidate: &Path) -> bool {
     candidate.starts_with(root)
 }

@@ -1,4 +1,4 @@
-//! 命令片段、工作流与建议来源的基础设施适配器。
+//! Infrastructure adapters for command snippets, workflows and suggestion sources.
 //!
 //! @author kongweiguang
 

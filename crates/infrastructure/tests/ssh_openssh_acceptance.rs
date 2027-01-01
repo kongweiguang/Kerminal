@@ -1,9 +1,10 @@
-//! 可选的真实 OpenSSH 互通验收；所有 fixture 路径必须由测试任务单独创建。
+//! Optional real-world OpenSSH interoperability tests; all fixture paths must be created separately by the testing tasks.
 //!
-//! 运行前提供 `KERM_ACCEPT_SSH_TARGET`、`KERM_ACCEPT_SSH_JUMP_ENDPOINTS`、
-//! `KERM_ACCEPT_SSH_USERNAME`、`KERM_ACCEPT_SSH_PRIVATE_KEY_FILE` 和
-//! `KERM_ACCEPT_SSH_KNOWN_HOSTS_FILE`，再运行 `cargo test -p kerminal-infrastructure
-//! --test ssh_openssh_acceptance -- --ignored`。known_hosts 会复制到独立临时根目录。
+//! Before running the command, provide `KERM_ACCEPT_SSH_TARGET`, `KERM_ACCEPT_SSH_JUMP_ENDPOINTS`,
+//! `KERM_ACCEPT_SSH_USERNAME`, `KERM_ACCEPT_SSH_PRIVATE_KEY_FILE`, and
+//! `KERM_ACCEPT_SSH_KNOWN_HOSTS_FILE`. Then, run
+//! `cargo test -p kerminal-infrastructure --test ssh_openssh_acceptance -- --ignored`. The results
+//! will be saved to the separate temporary root directory.
 //!
 //! @author kongweiguang
 
@@ -52,7 +53,7 @@ use support::ssh_harness::StaticHostRepository;
 const KEY_REFERENCE: &str = "acceptance:openssh-client-key";
 const KNOWN_HOSTS_FILE: &str = "known_hosts";
 
-/// 保存测试任务提供的 loopback 地址与私有临时材料，不读取系统 SSH 配置。
+/// Save the loopback address and private temporary credentials provided during the testing process. Do not read any configuration settings related to the system’s SSH access.
 struct OpenSshFixtureConfig {
     target: SocketAddr,
     jumps: Vec<SocketAddr>,
@@ -62,7 +63,7 @@ struct OpenSshFixtureConfig {
 }
 
 impl OpenSshFixtureConfig {
-    /// 仅从显式环境变量装载 fixture 信息；错误文案不回显 key 内容或变量值。
+    /// Fixture information is loaded only from explicit environment variables. Error messages do not include the contents of keys or variable values.
     fn from_environment() -> Result<Self, Box<dyn Error>> {
         let target = std::env::var("KERM_ACCEPT_SSH_TARGET")?.parse()?;
         let jumps = std::env::var("KERM_ACCEPT_SSH_JUMP_ENDPOINTS")?
@@ -87,7 +88,7 @@ impl OpenSshFixtureConfig {
         })
     }
 
-    /// 把 loopback socket 地址转换成应用层目标，不拼接 SSH 命令或路径。
+    /// Convert the loopback socket address into a target address for the application layer. No SSH commands or paths need to be concatenated.
     fn endpoint(&self, address: SocketAddr) -> HostEndpoint {
         HostEndpoint {
             host: address.ip().to_string(),
@@ -97,7 +98,7 @@ impl OpenSshFixtureConfig {
     }
 }
 
-/// 读取必须由任务 fixture 提供的路径变量，不把路径值放进缺失变量错误。
+/// The path variable must be provided by the task fixture during the reading process. Ignoring this variable would result in errors.
 fn required_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     std::env::var_os(name).map(PathBuf::from).ok_or_else(|| {
         std::io::Error::new(
@@ -108,7 +109,7 @@ fn required_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     })
 }
 
-/// 在任务临时凭据解析器中保留 key 的零化副本，不落入主机配置或用户 vault。
+/// The key’s compacted version is stored in the temporary credentials resolver, and it never ends up in the host configuration or user vaults.
 struct FixtureKeyResolver {
     reference: CredentialRef,
     private_key: Zeroizing<Vec<u8>>,
@@ -116,7 +117,7 @@ struct FixtureKeyResolver {
 
 #[async_trait]
 impl CredentialResolver for FixtureKeyResolver {
-    /// 只为已知测试引用返回私钥副本，并在取消时拒绝解析。
+    /// Only returns a private key copy for known test references, and refuses to parse when canceling.
     async fn resolve(
         &self,
         reference: &CredentialRef,
@@ -138,23 +139,23 @@ impl CredentialResolver for FixtureKeyResolver {
     }
 }
 
-/// 确保验收断言失败时仍异步关闭连接，避免遗留 russh 后台 Handle。
+/// Ensure that the connection is closed asynchronously even when the assertion fails, to avoid leaving any residual resources in the Russh backend.
 struct LeaseGuard {
     lease: Option<RemoteConnectionLease>,
 }
 
 impl LeaseGuard {
-    /// 接管 lease，使测试退出路径能够显式使用绝对 deadline 收尾。
+    /// Take over the lease, so that the test exit path can explicitly use an absolute deadline for cleanup.
     fn new(lease: RemoteConnectionLease) -> Self {
         Self { lease: Some(lease) }
     }
 
-    /// 访问当前仍由 guard 所有的连接租约。
+    /// Access to the connection leases that are still under the control of the guard.
     fn lease(&self) -> &RemoteConnectionLease {
         self.lease.as_ref().expect("lease guard is active")
     }
 
-    /// 使用调用方给出的共享关闭期限；失败时保留 lease 供 Drop 安排再次清理。
+    /// Use the expiration date specified by the caller for shutting down the sharing mechanism. In case of failure, the lease will be retained so that Drop can arrange for further cleanup efforts.
     async fn close(&mut self, deadline: Instant, reason: &str) -> AppResult<()> {
         if let Some(lease) = &self.lease {
             lease.close_until(deadline, reason).await?;
@@ -165,7 +166,7 @@ impl LeaseGuard {
 }
 
 impl Drop for LeaseGuard {
-    /// 测试中途失败时安排有界清理；正常路径仍必须显式等待 `close` 完成。
+    /// If the test fails during execution, a bounded cleanup will be performed. In normal cases, it is still necessary to explicitly wait for `close` to complete.
     fn drop(&mut self) {
         let Some(lease) = self.lease.take() else {
             return;
@@ -183,25 +184,25 @@ impl Drop for LeaseGuard {
     }
 }
 
-/// 确保 PTY transport 在断言失败时也触发 channel close，而不是依赖字段 drop。
+/// Ensure that PTY transport also triggers channel close when an assertion fails, rather than relying on the field drop.
 struct TransportGuard {
     transport: Option<SessionTransport>,
 }
 
 impl TransportGuard {
-    /// 接管 provider 返回的 owned transport。
+    /// Take over the owned transport returned by the provider.
     fn new(transport: SessionTransport) -> Self {
         Self {
             transport: Some(transport),
         }
     }
 
-    /// 访问仍处于打开状态的 transport reader 和生命周期控制器。
+    /// Access the transport reader and lifecycle controller that are still in an active state.
     fn transport(&mut self) -> &mut SessionTransport {
         self.transport.as_mut().expect("transport guard is active")
     }
 
-    /// 在共享期限内关闭一个 PTY channel，并保留失败后的重试所有权。
+    /// During the sharing period, a PTY channel can be closed, but the right to retry in case of failure is retained.
     async fn close(&mut self, deadline: Instant) -> AppResult<()> {
         if let Some(transport) = &self.transport {
             transport.control.close_until(deadline).await?;
@@ -212,7 +213,7 @@ impl TransportGuard {
 }
 
 impl Drop for TransportGuard {
-    /// 验收断言提前返回时仍唤醒 PTY reader，并等待独立清理任务持有 channel owner。
+    /// When the acceptance assertion is returned in advance, it still wakes up the PTY reader and waits for the independent cleanup task to take care of the channel owner.
     fn drop(&mut self) {
         let Some(transport) = self.transport.take() else {
             return;
@@ -228,7 +229,7 @@ impl Drop for TransportGuard {
     }
 }
 
-/// 按一跳或两跳配置构建 production SSH service；known_hosts 始终指向临时存储根。
+/// Configure the production SSH service by performing one or two clicks. The known_hosts file always points to a temporary storage location.
 fn connection_service(
     fixture: &OpenSshFixtureConfig,
     jump_count: usize,
@@ -279,7 +280,7 @@ fn connection_service(
     (service, host_id)
 }
 
-/// 读取 SSH exec 的原始 stdout/stderr，并要求服务端真实发送 exit-status 后再关闭 channel。
+/// Read the original stdout/stderr from the SSH exec process. Ensure that the server actually sends the exit status before closing the channel.
 async fn collect_script(
     lease: &RemoteConnectionLease,
     script: &str,
@@ -321,7 +322,7 @@ async fn collect_script(
     Ok((stdout, stderr, exit_code))
 }
 
-/// 在 PTY 流中读取一个有限 marker，用于确认关闭同 lease 的另一个会话没有切断输出。
+/// Read a finite marker in the PTY stream to ensure that the output of another session with the same lease is not interrupted after it has been closed.
 async fn read_until_marker(
     transport: &mut SessionTransport,
     marker: &[u8],
@@ -343,7 +344,7 @@ async fn read_until_marker(
     Ok(output)
 }
 
-/// 建立真实 OpenSSH 单跳与双跳 SSH 链路，并验证 exec、PTY 隔离和取消后的显式收尾。
+/// Establish real OpenSSH single-hop and double-hop SSH links, and verify the explicit cleanup after execution,PTY isolation, and cancellation.
 #[tokio::test]
 #[ignore = "requires the task-private OpenSSH fixture; see this file's environment contract"]
 async fn openssh_routes_exec_pty_isolation_and_cancellation() -> Result<(), Box<dyn Error>> {
@@ -504,7 +505,7 @@ async fn openssh_routes_exec_pty_isolation_and_cancellation() -> Result<(), Box<
     Ok(())
 }
 
-/// 前台进程占用 PTY 时确认重启和重建后输入；可用 KERMINAL_TEST_RZ_PATH 指定远端 rz。
+/// After confirming the restart and reconstruction when the foreground process occupies PTY, proceed with inputting the necessary commands. You can use KERMINAL_TEST_RZ_PATH to specify the remote rz endpoint.
 ///
 /// @author kongweiguang
 #[tokio::test]

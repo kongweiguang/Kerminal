@@ -1,4 +1,4 @@
-//! 共享用户数据根上的进程内与跨进程互斥。
+//! Mutual exclusion between processes that share the same user data root, as well as across different processes.
 //!
 //! @author kongweiguang
 
@@ -26,21 +26,22 @@ const ROOT_LEASE_FILE_PREFIX: &str = "root-lease-";
 #[cfg(windows)]
 const WINDOWS_LOCK_SENTINEL_OFFSET_HIGH: u32 = 0x4000_0000;
 
-/// 根外租约句柄；文件位于用户私有临时目录，root rename 不会移动或释放它。
-/// 共享租约允许普通存储写者并发，独占租约则排除所有共享租约持有者。
+/// Handle of the root external lease; the file is located in the user's private temporary
+/// directory. Root rename does not move or release it. Shared leases allow concurrent access by
+/// ordinary storage writers, while exclusive leases exclude all holders of shared leases.
 pub(crate) struct RootLease {
-    // 关闭句柄即释放 OS 租约；无需另一套可能失败的 unlock 协议。
+    // Closing the handle means releasing the OS lease; there is no need for another potentially failed unlocking protocol.
     _file: File,
 }
 
-/// 进程内按数据根路径共享的条件变量槽位，消除同进程多协调器竞争时的盲目轮询睡眠。
+/// Conditional variable slots within a process, based on the data root path. This eliminates the need for blind polling during situations where multiple coordinators in the same process compete with each other.
 struct RootWaitSlot {
     generation: Mutex<u64>,
     condvar: Condvar,
 }
 
 impl RootWaitSlot {
-    /// 新建唤醒槽位；代数单调递增，避免释放通知在等待前丢失。
+    /// Created a new wake-up slot. The slot number increases monotonically, ensuring that notifications are not lost during the waiting period.
     fn new() -> Self {
         Self {
             generation: Mutex::new(0),
@@ -48,7 +49,7 @@ impl RootWaitSlot {
         }
     }
 
-    /// 记录当前代数快照，用于后续带截止时间的条件等待。
+    /// Records the current snapshot, which is used for subsequent conditional waits with a deadline.
     fn current_generation(&self) -> u64 {
         match self.generation.lock() {
             Ok(guard) => *guard,
@@ -56,7 +57,7 @@ impl RootWaitSlot {
         }
     }
 
-    /// 唤醒所有等待同一数据根锁释放的本进程线程。
+    /// Wake up all threads in this process that are waiting for the lock on the same data root to be released.
     fn notify_all(&self) {
         let mut guard = match self.generation.lock() {
             Ok(guard) => guard,
@@ -66,7 +67,7 @@ impl RootWaitSlot {
         self.condvar.notify_all();
     }
 
-    /// 等待代数变化或达到超时；即使通知来自外部进程未触发，也能按有界退避重新探测。
+    /// Waiting for the number of generations to change or reaching a timeout; even if the notification from the external process does not trigger, it can still be probed with bounded backoff.
     fn wait_until_changed_or_timeout(&self, seen_generation: u64, timeout: Duration) {
         let guard = match self.generation.lock() {
             Ok(guard) => guard,
@@ -79,7 +80,7 @@ impl RootWaitSlot {
     }
 }
 
-/// 获取指定数据根对应的进程内唤醒槽位；槽位数量只随本进程打开过的根数增长。
+/// Obtain the wake-up slots within the process corresponding to the specified data root. The number of slots increases as the number of roots opened in this process also increases.
 fn root_wait_slot(root: &Path) -> Arc<RootWaitSlot> {
     static SLOTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<RootWaitSlot>>>> = OnceLock::new();
     let key = canonical_root_identity(root).unwrap_or_else(|_| root.to_path_buf());
@@ -94,19 +95,19 @@ fn root_wait_slot(root: &Path) -> Arc<RootWaitSlot> {
     )
 }
 
-/// RAII 唤醒守卫；必须作为 `StorageLock` 最后一个字段声明，确保 OS 锁与租约完全释放后才通知。
+/// RAII wake guard; must be declared as the last field of `StorageLock` so notification happens only after the OS lock and lease are fully released.
 struct RootLockNotifier {
     slot: Arc<RootWaitSlot>,
 }
 
 impl Drop for RootLockNotifier {
-    /// 锁、租约和进程互斥全部释放后再广播唤醒，减少等待线程无谓的二次抢锁。
+    /// After releasing all locks, leases, and process mutual exclusives, the system will broadcast an wake-up signal to awaken the threads. This helps reduce unnecessary secondary lock grabs by threads that are waiting for resources.
     fn drop(&mut self) {
         self.slot.notify_all();
     }
 }
 
-/// 多个持久化 adapter 共用一个锁文件，避免配置、vault 与数据库迁移互相踩写。
+/// Multiple persistent adapters share a single lock file, preventing conflicts between configuration changes, vault operations, and database migrations.
 #[derive(Clone)]
 pub struct StorageCoordinator {
     root: Arc<PathBuf>,
@@ -114,7 +115,7 @@ pub struct StorageCoordinator {
 }
 
 impl StorageCoordinator {
-    /// 将同一个解析后的用户数据根绑定到共享进程锁，调用方无需自行拼锁路径。
+    /// Bind the same parsed user data to the shared process lock. This allows the caller to avoid having to manually specify the lock path.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: Arc::new(root.into()),
@@ -122,22 +123,29 @@ impl StorageCoordinator {
         }
     }
 
-    /// 暴露已解析根目录，让同一 adapter 按固定相对布局定位自己的数据文件。
+    /// Exposing the resolved root directory allows the same adapter to locate its data files according to a fixed relative layout.
     pub fn root(&self) -> &Path {
         self.root.as_path()
     }
 
-    /// 按旧版可读的 v1 owner metadata 发布根目录锁，跨版本进程对活锁与陈旧锁作出相同判断。
-    /// 普通写者先持有根外共享租约，再取得 `.storage.lock`，整根备份因此不能穿过此窗口。
+    /// The root directory lock is issued based on the v1 owner metadata, which is still readable in
+    /// older versions. Processes across different versions will make the same decisions regarding
+    /// deadlocks and outdated locks. Ordinary writers first obtain the shared lease for the root
+    /// directory, then acquire `.storage.lock`. As a result, no backups can access this directory.
     pub fn lock(&self) -> Result<StorageLock<'_>, StorageLockError> {
-        // 保留原有“锁不存在根时创建目录”的行为，但根本身要等共享租约取得后再创建。
-        // 租约目录由临时目录中的私有目录统一创建，绝不在 root 父目录留下兄弟文件。
+        // The original behavior of creating directories when the “lock does not exist” condition is
+        // met remains unchanged. However, the root directory itself will only be created after the
+        // shared lease is obtained. The lease-related directories are created from private
+        // directories within the temporary directory; no sibling files will be left in the root
+        // directory.
         let root_lease = acquire_root_lease_shared(self.root())?;
         self.lock_inner(Some(root_lease))
     }
 
-    /// 调用方已持有同一 root 的独占租约时使用；跳过共享租约，避免 Windows 上自锁。
-    /// 该方法只供整根备份的内部迁移调用，绝不能替代普通 `lock()` 的租约门禁。
+    /// This method is used when the caller already holds an exclusive lease for the same root. It
+    /// skips shared leases to avoid self-locking in Windows. This method can only be used for
+    /// internal migration of entire backup copies and must never replace the normal `lock()` lease
+    /// gateways.
     pub(crate) fn lock_under_exclusive_lease<'a>(
         &'a self,
         _exclusive_lease: &RootLease,
@@ -145,7 +153,7 @@ impl StorageCoordinator {
         self.lock_inner(None)
     }
 
-    /// 通用锁内流程；`root_lease` 为 None 仅表示调用方已持有外部独占租约。
+    /// General lock internal process; `root_lease` being None indicates that the caller has already held an exclusive lease on the resource.
     fn lock_inner<'a>(
         &'a self,
         root_lease: Option<RootLease>,
@@ -158,11 +166,15 @@ impl StorageCoordinator {
         let path = self.root.join(STORAGE_LOCK_FILE);
         let owner = current_lock_metadata().map_err(StorageLockError::Io)?;
 
-        // 同进程可能为同一根创建多个协调器；不同协调器的进程互斥不共享，但 OS 锁共享。
-        // 短暂持有会在另一个协调器释放后立刻可用，因此有界重试，而不是把正常启动顺序误报为活锁。
-        // 回收与发布还会让锁路径短暂进入 Windows delete-pending，其他协调器此时按名打开
-        // 会收到 ERROR_ACCESS_DENIED；这类瞬时冲突单独计数，耗尽后原样返回，避免把真实
-        // 权限或磁盘故障伪装成 Locked。
+        // In the same process, multiple coordinators may be created from the same root. Processes
+        // of different coordinators do not share resources mutually, but they share OS locks. The
+        // locks can be reclaimed immediately after being released by another coordinator.
+        // Therefore, bounded retries are used instead of misreporting normal startup sequences as
+        // deadlocks. Reclaiming and releasing also causes the lock path to briefly enter a Windows
+        // delete-pending state. Other coordinators will receive an ERROR_ACCESS_DENIED error when
+        // trying to access the lock. Such transient conflicts are counted separately. Once they are
+        // exhausted, the situation returns to normal, preventing the false reporting of real issues
+        // such as permissions problems or disk failures as being due to locked locks.
         let wait_slot = root_wait_slot(self.root());
         let mut contention_attempts = 0u32;
         let mut transient_attempts = 0u32;
@@ -231,32 +243,33 @@ impl StorageCoordinator {
         }
         Ok(StorageLock {
             file,
-            // 正常路径必须同时持有根外共享租约；内部独占路径由 recovery 外部守卫持有。
+            // Normal paths must hold a shared lease from the root level. Internal exclusive paths, on the other hand, are managed by external guards responsible for maintaining stability during recovery processes.
             _root_lease: root_lease,
             _process_guard: process_guard,
             path,
             nonce: owner.nonce,
-            // 放在最后字段：Drop 顺序保证先释放 OS 锁、租约和进程互斥，再唤醒等待者。
+            // Placed last in the sequence: This order ensures that the OS lock, leases, and process mutexes are released first, followed by waking up any waiting parties.
             _notifier: RootLockNotifier { slot: wait_slot },
         })
     }
 }
 
-/// 派生用户私有临时目录中的确定性租约路径；根身份在根尚未创建时也保持稳定。
+/// It represents the deterministic lease path within the private temporary directories of derived users. The root identity remains stable even before the root itself is created.
 pub(crate) fn root_lease_path(root: &Path) -> Result<PathBuf, StorageLockError> {
     let identity = canonical_root_identity(root)?;
     Ok(root_lease_directory()?.join(root_lease_file_name(&identity)))
 }
 
-/// 租约使用固定的 OS 每用户目录，绝不读取 TMPDIR/TEMP/XDG_STATE_HOME/HOME，也不在配置根父目录创建兄弟项。
+/// Leases use a fixed per-user OS directory; never reads TMPDIR/TEMP/XDG_STATE_HOME/HOME and never creates siblings next to the config root parent.
 fn root_lease_directory() -> Result<PathBuf, StorageLockError> {
     #[cfg(windows)]
     let directory = dirs::data_local_dir()
         .map(|dir| dir.join("Kerminal").join(ROOT_LEASE_DIRECTORY))
         .or_else(|| dirs::home_dir().map(|dir| dir.join(".kerminal-leases")));
 
-    // Unix 使用有效 UID 而非真实 UID，setuid 场景也不能把租约切到另一个用户。
-    // 固定 /tmp 路径同时免疫 TMPDIR、XDG_STATE_HOME 和 HOME 的进程间漂移。
+    // Unix uses the effective UID instead of the real UID. The setuid mechanism also cannot
+    // transfer ownership of files to another user. Fixed values for the /tmp path prevent
+    // process-related changes to variables like TMPDIR, XDG STATE_HOME, and HOME.
     #[cfg(unix)]
     let directory =
         Some(PathBuf::from("/tmp").join(format!("{ROOT_LEASE_FALLBACK_PREFIX}-{}", current_uid())));
@@ -274,14 +287,16 @@ fn root_lease_directory() -> Result<PathBuf, StorageLockError> {
 
 #[cfg(unix)]
 fn current_uid() -> u32 {
-    // SAFETY: geteuid 不接收指针或缓冲区，只返回当前进程的有效用户 ID。
+    // SECURITY: geteuid does not accept pointers or buffers. It only returns the effective user ID of the current process.
     unsafe { libc::geteuid() }
 }
 
-/// 逐组件解析已有前缀，再把尚不存在后缀接回，供文件名求全量 SHA-256。
-/// 关键约束：不能在 canonicalize 之前折叠 `..`，否则 symlink/../root 会解析到错误根。
+/// Analyze each component individually, taking into account any existing prefixes. Then, add the
+/// missing suffixes back into the filenames, so that a complete SHA-256 hash can be generated for
+/// each filename. Key constraint: `..` must not be collapsed before normalization; otherwise, the
+/// symlink/../root will point to the incorrect root directory.
 fn canonical_root_identity(root: &Path) -> Result<PathBuf, StorageLockError> {
-    // `absolute` 只补全当前目录并保留 `..`；真正的解析必须按组件访问文件系统。
+    // `absolute` only completes the path to the current directory, while keeping `..` intact. Actual parsing should be performed by accessing the file system based on specific components.
     let absolute = std::path::absolute(root).map_err(StorageLockError::Io)?;
     let mut resolved = PathBuf::new();
     let mut missing = Vec::new();
@@ -293,7 +308,7 @@ fn canonical_root_identity(root: &Path) -> Result<PathBuf, StorageLockError> {
             Component::CurDir => {}
             Component::Normal(part) => {
                 if !missing.is_empty() {
-                    // 首个缺失组件之后仍处于尚不存在后缀，不能提前解析后续路径。
+                    // After the first missing component, the suffix remains undefined, preventing the subsequent paths from being parsed properly.
                     missing.push(part.to_os_string());
                     continue;
                 }
@@ -301,7 +316,7 @@ fn canonical_root_identity(root: &Path) -> Result<PathBuf, StorageLockError> {
                 match fs::canonicalize(&candidate) {
                     Ok(canonical) => resolved = canonical,
                     Err(error) if error.kind() == ErrorKind::NotFound => {
-                        // dangling symlink 是存在但不可解析的路径，不能当成普通缺失后缀。
+                        // A “dangling symlink” refers to a path that exists, but cannot be resolved. It cannot be treated as an ordinary missing suffix.
                         match fs::symlink_metadata(&candidate) {
                             Ok(_) => return Err(StorageLockError::Io(error)),
                             Err(metadata_error) if metadata_error.kind() == ErrorKind::NotFound => {
@@ -317,10 +332,10 @@ fn canonical_root_identity(root: &Path) -> Result<PathBuf, StorageLockError> {
             }
             Component::ParentDir => {
                 if !missing.is_empty() {
-                    // 缺失后缀中的 `..` 只做词法出栈；已有前缀已经 canonicalize。
+                    // The `..` suffix is missing. It only serves to remove the token from the lexical stack. The existing prefix has already been canonicalized.
                     missing.pop();
                 } else {
-                    // 已有前缀中的 `..` 必须由 OS 在 symlink 解析后求值。
+                    // The `..` prefix already exists in the existing entries. This prefix must be evaluated by the OS after the symlink is resolved.
                     resolved =
                         fs::canonicalize(resolved.join("..")).map_err(StorageLockError::Io)?;
                 }
@@ -334,7 +349,7 @@ fn canonical_root_identity(root: &Path) -> Result<PathBuf, StorageLockError> {
     Ok(identity)
 }
 
-/// Windows 路径不区分驱动器字母、目录大小写和扩展命名空间前缀；Unix 保留原始字节。
+/// In Windows, file paths do not distinguish between drive letters, case sensitivity of directories, or extended namespace prefixes. In Unix systems, the original byte order is retained.
 fn root_identity_bytes(identity: &Path) -> Vec<u8> {
     #[cfg(windows)]
     let bytes = normalize_windows_root_identity(identity).into_bytes();
@@ -348,7 +363,7 @@ fn root_identity_bytes(identity: &Path) -> Vec<u8> {
     bytes
 }
 
-/// 统一 Windows 分隔符、扩展前缀、尾部分隔符和大小写，避免同一根派生出不同锁名。
+/// Unify the Windows separator character, extended prefixes, and end separators, as well as case sensitivity. This helps prevent different locks from being named with the same root name.
 #[cfg(windows)]
 fn normalize_windows_root_identity(identity: &Path) -> String {
     let mut normalized = identity.to_string_lossy().replace('/', "\\");
@@ -368,7 +383,7 @@ fn normalize_windows_root_identity(identity: &Path) -> String {
     normalized.to_lowercase()
 }
 
-/// 对规范根身份求全量 SHA-256，并使用固定的 `root-lease-<digest>.lock` 文件名。
+/// Perform a full SHA-256 hash on the standardized root identity, and use the fixed `root-lease-<digest>.lock` file name.
 fn root_lease_file_name(identity: &Path) -> String {
     let digest = Sha256::digest(root_identity_bytes(identity));
     format!(
@@ -377,12 +392,12 @@ fn root_lease_file_name(identity: &Path) -> String {
     )
 }
 
-/// 租约路径摘要使用本地小写十六进制编码，避免依赖引用方 crate root 的辅助函数。
+/// The lease path is represented in lowercase hexadecimal format, to avoid relying on any helper functions provided by the crate root. This approach helps to reduce dependencies between different components.
 fn root_lease_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// 创建并校验每用户私有租约目录；Unix 同时检查所有者、非链接和精确 0700 权限。
+/// Create and verify each user’s private directory permissions. On Unix systems, also check the owner rights, as well as whether there are any link permissions or precise 0700 permissions set for the directory.
 fn ensure_root_lease_directory() -> Result<PathBuf, StorageLockError> {
     let directory = root_lease_directory()?;
     #[cfg(unix)]
@@ -406,7 +421,7 @@ fn ensure_root_lease_directory() -> Result<PathBuf, StorageLockError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        // 已存在目录必须已经是当前有效用户的私有目录；不 chmod 或写入他人/放宽权限的目录。
+        // The existing directory must be a private directory belonging to the current user. Do not use directories whose permissions are not properly set, or allow access to other users.
         if metadata.uid() != current_uid() || metadata.permissions().mode() & 0o7777 != 0o700 {
             return Err(StorageLockError::UnsafeLockPath);
         }
@@ -422,21 +437,21 @@ fn ensure_root_lease_directory() -> Result<PathBuf, StorageLockError> {
     Ok(directory)
 }
 
-/// 取得根外共享租约；多个普通 StorageCoordinator 可以同时持有，独占备份不能穿过。
+/// Successfully obtained shared leases for resources outside the root directory. Multiple ordinary StorageCoordinators can hold these leases simultaneously. Exclusive backups cannot be used across different instances.
 pub(crate) fn acquire_root_lease_shared(root: &Path) -> Result<RootLease, StorageLockError> {
     acquire_root_lease(root, true)
 }
 
-/// 取得根外独占租约；任何共享或独占持有者都会让本次获取以 Locked 失败。
+/// Obtain exclusive lease rights to the root node; any existing shared or exclusive holders will cause this acquisition to fail with a “Locked” error.
 pub(crate) fn acquire_root_lease_exclusive(root: &Path) -> Result<RootLease, StorageLockError> {
     acquire_root_lease(root, false)
 }
 
-/// 统一打开并锁定每用户目录中的租约文件，拒绝链接路径，并把竞争明确映射为 Locked。
+/// Unify the process of opening and locking the lease files in each user’s directory. Prevent any attempts to access these files, and mark all competing entries as “Locked”.
 fn acquire_root_lease(root: &Path, shared: bool) -> Result<RootLease, StorageLockError> {
     let path = root_lease_path(root)?;
     let directory = ensure_root_lease_directory()?;
-    // 每用户目录若在派生与创建之间变化，宁可失败也不锁到另一个目录。
+    // If the state of each user directory changes between creation and subsequent modifications, it’s better to fail than to end up locked in another directory.
     if path.parent() != Some(directory.as_path()) {
         return Err(StorageLockError::UnsafeLockPath);
     }
@@ -449,7 +464,7 @@ fn acquire_root_lease(root: &Path, shared: bool) -> Result<RootLease, StorageLoc
         options.mode(0o600);
     }
     let file = options.open(&path).map_err(StorageLockError::Io)?;
-    // 打开后再次检查目录项，降低路径在检查与打开之间被替换的窗口。
+    // After opening it, check the directory items again. Reduce the time between checking and opening the path.
     ensure_safe_lock_path(&path)?;
     let result = if shared {
         file.try_lock_shared()
@@ -463,9 +478,9 @@ fn acquire_root_lease(root: &Path, shared: bool) -> Result<RootLease, StorageLoc
     }
 }
 
-/// 持有期间阻止本进程与其他使用同一锁文件的进程执行存储写事务。
+/// During the period of holding this lock, other processes that also use the same lock file will be prevented from performing storage write operations.
 pub struct StorageLock<'a> {
-    // 先声明 OS 锁句柄，Drop 体完成后按顺序释放跨进程锁、根外租约和进程锁，最后唤醒同进程等待者。
+    // First, declare the OS lock handle. After the Drop operation is completed, release the cross-process lock, root lease, and process lock in order. Finally, wake up any waiters in the same process.
     file: LockedStorageFile,
     _root_lease: Option<RootLease>,
     _process_guard: MutexGuard<'a, ()>,
@@ -475,7 +490,7 @@ pub struct StorageLock<'a> {
 }
 
 impl Drop for StorageLock<'_> {
-    /// 只移除仍带有本守卫 nonce 的 owner 文件；无法确认所有权时保留证据并记录安全诊断。
+    /// Only those owner files that still contain the nonce associated with this guardian will be removed. If ownership cannot be determined, evidence will be retained, and security diagnostics will be performed.
     fn drop(&mut self) {
         let source = match read_locked_owner_source(self.file.as_file_mut()) {
             Ok(source) => source,
@@ -591,7 +606,7 @@ impl Drop for StorageLock<'_> {
     }
 }
 
-/// 存储锁失败分类；底层 I/O 原因留在 source 中，公开文案不带绝对路径。
+/// Storage lock failure categories; underlying I/O issues are recorded in the source code. Public documentation does not include absolute paths.
 #[derive(Debug)]
 pub enum StorageLockError {
     ProcessLockPoisoned,
@@ -602,7 +617,7 @@ pub enum StorageLockError {
 }
 
 impl std::fmt::Display for StorageLockError {
-    /// 只返回安全摘要，具体 OS 错误通过 `source` 提供给内部诊断。
+    /// Only the security summary is returned. Detailed OS errors are provided for internal analysis through `source`.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::ProcessLockPoisoned => "存储进程锁状态异常",
@@ -615,7 +630,7 @@ impl std::fmt::Display for StorageLockError {
 }
 
 impl std::error::Error for StorageLockError {
-    /// 保留锁文件 I/O 原因，但不把路径拼进稳定公开消息。
+    /// Retains the lock file I/O information, but does not include the path in the stable public message.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
@@ -637,7 +652,7 @@ struct LockMetadata {
     nonce: String,
 }
 
-/// 生成与冻结旧版 FileStore 一致的 schema v1 owner 元数据，确保降级读取可识别正常锁文件。
+/// Generates schema-v1 owner metadata consistent with the frozen legacy FileStore, ensuring downgrade reads recognize a valid lock file.
 fn current_lock_metadata() -> io::Result<LockMetadata> {
     let pid = std::process::id();
     let process_started_at_unix_seconds = current_process_started_at()?;
@@ -656,7 +671,7 @@ fn current_lock_metadata() -> io::Result<LockMetadata> {
     })
 }
 
-/// 缓存进程启动时间，避免每次短事务锁都刷新整张系统进程表。
+/// The cache process is initiated promptly, preventing the need to refresh the entire system process table every time a short transaction lock occurs.
 fn current_process_started_at() -> io::Result<u64> {
     static START_TIME: OnceLock<u64> = OnceLock::new();
     if let Some(started_at) = START_TIME.get() {
@@ -675,7 +690,7 @@ fn current_process_started_at() -> io::Result<u64> {
     Ok(*START_TIME.get().unwrap_or(&started_at))
 }
 
-/// 只有普通锁文件可参与旧版元数据协议，符号链接和目录一律拒绝跟随。
+/// Only ordinary lock files can participate in the old version of the metadata protocol. Symbolic links and directories are completely prohibited from being used for this purpose.
 fn ensure_safe_lock_path(path: &Path) -> Result<(), StorageLockError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
@@ -687,7 +702,7 @@ fn ensure_safe_lock_path(path: &Path) -> Result<(), StorageLockError> {
     }
 }
 
-/// 先同步完整 pending TOML，再用 hard-link 原子发布，避免崩溃留下空的可见 owner 文件。
+/// Syncs the complete pending TOML first, then publishes atomically via hard-link, so a crash cannot leave an empty visible owner file.
 fn publish_lock_metadata(
     root: &Path,
     lock_path: &Path,
@@ -695,8 +710,9 @@ fn publish_lock_metadata(
 ) -> io::Result<LockedStorageFile> {
     let encoded = toml::to_string_pretty(owner)
         .map_err(|error| io::Error::new(ErrorKind::InvalidData, error))?;
-    // 每次发布都用独立 staging 名：回收重试会复用同一 owner nonce，若上一次清理失败，
-    // 固定名字会让 create_new 永远返回 AlreadyExists，并被误判成锁文件已被占用。
+    // Use a unique staging name for each release: Reclaim retries will reuse the same owner nonce.
+    // If the previous cleanup failed, using a fixed name will cause create_new to always return
+    // "AlreadyExists", leading to an incorrect assumption that the lock file is already occupied.
     let pending_path = root.join(format!("{STORAGE_LOCK_FILE}.pending-{}", Uuid::new_v4()));
     let mut pending = OpenOptions::new()
         .read(true)
@@ -733,7 +749,7 @@ fn publish_lock_metadata(
     Ok(pending)
 }
 
-/// 仅清理本次 create_new 成功创建的 pending 文件，避免写入或同步失败留下垃圾目录项。
+/// Only those pending files that were successfully created during the create_new operation are cleaned up. This prevents any unnecessary directory entries from being left behind, which could lead to writing or synchronization failures.
 fn cleanup_pending_lock_file(path: &Path) {
     if let Err(error) = fs::remove_file(path)
         && error.kind() != ErrorKind::NotFound
@@ -746,7 +762,7 @@ fn cleanup_pending_lock_file(path: &Path) {
     }
 }
 
-/// 解码并校验旧版 v1 owner；未知字段和未来 schema 均保留在磁盘并 fail closed。
+/// Decoded and verified the data of the old version of v1 owner. Unknown fields and those that will be included in the future schema are stored on disk and remain locked.
 fn decode_lock_metadata(source: &str) -> Result<LockMetadata, ()> {
     let metadata = toml::from_str::<LockMetadata>(source).map_err(|_| ())?;
     if metadata.schema_version != STORAGE_LOCK_SCHEMA_VERSION
@@ -760,7 +776,7 @@ fn decode_lock_metadata(source: &str) -> Result<LockMetadata, ()> {
     Ok(metadata)
 }
 
-/// 仅当 PID 不存在或已被不同启动时间的进程复用时认定陈旧，无法表示的 PID 一律保留。
+/// It is only when the PID no longer exists, or when it is reused by processes with different startup times, that it is considered outdated. All PIDs that remain valid are retained.
 fn owner_is_provably_dead(owner: &LockMetadata) -> bool {
     #[cfg(unix)]
     if libc::pid_t::try_from(owner.pid).is_err() {
@@ -785,7 +801,7 @@ fn owner_is_provably_dead(owner: &LockMetadata) -> bool {
     }
 }
 
-/// 目标进程探测结果；只有 Missing 能作为安全回收锁文件的证据。
+/// Target process detection results; only “Missing” can be used as evidence for safely reclaiming locked files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TargetPidStatus {
     Running,
@@ -793,13 +809,13 @@ enum TargetPidStatus {
     Unknown,
 }
 
-/// 在 sysinfo 快照未列出 PID 时进行有限的系统探测，未知结果保持锁定以避免误删活 owner。
+/// When the PID is not listed in the sysinfo snapshot, a limited system check is performed. Unknown results are kept locked to prevent accidental deletion of active owners.
 #[cfg(windows)]
 fn probe_target_pid(pid: u32) -> TargetPidStatus {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
-    // SAFETY: OpenProcess 只获取有限查询权限的句柄；成功后立即关闭，不读写目标进程。
+    // SAFETY: The OpenProcess only obtains a handle with limited query permissions; it closes immediately after successful execution, without reading or writing to the target process.
     let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
     if handle.is_null() {
         let error_code = io::Error::last_os_error()
@@ -809,7 +825,7 @@ fn probe_target_pid(pid: u32) -> TargetPidStatus {
         return classify_windows_open_process_error(error_code);
     }
 
-    // SAFETY: 该句柄刚由 OpenProcess 返回且只在本函数内使用。
+    // SAFETY: This handle has just been returned by OpenProcess and is only used within this function.
     if unsafe { CloseHandle(handle) } == 0 {
         tracing::warn!(
             event = "storage_lock_pid_probe_close_failed",
@@ -819,7 +835,7 @@ fn probe_target_pid(pid: u32) -> TargetPidStatus {
     TargetPidStatus::Running
 }
 
-/// 将 OpenProcess 失败原因收敛为三态；除明确的无效 PID 外一律不能证明进程不存在。
+/// The reasons for OpenProcess failures have been categorized into three states. Except for cases where the specified PID is clearly invalid, there is no way to prove that the process actually does not exist.
 #[cfg(windows)]
 fn classify_windows_open_process_error(error_code: u32) -> TargetPidStatus {
     use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
@@ -831,7 +847,7 @@ fn classify_windows_open_process_error(error_code: u32) -> TargetPidStatus {
     }
 }
 
-/// 以 kill(pid, 0) 直接探测目标；仅 ESRCH 表示不存在，权限和其它错误均保守保留锁。
+/// Use kill(pid, 0) to directly detect the target. Only when ESRCH is returned indicates that the target does not exist. All other errors are treated as potential issues, and locks are retained accordingly.
 #[cfg(unix)]
 fn probe_target_pid(pid: u32) -> TargetPidStatus {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
@@ -841,14 +857,14 @@ fn probe_target_pid(pid: u32) -> TargetPidStatus {
         return TargetPidStatus::Unknown;
     }
 
-    // SAFETY: signal 0 不发送信号，只请求内核检查 PID 是否存在及调用方权限。
+    // SECURITY: Signal 0 indicates that no signal will be sent. Instead, the system requests the kernel to check whether the PID exists, and to verify the caller’s permissions.
     if unsafe { libc::kill(pid, 0) } == 0 {
         return TargetPidStatus::Running;
     }
     classify_unix_kill_error(io::Error::last_os_error().raw_os_error())
 }
 
-/// 仅把 ESRCH 映射为不存在，避免 EPERM、EINTR 等探测失败被误作陈旧 owner。
+/// Simply mark ESRCH as non-existent, to prevent detection failures such as EPERM and EINTR from being misinterpreted as indicating an outdated owner status.
 #[cfg(unix)]
 fn classify_unix_kill_error(error_code: Option<i32>) -> TargetPidStatus {
     if error_code == Some(libc::ESRCH) {
@@ -858,23 +874,23 @@ fn classify_unix_kill_error(error_code: Option<i32>) -> TargetPidStatus {
     }
 }
 
-/// 在没有受支持的目标 PID 探测 API 的平台上拒绝回收，保持 fail closed。
+/// Reclaim is rejected on platforms without supported target PID detection APIs. It remains in a fail closed state.
 #[cfg(not(any(windows, unix)))]
 fn probe_target_pid(_pid: u32) -> TargetPidStatus {
     TargetPidStatus::Unknown
 }
 
-/// 标记陈旧锁回收结果，区分已发布 owner、路径竞争和不能证明可回收的活动锁。
+/// Mark the results of old locks as reclaimed, distinguishing between released owner locks, path-competing locks, and activity locks that cannot be proven to be reclaimable.
 enum StaleLockRecovery {
     Acquired(LockedStorageFile),
     Retry,
-    /// 另一个协调器正在删除或发布同一路径；保留原始错误供有界重试耗尽后显式返回。
+    /// Another coordinator is currently deleting or publishing the same path. The original error message will be retained, so that it can be explicitly reported when all bounded retries are exhausted.
     RetryTransient(io::Error),
     Locked,
 }
 
 impl StaleLockRecovery {
-    /// 把回收路径上的 I/O 错误分成瞬时目录项竞争与不可恢复故障，避免把权限问题伪装成重试。
+    /// Separate I/O errors on the reclaim path into transient directory item conflicts and irrecoverable failures, to avoid mistaking permission issues for retries.
     fn from_io(error: io::Error) -> Result<Self, StorageLockError> {
         if is_transient_path_conflict(&error) {
             Ok(Self::RetryTransient(error))
@@ -884,12 +900,15 @@ impl StaleLockRecovery {
     }
 }
 
-/// 判断错误是否可能来自另一个协调器同时回收/发布同一锁路径造成的瞬时目录项竞争。
+/// It is possible that the error arises from the simultaneous reclaim/release of the same lock path by another coordinator, leading to an instant directory item conflict.
 ///
-/// Windows 删除中的文件会以 delete-pending 状态继续占用名字，此时按名打开、再次删除
-/// 或创建硬链接会返回 `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION`；这些错误在
-/// 锁协议里只表示“路径正在换主”，重试即可。调用方必须保留有界重试，耗尽后把原始错误
-/// 交还，避免把真正的 ACL 或磁盘故障伪装成锁竞争。
+/// Files deleted in Windows will remain marked as “delete-pending” until they are actually deleted.
+/// If you try to open the file by its name again, or delete it once more, or create a hard link to
+/// the file, the error code `ERROR_ACCESS_DENIED` or `ERROR_SHARING_VIOLATION` will be returned.
+/// These errors simply indicate that the path is being changed. Just try again. The caller must
+/// implement a bounded retry mechanism; if the retries are exhausted, they should report the
+/// original error to the system, thereby avoiding attempts to mask real disk failures as lock
+/// conflicts.
 fn is_transient_path_conflict(error: &io::Error) -> bool {
     #[cfg(windows)]
     {
@@ -913,7 +932,7 @@ fn is_transient_path_conflict(error: &io::Error) -> bool {
     }
 }
 
-/// 对瞬时路径竞争做有界条件等待退避；耗尽后返回原始 I/O 错误，避免把真实故障伪装成锁竞争。
+/// Implement bounded-time waiting mechanisms to handle instantaneous path competition issues. When resources are exhausted, revert back to the original I/O error, thereby avoiding attempts to mask real problems as simply lock conflicts.
 fn retry_transient_lock_conflict(
     wait_slot: &RootWaitSlot,
     seen_generation: u64,
@@ -925,13 +944,13 @@ fn retry_transient_lock_conflict(
     if *attempts >= MAX_TRANSIENT_ATTEMPTS {
         return Err(StorageLockError::Io(error));
     }
-    // 同进程锁释放会立刻唤醒条件变量；跨进程 delete-pending 则按 1ms–4ms 短退避重试。
+    // The release of locks within the same process will immediately wake up the condition variable; for cross-process operations involving delete-pending actions, retries will be performed every 1ms to 4ms.
     let backoff_ms = (1u64 << (*attempts).saturating_sub(1).min(2)).min(4);
     wait_slot.wait_until_changed_or_timeout(seen_generation, Duration::from_millis(backoff_ms));
     Ok(())
 }
 
-/// 持有旧文件对象的 OS 排他锁期间验证 owner、身份与路径，再原子接管 v1 锁文件。
+/// During the period when the OS exclusive lock on the old file object is held, the owner, identity, and path are verified. Then, the v1 lock file is atomically taken over by the new process.
 fn reclaim_stale_lock(
     root: &Path,
     lock_path: &Path,
@@ -997,9 +1016,11 @@ fn reclaim_stale_lock(
         }
         Err(error) => return StaleLockRecovery::from_io(error),
     }
-    // 旧文件删除后立即关闭句柄：Windows 的 delete-pending 名字要等所有句柄关闭才释放，
-    // 继续持有会让其他协调器按名打开时收到 ERROR_ACCESS_DENIED。删除后不再需要旧句柄，
-    // 后续接管仍由 hard-link 的 no-clobber 语义保证只有一方成功。
+    // The handle is closed immediately after the old file is deleted: In Windows, the
+    // delete-pending name is only released after all handles have been closed. Continuing to hold
+    // the handle will cause other coordinators to receive an ERROR_ACCESS_DENIED error when trying
+    // to open the file by name. After deletion, the old handle is no longer needed, and subsequent
+    // operations are still guaranteed to succeed due to the no-clobber semantics of hard links.
     drop(locked_file);
     if let Some(parent) = lock_path.parent()
         && let Err(error) = sync_commit_directories(None, Some(parent))
@@ -1014,7 +1035,7 @@ fn reclaim_stale_lock(
     }
 }
 
-/// 从已经取得 OS 排他锁的同一文件句柄读取完整 v1 记录，避免 Windows 锁区读冲突。
+/// Read the complete v1 record from the same file handle that has already acquired an OS exclusive lock, to avoid read conflicts in the Windows lock queue.
 fn read_locked_owner_source(file: &mut File) -> Result<String, StorageLockError> {
     file.seek(SeekFrom::Start(0))
         .map_err(StorageLockError::Io)?;
@@ -1032,22 +1053,24 @@ fn read_locked_owner_source(file: &mut File) -> Result<String, StorageLockError>
     String::from_utf8(bytes).map_err(|_| StorageLockError::InvalidMetadata)
 }
 
-/// 将 OS 排他锁和用于读取 v1 元数据的同一文件句柄绑定，避免路径换主时误释放他人锁。
+/// Bind the OS exclusive lock with the same file handle used to read v1 metadata, to avoid accidentally releasing other people’s locks during path switching.
 struct LockedStorageFile {
     file: File,
     #[cfg(windows)]
     overlapped: windows_sys::Win32::System::IO::OVERLAPPED,
 }
 
-/// 只区分锁竞争与系统调用失败，让调用方保留锁文件并给出可判定错误。
+/// It only differentiates between lock contention and system call failures. This allows the caller to retain control of the lock file and identify potential errors.
 enum AdvisoryLockError {
     WouldBlock,
     Io(io::Error),
 }
 
 impl LockedStorageFile {
-    /// Unix 使用 advisory flock；Windows 锁住 EOF 后的 sentinel 字节以保留旧 reader 的正文读取能力。
-    /// 统一的文件锁语义让调用方可跨平台沿用同一所有权与错误分类。
+    /// Unix uses an advisory version of the flock mechanism; in Windows, a sentinel byte is set
+    /// after EOF, allowing older readers to continue accessing the actual content of the file. This
+    /// uniform locking semantics enables callers to maintain the same level of ownership and error
+    /// handling across different platforms.
     ///
     /// @author kongweiguang
     fn try_acquire(file: File) -> Result<Self, AdvisoryLockError> {
@@ -1079,7 +1102,7 @@ impl LockedStorageFile {
                 },
                 ..OVERLAPPED::default()
             };
-            // SAFETY: OVERLAPPED 在同步锁期间保持有效，范围固定在 EOF 后的一个字节。
+            // SECURITY: The “OVERLAPPED” flag remains effective during the synchronization lock period. The range of this flag is determined by one byte after “EOF”.
             let locked = unsafe {
                 LockFileEx(
                     file.as_raw_handle(),
@@ -1110,19 +1133,19 @@ impl LockedStorageFile {
         }
     }
 
-    /// 仅开放给锁内 metadata 与路径身份校验读取，不转移 OS 锁所有权。
+    /// Only those who have access to the metadata within the lock and can verify the path identity are allowed to read the lock information. The ownership of the OS lock is not transferred to anyone else.
     fn as_file(&self) -> &File {
         &self.file
     }
 
-    /// 保持读取位置修改作用于锁句柄本身，避免 Windows 另开句柄触发锁区读冲突。
+    /// Keeping the read position modification applied to the lock handle itself prevents read conflicts in the lock area when a new handle is created in Windows.
     fn as_file_mut(&mut self) -> &mut File {
         &mut self.file
     }
 }
 
 impl Drop for LockedStorageFile {
-    /// Windows 显式释放 sentinel 锁；失败时记录安全诊断，随后关闭句柄仍由系统回收锁。
+    /// Windows explicitly releases the sentinel lock; if there is a failure, a security diagnostic is recorded. After that, the handle remains in the system’s reclaim state.
     fn drop(&mut self) {
         #[cfg(windows)]
         {
@@ -1130,7 +1153,7 @@ impl Drop for LockedStorageFile {
 
             use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
 
-            // SAFETY: `overlapped` 与申请锁时相同，句柄仍然打开且锁只覆盖该字节。
+            // SAFETY: `overlapped` is the same as when requesting a lock. The handle remains open, and the lock only covers that specific byte.
             let unlocked =
                 unsafe { UnlockFileEx(self.file.as_raw_handle(), 0, 1, 0, &mut self.overlapped) };
             if unlocked == 0 {
@@ -1145,7 +1168,7 @@ impl Drop for LockedStorageFile {
     }
 }
 
-/// 比较当前路径句柄与已锁句柄的文件身份；路径缺失或换主时调用方不得删除目录项。
+/// Compare the current path handle with the file identity of the locked handle. The caller must not delete directory items when the path is missing or has been changed.
 fn path_refers_to_open_file(path: &Path, opened_file: &File) -> Result<bool, StorageLockError> {
     ensure_safe_lock_path(path)?;
     let current_path_file = match OpenOptions::new().read(true).open(path) {
@@ -1157,7 +1180,7 @@ fn path_refers_to_open_file(path: &Path, opened_file: &File) -> Result<bool, Sto
     same_file_object(opened_file, &current_path_file).map_err(StorageLockError::Io)
 }
 
-/// Unix 通过仍然打开的句柄比较设备与 inode，避免仅依赖可复用路径名。
+/// Unix compares devices with inodes through still-open handles, avoiding relying solely on reusable path names.
 #[cfg(unix)]
 fn same_file_object(left: &File, right: &File) -> io::Result<bool> {
     use std::os::unix::fs::MetadataExt;
@@ -1173,10 +1196,10 @@ fn same_file_object(left: &File, right: &File) -> io::Result<bool> {
     Ok(left.dev() == right.dev() && left.ino() == right.ino())
 }
 
-/// Windows 使用 128 位 FileIdInfo 比较两个仍打开的句柄，不在锁定句柄上二次读取。
+/// Windows uses a 128-bit FileIdInfo to compare two still open handles, avoiding re-reading the locked handle twice.
 #[cfg(windows)]
 fn same_file_object(left: &File, right: &File) -> io::Result<bool> {
-    /// 读取 Windows 128 位文件身份，避免复用 64 位 index 产生误判。
+    /// Reads the 128-bit Windows file identification information, preventing incorrect judgments due to the use of 64-bit indices.
     fn file_identity(file: &File) -> io::Result<(u64, [u8; 16])> {
         use std::os::windows::io::AsRawHandle;
 
@@ -1185,7 +1208,7 @@ fn same_file_object(left: &File, right: &File) -> io::Result<bool> {
         };
 
         let mut info = FILE_ID_INFO::default();
-        // SAFETY: `info` 是足够大的可写 FILE_ID_INFO，句柄在调用期间保持打开。
+        // SAFETY: `info` is a sufficiently large writable FILE_IDINFO. The handle remains open during the call.
         let success = unsafe {
             GetFileInformationByHandleEx(
                 file.as_raw_handle(),
@@ -1212,7 +1235,7 @@ fn same_file_object(left: &File, right: &File) -> io::Result<bool> {
     Ok(left_identity == right_identity)
 }
 
-/// 未提供稳定文件身份 API 的目标平台禁止回收，以免把不确定性变成误删除。
+/// Target platforms that do not provide the stable file identification API are prohibited from reclaiming files, to avoid turning uncertainties into accidental deletions.
 #[cfg(not(any(unix, windows)))]
 fn same_file_object(_left: &File, _right: &File) -> io::Result<bool> {
     Err(io::Error::new(
@@ -1221,20 +1244,20 @@ fn same_file_object(_left: &File, _right: &File) -> io::Result<bool> {
     ))
 }
 
-/// 已写好同目录 staging 文件提交时使用的原子操作；覆盖与新建语义由调用方显式选择。
+/// The atomic operations used when submitting files to the staging directory have been defined. The choice between overwriting and creating new files is determined explicitly by the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CommitMode {
-    /// 安装同目录内容 staging；提交前同步 staging，目标已存在时不覆盖。
+    /// Install the contents of the same directory into the "staging" folder. Synchronize the data in the "staging" folder before submitting the changes. If the target folder already exists, do not overwrite it.
     CreateNew,
-    /// 用同目录内容 staging 原子替换现有普通文件；保留目标已有权限。
+    /// Replace the existing regular file with the content from the staging directory; ensure that the target directory has the necessary permissions.
     ReplaceExisting,
-    /// 移动既有文件或目录；仅变更目录项，不打开文件、不刷新内容或更改源属性。
+    /// Move existing files or directories. Only the directory entries are changed; files are not opened, their contents are not refreshed, and the source properties are not modified.
     MoveNoReplace,
-    /// 提交本机生成的普通文件 staging；可跨父目录但由系统拒绝跨卷移动，先同步内容。
+    /// Submit the ordinary files generated locally to the staging directory. Files can be moved between parent directories, but moves between volumes are not allowed. Please ensure that the content is synchronized first.
     MoveStagedNoReplace,
 }
 
-/// 提交失败可能发生在系统替换调用或目录同步阶段，未知结果要求调用方回读再决定。
+/// Failed submissions may occur during the system replacement process or directory synchronization phase. For unknown results, the caller should perform a read-back to determine the next steps.
 #[derive(Debug)]
 pub enum AtomicCommitError {
     NotCommitted(io::Error),
@@ -1242,7 +1265,7 @@ pub enum AtomicCommitError {
 }
 
 impl std::fmt::Display for AtomicCommitError {
-    /// 公开摘要不含路径；调用方可单独检查 source 和失败阶段。
+    /// The public summary does not include any paths. Callers can independently check the source and failure stages.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::NotCommitted(_) => "原子提交未完成",
@@ -1252,7 +1275,7 @@ impl std::fmt::Display for AtomicCommitError {
 }
 
 impl std::error::Error for AtomicCommitError {
-    /// 保留平台错误供内部诊断，不通过 Display 回显目标路径。
+    /// Platform errors are retained for internal analysis purposes. The target path is not displayed in the output.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::NotCommitted(error) | Self::CommitUnknown(error) => Some(error),
@@ -1260,7 +1283,7 @@ impl std::error::Error for AtomicCommitError {
     }
 }
 
-/// 提交内容 staging 或移动既有路径；只有显式 staging 模式会同步文件内容，避免改写用户原件属性。
+/// Submit the content to the staging area, or move it to an existing path. Only in the explicit staging mode will the file contents be synchronized, ensuring that the original user-defined properties are not altered.
 ///
 /// @author kongweiguang
 pub fn commit_staged_file(
@@ -1270,7 +1293,7 @@ pub fn commit_staged_file(
 ) -> Result<(), AtomicCommitError> {
     #[cfg(windows)]
     {
-        // 在系统提交 API 前验证 Win32 路径表示；相对路径只做词法绝对化，目标可尚不存在。
+        // Verify the Win32 path before submitting the API request. Relative paths are simply lexical absolutes; the target may not exist at all.
         windows_api_path(source).map_err(AtomicCommitError::NotCommitted)?;
         windows_api_path(destination).map_err(AtomicCommitError::NotCommitted)?;
     }
@@ -1328,12 +1351,15 @@ pub fn commit_staged_file(
         .map_err(AtomicCommitError::CommitUnknown)
 }
 
-/// 提交并允许针对 ReplaceFileW 1175 的一次窄重试。
+/// Submit and allow a narrow retry attempt for ReplaceFileW 1175.
 ///
-/// 1175 表示系统替换调用未完成且双方文件名保留；只有 Windows 的 ReplaceExisting 出现
-/// `CommitUnknown` 1175 时才短暂等待，复核 staging 仍是指定字节并让调用方重新确认 CAS，
-/// 然后最多再提交一次。等待后的任何 I/O 失败、取消或复核拒绝都返回首个未知结果，
-/// 由调用方按未知回读，绝不升级为确定未提交或新的成功。
+/// 1175 indicates that the system’s replace call is not completed, and both parties retain their
+/// file names. Only in Windows does ReplaceExisting encounter a brief wait at `CommitUnknown` 1175.
+/// The re-checking of the staging data confirms that the exact bytes remain intact, allowing the
+/// caller to re-confirm the CAS. After that, it can be committed once more. Any I/O failures,
+/// cancellations, or recheck failures will return an unknown result. The caller must handle this
+/// situation as an unknown read-back; it will never be upgraded to a confirmed non-submission or a
+/// new success.
 ///
 /// @author kongweiguang
 pub(crate) fn commit_staged_file_with_replace_retry(
@@ -1362,10 +1388,13 @@ pub(crate) fn commit_staged_file_with_replace_retry(
     }
 }
 
-/// 把 1175 门禁、等待和二次提交拆成可注入实现，便于用故障注入验证只有一次重试且不改分类。
+/// Break down the 1175 gate operations, waiting times, and secondary submissions into manageable components, so that fault injection can be used to verify that there is only one retry attempt without changing the classification.
 ///
-/// 顺序固定为：首次提交 -> 识别精确 1175 -> 等待 -> 复核 staging -> 调用方 CAS 复核 -> 二次提交。
-/// 任何前置复核失败都直接返回首个未知错误，不给真实冲突或未确认状态制造覆盖机会。
+/// The process is straightforward: first, make a commit; then verify that the value is exactly
+/// 1175. After that, wait for a while, and then re-check the staging status. Finally, the caller
+///       will perform another check using CAS. Only if all these steps succeed will a second commit be
+///       allowed. If any of the preliminary checks fail, an error will be reported immediately,
+///       preventing any potential conflicts or unverified states from being resolved.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1387,19 +1416,21 @@ where
         return first;
     }
     wait();
-    // 等待可能给外部进程留下改动窗口，必须在二次提交前紧贴复核全部 CAS 输入。
+    // Waiting may leave a window for external processes to make changes. It is necessary to carefully review all input data before submitting the request again.
     if !staging_still_matches(source, expected_staged) || !revalidate() {
         return first;
     }
-    // 只有二次提交给出确定成功才升级结果；任何再次失败都保留首个 1175 未知，
-    // 尤其不能把二次提交前的 NotCommitted 当成整体未提交而抹掉首次未知。
+    // The upgrade is only considered successful if both attempts are successful. Any further
+    // failures will result in retaining the first unknown value assigned to 1175. It’s especially
+    // important not to consider the “NotCommitted” status before the second attempt as indicating
+    // that no submission was made at all, thereby eliminating the first unknown value.
     match commit(source, destination, mode) {
         Ok(()) => Ok(()),
         Err(_) => first,
     }
 }
 
-/// 只把精确的 ReplaceFileW 1175 视为可重试；其他错误码、模式以及确定未提交都保持原分类。
+/// Only the precise error code “ReplaceFileW 1175” is considered a retryable error; other error codes, modes, and situations where no action has been taken remain in their original categories.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1418,10 +1449,14 @@ fn is_replace_1175_unknown(result: &Result<(), AtomicCommitError>, mode: CommitM
         == Some(ERROR_UNABLE_TO_REMOVE_REPLACED)
 }
 
-/// 复核 staging 仍是普通文件，且限定读取 expected 长度加一字节以确认内容完全相等。
+/// It is still considered a regular file during the review process. The expected length is increased by one byte to ensure that the content is completely identical.
 ///
-/// 先验证普通文件路径约束，再协商式读取：超出 expected 说明文件已被替换或追加，
-/// 不足、读取错误或类型变化都视为无法确认，避免把元数据检查与内容检查之间的变化当成功。
+/// First, verify the constraints related to the path of the ordinary files. Then, proceed with a
+/// negotiated approach for reading the files. If the number of files exceeds the expected amount,
+/// it indicates that the files have been replaced or added. If the number is insufficient, or if
+/// there are errors in reading the files, or if the types of the files have changed, it means that
+/// the situation cannot be confirmed. Therefore, it’s important to avoid considering any changes
+/// between the metadata checks and the actual content as successful.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1443,11 +1478,14 @@ fn staging_still_matches(source: &Path, expected_staged: &[u8]) -> bool {
     }
 }
 
-/// 1175 通常来自目标文件的短暂句柄占用；借助目标父目录的等待槽位做单次有界等待，
-/// 本进程释锁时可提前唤醒，外部杀毒/索引器占锁时最多等待 50ms，避免无限阻塞。
+/// The value of 1175 typically represents the temporary usage of a handle by the target file. By
+/// utilizing the waiting slots in the target parent directory, this process can be awakened in
+/// advance when it releases its lock. External antivirus/indexing tools, on the other hand, can
+/// wait up to 50 milliseconds before blocking indefinitely.
 ///
-/// 约束：此函数仅在同步阻塞 I/O（`spawn_blocking` 或启动阶段）的 Windows 1175 重试分支调用，
-/// 不得在异步 Tokio worker 线程直接调用。
+/// Constraint: This function can only be called from the Windows 1175 retry branch during
+/// synchronous blocking I/O operations (`spawn_blocking` or during the startup phase). It cannot be
+/// invoked directly by asynchronous Tokio worker threads.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1460,12 +1498,12 @@ fn wait_for_replace_retry(destination: &Path) {
     slot.wait_until_changed_or_timeout(seen, Duration::from_millis(50));
 }
 
-/// 删除已由调用方校验并持锁的普通文件；Unix 父目录同步失败按提交结果未知返回。
+/// Deletes ordinary files that have been verified and locked by the caller. If synchronization with the Unix parent directory fails, the result will be returned as unknown.
 pub(crate) fn remove_file_with_parent_sync(path: &Path) -> Result<(), AtomicCommitError> {
     remove_file_with_parent_sync_using(path, |parent| sync_commit_directories(None, Some(parent)))
 }
 
-/// 把 unlink 和目录同步拆开，使恢复调用方能区分未删除与删除后耐久性未知。
+/// Separating the functions of “unlink” from those of directory synchronization, allows recovery calls to distinguish between cases where the data has not been deleted, and cases where the durability after deletion is unknown.
 fn remove_file_with_parent_sync_using(
     path: &Path,
     sync_parent: impl FnOnce(&Path) -> io::Result<()>,
@@ -1495,8 +1533,10 @@ mod remove_file_tests;
 #[path = "../tests/unit/storage_replace_retry.rs"]
 mod replace_retry_tests;
 
-/// 在内容提交前同步 staging；Windows 临时清除只读属性以取得写句柄，并在同步后恢复原 Permissions。
-/// 该标准库调用只存在于 Windows 条件分支，避免对 Unix 权限语义作无关调整。
+/// Synchronizes the staging environment before committing any content. On Windows, the read-only
+/// attribute is temporarily removed to obtain write access, and the original permissions are
+/// restored after synchronization. This standard library call only exists in the Windows-specific
+/// branch, thereby avoiding unnecessary adjustments to Unix-based permission semantics.
 ///
 /// @author kongweiguang
 fn sync_staged_file(source: &Path) -> io::Result<()> {
@@ -1513,7 +1553,7 @@ fn sync_staged_file(source: &Path) -> io::Result<()> {
         let was_readonly = permissions.readonly();
         if was_readonly {
             let mut writable_permissions = permissions.clone();
-            // 只在 Windows 暂时清除自有 staging 的只读位，随后仍恢复完整原 Permissions。
+            // Only in Windows does it temporarily clear the read-only status of the local staging area. After that, the original permissions are restored completely.
             #[expect(
                 clippy::permissions_set_readonly_false,
                 reason = "仅 Windows 分支为同步 staging 临时移除只读属性；Unix 分支不经过此代码"
@@ -1558,7 +1598,7 @@ struct StagedSyncAndRestoreError {
 
 #[cfg(windows)]
 impl std::fmt::Display for StagedSyncAndRestoreError {
-    /// 同时暴露 flush 和属性恢复的 OS 分类，避免把只读 stage 留下的次生故障隐藏。
+    /// At the same time, it reveals information about the OS classification involved in flushing and restoring properties, thereby preventing any hidden issues that may arise during the read-only phase.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
@@ -1573,13 +1613,13 @@ impl std::fmt::Display for StagedSyncAndRestoreError {
 
 #[cfg(windows)]
 impl std::error::Error for StagedSyncAndRestoreError {
-    /// 保留导致提交不继续的 flush 错误，恢复失败的 OS 分类已包含在摘要中。
+    /// The summary also includes the details of any flush errors that prevent the submission from continuing. The results of any failed recoveries for the OS categories are also included in the summary.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.sync_error)
     }
 }
 
-/// 替换时复用旧文件权限位，避免用临时文件的默认权限意外放宽秘密配置。
+/// When replacing files, the old file permissions are retained to avoid accidentally exposing sensitive configurations due to the default permissions of temporary files.
 fn preserve_replacement_permissions(source: &Path, destination: &fs::Metadata) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -1596,7 +1636,7 @@ fn preserve_replacement_permissions(source: &Path, destination: &fs::Metadata) -
     }
 }
 
-/// Unix 目录项同步失败发生在 rename 已成功之后，因此报告 commit-unknown 供调用方回读。
+/// The failure to synchronize Unix directory entries occurs after the rename operation is successful. Therefore, it is recommended to report commit-unknown so that the caller can read-back the data.
 fn sync_commit_directories(source: Option<&Path>, destination: Option<&Path>) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -1620,7 +1660,7 @@ fn sync_commit_directories(source: Option<&Path>, destination: Option<&Path>) ->
     Ok(())
 }
 
-/// Windows ReplaceFileW 对错误后的文件状态不作强承诺，因此系统替换失败需作为未知结果回读。
+/// Windows ReplaceFileW does not make any strong promises regarding the status of files after an error occurs. Therefore, if the system fails to replace the file, it should be considered as an unknown result and read-back.
 fn classify_replace_failure(error: io::Error) -> AtomicCommitError {
     #[cfg(windows)]
     {
@@ -1632,7 +1672,7 @@ fn classify_replace_failure(error: io::Error) -> AtomicCommitError {
     }
 }
 
-/// 用操作系统原语完成同卷 no-clobber 重命名，禁止 check-then-rename 覆盖竞态文件。
+/// Use operating system primitives to perform no-clobber renaming of the same volume, and prevent check-then-rename operations from overwriting race condition files.
 ///
 /// @author kongweiguang
 fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
@@ -1642,8 +1682,8 @@ fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
 
         let source = windows_api_path(source)?;
         let destination = windows_api_path(destination)?;
-        // SAFETY: `source` 与 `destination` 均为本函数内校验并附加 NUL 结尾的 UTF-16 缓冲区，
-        // 生命周期覆盖整个 MoveFileExW 调用；未传 REPLACE_EXISTING，目标已存在时由系统原子拒绝。
+        // SAFETY: `source` and `destination` are both validated NUL-terminated UTF-16 buffers within this function,
+        // The lifetime covers the entire MoveFileExW call; REPLACE_EXISTING is not passed, so the system atomically refuses when the target already exists.
         let result = unsafe {
             MoveFileExW(
                 source.as_ptr(),
@@ -1665,8 +1705,9 @@ fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
         let destination = CString::new(destination.as_os_str().as_bytes())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
-        // SAFETY: `source` 与 `destination` 均为有效的 NUL 结尾 CString 且在调用期间存活；
-        // `AT_FDCWD` 与 `RENAME_NOREPLACE` 为合法常量，检查与移动由单个内核调用完成。
+        // SECURITY: `source` and `destination` are both valid NUL-terminated CStrings that remain
+        // active throughout the entire call period. `AT_FDCWD` and `RENAME_NOREPLACE` are valid
+        // constants. The checks and operations are performed by a single kernel call.
         let result = unsafe {
             libc::renameat2(
                 libc::AT_FDCWD,
@@ -1690,8 +1731,9 @@ fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
         let destination = CString::new(destination.as_os_str().as_bytes())
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
-        // SAFETY: `source` 与 `destination` 均为有效的 NUL 结尾 CString 且在调用期间存活；
-        // `renamex_np(RENAME_EXCL)` 是 macOS 的原子 no-clobber rename。
+        // SECURITY: `source` and `destination` are both valid NUL-terminated CStrings that remain
+        // active throughout the entire call period. `renamex_np(RENAME_EXCL)` represents a
+        // macOS-specific mechanism for atomic renaming without affecting other processes.
         let result =
             unsafe { libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL) };
         if result == 0 {
@@ -1710,8 +1752,11 @@ fn rename_no_replace(source: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-/// Unix 同目录 rename 原子替换；Windows ReplaceFileW 保留目标 DACL 和安全属性。
-/// Windows 替换失败时先保存系统错误，只记录不含路径与数据的诊断并维持既有提交分类。
+/// In Unix, renaming files in the same directory can be done atomically. On Windows, the
+/// ReplaceFileW function preserves the target file’s DACL and security attributes. If the
+/// replacement fails on Windows, the system will first record an error message. Only diagnostic
+/// information related to paths and data itself is recorded, and the existing submission
+/// classification remains intact.
 ///
 /// @author kongweiguang
 fn replace_existing_file(source: &Path, destination: &Path) -> io::Result<()> {
@@ -1721,8 +1766,8 @@ fn replace_existing_file(source: &Path, destination: &Path) -> io::Result<()> {
 
         let destination = windows_api_path(destination)?;
         let source = windows_api_path(source)?;
-        // SAFETY: `destination` 与 `source` 均为校验并附加 NUL 结尾的 UTF-16 缓冲区，在调用期间保持有效；
-        // 备份与保留参数按 Win32 文档传 null。ReplaceFileW 保留目标 ACL；source 已在同目录完成写入与同步。
+        // SAFETY: `destination` and `source` are both validated NUL-terminated UTF-16 buffers that remain valid for the duration of the call;
+        // Backup and reserved parameters are null per Win32 docs. ReplaceFileW preserves the target ACL; source has already been fully written and synced in the same directory.
         let result = unsafe {
             ReplaceFileW(
                 destination.as_ptr(),
@@ -1754,9 +1799,9 @@ fn replace_existing_file(source: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
-/// 把盘符、UNC 或相对路径转换成 Win32 扩展长度形式，保留已扩展路径且拒绝 NUL。
+/// Convert drive letters, UNC paths, or relative paths to Win32 extended format. Keep the extended paths, and reject any NUL values.
 ///
-/// 目标经常尚未创建，故只规范分隔符和命名空间前缀；不 canonicalize、解析或替换实际路径项。
+/// The target often hasn’t been created yet. Therefore, only the delimiter and namespace prefix are specified. The actual path elements aren’t canonicalized, resolved, or replaced in any way.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1783,7 +1828,7 @@ pub(crate) fn windows_api_path(path: &Path) -> io::Result<Vec<u16>> {
         }
         path.to_path_buf()
     } else {
-        // 仅词法补成绝对路径；canonicalize 会要求目标存在，且会改变链接别名语义。
+        // It only requires lexical supplementation to form an absolute path. The canonicalization process will ensure that the target path exists, and it will also change the semantics of link aliases.
         std::path::absolute(path)?
     };
     let mut path_wide = absolute.as_os_str().encode_wide().collect::<Vec<_>>();

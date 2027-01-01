@@ -1,23 +1,29 @@
-//! SSH 交互 shell bootstrap 的真实 PTY 验收。
+//! Actual PTY acceptance for the SSH interactive shell bootstrap.
 //!
-//! 测试经正式 SSH transport、SessionManager 与终端 parser 检查 Bash bootstrap 是否到达
-//! OSC 133 A/B 和可信空提示符。它仅接受 KERM_ACCEPT_SSH_TARGET、
-//! KERM_ACCEPT_SSH_USERNAME、KERM_ACCEPT_SSH_PRIVATE_KEY_FILE、
-//! KERM_ACCEPT_SSH_KNOWN_HOSTS_FILE 四个任务 fixture 输入，并将目标限制为
-//! 127.0.0.1:22661。初始观察期间测试不额外向 PTY 写入键盘输入；输出仅含布尔值、计数和长度，
-//! 不记录或显示终端快照正文。单独出现的 “>” 只作为续行提示候选，不作为 PS2 证明；
-//! SSH lease 与会话资源使用同一绝对清理期限，期限耗尽按验收失败处理。
-//! 全流 scanner 在 create 前接入 reader；仅在 close 后汇总连续 sequence 与跨 chunk 模式计数。
-//! input_bytes_sent 只计算额外测试输入，不把启动请求或 shell 自身输出算成测试键盘输入。
-//! 保留的 bootstrap_payload_bytes_including_cr 指 PTY stdin bootstrap 字节；exec 路径为零。
-//! bootstrap_send_acknowledged 保留历史字段名，现与 exec_request_acknowledged 一样只表示
-//! 此 Bash 默认交互路径收到 SSH exec Success，不表示 hook 已执行；就绪仍必须由 OSC tracker 证明。
-//! 合成 resize trace 默认只驻留有界内存；显式设置 KERM_ACCEPT_EXPORT_SSH_RESIZE_TRACE=1
-//! 才会将旧 pane 的 no-profile 合成 Bash prompt 与 p/q 阶段写入 target/diagnostics。
+//! The test checks whether the Bash bootstrap reaches OSC 133 A/B and a trusted empty prompt, using
+//! the official SSH transport, SessionManager, and terminal parser. It only accepts four task
+//! fixtures: KERM_ACCEPT_SSH_TARGET, KERM_ACCEPT_SSH_USERNAME, KERM_ACCEPT_SSH_PRIVATE_KEY_FILE,
+//! and KERM_ACCEPT_SSH_KNOWN_HOSTS_FILE. The target is limited to 127.0.0.1:22661. During the
+//! initial observation period, no additional keyboard inputs are written to the PTY; the output
+//! only contains boolean values, counts, and lengths, with no recording or display of the terminal
+//! snapshot text. The standalone “>” symbol is only used as a continuation prompt candidate, not as
+//! proof of the PS2. The SSH lease and session resources use the same absolute cleanup period, and
+//! any expiration will be considered a failure. The full-flow scanner connects to the reader before
+//! creation; continuous sequence and cross-chunk pattern counts are summarized only after closing.
+//! input_bytes_sent only counts additional test inputs, not including startup requests or the
+//! output of the shell itself as test keyboard inputs. bootstrap_payload_bytes_including_cr refers
+//! to the bytes of the PTY stdin bootstrap; the exec path is set to zero.
+//! bootstrap_send_acknowledged retains the historical field name, now equivalent to
+//! exec_request_acknowledged, indicating that this Bash default interaction path has received an
+//! SSH exec success, but does not indicate that the hook has been executed. Compatibility still
+//! requires verification by the OSC tracker. The synthesized resize trace is defaulted to only
+//! retaining boundary memory; only by explicitly setting KERM_ACCEPT_EXPORT_SSH_RESIZE_TRACE=1 will
+//! the no-profile of the old pane be synthesized into the Bash prompt and written to the
+//! target/diagnostics during the p/q phase.
 //!
 //! @author kongweiguang
 
-// 复用共享 SSH harness 的凭据解析器和连接装配；其余 fixture 由其他集成测试使用。
+// It utilizes the same SSH framework for credential resolution and connection setup as other integrations. All other fixtures are used in other integration tests.
 #[allow(dead_code)]
 mod support;
 
@@ -74,7 +80,7 @@ const CREATE_BUDGET: Duration = Duration::from_secs(28);
 const CLEANUP_BUDGET: Duration = Duration::from_secs(90);
 const OCTAL_BOOTSTRAP_PREFIX: &str = r"\154\137\160";
 
-/// 只保存固定 loopback 目标和任务显式注入的 fixture 文件位置。
+/// Only the locations of those fixture files that are explicitly injected during the task execution, as well as the fixed loopback targets, are saved.
 struct SshFixtureConfig {
     target: SocketAddr,
     username: String,
@@ -83,7 +89,7 @@ struct SshFixtureConfig {
 }
 
 impl SshFixtureConfig {
-    /// 四项环境输入必须齐全且目标端点固定，避免忽略验收误连本机以外的 SSH 服务。
+    /// All four environmental inputs must be complete, and the target endpoints must be fixed. It’s important to avoid overlooking the possibility of incorrect connections to SSH services other than the designated machine.
     ///
     /// @author kongweiguang
     fn from_environment() -> Result<Self, &'static str> {
@@ -121,7 +127,7 @@ impl SshFixtureConfig {
         })
     }
 
-    /// 仅从已校验的 loopback socket 生成 SSH endpoint，不读取系统 SSH 配置。
+    /// An SSH endpoint is created based solely on the verified loopback sockets. The system’s SSH configuration is not used in this process.
     ///
     /// @author kongweiguang
     fn endpoint(&self) -> HostEndpoint {
@@ -133,7 +139,7 @@ impl SshFixtureConfig {
     }
 }
 
-/// 仅输出可以安全聚合的 bootstrap、OSC tracker 与提示符证据。
+/// Only those bootstrap files, OSC tracker data, and prompt-related evidence that can be safely aggregated will be displayed.
 #[derive(Default)]
 struct AcceptanceObservation {
     fixture_shell_is_bash: bool,
@@ -154,7 +160,7 @@ struct AcceptanceObservation {
     snapshots_sampled: usize,
 }
 
-/// 会话与 remote 服务共享临时 known-hosts 生命周期，别名保留这组装配返回值的所有权关系。
+/// Session shares the lifecycle of temporary known-hosts with remote services. Aliases retain ownership of these returned values.
 type SessionManagerFixture = (
     Arc<SessionManager>,
     HostId,
@@ -162,7 +168,7 @@ type SessionManagerFixture = (
     tempfile::TempDir,
 );
 
-/// 用正式 SSH transport 装配 Bash PTY；recorder 必须在 create 前接入，避免漏掉启动首包。
+/// Use a formal SSH transport to connect to the Bash PTY instance. The recorder must be connected before the process starts, to avoid missing any initial packets during initialization.
 ///
 /// @author kongweiguang
 fn build_session_manager<R>(
@@ -241,7 +247,7 @@ where
     Ok((sessions, host_id, remote, known_hosts_root))
 }
 
-/// 通过真实认证后的只读 shell 探测确认 fixture 为 Bash，并在同一关闭期限内释放连接。
+/// After authenticating successfully, a read-only shell is established to verify that the environment is set up for Bash execution. The connection is then released within the same time limit.
 ///
 /// @author kongweiguang
 async fn verify_fixture_shell(
@@ -264,7 +270,7 @@ async fn verify_fixture_shell(
     is_bash && closed
 }
 
-/// 在一个绝对观察期限内采样有限纯文本快照和可信 prompt tracker，不泄露快照内容。
+/// Within an absolute observation period, sample limited pure text snapshots and trusted prompt trackers without disclosing the content of the snapshots.
 ///
 /// @author kongweiguang
 async fn observe_prompt(
@@ -275,8 +281,10 @@ async fn observe_prompt(
 ) {
     loop {
         if let Ok(metadata) = sessions.runtime_metadata(session_id.clone()).await {
-            // 本测试固定 Bash/default shell；正式 transport 仅在 exec Success 后发布 integration enabled。
-            // 此处只映射启动请求 ACK，不用它替代下方 OSC tracker 和完整原始流中的 marker。
+            // This test uses the Bash/default shell. The official transport is only used after the
+            // exec Success phase, and during times when integration is enabled. Here, only the
+            // start request ACK is mapped; it isn’t used to replace the markers in the OSC tracker
+            // or the original stream.
             observation.bootstrap_send_acknowledged = metadata.shell_integration_enabled;
             observation.exec_request_acknowledged = metadata.shell_integration_enabled;
             observation.shell_integration_observed |= metadata.shell_integration_observed;
@@ -326,7 +334,7 @@ async fn observe_prompt(
     }
 }
 
-/// 统计文本中可见的反斜线加三位八进制形式，只返回数量而不保留匹配内容。
+/// Count the number of backslashes followed by three digits in the text. Only the count will be returned, not the actual matching characters.
 ///
 /// @author kongweiguang
 fn count_literal_octal_escapes(text: &str) -> usize {
@@ -348,9 +356,9 @@ fn count_literal_octal_escapes(text: &str) -> usize {
     count
 }
 
-/// 用四变量任务私有配置跑一遍真实 SSH PTY；即使 prompt 未就绪也先统一关闭会话再断言。
+/// Run the actual SSH PTY using the private configuration of four variables. Even if the prompt is not ready, it is necessary to close the session first before making an assertion.
 ///
-/// 初始采样期间不额外写入测试键盘输入，避免用 Ctrl-C 或用户命令掩盖 bootstrap 失败。
+/// During the initial sampling period, no additional data should be written to the test keyboard inputs. This is necessary to prevent any potential failures in the bootstrap process being masked by Ctrl-C or other user commands.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -362,7 +370,7 @@ async fn ssh_bash_pty_bootstrap_reports_redacted_prompt_state() {
         build_session_manager(&config, Arc::clone(&recorder))
             .unwrap_or_else(|reason| panic!("{reason}"));
     let mut observation = AcceptanceObservation {
-        // exec command 属于 SSH 控制请求，不能将脚本长度误报成 PTY stdin 发送字节。
+        // The exec command is part of the SSH control request. It’s important to avoid reporting the script length as PTY stdin, as this could lead to incorrect calculations.
         bootstrap_payload_bytes_including_cr: 0,
         ..AcceptanceObservation::default()
     };
@@ -538,7 +546,7 @@ const RESIZE_ACK_DIAGNOSTICS_ENV: &str = "KERM_ACCEPT_SSH_RESIZE_ACK_DIAGNOSTICS
 const R49_TRACE_MAGIC: &[u8; 8] = b"R49BASH1";
 const RESIZE_MARKER_BUDGET: Duration = Duration::from_secs(18);
 
-/// 原始输出只在测试进程内有界保留，以便逐字节重放同一 synthetic PTY stream。
+/// The original output data is only retained during the testing process, allowing for byte-by-byte replay of the same synthetic PTY stream.
 struct ResizeTraceChunk {
     session_id: kerminal_domain::identity::SessionId,
     sequence: u64,
@@ -551,7 +559,7 @@ struct ResizeTraceState {
     byte_count: usize,
 }
 
-/// 为忽略型 loopback 验收测试保存短期、定量有界的 PTY 输出，不写盘或打印原文。
+/// Save short-term, quantitatively bounded PTY outputs for the ignore-type loopback acceptance tests. Do not write them to disk or print the original outputs.
 #[derive(Default)]
 struct BoundedResizeTraceRecorder {
     state: std::sync::Mutex<ResizeTraceState>,
@@ -559,7 +567,7 @@ struct BoundedResizeTraceRecorder {
 }
 
 impl BoundedResizeTraceRecorder {
-    /// 只复制指定 session 的已记录数据，并验证 reader sequence 连续，避免用缺口流做 A/B。
+    /// Only the recorded data from the specified session is copied. The continuity of the reader sequence is also verified to avoid using interrupted streams for A/B testing purposes.
     ///
     /// @author kongweiguang
     fn chunks_for(
@@ -597,7 +605,7 @@ impl BoundedResizeTraceRecorder {
         Ok(chunks)
     }
 
-    /// 返回已经完成 terminal parsing 的阶段边界所对应的最新 reader sequence。
+    /// Return the latest reader sequence corresponding to the stage boundary where terminal parsing has been completed.
     ///
     /// @author kongweiguang
     fn latest_sequence(
@@ -611,10 +619,12 @@ impl BoundedResizeTraceRecorder {
     }
 }
 
-/// 仅在显式 opt-in 时导出旧 pane 的固定合成 PTY 字节；默认验收仍不落盘、不打印原文。
+/// Only the fixed synthetic PTY bytes of old panes are exported during explicit opt-in. By default, these files are not persisted to disk or printed out.
 ///
-/// 文件只包含本测试生成的无 profile Bash prompt 与 p/q 交互阶段，带固定尺寸、阶段边界和
-/// 连续 reader sequence；以 create_new 防止覆写，且不写 session、host 或凭据标识。
+/// The file only contains data related to the testing process, including the Bash prompt without
+/// any profiles, as well as the p/q interaction stage. The data has a fixed size, clear boundaries
+/// between stages, and a continuous reader sequence. The file is protected by create_new to prevent
+/// overwriting, and does not contain information related to sessions, hosts, or credentials.
 ///
 /// @author kongweiguang
 fn export_old_resize_trace_if_opted_in(
@@ -723,7 +733,7 @@ fn export_old_resize_trace_if_opted_in(
 
 #[async_trait::async_trait]
 impl kerminal_application::sessions::logging::SessionOutputRecorder for BoundedResizeTraceRecorder {
-    /// reader 回调只做有界 try-lock 与内存复制；容量或争用失败会让验收显式失败。
+    /// The reader callback only handles bounded try-locks and memory copying operations. If there are any capacity or contention issues, the acceptance check will fail explicitly.
     ///
     /// @author kongweiguang
     fn try_record_output(
@@ -759,7 +769,7 @@ impl kerminal_application::sessions::logging::SessionOutputRecorder for BoundedR
         kerminal_application::sessions::logging::OutputRecordResult::Queued
     }
 
-    /// 记录器不持有 writer 或文件；会话关闭后的证据仍只留在当前测试的有界内存里。
+    /// The recorder does not hold a writer or file; the evidence from the session remains only within the bounded memory of the current test.
     ///
     /// @author kongweiguang
     async fn finish_session(
@@ -771,7 +781,7 @@ impl kerminal_application::sessions::logging::SessionOutputRecorder for BoundedR
         Ok(kerminal_application::sessions::logging::SessionLogState::inactive())
     }
 
-    /// 无独立 writer 任务；所有 trace 在关闭 session 后由测试同步核对并随作用域释放。
+    /// There are no independent writing tasks; all traces are synchronized during testing after the session is closed, and then released along with the scope.
     ///
     /// @author kongweiguang
     async fn shutdown_until(
@@ -782,7 +792,7 @@ impl kerminal_application::sessions::logging::SessionOutputRecorder for BoundedR
     }
 }
 
-/// 以固定行数和无像素尺寸创建 fixture 网格，避免把窗口 DPI 换算混入 PTY 尺寸变量。
+/// Create the fixture grid using a fixed number of rows and pixel sizes. This helps to avoid incorporating window DPI conversions into the PTY size variables.
 ///
 /// @author kongweiguang
 fn resize_fixture_size(columns: u16) -> TerminalSize {
@@ -790,7 +800,7 @@ fn resize_fixture_size(columns: u16) -> TerminalSize {
         .expect("fixture terminal dimensions are non-zero")
 }
 
-/// 为完全隔离的 no-profile Bash 构造合成长 prompt；可选的 `PROMPT_COMMAND` 只给诊断夹具装置信号尺寸回执。
+/// Create a combined prompt for the completely isolated no-profile Bash environment. The optional `PROMPT_COMMAND` parameter serves only to send signals related to the diagnostic tool’s dimensions.
 ///
 /// @author kongweiguang
 fn synthetic_bash_prompt(with_resize_ack: bool) -> (String, Option<String>, String) {
@@ -819,14 +829,14 @@ fn synthetic_bash_prompt(with_resize_ack: bool) -> (String, Option<String>, Stri
     (marker, resize_ack_token, command)
 }
 
-/// 用 POSIX 单引号传递 fixture-only PROMPT_COMMAND，避免外层远程命令提前执行 stty 或展开 trap 内容。
+/// Use POSIX single quotes to enclose the `PROMPT_COMMAND` value, which is intended for use only within fixtures. This prevents external remote commands from executing `stty` or executing any traps prematurely.
 ///
 /// @author kongweiguang
 fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// 在有界 recorder 字节中查找本次 resize 请求之后的 OSC 尺寸回执，避免旧同尺寸 marker 被复用。
+/// Search for the OSC size response related to this resizing request within the bounded recorder bytes. This ensures that old markers with the same size are not reused.
 ///
 /// @author kongweiguang
 fn resize_ack_sequence(
@@ -886,7 +896,7 @@ fn resize_ack_sequence(
     Ok(None)
 }
 
-/// 等待 no-profile Bash 的 SIGWINCH trap 回执；它只证明远端 PTY 尺寸可见，不代表 Readline 锚点已同步。
+/// Waiting for the SIGWINCH trap response from the no-profile Bash shell. This indicates that the remote PTY is visible, but it doesn’t mean that the Readline anchor has been synchronized.
 ///
 /// @author kongweiguang
 async fn wait_for_resize_ack(
@@ -923,7 +933,7 @@ async fn wait_for_resize_ack(
     }
 }
 
-/// 检查渲染快照中的可见 runs；只用于合成 marker/input，不重建或输出终端正文。
+/// Check the visible runs in the render snapshot; these are only used for synthesizing markers/inputs, and do not involve re-building or outputting the final text.
 ///
 /// @author kongweiguang
 fn resize_snapshot_contains(
@@ -940,7 +950,7 @@ fn resize_snapshot_contains(
     })
 }
 
-/// 等待确定的可见文本条件或 session change，不用固定延时猜测远端 shell 已经回显。
+/// Wait for a confirmed condition regarding the visible text or any changes in the session state. There’s no need to use fixed delays when attempting to determine what the remote shell has displayed.
 ///
 /// @author kongweiguang
 async fn wait_for_resize_snapshot_text(
@@ -978,7 +988,7 @@ async fn wait_for_resize_snapshot_text(
     }
 }
 
-/// 从明确 session ID 的列表结果读取 size/lifecycle，不能以 snapshot 网格替代 transport 投影。
+/// The size/lifecycle is obtained from the list of identified session IDs. It is not possible to use snapshot grids as a substitute for transport projections.
 ///
 /// @author kongweiguang
 async fn resize_session_info(
@@ -994,7 +1004,7 @@ async fn resize_session_info(
         .ok_or("SSH resize session disappeared from the manager")
 }
 
-/// 只汇总渲染 cells 的数值布局、cursor cell ASCII code 与合成 marker 可见性。
+/// It only summarizes the numerical layout of rendered cells, the ASCII code of cursor cells, and the visibility of synthesized markers.
 #[derive(Debug)]
 struct ResizeStageMetrics {
     columns: u16,
@@ -1008,7 +1018,7 @@ struct ResizeStageMetrics {
     q_visible: bool,
 }
 
-/// 提取限定到 synthetic fixture 的格点指标，不把 prompt、命令或原始 PTY bytes 写进输出。
+/// Only the metrics related to the synthetic fixture are extracted. The prompt, commands, or original PTY bytes are not included in the output.
 ///
 /// @author kongweiguang
 fn resize_stage_metrics(
@@ -1084,7 +1094,7 @@ struct ResizeAckObservation {
     after_ack: ResizeStageMetrics,
 }
 
-/// 逐字节回放旧 pane 的同一 reader stream，阶段边界由初始 marker、p 和 q 的 reader sequence 固定。
+/// Reproduce each byte of the old pane using the same reader stream. The boundaries between different stages are determined by the reader sequence of the initial marker, p, and q.
 ///
 /// @author kongweiguang
 fn replay_old_resize_trace(
@@ -1157,7 +1167,7 @@ fn replay_old_resize_trace(
     ])
 }
 
-/// 在同一窄尺寸用独立 Alacritty engine 回放新 pane 初始输出，区分新网格与旧 pane resize 路径。
+/// For the same narrow size, use the independent Alacritty engine to play back the initial output of the new panel. It’s important to distinguish between the paths used for resizing the new grid and those used for the old panel.
 ///
 /// @author kongweiguang
 fn replay_new_pane_trace(
@@ -1184,11 +1194,15 @@ fn replay_new_pane_trace(
     ))
 }
 
-/// 用固定 loopback SSH fixture 建立旧/新 pane，采集 120→59→120 的远端 Bash synthetic prompt 阶段；
-/// opt-in ACK 变体等待 Bash trap 回报尺寸；与 raw 导出使用独立开关，reader 序号可将两者对齐。
+/// Use the fixed loopback SSH fixture to create both old/new panes. Collect data for the 120→59→120
+/// sequence during the remote Bash synthetic prompt phase. The opt-in ACK variant waits for
+/// feedback from the Bash trap mechanism. The raw data can be exported using a separate switch; the
+/// reader serial number allows for alignment between the two methods.
 ///
-/// SSH channel window_change 是真实 transport 请求；它不是远端 shell 尺寸 ACK。此测试仅证明
-/// manager 的已提交 SessionInfo 与同流 Alacritty replay，不冒充 GPUI 原生窗口或远端尺寸测量。
+/// The SSH channel window_change is actually a real transport request; it isn’t an ACK message from
+/// the remote shell. This test merely verifies that the manager has successfully submitted the
+/// SessionInfo, and that the data is played back using Alacritty technology. It doesn’t attempt to
+/// simulate native GPUI behavior or measure remote dimensions.
 ///
 /// @author kongweiguang
 async fn run_ssh_bash_resize_sequence(
@@ -1253,7 +1267,7 @@ async fn run_ssh_bash_resize_sequence(
     let old_initial_sequence = recorder.latest_sequence(&old_info.session_id)?;
     let old_initial_info = resize_session_info(sessions, &old_info.session_id).await?;
 
-    // reader 水位与后续 resize 调用不是跨线程/transport 的原子快照；它只划定请求前已观察到的输出。
+    // The output of the reader during the snapshot generation and subsequent resizing operations is not an atomic snapshot across threads or the transport layer. It only defines the output that has been observed before the request.
     let old_narrow_before_resize_sequence = recorder.latest_sequence(&old_info.session_id)?;
     sessions
         .resize(
@@ -1345,7 +1359,7 @@ async fn run_ssh_bash_resize_sequence(
     let new_chunks = recorder.chunks_for(&new_info.session_id)?;
     let new_initial_info = resize_session_info(sessions, &new_info.session_id).await?;
 
-    // 前后水位与 snapshot 只是连续采样，不是 reader、engine 和 transport 的原子快照。
+    // The water levels before and after, as well as the snapshot, are merely continuous samples, not atomic snapshots of the reader, engine, and transport.
     let pre_p_sequence_before_snapshot = recorder.latest_sequence(&old_info.session_id)?;
     let old_narrow_before_p_snapshot = sessions
         .render_snapshot(
@@ -1378,7 +1392,7 @@ async fn run_ssh_bash_resize_sequence(
         .await
         .map_err(|_| "new SSH pane did not close before expansion")?;
     let old_running_after_new_close = resize_session_info(sessions, &old_info.session_id).await?;
-    // 与窄化同样，水位只表示本地 recorder 的顺序观察，不和 SSH resize 原子同步。
+    // Similar to the case of narrowing the range, the water level only indicates the sequential observations made by the local recorder. It does not synchronize with the SSH resize operations.
     let old_wide_before_resize_sequence = recorder.latest_sequence(&old_info.session_id)?;
     sessions
         .resize(
@@ -1427,7 +1441,7 @@ async fn run_ssh_bash_resize_sequence(
     } else {
         None
     };
-    // 与 p 相同，先后 reader 水位用于识别 snapshot 期间是否有迟到输出。
+    // Similar to p, the order in which the reader processes data is used to determine whether there are any late outputs during the snapshot period.
     let pre_q_sequence_before_snapshot = recorder.latest_sequence(&old_info.session_id)?;
     let old_wide_before_q_snapshot = sessions
         .render_snapshot(
@@ -1455,7 +1469,7 @@ async fn run_ssh_bash_resize_sequence(
     let q_sequence = recorder.latest_sequence(&old_info.session_id)?;
 
     let old_chunks = recorder.chunks_for(&old_info.session_id)?;
-    // 导出器自身的 opt-in、容量、连续序号与 create_new 约束保持唯一；ACK 水位在报告中关联。
+    // The exporter itself adheres to the constraints regarding opt-in requirements, capacity limits, continuous serial numbers, and the need to use the create_new method. The ACK level is also indicated in the report.
     let old_trace_export_path = export_old_resize_trace_if_opted_in(
         &old_info.session_id,
         &old_chunks,
@@ -1521,10 +1535,12 @@ async fn run_ssh_bash_resize_sequence(
     })
 }
 
-/// 忽略型真实 SSH fixture 测试：保留真实 window_change 与 Bash 输入回显，再用同流重放 Alacritty。
+/// Ignoring the real SSH environment for testing purposes: Keep the actual window_change events and Bash output messages. Then, use Alacritty to replay the entire process.
 ///
-/// 只把合成 PS1 和 p/q 字节送入无 profile/rc 的 Bash，不发送 Enter 或用户命令；默认原文
-/// 只在 64 KiB 内存缓冲中短暂存在，显式 opt-in 才落入新建的 target/diagnostics trace 文件。
+/// Only the bytes represented by PS1 and p/q are sent to the Bash environment, without any Enter
+/// commands or user inputs being transmitted. By default, these bytes exist only briefly in the 64
+/// KiB memory buffer. Only those that are explicitly opted into will actually make it into the
+/// newly created target/diagnostics trace files.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1551,7 +1567,7 @@ async fn ssh_bash_existing_and_new_panes_capture_split_resize_trace() {
         "SSH resize fixture sessions did not close before their deadline"
     );
     let report = result.unwrap_or_else(|reason| panic!("{reason}"));
-    // 检查数值证据自身的网格约束，不把同流 replay 相同误当成 Bash 重排正确。
+    // Check the grid constraints of the numerical values themselves. Avoid confusing identical flows in replay with correctly arranged elements in Bash.
     for metrics in [
         &report.old_actual_initial,
         &report.old_actual_narrow_after_resize,
@@ -1665,10 +1681,13 @@ async fn ssh_bash_existing_and_new_panes_capture_split_resize_trace() {
     assert!(report.new_replay_initial.marker_visible);
 }
 
-/// 以无 profile trap 对照 Bash 实际 SIGWINCH/stty 尺寸可见顺序；等待 OSC marker 后才写 p/q。
+/// Compared with the actual values of SIGWINCH/stty in Bash, it can be seen that the order of elements is consistent when using the profile-free trap method. After waiting for the OSC marker, then writing p/q.
 ///
-/// 默认只输出 reader 序号、PTY 尺寸与 snapshot 数值；raw 文件仍须单独 opt-in，且仅含有界合成流。
-/// 导出路径与下方 pre-input reader 水位一并报告，便于按水位划分同一旧 pane 的原始 chunk。
+/// By default, only the reader serial number, PTY size, and snapshot values are exported. The raw
+/// files require separate configuration to be included in the export, and they only contain the
+/// boundary information of the stream. The export path is reported along with the pre-input reader
+/// status, which helps to organize the original chunks within the same “panel” based on their
+/// status.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1716,7 +1735,7 @@ async fn ssh_bash_resize_ack_order_diagnostic() {
     assert_eq!(observations[1].expected_columns, INITIAL_FIXTURE_COLUMNS);
     for observation in &observations {
         assert!(observation.remote_ack_sequence > observation.before_resize_sequence);
-        // 只验证本地 reader 的单调水位；不能断言远端 ACK 必须晚于本地 resize 返回。
+        // It only verifies the monotonic water level of the local reader. It cannot be asserted that the remote ACK must be later than the local resize response.
         assert!(
             observation.sequence_sampled_after_resize_return >= observation.before_resize_sequence
         );
@@ -1751,7 +1770,7 @@ mod resize_ack_parser_tests {
     use super::{ResizeTraceChunk, TerminalSize, resize_ack_sequence};
     use kerminal_domain::identity::SessionId;
 
-    /// 构造不含真实终端正文的 parser 单测 chunk，固定 reader sequence 以验证水位边界。
+    /// Construct a parser test for chunks that do not contain actual terminal text. Fix the reader sequence to verify the behavior at water level boundaries.
     ///
     /// @author kongweiguang
     fn chunk(sequence: u64, bytes: &[u8]) -> ResizeTraceChunk {
@@ -1762,7 +1781,7 @@ mod resize_ack_parser_tests {
         }
     }
 
-    /// 验证 OSC marker 跨 reader chunk 时以包含 BEL 的末段 sequence 作为回执位置。
+    /// Verified that the OSC marker uses the last sequence containing BEL as the return position when crossing different reader chunks.
     ///
     /// @author kongweiguang
     #[test]
@@ -1773,7 +1792,7 @@ mod resize_ack_parser_tests {
         assert_eq!(resize_ack_sequence(&chunks, "nonce", size, 7), Ok(Some(9)));
     }
 
-    /// 验证请求前的同尺寸旧 marker 不满足新请求，后续新 marker 才能匹配。
+    /// The old markers with the same size as the current request do not meet the requirements of this new request. Therefore, new markers will not be able to match this request.
     ///
     /// @author kongweiguang
     #[test]
@@ -1790,7 +1809,7 @@ mod resize_ack_parser_tests {
         );
     }
 
-    /// 验证合法但尺寸不符的 OSC 回执不会被误认成本次 resize 的 ACK。
+    /// OSC receipts that are valid but do not match the specified dimensions will not be mistaken for ACK messages related to this resizing operation.
     ///
     /// @author kongweiguang
     #[test]
@@ -1801,7 +1820,7 @@ mod resize_ack_parser_tests {
         assert_eq!(resize_ack_sequence(&chunks, "nonce", size, 0), Ok(None));
     }
 
-    /// 验证未闭合的 OSC marker 保持未确认，不 panic 或把部分尺寸当作成功。
+    /// Verifying that unclosed OSC markers remain unconfirmed; no panic should occur, and none of the dimensions should be considered as successfully processed.
     ///
     /// @author kongweiguang
     #[test]

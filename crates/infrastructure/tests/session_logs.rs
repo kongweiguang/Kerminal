@@ -1,6 +1,6 @@
-//! SessionLogStore 的真实文件、取消、脱敏与截断集成测试。
+//! Integrated testing of the real files, cancels, masking, and truncation of SessionLogStore.
 //!
-//! 所有记录均使用人工合成文本和独立临时配置根，不读取用户目录。
+//! All records are generated using artificially synthesized text, with a randomly assigned root directory. User directories are not used for storing any data.
 //!
 //! @author kongweiguang
 
@@ -27,11 +27,11 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// 每项测试使用随机 data root，防止意外触碰正式 `~/.kerminal/logs`。
+/// Each test uses a random data root to prevent accidental access to the official `~/.kerminal/logs` parameter.
 struct TestRoot(PathBuf);
 
 impl TestRoot {
-    /// 创建测试专属临时目录，名称不含 secret 或用户数据。
+    /// Create a temporary directory for testing purposes. The name of this directory should not contain any words related to secrets or user data.
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "kerminal-session-log-test-{}",
@@ -41,27 +41,27 @@ impl TestRoot {
         Self(path)
     }
 
-    /// 返回当前测试唯一的数据根路径。
+    /// Returns the root path of the unique data for the current test.
     fn path(&self) -> &Path {
         &self.0
     }
 }
 
 impl Drop for TestRoot {
-    /// 只清理当前随机临时目录及其日志文件。
+    /// Only the current temporary directory and its log files are cleaned up.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 创建 session 日志服务并保持 recorder 可向 SessionManager hook 注入。
+/// Create a session log service, ensuring that the recorder can inject hooks into the SessionManager.
 fn test_service(root: &TestRoot) -> (SessionLogService, Arc<SessionLogStore>) {
     let storage = StorageCoordinator::new(root.path().to_path_buf());
     let store = Arc::new(SessionLogStore::open(storage).expect("打开临时日志 adapter"));
     (SessionLogService::new(store.clone()), store)
 }
 
-/// 轮询 writer 的状态转移，避免测试用固定 sleep 猜测阻塞线程调度时机。
+/// Poll the status changes of writers, to avoid blocking the thread scheduling process due to fixed sleep periods used for testing purposes.
 async fn wait_for_log_state(
     service: &SessionLogService,
     session_id: &SessionId,
@@ -84,7 +84,7 @@ async fn wait_for_log_state(
     }
 }
 
-/// 构造仅含人工 shell 元数据的日志启动请求，并保持旧调用的纯文本默认行为。
+/// Create log startup requests that contain only artificial shell metadata, while maintaining the default behavior of treating old calls as plain text.
 fn start_request(session_id: SessionId) -> SessionLogStartRequest {
     SessionLogStartRequest {
         session_id,
@@ -96,7 +96,7 @@ fn start_request(session_id: SessionId) -> SessionLogStartRequest {
     }
 }
 
-/// 验证只记录 start 后原始字节、兼容旧头部与文件名并保留 stop 回执；路径按组件比较以兼容 Windows 分隔符。
+/// The verification process only records the original bytes after the “start” command, ensures compatibility with older header formats and file names, and retains the “stop” acknowledgment. Paths are sorted based on their components, ensuring compatibility with Windows file system conventions.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -209,7 +209,7 @@ async fn records_new_raw_output_with_legacy_header_and_redaction() {
     );
 }
 
-/// 验证终端生命周期自动关闭录制后，state 仍返回成功 flush 的完整终态回执。
+/// After verifying that the terminal’s lifecycle is automatically terminated upon recording, the state still returns a complete confirmation message indicating successful flushing.
 #[tokio::test]
 async fn automatic_session_finish_retains_completed_receipt() {
     let root = TestRoot::new();
@@ -244,7 +244,7 @@ async fn automatic_session_finish_retains_completed_receipt() {
     assert!(log.contains("finished output"));
 }
 
-/// 验证新录制发布后优先返回新 active 状态，并替换同 session 的旧完成回执。
+/// After the new recording is released, it should be prioritized to return to the active state. Additionally, it should replace the old completion receipts from the same session.
 #[tokio::test]
 async fn successful_new_start_replaces_completed_receipt() {
     let root = TestRoot::new();
@@ -296,7 +296,7 @@ async fn successful_new_start_replaces_completed_receipt() {
     );
 }
 
-/// 验证中文 UTF-8 字符被 PTY reader 拆到两个 chunk 时先合并原始字节再解码；状态字段由生命周期用例覆盖，本例只需 recorder 启动成功。
+/// When verifying that Chinese UTF-8 characters are split into two chunks by the PTY reader, it is necessary to merge the original bytes before decoding. The state fields are covered by the lifecycle use cases. In this example, it is sufficient for the recorder to be successfully started.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -332,7 +332,7 @@ async fn preserves_utf8_characters_fragmented_across_reader_chunks() {
     assert!(!contents.contains("utf8-fragment-fixture"));
 }
 
-/// 保留每个 PTY sequence 的独立字节边界，避免跨行尾部合并后报告旧序号。
+/// Keep the individual byte boundaries of each PTY sequence intact, to avoid issues with merging data from different lines, which could lead to incorrect sequence numbers being reported.
 #[tokio::test]
 async fn reports_first_unwritten_sequence_after_prior_line_prefixes_are_flushed() {
     let root = TestRoot::new();
@@ -383,7 +383,7 @@ async fn reports_first_unwritten_sequence_after_prior_line_prefixes_are_flushed(
     );
 }
 
-/// 验证 raw reader 序号断档会停止该条日志并向状态查询显式报告首个缺失序号。
+/// If the serial number of the raw reader is invalid, the logging process will be interrupted, and the system will explicitly report the first invalid serial number during status verification.
 #[tokio::test]
 async fn sequence_gap_is_reported_as_truncated_and_never_silently_skipped() {
     let root = TestRoot::new();
@@ -422,7 +422,7 @@ async fn sequence_gap_is_reported_as_truncated_and_never_silently_skipped() {
     );
 }
 
-/// 验证取消在日志文件发布前生效，不创建空文件或留下活动 recorder。
+/// The cancellation takes effect before the log files are released. No empty files will be created, and no active recorders will remain.
 #[tokio::test]
 async fn cancelled_start_does_not_publish_a_log_file() {
     let root = TestRoot::new();
@@ -442,7 +442,7 @@ async fn cancelled_start_does_not_publish_a_log_file() {
     assert_eq!(files, 0);
 }
 
-/// 验证应用关闭 hook 在 deadline 内关闭 writer 并将尚未换行的尾部脱敏后 flush。
+/// The verification application uses a hook to close the writer within the specified deadline. It also masks any unprocessed data at the end of the output, before flushing it out.
 #[tokio::test]
 async fn shutdown_flushes_partial_output_before_deadline() {
     let root = TestRoot::new();
@@ -466,7 +466,7 @@ async fn shutdown_flushes_partial_output_before_deadline() {
     assert!(!contents.contains("shutdown-secret"));
 }
 
-/// 验证 Unix 日志目录和单文件不受 umask 放宽。
+/// Verified that the Unix log directory and individual files are not affected by the umask setting.
 #[cfg(unix)]
 #[test]
 fn log_directory_and_files_are_owner_only() {
@@ -506,7 +506,7 @@ fn log_directory_and_files_are_owner_only() {
     );
 }
 
-/// 验证失败日志状态的序列化只增加明确的截断诊断字段，并保持纯文本默认值。
+/// The serialization of verification failure logs only includes a clear diagnostic field for troubleshooting purposes, while retaining the default text format.
 #[test]
 fn failed_state_serializes_reason_in_camel_case() {
     let state = SessionLogState {
@@ -523,7 +523,7 @@ fn failed_state_serializes_reason_in_camel_case() {
     assert_eq!(value["failureReason"], "redactionSafetyLimit");
 }
 
-/// 验证 v2 文件使用真实尺寸与入队时间，并在跨块、完整行和关闭尾部统一脱敏。
+/// Verified that the v2 files use actual dimensions and timestamps when being added to the queue. Additionally, all data is masked across blocks, complete rows, and the end of the file.
 #[tokio::test]
 async fn asciicast_records_sanitized_output_with_monotonic_capture_times() {
     let root = TestRoot::new();
@@ -625,7 +625,7 @@ async fn asciicast_records_sanitized_output_with_monotonic_capture_times() {
     );
 }
 
-/// 回车进度跨 reader 片段时保留各自的采集时间；凭据跨片段闭合时只生成脱敏后的闭合帧。
+/// When the progress involves multiple reader segments, each segment’s collection time is retained. When credentials are transferred between different segments, only masked frames are generated.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -693,7 +693,7 @@ async fn asciicast_progress_retains_fragment_timing_and_redaction_closure() {
     assert!(frames[4].elapsed_seconds - frames[3].elapsed_seconds >= 0.01);
 }
 
-/// 长时间只有回车进度的输出不应因累计超过单行预算而被误判为截断。
+/// The output indicating a long duration of processing should not be misinterpreted as being truncated simply because the total time exceeds the single-line budget limit.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -735,7 +735,7 @@ async fn asciicast_carriage_return_progress_can_exceed_line_buffer() {
     assert!(chunk.len() * 2 > 64 * 1024);
 }
 
-/// 回车后的凭据赋值仍属于同一脱敏边界，拆分的 UTF-8 字符只在完整时写入。
+/// The credential values assigned after pressing Enter remain within the same masking boundary. The split UTF-8 characters are only written out when they are fully processed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -784,7 +784,7 @@ async fn asciicast_retains_secret_boundary_and_split_utf8_across_fragments() {
     assert_eq!(recording.events[4].text, "中\n");
 }
 
-/// 缺省尺寸与旧状态反序列化必须稳定，空录制也应是合法完整的 v2 文件。
+/// The default dimensions and the ability to deserialize data from the old format must be stable. Empty recordings should still be valid and complete V2 files.
 #[tokio::test]
 async fn asciicast_defaults_and_legacy_state_are_compatible() {
     let root = TestRoot::new();
@@ -820,7 +820,7 @@ async fn asciicast_defaults_and_legacy_state_are_compatible() {
     );
 }
 
-/// 字节预算包含头部和换行，恰好到达文件末尾或帧上限时不能误报截断。
+/// The byte budget includes the header and newline character. It should not trigger false alarms if it reaches the end of the file or the maximum frame size limit.
 #[test]
 fn asciicast_reader_obeys_exact_byte_and_output_event_limits() {
     let root = TestRoot::new();
@@ -857,7 +857,7 @@ fn asciicast_reader_obeys_exact_byte_and_output_event_limits() {
     assert!(no_events.events.is_empty());
 }
 
-/// 读取标准非输出帧时只返回输出正文，允许帧类型混合及时间相等。
+/// When reading standard non-output frames, only the actual content of the frame is returned. Mixed types of frames and frames with equal timestamps are allowed.
 #[test]
 fn asciicast_reader_ignores_non_output_events() {
     let root = TestRoot::new();
@@ -876,7 +876,7 @@ fn asciicast_reader_ignores_non_output_events() {
     assert!(!recording.truncated);
 }
 
-/// 损坏 JSON、非法尺寸与倒退时间返回稳定参数错误，绝不把损坏内容当完整录制。
+/// Invalid JSON formats, incorrect dimensions, and incorrect return timestamps can all lead to stable parameter errors. Any corrupted content will never be considered valid recording.
 #[test]
 fn asciicast_reader_rejects_corrupt_headers_and_events() {
     let root = TestRoot::new();
@@ -903,7 +903,7 @@ fn asciicast_reader_rejects_corrupt_headers_and_events() {
     }
 }
 
-/// 录制安全缓冲超限后必须保留可解析头部，并通过原有状态报告首个未写入序号。
+/// After the recording reaches a safe buffer limit, it is necessary to retain the parseable header information. Additionally, the first unwritten sequence number should be reported using the original status report mechanism.
 #[tokio::test]
 async fn asciicast_redaction_limit_fails_closed() {
     let root = TestRoot::new();

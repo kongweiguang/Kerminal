@@ -1,9 +1,11 @@
-//! RSA 签名算法协商的回归测试：验证系统 agent 身份按当前 peer 公布的
-//! `server-sig-algs` 选择 SHA-2，并在服务端只承认旧算法时保留原有签名行为。
+//! Regression tests for RSA signature algorithm negotiation: verifies system agent identities
+//! pick SHA-2 according to the `server-sig-algs` advertised by the current peer, and keeps the
+//! original signing behavior when the server only accepts legacy algorithms.
 //!
-//! 直接观察 agent 线协议才能区分“认证成功”与“确实用了 SHA-2”；本文件因此用最小
-//! loopback server 建立真实 russh handle，再让假 agent 记录客户端请求的哈希标志。
-//! 共用集成测试的 support 模块会引入产品 crate，无法编进 lib 测试，所以只复用 key 夹具。
+//! Only observing the agent wire protocol distinguishes "authentication succeeded" from "SHA-2 was
+//! actually used"; this file therefore builds a real russh handle against a minimal loopback
+//! server and lets a fake agent record the hash flags the client requests. The shared integration
+//! test support module pulls in product crates and cannot compile into lib tests, so only the key fixture is reused.
 //!
 //! @author kongweiguang
 
@@ -48,8 +50,8 @@ const AGENT_SIGN_RESPONSE: u8 = 14;
 const TEST_TIMEOUT_MS: u64 = 5_000;
 const TEST_BOUND: Duration = Duration::from_secs(2);
 
-/// 默认广告列表包含 rsa-sha2-512，agent 必须收到 SHA-512 标志（4），否则现代 sshd
-/// 会拒绝旧 ssh-rsa 签名，正是本次用户报告的现象。
+/// The default advertisement list contains rsa-sha2-512, so the agent must receive the SHA-512 flag (4); otherwise modern sshd
+/// rejects legacy ssh-rsa signatures, exactly the symptom users reported.
 #[tokio::test]
 async fn agent_rsa_identity_uses_sha512_when_server_advertises_it() {
     let (result, flags) = run_agent_authentication(None).await;
@@ -61,8 +63,8 @@ async fn agent_rsa_identity_uses_sha512_when_server_advertises_it() {
     );
 }
 
-/// 服务端只公布 rsa-sha2-256 时按 russh 的优先级降到 SHA-256（标志 2），
-/// 不能回退到旧 ssh-rsa，否则仍会被只接受 SHA-2 的服务器拒绝。
+/// When the server only advertises rsa-sha2-256, russh priority drops to SHA-256 (flag 2);
+/// it must not fall back to legacy ssh-rsa, which SHA-2-only servers would still reject.
 #[tokio::test]
 async fn agent_rsa_identity_uses_sha256_when_only_sha256_is_advertised() {
     let (result, flags) = run_agent_authentication(Some(vec![
@@ -82,7 +84,7 @@ async fn agent_rsa_identity_uses_sha256_when_only_sha256_is_advertised() {
     );
 }
 
-/// 服务端公布扩展但只列出旧 ssh-rsa 时沿用 None（标志 0），保持升级前对老服务器的行为。
+/// When the server advertises the extension but only lists legacy ssh-rsa, None (flag 0) is kept, preserving pre-upgrade behavior toward old servers.
 #[tokio::test]
 async fn agent_rsa_identity_keeps_legacy_signature_without_sha2_support() {
     let (result, flags) = run_agent_authentication(Some(vec![
@@ -100,7 +102,7 @@ async fn agent_rsa_identity_keeps_legacy_signature_without_sha2_support() {
     );
 }
 
-/// 服务端对公钥认证的应答方式，用于验证客户端轮询收敛边界。
+/// How the server answers publickey authentication, used to verify the client's polling convergence boundary.
 #[derive(Clone, Copy)]
 enum PublicKeyDecision {
     Accept,
@@ -108,15 +110,15 @@ enum PublicKeyDecision {
     RejectWithoutPublicKey,
 }
 
-/// 建立真实 peer 并让假 agent 记录签名标志；结束前显式 abort 并 join 超时任务，
-/// 避免测试通过后仍留下等待帧的后台 future。
+/// Establishes a real peer and lets the fake agent record signing flags; timed-out tasks are explicitly aborted and joined at the end
+/// so no background future waiting on frames survives a passing test.
 async fn run_agent_authentication(
     preferred_key_algorithms: Option<Vec<Algorithm>>,
 ) -> (AppResult<()>, Vec<u32>) {
     run_agent_authentication_with(preferred_key_algorithms, PublicKeyDecision::Accept, 1).await
 }
 
-/// 通用 agent 认证夹具：可配置服务端公钥应答和假 agent 身份数量，用于验证轮询停止条件。
+/// Generic agent authentication fixture: configurable server publickey answers and fake-agent identity count, for verifying polling stop conditions.
 async fn run_agent_authentication_with(
     preferred_key_algorithms: Option<Vec<Algorithm>>,
     decision: PublicKeyDecision,
@@ -169,7 +171,7 @@ async fn run_agent_authentication_with(
     (result, flags)
 }
 
-/// 首把身份返回 partial_success 后必须立即停止，不能再让 agent 为后续身份签名。
+/// Polling must stop immediately once the first identity returns partial_success; the agent must not sign for further identities.
 /// @author kongweiguang
 #[tokio::test]
 async fn agent_partial_success_stops_polling_after_first_identity() {
@@ -190,7 +192,7 @@ async fn agent_partial_success_stops_polling_after_first_identity() {
     );
 }
 
-/// 服务端不再公布 publickey 时必须立即停止，不能继续轮询剩余 agent 身份。
+/// Polling must stop immediately once the server no longer offers publickey; remaining agent identities must not be polled.
 /// @author kongweiguang
 #[tokio::test]
 async fn agent_rejection_without_publickey_stops_polling_after_first_identity() {
@@ -209,7 +211,7 @@ async fn agent_rejection_without_publickey_stops_polling_after_first_identity() 
     );
 }
 
-/// 认证 handle 锁竞争必须同时受绝对 deadline 与取消约束，不能在阻塞的认证入口无限等待。
+/// Contention on the auth handle lock is bounded by both the absolute deadline and cancellation; a blocked auth entry must never wait forever.
 /// @author kongweiguang
 #[tokio::test]
 async fn auth_handle_lock_wait_respects_deadline_and_cancellation() {
@@ -251,7 +253,7 @@ async fn auth_handle_lock_wait_respects_deadline_and_cancellation() {
     server.shutdown().await;
 }
 
-/// 只完成握手并包装成生产同款 session，使协商逻辑面对真实 russh handle 与扩展信息。
+/// Only completes the handshake and wraps it in the production-shaped session, so negotiation logic faces a real russh handle and extension data.
 async fn connect_test_peer(server: &LoopbackServer) -> Arc<RusshPeerSession> {
     let endpoint = HostEndpoint {
         host: "127.0.0.1".to_owned(),
@@ -277,8 +279,8 @@ async fn connect_test_peer(server: &LoopbackServer) -> Arc<RusshPeerSession> {
     make_peer_session(handle, &endpoint, CancellationToken::new())
 }
 
-/// 一次只服务一个连接的 loopback server；preferred.key 同时决定 host key 协商和
-/// server-sig-algs 广告，从而精确模拟不同 OpenSSH 版本的 RSA 支持范围。
+/// Loopback server serving one connection at a time; preferred.key controls both host key negotiation and
+/// the server-sig-algs advertisement, precisely simulating RSA support across OpenSSH versions.
 struct LoopbackServer {
     address: SocketAddr,
     shutdown: CancellationToken,
@@ -286,12 +288,12 @@ struct LoopbackServer {
 }
 
 impl LoopbackServer {
-    /// 用 RSA 夹具充当 host key；关闭时先取消 accept，超时则 abort 并 join，杜绝后台遗留。
+    /// Uses the RSA fixture as host key; shutdown first cancels accept, then aborts and joins on timeout, leaving no background tasks.
     async fn spawn(preferred_key_algorithms: Option<Vec<Algorithm>>) -> Self {
         Self::spawn_with_decision(preferred_key_algorithms, PublicKeyDecision::Accept).await
     }
 
-    /// 允许用例指定公钥认证应答，直接构造真实 russh AuthResult 以覆盖轮询停止分支。
+    /// Lets test cases specify the publickey auth answer, constructing real russh AuthResults to cover the polling stop branches.
     async fn spawn_with_decision(
         preferred_key_algorithms: Option<Vec<Algorithm>>,
         decision: PublicKeyDecision,
@@ -331,7 +333,7 @@ impl LoopbackServer {
         }
     }
 
-    /// 先请求取消以唤醒 accept；连接仍存活时用 abort + join 确保测试资源真正回收。
+    /// Requests cancellation first to wake accept; if the connection survives, abort + join ensures test resources are truly reclaimed.
     async fn shutdown(mut self) {
         self.shutdown.cancel();
         if timeout(TEST_BOUND, &mut self.task).await.is_err() {
@@ -341,7 +343,7 @@ impl LoopbackServer {
     }
 }
 
-/// 测试 fixture 默认不校验 authorized_keys；可切换为 partial_success 或移除 publickey 应答。
+/// The test fixture does not check authorized_keys by default; it can switch to partial_success or remove the publickey answer.
 struct AcceptAnyPublicKey {
     decision: PublicKeyDecision,
 }
@@ -349,7 +351,7 @@ struct AcceptAnyPublicKey {
 impl server::Handler for AcceptAnyPublicKey {
     type Error = russh::Error;
 
-    /// 签名本身仍由 russh 按客户端声明的算法验证，本 fixture 只控制认证结果以覆盖轮询边界。
+    /// The signature itself is still verified by russh against the client-declared algorithm; this fixture only controls the auth result to cover polling boundaries.
     ///
     /// @author kongweiguang
     async fn auth_publickey(
@@ -375,7 +377,7 @@ impl server::Handler for AcceptAnyPublicKey {
     }
 }
 
-/// known_hosts 在单元测试里只承担握手放行；返回 Known 避免任何磁盘或状态依赖。
+/// known_hosts in unit tests only gates the handshake; returning Known avoids any disk or state dependency.
 struct TrustAllKnownHosts;
 
 #[async_trait]
@@ -393,8 +395,8 @@ impl KnownHostsRepository for TrustAllKnownHosts {
     }
 }
 
-/// 假 agent 按客户端请求的哈希标志生成真实签名；这样除记录标志外，认证也能走完整链路，
-/// 避免测试只验证到请求发出却漏掉客户端对返回签名类型的校验。
+/// The fake agent produces real signatures honoring the client-requested hash flag, so authentication runs the full chain besides recording flags,
+/// avoiding tests that only check the outgoing request while missing the client's validation of the returned signature type.
 async fn serve_fake_agent(
     mut stream: DuplexStream,
     key: PrivateKey,
@@ -448,8 +450,8 @@ async fn serve_fake_agent(
             .push(flags);
 
         let (algorithm, signature) = sign_with_flags(&key, flags, &data);
-        // agent 响应先包一层 string 承载完整 SSH 签名块，russh 的 write_signature 再从该块里
-        // 解出算法名和签名；少这层包装会被当成协议错误并映射为 “SSH agent signing failed”。
+        // The agent response first wraps the complete SSH signature blob in a string; russh's write_signature then
+        // extracts the algorithm name and signature from that blob. Without this wrapping it is treated as a protocol error and mapped to "SSH agent signing failed".
         let mut signature_blob = Vec::new();
         push_string(&mut signature_blob, algorithm.as_bytes());
         push_string(&mut signature_blob, &signature);
@@ -459,8 +461,8 @@ async fn serve_fake_agent(
     }
 }
 
-/// agent 协议用 0/2/4 表示 ssh-rsa、rsa-sha2-256、rsa-sha2-512；按标志签名才能让
-/// russh 的返回类型校验通过，真实暴露“客户端选了哪种算法”。
+/// The agent protocol uses 0/2/4 for ssh-rsa, rsa-sha2-256, rsa-sha2-512; signing by flag is what lets
+/// russh's return-type validation pass and truly exposes which algorithm the client picked.
 fn sign_with_flags(key: &PrivateKey, flags: u32, data: &[u8]) -> (String, Vec<u8>) {
     let hash = match flags {
         4 => Some(HashAlg::Sha512),
@@ -479,7 +481,7 @@ fn sign_with_flags(key: &PrivateKey, flags: u32, data: &[u8]) -> (String, Vec<u8
     )
 }
 
-/// 解码共享 key 夹具；每次调用都产生独立所有权，避免 server 与 fake agent 互相借用。
+/// Decodes the shared key fixture; each call produces independent ownership so server and fake agent never borrow from each other.
 fn decode_test_rsa_key() -> PrivateKey {
     russh::keys::decode_secret_key(
         std::str::from_utf8(&ssh_test_keys::test_rsa_private_key()).expect("RSA fixture is UTF-8"),
@@ -488,14 +490,14 @@ fn decode_test_rsa_key() -> PrivateKey {
     .expect("RSA fixture decodes")
 }
 
-/// agent 帧以 u32 大端长度开头；手写编解码可避免依赖 russh 内部未公开的 msg 模块。
+/// Agent frames start with a u32 big-endian length; hand-rolled encoding avoids depending on russh's private msg module.
 async fn read_frame(stream: &mut DuplexStream) -> Vec<u8> {
     try_read_frame(stream)
         .await
         .expect("agent frame length and body are readable")
 }
 
-/// 读取完整 agent 帧；客户端正常关闭流时返回 None，供多身份假 agent 结束等待。
+/// Reads a complete agent frame; returns None when the client closes the stream cleanly so multi-identity fake agents can stop waiting.
 async fn try_read_frame(stream: &mut DuplexStream) -> Option<Vec<u8>> {
     let mut length = [0u8; 4];
     if stream.read_exact(&mut length).await.is_err() {
@@ -508,7 +510,7 @@ async fn try_read_frame(stream: &mut DuplexStream) -> Option<Vec<u8>> {
     Some(payload)
 }
 
-/// 写回完整帧并立即 flush，保证客户端不会因缓冲等待而超时。
+/// Writes the complete frame and flushes immediately, so the client never times out waiting on a buffer.
 async fn write_frame(stream: &mut DuplexStream, payload: &[u8]) {
     stream
         .write_all(&(payload.len() as u32).to_be_bytes())
@@ -521,13 +523,13 @@ async fn write_frame(stream: &mut DuplexStream, payload: &[u8]) {
     stream.flush().await.expect("agent frame flushes");
 }
 
-/// SSH string 使用 u32 大端长度前缀，agent 协议复用同一编码。
+/// SSH strings use a u32 big-endian length prefix, and the agent protocol reuses the same encoding.
 fn push_string(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
     out.extend_from_slice(bytes);
 }
 
-/// 读取一个 SSH string；签名请求字段固定顺序，越界即说明 fixture 编码有误。
+/// Reads one SSH string; sign-request fields have a fixed order, so running out of bounds means the fixture encoding is wrong.
 fn take_string<'a>(reader: &mut &'a [u8]) -> &'a [u8] {
     let input = *reader;
     let length = input

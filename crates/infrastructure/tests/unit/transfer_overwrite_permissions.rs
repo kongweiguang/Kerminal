@@ -25,7 +25,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
-/// 覆盖使用目标明示的 POSIX mode，新建才继承源 mode；权限缺失时拒绝猜测。
+/// Overwrites use the target's explicit POSIX mode while new files inherit the source mode; missing permissions refuse to guess.
 ///
 /// @author kongweiguang
 #[test]
@@ -68,7 +68,7 @@ fn overwrite_permissions_preserve_target_and_new_files_inherit_source() -> AppRe
     Ok(())
 }
 
-/// owner 读写位缺失时即使 mode 带 group-write 也须补齐，避免依赖未知组成员关系或只读 mtime 打开失败。
+/// Missing owner read/write bits must be restored even when the mode carries group-write, avoiding reliance on unknown group membership or a read-only mtime open failure.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -98,7 +98,7 @@ struct LocalOnlyConnections;
 
 #[async_trait]
 impl RemoteConnectionService for LocalOnlyConnections {
-    /// 续传回归只访问本机端点，任何远端连接尝试都应失败关闭。
+    /// The resume regression only touches local endpoints; any remote connection attempt must fail closed.
     ///
     /// @author kongweiguang
     async fn connect(
@@ -118,14 +118,14 @@ struct ResumeFixtureBackend {
 
 #[async_trait]
 impl TransferBackend for ResumeFixtureBackend {
-    /// 复用生产后端的真实续传流程，只由 fixture 注入已登记的 checkpoint。
+    /// Reuses the production backend's real resume flow, with the fixture only injecting a registered checkpoint.
     ///
     /// @author kongweiguang
     fn supports(&self, request: &TransferRequest) -> bool {
         self.backend.supports(request)
     }
 
-    /// 使用队列创建的执行上下文，保留真实提交许可与资源清理路径。
+    /// Uses the queue-created execution context, preserving real commit permission and resource cleanup paths.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -138,7 +138,7 @@ impl TransferBackend for ResumeFixtureBackend {
     }
 }
 
-/// 用已同步的摘要缓存从不可读/只读暂存恢复，只补写权限并在原子发布前还原目标权限。
+/// Resumes from an unreadable/read-only staging using the synced digest cache, only restoring write permission and reverting target permissions before the atomic publish.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

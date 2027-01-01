@@ -1,4 +1,4 @@
-//! schema 1 vault key 的读取、导入、备份与轮换。
+//! Read, import, backup, and rotate of the schema1 vault key.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ const MAX_KEY_DOCUMENT_BYTES: u64 = 128 * 1024;
 const MAX_VAULT_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 
 impl VaultStore {
-    /// 恢复本地 pair journal 后诊断文件；损坏时返回稳定原因码，不创建默认 key 或替换文件。
+    /// After restoring the local pair journal, the diagnostic file is generated. When the file is damaged, a stable error code is returned. No default key is created, nor is any file replaced.
     pub(super) fn availability_sync(&self) -> VaultKeyAvailability {
         let _guard = match self.storage.lock() {
             Ok(guard) => guard,
@@ -92,7 +92,7 @@ impl VaultStore {
         VaultKeyAvailability::Ready { key_id: key.key_id }
     }
 
-    /// 仅在完全空白工作区自动生成 key；密文存在而 key 缺失时进入恢复状态。
+    /// The key is automatically generated only in a completely blank workspace. When the ciphertext exists but the key is missing, it enters the recovery state.
     pub(super) fn ensure_key_sync(&self) -> Result<VaultKeyAvailability, VaultError> {
         let _guard = self
             .storage
@@ -157,7 +157,7 @@ impl VaultStore {
         Ok(VaultKeyAvailability::Created { key_id })
     }
 
-    /// 只在 key 与 vault 均不存在时显式创建首个 workspace key。
+    /// The first workspace key is explicitly created only when neither the key nor the vault exists.
     pub(super) fn create_key_sync(&self) -> Result<Option<VaultKeyOperationReceipt>, VaultError> {
         let _guard = self
             .storage
@@ -186,7 +186,7 @@ impl VaultStore {
         }))
     }
 
-    /// 读取并校验当前 key 的原始 TOML，便于兼容旧版用户离线备份。
+    /// Read and verify the original TOML format of the current key. This ensures compatibility with older users who still prefer to perform offline backups.
     pub(super) fn read_key_sync(&self) -> Result<VaultKeyDocument, VaultError> {
         let _guard = self
             .storage
@@ -204,7 +204,7 @@ impl VaultStore {
         )))
     }
 
-    /// 按旧版 export_key_toml 行为输出 schema 1 pretty TOML。
+    /// Output the schema as a pretty TOML file, in accordance with the behavior of the old version of export_key_toml.
     pub(super) fn export_key_sync(&self) -> Result<VaultKeyDocument, VaultError> {
         let _guard = self
             .storage
@@ -220,7 +220,7 @@ impl VaultStore {
         Ok(VaultKeyDocument::from_zeroizing(format::encode_key(&key)?))
     }
 
-    /// 导出时在同一 coordinator 锁内验证当前 pair，避免把轮换前的过期 key 误作当前备份。
+    /// During the export process, the current pair is verified within the same coordinator lock. This ensures that expired keys from before the rotation process are not mistakenly identified as valid backups.
     pub(super) fn export_key_to_path_sync(
         &self,
         path: PathBuf,
@@ -246,7 +246,7 @@ impl VaultStore {
         })
     }
 
-    /// 校验输入 key 能解密所有旧 entries，再备份旧 key 并用 pair journal 原子替换。
+    /// Verify that the input key can decrypt all previous entries. Then, back up the old keys and replace them with new keys using the pair journal mechanism.
     pub(super) fn import_key_sync(
         &self,
         source: Zeroizing<String>,
@@ -283,7 +283,7 @@ impl VaultStore {
         })
     }
 
-    /// 从用户选定的两个文件恢复完整 pair；先全量解密校验，再备份旧损坏内容并原子提交。
+    /// Restore the entire pair from the two files selected by the user. First, decrypt and verify all the data. Then, backup the old, corrupted parts of the file, and commit them atomically.
     pub(super) fn restore_pair_from_paths_sync(
         &self,
         key_path: PathBuf,
@@ -338,7 +338,7 @@ impl VaultStore {
         })
     }
 
-    /// 生成新 key 并重加密所有 entry；旧 pair 先备份，提交由 recovery journal 保护。
+    /// Generate a new key and re-encrypt all entries. The old pairs will be backed up, and remain protected by the recovery journal.
     pub(super) fn rotate_key_sync(
         &self,
         dry_run: bool,
@@ -402,7 +402,7 @@ impl VaultStore {
 
 #[async_trait]
 impl VaultKeyRepository for VaultStore {
-    /// 修复可判定的本地 journal 后返回 typed 状态；损坏密文不会使整个桌面启动失败。
+    /// Fixed the issue where determinable local journals could cause the system to return a “typed” status. Additionally, damaged ciphertext no longer causes the entire desktop environment to fail to start.
     async fn availability(&self) -> AppResult<VaultKeyAvailability> {
         let store = self.clone();
         task::spawn_blocking(move || store.availability_sync())
@@ -410,7 +410,7 @@ impl VaultKeyRepository for VaultStore {
             .map_err(|source| AppError::infrastructure_with_source("检查凭据库状态失败", source))
     }
 
-    /// 将 workspace bootstrap 与恢复检查放入阻塞池并统一取消不可中断状态。
+    /// Put the workspace bootstrap and recovery checks into the blocking pool, and cancel the non-interruptable status uniformly.
     async fn ensure_key(&self) -> AppResult<VaultKeyAvailability> {
         let store = self.clone();
         task::spawn_blocking(move || store.ensure_key_sync())
@@ -419,7 +419,7 @@ impl VaultKeyRepository for VaultStore {
             .map_err(|source| to_app_error("初始化凭据库失败", source))
     }
 
-    /// 显式首次创建不允许覆盖任何现有配置或密文。
+    /// When creating something for the first time, it is not allowed to overwrite any existing configurations or ciphertexts.
     async fn create_key(&self) -> AppResult<VaultKeyOperationReceipt> {
         let store = self.clone();
         let receipt = task::spawn_blocking(move || store.create_key_sync())
@@ -429,7 +429,7 @@ impl VaultKeyRepository for VaultStore {
         receipt.ok_or_else(|| AppError::conflict("凭据库 key 或密文已存在"))
     }
 
-    /// 读取原始 key 文档；密文缺 key 时错误只显示静态恢复提示。
+    /// Read the original key document. If the ciphertext lacks the key, only a static recovery prompt will be displayed as an error message.
     async fn read_key(&self) -> AppResult<VaultKeyDocument> {
         let store = self.clone();
         task::spawn_blocking(move || store.read_key_sync())
@@ -438,7 +438,7 @@ impl VaultKeyRepository for VaultStore {
             .map_err(|source| to_app_error("读取凭据库 key 失败", source))
     }
 
-    /// 导出格式沿用 schema 1，key TOML 只存在于零化返回值中。
+    /// The export format continues to use Schema 1. The TOML format is only used for storing the zeroed return values.
     async fn export_key(&self) -> AppResult<VaultKeyDocument> {
         let store = self.clone();
         task::spawn_blocking(move || store.export_key_sync())
@@ -447,7 +447,7 @@ impl VaultKeyRepository for VaultStore {
             .map_err(|source| to_app_error("导出凭据库 key 失败", source))
     }
 
-    /// 输出安全备份文件时使用明确的新建/覆盖模式与同目录原子替换。
+    /// When outputting secure backup files, use a clear mode for creation/overwrite operations, along with atomic replacement within the same directory.
     async fn export_key_to_path(
         &self,
         path: PathBuf,
@@ -460,12 +460,12 @@ impl VaultKeyRepository for VaultStore {
             .map_err(|source| to_app_error("导出凭据库 key 失败", source))
     }
 
-    /// Save 是旧版 import_key(dry_run=false) 的 typed 别名。
+    /// “Save” is the typed alias for the older version of import_key(dry-run=False).
     async fn save_key(&self, document: VaultKeyDocument) -> AppResult<VaultKeyOperationReceipt> {
         self.import_key(document, false).await
     }
 
-    /// 导入仅在输入 key 可解密全部 entries 时提交，未知或不匹配不覆盖现有文件。
+    /// Commits an import only when the provided key decrypts all entries; unknown or mismatched keys never overwrite the existing file.
     async fn import_key(
         &self,
         document: VaultKeyDocument,
@@ -478,7 +478,7 @@ impl VaultKeyRepository for VaultStore {
             .map_err(|source| to_app_error("导入凭据库 key 失败", source))
     }
 
-    /// 在阻塞池读取选定 key 文件并立刻零化缓冲，再复用严格验证的导入用例。
+    /// Read the selected key file from the blocking pool, immediately zero the buffer, and then reuse the strictly verified import use case.
     async fn import_key_from_path(
         &self,
         path: PathBuf,
@@ -493,7 +493,7 @@ impl VaultKeyRepository for VaultStore {
         self.import_key(document, dry_run).await
     }
 
-    /// 从两个用户选定文件恢复 pair；未知提交状态保留 transaction journal 与备份供下次诊断。
+    /// Restored the pair based on files selected by two users. Transactions with unknown status are retained in the transaction journal along with their backups, for further analysis later.
     async fn restore_pair_from_paths(
         &self,
         key_path: PathBuf,
@@ -509,7 +509,7 @@ impl VaultKeyRepository for VaultStore {
         .map_err(|source| to_app_error("恢复凭据库文件失败", source))
     }
 
-    /// 轮换失败不清理既有备份，且对不可解密 entries fail closed。
+    /// Rotation failed; existing backups were not cleared. Additionally, encrypted entries were incorrectly closed.
     async fn rotate_key(&self, dry_run: bool) -> AppResult<VaultKeyOperationReceipt> {
         let store = self.clone();
         task::spawn_blocking(move || store.rotate_key_sync(dry_run))
@@ -519,7 +519,7 @@ impl VaultKeyRepository for VaultStore {
     }
 }
 
-/// 用当前 key 验证整个 vault，防止把无法解密的文件 pair 写成持久化状态。
+/// Use the current key to verify the entire vault, ensuring that files that cannot be decrypted are not stored in a persistent state.
 pub(super) fn validate_key_against_vault(
     key: &VaultKeyFile,
     vault: &VaultFile,
@@ -531,7 +531,7 @@ pub(super) fn validate_key_against_vault(
     Ok(())
 }
 
-/// 将 key 文件导入路径转换为脱敏文档，拒绝链接、非普通文件与超限输入。
+/// Convert the path of the key file into a masked document. Links, non-normal files, and files exceeding the allowed size are not allowed to be imported.
 fn read_key_document(path: &std::path::Path) -> Result<VaultKeyDocument, VaultError> {
     let source = read_selected_file(path, MAX_KEY_DOCUMENT_BYTES)?;
     let text = str::from_utf8(source.as_slice()).map_err(|_| VaultError::InvalidData)?;
@@ -541,7 +541,7 @@ fn read_key_document(path: &std::path::Path) -> Result<VaultKeyDocument, VaultEr
     )))
 }
 
-/// 读取用户明确选择的普通文件，并在返回前将原始字节放入 zeroize 容器。
+/// Read the ordinary files explicitly selected by the user, and store the original bytes in the zeroize container before returning the results.
 fn read_selected_file(
     path: &std::path::Path,
     max_bytes: u64,
@@ -563,7 +563,7 @@ fn read_selected_file(
     Ok(source)
 }
 
-/// 恢复诊断只记录有限状态原因，不从底层 IO 文案或 TOML 错误提取用户内容。
+/// The recovery diagnosis only records the reasons for the finite state issues. It does not extract additional information from underlying IO logs or TOML errors.
 fn recovery_reason(error: &VaultError) -> VaultRecoveryReason {
     match error {
         VaultError::InvalidData => VaultRecoveryReason::PairTransaction,

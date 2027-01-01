@@ -1,10 +1,10 @@
-//! 验证 Shell 词法差异不会让追加结果改变原有参数。
+//! Verifies that shell lexical differences never let appended results alter existing arguments.
 //!
 //! @author kongweiguang
 
 use super::{ShellFamily, append_literal, parse_prefix};
 
-/// Fish 双引号里的反引号是普通字符，不能套用 Bash 的反引号转义。
+/// Backticks inside Fish double quotes are ordinary characters; Bash backtick escaping must not apply.
 #[test]
 fn fish_double_quote_keeps_backtick_literal() {
     let input = "cat \"fo";
@@ -20,7 +20,7 @@ fn fish_double_quote_keeps_backtick_literal() {
     assert!(parse_prefix("cat \"a`b", 8, ShellFamily::Posix).is_none());
 }
 
-/// Fish 单引号中的反斜杠必须保护闭合引号，单引号本身通过安全拼接追加。
+/// Backslashes in Fish single quotes must protect the closing quote; the single quote itself is appended via safe concatenation.
 #[test]
 fn fish_single_quote_preserves_backslash_and_quote() {
     let input = "cat 'foo";

@@ -1,5 +1,5 @@
 # @author kongweiguang
-# 将 prompt 与 command 状态挂到原有钩子顺序中，不替换用户配置目录或命令。
+# The prompt and command states are appended to the existing sequence of hooks. The user’s configuration directory or commands remain unchanged.
 
 if [[ -o interactive && ${__kerminal_shell_integration_active-0} != 1 ]]; then
     typeset -g __kerminal_shell_integration_active=1
@@ -7,7 +7,7 @@ if [[ -o interactive && ${__kerminal_shell_integration_active-0} != 1 ]]; then
     typeset -g __kerminal_command_active=0
     typeset -g __kerminal_edit_nonce='__KERMINAL_EDIT_NONCE__'
 
-    # 固定本函数选项后按字节编码，避免用户 KSH_ARRAYS 等选项改变协议索引。
+    # After setting these function options, encode the data byte by byte. This helps prevent changes in the protocol index caused by user-defined options such as KSH_ARRAYS.
     # @author kongweiguang
     __kerminal_edit_encode() {
         emulate -L zsh
@@ -19,7 +19,7 @@ if [[ -o interactive && ${__kerminal_shell_integration_active-0} != 1 ]]; then
             case $__ke_char in
                 [a-zA-Z0-9/._~-]) __kerminal_edit_encoded+=$__ke_char ;;
                 *)
-                    # 与 bash 保持一致只保留低字节两位；不同平台/zsh 组合对高位字节的符号处理不同。
+                    # To maintain consistency with bash, only the lower two bytes are retained. On different platforms, the handling of the higher bytes in ZSH may vary.
                     builtin printf -v __ke_hex '%02X' "'$__ke_char"
                     __kerminal_edit_encoded+=%${__ke_hex: -2}
                     ;;
@@ -27,7 +27,7 @@ if [[ -o interactive && ${__kerminal_shell_integration_active-0} != 1 ]]; then
         done
     }
 
-    # 在 C locale 按 UTF-8 首字节计数，保持 Shell 选项与用户 locale 不影响协议限制。
+    # In the C locale, use the UTF-8 byte ordering scheme. Keep the Shell options consistent with the user's locale, as this will not affect the protocol restrictions.
     # @author kongweiguang
     __kerminal_edit_within_limit() {
         emulate -L zsh
@@ -37,7 +37,7 @@ if [[ -o interactive && ${__kerminal_shell_integration_active-0} != 1 ]]; then
         (( ${#__ke_scalar} <= 4000 ))
     }
 
-    # ZLE 保留 BUFFER/CURSOR；启用 MULTIBYTE 时 CURSOR 为标量，否则由协议层校验字节边界。
+    # ZLE preserves BUFFER/CURSOR; with MULTIBYTE enabled CURSOR is scalar-based, otherwise the protocol layer validates byte boundaries.
     # @author kongweiguang
     __kerminal_edit_snapshot() {
         local __ke_unit=byte __ke_line __ke_cwd __ke_version
@@ -56,7 +56,7 @@ if [[ -o interactive && ${__kerminal_shell_integration_active-0} != 1 ]]; then
         zle redisplay
     }
 
-    # 不接管用户现有键位；所有常用 keymap 均为空才能公布增强读取能力。
+    # No modification to users’ existing key mappings will be performed. All commonly used keymaps must be empty before any enhancements to readability can be applied.
     typeset -g __kerminal_edit_installed=1
     for __ke_map in emacs viins vicmd; do
         __ke_binding=$(bindkey -M "$__ke_map" $'\e[24;8~')
@@ -71,7 +71,7 @@ if [[ -o interactive && ${__kerminal_shell_integration_active-0} != 1 ]]; then
     __kerminal_edit_encode "$ZSH_VERSION"
     builtin printf '\e]6977;Kerminal;1;H;%s;zsh;%s;%s\a' "$__kerminal_edit_nonce" "$__kerminal_edit_installed" "$__kerminal_edit_encoded"
 
-    # 强制按 UTF8 字节编码 URI，不用外部命令；特殊目录名不能注入 OSC 终止符。
+    # The URI should be encoded in UTF8 format; no external commands are required. Special directory names must not contain OSC terminators.
     # @author kongweiguang
     __kerminal_report_directory() {
         local LC_ALL=C
@@ -82,7 +82,7 @@ if [[ -o interactive && ${__kerminal_shell_integration_active-0} != 1 ]]; then
             case $__kerminal_char in
                 [a-zA-Z0-9/._~-]) __kerminal_uri+=$__kerminal_char ;;
                 *)
-                    # 同 __kerminal_edit_encode：统一截取低字节，避免 URI 中出现超宽十六进制。
+                    # Same as __kerminal_edit_encode: Uniformly extract the low bytes, to avoid the use of extended hexadecimal notation in URIs.
                     builtin printf -v __kerminal_encoded '%02X' "'$__kerminal_char"
                     __kerminal_uri+=%${__kerminal_encoded: -2}
                     ;;
@@ -100,8 +100,10 @@ if [[ -o interactive && ${__kerminal_shell_integration_active-0} != 1 ]]; then
         return 0
     }
 
-    # A 仅随真正的新 prompt 输出，避免 ZLE 重绘 PS1 时把同一输入误认成新 epoch。
-    # 兼容本集成旧版精确的 PS1 前缀；B 保留在提示符末尾，目录使用所有用户 precmd 之后的 PWD。
+    # A is only displayed along with the actual prompt, to avoid confusion between the same input
+    # and a new epoch when ZLE redraws the PS1. This feature remains compatible with older versions
+    # of the system, which use precise PS1 prefixes. B remains at the end of the prompt, and the
+    # current directory name is obtained using PWD after all user commands have been executed.
     # @author kongweiguang
     __kerminal_finish_prompt() {
         __kerminal_report_directory

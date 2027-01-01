@@ -1,4 +1,4 @@
-//! 容器归档 reader 已完成时仍可能收到 SSH 后续数据，必须先核对真实解包回执。
+//! A finished container archive reader may still receive trailing SSH data; the real unpack receipt must be verified first.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::send_archive_chunk;
 
-/// 已成功解包的 reader 关闭后收到 tar padding，不应误判为解包失败。
+/// Tar padding arriving after a successfully unpacked reader closes must not be misjudged as an unpack failure.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -31,7 +31,7 @@ async fn trailing_archive_bytes_use_successful_extractor_receipt() {
     assert!(extractor.is_none(), "completion is consumed exactly once");
 }
 
-/// 相同的通道关闭若源自损坏归档，必须保留解包错误，不能把所有关闭都当成成功。
+/// The same channel close originating from a corrupted archive must preserve the unpack error; not every close means success.
 ///
 /// @author kongweiguang
 #[tokio::test]

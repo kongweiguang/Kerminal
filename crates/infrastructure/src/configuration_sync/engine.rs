@@ -1,7 +1,9 @@
-//! 端到端加密同步核心执行引擎：三方合并循环、并发重试、冲突裁决与口令轮换。
+//! End-to-end encryption ensures secure communication between various components: third-party merging, concurrent retries, conflict resolution, and password rotation mechanisms are all implemented.
 //!
-//! 严格坚持“先上传不可变 Blob -> 再条件写 Manifest -> 最后短锁原子落地本地”，
-//! 网络等待期间不持有 `StorageCoordinator` 锁，写结果不明时进入 `OutcomeUnknown` 门禁。
+//! Strictly follow the process of "first uploading immutable Blobs -> then writing Manifests under
+//! conditions -> finally executing atomic operations locally". During network latency, do not hold
+//! the `StorageCoordinator` lock. If the writing result is unknown, proceed to the `OutcomeUnknown`
+//! gate.
 //!
 //! @author kongweiguang
 
@@ -46,10 +48,10 @@ use super::{
 pub(crate) const KEY_ENVELOPE_OBJECT_KEY: &str = "key-envelope.json";
 pub(crate) const MANIFEST_OBJECT_KEY: &str = "manifest.enc";
 const MANIFEST_AAD: &[u8] = b"kerminal-sync-manifest:v1";
-/// 并发 412 乐观锁冲突时最多自动重拉并重合并次数。
+/// The maximum number of automatic re-pulls and merges when a 412 optimistic lock conflict occurs.
 const MAX_MANIFEST_CAS_RETRIES: usize = 3;
 
-/// 执行一次完整三方同步（自动处理 412 乐观并发重试与不可变 Blob 垃圾回收）。
+/// Perform a complete three-party synchronization (automatically handle 412 optimistic concurrency errors and immutable Blob garbage collection).
 ///
 /// @author kongweiguang
 pub(crate) async fn execute_synchronize(
@@ -67,7 +69,7 @@ pub(crate) async fn execute_synchronize(
             return Ok(SyncRunReport::cancelled("已取消本次同步。"));
         }
 
-        // 1. 短锁扫描本机当前快照与基线。
+        // 1. The short-lock scan checks the current snapshot and baseline on this machine.
         let local_snapshot = scan_local_workspace(configuration, vault, &config.preferences.scope)?;
         let mut local_state = read_sync_state(root, &config.device_id)?;
         if local_state.outcome_unknown {
@@ -76,7 +78,7 @@ pub(crate) async fn execute_synchronize(
             ));
         }
 
-        // 2. 锁外拉取远端加密清单。
+        // 2. Fetch the encrypted list from the remote server using the lock function.
         let (remote_manifest, remote_etag, manifest_existed) =
             fetch_remote_manifest(backend, keys, &config.device_id, cancellation.clone()).await?;
         let old_blob_hashes: BTreeSet<String> = remote_manifest
@@ -85,7 +87,7 @@ pub(crate) async fn execute_synchronize(
             .map(|e| e.blob_hash.clone())
             .collect();
 
-        // 3. 在当前同步范围投影内计算三方差异，确保范围外资产既不被误拉取也不会被误删。
+        // 3. Calculate the differences between parties within the current synchronization range. This ensures that assets located outside the specified range neither get accidentally pulled into the synchronization process nor get deleted prematurely.
         let diff = plan_sync_diff(
             &local_state.base_entities,
             &local_snapshot.entities,
@@ -93,7 +95,7 @@ pub(crate) async fn execute_synchronize(
             &config.preferences.scope,
         );
 
-        // 若存在无法自动合并的实体并发冲突，不破坏任何文件，直接持久化冲突列表交由用户裁决。
+        // If there are any entity conflicts that cannot be automatically resolved, no files will be corrupted. Instead, the list of conflicting entities will be stored permanently for decision-making by the user.
         if !diff.conflicts.is_empty() {
             let conflict_items = diff
                 .conflicts
@@ -117,7 +119,7 @@ pub(crate) async fn execute_synchronize(
             });
         }
 
-        // 4. 锁外下载仅远端更新与需自动语义合并的远端 Blobs。
+        // 4. The "Download Outside the Lock" feature only applies to remote updates and those remote blobs that require automatic semantic merging.
         let mut downloaded_payloads: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         for (entity_id, remote_entity) in &diff.download_remote {
             let plaintext = download_and_decrypt_blob(
@@ -142,7 +144,7 @@ pub(crate) async fn execute_synchronize(
             downloaded_payloads.insert(candidate.entity_id.clone(), plaintext);
         }
 
-        // 5. 构建本地应用计划与新远端清单。
+        // 5. Create local application plans and new remote inventories.
         let now = Utc::now();
         let now_rfc3339 = now.to_rfc3339();
         let mut next_manifest = remote_manifest.clone();
@@ -160,7 +162,7 @@ pub(crate) async fn execute_synchronize(
         let mut deleted_count = 0usize;
         let mut remote_changed = !manifest_existed && !local_snapshot.entities.is_empty();
 
-        // 5a. 仅本地新增/修改 -> 准备加密上传
+        // 5a. Only local additions/modifications are allowed. Please prepare the files for encrypted upload.
         for entity_id in &diff.upload_local {
             let Some(loc) = local_snapshot.entities.get(entity_id) else {
                 continue;
@@ -188,7 +190,7 @@ pub(crate) async fn execute_synchronize(
             remote_changed = true;
         }
 
-        // 5b. 仅本地删除 -> 远端移除并写墓碑
+        // 5b. Only deleting from the local system -> removing from the remote system and creating a tombstone record
         for (entity_id, kind, display_name) in &diff.delete_remote {
             next_manifest.entities.remove(entity_id);
             next_manifest.tombstones.insert(
@@ -204,7 +206,7 @@ pub(crate) async fn execute_synchronize(
             remote_changed = true;
         }
 
-        // 5c. 仅远端新增/修改 -> 准备本地应用
+        // 5c. Only adding/modifying items remotely -> Prepare the local application.
         for (entity_id, _remote_entity) in &diff.download_remote {
             let Some(payload) = downloaded_payloads.get(entity_id) else {
                 continue;
@@ -222,7 +224,7 @@ pub(crate) async fn execute_synchronize(
             downloaded_count += 1;
         }
 
-        // 5d. 仅远端删除 -> 本地移除
+        // 5d. Only remote deletion is supported -> Data is removed locally.
         for (entity_id, _kind) in &diff.delete_local {
             if let Some(vault_id) = entity_id.strip_prefix("vault_entry:") {
                 if next_vault_entries.remove(vault_id).is_some() {
@@ -235,7 +237,7 @@ pub(crate) async fn execute_synchronize(
             }
         }
 
-        // 5e. 自动语义合并（Settings / HostGroups / Credential）
+        // 5e. Automatic Semantic Merging (Settings / HostGroups / Credentials)
         for candidate in &diff.auto_merge {
             let Some(loc) = local_snapshot.entities.get(&candidate.entity_id) else {
                 continue;
@@ -383,7 +385,7 @@ pub(crate) async fn execute_synchronize(
             local_plan.merged_vault_entries = Some(next_vault_entries.into_values().collect());
         }
 
-        // 若无任何远端或本地变更，仅推进基线并返回 NoChanges。
+        // If there are no any remote or local changes, simply proceed with the baseline update and return to “NoChanges”.
         if !remote_changed && local_plan.is_empty() {
             update_local_base_state(
                 root,
@@ -407,7 +409,7 @@ pub(crate) async fn execute_synchronize(
             });
         }
 
-        // 6. 锁外先上传不可变 Blobs，最后条件写 Manifest（Copy-on-Write，保证远端永不损坏）。
+        // 6. Before locking the resource, immutable Blobs are first uploaded. Finally, the conditions for accessing the resource are specified in the Manifest (Copy-on-Write mechanism ensures that the remote resource will never be corrupted).
         let mut committed_etag = remote_etag.clone();
         if remote_changed {
             for (_entity_id, blob_hash, frame) in &blobs_to_upload {
@@ -472,7 +474,7 @@ pub(crate) async fn execute_synchronize(
             }
         }
 
-        // 7. 短锁核对本地快照未漂移后原子应用本地变更并刷新 UI。
+        // 7. After the short lock verifies that the local snapshot has not drifted, the atomic application of local changes is performed, and the UI is refreshed.
         match apply_local_plan(configuration, vault, &local_plan, Some(&local_snapshot)) {
             Ok(LocalApplyOutcome::Applied) => {}
             Ok(LocalApplyOutcome::LocalDrift) => {
@@ -500,7 +502,7 @@ pub(crate) async fn execute_synchronize(
             Err(error) => return Err(error),
         }
 
-        // 8. 推进本机基线状态。
+        // 8. Advance the base state of this machine.
         update_local_base_state(
             root,
             &mut local_state,
@@ -512,7 +514,7 @@ pub(crate) async fn execute_synchronize(
             &now_rfc3339,
         )?;
 
-        // 9. 安全清理不再被引用的旧 Blobs（尽力而为，清理失败不影响已成功的同步回执）。
+        // 9. Old blobs that are no longer referenced will be safely deleted. Please try your best; if the deletion fails, the successfully synchronized acknowledgments will still remain intact.
         if remote_changed {
             let active_blobs: BTreeSet<&str> = next_manifest
                 .entities
@@ -544,7 +546,7 @@ pub(crate) async fn execute_synchronize(
     Err(AppError::conflict("远端清单持续并发更新，请稍后重试"))
 }
 
-/// 按用户选择的 `KeepLocal` / `UseRemote` / `KeepBoth` 裁决单条并发冲突并立即同步推进。
+/// Based on the user's selection of `KeepLocal` / `UseRemote` / `KeepBoth`, the conflict will be resolved for each concurrent issue, and the process will be advanced immediately.
 ///
 /// @author kongweiguang
 pub(crate) async fn execute_resolve_conflict(
@@ -577,7 +579,7 @@ pub(crate) async fn execute_resolve_conflict(
 
     match resolution {
         SyncConflictResolution::KeepLocal => {
-            // 将基线对齐到远端版本，使随后的同步将本机视为“单方更新”覆盖远端。
+            // Align the baseline with the remote version, ensuring that subsequent synchronization operations consider the local version as a “one-way update” that overwrites the remote version.
             if let (Some(rem_hash), Some(rem_blob)) = (
                 conflict.remote_content_hash.clone(),
                 conflict.remote_blob_hash.clone(),
@@ -597,7 +599,7 @@ pub(crate) async fn execute_resolve_conflict(
                     },
                 );
             } else {
-                // 远端已删除，移除本地 base 记录即可让本机条目作为新增重新上传。
+                // The remote entry has been deleted. To restore the local entry as a new addition, simply remove the local base record.
                 local_state.base_entities.remove(entity_id);
             }
         }
@@ -645,7 +647,7 @@ pub(crate) async fn execute_resolve_conflict(
             }
         }
         SyncConflictResolution::KeepBoth => {
-            // 保留本机原文件，并为远端版本（若存在）生成新 ID 与 `(冲突副本)` 独立文件。
+            // Keep the original local file and generate a new ID plus a separate conflict-copy file for the remote version if present.
             if let Some(blob_hash) = conflict.remote_blob_hash.as_deref() {
                 let remote_bytes = download_and_decrypt_blob(
                     backend,
@@ -658,7 +660,7 @@ pub(crate) async fn execute_resolve_conflict(
                 let (_copy_entity_id, copy_rel_path, copy_bytes) =
                     build_conflict_copy_entity(conflict.item.kind, &remote_bytes)?;
                 local_plan.file_writes.insert(copy_rel_path, copy_bytes);
-                // 将原实体基线对齐至远端哈希，使原实体保留本机修改、新副本随下次同步上传。
+                // Align the original entity's baseline with the remote hash value. This ensures that any modifications made to the original entity can be retained, and new copies will be uploaded during subsequent synchronization processes.
                 if let Some(rem_hash) = conflict.remote_content_hash.clone() {
                     local_state.base_entities.insert(
                         entity_id.to_owned(),
@@ -676,7 +678,7 @@ pub(crate) async fn execute_resolve_conflict(
                     );
                 }
             } else {
-                // 远端已删除、本机保留修改：移除 base 让本机保留为新实体上传。
+                // The remote copy has been deleted, but the local copy can still be modified. Remove the base copy so that the local copy can be uploaded as a new entity.
                 local_state.base_entities.remove(entity_id);
             }
         }
@@ -715,11 +717,11 @@ pub(crate) async fn execute_resolve_conflict(
         });
     }
 
-    // 全部冲突已裁决完毕，立即运行一次完整同步收敛双端。
+    // All conflicts have been resolved. Now, perform a full synchronization to bring both ends into alignment.
     execute_synchronize(configuration, vault, config, backend, keys, cancellation).await
 }
 
-/// 在 `OutcomeUnknown` 状态下执行纯只读远端核对与本地中断恢复，确认健康后解除封锁。
+/// In the `OutcomeUnknown` state, perform purely read-only remote verification and local interrupt recovery operations. Once health is confirmed, the blockade can be lifted.
 ///
 /// @author kongweiguang
 pub(crate) async fn execute_verify_unknown(
@@ -749,10 +751,12 @@ pub(crate) async fn execute_verify_unknown(
     write_sync_state(root, &state)
 }
 
-/// 校验旧同步口令并原子重写 `key-envelope.json`（O(1) 单次条件写入，零双写分裂风险）。
+/// Verify the old synchronization password and perform atomic rewriting of `key-envelope.json` (O(1) single-condition write operation; zero risk of double writes).
 ///
-/// 因独立随机的 `payload_key` 与 `vault_dek` 同受 `key-envelope.json` 的 AEAD 信封保护，
-/// 轮换同步口令只需以新随机盐与新 KEK 重新包裹信封并用 `If-Match` 原子替换即可生效。
+/// Since the independent and random `payload_key` and `vault_dek` are both protected by the AEAD
+/// envelope provided by `key-envelope.json`, rotating the synchronization password simply requires
+/// repackaging the envelope using a new random salt and new KEK. Then, replacing `If-Match` in the
+/// envelope will ensure its effectiveness.
 ///
 /// @author kongweiguang
 pub(crate) async fn execute_change_passphrase(
@@ -827,7 +831,7 @@ pub(crate) async fn execute_change_passphrase(
     }
 }
 
-/// 从远端读取并解密 `manifest.enc`；远端尚未初始化时返回空清单。
+/// Read and decrypt `manifest.enc` from the remote side. Return an empty list if the remote side is not initialized yet.
 pub(crate) async fn fetch_remote_manifest(
     backend: &dyn SyncBackend,
     keys: &SyncDerivedKeys,

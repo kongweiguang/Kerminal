@@ -1,4 +1,4 @@
-//! updater endpoint、签名公钥和下载限制的受控配置。
+//! Updater endpoint, signature public key, and controlled configuration for download restrictions.
 //!
 //! @author kongweiguang
 
@@ -14,10 +14,10 @@ use kerminal_application::{AppError, AppResult};
 #[cfg(windows)]
 use super::windows_install;
 
-/// 统一限制请求时长和下载包上限，避免远端 metadata 导致无界运行或缓存。
+/// Implement unified restrictions on the duration of requests and the maximum size of downloaded packages. This helps prevent unbounded operation or caching issues caused by remote metadata.
 pub(super) const MAX_UPDATE_BYTES: u64 = 1024 * 1024 * 1024;
 
-/// 更新配置只接收明确注入的端点、公钥和当前版本，不从任意用户环境变量取密钥。
+/// The configuration is updated only with endpoints, public keys, and the current version that are explicitly provided. Keys derived from any user environment variables are not used.
 #[derive(Clone)]
 pub struct UpdaterSettings {
     current_version: Version,
@@ -27,7 +27,7 @@ pub struct UpdaterSettings {
 }
 
 impl UpdaterSettings {
-    /// 正式构建预验信任根，并给大安装包留出完整下载预算。清单检查有自己的短时限。
+    /// The trusted root has been officially established, and sufficient space has been reserved in the installation package for downloading the necessary files. List checking process also has a limited time limit.
     ///
     /// @author kongweiguang
     pub fn from_release_config(
@@ -52,7 +52,7 @@ impl UpdaterSettings {
         )
     }
 
-    /// 固定 HTTPS、SemVer、passive NSIS 与资源上限，使正式和测试端点走同一验证路径。
+    /// Fixed HTTPS, SemVer, passive NSIS settings, as well as resource limits. This ensures that both production and test endpoints follow the same validation criteria.
     pub fn new(
         current_version: &str,
         endpoints: Vec<Url>,
@@ -69,7 +69,7 @@ impl UpdaterSettings {
         )
     }
 
-    /// 统一校验正式和测试配置，避免测试构建获得更宽松的网络策略。
+    /// Unify the validation process for both official and test configurations, to avoid granting more relaxed network policies during testing.
     fn build(
         current_version: &str,
         endpoints: Vec<Url>,
@@ -110,7 +110,7 @@ impl UpdaterSettings {
         })
     }
 
-    /// 只在可确认的正式安装形态启用更新，避免开发可执行文件触发用户安装器。
+    /// Updates are only available in the officially recognized installation formats. This prevents developers from creating executables that could trigger unauthorized installations.
     pub fn supports_current_runtime() -> bool {
         #[cfg(target_os = "linux")]
         {
@@ -130,33 +130,33 @@ impl UpdaterSettings {
         }
     }
 
-    /// 返回冻结的 endpoint 顺序，检查逻辑按剩余的全局时限逐个尝试。
+    /// Return the order in which the frozen endpoints will be unfrozen. The checking logic will attempt to unfreeze each endpoint one by one, based on the remaining global time limit.
     pub(super) fn endpoints(&self) -> &[Url] {
         &self.config.endpoints
     }
 
-    /// 为 SDK Update 保留安装器配置与信任根；metadata 传输只读取，不自行重建此契约。
+    /// Leave the installer configuration and trust root for SDK Update; metadata is only read, and this contract is not reconstructed automatically.
     pub(super) fn config(&self) -> Config {
         self.config.clone()
     }
 
-    /// 提供固定的当前 SemVer，更新判断继续使用 SDK 相同的 Version 排序规则。
+    /// A fixed current SemVer number is provided. The sorting rules used for determining whether to continue using the same Version of the SDK remain unchanged.
     pub(super) fn current_version(&self) -> &Version {
         &self.current_version
     }
 
-    /// metadata 检查临时收紧了单次超时，更新对象下载时恢复设置中的原始超时。
+    /// The metadata check temporarily reduced the single timeout period. When updating the object download, the original timeout period in the settings will be restored.
     pub(super) const fn download_timeout(&self) -> Duration {
         self.timeout
     }
 
-    /// 返回下载上限供验签成功后的结果核对，不能让服务器 metadata 改写此策略。
+    /// Return the maximum number of downloads after the signature process is completed. It’s important to ensure that the server’s metadata doesn’t alter this setting.
     pub(super) const fn max_update_bytes(&self) -> u64 {
         self.max_update_bytes
     }
 }
 
-/// macOS 原位更新只接受应用包内的主程序，不把裸开发二进制解释为可替换的 bundle。
+/// In macOS in-place updates, only the main program within the application package is considered eligible for update. The raw development binaries are not considered valid bundles that can be replaced.
 #[cfg(target_os = "macos")]
 fn is_current_macos_bundle() -> bool {
     let Ok(executable) = std::env::current_exe() else {
@@ -179,7 +179,7 @@ fn is_current_macos_bundle() -> bool {
             .is_some_and(|extension| extension == "app")
 }
 
-/// 更新源在所有构建配置下都必须是无凭据 HTTPS。
+/// The update source must be a HTTPS connection without credentials, and this requirement applies to all build configurations.
 fn is_allowed_endpoint(endpoint: &Url) -> bool {
     let has_safe_authority = endpoint.host().is_some()
         && endpoint.username().is_empty()

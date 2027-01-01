@@ -1,4 +1,4 @@
-//! RDP 启动状态基础设施目录契约测试入口。
+//! RDP startup status, infrastructure directory contract testing portal.
 //!
 //! @author kongweiguang
 

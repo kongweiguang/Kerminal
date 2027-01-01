@@ -1,7 +1,8 @@
-//! 目录传输、逐项合并与暂存树发布。
+//! Directory transfer, item-by-item merging, and publication of the tree structure.
 //!
-//! 保持源端规范范围检查早于暂存创建，发布前校验并退役子文件 marker，
-//! 失败时恢复权限并交由 `StagingCleanupTracker` 回收。
+//! Ensure that the check for compliance with source standards occurs before temporary storage and
+//! publication. Verify and decommission the orphan files before release. If the process fails,
+//! restore permissions and hand over the items to `StagingCleanupTracker` for reclaiming.
 //!
 //! @author kongweiguang
 
@@ -36,12 +37,20 @@ use super::{
 };
 
 impl SftpTransferBackend {
-    /// 目录先完整复制到同级隐藏 staging，未冲突目标以 no-clobber rename 发布，已有目录按文件原子合并。
-    /// 规范源根与目标真实父目录先做 containment 校验；目标叶不规范化，且该门禁早于 stage 所有权登记。
-    /// 根暂存创建前先持久登记所有权，目录内子项沿用该根记录，树外 merge 暂存仍独立登记。
-    /// 根目录 rename 会连同 staging 中的文件 sidecar 一起发布，因此发布前必须先校验并退役已提交的子文件 marker；root marker 保留至最终提交结果明确。
-    /// 子项复制完成后的整理仍属于准备提交，不使用源校验阶段误导用户以为正在整树预扫描。
-    /// 内部失败以盒装形式传播，不跳过目录项、回执、权限应用或原子发布步骤。
+    /// The directory should be copied completely to the staging folder at the same level, with no
+    /// conflicts. Existing directories should be merged based on file atomicity. Before proceeding,
+    /// it is necessary to perform a containment check between the source root and the target’s
+    /// actual parent directory. If the target leaf node is not standardized, and the gate ownership
+    /// was registered earlier than the stage ownership, the root ownership should be permanently
+    /// registered before creation. Sub-items within the directory should use this root record,
+    /// while merges outside the tree should still be registered independently. Renaming the root
+    /// directory will involve releasing files from the staging folder as well. Therefore, it is
+    /// necessary to verify and decommission any submitted sub-file markers before publishing. The
+    /// root marker should be retained until the final submission result is finalized. After the
+    /// sub-items are copied, the process remains in the preparation phase for submission. Do not
+    /// use the source verification phase to mislead users into thinking that the entire tree is
+    /// being pre-scanned. Any internal failures should be reported in a boxed format. Do not skip
+    /// any directory items, receipts, permission applications, or atomic release steps.
     ///
     /// @author kongweiguang
     pub(super) async fn transfer_directory(
@@ -353,8 +362,11 @@ impl SftpTransferBackend {
             {
                 Ok(()) => {
                     staging_tracker.mark_committed(&staging);
-                    // macOS 禁止重命名无写位的目录，根目录权限只能在原子发布后应用到正式目标；
-                    // 数据已经发布，权限应用失败必须报告提交结果未知，不能伪成功或回滚已发布内容。
+                    // In macOS, renaming directories without write permissions is prohibited. Root
+                    // directory permissions can only be applied to the official target after atomic
+                    // release. If permission application fails due to already published data, the
+                    // result must be reported as unknown. It is not possible to achieve a
+                    // pseudo-success or roll back the published content.
                     if let Err(error) = destination_session
                         .set_permissions(&destination, deferred_root_mode)
                         .await
@@ -406,8 +418,11 @@ impl SftpTransferBackend {
         }
     }
 
-    /// 目录内文件直接流式写入私有 staging，复制前后只核对属性，避免逐文件重复读取完整内容。
-    /// 使用同一份树级操作计划避免进度引用与 cleanup owner 在多参数调用中错位。
+    /// The files in the directory are directly streamed into the private staging area. Only
+    /// property checks are performed before and after copying, thereby avoiding the need to read
+    /// the entire content of each file individually. Using the same tree-level operation plan
+    /// ensures that progress references and cleanup operations do not conflict with each other
+    /// during multi-parameter calls.
     ///
     /// @author kongweiguang
     async fn copy_file_into_tree(
@@ -528,8 +543,11 @@ impl SftpTransferBackend {
         }
     }
 
-    /// 将 staging 树按项合并，逐项记录服务端回执；仅新目录恢复源 mtime/权限，已有目录元数据不覆盖。
-    /// 参数计划仅收纳单次目录合并的输入快照；目录项逐项提交，失败时保留既有部分提交语义。
+    /// Merge the staging tree by items, and record server receipts for each item. Only the mtime
+    /// and permissions of new directories will be restored; metadata of existing directories will
+    /// not be overwritten. The parameter plan only includes input snapshots from single directory
+    /// merges. Directory items are submitted one by one, and if a failure occurs, the existing
+    /// submissions remain intact.
     ///
     /// @author kongweiguang
     async fn merge_staged_directory(

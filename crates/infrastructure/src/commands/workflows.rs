@@ -1,4 +1,4 @@
-//! `workflows/*.toml` 的 v1 文件格式与领域模型映射。
+//! v1 file format and domain model mapping for `workflows/*.toml`.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::catalog::{FileCommandCatalogRepository, document_id};
 
 const SCHEMA_VERSION: u32 = 1;
 
-/// 工作流磁盘结构沿用 v1 snake_case schema，与界面内部的 camelCase DTO 分离。
+/// The workflow on-disk structure keeps the v1 snake_case schema, separated from the UI's internal camelCase DTO.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct WorkflowTomlDocument {
@@ -42,7 +42,7 @@ struct WorkflowTomlDocument {
     updated_at: String,
 }
 
-/// 工作流步骤单独保留身份和顺序，编辑标题或命令时不生成新步骤 ID。
+/// Workflow steps independently preserve identity and order; editing titles or commands never generates new step IDs.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct WorkflowStepTomlDocument {
@@ -64,7 +64,7 @@ struct WorkflowStepTomlDocument {
 }
 
 impl FileCommandCatalogRepository {
-    /// 在共享锁中解析并校验整个目录，损坏条目会显式阻止不完整列表。
+    /// Parse and validate the whole directory under the shared lock; corrupt entries explicitly block incomplete lists.
     fn list_workflows(&self, request: WorkflowListRequest) -> AppResult<Vec<CommandWorkflow>> {
         let _lock = self.lock()?;
         let paths = self.list_paths("workflows")?;
@@ -89,7 +89,7 @@ impl FileCommandCatalogRepository {
         Ok(workflows)
     }
 
-    /// 读取特定定义及原始内容 revision；文件名和文档 ID 不一致时拒绝改绑。
+    /// Read a specific definition and its raw-content revision; when file name and document ID disagree, rebinding is refused.
     fn get_workflow(
         &self,
         id: &str,
@@ -104,7 +104,7 @@ impl FileCommandCatalogRepository {
         self.read_workflow(&path)
     }
 
-    /// 解析 v1 DTO 并复用领域 validator，异常文件保持原状且不生成部分成功结果。
+    /// Parse the v1 DTO and reuse the domain validator; abnormal files stay untouched and never produce partial-success results.
     fn read_workflow(
         &self,
         path: &Path,
@@ -147,7 +147,7 @@ impl FileCommandCatalogRepository {
         Ok(Some((workflow, revision)))
     }
 
-    /// 新建工作流只占用不存在的 ID，避免旧的非版本化调用覆盖外部编辑。
+    /// Creating a workflow only occupies a nonexistent ID, so legacy non-versioned calls cannot overwrite external edits.
     fn create_workflow(&self, workflow: CommandWorkflow) -> AppResult<CommandWorkflow> {
         validate_workflow_definition(&workflow)?;
         let _lock = self.lock()?;
@@ -162,7 +162,7 @@ impl FileCommandCatalogRepository {
         Ok(workflow)
     }
 
-    /// 按打开时 revision 原子保存工作流，更新时保留定义创建时间和整体排序。
+    /// Atomically save workflows per the open-time revision; updates preserve definition creation time and overall ordering.
     fn save_workflow_versioned(
         &self,
         workflow: CommandWorkflow,
@@ -203,7 +203,7 @@ impl FileCommandCatalogRepository {
         })
     }
 
-    /// 删除用户工作流，运行态由 application 聚合管理，不随定义文件删除而伪造终态。
+    /// Delete user workflows; runtime state is managed by application aggregation, never faked as terminal when definition files are deleted.
     fn remove_workflow(&self, id: &str) -> AppResult<bool> {
         self.ensure_writable()?;
         let _lock = self.lock()?;
@@ -212,7 +212,7 @@ impl FileCommandCatalogRepository {
         self.delete_document(&path, revision.as_ref())
     }
 
-    /// 只在原工作流 revision 未变化时删除，避免旧 UI 对外部新内容执行删除。
+    /// Delete only when the original workflow revision is unchanged, avoiding old UIs deleting external new content.
     fn remove_workflow_versioned(
         &self,
         id: &str,
@@ -235,7 +235,7 @@ impl FileCommandCatalogRepository {
 
 #[async_trait]
 impl WorkflowRepository for FileCommandCatalogRepository {
-    /// 通过阻塞池枚举和解析用户工作流，保持 UI 和网络 runtime 不执行同步文件 I/O。
+    /// Enumerate and parse user workflows through the blocking pool, keeping UI and network runtimes free of synchronous file I/O.
     async fn list(&self, request: WorkflowListRequest) -> AppResult<Vec<CommandWorkflow>> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.list_workflows(request))
@@ -245,7 +245,7 @@ impl WorkflowRepository for FileCommandCatalogRepository {
             })?
     }
 
-    /// 读取单一稳定 ID，不以首条定义兜底失效目标。
+    /// Read a single stable ID, never falling back to the first definition for invalid targets.
     async fn get(&self, workflow_id: String) -> AppResult<Option<CommandWorkflow>> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || {
@@ -257,7 +257,7 @@ impl WorkflowRepository for FileCommandCatalogRepository {
         .map_err(|source| AppError::infrastructure_with_source("工作流读取任务意外终止", source))?
     }
 
-    /// 非版本化保存只创建新定义；现有工作流必须经 CAS 更新用例提交。
+    /// Non-versioned save only creates new definitions; existing workflows must go through the CAS update use case.
     async fn save(&self, workflow: CommandWorkflow) -> AppResult<CommandWorkflow> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.create_workflow(workflow))
@@ -267,7 +267,7 @@ impl WorkflowRepository for FileCommandCatalogRepository {
             })?
     }
 
-    /// 按稳定 ID 删除指定定义并返回删除事实。
+    /// Delete the specified definition by stable ID and return the deletion fact.
     async fn delete(&self, workflow_id: String) -> AppResult<bool> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.remove_workflow(&workflow_id))
@@ -277,7 +277,7 @@ impl WorkflowRepository for FileCommandCatalogRepository {
             })?
     }
 
-    /// 返回解析后的工作流和原始内容 revision。
+    /// Return the parsed workflow and its raw-content revision.
     async fn get_versioned(
         &self,
         workflow_id: String,
@@ -295,7 +295,7 @@ impl WorkflowRepository for FileCommandCatalogRepository {
         .map_err(|source| AppError::infrastructure_with_source("工作流读取任务意外终止", source))?
     }
 
-    /// 在阻塞线程内提交 CAS 文件更新，不让序列化或 fsync 卡住异步运行时。
+    /// Commit CAS file updates inside a blocking thread, so serialization or fsync never stalls the async runtime.
     async fn save_versioned(
         &self,
         workflow: CommandWorkflow,
@@ -309,7 +309,7 @@ impl WorkflowRepository for FileCommandCatalogRepository {
         .map_err(|source| AppError::infrastructure_with_source("工作流保存任务意外终止", source))?
     }
 
-    /// 删除操作在阻塞线程中复核 revision，保证其他命令配置操作不会同时改写文件。
+    /// Deletion re-verifies the revision inside a blocking thread, ensuring other command config operations cannot rewrite the file concurrently.
     async fn delete_versioned(
         &self,
         workflow_id: String,
@@ -325,7 +325,7 @@ impl WorkflowRepository for FileCommandCatalogRepository {
 }
 
 impl WorkflowTomlDocument {
-    /// 更新定义时复用原创建时间与排序，新步骤元数据由步骤 ID 决定是否复用。
+    /// Updates reuse original creation time and ordering; whether new step metadata is reused is decided by step IDs.
     fn new(workflow: CommandWorkflow, previous: Option<&Self>) -> Self {
         let now = now_unix_millis();
         let steps = workflow
@@ -364,7 +364,7 @@ impl WorkflowTomlDocument {
     }
 }
 
-/// 将文件 DTO 映射为领域定义，并依据显式 sort_order 排好步骤。
+/// Map file DTOs into domain definitions, ordering steps by explicit sort_order.
 fn to_workflow(mut document: WorkflowTomlDocument) -> CommandWorkflow {
     document.steps.sort_by_key(|step| step.sort_order);
     CommandWorkflow {
@@ -380,7 +380,7 @@ fn to_workflow(mut document: WorkflowTomlDocument) -> CommandWorkflow {
     }
 }
 
-/// 把一个磁盘步骤转换成独立领域值，保留可选 scope 和确认约束。
+/// Convert one on-disk step into an independent domain value, preserving optional scope and confirmation constraints.
 fn to_step(step: WorkflowStepTomlDocument) -> CommandWorkflowStep {
     CommandWorkflowStep {
         id: step.id,
@@ -395,7 +395,7 @@ fn to_step(step: WorkflowStepTomlDocument) -> CommandWorkflowStep {
     }
 }
 
-/// 只允许非空、字段长度有效且步骤完整的定义写入 TOML。
+/// Only write definitions with non-empty fields, valid field lengths and complete steps into TOML.
 fn validate_workflow_definition(workflow: &CommandWorkflow) -> AppResult<()> {
     let mut ids = std::collections::HashSet::with_capacity(workflow.steps.len());
     if workflow.steps.iter().any(|step| {
@@ -427,7 +427,7 @@ fn validate_workflow_definition(workflow: &CommandWorkflow) -> AppResult<()> {
     .map_err(|_| AppError::invalid("工作流定义未通过校验"))
 }
 
-/// 将关键词、scope、tag 组合为不区分大小写的稳定定义筛选。
+/// Combine keyword, scope and tag into a case-insensitive stable definition filter.
 fn workflow_matches(workflow: &CommandWorkflow, request: &WorkflowListRequest) -> bool {
     if request.scope.is_some_and(|scope| workflow.scope != scope)
         || request.tag.as_deref().is_some_and(|tag| {
@@ -457,7 +457,7 @@ fn workflow_matches(workflow: &CommandWorkflow, request: &WorkflowListRequest) -
     })
 }
 
-/// 使用毫秒 epoch 维护文件审计字段，系统时钟异常时不 panic。
+/// Maintain file audit fields using millisecond epoch, never panicking on system clock anomalies.
 fn now_unix_millis() -> String {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

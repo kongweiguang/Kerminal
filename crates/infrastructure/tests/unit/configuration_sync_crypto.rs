@@ -1,4 +1,4 @@
-//! 端到端加密信封、密钥派生与恢复码单元测试。
+//! Unit tests for end-to-end encrypted envelopes, key derivation, and recovery codes.
 //!
 //! @author kongweiguang
 
@@ -32,12 +32,12 @@ fn envelope_roundtrip_and_wrong_passphrase_rejected() {
     let decrypted = decrypt_payload(&opened_keys, b"manifest:v1", &frame).expect("decrypt");
     assert_eq!(decrypted, b"hello sync");
 
-    // AAD 错绑必须拒绝。
+    // Mismatched AAD binding must be rejected.
     assert!(decrypt_payload(&opened_keys, b"blob:other", &frame).is_err());
-    // 错误口令必须拒绝。
+    // Wrong passphrases must be rejected.
     assert!(open_key_envelope("wrong-passphrase-999", &envelope).is_err());
 
-    // 原子重包裹信封（修改口令）：旧口令立即失效，新口令解出的载荷密钥可无缝解密原有密文帧。
+    // Atomic envelope rewrap (passphrase change): the old passphrase is invalidated immediately, and the payload key decrypted with the new passphrase decrypts existing ciphertext frames seamlessly.
     let rewrapped = rewrap_key_envelope(
         "new-strong-passphrase-456",
         &opened,

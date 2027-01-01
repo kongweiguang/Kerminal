@@ -1,8 +1,9 @@
-//! 统一的带版本 TOML/字节文档原子仓储原语。
+//! A unified versioned format for storing TOML/ByteDoc data in an atomic manner.
 //!
-//! 收敛 `configuration`、`workspace`、`configuration_sync` 与事务日志中重复的
-//! 「限量安全读取 + 符号链接门禁 + `0o600` 暂存 + `sync_all` + CAS 提交 + 未知结果回读」样板，
-//! 单一定义源保证崩溃一致性与错误分类一致。
+//! The read-back of `configuration`, `workspace`, and `configuration_sync` overlaps with the
+//! template in the transaction log, which consists of “limited secure reading + symbolic link gate
+//! + `0o600` temporary storage + `sync_all` + CAS submission + unknown result read-back”. A single
+//!   definition ensures consistency in crash handling and error classification.
 //!
 //! @author kongweiguang
 
@@ -19,7 +20,7 @@ use crate::storage::{
     AtomicCommitError, CommitMode, commit_staged_file, commit_staged_file_with_replace_retry,
 };
 
-/// 计算原始字节的 SHA-256 十六进制 revision；用于保留注释和未知字段的精确字节 CAS。
+/// Calculate the SHA-256 hexadecimal representation of the original bytes; this value is used to retain the exact number of bytes for comments and unknown fields.
 ///
 /// @author kongweiguang
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -27,14 +28,14 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// 由文件内容字节构造 `ConfigRevision`，避免重新序列化 TOML 导致误判并发冲突。
+/// Construct `ConfigRevision` based on the byte content of the file, to avoid misjudgments and concurrency issues caused by re-serializing the TOML format.
 ///
 /// @author kongweiguang
 pub(crate) fn revision_for_bytes(bytes: &[u8]) -> ConfigRevision {
     ConfigRevision::from_sha256(sha256_hex(bytes))
 }
 
-/// 仅识别最终路径段上的符号链接，保留父目录链接在现有工作区中的兼容读取/写入语义。
+/// Only symbolic links on the final path segments are identified, while parent directory links remain compatible with existing workspace read/write semantics.
 ///
 /// @author kongweiguang
 pub(crate) fn final_path_is_symlink(path: &Path) -> io::Result<bool> {
@@ -45,7 +46,7 @@ pub(crate) fn final_path_is_symlink(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// 按现有配置路径语义读取普通文件（跟随最终链接），`max_bytes` 为 `Some` 时在打开和读取两阶段限量。
+/// Read ordinary files according to the current configuration path (following the final link). There is a limit on both opening and reading operations when `max_bytes` is replaced by `Some`.
 ///
 /// @author kongweiguang
 pub(crate) fn read_regular_file_bytes(
@@ -100,22 +101,23 @@ pub(crate) fn read_regular_file_bytes(
     }
 }
 
-/// 原子提交策略：控制是否启用 Windows 1175 窄重试、提交前权限收敛及未知结果回读确认。
+/// Atomic commit strategy: Controls whether to enable Windows 1175 narrow retries, pre-commit permission convergence, and read-back confirmation for unknown results.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy)]
 pub(crate) struct AtomicWriteOptions {
-    /// 启用 `ReplaceFileW` 1175 的单次窄重试（仍要求重新通过 CAS 闭包）。
+    /// Enable the single narrow retry mechanism for `ReplaceFileW` 1175 cases (still requires passing the CAS closure again).
     pub(crate) replace_retry: bool,
-    /// `CommitUnknown` 时立即只读回读目标字节确认是否已完整落盘；
-    /// 对配置编辑器等需要保留 `.tmp` 供人工核对的写入应设为 `false`。
+    /// When `CommitUnknown`, immediately read-back the target bytes to confirm whether they have
+    /// been persisted to disk completely. For writes that require manual verification, such as
+    /// configuration editors, it should be set to `false`.
     pub(crate) verify_unknown_by_readback: bool,
-    /// 在暂存和（确定成功时）目标文件上应用 Unix `0o600` 所有者权限。
+    /// Save the file in a temporary location, and apply the Unix `0o600` owner permissions to the target file (when the operation is successful).
     pub(crate) owner_only_permissions: bool,
 }
 
 impl Default for AtomicWriteOptions {
-    /// 默认配置保留 `.tmp` 供未知提交回读核对，不自动重放也不静默吞错。
+    /// The default configuration retains `.tmp` for read-back verification of unknown submissions. No automatic replay or silent acceptance of errors is performed.
     fn default() -> Self {
         Self {
             replace_retry: false,
@@ -125,12 +127,12 @@ impl Default for AtomicWriteOptions {
     }
 }
 
-/// 在目标同目录创建唯一 staging 文件、刷盘、执行调用方暂存后钩子与 CAS/备份门禁并原子提交。
+/// Create a unique staging file in the same directory as the target, flush the disk, execute the hook after the caller’s temporary storage, and then perform an atomic commit using CAS/backup gate.
 ///
-/// - `on_staged` 在暂存文件写完刷盘后、提交前执行（例如施加 Windows SID DACL 权限）；
-/// - 确定未提交时自动清理 staging 文件；
-/// - `CommitUnknown` 且未确认回读一致时保留 staging 文件（若仍存在），供恢复流程核对。
-/// - 所有错误上下文均使用 `&'static str`，遵循 `AppError` 禁止动态拼接敏感路径/内容的契约。
+/// - `on_staged` is executed after the temporary file is saved and before submission (for example, to apply Windows SID DACL permissions).
+/// - It is ensured that staging files will be automatically cleaned up when no submission has been made.
+/// - If `CommitUnknown` and the read-back is not confirmed to be consistent, the staging file will be retained (if it still exists) for verification during the recovery process.
+/// - All error contexts use `&'static str`, following the contract that prohibits dynamic concatenation of sensitive paths/content.
 ///
 /// @author kongweiguang
 pub(crate) fn atomic_write_bytes_with_hook<F, H>(
@@ -214,7 +216,7 @@ where
     write_result
 }
 
-/// 在目标同目录创建唯一 staging 文件、刷盘、执行调用方 CAS/备份门禁并原子提交。
+/// Create a unique staging file in the same directory as the target, flush the disk, execute the caller’s CAS/backup gate, and perform atomic submission.
 ///
 /// @author kongweiguang
 pub(crate) fn atomic_write_bytes<F>(
@@ -230,7 +232,7 @@ where
     atomic_write_bytes_with_hook(destination, bytes, options, |_| {}, before_commit, label)
 }
 
-/// 在已确定文件存在/缺失且无符号链接的前提下执行简单原子写入，适用于 sync 元数据/凭据文件。
+/// Perform a simple atomic write when it is confirmed that the file exists/does not exist, and there are no symbolic links involved. This operation is suitable for syncing metadata/supporting credential files.
 ///
 /// @author kongweiguang
 pub(crate) fn atomic_write_simple(
@@ -261,7 +263,7 @@ pub(crate) fn atomic_write_simple(
     )
 }
 
-/// 在 staging 文件写入完整字节并执行 `sync_all`；Unix 默认以 `0o600` 创建。
+/// The staging files are written with complete bytes, and `sync_all` is executed; in Unix systems, creation is performed using `0o600` by default.
 fn create_and_sync_staging(
     temp_path: &Path,
     bytes: &[u8],
@@ -298,7 +300,7 @@ fn create_and_sync_staging(
     Ok(())
 }
 
-/// Unix 上收敛目标文件权限到所有者可读写；Windows 依赖目标 ACL 与父目录权限。
+/// On Unix systems, the permissions of target files are set to allow the owner to read and write them. In Windows, however, the ACL of the target file depends on the permissions of the parent directory.
 fn apply_owner_only_if_unix(path: &Path) {
     #[cfg(unix)]
     {
@@ -311,22 +313,22 @@ fn apply_owner_only_if_unix(path: &Path) {
     }
 }
 
-/// 带 revision 的已解码文档快照；保留原始字节哈希供并发编辑做精确 CAS。
+/// A decoded document snapshot with a revision number; the original byte hash is retained for precise CAS operations during concurrent editing.
 #[derive(Clone, Debug)]
 pub(crate) struct VersionedDocument<T> {
     pub(crate) value: T,
     pub(crate) revision: ConfigRevision,
 }
 
-/// `VersionedTomlStore<T>` 使用的编解码与校验策略。
+/// The encoding/decoding and verification strategies used by `VersionedTomlStore<T>`.
 pub(crate) trait TomlDocumentCodec<T> {
-    /// 读取并校验原始 TOML 文本，返回领域/DTO 值。
+    /// Read and verify the original TOML text, then return the domain/DTO values.
     fn decode(&self, relative: &Path, source: &str) -> AppResult<T>;
-    /// 将新值编码为 TOML 文本；传入现有原文便于实现保留未知字段与注释的 patch。
+    /// Encode the new values as TOML text. Passing in the existing text allows for maintaining unknown fields and comments during the processing.
     fn encode(&self, relative: &Path, existing: Option<&str>, value: &T) -> AppResult<String>;
 }
 
-/// 面向任意 TOML 文档类型的泛型原子存储；统一处理 revision CAS、可选备份与未知结果回读。
+/// A generic atomic storage for any type of TOML document; it can uniformly handle revision CAS, optional backups, and read-back of unknown results.
 ///
 /// @author kongweiguang
 pub(crate) struct VersionedTomlStore<T, C> {
@@ -341,7 +343,7 @@ impl<T, C> VersionedTomlStore<T, C>
 where
     C: TomlDocumentCodec<T>,
 {
-    /// 绑定数据根目录与文档编解码器；调用方应在共享 `StorageCoordinator` 锁内调用读写方法。
+    /// The data root directory is bound to the document codec. The caller should invoke the read/write methods within the shared `StorageCoordinator` lock.
     pub(crate) fn new(
         root: impl Into<PathBuf>,
         codec: C,
@@ -357,7 +359,7 @@ where
         }
     }
 
-    /// 读取并解码单份相对路径文档，缺失返回 `Ok(None)`，损坏或非法 UTF-8 显式报错。
+    /// Reading and decoding a single relative path document. If the document is missing, `Ok(None)` will be returned. If the document is damaged or contains incorrect UTF-8 characters, an error message will be displayed.
     pub(crate) fn load(&self, relative: &Path) -> AppResult<Option<VersionedDocument<T>>> {
         let path = self.root.join(relative);
         let Some(bytes) = read_regular_file_bytes(&path, None, true)
@@ -372,10 +374,12 @@ where
         Ok(Some(VersionedDocument { value, revision }))
     }
 
-    /// 按精确 revision CAS 原子保存文档；写入前先复核目标非符号链接与磁盘原文 revision。
+    /// Save the document using the exact revision ID as the CAS value. Before writing, ensure that the target file is not a symbolic link, and that it matches the original revision on the disk.
     ///
-    /// 返回的新 `ConfigRevision` 绑定实际落盘字节；若平台提交返回 `OutcomeUnknown`，
-    /// 会按 `AtomicWriteOptions` 选择立即回读确认或保留 `.tmp` 供上层核对。
+    /// The returned new `ConfigRevision` is bound to the actual bytes persisted to disk. If the
+    /// platform returns `OutcomeUnknown`, it will be decided according to `AtomicWriteOptions`
+    /// whether to immediately read-back for confirmation or to retain `.tmp` for further
+    /// verification by higher-level parties.
     pub(crate) fn save(
         &self,
         relative: &Path,
@@ -407,7 +411,7 @@ where
         let next_source = self
             .codec
             .encode(relative, existing_source.as_deref(), value)?;
-        // 写入前再以同一 decoder 复核编码结果，防止 encode 生成不符合 schema 的文档。
+        // Please recheck the encoding results using the same decoder before writing the data. This helps ensure that the encoded document adheres to the specified schema.
         let _ = self.codec.decode(relative, &next_source)?;
         atomic_write_bytes(
             &path,

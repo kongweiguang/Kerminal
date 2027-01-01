@@ -1,4 +1,4 @@
-//! Docker 与 Podman 交互终端的 SessionTransport 适配。
+//! Support for handling SessionTransport interactions between Docker and Podman.
 //!
 //! @author kongweiguang
 
@@ -25,14 +25,14 @@ use crate::{connections::attach_owned_ssh_lease, local_pty::LocalPtySessionTrans
 
 const LEASE_CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 容器 SSH PTY 创建失败后交由 SessionManager 重试关闭的独立 lease。
+/// If the creation of the container with SSH/PTY method fails, the System will send the task to SessionManager for retrying the closure of the allocated lease.
 struct ContainerLeaseCleanupOwner {
     lease: RemoteConnectionLease,
 }
 
 #[async_trait]
 impl SessionOpenCleanupOwner for ContainerLeaseCleanupOwner {
-    /// 超时不会丢弃连接句柄，SessionManager 可在统一 shutdown deadline 前继续清理。
+    /// The timeout will not discard the connection handle. The SessionManager can continue to clean up before the unified shutdown deadline.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -42,14 +42,14 @@ impl SessionOpenCleanupOwner for ContainerLeaseCleanupOwner {
     }
 }
 
-/// 把容器目标路由到本地 PTY 或 SSH PTY，不另建终端 registry。
+/// Route the container to a local PTY or SSH PTY, without needing to create a separate terminal registry.
 pub struct ContainerSessionTransportFactory {
     local: LocalPtySessionTransportFactory,
     connections: Arc<dyn RemoteConnectionService>,
 }
 
 impl ContainerSessionTransportFactory {
-    /// 注入共用 SSH service；本地目标通过无状态 PTY provider 启动容器 CLI。
+    /// The process involves injecting the shared SSH service into the system. The local target initiates container operations via a stateless PTY provider.
     pub fn new(connections: Arc<dyn RemoteConnectionService>) -> Self {
         Self {
             local: LocalPtySessionTransportFactory::new(),
@@ -60,7 +60,7 @@ impl ContainerSessionTransportFactory {
 
 #[async_trait]
 impl SessionTransportFactory for ContainerSessionTransportFactory {
-    /// 仅接受 ContainerSessionTarget；失败的 SSH lease 作为 cleanup owner 交给 SessionManager。
+    /// Only ContainerSessionTarget is accepted as the target. Any failed SSH leases will be handed over to SessionManager for processing.
     ///
     /// @author kongweiguang
     async fn open(
@@ -93,7 +93,7 @@ impl SessionTransportFactory for ContainerSessionTransportFactory {
 }
 
 impl ContainerSessionTransportFactory {
-    /// 每次远端 attach 持有独立 lease；失败时关闭该 lease 并保留两侧错误。
+    /// Each remote connection involves a separate lease. If the connection fails, that lease will be terminated, but any error messages will still be retained.
     ///
     /// @author kongweiguang
     async fn open_remote(
@@ -147,7 +147,7 @@ impl ContainerSessionTransportFactory {
     }
 }
 
-/// 固定容器标识和命令约束，避免 CLI 把用户值解释成选项或空命令。
+/// Fixed the container identification and command constraints, to prevent the CLI from interpreting user inputs as options or empty commands.
 fn validate_container_target(target: &ContainerSessionTarget) -> AppResult<()> {
     let mut chars = target.container_id.chars();
     if !chars
@@ -170,7 +170,7 @@ fn validate_container_target(target: &ContainerSessionTarget) -> AppResult<()> {
     Ok(())
 }
 
-/// 返回固定 runtime executable；用户输入只进入后续独立 argv 元素。
+/// Returns a fixed-size runtime executable; user inputs are only passed as separate arguments in the subsequent argv elements.
 fn runtime_program(runtime: ContainerRuntime) -> &'static str {
     match runtime {
         ContainerRuntime::Docker => "docker",
@@ -178,7 +178,7 @@ fn runtime_program(runtime: ContainerRuntime) -> &'static str {
     }
 }
 
-/// 构造 `exec -it` argv；命令项不拼接成 shell 文本。
+/// Construct `exec -it` argv; the command items are not concatenated into a single shell-text.
 fn runtime_arguments(target: &ContainerSessionTarget) -> Vec<OsString> {
     let mut arguments = vec![
         OsString::from("exec"),
@@ -190,7 +190,7 @@ fn runtime_arguments(target: &ContainerSessionTarget) -> Vec<OsString> {
     arguments
 }
 
-/// 首次清理失败时保留 lease owner，避免把活动 SSH peer 仅塞进错误链后丢弃。
+/// If the cleanup fails for the first time, the lease owner should be retained, to avoid discarding the active SSH peer just because it’s part of the error chain.
 ///
 /// @author kongweiguang
 async fn close_failed_lease(

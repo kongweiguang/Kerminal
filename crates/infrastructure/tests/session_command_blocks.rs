@@ -1,4 +1,4 @@
-//! 通过生产 SessionManager reader/writer 路径核对命令块证据、重连和有界保留。
+//! By using the production SessionManager reader/writer path to verify command blocks, reconnecting, and using bounded retention.
 //!
 //! @author kongweiguang
 
@@ -43,7 +43,7 @@ struct CommandBlockFactory {
 }
 
 impl CommandBlockFactory {
-    /// 门控首次 flush 并共享 peer close 信号，以分别复现 ACK 竞态和真实 reader EOF 收尾。
+    /// Perform the first flush of the gate and share the peer close signal, to simulate the race condition of ACK and the actual reader EOF situation respectively.
     ///
     /// @author kongweiguang
     fn new(gate_first_flush: bool) -> Self {
@@ -61,7 +61,7 @@ impl CommandBlockFactory {
         }
     }
 
-    /// 释放被测试门控的 flush；生产 writer ACK 仍由其完整 write+flush 路径决定。
+    /// Release the gated state of the tested component; the generation of writer acknowledgments is still determined by the complete write+flush process.
     ///
     /// @author kongweiguang
     async fn release_first_flush(&self, success: bool) {
@@ -73,7 +73,7 @@ impl CommandBlockFactory {
 
 #[async_trait]
 impl SessionTransportFactory for CommandBlockFactory {
-    /// 使用真实 SessionManager reader 与可控 duplex PTY，关闭信号可让 peer 写半部产生 EOF。
+    /// Use a real SessionManager reader and a controllable duplex PTT device. Turning off the signal allows the peer to send a half-byte to indicate the end of transmission.
     ///
     /// @author kongweiguang
     async fn open(
@@ -112,7 +112,7 @@ struct FlushGateWriter {
 }
 
 impl AsyncWrite for FlushGateWriter {
-    /// 先把输入字节送入 duplex，保留只有 flush 完成后才产生写入 ACK 的真实次序。
+    /// First, send the input bytes to the duplex device. Keep the order of sending the bytes intact, with only after the flush operation is complete that a write ACK will be generated.
     ///
     /// @author kongweiguang
     fn poll_write(
@@ -123,7 +123,7 @@ impl AsyncWrite for FlushGateWriter {
         self.get_mut().inner.as_mut().poll_write(context, bytes)
     }
 
-    /// 在底层 flush 后额外等待测试许可，以确定性覆盖 reader 先观察到 OSC C 的窗口。
+    /// After flushing at the underlying level, additional waiting is required to obtain test permissions, afin to ensure that the OSC C window is fully covered by the tests.
     ///
     /// @author kongweiguang
     fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -148,7 +148,7 @@ impl AsyncWrite for FlushGateWriter {
         }
     }
 
-    /// 关闭时仍走底层 writer；测试只门控命令提交 flush，不改变 transport cleanup 语义。
+    /// Even when the system is shut down, the underlying writer continues to operate. The testing only involves controlling the command for flushing data, without altering the semantics of transport cleanup processes.
     ///
     /// @author kongweiguang
     fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -162,14 +162,14 @@ struct CommandBlockControl {
 
 #[async_trait]
 impl SessionTransportControl for CommandBlockControl {
-    /// 测试控制端不调整外部资源，避免把命令块断言与平台 resize 混在一起。
+    /// The test control end should not adjust external resources, to avoid mixing command blocks assertions with platform resizing.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: kerminal_domain::sessions::TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 通知 fake peer 关闭写半部，使 reader 按真实 transport EOF 路径完成回收。
+    /// Notify the fake peer to disable the write half, allowing the reader to complete the reclaim process by following the actual transport EOF path.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -177,7 +177,7 @@ impl SessionTransportControl for CommandBlockControl {
         Ok(())
     }
 
-    /// session 退出状态不作为 OSC 133 命令退出码的替代证据。
+    /// The session exit status is not considered a valid alternative to the OSC 133 command exit code.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -189,7 +189,7 @@ impl SessionTransportControl for CommandBlockControl {
     }
 }
 
-/// 构造经过 production SessionManager attach 的可见 UI 会话。
+/// Construct a visible UI session that is managed by the production SessionManager.
 ///
 /// @author kongweiguang
 async fn create_session(
@@ -205,7 +205,7 @@ async fn create_session(
     .await
 }
 
-/// 使用生产 SessionManager 创建指定 owner 的隔离 PTY，以验证 Agent writer 最终 CAS。
+/// Use the production SessionManager to create an isolated PTY for the specified owner, thereby verifying the effectiveness of the Agent writer in handling CAS requests.
 ///
 /// @author kongweiguang
 async fn create_session_with_owner(
@@ -236,7 +236,7 @@ async fn create_session_with_owner(
     (manager, factory, info.session_id)
 }
 
-/// 等待真实 OSC A/B prompt，调用方不以创建 session 当作 shell ready 的证据。
+/// Wait for the actual OSC A/B prompt. The caller does not consider creating a session as evidence that the shell is ready.
 ///
 /// @author kongweiguang
 async fn wait_for_prompt(
@@ -261,7 +261,7 @@ async fn wait_for_prompt(
     .expect("OSC prompt markers become visible")
 }
 
-/// 按唯一 SessionId 查询权威快照，循环等待只读条件而不依赖 watch 合并事件数。
+/// Query authoritative snapshots based on a unique SessionId. Wait in a loop until the read-only condition is met, without relying on the number of watch merge events.
 ///
 /// @author kongweiguang
 async fn wait_for_snapshot(
@@ -285,14 +285,14 @@ async fn wait_for_snapshot(
     .expect("expected command block state becomes visible")
 }
 
-/// 发送真实 OSC 133 prompt/command 标记，避免在测试中直接调用私有状态机。
+/// Send the actual OSC 133 prompt/command markers. Avoid calling the private state machine directly during testing.
 ///
 /// @author kongweiguang
 async fn send_markers(output: &mut DuplexStream, markers: &[u8]) {
     output.write_all(markers).await.expect("write OSC markers");
 }
 
-/// 从同一份 prompt context 生成一次 UI command submission，确保输入版本与正文投影一致。
+/// Generate the UI command submission from the same prompt context. Ensure that the input version is consistent with the text displayed in the interface.
 ///
 /// @author kongweiguang
 fn submission(
@@ -317,7 +317,7 @@ fn submission(
     }
 }
 
-/// 可信 UI 文本只在 writer flush ACK 后与真实 OSC C 关联，并由真实 D 结束命令块。
+/// The trusted UI text is only associated with the actual OSC C after the writer has sent its flush ACK message. The command block ends at the actual D command.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -371,7 +371,7 @@ async fn trusted_submission_tracks_real_command_start_and_finish() {
     manager.close_all().await.expect("close test session");
 }
 
-/// 仅在终端启用 focus reporting 时发送协议字节，且不使已 ACK 的命令正文投影失效。
+/// Only send protocol bytes when focus reporting is enabled at the terminal. Additionally, do not invalidate the projection of already acknowledged command payloads.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -482,8 +482,10 @@ async fn focus_report_writes_protocol_without_mutating_command_projection() {
     manager.close_all().await.expect("close test session");
 }
 
-/// 受管命令持有 input gate 时丢弃瞬态焦点报告，避免焦点变化中断原命令或改写候选代次。
-/// 完整消费生产编码器包装后的单行命令，不能把裸命令长度或 UI 正文捕获规则套到受管执行路径。
+/// When a managed command holds an input gate, it discards transient focus reports to prevent
+/// changes in focus from interrupting the original command or rewriting the candidate generation.
+/// The complete single-line command after being packaged by the production encoder cannot apply the
+/// rules for capturing the length of the raw command or UI text to the managed execution path.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -615,7 +617,7 @@ async fn focus_report_does_not_interrupt_managed_command_while_input_gate_is_bus
     manager.close_all().await.expect("close test session");
 }
 
-/// 过期 prompt epoch 仍可保留终端输入语义，但 writer gate 必须拒绝把旧投影认作命令正文。
+/// The expired “prompt epoch” can still retain the semantics of terminal inputs. However, the “writer gate” must refuse to recognize old projections as valid command lines.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -661,7 +663,7 @@ async fn command_submission_receipt_rejects_stale_prompt_epoch() {
     manager.close_all().await.expect("close test session");
 }
 
-/// 输出正文只来自同一引擎的 OSC C..D 转录，查询裁剪 UTF-8 且 Debug 不暴露输出内容。
+/// The output text is derived from the OSC C..D transcription by the same engine. The clip includes UTF-8 encoding, and the debug mode does not disclose the output content.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -729,7 +731,7 @@ async fn command_block_output_uses_bounded_osc_capture() {
     manager.close_all().await.expect("close test session");
 }
 
-/// 多行 Agent preview 只有在目标 PTY 声明 bracketed paste 后才以一个粘贴帧加单次 Enter 写入。
+/// Multiple lines of Agent Preview can only be entered by pasting frames together and pressing the Enter key once. This is only possible after the target PTY declaration is enclosed in brackets.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -832,7 +834,7 @@ async fn agent_submission_checks_owner_generation_and_multiline_paste_mode() {
     manager.close_all().await.expect("close test session");
 }
 
-/// writer 已收正文但取消发生在 flush 前时报告未知结果，禁止把 Agent 粘贴误报为 ACK。
+/// The writer has received the text, but the cancel operation occurred before flushing. The result is unknown. It is prohibited to mistakenly report the Agent as an ACK.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -885,7 +887,7 @@ async fn cancelled_agent_submission_after_write_is_outcome_unknown() {
     manager.close_all().await.expect("close test session");
 }
 
-/// 未跟踪输入与敏感候选仍把 Enter 交给 PTY，但快照正文明确未知且不泄露候选。
+/// The input and sensitive candidates have not been tracked. Enter is still sent to PTY, but the content of the snapshot is clearly unknown, and the candidates are not disclosed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -961,7 +963,7 @@ async fn unsafe_or_untracked_text_never_suppresses_enter_or_enters_snapshot() {
     manager.close_all().await.expect("close test session");
 }
 
-/// 在 OSC C 早于 flush ACK 时先发布未知正文，ACK 到达后只更新原块而不创建重复记录。
+/// When OSC C occurs before flush ACK, the unknown payload is published first. Once ACK is received, only the original block is updated, without creating duplicate records.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1046,7 +1048,7 @@ async fn command_text_waits_for_full_writer_ack_even_when_osc_c_arrives_first() 
     manager.close_all().await.expect("close test session");
 }
 
-/// 无可信命令候选的普通 UI 输入仍由 shell 边界取消，部分写入结果保持未知。
+/// The ordinary UI input without a credible command candidate is still canceled by the shell boundary, and some of the written results remain unknown.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1093,7 +1095,7 @@ async fn ordinary_ui_input_is_still_cancelled_by_shell_marker() {
     manager.close_all().await.expect("close test session");
 }
 
-/// 快速命令的 C/D/A/B 可先于 flush ACK，迟到 ACK 只确认旧块正文而不覆盖新 prompt。
+/// For fast commands, C/D/A/B can be issued before the flush ACK. Late ACKs only confirm the content of the old blocks, without overwriting the new prompts.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1191,7 +1193,7 @@ async fn fast_command_markers_before_flush_ack_keep_finished_block() {
     manager.close_all().await.expect("close test session");
 }
 
-/// 快速命令已完成后，writer flush 失败仍保留未知正文且不污染新 prompt。
+/// After the fast command is completed, the writer flush operation fails. As a result, the unknown text remains intact, and no new prompts are corrupted.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1262,7 +1264,7 @@ async fn writer_flush_failure_after_fast_command_keeps_body_unknown() {
     manager.close_all().await.expect("close test session");
 }
 
-/// 会话关闭撤销未 ACK 的正文，并在 control 发出关闭信号后关闭 peer 写半部以释放 reader。
+/// The session closes the unacknowledged text and turns off the peer write half to release the reader after the control sends a close signal.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1334,7 +1336,7 @@ async fn closing_session_keeps_unacknowledged_command_unknown() {
     assert_eq!(error.public_code().as_str(), "outcome_unknown");
 }
 
-/// 断连把 Running 关闭为 Unknown，重连推进 generation 并保留旧快照而不伪造完成。
+/// When the connection is disconnected, set the status of “Running” to “Unknown”. Upon reconnection, proceed with the generation process and keep the old snapshot intact, without attempting to falsify the completion status.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1467,7 +1469,7 @@ async fn disconnect_and_reconnect_close_running_block_as_unknown() {
         .expect("close reconnected session");
 }
 
-/// 每条 session 只保留最新 128 个由真实 OSC C 观察到的块，并维持单调 ordinal。
+/// Each session only retains the latest 128 blocks observed by the real OSC C, while maintaining a monotonic ordinal.
 ///
 /// @author kongweiguang
 #[tokio::test]

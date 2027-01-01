@@ -1,10 +1,10 @@
-//! storage owner PID 探测的私有平台语义测试。
+//! Private platform-semantics tests for storage owner PID probing.
 //!
 //! @author kongweiguang
 
 use super::{TargetPidStatus, probe_target_pid};
 
-/// 当前进程可被内核探测到，确认成功路径不会误判为缺失。
+/// The current process must be probeable by the kernel, confirming the success path never misjudges it as missing.
 #[cfg(any(windows, unix))]
 #[test]
 fn target_pid_probe_recognizes_current_process() {
@@ -15,7 +15,7 @@ fn target_pid_probe_recognizes_current_process() {
 }
 
 #[cfg(unix)]
-/// 只有 ESRCH 证明不存在；权限拒绝、信号中断和无 errno 都保持未知。
+/// Only ESRCH proves nonexistence; permission denied, signal interruption, and missing errno all stay unknown.
 #[test]
 fn unix_probe_error_classification_is_conservative() {
     use super::classify_unix_kill_error;
@@ -36,21 +36,21 @@ fn unix_probe_error_classification_is_conservative() {
 }
 
 #[cfg(unix)]
-/// 无法安全转换为 pid_t 的 metadata 不能成为删除旧 owner 的证据。
+/// Metadata that cannot be safely converted to pid_t must not serve as evidence for removing a stale owner.
 #[test]
 fn unix_probe_keeps_out_of_range_pid_unknown() {
     assert_eq!(probe_target_pid(u32::MAX), TargetPidStatus::Unknown);
 }
 
 #[cfg(unix)]
-/// 内核明确报告不存在时才允许三态探测给出 Missing。
+/// The three-state probe may only report Missing when the kernel explicitly reports nonexistence.
 #[test]
 fn unix_probe_recognizes_an_unused_pid() {
     assert_eq!(probe_target_pid(i32::MAX as u32), TargetPidStatus::Missing);
 }
 
 #[cfg(windows)]
-/// OpenProcess 的明确无效 PID 错误可回收，访问拒绝和其它错误不能回收。
+/// The explicit invalid-PID error from OpenProcess is recyclable; access denied and other errors are not.
 #[test]
 fn windows_probe_error_classification_is_conservative() {
     use super::classify_windows_open_process_error;
@@ -71,7 +71,7 @@ fn windows_probe_error_classification_is_conservative() {
 }
 
 #[cfg(windows)]
-/// OpenProcess 对不存在的高位 PID 给出无效参数，证明 Windows 缺失分支可运行。
+/// OpenProcess returns invalid parameter for a nonexistent high PID, proving the Windows missing branch is exercisable.
 #[test]
 fn windows_probe_recognizes_an_unused_pid() {
     assert_eq!(probe_target_pid(u32::MAX), TargetPidStatus::Missing);

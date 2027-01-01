@@ -1,4 +1,4 @@
-//! 固定端口与动态端口在 RFC 4254 / russh 回执边界的内部回归。
+//! Internal regression of fixed and dynamic ports at the RFC 4254 / russh receipt boundary.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use super::{
 use kerminal_application::PublicErrorCode;
 use tokio::sync::mpsc;
 
-/// 固定端口成功回执没有端口字段时必须回落到原请求值。
+/// A fixed-port success receipt without a port field must fall back to the originally requested value.
 ///
 /// @author kongweiguang
 #[test]
@@ -20,7 +20,7 @@ fn fixed_port_accepts_empty_or_matching_server_reply() {
     );
 }
 
-/// 动态请求必须采用服务器分配值，并拒绝零端口或超出 TCP 端口范围的答复。
+/// Dynamic requests must adopt the server-assigned value and reject zero ports or answers outside the TCP port range.
 ///
 /// @author kongweiguang
 #[test]
@@ -30,7 +30,7 @@ fn dynamic_port_requires_valid_server_assignment() {
     assert!(effective_remote_forward_port(0, 65_536).is_err());
 }
 
-/// 固定请求收到其它非零端口时必须失败，避免把 listener 错绑到另一个目标。
+/// Fixed requests receiving any other non-zero port must fail, so a listener is never mis-bound to another target.
 ///
 /// @author kongweiguang
 #[test]
@@ -38,7 +38,7 @@ fn fixed_port_rejects_mismatching_server_assignment() {
     assert!(effective_remote_forward_port(22_222, 22_223).is_err());
 }
 
-/// 清理 pending 请求不动 fixed listener；关闭 fixed listener 的墓碑只屏蔽同端口兜底。
+/// Cleaning pending requests never touches fixed listeners; a closed fixed listener's tombstone only masks same-port fallback.
 ///
 /// @author kongweiguang
 #[test]
@@ -61,7 +61,7 @@ fn retired_fixed_port_blocks_pending_fallback_without_clearing_it() {
     assert!(router.sender(22_223).is_some()); // Other unknown ports still cover dynamic promote race.
 }
 
-/// 未知固定申请必须屏蔽旧端口，直到收到取消确认后才允许安全复用。
+/// Unknown fixed requests must mask the old port until the cancel is confirmed, after which safe reuse is allowed.
 ///
 /// @author kongweiguang
 #[test]
@@ -77,14 +77,14 @@ fn unknown_fixed_request_stays_retired_until_cancel_ack() {
     let (retry_sender, _retry_receiver) = mpsc::channel::<russh::Channel<super::Msg>>(1);
     assert!(router.register(22_222, retry_sender).is_err());
 
-    // 该调用代表同一 peer 已处理成功 cancel ACK；ACK 前不得提前做这一步。
+    // This call represents the same peer having processed the successful cancel ACK; it must not happen before the ACK.
     router.confirm_cancel(22_222);
     let (reused_sender, _reused_receiver) = mpsc::channel::<russh::Channel<super::Msg>>(1);
     router.register(22_222, reused_sender).unwrap();
     assert!(router.sender(22_222).is_some());
 }
 
-/// 动态未知结果阻止新 pending 重试，但保留精确路由；只有 peer 清理才能解除阻塞。
+/// Unknown dynamic results block new pending retries while keeping exact routes; only peer teardown lifts the block.
 ///
 /// @author kongweiguang
 #[test]
@@ -127,7 +127,7 @@ fn unknown_dynamic_request_blocks_retry_until_peer_clear() {
     assert!(router.sender(22_225).is_some());
 }
 
-/// RequestDenied 也可能来自畸形成功回执，只有本地未能入队可作为确定失败处理。
+/// RequestDenied may also come from a malformed success receipt; only a locally unqueued request counts as definitive failure.
 ///
 /// @author kongweiguang
 #[test]
@@ -146,7 +146,7 @@ fn only_unqueued_remote_forward_request_is_definitive() {
     ));
 }
 
-/// 只有成功 cancel ACK 才释放墓碑；此前 fixed 与 dynamic 都不能抢占该端口。
+/// Only a successful cancel ACK releases the tombstone; before that neither fixed nor dynamic requests may seize the port.
 ///
 /// @author kongweiguang
 #[test]
@@ -170,7 +170,7 @@ fn retired_port_can_be_reused_after_confirmed_cancel() {
     assert!(router.sender(22_222).is_some());
 }
 
-/// 退休端口只接受有效的非零 u16 值，避免无限制扩大墓碑命名空间。
+/// Retired ports only accept valid non-zero u16 values, keeping the tombstone namespace from growing unboundedly.
 ///
 /// @author kongweiguang
 #[test]
@@ -183,7 +183,7 @@ fn retired_port_rejects_values_outside_tcp_port_domain() {
     assert!(router.sender(65_536).is_none());
 }
 
-/// peer teardown 清空路由和墓碑，释放该 SSH 连接独占的有限端口状态。
+/// Peer teardown clears routes and tombstones, releasing the bounded port state owned by this SSH connection.
 ///
 /// @author kongweiguang
 #[test]

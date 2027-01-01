@@ -1,4 +1,4 @@
-//! 旧 JSON v1 用户片段的专用、可恢复批量导入仓储。
+//! Dedicated, recoverable bulk-import repository for legacy JSON v1 user snippets.
 //!
 //! @author kongweiguang
 
@@ -65,7 +65,7 @@ struct SnippetImportReceiptFile {
     receipt: SnippetImportReceiptDocument,
 }
 
-/// 恢复文件使用独立 DTO，避免 application 回执承担 JSON 存储契约。
+/// Recovery files use a dedicated DTO, so application receipts do not carry the JSON storage contract.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct SnippetImportReceiptDocument {
@@ -74,7 +74,7 @@ struct SnippetImportReceiptDocument {
 }
 
 impl SnippetImportReceiptDocument {
-    /// 将持久化边界数据投影成用例回执，保持领域/API DTO 与存储格式解耦。
+    /// Project persistence-boundary data into use-case receipts, keeping domain/API DTOs decoupled from the storage format.
     fn into_application(self) -> SnippetImportReceipt {
         SnippetImportReceipt {
             batch_id: self.batch_id,
@@ -103,7 +103,7 @@ struct ActiveRecovery {
 }
 
 impl FileCommandCatalogRepository {
-    /// 在共享锁内先读回旧结果，再提交整个新建批次；未知结果绝不自动重放。
+    /// Under the shared lock, first read back prior results, then commit the whole creation batch; unknown results are never replayed automatically.
     pub(super) fn commit_import_batch_sync(
         &self,
         request: SnippetImportBatchRequest,
@@ -198,7 +198,7 @@ impl FileCommandCatalogRepository {
         }))
     }
 
-    /// 查询 durable receipt 或专用 journal；该路径只回读和恢复已知事务，不创建新导入。
+    /// Query the durable receipt or dedicated journal; this path only re-reads and recovers known transactions, never creates new imports.
     pub(super) fn import_batch_status_sync(
         &self,
         batch_id: String,
@@ -222,7 +222,7 @@ impl FileCommandCatalogRepository {
         }
     }
 
-    /// 普通用户目录操作须先持同一 storage lock 调用，避免观察到批量创建的中间态。
+    /// Ordinary user-directory operations must first take the same storage lock, so they never observe intermediate states of bulk creation.
     pub(super) fn ensure_import_journal_resolved(&self) -> AppResult<()> {
         let active = recover_active_journal(self, self.writable)?;
         if active.is_some_and(|active| active.state == SnippetImportBatchState::OutcomeUnknown)
@@ -246,7 +246,7 @@ struct PreparedBatch {
     journal: SnippetImportJournal,
 }
 
-/// 预先计算完整 journal 与 receipt 字节数，确保元数据 cap 在写入任何 staging 前生效。
+/// Precompute full journal and receipt byte sizes, so the metadata cap takes effect before any staging is written.
 fn validate_metadata_budget(journal: &SnippetImportJournal) -> AppResult<()> {
     let journal_bytes = serde_json::to_vec(journal)
         .map_err(|_| AppError::infrastructure("序列化片段导入恢复记录失败"))?;
@@ -260,7 +260,7 @@ fn validate_metadata_budget(journal: &SnippetImportJournal) -> AppResult<()> {
     Ok(())
 }
 
-/// 把 journal 的终态 projection 序列化为独立持久化 DTO，供预算检查和提交共用。
+/// Serialize the journal's terminal projection into a dedicated persistence DTO, shared by the budget check and the commit.
 fn serialize_receipt(journal: &SnippetImportJournal) -> AppResult<Vec<u8>> {
     let receipt = SnippetImportReceiptFile {
         schema_version: JOURNAL_SCHEMA_VERSION,
@@ -273,7 +273,7 @@ fn serialize_receipt(journal: &SnippetImportJournal) -> AppResult<Vec<u8>> {
     serde_json::to_vec(&receipt).map_err(|_| AppError::infrastructure("序列化片段导入回执失败"))
 }
 
-/// 全量预检与序列化完成后才创建 staging，避免后续验证失败遗留半批输入。
+/// Staging is created only after full preflight and serialization, so later validation failures cannot leave half a batch.
 fn prepare_batch(
     repository: &FileCommandCatalogRepository,
     request: &SnippetImportBatchRequest,
@@ -398,7 +398,7 @@ fn validate_request(request: &SnippetImportBatchRequest) -> AppResult<()> {
     Ok(())
 }
 
-/// 批次 ID 仅用于幂等比较，路径一律由其 SHA-256 派生而不拼接用户输入。
+/// The batch ID is used only for idempotency comparison; all paths derive from its SHA-256 instead of concatenating user input.
 fn validate_batch_id(batch_id: &str) -> AppResult<()> {
     if batch_id.is_empty()
         || batch_id.chars().count() > 160
@@ -411,7 +411,7 @@ fn validate_batch_id(batch_id: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 使用结构化 DTO 的稳定字段序列计算请求指纹；有界 writer 防止伪造调用耗尽内存。
+/// Compute the request fingerprint using stable field sequences of structured DTOs; the bounded writer prevents forged callers from exhausting memory.
 fn payload_fingerprint(definitions: &[SnippetDefinition]) -> AppResult<String> {
     let mut writer = BoundedWriter::new(MAX_SNIPPET_TRANSFER_BYTES);
     if serde_json::to_writer(&mut writer, definitions).is_err() {
@@ -435,7 +435,7 @@ impl BoundedWriter {
 }
 
 impl Write for BoundedWriter {
-    /// 仅接受仍处于传输上限内的数据，避免在计算指纹时复制任意大正文。
+    /// Only accept data still within transfer limits, avoiding copying arbitrarily large bodies while computing the fingerprint.
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.bytes.len().saturating_add(bytes.len()) > self.limit {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "limit exceeded"));
@@ -444,13 +444,13 @@ impl Write for BoundedWriter {
         Ok(bytes.len())
     }
 
-    /// 本 writer 将每次序列化片段追加到同一个有界缓冲区。
+    /// This writer appends each serialized fragment into the same bounded buffer.
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
 
-/// 先将完整事务清单原子落盘，再允许任何目标 TOML 出现。
+/// Atomically persist the full transaction manifest before any target TOML may appear.
 fn persist_active_journal(root: &Path, journal: &SnippetImportJournal) -> AppResult<RecordCommit> {
     let bytes = serde_json::to_vec(journal)
         .map_err(|_| AppError::infrastructure("序列化片段导入恢复记录失败"))?;
@@ -461,7 +461,7 @@ fn persist_active_journal(root: &Path, journal: &SnippetImportJournal) -> AppRes
     write_new_record(&path, &bytes, MAX_JOURNAL_BYTES)
 }
 
-/// 已确认所有目标文件后持久化不可变回执，供同批次请求幂等回读。
+/// After all target files are confirmed, persist the immutable receipt for idempotent re-reads of the same batch.
 fn commit_receipt(root: &Path, journal: &SnippetImportJournal) -> AppResult<RecordCommit> {
     let bytes = serialize_receipt(journal)?;
     if bytes.len() as u64 > MAX_RECEIPT_BYTES {
@@ -474,7 +474,7 @@ fn commit_receipt(root: &Path, journal: &SnippetImportJournal) -> AppResult<Reco
     )
 }
 
-/// 恢复元数据使用 CreateNew 提交；未知持久性通过回读精确字节归类。
+/// Recovery metadata is committed with CreateNew; unknown persistence is classified by re-reading exact bytes.
 fn write_new_record(path: &Path, bytes: &[u8], max_bytes: u64) -> AppResult<RecordCommit> {
     let parent = path
         .parent()
@@ -514,7 +514,7 @@ fn write_new_record(path: &Path, bytes: &[u8], max_bytes: u64) -> AppResult<Reco
     }
 }
 
-/// 缺 marker 表示无事务；损坏或未来格式 marker 保留并作为未知状态阻断目录写入。
+/// A missing marker means no transaction; corrupt or future-format markers are preserved and block directory writes as unknown state.
 fn recover_active_journal(
     repository: &FileCommandCatalogRepository,
     allow_recovery_writes: bool,
@@ -551,7 +551,7 @@ fn recover_active_journal(
     }))
 }
 
-/// 检查 active marker 是否仍在，确保已知终态但清理未完成时也阻断后续写入。
+/// Check whether the active marker is still present, ensuring writes stay blocked when the terminal state is known but cleanup is unfinished.
 fn active_journal_exists(root: &Path) -> AppResult<bool> {
     if !existing_transaction_directory(root, &[])? {
         return Ok(false);
@@ -563,7 +563,7 @@ fn active_journal_exists(root: &Path) -> AppResult<bool> {
     }
 }
 
-/// 根据目标和 staging 的逐项哈希区分已提交、未提交及无法证明的混合状态。
+/// Distinguish committed, uncommitted and unprovable mixed states via per-item hashes of targets and staging.
 fn recover_journal(
     repository: &FileCommandCatalogRepository,
     journal: &SnippetImportJournal,
@@ -651,7 +651,7 @@ fn recover_journal(
     Ok(SnippetImportBatchState::OutcomeUnknown)
 }
 
-/// 校验 journal 中全部受路径影响字段，防止恢复记录构造任意文件路径。
+/// Validate every path-affecting field in the journal, preventing recovery records from constructing arbitrary file paths.
 fn valid_journal(
     repository: &FileCommandCatalogRepository,
     journal: &SnippetImportJournal,
@@ -682,7 +682,7 @@ fn valid_journal(
     true
 }
 
-/// 回执目录缺失等价于尚未提交；不安全目录和损坏记录不会被当成空状态覆盖。
+/// A missing receipt directory is equivalent to not-yet-committed; unsafe directories and corrupt records are never treated as empty state to overwrite.
 fn read_receipt(root: &Path, batch_id: &str) -> AppResult<StoredRecord<SnippetImportReceiptFile>> {
     if !existing_transaction_directory(root, &[RECEIPTS_DIRECTORY])? {
         return Ok(StoredRecord::Missing);
@@ -711,7 +711,7 @@ fn read_receipt(root: &Path, batch_id: &str) -> AppResult<StoredRecord<SnippetIm
     })
 }
 
-/// 相同批次只允许相同 payload 重放，payload 不同作为明确冲突拒绝。
+/// The same batch only allows replaying identical payloads; different payloads are rejected as explicit conflicts.
 fn receipt_state(
     record: SnippetImportReceiptFile,
     batch_id: &str,
@@ -730,7 +730,7 @@ fn receipt_state(
     ))
 }
 
-/// 有界读取私有恢复 JSON，未来字段或损坏数据统一保留为不可解释记录。
+/// Bounded read of private recovery JSON; future fields or corrupt data are uniformly preserved as uninterpretable records.
 fn read_json_record<T: DeserializeOwned>(
     path: &Path,
     max_bytes: u64,
@@ -757,7 +757,7 @@ fn read_json_record<T: DeserializeOwned>(
     })
 }
 
-/// 只对普通目录继续恢复；符号链接或其它文件类型不能作为事务数据根。
+/// Only continue recovery on regular directories; symlinks or other file types cannot serve as the transaction data root.
 fn existing_directory(path: &Path) -> AppResult<bool> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => Err(
@@ -769,7 +769,7 @@ fn existing_directory(path: &Path) -> AppResult<bool> {
     }
 }
 
-/// 用普通文件和内容指纹判定事务副本，不跟随符号链接或超过导入上限的文件。
+/// Identify transaction copies using regular files and content fingerprints, without following symlinks or files exceeding the import limit.
 fn file_state(path: &Path, expected_sha256: &str) -> FileState {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -788,7 +788,7 @@ fn file_state(path: &Path, expected_sha256: &str) -> FileState {
     }
 }
 
-/// 仅在原子提交结果未知时比较受限元数据文件的精确字节。
+/// Compare exact bytes of confined metadata files only when the atomic commit result is unknown.
 fn file_matches(path: &Path, expected: &[u8], max_bytes: u64) -> bool {
     read_json_record::<serde_json::Value>(path, max_bytes)
         .ok()
@@ -798,7 +798,7 @@ fn file_matches(path: &Path, expected: &[u8], max_bytes: u64) -> bool {
         })
 }
 
-/// 创建本批唯一 staging 文件并同步正文，父目录在整批写入后统一同步。
+/// Create the batch-unique staging file and sync its body; parent directories are synced once after the whole batch is written.
 fn write_staging_file(root: &Path, name: &str, bytes: &[u8]) -> AppResult<()> {
     if !valid_stage_name(name) {
         return Err(AppError::invalid("片段导入暂存文件标识无效"));
@@ -818,7 +818,7 @@ fn write_staging_file(root: &Path, name: &str, bytes: &[u8]) -> AppResult<()> {
     Ok(())
 }
 
-/// 逐级确认事务父目录均为普通目录；少任一级就证明相应文件不存在。
+/// Confirm level by level that transaction parent directories are regular directories; any missing level proves the corresponding file does not exist.
 fn existing_transaction_directory(root: &Path, tail: &[&str]) -> AppResult<bool> {
     if !existing_directory(root)? {
         return Ok(false);
@@ -843,7 +843,7 @@ fn existing_transaction_directory(root: &Path, tail: &[&str]) -> AppResult<bool>
     Ok(true)
 }
 
-/// 仅在请求全量通过校验后创建导入专属目录，并同步每一级父目录。
+/// Create the import-dedicated directory only after the entire request passes validation, syncing each parent level.
 fn ensure_transaction_layout(root: &Path) -> AppResult<()> {
     if !existing_directory(root)? {
         return Err(AppError::conflict(
@@ -856,7 +856,7 @@ fn ensure_transaction_layout(root: &Path) -> AppResult<()> {
     ensure_plain_directory(&transaction_path(root).join(RECEIPTS_DIRECTORY))
 }
 
-/// 在批次创建任何目录前检查所有受影响路径，避免发现坏父节点后留下半套布局。
+/// Check all affected paths before the batch creates any directory, avoiding half a layout when a bad parent is discovered.
 fn preflight_batch_directories(root: &Path) -> AppResult<()> {
     if !existing_directory(root)? {
         return Err(AppError::conflict("配置目录不存在，无法准备片段导入"));
@@ -883,7 +883,7 @@ fn preflight_batch_directories(root: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// 创建事务目录时拒绝覆盖已存在的链接或普通文件。
+/// Refuse to overwrite existing links or regular files when creating transaction directories.
 fn ensure_plain_directory(path: &Path) -> AppResult<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => Err(
@@ -904,7 +904,7 @@ fn ensure_plain_directory(path: &Path) -> AppResult<()> {
     }
 }
 
-/// 只有 staging 清理和 marker 删除都确认后，才能将事务归类为未提交。
+/// Only when both staging cleanup and marker deletion are confirmed can the transaction be classified as uncommitted.
 fn cleanup_uncommitted(root: &Path, journal: &SnippetImportJournal) -> AppResult<()> {
     if !cleanup_staging(root, &journal.entries) {
         return Err(AppError::outcome_unknown(
@@ -920,7 +920,7 @@ fn cleanup_uncommitted(root: &Path, journal: &SnippetImportJournal) -> AppResult
     }
 }
 
-/// 仅删除内容仍与 journal 指纹一致的本批 staging；不同内容保留并阻止同步清理。
+/// Only delete this batch's staging whose content still matches the journal fingerprint; differing content is preserved and blocks sync cleanup.
 fn cleanup_staging(root: &Path, entries: &[SnippetImportJournalEntry]) -> bool {
     let mut complete = true;
     for entry in entries {
@@ -939,7 +939,7 @@ fn cleanup_staging(root: &Path, entries: &[SnippetImportJournalEntry]) -> bool {
     complete
 }
 
-/// 只有文件或父目录同步已确认的删除才能结束 journal；未知结果由后续读取继续判定。
+/// Only deletions whose file or parent sync is confirmed can end the journal; unknown results keep being judged by later reads.
 fn cleanup_active_journal(root: &Path) -> bool {
     match remove_file_with_parent_sync(&active_journal_path(root)) {
         Ok(()) => true,
@@ -950,29 +950,29 @@ fn cleanup_active_journal(root: &Path) -> bool {
     }
 }
 
-/// 返回 Git 同步明确保护的片段专用事务目录。
+/// Return the snippet-dedicated transaction directory explicitly protected from Git sync.
 fn transaction_path(root: &Path) -> PathBuf {
     root.join(TRANSACTION_DIRECTORY)
 }
 
-/// 返回唯一活动批次 marker 路径，不包含任何用户提供的路径分量。
+/// Return the unique active batch marker path, containing no user-provided path components.
 fn active_journal_path(root: &Path) -> PathBuf {
     transaction_path(root).join(ACTIVE_JOURNAL_FILE)
 }
 
-/// stage 文件名先经过内部格式校验，调用方不能用批次输入拼路径。
+/// Stage file names pass internal format validation first; callers cannot build paths from batch input.
 fn staging_path(root: &Path, name: &str) -> PathBuf {
     transaction_path(root).join(STAGING_DIRECTORY).join(name)
 }
 
-/// 回执文件名只用批次 ID 的散列，避免用户输入穿越目录。
+/// Receipt file names use only the batch ID hash, so user input cannot traverse directories.
 fn receipt_path(root: &Path, batch_id: &str) -> PathBuf {
     transaction_path(root)
         .join(RECEIPTS_DIRECTORY)
         .join(format!("{}.json", sha256_hex(batch_id.as_bytes())))
 }
 
-/// stage 只接受本仓储生成的 ASCII 文件名集合。
+/// Stage only accepts the ASCII file-name set generated by this repository.
 fn valid_stage_name(value: &str) -> bool {
     value.ends_with(".toml.stage")
         && value.len() <= 96
@@ -981,12 +981,12 @@ fn valid_stage_name(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'))
 }
 
-/// 私有 journal 中的 digest 必须是完整十六进制 SHA-256。
+/// Digests in the private journal must be complete lowercase hex SHA-256.
 fn valid_sha256(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// receipt 回读仅接收文件仓储可表达的稳定 ASCII ID。
+/// Receipt re-reads only accept stable ASCII IDs expressible by the file repository.
 fn safe_document_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 160
@@ -999,7 +999,7 @@ fn safe_document_id(value: &str) -> bool {
 #[path = "../../tests/unit/snippet_import.rs"]
 mod unit_tests;
 
-/// 统一使用小写十六进制编码，匹配 journal、回执和文件名约定。
+/// Uniformly use lowercase hex encoding, matching journal, receipt and file-name conventions.
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     let mut output = String::with_capacity(digest.len() * 2);
@@ -1010,7 +1010,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     output
 }
 
-/// POSIX 同步目录项持久性；Windows 标准库没有对应目录 fsync，保留其既有提交语义。
+/// POSIX syncs directory-entry persistence; the Windows standard library has no corresponding directory fsync, so its existing commit semantics are kept.
 fn sync_directory(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

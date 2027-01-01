@@ -1,7 +1,9 @@
-//! 传输端点路径校验、命名生成、符号链接跟随范围与目录包含判定。
+//! Transmission endpoint path verification, naming generation, symbolic link tracking, and directory inclusion determination.
 //!
-//! 本机路径按当前平台组件语义规范化，远端路径严格按 POSIX `/` 组件边界处理，
-//! 防止 Windows 宿主语义污染远端判断或 symlink 逃逸出用户所选源目录。
+//! The local path is normalized according to the semantics of current platform components, while
+//! the remote path is strictly processed according to POSIX `/` component boundaries. This prevents
+//! Windows host-specific semantics from contaminating remote judgments or causing symlinks to
+//! escape out of the user-specified source directory.
 //!
 //! @author kongweiguang
 
@@ -26,7 +28,7 @@ use super::{
 
 pub(super) const MAX_SOURCE_DIRECTORY_DEPTH: usize = 128;
 
-/// 合并目录时按目标平台校验单层名称，远端合法名称不能变成本机路径穿越或数据流。
+/// When merging directories, ensure that the single-level names match those of the target platform. Valid names from the remote side must not become local paths or part of data streams.
 ///
 /// @author kongweiguang
 pub(super) fn sibling_child(parent: &FileEndpoint, name: &str) -> AppResult<FileEndpoint> {
@@ -38,7 +40,7 @@ pub(super) fn sibling_child(parent: &FileEndpoint, name: &str) -> AppResult<File
         .map_err(|_| AppError::invalid("文件名无法安全保存到目标文件系统，请重命名后重试"))
 }
 
-/// 暂存名不复用用户文件名，避免长 UTF-8 basename 再次突破远端组件长度限制；owner 与随机 nonce 固定恢复身份。
+/// The temporary name is not reused for storing user files, thereby avoiding issues where long UTF-8 basenames exceed the maximum length limit of remote components. The identity is recovered using the owner information and a randomly generated nonce.
 ///
 /// @author kongweiguang
 pub(super) fn create_staging_sibling(
@@ -55,7 +57,7 @@ pub(super) fn create_staging_sibling(
     sibling_child(&parent, &staging_name)
 }
 
-/// 为目录内部文件生成短随机 sibling，避免用户 basename 过长并保持每次写入独立。
+/// Generate short, random filenames for files within the directory. This helps to prevent the basename from becoming too long, and ensures that each write operation results in a unique filename.
 ///
 /// @author kongweiguang
 pub(super) fn temporary_sibling(destination: &FileEndpoint) -> AppResult<FileEndpoint> {
@@ -64,7 +66,7 @@ pub(super) fn temporary_sibling(destination: &FileEndpoint) -> AppResult<FileEnd
     sibling_child(&endpoint_parent(destination)?, &staging_name)
 }
 
-/// 用不可变 token 派生短 sidecar 名称，使 marker 与暂存数据同目录且不受源文件名长度影响。
+/// Use immutable tokens to generate short sidecar names. This ensures that the marker files are located in the same directory as the temporary data files, and it is not affected by the length of the source file names.
 ///
 /// @author kongweiguang
 pub(super) fn staging_marker_sibling(
@@ -81,7 +83,7 @@ pub(super) fn staging_marker_sibling(
     )
 }
 
-/// 只接纳 32 位小写十六进制 nonce，阻止 checkpoint 字段注入路径片段。
+/// Only 32-bit, lowercase hexadecimal nonce values are allowed. This prevents the injection of path segments into the checkpoint field.
 pub(super) fn valid_staging_token(token: &str) -> bool {
     token.len() == 32
         && token
@@ -89,7 +91,7 @@ pub(super) fn valid_staging_token(token: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// 从完整命名形状校验 staging owner 与随机 nonce，拒绝前缀相似或旧孤儿路径冒充当前检查点。
+/// By verifying the staging owner and random nonce using a comprehensive naming scheme, it’s possible to prevent situations where paths with similar prefixes or outdated orphan paths attempt to impersonate the current checkpoint.
 ///
 /// @author kongweiguang
 pub(super) fn checkpoint_owner_matches(staging: &FileEndpoint, owner: &TransferId) -> bool {
@@ -101,7 +103,7 @@ pub(super) fn checkpoint_owner_matches(staging: &FileEndpoint, owner: &TransferI
     })
 }
 
-/// 将本机路径转换成 UTF-8 单段名称，不能安全传给远端协议的名称会明确拒绝。
+/// Convert the local path to a UTF-8 encoded name. Names that cannot be safely transmitted over remote protocols will be rejected.
 pub(super) fn endpoint_name(endpoint: &FileEndpoint) -> AppResult<String> {
     match endpoint {
         FileEndpoint::Local { path } => path
@@ -120,7 +122,7 @@ pub(super) fn endpoint_name(endpoint: &FileEndpoint) -> AppResult<String> {
     }
 }
 
-/// 返回端点同目录父路径，远端始终按 POSIX slash 规则而非宿主 Windows Path 解析。
+/// Return the parent directory of the endpoint. The remote system always uses POSIX slashes for path resolution, rather than the host Windows path.
 pub(super) fn endpoint_parent(endpoint: &FileEndpoint) -> AppResult<FileEndpoint> {
     match endpoint {
         FileEndpoint::Local { path } => path
@@ -140,8 +142,10 @@ pub(super) fn endpoint_parent(endpoint: &FileEndpoint) -> AppResult<FileEndpoint
     }
 }
 
-/// 比较已规范化的源路径范围；远端按 POSIX 组件边界判断，避免 `/root/a` 错收 `/root/ab`。
-/// 此判断只约束源端解引用；目标路径从不经过 canonicalize，避免写入或删除跟随目标链接。
+/// Comparing the standardized range of source paths; the remote side uses POSIX component
+/// boundaries to ensure that `/root/a` is not mistakenly identified as `/root/ab`. This check only
+/// applies to the source side’s references; the target path never goes through any canonicalization
+/// steps, thereby avoiding any writes or deletions related to the target links.
 ///
 /// @author kongweiguang
 pub(super) fn endpoint_path_is_within(root: &FileEndpoint, candidate: &FileEndpoint) -> bool {
@@ -174,8 +178,11 @@ pub(super) fn endpoint_path_is_within(root: &FileEndpoint, candidate: &FileEndpo
     }
 }
 
-/// 防止目录源的规范路径与目标父目录别名相交，并在任何 staging 所有权登记或写入前失败。
-/// 只规范化已存在的目标父目录，再原样拼接最终 basename；目标叶始终不跟随，避免改变目标链接语义。
+/// Ensures that the canonical path of the directory source does not overlap with the alias of the
+/// target parent directory. This prevents any attempts to register or write data to the target
+/// directory before it has been properly standardized. Only existing target parent directories are
+/// standardized, and the final basename is concatenated directly to them. Target leaf nodes are
+/// never modified, thereby maintaining the semantic consistency of the target links.
 ///
 /// @author kongweiguang
 pub(super) async fn ensure_directory_destination_outside_source(
@@ -203,8 +210,11 @@ pub(super) async fn ensure_directory_destination_outside_source(
     Ok(())
 }
 
-/// 统一处理源端 no-follow/canonicalize、类型复核和范围校验；目标 endpoint 不传入此函数。
-/// 关闭跟随时保留原有 lstat 语义并拒绝链接，开启时使用解析后的同一 endpoint 做后续哈希与读取。
+/// It handles the processing of no-follow/canonicalization tags, type validation, and range checks
+/// at the source end. The target endpoint does not need to pass any parameters to this function.
+/// When follow is disabled, the original lstat semantics are retained, and links are rejected. When
+/// follow is enabled, the same endpoint used for parsing is still utilized for subsequent hashing
+/// and retrieval operations.
 ///
 /// @author kongweiguang
 pub(super) async fn resolve_source_object(
@@ -246,7 +256,7 @@ pub(super) async fn resolve_source_object(
     Ok((resolved, metadata))
 }
 
-/// 文件源的跟随范围以用户选中文件的父目录为根，不能借单文件 symlink 读取任意外部路径。
+/// The range of directories that can be accessed via this file source is determined by the parent directory of the selected file. It’s not possible to use symlinks to access files from any external paths.
 ///
 /// @author kongweiguang
 pub(super) async fn source_file_scope(
@@ -263,7 +273,7 @@ pub(super) async fn source_file_scope(
         .map(Some)
 }
 
-/// SFTP 协议只提供秒级 mtime；默认策略开启时缺少源时间必须显式失败，不能静默伪称保留。
+/// The SFTP protocol only provides millisecond-level mtime information. When the default policy is enabled, failures due to lack of source time must be reported explicitly, and no silent failure mechanisms are available for such cases.
 ///
 /// @author kongweiguang
 pub(super) async fn apply_source_modified_time(
@@ -281,7 +291,7 @@ pub(super) async fn apply_source_modified_time(
     session.set_modified_time(destination, seconds).await
 }
 
-/// 目录只接受范围内尚未访问的规范路径，并在入栈前限制深度以截断循环和极端树结构。
+/// The directory only accepts standard paths that have not been accessed yet. The depth of the stack is also limited to prevent circular dependencies and overly complex tree structures from forming.
 ///
 /// @author kongweiguang
 pub(super) fn register_source_directory(
@@ -298,8 +308,10 @@ pub(super) fn register_source_directory(
     Ok(())
 }
 
-/// 比较来源目录和目标目录的路径身份，规整本机 `.`/`..` 后阻止把目录复制进自身。
-/// 远端路径继续按 POSIX 语义比较，不借用 Windows 宿主机的路径解释。
+/// Compare the paths of the source directory and the target directory. Organize the directory
+/// `.`/`..` on this machine to prevent the directory from being copied into it. The remote path
+/// will continue to be compared according to POSIX semantics. The path interpretation of the
+/// Windows host is not considered during the comparison.
 ///
 /// @author kongweiguang
 pub(super) fn is_same_or_descendant(source: &FileEndpoint, destination: &FileEndpoint) -> bool {
@@ -326,9 +338,13 @@ pub(super) fn is_same_or_descendant(source: &FileEndpoint, destination: &FileEnd
     }
 }
 
-/// 通过真实文件系统路径再检查本机目录目标，拦截符号链接或 junction 将目标别名导回源目录。
-/// 缺失的目标尾段会追加到最近的 canonical 祖先；验证发生在 staging 创建前，但标准路径 API
-/// 无法阻止外部进程随后替换重解析点，因此仍存在 check-then-use 竞态，完整防护需要句柄相对的 no-follow 创建。
+/// By checking the local directory target through the real file system path, it is possible to
+/// intercept symbolic links or junction points and redirect the target aliases back to the source
+/// directory. Any missing target segments will be appended to the nearest canonical ancestor. This
+/// verification occurs before staging creation, but the standard path API cannot prevent external
+/// processes from replacing the resolution points later on. Therefore, there still exists a race
+/// condition between "check-then-use". For complete protection, it is necessary to use a no-follow
+/// creation method for handles.
 ///
 /// @author kongweiguang
 pub(super) async fn local_destination_resolves_within_source(
@@ -345,7 +361,7 @@ pub(super) async fn local_destination_resolves_within_source(
     ))
 }
 
-/// 为可能尚未创建的目标解析最长存在祖先，再按路径组件补回目标尾段以保留链接别名语义。
+/// For targets that may not have been created yet, the longest existing ancestor is used as the base. Then, the final segment of the target path is added back to maintain the semantic meaning of link aliases.
 ///
 /// @author kongweiguang
 pub(super) async fn canonical_local_path_for_containment(
@@ -381,7 +397,7 @@ pub(super) async fn canonical_local_path_for_containment(
                     result = tokio::fs::symlink_metadata(&probe) => result,
                 };
                 match entry {
-                    // dangling symlink/junction 的目标无法验证，必须 fail closed，不能把它当普通缺失目录。
+                    // The target of the dangling symlink/junction cannot be verified. It must be treated as a missing directory, not as an ordinary directory error.
                     Ok(_) => return Err(AppError::invalid("目录目标包含无法解析的链接")),
                     Err(metadata_error) if metadata_error.kind() == io::ErrorKind::NotFound => {}
                     Err(metadata_error) => return Err(map_io_error(metadata_error)),
@@ -404,7 +420,7 @@ pub(super) async fn canonical_local_path_for_containment(
     }
 }
 
-/// 以当前平台的 Path components 折叠本机路径中的当前目录和可抵消的父目录段。
+/// Use the Path components of the current platform to collapse the local path, including the current directory and any parent directories that can be eliminated.
 ///
 /// @author kongweiguang
 pub(super) fn normalize_local_path(path: &Path) -> PathBuf {
@@ -430,7 +446,7 @@ pub(super) fn normalize_local_path(path: &Path) -> PathBuf {
     normalized
 }
 
-/// 使用组件边界判断本机父路径；Windows 文件系统的路径大小写按不敏感语义处理。
+/// Use the component boundaries to determine the local parent path. In the Windows file system, path names are case-insensitive.
 ///
 /// @author kongweiguang
 pub(super) fn local_path_starts_with(candidate: &Path, parent: &Path) -> bool {
@@ -449,7 +465,7 @@ pub(super) fn local_path_starts_with(candidate: &Path, parent: &Path) -> bool {
     }
 }
 
-/// 比较同目录 staging 约束时本机用 Path、远端用 RemotePath，禁止跨平台路径语义混用。
+/// When comparing constraints within the same directory named “staging”, use “Path” for local paths and “RemotePath” for remote paths. Cross-platform path semantics should not be used together.
 pub(super) fn same_parent_directory(left: &FileEndpoint, right: &FileEndpoint) -> bool {
     match (left, right) {
         (FileEndpoint::Local { path: left }, FileEndpoint::Local { path: right }) => {
@@ -469,7 +485,7 @@ pub(super) fn same_parent_directory(left: &FileEndpoint, right: &FileEndpoint) -
     }
 }
 
-/// Rename 候选在最后一个非隐藏扩展名前插入序号，名称只在初次入队时选择一次。
+/// The renaming process involves inserting a serial number before the last non-hidden extension name. The name is only selected once during the initial allocation process.
 pub(super) fn split_extension(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(index) if index > 0 => (&name[..index], &name[index + 1..]),
@@ -477,7 +493,7 @@ pub(super) fn split_extension(name: &str) -> (&str, &str) {
     }
 }
 
-/// owner 仅来自内部随机 TransferId；转成文件名允许字符以避免 opaque ID 被误作路径段。
+/// The owner value comes from a randomly generated internal TransferId. The file name is formatted in a way that avoids using opaque IDs as path segments.
 pub(super) fn safe_owner(owner: &str) -> String {
     owner
         .chars()
@@ -491,7 +507,7 @@ pub(super) fn safe_owner(owner: &str) -> String {
         .collect()
 }
 
-/// 暂存提交 helper 要求绝对路径，且路径解析只发生在本机端点边界。
+/// The submission helper requires an absolute path. Path resolution only occurs at the local endpoint boundaries.
 pub(super) fn absolute_path(path: &Path) -> AppResult<PathBuf> {
     if path.is_absolute() {
         Ok(path.to_path_buf())

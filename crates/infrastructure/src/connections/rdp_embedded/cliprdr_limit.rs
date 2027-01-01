@@ -1,4 +1,4 @@
-//! 在静态通道重组之前限制远端剪贴板和目录消息的内存占用。
+//! Limit the memory usage of the remote clipboard and directory messages before the static channel reconfiguration.
 //!
 //! @author kongweiguang
 
@@ -8,12 +8,12 @@ use kerminal_application::{AppError, AppResult};
 
 use crate::platform::rdp_clipboard::image::MAX_IMAGE_BYTES;
 
-// 图片可达 16 MiB；文本仍在解码和写入边界单独限制为 2 MiB。
+// Images can exceed 16 MiB in size; text data, however, is still limited to 2 MiB per entry, with decoding and writing operations being constrained accordingly.
 const MAX_CHANNEL_MESSAGE: usize = MAX_IMAGE_BYTES + 8;
-// 原生 RDPDR 单次读写限制 1 MiB，额外空间容纳通道与设备头。
+// The single read/write limit for native RDPDR is 1 MiB, with additional space available for channels and device headers.
 const MAX_DRIVE_MESSAGE: usize = 1024 * 1024 + 64 * 1024;
 
-/// 跟踪分片累计长度，避免恶意声明或压缩标记绕过重组前的内存边界。
+/// Track the cumulative length of fragments, to prevent any attempts at malicious manipulation or compression markers from bypassing the memory boundaries before recombination.
 pub struct ClipboardPduLimit {
     accumulated: usize,
     active: bool,
@@ -21,7 +21,7 @@ pub struct ClipboardPduLimit {
 }
 
 impl Default for ClipboardPduLimit {
-    /// 默认限制剪贴板消息，保留既有调用语义。
+    /// By default, clipboard messages are restricted to maintain the existing call semantics.
     fn default() -> Self {
         Self {
             accumulated: 0,
@@ -32,7 +32,7 @@ impl Default for ClipboardPduLimit {
 }
 
 impl ClipboardPduLimit {
-    /// 目录通道单独维护分片状态，且使用原生文件 I/O 的有界消息预算。
+    /// The directory channel maintains the status of shards separately and uses a bounded message budget with native file I/O.
     pub fn for_rdpdr() -> Self {
         Self {
             accumulated: 0,
@@ -41,12 +41,12 @@ impl ClipboardPduLimit {
         }
     }
 
-    /// 已交给上游的分片必须继续使用同一限额路径，不能中途切换门禁。
+    /// The shards that have been handed over to the upstream party must continue to use the same quota path and cannot switch gate midway.
     pub fn is_active(&self) -> bool {
         self.active
     }
 
-    /// 在上游 ChunkProcessor 分配或追加前检查声明长度及实际分片总量。
+    /// Before allocating or adding chunks to the upstream ChunkProcessor, check the declared length of the data and the total number of fragments involved.
     pub fn inspect(&mut self, payload: &[u8]) -> AppResult<()> {
         let mut cursor = ReadCursor::new(payload);
         let header = ChannelPduHeader::decode(&mut cursor)

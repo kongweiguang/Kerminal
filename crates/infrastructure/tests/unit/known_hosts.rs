@@ -1,4 +1,4 @@
-//! known_hosts 私有单元测试。
+//! Private unit tests for known_hosts.
 //
 // @author kongweiguang
 
@@ -22,7 +22,7 @@ const HASHED_HOST_KEY: &str =
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
 const RSA_PUBLIC_KEY: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCpVx5I2Qqp6fuuV1kE52z7uiCTyWBeRZKMU50yKdvzcqFkdtlCiPPABxIzReRPNm4bLyif8OxDlufhgQ765BFX12x+SrmkcraBwuLxmOo7SRj0oHN3g5wSNVX9bZKxfWLmXArD88TuFLHcnSTV0wHGy3aIqX+Uo6ltCw/OLt8Yv+2V/r6F88e0dmWUHzHqq6E62huWYHW0uW09eO6fyao34IonUsl9udfZ5aW+ZuaRaL/GIbG2k150J9aCOQhjLmWMWjm6K+cNcU/W3jrIQhfZPe+2gSUkWB9EX6JKNp7TWIIMfMsffCYdMiuwsjzxYD27WB2kULXp5zR1Zc645srf";
 
-/// 从有效 OpenSSH 公钥构造 adapter 入参，测试同时覆盖格式和指纹校验。
+/// Builds adapter inputs from valid OpenSSH public keys, covering both formatting and fingerprint validation.
 fn identity(public_key: &str) -> HostKeyIdentity {
     let key = PublicKey::from_openssh(public_key).expect("valid test public key");
     HostKeyIdentity {
@@ -32,12 +32,12 @@ fn identity(public_key: &str) -> HostKeyIdentity {
     }
 }
 
-/// 创建每个测试独享的用户数据根，避免读取系统或开发者的真实 known_hosts。
+/// Creates a per-test user data root, avoiding reads of the real system or developer known_hosts.
 fn store(root: &std::path::Path) -> KnownHostsStore {
     KnownHostsStore::new(StorageCoordinator::new(root), true)
 }
 
-/// 将内存中的 known_hosts 行写入隔离临时文件，供 russh 的真实文件 parser 分类。
+/// Writes in-memory known_hosts lines to an isolated temp file for classification by russh's real file parser.
 fn classify_fixture(
     endpoint: &HostEndpoint,
     identity: &HostKeyIdentity,
@@ -49,7 +49,7 @@ fn classify_fixture(
     classify_key(endpoint, identity, &path)
 }
 
-/// 验证首次信任写入完整 OpenSSH 公钥行，并让后续读取命中 Known。
+/// Verifies that first-trust writes a full OpenSSH public-key line and subsequent reads resolve to Known.
 #[tokio::test]
 async fn trust_writes_parseable_openssh_record() {
     let directory = tempdir().expect("temp directory");
@@ -96,7 +96,7 @@ async fn trust_writes_parseable_openssh_record() {
     );
 }
 
-/// 已有不同 key 时回报 Changed；自动信任路径由 trust 原子替换旧记录，连接不再被阻断。
+/// Reports Changed when a different key already exists; the auto-trust path atomically replaces the old entry via trust so connections are no longer blocked.
 #[tokio::test]
 async fn changed_key_is_atomically_replaced_on_trust() {
     let directory = tempdir().expect("temp directory");
@@ -137,7 +137,7 @@ async fn changed_key_is_atomically_replaced_on_trust() {
     assert!(content.contains(&changed.public_key_openssh));
 }
 
-/// 已知 key 必须在 writable 判断之前返回成功，使只读数据根中的已受信主机仍可连接。
+/// A known key must return success before the writable check, so trusted hosts in a read-only data root remain connectable.
 #[tokio::test]
 async fn known_key_succeeds_without_write_access() {
     let directory = tempdir().expect("temp directory");
@@ -166,7 +166,7 @@ async fn known_key_succeeds_without_write_access() {
     );
 }
 
-/// 当前 key 的 @revoked 历史标记不再阻断记录；同一 endpoint 会追加正常记录并转为 Known。
+/// A historical @revoked marker on the current key no longer blocks the entry; a normal entry is appended for the same endpoint and becomes Known.
 #[tokio::test]
 async fn revoked_record_does_not_block_new_record() {
     let directory = tempdir().expect("temp directory");
@@ -208,7 +208,7 @@ async fn revoked_record_does_not_block_new_record() {
     );
 }
 
-/// russh 的 matcher 必须继续识别冻结文件中的 OpenSSH 哈希主机名。
+/// russh's matcher must keep recognizing OpenSSH hashed hostnames in the frozen file.
 #[test]
 fn hashed_hostname_record_is_known() {
     let key_identity = identity(HASHED_HOST_KEY);
@@ -224,7 +224,7 @@ fn hashed_hostname_record_is_known() {
     ));
 }
 
-/// 撤销记录不再参与分类：只有 @revoked 行的 endpoint 属于 Unknown，可以追加正常记录。
+/// Revocation entries no longer participate in classification: an endpoint with only @revoked lines is Unknown and may receive a normal appended entry.
 #[test]
 fn revoked_only_record_is_unknown() {
     let key_identity = identity(PUBLIC_KEY);
@@ -240,7 +240,7 @@ fn revoked_only_record_is_unknown() {
     ));
 }
 
-/// 同一 endpoint 的 rsa 与 ed25519 必须独立轮换：替换 ed25519 时保留 rsa 记录。
+/// rsa and ed25519 keys for the same endpoint must rotate independently: replacing ed25519 preserves the rsa entry.
 #[tokio::test]
 async fn rotation_replaces_only_same_algorithm_record() {
     let directory = tempdir().expect("temp directory");
@@ -289,7 +289,7 @@ async fn rotation_replaces_only_same_algorithm_record() {
     );
 }
 
-/// russh 跳过注释但不递增行号；有前置注释时替换必须落在真实记录行，不能删错注释或邻居。
+/// russh skips comments without incrementing line numbers; with leading comments, replacement must hit the real record line without deleting comments or neighbors.
 #[tokio::test]
 async fn rotation_with_leading_comment_replaces_real_record_line() {
     let directory = tempdir().expect("temp directory");
@@ -338,7 +338,7 @@ async fn rotation_with_leading_comment_replaces_real_record_line() {
     assert!(!content.contains(&format!("example.test {}", previous.public_key_openssh)));
 }
 
-/// 无关主机、端口和注释字节必须保持不变；替换只动当前 endpoint 的同算法记录。
+/// Bytes for unrelated hosts, ports, and comments must stay unchanged; replacement only touches the same-algorithm record for the current endpoint.
 #[tokio::test]
 async fn rotation_preserves_unrelated_lines_and_port_identity() {
     let directory = tempdir().expect("temp directory");
@@ -387,7 +387,7 @@ async fn rotation_preserves_unrelated_lines_and_port_identity() {
     )));
 }
 
-/// staging 完成后若外部编辑写入第三值，提交边界必须拒绝覆盖并保留该值。
+/// If an external edit writes a third value after staging, the commit boundary must refuse to overwrite and preserve that value.
 #[test]
 fn rotation_does_not_replace_external_edit_after_staging() {
     let directory = tempdir().expect("temp directory");

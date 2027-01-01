@@ -1,4 +1,4 @@
-//! 系统资源采样 adapter 的平台隔离测试：覆盖容器合并探针、降级容错与 SSH 合并脚本/租约复用池。
+//! System resource sampling adapter platform isolation testing: covers container merging probes, degraded fault tolerance, and SSH merging scripts/reuse pools.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ use kerminal_domain::{
 use kerminal_infrastructure::operations::SystemServerInfoCollector;
 use tokio_util::sync::CancellationToken;
 
-/// 收拢脚本化命令响应队列的共享类型，避免测试替身字段重复暴露同步容器细节。
+/// Closes the shared queue for scripted command responses, preventing duplicate exposure of synchronization container details through test proxy fields.
 ///
 /// @author kongweiguang
 type CommandResponseQueue =
@@ -50,7 +50,7 @@ struct CommandResponse {
 }
 
 impl CommandResponse {
-    /// 一次性返回结构化命令结果并记录 argv，禁止测试通过启动真实容器服务。
+    /// Returns the structured command results in one go, and records the argv values. It is prohibited to use this method to start actual container services through testing.
     fn new(result: AppResult<CommandExecutionResult>) -> Self {
         Self {
             responses: Arc::new(Mutex::new(VecDeque::from([(None, result)]))),
@@ -58,7 +58,7 @@ impl CommandResponse {
         }
     }
 
-    /// 按固定程序顺序回放结果；容器 exec 项以 argv 中的内层命令名标识。
+    /// The results are played back according to a fixed sequence of operations. The container’s “exec” item is identified by the inner command names in the argv array.
     ///
     /// @author kongweiguang
     fn scripted(responses: Vec<(&str, AppResult<CommandExecutionResult>)>) -> Self {
@@ -74,7 +74,7 @@ impl CommandResponse {
     }
 }
 
-/// 仅将 Docker/Podman `exec --` 的内层命令名用于脚本匹配，保留外层 stats 的 runtime 名。
+/// Only the inner command names of Docker/Podman `exec --` are used for script matching. The runtime names of the outer commands remain unchanged.
 ///
 /// @author kongweiguang
 fn container_exec_program(invocation: &CommandInvocation) -> Option<&str> {
@@ -90,7 +90,7 @@ fn container_exec_program(invocation: &CommandInvocation) -> Option<&str> {
 
 #[async_trait]
 impl OperationsCommandExecutor for CommandResponse {
-    /// 按调用边界匹配回放结果：runtime 命令匹配外层程序，exec 探针匹配固定 argv 的内层命令。
+    /// Match playback results based on call boundaries: The runtime command matches the outer programs, while the exec probe matches the inner commands with fixed argv values.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -125,7 +125,7 @@ impl OperationsCommandExecutor for CommandResponse {
         response
     }
 
-    /// 采样不写 stdin，测试执行器明确拒绝未规划的输入型命令。
+    /// Sampling does not write to stdin. The testing executor explicitly rejects any input commands that are not properly formatted.
     async fn execute_with_input(
         &self,
         _target: CommandExecutionTarget,
@@ -137,7 +137,7 @@ impl OperationsCommandExecutor for CommandResponse {
         Err(AppError::unsupported("test executor has no stdin"))
     }
 
-    /// 采样 fixture 仅回放有限 JSON，不创建长期双向命令流资源。
+    /// The sampling fixture only plays back a limited amount of JSON data, and does not create long-term bidirectional command-stream resources.
     async fn execute_stream(
         &self,
         _target: CommandExecutionTarget,
@@ -148,7 +148,7 @@ impl OperationsCommandExecutor for CommandResponse {
         Err(AppError::unsupported("test executor has no command stream"))
     }
 
-    /// 只读采样 fixture 不拥有容器 staging 资源，显式拒绝签发清理能力。
+    /// The read-only sampling fixture does not have access to container staging resources, thereby explicitly refusing to grant any cleanup capabilities.
     fn reserve_container_stage_cleanup(
         &self,
         _request: ContainerStageCleanupRequest,
@@ -158,10 +158,10 @@ impl OperationsCommandExecutor for CommandResponse {
         ))
     }
 
-    /// 该 fixture 没有后台资源，退出前 quiesce 无额外动作。
+    /// This fixture doesn’t have any backend resources. There is no additional action taken during the quiesce process when it exits.
     fn begin_shutdown(&self, _deadline: tokio::time::Instant) {}
 
-    /// 此 fixture 不创建后台任务，因此其绝对截止清理没有资源需要 join。
+    /// This fixture does not create any background tasks. Therefore, there are no resources that need to be handled during the cleanup process.
     async fn shutdown_until(&self, _deadline: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
@@ -171,7 +171,7 @@ struct NoRemoteConnections;
 
 #[async_trait]
 impl RemoteConnectionService for NoRemoteConnections {
-    /// 当前场景仅测试本机和容器采样，不允许 fixture 意外建立真实 SSH 连接。
+    /// In this scenario, only local and container samples are tested. It is not allowed for the fixture to establish actual SSH connections unexpectedly.
     async fn connect(
         &self,
         _host_id: HostId,
@@ -182,7 +182,7 @@ impl RemoteConnectionService for NoRemoteConnections {
     }
 }
 
-/// 隔离测试用 SSH exec 回放条目，可模拟脚本 stdout 输出或底层连接错误。
+/// For isolation testing, use the SSH exec feature to replay the events. This allows simulating scenarios where the script produces stdout outputs or encounters underlying connection errors.
 ///
 /// @author kongweiguang
 enum FakeExecOutcome {
@@ -190,7 +190,7 @@ enum FakeExecOutcome {
     Error(AppError),
 }
 
-/// 记录 SSH 连接建立/关闭次数与全部 exec 脚本调用，隔离验证连接复用、重建和零 sleep 行为。
+/// Records the number of times SSH connections are established or terminated, as well as the total number of exec scripts called. Ensures that connection reuse, reconnection processes, and zero-sleep behavior are properly verified.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -203,7 +203,7 @@ struct FakeRemoteConnections {
 }
 
 impl FakeRemoteConnections {
-    /// 以有序响应队列构造 Fake SSH 连接服务。
+    /// Use the Ordered Response Queue to create a fake SSH connection service.
     ///
     /// @author kongweiguang
     fn new(outcomes: Vec<FakeExecOutcome>) -> Self {
@@ -227,7 +227,7 @@ impl FakeRemoteConnections {
 
 #[async_trait]
 impl RemoteConnectionService for FakeRemoteConnections {
-    /// 每次 connect 分配递增 lease_id 以便断言复用与断线重建。
+    /// Each connection assignment assigns an increasing lease_id to ensure reuse of the assertion after disconnection and reconnection.
     ///
     /// @author kongweiguang
     async fn connect(
@@ -282,7 +282,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("fake handle has no terminal"))
     }
 
-    /// 记录脚本内容并按队列回放 stdout 或注入故障错误。
+    /// Record the content of the script and replay it in the queue, either by displaying the output or causing errors to be reported.
     ///
     /// @author kongweiguang
     async fn exec_stream(
@@ -345,7 +345,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("fake handle has no remote forward"))
     }
 
-    /// 记录被关闭的 lease_id，验证淘汰、故障和 shutdown 收口都显式关闭了连接。
+    /// The ID of the lease that has been closed is recorded. It can be verified that connections were explicitly terminated due to failures, shutdowns, etc.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: tokio::time::Instant, _reason: &str) -> AppResult<()> {
@@ -405,7 +405,7 @@ impl RemoteCommandStream for FakeCommandStream {
     }
 }
 
-/// 构造标准 Linux 首帧 Fast 合并脚本输出，含双帧 `/proc/stat` 与 `/proc/net/dev`。
+/// Constructs the output of the Fast merge script for the first frame of standard Linux images. The output includes two frames: `/proc/stat` and `/proc/net/dev`.
 ///
 /// @author kongweiguang
 fn sample_first_frame_fast_output() -> String {
@@ -429,7 +429,7 @@ fn sample_first_frame_fast_output() -> String {
     .to_owned()
 }
 
-/// 构造稳态零 sleep Fast 合并脚本输出，用于验证与上一帧 `/proc/stat` 基线直接差分。
+/// Construct a script for generating stable output, with minimal sleep time, to verify direct differences compared to the baseline of the previous frame `/proc/stat`.
 ///
 /// @author kongweiguang
 fn sample_steady_fast_output(cpu_line: &str, cpu0_line: &str, cpu1_line: &str) -> String {
@@ -450,7 +450,7 @@ fn sample_steady_fast_output(cpu_line: &str, cpu0_line: &str, cpu1_line: &str) -
     )
 }
 
-/// 构造 Slow 合并脚本输出，模拟无显卡主机与命中负缓存跳过硬件探测。
+/// Constructing the output of the Slow merge script, simulating scenarios where no graphics card is available, or where hardware detection is skipped due to negative cache hits.
 ///
 /// @author kongweiguang
 fn sample_slow_output(include_missing_devices: bool) -> String {
@@ -475,7 +475,7 @@ fn sample_slow_output(include_missing_devices: bool) -> String {
     output
 }
 
-/// Docker stats 的人类可读单位应转为字节，并保留计数缺失时的空值语义。
+/// The human-readable units in Docker stats should be converted to bytes, and the empty value semantics should be maintained in cases where counts are missing.
 #[tokio::test]
 async fn container_stats_are_parsed_without_opening_a_terminal() {
     let commands = CommandResponse::new(Ok(CommandExecutionResult {
@@ -520,7 +520,7 @@ async fn container_stats_are_parsed_without_opening_a_terminal() {
     assert!(calls[0].1.arguments.contains(&"--no-stream".to_owned()));
 }
 
-/// 静态层通过单次合并 `sh -c` 读取带标签的 Linux 身份与 hostname，不触发 stats 或慢速探针。
+/// The static layer reads the labeled Linux identity and hostname through a single merge of `sh -c`, without triggering any stats or slow-probe operations.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -587,7 +587,7 @@ async fn container_static_tier_does_not_issue_runtime_stats_probe() {
     }));
 }
 
-/// sh 命令匹配成功但未返回带标签的 Linux 标识时，静态采样仍必须拒绝。
+/// When the sh command successfully matches results, but no Linux identifier with the specified tag is returned, static sampling still must be rejected.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -626,7 +626,7 @@ async fn container_static_tier_rejects_unparseable_system_identity() {
     assert_eq!(container_exec_program(&calls[0].1), Some("sh"));
 }
 
-/// 容器 Full 层仅通过 1 次 stats + 1 次合并 `sh -c` 采集静态、磁盘、网卡、进程与设备详情。
+/// The Full layer of the container only requires collecting static data, information about disks and network interfaces, details about processes and devices, through one instance of collecting statistics and one instance of merging `sh -c` data.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -721,7 +721,7 @@ async fn container_full_tier_collects_static_slow_and_device_details() {
     assert_eq!(container_exec_program(&calls[1].1), Some("sh"));
 }
 
-/// 容器单探针失败（如缺失 ps、GPU/NPU）不得遮蔽磁盘与网卡数据，并命中负探针缓存。
+/// If a single probe in the container fails (e.g., due to the absence of PS, GPU/NPU), it is not allowed to conceal data from disks and network cards. Instead, negative probe cache should be utilized.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -826,7 +826,7 @@ async fn container_slow_tier_isolates_single_probe_failure_and_caches_negative_d
     assert!(!second_script.contains("npu-smi"));
 }
 
-/// 当容器不含 `sh`（退出码 127）时，应自动降级至逐命令固定 argv 探针并保留可用资源数据。
+/// When the container does not contain `sh` (exit code 127), it should automatically downgrade to a fixed argv probe per command and retain available resource data.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -927,7 +927,7 @@ async fn container_details_falls_back_to_direct_exec_when_sh_is_missing() {
     );
 }
 
-/// 非零 Docker/Podman 退出应作为真实失败传播，不以空 metrics 冒充采样成功。
+/// Non-zero Docker/Podman exit codes should be reported as actual failures, rather than being disguised as successful samples through empty metrics.
 #[tokio::test]
 async fn failed_container_stats_remain_a_typed_error() {
     let commands = CommandResponse::new(Ok(CommandExecutionResult {
@@ -954,7 +954,7 @@ async fn failed_container_stats_remain_a_typed_error() {
     assert!(matches!(result, Err(error) if error.public_code() == PublicErrorCode::RemoteExit));
 }
 
-/// SSH 远程采样应复用单条保活租约、合并单条脚本、在非首帧零 sleep 差分 CPU 并跳过已缓存的负硬件探针。
+/// For SSH remote sampling, it is recommended to reuse a single keep-alive lease, combine multiple scripts into one, avoid sleeping at zero in the first frame, and skip the cached negative hardware probes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -979,7 +979,7 @@ async fn ssh_single_script_reuses_lease_skips_sleep_after_first_frame_and_caches
         host_id: host_id.clone(),
     };
 
-    // 第 1 帧 Fast：单条含 sleep 0.2 的合并脚本，产出 CPU% 与首帧实时网速。
+    // First frame: A single merge script with a sleep time of 0.2 seconds. It produces results related to CPU utilization and real-time network speed at that moment.
     let first_fast = collector
         .collect(
             target.clone(),
@@ -1004,7 +1004,7 @@ async fn ssh_single_script_reuses_lease_skips_sleep_after_first_frame_and_caches
         Some(4_000.0)
     );
 
-    // 第 2 帧 Fast：复用同一 SSH lease，零 sleep 脚本，直接与第 1 帧 `/proc/stat` 基线差分。
+    // Second frame: Uses the same SSH lease; no sleep period required. Directly compares with the baseline of the first frame `/proc/stat`.
     let second_fast = collector
         .collect(
             target.clone(),
@@ -1020,7 +1020,7 @@ async fn ssh_single_script_reuses_lease_skips_sleep_after_first_frame_and_caches
         vec![Some(50.0), Some(50.0)]
     );
 
-    // 第 1 次 Slow：无 GPU/NPU，记录负缓存；第 2 次 Slow：脚本不再探测 nvidia-smi/lspci/npu-smi。
+    // First Slow instance: No GPU/NPU available; negative cache values are recorded. Second Slow instance: The script no longer checks for nvidia-smi/lspci/npu-smi.
     let first_slow = collector
         .collect(
             target.clone(),
@@ -1073,7 +1073,7 @@ async fn ssh_single_script_reuses_lease_skips_sleep_after_first_frame_and_caches
     assert_eq!(remote.closes(), 1);
 }
 
-/// 复用 SSH lease 遇到断线时必须立刻淘汰并关闭旧 lease，透明新建连接重试一次；取消时不得重试。
+/// When the SSH lease is reused and a disconnection occurs, the old lease must be immediately terminated and closed. A new connection should be established transparently, and the process should be retried once. However, no retrying is allowed during the cancellation process.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1106,7 +1106,7 @@ async fn ssh_lease_disconnect_evicts_and_reconnects_once_and_respects_cancel() {
     assert_eq!(remote.connects(), 1);
     assert_eq!(remote.closes(), 0);
 
-    // lease #1 断线 -> 淘汰并关闭 lease #1 -> 透明重建 lease #2 重试成功。
+    // Lease #1 is no longer functional. Therefore, Lease #1 should be eliminated and closed down. Now, let’s attempt to rebuild Lease #2 again. The operation was successful.
     let recovered = collector
         .collect(
             target.clone(),
@@ -1126,7 +1126,7 @@ async fn ssh_lease_disconnect_evicts_and_reconnects_once_and_respects_cancel() {
         vec![1]
     );
 
-    // 已取消的请求直接返回 Cancelled，不新建连接也不触发重试。
+    // Canceled requests are directly returned as “Cancelled”. No new connections are established, and no retries are triggered.
     let cancelled = CancellationToken::new();
     cancelled.cancel();
     let cancel_result = collector
@@ -1139,7 +1139,7 @@ async fn ssh_lease_disconnect_evicts_and_reconnects_once_and_respects_cancel() {
     assert_eq!(remote.connects(), 2);
 }
 
-/// 非 Linux 远程主机在单次脚本判定后立即返回 Unsupported 且关闭租约，不触发无效重连重试。
+/// Non-Linux remote hosts will immediately return an error message indicating "Unsupported" and terminate the lease after a single script evaluation. This will not trigger any retries for invalid reconnections.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1168,20 +1168,20 @@ async fn ssh_non_linux_host_returns_unsupported_without_retrying() {
     assert_eq!(remote.closes(), 1);
 }
 
-/// 零 sleep 路径检测到 `/proc/stat` tick 倒退（如远端主机重启）时自动触发一次轻量双采恢复。
+/// When the zero-sleep path detects a `/proc/stat` tick rollback (such as due to a restart of the remote host), it automatically triggers a lightweight double-connection recovery process.
 ///
 /// @author kongweiguang
 #[tokio::test]
 async fn ssh_cpu_tick_regression_triggers_recovery_and_updates_baseline() {
     let remote = FakeRemoteConnections::new(vec![
         FakeExecOutcome::Stdout(sample_first_frame_fast_output()),
-        // 模拟主机重启，tick 从 1200 倒退到 100。
+        // The simulation host has been restarted. The value of tick has decreased from 1200 to 100.
         FakeExecOutcome::Stdout(sample_steady_fast_output(
             "cpu  10 0 10 80 0 0 0 0",
             "cpu0 5 0 5 40 0 0 0 0",
             "cpu1 5 0 5 40 0 0 0 0",
         )),
-        // 轻量恢复脚本返回重启后的有效双帧。
+        // The lightweight recovery script returns valid frames after restart.
         FakeExecOutcome::Stdout(
             concat!(
                 "===KERMINAL_SI_STAT_BEFORE===\ncpu  20 0 20 160 0 0 0 0\ncpu0 10 0 10 80 0 0 0 0\ncpu1 10 0 10 80 0 0 0 0\n",
@@ -1220,7 +1220,7 @@ async fn ssh_cpu_tick_regression_triggers_recovery_and_updates_baseline() {
     assert!(calls[2].1.args[1].contains("sleep 0.2"));
 }
 
-/// 监控连接池达到 6 台主机上限后，第 7 台主机接入必须驱逐并显式关闭最久未使用的租约。
+/// When the connected hosts in the connection pool reach a maximum of 6 units, the 7th host must be removed from the pool, and any leases that have not been used for a long time should be explicitly terminated.
 ///
 /// @author kongweiguang
 #[tokio::test]

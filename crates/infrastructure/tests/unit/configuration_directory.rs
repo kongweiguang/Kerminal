@@ -1,4 +1,4 @@
-//! 配置目录 opener 的路径包含关系与参数边界测试。
+//! Path-containment and argument-boundary tests for the configuration directory opener.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use super::{
     reveal_file_invocation,
 };
 
-/// 恢复入口只解析既有配置根，不创建子目录或改写损坏配置。
+/// The recovery entry only resolves existing config roots; it never creates subdirectories or rewrites corrupted configuration.
 ///
 /// @author kongweiguang
 #[test]
@@ -31,7 +31,7 @@ fn resolves_the_existing_configuration_root_without_writing_children() {
     );
 }
 
-/// 配置根在请求前已删除时拒绝打开，保持恢复入口只读且绝不重建数据目录。
+/// When the config root was deleted before the request, opening is refused, keeping the recovery entry read-only and never rebuilding data directories.
 ///
 /// @author kongweiguang
 #[test]
@@ -45,7 +45,7 @@ fn refuses_to_create_a_missing_configuration_root() {
     assert!(!missing_root.exists());
 }
 
-/// 配置根被替换为普通文件时明确拒绝，避免把文件路径交给系统文件管理器。
+/// When the config root is replaced by a regular file, the refusal is explicit, avoiding handing a file path to the system file manager.
 ///
 /// @author kongweiguang
 #[test]
@@ -61,7 +61,7 @@ fn rejects_a_regular_file_as_configuration_root() {
     );
 }
 
-/// 首次打开片段目录时只创建配置根下的固定子目录。
+/// First-time opening of the snippets directory only creates the fixed subdirectory under the config root.
 #[test]
 fn creates_only_the_snippets_child_under_config_root() {
     let root = tempdir().expect("temporary config root");
@@ -76,7 +76,7 @@ fn creates_only_the_snippets_child_under_config_root() {
     assert!(directory.is_dir());
 }
 
-/// 同名配置路径若是文件则拒绝打开，不会覆盖或转换用户数据。
+/// A same-named config path that is a file is refused; user data is never overwritten or converted.
 #[test]
 fn rejects_a_regular_file_at_the_snippets_directory_path() {
     let root = tempdir().expect("temporary config root");
@@ -91,7 +91,7 @@ fn rejects_a_regular_file_at_the_snippets_directory_path() {
     );
 }
 
-/// 配置路径通过链接逃出数据根时拒绝请求。
+/// Requests are refused when the config path escapes the data root through a link.
 #[cfg(unix)]
 #[test]
 fn rejects_a_snippets_symlink_that_escapes_config_root() {
@@ -106,7 +106,7 @@ fn rejects_a_snippets_symlink_that_escapes_config_root() {
     );
 }
 
-/// 即使符号链接仍指向配置根内部，也不能把“片段目录”请求重定向到其它配置类型。
+/// Even when a symlink still points inside the config root, a snippets-directory request must not be redirected to another config type.
 #[cfg(unix)]
 #[test]
 fn rejects_a_snippets_symlink_to_another_in_root_directory() {
@@ -121,7 +121,7 @@ fn rejects_a_snippets_symlink_to_another_in_root_directory() {
     );
 }
 
-/// 路径作为一个 OS 参数传递，空格、引号和分号不经过 shell 解释。
+/// The path is passed as a single OS argument; spaces, quotes, and semicolons never go through shell interpretation.
 #[test]
 fn opener_receives_the_directory_as_one_unmodified_argument() {
     let path = PathBuf::from(r#"C:\config root\snippets;"#);
@@ -131,7 +131,7 @@ fn opener_receives_the_directory_as_one_unmodified_argument() {
     assert_eq!(invocation.arguments[0], path.as_os_str());
 }
 
-/// 录制目录解析自动建立固定 `logs/sessions`，定位文件只接受单段 `.log`/`.cast` 文件名并拒绝穿越。
+/// Recording-directory resolution automatically creates the fixed `logs/sessions`; file location only accepts single-segment `.log`/`.cast` names and rejects traversal.
 ///
 /// @author kongweiguang
 #[test]

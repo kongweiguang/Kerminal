@@ -1,4 +1,4 @@
-//! 文件化配置恢复、CAS 与默认 profile 的隔离契约测试。
+//! Testing the isolation contract between documented configuration recovery, CAS, and default profiles.
 //!
 //! @author kongweiguang
 
@@ -30,7 +30,7 @@ const CONFIG_GUIDE_V2: &str =
 struct TemporaryConfigRoot(PathBuf);
 
 impl TemporaryConfigRoot {
-    /// 每项契约测试使用独立临时根，避免触碰当前用户的 `~/.kerminal`。
+    /// Each contract test uses a separate temporary root to avoid accessing the current user’s `~/.kerminal`.
     fn new() -> Self {
         let root =
             std::env::temp_dir().join(format!("kerminal-config-test-{}", uuid::Uuid::new_v4()));
@@ -40,13 +40,13 @@ impl TemporaryConfigRoot {
 }
 
 impl Drop for TemporaryConfigRoot {
-    /// 测试退出后清除自身临时目录，不依赖仓库外的真实用户数据。
+    /// After the test ends, the system will clean up its temporary directories. This does not rely on real user data from external repositories.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 从应用共享指南中提取 TOML fenced example，避免测试维护第二份规则样本。
+/// Extract a TOML-fenced example from the application sharing guidelines, to avoid the need to test and maintain a second set of rules.
 fn guide_toml_example(name: &str) -> String {
     let marker = format!("<!-- example:{name} -->");
     let mut lines = CONFIG_GUIDE
@@ -69,7 +69,7 @@ fn guide_toml_example(name: &str) -> String {
 }
 
 #[tokio::test]
-/// 首次启动不播种默认文件，保存和读取保留注释、未知字段及原始字节 revision。
+/// When starting up for the first time, the default files will not be used for seeding. Notes, unknown fields, and original byte revisions will be retained during saving and reading processes.
 async fn first_run_preserves_raw_configuration_without_seeding() {
     let temp = TemporaryConfigRoot::new();
     let store = ConfigurationStore::initialize(&temp.0).expect("初始化隔离配置仓储");
@@ -104,7 +104,7 @@ async fn first_run_preserves_raw_configuration_without_seeding() {
 }
 
 #[test]
-/// 普通启动保留旧指南原文；历史正文只由显式迁移入口识别和更新。
+/// For regular launches, the original guidelines are retained. Historical text is only recognized and updated through explicit migration processes.
 ///
 /// @author kongweiguang
 fn configuration_guide_runtime_preserves_old_custom_and_future_content() {
@@ -158,7 +158,7 @@ fn configuration_guide_runtime_preserves_old_custom_and_future_content() {
 }
 
 #[tokio::test]
-/// 通过稳定公开错误码确认损坏配置的直接和 typed 写入口被拒绝，原始文档字节保持不变。
+/// Direct and typed writes to configure files due to corrupted configurations are rejected, as the original file bytes remain unchanged. Stable error codes are used to confirm such cases.
 ///
 /// @author kongweiguang
 async fn corrupt_configuration_enters_read_only_recovery() {
@@ -198,7 +198,7 @@ async fn corrupt_configuration_enters_read_only_recovery() {
 }
 
 #[tokio::test]
-/// CAS revision 过期时拒绝覆盖外部编辑器写入的内容。
+/// When the CAS revision expires, attempts to overwrite changes made by external editors are rejected.
 async fn stale_configuration_revision_cannot_overwrite_external_edit() {
     let temp = TemporaryConfigRoot::new();
     let store = ConfigurationStore::initialize(&temp.0).expect("初始化隔离配置仓储");
@@ -231,7 +231,7 @@ async fn stale_configuration_revision_cannot_overwrite_external_edit() {
 }
 
 #[tokio::test]
-/// 默认 profile 由应用用例解析，工作目录、参数和环境覆盖都从文件配置保留。
+/// The default profile is parsed by the application use cases. The working directory, parameters, and environment settings are retained from the file configuration.
 async fn profile_service_resolves_configured_default_target() {
     let temp = TemporaryConfigRoot::new();
     let profiles = temp.0.join("profiles");
@@ -273,7 +273,7 @@ async fn profile_service_resolves_configured_default_target() {
 }
 
 #[tokio::test]
-/// 新建本地主机预分配稳定 ID，默认 Shell 未修改也应持久化；None revision 绝不能覆盖同名 ID。
+/// Newly created local hosts pre-allocate a stable ID, and even an unmodified default Shell must persist; a None revision must never overwrite the same-name ID.
 /// @author kongweiguang
 async fn local_host_preassigned_id_creates_and_survives_reopen_without_clobbering() {
     let temp = TemporaryConfigRoot::new();
@@ -324,7 +324,7 @@ async fn local_host_preassigned_id_creates_and_survives_reopen_without_clobberin
 }
 
 #[test]
-/// 合法 v1/v2 配置分布在所有文件目录时保持可写，保证扫描不会收紧已支持格式。
+/// When legal v1/v2 configurations are distributed across all file directories, they remain writable. This ensures that scanning does not restrict the use of supported formats.
 fn startup_accepts_supported_documents_across_configuration_tree() {
     let temp = TemporaryConfigRoot::new();
     for directory in ["profiles", "hosts", "snippets", "workflows"] {
@@ -388,7 +388,7 @@ fn startup_accepts_supported_documents_across_configuration_tree() {
 }
 
 #[tokio::test]
-/// 多目录 schema 损坏时按稳定错误码阻止 settings 写入，并逐字节核对损坏源文件未变。
+/// When the multi-directory schema is damaged, a stable error code is generated to prevent any writes from being performed. Additionally, each byte of the damaged source file is checked to ensure that it remains unchanged.
 ///
 /// @author kongweiguang
 async fn startup_locates_invalid_configuration_documents_outside_settings_and_profiles() {
@@ -500,7 +500,7 @@ async fn startup_locates_invalid_configuration_documents_outside_settings_and_pr
 }
 
 #[tokio::test]
-/// 默认只读校验报告字段与 MCP 契约同形，且不会修改任何配置文件。
+/// By default, the read-only verification report fields are identical to those in the MCP contract, and no configuration files will be modified.
 async fn configuration_validator_returns_read_only_report_with_stable_wire_shape() {
     let temp = TemporaryConfigRoot::new();
     fs::write(
@@ -530,7 +530,7 @@ async fn configuration_validator_returns_read_only_report_with_stable_wire_shape
     assert_eq!(fs::read(temp.0.join(".gitignore")).unwrap(), before);
 }
 
-/// 离线入口可检查尚不存在的配置根，且不创建目录、存储锁或生成指南。
+/// The offline entry point allows checking for configurations that yet do not exist. It does not create directories, store locks, or generate any guidelines.
 ///
 /// @author kongweiguang
 #[test]
@@ -545,7 +545,7 @@ fn standalone_configuration_validator_does_not_initialize_missing_root() {
     assert!(!root.exists());
 }
 
-/// 独立入口复用真实 schema validator，并保留非法 TOML 原文且不落锁或播种文件。
+/// The independent entry mechanism uses a real schema validator, while still retaining the original TOML format. Any invalid TOML entries are not removed or locked away.
 ///
 /// @author kongweiguang
 #[test]
@@ -566,7 +566,7 @@ fn standalone_configuration_validator_reports_schema_errors_without_writes() {
     assert!(!root.join("kerminal-config.md").exists());
 }
 
-/// 离线校验遇到待恢复 journal 时 fail closed，但不接管恢复或改动 journal。
+/// During offline verification, if there are journals that need to be restored, the process fails. However, the system does not attempt to restore or modify those journals.
 ///
 /// @author kongweiguang
 #[test]
@@ -588,7 +588,7 @@ fn standalone_configuration_validator_rejects_pending_transaction_without_recove
 }
 
 #[tokio::test]
-/// 指南示例直接经真实只读 validator 校验，防止本地和远程主机的字段契约漂移。
+/// The examples in the guide are directly verified by real read-only validators, ensuring that there is no drift in the field contracts between local and remote hosts.
 ///
 /// @author kongweiguang
 async fn configuration_guide_examples_pass_the_configuration_validator() {
@@ -664,7 +664,7 @@ async fn configuration_guide_examples_pass_the_configuration_validator() {
     assert_eq!(report.warning_count, 0);
 }
 
-/// 指南示例经过真实设置仓储读取，防止布局与 MCP 监听字段的文档结构漂移。
+/// The example in the guide is based on real-world storage settings, to prevent any drift in the document structure caused by changes in the layout and MCP listening fields.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -818,10 +818,13 @@ async fn settings_guide_example_decodes_appearance_and_workbench_layout_fields()
     assert_eq!(loaded.settings.workbench_layout.bottom_panel_height, 240);
 }
 
-/// 自定义目录地址必须经 typed 设置往返，且保存只更新该键，不吞掉用户扩展字段。
+/// The custom directory address must be set using the “typed” method, with updates only applied to that specific key. No additional fields from the user’s configuration should be overwritten.
 ///
-/// 目录来源切换依赖这个顶层字段被真实仓储读回；若只验证内存 DTO，文档结构漂移会在
-/// 重启后才暴露，因此这里同时核对指南示例、磁盘 camelCase 键和未知字段保留。
+/// The determination of the directory source relies on this top-level field being read back from
+/// the real storage system. If only the memory-based DTOs are verified, then any changes in the
+/// document structure will only become apparent after a restart. Therefore, it’s necessary to check
+/// both the guidelines-defined structures, the camelCase keys used in the disk files, as well as
+/// any unknown fields that remain intact.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -874,7 +877,7 @@ async fn plugin_catalog_url_roundtrips_through_typed_settings_without_losing_unk
     );
 }
 
-/// 顶层 `autoCheckUpdates` 在缺失时默认开启，并在修改后通过保留式 patch 持久化而不丢失注释与未知扩展键。
+/// Top-level `autoCheckUpdates` defaults to enabled when missing, and after modification is persisted via a preserving patch without losing comments or unknown extension keys.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -922,7 +925,7 @@ async fn auto_check_updates_defaults_to_true_and_roundtrips_without_losing_unkno
     assert_eq!(parsed["autoCheckUpdates"].as_bool(), Some(false));
 }
 
-/// 旧配置沿用可见终端默认值，切到后台后需由真实设置文件保留选择，供后续 MCP 调用读取。
+/// The old configuration continues to use the default values of visible terminals. After switching to the backend mode, it’s necessary for the actual configuration files to remain available for later retrieval by the MCP.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -953,7 +956,7 @@ async fn agent_commands_in_terminal_defaults_to_visible_and_persists_background(
 }
 
 #[tokio::test]
-/// validator 将未来 schema 返回为 invalid 诊断，并保持原配置字节不变。
+/// The validator returns the future schema as invalid for diagnostic purposes, while keeping the original configuration unchanged.
 ///
 /// @author kongweiguang
 async fn configuration_validator_rejects_future_schema_without_rewriting_it() {
@@ -986,7 +989,7 @@ async fn configuration_validator_rejects_future_schema_without_rewriting_it() {
     );
 }
 
-/// 未注册的合法工具 ID 保留所有布局偏好，避免插件恢复后丢失用户配置。
+/// Unregistered legal tool IDs retain all layout preferences, preventing user configurations from being lost after plugins are restored.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1047,7 +1050,7 @@ async fn configuration_validator_accepts_unregistered_workbench_tool_id_without_
     );
 }
 
-/// 遗留 `bottom` 与新六区/五方向/顶部面板高度经真实配置仓储往返，保存后清除 `bottom` 并纠偏非法分区。
+/// Legacy `bottom` plus new six-zone/five-direction/top panel heights round-trip through the real config repository; `bottom` is cleared after save and illegal partitions are corrected.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1189,7 +1192,7 @@ async fn unified_toolbar_zones_and_top_panel_roundtrip_through_configuration_sto
     assert_eq!(reloaded.settings.tool_rail, changed.tool_rail);
 }
 
-/// 非法工具 ID 不能混入任一布局字段；校验失败时保留用户原始文件以便修复。
+/// Illegal tool IDs cannot be mixed into any layout field. If the verification fails, the user’s original file will be retained for further processing.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1250,7 +1253,7 @@ async fn configuration_validator_rejects_invalid_workbench_tool_id_without_rewri
     }
 }
 
-/// 未知应用色板必须走既有只读恢复与 validator，原始用户文件不能因回退而被覆盖。
+/// The unknown application palette must rely on existing read-only restoration and validation mechanisms. The original user files should not be overwritten due to the fallback mechanism.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1287,7 +1290,7 @@ async fn unknown_app_color_scheme_is_reported_without_rewriting_configuration() 
 }
 
 #[tokio::test]
-/// 即使分组确实存在，当前 Profile 也不允许分组；校验只返回脱敏诊断并保留源文件。
+/// Even if the group does exist, the current profile still does not allow grouping. The verification only returns a diagnostic report regarding the masking process, while the original file remains intact.
 ///
 /// @author kongweiguang
 async fn configuration_validator_rejects_profile_group_without_writing() {
@@ -1342,7 +1345,7 @@ async fn configuration_validator_rejects_profile_group_without_writing() {
     assert_eq!(after, profile.as_bytes());
 }
 
-/// 以当前 SFTP key 读取 v0.3.45 共享字段，并保留未知 TOML 元数据和快捷键行。
+/// Read the v0.3.45 version of the shared file using the current SFTP key, while retaining any unknown TOML metadata and shortcut lines.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1474,7 +1477,7 @@ async fn typed_settings_roundtrip_preserves_supported_fields_and_unknown_fields(
     assert_eq!(vendor_metadata, Some("keep-me"));
 }
 
-/// 各应用色板独立往返并保留旧终端色盘、原始注释与扩展字段。
+/// Each application palette operates independently, while retaining the original color palettes, original annotations, and extended fields from previous versions.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1546,7 +1549,7 @@ async fn app_color_schemes_roundtrip_without_changing_terminal_or_unknown_fields
     assert_eq!(restored.settings.terminal, terminal);
 }
 
-/// 旧 SFTP 名称在运行时只作为未知字段保留，不再影响 typed 值或由 saver 特别删除。
+/// The old SFTP names are simply treated as unknown fields during runtime. They no longer affect the typed values, or are removed by the saver itself.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1577,7 +1580,7 @@ async fn runtime_settings_do_not_interpret_or_strip_retired_sftp_alias() {
     assert!(source.contains("idleTimeoutSeconds = 180"));
 }
 
-/// inline keybinding row 也通过真实 codec 更新绑定，并保留扩展 metadata。
+/// The inline keybinding functionality also updates the bindings using the actual codec, while retaining any additional metadata.
 #[tokio::test]
 async fn typed_settings_patch_preserves_unknown_inline_keybinding_fields() {
     let temp = TemporaryConfigRoot::new();
@@ -1627,7 +1630,7 @@ keybindings = [{ action = "terminal.newTab", label = "新建终端", description
     assert!(row.get("linuxBinding").is_none());
 }
 
-/// 可选快捷键字段区分旧配置缺失与用户显式清空，并通过真实 settings codec 往返。
+/// The optional shortcut keys allow distinguishing between cases where old configurations are missing and those where users have explicitly cleared them. This is achieved through the use of actual settings and codec values.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1677,7 +1680,7 @@ keybindings = [{ action = "terminal.paste", label = "粘贴", description = "", 
     );
 }
 
-/// 设置 typed port 使用磁盘原始 revision，旧快照不能覆盖外部写入。
+/// Set the typed port to use the original revision of the disk. Old snapshots cannot overwrite external writes.
 #[tokio::test]
 async fn typed_settings_save_rejects_stale_revision_without_overwrite() {
     let temp = TemporaryConfigRoot::new();
@@ -1714,7 +1717,7 @@ async fn typed_settings_save_rejects_stale_revision_without_overwrite() {
 struct FixtureShellProvider;
 
 impl DefaultLocalShellProvider for FixtureShellProvider {
-    /// 提供不触碰操作系统 shell 的固定 fixture，验证显式 profile 优先级。
+    /// Provides a fixed fixture that does not touch the operating system shell, allowing for verification of explicit profile priorities.
     fn resolve_default(&self) -> Result<LocalSessionTarget, AppError> {
         Ok(LocalSessionTarget {
             program: OsString::from("fallback-shell"),

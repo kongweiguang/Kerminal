@@ -1,4 +1,4 @@
-//! 流式断点缓存与真实传输恢复的回归验证。
+//! Regression verification for streaming checkpoint caches and real transfer resumption.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ use tokio::{sync::Notify, time::timeout};
 
 use super::*;
 
-/// 使用完整断点核对错误转换，确保恢复资格没有与失败类型脱节。
+/// Verifies error conversion with a complete checkpoint so resume eligibility never drifts from the failure kind.
 ///
 /// @author kongweiguang
 fn verification_checkpoint_fixture() -> TransferCheckpoint {
@@ -52,7 +52,7 @@ fn verification_checkpoint_fixture() -> TransferCheckpoint {
     }
 }
 
-/// 仅临时通信错误和取消保留原断点，内容或访问冲突不能被包装为可续传。
+/// Only transient communication errors and cancellation keep the original checkpoint; content or access conflicts must not be wrapped as resumable.
 ///
 /// @author kongweiguang
 #[test]
@@ -119,7 +119,7 @@ struct NoRemoteConnections;
 
 #[async_trait]
 impl RemoteConnectionService for NoRemoteConnections {
-    /// 本机续传回归不允许意外发起网络连接。
+    /// The local resume regression must never accidentally open a network connection.
     ///
     /// @author kongweiguang
     async fn connect(
@@ -140,14 +140,14 @@ struct ObservedBackend {
 
 #[async_trait]
 impl TransferBackend for ObservedBackend {
-    /// 由真实后端判断能力，测试包装只记录或注入续传证据。
+    /// Capability decisions come from the real backend; the test wrapper only records or injects resume evidence.
     ///
     /// @author kongweiguang
     fn supports(&self, request: &TransferRequest) -> bool {
         self.backend.supports(request)
     }
 
-    /// 复用真实队列的进度与提交许可，并在 worker 退出前记录实际返回的暂停断点。
+    /// Reuses the real queue's progress and commit permission, recording the actually returned pause checkpoint before the worker exits.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -181,7 +181,7 @@ struct RecordingRecovery {
 
 #[async_trait]
 impl TransferRecoveryRepository for RecordingRecovery {
-    /// 沿用生产队列的仓储契约，避免测试替身更改恢复列表语义。
+    /// Follows the production queue's repository contract so the test double never changes recovery list semantics.
     ///
     /// @author kongweiguang
     async fn list(
@@ -191,7 +191,7 @@ impl TransferRecoveryRepository for RecordingRecovery {
         self.inner.list(cancellation).await
     }
 
-    /// 在提交许可前捕获队列实际持久化的完整摘要，必要时暂停许可供测试释放文件锁。
+    /// Captures the full digest the queue actually persists before commit permission, pausing permission when needed so the test can release file locks.
     ///
     /// @author kongweiguang
     async fn upsert(
@@ -212,21 +212,21 @@ impl TransferRecoveryRepository for RecordingRecovery {
         self.inner.upsert(record, cancellation).await
     }
 
-    /// 委托真实内存仓储回收记录，保证测试不留下伪恢复项。
+    /// Delegates record removal to the real in-memory repository so the test never leaves phantom recovery entries.
     ///
     /// @author kongweiguang
     async fn remove(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         self.inner.remove(id, cancellation).await
     }
 
-    /// 归档行为委托现有仓储，测试记录器不扩展生命周期。
+    /// Archiving is delegated to the existing repository; the test recorder never extends lifecycles.
     ///
     /// @author kongweiguang
     async fn archive(&self, id: &TransferId, cancellation: CancellationToken) -> AppResult<()> {
         self.inner.archive(id, cancellation).await
     }
 
-    /// 归档分页继续使用现有仓储的边界，避免影响传输用例。
+    /// Archive pagination keeps using the existing repository's boundaries so transfer use cases stay unaffected.
     ///
     /// @author kongweiguang
     async fn list_archived(
@@ -239,7 +239,7 @@ impl TransferRecoveryRepository for RecordingRecovery {
     }
 }
 
-/// 使用可观察的持久化边界装配真实队列和后端，不构造假的提交许可。
+/// Assembles the real queue and backend behind observable persistence boundaries, never fabricating commit permission.
 ///
 /// @author kongweiguang
 fn observed_service(
@@ -256,7 +256,7 @@ fn observed_service(
     )
 }
 
-/// 构造完全隔离的本机传输请求，目标覆盖策略与实际用户路径一致。
+/// Builds a fully isolated local transfer request whose target overwrite policy matches real user paths.
 ///
 /// @author kongweiguang
 fn local_request(source: PathBuf, destination: PathBuf) -> TransferRequest {
@@ -269,7 +269,7 @@ fn local_request(source: PathBuf, destination: PathBuf) -> TransferRequest {
     }
 }
 
-/// 等待权威终态并检查期间观察到的阶段，防止把队列受理当作传输完成。
+/// Waits for the authoritative terminal state and inspects observed phases in between, so queue acceptance is never mistaken for transfer completion.
 ///
 /// @author kongweiguang
 async fn await_terminal(service: &TransferService, id: &TransferId) -> AppResult<TransferSummary> {
@@ -290,7 +290,7 @@ async fn await_terminal(service: &TransferService, id: &TransferId) -> AppResult
     .map_err(|_| AppError::timeout("测试传输未及时到达终态"))?
 }
 
-/// Windows 独占锁覆盖已确认前缀，使任何实际前缀读取失败，同时允许其他句柄读取尾部。
+/// The Windows exclusive lock covers the confirmed prefix so any real prefix read fails, while other handles may still read the tail.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -314,7 +314,7 @@ fn lock_prefix(path: &Path, length: u64) -> io::Result<std::fs::File> {
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
         .open(path)?;
     let mut overlapped = OVERLAPPED::default();
-    // SAFETY: 句柄和 OVERLAPPED 在同步加锁期间有效，锁范围由非零前缀长度限定。
+    // SAFETY: the handle and OVERLAPPED stay valid for the synchronous lock call, and the locked range is bounded by the non-zero prefix length.
     let locked = unsafe {
         LockFileEx(
             file.as_raw_handle(),
@@ -337,7 +337,7 @@ fn lock_prefix(path: &Path, length: u64) -> io::Result<std::fs::File> {
     Ok(file)
 }
 
-/// 真实后端先流式暂停再从同一任务恢复；提交前锁住前缀并核对完整摘要与最终字节。
+/// The real backend first pauses streaming and then resumes from the same task; before commit the prefix is locked and the full digest and final bytes are verified.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -445,7 +445,7 @@ async fn cached_checkpoint_resumes_real_transfer_without_scanning_prefix() -> Ap
     Ok(())
 }
 
-/// 缓存命中必须同时绑定源与完整断点；相同暂存的新检查点会替换旧哈希状态。
+/// Cache hits must bind both source and full checkpoint; a newer checkpoint for the same staging replaces the old hash state.
 ///
 /// @author kongweiguang
 #[test]
@@ -498,8 +498,8 @@ fn cache_rejects_forged_source_and_checkpoint_fields() {
     assert!(cache.get(&source, &newer).is_some());
 }
 
-/// 手工断点没有进程内哈希状态时，后端必须拒绝而不是重新扫描源或暂存。
-/// 淘汰与缓存缺失均允许从头重试，源属性变化则拒绝续传。
+/// Without in-process hash state for a manual checkpoint, the backend must refuse instead of rescanning source or staging.
+/// Eviction and cache misses both permit a fresh retry, while changed source attributes reject resumption.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

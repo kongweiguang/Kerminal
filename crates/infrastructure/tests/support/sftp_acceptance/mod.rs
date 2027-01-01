@@ -1,4 +1,4 @@
-//! OpenSSH SFTP 验收夹具；仅持有任务私有 endpoint 和随机远端工作目录。
+//! OpenSSH SFTP acceptance test suite; requires the task to have a private endpoint and a random remote working directory.
 //!
 //! @author kongweiguang
 
@@ -78,7 +78,7 @@ pub(super) const CANCELLATION_CHECKPOINT_BYTES: u64 = 8 * 1024 * 1024;
 pub(super) const OPERATION_TIMEOUT: Duration = Duration::from_secs(180);
 pub(super) const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 
-/// 为验收步骤打印无敏感数据的边界与耗时，让外部 watchdog 超时可定位到最后一步。
+/// Print the boundaries and time consumption of the acceptance steps that contain no sensitive data. This allows external watchdogs to detect timeout issues up to the last step.
 ///
 /// @author kongweiguang
 pub(super) async fn run_stage<T>(
@@ -91,7 +91,7 @@ pub(super) async fn run_stage<T>(
     result
 }
 
-/// 记录固定阶段标签的开始时刻，不包含 endpoint、路径或认证材料。
+/// Records the start time of the fixed stage. It does not include information on endpoints, paths, or authentication details.
 ///
 /// @author kongweiguang
 fn stage_begin(label: &str) -> WallClockInstant {
@@ -99,7 +99,7 @@ fn stage_begin(label: &str) -> WallClockInstant {
     WallClockInstant::now()
 }
 
-/// 输出阶段终态及墙钟耗时；失败详情仍由原错误链按既有安全策略返回。
+/// Output phase final state and wall clock duration; details of the failure are still returned according to the original error chain and existing security policies.
 ///
 /// @author kongweiguang
 fn stage_end(label: &str, started: WallClockInstant, succeeded: bool) {
@@ -110,7 +110,7 @@ fn stage_end(label: &str, started: WallClockInstant, succeeded: bool) {
     );
 }
 
-/// 输出队列权威快照中已有的安全进度字段，不伪造尚未暴露的内部传输 phase。
+/// The security progress field already exists in the authoritative snapshot of the output queue, and no fake internal transmission phases that have not been exposed are created.
 ///
 /// @author kongweiguang
 fn log_transfer_snapshot(
@@ -146,7 +146,7 @@ pub(super) struct OpenSshFixtureConfig {
 }
 
 impl OpenSshFixtureConfig {
-    /// 只接受任务指定的 loopback SFTP fixture，阻止忽略测试误连用户主机或生产数据。
+    /// Only accepts the loopback SFTP fixture specified in the task. It prevents any attempts to connect to the user’s host or access production data through this mechanism.
     pub(super) fn from_environment() -> AcceptanceResult<Self> {
         let target: SocketAddr = std::env::var("KERM_ACCEPT_SSH_TARGET")?.parse()?;
         let expected: SocketAddr = EXPECTED_FIXTURE_TARGET.parse()?;
@@ -204,7 +204,7 @@ impl OpenSshFixtureConfig {
     }
 }
 
-/// 解析且限制两个任务私有跳板，避免验收误连非 loopback 主机或退化成单跳测试。
+/// The private jumpboxes for both tasks are parsed and restricted accordingly, to prevent any connections to non-loopback hosts during acceptance testing, or to avoid situations where the test becomes a simple one-hop test.
 ///
 /// @author kongweiguang
 fn parse_jump_endpoints(value: &str, target: SocketAddr) -> io::Result<[SocketAddr; 2]> {
@@ -235,13 +235,13 @@ fn parse_jump_endpoints(value: &str, target: SocketAddr) -> io::Result<[SocketAd
     Ok([endpoints[0], endpoints[1]])
 }
 
-/// 测试配置仓库仅暴露显式登记的两个 HostId，不按 endpoint 或配置顺序猜测目标。
+/// The testing configuration repository only exposes the two explicitly registered HostIds. It does not attempt to guess the target based on endpoints or configuration order.
 struct AcceptanceHostRepository {
     profiles: HashMap<HostId, HostConnectionProfile>,
 }
 
 impl AcceptanceHostRepository {
-    /// 使用独立 HostId 建立双 remote fixture，拒绝重名身份导致连接配置被覆盖。
+    /// By using a unique HostId to establish a dual remote fixture, identities with the same name are rejected, thereby preventing connection configurations from being overwritten.
     ///
     /// @author kongweiguang
     fn new(profiles: Vec<HostConnectionProfile>) -> AppResult<Self> {
@@ -259,7 +259,7 @@ impl AcceptanceHostRepository {
 
 #[async_trait::async_trait]
 impl HostConnectionRepository for AcceptanceHostRepository {
-    /// 按 HostId 返回准确 profile，避免跨主机传输把 source 和 destination 静默串线。
+    /// Returning the accurate profile based on HostId prevents cross-host transfers, eliminating the need to manually connect the source and destination nodes.
     async fn load(&self, host_id: &HostId) -> AppResult<HostConnectionProfile> {
         self.profiles
             .get(host_id)
@@ -268,13 +268,13 @@ impl HostConnectionRepository for AcceptanceHostRepository {
     }
 }
 
-/// 为真实传输队列提供同一 HostId 的冻结主机 SFTP 选项；SSH route 仍由上面的 runtime repo 所有。
+/// Provides the SFTP option for freezing hosts with the same HostId, enabling reliable queue transmission. The SSH route is still managed by the aforementioned runtime repository.
 struct AcceptanceHostManagementRepository {
     hosts: RwLock<HashMap<HostId, ManagedHost>>,
 }
 
 impl AcceptanceHostManagementRepository {
-    /// 只从任务私有连接快照建立内存管理视图，避免测试读取或写入用户主机配置。
+    /// The memory management view is established only from the snapshot of the task’s private connection, to avoid testing the reading or writing of user-host configurations.
     ///
     /// @author kongweiguang
     fn new(profiles: Vec<HostConnectionProfile>) -> AppResult<Self> {
@@ -292,7 +292,7 @@ impl AcceptanceHostManagementRepository {
         })
     }
 
-    /// 在下一笔入队前更新内存策略，使验收走真实 queue snapshot 而非绕过队列调用后端。
+    /// Update the memory strategy before the next batch of elements is processed. This ensures that real-time snapshots of the queue are used instead of bypassing the queue to call the backend directly.
     ///
     /// @author kongweiguang
     async fn set_sftp_options(&self, host_id: &HostId, options: HostSftpOptions) -> AppResult<()> {
@@ -305,7 +305,7 @@ impl AcceptanceHostManagementRepository {
     }
 }
 
-/// 传输验收只消费 host SFTP 选项；连接 profile 与 SSH route 继续由独立 runtime repo 提供。
+/// The transmission process only involves the host SFTP option; connections related to profiles and SSH routes are still managed by the independent runtime repository.
 ///
 /// @author kongweiguang
 fn fixture_managed_host(profile: &HostConnectionProfile) -> ManagedHost {
@@ -336,22 +336,22 @@ fn fixture_managed_host(profile: &HostConnectionProfile) -> ManagedHost {
 
 #[async_trait::async_trait]
 impl HostManagementRepository for AcceptanceHostManagementRepository {
-    /// 内存夹具没有持久化写路径，且队列只执行读取；不引入配置副作用。
+    /// The memory fixture does not have a persistent write path, and the queue only performs read operations. This approach avoids introducing any side effects due to configuration changes.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         Ok(())
     }
 
-    /// 返回任务私有 HostId 对应的策略快照，不提供系统配置或用户数据。
+    /// Return the policy snapshot corresponding to the task’s private HostId. No system configurations or user data are provided.
     async fn list_hosts(&self) -> AppResult<std::sync::Arc<[ManagedHost]>> {
         Ok(self.hosts.read().await.values().cloned().collect())
     }
 
-    /// 队列按精确 HostId 冻结策略，未知身份明确失败而不猜测其它 fixture host。
+    /// Queues are frozen based on precise HostId. Identities that cannot be determined will be rejected, without any attempts to guess other host configurations.
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
         Ok(self.hosts.read().await.get(host_id).cloned())
     }
 
-    /// 该 fixture 仅支持读取和显式策略切换，拒绝伪装成主机配置持久化实现。
+    /// This fixture only supports reading and explicit policy switching. It does not allow implementations that attempt to persist configuration as if it were part of the host configuration.
     async fn save_host(
         &self,
         _host_id: HostId,
@@ -363,7 +363,7 @@ impl HostManagementRepository for AcceptanceHostManagementRepository {
         ))
     }
 
-    /// 避免验收 fixture 通过配置管理端口删除任何主机。
+    /// Avoid deleting any hosts through the configuration management port, to prevent the fixtures from being rejected during acceptance testing.
     async fn delete_host(
         &self,
         _host_id: &HostId,
@@ -374,12 +374,12 @@ impl HostManagementRepository for AcceptanceHostManagementRepository {
         ))
     }
 
-    /// 验收不使用分组配置，返回空的内存快照。
+    /// The acceptance process does not use group configuration, resulting in an empty memory snapshot being returned.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         Ok(HostGroupSnapshot::default())
     }
 
-    /// 阻止 fixture 承担与传输策略无关的分组写入。
+    /// Prevent the fixture from performing packet writes that are unrelated to the transmission strategy.
     async fn save_group(
         &self,
         _draft: HostGroupDraft,
@@ -390,7 +390,7 @@ impl HostManagementRepository for AcceptanceHostManagementRepository {
         ))
     }
 
-    /// 阻止 fixture 承担主机配置事务或组引用迁移。
+    /// Prevent the fixture from handling host configuration operations or group reference migrations.
     async fn delete_group_and_reassign(
         &self,
         _group_id: String,
@@ -403,8 +403,9 @@ impl HostManagementRepository for AcceptanceHostManagementRepository {
         ))
     }
 }
-/// 链接仅建在 source fixture 目录；OpenSSH 的 SFTP v3 SYMLINK wire 顺序要求反转客户端参数。
-/// 目标限 source/target 随机工作区，文件传输仍由真实队列执行。
+/// The link is only created in the source fixture directory. The SFTP v3 SYMLINK protocol requires
+/// that the order of client parameters be reversed. The target is limited to random workspace; file
+/// transfer is still performed by the real queue.
 ///
 /// @author kongweiguang
 pub(super) async fn create_owned_remote_symlink(
@@ -479,7 +480,7 @@ pub(super) async fn create_owned_remote_symlink(
     }
 }
 
-/// 将已验证的 loopback 地址构造为不引用系统 SSH 配置的测试 endpoint。
+/// Construct a test endpoint that uses the verified loopback address, without relying on the system’s SSH configuration.
 ///
 /// @author kongweiguang
 fn fixture_endpoint(address: SocketAddr, username: &str) -> HostEndpoint {
@@ -490,7 +491,7 @@ fn fixture_endpoint(address: SocketAddr, username: &str) -> HostEndpoint {
     }
 }
 
-/// 给每个远端独立创建身份，并把给定 SSH route 固定在 profile 上。
+/// Create a separate identity for each remote device, and assign a specific SSH route to that identity.
 ///
 /// @author kongweiguang
 fn fixture_profile(
@@ -529,7 +530,7 @@ pub(super) struct SftpAcceptanceFixture {
 }
 
 impl SftpAcceptanceFixture {
-    /// 把临时 key、known_hosts 和文件根注入真实 russh/SFTP service，不接触用户 SSH 或配置目录。
+    /// The temporary key, known_hosts files, and file roots are injected into the actual Russh/SFTP service, without touching the user’s SSH configuration or directory structures.
     pub(super) fn new(config: &OpenSshFixtureConfig) -> AcceptanceResult<Self> {
         let private_key = Zeroizing::new(fs::read(&config.private_key_file)?);
         if private_key.is_empty() {
@@ -643,7 +644,7 @@ impl SftpAcceptanceFixture {
         })
     }
 
-    /// 仅在 worker 与暂存清理均确认结束后删除测试目录；提交未知或清理失败时保留现场。
+    /// The test directory will only be deleted after both the worker-related tasks and any necessary cleanup processes are completed. If there are any unknown issues or cleanup failures, the directory will remain intact.
     ///
     /// @author kongweiguang
     pub(super) async fn cleanup(&self) -> AcceptanceResult {
@@ -783,7 +784,7 @@ impl SftpAcceptanceFixture {
         }
     }
 }
-/// 仅创建目标随机工作区，使独立本机源链接验收也能复用真实队列并由 fixture 精确清理。
+/// Only create target random workpaces, so that the acceptance of independent local source links can also reuse the real queue, and be precisely cleaned up by the fixture.
 ///
 /// @author kongweiguang
 pub(super) async fn prepare_target_workspace(fixture: &SftpAcceptanceFixture) -> AcceptanceResult {
@@ -794,12 +795,12 @@ pub(super) async fn prepare_target_workspace(fixture: &SftpAcceptanceFixture) ->
             remote_endpoint(&fixture.host_id, &fixture.workspace),
         )
         .await?;
-    // 只有本任务随机目录成功创建后，teardown 才获得递归删除权限。
+    // Only after the random directory for this task is successfully created, does the teardown process gain the necessary permissions to perform recursive deletion operations.
     fixture.workspace_created.store(true, Ordering::Release);
     Ok(())
 }
 
-/// 完整场景复用目标工作区准备入口；阶段输出区分慢传输与停滞，避免独立链接验收复制工作区所有权逻辑。
+/// Prepare the entry point for the reuse of the target workspace in the complete scenario. Differentiate the stage outputs based on slow transmission and stagnation, to avoid the need for independent link acceptance and replication of the ownership logic of the workspace.
 ///
 /// @author kongweiguang
 pub(super) async fn exercise_sftp(fixture: &SftpAcceptanceFixture) -> AcceptanceResult {
@@ -812,7 +813,7 @@ pub(super) async fn exercise_sftp(fixture: &SftpAcceptanceFixture) -> Acceptance
                 remote_endpoint(&fixture.source_host_id, &fixture.source_workspace),
             )
             .await?;
-        // 源和目标由独立随机目录隔离，尽管三个 sshd 共享同一 Unix 文件系统。
+        // The source and target are separated by independent, randomly assigned directories. Although all three sshd processes share the same Unix file system.
         fixture
             .source_workspace_created
             .store(true, Ordering::Release);
@@ -852,7 +853,7 @@ pub(super) async fn exercise_sftp(fixture: &SftpAcceptanceFixture) -> Acceptance
     .await?;
     Ok(())
 }
-/// 将真实 transfer task 运行至终态；诊断只输出安全摘要和已确认提交计数，不泄露路径或凭据。
+/// The actual transfer task is terminated after completing its execution. The diagnosis only outputs security summaries and the number of confirmed submissions, without revealing any path or credentials.
 ///
 /// @author kongweiguang
 async fn run_transfer(
@@ -913,7 +914,7 @@ async fn run_transfer(
     .await
 }
 
-/// 仅在队列返回已终结摘要后继续，避免断言读取未完成传输的中间状态。
+/// Continue only after the queue returns a completed summary, to avoid reading intermediate states where the transmission is not complete.
 ///
 /// @author kongweiguang
 async fn wait_for_terminal(
@@ -956,7 +957,7 @@ async fn wait_for_terminal(
     result
 }
 
-/// 写入纯测试远端文本，并始终显式使用 CreateNew 策略建立不存在的 fixture 文件。
+/// Write pure test-related text, and always use the CreateNew policy to create fixture files that do not exist in reality.
 async fn write_remote_text(
     fixture: &SftpAcceptanceFixture,
     parent: &RemotePath,
@@ -977,7 +978,7 @@ async fn write_remote_text(
     Ok(())
 }
 
-/// 递归清理仅由本测试创建的目录；遇到特殊文件时停止而不越权跟随或删除。
+/// Recursive cleaning only applies to directories created during this test. It will stop when encountering special files, and will not attempt to delete them without proper authorization.
 async fn remove_remote_tree(files: &FileService, endpoint: FileEndpoint) -> AppResult<()> {
     let mut pending = vec![(endpoint, false)];
     while let Some((directory, visited)) = pending.pop() {
@@ -1018,7 +1019,7 @@ async fn remove_remote_tree(files: &FileService, endpoint: FileEndpoint) -> AppR
     Ok(())
 }
 
-/// 构造强制通过类型化 FileService 的普通文件传输请求，不包含任何凭据字段。
+/// A request to transfer ordinary files through FileService is created, without any credentials fields.
 fn request(
     source: FileEndpoint,
     destination: FileEndpoint,
@@ -1034,7 +1035,7 @@ fn request(
     }
 }
 
-/// 把经过域层校验的 POSIX 路径绑定到固定测试主机。
+/// Bind the POSIX path that has passed the domain-level verification process to a fixed test host.
 fn remote_endpoint(host_id: &HostId, path: &RemotePath) -> FileEndpoint {
     FileEndpoint::Remote {
         host_id: host_id.clone(),
@@ -1042,7 +1043,7 @@ fn remote_endpoint(host_id: &HostId, path: &RemotePath) -> FileEndpoint {
     }
 }
 
-/// 保留真实 POSIX 名称并拒绝斜杠穿越，使特殊名称测试也留在随机工作区。
+/// Retain the actual POSIX name and reject slash traversals, ensuring that special name tests also remain in the random workspace.
 fn remote_child(host_id: &HostId, parent: &RemotePath, name: &str) -> AppResult<FileEndpoint> {
     let child = parent
         .join_posix_name(name)
@@ -1050,7 +1051,7 @@ fn remote_child(host_id: &HostId, parent: &RemotePath, name: &str) -> AppResult<
     Ok(remote_endpoint(host_id, &child))
 }
 
-/// 给已经是远端端点的父路径提供同一个 host，避免将 host 标识编码进路径字符串。
+/// Provide the same host address for the parent paths that already serve as remote endpoints. This avoids the need to encode the host identifier within the path string.
 fn destination_path(endpoint: &FileEndpoint) -> AppResult<RemotePath> {
     match endpoint {
         FileEndpoint::Remote { path, .. } => Ok(path.clone()),
@@ -1058,7 +1059,7 @@ fn destination_path(endpoint: &FileEndpoint) -> AppResult<RemotePath> {
     }
 }
 
-/// 使用短固定错误说明汇总验收断言，避免失败时误输出 fixture 路径或密钥材料。
+/// Use short, fixed error descriptions to summarize acceptance assertions, preventing the incorrect output of fixture paths or key materials in case of failures.
 fn require(condition: bool, message: &'static str) -> AcceptanceResult {
     if condition {
         Ok(())
@@ -1067,7 +1068,7 @@ fn require(condition: bool, message: &'static str) -> AcceptanceResult {
     }
 }
 
-/// 读取必需路径但不把环境变量内容放进错误信息。
+/// Read the necessary paths, but do not include the contents of the environment variables in the error messages.
 fn required_path(name: &str) -> AcceptanceResult<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).ok_or_else(|| {
         io::Error::new(

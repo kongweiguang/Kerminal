@@ -1,10 +1,10 @@
-//! 内置命令建议资源的窄反序列化模型。
+//! Narrow deserialization model for the builtin command suggestion resources.
 //!
 //! @author kongweiguang
 
 use serde::Deserialize;
 
-/// 一条静态命令定义及其来源元数据。
+/// One static command definition with its provenance metadata.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub(super) struct CommandSpec {
@@ -25,7 +25,7 @@ pub(super) struct CommandSpec {
 }
 
 impl Default for CommandSpec {
-    /// 缺失字段采用 schema v1 的基础值，后续版本由装载器明确拒绝。
+    /// Missing fields take schema v1 base values; later versions are explicitly rejected by the loader.
     fn default() -> Self {
         Self {
             schema_version: 0,
@@ -46,7 +46,7 @@ impl Default for CommandSpec {
     }
 }
 
-/// 来源名称和链接只用于候选来源说明，不作为执行指令。
+/// Source name and link only serve as candidate provenance notes, never as execution instructions.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(super) struct SourceSpec {
@@ -54,7 +54,7 @@ pub(super) struct SourceSpec {
     pub url: String,
 }
 
-/// 资源声明的平台；远端目标没有可信平台信息时不据此猜测。
+/// Platforms declared by the resource; when a remote target has no trusted platform info, never guess from this.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Platform {
@@ -64,7 +64,7 @@ pub(super) enum Platform {
 }
 
 impl Platform {
-    /// 只将本机已知的平台与本地 session 约束匹配。
+    /// Only match platforms known to this machine with local session constraints.
     pub(super) fn is_current(self) -> bool {
         matches!(
             (self, std::env::consts::OS),
@@ -73,7 +73,7 @@ impl Platform {
     }
 }
 
-/// schema v1 支持的 shell 名称。
+/// Shell names supported by schema v1.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Shell {
@@ -85,7 +85,7 @@ pub(super) enum Shell {
     Cmd,
 }
 
-/// 静态安全标记；敏感内容不会进入建议展示，危险项只进入主动菜单。
+/// Static safety markers; sensitive content never enters suggestion display, dangerous items only enter the active menu.
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Sensitivity {
@@ -95,7 +95,7 @@ pub(super) enum Sensitivity {
     Sensitive,
 }
 
-/// 根命令、子命令和选项共同携带的展示安全规则。
+/// Display safety rules shared by root commands, subcommands and options.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub(super) struct SafetySpec {
@@ -105,7 +105,7 @@ pub(super) struct SafetySpec {
 }
 
 impl Default for SafetySpec {
-    /// schema v1 未声明安全字段时按普通、可 inline 的命令处理。
+    /// When schema v1 declares no safety field, treat as an ordinary inline-completable command.
     fn default() -> Self {
         Self {
             sensitivity: Sensitivity::Normal,
@@ -115,7 +115,7 @@ impl Default for SafetySpec {
     }
 }
 
-/// 可选的分级子命令；path 表示其直接父级命令。
+/// Optional hierarchical subcommands; path denotes their direct parent command.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub(super) struct SubcommandSpec {
@@ -127,7 +127,7 @@ pub(super) struct SubcommandSpec {
 }
 
 impl Default for SubcommandSpec {
-    /// 缺失字段保持为空，装载层会拒绝没有稳定名字的子命令。
+    /// Missing fields stay empty; the loader rejects subcommands without a stable name.
     fn default() -> Self {
         Self {
             name: String::new(),
@@ -139,7 +139,7 @@ impl Default for SubcommandSpec {
     }
 }
 
-/// 只读选项说明与可能的参数值。
+/// Read-only option descriptions and possible argument values.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub(super) struct OptionSpec {
@@ -153,7 +153,7 @@ pub(super) struct OptionSpec {
 }
 
 impl Default for OptionSpec {
-    /// 可选字段使用 schema v1 默认项，以兼容原有效资源的省略字段。
+    /// Optional fields use schema v1 defaults, staying compatible with originally valid resources that omit fields.
     fn default() -> Self {
         Self {
             name: String::new(),
@@ -167,7 +167,7 @@ impl Default for OptionSpec {
     }
 }
 
-/// 选项所接受的占位值；仅对静态枚举值生成补全。
+/// Placeholder values accepted by the option; completions are only generated for static enum values.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(super) struct OptionArgumentSpec {
@@ -175,7 +175,7 @@ pub(super) struct OptionArgumentSpec {
     pub values: Vec<String>,
 }
 
-/// 有枚举值的命令位置参数可以参与精确补全。
+/// Command positional arguments with enum values may participate in exact completion.
 #[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ArgumentKind {
@@ -190,7 +190,7 @@ pub(super) enum ArgumentKind {
     Url,
 }
 
-/// 位置参数说明；为避免猜参数位置，只使用唯一枚举参数。
+/// Positional argument descriptions; to avoid guessing argument positions, only unique enum arguments are used.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub(super) struct ArgumentSpec {
@@ -205,7 +205,7 @@ pub(super) struct ArgumentSpec {
 }
 
 impl Default for ArgumentSpec {
-    /// 缺失字段适配 schema v1 默认值，不推断路径或枚举含义。
+    /// Missing fields adapt to schema v1 defaults, never inferring path or enum meaning.
     fn default() -> Self {
         Self {
             name: String::new(),
@@ -220,7 +220,7 @@ impl Default for ArgumentSpec {
     }
 }
 
-/// 选项关系用于避免展示与当前输入冲突的候选。
+/// Option relations are used to avoid displaying candidates that conflict with current input.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(super) struct RelationshipSpec {

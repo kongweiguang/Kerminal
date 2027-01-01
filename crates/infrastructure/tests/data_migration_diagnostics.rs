@@ -1,8 +1,10 @@
-//! 纯当前格式数据根守卫与安全恢复回归测试。
+//! Regression testing for pure current format data, root guard, and security recovery.
 //!
-//! 覆盖空根初始化、合法当前根幂等放行、旧/未来/损坏/超大标记与非空未知目录保护、
-//! `backup_and_initialize` 整根备份回执、`create_isolated_workspace` 零污染隔离建根，
-//! 以及当前根下的插件残留安全隔离。
+//! It covers the initialization of empty roots, allows idempotent processing for valid current
+//! roots, protects against old/future-damaged/oversized tags and unknown directories,
+//! `backup_and_initialize` returns a full-root backup receipt, `create_isolated_workspace` creates
+//! a pollution-free isolated root, and ensures safe isolation of any remaining plugins under the
+//! current root.
 //!
 //! @author kongweiguang
 
@@ -23,7 +25,7 @@ fn write_bytes(root: &Path, relative: &str, bytes: &[u8]) {
     fs::write(path, bytes).expect("写入测试文件");
 }
 
-/// 空根（或仅含无害系统垃圾）初始化当前格式标记与指南，重复执行保持幂等。
+/// An empty root (or one containing only harmless system garbage) initializes the current format markers and guidelines. Repeating this process ensures idempotence.
 ///
 /// @author kongweiguang
 #[test]
@@ -57,7 +59,7 @@ fn fresh_or_os_junk_root_initializes_current_marker_and_is_idempotent() {
     assert_eq!(second_report.changed_file_count, 0);
 }
 
-/// 旧格式、未来格式、超大格式、损坏标记及非空未知目录一律进入 RecoveryRequired 且零写入。
+/// All old formats, future formats, oversized formats, damaged files, and unknown directories containing non-empty data will be marked as “RecoveryRequired” and will not be written to at all.
 ///
 /// @author kongweiguang
 #[test]
@@ -138,7 +140,7 @@ fn non_current_or_unknown_roots_enter_recovery_without_modifying_files() {
         assert!(!temp.path().join(".storage.lock").exists(), "{label}");
     }
 
-    // 超大标记必须保留原根并进入 RecoveryRequired，绝不按损坏自动覆盖。
+    // Oversized markers must preserve the original root and enter `RecoveryRequired`, never auto-overwriting as corrupt.
     let oversized = tempdir().expect("创建超大标记临时根");
     let payload = format!(
         "data_format = 4\nmigration_contract = 9\n# {}\n",
@@ -160,7 +162,7 @@ fn non_current_or_unknown_roots_enter_recovery_without_modifying_files() {
     assert!(repo.migrate().is_err());
 }
 
-/// `backup_and_initialize` 将原根完整备份到兄弟目录后重建干净当前根，并交付备份目录名。
+/// `backup_and_initialize` Copies the entire root directory to a sibling directory, then recreates the current root directory from scratch. Finally, it returns the name of the backup directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -204,7 +206,7 @@ fn backup_and_initialize_preserves_original_root_and_creates_current_root() {
     );
 }
 
-/// `create_isolated_workspace` 创建独立新根且完全不触碰受保护原根。
+/// `create_isolated_workspace` creates a new root node, completely avoiding any interference with the protected original root.
 ///
 /// @author kongweiguang
 #[test]

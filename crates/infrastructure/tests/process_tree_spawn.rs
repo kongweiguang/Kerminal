@@ -1,6 +1,6 @@
-//! 受管进程树 spawn adapter 的外置集成测试入口。
+//! It serves as the external integration testing interface for the “spawn adapter” in the managed process tree.
 //!
-//! 详细回归和 helper 保存在 pending/support 下，以便按单一 Cargo target 显式运行。
+//! Detailed regression and helper functions are stored under the `pending/support` directory, so that they can be explicitly executed for a single Cargo target.
 //! @author kongweiguang
 
 #[path = "pending/process_tree_spawn.rs"]

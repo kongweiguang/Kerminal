@@ -1,7 +1,9 @@
-//! 本地配置实体只读快照扫描、冲突副本生成与带恢复日志的事务性落地器。
+//! Local configuration of read-only snapshot scanning, conflict replica generation, and transactional implementers with recovery logs.
 //!
-//! 扫描与应用均只在极短的 `StorageCoordinator` 临界区内执行，绝不持有锁等待网络；
-//! 本地落盘前先留备份并写 `.storage-transactions/sync-apply.json`，确保崩溃后可自动前滚。
+//! Both scanning and application operations are performed within a very short `StorageCoordinator`
+//! critical period. There is no need to hold locks or wait for the network; before persisting to
+//! disk, a backup is created and `.storage-transactions/sync-apply.json` is written to ensure
+//! automatic rolling back in case of a crash.
 //!
 //! @author kongweiguang
 
@@ -40,12 +42,12 @@ use super::{
 const SYNC_APPLY_JOURNAL_REL: &str = ".storage-transactions/sync-apply.json";
 const SYNC_APPLY_JOURNAL_SCHEMA_VERSION: u32 = 1;
 const MAX_ENTITY_FILE_BYTES: u64 = 4 * 1024 * 1024;
-/// 隔离恢复/迁移工作目录：既不是同步实体，也绝不允许进入扫描、上传或删除计划。
+/// Isolated recovery/migration of working directories: These directories are neither synchronized entities, nor are they allowed to be scanned, uploaded, or deleted.
 const EXCLUDED_SYNC_DIRECTORIES: [&str; 2] = [".kerminal-recovery", ".kerminal-migration"];
-/// 当前配置格式标记文件，只读识别，绝不由同步覆盖或删除。
+/// It serves as a file for marking the current configuration format. The file is read-only; it cannot be overwritten or deleted through synchronization processes.
 const CONFIG_FORMAT_MARKER_FILE: &str = ".kerminal-format.toml";
 
-/// 一次短锁本地扫描得到的完整快照，供锁外三方合并及落盘前漂移校验使用。
+/// A complete snapshot obtained through a short lock local scan, used for merging with external parties and verifying drift before persisting to disk.
 #[derive(Clone)]
 pub(crate) struct LocalWorkspaceSnapshot {
     pub entities: BTreeMap<String, LocalEntitySnapshot>,
@@ -53,31 +55,31 @@ pub(crate) struct LocalWorkspaceSnapshot {
     pub settings_json: Option<Value>,
     pub host_groups_json: Option<Value>,
     pub vault_entries: BTreeMap<String, SyncedVaultEntry>,
-    /// 扫描瞬间各受管配置相对路径对应的磁盘字节 SHA-256，用于落盘前检测并发本地编辑。
+    /// Scan each managed configuration's relative path to the corresponding disk bytes in SHA-256 format, to detect concurrent local editing before persisting to disk.
     pub disk_file_hashes: BTreeMap<String, String>,
-    /// 扫描瞬间 `secrets/vault.toml` 原始字节 SHA-256（不存在为 `None`），防止覆盖并发凭据写入。
+    /// During scanning, the original bytes of `secrets/vault.toml` are hashed using SHA-256 (if not present, it is represented as `None`). This ensures that concurrent credential updates cannot overwrite the existing data.
     pub raw_vault_sha256: Option<String>,
 }
 
-/// 本地事务应用结果：明确区分正常完成、扫描后发生本地并发漂移与其他错误。
+/// Local transaction results: It is necessary to clearly distinguish between normal completion, local concurrency issues that occur during scanning, and other errors.
 pub(crate) enum LocalApplyOutcome {
     Applied,
     LocalDrift,
 }
 
-/// 待在短锁内原子提交到本地磁盘的变更集合。
+/// Atoms within the short lock period are committed to the local disk’s change set.
 #[derive(Clone, Default)]
 pub(crate) struct LocalApplyPlan {
-    /// 需要写入/替换的普通配置文件（相对根目录路径 -> 最终完整字节）。
+    /// Common configuration files that need to be written to/overwritten (relative to the root directory path, in the final complete byte format).
     pub file_writes: BTreeMap<String, Vec<u8>>,
-    /// 需要删除的普通配置文件相对路径。
+    /// The relative path of the ordinary configuration file that needs to be deleted.
     pub file_deletes: BTreeSet<String>,
-    /// 若凭据条目有增删改，给出合并后的完整 `SyncedVaultEntry` 集合。
+    /// If there are any additions, deletions, or modifications to the credentials entries, provide the updated complete `SyncedVaultEntry` collection.
     pub merged_vault_entries: Option<Vec<SyncedVaultEntry>>,
 }
 
 impl LocalApplyPlan {
-    /// 判断是否存在任何本地磁盘改动。
+    /// Determine whether there have been any changes to the local disk.
     pub(crate) fn is_empty(&self) -> bool {
         self.file_writes.is_empty()
             && self.file_deletes.is_empty()
@@ -101,16 +103,18 @@ struct SyncApplyJournal {
 struct JournalWriteEntry {
     relative_path: String,
     staged_relative_path: String,
-    /// 必须在日志中记录并校验的期望写入摘要；旧日志缺省时拒绝未经验证的前滚。
+    /// The expected write summary must be recorded and verified in the logs. Old logs will refuse any unverified forward rolls by default.
     #[serde(default)]
     expected_sha256: Option<String>,
-    /// 写入前目标状态：摘要字符串表示原文件 A，null 表示原文件应不存在。
-    /// 旧日志字段缺失时解析为 `Unrecorded`，绝不能被误当成“原文件应不存在”。
+    /// Target state before writing: The summary string indicates whether the original file exists.
+    /// If the original file does not exist, it should be represented as “null”. In cases where old
+    /// log fields are missing, the value will be parsed as `Unrecorded`. This value must never be
+    /// misinterpreted as indicating that the original file does not exist at all.
     #[serde(default)]
     before_sha256: JournalWriteBefore,
 }
 
-/// 写日志的 before 状态显式区分“字段未记录”和“记录为原文件不存在”。
+/// The `before` state in log writing explicitly distinguishes between cases where the field is not recorded at all, and those where the record is marked as “not found in the original file”.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 enum JournalWriteBefore {
     #[default]
@@ -127,7 +131,7 @@ impl Serialize for JournalWriteBefore {
         match self {
             Self::ExpectedAbsent => serializer.serialize_none(),
             Self::Digest(digest) => serializer.serialize_str(digest),
-            // 新日志绝不允许序列化未记录状态，避免把旧格式伪装成已校验日志。
+            // New logs must never contain states that have not been recorded, to prevent the creation of logs that appear to be verified, but are actually not so.
             Self::Unrecorded => Err(serde::ser::Error::custom(
                 "未记录的写入前状态不能写入同步恢复日志",
             )),
@@ -148,13 +152,13 @@ impl<'de> Deserialize<'de> for JournalWriteBefore {
     }
 }
 
-/// 写前滚的目标状态判定结果，供预检和提交前复核共用。
+/// The results of the target state determination for pre-writing are provided for use during pre-checking and re-examination before submission.
 enum WriteReplayState {
     AlreadyApplied,
     SafeToApply { replace_existing: bool },
 }
 
-/// 删除日志条目保留结构化校验摘要，同时能识别旧版纯字符串格式并拒绝无 CAS 的删除。
+/// Log entries can be deleted while retaining structured verification summaries. The system can also identify old versions in pure string format, and refuse to delete entries without a CAS identifier.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 enum JournalDeleteEntry {
@@ -166,12 +170,12 @@ enum JournalDeleteEntry {
 #[serde(rename_all = "camelCase")]
 struct JournalDeleteRecord {
     relative_path: String,
-    /// 删除前原文件摘要；缺失时只要目标仍存在就拒绝删除，避免误删用户后续编辑。
+    /// Deletes the original file summary. If it is missing, the deletion will be rejected as long as the target file still exists, to prevent accidental deletion of files that users may have recently edited.
     #[serde(default)]
     before_sha256: Option<String>,
 }
 
-/// 预检通过的写条目前滚动作，先把所有条目校验完再触碰任何文件。
+/// For items that have passed the pre-check, a current scrolling operation is performed. All items are verified first before any file is accessed.
 enum PreparedWriteKind {
     AlreadyApplied,
     Commit {
@@ -191,21 +195,24 @@ struct PreparedWrite {
 struct PreparedDelete {
     relative_path: String,
     target: PathBuf,
-    /// 预检时记录的删除前摘要，提交删除前必须据此重新验证 live 状态。
+    /// The summary recorded during the pre-approval process, which must be used to revalidate the live status before proceeding with the deletion.
     before_sha256: Option<String>,
 }
 
-/// 恢复可能因进程异常退出遗留的 `.storage-transactions/sync-apply.json` 前滚日志。
+/// Resumed the `.storage-transactions/sync-apply.json` rollback logs left after the process terminated due to an exception.
 ///
-/// 先完整校验操作标识、全部受管路径、暂存文件摘要与删除前 CAS，再统一应用；
-/// 任何校验失败都在触碰文件前返回明确冲突，避免半回放或覆盖用户数据。
+/// First, perform a comprehensive verification of the operation identifier, all managed paths, the
+/// summary of the temporary file, and the CAS value before deletion. Only after successful
+/// verification can the operation be carried out. Any verification failures should result in an
+/// explicit error message before the file is accessed, thereby preventing any potential overwriting
+/// or interference with user data during playback.
 ///
 /// @author kongweiguang
 pub(crate) fn recover_pending_sync_apply_locked(root: &Path) -> AppResult<Vec<String>> {
     recover_pending_sync_apply_locked_with_delete_barrier(root, || {})
 }
 
-/// 正式恢复流程的内部实现；删除前屏障让测试能确定性模拟写入完成与删除开始之间的外部编辑。
+/// The internal implementation of the formal recovery process has been completed. Deleting the previous barrier allows for precise simulation of the external editing events that occur between the completion of writing and the start of deletion.
 ///
 /// @author kongweiguang
 fn recover_pending_sync_apply_locked_with_delete_barrier(
@@ -240,7 +247,7 @@ fn recover_pending_sync_apply_locked_with_delete_barrier(
     }
     validate_journal_operation_id(&journal.operation_id)?;
 
-    // 第一轮只做纯校验和预检，不创建、不覆盖、不删除任何文件。
+    // In the first round, only simple checks and pre-verifications are performed. No files are created, overwritten, or deleted during this stage.
     let mut write_paths = BTreeSet::new();
     let mut prepared_writes = Vec::with_capacity(journal.writes.len());
     for entry in &journal.writes {
@@ -314,7 +321,7 @@ fn recover_pending_sync_apply_locked_with_delete_barrier(
         });
     }
 
-    // 第二轮全部预检通过后再逐条前滚；已完成写入或已删除条目按幂等成功处理。
+    // After all pre-checks in the second round are successful, each entry will be processed individually. Entries that have been written to or deleted will be treated as idempotent successes.
     let mut touched = Vec::new();
     for prepared in prepared_writes {
         match prepared.kind {
@@ -327,7 +334,7 @@ fn recover_pending_sync_apply_locked_with_delete_barrier(
                 expected_sha256,
                 before,
             } => {
-                // 预检和提交之间可能有外部编辑窗口，提交前必须重新读取 live 状态做同一 CAS。
+                // Between pre-check and submission, there may be an external editing window. It is necessary to read the live status again before submitting, so that the same verification process can be carried out once more.
                 let live = read_regular_file_bytes(&dest, "复核同步写入前状态失败")?;
                 match classify_write_replay(live.as_deref(), &expected_sha256, &before)? {
                     WriteReplayState::AlreadyApplied => {}
@@ -366,10 +373,10 @@ fn recover_pending_sync_apply_locked_with_delete_barrier(
         }
         touched.push(prepared.relative_path);
     }
-    // 写入和删除之间可能存在外部编辑窗口；屏障在正式流程中为空操作，测试可在此注入编辑。
+    // There may be an external editing interface between the write and delete operations. In the actual process, this barrier represents an empty operation, and editing can be performed during testing.
     before_deletes();
     for prepared in prepared_deletes {
-        // 不能复用预检结果：紧贴删除前重新读取 live 摘要或确认仍不存在。
+        // Unable to reuse pre-check results: The live summary must be reread immediately after deletion, or it must be confirmed that the object no longer exists.
         let live = read_regular_file_bytes(&prepared.target, "复核同步删除前状态失败")?;
         let should_delete =
             classify_delete_replay(live.as_deref(), prepared.before_sha256.as_deref())?;
@@ -403,7 +410,7 @@ fn recover_pending_sync_apply_locked_with_delete_barrier(
         touched.push(prepared.relative_path);
     }
 
-    // operation_id 已通过单段安全标识校验，才允许派生并清理同步暂存目录。
+    // Only when the operation_id passes the single-stage security verification, can it be used to create derived instances and clean up the synchronization temporary directory.
     let staging_rel = format!("sync/staging/{}", journal.operation_id);
     ensure_no_symlink_ancestors(root, &staging_rel)?;
     let staging_dir = sync_dir(root).join("staging").join(&journal.operation_id);
@@ -450,7 +457,7 @@ fn recover_pending_sync_apply_locked_with_delete_barrier(
     Ok(touched)
 }
 
-/// 在短 `StorageCoordinator` 锁内扫描本机全部允许参与同步的配置与凭据实体。
+/// Scan all locally available configurations and credentials that allow participation in synchronization processes within the short `StorageCoordinator` lock period.
 ///
 /// @author kongweiguang
 pub(crate) fn scan_local_workspace(
@@ -473,7 +480,7 @@ pub(crate) fn scan_local_workspace(
         let mut vault_entries = BTreeMap::new();
         let mut disk_file_hashes = BTreeMap::new();
 
-        // 1. settings.toml（仅跨端字段投影，屏蔽本机专属布局/背景图/MCP 字段）
+        // 1. settings.toml (only for cross-terminal field projection, excluding local-specific layout/background image/MCP fields)
         if let Some((bytes, updated_at)) = read_entity_file(&root.join("settings.toml"))? {
             disk_file_hashes.insert("settings.toml".to_owned(), sha256_hex(&bytes));
             if scope.settings {
@@ -497,7 +504,7 @@ pub(crate) fn scan_local_workspace(
             raw_settings_toml = Some(bytes);
         }
 
-        // 2. hosts/groups.toml 与 hosts/*.toml
+        // 2. hosts/groups.toml and hosts/*.toml files
         if scope.hosts_and_credentials
             && let Some((bytes, updated_at)) = read_entity_file(&root.join("hosts/groups.toml"))?
         {
@@ -551,7 +558,7 @@ pub(crate) fn scan_local_workspace(
             }
         }
 
-        // 3. profiles/*.toml（可选）
+        // 3. profiles/*.toml (optional)
         if scope.local_profiles_and_hosts {
             for (id, bytes, updated_at) in scan_toml_directory(&root.join("profiles"), &[])? {
                 let entity_id = format!("profile:{id}");
@@ -572,7 +579,7 @@ pub(crate) fn scan_local_workspace(
             }
         }
 
-        // 4. snippets/*.toml 与 workflows/*.toml
+        // 4. snippets/*.toml and workflows/*.toml
         if scope.snippets_and_workflows {
             for (id, bytes, updated_at) in scan_toml_directory(&root.join("snippets"), &[])? {
                 let entity_id = format!("snippet:{id}");
@@ -610,7 +617,7 @@ pub(crate) fn scan_local_workspace(
             }
         }
 
-        // 5. secrets/vault.toml（按单条 VaultEntry ID 拆分同步，双机新增凭据 0 冲突）
+        // 5. secrets/vault.toml (Synchronization is performed based on individual VaultEntry IDs. In case of conflicts with existing credentials, new credentials are added in both machines.)
         let raw_vault_sha256 = read_entity_file(&root.join("secrets/vault.toml"))?
             .map(|(bytes, _)| sha256_hex(&bytes));
         if scope.hosts_and_credentials {
@@ -650,7 +657,7 @@ pub(crate) fn scan_local_workspace(
         )
     };
 
-    // 必须在释放 StorageCoordinator 锁后再调用 refresh_external_changes，避免同线程重入锁死锁。
+    // It is necessary to release the StorageCoordinator lock before calling refresh_external_changes, to avoid reentrancy and deadlock within the same thread.
     if !recovered.is_empty() {
         let _ = configuration.refresh_external_changes(recovered, false);
     }
@@ -658,10 +665,11 @@ pub(crate) fn scan_local_workspace(
     Ok(snapshot)
 }
 
-/// 在短 `StorageCoordinator` 锁内先核对本地文件未发生并发漂移，再校验并事务性提交本地变更。
+/// Within the short `StorageCoordinator` lock period, first verify that there is no concurrent modification of local files. Then, commit the local changes in a transactional manner.
 ///
-/// 若在网络传输期间用户在本地修改了即将被覆盖或删除的配置文件，则直接返回
-/// `LocalApplyOutcome::LocalDrift` 且不触碰任何文件，防止静默覆盖本机编辑。
+/// If the user modifies the configuration files that are about to be overwritten or deleted during
+/// network transmission, `LocalApplyOutcome::LocalDrift` will be returned immediately, without
+/// affecting any files. This prevents silent overwriting of locally edited files.
 ///
 /// @author kongweiguang
 pub(crate) fn apply_local_plan(
@@ -679,7 +687,7 @@ pub(crate) fn apply_local_plan(
         .map_err(|_| AppError::infrastructure("无法锁定配置存储以应用远端变更"))?;
     let root = configuration.root();
 
-    // 落地前对全部待写 TOML 做语法解析校验，杜绝非法远端载荷让本机进入只读恢复态。
+    // Before landing, all TOML configurations to be written undergo syntax validation. This ensures that no invalid data from the remote side can cause the local system to enter a read-only recovery state.
     for (rel_path, bytes) in &plan.file_writes {
         if rel_path.ends_with(".toml") {
             let text = std::str::from_utf8(bytes)
@@ -689,7 +697,7 @@ pub(crate) fn apply_local_plan(
         }
     }
 
-    // 在真正写盘之前，核对所有待写/待删文件及 Vault 在网络传输期间未发生本地并发修改。
+    // Before actually writing the data to the disk, ensure that all files to be written/deleted are properly checked, and that no local concurrent modifications occur during the network transmission process.
     if let Some(snapshot) = expected_snapshot {
         for rel_path in plan.file_writes.keys().chain(plan.file_deletes.iter()) {
             let abs = safe_join_root(root, rel_path)?;
@@ -708,7 +716,7 @@ pub(crate) fn apply_local_plan(
         }
     }
 
-    // 先确认全部待落地路径都属于受管实体且祖先链无符号链接，再开始任何备份或写入。
+    // First, ensure that all paths to be backed up belong to managed entities, and that there are no symbolic links in their ancestor chains. Only then can any backups or writes be performed.
     for rel_path in plan.file_writes.keys().chain(plan.file_deletes.iter()) {
         validate_managed_sync_relative_path(rel_path)?;
         ensure_no_symlink_ancestors(root, rel_path)?;
@@ -728,17 +736,19 @@ pub(crate) fn apply_local_plan(
         fs::create_dir_all(&backup_dir).map_err(|source| {
             AppError::infrastructure_with_source("创建同步本地备份目录失败", source)
         })?;
-        // 备份是写入/删除前的硬前置条件：备份目录、写入、回读校验或同步任一步失败都必须中止，
-        // 且在备份完整保留前不创建暂存文件、不写恢复日志、不触碰任何线上配置文件。
+        // Backup is a hard precondition before writing/deleting: Any failure in backup directory
+        // creation, writing, read-back verification, or synchronization must be halted. No
+        // temporary files should be created, recovery logs should not be written, and no online
+        // configuration files should be modified until the backup is fully preserved.
         if let Err(error) = preserve_original_files(root, &backup_dir, plan, &mut before_hashes) {
             if fs::remove_dir_all(&backup_dir).is_err() {
-                // 清理失败不覆盖原始备份错误，残留目录仅为未引用备份，不会参与恢复。
+                // Cleanup failed. No attempt was made to overwrite the original backups. Any remaining directories that are not referenced by any backups will not be included in the recovery process.
             }
             return Err(error);
         }
     }
 
-    // 写出全部同目录暂存文件（满足 commit_staged_file 的同目录原子替换要求）并先落盘 recovery journal。
+    // Persist to disk all files in the same directory (meeting the requirements of atomic replacement for the same directory as specified in commit_staged_file), and first save them as a recovery journal.
     for (rel_path, bytes) in &plan.file_writes {
         let dest_rel = validate_managed_sync_relative_path(rel_path)?;
         let dest_abs = safe_join_root(root, &dest_rel)?;
@@ -766,7 +776,7 @@ pub(crate) fn apply_local_plan(
         })();
         if let Err(source) = write_result {
             if fs::remove_file(&staged_abs).is_err() {
-                // 暂存文件清理失败不覆盖原始写入错误，残留临时文件不会被当作受管配置扫描。
+                // Failed to clean the temporary files. The original corrupted files will not be overwritten. Any remaining temporary files will not be considered as part of the managed configuration scans.
             }
             cleanup_staged_files(&created_staged_paths);
             return Err(AppError::infrastructure_with_source(
@@ -829,15 +839,15 @@ pub(crate) fn apply_local_plan(
         touched_paths = recover_pending_sync_apply_locked(root)?;
     }
 
-    // 合并后的凭据条目通过 Vault 自身的 pair journal + 解密校验原子提交。
+    // The merged credential entries are submitted via Vault’s own pair journal mechanism, along with decryption verification checks.
     if let Some(merged_entries) = plan.merged_vault_entries.clone() {
         vault.write_merged_entries_locked(merged_entries)?;
         touched_paths.push("secrets/vault.toml".to_owned());
     }
 
-    // 清理过旧备份（仅保留最近 5 份，避免长期占用磁盘）。
+    // Clean up outdated backups (only keep the last 5 backups, to avoid excessive disk space usage).
     prune_old_sync_backups(root, 5);
-    // 先释放 StorageCoordinator 锁，再调用 refresh_external_changes，避免同线程重入锁死锁。
+    // First release the StorageCoordinator lock, then call refresh_external_changes to avoid deadlock caused by the same thread reentrancing the lock.
     drop(_guard);
 
     if !touched_paths.is_empty() {
@@ -846,10 +856,13 @@ pub(crate) fn apply_local_plan(
     Ok(LocalApplyOutcome::Applied)
 }
 
-/// 在写入或删除线上配置前，把原文件完整复制到本次操作备份目录并回读校验摘要与长度。
+/// Before writing or deleting online configurations, fully copy the original file to the backup directory for this operation, and read-back the checksum and length to verify the integrity of the file.
 ///
-/// 同时为每个待写入/删除路径记录原始摘要或明确的原不存在状态，供恢复日志做写前与删除前 CAS；
-/// 任何读取、建目录、写入、同步、回读校验失败都立即返回错误，调用方在触碰线上文件前中止。
+/// At the same time, record the original status or clear existence for each path that is about to
+/// be written/deleted, so that pre-write and pre-delete CAS operations can be performed for
+/// restoring logs. Any failures in reading, creating directories, writing, syncing, or read-back
+/// verification will immediately return an error, causing the caller to abort before accessing the
+/// online files.
 ///
 /// @author kongweiguang
 fn preserve_original_files(
@@ -924,16 +937,16 @@ fn preserve_original_files(
     Ok(())
 }
 
-/// 清理本轮预检失败后自行创建的暂存文件；失败仅保留临时文件，不影响未修改的线上配置。
+/// Clean up the temporary files created after the pre-check failed. Only the temporary files are deleted; the unmodified online configurations remain intact.
 fn cleanup_staged_files(paths: &[PathBuf]) {
     for path in paths {
         if fs::remove_file(path).is_err() {
-            // 残留暂存文件不匹配受管实体路径，后续恢复日志也不会引用未写日志的暂存文件。
+            // The remaining temporary files do not match the specified path of the managed entity. As a result, subsequent recovery logs will not reference these temporary files.
         }
     }
 }
 
-/// 将实体 ID 映射到本地配置根目录相对路径（`vault_entry:*` 返回 `None`，走 Vault 事务）。
+/// Map the entity ID to a relative path in the local configuration root directory (`vault_entry:*` returns `None`, using Vault transactions for processing).
 pub(crate) fn entity_id_to_relative_path(entity_id: &str) -> AppResult<Option<String>> {
     if entity_id == "settings" {
         return Ok(Some("settings.toml".to_owned()));
@@ -966,7 +979,7 @@ pub(crate) fn entity_id_to_relative_path(entity_id: &str) -> AppResult<Option<St
     Ok(Some(rel))
 }
 
-/// 将合并后的实体明文载荷转换为可直接写入对应 TOML 文件的最终字节。
+/// Convert the merged entity's plaintext payload into final bytes that can be directly written into the corresponding TOML file.
 pub(crate) fn render_entity_to_disk_bytes(
     entity_id: &str,
     payload_bytes: &[u8],
@@ -989,7 +1002,7 @@ pub(crate) fn render_entity_to_disk_bytes(
     Ok(payload_bytes.to_vec())
 }
 
-/// 当用户对冲突选择“保留副本”时，为远端 TOML 实体生成新 UUID 与带 `(冲突副本)` 后缀的新文档。
+/// When the user chooses to keep a copy on conflict, generates a new UUID and a conflict-copy document for the remote TOML entity.
 ///
 /// @author kongweiguang
 pub(crate) fn build_conflict_copy_entity(
@@ -1023,7 +1036,7 @@ pub(crate) fn build_conflict_copy_entity(
     Ok((new_entity_id, new_rel_path, doc.to_string().into_bytes()))
 }
 
-/// 原子写入同步恢复日志；拒绝符号链接目录/目标，并在提交结果未知时回读确认。
+/// Read-back the atomic write synchronization recovery log; reject symbolic link directories/targets, and read-back to confirm the submission result when it is unknown.
 ///
 /// @author kongweiguang
 fn write_journal_file(root: &Path, bytes: &[u8]) -> AppResult<()> {
@@ -1172,10 +1185,11 @@ fn normalize_vault_timestamp(raw: &str) -> String {
     Utc::now().to_rfc3339()
 }
 
-/// 校验受管同步实体相对路径，限定在 settings/hosts/profiles/snippets/workflows 白名单内。
+/// Verify the relative path of the managed synchronization entities, ensuring it is within the allowlist: settings/hosts/profiles/snippets/workflows.
 ///
-/// 任何绝对路径、穿越段、符号链接目标目录、恢复/迁移隔离目录或 Vault/格式标记
-/// 都不属于同步实体，必须在派生路径或应用变更前拒绝。
+/// Any absolute paths, cross-sections, symbolic link targets, recovery/migration isolation
+/// directories, or Vault/format markers cannot be considered part of the synchronization entities.
+/// They must be rejected before any derived paths or applications are applied.
 ///
 /// @author kongweiguang
 fn validate_managed_sync_relative_path(relative_path: &str) -> AppResult<String> {
@@ -1194,7 +1208,7 @@ fn validate_managed_sync_relative_path(relative_path: &str) -> AppResult<String>
     Ok(normalized)
 }
 
-/// 判断文件名是否是安全单段 `<id>.toml`，拒绝隐藏文件、控制字符与 Windows 保留分隔符。
+/// Determine whether the file name is a safe single segment `<id>.toml`. Hidden files, control characters, and those characters reserved by Windows are not allowed.
 fn is_managed_toml_file_name(file_name: &str) -> bool {
     let Some(stem) = file_name.strip_suffix(".toml") else {
         return false;
@@ -1214,7 +1228,7 @@ fn is_safe_sync_entity_segment(segment: &str) -> bool {
         })
 }
 
-/// 规范化并拒绝穿越段、空段及受保护的恢复/迁移/内部目录段，返回正斜杠相对路径。
+/// Standardize the paths and reject any segments that contain traversals, empty segments, or protected recovery/migration/internal directory segments. Only return absolute relative paths with forward slashes.
 fn normalize_safe_relative_path(relative_path: &str) -> AppResult<String> {
     if relative_path.is_empty()
         || relative_path.contains('\0')
@@ -1235,7 +1249,7 @@ fn normalize_safe_relative_path(relative_path: &str) -> AppResult<String> {
     Ok(normalized)
 }
 
-/// 恢复日志 operation_id 必须是单段严格安全标识，才可派生暂存/备份目录或清理目录。
+/// For the restore log operation_id to be valid, it must contain a unique, strictly secure identifier. Only such identifiers can be used to create temporary/storage directories or cleanup directories.
 fn validate_journal_operation_id(operation_id: &str) -> AppResult<()> {
     let valid = !operation_id.is_empty()
         && operation_id.len() <= 128
@@ -1251,7 +1265,7 @@ fn validate_journal_operation_id(operation_id: &str) -> AppResult<()> {
     }
 }
 
-/// 校验恢复日志暂存路径必须与目标同目录并符合 `<目标文件名>.<安全令牌>.tmp` 约定。
+/// Validates that the recovery log staging path sits in the target directory and follows `<target_filename>.<safe_token>.tmp`.
 fn validate_journal_staged_relative_path(
     dest_relative_path: &str,
     staged_relative_path: &str,
@@ -1282,7 +1296,7 @@ fn validate_journal_staged_relative_path(
     Ok(staged_normalized)
 }
 
-/// 判定路径段是否属于隔离恢复/迁移目录、同步内部目录或只读格式标记。
+/// Determine whether a path segment belongs to the isolated recovery/migration directory, internal synchronization directory, or read-only format category.
 pub(crate) fn is_forbidden_sync_segment(segment: &str) -> bool {
     EXCLUDED_SYNC_DIRECTORIES
         .iter()
@@ -1296,10 +1310,12 @@ fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// 按 live / before 判定删除前滚是否安全，供预检和紧贴删除前的复核共同使用。
+/// The "live/before" criterion is used to determine whether the deletion process is safe. This criterion can be utilized both during preliminary checks and in additional verifications just before the actual deletion occurs.
 ///
-/// 目标不存在时按幂等已完成处理；目标存在时必须仍匹配记录的 before 摘要，
-/// 缺少摘要、摘要非法或内容分歧都返回冲突，绝不删除用户后续编辑。
+/// When the target does not exist, the idempotent processing is completed. When the target exists,
+/// it must still match the before summary of the record. If there is a missing summary, an invalid
+/// summary, or content discrepancies, a conflict will be reported, and no user's subsequent edits
+/// will be deleted.
 ///
 /// @author kongweiguang
 fn classify_delete_replay(live: Option<&[u8]>, before_sha256: Option<&str>) -> AppResult<bool> {
@@ -1319,11 +1335,14 @@ fn classify_delete_replay(live: Option<&[u8]>, before_sha256: Option<&str>) -> A
     Ok(true)
 }
 
-/// 按 live / before / expected 三态判定写前滚是否安全。
+/// Determine whether pre-write rolling is safe based on three conditions: live, before, and expected.
 ///
-/// live 已是 B 时幂等跳过；live 仍是 A（或明确记录的原不存在状态）时才允许写 B；
-/// 任意第三状态 C、ExpectedPresent 但文件已消失、ExpectedAbsent 但文件已出现，
-/// 以及旧日志缺少 before 字段且尚未应用，都返回冲突并保留日志与用户文件。
+/// When live is already in the B state, idempotent skipping is performed; writing to B is only
+/// allowed when live remains in the A state (or when it is clearly recorded that the file never
+/// existed). Any third state C, where the file is expected to be present but has disappeared, or
+/// the file is expected to be absent but has appeared, as well as logs that lack the before field
+/// and have not been applied yet, will all result in conflicts. In such cases, the log and user
+/// file will be retained.
 ///
 /// @author kongweiguang
 fn classify_write_replay(
@@ -1370,7 +1389,7 @@ fn classify_write_replay(
     }
 }
 
-/// 读取同步路径上的普通文件，拒绝符号链接/目录/超限文件，不存在返回 `None`。
+/// Reading ordinary files on the synchronization path. Symbolic links, directories, and files exceeding the allowed limit are not allowed. If such files exist, `None` will be returned.
 fn read_regular_file_bytes(path: &Path, context: &'static str) -> AppResult<Option<Vec<u8>>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
@@ -1388,7 +1407,7 @@ fn read_regular_file_bytes(path: &Path, context: &'static str) -> AppResult<Opti
         .map_err(|source| AppError::infrastructure_with_source(context, source))
 }
 
-/// 逐段确认相对路径已存在前缀均非符号链接，防止通过链接把同步写入/删除重定向到目录外。
+/// Verifies step by step that the relative paths exist. Ensure that the prefixes of these paths are not symbolic links. This helps prevent synchronization operations from being redirected outside the directory through symbolic links.
 fn ensure_no_symlink_ancestors(root: &Path, relative_path: &str) -> AppResult<()> {
     let normalized = relative_path.replace('\\', "/");
     if normalized.is_empty() || normalized.starts_with('/') || normalized.contains('\0') {
@@ -1417,7 +1436,7 @@ fn ensure_no_symlink_ancestors(root: &Path, relative_path: &str) -> AppResult<()
     Ok(())
 }
 
-/// 内部日志路径安全拼接：允许内部目录段，但拒绝绝对路径/穿越段与已有符号链接前缀。
+/// Secure concatenation of internal log paths: Internal directory segments are allowed, but absolute paths/transitional segments as well as existing symbolic link prefixes are rejected.
 fn safe_join_internal_path(root: &Path, relative_path: &str) -> AppResult<PathBuf> {
     let normalized = relative_path.replace('\\', "/");
     if normalized.is_empty() || normalized.starts_with('/') || normalized.contains('\0') {
@@ -1434,7 +1453,7 @@ fn safe_join_internal_path(root: &Path, relative_path: &str) -> AppResult<PathBu
     Ok(joined)
 }
 
-/// 清理已前滚写入后残留的暂存文件；路径必须是普通文件或已不存在，拒绝移除符号链接/目录。
+/// Clears any remaining temporary files that have been created after previous writes. The path must be a regular file or should no longer exist. Symbolic links/directories cannot be removed.
 fn remove_staged_file_if_safe(path: &Path) -> AppResult<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_file() => {
@@ -1480,7 +1499,7 @@ fn prune_old_sync_backups(root: &Path, keep_latest: usize) {
     dirs.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, old_path) in dirs.into_iter().skip(keep_latest) {
         if fs::remove_dir_all(old_path).is_err() {
-            // 旧备份清理尽力而为，失败不影响已提交的同步结果，残留目录留待下次清理。
+            // The cleaning of old backups is done as best we can. If the cleaning fails, it won’t affect the already submitted synchronization results. Any remaining directories will be left for future cleaning.
         }
     }
 }

@@ -1,8 +1,9 @@
-//! 本机 sysinfo 持久采样器。
+//! This is the persistent sampler for sysinfo on this machine.
 //!
-//! 首次或基线过期需要一段短 CPU 差分窗口；通过两阶段接口把等待移到异步层
-//! `tokio::time::sleep_until` 与 `CancellationToken` 选择器中，既不占用阻塞线程池，
-//! 也不持锁睡眠或吞掉取消信号。
+//! For the first time or when the baseline expires, a short CPU differential window is required.
+//! The waiting process is handled through two-stage interfaces, and it is carried out in the
+//! `tokio::time::sleep_until` and `CancellationToken` selectors. This approach does not occupy the
+//! blocking thread pool, nor does it involve locking or ignoring cancel signals.
 //!
 //! @author kongweiguang
 
@@ -30,7 +31,7 @@ use super::parsers::{
 pub(super) const LOCAL_CPU_INIT_INTERVAL: Duration = Duration::from_millis(200);
 const CPU_BASELINE_TTL: Duration = Duration::from_secs(60);
 
-/// 两阶段本机采集的第一阶段结果：要么已可直接装配快照，要么需等待短 CPU 差分窗口。
+/// The results of the first stage of the two-stage local collection: either the snapshot can be directly assembled, or a short CPU differential window is required.
 ///
 /// @author kongweiguang
 pub(super) enum LocalCollectStep {
@@ -38,7 +39,7 @@ pub(super) enum LocalCollectStep {
     WaitCpuWindow { ready_at: tokio::time::Instant },
 }
 
-/// 持久本机 sysinfo 采样器；复用 System/Disks/Networks 状态，使非首帧 CPU 采样零等待。
+/// A persistent local sysinfo sampler; reuses the status information from System/Disks/Networks, ensuring that CPU sampling during non-initial frames avoids any delays.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -52,9 +53,9 @@ pub(super) struct LocalSystemSampler {
 }
 
 impl LocalSystemSampler {
-    /// 阶段一：确保 sysinfo 已初始化；若需要首次或过期 CPU 差分窗口，仅建立基线并返回异步唤醒时刻。
+    /// Stage 1: Ensure that the sysinfo module has been initialized. If a new CPU differential window is required, or if an existing window has expired, simply establish a baseline and return to the asynchronous wake-up moment.
     ///
-    /// 调用方在等待窗口期间不持有 `LocalSystemSampler` 锁，也不阻塞 Tokio 阻塞线程池。
+    /// The caller does not hold the `LocalSystemSampler` lock during the waiting period for the window, and also does not block the Tokio thread pool.
     ///
     /// @author kongweiguang
     pub(super) fn begin_collect(&mut self, tier: ServerInfoTier) -> AppResult<LocalCollectStep> {
@@ -76,7 +77,7 @@ impl LocalSystemSampler {
                 CpuRefreshKind::nothing()
             });
             if collect_fast {
-                // 刚建立 CPU 列表只完成了首帧基线，需要完成第二次采样才能得到非零差分。
+                // The newly created CPU list has only completed the first frame of data. To obtain non-zero differences, it’s necessary to perform a second round of sampling.
                 self.cpu_initialized = false;
             }
         }
@@ -114,7 +115,7 @@ impl LocalSystemSampler {
         )))
     }
 
-    /// 阶段二：在异步等待 CPU 差分窗口结束后完成第二次 CPU 读取并装配完整快照。
+    /// Stage Two: After waiting for the CPU differential window to end, complete the second CPU read and assemble the complete snapshot.
     ///
     /// @author kongweiguang
     pub(super) fn finish_collect(&mut self, tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot> {
@@ -132,7 +133,7 @@ impl LocalSystemSampler {
         self.build_snapshot(tier)
     }
 
-    /// 按需创建 `sysinfo::System`；只返回初始化结果，避免跨字段借用冲突。
+    /// Create `sysinfo::System` as needed; only return the initialization results to avoid conflicts due to cross-field borrowing.
     ///
     /// @author kongweiguang
     fn ensure_system_initialized(&mut self) -> AppResult<()> {
@@ -145,7 +146,7 @@ impl LocalSystemSampler {
         Ok(())
     }
 
-    /// 依据当前 `sysinfo` 缓存与采样层级构建快照，不在本函数内执行任何睡眠等待。
+    /// Create a snapshot based on the current `sysinfo` cache and sampling level. No sleep or waiting is performed within this function.
     ///
     /// @author kongweiguang
     fn build_snapshot(&mut self, tier: ServerInfoTier) -> AppResult<ServerInfoSnapshot> {
@@ -212,7 +213,7 @@ impl LocalSystemSampler {
                 total_bytes: positive(total_memory),
                 used_bytes: positive(used_memory),
                 available_bytes: positive(system.available_memory()),
-                // sysinfo 未提供可靠的 page-cache 值时保持未知，不用 total-used 估算 Cached。
+                // Since sysinfo does not provide reliable values for page-cache, it remains unknown. Therefore, we cannot use total-used to estimate the amount of data that has been cached.
                 cached_bytes: None,
                 swap_total_bytes: positive(total_swap),
                 swap_used_bytes: positive(used_swap),
@@ -350,7 +351,7 @@ impl LocalSystemSampler {
     }
 }
 
-/// 以非阻塞异步方式执行两阶段本机采集：等待 CPU 差分窗口时释放锁并可立即响应取消。
+/// Execute two-stage local collection in a non-blocking asynchronous manner: Release the lock when waiting for the CPU differential window and be able to respond immediately to cancellations.
 ///
 /// @author kongweiguang
 pub(super) async fn collect_local_snapshot(

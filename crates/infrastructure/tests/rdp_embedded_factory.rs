@@ -1,4 +1,4 @@
-//! 内置 RDP 工厂的有界输入与绝对截止时间语义。
+//! It includes a bounded input mechanism and an absolute deadline concept, both of which are essential for working with RDP factories.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use kerminal_domain::{connections::HostEndpoint, identity::HostId};
 use kerminal_infrastructure::connections::rdp_embedded::IronRdpSessionFactory;
 use tokio_util::sync::CancellationToken;
 
-/// 使用不会触及真实主机配置的回环端点；测试在建连前关闭。
+/// Use loopback endpoints that do not affect the actual host configuration. Disable these endpoints before testing.
 fn target() -> RdpSessionTarget {
     RdpSessionTarget {
         host_id: HostId::new(),
@@ -36,7 +36,7 @@ fn target() -> RdpSessionTarget {
     }
 }
 
-/// 共享目录预检必须逐项失败关闭，并允许同时映射有效读写与只读目录。
+/// All shared directories must be checked one by one, and any failures must be addressed. It is also necessary to allow both read-write and read-only directories to be mapped simultaneously.
 #[tokio::test]
 async fn rdp_factory_validates_shared_folder_roots_before_open() {
     let factory = IronRdpSessionFactory::new();
@@ -88,7 +88,7 @@ async fn rdp_factory_validates_shared_folder_roots_before_open() {
     );
 }
 
-/// 已关闭会话的完整批次在工厂退出前仍可粘贴，shutdown 必须清理其隔离缓存。
+/// The complete batch of sessions that have been closed can still be pasted before exiting the factory. It is necessary to clean up their isolated caches during shutdown.
 #[tokio::test(flavor = "current_thread")]
 async fn rdp_factory_shutdown_cleans_closed_session_clipboard_cache() {
     let temp = tempfile::tempdir().expect("isolated root");
@@ -115,7 +115,7 @@ async fn rdp_factory_shutdown_cleans_closed_session_clipboard_cache() {
     assert!(!session_dir.exists());
 }
 
-/// 清理遇到会话目录链接必须拒绝，移除链接后仍可按原登记重试且不删除外部目标。
+/// When cleaning, it is necessary to reject sessions that contain links to the session directory. After removing these links, you can retry the original registration without deleting the external targets.
 #[tokio::test(flavor = "current_thread")]
 async fn rdp_factory_cache_cleanup_rejects_junction_and_retries() {
     let temp = tempfile::tempdir().expect("isolated root");
@@ -164,7 +164,7 @@ async fn rdp_factory_cache_cleanup_rejects_junction_and_retries() {
     assert!(outside.join("keep.txt").exists());
 }
 
-/// 未调度 actor 时输入队列可确定地填满，验证按键不会静默丢失。
+/// When the unscheduled actors are not processed, the input queue will definitely be filled. It can be confirmed that pressing any button will not result in silent loss of operations.
 #[tokio::test(flavor = "current_thread")]
 async fn rdp_factory_bounded_input_and_shutdown_gate() {
     let factory = Arc::new(IronRdpSessionFactory::new());
@@ -211,7 +211,7 @@ async fn rdp_factory_bounded_input_and_shutdown_gate() {
     );
 }
 
-/// 过期 deadline 不得冒称未调度任务已回收；下一次等待必须能够收拢原 owner。
+/// Do not claim that unscheduled tasks have been reclaimed by the deadline; the next wait must be able to retrieve them from the original owner.
 #[tokio::test(flavor = "current_thread")]
 async fn rdp_factory_shutdown_timeout_retains_owner_for_retry() {
     let factory = Arc::new(IronRdpSessionFactory::new());
@@ -232,7 +232,7 @@ async fn rdp_factory_shutdown_timeout_retains_owner_for_retry() {
             handle_sender
                 .send(handle)
                 .unwrap_or_else(|_| panic!("send handle"));
-            // 只阻塞隔离的测试运行时，确保第一次关闭时 actor 尚未被调度。
+            // When performing isolated testing, ensure that the actor is not yet scheduled for execution when the process is closed for the first time.
             release_receiver.recv().expect("release actor runtime");
             let _ = finish_receiver.await;
         });

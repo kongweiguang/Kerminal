@@ -1,8 +1,8 @@
-//! 冻结的 v0.3.45 只读片段目录数据及其领域投影。
+//! Frozen v0.3.45 read-only snippet catalog data and its domain projection.
 //!
-//! 数据来自 Kerminal 自有的 `src-tauri/snippet-presets/v1`，固定基线为
-//! `17c5d4be46172ca508f92546bfae5fe5ef477f11`；仅复用项目维护的 TOML 数据，
-//! 不引入旧 Tauri 服务层或构建脚本。
+//! Data comes from Kerminal's own `src-tauri/snippet-presets/v1`, pinned to baseline
+//! `17c5d4be46172ca508f92546bfae5fe5ef477f11`; only the project-maintained TOML data is reused,
+//! without pulling in the old Tauri service layer or build scripts.
 //!
 //! @author kongweiguang
 
@@ -177,7 +177,7 @@ const BUILTIN_DOCUMENTS: &[(&str, &str)] = &[
     ),
 ];
 
-/// 构造内置目录副本供 repository 过滤排序；解析只发生一次且错误不会伪装为空目录。
+/// Build the builtin catalog copy for repository filtering and sorting; parsing happens once and errors never masquerade as an empty catalog.
 pub(super) fn builtin_snippet_catalog() -> AppResult<Vec<SnippetCatalogItem>> {
     BUILTIN_CATALOG
         .as_ref()
@@ -185,7 +185,7 @@ pub(super) fn builtin_snippet_catalog() -> AppResult<Vec<SnippetCatalogItem>> {
         .map_err(|_| AppError::infrastructure("内置片段目录资源无效"))
 }
 
-/// 校验固定资源身份及 pack/category 顺序唯一性，再映射为 UI 无关的领域目录 DTO。
+/// Validate fixed resource identity and pack/category order uniqueness, then map into UI-agnostic domain catalog DTOs.
 fn load_builtin_catalog() -> Result<Vec<SnippetCatalogItem>, ()> {
     let mut items = Vec::with_capacity(BUILTIN_DOCUMENTS.len());
     let mut identities = HashSet::with_capacity(BUILTIN_DOCUMENTS.len());
@@ -223,7 +223,7 @@ fn load_builtin_catalog() -> Result<Vec<SnippetCatalogItem>, ()> {
     Ok(items)
 }
 
-/// 固定资源 DTO 与旧 v2 build schema 对齐，未知字段会让静态目录显式不可用。
+/// Fixed resource DTOs align with the old v2 build schema; unknown fields make the static catalog explicitly unavailable.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BuiltinPresetDocument {
@@ -258,7 +258,7 @@ struct BuiltinPresetDocument {
 }
 
 impl BuiltinPresetDocument {
-    /// 将已固定的旧目录字段投影到新领域 DTO，不把 Tauri runtime 类型带入新工程。
+    /// Project frozen legacy catalog fields into new domain DTOs, without bringing Tauri runtime types into the new codebase.
     fn into_catalog_item(self) -> SnippetCatalogItem {
         let updated_at = self.updated_at.clone();
         let variables = self
@@ -310,7 +310,7 @@ impl BuiltinPresetDocument {
     }
 }
 
-/// 变量 DTO 单独转换 snake_case render strategy，避免 serde 字符串变成存储契约。
+/// Convert variable DTO snake_case render strategy separately, so serde strings never become the storage contract.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BuiltinVariableDocument {
@@ -333,7 +333,7 @@ struct BuiltinVariableDocument {
 }
 
 impl BuiltinVariableDocument {
-    /// 只将旧变量的公开显示与安全策略字段映射到领域类型。
+    /// Only map legacy variables' public display and security policy fields into domain types.
     fn into_domain(self) -> SnippetVariable {
         SnippetVariable {
             name: self.name,
@@ -350,7 +350,7 @@ impl BuiltinVariableDocument {
     }
 }
 
-/// 旧目录枚举用 snake_case，投影仍使用平台稳定标识。
+/// Legacy catalog enums use snake_case; the projection still uses platform-stable identifiers.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum BuiltinPlatform {
@@ -360,7 +360,7 @@ enum BuiltinPlatform {
 }
 
 impl BuiltinPlatform {
-    /// 保持 v2 UI 的平台标识，不推导当前机器可执行能力。
+    /// Keep the v2 UI's platform identifiers, without deriving the current machine's executable capabilities.
     const fn value(&self) -> &'static str {
         match self {
             Self::Windows => "windows",
@@ -370,7 +370,7 @@ impl BuiltinPlatform {
     }
 }
 
-/// 旧 Windows PowerShell token 经 v2 projection 转成 `powerShell`。
+/// The legacy Windows PowerShell token is converted to `powerShell` through the v2 projection.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum BuiltinShell {
@@ -383,7 +383,7 @@ enum BuiltinShell {
 }
 
 impl BuiltinShell {
-    /// 将固定配置 token 转为旧 MCP/UI 稳定 shell 名称。
+    /// Convert fixed config tokens into legacy MCP/UI stable shell names.
     const fn value(&self) -> &'static str {
         match self {
             Self::Bash => "bash",
@@ -395,7 +395,7 @@ impl BuiltinShell {
     }
 }
 
-/// 旧 schema 的 `high_io` 拼写由此类型保留，外部目录直接使用稳定字符串。
+/// The old schema's `high_io` spelling is preserved by this type; external catalogs use the stable string directly.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum BuiltinDuration {
@@ -406,7 +406,7 @@ enum BuiltinDuration {
 }
 
 impl BuiltinDuration {
-    /// 复用 v2 目录的 duration 枚举值，而不把其运行规则移入领域层。
+    /// Reuse the v2 catalog's duration enum values, without moving its runtime rules into the domain layer.
     const fn value(&self) -> &'static str {
         match self {
             Self::Instant => "instant",
@@ -416,7 +416,7 @@ impl BuiltinDuration {
     }
 }
 
-/// 旧 source 子表仅承载上游资料名称和链接，不携带执行或下载能力。
+/// The legacy source subtable only carries upstream attribution names and links, no execution or download capability.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BuiltinSourceDocument {
@@ -424,7 +424,7 @@ struct BuiltinSourceDocument {
     url: String,
 }
 
-/// 旧 render strategy 固定使用 snake_case，再转换成领域 enum。
+/// Legacy render strategy is fixed to snake_case and then converted into the domain enum.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum BuiltinRenderStrategy {
@@ -434,7 +434,7 @@ enum BuiltinRenderStrategy {
 }
 
 impl BuiltinRenderStrategy {
-    /// 显式映射策略，未来改名不能悄悄改变内置变量的转义方式。
+    /// Explicit strategy mapping: future renames must not silently change builtin variable escaping.
     const fn into_domain(self) -> SnippetVariableRenderStrategy {
         match self {
             Self::ShellArg => SnippetVariableRenderStrategy::ShellArg,

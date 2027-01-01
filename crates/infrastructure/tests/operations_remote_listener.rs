@@ -65,7 +65,7 @@ struct FakeRemoteConnections {
 
 #[async_trait]
 impl RemoteConnectionService for FakeRemoteConnections {
-    /// 测试只验证转发数据面生命周期，连接 fake 不访问配置、凭据或网络。
+    /// The test only verifies the lifecycle of data forwarding operations. The connection to the fake environment does not involve any access to configurations, credentials, or networks.
     async fn connect(
         &self,
         host_id: HostId,
@@ -91,22 +91,22 @@ struct FakeRemoteHandle {
 
 #[async_trait]
 impl RemoteConnectionHandle for FakeRemoteHandle {
-    /// 返回测试内稳定目标，阻止 fake lease 被借给其它 host。
+    /// Return to the stable target within the test environment, to prevent any fake leases from being assigned to other hosts.
     fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// fake 仅模拟已经过协议能力门禁的 SSH tunnel 连接。
+    /// Fake refers to simulating an SSH tunnel connection that has already passed the authentication process of the gate.
     fn capabilities(&self) -> ConnectionCapabilities {
         ConnectionCapabilities::for_protocol(RemoteProtocol::Ssh)
     }
 
-    /// 转发生命周期不需要 shell 方言，但 lease 接口仍要求返回确定值。
+    /// The transition of the lifecycle does not require any special handling related to shells. However, the `lease` API still requires a definite value to be returned.
     fn shell_dialect(&self) -> RemoteShellDialect {
         RemoteShellDialect::Posix
     }
 
-    /// 转发测试不创建交互终端。
+    /// The forwarding test does not involve the creation of any interactive terminals.
     async fn open_terminal(
         &self,
         _request: TerminalOpenRequest,
@@ -115,7 +115,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试不提供终端"))
     }
 
-    /// 转发测试不执行远程命令。
+    /// The forwarding test does not execute any remote commands.
     async fn exec_stream(
         &self,
         _request: ExecRequest,
@@ -124,7 +124,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试不提供命令流"))
     }
 
-    /// 转发测试不执行原始远程脚本。
+    /// The forwarding test does not execute the original remote script.
     async fn exec_shell(
         &self,
         _request: ShellScriptRequest,
@@ -133,7 +133,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试不提供 shell 命令"))
     }
 
-    /// 转发测试不打开 SFTP channel。
+    /// The forwarding test does not involve the use of the SFTP channel.
     async fn open_sftp(
         &self,
         _request: OpenSftpRequest,
@@ -142,7 +142,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试不提供 SFTP"))
     }
 
-    /// 为 direct-tcpip 返回可辨认的远端响应，使方向错误不能被本机网络碰巧连通掩盖。
+    /// To return a recognizable remote response for direct-tcpip, so that direction errors cannot be masked by the local network’s accidental connectivity.
     ///
     /// @author kongweiguang
     async fn open_tunnel(
@@ -164,7 +164,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Ok(TunnelChannelHandle::new(Box::new(channel)))
     }
 
-    /// 创建能按用例等待取消或立即结束的 listener，覆盖 close 与 EOF 的竞态。
+    /// Create a listener that can wait for the cancel operation or end immediately based on the use case, covering the race condition between close and EOF operations.
     async fn request_remote_forward(
         &self,
         _request: RemoteForwardRequest,
@@ -178,7 +178,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         )))
     }
 
-    /// fake peer 的关闭是同步确定的，并留下资源释放回执供断言。
+    /// The shutdown of the fake peer is determined synchronously, and a resource release receipt is left for the assertion.
     async fn close_until(&self, _deadline: Instant, _reason: &str) -> AppResult<()> {
         self.receipts.lease_closed.fetch_add(1, Ordering::AcqRel);
         Ok(())
@@ -192,7 +192,7 @@ struct FakeRemoteForwardListener {
 
 #[async_trait]
 impl RemoteForwardListener for FakeRemoteForwardListener {
-    /// 区分 stop 触发的正常 None、意外 EOF 与测试注入的 SSH channel。
+    /// It is necessary to distinguish between normal cases triggered by `stop`, unexpected EOF situations, and SSH channels injected during testing.
     ///
     /// @author kongweiguang
     async fn accept(
@@ -226,19 +226,19 @@ impl RemoteForwardListener for FakeRemoteForwardListener {
         }
     }
 
-    /// listener 关闭回执用于确认 stop 和 EOF 故障都实际释放远端资源。
+    /// The listener disables the receipt mechanism, thereby ensuring that both stop and EOF failures result in the actual release of remote resources.
     async fn close(&mut self) -> AppResult<()> {
         self.receipts.closed.fetch_add(1, Ordering::AcqRel);
         Ok(())
     }
 
-    /// 返回非零 loopback 端点，满足应用层对 server bind 回执的校验。
+    /// Returns a non-zero loopback endpoint, ensuring that the application layer’s verification of the server’s response is successful.
     fn bind_endpoint(&self) -> (&str, u16) {
         ("127.0.0.1", 39_921)
     }
 }
 
-/// 构造 RemoteDynamic 配置，让真实 runtime 的 accept/close 任务承载测试竞态。
+/// Construct the RemoteDynamic configuration to enable the accept/close tasks in the actual runtime to simulate race conditions during testing.
 fn remote_dynamic_config(host_id: HostId) -> PortForwardConfig {
     PortForwardConfig {
         host_id,
@@ -252,7 +252,7 @@ fn remote_dynamic_config(host_id: HostId) -> PortForwardConfig {
     }
 }
 
-/// stop 与 accept 取消同时发生时，None 视为正常收尾并释放 listener 与 lease。
+/// When stop and accept cancel occur simultaneously, None is considered a normal cleanup, and the listener and lease are released.
 #[tokio::test]
 async fn cancelled_remote_listener_end_is_a_clean_stop() {
     let host_id = HostId::new();
@@ -287,7 +287,7 @@ async fn cancelled_remote_listener_end_is_a_clean_stop() {
     assert!(handle.subscribe_failure().borrow().is_none());
 }
 
-/// 未取消时的 None 必须保持故障语义，且 listener 与 lease 清理回执仍被执行。
+/// The None state when not canceled must maintain the fault semantics, and the listener and lease cleanup operations must still be executed.
 #[tokio::test]
 async fn unexpected_remote_listener_end_remains_failure() {
     let host_id = HostId::new();
@@ -328,7 +328,7 @@ async fn unexpected_remote_listener_end_remains_failure() {
     assert_eq!(receipts.lease_closed.load(Ordering::Acquire), 1);
 }
 
-/// 本机 SOCKS 的域名必须原样交给 SSH 出口，不能错误地在客户端本地解析。
+/// The domain name associated with this machine’s SOCKS proxy must be passed directly to the SSH server, and cannot be resolved locally on the client side.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -400,7 +400,7 @@ async fn local_socks_uses_ssh_egress_and_releases_listener() {
     assert_eq!(receipts.lease_closed.load(Ordering::Acquire), 1);
 }
 
-/// 注入一条 forwarded-tcpip 通道，使真实接收循环按顺序处理协议和取消。
+/// Insert a forwarded-tcpip channel to ensure that the actual reception process processes protocols and cancels them in order.
 ///
 /// @author kongweiguang
 fn inject_remote_client(receipts: &ListenerReceipts) -> DuplexStream {
@@ -414,7 +414,7 @@ fn inject_remote_client(receipts: &ListenerReceipts) -> DuplexStream {
     client
 }
 
-/// 远端 SOCKS 必须访问客户端回环地址并在客户端解析域名，不能绕回 SSH 出口。
+/// The remote SOCKS proxy must be able to access the client’s loopback address and resolve domain names on the client side. It cannot bypass the SSH exit point.
 ///
 /// @author kongweiguang
 #[tokio::test]

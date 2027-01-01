@@ -1,4 +1,4 @@
-//! 使用真实本地 PTY 子进程覆盖关闭期间的输出、背压和资源回收。
+//! Reclaim the output, backpressure, and resources during the shutdown process by using the actual local PTY child processes.
 //!
 //! @author kongweiguang
 
@@ -36,8 +36,10 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 
-// macOS CI 慢 runner 上背压 producer 的稳定观测可能超过 180 秒，放宽到 300 秒留出环境余量；
-// 只影响总期限，不改变背压、关闭和回收断言的窗口逻辑。
+// On the slow macOS CI runner, the stable observation time for the backpressure producer may exceed
+// 180 seconds. This time limit can be extended to 300 seconds to allow for some flexibility in the
+// environment. This change only affects the total duration and does not alter the window logic for
+// asserting shutdown or reclaiming resources.
 const TEST_DEADLINE: Duration = Duration::from_secs(300);
 const CLOSE_DEADLINE: Duration = Duration::from_secs(12);
 const ACTIVE_OUTPUT_THRESHOLD: u64 = 64 * 1024;
@@ -55,7 +57,7 @@ const CREATE_CLOSE_CYCLE_COUNT: usize = 100;
 
 static TEST_STARTED_AT: OnceLock<Instant> = OnceLock::new();
 
-/// 在每个可能阻塞的异步阶段前后输出无敏感内容的时间线，便于外部 watchdog 定位最后卡住的调用。
+/// A timeline showing when no sensitive data is processed before or after each potentially blocking asynchronous stage. This helps external watchdogs identify the specific call that is causing the issue.
 ///
 /// @author kongweiguang
 fn stage_diagnostic(
@@ -73,7 +75,7 @@ fn stage_diagnostic(
     );
 }
 
-/// 为子进程准备临时配置根，避免读取或修改用户的 Kerminal 数据。
+/// Prepare a temporary configuration root for the child process, to avoid reading or modifying the user’s Kerminal data.
 ///
 /// @author kongweiguang
 struct IsolatedConfigRoot {
@@ -82,7 +84,7 @@ struct IsolatedConfigRoot {
 }
 
 impl IsolatedConfigRoot {
-    /// 保留临时根目录所有权，测试结束后由 TempDir 清理本测试创建的数据。
+    /// The ownership of the temporary root directory remains intact. After the test is completed, TempDir will be used to clean up the data created during this test.
     ///
     /// @author kongweiguang
     fn create() -> Result<Self> {
@@ -98,7 +100,7 @@ impl IsolatedConfigRoot {
         })
     }
 
-    /// 返回注入子进程并用于失败诊断的临时根目录，不会读取其中的用户配置。
+    /// Returns to the temporary root directory used by the child process for failure diagnosis purposes. No user configurations will be read from this directory.
     ///
     /// @author kongweiguang
     fn path(&self) -> &std::path::Path {
@@ -106,7 +108,7 @@ impl IsolatedConfigRoot {
     }
 }
 
-/// 只把测试私有配置根注入自己创建的 shell，避免修改 Tokio 进程中其他线程可见的环境。
+/// Only inject the test-related private configurations into the shell that you created. This helps prevent changes from affecting other threads within the Tokio process.
 ///
 /// @author kongweiguang
 fn isolated_child_environment(config_root: &Path) -> BTreeMap<OsString, OsString> {
@@ -116,10 +118,12 @@ fn isolated_child_environment(config_root: &Path) -> BTreeMap<OsString, OsString
     )])
 }
 
-/// 固定测试子进程身份，避免关闭后再次按 PID 查询时把复用该 PID 的新进程误当成原进程。
+/// Fixed the behavior where the process ID was reused by new processes after termination. This prevents confusion when querying by PID after the original process is closed.
 ///
-/// Windows 在 PTY 创建后立即打开 waitable process handle，并一直持有到退出确认；
-/// 权限不足作为探针错误上报，只有系统明确表示该 PID 已不存在时才按已退出处理。
+/// Windows opens the waitable process handle immediately after creating it in PTY, and holds onto
+/// it until a confirmation of exit is received. Insufficient permissions is reported as a probe
+/// error. The process is only considered exited when the system explicitly indicates that the PID
+/// no longer exists.
 ///
 /// @author kongweiguang
 struct ProcessExitProbe {
@@ -129,7 +133,7 @@ struct ProcessExitProbe {
 }
 
 impl ProcessExitProbe {
-    /// 在仍持有本测试 PTY 的时机获取稳定进程句柄；Unix 保留既有 PID 探针。
+    /// Obtain the stable process handle when still holding this test PTY; Unix retains the existing PID probe.
     ///
     /// @author kongweiguang
     fn capture(process_id: u32) -> Result<Self> {
@@ -150,7 +154,7 @@ impl ProcessExitProbe {
                     "为测试 PTY 打开进程等待句柄失败，pid={process_id}, win32_error={error}"
                 ));
             }
-            // SAFETY: OpenProcess 返回一个新拥有的 HANDLE；OwnedHandle 接管后恰好关闭一次。
+            // SECURITY: OpenProcess returns a newly acquired HANDLE; After taking over the handle, OwnedHandle closes it once.
             let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
             Ok(Self {
                 process_id,
@@ -162,8 +166,9 @@ impl ProcessExitProbe {
         Ok(Self { process_id })
     }
 
-    /// 用固定进程对象的非阻塞 wait 查询存活状态，不重新解析 PID。
-    /// 仅 Windows 测试通过该句柄查询；Unix 走独立 blocking PID 探测，不经过此方法。
+    /// Use the non-blocking wait on the fixed process object to check the status of the process. No
+    /// re-resolution of the PID is required. This method is only used for testing on Windows; on
+    /// Unix, independent blocking PID detection is used instead.
     ///
     /// @author kongweiguang
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -196,7 +201,7 @@ impl ProcessExitProbe {
     }
 }
 
-/// 只持有本测试创建的 PTY 控制句柄和流端点；每个场景在返回前显式 await 清理。
+/// Only holds the PTY control handle and stream endpoint created during this test; each scenario explicitly awaits cleanup before returning.
 ///
 /// @author kongweiguang
 struct OwnedPty {
@@ -211,7 +216,7 @@ struct OwnedPty {
 }
 
 impl OwnedPty {
-    /// 返回仅属于当前 PTY 的进程身份探针，避免关闭后退化为 PID 重查。
+    /// Return the process identity probe that belongs only to the current PTY, to avoid re-searching for the PID after closing the session.
     ///
     /// @author kongweiguang
     fn process_probe(&self) -> Result<&ProcessExitProbe> {
@@ -224,7 +229,7 @@ impl OwnedPty {
         })
     }
 
-    /// 将已关闭 PTY 的进程身份句柄移交给后续退出验证并继续持有到 wait 完成。
+    /// Transfer the handle of the process that has already closed PTY to subsequent exit verification, and continue holding it until the wait is completed.
     ///
     /// @author kongweiguang
     fn take_process_probe(&mut self) -> Result<ProcessExitProbe> {
@@ -237,7 +242,7 @@ impl OwnedPty {
         })
     }
 
-    /// 交出唯一 reader 所有权供输出消费任务使用，控制句柄仍由本对象负责清理。
+    /// The ownership of the unique reader is handed over for use in output consumption tasks. The control of the handle is still managed by this object.
     ///
     /// @author kongweiguang
     fn take_reader(&mut self) -> Result<Pin<Box<dyn AsyncRead + Send + 'static>>> {
@@ -250,9 +255,9 @@ impl OwnedPty {
         })
     }
 
-    /// 先终止进程树，再释放 duplex 消费端，最后等待所有 PTY worker 在同一 deadline 内退出。
+    /// First, terminate the process tree. Then release the duplex consumer side components. Finally, wait for all PTY workers to exit within the specified deadline.
     ///
-    /// 此顺序让 reader worker 能区分关闭引起的 BrokenPipe，并在消费端背压时解除有界桥接阻塞。
+    /// This order allows the reader worker to distinguish between BrokenPipe errors caused by closures, and to resolve bounded connection blocking issues during consumer backpressure situations.
     ///
     /// @author kongweiguang
     async fn close_until(&mut self, deadline: Instant) -> Result<SessionExitStatus> {
@@ -273,7 +278,7 @@ impl OwnedPty {
             if close_result.is_ok() { "ok" } else { "error" },
         );
 
-        // 关闭进程树后再丢弃 duplex 端点；这样关闭标记已发布，桥接 BrokenPipe 属于预期收尾。
+        // After closing the process tree, discard the duplex endpoint. This way, the shutdown marker is released, and bridging BrokenPipe is considered a proper cleanup action.
         drop(self.reader.take());
         drop(self.writer.take());
 
@@ -322,7 +327,7 @@ impl OwnedPty {
 }
 
 impl Drop for OwnedPty {
-    /// 在显式异步清理未完成时留下可检索诊断，不把后台任务排队误报成资源已回收。
+    /// Leave retrievable diagnostics when explicit asynchronous cleanup is not completed, avoiding false reports of background tasks queuing up as resources having been reclaimed.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -336,7 +341,7 @@ impl Drop for OwnedPty {
     }
 }
 
-/// 失败路径继续使用同一控制句柄进行有界回收，并保留原始断言错误作为主因。
+/// The failed paths continue to be reclaimed using the same handle, and the original assertion error is retained as the main cause of the failure.
 ///
 /// @author kongweiguang
 async fn return_after_owned_cleanup<T>(probe: &mut OwnedPty, error: anyhow::Error) -> Result<T> {
@@ -373,7 +378,7 @@ async fn return_after_owned_cleanup<T>(probe: &mut OwnedPty, error: anyhow::Erro
     }
 }
 
-/// 在并发场景尚未全部创建成功时逐个 await 已拥有的 PTY 清理，避免早退留下子进程。
+/// In concurrent scenarios, it’s necessary to wait for each existing PTY to be cleaned up one by one before proceeding further. This prevents leaving behind child processes after early termination.
 ///
 /// @author kongweiguang
 async fn close_all_owned(probes: &mut [OwnedPty]) -> Vec<String> {
@@ -391,14 +396,14 @@ async fn close_all_owned(probes: &mut [OwnedPty]) -> Vec<String> {
     failures
 }
 
-/// 把单阶段操作限制在总测试绝对 deadline 内，同时保留独立清理 deadline。
+/// Limit single-phase operations within the total testing deadline, while still allowing for separate cleanup deadlines to be scheduled.
 ///
 /// @author kongweiguang
 fn stage_deadline(total_deadline: Instant, maximum: Duration) -> Instant {
     (Instant::now() + maximum).min(total_deadline)
 }
 
-/// 在绝对 deadline 内等待 consumer；超时后最多再等两秒确认取消，避免 harness 自己无界 join。
+/// Wait for the consumer within the absolute deadline; after the timeout, wait for a maximum of two more seconds to confirm the cancelation, to avoid unbounded joins by the harness.
 ///
 /// @author kongweiguang
 async fn join_output_consumer(
@@ -447,7 +452,7 @@ async fn join_output_consumer(
     }
 }
 
-/// 累计真实 PTY 消费字节，记录 parser 回写数，并保留有界原始样本用于失败定位。
+/// Cumulative actual bytes consumed by PTY. Includes values returned by the parser. Bound original samples are retained for troubleshooting purposes.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -457,7 +462,7 @@ struct OutputStats {
     parser_replies: usize,
 }
 
-/// 保存背压场景握手期间已经被真实终端解析器消费的字节，避免与关闭后 drain 混算。
+/// It saves the bytes that have been consumed by the real terminal parser during the handshake process in the backpressure scenario. This helps prevent any confusion between these bytes and those that are drained after the connection is terminated.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -467,7 +472,7 @@ struct HandshakeStats {
     parser_replies: usize,
 }
 
-/// 在原始 PTY 字节流中识别测试 shell 标记，避免网格软换行把字面量拆成多行。
+/// Identify the test shell marker in the original PTY byte stream, to avoid breaking down literal values into multiple lines due to grid soft line breaks.
 ///
 /// @author kongweiguang
 #[derive(Default)]
@@ -483,7 +488,7 @@ struct PtyOutputMarkerTracker {
 }
 
 impl PtyOutputMarkerTracker {
-    /// 跨 read chunk 搜索真实标记，并只累计有限长度的 O/E 连续字节诊断，不保留无限 raw 输出。
+    /// Search for actual markers across individual read chunks. Only count continuous bytes within a limited length range; do not retain unlimited amounts of raw data.
     ///
     /// @author kongweiguang
     fn observe(&mut self, chunk: &[u8]) {
@@ -528,7 +533,7 @@ impl PtyOutputMarkerTracker {
             .extend_from_slice(&candidate[candidate.len() - carry_length..]);
     }
 
-    /// 只有三种 marker 都从 PTY 原始输出中出现后才允许进入背压阶段。
+    /// Only when all three types of markers appear in the PTY original output, is it allowed to proceed to the backpressure phase.
     ///
     /// @author kongweiguang
     fn all_seen(&self) -> bool {
@@ -536,7 +541,7 @@ impl PtyOutputMarkerTracker {
     }
 }
 
-/// 搜索非空 ASCII marker；输入 chunk 可能带有任意终端控制字节，但不改写其原始内容。
+/// Search for non-empty ASCII markers. The input value may contain any terminal control bytes, but the original content will not be modified.
 ///
 /// @author kongweiguang
 fn contains_literal_bytes(haystack: &[u8], needle: &[u8]) -> bool {
@@ -546,7 +551,7 @@ fn contains_literal_bytes(haystack: &[u8], needle: &[u8]) -> bool {
             .any(|window| window == needle)
 }
 
-/// 绑定背压测试的真实 shell target 与其私有 producer 进度文件。
+/// The backpressure test’s actual shell target and progress files related to the private producer are properly bound.
 ///
 /// @author kongweiguang
 struct BackpressureTarget {
@@ -555,7 +560,7 @@ struct BackpressureTarget {
     start_path: PathBuf,
 }
 
-/// 复用与 PTY 完全相同网格尺寸创建终端仿真器，确保压力测试解析真实终端协议。
+/// The terminal emulator is created using the same grid size as PTY, ensuring that real-terminal protocols are properly parsed during stress testing.
 ///
 /// @author kongweiguang
 fn create_terminal_engine() -> Result<TerminalEngine> {
@@ -564,14 +569,14 @@ fn create_terminal_engine() -> Result<TerminalEngine> {
         .context("创建 PTY 压力测试终端解析器")
 }
 
-/// 统一网格来源，避免终端 parser 与真实 PTY 的列行数发生偏差。
+/// Unify the source of grid data to avoid discrepancies between the columns used by terminal parsers and those used in the actual PTY data.
 ///
 /// @author kongweiguang
 fn terminal_size() -> Result<TerminalSize> {
     TerminalSize::new(TERMINAL_COLUMNS, TERMINAL_ROWS, 0, 0).context("创建压力测试终端尺寸")
 }
 
-/// 创建平台对应的真实终端命令；先写就绪标记，再持续写入双流输出。
+/// Generate the actual terminal commands required for running the platform. First, write the readiness marker, then continue to write the dual-stream output data.
 ///
 /// @author kongweiguang
 fn flood_target(config_root: &Path) -> LocalSessionTarget {
@@ -603,9 +608,9 @@ fn flood_target(config_root: &Path) -> LocalSessionTarget {
     }
 }
 
-/// 创建先等待外部 gate 的真实双流 shell，避免握手读取阶段提前耗尽 PTY 输出队列。
+/// Create a real dual-stream shell after waiting for the external gate to be ready, afin to avoid premature exhaustion of the PTY output queue during the handshake and initialization phase.
 ///
-/// 进度与 gate 都位于本测试临时根；每路 payload 后换行，使下一路 marker 从新行开始。
+/// Both the progress indicator and the “gate” marker are located at this temporary test root node. Each payload is separated by a new line, allowing the next marker to start on a new line.
 ///
 /// @author kongweiguang
 fn backpressure_target(config_root: &Path) -> Result<BackpressureTarget> {
@@ -690,9 +695,9 @@ while ($true) {
     })
 }
 
-/// 仅允许默认 PowerShell 5.1 或经过验证的绝对 exe 路径，避免 pwsh App Execution Alias 被当作 shell。
+/// Only default PowerShell 5.1 versions, or verified absolute executable paths are allowed. This prevents the “pwsh App Execution Alias” command from being used as a shell mechanism.
 ///
-/// 裸 `pwsh` 会从 PATH 解析，无法证明启动的是实际运行时二进制，因此测试矩阵要求使用绝对路径。
+/// The bare `pwsh` will be resolved from the PATH environment variable. It’s impossible to determine whether it refers to the actual binary at runtime. Therefore, the test matrix requires using absolute paths.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -735,7 +740,7 @@ fn backpressure_test_shell_program() -> Result<OsString> {
     Ok(executable.into_os_string())
 }
 
-/// 创建无用户配置依赖的长时子进程，供并发关闭与百轮生命周期回归使用。
+/// Create a long-term sub-process without user configuration dependencies, for use in concurrent shutdown and multi-turn lifecycle regression scenarios.
 ///
 /// @author kongweiguang
 fn idle_target(config_root: &Path) -> LocalSessionTarget {
@@ -761,7 +766,7 @@ fn idle_target(config_root: &Path) -> LocalSessionTarget {
     }
 }
 
-/// 通过生产 factory 打开真实 PTY；打开失败携带 cleanup owner 时也在 deadline 内回收。
+/// Reclaim the real PTY by using the production factory; if the opening fails and requires cleanup of the owner, it will also be reclaimed within the deadline.
 ///
 /// @author kongweiguang
 async fn open_owned_pty(
@@ -860,7 +865,7 @@ async fn open_owned_pty(
     }
 }
 
-/// 持续解析真实 PTY 字节并回写 parser 回复，同时保留有界原始输出样本。
+/// Continuously parse the actual PTY bytes and write them back to the parser. At the same time, keep the bounded original output samples intact.
 ///
 /// @author kongweiguang
 async fn consume_terminal_output(
@@ -948,7 +953,7 @@ async fn consume_terminal_output(
     })
 }
 
-/// 等待 consumer 真正收到指定输出量；超时时记录已读计数而不把 reader 队列长度当成消费量。
+/// Wait for the consumer to actually receive the specified output volume; when the timeout occurs, record the number of reads instead of using the length of the reader queue as the consumption volume.
 ///
 /// @author kongweiguang
 async fn wait_for_output_bytes(counter: &AtomicU64, minimum: u64, deadline: Instant) -> Result<()> {
@@ -967,7 +972,7 @@ async fn wait_for_output_bytes(counter: &AtomicU64, minimum: u64, deadline: Inst
     }
 }
 
-/// 对合成 flood 的首段输出同时生成转义文本与十六进制，定位原始 PTY 启动握手。
+/// For synthetic flood attacks, the first portion of the output includes both escaped text and hexadecimal representations. This helps to identify the original PTY handshake sequence.
 ///
 /// @author kongweiguang
 fn format_output_prefix(sample: &[u8]) -> (String, String) {
@@ -981,7 +986,7 @@ fn format_output_prefix(sample: &[u8]) -> (String, String) {
     (escaped, hexadecimal)
 }
 
-/// 仅识别失败日志中真实观察到的 DSR 请求；回复内容仍完全由 TerminalEngine 生成。
+/// Only those DSR requests that are actually observed in the logs will be identified. The response content is still generated entirely by the TerminalEngine.
 ///
 /// @author kongweiguang
 fn observed_device_status_query(sample: &[u8]) -> bool {
@@ -990,7 +995,7 @@ fn observed_device_status_query(sample: &[u8]) -> bool {
         .any(|window| window == OBSERVED_WINDOWS_DSR_QUERY)
 }
 
-/// 消费启动握手并从 PTY 原始字节确认三个 marker，避免把初始 flood 误算成受控压力阶段。
+/// The consumption process begins with a handshake, and three markers are confirmed from the PTY original bytes. This helps to avoid misinterpreting the initial “flood” as part of a controlled pressure mechanism.
 ///
 /// @author kongweiguang
 async fn answer_terminal_queries_until_ready(
@@ -1007,7 +1012,7 @@ async fn answer_terminal_queries_until_ready(
     let mut iteration = 0_usize;
 
     loop {
-        // Tokio timeout 会先 poll 内层 future；连续立即就绪的 read 可能在同一 task poll 中越过 deadline。
+        // Tokio’s timeout mechanism involves polling the inner futures first. Continuous immediate-read operations may potentially exceed their deadlines during the same task’s polling process.
         if Instant::now() >= deadline {
             stage_diagnostic(
                 "backpressure-handshake",
@@ -1025,7 +1030,7 @@ async fn answer_terminal_queries_until_ready(
             ));
         }
 
-        // 只记录前八轮和后续 2 的幂轮次，避免 flood 日志改变背压场景。
+        // Only the first eight rounds and the subsequent rounds that are powers of two are recorded. This helps prevent excessive logging from affecting the backpressure scenario.
         let trace_iteration = iteration < 8 || iteration.is_power_of_two();
         if trace_iteration {
             stage_diagnostic(
@@ -1225,7 +1230,7 @@ async fn answer_terminal_queries_until_ready(
     }
 }
 
-/// 统一握手 deadline 错误摘要；以固定大小计数和短前缀诊断原始输出，避免背压测试保留无限流量。
+/// Error occurred during the unified handshake deadline determination. The original output was analyzed using fixed-size counters and short prefixes to avoid retaining excessive traffic during backpressure testing.
 ///
 /// @author kongweiguang
 fn handshake_deadline_error(
@@ -1247,7 +1252,7 @@ fn handshake_deadline_error(
     )
 }
 
-/// 读取本测试 child 在 flush 完成后写入的输出进度；并发覆盖文件时保留可重试的空状态。
+/// Read the output progress of the child process after it has completed writing data upon flushing. When concurrent overwriting of files occurs, a retryable empty state is preserved.
 ///
 /// @author kongweiguang
 fn read_backpressure_progress(path: &Path) -> Result<Option<u64>> {
@@ -1268,7 +1273,7 @@ fn read_backpressure_progress(path: &Path) -> Result<Option<u64>> {
     Ok(content.trim().parse().ok())
 }
 
-/// 在 child 重写短进度值时短暂重试空读，避免把文件更新瞬间误判成无输出。
+/// When the child component overrides the short progress value, it will attempt a quick retry to avoid misinterpreting the file update as no output at all.
 ///
 /// @author kongweiguang
 async fn sample_backpressure_progress(path: &Path, deadline: Instant) -> Result<Option<u64>> {
@@ -1283,10 +1288,13 @@ async fn sample_backpressure_progress(path: &Path, deadline: Instant) -> Result<
     }
 }
 
-/// 暂时恢复真实 PTY 消费，要求读到足够字节且 child 的 flush 进度越过暂停值后才重新停读。
+/// The real PTY consumption has been temporarily resumed. Reading continues only after enough bytes have been read, and the flushing progress of the child process exceeds the pause threshold.
 ///
-/// 进度文件只证明 child 已完成两路 payload 写入；只有这些写入在停读时稳定、恢复读取后再推进，
-/// 才能把队列背压与 ConPTY 的原始字节转换区分开。有限 deadline 同时约束 parser 回写。
+/// The progress file only indicates that the child process has successfully completed writing two
+/// pieces of payload data. Only when these writes are stable during periods of inactivity and
+/// continue to proceed after reading resumes, can we distinguish between the queue pressure and the
+/// original byte conversion performed by ConPTY. The limited deadline also imposes constraints on
+/// how the parser should perform its operations.
 ///
 /// @author kongweiguang
 async fn consume_until_backpressure_releases(
@@ -1358,7 +1366,7 @@ async fn consume_until_backpressure_releases(
     }
 }
 
-/// 通过 Unix `ps` 查询仍在运行的测试 child；Windows 使用已固定的原生 process handle。
+/// For Unix systems, the `ps` function is used to query which tests are still running. On Windows, fixed-native process handles are utilized.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -1376,7 +1384,7 @@ fn process_is_running(process_id: u32) -> Result<bool> {
     Ok(!state.trim().is_empty() && !state.trim_start().starts_with('Z'))
 }
 
-/// 在 deadline 前确认固定进程对象已退出，并显式固定异步结果的错误类型。
+/// Confirmed that the fixed process object has terminated before the deadline, and explicitly specified the type of error associated with the asynchronous results.
 ///
 /// @author kongweiguang
 async fn wait_for_process_exit(
@@ -1415,7 +1423,7 @@ async fn wait_for_process_exit(
     result
 }
 
-/// Windows 用零等待原生轮询避免逐 PID 启动 tasklist；Unix 保留既有 ps 查询与 deadline。
+/// Windows uses zero-latency native polling to avoid the need for per-PID startup of the tasklist; Unix retains the existing mechanisms for querying the ps output and managing deadlines.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -1430,7 +1438,7 @@ async fn process_is_running_until(
     process_probe.is_running()
 }
 
-/// 将 Unix 外部进程查询放入 blocking pool，避免阻塞 Tokio worker。
+/// Place Unix external processes in the blocking pool to avoid blocking Tokio workers.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -1448,7 +1456,7 @@ async fn process_is_running_until(
     .context("测试 PID 状态查询任务失败")?
 }
 
-/// 验证持续双流输出在消费状态下关闭，且关闭后输出桥接 worker 和 child 都退出。
+/// Verified that both streams are disabled during consumption period. After disabling these streams, both bridge workers and child processes should cease to operate.
 ///
 /// @author kongweiguang
 async fn close_during_consumed_output(
@@ -1530,7 +1538,7 @@ async fn close_during_consumed_output(
         None
     };
 
-    // 即便字节门槛失败，也先关闭 child 并 join reader，防止断言路径遗留本测试进程。
+    // Even if the byte threshold fails, it is necessary to first close the child process and join the reader, to prevent the assertion path from remaining in this test process.
     let close_deadline = stage_deadline(total_deadline, CLOSE_DEADLINE);
     stage_diagnostic(
         "continuous-output",
@@ -1668,7 +1676,7 @@ async fn close_during_consumed_output(
     }
 }
 
-/// 先握手，再用 producer 进度“推进—稳定—恢复读取后再推进”证明背压，最后停读关闭并 drain。
+/// First, shake hands with the other party. Then, use the “producer progress” to demonstrate a sequence of actions: starting, stabilizing, then resuming reading after stabilization. Finally, stop reading, close the connection, and drain the resources.
 ///
 /// @author kongweiguang
 async fn close_with_output_consumer_backpressure(
@@ -1820,7 +1828,7 @@ async fn close_with_output_consumer_backpressure(
         "released",
     );
 
-    // Gate 后不再读取；producer 必须先写出数据，随后在有界 channel/ConPTY 背压处稳定。
+    // After passing through the gate, no further reading is required; the producer must first write the data out, and then stabilize at the backpressure level of the bounded channel/ConPTY.
     let pause_deadline = stage_deadline(total_deadline, Duration::from_millis(1_500));
     stage_diagnostic(
         "backpressure",
@@ -1863,8 +1871,11 @@ async fn close_with_output_consumer_backpressure(
         ),
     );
     let first_stability_result = if pause_result.is_ok() && Instant::now() < total_deadline {
-        // 超时预算必须严格大于被等待的稳定窗口：两者相等时 timeout 与 sleep 会在同一时刻到期，
-        // 慢 runner 上定时器实现稍有延迟就会先触发 timeout，把正常的 100ms 稳定观测误报为失败。
+        // The timeout budget must be strictly greater than the stable window being waited for. When
+        // the two values are equal, both the timeout and sleep will expire at the same time. On
+        // slow runners, the timer implementation may cause a slight delay, resulting in the timeout
+        // being triggered first. This can lead to false positives in normal 100ms stable
+        // observations being misinterpreted as failures.
         match timeout_at(
             stage_deadline(total_deadline, BACKPRESSURE_STABILITY_WINDOW * 2),
             sleep(BACKPRESSURE_STABILITY_WINDOW),
@@ -1970,7 +1981,7 @@ async fn close_with_output_consumer_backpressure(
         ),
     );
 
-    // 读端确实解除一次背压后再次停读；第二次稳定证明关闭开始时 producer 又受到了反压。
+    // After the backpressure is relieved at the read end, reading is temporarily stopped again. During the second stabilization phase, the producer once again experiences backpressure.
     let second_pause_deadline = stage_deadline(total_deadline, Duration::from_millis(1_500));
     stage_diagnostic(
         "backpressure",
@@ -1999,7 +2010,7 @@ async fn close_with_output_consumer_backpressure(
     .await;
     let second_stability_result = if second_pause_result.is_ok() && Instant::now() < total_deadline
     {
-        // 与首次暂停相同：预算留出余量，避免 timeout 与 sleep 同刻到期在慢 runner 上误报。
+        // Same as for the first pause: It’s important to leave some buffer in the budget, so that timeout and sleep deadlines don’t cause false alarms on slow runners.
         match timeout_at(
             stage_deadline(total_deadline, BACKPRESSURE_STABILITY_WINDOW * 2),
             sleep(BACKPRESSURE_STABILITY_WINDOW),
@@ -2108,7 +2119,7 @@ async fn close_with_output_consumer_backpressure(
         },
     );
     let first_deadline = stage_deadline(total_deadline, Duration::from_secs(3));
-    // 首次关闭和 wait_exit 都保留未消费 reader，专门验证 ConPTY close 是否依赖输出 drain。
+    // When closing the resource for the first time, or using the wait_exit method, all unconsumed readers are retained. This is done to ensure that the closure of ConPTY does not depend on the draining of output resources.
     probe.close_started.store(true, Ordering::Release);
     stage_diagnostic(
         "backpressure",
@@ -2181,7 +2192,7 @@ async fn close_with_output_consumer_backpressure(
             (None, None)
         } else {
             let recovery_deadline = Instant::now() + CLOSE_DEADLINE;
-            // 初次关闭已到界后启动有界输出 drain，并由同一个 control owner 继续关闭与 join。
+            // After the initial shutdown reaches its limit, a bounded output mechanism is activated. The process of shutting down and joining continues to be carried out by the same control owner.
             stage_diagnostic(
                 "backpressure",
                 "recovery_close.begin",
@@ -2374,7 +2385,7 @@ async fn close_with_output_consumer_backpressure(
     }
 }
 
-/// 用一个真实 child 验证关闭控制句柄和退出等待可安全重复调用。
+/// It is safe to repeatedly call the functions of closing the control handle and exiting the waiting process using a real child object for verification.
 ///
 /// @author kongweiguang
 async fn close_repeatedly(
@@ -2441,7 +2452,7 @@ async fn close_repeatedly(
     }
 }
 
-/// 并发关闭多个独立 PTY，确认一个 session 的资源回收不阻塞其他 child 的清理。
+/// Close multiple independent PTYs concurrently, ensuring that the resource reclaiming for one session does not block the cleanup of other children.
 ///
 /// @author kongweiguang
 async fn close_concurrently(
@@ -2602,7 +2613,7 @@ async fn close_concurrently(
     Ok(())
 }
 
-/// 顺序创建并完整关闭 100 个真实 PTY，逐个确认 child 消失以捕获 worker 或系统句柄累积。
+/// Sequentially create and fully close 100 real PTYs. Confirm that the child has disappeared one by one to capture the worker or system handle accumulation.
 ///
 /// @author kongweiguang
 async fn create_close_cycles(
@@ -2678,7 +2689,7 @@ async fn create_close_cycles(
     Ok(())
 }
 
-/// 按顺序运行各关闭压力场景，让失败诊断定位到具体的真实 PTY 生命周期阶段。
+/// Run each shutdown scenario in order, so that any failures can be attributed to specific stages of the PTY lifecycle.
 ///
 /// @author kongweiguang
 async fn run_close_stress(
@@ -2714,7 +2725,7 @@ async fn run_close_stress(
     Ok(())
 }
 
-/// 在独立配置根与 180 秒操作 deadline 内执行 PTY 回归；外部 runner 负责拦截同步原生调用的总耗时。
+/// Execute PTY regression within the independent configuration root and 180-second operation deadline; the external runner is responsible for capturing the total time taken for synchronous native calls.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -1,4 +1,4 @@
-//! 传输源/目标校验、断点续传核验、冲突选名与只读恢复证据检查。
+//! Source/target verification, resume functionality for interrupted transfers, conflict resolution via name selection, and inspection of evidence related to read-only restores.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ use super::{
 
 pub(super) const COPY_BUFFER_BYTES: usize = 64 * 1024;
 
-/// 只有冻结策略明确允许源端跟随时才把链接交给后续规范化；解析后的类型与范围仍需再次验证。
+/// Only the freezing policy explicitly allows the source to follow the link before handing it over to subsequent normalization processes. The type and scope of the resolved data still need to be verified again.
 ///
 /// @author kongweiguang
 pub(super) fn validate_transfer_source(
@@ -46,8 +46,10 @@ pub(super) fn validate_transfer_source(
     }
 }
 
-/// 冲突策略只作用于顶层目标，更新目录时拒绝把文件和目录互相覆盖。
-/// 显式匹配允许的目标类型，保持 Skip 与 Overwrite 对文件和目录的校验相同。
+/// The conflict resolution strategy only applies to top-level targets. When updating directories,
+/// it prevents files and directories from being overwritten by each other. Explicitly matching the
+/// allowed target types ensures that both “Skip” and “Overwrite” options use the same validation
+/// rules for files and directories.
 ///
 /// @author kongweiguang
 pub(super) fn validate_destination(
@@ -73,8 +75,11 @@ pub(super) fn validate_destination(
     }
 }
 
-/// 依据稳定目标和显式冲突策略选名；Rename 候选必须与请求目标并列，不能把文件端点当作父目录。
-/// 目标名只选择一次，后继重试沿用队列保存的端点；最终发布仍依赖 no-clobber 原子提交处理竞态。
+/// The name is selected based on stable goals and explicit conflict policies. The candidate for
+/// renaming must be listed alongside the requested target; file endpoints cannot be used as parent
+/// directories. The target name can only be selected once, and subsequent retries use the endpoints
+/// stored in the queue. Ultimately, the release process still relies on the no-clobber atomic
+/// commit mechanism to handle race conditions.
 ///
 /// @author kongweiguang
 pub(super) async fn choose_destination(
@@ -107,8 +112,10 @@ pub(super) async fn choose_destination(
     }
 }
 
-/// 只检查断点目标、owner、marker、类型与长度，不重读已传内容；写入前仍须命中进程内哈希状态。
-/// 校验不修改暂存文件，缓存失效时由调用方登记原 owner 后安全回收。
+/// Only the breakpoint target, owner, marker, type, and length are checked. The already passed
+/// content is not reread. Before writing, it is still necessary to match the hash state within the
+/// process. The verification does not modify the temporary file. When the cache becomes invalid,
+/// the original owner is registered by the caller, and then the file is safely reclaimed.
 ///
 /// @author kongweiguang
 pub(super) async fn validate_staging_checkpoint(
@@ -181,9 +188,13 @@ pub(super) async fn validate_staging_checkpoint(
     Ok(metadata)
 }
 
-/// 只在 checkpoint owner、marker 与缓存状态均验证后恢复最小 owner 读写位，避免放宽未知暂存对象权限。
-/// 续传写入需要 owner-write；提交前保留源 mtime 会在 Unix 以只读句柄打开同一暂存，因此同时要求 owner-read。
-/// POSIX owner 类优先于 group/other 类，缺失位统一按 0o600 补齐；权限未知时不猜，最终提交仍重新应用目标 mode。
+/// Only after verifying the checkpoint owner, marker, and cache status, can the minimum owner
+/// read/write bit be restored. This prevents relaxing permissions on unknown temporary objects. For
+/// resending writes, owner-write is required; retaining the source mtime before submission allows
+/// the same temporary object to be opened in read-only mode on Unix, thus requiring owner-read as
+/// well. The POSIX owner class takes precedence over the group/other class. Missing bits are
+/// uniformly filled with 0o600; if permissions are unknown, no guesses are made, and the final
+/// submission still applies the target mode again.
 ///
 /// @author kongweiguang
 pub(super) async fn make_checkpoint_staging_accessible(
@@ -199,8 +210,11 @@ pub(super) async fn make_checkpoint_staging_accessible(
     Ok(())
 }
 
-/// 目标存在时使用它明确提供的 mode；缺失权限不能用源权限猜测，否则原子替换会改变目标访问语义。
-/// 新建目标没有既有 mode，才沿用源文件权限；源权限未知时继续保留暂存的默认权限。
+/// When the target exists, use the explicitly defined mode for access. If the target lacks certain
+/// permissions, source-based guessing cannot be used, as atomic replacement would alter the access
+/// semantics of the target. When creating a new target, if there is no existing mode, the
+/// permissions from the source file will be used instead. If the source permissions are unknown,
+/// keep the default permissions from the source file.
 ///
 /// @author kongweiguang
 pub(super) fn file_staging_permissions(
@@ -219,8 +233,10 @@ pub(super) fn file_staging_permissions(
     }
 }
 
-/// 临时链路错误不证明原断点失效；源属性、暂存身份或长度冲突必须禁止沿用。
-/// 保留断点只允许重试轻量检查与缓存匹配，不触发前缀扫描。
+/// A temporary link error does not mean that the original breakpoint is ineffective. Conflicts
+/// regarding source attributes, temporary identities, or length values must be resolved before
+/// proceeding. Retaining the breakpoint only allows for retried lightweight checks and caching
+/// mechanisms; no prefix scanning will be performed.
 ///
 /// @author kongweiguang
 pub(super) fn verification_error(
@@ -237,7 +253,7 @@ pub(super) fn verification_error(
     transfer_error(error, checkpoint, Some(destination.clone()))
 }
 
-/// 缓存丢失后立即结束本轮并提供既有“重试”，不扫描前缀，也不把失效断点交回继续按钮。
+/// After the cache is lost, this round of processing will be terminated immediately. There will be no further attempts to retry the operation. Neither prefixes will be scanned, nor will any invalidation points be returned for continued processing.
 ///
 /// @author kongweiguang
 pub(super) fn expired_checkpoint(destination: FileEndpoint) -> TransferExecutionError {
@@ -254,7 +270,7 @@ pub(super) fn expired_checkpoint(destination: FileEndpoint) -> TransferExecution
     )
 }
 
-/// 提交前以有界属性读取检查源版本；内容摘要由同一复制流形成，不额外重读整个远端文件。
+/// Before submission, the source version is checked using bounded attribute reading mechanisms. The content summary is generated from the same copy stream, thereby avoiding the need to re-read the entire remote file.
 ///
 /// @author kongweiguang
 pub(super) async fn confirm_source_revision(
@@ -272,8 +288,10 @@ pub(super) async fn confirm_source_revision(
     Ok(())
 }
 
-/// 只读核对沿用原暂存的 owner 身份，继任任务 ID 不会重写既有路径归属。
-/// 仍须同时证明原 owner 命名、token、同目录实际目标和完整摘要，不能把继任 ID 当作可信证据。
+/// The read-only check continues to use the originally stored owner identity. The successor task ID
+/// will not overwrite the existing path assignments. It is still necessary to provide evidence
+/// regarding the original owner’s name, token, actual targets within the same directory, and
+/// complete summary information. The successor ID cannot be used as credible evidence.
 ///
 /// @author kongweiguang
 pub(super) fn recovery_file_evidence(
@@ -330,9 +348,12 @@ pub(super) fn recovery_file_evidence(
     ))
 }
 
-/// 仅以 lstat、真实目标字节哈希和读后 revision 组成只读恢复证据，不把匹配改写为成功状态。
-/// 链接目标和变动中的对象均不能证明原提交结果；哈希按固定缓冲区流式读取以限制内存。
-/// 读取完成后确认关闭远端句柄，取消及读取失败时仍交由 endpoint owner 回收。
+/// Only the lstat result, the actual target byte hash, and the revision after reading are used to
+/// create a read-only recovery evidence. The matching is not marked as successful. Neither the
+/// linked target nor the changed objects can prove the original submission result. The hash is read
+/// in a streaming manner using a fixed buffer to limit memory usage. After the reading is
+/// completed, the remote handle is closed. If the cancel operation fails or reading does not
+/// proceed successfully, the handle will be reclaimed by the endpoint owner.
 ///
 /// @author kongweiguang
 pub(super) async fn inspect_recovery_destination(

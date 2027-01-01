@@ -1,4 +1,4 @@
-//! 用 Windows ConPTY 验证 Job 在进程首条指令前生效，立即派生的后代也由关闭 Job 收回。
+//! Use Windows Console to ensure that the job takes effect before the first instruction in the process. All immediate descendants of the job will also be terminated when the job is stopped.
 //!
 //! @author kongweiguang
 
@@ -29,13 +29,13 @@ const MARKER_ENVIRONMENT_VARIABLE: &str = "KERMINAL_PTY_JOB_MARKER";
 const DESCENDANT_START_TIMEOUT: Duration = Duration::from_secs(10);
 const PROCESS_EXIT_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// 持有测试专属 Job；关闭最后一个 owner handle 会终止仍在其内的进程树。
+/// You hold a job dedicated to testing purposes. Closing the last owner handle will terminate the process tree that is still active.
 ///
 /// @author kongweiguang
 struct KillOnCloseJob(OwnedHandle);
 
 impl KillOnCloseJob {
-    /// 在任何 PTY child 创建前配置 kill-on-close，避免测试自身依赖 post-spawn assignment。
+    /// Before any PTY child is created, configure “kill-on-close” to prevent testing dependencies that require post-spawn assignments.
     ///
     /// @author kongweiguang
     fn create() -> io::Result<Self> {
@@ -65,7 +65,7 @@ impl KillOnCloseJob {
         Ok(Self(job))
     }
 
-    /// 借出短期 spawn 所需的安全 handle view；Job 所有权始终留在测试 owner 中。
+    /// The security handle view required for short-term spawning is borrowed here; the ownership of the job remains with the testing owner at all times.
     ///
     /// @author kongweiguang
     fn borrowed(&self) -> std::os::windows::io::BorrowedHandle<'_> {
@@ -73,7 +73,7 @@ impl KillOnCloseJob {
     }
 }
 
-/// 用当前 Rust 工具链编译仅依赖标准库的进程探针，避免测试二进制参数承担 helper 状态机。
+/// Compile the process probe that relies only on the standard library using the current Rust toolchain, to avoid testing binary parameters that handle the helper state machine.
 ///
 /// @author kongweiguang
 fn compile_helper(temp_root: &Path) -> Result<PathBuf> {
@@ -95,7 +95,7 @@ fn compile_helper(temp_root: &Path) -> Result<PathBuf> {
     Ok(executable)
 }
 
-/// 等待 helper 发布孙进程 PID；有限轮询使超时路径仍由拥有的 Job 句柄清理。
+/// Wait for the helper to release the child process PID; limited polling ensures that the timeout path is still cleaned up by the owning Job handle.
 ///
 /// @author kongweiguang
 fn wait_for_descendant_pid(marker: &Path) -> Result<u32> {
@@ -118,7 +118,7 @@ fn wait_for_descendant_pid(marker: &Path) -> Result<u32> {
     }
 }
 
-/// 打开指定 PID 的同步句柄，以免查询进程状态时持有对测试树的额外控制权。
+/// Open the synchronization handle of the specified PID, to avoid holding additional control over the test tree when querying process status.
 ///
 /// @author kongweiguang
 fn open_process_for_wait(pid: u32) -> io::Result<OwnedHandle> {
@@ -132,7 +132,7 @@ fn open_process_for_wait(pid: u32) -> io::Result<OwnedHandle> {
     Ok(unsafe { OwnedHandle::from_raw_handle(process) })
 }
 
-/// 以有界等待确认 Job close 已真正终止指定进程，而不是只确认发送了清理请求。
+/// The bounded waiting mechanism ensures that the specified process is actually terminated, rather than just confirming that a cleanup request has been sent.
 ///
 /// @author kongweiguang
 fn process_signaled(process: &OwnedHandle, timeout: Duration) -> io::Result<bool> {
@@ -144,7 +144,7 @@ fn process_signaled(process: &OwnedHandle, timeout: Duration) -> io::Result<bool
     }
 }
 
-/// 通过真实 ConPTY 的 Job List 属性启动急速派生后代的 child，再验证 Job close 同时结束两者。
+/// Start the process of creating new instances using the “Job List” attribute of the actual ConPTY instance. Then, verify that both processes are completed when the “Job Close” action is performed.
 ///
 /// @author kongweiguang
 #[test]

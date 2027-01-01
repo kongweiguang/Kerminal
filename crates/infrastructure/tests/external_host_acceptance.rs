@@ -1,4 +1,4 @@
-//! 真实 Vault、Sidecar RPC 与环回 HTTP 的隔离验收，不读取用户配置。
+//! Isolated acceptance of real Vault, Sidecar RPC, and loopback HTTP without reading user configuration.
 //! @author kongweiguang
 
 #![cfg(windows)]
@@ -32,7 +32,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-/// 按已有 Windows 进程验收方式定位 pwsh，并避免打开用户桌面窗口。
+/// Locates pwsh the same way as existing Windows process acceptance tests and avoids opening windows on the user desktop.
 fn powershell() -> PathBuf {
     let output = Command::new("where.exe")
         .creation_flags(0x08000000)
@@ -48,7 +48,7 @@ fn powershell() -> PathBuf {
     )
 }
 
-/// 使用真实 JSON-RPC 和系统 HTTP 客户端，只向测试传入的环回地址发请求。
+/// Uses real JSON-RPC and the system HTTP client, only sending requests to the loopback address supplied by the test.
 fn spec(root: &Path) -> PluginProcessSpec {
     let script = r#"
 $ErrorActionPreference = 'Stop'
@@ -92,7 +92,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     }
 }
 
-/// 真实加密凭据解密后只随本次 host.test 发送；本地服务确认收到并返回成功。
+/// The real encrypted credential is decrypted and sent only with this host.test call; the local service confirms receipt and returns success.
 #[tokio::test]
 async fn isolated_host_test_uses_real_vault_sidecar_and_loopback_http() {
     let root = tempfile::tempdir().expect("isolated root");

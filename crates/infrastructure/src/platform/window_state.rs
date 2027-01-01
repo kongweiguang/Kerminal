@@ -1,4 +1,4 @@
-//! 主窗口恢复状态的本地原子文件适配器。
+//! It is the local atomic file adapter that restores the state of the main window.
 //!
 //! @author kongweiguang
 
@@ -21,30 +21,30 @@ use serde::{Deserialize, Serialize};
 use crate::storage::{AtomicCommitError, CommitMode, StorageCoordinator, commit_staged_file};
 
 const CURRENT_SCHEMA_VERSION: u32 = 1;
-// 与迁移预检的文档上限一致；大量分组的展开身份不能阻断窗口几何保存。
+// It is consistent with the upper limit of documents allowed for pre-checking during migration. If there are many groups involved, the window geometry cannot be preserved.
 const MAX_STATE_BYTES: u64 = 16 * 1024 * 1024;
 const CURRENT_FILE_NAME: &str = "window-state.json";
 
-/// 普通运行态只读写当前格式；旧 Tauri 数据只能由启动前的一次迁移处理。
+/// In the normal operating state, only current data is read and written. The old Tauri data can only be migrated during startup.
 #[derive(Clone)]
 pub struct WindowStateStore {
     storage: StorageCoordinator,
 }
 
 impl WindowStateStore {
-    /// 只接受当前数据根，不保留旧来源入口，避免新文件缺失时绕过已完成的迁移契约。
+    /// Only the current data root is accepted, and the old source entries are not retained. This prevents bypassing the completed migration contract in case of missing new files.
     ///
     /// @author kongweiguang
     pub fn new(storage: StorageCoordinator) -> Self {
         Self { storage }
     }
 
-    /// 返回当前 GPUI 独立文件路径，调用方只用于诊断，不应将其展示为用户可配置项。
+    /// Returns the path to the current GPUI independent file. This parameter is used only for diagnostic purposes and should not be made available as a configurable item for users.
     pub fn state_file(&self) -> PathBuf {
         self.storage.root().join(CURRENT_FILE_NAME)
     }
 
-    /// 在 Tokio blocking pool 中读文件和锁，避免窗口事件线程等待磁盘或 OS lock。
+    /// Reading files and acquiring locks in the Tokio blocking pool helps prevent window event threads from having to wait for disk or OS operations.
     async fn load_blocking(&self) -> AppResult<WindowStateLoad> {
         let store = self.clone();
         tokio::task::spawn_blocking(move || store.load_sync())
@@ -52,7 +52,7 @@ impl WindowStateStore {
             .map_err(|error| AppError::infrastructure_with_source("窗口状态读取线程失败", error))?
     }
 
-    /// 在同一 blocking pool 事务中复读 revision 并提交 CAS，调用方不持有同步锁跨 await。
+    /// In the same blocking pool transaction, reverting a revision and submitting a CAS request does not require the caller to hold a synchronization lock; instead, they can simply wait for the result.
     async fn compare_and_swap_blocking(
         &self,
         expected_revision: Option<u64>,
@@ -66,7 +66,7 @@ impl WindowStateStore {
         .map_err(|error| AppError::infrastructure_with_source("窗口状态写入线程失败", error))?
     }
 
-    /// 当前文件缺失明确返回 Missing；迁移后不能再次从旧 Tauri 目录恢复或隐式导入。
+    /// If the current file is missing, it will be explicitly reported as “Missing”. After the migration, it cannot be restored from the old Tauri directory or imported implicitly.
     ///
     /// @author kongweiguang
     fn load_sync(&self) -> AppResult<WindowStateLoad> {
@@ -100,7 +100,7 @@ impl WindowStateStore {
         }
     }
 
-    /// 在共享根锁内比较 revision 并原子替换；写入受读入大小限制，避免生成无法重读的文件。
+    /// Within the shared root lock, revisions are compared and atomic replacements are performed. The writing process is limited by the size of the data being read, to prevent the creation of files that cannot be reread.
     /// @author kongweiguang
     fn compare_and_swap_sync(
         &self,
@@ -182,12 +182,12 @@ impl WindowStateStore {
 
 #[async_trait]
 impl WindowStateRepository for WindowStateStore {
-    /// 把可能阻塞的文件访问和 storage lock 移入 Tokio blocking pool。
+    /// Move any files that may cause blocking issues, as well as those involving storage locks, into the Tokio blocking pool.
     async fn load(&self) -> AppResult<WindowStateLoad> {
         self.load_blocking().await
     }
 
-    /// 用 CAS 防止多个桌面进程彼此覆盖窗口尺寸，并沿用根级原子提交实现。
+    /// Use CAS to ensure that multiple desktop processes do not overlap each other’s window sizes. The implementation follows the principles of root-level atomic commits.
     async fn compare_and_swap(
         &self,
         expected_revision: Option<u64>,
@@ -216,7 +216,7 @@ struct PersistedWindowState {
 }
 
 impl From<WindowStateSnapshot> for PersistedWindowState {
-    /// 保持磁盘 DTO 与 GPUI/API DTO 分离，避免桌面 API 变化意外升级文件格式。
+    /// Keep the disk DTOs separate from the GPUI/API DTOs. This helps prevent unexpected upgrades to the file format due to changes in the desktop API.
     fn from(snapshot: WindowStateSnapshot) -> Self {
         Self {
             normal_bounds: snapshot.normal_bounds,
@@ -228,7 +228,7 @@ impl From<WindowStateSnapshot> for PersistedWindowState {
 }
 
 impl From<PersistedWindowState> for WindowStateSnapshot {
-    /// 只映射已经通过版本、结构和几何验证的本地磁盘 DTO。
+    /// Only those local disk DTOs that have passed verification regarding version, structure, and geometry are considered for mapping.
     fn from(state: PersistedWindowState) -> Self {
         Self {
             normal_bounds: state.normal_bounds,
@@ -263,7 +263,7 @@ enum ReadStateError {
     StorageUnavailable,
 }
 
-/// 先探测最小 envelope 的版本，再解析固定 DTO，未来版本包含额外字段时仍正确拒绝。
+/// First, detect the version of the minimum envelope. Then, parse the fixed DTO format. In future versions, if additional fields are introduced, the system will still be able to correctly reject those fields.
 fn read_current_file(path: &Path) -> Result<Option<CurrentWindowState>, ReadStateError> {
     let Some(bytes) = read_bounded_file(path)? else {
         return Ok(None);
@@ -289,7 +289,7 @@ fn read_current_file(path: &Path) -> Result<Option<CurrentWindowState>, ReadStat
     }))
 }
 
-/// 限制状态文件尺寸并拒绝符号链接，避免启动时跟随用户可控的任意路径。
+/// The size of the state file is limited, and symbolic links are disallowed. This prevents the state file from being loaded from any paths that the user can control during startup.
 fn read_bounded_file(path: &Path) -> Result<Option<Vec<u8>>, ReadStateError> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -311,7 +311,7 @@ fn read_bounded_file(path: &Path) -> Result<Option<Vec<u8>>, ReadStateError> {
     Ok(Some(bytes))
 }
 
-/// 将底层状态解析错误映射为脱敏应用错误，写入路径和 JSON 内容不进入公开消息。
+/// Error messages related to underlying system operations are mapped to errors encountered during the masking process. The path and JSON content involved in these errors are not included in the public message logs.
 fn read_error_to_app_error(error: ReadStateError) -> AppError {
     match error {
         ReadStateError::Corrupt => AppError::conflict("窗口状态文件损坏，原内容已保留"),

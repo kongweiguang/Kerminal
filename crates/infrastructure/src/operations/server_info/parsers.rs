@@ -1,6 +1,6 @@
-//! 远程 Linux 与容器资源输出解析与快照构建纯函数。
+//! Remote Linux and container resources are parsed and snapshots are generated using pure functions.
 //!
-//! 保持解析逻辑与连接复用/调度解耦，便于单元测试直接覆盖边界格式与单位换算。
+//! Keep the parsing logic separate from the connection management and scheduling processes. This makes it easier for unit tests to cover all possible boundary cases and conversions between different units.
 //!
 //! @author kongweiguang
 
@@ -25,7 +25,7 @@ pub(super) const REMOTE_COMMAND_LIMIT: usize = 2 * 1024 * 1024;
 const MIN_FIRST_FRAME_NET_WINDOW_SECS: f64 = 0.05;
 const MAX_FIRST_FRAME_NET_WINDOW_SECS: f64 = 30.0;
 
-/// 校验合并脚本中的必需命令退出码；非零退出按 `RemoteExit` 传播以保留既有错误契约。
+/// Verify the required command exit codes in the merge script; non-zero exit codes will be propagated as `RemoteExit` to retain existing errors in the contract.
 ///
 /// @author kongweiguang
 pub(super) fn ensure_section_succeeded(
@@ -39,7 +39,7 @@ pub(super) fn ensure_section_succeeded(
     }
 }
 
-/// 为当前网卡列表构造占位未知速率（None），绝不伪造零速率。
+/// Construct a placeholder with an unknown rate (None) for the current network card list. Never create a zero-rate situation.
 ///
 /// @author kongweiguang
 pub(super) fn unknown_network_rates(
@@ -56,7 +56,7 @@ pub(super) fn unknown_network_rates(
         .collect()
 }
 
-/// 利用首帧脚本内前后两次 `/proc/uptime` 精确时间差与 `/proc/net/dev` 计数推导首屏实时网速。
+/// The real-time network speed at the first screen can be determined by using the precise time difference between the two occurrences of `/proc/uptime` in the first frame, along with the `/proc/net/dev` count.
 ///
 /// @author kongweiguang
 pub(super) fn derive_first_frame_network_rates(
@@ -93,7 +93,7 @@ pub(super) fn derive_first_frame_network_rates(
         .collect()
 }
 
-/// 检测两帧 aggregate CPU 总 tick 是否发生倒退（如远端主机重启）。
+/// Check whether there is any backward transition in the total number of CPU ticks between two frames (e.g., due to a restart of the remote host).
 ///
 /// @author kongweiguang
 pub(super) fn cpu_counters_regressed(previous: &[Vec<u64>], current: &[Vec<u64>]) -> bool {
@@ -112,7 +112,7 @@ pub(super) fn cpu_counters_regressed(previous: &[Vec<u64>], current: &[Vec<u64>]
     curr_total < prev_total
 }
 
-/// 未执行的分区明确保留 NotSampled，避免空列表被误认为设备不存在。
+/// The unexecuted partitions are marked as “NotSampled” to prevent empty lists from being mistakenly interpreted as indicating that the device does not exist.
 pub(super) fn probe_status_for_tier(sampled: bool) -> ServerInfoProbeStatus {
     if sampled {
         ServerInfoProbeStatus::Available
@@ -121,7 +121,7 @@ pub(super) fn probe_status_for_tier(sampled: bool) -> ServerInfoProbeStatus {
     }
 }
 
-/// 把诊断 GPU 契约投影到运维快照，保留平台共有字段且不伪造功耗数据。
+/// Project the diagnostic GPU contract onto the operation and maintenance snapshot, retaining the common fields of the platform while not falsifying power consumption data.
 pub(super) fn runtime_gpus_to_snapshots(gpus: Vec<RuntimeGpuHealth>) -> Vec<GpuSnapshot> {
     gpus.into_iter()
         .enumerate()
@@ -139,7 +139,7 @@ pub(super) fn runtime_gpus_to_snapshots(gpus: Vec<RuntimeGpuHealth>) -> Vec<GpuS
         .collect()
 }
 
-/// 将诊断探针错误压缩成 UI 可解释原因，不暴露本机命令、路径或底层错误文本。
+/// Compress diagnostic probe errors into UI-readable formats, without exposing local commands, paths, or underlying error texts.
 pub(super) fn unavailable_gpu_status(
     reason: crate::diagnostics::gpu::LocalGpuProbeFailure,
 ) -> ServerInfoProbeStatus {
@@ -158,7 +158,7 @@ pub(super) fn unavailable_gpu_status(
     ServerInfoProbeStatus::Unavailable(failure)
 }
 
-/// 非监控层级返回带显式目标的空投影，不发出无关容器 runtime 命令。
+/// Returns an empty projection with explicit targets at non-monitoring levels. No commands related to unrelated container runtimes are issued.
 ///
 /// @author kongweiguang
 pub(super) fn empty_snapshot(target: ServerInfoTarget) -> ServerInfoSnapshot {
@@ -189,7 +189,7 @@ pub(super) fn empty_snapshot(target: ServerInfoTarget) -> ServerInfoSnapshot {
     }
 }
 
-/// 保留 uname 的 Linux 平台校验，并单独解析发行版展示名，缺失时由调用方回退到 Linux。
+/// Retain the Linux platform verification for uname, and separately parse the display name of the distribution. In case of a missing display name, it will be reverted to Linux by the caller.
 ///
 /// @author kongweiguang
 pub(super) fn parse_linux_identity_output(
@@ -236,7 +236,7 @@ pub(super) fn parse_linux_identity_output(
     (platform, distribution, architecture, kernel)
 }
 
-/// 解析 `/proc/uptime` 首列有限非负秒数，供 uptime 整数投影与首帧精确时间差共用。
+/// The first column of `/proc/uptime` indicates the limited number of non-negative seconds, which is used for calculating the exact time difference between the uptime value and the first frame.
 ///
 /// @author kongweiguang
 pub(super) fn parse_linux_uptime_f64(output: &str) -> Option<f64> {
@@ -244,14 +244,14 @@ pub(super) fn parse_linux_uptime_f64(output: &str) -> Option<f64> {
     (seconds.is_finite() && seconds >= 0.0).then_some(seconds)
 }
 
-/// Linux `/proc/uptime` 首列允许小数秒；拒绝负数、非有限值和损坏文本，避免把未知伪装成零。
+/// In Linux `/proc/uptime`, the first column can contain fractional seconds. Negative values, infinite values, and corrupted text should be rejected. This helps prevent unknown values from being misinterpreted as zero.
 ///
 /// @author kongweiguang
 pub(super) fn parse_linux_uptime(output: &str) -> Option<u64> {
     parse_linux_uptime_f64(output).map(|seconds| seconds.floor() as u64)
 }
 
-/// 单条命令输出设有上限，资源列表过大时返回错误而不是解析截断内容。
+/// The output of a single command has a maximum size limit. If the number of resources in the list exceeds this limit, an error will be returned instead of the content being truncated.
 pub(super) fn append_limited(output: &mut Vec<u8>, bytes: Vec<u8>) -> AppResult<()> {
     if output.len().saturating_add(bytes.len()) > REMOTE_COMMAND_LIMIT {
         return Err(AppError::infrastructure("远程资源探针输出超过读取上限"));
@@ -260,7 +260,7 @@ pub(super) fn append_limited(output: &mut Vec<u8>, bytes: Vec<u8>) -> AppResult<
     Ok(())
 }
 
-/// 从轻量 `/proc/cpuinfo` 片段提取 CPU 型号，兼容 x86(`model name`) 与 ARM(`Hardware`/`Processor`)。
+/// Extract the CPU model from the lightweight `/proc/cpuinfo` segment. Compatible with x86 (`model name`) and ARM (`Hardware`/`Processor`).
 ///
 /// @author kongweiguang
 pub(super) fn parse_cpu_model(cpuinfo: &str) -> Option<String> {
@@ -274,7 +274,7 @@ pub(super) fn parse_cpu_model(cpuinfo: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// 基于已解析的两帧 `/proc/stat` tick 向量计算总 CPU 与各核使用率，供跨帧差分和首帧双采共用。
+/// The total CPU usage and the utilization of each core are calculated based on the parsed data for two frames of `/proc/stat` ticks. This information is useful for determining differences between frames, as well as for tracking overall usage in the first frame.
 ///
 /// @author kongweiguang
 pub(super) fn compute_linux_cpu(
@@ -307,7 +307,7 @@ pub(super) fn compute_linux_cpu(
     }
 }
 
-/// 解析 aggregate 与 per-core CPU tick；第一项必须为 aggregate cpu 行。
+/// Parsing data related to aggregate values and per-core CPU ticks; the first item must be a reference to the "aggregate cpu" row.
 pub(super) fn parse_cpu_counters(output: &str) -> AppResult<Vec<Vec<u64>>> {
     let counters: Vec<_> = output
         .lines()
@@ -331,7 +331,7 @@ pub(super) fn parse_cpu_counters(output: &str) -> AppResult<Vec<Vec<u64>>> {
     Ok(counters)
 }
 
-/// 以 busy/total tick 差计算百分比；采用 u128 累加防止异常大计数触发溢出 panic 或静默回绕。
+/// Calculate the percentage based on the difference between the number of ticks spent and the total number of ticks available. A u128 type is used for storage to prevent overflows or panics due to extremely large counts.
 pub(super) fn cpu_usage(previous: &[u64], current: &[u64]) -> Option<f64> {
     let previous_total: u128 = previous
         .iter()
@@ -349,7 +349,7 @@ pub(super) fn cpu_usage(previous: &[u64], current: &[u64]) -> Option<f64> {
     Some((elapsed - idle) as f64 * 100.0 / elapsed as f64)
 }
 
-/// 将 Linux meminfo 的 KiB 单位统一换算为字节；Cached 是可选观测，缺失时不推算。
+/// Convert all values in Linux meminfo output from KiB to bytes. “Cached” is an optional parameter; if not provided, no calculation will be performed for this field.
 ///
 /// @author kongweiguang
 pub(super) fn parse_linux_memory(output: &str) -> AppResult<MemorySnapshot> {
@@ -385,7 +385,7 @@ pub(super) fn parse_linux_memory(output: &str) -> AppResult<MemorySnapshot> {
     })
 }
 
-/// 解析 Linux df -Pk 的空间字段；忽略前导空行，磁盘标签可带空格因此从行尾读取数值列。
+/// Analyzed the space-related fields in the Linux `df -Pk` output. Leading empty lines were ignored. Disk labels may contain spaces, so numerical values are read from the end of each line.
 ///
 /// @author kongweiguang
 pub(super) fn parse_linux_disks(output: &str) -> Vec<DiskSnapshot> {
@@ -413,7 +413,7 @@ pub(super) fn parse_linux_disks(output: &str) -> Vec<DiskSnapshot> {
         .collect()
 }
 
-/// `/proc/net/dev` 固定列序，忽略前导空行与两行表头，保留每个网卡累计计数以供速率计算。
+/// `/proc/net/dev` maintains a fixed column order. Leading empty lines and two-row headers are ignored. The cumulative count for each network card is retained for rate calculation purposes.
 ///
 /// @author kongweiguang
 pub(super) fn parse_linux_network(output: &str) -> Vec<NetworkCounterSnapshot> {
@@ -434,7 +434,7 @@ pub(super) fn parse_linux_network(output: &str) -> Vec<NetworkCounterSnapshot> {
         .collect()
 }
 
-/// ps 状态列用于精确计数正在运行的进程；RSS 从 KiB 换算为字节并限制明细数量。
+/// The “PS” column is used to accurately count the number of processes that are currently running. The “RSS” value is converted from KiB to bytes, and the number of details displayed is also limited accordingly.
 pub(super) fn parse_linux_processes(
     output: &str,
 ) -> (Option<u64>, Option<u64>, Vec<ProcessSnapshot>) {
@@ -492,25 +492,25 @@ pub(super) fn parse_linux_processes(
     (Some(process_count), Some(running_process_count), processes)
 }
 
-/// 百分比字段接受 Docker CLI 的带百分号格式，并拒绝无穷或超范围值。
+/// The percentage field accepts values in the format used by the Docker CLI, with percentages enclosed between percent signs. Values that are infinite or exceed the specified range are not allowed.
 pub(super) fn parse_percent(value: &str) -> Option<f64> {
     let percent = value.trim().trim_end_matches('%').parse::<f64>().ok()?;
     (percent.is_finite() && (0.0..=100.0).contains(&percent)).then_some(percent)
 }
 
-/// Docker 的人类可读内存值转为字节；单位缺失或格式不明时返回空值。
+/// Convert the human-readable memory value of Docker to bytes. If the unit is missing or the format is incorrect, return a null value.
 pub(super) fn parse_memory_usage(value: &str) -> Option<(Option<u64>, Option<u64>)> {
     let (used, total) = value.split_once('/')?;
     Some((parse_size(used.trim()), parse_size(total.trim())))
 }
 
-/// Docker/Podman 的 NetIO 顺序为接收和发送累计字节；只在两项单位都能解析时输出。
+/// The order in which Docker/Podman uses NetIO is based on the cumulative bytes received and sent. This method is only used when both units can be parsed correctly.
 pub(super) fn parse_network_io(value: &str) -> Option<(u64, u64)> {
     let (received, sent) = value.split_once('/')?;
     Some((parse_size(received.trim())?, parse_size(sent.trim())?))
 }
 
-/// 转换常见 SI/IEC 单位，避免把未识别单位猜成字节。
+/// Convert common SI/IEC units properly, avoiding the tendency to misinterpret unknown units as bytes.
 pub(super) fn parse_size(value: &str) -> Option<u64> {
     let split = value.find(|character: char| !(character.is_ascii_digit() || character == '.'))?;
     let number = value[..split].parse::<f64>().ok()?;
@@ -526,7 +526,7 @@ pub(super) fn parse_size(value: &str) -> Option<u64> {
     (bytes.is_finite() && bytes >= 0.0 && bytes <= u64::MAX as f64).then_some(bytes as u64)
 }
 
-/// 容器 stats JSON 中字段名随 Docker/Podman 版本存在大小写差异，集中兼容两者。
+/// The field names in the container stats JSON format may differ in case sensitivity depending on the version of Docker/Podman used. However, we have made efforts to ensure that these fields are compatible with both versions.
 pub(super) fn json_string(value: &serde_json::Value, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|key| {
         value
@@ -536,23 +536,23 @@ pub(super) fn json_string(value: &serde_json::Value, keys: &[&str]) -> Option<St
     })
 }
 
-/// sysinfo 的数值统一为 finite 可用值，零内存容量表示 unavailable 而非伪精确数据。
+/// The values of sysinfo are uniformly limited to a finite set of available options. A value of zero indicates an unavailable memory capacity, rather than indicating imprecise data.
 pub(super) fn finite_percent(value: f32) -> Option<f64> {
     (value.is_finite() && (0.0..=100.0).contains(&value)).then_some(value as f64)
 }
 
-/// 无法区分的零容量保持 None，避免 UI 将无 swap 或不可读容量显示成真实零。
+/// For zero-capacity states that cannot be distinguished, it’s better to set them to None. This prevents the UI from displaying “no swap” or unreadable capacity as if it were actually zero.
 pub(super) fn positive(value: u64) -> Option<u64> {
     (value > 0).then_some(value)
 }
 
-/// 空白命令输出不作为主机名或系统信息写入快照。
+/// The output of empty commands will not be written into the snapshot as host names or system information.
 pub(super) fn nonempty(value: String) -> Option<String> {
     let value = value.trim();
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-/// 领域时间以 Unix 毫秒保存，系统时钟早于 epoch 时明确使用零基线。
+/// Domain time is stored in Unix milliseconds. The system’s clock uses zero as the baseline when measuring time since the epoch.
 pub(super) fn unix_time_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

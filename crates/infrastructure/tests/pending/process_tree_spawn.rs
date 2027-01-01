@@ -1,6 +1,6 @@
-//! process-wrap Tokio spawn adapter 的进程树回归测试。
+//! Perform regression testing on the process tree of the Tokyo spawn adapter.
 //!
-//! 该文件由 `tests/process_tree_spawn.rs` 显式引用，因此属于 Cargo 测试目标；进程树断言使用真实 Tokio wrapper。
+//! This file is explicitly referenced by `tests/process_tree_spawn.rs`, thus it belongs to the Cargo testing target. The process tree assertion uses a real Tokio wrapper.
 //! @author kongweiguang
 
 use std::{
@@ -37,7 +37,7 @@ mod process_tree;
 
 use process_tree::{ProcessTreeGuard, spawn::ProcessSpawnOptions};
 
-/// 默认启动选项必须明确关闭 KillOnDrop，并避免附带平台创建 flags。
+/// The default startup options must include a clear disablement of KillOnDrop, and efforts should be made to avoid using any flags that are specific to the platform.
 #[test]
 fn default_options_do_not_request_kill_on_drop_or_creation_flags() {
     assert_eq!(
@@ -49,7 +49,7 @@ fn default_options_do_not_request_kill_on_drop_or_creation_flags() {
     );
 }
 
-/// 防止 Tokio Windows 调用方要求 breakaway 或挂起，绕开 spawn 时建立的 Job ownership。
+/// Prevent the Tokio Windows caller from attempting to initiate a breakaway or suspension process, thereby avoiding issues related to job ownership established during the spawning process.
 #[cfg(windows)]
 #[tokio::test]
 async fn windows_tokio_spawn_rejects_breakaway_and_explicit_suspension_flags() {
@@ -72,13 +72,13 @@ async fn windows_tokio_spawn_rejects_breakaway_and_explicit_suspension_flags() {
     }
 }
 
-/// 让 `current_exe` 能再次进入测试 harness，并按环境变量派生真实子孙进程。
+/// Let `current_exe` be able to enter the testing environment once more, and spawn actual child processes based on the environmental variables.
 #[test]
 fn process_tree_spawn_helper() {
     process_helper::run_helper_mode().expect("process tree helper failed");
 }
 
-/// 验证 Unix process group 与 Windows spawn-time Job 都能结束立即派生的孙进程并关闭继承管道。
+/// Verified that both Unix process groups and Windows spawn-time jobs can terminate immediately any derived child processes, and properly close any inherited pipelines.
 #[tokio::test]
 async fn immediate_descendant_is_killed_and_inherited_pipe_closes() -> io::Result<()> {
     for _ in 0..8 {
@@ -111,7 +111,7 @@ async fn immediate_descendant_is_killed_and_inherited_pipe_closes() -> io::Resul
     Ok(())
 }
 
-/// 验证 Tokio KillOnDrop wrapper 关闭整个 job/group，而不是只回收直接 child。
+/// Verify that the Tokio KillOnDrop wrapper disables the entire job/group, rather than only reclaiming directly child processes.
 #[tokio::test]
 async fn kill_on_drop_stops_descendant_without_releasing_pipe_owner() -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -139,7 +139,7 @@ async fn kill_on_drop_stops_descendant_without_releasing_pipe_owner() -> io::Res
     Ok(())
 }
 
-/// 用受管外层进程给 ConPTY 测试 reader 提供硬期限；driver 从创建时起就在 kill-on-close Job 中。
+/// A managed external process is used to assign a fixed timeout period to the ConPTY test reader. The driver remains in a “kill-on-close” state from the moment it is created.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -154,9 +154,9 @@ async fn prepared_windows_job_captures_immediate_pty_descendant() -> io::Result<
     run_prepared_windows_job_supervisor().await
 }
 
-/// 启动同一个精确测试作为隔离 driver；NUL 标准句柄避免捕获终端正文或形成额外管道。
+/// Launch the same precise test as an isolated driver; the NUL standard handle prevents capturing the terminal text or creating additional pipelines.
 ///
-/// driver 子进程由现有 ManagedTokioChild 原子加入 Job，超时清理只针对该拥有句柄。
+/// The driver child process is added to the Job by the existing ManagedTokioChild atom. Timeout cleanup is only performed for the handle that owns the child process.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -179,7 +179,7 @@ async fn run_prepared_windows_job_supervisor() -> io::Result<()> {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        // 总期限先于 spawn 建立，预留最后两秒给受管 Job 回收，整个 supervisor 不超过十五秒。
+        // The total duration is established before the spawn process begins. The last two seconds are reserved for the managed Job reclaim process. The entire process of the supervisor takes no more than fifteen seconds.
         let total_deadline = Instant::now() + Duration::from_secs(15);
         let operation_deadline = total_deadline - Duration::from_secs(2);
         let mut driver = ProcessTreeGuard::spawn_tokio(
@@ -226,7 +226,7 @@ async fn run_prepared_windows_job_supervisor() -> io::Result<()> {
     run_result
 }
 
-/// 只经独立 sidecar 回传测试阶段错误，不把 libtest 或终端正文接到外层输出管道。
+/// Only the errors from the independent sidecar during the testing phase are reported. The libtest or terminal text is not included in the external output pipeline.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -248,7 +248,7 @@ fn record_conpty_driver_result(result: &io::Result<()>) -> io::Result<()> {
     fs::write(path, diagnostic)
 }
 
-/// 到硬期限后只终止并回收受管 driver；即使清理成功也必须把测试结果判为超时失败。
+/// Only the managed driver will be terminated and reclaimed after the hard deadline. Even if the cleanup is successful, the test result will still be marked as a timeout failure.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -295,7 +295,7 @@ async fn terminate_timed_out_conpty_driver(
     }
 }
 
-/// 写入固定测试阶段名称，便于外层 NUL 隔离的 supervisor 诊断超时停留位置。
+/// Write the fixed test stage name to facilitate the diagnosis of the timeout location by the supervisor, which is isolated from the outer NUL environment.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -309,7 +309,7 @@ fn record_conpty_driver_stage(stage: &'static str) -> io::Result<()> {
     fs::write(path, format!("stage={stage}"))
 }
 
-/// 在隔离 driver 内执行原 ConPTY 回归；PID 操作期限与有界清理期限分离，EOF 仍必须确认。
+/// The original ConPTY regression is executed within the isolation driver. The PID operation period is separated from the bounded cleanup period, and EOF still needs to be confirmed.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -318,7 +318,7 @@ async fn run_prepared_windows_job_driver() -> io::Result<()> {
 
     record_conpty_driver_stage("open-pty")?;
     let operation_deadline = Instant::now() + Duration::from_secs(5);
-    // PID 发布仍限五秒；终止开始后另开两秒收尾窗，外层 supervisor 仍限十五秒。
+    // The cleanup for PID release is still limited to five seconds. After the termination starts, a cleanup window of two seconds is opened. The outer supervisor’s cleanup time is still limited to fifteen seconds.
     let mut cleanup_deadline = None;
     let pid_file = temporary_pid_file();
     let helper_stage_file = pid_file.with_extension("helper-stage");
@@ -371,7 +371,7 @@ async fn run_prepared_windows_job_driver() -> io::Result<()> {
         )
         .await;
 
-        // 清理必须先于返回 PID 诊断；Job owner 的 drop 仍会兜底关闭残余成员。
+        // The cleanup must be carried out before returning the PID for diagnosis; the drop of the Job owner will still be used to terminate any remaining members.
         record_conpty_driver_stage("terminate-pty-job")?;
         let deadline = Instant::now() + Duration::from_secs(2);
         cleanup_deadline = Some(deadline);
@@ -383,7 +383,7 @@ async fn run_prepared_windows_job_driver() -> io::Result<()> {
     }
     .await;
 
-    // child/Job 已结束后关闭两个 PTY 端点，在同一硬清理期限内确认 EOF 并 join reader。
+    // After the child/Job has completed, both PTY endpoints are closed. During the same cleanup period, EOF is confirmed, and the reader is joined.
     drop(pair);
     record_conpty_driver_stage("wait-output-eof")?;
     let cleanup_deadline =
@@ -404,7 +404,7 @@ async fn run_prepared_windows_job_driver() -> io::Result<()> {
     }
 }
 
-/// 丢弃普通 ConPTY 输出、应答继承光标所需 DSR，并只记录请求/应答布尔值。
+/// Discard the ordinary ConPTY output. Keep only the DSR required for inheriting response data, and only record the boolean values of requests/responses.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -412,7 +412,7 @@ struct ConPtyOutputDrain {
     worker: Option<std::thread::JoinHandle<ConPtyOutputDrainCompletion>>,
 }
 
-/// 持有输出 drain 终态与不含原始 PTY 内容的 DSR 请求/应答摘要。
+/// The request/response summary contains the output drain state, as well as information that does not include any original PTY data.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -421,7 +421,7 @@ struct ConPtyOutputDrainCompletion {
     probe: ConPtyOutputProbe,
 }
 
-/// 只累计 DSR 请求/响应布尔值；保留最后三字节以识别跨 read 边界的查询。
+/// Only the number of DSR requests/responses is counted; the last three bytes are retained for identifying queries that cross the read boundary.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -434,7 +434,7 @@ struct ConPtyOutputProbe {
 
 #[cfg(windows)]
 impl ConPtyOutputProbe {
-    /// 仅识别 ConPTY 光标继承 DSR，绝不留存或打印 PTY 输出正文。
+    /// Only the text related to the ConPTY cursor is inherited by DSR. Any text related to PTY is never saved or printed.
     ///
     /// @author kongweiguang
     fn observe(&mut self, bytes: &[u8]) -> usize {
@@ -452,7 +452,7 @@ impl ConPtyOutputProbe {
         cursor_query_count
     }
 
-    /// 输出固定字段，确认 ConPTY 光标查询是否由测试宿主回应。
+    /// Output fixed fields to confirm whether the ConPTY cursor query is responded by the test host.
     ///
     /// @author kongweiguang
     fn summary(&self) -> String {
@@ -465,7 +465,7 @@ impl ConPtyOutputProbe {
 
 #[cfg(windows)]
 impl ConPtyOutputDrain {
-    /// 用独立线程持续读取；只回答 ConPTY 明确启用继承光标标志所需的 DSR 请求。
+    /// Read data using a separate thread. Only respond to those DSR requests that explicitly require the inheritance cursor flag to be enabled.
     ///
     /// @author kongweiguang
     fn start(mut reader: Box<dyn io::Read + Send>, mut writer: Box<dyn io::Write + Send>) -> Self {
@@ -479,7 +479,7 @@ impl ConPtyOutputDrain {
                     Ok(count) => {
                         let query_count = probe.observe(&buffer[..count]);
                         if query_count > 0 {
-                            // portable-pty 的 INHERIT_CURSOR 只需标准 DSR 光标坐标响应；测试不验证 UI 坐标。
+                            // For portable-pty, the INHERIT_CURSOR parameter only requires standard DSR cursor coordinates as responses. The test does not verify the UI coordinates.
                             for _ in 0..query_count {
                                 if let Err(error) = writer.write_all(b"\x1b[1;1R") {
                                     result = Err(error);
@@ -519,7 +519,7 @@ impl ConPtyOutputDrain {
         }
     }
 
-    /// 先等 ConPTY 关闭产生 EOF；超时作为失败返回，由外层 Job supervisor 回收仍阻塞的 driver reader。
+    /// First, wait for ConPTY to close and generate an EOF. If the timeout occurs, it is considered a failure, and the outer Job supervisor will reclaim the still-blocking driver reader.
     ///
     /// @author kongweiguang
     async fn finish_until(mut self, deadline: Instant) -> ConPtyOutputDrainCompletion {
@@ -539,7 +539,7 @@ impl ConPtyOutputDrain {
             };
         };
         if !worker.is_finished() {
-            // 超时必须失败；剩余同步读仅随隔离 driver 进程退出回收，不能把分离句柄报告为成功。
+            // If the timeout occurs, it will result in failure; the remaining synchronous reads will only be reclaimed when the isolated driver process exits. Separate handles cannot be reported as successful.
             drop(worker);
             return ConPtyOutputDrainCompletion {
                 result: Err(io::Error::new(
@@ -559,7 +559,7 @@ impl ConPtyOutputDrain {
     }
 }
 
-/// 将不含正文的 DSR 请求/应答摘要写给隔离 supervisor，供 no-entry 超时判因。
+/// Write the DSR request/response summary without the main content to the isolated supervisor, for use as a cause of no-entry timeout.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -573,7 +573,7 @@ fn record_conpty_driver_output_trace(probe: &ConPtyOutputProbe) -> io::Result<()
     fs::write(path, probe.summary())
 }
 
-/// 在同一测试 deadline 内轮询直接 child；不让阻塞式 wait 越过 Job 清理预算。
+/// Poll directly against child processes within the same testing deadline. Ensure that blocking waits do not exceed the job cleanup budget.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -595,7 +595,7 @@ async fn wait_for_pty_child_exit(
     }
 }
 
-/// 等待 ConPTY helper 发布 PID；超时仅报告预定义阶段，避免从静默 PTY 猜测启动卡点。
+/// Wait for the ConPTY helper to release the PID; timeout only reports predefined stages, avoiding guessing the startup point from silent PTY.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -651,7 +651,7 @@ async fn wait_for_pty_descendant_pid(
     }
 }
 
-/// 只接受 helper 写入的静态阶段名，避免把 PTY 正文或环境内容带进失败诊断。
+/// Only accepts static phase names that are written by helpers. This helps prevent the inclusion of PTY text or environmental data in failure diagnostics.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -671,8 +671,10 @@ fn read_pty_helper_stage(path: &std::path::Path) -> &'static str {
     }
 }
 
-/// 显式使用内嵌 process_tree 模块的类型路径，避免把生产子模块误当成测试 crate 根模块。
-/// helper 始终从当前测试二进制启动，并使用独立临时 PID 文件验证真实进程树清理。
+/// It is recommended to explicitly use the path of the embedded process_tree module, afin to avoid
+/// mistakenly treating the resulting sub-module as part of the root module of the test crate. The
+/// helper function always starts from the current test binary, and uses a separate temporary PID
+/// file to verify that the process tree is indeed cleaned up properly.
 ///
 /// @author kongweiguang
 fn spawn_root(kill_on_drop: bool) -> io::Result<(process_tree::spawn::ManagedTokioChild, PathBuf)> {
@@ -700,7 +702,7 @@ fn spawn_root(kill_on_drop: bool) -> io::Result<(process_tree::spawn::ManagedTok
     Ok((child, pid_file))
 }
 
-/// 轮询 helper 发布的 leaf PID；文件只位于本机临时目录且每次测试独立命名。
+/// Polling the leaf PID published by the helper component. The file is located only in the local temporary directory, and its name is unique for each test instance.
 async fn wait_for_pid_file(path: &std::path::Path, deadline: Instant) -> io::Result<u32> {
     loop {
         match fs::read_to_string(path) {
@@ -722,7 +724,7 @@ async fn wait_for_pid_file(path: &std::path::Path, deadline: Instant) -> io::Res
     }
 }
 
-/// 等待 OS 确认 leaf 已退出，防止只凭 root wait 推断 Job/process group 收尾完成。
+/// Wait for the OS to confirm that the leaf has exited, to prevent inferring that the Job/process group is completed based solely on the root wait.
 async fn wait_for_process_exit(pid: u32, deadline: Instant) -> io::Result<()> {
     loop {
         if !process_is_alive(pid)? {
@@ -738,7 +740,7 @@ async fn wait_for_process_exit(pid: u32, deadline: Instant) -> io::Result<()> {
     }
 }
 
-/// 用当前平台进程句柄确认指定 PID 是否仍运行，不读取命令行或系统进程列表。
+/// Use the current platform process handle to determine whether the specified PID is still running. No command line or system process list is read.
 fn process_is_alive(pid: u32) -> io::Result<bool> {
     #[cfg(windows)]
     {
@@ -799,7 +801,7 @@ fn process_is_alive(pid: u32) -> io::Result<bool> {
     }
 }
 
-/// 为多个并行 test process 创建互不重叠的 leaf PID 临时文件。
+/// Create non-overlapping temporary files with unique IDs for each parallel test process.
 fn temporary_pid_file() -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)

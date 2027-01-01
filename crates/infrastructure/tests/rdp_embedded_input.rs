@@ -1,4 +1,4 @@
-//! RDP 键鼠映射的独立契约，避免真实窗口或服务端依赖。
+//! A separate contract for RDP mouse and keyboard mapping, to avoid dependencies between real windows or servers.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_infrastructure::connections::rdp_embedded::input::{
     RdpInputTranslator, coalesce_mouse_moves, slow_path_input,
 };
 
-/// 把按键前缀和松开状态组成输入，供线格式与状态回归共用。
+/// Combine the button prefix and released state into a single input. This format allows for shared usage between input and state data.
 fn key(scancode: u8, kind: RdpScancodeKind, pressed: bool) -> RdpInputCommand {
     RdpInputCommand::KeyScancode {
         scancode,
@@ -20,7 +20,7 @@ fn key(scancode: u8, kind: RdpScancodeKind, pressed: bool) -> RdpInputCommand {
     }
 }
 
-/// 连续移动只保留最后坐标，按钮前后的移动、通道命令与按键仍严格按原顺序发送。
+/// When moving continuously, only the last coordinate is retained. The movements before and after the button, as well as channel commands and key presses, are still sent in the original order.
 #[test]
 fn rdp_input_coalesces_moves_without_crossing_order_boundaries() {
     let click = RdpInputCommand::MouseButton {
@@ -75,7 +75,7 @@ fn rdp_input_coalesces_moves_without_crossing_order_boundaries() {
     );
 }
 
-/// 普通、E0、E1 在真实 Fast-Path 编码后仍能区分；多余松开不重复发送。
+/// In normal, E0, and E1 modes, differences between these formats can still be distinguished after real-time Fast-Path encoding. Any redundant data is not sent again.
 #[test]
 fn rdp_input_scancodes_roundtrip_all_prefixes() {
     let mut input = RdpInputTranslator::default();
@@ -107,7 +107,7 @@ fn rdp_input_scancodes_roundtrip_all_prefixes() {
     }
 }
 
-/// 多语言字符按 UTF-16 码元成对发送，并区分按下与松开。
+/// Multilingual characters are transmitted in pairs according to the UTF-16 encoding scheme, with distinction made between the moment of pressing and releasing the button.
 #[test]
 fn rdp_input_unicode_uses_utf16_and_release_flags() {
     let mut input = RdpInputTranslator::default();
@@ -139,7 +139,7 @@ fn rdp_input_unicode_uses_utf16_and_release_flags() {
     );
 }
 
-/// 组合键先按下修饰键再释放，且不改变用户预先按住的右 Ctrl。
+/// The combination key involves pressing the modifier key first, then releasing it. This does not affect the right Ctrl key that the user has already pressed.
 #[test]
 fn rdp_input_special_combo_and_modifier_release_preserve_state() {
     let mut input = RdpInputTranslator::default();
@@ -206,7 +206,7 @@ fn rdp_input_special_combo_and_modifier_release_preserve_state() {
     }
 }
 
-/// 未协商 Fast-Path 时，慢速输入仍保留 E1、Unicode 和锁键同步位。
+/// When the Fast-Path option is not selected, slow-speed inputs will still retain E1, Unicode, and lock bit synchronization features.
 #[test]
 fn rdp_input_slow_path_preserves_keyboard_and_sync_flags() {
     use ironrdp_pdu::input::{InputEvent, InputEventPdu, scan_code, sync};
@@ -234,7 +234,7 @@ fn rdp_input_slow_path_preserves_keyboard_and_sync_flags() {
     );
 }
 
-/// 鼠标事件使用本次坐标，超大滚轮值分批而不截断，锁键通过协议同步位传递。
+/// Mouse events use these coordinates. The maximum wheel value is processed in batches, without any truncation. Key locking is achieved through bit synchronization via the protocol.
 #[test]
 fn rdp_input_mouse_wheel_and_lock_state() {
     let mut input = RdpInputTranslator::default();

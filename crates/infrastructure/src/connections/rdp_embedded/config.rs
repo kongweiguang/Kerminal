@@ -1,4 +1,4 @@
-//! IronRDP 握手能力与凭据配置。
+//! IronRDP has robust handshake capabilities and supports flexible credential configuration.
 //!
 //! @author kongweiguang
 
@@ -13,11 +13,15 @@ use ironrdp_pdu::{
 };
 use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpSessionTarget};
 
-/// 输入尺寸已由工厂验证；使用上游显示控制相同的设备缩放档位，保持握手与调整尺寸一致。
-/// SSPI 将 UPN 原样作为用户名，带反斜线的名称则按 NetBIOS 域和账户传递，`.` 也不能丢失。
-/// IronRDP 禁用服务端指针仅忽略其更新，并不让服务器绘制指针；画布依赖可见的本机光标，
-/// 因此同时禁用指针软件合成，避免本机光标和远端位图叠加。
-/// 显式协商 RemoteFX，并允许已支持的 RDP6 有损色度编码，以降低图形传输量。
+/// The input dimensions have been verified by the factory. Use the same device scaling settings as
+/// those used in the upstream display controls, ensuring that the handshaking and dimension
+/// adjustments remain consistent. SSPI passes the UPN as is, while names with backslashes are
+/// transmitted as NetBIOS domains and accounts. The `.` value must also be retained. IronRDP
+/// disables server-side pointers and simply ignores any updates to those pointers. The canvas
+/// relies on the locally displayed cursor, so pointer software synthesis is also disabled to
+/// prevent overlapping between the local cursor and the remote bitmap. Explicit negotiation for
+/// RemoteFX is required, and supported RDP6 lossy color encoding should be allowed, thereby
+/// reducing the amount of graphics data transmitted.
 pub(super) fn connector_config(target: RdpSessionTarget) -> AppResult<Config> {
     let codecs = client_codecs_capabilities(&["remotefx:on"])
         .map_err(|_| AppError::invalid("RDP 图像编码能力无效"))?;

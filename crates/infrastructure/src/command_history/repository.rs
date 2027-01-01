@@ -1,7 +1,7 @@
-//! 命令历史 application port 的 SQLite adapter。
+//! SQLite adapter for the command history application port.
 //!
-//! 查询与清理按非空过滤条件动态拼装参数化谓词，使 SQLite 能命中复合索引；
-//! 写入统一记录 `created_at_unix_ms` 并按行数上限自动裁剪，避免数据库无限膨胀。
+//! Queries and cleanup assemble parameterized predicates dynamically per non-empty filter, so SQLite can hit composite indexes;
+//! writes uniformly record `created_at_unix_ms` and prune by row limit, avoiding unbounded database growth.
 //!
 //! @author kongweiguang
 
@@ -38,10 +38,10 @@ use super::{
 
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 500;
-/// 命令历史单库最多保留的最新记录数，超限后按时间与 rowid 倒序裁剪最旧条目。
+/// Maximum number of newest records kept in a single command-history database; over-limit rows are pruned oldest-first by time and rowid descending.
 const MAX_COMMAND_HISTORY_ROWS: i64 = 50_000;
 
-/// 多 async 用例共享一条串行化 SQLite connection，事务边界由 repository 显式管理。
+/// Multiple async use cases share one serialized SQLite connection; transaction boundaries are managed explicitly by the repository.
 #[derive(Clone)]
 pub struct SqliteCommandHistoryRepository {
     pub(super) inner: Option<Arc<SqliteCommandHistoryInner>>,
@@ -50,12 +50,12 @@ pub struct SqliteCommandHistoryRepository {
 
 #[async_trait]
 impl CommandHistoryRepository for SqliteCommandHistoryRepository {
-    /// 返回启动时锁定的 feature 状态，让 UI 区分空数据库与不可用历史。
+    /// Return the feature state locked at startup, letting the UI distinguish an empty database from unavailable history.
     fn availability(&self) -> CommandHistoryAvailability {
         self.availability
     }
 
-    /// 按过滤条件查询最多 500 项，稳定按毫秒时间戳和 rowid 倒序。
+    /// Query at most 500 entries per filter, ordered stably by millisecond timestamp and rowid descending.
     async fn list(
         &self,
         request: CommandHistoryListRequest,
@@ -68,7 +68,7 @@ impl CommandHistoryRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 前缀比较采用 UTF-8 字节序范围谓词且先于结果截断，避免 BLOB 截取阻断索引利用。
+    /// Prefix comparison uses UTF-8 byte-order range predicates before result truncation, avoiding BLOB truncation that would block index usage.
     async fn list_prefix(
         &self,
         mut request: CommandHistoryListRequest,
@@ -83,7 +83,7 @@ impl CommandHistoryRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 持久化前再次规范化并过滤敏感命令，保证直接调用 port 也不会绕过安全规则。
+    /// Normalize and filter sensitive commands again before persisting, so direct port calls cannot bypass security rules.
     async fn append(&self, draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
         let repository = self.clone();
         task::spawn_blocking(move || repository.append_sync(draft))
@@ -93,7 +93,7 @@ impl CommandHistoryRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 按稳定 id 幂等删除一条记录。
+    /// Idempotently delete one record by stable id.
     async fn delete(&self, entry_id: String) -> AppResult<bool> {
         let repository = self.clone();
         task::spawn_blocking(move || repository.delete_sync(&entry_id))
@@ -103,7 +103,7 @@ impl CommandHistoryRepository for SqliteCommandHistoryRepository {
             })?
     }
 
-    /// 清理明确会话/pane/host 范围；空筛选保留既有全部清空语义。
+    /// Clean up explicit session/pane/host scopes; an empty filter keeps the existing clear-all semantics.
     async fn clear(&self, request: CommandHistoryClearRequest) -> AppResult<u64> {
         let repository = self.clone();
         task::spawn_blocking(move || repository.clear_sync(request))
@@ -115,7 +115,7 @@ impl CommandHistoryRepository for SqliteCommandHistoryRepository {
 }
 
 impl SqliteCommandHistoryRepository {
-    /// 接收共享配置存储协调器，确保备份与其它持久化事务共用文件锁。
+    /// Receive the shared config store coordinator, ensuring backups share the file lock with other persistence transactions.
     pub fn open(storage: StorageCoordinator) -> Result<Self, CommandHistoryInitError> {
         let inner = open_inner(storage)?;
         Ok(Self {
@@ -124,7 +124,7 @@ impl SqliteCommandHistoryRepository {
         })
     }
 
-    /// 初始化失败时保留 typed unavailable 状态，使终端与其它桌面能力仍可运行。
+    /// On initialization failure keep the typed unavailable state, so the terminal and other desktop capabilities still run.
     pub fn open_or_unavailable(storage: StorageCoordinator) -> Self {
         match Self::open(storage) {
             Ok(repository) => repository,
@@ -137,7 +137,7 @@ impl SqliteCommandHistoryRepository {
         }
     }
 
-    /// 将不可用状态映射为稳定错误，任何历史操作都不能把失败伪装为空结果。
+    /// Map unavailable state into a stable error; no history operation may disguise failure as an empty result.
     pub(super) fn require_inner(&self) -> AppResult<&Arc<SqliteCommandHistoryInner>> {
         match (self.availability, self.inner.as_ref()) {
             (CommandHistoryAvailability::Available, Some(inner)) => Ok(inner),
@@ -155,7 +155,7 @@ impl SqliteCommandHistoryRepository {
         }
     }
 
-    /// 按实际提供的非空条件动态构造 WHERE 谓词，消除 `(? IS NULL OR col = ?)` 对索引优化器的阻断。
+    /// Build WHERE predicates dynamically from actually provided non-empty conditions, removing the `(? IS NULL OR col = ?)` blocker for the index optimizer.
     ///
     /// @author kongweiguang
     fn list_sync(
@@ -183,7 +183,7 @@ impl SqliteCommandHistoryRepository {
             .map_err(|source| map_sqlite_error("读取命令历史结果失败", source))
     }
 
-    /// 在同一事务内写入毫秒时间戳、回读数据库生成字段，并按间隔执行行数上限裁剪。
+    /// Within one transaction, write the millisecond timestamp, read back database-generated fields, and run row-limit pruning at the configured interval.
     ///
     /// @author kongweiguang
     fn append_sync(&self, draft: CommandHistoryDraft) -> AppResult<CommandHistoryEntry> {
@@ -258,7 +258,7 @@ impl SqliteCommandHistoryRepository {
         Ok(entry)
     }
 
-    /// 删除单行时使用共享存储锁和缓存语句，防止工作区同步读取到事务中间状态。
+    /// Single-row deletion uses the shared store lock and cached statements, preventing workspace sync from reading intermediate transaction state.
     fn delete_sync(&self, entry_id: &str) -> AppResult<bool> {
         if entry_id.is_empty()
             || entry_id.chars().count() > 160
@@ -284,7 +284,7 @@ impl SqliteCommandHistoryRepository {
             .map_err(|source| map_sqlite_error("删除命令历史失败", source))
     }
 
-    /// 仅针对非空上下文动态构造参数化 WHERE，使范围清理直接命中对应复合索引。
+    /// Build parameterized WHERE clauses only for non-empty contexts, so scoped cleanup hits the matching composite index directly.
     ///
     /// @author kongweiguang
     fn clear_sync(&self, request: CommandHistoryClearRequest) -> AppResult<u64> {
@@ -307,7 +307,7 @@ impl SqliteCommandHistoryRepository {
         u64::try_from(affected).map_err(|_| AppError::infrastructure("命令历史删除计数溢出"))
     }
 
-    /// 统一处理 mutex poison，避免直接 panic 破坏桌面应用其它会话。
+    /// Unify mutex poison handling, avoiding a direct panic that would break other sessions of the desktop app.
     fn lock_connection(&self) -> AppResult<std::sync::MutexGuard<'_, Connection>> {
         self.require_inner()?
             .connection
@@ -316,7 +316,7 @@ impl SqliteCommandHistoryRepository {
     }
 }
 
-/// 根据非空过滤项构造查询语句与绑定值，所有用户值均走参数绑定，杜绝拼接 SQL 注入。
+/// Build the query statement and bound values from non-empty filters; all user values go through parameter binding, eliminating SQL injection.
 fn build_list_query(
     request: &CommandHistoryListRequest,
     query: Option<String>,
@@ -381,7 +381,7 @@ fn build_list_query(
     (sql, values)
 }
 
-/// 根据非空范围条件构造 DELETE 语句；全部为空时直接清空表以保持原有语义。
+/// Build the DELETE statement from non-empty scope conditions; when all are empty, clear the whole table to preserve original semantics.
 fn build_clear_query(request: &CommandHistoryClearRequest) -> (String, Vec<SqlValue>) {
     let mut clauses = Vec::new();
     let mut values = Vec::new();
@@ -409,7 +409,7 @@ fn build_clear_query(request: &CommandHistoryClearRequest) -> (String, Vec<SqlVa
     (sql, values)
 }
 
-/// 按时间与 rowid 倒序保留最新 `max_rows` 条命令历史，依靠升序覆盖索引反向扫描完成裁剪。
+/// Keep the newest `max_rows` command-history entries by time and rowid descending, pruning via reverse scan over the ascending covering index.
 fn prune_excess_history_rows(
     connection: &Connection,
     max_rows: i64,
@@ -425,8 +425,8 @@ fn prune_excess_history_rows(
     statement.execute([max_rows])
 }
 
-/// 计算 UTF-8 字典序下 `prefix` 的最小严格上界，以纯文本范围比较替代 BLOB 截取。
-/// SQLite TEXT 默认使用 BINARY（无符号 UTF-8 字节序），与 Unicode 标量值顺序严格等价。
+/// Compute the minimal strict upper bound of `prefix` in UTF-8 lexicographic order, replacing BLOB truncation with plain text range comparison.
+/// SQLite TEXT defaults to BINARY collation (unsigned UTF-8 byte order), strictly equivalent to Unicode scalar value order.
 fn next_utf8_prefix(prefix: &str) -> Option<String> {
     let mut chars: Vec<char> = prefix.chars().collect();
     while let Some(last) = chars.pop() {
@@ -438,7 +438,7 @@ fn next_utf8_prefix(prefix: &str) -> Option<String> {
     None
 }
 
-/// 返回紧随给定 Unicode 标量值的下一个有效标量值，跳过 UTF-16 代理项空洞。
+/// Return the next valid scalar value after the given Unicode scalar, skipping the UTF-16 surrogate gap.
 fn next_unicode_scalar(value: char) -> Option<char> {
     let code = value as u32;
     if code == char::MAX as u32 {
@@ -448,7 +448,7 @@ fn next_unicode_scalar(value: char) -> Option<char> {
     char::from_u32(next)
 }
 
-/// 根据历史 id 查询已提交或当前事务中的完整领域 entry。
+/// Query the full domain entry of a committed or in-transaction row by history id.
 fn query_history_by_id(
     connection: &Connection,
     entry_id: &str,
@@ -460,7 +460,7 @@ fn query_history_by_id(
     statement.query_row([entry_id], history_from_row).optional()
 }
 
-/// 将 SQLite row 中的稳定枚举字符串转换为领域新类型。
+/// Convert stable enum strings in a SQLite row into domain newtypes.
 fn history_from_row(row: &Row<'_>) -> Result<CommandHistoryEntry, rusqlite::Error> {
     let source_text: String = row.get(2)?;
     let target_text: String = row.get(3)?;
@@ -498,7 +498,7 @@ fn history_from_row(row: &Row<'_>) -> Result<CommandHistoryEntry, rusqlite::Erro
     })
 }
 
-/// 构造不包含数据库原始字段值的 SQLite 转换错误。
+/// Construct a SQLite conversion error that contains no raw database field values.
 fn invalid_column_value(index: usize) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
         index,
@@ -510,7 +510,7 @@ fn invalid_column_value(index: usize) -> rusqlite::Error {
     )
 }
 
-/// 将命令来源映射为数据库保存的稳定枚举文本。
+/// Map command sources to stable enum text persisted in the database.
 const fn source_as_str(source: CommandHistorySource) -> &'static str {
     match source {
         CommandHistorySource::User => "user",
@@ -521,7 +521,7 @@ const fn source_as_str(source: CommandHistorySource) -> &'static str {
     }
 }
 
-/// 解析 SQLite 中的 source 值，未知值不能强行归入 user。
+/// Parse the SQLite source value; unknown values must not be forced into user.
 fn parse_source(source: &str) -> Option<CommandHistorySource> {
     match source {
         "user" => Some(CommandHistorySource::User),
@@ -533,7 +533,7 @@ fn parse_source(source: &str) -> Option<CommandHistorySource> {
     }
 }
 
-/// 解析 SQLite target 值，仅接受规范名称 `container`。
+/// Parse the SQLite target value, accepting only the canonical name `container`.
 fn parse_target(target: &str) -> Option<CommandHistoryTarget> {
     match target {
         "local" => Some(CommandHistoryTarget::Local),
@@ -545,7 +545,7 @@ fn parse_target(target: &str) -> Option<CommandHistoryTarget> {
     }
 }
 
-/// 按 contains 语义构建 SQL LIKE 模式并转义用户输入的通配符。
+/// Build a SQL LIKE pattern for contains semantics, escaping user input wildcards.
 fn like_contains_pattern(query: &str) -> String {
     let mut pattern = String::with_capacity(query.len() + 2);
     pattern.push('%');
@@ -559,7 +559,7 @@ fn like_contains_pattern(query: &str) -> String {
     pattern
 }
 
-/// 将 SQLite 错误映射为不回显 SQL 参数或命令正文的公开错误。
+/// Map SQLite errors into public errors that never echo SQL parameters or command bodies.
 fn map_sqlite_error(context: &'static str, error: rusqlite::Error) -> AppError {
     AppError::infrastructure_with_source(context, error)
 }

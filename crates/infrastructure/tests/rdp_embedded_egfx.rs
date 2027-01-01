@@ -1,4 +1,4 @@
-//! 验证内置 RDP 的图形协商与帧提交边界。
+//! Verify the boundaries for graphical negotiation and frame submission provided by the built-in RDP protocol.
 //!
 //! @author kongweiguang
 
@@ -58,7 +58,7 @@ use kerminal_domain::{connections::HostEndpoint, identity::HostId};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-/// 使用无凭据的本地目标验证握手配置，不连接真实服务器。
+/// Use the local target authentication configuration without credentials. No real server is connected during the process.
 fn target() -> RdpSessionTarget {
     RdpSessionTarget {
         host_id: HostId::new(),
@@ -76,14 +76,14 @@ fn target() -> RdpSessionTarget {
     }
 }
 
-/// 能力协商必须允许服务端创建图形动态通道，否则只会收到旧位图路径。
+/// Capacity negotiation must allow the server to create dynamic graphical channels; otherwise, only the old bitmap path will be received.
 #[test]
 fn rdp_egfx_connector_advertises_dynamic_graphics() {
     let config = config::connector_config(target()).expect("connector config");
     assert!(config.support_dyn_vc_gfx_protocol);
 }
 
-/// 通过真实 IronRDP 编码与 ZGFX 包装驱动动态通道，避免用伪造回调替代协议路径。
+/// By using the real IronRDP encoding and ZGFX packaging, dynamic channels are created, preventing the use of fake callbacks to replace the actual protocol path.
 fn send(channel: &mut egfx::GraphicsChannel, pdus: &[GfxPdu]) -> usize {
     let mut bytes = Vec::new();
     for pdu in pdus {
@@ -95,7 +95,7 @@ fn send(channel: &mut egfx::GraphicsChannel, pdus: &[GfxPdu]) -> usize {
         .len()
 }
 
-/// 使用上游真实能力确认、输出重置和 surface 映射，覆盖通道初始化顺序。
+/// Use the real capabilities from the upstream side, reset the output, and apply surface mapping to override the channel initialization order.
 fn setup(channel: &mut egfx::GraphicsChannel, width: u16, height: u16) {
     channel.start(7).expect("advertise capabilities");
     send(
@@ -124,7 +124,7 @@ fn setup(channel: &mut egfx::GraphicsChannel, width: u16, height: u16) {
     );
 }
 
-/// 同一帧可分布在多个通道消息中，时间戳与帧号使用稳定的无外部依赖样本。
+/// The same frame can be distributed across multiple channel messages. The timestamp and frame number use stable, externally independent samples.
 fn start(frame_id: u32) -> GfxPdu {
     GfxPdu::StartFrame(StartFramePdu {
         timestamp: Timestamp {
@@ -137,7 +137,7 @@ fn start(frame_id: u32) -> GfxPdu {
     })
 }
 
-/// 通过非对称通道值验证上游合成与目标 BGRA 顺序。
+/// Verify the order of upstream synthesis and target BGRA through asymmetric channel values.
 fn fill(rect: ExclusiveRectangle, r: u8, g: u8, b: u8) -> GfxPdu {
     GfxPdu::SolidFill(SolidFillPdu {
         surface_id: 1,
@@ -146,7 +146,7 @@ fn fill(rect: ExclusiveRectangle, r: u8, g: u8, b: u8) -> GfxPdu {
     })
 }
 
-/// 测试矩形使用 EGFX 的右下边界不包含语义。
+/// Testing rectangles using the lower-right boundary of EGFX doesn’t make any semantic sense.
 fn rect(left: u16, top: u16, right: u16, bottom: u16) -> ExclusiveRectangle {
     ExclusiveRectangle {
         left,
@@ -156,7 +156,7 @@ fn rect(left: u16, top: u16, right: u16, bottom: u16) -> ExclusiveRectangle {
     }
 }
 
-/// 紧凑区域不是整屏数据；裁切时仍必须按原区域宽度跳过源行。
+/// The compacted area doesn’t represent the entire screen of data; during cutting, it’s still necessary to skip those rows according to the original area width.
 #[test]
 fn rdp_egfx_rgba_region_converts_and_clips_with_original_stride() {
     let mut framebuffer = framebuffer::TileFramebuffer::new(2, 2).expect("framebuffer");
@@ -183,7 +183,7 @@ fn rdp_egfx_rgba_region_converts_and_clips_with_original_stride() {
     assert!(framebuffer.take_dirty_tiles().is_empty());
 }
 
-/// 真实 StartFrame/绘制/EndFrame 链在结束前没有瓦片事件，结束后只发布一个完整批次。
+/// The actual StartFrame/Draw/EndFrame sequence does not involve any tile events before its end. Only one complete batch of events is published after the sequence has completed.
 #[tokio::test]
 async fn rdp_egfx_commits_multiple_updates_only_after_end_frame() {
     let mut channel = egfx::GraphicsChannel::new(None);
@@ -245,7 +245,7 @@ async fn rdp_egfx_commits_multiple_updates_only_after_end_frame() {
     );
 }
 
-/// 没有映射 surface 或像素更新的空 EndFrame 不得将尚无画面的会话标记为已连接。
+/// An empty EndFrame that has no mapped surfaces or updated pixels should not mark a session as connected, even if there is no screen displayed yet.
 #[tokio::test]
 async fn rdp_egfx_empty_first_frame_stays_waiting() {
     let mut channel = egfx::GraphicsChannel::new(None);
@@ -283,7 +283,7 @@ async fn rdp_egfx_empty_first_frame_stays_waiting() {
     );
 }
 
-/// 一个压缩通道消息内的两个 EndFrame 也必须分别提取，且分别回应帧确认。
+/// The two EndFrames within a compressed channel message must also be extracted separately, and each should be acknowledged with a corresponding frame.
 #[tokio::test]
 async fn rdp_egfx_preserves_multiple_frames_in_one_message() {
     let mut channel = egfx::GraphicsChannel::new(None);
@@ -334,7 +334,7 @@ async fn rdp_egfx_preserves_multiple_frames_in_one_message() {
     assert_eq!(&*tiles[0].bgra_bytes, &[6, 5, 4, 255]);
 }
 
-/// 重置只更换生产者缓冲；直到新 EndFrame 才发尺寸事件并替换订阅快照。
+/// The reset only replaces the producer buffer; size events are sent and subscription snapshots are replaced only after a new EndFrame is created.
 #[tokio::test]
 async fn rdp_egfx_reset_preserves_old_snapshot_until_complete_frame() {
     let mut channel = egfx::GraphicsChannel::new(None);
@@ -439,7 +439,7 @@ async fn rdp_egfx_reset_preserves_old_snapshot_until_complete_frame() {
     ));
 }
 
-/// 连续旧位图条带延长静默期，但最迟在第一条到达后的上限时提交。
+/// The continuous old bitmap strips extend the silence period, but the submission will be done no later than the upper limit specified for the first entry.
 #[test]
 fn rdp_legacy_coalesces_strips_with_bounded_wait() {
     let hub = events::EventHub::new();
@@ -502,7 +502,7 @@ fn rdp_legacy_coalesces_strips_with_bounded_wait() {
     assert!(presentation.legacy_deadline().is_none());
 }
 
-/// 压缩历史跨 DVC 消息延续；分组后的帧确认仍须携带实际 frameId。
+/// The compressed historical data continues across DVC messages. The confirmed packets still need to carry the actual frameId.
 #[test]
 fn rdp_egfx_compressed_history_and_acknowledgements_survive_frame_splitting() {
     let mut channel = egfx::GraphicsChannel::new(None);
@@ -566,7 +566,7 @@ fn rdp_egfx_compressed_history_and_acknowledgements_survive_frame_splitting() {
     assert_eq!(channel.take_events().len(), 3);
 }
 
-/// 上游激活只重建 Fast-Path；图形通道保持实例，关闭后工厂允许重新打开。
+/// Upstream activation only re-creates the Fast-Path; the graphics channel remains active. After it is turned off, the factory allows it to be reopened again.
 #[test]
 fn rdp_egfx_channel_survives_reactivation_and_reopens() {
     let mut dynamic = DrdynvcClient::new()
@@ -634,7 +634,7 @@ fn rdp_egfx_channel_survives_reactivation_and_reopens() {
     );
 }
 
-/// 系统缺少 Media Foundation 时也必须完成能力通告；可用时验证真实 YUV 平面能力。
+/// When the system lacks Media Foundation components, it’s still necessary to provide notifications regarding such limitations. When Media Foundation is available, ensure that the true YUV format is supported by the system.
 #[cfg(windows)]
 #[tokio::test]
 async fn rdp_egfx_windows_decoder_initialization_and_fallback() {
@@ -651,14 +651,14 @@ async fn rdp_egfx_windows_decoder_initialization_and_fallback() {
     );
 }
 
-/// 使用真实通道头构造完整或拆分的静态虚拟通道消息。
+/// Construct complete or split static virtual channel messages using real channel headers.
 fn svc_fragment(payload: &[u8], length: u32, flags: ChannelControlFlags) -> Vec<u8> {
     let mut bytes = encode_vec(&ChannelPduHeader { length, flags }).expect("SVC header");
     bytes.extend_from_slice(payload);
     bytes
 }
 
-/// 静态通道不宣告无法接收的外层压缩，EGFX 自身的 ZGFX 不受此设置影响。
+/// Static channels do not announce the inability to receive external compression. The EGFX’s own ZGFX is not affected by this setting.
 #[test]
 fn rdp_egfx_drdynvc_does_not_advertise_static_compression() {
     let wrapped = dvc_channel::DvcChannel::new(DrdynvcClient::new());
@@ -669,7 +669,7 @@ fn rdp_egfx_drdynvc_does_not_advertise_static_compression() {
     assert!(wrapped.channel_options().is_empty());
 }
 
-/// 静态通道包装后仍通过真实显示控制能力通告与编码链路生成调整请求。
+/// After being packaged as a static channel, the request to adjust the encoding link is still announced through the real display control capabilities.
 #[test]
 fn rdp_egfx_drdynvc_wrapper_keeps_display_control_usable() {
     let mut dynamic = DrdynvcClient::new().with_dynamic_channel(channels::display_control_client());
@@ -710,7 +710,7 @@ fn rdp_egfx_drdynvc_wrapper_keeps_display_control_usable() {
     );
 }
 
-/// 超长声明在任何 DVC 分片进入上游前被拒绝，分拆的静态通道头也不能绕过检查。
+/// Ultra-long declarations will be rejected before entering the upstream in any DVC shard. The split static channel headers cannot bypass these checks either.
 #[test]
 fn rdp_egfx_dvc_guard_rejects_oversized_dynamic_messages_before_reassembly() {
     let mut gate = dvc_guard::DvcGate::default();
@@ -753,7 +753,7 @@ fn rdp_egfx_dvc_guard_rejects_oversized_dynamic_messages_before_reassembly() {
     assert_eq!(frames, vec![b"first".to_vec(), b"last".to_vec()]);
 }
 
-/// 防止对端同时创建无数图形通道；关闭原通道后允许以新 ID 重建。
+/// Prevent the other party from creating countless graphical channels at the same time; after closing the original channel, it is allowed to be recreated with a new ID.
 #[test]
 fn rdp_egfx_dvc_guard_limits_concurrent_graphics_channels() {
     let mut gate = dvc_guard::DvcGate::default();
@@ -789,7 +789,7 @@ fn rdp_egfx_dvc_guard_limits_concurrent_graphics_channels() {
     ));
 }
 
-/// 订阅者落后时允许跳过完整旧帧，但收到的最新批次必须同时包含上下条带。
+/// When subscribers are behind in their updates, they can skip complete old frames. However, the latest batch of updates received must include both the previous and next frames.
 #[tokio::test]
 async fn rdp_egfx_slow_subscriber_gets_complete_latest_frame() {
     let mut channel = egfx::GraphicsChannel::new(None);
@@ -835,7 +835,7 @@ async fn rdp_egfx_slow_subscriber_gets_complete_latest_frame() {
     assert_eq!(&*tiles[0].bgra_bytes, &[6, 5, 4, 255, 9, 8, 7, 255]);
 }
 
-/// 延迟帧可以跳过，但不能用旧通知提前交付排在剪贴板事件之后的新画面。
+/// Delayed frames can be skipped, but new images that are scheduled to be delivered after the clipboard events cannot be preempted using old notifications.
 #[tokio::test]
 async fn rdp_egfx_coalesced_frames_preserve_intervening_event_order() {
     let hub = events::EventHub::new();
@@ -879,7 +879,7 @@ async fn rdp_egfx_coalesced_frames_preserve_intervening_event_order() {
     assert_eq!(&*tiles[0].bgra_bytes, &[3, 0, 0, 255]);
 }
 
-/// 构造实际 AVC420 线格式；测试解码器只需要非空占位码流即可触发调用。
+/// Construct the actual AVC420 line format; the decoder only needs a non-empty placeholder code stream to trigger the call.
 fn avc_update() -> GfxPdu {
     let region = rect(0, 0, 1, 1);
     let stream = Avc420BitmapStream {
@@ -900,7 +900,7 @@ fn avc_update() -> GfxPdu {
     })
 }
 
-/// 没有可用解码器时拒绝违反协商的 AVC 输入，避免上游静默跳过并交付空帧。
+/// When no decoder is available, it will refuse to process AVC packets that violate the negotiated parameters. This prevents the upstream side from simply skipping these packets and instead delivering empty frames instead.
 #[test]
 fn rdp_egfx_rejects_avc_when_no_decoder_is_available() {
     let mut channel = egfx::GraphicsChannel::new(None);
@@ -917,7 +917,7 @@ fn rdp_egfx_rejects_avc_when_no_decoder_is_available() {
     assert!(channel.take_events().is_empty());
 }
 
-/// 同一消息的后一帧解码失败时，先保留已完成帧和对应确认，再明确报告失败。
+/// If the decoding of the subsequent frame of the same message fails, we will first retain the already decoded frames and their corresponding acknowledgments. Then, we will clearly report the failure.
 #[test]
 fn rdp_egfx_preserves_completed_frame_before_later_decode_failure() {
     let mut channel = egfx::GraphicsChannel::new(None);
@@ -947,17 +947,17 @@ fn rdp_egfx_preserves_completed_frame_before_later_decode_failure() {
     assert!(channel.take_error().is_some());
 }
 
-/// 模拟系统解码器明确失败，验证不发布残帧并在通道重建时撤销 AVC 宣告。
+/// The analog system decoder clearly failed. It was verified that no residual frames were released, and the AVC declaration was revoked during channel reconstruction.
 struct FailingDecoder;
 
 impl H264Decoder for FailingDecoder {
-    /// 将不可恢复的解码错误交给真实上游处理，避免依赖本机 H.264 媒体样本。
+    /// Handling unrecoverable decoding errors to the real upstream server, avoiding reliance on local H.264 media samples.
     fn decode(&mut self, _data: &[u8]) -> DecoderResult<DecodedFrame> {
         Err(DecoderError::msg("decoder failed"))
     }
 }
 
-/// 解码失败不得产生伪成功首帧；同一解码器失效后重开通道只通告无 AVC 能力。
+/// If the decoding fails, a pseudo-successful first frame should not be generated. When the same decoder fails again, only a notification indicating no AVC capability should be sent.
 #[test]
 fn rdp_egfx_decoder_failure_does_not_publish_frame_or_readvertise_avc() {
     let shared = egfx::share_decoder(Box::new(FailingDecoder));

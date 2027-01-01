@@ -1,4 +1,4 @@
-//! 运维命令的本机与 SSH 基础设施适配。
+//! Local and SSH infrastructure adapters for operations commands.
 //!
 //! @author kongweiguang
 

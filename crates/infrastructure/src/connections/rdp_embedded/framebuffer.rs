@@ -1,4 +1,4 @@
-//! 将 IronRDP 的解码画面增量转换成可复用的 BGRA 瓦片。
+//! Convert the decoded images produced by IronRDP into reusable BGRA tiles.
 //!
 //! @author kongweiguang
 
@@ -9,11 +9,11 @@ use ironrdp_pdu::geometry::{ExclusiveRectangle, InclusiveRectangle};
 use ironrdp_session::image::DecodedImage;
 use kerminal_application::{AppError, AppResult, connections::rdp_session::RdpDirtyTile};
 
-/// 与后续 UI 图像缓存共用的瓦片边长；边缘瓦片按实际尺寸裁切。
+/// The side length of the tiles used for sharing with the subsequent UI image caches; edge tiles are cut to the correct size.
 pub const TILE_SIZE: u16 = 256;
 const MAX_DIMENSION: u16 = 8192;
 
-/// 单会话持有完整画面，脏位只表示本次需要重新发布的瓦片。
+/// A single session holds the complete image, while dirty bits indicate tiles that need to be republished during this session.
 pub struct TileFramebuffer {
     width: u16,
     height: u16,
@@ -24,7 +24,7 @@ pub struct TileFramebuffer {
 }
 
 impl TileFramebuffer {
-    /// 启动画面也必须完整发布；尺寸上限限制服务端造成的内存分配。
+    /// The startup screen also needs to be published in its entirety. Any restrictions on the screen size can affect the memory allocation required by the server.
     pub fn new(width: u16, height: u16) -> AppResult<Self> {
         let mut framebuffer = Self {
             width: 0,
@@ -38,7 +38,7 @@ impl TileFramebuffer {
         Ok(framebuffer)
     }
 
-    /// 先完成新缓冲分配再替换旧画面，失败时保留原状态供调用方处理。
+    /// First, complete the new buffer allocation, then replace the old image. If the operation fails, retain the original state for the caller to handle later.
     pub fn resize(&mut self, width: u16, height: u16) -> AppResult<()> {
         if width == 0 || height == 0 || width > MAX_DIMENSION || height > MAX_DIMENSION {
             return Err(AppError::invalid("RDP 帧缓冲尺寸无效"));
@@ -65,7 +65,7 @@ impl TileFramebuffer {
         Ok(())
     }
 
-    /// 读取 IronRDP 声明的实际像素格式，不把可配置的 DecodedImage 当作固定 RGBA。
+    /// Read the actual pixel format described in the IronRDP declaration. Do not treat the configurable DecodedImage as a fixed RGBA format.
     pub fn update_decoded(
         &mut self,
         image: &DecodedImage,
@@ -77,7 +77,7 @@ impl TileFramebuffer {
         self.update_pixels(image.data(), image.pixel_format(), rect)
     }
 
-    /// 只复制更新矩形；RGBA 在此交换红蓝，BGRA 直接复制，其他格式显式拒绝。
+    /// Only the rectangular regions are copied and updated. For RGBA formats, the red and blue channels are swapped. BGRA formats are copied as is. Other formats are explicitly rejected.
     pub fn update_pixels(
         &mut self,
         source: &[u8],
@@ -127,7 +127,7 @@ impl TileFramebuffer {
         Ok(())
     }
 
-    /// EGFX 输出是紧凑 RGBA 矩形而非整屏；保留源行距并裁切画布边界后直接转成 BGRA。
+    /// The EGFX output is in the form of a compact RGBA rectangle, rather than covering the entire screen. The source text’s line spacing is preserved, and the boundaries of the canvas are trimmed accordingly before being converted to BGRA format.
     pub fn update_rgba_region(&mut self, source: &[u8], rect: ExclusiveRectangle) -> AppResult<()> {
         if rect.left >= rect.right || rect.top >= rect.bottom {
             return Err(AppError::invalid("RDP 图形输出区域无效"));
@@ -166,7 +166,7 @@ impl TileFramebuffer {
         Ok(())
     }
 
-    /// 逐行裁切边界瓦片并转为共享字节；成功取出后清除对应脏位。
+    /// Cut out each individual tile along the boundary, and convert them into shared bytes. After successful extraction, clear any corrupted entries in those tiles.
     pub fn take_dirty_tiles(&mut self) -> Vec<RdpDirtyTile> {
         let mut result = Vec::new();
         let stride = usize::from(self.width) * 4;

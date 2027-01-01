@@ -1,9 +1,12 @@
-//! 插件目录的只读预检门禁与自愈隔离入口。
+//! The plugin directory has read-only pre-checking for gate operations and self-healing isolation entries.
 //!
-//! 分类规则统一收口在 `crates/infrastructure/src/plugins/inspection.rs`：
-//! 仅接受当前 `PLUGIN_STORE_SCHEMA` (3) 状态；旧版状态、残留、崩溃临时文件、
-//! 损坏状态与可证明的恢复记录在维护阶段先保留到 `.kerminal-recovery/`
-//! 再移除；未来 schema、不安全路径与分叉恢复记录保持原样并触发内置模式。
+//! Classification rules are unified and confined to
+//! `crates/infrastructure/src/plugins/inspection.rs`: only the current `PLUGIN_STORE_SCHEMA` (3)
+//! state is accepted. Older states, residual files, crash-related temporary files, damaged files,
+//! and records that can be proven to have been restored will be kept in `.kerminal-recovery/`
+//! during the maintenance phase before being removed. Future schema changes, unsafe paths, and
+//! bifurcation recovery records will remain as they are, with the built-in mode still being
+//! activated.
 //!
 //! @author kongweiguang
 
@@ -19,12 +22,12 @@ pub use crate::plugins::inspection::{
     QuarantinedPluginItem, inspect, reconcile_with_quarantine,
 };
 
-/// 数据迁移使用的插件门禁：目录枚举的局部失败降级为内置模式，而不是提前终止预检。
+/// The plugin used for data migration in the gate system: The partial failure of directory enumeration is downgraded to the built-in mode, rather than premature termination of pre-checking.
 pub fn inspect_for_migration(root: &Path) -> PluginLayoutInspection {
     inspect_for_migration_with(root, inspect)
 }
 
-/// 将分类器注入为边界，生产使用真实只读扫描，测试可精确验证 I/O 降级策略。
+/// The classifier is configured as a boundary mechanism. Realistic read-only scans are used during production operations. Tests can accurately verify the effectiveness of the I/O degradation strategy.
 fn inspect_for_migration_with(
     root: &Path,
     inspect_impl: impl FnOnce(&Path) -> AppResult<PluginLayoutInspection>,
@@ -42,7 +45,7 @@ fn inspect_for_migration_with(
     }
 }
 
-/// 锁内检查插件布局门禁；只有显式阻断项才停止后续迁移，可恢复材料在此完成隔离。
+/// The layout of the gate inspection plugin is set up for gate control purposes. Only those explicitly blocked items will stop subsequent migration, and the materials that can be restored are isolated here.
 ///
 /// @author kongweiguang
 pub fn migrate_locked(root: &Path) -> AppResult<PluginLayoutReport> {
@@ -50,7 +53,7 @@ pub fn migrate_locked(root: &Path) -> AppResult<PluginLayoutReport> {
     if !inspection.blockers.is_empty() {
         return Err(AppError::conflict("插件布局预检存在阻断项"));
     }
-    // 受保护布局必须保持零写入；可恢复材料在维护阶段保留副本后移除原项。
+    // The protected layout must remain with zero writes; recoverable materials can be removed after maintaining copies during the maintenance phase.
     if !inspection.requires_builtin_only() {
         inspection.reconcile_with_quarantine()?;
     }

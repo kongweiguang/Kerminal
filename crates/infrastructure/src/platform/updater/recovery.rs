@@ -1,4 +1,4 @@
-//! updater 跨进程恢复记录；安装提交前保存已验签文件与最小状态收据。
+//! The updater restores records across processes; it saves signed files and minimum state configurations before the installation process begins.
 //!
 //! @author kongweiguang
 
@@ -17,10 +17,10 @@ use tempfile::Builder;
 
 use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
-/// 收据只存身份、版本、SDK target 和摘要，避免跨进程持久化 URL、签名或公钥。
+/// The receipt only stores information about the identity, version, SDK target, and summary. This helps prevent the need for persistent storage of URLs, signatures, or public keys across processes.
 const MAX_RECEIPT_BYTES: u64 = 16 * 1024;
 
-/// 限制损坏或被手工扩大的恢复目录扫描量，超限时保留现场并显式失败。
+/// Restricts the amount of recovery directory scans that can be performed due to damage or manual expansion. If the limit is exceeded, the operation will be aborted and an explicit failure message will be displayed.
 const MAX_RECOVERY_RECORDS: usize = 16;
 
 const PENDING_RECEIPT: &str = "receipt.pending.json";
@@ -28,7 +28,7 @@ const INSTALLING_RECEIPT: &str = "receipt.installing.json";
 const AWAITING_RECEIPT: &str = "receipt.awaiting-confirmation.json";
 const ARTIFACT_FILE: &str = "verified-update.bin";
 
-/// 明确区分安装尚未启动、SDK 已被调用以及 SDK 已返回成功的持久化阶段。
+/// It is necessary to clearly distinguish between the scenarios where the installation has not yet begun, where the SDK has been called, and those where the SDK has returned a successful result.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum ReceiptState {
@@ -37,7 +37,7 @@ enum ReceiptState {
     AwaitingConfirmation,
 }
 
-/// 跨进程收据字段使用严格 schema，避免未知值被误解成安全的旧状态。
+/// Cross-process receipt fields use a strict schema to prevent unknown values from being misinterpreted as valid, stable states.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RecoveryReceipt {
@@ -50,7 +50,7 @@ struct RecoveryReceipt {
     installed_target_sha256: Option<String>,
 }
 
-/// 恢复目录仅接收 composition root 显式注入的私有配置路径。
+/// The recovery directory only accepts private configuration paths that are explicitly injected into the composition root.
 #[derive(Clone, Debug)]
 pub(super) struct RecoveryStore {
     root: PathBuf,
@@ -58,7 +58,7 @@ pub(super) struct RecoveryStore {
 }
 
 impl RecoveryStore {
-    /// 创建并校验私有恢复根；拒绝根目录本身为符号链接以限制删除边界。
+    /// Create and verify the private recovery root. It is necessary to ensure that the root directory itself is not a symbolic link, thereby limiting the scope of deletion.
     pub(super) fn new(root: PathBuf, max_artifact_bytes: u64) -> AppResult<Self> {
         if max_artifact_bytes == 0 {
             return Err(AppError::invalid("更新恢复包大小限制无效"));
@@ -83,7 +83,7 @@ impl RecoveryStore {
         })
     }
 
-    /// 将已验签内存字节直接原子持久化；rename 前关闭 staging 文件句柄以兼容 Windows 目录移动。
+    /// Atomically persistently store the signed memory bytes; close the staging file handle before renaming to ensure compatibility with Windows directory moves.
     pub(super) fn persist_pending_bytes(
         &self,
         id: UpdateRecoveryId,
@@ -127,7 +127,7 @@ impl RecoveryStore {
         self.publish_pending(id, version, target, staging, hex_digest(&artifact_digest))
     }
 
-    /// 写入 receipt 后以 no-clobber、write-through 的目录移动发布完整恢复记录。
+    /// After writing the receipt, use the “no-clobber” or “write-through” method to move the directory and restore the complete recovery record.
     fn publish_pending(
         &self,
         id: UpdateRecoveryId,
@@ -158,12 +158,12 @@ impl RecoveryStore {
         Ok(record_dir)
     }
 
-    /// 在 SDK 调用前提交 installing 收据；目标文件创建完成前绝不进入安装代码。
+    /// Submit the installing record before calling the SDK functions. Do not execute the installation code until the target file is fully created.
     pub(super) fn mark_installing(&self, id: UpdateRecoveryId) -> AppResult<()> {
         self.transition_receipt(id, ReceiptState::Installing, None)
     }
 
-    /// SDK 明确未产生副作用时恢复 pending 状态，保留原句柄供同进程安全重试。
+    /// When the SDK clearly does not cause any side effects, it reverts to the pending state, retaining the original handle for safe retries within the same process.
     pub(super) fn restore_pending(&self, id: UpdateRecoveryId) -> AppResult<()> {
         let directory = self.checked_record_dir(id)?;
         let receipt = read_latest_receipt(&directory)?;
@@ -179,7 +179,7 @@ impl RecoveryStore {
         }
     }
 
-    /// 启动时校验收据和 artifact；只有 SDK 成功返回且目标摘要完全吻合才自动清理。
+    /// During startup, it checks the validation data and artifacts. Only when all requirements are met by the SDK responses and the target summary matches perfectly will the processes be automatically terminated.
     pub(super) fn list(
         &self,
         current_version: &str,
@@ -282,7 +282,7 @@ impl RecoveryStore {
         Ok(records)
     }
 
-    /// 仅由用户显式确认或安全的安装前放弃路径调用，绝不跟随目录符号链接删除。
+    /// Only those paths that are explicitly confirmed by the user or safely abandoned before installation will be considered for deletion. No directory symbolic links will be used to determine the paths to be deleted.
     pub(super) fn remove(&self, id: UpdateRecoveryId) -> AppResult<()> {
         let directory = self.record_dir(id);
         match fs::symlink_metadata(&directory) {
@@ -305,7 +305,7 @@ impl RecoveryStore {
         }
     }
 
-    /// 返回受恢复根约束的普通 artifact 路径，阻止 SDK 接收任意路径或符号链接。
+    /// Returns the path of the ordinary artifact, which is restricted by the restored root. This prevents the SDK from accessing any arbitrary paths or symbolic links.
     pub(super) fn artifact_path(&self, id: UpdateRecoveryId) -> AppResult<PathBuf> {
         let directory = self.checked_record_dir(id)?;
         let path = directory.join(ARTIFACT_FILE);
@@ -317,7 +317,7 @@ impl RecoveryStore {
         Ok(path)
     }
 
-    /// 安装前按收据摘要重读有界 artifact，避免暂存文件被替换后绕过原始验签结果。
+    /// Before installation, please carefully read the details provided in the receipt. This ensures that the bounded artifact is properly installed, and prevents any issues where temporarily saved files are replaced, thereby bypassing the original verification process.
     pub(super) fn read_verified_artifact(&self, id: UpdateRecoveryId) -> AppResult<Vec<u8>> {
         let directory = self.checked_record_dir(id)?;
         let receipt = read_latest_receipt(&directory)?;
@@ -335,7 +335,7 @@ impl RecoveryStore {
         Ok(bytes)
     }
 
-    /// 只对当前运行目标的普通文件求摘要，供启动时回读 SDK 更新的目标文件。
+    /// Only the summary of regular files related to the current running target is generated, which can be used to read-back the updated target files when starting up the SDK.
     pub(super) fn target_sha256(&self, path: &Path) -> AppResult<String> {
         let metadata = fs::symlink_metadata(path)
             .map_err(|error| AppError::infrastructure_with_source("读取当前更新目标失败", error))?;
@@ -346,7 +346,7 @@ impl RecoveryStore {
             .map_err(|error| AppError::infrastructure_with_source("计算更新目标摘要失败", error))
     }
 
-    /// 检查指定记录目录确为恢复根的直接普通子目录，防止路径拼接越界。
+    /// Checked that the specified directory is indeed a direct subdirectory of the recovery root directory. This prevents any potential issues due to incorrect path concatenation.
     fn checked_record_dir(&self, id: UpdateRecoveryId) -> AppResult<PathBuf> {
         let directory = self.record_dir(id);
         let metadata = fs::symlink_metadata(&directory)
@@ -357,12 +357,12 @@ impl RecoveryStore {
         Ok(directory)
     }
 
-    /// 根据不透明 UUID 构造唯一一级子目录，调用方不能传入任意路径片段。
+    /// A unique first-level subdirectory is created based on an opaque UUID. The caller cannot provide any arbitrary path segments.
     fn record_dir(&self, id: UpdateRecoveryId) -> PathBuf {
         self.root.join(id.as_uuid().to_string())
     }
 
-    /// 在不覆盖旧阶段文件的前提下追加状态收据，崩溃时总能读取最后一个完整阶段。
+    /// By adding new state records without overwriting existing files from previous stages, it’s always possible to retrieve the information from the last complete stage in case of crashes.
     fn transition_receipt(
         &self,
         id: UpdateRecoveryId,
@@ -431,7 +431,7 @@ impl RecoveryStore {
     }
 }
 
-/// 限制摘要读取的文件体积，避免恢复目录被替换成超大文件后耗尽磁盘或内存。
+/// Limit the size of files that can be read in a summary mode. This helps prevent situations where the recovery directory becomes too large, potentially leading to exhaustion of disk or memory resources.
 fn hash_bounded_file(path: &Path, max_bytes: u64) -> io::Result<String> {
     let file = File::open(path)?;
     if file.metadata()?.len() > max_bytes {
@@ -463,7 +463,7 @@ fn hash_bounded_file(path: &Path, max_bytes: u64) -> io::Result<String> {
     Ok(hex_digest(hasher.finalize().as_slice()))
 }
 
-/// 在内存中读取前先核对文件长度，并在读取过程中再次执行硬上限。
+/// Before reading from memory, check the file length once more. Also, re-check the hard limit during the reading process.
 fn read_bounded_file(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
     let file = File::open(path)?;
     let length = file.metadata()?.len();
@@ -497,7 +497,7 @@ fn read_bounded_file(path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// 限制 JSON 序列化尺寸并以 create_new 防止覆盖一份已提交状态。
+/// Limit the size of JSON serialized data, and use “create_new” to prevent overwriting already submitted versions.
 fn write_new_receipt(path: &Path, receipt: &RecoveryReceipt) -> io::Result<()> {
     let bytes = serde_json::to_vec(receipt)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
@@ -512,7 +512,7 @@ fn write_new_receipt(path: &Path, receipt: &RecoveryReceipt) -> io::Result<()> {
     file.sync_all()
 }
 
-/// 原子移动已同步的恢复材料；提交后的目录同步失败必须保留未知结果分类供调用方回读。
+/// The materials that have been read-back have been synchronized with atomic movements. If the directory synchronization after submission fails, it is necessary to retain the unknown result category for the caller to read-back.
 fn map_recovery_commit_error(
     error: AtomicCommitError,
     not_committed_context: &'static str,
@@ -528,7 +528,7 @@ fn map_recovery_commit_error(
     }
 }
 
-/// 新建仅当前用户可读写的普通文件，避免凭据更新包被同机其他账户读取。
+/// Create a regular file that can only be accessed and modified by the current user. This ensures that secrets update packages cannot be read by other accounts on the same machine.
 fn create_private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -540,7 +540,7 @@ fn create_private_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// 按最新阶段文件读取收据，多个阶段短暂并存时选择提交顺序最高的一份。
+/// Based on the receipts from the latest stage of file reading, the one with the highest submission order will be selected when multiple stages coexist temporarily.
 fn read_latest_receipt(directory: &Path) -> AppResult<RecoveryReceipt> {
     for name in [AWAITING_RECEIPT, INSTALLING_RECEIPT, PENDING_RECEIPT] {
         let path = directory.join(name);
@@ -574,7 +574,7 @@ fn read_latest_receipt(directory: &Path) -> AppResult<RecoveryReceipt> {
     Err(AppError::not_found("更新恢复收据不存在"))
 }
 
-/// 只读取有界普通收据文件，阶段校验由调用方结合文件名完成。
+/// Only bounded ordinary receipt files are read. The phase verification is performed by the caller, based on the file name.
 fn read_receipt_file(path: &Path) -> AppResult<RecoveryReceipt> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| AppError::infrastructure_with_source("读取更新恢复收据失败", error))?;
@@ -590,7 +590,7 @@ fn read_receipt_file(path: &Path) -> AppResult<RecoveryReceipt> {
         .map_err(|error| AppError::infrastructure_with_source("更新恢复收据损坏", error))
 }
 
-/// 创建阶段文件的持久化边界同时刷新目录元数据，避免重启后丢失已确认状态。
+/// The persistence boundary of files during the creation phase is updated simultaneously with the directory metadata, ensuring that any confirmed states are not lost after a restart.
 fn sync_directory(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     File::open(path)?.sync_all()?;
@@ -599,7 +599,7 @@ fn sync_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// 检查 receipt 中的版本、target 与摘要长度，拒绝控制字符和超长 UI 内容。
+/// Check the version, target, and summary length specified in the receipt. Any characters that are not allowed, or any excessively long UI content, should be rejected.
 fn validate_receipt_values(version: &str, target: &str) -> AppResult<()> {
     if Version::parse(version).is_err()
         || version.len() > 128
@@ -612,7 +612,7 @@ fn validate_receipt_values(version: &str, target: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 校验 receipt 身份与所有不可信文本字段，避免目录名和正文身份发生错配。
+/// Verify the identity of each “receipt” field, as well as all other fields that may not be considered trustworthy. This helps prevent discrepancies between directory names and the actual content of the files.
 fn validate_receipt(receipt: &RecoveryReceipt, id: UpdateRecoveryId) -> AppResult<()> {
     if receipt.schema != 1 || receipt.id != id.as_uuid().to_string() {
         return Err(AppError::invalid("更新恢复收据版本或身份不匹配"));
@@ -630,7 +630,7 @@ fn validate_receipt(receipt: &RecoveryReceipt, id: UpdateRecoveryId) -> AppResul
     Ok(())
 }
 
-/// 只接受 32-byte SHA-256 的小写十六进制表示，避免摘要显示和比较有多种编码。
+/// Only 32-byte SHA-256 hexadecimal representations are accepted. This prevents issues with displaying and comparing summaries in different encodings.
 fn validate_digest(digest: &str) -> AppResult<()> {
     if digest.len() != 64
         || !digest
@@ -642,14 +642,14 @@ fn validate_digest(digest: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 仅从一级目录名解析 UUID，所有其他文件名和 staging 目录都不作为恢复记录。
+/// The UUID is determined based solely on the names of the first-level directories. All other file names and staging directories are not considered in the recovery process.
 fn parse_record_id(name: &str) -> Option<UpdateRecoveryId> {
     uuid::Uuid::parse_str(name)
         .ok()
         .map(UpdateRecoveryId::from_uuid)
 }
 
-/// 将 SHA-256 摘要格式化为唯一小写 hex 形式供 receipt 与 UI 使用。
+/// Format the SHA-256 digest in a unique lowercase hexadecimal format for use in receipts and the user interface.
 fn hex_digest(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut output = String::with_capacity(bytes.len() * 2);

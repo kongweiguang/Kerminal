@@ -1,4 +1,4 @@
-//! RDP 状态目录的独立集成测试辅助用例。
+//! Independent integration test auxiliary use cases for the RDP status directory.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_application::{
 };
 use kerminal_infrastructure::connections::rdp::RdpLaunchStatusHub;
 
-/// 委派端只能发布委派完成或失败，不能伪造外部客户端的关闭状态。
+/// The delegating endpoint can only report whether the delegation is successful or failed. It is not allowed to manipulate the closed status of external clients.
 #[tokio::test]
 async fn delegated_client_cannot_publish_managed_closed_state() {
     let hub = Arc::new(RdpLaunchStatusHub::new(4, 4).unwrap());
@@ -27,7 +27,7 @@ async fn delegated_client_cannot_publish_managed_closed_state() {
     );
 }
 
-/// 已登记的 UI watcher 必须收到 broker 晚到失败，且消息只暴露稳定错误码。
+/// Registered UI watchers must receive notifications that the broker failed to respond promptly. Additionally, only stable error codes should be reported for these messages.
 #[tokio::test]
 async fn subscriber_observes_late_broker_failure_without_sensitive_details() {
     let hub = Arc::new(RdpLaunchStatusHub::new(4, 4).unwrap());
@@ -61,7 +61,7 @@ async fn subscriber_observes_late_broker_failure_without_sensitive_details() {
     );
 }
 
-/// 终态保留数量受限；容量压力淘汰最早的终态，不淘汰仍运行的请求。
+/// The number of retained final states is limited. Requests that remain active will not be eliminated due to capacity constraints.
 #[tokio::test]
 async fn registry_evicts_oldest_terminal_and_preserves_active_launches() {
     let hub = Arc::new(RdpLaunchStatusHub::new(2, 1).unwrap());
@@ -81,7 +81,7 @@ async fn registry_evicts_oldest_terminal_and_preserves_active_launches() {
     );
 }
 
-/// 目录达到全活动上限时拒绝新客户端，避免状态无主且进程脱离可观察记录。
+/// When the number of directories reaches the maximum limit, new clients will be rejected to prevent situations where a directory has no owner, and related processes become invisible from observation.
 #[test]
 fn registry_rejects_new_launch_when_only_active_entries_remain() {
     let hub = Arc::new(RdpLaunchStatusHub::new(1, 1).unwrap());

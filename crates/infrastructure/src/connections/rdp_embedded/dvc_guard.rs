@@ -1,4 +1,4 @@
-//! 在上游动态通道重组前限制服务端声明的消息长度。
+//! Limit the length of messages declared by the server before the reconfiguration of upstream channels.
 //!
 //! @author kongweiguang
 
@@ -7,19 +7,19 @@ use ironrdp_dvc::pdu::{DrdynvcDataPdu, DrdynvcServerPdu};
 use ironrdp_pdu::rdp::vc::{ChannelControlFlags, ChannelPduHeader};
 use kerminal_application::{AppError, AppResult};
 
-// DRDYNVC 正常数据 PDU 通常约 1600 字节；保留较大余量兼容协商的静态通道分片。
+// The normal data PDU of DRDYNVC usually consists of approximately 1600 bytes. A sufficient margin is left to accommodate static channel fragments that are negotiated through standard procedures.
 const MAX_STATIC_PDU: usize = 2 * 1024 * 1024;
 const MAX_DYNAMIC_MESSAGE: u32 = 256 * 1024 * 1024;
 const MAX_FRAGMENTS: usize = 16_384;
 
-/// 单条正常消息无需额外缓存；拆开的静态通道消息在校验后按原顺序交回上游。
+/// Single normal messages do not require additional caching. The split static channel messages are verified and then returned to the upstream in their original order.
 pub(super) enum DvcDecision {
     Direct,
     Pending,
     Buffered(Vec<Vec<u8>>),
 }
 
-/// 静态通道完整性与动态通道总长分别验证，避免上游无界累积分片。
+/// Verified both the integrity of static channels and the total length of dynamic channels to avoid unbounded accumulation in the upstream domain.
 #[derive(Default)]
 pub(super) struct DvcGate {
     expected: Option<usize>,
@@ -29,7 +29,7 @@ pub(super) struct DvcGate {
 }
 
 impl DvcGate {
-    /// 不信任服务端的静态通道长度，且在解析 DVC DataFirst 后才放行给上游重组。
+    /// The length of the static channel with the server is not trusted, and it is only allowed to be recombined after parsing the DVC DataFirst.
     pub(super) fn inspect(&mut self, user_data: &[u8], frame: &[u8]) -> AppResult<DvcDecision> {
         let mut cursor = ReadCursor::new(user_data);
         let header = ChannelPduHeader::decode(&mut cursor)
@@ -86,7 +86,7 @@ impl DvcGate {
         Ok(DvcDecision::Buffered(std::mem::take(&mut self.frames)))
     }
 
-    /// 同一会话只允许一个图形 DVC；服务端关闭后仍可用新 ID 重建。
+    /// Only one graphical DVC is allowed per session. After the server closes, it can be recreated with a new ID.
     fn track_graphics_channel(&mut self, transition: Option<GraphicsTransition>) -> AppResult<()> {
         match transition {
             Some(GraphicsTransition::Open(id)) => {
@@ -109,13 +109,13 @@ enum GraphicsTransition {
     Close(u32),
 }
 
-/// 上游对每个 DataFirst 按声明长度累计，必须在第一个分片进入前检查上限。
+/// The upstream system accumulates the total length of each DataFirst component. It is necessary to check the upper limit before the first shard enters the system.
 fn validate_dynamic_pdu(payload: &[u8]) -> AppResult<Option<GraphicsTransition>> {
     let command = payload
         .first()
         .ok_or_else(|| AppError::invalid("RDP 动态通道消息为空"))?
         >> 4;
-    // 高频 Data 分片无需复制其像素载荷；仅检查创建、关闭及带总长的首片。
+    // High-frequency data slices do not require copying their pixel data. Only the creation, deletion, and those with lengths are checked.
     if !matches!(command, 0x01 | 0x02 | 0x04 | 0x06) {
         return Ok(None);
     }

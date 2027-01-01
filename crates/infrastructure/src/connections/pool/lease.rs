@@ -1,5 +1,7 @@
-//! 复用连接池的租约视图与通道 RAII 守卫：维护 `active_leases` / `active_channels` 计数，
-//! 保护存活租约不被空闲/LRU 提前摘除，并提供统一的断线感知与幂等安全单次重建。
+//! The lease view of the reuse connection pool and the channel RAII guard: maintains counts for
+//! `active_leases` / `active_channels`, prevents idle/LRU from prematurely removing active leases,
+//! and provides unified awareness of disconnection and idempotent security for
+//! single-reconstruction operations.
 //!
 //! @author kongweiguang
 
@@ -33,8 +35,9 @@ use super::{
     },
 };
 
-/// 借出阶段持有的 `active_leases` RAII 守卫；若外层在构造 `PooledLeaseHandle` 前提前退出或取消，
-/// Drop 自动归还计数，防止泄漏导致条目永远无法空闲回收。
+/// During the lending phase, there is a `active_leases` RAII guard in place. If the outer layer
+/// exits or cancels before `PooledLeaseHandle` is constructed, the Drop will automatically reclaim
+/// the count, preventing leaks from causing the item to never be reclaimed.
 ///
 /// @author kongweiguang
 pub(super) struct LeaseSlotGuard {
@@ -43,7 +46,7 @@ pub(super) struct LeaseSlotGuard {
 }
 
 impl LeaseSlotGuard {
-    /// 在持有 `PoolState` 锁期间调用，将租约计数与借出动作绑定为同一原子临界区。
+    /// Called during the period when holding the `PoolState` lock. This ensures that the lease count is treated as part of the same atomic critical section as the borrowing operation.
     ///
     /// @author kongweiguang
     pub(super) fn acquire(entry: Arc<PooledHostEntry>) -> Self {
@@ -55,7 +58,7 @@ impl LeaseSlotGuard {
         }
     }
 
-    /// 交接给 `PooledLeaseHandle` 管理，避免守卫 Drop 重复递减；通过布尔所有权标记消除 `Option::expect`。
+    /// Handled by `PooledLeaseHandle` for management, to avoid repeated reductions in the guard value. The `Option::expect` is eliminated using a boolean ownership flag.
     ///
     /// @author kongweiguang
     pub(super) fn into_entry(mut self) -> Arc<PooledHostEntry> {
@@ -73,8 +76,10 @@ impl Drop for LeaseSlotGuard {
     }
 }
 
-/// 通道级 RAII 守卫：在打开通道 `.await` 之前即持有信号量槽位并递增 `active_channels`，
-/// 无论正常结束、返回错误还是外层 `select!`/`timeout` 丢弃 Future，Drop 均保证精确归还计数。
+/// Channel-level RAII guardian: Holds a semaphore slot and increments `active_channels` before
+/// opening the channel `.await`. Whether it ends successfully, encounters an error, or the outer
+/// `select!`/`timeout` discards the Future, the Drop operation ensures that the count is accurately
+/// returned.
 ///
 /// @author kongweiguang
 pub(super) struct ActiveChannelGuard {
@@ -84,7 +89,7 @@ pub(super) struct ActiveChannelGuard {
 }
 
 impl ActiveChannelGuard {
-    /// 登记一条正在打开或已打开的复用通道。
+    /// Register a multiplexed channel that is currently open or has already been opened.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -101,7 +106,7 @@ impl ActiveChannelGuard {
         }
     }
 
-    /// 返回当前通道绑定的复用条目引用。
+    /// Returns the reference to the multiplexed entries bound to the current channel.
     ///
     /// @author kongweiguang
     pub(super) fn entry(&self) -> &Arc<PooledHostEntry> {
@@ -110,7 +115,7 @@ impl ActiveChannelGuard {
 }
 
 impl Drop for ActiveChannelGuard {
-    /// 自动归还通道活跃计数与并发配额，并在传输异常或底层会话关闭时同步摘除坏连接条目。
+    /// Automatically restore the active count of channels and concurrency quotas, and remove bad connection entries when there are transmission errors or underlying sessions are closed.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -122,7 +127,7 @@ impl Drop for ActiveChannelGuard {
     }
 }
 
-/// 面向单次业务调用的复用租约视图；关闭或 Drop 时归还 `active_leases` 计数而不拆毁健康的共享底层连接。
+/// It provides a reusable lease view for individual business calls. When the lease is terminated or dropped, the `active_leases` counter will still be retained, rather than the healthy shared underlying connections being destroyed.
 ///
 /// @author kongweiguang
 pub(super) struct PooledLeaseHandle {
@@ -135,7 +140,7 @@ pub(super) struct PooledLeaseHandle {
 }
 
 impl PooledLeaseHandle {
-    /// 接管 `LeaseSlotGuard` 并构建面向调用方的复用租约句柄。
+    /// Take over `LeaseSlotGuard` and construct a reusable lease handle for the caller.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -156,7 +161,7 @@ impl PooledLeaseHandle {
         }
     }
 
-    /// 读取当前绑定的复用条目快照。
+    /// Read the snapshot of the currently bound reuse entry.
     ///
     /// @author kongweiguang
     fn current_entry(&self) -> Arc<PooledHostEntry> {
@@ -168,12 +173,12 @@ impl PooledLeaseHandle {
         )
     }
 
-    /// 将当前租约原子切换到重建后的新条目，并精确转移 `active_leases` 计数。
+    /// Switch the current lease entry to the newly created entry, and accurately transfer the `active_leases` count.
     ///
     /// @author kongweiguang
     fn replace_entry(&self, fresh_guard: LeaseSlotGuard) -> Arc<PooledHostEntry> {
         if self.released.load(Ordering::Acquire) {
-            // 若并发 `close_until` 已释放本句柄，直接丢弃 `fresh_guard` 归还新条目计数。
+            // If the handle of `close_until` has been released concurrently, discard `fresh_guard` and return the new entry count.
             let entry = fresh_guard.into_entry();
             entry.active_leases.fetch_sub(1, Ordering::AcqRel);
             entry.touch();
@@ -192,7 +197,7 @@ impl PooledLeaseHandle {
         fresh_entry
     }
 
-    /// 精确且幂等地归还本句柄持有的 `active_leases` 计数。
+    /// Return the `active_leases` count held by this handle precisely and idempotently.
     ///
     /// @author kongweiguang
     fn release_lease_slot(&self) -> Option<Arc<PooledHostEntry>> {
@@ -205,7 +210,7 @@ impl PooledLeaseHandle {
         Some(entry)
     }
 
-    /// 禁止在显式 close 后继续借用底层通道。
+    /// It is prohibited to continue borrowing the underlying channel after an explicit close.
     ///
     /// @author kongweiguang
     fn ensure_open(&self) -> AppResult<()> {
@@ -216,7 +221,7 @@ impl PooledLeaseHandle {
         }
     }
 
-    /// 在单连接通道配额内申请一个通道许可，响应调用方取消和连接池关闭。
+    /// Apply for a channel permission within the single-channel quota, and respond to the caller’s cancellation and connection pool closure.
     ///
     /// @author kongweiguang
     async fn acquire_channel_permit(
@@ -234,7 +239,7 @@ impl PooledLeaseHandle {
         }
     }
 
-    /// 在指定条目上打开一条受 RAII 通道守卫保护的 SFTP 子系统通道。
+    /// Open an SFTP subsystem channel protected by the RAII channel guard on the specified entry.
     ///
     /// @author kongweiguang
     async fn open_sftp_on(
@@ -252,10 +257,13 @@ impl PooledLeaseHandle {
         })))
     }
 
-    /// 统一承接 `exec_stream` 与 `exec_shell` 的通道借用、发包前失效自愈与坏连接淘汰。
+    /// Unify the handling of channel borrows for `exec_stream` and `exec_shell`, self-repair before packet sending, and elimination of faulty connections.
     ///
-    /// 仅在尚未向远端发送任何命令字节前（条目已失效或信号量已关闭）透明重建一次，
-    /// 避免重复执行外部 MCP 等非幂等命令；发包后若底层传输断裂，仍准确淘汰坏条目供后续调用重建。
+    /// It is transparently reconstructed only once, before any command bytes are sent to the remote
+    /// side (when the entry becomes invalid or the semaphore is closed). This prevents the repeated
+    /// execution of non-idempotent commands such as external MCP commands. If the underlying
+    /// transmission fails after sending the packet, it still accurately eliminates invalid entries
+    /// so that they can be recreated during subsequent calls.
     ///
     /// @author kongweiguang
     async fn open_command_channel<F, Fut>(
@@ -333,7 +341,7 @@ impl PooledLeaseHandle {
 }
 
 impl Drop for PooledLeaseHandle {
-    /// 即便调用方直接丢弃租约而未调用 `close_until`，也确保立即归还 `active_leases` 计数。
+    /// Even if the caller simply discards the lease without calling `close_until`, ensure that the `active_leases` counter is still returned immediately.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -347,35 +355,35 @@ impl Drop for PooledLeaseHandle {
 
 #[async_trait]
 impl RemoteConnectionHandle for PooledLeaseHandle {
-    /// 返回目标主机身份。
+    /// Return to the identity of the target host.
     ///
     /// @author kongweiguang
     fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// 始终读取当前底层条目的能力投影，透明重建后不会陈旧。
+    /// It always retrieves the projection of the current underlying entries. After transparent reconstruction, these entries will not become outdated.
     ///
     /// @author kongweiguang
     fn capabilities(&self) -> ConnectionCapabilities {
         self.current_entry().lease.capabilities()
     }
 
-    /// 始终读取当前底层条目的 shell 方言投影。
+    /// Always retrieve the shell dialect representation of the current underlying entry.
     ///
     /// @author kongweiguang
     fn shell_dialect(&self) -> RemoteShellDialect {
         self.current_entry().lease.shell_dialect()
     }
 
-    /// 始终读取当前底层条目的精确 shell 类型。
+    /// Always retrieve the exact shell type of the current underlying entry.
     ///
     /// @author kongweiguang
     fn shell_kind(&self) -> RemoteShellKind {
         self.current_entry().lease.shell_kind()
     }
 
-    /// 结合本地释放状态与底层条目健康度反馈是否仍存活。
+    /// Determine whether the local release status matches the health status of the underlying entries, indicating that the entity is still alive.
     ///
     /// @author kongweiguang
     fn is_alive(&self) -> bool {
@@ -385,7 +393,7 @@ impl RemoteConnectionHandle for PooledLeaseHandle {
         !self.current_entry().is_unhealthy()
     }
 
-    /// 复用连接池不承载交互式 PTY；终端始终通过 `Terminal` 意图走独占连接。
+    /// The reuse connection pool does not support interactive PTY connections; terminals always use exclusive connections via `Terminal`.
     ///
     /// @author kongweiguang
     async fn open_terminal(
@@ -396,7 +404,7 @@ impl RemoteConnectionHandle for PooledLeaseHandle {
         Err(AppError::unsupported("SSH 复用连接池不承载交互式终端"))
     }
 
-    /// 在复用连接上打开独立 exec 通道；RAII 守卫覆盖取消丢弃 Future，底层失效时立即淘汰旧条目。
+    /// Open a separate exec channel on the multiplexed connection; the RAII guard will cover the cancellation and discard of Future, and immediately eliminate old entries when the underlying mechanism fails.
     ///
     /// @author kongweiguang
     async fn exec_stream(
@@ -411,7 +419,7 @@ impl RemoteConnectionHandle for PooledLeaseHandle {
         .await
     }
 
-    /// 在复用连接上打开独立 shell script 通道；底层传输失效时立刻淘汰旧条目。
+    /// Open a separate shell script channel on the multiplexed connection; immediately eliminate old entries when underlying transmission fails.
     ///
     /// @author kongweiguang
     async fn exec_shell(
@@ -426,9 +434,12 @@ impl RemoteConnectionHandle for PooledLeaseHandle {
         .await
     }
 
-    /// 在复用连接上打开独立 SFTP 子系统通道；命中旧连接且通道打开因传输失效失败时，
-    /// 自动淘汰坏连接并基于代际合并到单次新建连重试一次（打开子系统本身完全幂等）；
-    /// 池满回退为 `Unpooled` 时直接复用该健康连接而不丢弃，二次失败同样淘汰坏条目。
+    /// Open an independent SFTP subsystem channel on the reused connection. If the old connection
+    /// is hit and the channel fails due to transmission issues, the faulty connection will be
+    /// automatically eliminated and merged with a new connection for one more attempt (the
+    /// subsystem itself is completely idempotent). When the pool is full and fallback to
+    /// `Unpooled`, the healthy connection will be reused without being discarded. If there is
+    /// another failure, the faulty connection will still be eliminated.
     ///
     /// @author kongweiguang
     async fn open_sftp(
@@ -485,7 +496,7 @@ impl RemoteConnectionHandle for PooledLeaseHandle {
         }
     }
 
-    /// 复用连接池不承载长生命周期端口转发。
+    /// The reuse connection pool does not support port forwarding with long lifecycle.
     ///
     /// @author kongweiguang
     async fn open_tunnel(
@@ -496,7 +507,7 @@ impl RemoteConnectionHandle for PooledLeaseHandle {
         Err(AppError::unsupported("SSH 复用连接池不承载端口转发"))
     }
 
-    /// 复用连接池不承载远端监听转发。
+    /// The reuse connection pool does not handle remote listening and forwarding operations.
     ///
     /// @author kongweiguang
     async fn request_remote_forward(
@@ -507,7 +518,7 @@ impl RemoteConnectionHandle for PooledLeaseHandle {
         Err(AppError::unsupported("SSH 复用连接池不承载远端端口转发"))
     }
 
-    /// 归还本次借用；健康连接留在池内供后续请求复用，已损坏或底层已关闭且无在途通道的连接立刻摘除并关闭。
+    /// Return the borrowed resource; healthy connections should remain in the pool for reuse by subsequent requests. Connections that are damaged or have no active channels will be immediately removed and closed.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: Instant, reason: &str) -> AppResult<()> {
@@ -536,8 +547,10 @@ impl RemoteConnectionHandle for PooledLeaseHandle {
     }
 }
 
-/// 仅当底层连接确实已断开（`!is_alive()`）、已关闭（`Conflict`）或出现传输级错误（`Infrastructure`）时
-/// 才淘汰共享连接；单个慢命令在健康连接上发生的 `Timeout` 不误杀同连接上的其他活跃通道。
+/// A shared connection will only be eliminated when the underlying connection is indeed
+/// disconnected (`!is_alive()`), closed (`Conflict`), or encounters a transmission-level error
+/// (`Infrastructure`). In cases where a slow command occurs on a healthy connection (`Timeout`),
+/// other active channels on the same connection will not be mistakenly terminated.
 ///
 /// @author kongweiguang
 pub(super) fn should_evict_entry(entry: &PooledHostEntry, error: &AppError) -> bool {

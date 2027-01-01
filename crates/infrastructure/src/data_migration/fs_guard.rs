@@ -1,7 +1,7 @@
-//! 数据根守卫与安全恢复共用的无链接路径校验、受限读写与目录建链工具。
+//! Symlink-free path validation, bounded I/O, and directory creation helpers shared by the data root guard and safe recovery.
 //!
-//! 只保留当前格式根守卫和 `.kerminal-recovery/` 备份恢复真正需要的最小原语，
-//! 保证所有操作遵循同一套符号链接防御与原子落盘语义。
+//! Keeps only the minimal primitives actually required by the current-format root guard and `.kerminal-recovery/` backup restore,
+//! ensuring all operations follow the same symlink defenses and atomic on-disk commit semantics.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use crate::storage::{
     AtomicCommitError, CommitMode, commit_staged_file, remove_file_with_parent_sync,
 };
 
-/// 将绝对路径拆分为父目录与单一末段文件名；拒绝文件系统根与非法名称。
+/// Splits an absolute path into its parent directory and a single final component; rejects filesystem roots and invalid names.
 ///
 /// @author kongweiguang
 pub(super) fn parent_and_basename<'a>(
@@ -38,7 +38,7 @@ pub(super) fn parent_and_basename<'a>(
     Ok((parent, basename))
 }
 
-/// 枚举目录并按文件名排序，消除不同文件系统目录遍历顺序导致的不确定性。
+/// Enumerates a directory sorted by filename, eliminating nondeterminism from differing filesystem traversal orders.
 ///
 /// @author kongweiguang
 pub(super) fn read_dir_sorted(
@@ -53,7 +53,7 @@ pub(super) fn read_dir_sorted(
     Ok(entries)
 }
 
-/// 逐段检查相对路径且绝不跟随符号链接；不存在或中间段不是目录时返回 `Ok(None)`。
+/// Checks a relative path component by component, never following symlinks; returns `Ok(None)` if it is missing or an intermediate component is not a directory.
 ///
 /// @author kongweiguang
 pub(super) fn checked_relative_no_follow(
@@ -88,7 +88,7 @@ pub(super) fn checked_relative_no_follow(
     Ok(Some(current))
 }
 
-/// 在真实目录根下逐级创建私有目录，任何已存在的符号链接都会立即中止。
+/// Creates private directories step by step under a real directory root, aborting immediately if any existing symlink is encountered.
 ///
 /// @author kongweiguang
 pub(super) fn ensure_dir_chain(
@@ -126,7 +126,7 @@ pub(super) fn ensure_dir_chain(
     Ok(())
 }
 
-/// 校验路径本身存在且仍是普通目录，避免恢复写入被符号链接重定向。
+/// Verifies the path exists and is still a plain directory, preventing recovery writes from being redirected by a symlink.
 ///
 /// @author kongweiguang
 pub(super) fn ensure_real_dir(path: &Path, context: &'static str) -> AppResult<()> {
@@ -138,7 +138,7 @@ pub(super) fn ensure_real_dir(path: &Path, context: &'static str) -> AppResult<(
     Ok(())
 }
 
-/// 限量安全读取普通 JSON 文件，拒绝符号链接、目录与超大内容。
+/// Safely reads a bounded plain JSON file, rejecting symlinks, directories, and oversized content.
 ///
 /// @author kongweiguang
 pub(super) fn read_bounded_json<T: DeserializeOwned>(
@@ -164,7 +164,7 @@ pub(super) fn read_bounded_json<T: DeserializeOwned>(
         .map_err(|source| AppError::infrastructure_with_source(error_context, source))
 }
 
-/// 同目录暂存并同步 JSON 后原子创建（no-clobber），避免覆盖已有恢复证据。
+/// Stages and syncs JSON in the same directory, then atomically creates it (no-clobber), avoiding overwrite of existing recovery evidence.
 ///
 /// @author kongweiguang
 pub(super) fn write_json_no_replace<T: Serialize>(
@@ -178,7 +178,7 @@ pub(super) fn write_json_no_replace<T: Serialize>(
     commit_bytes_no_replace(&directory.join(file_name), &bytes, error_context)
 }
 
-/// 以同目录唯一 `.tmp` 写入并同步内容，再用 `CommitMode::CreateNew` 原子发布。
+/// Writes and syncs to a unique `.tmp` file in the same directory, then publishes atomically with `CommitMode::CreateNew`.
 ///
 /// @author kongweiguang
 pub(super) fn commit_bytes_no_replace(
@@ -227,7 +227,7 @@ pub(super) fn commit_bytes_no_replace(
     result
 }
 
-/// 删除已确认非链接的普通文件并同步父目录，将提交不确定性映射为 `OutcomeUnknown`。
+/// Deletes a confirmed non-symlink plain file and syncs the parent directory, mapping commit uncertainty to `OutcomeUnknown`.
 ///
 /// @author kongweiguang
 pub(super) fn remove_file_synced(

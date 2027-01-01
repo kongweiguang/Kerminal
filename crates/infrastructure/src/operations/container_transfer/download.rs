@@ -1,4 +1,4 @@
-//! 容器到本机的 tar 流式下载、受限 staging 与原子逐项合并。
+//! Streaming download of files from containers to the local machine, combined with restricted staging and atomic merging processes.
 //!
 //! @author kongweiguang
 
@@ -44,7 +44,7 @@ use super::{
 const ARCHIVE_BUFFER_CHUNKS: usize = 8;
 const STREAM_SCRIPT: &str = "set -eu; p=$1; parent=$2; name=$3; [ ! -L \"$p\" ] || exit 42; if [ -f \"$p\" ]; then :; elif [ -d \"$p\" ]; then :; else exit 40; fi; tar -c -f - -C \"$parent\" -- \"$name\"";
 
-/// 一次下载归档的可信源、私有 staging 和提交目标绑定在一起，避免参数错配。
+/// The downloaded trusted sources, private staging environments, and submission targets are all bundled together during the download process, ensuring that there are no parameter mismatches.
 struct ArchiveReceiveRequest<'a> {
     endpoint: &'a FileEndpoint,
     source_parent: &'a kerminal_domain::files::RemotePath,
@@ -55,8 +55,10 @@ struct ArchiveReceiveRequest<'a> {
     total_bytes: Option<u64>,
 }
 
-/// 经容器 tar stdout 流式落入本机私有 staging，校验通过后按文件原子合并到目标树。
-/// 固定的规范化路径只用于实际文件操作；恢复记录保留用户原请求的路径表示以维持身份核对。
+/// The files are streamed to the local private staging environment via the `tar stdout` command.
+/// After verification, they are merged into the target directory. The fixed standardized path is
+/// used only for actual file operations. The original path used in the previous request is retained
+/// to ensure consistency in identity verification.
 ///
 /// @author kongweiguang
 pub(super) async fn download(
@@ -307,8 +309,10 @@ pub(super) async fn download(
     })
 }
 
-/// 恢复仓储按原请求比较目标身份；Rename 只替换文件名，已固定的重试目标沿用原身份。
-/// 文件写入始终使用独立 canonical 目标，不能由此函数绕过父目录及冲突策略校验。
+/// During restoration, the target identity is restored based on the original request. The “Rename”
+/// function only replaces the file name; the fixed retry targets remain unchanged. Files are always
+/// written to a separate canonical target. This function cannot bypass checks related to parent
+/// directories and conflicts.
 ///
 /// @author kongweiguang
 fn logical_local_destination(
@@ -332,8 +336,10 @@ fn logical_local_destination(
     }
 }
 
-/// 从容器 exec stdout 送入有界 blocking tar reader；请求保持源端、目标与 staging 的配对。
-/// finish 回执结束后释放 stream 锁，再进入可能重试同一 owner 的失败清理。
+/// The data is sent to a bounded blocking tar reader through the container’s exec stdout. It
+/// ensures that the source, target, and staging areas are properly paired. After the finish
+/// acknowledgment is received, the stream lock is released. Then, efforts are made to clean up any
+/// failures that may occur, with a possibility of retrying the same operation for the same owner.
 ///
 /// @author kongweiguang
 async fn receive_archive(
@@ -500,7 +506,7 @@ async fn receive_archive(
             },
         }
     }
-    // 错误分支需要再次获取同一 stream 处理清理，先释放 finish 持有的锁以避免自锁。
+    // For the erroneous branch, it is necessary to obtain the same stream again for processing and cleanup. First, release the lock held by “finish” to avoid deadlocking.
     let finish_result = {
         let mut guard = stream.lock().await;
         guard.finish().await
@@ -538,7 +544,7 @@ async fn receive_archive(
     Ok(bytes.load(Ordering::Relaxed))
 }
 
-/// 解包器可能在读取 tar 结束块后先于 trailing padding 返回；通道关闭时必须读取其真实回执再判定成败。
+/// The unpacker may return before the trailing padding after reading the tar end block. When the channel is closed, it is necessary to read its actual receipt to determine the success or failure.
 ///
 /// @author kongweiguang
 async fn send_archive_chunk(
@@ -556,14 +562,14 @@ async fn send_archive_chunk(
     }
 }
 
-/// 让传输队列在 stream 未关闭时暂存 staging 所有权，避免并发删除仍在写入的文件树。
+/// Allow the transfer queue to temporarily hold the ownership of the staging area until the stream is closed, thereby avoiding the risk of deleting files that are still being written concurrently.
 struct LocalStagingCleanup {
     path: PathBuf,
 }
 
 #[async_trait]
 impl ContainerPostStreamCleanup for LocalStagingCleanup {
-    /// stream 已确认关闭后才删除本次私有目录；超时保留 owner 供队列后续重试。
+    /// The private directory will only be deleted after the stream is confirmed to have been closed. The owner will be retained until the queue can be retried later.
     async fn cleanup_until(&self, deadline: Instant) -> AppResult<()> {
         self.remove_until(deadline).await
     }
@@ -571,14 +577,14 @@ impl ContainerPostStreamCleanup for LocalStagingCleanup {
 
 #[async_trait]
 impl TransferResourceCleanup for LocalStagingCleanup {
-    /// 将本机私有 staging 作为真实 cleanup owner 保存到 transfer 队列，直到删除确认。
+    /// Save the local private staging environment as the actual cleanup owner, and keep it in the transfer queue until deletion is confirmed.
     async fn cleanup_until(&self, deadline: Instant) -> AppResult<()> {
         self.remove_until(deadline).await
     }
 }
 
 impl LocalStagingCleanup {
-    /// 通过 blocking pool 删除私有树，并在 deadline 到期时保留同一个路径 owner。
+    /// Delete the private tree using the blocking pool mechanism. At the end of the deadline, keep the same path owner intact.
     async fn remove_until(&self, deadline: Instant) -> AppResult<()> {
         let path = self.path.clone();
         let cleanup = tokio::task::spawn_blocking(move || remove_owned_staging_checked(&path));
@@ -594,7 +600,7 @@ impl LocalStagingCleanup {
     }
 }
 
-/// 清理失败仍保留原错误与可重复执行的本机 staging owner。
+/// Cleanup failed. The original errors remain, along with the locally available staging environment that can still be used for reexecution.
 async fn cleanup_staging_failure(
     path: &Path,
     error: AppError,
@@ -618,7 +624,7 @@ async fn cleanup_staging_failure(
     }
 }
 
-/// 清理 staging 时保留原有失败分类，未清理成功则把同一路径 owner 交给队列重试。
+/// When clearing the staging environment, any failed categories should be retained. If the cleanup fails, the same path’s ownership will be re-assigned to the queue for retrying.
 async fn cleanup_staging_transfer_failure(
     path: &Path,
     failure: TransferExecutionError,
@@ -668,7 +674,7 @@ async fn cleanup_staging_transfer_failure(
     }
 }
 
-/// 成功或 Unchanged 屏障前必须确认临时树已删除；装箱仅缩小错误返回值，不改变 cleanup owner。
+/// Before applying the “Success” or “Unchanged” barrier, it is necessary to ensure that the temporary tree has been deleted. The “Boxing” operation only reduces the error return value; it does not affect the status of the cleanup owner.
 ///
 /// @author kongweiguang
 async fn cleanup_staging_before_success(
@@ -691,7 +697,7 @@ async fn cleanup_staging_before_success(
         })
 }
 
-/// 若解包 worker 已结束则不构造缺失句柄错误，否则 join 后才允许删除 staging。
+/// If the unpacking of the worker has already been completed, no error will be generated for the missing handle. Otherwise, deleting the staging area is only allowed after joining.
 async fn join_extractor_if_running(
     extractor: Option<JoinHandle<io::Result<PathBuf>>>,
 ) -> AppResult<()> {
@@ -705,7 +711,7 @@ async fn join_extractor_if_running(
 #[path = "../../../tests/unit/container_download_stream.rs"]
 mod stream_tests;
 
-/// 实现阻塞 Read 以便 tar crate 在 blocking pool 内解析有界异步数据通道。
+/// Implement a blocking Read mechanism so that the tar crate can parse bounded asynchronous data channels within the blocking pool.
 struct ChannelReader {
     receiver: mpsc::Receiver<Vec<u8>>,
     current: Vec<u8>,
@@ -713,7 +719,7 @@ struct ChannelReader {
 }
 
 impl ChannelReader {
-    /// 初始化 tar reader 的当前缓冲，避免将完整目录归档载入内存。
+    /// Initialize the current buffer of the tar reader, to avoid loading the entire directory into memory.
     fn new(receiver: mpsc::Receiver<Vec<u8>>) -> Self {
         Self {
             receiver,
@@ -724,7 +730,7 @@ impl ChannelReader {
 }
 
 impl Read for ChannelReader {
-    /// 仅在当前块耗尽时向有界 channel 取下一块，sender 关闭后报告归档 EOF。
+    /// Only one block is removed from the bounded channel when that block is exhausted. After the sender closes, an EOF signal is reported for archiving purposes.
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
         if output.is_empty() {
             return Ok(0);
@@ -745,7 +751,7 @@ impl Read for ChannelReader {
     }
 }
 
-/// 将解包 JoinHandle 的 panic 与 archive layout 错误转换为安全应用错误。
+/// Convert the panic errors and archive layout issues associated with the JoinHandle object into safer form for processing by the application.
 async fn join_extractor(extractor: Option<JoinHandle<io::Result<PathBuf>>>) -> AppResult<PathBuf> {
     let Some(extractor) = extractor else {
         return Err(AppError::infrastructure(
@@ -755,7 +761,7 @@ async fn join_extractor(extractor: Option<JoinHandle<io::Result<PathBuf>>>) -> A
     map_extractor_result(extractor.await)
 }
 
-/// 保留归档格式错误 source，固定用户文案不暴露 staging 路径。
+/// Error occurred while retaining the archive format. The source files remain unchanged, and the user-specific content remains hidden. The staging path is also not accessible.
 fn map_extractor_result(
     result: Result<io::Result<PathBuf>, tokio::task::JoinError>,
 ) -> AppResult<PathBuf> {
@@ -768,7 +774,7 @@ fn map_extractor_result(
         })
 }
 
-/// 仅递归删除已确认是普通目录的任务 staging，避免清理时跟随被替换的链接。
+/// Only tasks that have been confirmed to be ordinary directories are deleted recursively. This helps prevent the deletion of links that may be replaced during the cleanup process.
 fn remove_owned_staging_checked(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_dir() && !metadata.file_type().is_symlink() => {
@@ -783,7 +789,7 @@ fn remove_owned_staging_checked(path: &Path) -> io::Result<()> {
     }
 }
 
-/// 选择目标同父目录内的传输专属 staging 名称，create_dir 的成功建立了本次所有权。
+/// Select a unique staging name within the same parent directory as the target. The success of create_dir will ensure that this directory is properly owned for this purpose.
 fn staging_root_for(destination: &Path, owner: &str) -> AppResult<PathBuf> {
     let parent = destination
         .parent()
@@ -791,7 +797,7 @@ fn staging_root_for(destination: &Path, owner: &str) -> AppResult<PathBuf> {
     Ok(parent.join(format!(".kerminal-transfer-{owner}.stage")))
 }
 
-/// 将唯一 transfer ID 缩限为文件名字符；路径分隔符无法进入 staging 名称。
+/// The unique transfer ID is shortened to a string of characters representing the file name. The path separator cannot be used in the staging directory.
 fn safe_owner(value: &str) -> String {
     let safe = value
         .chars()
@@ -805,7 +811,7 @@ fn safe_owner(value: &str) -> String {
     }
 }
 
-/// 正常流结束后校验 tar exit status，缺失命令或源路径按明确错误类别处理。
+/// After the normal flow ends, the tar exit status will be verified. If any commands or source paths are missing, it will be treated as a specific error.
 fn stream_exit_error(code: Option<i32>) -> AppError {
     match code {
         Some(40) => AppError::not_found("容器传输源不存在"),
@@ -815,7 +821,7 @@ fn stream_exit_error(code: Option<i32>) -> AppError {
     }
 }
 
-/// 将本机原子提交错误保留为已知失败或回执未知，并记录未知回执的底层 I/O 类别。
+/// Any errors encountered during the atomic submission process are recorded as known failures or unknown return codes. Additionally, the underlying I/O types involved in these unknown return codes are also noted down.
 fn map_local_commit_error(
     error: LocalCommitError,
     destination: Option<FileEndpoint>,
@@ -837,7 +843,7 @@ fn map_local_commit_error(
     }
 }
 
-/// 清理使用同一应用 shutdown deadline，普通传输无总预算时回退到短任务清理时间。
+/// For cleaning up, use the same application's shutdown deadline. When there is no total budget for regular transfers, revert to the short task cleaning time.
 fn cleanup_deadline(context: &TransferExecutionContext) -> Instant {
     context
         .shutdown_deadline()

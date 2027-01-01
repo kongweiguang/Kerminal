@@ -1,4 +1,4 @@
-//! Agent Launcher 的只读 PATH 探测器；不会执行 CLI 或读取用户命令参数。
+//! Read-only PATH probing for the Agent Launcher; never executes CLIs or reads user command arguments.
 //!
 //! @author kongweiguang
 
@@ -11,12 +11,12 @@ use std::{
 use kerminal_application::{AppError, AppResult, agents::AgentLauncherInstallationProbe};
 use tokio_util::sync::CancellationToken;
 
-/// 使用当前进程环境查找 builtin Agent CLI，不缓存 PATH 结果。
+/// Look up builtin Agent CLIs using the current process environment, without caching PATH results.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PathAgentLauncherInstallationProbe;
 
 impl AgentLauncherInstallationProbe for PathAgentLauncherInstallationProbe {
-    /// 固定命令只进行文件存在性检查；缺失 PATH 或文件返回 false，取消作为操作错误传播。
+    /// The fixed command only performs file-existence checks; missing PATH or files return false, cancellation propagates as an operation error.
     fn is_installed(&self, command: &str, cancellation: &CancellationToken) -> AppResult<bool> {
         executable_on_path(
             command,
@@ -27,7 +27,7 @@ impl AgentLauncherInstallationProbe for PathAgentLauncherInstallationProbe {
     }
 }
 
-/// 与 main 的检测契约一致，仅按 PATH/PATHEXT 查找文件，不执行版本探测或 shell。
+/// Consistent with main's detection contract: only look up files via PATH/PATHEXT, never run version probing or a shell.
 fn executable_on_path(
     command: &str,
     path_value: Option<&OsStr>,
@@ -70,7 +70,7 @@ fn executable_on_path(
     Ok(false)
 }
 
-/// Windows 通过 PATHEXT 查找命令脚本和可执行文件，其它平台使用精确命令名。
+/// Windows looks up command scripts and executables through PATHEXT; other platforms use the exact command name.
 fn executable_names(command: &str, path_ext: Option<&OsStr>) -> Vec<OsString> {
     #[cfg(windows)]
     {

@@ -1,7 +1,10 @@
-//! 端到端加密配置同步的基础设施仓储实现。
+//! Implementation of infrastructure for synchronizing end-to-end encryption configurations.
 //!
-//! 彻底取代旧版外部 Git CLI 同步，提供 WebDAV、S3 兼容存储与同步文件夹三种
-//! 零服务端后端，以及 Argon2id + XChaCha20-Poly1305 全量端到端加密和三方语义合并。
+//! It will completely replace the old version of the external Git CLI for synchronization. It
+//! supports three types of storage and synchronization methods: WebDAV and S3 compatible storage.
+//! There is also no need for any additional server-side infrastructure. Additionally, it employs
+//! Argon2id + XChaCha20-Poly1305 encryption for end-to-end security, along with third-party-defined
+//! semantic integration mechanisms.
 //!
 //! @author kongweiguang
 
@@ -51,10 +54,10 @@ use self::{
     secrets::{LocalSyncSecretStore, StoredSyncSecrets},
 };
 
-/// 桌面层可选注入的原生同步目录选择回调，避免基础设施层硬编码桌面 UI 依赖。
+/// In the desktop layer, you can choose the native synchronization directory for injection, thereby avoiding the need to hardcode desktop UI dependencies into the infrastructure layer.
 pub type SyncFolderPicker = Arc<dyn Fn() -> AppResult<Option<String>> + Send + Sync>;
 
-/// 基于不可变密文块与三方语义合并的全新配置同步仓储。
+/// A new type of configuration synchronization storage system, based on immutable encrypted blocks and third-party semantic integration.
 #[derive(Clone)]
 pub struct EntitySyncRepository {
     configuration: ConfigurationStore,
@@ -65,7 +68,7 @@ pub struct EntitySyncRepository {
 }
 
 impl EntitySyncRepository {
-    /// 生产默认构造：共享配置仓储与 Vault 仓储，启用强 Argon2id 参数与系统钥匙串优先存取。
+    /// Default production configuration: Both shared configuration storage and Vault storage are enabled. Strong Argon2id parameters and the system’s keystore are used for priority access purposes.
     pub fn new(configuration: ConfigurationStore, vault: VaultStore) -> Self {
         let root = configuration.root().to_path_buf();
         let secrets = LocalSyncSecretStore::new(root, vault.clone());
@@ -78,13 +81,13 @@ impl EntitySyncRepository {
         }
     }
 
-    /// 注入桌面原生目录选择器（用于同步文件夹模式的“选择文件夹…”按钮）。
+    /// Injected into the desktop native directory selector (used for the “Select Folder…” button in folder synchronization mode).
     pub fn with_folder_picker(mut self, picker: SyncFolderPicker) -> Self {
         self.folder_picker = Some(picker);
         self
     }
 
-    /// 隔离集成测试专用构造：禁用宿主机系统钥匙串并使用合法安全下界 KDF 参数加速测试。
+    /// Isolated integration test-specific configuration: Disabling the host system keychain and using the valid security lower bound KDF parameters to accelerate the testing process.
     pub fn for_isolated_tests(configuration: ConfigurationStore, vault: VaultStore) -> Self {
         let root = configuration.root().to_path_buf();
         let secrets = LocalSyncSecretStore::file_only_for_tests(root, vault.clone());
@@ -101,7 +104,7 @@ impl EntitySyncRepository {
         }
     }
 
-    /// 读取已配置且处于启用状态的连接配置与对应本机敏感凭据。
+    /// Read the configured connection settings and corresponding sensitive credentials that are currently enabled.
     fn load_enabled_context(&self) -> AppResult<(PersistedSyncConfig, StoredSyncSecrets)> {
         let config = read_sync_config(self.configuration.root())?
             .ok_or_else(|| AppError::invalid("尚未配置数据同步"))?;
@@ -115,7 +118,7 @@ impl EntitySyncRepository {
         Ok((config, secrets))
     }
 
-    /// 用本机保存的同步口令从远端 `key-envelope.json` 解出当前会话密钥对，并确保本机 Vault DEK 一致。
+    /// Use the synchronization password stored on this machine to retrieve the current session key pair from the remote `key-envelope.json` device, and ensure that the Vault DEK on this machine remains consistent.
     async fn unlock_session_keys(
         &self,
         backend: &dyn backend::SyncBackend,
@@ -246,7 +249,7 @@ impl ConfigurationSyncRepository for EntitySyncRepository {
         backend.probe(cancellation.clone()).await?;
         backend.ensure_namespace(cancellation.clone()).await?;
 
-        // 探测远端是否已存在密钥信封：已有则用口令解锁并对齐本机 Vault；空白则用本机 DEK 初始化远端。
+        // Check whether a key envelope exists on the remote side. If it does, use the password to unlock it and align the local Vault with it. If there is no such envelope, use the local DEK to initialize the remote side.
         let session_keys = if let Some(envelope_obj) = backend
             .get(KEY_ENVELOPE_OBJECT_KEY, cancellation.clone())
             .await?
@@ -273,7 +276,7 @@ impl ConfigurationSyncRepository for EntitySyncRepository {
             {
                 PutOutcome::Written { .. } => keys,
                 PutOutcome::PreconditionFailed => {
-                    // 另一台设备刚刚抢先初始化了远端信封，重新读取并用同一口令校验解包。
+                    // Another device has just initialized the remote envelope. It reads the data again and verifies the integrity of the package using the same password.
                     let latest = backend
                         .get(KEY_ENVELOPE_OBJECT_KEY, cancellation.clone())
                         .await?
@@ -303,10 +306,10 @@ impl ConfigurationSyncRepository for EntitySyncRepository {
             preferences,
         };
 
-        // 先落盘敏感凭据（在 Vault DEK 对齐之后，确保降级加密文件使用对齐后的新 key），再写配置。
+        // First, persist to disk the sensitive credentials (after ensuring that the encryption files are upgraded using the new key obtained from Vault DEK alignment), then write the configuration.
         self.secrets.save(&next_secrets)?;
         write_sync_config(root, &persisted)?;
-        // 若更换了远端存储目标，必须重置本机基线状态，防止旧目标的 base_entities 误判新空远端为“全部删除”。
+        // If the remote storage target is changed, it is necessary to reset the local baseline state to avoid misjudging the new empty remote as having all entities deleted.
         if backend_target_changed {
             write_sync_state(root, &LocalSyncState::fresh(&persisted.device_id))?;
         }
@@ -488,7 +491,7 @@ fn merge_stored_secrets(
     existing
 }
 
-/// 拒绝把同步文件夹指向 Kerminal 自身配置目录（或其父/子目录），防止运行态文件与密文块互踩。
+/// Avoid pointing the synchronization folder to the Kerminal’s own configuration directory (or its parent/directories). This prevents issues where running files conflict with encrypted data blocks.
 fn ensure_backend_target_safe(
     root: &Path,
     backend: &kerminal_application::configuration_sync::SyncBackendConfig,
@@ -510,7 +513,7 @@ fn ensure_backend_target_safe(
     Ok(())
 }
 
-/// 尽可能规范化路径以进行父子包含关系比对（兼容尚不存在的新建目录）。
+/// Try to standardize paths as much as possible, so that parent-child relationships can be accurately compared (this feature is compatible with newly created directories that yet to exist).
 fn normalize_comparable_path(path: &Path) -> PathBuf {
     if let Ok(canon) = std::fs::canonicalize(path) {
         return canon;

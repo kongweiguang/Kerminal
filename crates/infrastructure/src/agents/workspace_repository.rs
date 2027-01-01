@@ -1,4 +1,4 @@
-//! Agent workspace 文件适配器；业务文档生成和生命周期编排留在 application。
+//! The Agent Workspace file adapter is responsible for generating business documents and managing their lifecycle. These tasks are handled within the application.
 //!
 //! @author kongweiguang
 
@@ -23,27 +23,27 @@ use super::store::{
     AgentSessionStore, AgentWorkspaceFile, AgentWorkspaceFileKind, relative_document_path,
 };
 
-/// 只负责受管 session 路径、安全读写和 journal 恢复，不保存 Agent 业务状态。
+/// It is responsible only for managing session paths, security-related operations, and journal restoration. It does not store any information related to the agent’s operational status.
 pub struct FileAgentWorkspaceRepository {
     store: AgentSessionStore,
 }
 
 impl FileAgentWorkspaceRepository {
-    /// 保留兼容构造入口；独立测试或非组合根调用者使用以工作区为根的 coordinator。
+    /// Retain a compatible construction entry point; use the coordinator with the workspace as the root for independent testing or non-combined root callers.
     pub fn new(workspace_root: PathBuf) -> Self {
         Self {
             store: AgentSessionStore::new(workspace_root),
         }
     }
 
-    /// 复用组合根共享锁，避免 Agent journal 和配置、vault 等写入彼此越过事务边界。
+    /// Use a shared lock at the multiplexing root to prevent conflicts between operations such as writing to the agent journal, configuration files, and vaults. This ensures that these operations operate within their respective transaction boundaries.
     pub fn with_storage_coordinator(workspace_root: PathBuf, storage: StorageCoordinator) -> Self {
         Self {
             store: AgentSessionStore::with_storage_coordinator(workspace_root, storage),
         }
     }
 
-    /// 将固定文档 kind 映射到 session 根内的相对路径，调用方不能提交任意路径。
+    /// Map the "kind" attribute of the document to a relative path within the session root. Callers are not allowed to submit any paths that are not valid within this structure.
     fn document_path(
         &self,
         agent_session_id: &AgentSessionId,
@@ -59,12 +59,12 @@ impl FileAgentWorkspaceRepository {
 
 #[async_trait]
 impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
-    /// 返回配置根的稳定路径快照，由领域会话记录用于后续恢复与显示。
+    /// Return the snapshot of the stable path of the root configuration, which is used for subsequent recovery and display by the domain session records.
     fn workspace_root(&self) -> String {
         self.store.workspace_root().to_string_lossy().into_owned()
     }
 
-    /// 创建独占的新工作区；完成后即使令牌刚取消也返回路径，让 application 负责回滚。
+    /// Create a exclusive new workspace; after completion, even if the token is canceled, the path will still be returned, allowing the application to handle the rollback process.
     async fn create_session_root(
         &self,
         agent_session_id: AgentSessionId,
@@ -75,7 +75,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         Ok(root.to_string_lossy().into_owned())
     }
 
-    /// 仅回滚本次用例创建的准确 ID，保留其它 session 与用户工作区内容。
+    /// Only the exact ID created by this use case will be rolled back, while other sessions and user workspace contents will remain intact.
     async fn rollback_created_session_root(
         &self,
         agent_session_id: AgentSessionId,
@@ -85,7 +85,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
             .await
     }
 
-    /// 读取经显式 DTO 和领域 restore 校验的 session，不接受损坏或未来 schema。
+    /// The session is read from a data object that has been explicitly validated using DTOs and domain-specific restoration mechanisms. Damaged or outdated sessions are not accepted.
     async fn read_session(
         &self,
         agent_session_id: AgentSessionId,
@@ -97,7 +97,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         Ok(AgentWorkspaceSessionSnapshot { session, revision })
     }
 
-    /// 枚举持久会话并保留 store 对损坏记录的显式失败语义。
+    /// Enumerate persistent sessions and retain an explicit failure semantics for corrupted records in the store.
     async fn list_sessions(
         &self,
         cancellation: CancellationToken,
@@ -114,7 +114,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         Ok(sessions)
     }
 
-    /// 只读取固定 kind 对应的普通文件，拒绝符号链接与越出配置根的父路径。
+    /// Only ordinary files of the specified type are read. Symbolic links and paths that go beyond the configured root directory are rejected.
     async fn read_document(
         &self,
         agent_session_id: AgentSessionId,
@@ -131,7 +131,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         Ok(AgentWorkspaceDocumentSnapshot { contents, revision })
     }
 
-    /// 以受锁读取返回 provider 的诊断状态和 CAS 基线，不把坏文件伪装为缺失。
+    /// Returns the provider’s diagnostic status and CAS baseline after locking the file. Ensures that corrupted files are not misrepresented as missing.
     async fn read_provider_session(
         &self,
         agent_session_id: AgentSessionId,
@@ -143,7 +143,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         Ok(snapshot)
     }
 
-    /// 将 typed provider 值送入统一 session journal，禁止该专用端口绕开 CAS 提交路径。
+    /// The typed provider value is sent to the unified session journal. This prevents the dedicated port from using an alternative path to submit requests via CAS.
     ///
     /// @author kongweiguang
     async fn write_provider_session(
@@ -173,7 +173,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         })
     }
 
-    /// 将读取时 revision 一并交给 journal store；写入启动后不丢弃 future 以保留真实结果。
+    /// The revision value obtained during reading is also sent to the journal store. After the writing process begins, any future changes are not discarded, ensuring that the true results remain intact.
     ///
     /// @author kongweiguang
     async fn write_documents(
@@ -222,7 +222,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         self.store.write_files(agent_session_id, files).await
     }
 
-    /// 复用受管仓储在启动 CLI 前持久化脱敏 checkpoint，防止失败时业务状态无恢复基线。
+    /// The managed storage mechanism persists the masking checkpoint before starting the CLI process, ensuring that the business system has a backup plan in case of failures.
     ///
     /// @author kongweiguang
     async fn prepare_resume_checkpoint(
@@ -234,7 +234,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         self.store.prepare_resume_checkpoint(request).await
     }
 
-    /// 将原 typed 意图与 Session/Provider 一并写入既有 journal，避免重建参数覆盖第三方编辑。
+    /// The original typed intentions should be written into the existing journal, along with any session/provider-related data. This prevents changes from being overwritten by third-party modifications during the reconstruction process.
     ///
     /// @author kongweiguang
     async fn commit_resume_checkpoint(
@@ -246,7 +246,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         self.store.commit_resume_checkpoint(request).await
     }
 
-    /// 返回 marker 的 typed 投影和原始 revision，损坏状态由仓储报错而非伪装成不存在。
+    /// Return the typed projection of the marker, along with its original revision. The damage status is indicated by errors in the storage system, rather than being indicated as “non-existent”.
     ///
     /// @author kongweiguang
     async fn read_resume_checkpoint(
@@ -260,7 +260,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
         Ok(snapshot)
     }
 
-    /// 只清除调用方提供的精确 attempt/revision；运行 owner 安全判断仍由 application 负责。
+    /// Only the exact attempt/revision provided by the caller is removed; the security check performed by the owner remains the responsibility of the application.
     ///
     /// @author kongweiguang
     async fn clear_resume_checkpoint(
@@ -276,7 +276,7 @@ impl AgentWorkspaceRepository for FileAgentWorkspaceRepository {
     }
 }
 
-/// 只在 I/O 边界检查取消；提交开始后保留 future 直至写盘事务返回其真实状态。
+/// Cancel only during I/O boundary checks; after submission, it remains in the “future” state until the write transaction returns its true status.
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
         Err(AppError::cancelled(

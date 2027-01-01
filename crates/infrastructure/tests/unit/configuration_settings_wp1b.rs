@@ -1,4 +1,4 @@
-//! 文件设置格式与色盘扩展字段回归。
+//! Regression tests for the file settings format and palette extension fields.
 //! @author kongweiguang
 
 use super::*;
@@ -7,7 +7,7 @@ use kerminal_application::preferences::settings::{
     ToolRailPanelPlacement, ToolRailToolId, ToolbarItemId, ToolbarZone,
 };
 
-/// 旧文件缺省所有新字段且含未知键时，读取、校验及写回仍保留旧数据。
+/// When a legacy file lacks all new fields and contains unknown keys, reading, validation, and write-back still preserve the old data.
 #[test]
 fn legacy_toml_defaults_and_unknown_fields_survive_patch() {
     let source = "schema_version = 1\n[terminal]\ncolorScheme = \"github\"\nfutureOption = \"keep\" # 用户注释\n";
@@ -29,7 +29,7 @@ fn legacy_toml_defaults_and_unknown_fields_survive_patch() {
     );
 }
 
-/// 新字段和规则动作经过真实 TOML patch 双向读写，删除引用不能复活旧值。
+/// New fields and rule actions round-trip through real TOML patches in both directions; deleting references must not resurrect old values.
 #[test]
 fn new_fields_roundtrip_and_clear_selected_palette() {
     let mut snapshot = SettingsSnapshot::default();
@@ -72,7 +72,7 @@ fn new_fields_roundtrip_and_clear_selected_palette() {
     );
 }
 
-/// 自定义色盘数组表使用稳定 ID 合并，外部扩展键和注释不因保存丢失。
+/// Custom palette array tables merge by stable ID; external extension keys and comments must not be lost on save.
 #[test]
 fn custom_palette_array_table_preserves_unknown_fields() {
     let colors = std::iter::repeat_n("\"#102030\"", 16)
@@ -93,7 +93,7 @@ fn custom_palette_array_table_preserves_unknown_fields() {
     );
 }
 
-/// 规则和色盘可重排；扩展字段必须随 ID 走，而不是随原数组下标走。
+/// Rules and palettes may be reordered; extension fields must travel with the ID, not with the original array index.
 #[test]
 fn custom_palette_extensions_follow_reordered_ids() {
     let colors = std::iter::repeat_n("\"#102030\"", 16)
@@ -127,7 +127,7 @@ fn custom_palette_extensions_follow_reordered_ids() {
     assert_eq!(rows[1]["extra"]["owner"].as_str(), Some("first"));
 }
 
-/// 内联数组同样按 ID 合并；编辑已知字段不能覆盖同一行的扩展字段。
+/// Inline arrays also merge by ID; editing known fields must not overwrite extension fields on the same line.
 #[test]
 fn custom_palette_inline_array_preserves_unknown_fields() {
     let colors = std::iter::repeat_n("\"#102030\"", 16)
@@ -159,7 +159,7 @@ fn custom_palette_inline_array_preserves_unknown_fields() {
     assert!(!cleared.contains("futureOption"));
 }
 
-/// 内联表也遵守取消选择语义，同时保留其原有扩展字段。
+/// Inline tables also follow deselection semantics while preserving their original extension fields.
 #[test]
 fn clearing_palette_from_inline_terminal_preserves_extensions() {
     let source = "schema_version = 1\nterminal = { customColorSchemeId = \"old\", futureOption = \"keep\" }\n";
@@ -170,7 +170,7 @@ fn clearing_palette_from_inline_terminal_preserves_extensions() {
     assert!(decode_settings(&updated).is_ok());
 }
 
-/// 工具栏五区映射、顶部面板高度、Top 停靠与外部插件工具经 patch 无损往返，并清理遗留 `toolRail.bottom` 且保留注释与未知键。
+/// Toolbar five-zone mapping, top-panel height, Top docking, and external plugin tools round-trip losslessly through patches, while stale `toolRail.bottom` is cleaned up and comments plus unknown keys are preserved.
 ///
 /// @author kongweiguang
 #[test]

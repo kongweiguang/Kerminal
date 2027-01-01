@@ -1,4 +1,4 @@
-//! SSH 认证后只读 shell 方言探测：用随机 nonce 标记在有限预算与缓冲上限内识别远端 shell。
+//! Read-only shell dialect probing after SSH authentication: identifies the remote shell with a random nonce marker within a bounded budget and buffer limit.
 //!
 //! @author kongweiguang
 
@@ -19,13 +19,13 @@ const POSIX_SHELL_PROBE_TIMEOUT: Duration = Duration::from_secs(4);
 const FALLBACK_SHELL_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const SHELL_PROBE_CLOSE_TIMEOUT: Duration = Duration::from_millis(100);
 
-/// 探测确认的远端 shell 类型与命令编码方言。
+/// Remote shell type and command-encoding dialect confirmed by probing.
 pub(super) struct DetectedShell {
     pub(super) kind: RemoteShellKind,
     pub(super) dialect: RemoteShellDialect,
 }
 
-/// shell 探测结果：失败只保留静态分类原因，不把远端 stdout/stderr 混入日志或错误。
+/// Shell probe result: failures keep only a static classification reason and never mix remote stdout/stderr into logs or errors.
 pub(super) enum ShellProbeOutcome {
     Detected(DetectedShell),
     Unrecognized(&'static str),
@@ -41,7 +41,7 @@ enum ShellProbeCommandOutcome {
 }
 
 impl ShellProbeCommandOutcome {
-    /// 只暴露静态失败分类用于诊断日志，不记录远端 stdout/stderr 文本。
+    /// Exposes only the static failure classification for diagnostic logs, never recording remote stdout/stderr text.
     ///
     /// @author kongweiguang
     const fn failure_reason(&self) -> &'static str {
@@ -56,10 +56,10 @@ impl ShellProbeCommandOutcome {
     }
 }
 
-/// 认证后仅执行常量只读探针；连接内缓存结果供安全参数编码和 shell bootstrap 使用。
+/// Runs only constant read-only probes after authentication; the result is cached per connection for safe argument encoding and shell bootstrap.
 ///
-/// POSIX 探测给予更宽松的公网预算，避免慢链路或重连抖动下过早超时降级为无集成 shell；
-/// 输出在 16 KiB 有界上限内允许启动脚本杂讯，仅接受独立行上的随机 nonce 标记。
+/// POSIX probing gets a more generous public-network budget to avoid premature timeout downgrades to a non-integrated shell on slow links or reconnect jitter;
+/// output is bounded to 16 KiB, tolerating startup-script noise, and only a random nonce marker on its own line is accepted.
 ///
 /// @author kongweiguang
 pub(super) async fn probe_remote_shell(
@@ -166,10 +166,10 @@ pub(super) async fn probe_remote_shell(
     }
 }
 
-/// 打开临时 exec channel 并在单一 deadline 下限制响应大小，探测失败不妨碍普通 shell 登录。
+/// Opens a temporary exec channel and bounds the response size under a single deadline; probe failure does not block normal shell login.
 ///
-/// 收到 Success、ExitStatus 与 EOF 后即满足“不再有后续输出且进程已退出”的语义，主动收尾
-/// 关闭通道，不因远端或代理滞后发送 Close 而把已完成的探测误判为超时。
+/// Once Success, ExitStatus, and EOF are received, the "no more output and the process has exited" semantics are satisfied, so the channel is
+/// closed proactively; a lagging remote or proxy Close must not misclassify a completed probe as a timeout.
 ///
 /// @author kongweiguang
 async fn run_shell_probe_command(
@@ -287,7 +287,7 @@ async fn run_shell_probe_command(
     Ok(ShellProbeCommandOutcome::Output(output))
 }
 
-/// 在探测 deadline 仍有余量时显式关闭临时 channel，避免留下独立 exec 请求。
+/// Explicitly closes the temporary channel while the probe deadline still has headroom, avoiding orphaned exec requests.
 async fn close_probe_channel(channel: &mut russh::Channel<Msg>, deadline: tokio::time::Instant) {
     let close_deadline = (tokio::time::Instant::now() + SHELL_PROBE_CLOSE_TIMEOUT).min(deadline);
     if tokio::time::Instant::now() < close_deadline {
@@ -295,7 +295,7 @@ async fn close_probe_channel(channel: &mut russh::Channel<Msg>, deadline: tokio:
     }
 }
 
-/// 只接受完整 stdout 行与随机 nonce 完全相等的标记，忽略 shell 启动脚本的其它输出。
+/// Accepts only markers exactly equal to the random nonce on a complete stdout line; other shell startup-script output is ignored.
 fn output_has_exact_marker(output: &[u8], marker: &str) -> bool {
     output.split(|byte| *byte == b'\n').any(|line| {
         let line = line.strip_suffix(b"\r").unwrap_or(line);

@@ -1,4 +1,4 @@
-//! 远端建议 adapter 的公开行为回归测试。
+//! It is recommended to perform regression testing on the public behavior of the remote suggestion adapter.
 //!
 //! @author kongweiguang
 
@@ -38,12 +38,12 @@ use kerminal_infrastructure::commands::suggestion_sources::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 将 ASCII 主机 ID 构造错误集中在测试夹具，避免测试对非法上下文容错。
+/// Ensure that any errors in constructing the ASCII host ID are limited to the testing fixtures, thereby avoiding any tolerance for illegal contexts during testing.
 fn test_host_id() -> HostId {
     HostId::parse("host-test").expect("test host id is valid")
 }
 
-/// 为远端路径测试装配只读内存 listing，计数用于验证关闭策略不会发起 I/O。
+/// A read-only memory listing is used for testing the remote path. The count serves to verify that the shutdown policy does not trigger any I/O operations.
 fn provider(
     runtime_available: bool,
     list_calls: Arc<AtomicUsize>,
@@ -63,7 +63,7 @@ fn provider(
     )
 }
 
-/// 为连接边界测试设置可信 shell 元数据与可取消行为，仍只使用内存 lease。
+/// To set up trusted shell metadata and cancelable behaviors for boundary testing, only memory leases are still used.
 fn provider_with_shell(
     runtime_available: bool,
     list_calls: Arc<AtomicUsize>,
@@ -87,7 +87,7 @@ fn provider_with_shell(
     )
 }
 
-/// 按需记录请求目录，使路径解析回归能核对 SFTP 目标而不仅是候选数量。
+/// Record the request directory as needed, so that path resolution can be verified against the SFTP target, rather than just the number of candidates.
 fn provider_with_shell_and_listings(
     runtime_available: bool,
     list_calls: Arc<AtomicUsize>,
@@ -143,7 +143,7 @@ fn provider_with_shell_and_listings(
     )
 }
 
-/// 构造绑定 SSH session、明确 provider 和 Unicode 光标位置的建议请求。
+/// Requests for configuring SSH sessions, specifying providers, and setting Unicode cursor positions.
 fn request(input: &str, providers: Vec<SuggestionProviderKind>) -> CommandSuggestionRequest {
     CommandSuggestionRequest {
         input: input.to_owned(),
@@ -163,7 +163,7 @@ fn request(input: &str, providers: Vec<SuggestionProviderKind>) -> CommandSugges
     }
 }
 
-/// 文件 mock 仅支持 remote 单层目录读取，其它操作明确失败以防测试掩盖错误路径。
+/// The mock file only supports reading from a single remote directory. Other operations will fail to prevent any potential errors from being masked during testing.
 struct FakeRemoteFiles {
     list_calls: Arc<AtomicUsize>,
     started: Option<Arc<tokio::sync::Notify>>,
@@ -174,12 +174,12 @@ struct FakeRemoteFiles {
 
 #[async_trait]
 impl FileAccessProvider for FakeRemoteFiles {
-    /// 只匹配远端 endpoint，保持与生产 SFTP provider 相同的文件边界。
+    /// It only matches remote endpoints. The file boundaries remain the same as those used by the production SFTP provider.
     fn supports(&self, endpoint: &FileEndpoint) -> bool {
         matches!(endpoint, FileEndpoint::Remote { .. })
     }
 
-    /// 返回有限夹具目录项，或在取消用例中等待 token 后记录收尾，不访问网络和磁盘。
+    /// Return the items in the limited fixture directory, or wait for the token in the cancel use case before performing the cleanup. No network or disk access is required.
     async fn list_directory(
         &self,
         cancellation: CancellationToken,
@@ -232,7 +232,7 @@ impl FileAccessProvider for FakeRemoteFiles {
         })
     }
 
-    /// 预览不属于 suggestion adapter 的职责，测试 mock 明确拒绝调用。
+    /// Previewing is not within the responsibilities of the suggestion adapter. The test mock explicitly refuses any such calls.
     async fn preview_file(
         &self,
         _cancellation: CancellationToken,
@@ -242,7 +242,7 @@ impl FileAccessProvider for FakeRemoteFiles {
         Err(AppError::unsupported("测试不支持预览"))
     }
 
-    /// 文本读取不属于 suggestion adapter 的职责，测试 mock 明确拒绝调用。
+    /// Text reading is not within the scope of the suggestion adapter’s responsibilities. The test mock explicitly refuses to trigger any such operations.
     async fn read_text_file(
         &self,
         _cancellation: CancellationToken,
@@ -252,7 +252,7 @@ impl FileAccessProvider for FakeRemoteFiles {
         Err(AppError::unsupported("测试不支持文本读取"))
     }
 
-    /// 写入不属于 suggestion adapter 的职责，测试 mock 明确拒绝调用。
+    /// This action is not within the scope of the suggestion adapter’s responsibilities. The test mock explicitly refuses to allow such calls to be made.
     async fn write_text_file(
         &self,
         _cancellation: CancellationToken,
@@ -261,7 +261,7 @@ impl FileAccessProvider for FakeRemoteFiles {
         Err(AppError::unsupported("测试不支持文本写入"))
     }
 
-    /// 建目录不属于 suggestion adapter 的职责，测试 mock 明确拒绝调用。
+    /// Creating directories is not within the responsibilities of the suggestion adapter. The test mock explicitly refuses to call this functionality.
     async fn create_directory(
         &self,
         _cancellation: CancellationToken,
@@ -270,7 +270,7 @@ impl FileAccessProvider for FakeRemoteFiles {
         Err(AppError::unsupported("测试不支持目录创建"))
     }
 
-    /// 重命名不属于 suggestion adapter 的职责，测试 mock 明确拒绝调用。
+    /// Renaming of such items is not within the scope of the Suggestion Adapter’s responsibilities. The test mock explicitly refuses any attempts to invoke such operations.
     async fn rename(
         &self,
         _cancellation: CancellationToken,
@@ -280,7 +280,7 @@ impl FileAccessProvider for FakeRemoteFiles {
         Err(AppError::unsupported("测试不支持重命名"))
     }
 
-    /// chmod 不属于 suggestion adapter 的职责，测试 mock 明确拒绝调用。
+    /// The chmod command is not within the scope of the suggestion adapter’s responsibilities. The test mock explicitly refuses to call this command at all.
     async fn chmod(
         &self,
         _cancellation: CancellationToken,
@@ -290,7 +290,7 @@ impl FileAccessProvider for FakeRemoteFiles {
         Err(AppError::unsupported("测试不支持权限修改"))
     }
 
-    /// 删除不属于 suggestion adapter 的职责，测试 mock 明确拒绝调用。
+    /// Deleting elements that do not fall within the scope of the suggestion adapter’s responsibilities should be avoided. The test mock clearly refuses to trigger any such calls.
     async fn delete(
         &self,
         _cancellation: CancellationToken,
@@ -301,12 +301,12 @@ impl FileAccessProvider for FakeRemoteFiles {
     }
 }
 
-/// 不保留书签数据；文件 service 在这些只读 suggestion 测试中不会访问此仓储。
+/// No bookmark data is retained; the file service does not access this repository during these read-only tests.
 struct FakeBookmarks;
 
 #[async_trait]
 impl FileBookmarkRepository for FakeBookmarks {
-    /// 未使用的 bookmark 查询明确返回空列表。
+    /// For bookmarks that are not in use, the query returns an empty list.
     async fn list(
         &self,
         _cancellation: CancellationToken,
@@ -315,7 +315,7 @@ impl FileBookmarkRepository for FakeBookmarks {
         Ok(Vec::new())
     }
 
-    /// 未使用的 bookmark 修改明确拒绝。
+    /// It is strictly prohibited to modify unused bookmarks.
     async fn set(
         &self,
         _cancellation: CancellationToken,
@@ -326,7 +326,7 @@ impl FileBookmarkRepository for FakeBookmarks {
     }
 }
 
-/// 连接夹具只记录固定 exec 请求、取消和资源释放，不启动进程或访问真实主机。
+/// The connection fixture only records the fixing of exec requests, cancellations, and resource releases. It does not start processes or access the actual host.
 struct FakeRemoteState {
     exec_calls: Arc<AtomicUsize>,
     exec_requests: std::sync::Mutex<Vec<kerminal_application::connections::ExecRequest>>,
@@ -346,7 +346,7 @@ struct FakeRemoteConnections {
 
 #[async_trait]
 impl RemoteConnectionService for FakeRemoteConnections {
-    /// 为明确 SSH HostId 创建独立 lease，连接次数可验证策略和目标边界。
+    /// By creating a separate lease for SSH HostId, the number of connections can be verified against policies and boundaries.
     async fn connect(
         &self,
         host_id: HostId,
@@ -376,27 +376,27 @@ struct FakeRemoteHandle {
 
 #[async_trait]
 impl RemoteConnectionHandle for FakeRemoteHandle {
-    /// 返回 lease 创建时绑定的稳定 HostId。
+    /// Returns the stable HostId that was used during the creation of the lease.
     fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// 测试连接只开放 SSH 能力。
+    /// The testing connection only supports SSH communication.
     fn capabilities(&self) -> ConnectionCapabilities {
         ConnectionCapabilities::for_protocol(RemoteProtocol::Ssh)
     }
 
-    /// 返回测试显式配置的可信命令方言。
+    /// Returns the trusted command dialects configured in the test.
     fn shell_dialect(&self) -> RemoteShellDialect {
         self.state.shell_dialect
     }
 
-    /// 返回测试显式配置的已认证 shell kind。
+    /// Returns the explicitly configured authenticated shell type.
     fn shell_kind(&self) -> RemoteShellKind {
         self.state.shell_kind
     }
 
-    /// 该 fake 不打开交互 terminal。
+    /// This fake version does not support interactive terminals at all.
     async fn open_terminal(
         &self,
         _request: TerminalOpenRequest,
@@ -405,7 +405,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试未配置 terminal"))
     }
 
-    /// 仅回放固定 argv 对应的 PATH/Git 输出，并可验证请求取消确实传到 SSH adapter。
+    /// Only the PATH/Git output corresponding to the fixed argv is played back, and it can be verified that the cancel request has indeed been sent to the SSH adapter.
     async fn exec_stream(
         &self,
         request: kerminal_application::connections::ExecRequest,
@@ -454,7 +454,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         })))
     }
 
-    /// suggestion adapter 不执行原始 shell 文本。
+    /// The suggestion adapter does not execute the original shell commands.
     async fn exec_shell(
         &self,
         _request: ShellScriptRequest,
@@ -463,7 +463,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试不接受原始 shell"))
     }
 
-    /// suggestion 路径通过 FileService，不在该 command lease 上建立 SFTP。
+    /// The suggestion specifies that the path should be handled through FileService. No SFTP connection will be established using this command.
     async fn open_sftp(
         &self,
         _request: OpenSftpRequest,
@@ -472,7 +472,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试未配置 SFTP"))
     }
 
-    /// suggestion adapter 不创建 TCP tunnel。
+    /// The suggestion adapter does not create any TCP tunnels.
     async fn open_tunnel(
         &self,
         _request: TunnelRequest,
@@ -481,7 +481,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试未配置 tunnel"))
     }
 
-    /// suggestion adapter 不请求远端 listener。
+    /// The suggestion adapter does not send any requests to the remote listener.
     async fn request_remote_forward(
         &self,
         _request: RemoteForwardRequest,
@@ -490,7 +490,7 @@ impl RemoteConnectionHandle for FakeRemoteHandle {
         Err(AppError::unsupported("测试未配置 remote forward"))
     }
 
-    /// 重复关闭只统计一次，验证同一 lease 经清理槽和调用方结束时的幂等性。
+    /// Repeated closures are only counted once to verify the idempotence of the same lease after it has been cleaned up by the cleaner and ended by the caller.
     async fn close_until(&self, _deadline: tokio::time::Instant, _reason: &str) -> AppResult<()> {
         if !self.closed.swap(true, Ordering::AcqRel) {
             self.state.lease_close_calls.fetch_add(1, Ordering::SeqCst);
@@ -503,12 +503,12 @@ struct FakeSuggestionInput;
 
 #[async_trait]
 impl RemoteCommandInput for FakeSuggestionInput {
-    /// suggestion 查询不会写入 stdin。
+    /// Suggestions will not be written to stdin during the query process.
     async fn write_stdin(&self, _bytes: Vec<u8>) -> AppResult<()> {
         Err(AppError::unsupported("测试不写入 stdin"))
     }
 
-    /// suggestion 查询不半关闭 stdin。
+    /// The suggestion query does not close the stdin stream.
     async fn close_stdin(&self) -> AppResult<()> {
         Ok(())
     }
@@ -521,24 +521,24 @@ struct FakeSuggestionStream {
 
 #[async_trait]
 impl RemoteCommandStream for FakeSuggestionStream {
-    /// 按顺序回放固定 exec 输出，EOF 与成功退出状态可重复验证。
+    /// Replay the fixed exec output in order. It’s possible to verify both EOF and successful exit conditions repeatedly.
     async fn next_event(&mut self) -> AppResult<Option<CommandEvent>> {
         Ok(self.events.pop_front())
     }
 
-    /// 测试 stream 不使用 stdin，但保留完整 application stream 契约。
+    /// The test stream does not use stdin, but retains the complete application stream contract.
     fn input_handle(&self) -> CommandInputHandle {
         CommandInputHandle::new(Arc::new(FakeSuggestionInput))
     }
 
-    /// 记录显式 channel 清理，确保输出消费结束后总会调用 close。
+    /// Record the explicit cleanup of channels, ensuring that the `close` method is always called after the output consumption is completed.
     async fn close_until(&mut self, _deadline: tokio::time::Instant) -> AppResult<()> {
         self.close_calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 }
 
-/// 运行态门禁关闭时不访问目录；恢复可写后才访问已绑定 SSH 的一层目录。
+/// When the gate is turned off in the running state, the directory will not be accessed. Only after the write permission is restored can the first-level directory bound to the SSH connection be accessed.
 #[tokio::test]
 async fn runtime_gate_is_checked_before_remote_io() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -572,7 +572,7 @@ async fn runtime_gate_is_checked_before_remote_io() {
     assert_eq!(candidate.replacement_range.end, 4);
 }
 
-/// 可信编辑快照提供的 Shell 身份允许只追加转义后的远端空格路径。
+/// The Shell identity provided by the trusted editing snapshot allows only the escaped remote space path to be added.
 #[tokio::test]
 async fn remote_path_uses_snapshot_shell_to_preserve_quoted_names() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -591,7 +591,7 @@ async fn remote_path_uses_snapshot_shell_to_preserve_quoted_names() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// PowerShell 盘符、相对路径和含空格路径都须访问实际父目录并保留用户已输入的文本。
+/// In PowerShell, both absolute paths and relative paths that contain spaces must reference the actual parent directory. The text entered by the user should also be preserved during the path manipulation process.
 #[tokio::test]
 async fn remote_powershell_windows_paths_preserve_typed_prefix() {
     let listed_paths = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -645,7 +645,7 @@ async fn remote_powershell_windows_paths_preserve_typed_prefix() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// POSIX Shell 的反斜杠可能是普通目录名字符，不能被 Windows 路径转换当作分隔符。
+/// The backslash in the POSIX shell may be a character representing a normal directory name, and therefore cannot be used as a separator in Windows path formatting.
 #[tokio::test]
 async fn remote_posix_path_keeps_literal_backslash_in_directory() {
     let listed_paths = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -679,7 +679,7 @@ async fn remote_posix_path_keeps_literal_backslash_in_directory() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// POSIX 的盘符样目录只是普通相对路径，不能被当成 Windows 的 SFTP 根目录。
+/// The POSIX directory structure is a regular relative path, and therefore cannot be used as the SFTP root directory in Windows.
 #[tokio::test]
 async fn remote_posix_drive_like_path_is_relative_to_cwd() {
     let listed_paths = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -708,7 +708,7 @@ async fn remote_posix_drive_like_path_is_relative_to_cwd() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 仅有盘符输入不能证明 Windows；未知 cwd 或 Linux PowerShell 的 PSDrive 都不猜测。
+/// Just having a drive letter available doesn’t necessarily mean there’s Windows operating system present. Neither does knowing the value of `cwd` nor being aware of PSDrive in Linux PowerShell indicate that Windows is indeed installed.
 #[tokio::test]
 async fn remote_powershell_unconfirmed_drive_paths_do_not_probe() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -746,7 +746,7 @@ async fn remote_powershell_unconfirmed_drive_paths_do_not_probe() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 未知 cwd 不影响可独立解析的 POSIX 绝对路径，避免因保守处理丢失有效补全。
+/// The unknown CWD does not affect the ability to parse POSIX absolute paths independently. This avoids losing valuable completions due to overly conservative handling.
 #[tokio::test]
 async fn remote_powershell_posix_absolute_path_works_without_cwd() {
     let listed_paths = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -776,7 +776,7 @@ async fn remote_powershell_posix_absolute_path_works_without_cwd() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 无法从快照确定的盘符相对路径和网络路径不发起目录查询，避免补全错误位置。
+/// Unable to initiate directory queries for disk letter relative paths and network paths determined from snapshots, to avoid completing incorrect locations.
 #[tokio::test]
 async fn remote_powershell_ambiguous_windows_paths_do_not_probe() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -804,7 +804,7 @@ async fn remote_powershell_ambiguous_windows_paths_do_not_probe() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 恢复态门禁关闭时路径、PATH 命令和 Git 三类远端来源都不触发 I/O。
+/// In the restored state, when the gate is closed, neither path, PATH commands, nor Git from remote sources trigger any I/O operations.
 #[tokio::test]
 async fn runtime_gate_blocks_all_remote_sources_before_io() {
     let list_calls = Arc::new(AtomicUsize::new(0));
@@ -828,7 +828,7 @@ async fn runtime_gate_blocks_all_remote_sources_before_io() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 缺 session/generation 或超长输入的请求不绑定终端，也不触发无界解析。
+/// Requests that lack a valid session identifier or whose length exceeds the allowed limit will not be bound to any specific terminal device. Therefore, such requests will not trigger unbounded parsing.
 #[tokio::test]
 async fn remote_suggestions_require_bounded_explicit_context() {
     let list_calls = Arc::new(AtomicUsize::new(0));
@@ -865,7 +865,7 @@ async fn remote_suggestions_require_bounded_explicit_context() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// Git status 子命令和常用参数来自有限本地词表，不触发远端命令执行。
+/// The `git status` subcommand and its commonly used parameters rely on the local vocabulary defined locally. Therefore, they do not trigger any remote command execution.
 #[tokio::test]
 async fn git_status_suggestions_are_static_and_context_bound() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -891,7 +891,7 @@ async fn git_status_suggestions_are_static_and_context_bound() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 命令补全只探测结构化 PATH argv，并从一层目录的可执行属性读取名称。
+/// Command completion only examines the structured PATH and argv variables, and retrieves file names based on the executable properties of the current directory.
 #[tokio::test]
 async fn remote_command_suggestions_use_executable_path_entries() {
     let list_calls = Arc::new(AtomicUsize::new(0));
@@ -915,7 +915,7 @@ async fn remote_command_suggestions_use_executable_path_entries() {
     assert_eq!(exec_requests[0].args, ["PATH"]);
 }
 
-/// PowerShell 的 PATH 表格按环境变量名解析，Windows drive 路径映射为 SFTP POSIX 路径。
+/// The PATH table in PowerShell is organized based on environment variable names. Windows drive paths are mapped to SFTP POSIX paths.
 #[tokio::test]
 async fn remote_command_suggestions_support_powershell_windows_paths() {
     let list_calls = Arc::new(AtomicUsize::new(0));
@@ -950,7 +950,7 @@ async fn remote_command_suggestions_support_powershell_windows_paths() {
     );
 }
 
-/// Git refs 通过固定只读 for-each-ref 参数查询，并将候选绑定到 session generation。
+/// Git refs retrieves data using the fixed-read-only for-each-ref parameter, and then binds the results to the session generation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -988,7 +988,7 @@ async fn git_reference_suggestions_use_fixed_read_only_query() {
     );
 }
 
-/// 输入中的 shell 名称不能覆盖 lease 的可信探测结果，未知实现不执行命令补全。
+/// The shell name entered cannot override the trusted detection results of the “lease” module. For unknown implementations, command completion will not be performed.
 #[tokio::test]
 async fn unknown_remote_shell_is_not_guessed_from_request_metadata() {
     let list_calls = Arc::new(AtomicUsize::new(0));
@@ -1013,7 +1013,7 @@ async fn unknown_remote_shell_is_not_guessed_from_request_metadata() {
     assert_eq!(command_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 已知 SSH 方言仍允许本地 Git 词表；可信类型未知时不得为静态候选打开连接。
+/// It is known that SSH dialects still allow access to local Git tables. However, when the credibility of these methods is unknown, it is not recommended to establish connections with static candidates.
 #[tokio::test]
 async fn static_git_suggestions_do_not_probe_unknown_shell() {
     let (service, _, command_calls, connect_calls, _) = provider_with_shell(
@@ -1035,7 +1035,7 @@ async fn static_git_suggestions_do_not_probe_unknown_shell() {
     assert_eq!(command_calls.load(Ordering::SeqCst), 0);
 }
 
-/// Git refs 依赖真实 cwd，缺失或相对目录时不连接并避免查询 SSH 默认目录。
+/// The Git refs depend on the actual current working directory. If the directory is missing or relative, it will not be connected to the system, thereby avoiding the need to query the default SSH directory.
 #[tokio::test]
 async fn git_references_do_not_probe_without_an_absolute_cwd() {
     let (service, _, command_calls, connect_calls, _) =
@@ -1055,7 +1055,7 @@ async fn git_references_do_not_probe_without_an_absolute_cwd() {
     assert_eq!(command_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 取消在任何远端 probe 前返回明确错误，不将取消转成空结果。
+/// Cancel returns a clear error before any remote probe is performed, and the cancel operation is not converted into an empty result.
 #[tokio::test]
 async fn cancellation_is_not_reported_as_successful_empty_result() {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -1070,7 +1070,7 @@ async fn cancellation_is_not_reported_as_successful_empty_result() {
     assert_eq!(connect_calls.load(Ordering::SeqCst), 0);
 }
 
-/// 在 SFTP listing 途中取消时确认 child token 被转发且 adapter 在有界收尾内退出。
+/// When canceling during the SFTP listing process, confirm that the child token is forwarded and the adapter exits within the bounded cleanup process.
 #[tokio::test]
 async fn cancellation_reaches_in_flight_remote_file_operation() {
     let list_calls = Arc::new(AtomicUsize::new(0));
@@ -1135,7 +1135,7 @@ async fn cancellation_reaches_in_flight_remote_file_operation() {
     assert_eq!(exec_calls.load(Ordering::SeqCst), 0);
 }
 
-/// exec 建立期间取消会传递到 SSH 任务，并在 lease 仍由 provider 持有时完成关闭。
+/// Canceling during the establishment process will be transmitted to the SSH task, and the closure will be completed while the lease is still held by the provider.
 #[tokio::test]
 async fn cancellation_joins_and_closes_in_flight_ssh_exec() {
     let (service, _, exec_calls, connect_calls, state) = provider_with_shell(
@@ -1172,7 +1172,7 @@ async fn cancellation_joins_and_closes_in_flight_ssh_exec() {
     assert_eq!(state.lease_close_calls.load(Ordering::SeqCst), 1);
 }
 
-/// 命令缓存命中后连续按键不得再次新建 SSH 连接，彻底消除每次敲字触发的连接风暴。
+/// After the command cache is hit, continuous pressing of keys will not allow the creation of new SSH connections. This effectively eliminates the connection overload that occurs with each keystroke.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1218,7 +1218,7 @@ async fn remote_command_cache_hit_skips_ssh_connect() {
     assert_eq!(list_calls.load(Ordering::SeqCst), 1);
 }
 
-/// Git 引用缓存命中后连续按键不得再次新建 SSH 连接。
+/// After the Git reference cache is updated, continuous pressing of keys will prevent the creation of new SSH connections.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1256,7 +1256,7 @@ async fn git_reference_cache_hit_skips_ssh_connect() {
     assert_eq!(command_calls.load(Ordering::SeqCst), 1);
 }
 
-/// 终端连续 `cd` 切换目录后，PATH 可执行命令缓存不得因 cwd 变化失效并反复重建 SSH 连接。
+/// After the terminal continuously changes the directory `cd` times, the PATH executable command cache should not be refreshed due to changes in the current directory. Instead, the SSH connection should be re-established automatically.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1300,7 +1300,7 @@ async fn changing_cwd_via_cd_does_not_invalidate_remote_command_cache() {
     );
 }
 
-/// 未知远端 shell 首次探测后缓存结果，后续按键不再重复建连探测。
+/// Results cached after the first detection by the unknown remote shell. Subsequent attempts to connect will not result in duplicate detections.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1350,7 +1350,7 @@ impl RemoteConnectionService for FailingRemoteConnections {
     }
 }
 
-/// 主机建连失败后进入主机级冷却窗口，后续按键立即降级，不再继续撞击故障或限流服务器。
+/// If the connection to the host fails, the system will enter the host-level cooling mode. Any further attempts to interact with the server will be terminated immediately, and the system will no longer attempt to connect to any faulty or overloaded servers.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1387,7 +1387,7 @@ async fn host_failure_backoff_suppresses_repeated_ssh_connects() {
     );
     assert_eq!(connect_calls.load(Ordering::SeqCst), 1);
 
-    // 紧接着敲命令、Git 和路径，均应受主机级冷却保护而零建连。
+    // Additionally, commands, Git commands, and paths should all be protected by host-level cooling measures to ensure no connections are established.
     let _ = service
         .suggest(
             request("vi", vec![SuggestionProviderKind::RemoteCommand]),
@@ -1541,7 +1541,7 @@ impl RemoteConnectionHandle for MixedPathRemoteHandle {
     }
 }
 
-/// Linux PATH 中夹带不存在目录时应跳过该目录并缓存其余目录的可执行命令，不能整批失败后反复重连。
+/// When a directory that does not exist in the Linux PATH is encountered, it should be skipped, and the executable commands of the remaining directories should be cached. It is not allowed to repeatedly reconnect after a batch of failures occur.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1622,10 +1622,11 @@ impl RemoteConnectionService for CountingRemoteConnections {
     }
 }
 
-/// 真实 SSH 主机只读端到端验收（手动通过环境变量触发）：
-/// 验证 OS TCP Keepalive + 单 lease SFTP PATH 扫描 + 缓存零重连 + 监控租约池复用。
+/// Reconnect the real SSH host for end-to-end acceptance (triggered manually through environment
+/// variables): Verify OS TCP Keepalive, single lease SFTP PATH scanning, cached zero reconnects,
+/// and monitoring of lease pool reuse.
 ///
-/// 运行方式：
+/// Operation mode:
 /// `KERMINAL_LIVE_CONFIG_ROOT=<isolated_copy> KERMINAL_LIVE_HOST_ID=<host_id> cargo test -p kerminal-infrastructure --test remote_command_suggestions live_ssh_host_suggestions_and_monitor_avoid_connection_storm -- --ignored --nocapture`
 ///
 /// @author kongweiguang
@@ -1723,7 +1724,7 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
             context_key: Some("live-session:prompt:1".to_owned()),
         };
 
-    // 1. 首次冷启动命令建议：单次 SSH 建连入池并扫描 PATH 目录。
+    // 1. Recommended command for the first cold start: Perform a single SSH connection to the pool and scan the PATH directory.
     let first = suggestions
         .suggest(
             make_live_request("sh", "/", vec![SuggestionProviderKind::RemoteCommand]),
@@ -1751,8 +1752,9 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
         "冷启动扫描整个 PATH 只能消耗 1 次底层 SSH 建连"
     );
 
-    // 2. 模拟连续 5 次 cd 切换目录：同时触发 RemoteCommand、RemotePath 与右栏 SFTP Follow-CWD 列表，
-    // 全部复用同一条池化连接，严格保持 1 次底层 SSH TCP+SSH 建连。
+    // 2. Simulate 5 consecutive CD directory switches: Simultaneously trigger RemoteCommand,
+    // RemotePath, and the right rail SFTP Follow-CWD list. All use the same pooled connection,
+    // ensuring that only one SSH TCP+SSH connection is established at the underlying level.
     for (dir, prefix) in [
         ("/", "ls"),
         ("/tmp", "ca"),
@@ -1799,7 +1801,7 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
         "连续 5 次 cd + 命令补全 + 路径补全 + SFTP Follow-CWD 必须严格保持 1 次底层 SSH 建连"
     );
 
-    // 3. 真实服务器监控或只读命令采样：继续复用同一条池化连接，保持 0 新增底层 SSH 建连。
+    // 3. Real-time server monitoring or read-only command sampling: Continues to use the same pool-based connection, ensuring that no new SSH connections are established at all.
     let executor: Arc<dyn OperationsCommandExecutor> = Arc::new(
         StructuredOperationsCommandExecutor::new(pooled_connections.clone()),
     );
@@ -1835,7 +1837,7 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
             );
         }
         Err(error) => {
-            // macOS 等非 Linux 主机不支持 /proc 监控，记录并确认未触发额外建连风暴。
+            // Hosts that do not run on Linux operating systems, such as macOS, do not support /proc monitoring. It has been confirmed that no additional connection storms occurred.
             println!(
                 "[live] monitor skipped on non-Linux host ({}) total_connects={}",
                 error.public_code().as_str(),
@@ -1849,7 +1851,7 @@ async fn live_ssh_host_suggestions_and_monitor_avoid_connection_storm() {
         "全部辅助能力共享同一按主机复用池，总底层 SSH 建连次数必须仍为 1"
     );
 
-    // 4. 清理全部后台租约与连接池并校验干净退出且零泄漏。
+    // 4. Clean up all background leases and connection pools. Ensure that the system exits cleanly, with zero leaks.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     let (collector_res, suggestions_res, pool_res, backend_res) = tokio::join!(
         collector.shutdown_until(deadline),

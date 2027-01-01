@@ -1,4 +1,4 @@
-//! 固定用户配置目录的安全解析与操作系统打开器。
+//! Safe resolution of the fixed user configuration directory and its operating-system opener.
 //!
 //! @author kongweiguang
 
@@ -16,14 +16,14 @@ use kerminal_application::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 只持有 desktop composition 已解析的数据根，不接受 UI 提供的路径。
+/// Holds only the data root already resolved by the desktop composition root; never accepts paths supplied by the UI.
 #[derive(Clone, Debug)]
 pub struct SystemConfigurationDirectoryOpener {
     config_root: PathBuf,
 }
 
 impl SystemConfigurationDirectoryOpener {
-    /// 将固定配置根注入平台适配器，使目录解析不依赖当前工作目录或用户环境变量。
+    /// Injects the fixed configuration root into the platform adapter so directory resolution does not depend on the current working directory or user environment variables.
     pub fn new(config_root: impl Into<PathBuf>) -> Self {
         Self {
             config_root: config_root.into(),
@@ -33,7 +33,7 @@ impl SystemConfigurationDirectoryOpener {
 
 #[async_trait]
 impl ConfigurationDirectoryPort for SystemConfigurationDirectoryOpener {
-    /// 目录创建与规范化放入阻塞池，启动器进程由 Tokio 回收且只在启动前响应取消。
+    /// Directory creation and canonicalization run on the blocking pool; the short-lived opener process is reaped by Tokio and cancellation is only honored before it starts.
     async fn request_open(
         &self,
         kind: ConfigurationDirectoryKind,
@@ -62,7 +62,7 @@ impl ConfigurationDirectoryPort for SystemConfigurationDirectoryOpener {
         spawn_directory_opener(&directory).await
     }
 
-    /// 校验单段录制文件名位于固定 `logs/sessions` 目录后，调用系统文件管理器定位该文件。
+    /// Validates that a single-segment recording file name stays inside the fixed `logs/sessions` directory, then asks the system file manager to reveal that file.
     ///
     /// @author kongweiguang
     async fn request_reveal_session_log(
@@ -94,7 +94,7 @@ impl ConfigurationDirectoryPort for SystemConfigurationDirectoryOpener {
     }
 }
 
-/// 只将受限配置目录身份映射到数据根或固定子目录，并拒绝逃逸或根目录别名。
+/// Maps restricted configuration-directory identities only to the data root or fixed subdirectories, rejecting escapes and root-directory aliases.
 ///
 /// @author kongweiguang
 fn resolve_configuration_directory(
@@ -105,7 +105,7 @@ fn resolve_configuration_directory(
         AppError::infrastructure_with_source("无法访问 Kerminal 配置目录", source)
     })?;
     if kind == ConfigurationDirectoryKind::Root {
-        // Root 只负责打开已经存在的数据目录；与首次创建的子目录分支隔离，避免竞态重建用户根目录。
+        // Root only opens the already-existing data directory; it is isolated from the first-time subdirectory creation branch to avoid a race that would recreate the user root.
         let metadata = fs::symlink_metadata(&canonical_root).map_err(|source| {
             AppError::infrastructure_with_source("无法检查 Kerminal 配置目录", source)
         })?;
@@ -203,7 +203,7 @@ fn resolve_configuration_directory(
     Ok(canonical_directory)
 }
 
-/// 严格校验单段文件名与非符号链接常规文件，防止任意路径逃逸出 `logs/sessions`。
+/// Strictly validates a single-segment file name and a non-symlink regular file, preventing arbitrary path escape out of `logs/sessions`.
 ///
 /// @author kongweiguang
 fn resolve_session_log_file(config_root: &Path, file_name: &str) -> AppResult<PathBuf> {
@@ -236,13 +236,13 @@ fn resolve_session_log_file(config_root: &Path, file_name: &str) -> AppResult<Pa
     Ok(canonical)
 }
 
-/// 使用系统默认文件管理器启动目录请求并回收短命令进程，不声称窗口已显示。
+/// Launches the directory request with the system default file manager and reaps the short command process, without claiming the window has been shown.
 async fn spawn_directory_opener(directory: &Path) -> AppResult<()> {
     let invocation = opener_invocation(directory)?;
     spawn_opener_invocation(invocation).await
 }
 
-/// 在系统文件管理器中选中目标录制文件（Windows `/select,`，macOS `-R`，Linux 打开所在目录）。
+/// Selects the target recording file in the system file manager (Windows `/select,`, macOS `-R`, Linux opens the containing directory).
 ///
 /// @author kongweiguang
 async fn spawn_file_revealer(file_path: &Path) -> AppResult<()> {
@@ -250,7 +250,7 @@ async fn spawn_file_revealer(file_path: &Path) -> AppResult<()> {
     spawn_opener_invocation(invocation).await
 }
 
-/// 统一执行平台文件管理器短进程并异步回收子进程句柄。
+/// Runs the platform file-manager short process uniformly and reaps the child handle asynchronously.
 ///
 /// @author kongweiguang
 async fn spawn_opener_invocation(invocation: OpenerInvocation) -> AppResult<()> {
@@ -269,7 +269,7 @@ async fn spawn_opener_invocation(invocation: OpenerInvocation) -> AppResult<()> 
     Ok(())
 }
 
-/// 将路径作为单独 OS 参数传递，避免 shell 解释空格、引号或控制字符。
+/// Passes the path as a separate OS argument so the shell never interprets spaces, quotes or control characters.
 fn opener_invocation(directory: &Path) -> AppResult<OpenerInvocation> {
     let program = if cfg!(windows) {
         OsString::from("explorer.exe")
@@ -288,7 +288,7 @@ fn opener_invocation(directory: &Path) -> AppResult<OpenerInvocation> {
     })
 }
 
-/// 构造平台原生“在文件管理器中定位文件”参数，去掉 Windows 扩展路径前缀避免资源管理器忽略选中。
+/// Builds the platform-native "reveal file in file manager" arguments, stripping the Windows extended-path prefix so Explorer does not ignore the selection.
 ///
 /// @author kongweiguang
 fn reveal_file_invocation(file_path: &Path) -> AppResult<OpenerInvocation> {
@@ -317,7 +317,7 @@ fn reveal_file_invocation(file_path: &Path) -> AppResult<OpenerInvocation> {
     }
 }
 
-/// `fs::canonicalize` 在 Windows 上返回 `\\?\` 扩展前缀，`explorer.exe` 常无法定位带该前缀的路径。
+/// `fs::canonicalize` returns the `\\?\` extended prefix on Windows, and `explorer.exe` often fails to locate paths carrying that prefix.
 ///
 /// @author kongweiguang
 fn normalize_explorer_path(path: &Path) -> OsString {

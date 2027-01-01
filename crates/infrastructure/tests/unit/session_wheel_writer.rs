@@ -1,4 +1,4 @@
-//! 验证滚轮首字节背压丢弃与部分协议帧继续写入。
+//! Verifies backpressured first-byte dropping and continuation of partial protocol frames.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use super::{poll_wheel_first_write, write_input_bytes_locked};
 struct FlushFailureWriter;
 
 impl AsyncWrite for FlushFailureWriter {
-    /// 模拟首写背压，确保取消路径真正尝试 flush。
+    /// Simulates first-write backpressure so the cancellation path must actually attempt flush.
     fn poll_write(
         self: Pin<&mut Self>,
         _context: &mut Context<'_>,
@@ -23,12 +23,12 @@ impl AsyncWrite for FlushFailureWriter {
         Poll::Pending
     }
 
-    /// 即时错误必须向调用方传播，不能伪装为安全丢弃。
+    /// Immediate errors must propagate to the caller instead of being disguised as a safe drop.
     fn poll_flush(self: Pin<&mut Self>, _context: &mut Context<'_>) -> Poll<std::io::Result<()>> {
         Poll::Ready(Err(std::io::Error::other("flush failed")))
     }
 
-    /// 测试 writer 不持有实际资源，关闭可立即完成。
+    /// The test writer holds no real resources, so shutdown can complete immediately.
     fn poll_shutdown(
         self: Pin<&mut Self>,
         _context: &mut Context<'_>,
@@ -37,7 +37,7 @@ impl AsyncWrite for FlushFailureWriter {
     }
 }
 
-/// 首次写入未接受字节时仍须上报 flush 的即时失败。
+/// The immediate flush failure must be reported even when the first write accepted no bytes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -52,7 +52,7 @@ async fn wheel_first_write_propagates_immediate_flush_error() {
     );
 }
 
-/// 满缓冲时不等待、不产生字节；已有首字节时继续发送整个协议帧，避免半帧。
+/// A full buffer neither waits nor produces bytes; with a first byte already sent, the whole protocol frame continues to avoid half-frames.
 ///
 /// @author kongweiguang
 #[tokio::test]

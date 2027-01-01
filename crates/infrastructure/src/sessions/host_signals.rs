@@ -1,4 +1,4 @@
-//! 终端宿主信号的有界投递、剪贴板校验与每会话响铃合批。
+//! The bounded delivery of host signals, clipboard verification, and simultaneous notification for each session are implemented.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 const MAX_CLIPBOARD_BYTES: usize = 131_072;
 const BELL_WINDOW: Duration = Duration::from_millis(250);
 
-/// 一个会话的广播出口与响铃累计器；发送端不等待订阅者或系统通知。
+/// A session's broadcast outlet and ring counter; the sender does not wait for subscriber or system notifications.
 #[derive(Clone)]
 pub(super) struct HostSignalPublisher {
     sender: broadcast::Sender<TerminalHostSignal>,
@@ -40,7 +40,7 @@ struct BellState {
 }
 
 impl HostSignalPublisher {
-    /// 每个会话使用独立累计器，同时共享 manager 的有界广播。
+    /// Each session uses a separate accumulator, while sharing the bounded broadcasts of the manager.
     ///
     /// @author kongweiguang
     pub(super) fn new(sender: broadcast::Sender<TerminalHostSignal>) -> Self {
@@ -50,14 +50,14 @@ impl HostSignalPublisher {
         }
     }
 
-    /// 不等待接收者，满队列由广播通道淘汰最旧信号。
+    /// Without waiting for the receiver, the oldest signal in the full queue is eliminated through the broadcast channel.
     ///
     /// @author kongweiguang
     pub(super) fn send(&self, signal: TerminalHostSignal) {
         let _ = self.sender.send(signal);
     }
 
-    /// 限制外部终端向剪贴板注入的大小和控制字符；保留正常文本中的换行和制表符。
+    /// Limit the size and control characters that can be inserted into the clipboard by external terminals. Line breaks and tabs in regular text will be retained.
     ///
     /// @author kongweiguang
     pub(super) fn publish_output(
@@ -94,7 +94,7 @@ impl HostSignalPublisher {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.generation != Some(session_generation) {
-                // 不把旧 transport 的待发响铃合并到同一 SessionId 的新代次。
+                // Do not merge the pending notifications from old transports into the same SessionId of new generations.
                 state.generation = Some(session_generation);
                 state.pending = 0;
                 state.next_allowed = None;
@@ -115,7 +115,7 @@ impl HostSignalPublisher {
         }
     }
 
-    /// 每个 reader 只处理自己的代次，防止重连后旧响铃任务消费新 transport 的待发数量。
+    /// Each reader only processes tasks belonging to its own generation, thereby preventing old ringing tasks from consuming the number of messages that should be sent by the new transport after a reconnection.
     ///
     /// @author kongweiguang
     pub(super) async fn run_bells(
@@ -155,7 +155,7 @@ impl HostSignalPublisher {
                 }
             }
         }
-        // 保留已解析的尾随响铃；等待仍由 reader 的同一绝对 deadline 管辖。
+        // The already resolved trailing notifications are retained. All remaining tasks are still subject to the same absolute deadline set by the reader.
         let deadline = {
             let state = self
                 .bell
@@ -186,7 +186,7 @@ impl HostSignalPublisher {
     }
 }
 
-/// OSC 52 是不可信输入；排除 C0、DEL 和 C1 控制字符，避免向剪贴板注入终端控制序列。
+/// OSC 52 is considered an unreliable input value. Please exclude control characters such as C0, DEL, and C1 to prevent any terminal control sequences from being inserted into the clipboard.
 ///
 /// @author kongweiguang
 fn valid_clipboard(text: &str) -> bool {

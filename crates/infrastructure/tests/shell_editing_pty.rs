@@ -1,4 +1,4 @@
-//! Windows 的真实 ConPTY 与 PSReadLine 回调；仅使用临时目录和禁用 profile 的子进程。
+//! Real ConPTY for Windows and PSReadLine callbacks; uses only temporary directories, and disables profile-related subprocesses.
 //!
 //! @author kongweiguang
 #![cfg(windows)]
@@ -28,7 +28,7 @@ enum Observation {
     Output(Vec<u8>),
 }
 
-/// 同一个 writer 同时承载测试输入与终端查询回复，保持真实 ConPTY 的串行字节边界。
+/// The same writer is responsible for handling both test inputs and terminal queries, maintaining the correct serial byte boundaries of the real ConPTY system.
 async fn send(writer: &Writer, bytes: &[u8]) -> Result<(), String> {
     let mut writer = writer.lock().await;
     writer
@@ -41,7 +41,7 @@ async fn send(writer: &Writer, bytes: &[u8]) -> Result<(), String> {
         .map_err(|_| "PTY flush failed".to_owned())
 }
 
-/// 有界等待真实快照；重绘提示符只在失败时汇总，避免诊断输出包含编辑正文。
+/// There is a bounded waiting period for the actual snapshot; the prompt re-drawing is only performed when an error occurs, to avoid diagnostic output containing edited text.
 ///
 /// @author kongweiguang
 async fn snapshot(
@@ -72,7 +72,7 @@ async fn snapshot(
     .map_err(|_| format!("{stage}: snapshot timed out (output bytes: {output_bytes}, prompt events: {prompt_events})"))?
 }
 
-/// 超限只消费固定拒绝帧并核对握手身份，不能把长正文当作快照输出。
+/// The snapshot only consumes fixed frames and verifies the identity during the handshake process. It cannot output long text as a snapshot.
 ///
 /// @author kongweiguang
 async fn expect_oversized_refusal(
@@ -109,7 +109,7 @@ async fn expect_oversized_refusal(
     .map_err(|_| format!("{stage}: oversized refusal timed out (output bytes: {output_bytes}, prompt events: {prompt_events})"))?
 }
 
-/// 重绘可能重复发送 prompt 标记；只有随后只读快照确认空缓冲，才可开始下一阶段。
+/// Repainting may cause the prompt marker to be sent repeatedly. Only after the read-only snapshot confirms that the buffer is empty can the next stage begin.
 ///
 /// @author kongweiguang
 async fn wait_prompt(
@@ -127,13 +127,15 @@ async fn wait_prompt(
     Ok(())
 }
 
-/// 比较 shell 报告的工作目录与测试目录。
+/// Compare the working directory and test directory specified in the shell report.
 ///
-/// Windows CI 的临时目录常以 8.3 短名暴露（如 `C:\Users\RUNNER~1\...`），而测试
-/// 创建目录时持有长名；两者指向同一目录，直接比较字符串必然不等。因此先对两侧
-/// canonicalize 统一成长路径，规范化失败时回退到原字符串比较，避免目录被并发删除
-/// 等环境问题掩盖真实断言。Windows 路径大小写不敏感，规范化后仍按忽略 ASCII
-/// 大小写比较。
+/// The temporary directories of Windows CI are often exposed with 8.3 short names (such as
+/// `C:\Users\RUNNER~1\...`), while the directories created during testing have long names. Both
+/// refer to the same directory, and direct string comparisons will inevitably yield different
+/// results. Therefore, it is necessary to canonicalize both paths to a uniform long path name. If
+/// normalization fails, the comparison will revert to the original string, preventing issues like
+/// concurrent deletion of directories from masking the true assertion. In Windows, path names are
+/// case-insensitive, so comparisons still ignore ASCII case.
 fn cwd_matches(reported: Option<&str>, expected: &Path) -> bool {
     let (Some(reported), Some(expected)) = (reported, expected.to_str()) else {
         return false;
@@ -148,7 +150,7 @@ fn cwd_matches(reported: Option<&str>, expected: &Path) -> bool {
     }
 }
 
-/// 伪造的重绘标记先于真实快照到达时，非空缓冲仍必须阻止下一阶段。
+/// The fake repaint markers must still prevent the next stage from proceeding when the real snapshot arrives.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -189,7 +191,7 @@ async fn repaint_marker_does_not_certify_nonempty_edit_buffer() {
     }
 }
 
-/// 私有帧先分离，普通字节进入生产终端引擎以回答 DSR，避免模拟固定光标造成 PSReadLine 失真。
+/// Private frames are separated first, while regular bytes are sent to the production terminal engine to process DSR requests. This prevents distortions in PSReadLine caused by simulated cursor movements.
 fn start_reader(
     transport: SessionTransport,
     size: TerminalSize,
@@ -236,14 +238,14 @@ fn start_reader(
     (writer, receiver, task, control)
 }
 
-/// 两个 PowerShell 版本都走真实编辑器；失败也先关闭自己持有的进程树再报告断言。
+/// Both PowerShell versions use the real editor; if there is a failure, the process tree held by the system will be closed first before reporting the assertion.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn powershell_versions_read_real_unicode_buffer_without_executing() {
     for program in ["pwsh.exe", "powershell.exe"] {
         let root = tempfile::tempdir().unwrap();
         let size = TerminalSize::new(120, 30, 0, 0).unwrap();
         let mut environment = BTreeMap::new();
-        // PSReadLine 仍会在 NoProfile 下记录已执行命令；子进程 KnownFolder 必须指向临时用户根。
+        // PSReadLine still records the executed commands under NoProfile; the child process knownFolder must point to the temporary user root directory.
         for (name, path) in [
             ("USERPROFILE", root.path().to_path_buf()),
             ("APPDATA", root.path().join("AppData/Roaming")),

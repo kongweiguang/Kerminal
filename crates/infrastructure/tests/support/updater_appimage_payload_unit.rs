@@ -1,4 +1,4 @@
-//! 更新包解析只使用内存夹具，不操作用户安装目录。
+//! Update package parsing uses in-memory fixtures only and never touches user install directories.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use flate2::{Compression, write::GzEncoder};
 
 use super::prepare;
 
-/// 构造 ELF64 AppImage 标识以覆盖归档边界，不声称其可实际启动。
+/// Constructs ELF64 AppImage identifiers to cover archive boundaries, without claiming they can actually launch.
 fn appimage() -> Vec<u8> {
     let mut payload = vec![0_u8; 256];
     payload[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
@@ -25,7 +25,7 @@ fn appimage() -> Vec<u8> {
     payload
 }
 
-/// 用常规 tar 打包创建可控条目，模拟已验签的下载字节。
+/// Packs controlled entries with a regular tar archive, simulating signature-verified download bytes.
 fn archive(entries: &[(&str, &[u8], tar::EntryType)]) -> Vec<u8> {
     let encoder = GzEncoder::new(Vec::new(), Compression::default());
     let mut builder = tar::Builder::new(encoder);
@@ -44,7 +44,7 @@ fn archive(entries: &[(&str, &[u8], tar::EntryType)]) -> Vec<u8> {
     encoder.finish().expect("finish gzip")
 }
 
-/// 单条归档和原始 AppImage 都还原相同数据，其余结构不得进入 SDK。
+/// Both single-entry archives and raw AppImages restore identical data; no other structure may enter the SDK.
 #[test]
 fn accepts_one_signed_archive_member_and_valid_raw() {
     let payload = appimage();
@@ -53,7 +53,7 @@ fn accepts_one_signed_archive_member_and_valid_raw() {
     assert_eq!(prepare(payload.clone(), 1024).expect("accept raw"), payload);
 }
 
-/// 有歧义、损坏、越界或不具备可执行格式标记的输入均在安装前拒绝。
+/// Ambiguous, corrupted, out-of-bounds, or non-executable-format inputs are all rejected before installation.
 #[test]
 fn rejects_ambiguous_malformed_and_oversized_payloads() {
     let payload = appimage();
@@ -91,7 +91,7 @@ fn rejects_ambiguous_malformed_and_oversized_payloads() {
     assert!(prepare(payload, 64).is_err());
 }
 
-/// gzip 校验失败必须拒绝，不能因 tar 已结束而忽略末尾损坏。
+/// gzip verification failures must be rejected; trailing corruption must not be ignored just because tar already ended.
 #[test]
 fn rejects_corrupted_gzip_checksum() {
     let payload = appimage();

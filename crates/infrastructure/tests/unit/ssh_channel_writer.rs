@@ -21,7 +21,7 @@ struct BrokenPipeWriter {
 }
 
 impl AsyncWrite for BrokenPipeWriter {
-    /// 证明存在 channel end 时只豁免 shutdown；普通 input 仍由底层返回 BrokenPipe。
+    /// Proves that a channel end only exempts shutdown; ordinary input still returns BrokenPipe from the underlying layer.
     ///
     /// @author kongweiguang
     fn poll_write(
@@ -35,14 +35,14 @@ impl AsyncWrite for BrokenPipeWriter {
         )))
     }
 
-    /// flush 不参与该回归，保持可观察行为与 shutdown 分离。
+    /// flush stays out of this regression, keeping observable behavior separate from shutdown.
     ///
     /// @author kongweiguang
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
     }
 
-    /// 记录底层 shutdown 是否真的被调用，以证明无 proof 时没有短路。
+    /// Records whether the underlying shutdown is actually called, proving there is no short-circuit without proof.
     ///
     /// @author kongweiguang
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -54,7 +54,7 @@ impl AsyncWrite for BrokenPipeWriter {
     }
 }
 
-/// 只允许 exact channel-end proof 把 dead-channel shutdown 视为已完成，仍拒绝 input 重放。
+/// Only exact channel-end proof may treat dead-channel shutdown as already complete; input replay is still rejected.
 ///
 /// @author kongweiguang
 #[tokio::test]

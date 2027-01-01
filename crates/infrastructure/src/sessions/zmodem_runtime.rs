@@ -1,4 +1,4 @@
-//! ZMODEM 独占同代 SSH 字节流，桌面只持有投影和确认入口。
+//! ZMODEM monopolizes the SSH byte stream of the same generation. The desktop only holds the projection and confirmation interfaces.
 //!
 //! @author kongweiguang
 
@@ -85,14 +85,14 @@ struct TransferFiles {
 
 type WireReader<'a> = &'a mut (dyn AsyncRead + Unpin + Send);
 
-/// 状态订阅只投影准确绑定的桌面分屏，普通后台 SSH 始终走原路径。
+/// Status subscription only projects the accurately bound desktop split pane. Regular backend SSH always uses the original path.
 pub(super) async fn enabled(session: &ManagedSession) -> bool {
     let state = session.state.lock().await;
     matches!(state.info.target, SessionTarget::Ssh(_))
         && matches!(state.info.owner, SessionOwner::Ui { .. })
 }
 
-/// 写入前检查相同代次的传输状态，重连后的旧握手不影响新 writer。
+/// Check the transmission status of the same generation before writing. The old handshake after reconnecting does not affect the new writer.
 pub(super) async fn ensure_input(session: &ManagedSession) -> AppResult<()> {
     let generation = session.transport_generation.load(Ordering::Acquire);
     if session
@@ -110,7 +110,7 @@ pub(super) async fn ensure_input(session: &ManagedSession) -> AppResult<()> {
     Ok(())
 }
 
-/// 未确认的收尾继续阻止普通字节混入，分屏关闭和重连由原会话生命周期接管。
+/// The ongoing cleanup continues to prevent ordinary bytes from mixing in. The splitting of the pane and reconnection are handled by the original session lifecycle.
 fn blocks_input(phase: ZmodemPhase) -> bool {
     matches!(
         phase,
@@ -121,7 +121,7 @@ fn blocks_input(phase: ZmodemPhase) -> bool {
     )
 }
 
-/// 会话归属和 Shell 代次一起核对，避免刚关闭或重连的选择器结果命中新 reader。
+/// Check the session ownership together with the Shell generation to prevent the results of selectors that were just closed or reconected from hitting the new reader.
 async fn binding_generation(session: &ManagedSession, binding: &UiSessionBinding) -> Option<u64> {
     let state = session.state.lock().await;
     let shell = session.shell_integration.lock().await;
@@ -136,7 +136,7 @@ async fn binding_generation(session: &ManagedSession, binding: &UiSessionBinding
         .then(|| session.transport_generation.load(Ordering::Acquire))
 }
 
-/// 返回 watch 对应的快照，旧代次留存的状态不穿透到新分屏。
+/// Return to the snapshot corresponding to the watch. The state of the old generation is not transferred to the new split pane.
 pub(super) async fn status(
     session: &ManagedSession,
     binding: &UiSessionBinding,
@@ -152,7 +152,7 @@ pub(super) async fn status(
         .map(|transfer| transfer.status.clone())
 }
 
-/// 选择只能提交一次；取消通过独立令牌抢占协议等待，不与选择排队。
+/// The selection can only be submitted once; cancellations will wait through the independent token preemption protocol, without being queued with other selections.
 pub(super) async fn respond(
     session: &ManagedSession,
     binding: &UiSessionBinding,
@@ -207,14 +207,14 @@ pub(super) async fn respond(
         .map_err(|_| stale())
 }
 
-/// 复用现有合并通知；进度更新无需额外订阅任务，也不会改变终端画布 revision。
+/// Reuse existing merge notifications. No additional subscriptions are required for progress updates, and the revision of the terminal canvas remains unchanged.
 fn notify(session: &ManagedSession) {
     session
         .changes
         .send_modify(|change| change.kind = SessionChangeKind::Output);
 }
 
-/// 先预约 reader 和写入准入，避免旧写入遇到背压时隐藏操作。真正写协议时再有界等待原 writer。
+/// First, schedule the reader and write admission operations to avoid hidden operations when old writes encounter backpressure. Only when the actual write protocol is performed should bounded waiting occur with the original writer.
 async fn begin<'a>(
     session: &'a ManagedSession,
     generation: u64,
@@ -263,7 +263,7 @@ async fn begin<'a>(
 }
 
 impl TransferRun<'_> {
-    /// 只更新当前握手，避免迟到的文件任务投影覆盖重连后的新操作。
+    /// Only the current handshake is updated to avoid overlapping of delayed file tasks with newly reconnection operations.
     async fn publish(&mut self, force: bool) {
         if !force && self.last_progress.elapsed() < PROGRESS_INTERVAL {
             return;
@@ -281,7 +281,7 @@ impl TransferRun<'_> {
         }
     }
 
-    /// 上传和下载只在用户选定路径后开始，等待期间持续读远端以捕获断线或主动取消。
+    /// Uploading and downloading only start after the user selects the path. During the waiting period, continuous reading from the remote server is performed to detect any interruptions or to allow the user to cancel the process at any time.
     async fn wait_for_selection(
         &self,
         mut selection: oneshot::Receiver<Selection>,
@@ -307,7 +307,7 @@ impl TransferRun<'_> {
         }
     }
 
-    /// 协议和普通输入共用原 writer。可取消和有界写入避免 SSH 背压卡住分屏关闭。
+    /// The protocol and regular input share the same writer. You can cancel bounded writing to avoid SSH backpressure and split pane shutdown.
     async fn write_wire(
         &self,
         bytes: &[u8],
@@ -329,7 +329,7 @@ impl TransferRun<'_> {
         }
     }
 
-    /// 提交终态前按既有 Shell 集成的提示符开始标记确认恢复，拒绝把残留协议数据当作普通输出。
+    /// Before submitting the final state, start the confirmation process using the prompt provided by the existing Shell integration. Do not consider any remaining protocol data as ordinary output.
     async fn recover(
         &self,
         reader: WireReader<'_>,
@@ -359,26 +359,26 @@ impl TransferRun<'_> {
     }
 }
 
-/// 保留跨块分割的取消和提示符证据，连续垃圾流不会使恢复缓冲无限增长。
+/// Retain the evidence of cross-block segmentation and prompts. Continuous garbage streams will not cause the recovery buffer to grow indefinitely.
 fn retain_recovery_tail(pending: &mut Vec<u8>) {
     if pending.len() >= MAX_RECOVERY_BYTES {
         pending.drain(..pending.len() - 1024);
     }
 }
 
-/// 连续 CAN 是协议取消，单个 ZDLE 与普通转义不能触发此分支。
+/// Continuous CAN represents the protocol cancellation. A single ZDLE or ordinary escape cannot trigger this branch.
 fn peer_cancelled(bytes: &[u8]) -> bool {
     bytes
         .windows(PEER_CANCEL.len())
         .any(|window| window == PEER_CANCEL)
 }
 
-/// 只认可完整 OSC 133 A 起点，保留其后的真实终端控制符和 prompt。
+/// Only the complete OSC 133 A format is recognized. Any real terminal control characters or prompts that follow are retained.
 fn prompt_start(bytes: &[u8]) -> Option<usize> {
     prompt_positions(bytes).next()
 }
 
-/// 逐个验证完整标记，允许跳过非退出配对的 A 后继续寻找真正的提示符。
+/// Verify each marker individually. You can skip those pairs that do not lead to the exit point, and continue searching for the actual prompt.
 fn prompt_positions(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
     bytes
         .windows(PROMPT_START.len() + 1)
@@ -395,7 +395,7 @@ fn prompt_positions(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
         })
 }
 
-/// Shell hook 可在 prompt A 前报告命令退出，保留这个状态及随后目录标记。
+/// The Shell hook can be used to report that the command has been executed, before prompt A. This will keep this state as well as any subsequent directory markers intact.
 fn command_status_start(bytes: &[u8], prompt: usize) -> usize {
     bytes[..prompt]
         .windows(COMMAND_END.len())
@@ -416,7 +416,7 @@ fn command_status_start(bytes: &[u8], prompt: usize) -> usize {
         .unwrap_or(prompt)
 }
 
-/// 在下载字节仍可能在途时，单个终端标记不能证明 Shell 已经重新接管输入。
+/// Even when the downloaded bytes are still in transit, a single terminal indication cannot be used to prove that the Shell has successfully taken control of the input again.
 fn exit_prompt(bytes: &[u8], require_exit_pair: bool) -> Option<usize> {
     prompt_positions(bytes).find_map(|prompt| {
         let start = command_status_start(bytes, prompt);
@@ -424,7 +424,7 @@ fn exit_prompt(bytes: &[u8], require_exit_pair: bool) -> Option<usize> {
     })
 }
 
-/// 只把确定属于协议的前缀交给库，跨读块保留退出标记。下载要求 D/A 配对，文件中的单个 A 仍交给协议解码。
+/// Only those prefixes that are clearly part of the protocol should be passed to the library. Cross-read blocks should retain their exit markers. Downloading requires D/A pairing; individual A elements in the file still need to be decoded according to the protocol.
 fn active_wire_prefix(bytes: &[u8], direction: ZmodemDirection) -> Result<usize, Stop> {
     let cancel = bytes
         .windows(PEER_CANCEL.len())
@@ -461,7 +461,7 @@ fn active_wire_prefix(bytes: &[u8], direction: ZmodemDirection) -> Result<usize,
         .unwrap_or(bytes.len()))
 }
 
-/// 保持原有 reader 的 EOF/错误识别，协议层不抢占 SSH 重连裁决。
+/// Maintain the original EOF/error detection of the reader. The protocol layer should not preempt the SSH reconnect process.
 async fn read_wire(reader: WireReader<'_>, buffer: &mut [u8]) -> Result<usize, Stop> {
     match reader.read(buffer).await {
         Ok(0) => Err(Stop::Transport(ReaderEvent::End)),
@@ -470,7 +470,7 @@ async fn read_wire(reader: WireReader<'_>, buffer: &mut [u8]) -> Result<usize, S
     }
 }
 
-/// 单独驱动握手和协议，任何终态都把 reader 和剩余普通终端字节还给原会话。
+/// It drives the handshake and protocols separately. In any final state, it returns the reader and the remaining ordinary terminal bytes to the original session.
 pub(super) async fn run(
     session: &ManagedSession,
     generation: u64,
@@ -580,7 +580,7 @@ pub(super) async fn run(
 }
 
 impl TransferRun<'_> {
-    /// 串行处理协议动作及文件边界，超出声明大小的块在写盘或确认前拒绝。
+    /// Serial processing protocols require that actions be performed based on file boundaries. Blocks that exceed the declared size will be rejected before being written to disk or confirmed.
     async fn exchange(
         &mut self,
         handshake: Handshake,
@@ -765,7 +765,7 @@ impl TransferRun<'_> {
         }
     }
 
-    /// 文件只打开一次并保持原句柄，文件系统操作不阻塞 SSH runtime 或 GPUI 线程。
+    /// The file is opened only once and the original handle is retained. File system operations do not block the SSH runtime or GPUI threads.
     async fn next_upload(
         &mut self,
         protocol: &mut ZmodemProtocol,
@@ -786,7 +786,7 @@ impl TransferRun<'_> {
         Ok(())
     }
 
-    /// ZFIN 已双向确认后，以 OO 或 Shell 的成功退出和新提示符结束下载，兼容 PTY 收尾丢失 OO 的 lrzsz。
+    /// After ZFIN is confirmed in both directions, finish the download on OO or a successful shell exit with a fresh prompt, compatible with lrzsz builds whose PTY teardown loses OO.
     async fn consume_download_finish(
         &mut self,
         reader: WireReader<'_>,
@@ -829,7 +829,7 @@ impl TransferRun<'_> {
     }
 }
 
-/// 等待文件任务收口，取消不会把仍可提交的阻塞文件操作遗留在后台。
+/// Waiting for the file task to complete. Canceling will not leave any still-usable blocking file operations in the background.
 async fn file_operation<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T, TransferError> + Send + 'static,
 ) -> Result<T, Stop> {
@@ -839,7 +839,7 @@ async fn file_operation<T: Send + 'static>(
         .map_err(map_error)
 }
 
-/// 面向视图的错误使用固定文案，远端元数据和本地路径不进入诊断投影。
+/// The incorrect use of fixed texts in the view layer causes issues; remote metadata and local paths are not included in the diagnostic results.
 fn map_error(error: TransferError) -> Stop {
     match error {
         TransferError::Cancelled => Stop::Cancelled,

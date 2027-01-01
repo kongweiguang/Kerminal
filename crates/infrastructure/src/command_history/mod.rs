@@ -1,4 +1,4 @@
-//! 命令历史 SQLite repository 与一致性备份。
+//! Command history SQLite repository and consistent backup.
 //!
 //! @author kongweiguang
 
@@ -28,12 +28,12 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::storage::StorageCoordinator;
 
-/// 写入检查间隔：首次写入立即校验并清理超限历史，此后每 256 次写入复检一次以摊薄开销。
+/// Write-check interval: the first write validates and prunes over-limit history immediately, then re-checks every 256 writes to amortize cost.
 const PRUNE_CHECK_INTERVAL: u64 = 256;
-/// 预编译语句缓存容量，覆盖所有固定 SQL 热路径与常见筛选组合。
+/// Prepared statement cache capacity, covering all fixed SQL hot paths and common filter combinations.
 const PREPARED_CACHE_CAPACITY: usize = 32;
 
-/// Repository 内部共享 SQLite connection、配置根 coordinator 与行数裁剪计数器。
+/// Shared SQLite connection, config root coordinator and row-count pruning counter inside the repository.
 pub(super) struct SqliteCommandHistoryInner {
     pub connection: Mutex<Connection>,
     pub storage: StorageCoordinator,
@@ -41,7 +41,7 @@ pub(super) struct SqliteCommandHistoryInner {
     pub receipt_inserts_since_prune: AtomicU64,
 }
 
-/// 打开已有库前先只读预检版本与结构，不匹配的库在任何写操作或 WAL 初始化前直接拒绝；新库直接建表。
+/// Before opening an existing database, read-only preflight the version and structure; mismatched databases are rejected before any write or WAL initialization; new databases create tables directly.
 ///
 /// @author kongweiguang
 pub(super) fn open_inner(
@@ -62,7 +62,7 @@ pub(super) fn open_inner(
         schema::require_current(&connection)?;
         connection
     } else {
-        // 独占创建避免并发预检后出现的文件被误当新库初始化；失败保留现场供恢复。
+        // Exclusive creation avoids treating a file appearing after concurrent preflight as a fresh database; failure preserves the scene for recovery.
         drop(
             fs::OpenOptions::new()
                 .write(true)
@@ -84,7 +84,7 @@ pub(super) fn open_inner(
     }))
 }
 
-/// 初始化失败只映射为不含路径、SQL 或命令内容的稳定 feature 状态。
+/// Initialization failures only map to a stable feature state without paths, SQL or command content.
 ///
 /// @author kongweiguang
 pub(super) fn unavailable_reason(
@@ -116,7 +116,7 @@ pub(super) fn unavailable_reason(
     }
 }
 
-/// 将领域目标枚举映射为规范数据库文本，三张核心表统一使用 `container`。
+/// Map domain target enums to canonical database text; all three core tables use `container`.
 ///
 /// @author kongweiguang
 pub(super) const fn target_as_str(target: CommandHistoryTarget) -> &'static str {
@@ -129,7 +129,7 @@ pub(super) const fn target_as_str(target: CommandHistoryTarget) -> &'static str 
     }
 }
 
-/// 读取可表示为 SQLite INTEGER 的 UTC Unix 毫秒，时钟回拨或溢出均显式失败。
+/// Read UTC Unix milliseconds representable as a SQLite INTEGER; clock rollback or overflow fails explicitly.
 ///
 /// @author kongweiguang
 pub(super) fn unix_timestamp_millis() -> AppResult<i64> {
@@ -142,7 +142,7 @@ pub(super) fn unix_timestamp_millis() -> AppResult<i64> {
         .map_err(|_| AppError::infrastructure("系统时间超出命令数据库范围"))
 }
 
-/// 判断本次写入是否需要执行行数上限裁剪；首次写入必检以立即收敛已超限的历史库。
+/// Decide whether this write must run row-limit pruning; the first write always checks so an already over-limit history converges immediately.
 ///
 /// @author kongweiguang
 pub(super) fn should_check_row_cap(counter: &AtomicU64) -> bool {
@@ -151,7 +151,7 @@ pub(super) fn should_check_row_cap(counter: &AtomicU64) -> bool {
         .is_multiple_of(PRUNE_CHECK_INTERVAL)
 }
 
-/// 配置 WAL、`synchronous = NORMAL`、外键约束、busy timeout 与语句缓存容量。
+/// Configure WAL, `synchronous = NORMAL`, foreign keys, busy timeout and statement cache capacity.
 fn configure_connection(connection: &Connection) -> Result<(), rusqlite::Error> {
     connection.busy_timeout(Duration::from_secs(5))?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
@@ -162,7 +162,7 @@ fn configure_connection(connection: &Connection) -> Result<(), rusqlite::Error> 
 }
 
 impl SqliteCommandHistoryRepository {
-    /// 返回当前 schema 版本，不匹配的库仍会在 open 阶段拒绝服务。
+    /// Return the current schema version; mismatched databases are still refused service at open time.
     pub fn schema_version(&self) -> Result<u32, CommandHistoryInitError> {
         let Some(inner) = self.inner.as_ref() else {
             return Err(CommandHistoryInitError::InvalidSchemaVersion);
@@ -174,7 +174,7 @@ impl SqliteCommandHistoryRepository {
         schema::schema_version(&connection)
     }
 
-    /// 用 SQLite online backup 生成包含 WAL 状态的一致性快照，目标不得已存在。
+    /// Use SQLite online backup to produce a consistent snapshot including WAL state; the target must not already exist.
     pub fn create_consistent_backup(
         &self,
         destination: impl AsRef<Path>,

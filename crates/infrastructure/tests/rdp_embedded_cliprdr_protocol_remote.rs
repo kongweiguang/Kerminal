@@ -1,4 +1,4 @@
-//! 使用真实 CliprdrClient 与会话文件调度验证协议。
+//! Use the real CliprdrClient and session file scheduling verification protocol.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@
 mod support;
 rdp_cliprdr_harness!();
 
-/// 远端文件列表经真实通道请求 SIZE 和分块，完成后发布顶层本机路径事件。
+/// After the remote file list is requested through the real channel and divided into blocks, it is then published as an event at the top-level local path.
 #[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_remote_download_publishes_completed_files() {
@@ -154,7 +154,7 @@ async fn rdp_cliprdr_protocol_remote_download_publishes_completed_files() {
     manager.shutdown().await.expect("worker shutdown");
 }
 
-/// 不安全名称在上游清洗前被替换为失败响应，通道随后仍可处理正常文本。
+/// Unsafe names are replaced with a failure response before cleaning at the upstream end. The channel can still process normal text afterward.
 #[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_raw_rejection_keeps_clipboard_channel_usable() {
@@ -271,7 +271,7 @@ async fn rdp_cliprdr_protocol_raw_rejection_keeps_clipboard_channel_usable() {
     manager.shutdown().await.expect("worker shutdown");
 }
 
-/// 旧远端下载的延迟取消不能取消随后开始的本地文件扫描。
+/// The cancellation of the delayed remote download cannot be canceled, which will affect the subsequent local file scanning.
 #[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_stale_cancel_does_not_abort_new_local_copy() {
@@ -351,7 +351,7 @@ async fn rdp_cliprdr_protocol_stale_cancel_does_not_abort_new_local_copy() {
     manager.shutdown().await.expect("worker shutdown");
 }
 
-/// 超大文件内容转换为当前 stream 的失败后，未完成批次被清理且文本通道仍可用。
+/// After an oversized file fails conversion into the current stream, incomplete batches are cleaned up and the text channel remains usable.
 #[cfg(windows)]
 #[tokio::test]
 async fn rdp_cliprdr_protocol_oversized_content_aborts_batch_without_disconnect() {
@@ -489,7 +489,7 @@ async fn rdp_cliprdr_protocol_oversized_content_aborts_batch_without_disconnect(
     manager.shutdown().await.expect("worker shutdown");
 }
 
-/// 非 Windows 平台未通告文件流能力时，即使远端广播混合或纯文件列表，也不请求文件且保留文本剪贴板可用。
+/// When non-Windows platforms do not support file stream functionality, even if a remote broadcast contains mixed or pure file lists, no files will be requested, and the text clipboard will remain available.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]

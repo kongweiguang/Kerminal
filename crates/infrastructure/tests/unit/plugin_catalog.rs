@@ -1,4 +1,4 @@
-//! 可配置目录、来源隔离与无签名缓存的回归。
+//! Configurable directories, source isolation, and signature-free caching for regression purposes.
 //! @author kongweiguang
 
 use super::*;
@@ -11,7 +11,7 @@ use tokio::{
     time::{Duration, timeout},
 };
 
-/// 用真实目录缓存和本地 HTTP 响应验证图标过滤与进程内复用。
+/// Filtering results using real directory caches and local HTTP response validation icons, with the ability to reuse these filters within the process.
 #[tokio::test]
 async fn catalog_icon_accepts_svg_and_rejects_html() -> Result<(), Box<dyn std::error::Error>> {
     for (body, accepted) in [("<svg></svg>", true), ("<html><svg></svg></html>", false)] {
@@ -37,7 +37,7 @@ async fn catalog_icon_accepts_svg_and_rejects_html() -> Result<(), Box<dyn std::
     Ok(())
 }
 
-/// 缺少图标地址时不发网络请求，目录条目仍可正常展示。
+/// When the icon’s URL is missing, no network requests will be sent, but the directory entries will still be displayed properly.
 #[tokio::test]
 async fn catalog_icon_missing_url_returns_none() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
@@ -51,31 +51,32 @@ async fn catalog_icon_missing_url_returns_none() -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-/// 测试装配保留旧的三参数调用形状，避免安装流程测试为了删公钥而大改调用点。
+/// The testing assembly retains the old three-parameter calling structure, thereby avoiding unnecessary changes to the calling points during installation process testing. This helps prevent issues related to the deletion of public keys.
 ///
-/// 放在外置测试模块而不是产品 impl：架构门禁只允许 src 保留指向 tests/ 的
-/// cfg(test) 模块引用，测试专用构造器必须随测试实现留在 tests/；本模块只在
-/// 测试构建编译，生产二进制不会带上这个入口。
+/// It should be placed in the external testing module, not in the product implementation. The
+/// architecture gate only allows the `cfg(test)` module to point to `tests/` as a reference. The
+/// dedicated test constructors must remain in `tests/` along with the test implementations. This
+/// module is only used during testing; it will not be included in the production binary.
 impl CatalogClient {
-    /// 旧三参数形状中的 key 已无用途，保留参数只为不惊动安装流程测试的调用点。
+    /// The "key" parameter in the old three-parameter format is no longer useful. Keeping this parameter is merely to avoid disturbing any calling points during the installation process.
     pub fn testing(storage: StorageCoordinator, url: String, _key: String) -> Self {
         Self::new(storage, &url).expect("测试目录地址必须有效")
     }
 }
 
-/// 当前来源快照；切换来源后必须重新获取，测试不能复用旧快照写缓存。
+/// Current source snapshot; after switching the source, it must be re-obtained. Testing cannot reuse the old snapshot to write to the cache.
 fn state(client: &CatalogClient) -> SourceState {
     client.source_snapshot().expect("source snapshot")
 }
 
-/// 缓存路径由来源快照决定，测试直接按同一文件名核对落盘与隔离。
+/// The cache path is determined by the source snapshot. During testing, we directly compare the persist to disk and isolated states using the same file name.
 fn cache_path(root: &Path, source: &SourceState) -> PathBuf {
     root.join("plugins")
         .join("catalog-cache")
         .join(&source.cache_file)
 }
 
-/// 最小合法目录原文；`spaced` 只改变排版，用来证明身份摘要绑定原始字节。
+/// The original text of the “minimum legal directory” is `spaced`. This name is used solely for formatting purposes, and serves to verify that the identity digest is indeed based on the original bytes.
 fn raw_catalog(source_id: &str, sequence: u64, spaced: bool) -> String {
     if spaced {
         format!(
@@ -88,7 +89,7 @@ fn raw_catalog(source_id: &str, sequence: u64, spaced: bool) -> String {
     }
 }
 
-/// 新缓存不再生成签名；`signature` 留空以验证写入格式与旧缓存读取兼容。
+/// No signatures will be generated for the new cache. `signature` can be left empty to ensure that the written format is compatible with the reading of the old cache.
 fn cache(source_id: &str, sequence: u64, spaced: bool) -> Cache {
     Cache {
         raw: raw_catalog(source_id, sequence, spaced),
@@ -97,7 +98,7 @@ fn cache(source_id: &str, sequence: u64, spaced: bool) -> Cache {
     }
 }
 
-/// 构造带单个平台资产的目录，把结论锚定在资产 URL 契约而不是其它字段。
+/// Construct a directory for individual platform assets, and anchor the conclusions to the asset URL contract rather than other fields.
 fn cache_with_assets(source_id: &str, sequence: u64, urls: &[&str]) -> Cache {
     let assets: Vec<String> = urls
         .iter()
@@ -119,7 +120,7 @@ fn cache_with_assets(source_id: &str, sequence: u64, urls: &[&str]) -> Cache {
     }
 }
 
-/// README 地址与资产共用同一条 URL 契约，单独构造以覆盖目录级校验。
+/// The README address and assets share the same URL contract. It is constructed separately to cover directory-level verification.
 fn cache_with_readme(source_id: &str, sequence: u64, readme: &str) -> Cache {
     let raw = format!(
         r#"{{"schema":1,"source_id":"{source_id}","sequence":{sequence},"plugins":[{{"id":"acme.tool","name":{{"en":"Tool"}},"description":{{"en":"Tool"}},"publisher":"acme","categories":["tool"],"icon_url":null,"readme_url":"{readme}","repository":"https://github.com/acme/tool","permissions":[],"versions":[{{"version":"1.0.0","api":"*","published_at":"2026-01-01T00:00:00Z","changelog_url":null,"assets":[{{"platform":"any","url":"https://github.com/acme/tool/releases/download/v1/tool.zip","sha256":"{}","size":1}}]}}]}}]}}"#,
@@ -132,7 +133,7 @@ fn cache_with_readme(source_id: &str, sequence: u64, readme: &str) -> Cache {
     }
 }
 
-/// 读到完整请求头即返回；连接提前断开或超限都让服务任务显式失败。
+/// Returns the entire request header upon processing. If the connection is disconnected prematurely or the limit is exceeded, the task will be explicitly failed.
 async fn read_request(stream: &mut tokio::net::TcpStream) {
     let mut bytes = Vec::new();
     let mut part = [0u8; 1024];
@@ -147,7 +148,7 @@ async fn read_request(stream: &mut tokio::net::TcpStream) {
     }
 }
 
-/// 只响应一次请求的 loopback 服务；刷新成功即证明客户端没有额外请求签名文件。
+/// It acts as a loopback service that responds to requests only once. The success of the refresh operation indicates that the client did not request any additional signature files.
 async fn serve_once(status: &str, body: &str) -> (String, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let address = listener.local_addr().expect("address");
@@ -169,7 +170,7 @@ async fn serve_once(status: &str, body: &str) -> (String, tokio::task::JoinHandl
     (format!("http://{address}/catalog.json"), handle)
 }
 
-/// 收到请求后保持连接不响应，让测试确定地取消尚在等待的 fetch。
+/// After receiving the request, keep the connection inactive to ensure that the test can reliably cancel the pending fetch operation.
 async fn serve_pending() -> (
     String,
     tokio::sync::oneshot::Receiver<()>,
@@ -188,7 +189,7 @@ async fn serve_pending() -> (
     (format!("http://{address}/catalog.json"), seen_rx, handle)
 }
 
-/// 请求到达后等待测试放行再响应，用来制造“下载期间切换来源”的真实时序。
+/// After the request arrives, it waits for the test to complete before responding. This mechanism helps to create a realistic sequence of events, simulating the situation where the source of the content changes during the download process.
 async fn serve_after_release(
     body: &str,
 ) -> (
@@ -225,7 +226,7 @@ async fn serve_after_release(
     )
 }
 
-/// 连续返回 302 的服务；计数用于证明重定向在三次跟随之后停止。
+/// A service that continuously returns a 302 status code; the count serves to indicate that the redirection mechanism ceased after three attempts.
 async fn serve_redirects() -> (
     String,
     std::sync::Arc<AtomicUsize>,
@@ -258,13 +259,17 @@ async fn serve_redirects() -> (
     (format!("http://{address}/r0"), count, handle)
 }
 
-/// 在单条 keep-alive 连接上连续响应指定次数，并统计实际接受的连接数。
+/// Continuously respond to the specified number of requests over a single keep-alive connection, and count the actual number of connections received.
 ///
-/// 这是连接复用回归的服务端证据：若客户端每次抓取都新建 `Client`，第二次请求会
-/// 另开一条连接并被 accept 计数捕捉；若复用同一连接，则只 accept 一次。响应不带
-/// `Connection: close`，客户端读尽正文后会把连接放回池中供下一次 `fetch` 使用。
-/// 第一条连接若在第二个请求前被对端关闭，仍退回 accept 新连接完成剩余请求，
-/// 让断言只依赖“连接数是否为 1”，不会因超时把失败伪装成挂起。
+/// This is the server-side evidence for connection reuse in regression scenarios: If the client
+/// creates a new `Client` every time it makes a request, the second request will open a new
+/// connection and be counted as an accepted request. If the same connection is reused, only one
+/// acceptance will occur. The response does not contain `Connection: close`. After reading the
+/// entire message, the client returns the connection to the pool for use in the next `fetch`
+/// request. If the first connection is closed by the other side before the second request, a new
+/// connection is still opened to complete the remaining requests. This ensures that the assertion
+/// depends solely on whether there is only one connection available, preventing failures from being
+/// misdiagnosed as suspended due to timeout issues.
 async fn serve_keep_alive_requests(
     requests: usize,
 ) -> (
@@ -321,7 +326,7 @@ async fn serve_keep_alive_requests(
     (format!("http://{address}/catalog.json"), accepted, handle)
 }
 
-/// 正常路径最后等待服务任务退出，避免测试留下悬挂连接。
+/// The normal path will wait for the service task to complete before proceeding, thereby avoiding any lingering connections during testing.
 async fn join_server(server: tokio::task::JoinHandle<()>) {
     timeout(Duration::from_secs(10), server)
         .await
@@ -329,11 +334,14 @@ async fn join_server(server: tokio::task::JoinHandle<()>) {
         .expect("server task must not panic");
 }
 
-/// 在缓存读取挂起时切换来源，确定复现“旧来源结果不得冒充新来源”的竞态。
+/// When caching reads are suspended, switching the source to ensure that the "old source result cannot be used as the new source" race condition is reproduced.
 ///
-/// 先持有存储锁再首次 poll：readme 会同步冻结旧来源，随后阻塞读取被锁挡住而
-/// 必然返回 Pending；此时切换来源并释放锁，不依赖 sleep 或调度顺序。若让阻塞
-/// 读取在首次 poll 前完成，JoinHandle 可能直接 Ready，测试就无法稳定落在竞态点。
+/// Hold the storage lock before performing the first poll: The readme will synchronize and freeze
+/// the old source, causing blocking of the read operation. As a result, it will inevitably return
+/// to the Pending state. At this point, switch the source and release the lock, without relying on
+/// sleep or scheduling order. If the blocking read operation is completed before the first poll,
+/// the JoinHandle may become ready immediately, making it impossible for the test to stabilize at
+/// the race condition point.
 fn switch_source_mid_read(
     client: &CatalogClient,
     future: std::pin::Pin<&mut impl std::future::Future>,
@@ -349,10 +357,12 @@ fn switch_source_mid_read(
     drop(guard);
 }
 
-/// 绑定后立即释放回环端口，得到确定拒绝连接的 README 地址。
+/// After binding, the loopback port is released immediately. You will receive a README file indicating that the connection was successfully rejected.
 ///
-/// 用它区分“切换来源后根本不该请求旧 README”和“请求失败”：修复前会先连接该
-/// 地址并得到基础设施错误，修复后应在查找条目前直接返回 Conflict。
+/// It is used to distinguish between two situations: when the request should never be made after
+/// changing the source, and when the request fails. Before the fix, the system would first attempt
+/// to access that URL and receive an infrastructure-related error. After the fix, the system should
+/// directly return a “Conflict” message when searching for the desired information.
 async fn closed_loopback_readme_url() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("listener");
     let address = listener.local_addr().expect("address");
@@ -360,7 +370,7 @@ async fn closed_loopback_readme_url() -> String {
     format!("http://{address}/readme.md")
 }
 
-/// 空配置折叠为官方地址，自定义地址按稳定哈希派生缓存名，避免 URL 直接进入路径。
+/// Empty configurations are folded into official addresses. Custom addresses are represented as cache names derived from stable hashes, to prevent URLs from directly affecting the path.
 #[test]
 fn source_state_normalizes_default_and_derives_isolated_cache_names() {
     let official = SourceState::new("").expect("empty config");
@@ -424,7 +434,7 @@ fn source_state_normalizes_default_and_derives_isolated_cache_names() {
     );
 }
 
-/// 自定义来源标识只要求非空有界；身份同时绑定实际地址，防止跨来源复用确认。
+/// The custom source identifier only needs to be a non-empty, bounded value. The identity is also bound to an actual address, preventing cross-source reuse of the identifier.
 #[tokio::test]
 async fn custom_source_id_is_bounded_and_identity_binds_actual_url() {
     let root = tempfile::tempdir().expect("root");
@@ -460,7 +470,7 @@ async fn custom_source_id_is_bounded_and_identity_binds_actual_url() {
     assert_eq!(cached.identity().sequence, 1);
 }
 
-/// 升级前的官方签名缓存仍可读取；新写入不再产生签名，也不会把旧文件当成损坏。
+/// The official signature cache from before the upgrade can still be accessed. Any new files written to the system will not generate a signature, and old files will not be considered corrupted.
 #[tokio::test]
 async fn old_signed_official_cache_remains_readable_and_new_writes_omit_signature() {
     let root = tempfile::tempdir().expect("root");
@@ -511,7 +521,7 @@ async fn old_signed_official_cache_remains_readable_and_new_writes_omit_signatur
     );
 }
 
-/// 序列只是身份元数据：同序列新内容可以刷新，但旧确认必须因摘要变化而冲突。
+/// The sequence represents merely identity metadata. New content within the same sequence can be added, but existing entries must be updated due to changes in the summary information.
 #[tokio::test]
 async fn same_sequence_new_content_refreshes_and_changes_identity() {
     let root = tempfile::tempdir().expect("root");
@@ -554,7 +564,7 @@ async fn same_sequence_new_content_refreshes_and_changes_identity() {
     );
 }
 
-/// 切换来源后旧缓存与旧确认都不可见；克隆共享当前来源，无效切换保留原来源。
+/// After switching the source, both the old cache and the old confirmation entries become invisible. The current source remains unchanged; no effective switching occurs, and the original source is retained.
 #[tokio::test]
 async fn source_switch_isolates_caches_and_rejects_old_identity() {
     let root = tempfile::tempdir().expect("root");
@@ -634,7 +644,7 @@ async fn source_switch_isolates_caches_and_rejects_old_identity() {
     );
 }
 
-/// 损坏缓存必须如实报错并保留原文件，不能被下一次刷新静默覆盖。
+/// If the cache is damaged, it must be reported as such, and the original file should be retained. The cache cannot be silently overwritten during subsequent refreshes.
 #[tokio::test]
 async fn corrupt_cache_reports_error_and_blocks_overwrite() {
     let root = tempfile::tempdir().expect("root");
@@ -671,7 +681,7 @@ async fn corrupt_cache_reports_error_and_blocks_overwrite() {
     );
 }
 
-/// 目录、README 和资产共用同一 URL 契约：允许局域网与回环，拒绝歧义原文。
+/// The directory, README, and assets share the same URL. Contract: Enables local area networks and loops, avoiding any ambiguity in the original text.
 #[test]
 fn catalog_and_asset_urls_use_shared_contract() {
     for url in [
@@ -743,7 +753,7 @@ fn catalog_and_asset_urls_use_shared_contract() {
     );
 }
 
-/// 刷新只请求目录 JSON；成功后写入当前来源缓存并返回非 stale 快照。
+/// The refresh only requests the directory JSON; after successful completion, it writes the data to the current source cache and returns a non-stale snapshot.
 #[tokio::test]
 async fn refresh_success_uses_only_json_and_writes_current_source_cache() {
     let body = raw_catalog("fixture", 1, false);
@@ -761,12 +771,15 @@ async fn refresh_success_uses_only_json_and_writes_current_source_cache() {
     join_server(server).await;
 }
 
-/// 连续抓取复用同一个 HTTP 连接，证明网络客户端只在首次请求时建立。
+/// Continuously reusing the same HTTP connection proves that the network client only establishes a connection during the first request.
 ///
-/// 旧实现每次 `fetch` 都新建 `Client`，连接池随实例丢弃，第二次请求必然重新
-/// 握手；客户端移入 `CatalogClient` 并延迟初始化后，回环服务只需 accept 一次
-/// 就能完成两次抓取。断言连接数而不是只断言成功，才能区分“真的复用”与
-/// “碰巧两次都成功”；同时校验两次目录正文，确认复用没有串响应。
+/// In the old implementation, each time `fetch` is called, a new `Client` instance is created. The
+/// connection pool is cleared as the instance is discarded. Therefore, the second request must
+/// undergo a re-handshake. After the client moves to `CatalogClient` and delays initialization, the
+/// loopback service only needs to accept the request once to complete both fetches. It’s important
+/// to assert the number of connections rather than just asserting success, so that we can
+/// distinguish between "true reuse" and "success twice by chance". Additionally, verifying the
+/// contents of the two directories ensures that reuse does not result in repeated responses.
 #[tokio::test]
 async fn repeated_fetch_reuses_keep_alive_connection() {
     let (url, accepted, server) = serve_keep_alive_requests(2).await;
@@ -794,7 +807,7 @@ async fn repeated_fetch_reuses_keep_alive_connection() {
     join_server(server).await;
 }
 
-/// 目录格式错误时保留已有缓存，只把本次刷新标记为 stale。
+/// When the directory format is incorrect, any existing cached data will be retained. Only the current refresh operation will be marked as “stale”.
 #[tokio::test]
 async fn invalid_catalog_body_preserves_cache() {
     let (url, server) = serve_once("200 OK", "not json").await;
@@ -817,7 +830,7 @@ async fn invalid_catalog_body_preserves_cache() {
     join_server(server).await;
 }
 
-/// 下载失败同样只回退到同来源缓存，不因 HTTP 错误清空用户已有目录。
+/// If the download fails, it will still only fall back to the cache from the same source. The user's existing directories will not be cleared due to HTTP errors.
 #[tokio::test]
 async fn http_error_preserves_cache() {
     let (url, server) = serve_once("500 Internal Server Error", "").await;
@@ -837,7 +850,7 @@ async fn http_error_preserves_cache() {
     join_server(server).await;
 }
 
-/// 取消落在等待响应期间时必须上抛取消，不能把已有缓存包装成刷新成功。
+/// If the cancel operation occurs during the waiting period for a response, it must be raised immediately. Existing cached data cannot be considered as successfully refreshed.
 #[tokio::test]
 async fn cancellation_during_pending_fetch_stays_cancelled() {
     let (url, seen, server) = serve_pending().await;
@@ -876,7 +889,7 @@ async fn cancellation_during_pending_fetch_stays_cancelled() {
     join_server(server).await;
 }
 
-/// 重定向链有硬上限：初始请求加两次跟随即停止，避免被无限跳转拖住。
+/// The number of redirection links has a maximum limit: the initial request plus two subsequent redirections will stop, to prevent the page from being redirected indefinitely.
 #[tokio::test]
 async fn redirect_limit_stops_after_two_follows() {
     let (url, count, server) = serve_redirects().await;
@@ -894,7 +907,7 @@ async fn redirect_limit_stops_after_two_follows() {
     let _ = server.await;
 }
 
-/// 回退入口以已取消 token 直接驱动：错误与取消同时就绪时必须返回取消。
+/// The fallback entry is driven directly by the canceled token: When both errors and cancellations are present, it is necessary to return cancel.
 #[tokio::test]
 async fn stale_fallback_yields_to_ready_cancellation() {
     let root = tempfile::tempdir().expect("root");
@@ -934,7 +947,7 @@ async fn stale_fallback_yields_to_ready_cancellation() {
     );
 }
 
-/// 回退读取完成时取消才就绪：取消必须同时压过读取错误与 stale 成功。
+/// The fallback reading process is only complete when the cancel operation is successful: The cancel operation must succeed while handling both read errors and stale conditions.
 #[tokio::test]
 async fn cancellation_during_read_beats_read_error_and_stale_success() {
     let root = tempfile::tempdir().expect("root");
@@ -992,7 +1005,7 @@ async fn cancellation_during_read_beats_read_error_and_stale_success() {
     );
 }
 
-/// persist 结果的最终裁决：成功不因取消改写，未知提交与取消不进缓存回退。
+/// Final ruling for the fallback: Success does not override the cancel operation. Unknown submissions and cancellations will not be cached in the fallback.
 #[tokio::test]
 async fn settle_refresh_keeps_commit_success_and_unknown_outcome_out_of_fallback() {
     let root = tempfile::tempdir().expect("root");
@@ -1057,7 +1070,7 @@ async fn settle_refresh_keeps_commit_success_and_unknown_outcome_out_of_fallback
     );
 }
 
-/// persist 任务失联必须按未知结果上报，不得落入缓存回退。
+/// If the persistence task becomes disconnected, it must be reported with an unknown result. It should not fall back into the cache.
 #[tokio::test]
 async fn lost_persist_task_reports_unknown_outcome_instead_of_stale_fallback() {
     let root = tempfile::tempdir().expect("root");
@@ -1105,7 +1118,7 @@ async fn lost_persist_task_reports_unknown_outcome_instead_of_stale_fallback() {
     );
 }
 
-/// 下载期间切换来源：旧刷新不得写入新来源缓存，也不得改写旧来源已有缓存。
+/// During the download process, switching between sources is allowed. However, data from the new source cannot be written into the cache, and any existing data from the old source cannot be overwritten.
 #[tokio::test]
 async fn refresh_during_source_switch_does_not_pollute_new_source() {
     let body = raw_catalog("fixture", 2, false);
@@ -1149,7 +1162,7 @@ async fn refresh_during_source_switch_does_not_pollute_new_source() {
     join_server(server).await;
 }
 
-/// 缓存读取期间切换来源：旧来源无缓存时不得把“尚未加载”当成新来源结果。
+/// During cache retrieval, it’s important to switch sources properly. When there is no cache available for the old source, do not assume that “not yet loaded” represents the new source’s result.
 #[tokio::test]
 async fn readme_switch_during_cache_read_conflicts_instead_of_missing_cache() {
     let root = tempfile::tempdir().expect("root");
@@ -1168,7 +1181,7 @@ async fn readme_switch_during_cache_read_conflicts_instead_of_missing_cache() {
     );
 }
 
-/// 旧来源有缓存但缺目标条目时同样不能冒充新来源的“条目不存在”。
+/// Even if the old source has cached data, it still cannot claim that “the entry does not exist” when there is a shortage of target entries.
 #[tokio::test]
 async fn readme_switch_during_cache_read_conflicts_instead_of_missing_entry() {
     let root = tempfile::tempdir().expect("root");
@@ -1194,7 +1207,7 @@ async fn readme_switch_during_cache_read_conflicts_instead_of_missing_entry() {
     );
 }
 
-/// 切换来源后不应为旧来源的 README 地址发出网络请求。
+/// After switching the source, no network requests should be sent to the old README file location.
 #[tokio::test]
 async fn readme_switch_during_cache_read_skips_old_readme_fetch() {
     let readme_url = closed_loopback_readme_url().await;
@@ -1218,7 +1231,7 @@ async fn readme_switch_during_cache_read_skips_old_readme_fetch() {
     );
 }
 
-/// Windows 替换被外部句柄阻塞时保留暂存与原缓存，调用方可先回读再决定后续动作。
+/// When Windows replacement is blocked by an external handle, the temporary storage and original cache are retained. The caller can first perform a read-back before deciding on subsequent actions.
 #[cfg(windows)]
 #[test]
 fn blocked_replacement_preserves_staging_for_unknown_commit() {

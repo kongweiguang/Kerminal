@@ -1,4 +1,4 @@
-//! 本地 PTY 输出 reader；有界队列在运行态施加背压，结束态持续 drain 原生输出。
+//! Local PTY output reader; the bounded queue applies backpressure during operation, and continues to drain native outputs at the end of the process.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use super::expected_pty_end;
 const OUTPUT_CHUNK_BYTES: usize = 4 * 1024;
 const OUTPUT_QUEUE_CHUNKS: usize = 16;
 
-/// 共享有界输出队列的互斥状态；将 `closing` 纳入同一把锁可根除 Condvar 丢唤醒窗口。
+/// It manages the mutual exclusion of shared bounded output queues. By incorporating `closing` under the same lock, the issue of waking up from Condvar states during certain periods can be resolved.
 struct OutputQueueState {
     chunks: VecDeque<io::Result<Vec<u8>>>,
     closing: bool,
@@ -28,14 +28,14 @@ struct OutputQueueState {
     waker: Option<Waker>,
 }
 
-/// 跨阻塞 reader 线程与异步消费端的有界输出队列；以 Condvar 替代轮询 sleep 实现精确背压。
+/// It allows for communication between blocking reader threads and bounded output queues on asynchronous consumers. Polling-based mechanisms are replaced with use of Condvar structures to achieve precise backpressure control.
 struct OutputQueue {
     state: Mutex<OutputQueueState>,
     not_full: Condvar,
 }
 
 impl OutputQueue {
-    /// 创建固定初始容量的共享队列，避免运行期频繁扩容。
+    /// Create shared queues with a fixed initial capacity, to avoid frequent expansion during operation.
     ///
     /// @author kongweiguang
     fn new() -> Self {
@@ -51,7 +51,7 @@ impl OutputQueue {
         }
     }
 
-    /// 获取队列锁并在锁中毒时恢复内部一致性，避免清理路径二次 panic。
+    /// Acquire the queue lock, and restore internal consistency in case of lock poisoning. This helps prevent further panics during cleanup processes.
     ///
     /// @author kongweiguang
     fn lock_state(&self) -> std::sync::MutexGuard<'_, OutputQueueState> {
@@ -61,14 +61,14 @@ impl OutputQueue {
     }
 }
 
-/// 供关闭路径即时唤醒阻塞在满队列上的 PTY reader 线程，无需轮询超时。
+/// Used to immediately wake up PTY reader threads that are blocked in a full queue, without the need for polling timeout.
 #[derive(Clone)]
 pub(super) struct PtyOutputWake {
     queue: Arc<OutputQueue>,
 }
 
 impl PtyOutputWake {
-    /// 在同一互斥域内标记 closing 并唤醒所有等待队列空位的生产线程，消除丢唤醒竞态。
+    /// Mark "closing" within the same mutual exclusion domain and wake up all threads waiting for empty queues, thereby eliminating race conditions caused by premature awakenings.
     ///
     /// @author kongweiguang
     pub(super) fn mark_closing(&self) {
@@ -79,13 +79,13 @@ impl PtyOutputWake {
     }
 }
 
-/// 阻塞 PTY reader 的专属发送端；Drop 时通知异步消费端到达 EOF。
+/// It acts as a dedicated sender that blocks the PTY reader. When a drop occurs, it signals to the asynchronous consumer that the EOF has been reached.
 pub(super) struct PtyOutputSender {
     queue: Arc<OutputQueue>,
 }
 
 impl PtyOutputSender {
-    /// 运行态阻塞等待队列空位以保留无损背压；显式关闭时立即放弃满队列尾部并返回统计结果。
+    /// In the running state, blocking occurs when the queue is empty, to maintain lossless backpressure. When explicitly disabled, any partially filled queues will be abandoned immediately, and statistical results will be returned.
     ///
     /// @author kongweiguang
     fn send(&self, message: io::Result<Vec<u8>>, closing: &AtomicBool) -> OutputSend {
@@ -116,7 +116,7 @@ impl PtyOutputSender {
 }
 
 impl Drop for PtyOutputSender {
-    /// 发送端结束时置位 EOF 并唤醒异步读端，避免 `poll_read` 永久挂起。
+    /// When the sending end completes its operation, set the EOF flag and wake up the asynchronous reading end. This prevents `poll_read` from remaining in a suspended state indefinitely.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -130,7 +130,7 @@ impl Drop for PtyOutputSender {
     }
 }
 
-/// 原生 PTY reader 的有界异步接收端；顺序按单个 writer 的投递顺序保留。
+/// It serves as a bounded asynchronous receiver for native PTY readers. Data is retained in the order in which it is sent by individual writers.
 pub(super) struct PtyOutputReader {
     queue: Arc<OutputQueue>,
     current: Vec<u8>,
@@ -139,7 +139,7 @@ pub(super) struct PtyOutputReader {
 }
 
 impl Drop for PtyOutputReader {
-    /// 消费端提前销毁时立刻解除生产线程等待，防止关闭路径卡死在满队列上。
+    /// When the consumer terminates the process prematurely, the corresponding production thread is immediately stopped from continuing to wait, thereby preventing the system from getting stuck due to a full queue.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -151,7 +151,7 @@ impl Drop for PtyOutputReader {
     }
 }
 
-/// PTY 输出的传递与关闭期舍弃统计，供生命周期诊断使用。
+/// The PTY output includes statistics on transmission and disposal during the closing phase, which are useful for lifecycle diagnostics.
 #[derive(Debug, Default)]
 pub(super) struct PtyReaderStats {
     pub(super) bytes_read: u64,
@@ -159,7 +159,7 @@ pub(super) struct PtyReaderStats {
     pub(super) end_tail_discarded_bytes: u64,
 }
 
-/// 建立固定容量的输出通道与关闭唤醒句柄；关闭时可即时解除满队列背压并继续 drain PTY。
+/// Establish a fixed-capacity output channel and close the wake-up handle; when closed, the backpressure caused by a full queue can be immediately relieved, allowing continued drain of PTT.
 ///
 /// @author kongweiguang
 pub(super) fn output_reader_channel() -> (PtyOutputReader, PtyOutputSender, PtyOutputWake) {
@@ -179,7 +179,7 @@ pub(super) fn output_reader_channel() -> (PtyOutputReader, PtyOutputSender, PtyO
 }
 
 impl AsyncRead for PtyOutputReader {
-    /// 在异步调用方读取有界队列，每次出队后立即唤醒阻塞在背压上的 PTY 生产线程。
+    /// When the asynchronous caller reads from the bounded queue, any PTY production threads that are blocked due to backpressure will be awakened immediately after each task is completed.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -242,7 +242,7 @@ impl AsyncRead for PtyOutputReader {
     }
 }
 
-/// 在阻塞池读取 PTY；运行态有序等待有界容量，结束态丢弃满队列后的尾部并继续读至 EOF。
+/// Read PTY from the blocking pool. In the running state, wait for a finite capacity before proceeding. In the terminated state, discard the last element in the full queue and continue reading until reaching the end of the file.
 ///
 /// @author kongweiguang
 pub(super) fn spawn_pty_reader(
@@ -307,14 +307,14 @@ pub(super) fn spawn_pty_reader(
     })
 }
 
-/// 仅把显式关闭视为允许舍弃有界队列尾部的生命周期边界，自然退出仍保持 lossless backpressure。
+/// Only explicitly closing a queue is considered an acceptable way to discard the lifecycle boundaries at the end of the queue. Natural exit still maintains lossless backpressure.
 ///
 /// @author kongweiguang
 fn is_closing(closing: &AtomicBool) -> bool {
     closing.load(Ordering::Acquire)
 }
 
-/// 标记每次有界通道投递的结果，区分可回压、关闭尾部舍弃和接收端消失。
+/// Mark the results of each bounded channel delivery, distinguishing between cases where data can be pushed back, data is discarded at the end of the channel, and the data disappears at the receiving end.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OutputSend {
     Queued,

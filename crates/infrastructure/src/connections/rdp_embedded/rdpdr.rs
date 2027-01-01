@@ -1,4 +1,4 @@
-//! 将多个共享目录映射到各自的 IronRDP 原生文件后端。
+//! Map multiple shared directories to their respective IronRDP native file backends.
 //!
 //! @author kongweiguang
 
@@ -34,19 +34,19 @@ struct DriveSlot {
     root: PathBuf,
     read_only: bool,
     backend: Box<dyn RdpdrBackend>,
-    // Unix 原生后端通过描述符固定根身份，必须让原始句柄与后端同寿命。
+    // The Unix native backend fixes the root identity through descriptors, and it is necessary to ensure that the original handle has the same lifespan as the backend.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     root_guard: Option<std::fs::File>,
 }
 
-/// 每个设备 ID 始终指向一个根和一个后端，避免不同目录的文件句柄互相串用。
+/// Each device ID always points to a root and a backend, preventing file handles from different directories from being used interchangeably.
 #[derive(Default)]
 pub struct FolderBackend {
     drives: HashMap<u32, DriveSlot>,
 }
 
 impl std::fmt::Debug for FolderBackend {
-    /// 诊断仅展示数量，不输出用户本地目录和远端文件名。
+    /// The diagnosis only shows the quantities, without displaying information about the user’s local directory or remote file names.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("FolderBackend")
@@ -56,7 +56,7 @@ impl std::fmt::Debug for FolderBackend {
 }
 
 impl FolderBackend {
-    /// 在阻塞工作线程中一次性验证全部根目录；任何一个失败都不发布部分映射。
+    /// Verify all root directories in one go while working on blocking worker threads. If any verification fails, no part of the mapping will be published.
     pub fn new(folders: &[RdpSharedFolder]) -> AppResult<(Self, Vec<(u32, String)>)> {
         RdpDisplayOptions::validate_shared_folders(folders)?;
         let mut drives = HashMap::new();
@@ -80,7 +80,7 @@ impl FolderBackend {
         Ok((Self { drives }, announcements))
     }
 
-    /// 只按协议携带的设备 ID 查找，未知设备不能转投其他共享目录。
+    /// Only devices whose IDs are specified in the agreement will be searched for. Unknown devices cannot be transferred to other shared directories.
     fn drive_mut(&mut self, id: u32) -> PduResult<&mut DriveSlot> {
         self.drives
             .get_mut(&id)
@@ -91,7 +91,7 @@ impl FolderBackend {
 impl_as_any!(FolderBackend);
 
 impl RdpdrBackend for FolderBackend {
-    /// 连接重置时逐一关闭各根目录的文件及目录句柄。
+    /// When the connection is reset, the file and directory handles of each root directory are closed one by one.
     fn reset(&mut self) -> PduResult<()> {
         let mut first_error = None;
         for drive in self.drives.values_mut() {
@@ -104,12 +104,12 @@ impl RdpdrBackend for FolderBackend {
         first_error.map_or(Ok(()), Err)
     }
 
-    /// 只恢复对应根目录；Windows 原生后端在此重新激活设备。
+    /// Only the corresponding root directory is restored. In Windows, the native backend will reactivate the device again.
     fn restore_drive(&mut self, device_id: u32) -> PduResult<()> {
         self.drive_mut(device_id)?.backend.restore_drive(device_id)
     }
 
-    /// 撤销被服务器拒绝的设备，并关闭该设备持有的全部句柄。
+    /// Revoke the device that was rejected by the server, and close all handles held by that device.
     fn remove_drive(&mut self, device_id: u32) -> PduResult<Vec<SvcMessage>> {
         let drive = self.drive_mut(device_id)?;
         #[cfg(windows)]
@@ -123,7 +123,7 @@ impl RdpdrBackend for FolderBackend {
         }
     }
 
-    /// 将设备通告结果定向交给原后端，避免拒绝结果影响其他共享目录。
+    /// Directly send the device notification results to the original backend, ensuring that rejected requests do not affect other shared directories.
     fn handle_server_device_announce_response(
         &mut self,
         pdu: ServerDeviceAnnounceResponse,
@@ -133,7 +133,7 @@ impl RdpdrBackend for FolderBackend {
             .handle_server_device_announce_response(pdu)
     }
 
-    /// 本会话不通告智能卡，异常请求仍返回标准失败而不悬挂。
+    /// This session does not notify the smart card. Abnormal requests are still returned as standard failures, without any suspension.
     fn handle_scard_call(
         &mut self,
         req: DeviceControlRequest<ScardIoCtlCode>,
@@ -142,7 +142,7 @@ impl RdpdrBackend for FolderBackend {
         NoopRdpdrBackend.handle_scard_call(req, call)
     }
 
-    /// 只读和路径规则在原生后端前统一执行；读写使用先前已验证的原生句柄，避免路径重解析竞态。
+    /// Read-only and path rules are executed uniformly before the native backend; read-write operations use previously verified native handles to avoid race conditions caused by path redirection.
     fn handle_drive_io_request(
         &mut self,
         mut req: ServerDriveIoRequest,
@@ -168,7 +168,7 @@ impl RdpdrBackend for FolderBackend {
         }
     }
 
-    /// 不暴露设备控制扩展，避免 IOCTL 绕开只读和共享根边界。
+    /// Avoid exposing device control extensions, and prevent IOCTLs from bypassing read-only and shared root boundaries.
     fn handle_drive_device_control(
         &mut self,
         req: DecodedDeviceControlRequest<AnyIoCtlCode>,
@@ -184,7 +184,7 @@ impl RdpdrBackend for FolderBackend {
         ))])
     }
 
-    /// 收集各根目录延迟回复；任何后端失败必须让会话感知，不能丢弃响应。
+    /// Collect the delayed responses from each root directory; any backend failure must be reported to the session, and no responses should be discarded.
     fn poll_deferred_messages(&mut self) -> PduResult<Vec<SvcMessage>> {
         let mut messages = Vec::new();
         for drive in self.drives.values_mut() {
@@ -194,7 +194,7 @@ impl RdpdrBackend for FolderBackend {
     }
 }
 
-/// Windows 原生后端支持多个卷，但每个实例独占一个目录以统一跨平台设备隔离。
+/// Windows native backend supports multiple volumes. However, each instance is assigned a unique directory, enabling seamless isolation across various platforms and devices.
 #[cfg(windows)]
 fn native_backend(
     id: u32,
@@ -206,7 +206,7 @@ fn native_backend(
     let text = root
         .to_str()
         .ok_or_else(|| AppError::invalid("RDP 共享根路径不是 UTF-8"))?;
-    // std::fs::canonicalize 在 Windows 返回扩展路径；上游 factory 要求普通盘符路径。
+    // In Windows, the std::fs::canonicalize function returns the extended path. The upstream factory requires that the path be a standard file system path.
     let path = text.strip_prefix(r"\\?\").unwrap_or(text);
     if path.starts_with("UNC\\") {
         return Err(AppError::capability_not_supported("RDP UNC shared root"));
@@ -219,7 +219,7 @@ fn native_backend(
     ))
 }
 
-/// Unix 上游实例只有一个根目录，按设备分别构造，不将多个目录合并到同一根。
+/// In Unix, upstream instances have only one root directory. These directories are created separately for each device, and no more than one directory is merged into the same root directory.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn native_backend(
     _id: u32,
@@ -232,7 +232,7 @@ fn native_backend(
     Ok((Box::new(NixRdpdrBackend::new(alias)), Some(guard)))
 }
 
-/// 未提供原生句柄隔离的平台不能退回普通路径拼接。
+/// Platforms that do not provide native handle isolation cannot revert to standard path concatenation.
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn native_backend(
     _id: u32,
@@ -245,7 +245,7 @@ fn native_backend(
     ))
 }
 
-/// 取出每个 IRP 的原始设备身份，禁止借用其他共享的 file_id。
+/// Remove the original device identity of each IRP, and prohibit borrowing other shared file_ids.
 fn request_header(req: &ServerDriveIoRequest) -> &DeviceIoRequest {
     match req {
         ServerDriveIoRequest::ServerCreateDriveRequest(r) => &r.device_io_request,
@@ -265,7 +265,7 @@ fn request_header(req: &ServerDriveIoRequest) -> &DeviceIoRequest {
     }
 }
 
-/// 在协议边界返回匹配的 NTSTATUS，防止只读目录的任何写入或路径逃逸。
+/// Return a matching NTSTATUS at the protocol boundary, to prevent any writes to read-only directories or path escapes.
 fn reject_request(req: &ServerDriveIoRequest, drive: &DriveSlot) -> PduResult<Option<RdpdrPdu>> {
     let denied_create = |request: &ironrdp_rdpdr::pdu::efs::DeviceCreateRequest, status| {
         RdpdrPdu::DeviceCreateResponse(DeviceCreateResponse {
@@ -383,7 +383,7 @@ fn reject_request(req: &ServerDriveIoRequest, drive: &DriveSlot) -> PduResult<Op
     Ok(None)
 }
 
-/// 在严格校验后统一 RDPDR 分隔符，确保 Unix 和 Windows 后端解释同一相对路径。
+/// After rigorous verification, a unified RDPDR delimiter is used to ensure that both Unix and Windows backends interpret relative paths consistently.
 fn normalize_request_paths(req: &mut ServerDriveIoRequest) {
     match req {
         ServerDriveIoRequest::ServerCreateDriveRequest(request) => {
@@ -401,8 +401,10 @@ fn normalize_request_paths(req: &mut ServerDriveIoRequest) {
     }
 }
 
-/// macOS 上在路径型 IRP 进入原生后端前核对根目录句柄 `(dev, ino)` 未被替换；
-/// Linux 已通过 `/proc/self/fd/<fd>` 内核句柄隔离，Windows 由原生卷句柄隔离。
+/// On macOS, before a path-based IRP enters the native backend, it is checked that the root
+/// directory handle `(dev, ino)` has not been replaced. On Linux, it is isolated using the
+/// `/proc/self/fd/<fd>` kernel handle, while on Windows, it is isolated using the native volume
+/// handle.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
@@ -418,7 +420,7 @@ fn root_identity_matches(_drive: &DriveSlot) -> bool {
     true
 }
 
-/// 根内已有目标及待创建目标分别核对目标或父目录；实际授权由原生句柄再次保证。
+/// The existing targets within the root directory and the targets to be created should be checked separately for their target or parent directories. The actual authorization is once again ensured by the native handle.
 fn preflight_path(root: &std::path::Path, path: &RelativePath) -> bool {
     let candidate = root.join(path.as_path_buf());
     let creating = match std::fs::symlink_metadata(&candidate) {
@@ -433,7 +435,7 @@ fn preflight_path(root: &std::path::Path, path: &RelativePath) -> bool {
     check_canonical_containment(root, path, creating).is_ok()
 }
 
-/// 目录查询末尾允许通配符，但其父目录仍遵循严格相对路径规则。
+/// Wildcards are allowed at the end of the directory path, but parent directories still follow strict relative path rules.
 fn query_parent(path: &str) -> Option<RelativePath> {
     if path.is_empty() {
         return RelativePath::parse("").ok();

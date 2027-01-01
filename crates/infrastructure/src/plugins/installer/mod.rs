@@ -1,4 +1,4 @@
-//! 安装器只发布已校验的不可变版本到 `.pending/`，并通过 `state.toml` 维护启用开关。
+//! The installer only releases verified, immutable versions of `.pending/`: the enable/disable switch is managed via `state.toml`.
 //!
 //! @author kongweiguang
 
@@ -43,7 +43,7 @@ use super::{
 };
 use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
-/// 所有入口共用目录信任、状态仓储和设置删除服务。
+/// All entries share the same directory for storing credentials, status information, and settings.
 #[derive(Clone)]
 pub struct PackageInstaller {
     store: PluginStore,
@@ -54,7 +54,7 @@ pub struct PackageInstaller {
 }
 
 impl PackageInstaller {
-    /// 平台和 API 由组合根固定，插件和界面不能替换宿主身份。
+    /// The platform and APIs are fixed by the composite root. Plugins and interfaces cannot replace the host identity.
     pub fn new(
         store: PluginStore,
         catalog: Arc<CatalogClient>,
@@ -71,10 +71,12 @@ impl PackageInstaller {
         }
     }
 
-    /// 绑定受监督进程端口到共享设置服务，供独立测试或组合根在删除数据前核查 Sidecar/Oneshot 活跃进程。
+    /// Bind the monitored process ports to the shared settings service. This allows for independent testing, or verifying the status of active processes in Sidecar/OneShot before deleting any data.
     ///
-    /// 若调用方传入的 `PluginSettingsService` 已在外部通过 `bind_process_port` 绑定同一进程端口，
-    /// 二者完全兼容且幂等；推荐组合根仍显式调用本方法以在装配边界明示活跃进程门禁。
+    /// If the caller provides `PluginSettingsService`, which has already been bound to the same
+    /// process port via `bind_process_port` externally, both methods are completely compatible and
+    /// idempotent. It is recommended to explicitly call this method whenever the root combination
+    /// is used, so as to clearly indicate the active process gate at the assembly boundary.
     ///
     /// @author kongweiguang
     pub fn with_process_port(self, process: Arc<dyn PluginProcessPort>) -> Self {
@@ -82,7 +84,7 @@ impl PackageInstaller {
         self
     }
 
-    /// 在同一可信快照中选择精确版本与平台；不能接受调用方拼接的 URL。
+    /// Select the exact version and platform from the same trusted snapshot; the caller's concatenated URL cannot be accepted.
     async fn selected_asset(
         &self,
         selection: &CatalogSelection,
@@ -111,7 +113,7 @@ impl PackageInstaller {
         Ok((asset.clone(), version.api.clone()))
     }
 
-    /// 开始前检查剩余空间；解包先落在 `.staging/<uuid>`，启动第 1 步会回收崩溃残留。
+    /// Check the remaining space before starting. The unpacked files will be stored in `.staging/<uuid>`, and the first step of the process will reclaim any remnants from the crash.
     ///
     /// @author kongweiguang
     fn stage(&self, bytes: u64) -> AppResult<Stage> {
@@ -147,10 +149,12 @@ impl PackageInstaller {
         })
     }
 
-    /// 完整校验后将解压目录原子移入 `.pending/<id>`，并在 `state.toml` 中保留/默认开启启用标志。
+    /// After the complete verification is completed, the compressed files will be moved to `.pending/<id>` directory. Additionally, the flag indicating whether this feature is enabled or not will be retained in `state.toml` by default.
     ///
-    /// 启动第 3 步会自动完成旧版本入 `.trash/` 与新版本原子替换，因此这里不再维护复杂 journal；
-    /// 若 `state.toml` CAS 失败且确定未提交，立即回收 `.pending/<id>` 避免残留无效变更。
+    /// Starting step 3 will automatically complete the atomic replacement of the old version into
+    /// `.trash/` with the new version. Therefore, no complex journal maintenance is required here.
+    /// If `state.toml` CAS fails and it is confirmed that no changes have been committed,
+    /// immediately reclaim `.pending/<id>` to prevent any remaining invalid changes from lingering.
     ///
     /// @author kongweiguang
     fn prepare_and_commit(
@@ -215,7 +219,7 @@ impl PackageInstaller {
         if has_pending_operation(root, &id).map_err(layout_app_error)? {
             return Err(AppError::conflict("插件已有待处理操作"));
         }
-        // 已激活目录同版本且包有效时拒绝重复安装；损坏包允许重装覆盖。
+        // If the activation directory contains versions that are already activated, and the package is still valid, then re-installation will be prevented. If the package is damaged, re-installation is allowed.
         let active_dir = layout::package_directory(root, &id);
         if layout::exists(&active_dir).map_err(layout_app_error)?
             && let Some(probed) = probe_manifest(&active_dir)
@@ -268,7 +272,7 @@ impl PackageInstaller {
         })
     }
 
-    /// 确认手动放入的插件目录：锁内重算指纹并完成协议校验后在 `state.toml` 开启启用标志。
+    /// Confirmed that the plugin directory was placed manually: After the fingerprint calculation is completed and the protocol verification is successful, the enable flag will be set to `state.toml` in `state.toml`.
     ///
     /// @author kongweiguang
     fn confirm_drop_in_sync(
@@ -331,14 +335,14 @@ impl PackageInstaller {
     }
 }
 
-/// 暂存目录以 UUID 命名，安装提交后即被清理；崩溃残留由启动第 1 步统一清理。
+/// The temporary directory is named after the UUID, and will be cleared after the installation process is completed. Any remnants from crashes are also cleared during the first step of the startup process.
 struct Stage {
     directory: PathBuf,
     operation_id: String,
 }
 
 impl Stage {
-    /// 显式清理失败必须反馈给调用方；崩溃时保留的目录由下次启动第 1 步清理。
+    /// If the explicit cleanup fails, it is necessary to report this issue to the caller. The directories that were retained during the crash should be cleaned up during the first step of the next startup process.
     fn cleanup(&self) -> AppResult<()> {
         layout::remove_tree_verified(&self.directory).map_err(|error| match error {
             LayoutError::Io(error) => {
@@ -348,27 +352,27 @@ impl Stage {
         })
     }
 
-    /// 宿主固定归档名，不采纳插件路径。
+    /// The host is fixed with a unique archive name, and plugin paths are not accepted.
     fn archive(&self) -> PathBuf {
         self.directory.join("pkg.kplugin")
     }
 }
 
 impl Drop for Stage {
-    /// 临时目录只包含新建的普通文件；清理失败由下次启动第 1 步回收。
+    /// The temporary directory only contains newly created ordinary files. If the cleanup fails, it will be reclaimed during the first step of the next startup.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.directory);
     }
 }
 
-/// 识别由桌面开发重载守护写入 `plugins/` 的控制文件，避免被误判为损坏的插件目录或 drop-in。
+/// Identify control files generated by desktop development processes that involve writing data to `plugins/`. This helps prevent misidentification of these files as corrupted plugin directories or drop-ins.
 ///
 /// @author kongweiguang
 fn is_dev_reload_control_file(name: &str) -> bool {
     matches!(name, "dev-reload.json" | "dev-reload-result.json")
 }
 
-/// 判断 `.pending/<id>` 或 `.pending/<id>.remove` 是否已存在，防止同插件并发排队。
+/// Determine whether `.pending/<id>` or `.pending/<id>.remove` already exists, to prevent concurrent processing of the same plugin.
 ///
 /// @author kongweiguang
 fn has_pending_operation(root: &Path, id: &PluginId) -> Result<bool, LayoutError> {
@@ -377,7 +381,7 @@ fn has_pending_operation(root: &Path, id: &PluginId) -> Result<bool, LayoutError
     Ok(layout::exists(&pkg)? || layout::exists(&remove)?)
 }
 
-/// 解析某个已安装目录的运行目录路径，优先使用绝对且受控的有效 `dev_links` 路径。
+/// Parses the path to the executable directory within the installed directory. Preferring to use absolute and controlled paths like `dev_links` whenever possible.
 ///
 /// @author kongweiguang
 fn resolve_plugin_directory(
@@ -398,10 +402,11 @@ fn resolve_plugin_directory(
     }
 }
 
-/// 测试注入点：安装流测试借它在受控交错点模拟替换或同步失败。
+/// Test injection points: The installation flow test allows for simulating failures or synchronization issues at controlled interleaving points.
 ///
-/// 因 `xtask architecture` 禁止在 `src/` 使用内联 `#[cfg(test)]` 项，此处保留
-/// `cfg_attr(not(test), allow(dead_code))`；运行期在非测试构建下立即短路返回。
+/// Due to `xtask architecture`, the use of the `#[cfg(test)]` item in `src/` is prohibited.
+/// Therefore, `cfg_attr(not(test), allow(dead_code))` is retained here. During execution, if it is
+/// not in a testing build, the function will immediately return with a short circuit.
 #[cfg_attr(not(test), allow(dead_code))]
 mod test_hooks {
     use std::path::{Path, PathBuf};
@@ -505,7 +510,7 @@ mod test_hooks {
     }
 }
 
-/// Windows 暂存路径含规范化的扩展前缀，挂载点也须规范化。
+/// The Windows temporary file path includes a standardized extension prefix, and the mount point must also be standardized.
 fn path_on_mount(path: &Path, mount: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -517,12 +522,12 @@ fn path_on_mount(path: &Path, mount: &Path) -> bool {
     }
 }
 
-/// Windows junction 和符号链接均不能进入发布路径。
+/// Both Windows junction points and symbolic links cannot be used to access the release path.
 fn safe_metadata(metadata: &fs::Metadata) -> bool {
     layout::safe_metadata(metadata)
 }
 
-/// 复制离线包并受取消控制；用户源文件从不被修改。
+/// Copy the offline package and be under cancel control; the user’s source files will never be modified.
 fn copy_local(source: &Path, target: &Path, cancellation: &CancellationToken) -> AppResult<()> {
     let metadata = fs::symlink_metadata(source)
         .map_err(|e| AppError::infrastructure_with_source("读取本地插件包失败", e))?;
@@ -570,7 +575,7 @@ fn copy_local(source: &Path, target: &Path, cancellation: &CancellationToken) ->
 
 const MAX_LOCAL_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 
-/// 固定缓冲区计算文件摘要，返回同一次顺序读取的字节数与十六进制摘要。
+/// The fixed buffer is used to calculate the file summary, returning the number of bytes read during the same sequential operation, along with the hexadecimal summary.
 fn file_digest(path: &Path, cancellation: &CancellationToken) -> AppResult<(u64, String)> {
     let mut file = File::open(path)
         .map_err(|e| AppError::infrastructure_with_source("读取插件暂存失败", e))?;
@@ -598,7 +603,7 @@ fn file_digest(path: &Path, cancellation: &CancellationToken) -> AppResult<(u64,
     Ok((count, crate::encode_lower_hex(&hasher.finalize())))
 }
 
-/// 保留冲突和未知提交类别，其余底层错误留在诊断链中。
+/// Conflicting and unknown commit categories are retained; all other underlying errors remain in the diagnostic chain.
 fn store_error(error: PluginStoreError) -> AppError {
     match error {
         PluginStoreError::Conflict => AppError::conflict("插件状态已更改"),
@@ -616,7 +621,7 @@ fn store_error(error: PluginStoreError) -> AppError {
     }
 }
 
-/// 布局错误在安装入口统一成带恢复含义的公共错误，不暴露本机路径。
+/// The layout error is now classified as a common error with a recovery function at the installation entry, without exposing the local path.
 fn layout_app_error(error: LayoutError) -> AppError {
     match error {
         LayoutError::OutcomeUnknown { .. } => {
@@ -628,7 +633,7 @@ fn layout_app_error(error: LayoutError) -> AppError {
     }
 }
 
-/// 受限清单探测只取展示与身份字段，不解析视图、不执行插件，也不写回状态。
+/// The restricted list detection only involves displaying the identity fields. It does not parse any views, execute any plugins, or write any changes back to the state.
 struct DropInManifestProbe {
     id: String,
     version: String,
@@ -637,7 +642,7 @@ struct DropInManifestProbe {
     permissions: Vec<String>,
 }
 
-/// 清单读取先检查元数据再以 no-follow 打开，并在句柄上复核类型与大小。
+/// When reading the list, first check the metadata, then open it with no-follow. Also, verify the type and size of the handle.
 fn probe_drop_in_manifest(directory: &Path) -> Option<DropInManifestProbe> {
     let path = directory.join(kerminal_plugin_protocol::MANIFEST_FILE_NAME);
     let metadata = fs::symlink_metadata(&path).ok()?;
@@ -698,7 +703,7 @@ fn probe_drop_in_manifest(directory: &Path) -> Option<DropInManifestProbe> {
     })
 }
 
-/// 只读观察单个未启用目录：磁盘缺失、损坏或旧运行时均如实报告，不写回状态。
+/// Only read-only observation of individual directories that are not enabled: Disk missing, damaged, or outdated situations will be reported accurately, without any attempt to update the status.
 ///
 /// @author kongweiguang
 fn inspect_drop_in_directory(
@@ -773,7 +778,7 @@ fn inspect_drop_in_directory(
     })
 }
 
-/// 检查目录上的单个已安装插件（含版本号解析与包校验），供总览投影与移除校验共用。
+/// Check each installed plugin listed in the directory (including version information and package validation). This information is used for overall inspection purposes, as well as for removing invalid plugins.
 ///
 /// @author kongweiguang
 fn inspect_installed_entry(
@@ -822,7 +827,7 @@ fn inspect_installed_entry(
     }
 }
 
-/// 缺失记录移除只在锁内确认目录仍不存在后执行；记录删除不触碰私有数据。
+/// The removal of missing records is only performed after confirming that the directory does not exist within the lock. Record deletion does not affect private data.
 ///
 /// @author kongweiguang
 fn remove_missing_record(
@@ -864,7 +869,7 @@ fn remove_missing_record(
     })
 }
 
-/// 在 `plugins/.pending/<id>.remove` 原子写入待卸载标记。
+/// In `plugins/.pending/<id>.remove`, the atomic write marks are set to unmount.
 ///
 /// @author kongweiguang
 fn write_remove_marker(root: &Path, id: &PluginId) -> AppResult<()> {
@@ -896,7 +901,7 @@ fn write_remove_marker(root: &Path, id: &PluginId) -> AppResult<()> {
 
 #[async_trait]
 impl PluginPackageStore for PackageInstaller {
-    /// 每次依据当前磁盘目录重验包，避免更新或损坏后显示过期图标。
+    /// Every time the package is rechecked based on the current disk directory, this prevents the display of an expired icon due to updates or errors.
     ///
     /// @author kongweiguang
     async fn icon(
@@ -973,7 +978,7 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|error| AppError::infrastructure_with_source("读取插件图标任务失败", error))?
     }
 
-    /// 应用读取通过共享仓储执行，不创建第二份状态文件。
+    /// Applications read data from the shared repository, without creating a second version of the state file.
     async fn state(&self) -> AppResult<kerminal_domain::plugins::PluginStoreState> {
         let store = self.store.clone();
         tokio::task::spawn_blocking(move || {
@@ -986,10 +991,13 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::infrastructure_with_source("读取插件状态任务失败", e))?
     }
 
-    /// 投影当前权威 `state.toml`、磁盘已安装目录、`dev_links`、`.pending/` 操作与全源孤儿数据并集。
+    /// The projection results in the current authoritative `state.toml`, the disk installation directory, `dev_links`, `.pending/`. These results combine with the data from all sources.
     ///
-    /// 孤儿数据取 `plugins/data/<id>`、`settings.toml` 的 `[plugins.<id>]` 表键与 Vault 插件命名空间
-    /// 三源并集，再减去当前 `installed` 与保留插件 ID，确保纯设置或纯凭据卸载残留也能被发现和清理。
+    /// The orphan data takes the `[plugins.<id>]` table keys of `plugins/data/<id>` and
+    /// `settings.toml`, along with the three sources from the Vault plugin namespace. This
+    /// combination is then subtracted by the current `installed` value and the IDs of the retained
+    /// plugins. This ensures that any remnants left after unmounting pure settings or pure
+    /// credentials can be detected and cleaned up.
     ///
     /// @author kongweiguang
     async fn overview(&self) -> AppResult<ExtensionsOverview> {
@@ -1074,7 +1082,7 @@ impl PluginPackageStore for PackageInstaller {
                 }
             }
 
-            // 仅当 `state.enabled` 有记录但磁盘无目录且无待安装 `.pending/<id>` 时，才报缺失。
+            // The error is only reported when `state.enabled` is recorded, but there is no directory on the disk, and `.pending/<id>` items are pending installation.
             for (id, enabled) in &snapshot.state.enabled {
                 if !is_reserved_plugin_id(id.as_str())
                     && !installed.contains_key(id)
@@ -1095,7 +1103,7 @@ impl PluginPackageStore for PackageInstaller {
                 }
             }
 
-            // 扫描 `plugins/data/<id>` 中未在当前已安装列表内的孤儿数据目录，供扩展页展示清理入口。
+            // Scanned the orphan data directories located in `plugins/data/<id>` that are not currently listed in the installed directories. These directories will be used to provide cleaning options on the extension page.
             let mut orphan_data = BTreeSet::new();
             let data_root = layout::plugin_root(root).join(layout::DATA_DIRECTORY);
             if let Ok(metadata) = fs::symlink_metadata(&data_root)
@@ -1134,8 +1142,10 @@ impl PluginPackageStore for PackageInstaller {
         .await
         .map_err(|e| AppError::infrastructure_with_source("读取插件总览任务失败", e))??;
 
-        // 合并 `settings.toml` 与 Vault 中的插件残留并减去已安装与保留 ID；
-        // 配置/Vault 只读扫描失败时记录脱敏警告但不阻断扩展页总览加载。
+        // Merged `settings.toml` with the remaining plugins in the Vault, and removed any already
+        // installed or reserved IDs. If the configuration/READ-ONLY scanning in the Vault fails, a
+        // masking warning will be generated, but the loading of the extension overview will
+        // continue unaffected.
         match self.settings.list_stored_plugin_ids().await {
             Ok(stored_ids) => {
                 for id in stored_ids {
@@ -1156,7 +1166,7 @@ impl PluginPackageStore for PackageInstaller {
         Ok(overview)
     }
 
-    /// 枚举尚未启用的手动放入插件；目录状态按当前磁盘证据计算，不写回状态。
+    /// Enumerated the manually installed plugins that are not yet enabled. The status of each directory is determined based on current disk information; no changes are made to the status database.
     ///
     /// @author kongweiguang
     async fn inspect_drop_ins(
@@ -1214,7 +1224,7 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::infrastructure_with_source("手动放入插件检查任务失败", e))?
     }
 
-    /// 确认只写启用开关；所有校验和 CAS 在工作线程内完成，避免占用界面线程。
+    /// Confirm that only the write enablement switch is activated. All checks and CAS operations will be performed within the working thread, thereby avoiding interference with the interface thread.
     async fn confirm_drop_in(
         &self,
         id: PluginId,
@@ -1226,7 +1236,7 @@ impl PluginPackageStore for PackageInstaller {
             .map_err(|e| AppError::outcome_unknown_with_source("插件确认任务异常，请读回状态", e))?
     }
 
-    /// 安装始终重新解析当前目录并核对选中身份，避免确认后目录内容漂移。
+    /// The installation process always re-evaluates the current directory and verifies the selected identities, to prevent any changes in the directory contents after confirmation.
     async fn install_catalog(
         &self,
         selection: CatalogSelection,
@@ -1274,7 +1284,7 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::outcome_unknown_with_source("插件安装任务异常，请读回状态", e))?
     }
 
-    /// 使用与正式安装相同的解包和宿主校验，摘要将后续确认绑定到这份实际内容。
+    /// Use the same unpacking and host verification methods as during the official installation. The digest will be bound to this actual content for subsequent confirmation.
     async fn inspect_file(
         &self,
         path: PathBuf,
@@ -1349,7 +1359,7 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::infrastructure_with_source("插件预检任务失败", e))?
     }
 
-    /// 本地安装独立于目录来源，但仍执行同样的包与宿主兼容性验证。
+    /// The local installation is independent of the directory source, but the same package compatibility verification with the host is still performed.
     async fn install_file(
         &self,
         path: PathBuf,
@@ -1392,7 +1402,7 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::outcome_unknown_with_source("插件安装任务异常，请读回状态", e))?
     }
 
-    /// 启停直接通过 CAS 写入 `state.toml`（重启生效）；卸载通过原子创建 `.pending/<id>.remove` 排队。
+    /// The start and stop operations are directly written to `state.toml` through CAS (the restart takes effect after writing). The unmount operation is queued by creating `.pending/<id>.remove` atomically.
     ///
     /// @author kongweiguang
     async fn change(&self, change: ExtensionChange) -> AppResult<ExtensionReceipt> {
@@ -1422,7 +1432,7 @@ impl PluginPackageStore for PackageInstaller {
                 ExtensionChange::Enable(id) => {
                     let (directory, _) =
                         resolved_dir.ok_or_else(|| AppError::not_found("插件未安装"))?;
-                    // 未在 `state.enabled` 与 `dev_links` 登记的磁盘目录属于未确认 drop-in，必须先走指纹确认。
+                    // Disk directories that are not registered under `state.enabled` and `dev_links` are considered unconfirmed “drop-in” directories. Such directories must be verified using fingerprint authentication before they can be used.
                     if !expected.state.enabled.contains_key(&id)
                         && !expected.state.dev_links.contains_key(&id)
                     {
@@ -1486,7 +1496,7 @@ impl PluginPackageStore for PackageInstaller {
         .map_err(|e| AppError::outcome_unknown_with_source("插件状态任务异常，请读回状态", e))?
     }
 
-    /// 删除前禁止插件仍处于 `enabled = true` 或仍有活跃进程，防止 Windows 工作目录句柄锁定或写回脏数据。
+    /// Before deletion, it is necessary to prevent the disabled plugins from remaining in `enabled = true` state or having active processes. This helps to avoid locking of the Windows working directory handle or writing dirty data back there.
     ///
     /// @author kongweiguang
     async fn delete_data(&self, id: PluginId) -> AppResult<()> {

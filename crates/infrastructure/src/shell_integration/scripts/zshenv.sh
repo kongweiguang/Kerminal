@@ -1,5 +1,5 @@
 # @author kongweiguang
-# 仅通过临时 ZDOTDIR wrapper 链接用户文件，不改写家目录下的任何配置。
+# The user's files are accessed through a temporary ZDOTDIR wrapper, without any changes being made to the configuration files in the home directory.
 
 if [[ -r "$ZDOTDIR/.zshenv" ]]; then
     source "$ZDOTDIR/.zshenv"

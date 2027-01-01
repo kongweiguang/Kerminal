@@ -1,4 +1,4 @@
-//! 命令建议历史召回的会话复用、SSH 主机隔离和目录排序回归。
+//! It suggests reusing sessions from previous commands, implementing SSH host isolation, and sorting directories during regression.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 struct TestRoot(PathBuf);
 
 impl TestRoot {
-    /// 使用独占随机目录，避免读取用户的历史库或与其他测试共享状态。
+    /// Use an exclusive random directory to avoid reading users’ historical data or sharing state with other tests.
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "kerminal-suggestion-scope-{}",
@@ -36,13 +36,13 @@ impl TestRoot {
 }
 
 impl Drop for TestRoot {
-    /// 只清理当前用例创建的随机根，不触碰其他配置或历史。
+    /// Only the random root created by the current use case is cleared; other configurations or historical data are not affected.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 显式标记每条记录的来源会话和主机，避免测试偶然依赖真实环境。
+/// Explicitly mark the source session and host of each record, to avoid testing relying on the real environment accidentally.
 fn draft(
     command: &str,
     target: CommandHistoryTarget,
@@ -64,7 +64,7 @@ fn draft(
     }
 }
 
-/// 固定新会话和目录，以验证历史候选不会把旧会话作为硬性边界。
+/// Fix the new session and directory to ensure that historical candidates do not force the use of old sessions as hard boundaries.
 fn request(target: CommandHistoryTarget, host: Option<&str>) -> CommandSuggestionRequest {
     CommandSuggestionRequest {
         input: "git ".to_owned(),
@@ -84,7 +84,7 @@ fn request(target: CommandHistoryTarget, host: Option<&str>) -> CommandSuggestio
     }
 }
 
-/// 使用真实 SQLite 筛选确认本地跨会话复用、SSH 同主机复用及缺少主机时拒绝查询。
+/// Use the actual SQLite to filter and confirm local cross-session reuse, SSH reuse on the same host, and reject queries when no host is available.
 #[tokio::test]
 async fn history_reuses_sessions_without_crossing_target_or_ssh_host() {
     let root = TestRoot::new();
@@ -179,7 +179,7 @@ async fn history_reuses_sessions_without_crossing_target_or_ssh_host() {
     assert!(missing_host.is_empty());
 }
 
-/// 历史召回应先筛选真实前缀，再限制数量，避免较新的包含匹配挤掉有效候选。
+/// Historical calls first filter out those with invalid prefixes, then limit the number of candidates to avoid selecting too many recently generated matches that may not be valid.
 #[tokio::test]
 async fn history_prefix_filter_precedes_recall_limit() {
     let root = TestRoot::new();
@@ -224,7 +224,7 @@ async fn history_prefix_filter_precedes_recall_limit() {
     assert_eq!(candidates[0].suffix, "status");
 }
 
-/// Unicode 前缀必须逐字符精确匹配，避免数据库折叠规则漏召回或改写原有输入。
+/// The Unicode prefix must be matched exactly character by character. This ensures that database folding rules do not accidentally trigger recalls or alter the original input data.
 #[tokio::test]
 async fn history_recall_preserves_exact_unicode_prefixes() {
     let root = TestRoot::new();

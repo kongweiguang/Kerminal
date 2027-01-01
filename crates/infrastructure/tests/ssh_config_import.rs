@@ -1,4 +1,4 @@
-//! OpenSSH 导入只读解析、边界和真实主机事务验证。
+//! OpenSSH imports read-only parsing, boundary detection, and real-host transaction verification capabilities.
 //! @author kongweiguang
 
 use kerminal_application::connections::management::HostManagementService;
@@ -14,7 +14,7 @@ use kerminal_infrastructure::{
 use std::{fs, path::Path, sync::Arc};
 use tempfile::tempdir;
 
-/// 自定义配置的 Include 只能读取该测试自己的显式根目录。
+/// The Include field configured by the user can only read the explicit root directory of this test.
 async fn preview_ssh_config_import(
     path: Option<&Path>,
     existing: &[kerminal_application::connections::management::ManagedHost],
@@ -24,12 +24,12 @@ async fn preview_ssh_config_import(
     preview_ssh_config_import_in_root(Some(path), root, existing).await
 }
 
-/// 用绝对测试路径隔离 Include；斜杠写法兼容 Windows 和 Unix 的 OpenSSH 配置。
+/// Using absolute test paths allows for isolation of Include statements. The use of slashes ensures compatibility with both Windows and Unix-based OpenSSH configurations.
 fn include_path(path: &Path) -> String {
     format!("\"{}\"", path.to_string_lossy().replace('\\', "/"))
 }
 
-/// 严格策略随预览候选写入主机；旧 DTO 无法承载时必须明确跳过。
+/// The strict policy is applied when writing data to the host during the preview phase. If the old DTO cannot be used, it must be explicitly skipped.
 #[tokio::test]
 async fn strict_host_key_policy_is_preserved_and_unsupported_values_are_skipped() {
     let root = tempdir().expect("isolated root");
@@ -107,7 +107,7 @@ async fn strict_host_key_policy_is_preserved_and_unsupported_values_are_skipped(
     }
 }
 
-/// 父级路径和绝对路径均不能越过显式授权根，合法子目录仍可导入。
+/// Neither the parent path nor the absolute path can bypass the explicitly authorized root. However, legitimate child directories can still be imported.
 #[tokio::test]
 async fn include_cannot_escape_explicit_root() {
     let temp = tempdir().expect("root");
@@ -136,7 +136,7 @@ async fn include_cannot_escape_explicit_root() {
     assert_eq!(preview.candidates[0].entry.name, "safe");
 }
 
-/// 旧预览入口也默认限制在用户 .ssh 根，不因主配置位于临时目录而放宽 Include。
+/// The old preview interface is also restricted to the user’s `.ssh` directory by default. The inclusion of temporary directories in the list of allowed locations is not considered as a relaxation of this restriction.
 #[tokio::test]
 async fn default_preview_rejects_include_outside_user_ssh_root() {
     let temp = tempdir().expect("root");
@@ -152,7 +152,7 @@ async fn default_preview_rejects_include_outside_user_ssh_root() {
     );
 }
 
-/// 存在实际符号链接时，解析器不能跟随文件或目录链接读取根目录外的配置。
+/// When there are actual symbolic links, the parser cannot retrieve configuration settings from locations other than the root directory.
 #[cfg(unix)]
 #[tokio::test]
 async fn include_cannot_follow_symlinks_outside_root() {
@@ -176,7 +176,7 @@ async fn include_cannot_follow_symlinks_outside_root() {
     }
 }
 
-/// 多别名、先值优先、条件 Include 和跳板逐项投影，同时确认来源和密钥文件未被修改。
+/// Multiple aliases, value-based ordering, conditional inclusions, and item-by-item projection of credentials. It’s also necessary to ensure that the source and key files have not been modified.
 #[tokio::test]
 async fn preview_and_import_resolve_options_and_preserve_source() {
     let root = tempdir().expect("temporary root");
@@ -259,7 +259,7 @@ async fn preview_and_import_resolve_options_and_preserve_source() {
     );
 }
 
-/// 不完整或循环 Include 不能被当作完整可导入配置。
+/// Incomplete or circularly structured inclusions cannot be considered as fully valid configurations that can be imported.
 #[tokio::test]
 async fn rejects_cycles_depth_and_oversized_files() {
     let root = tempdir().expect("temporary root");
@@ -290,7 +290,7 @@ async fn rejects_cycles_depth_and_oversized_files() {
     assert!(preview_ssh_config_import(Some(&config), &[]).await.is_err());
 }
 
-/// 无法无损转换的选项必须列为跳过，而不是静默改变实际连接目标。
+/// Options that cannot be converted without loss of quality must be marked as “Skip”, rather than being silently changed in the actual connection target.
 #[tokio::test]
 async fn skips_unsafe_patterns_and_unrepresentable_options() {
     let root = tempdir().expect("temporary root");
@@ -308,7 +308,7 @@ async fn skips_unsafe_patterns_and_unrepresentable_options() {
     }
 }
 
-/// 条件 Include 中不可达的别名不能被错误导入；常见的等号分隔语法仍可解析。
+/// In the conditions section, aliases that are not accessible cannot be imported incorrectly. The common syntax using equal signs to separate items can still be parsed properly.
 #[tokio::test]
 async fn conditional_include_does_not_export_unreachable_aliases() {
     let root = tempdir().expect("temporary root");
@@ -340,7 +340,7 @@ async fn conditional_include_does_not_export_unreachable_aliases() {
     assert!(preview.skipped.iter().any(|entry| entry.name == "other"));
 }
 
-/// ProxyJump 与 ProxyCommand 共用先值优先规则，后出现的不可转换命令不能覆盖已确定跳板。
+/// ProxyJump shares the same precedence rules as ProxyCommand. In this case, later-occurring non-convertible commands cannot override those that have already been determined as the default gateway.
 #[tokio::test]
 async fn proxy_jump_and_proxy_command_follow_openssh_first_value() {
     let root = tempdir().expect("temporary root");
@@ -360,7 +360,7 @@ async fn proxy_jump_and_proxy_command_follow_openssh_first_value() {
     assert!(preview.skipped.iter().any(|entry| entry.name == "beta"));
 }
 
-/// 显式跳板用户名不应依赖当前系统 USER/USERNAME；子进程隔离环境修改。
+/// The explicit bootstrap username should not depend on the current system’s USER/USERNAME value. This requirement relates to modifications made during the sub-process isolation environment.
 #[tokio::test]
 async fn proxy_jump_explicit_user_works_without_environment_default() {
     let marker = "KERMINAL_TEST_PROXY_CONFIG";
@@ -398,7 +398,7 @@ async fn proxy_jump_explicit_user_works_without_environment_default() {
     );
 }
 
-/// 调用方修改预览条目后仍需校验路由上限，不能持久化连接层无法使用的配置。
+/// Even after the caller modifies the preview entries, it is still necessary to verify the maximum number of routes allowed. Any configurations that become unavailable due to this change cannot be persisted across sessions.
 #[tokio::test]
 async fn rejects_modified_entry_with_too_many_jumps() {
     let root = tempdir().expect("temporary root");
@@ -430,7 +430,7 @@ async fn rejects_modified_entry_with_too_many_jumps() {
     assert!(service.list_hosts().await.expect("list").is_empty());
 }
 
-/// 错误分组由主机服务校验并返回逐项失败，不产生半成品主机。
+/// The error groups are verified by the host service, and each item is identified as failed. No semi-finished hosts are generated in this case.
 #[tokio::test]
 async fn failed_group_save_is_reported_without_partial_host() {
     let root = tempdir().expect("temporary root");
@@ -449,7 +449,7 @@ async fn failed_group_save_is_reported_without_partial_host() {
     assert!(service.list_hosts().await.expect("list").is_empty());
 }
 
-/// SSH Config 导入继承 ServerAliveInterval，缺省采用 30 秒默认心跳，0 表示显式关闭。
+/// When SSH Config is imported, the value of ServerAliveInterval is inherited. By default, a heartbeat interval of 30 seconds is used; setting it to 0 means that this feature is explicitly disabled.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -508,8 +508,10 @@ Host disabled-ka
     assert_eq!(by_name("disabled-ka"), None);
 }
 
-/// 桌面端兼容预览/导入路径同样保留 ServerAliveInterval（含 0 关闭与自定义值），
-/// 且跳板节点的高 ServerAliveInterval 不会误跳过目标主机。
+/// The desktop version also supports the preview/import function. The ServerAliveInterval parameter
+/// remains available, including values of 0 for disabling this feature, as well as custom values.
+/// Additionally, the high value of ServerAliveInterval set on the jump node will not accidentally
+/// skip the target host.
 ///
 /// @author kongweiguang
 #[tokio::test]

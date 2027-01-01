@@ -1,10 +1,10 @@
-//! 终端宿主信号与响铃合并的回归测试。
+//! Regression tests for terminal host signals and bell coalescing.
 //!
 //! @author kongweiguang
 
 use super::*;
 
-/// 验证边界按 UTF-8 字节计算，同时拒绝可隐藏控制序列而保留普通多行文本。
+/// Validates boundaries in UTF-8 bytes, rejects sequences that could hide control sequences, and preserves ordinary multi-line text.
 ///
 /// @author kongweiguang
 #[test]
@@ -18,7 +18,7 @@ fn clipboard_rejects_oversize_and_controls() {
     assert!(valid_clipboard("中文\t行\r\n"));
 }
 
-/// 关闭期间仍要交付已合并的尾响，不能以取消 worker 代替完成该批次。
+/// A coalesced trailing bell must still be delivered during shutdown; cancelling the worker cannot substitute for completing the batch.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -54,7 +54,7 @@ async fn shutdown_drains_pending_bell_after_cooldown() {
     );
 }
 
-/// 紧邻的响铃可合并，静默时仍能交付，取消则结束任务。
+/// Adjacent bells may coalesce, delivery still happens when silent, and cancellation ends the task.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -102,7 +102,7 @@ async fn bells_are_coalesced_and_worker_stops() {
     worker.await.expect("worker joined");
 }
 
-/// 重连后旧代的待发响铃不能混入新代；旧 worker 关闭也不能取走新代数量。
+/// Pending bells from a stale generation must not leak into a new generation after reconnect; closing the old worker must not consume new-generation counts.
 ///
 /// @author kongweiguang
 #[tokio::test]

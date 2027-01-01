@@ -1,5 +1,5 @@
 // @author kongweiguang
-//! updater 配置与平台能力边界回归；不访问远端 feed 或用户安装目录。
+//! Updater config and platform-capability boundary regression; never touches remote feeds or user install directories.
 
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use kerminal_application::updates::{UpdateAvailability, UpdatePort};
 use kerminal_infrastructure::platform::updater::{CargoPackagerUpdater, UpdaterSettings};
 
 fn valid_settings() -> UpdaterSettings {
-    // 测试只使用保留域名和非生产公钥文本，不接触生产 updater 凭据。
+    // Tests only use reserved domains and non-production public key text, never touching production updater credentials.
     UpdaterSettings::new(
         "0.4.0-dev.0",
         vec![Url::parse("https://updates.invalid/kerminal/latest.json").expect("valid URL")],
@@ -22,7 +22,7 @@ fn valid_settings() -> UpdaterSettings {
 
 #[test]
 fn settings_reject_http_endpoint() {
-    // updater 请求只允许 TLS，不能因为测试或本地环境退化到明文网络。
+    // Updater requests only allow TLS and must never degrade to plaintext networking for tests or local environments.
     let result = UpdaterSettings::new(
         "0.4.0",
         vec![Url::parse("http://updates.invalid/latest.json").expect("valid URL")],
@@ -34,7 +34,7 @@ fn settings_reject_http_endpoint() {
     assert!(matches!(result, Err(AppError::Invalid { .. })));
 }
 
-/// 正式配置与测试配置统一拒绝 loopback 明文地址，CA fixture 不改变 endpoint policy。
+/// Production and test configs uniformly reject loopback plaintext addresses; CA fixtures never change endpoint policy.
 #[test]
 fn settings_reject_loopback_http_endpoint() {
     let result = UpdaterSettings::new(
@@ -50,7 +50,7 @@ fn settings_reject_loopback_http_endpoint() {
 
 #[test]
 fn settings_reject_empty_key_and_invalid_version() {
-    // 缺失签名信任根或 semver 错误时不得构造运行态更新器。
+    // A runtime updater must not be constructed when the signature trust root is missing or semver is invalid.
     let endpoint = Url::parse("https://updates.invalid/latest.json").expect("valid URL");
     let empty_key = UpdaterSettings::new(
         "0.4.0",
@@ -71,7 +71,7 @@ fn settings_reject_empty_key_and_invalid_version() {
     assert!(matches!(invalid_version, Err(AppError::Invalid { .. })));
 }
 
-/// 发布装配使用 SDK 能实际解析的信任根，不能把非空占位符当成有效公钥。
+/// Release assembly uses a trust root the SDK can actually parse; a non-empty placeholder is not a valid public key.
 #[test]
 fn release_config_checks_sdk_public_key_and_https() {
     let key = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc5QjdDMkI5MTlDRDBBOUEKUldTYUNzMFp1Y0szZWJYTEN0Q0hyREpHMlc5T3FuVkJyUElrb3NrRVFvYThEMUI0QldMZ0E0Vm8K";
@@ -103,7 +103,7 @@ fn release_config_checks_sdk_public_key_and_https() {
 
 #[test]
 fn settings_reject_unbounded_timeout_and_size() {
-    // 请求时限和更新体积都是产品策略，不接受零值或无界配置。
+    // Request timeout and update size are product policy; zero or unbounded values are not accepted.
     let endpoint = Url::parse("https://updates.invalid/latest.json").expect("valid URL");
     let too_long = UpdaterSettings::new(
         "0.4.0",
@@ -126,7 +126,7 @@ fn settings_reject_unbounded_timeout_and_size() {
 
 #[test]
 fn update_runtime_requires_a_supported_installation_shape() {
-    // Linux DEB 由系统包管理器处理，测试二进制不是 Windows 安装器或 macOS app bundle。
+    // Linux DEBs are handled by the system package manager; the test binary is neither a Windows installer nor a macOS app bundle.
     let supported = UpdaterSettings::supports_current_runtime();
     #[cfg(target_os = "linux")]
     assert_eq!(supported, std::env::var_os("APPIMAGE").is_some());

@@ -1,4 +1,4 @@
-//! 外部临时连接 registry 的凭据隔离、生命周期和容量边界测试。
+//! Credential isolation, lifecycle, and capacity boundary tests for the external ephemeral connection registry.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ struct MissingSavedHosts;
 
 #[async_trait]
 impl HostConnectionRepository for MissingSavedHosts {
-    /// 测试只接受临时 ID 命中 registry，普通 ID 明确委托为未找到。
+    /// The test only accepts ephemeral IDs hitting the registry; regular IDs are explicitly delegated as not found.
     async fn load(&self, _host_id: &HostId) -> AppResult<HostConnectionProfile> {
         Err(AppError::not_found("测试中无保存主机"))
     }
@@ -38,7 +38,7 @@ struct MissingSavedCredentials;
 
 #[async_trait]
 impl CredentialResolver for MissingSavedCredentials {
-    /// 测试只解析临时外部凭据，持久化引用由假仓储明确拒绝。
+    /// The test only resolves ephemeral external credentials; persisted references are explicitly rejected by the fake repository.
     async fn resolve(
         &self,
         _reference: &CredentialRef,
@@ -48,7 +48,7 @@ impl CredentialResolver for MissingSavedCredentials {
     }
 }
 
-/// 建立仅含 fake fallback 的 registry，避免接触真实 host 文件或 vault。
+/// Builds a registry with only the fake fallback, avoiding any contact with real host files or the vault.
 fn isolated_registry() -> ExternalRuntimeRegistry {
     ExternalRuntimeRegistry::new(
         Arc::new(MissingSavedHosts),
@@ -60,12 +60,12 @@ struct RdpSavedHost(RdpHostSnapshot);
 
 #[async_trait]
 impl HostConnectionRepository for RdpSavedHost {
-    /// 新快照不应借用只包含连接字段的旧读取方法。
+    /// The new snapshot must not borrow the legacy read method that only contains connection fields.
     async fn load(&self, _host_id: &HostId) -> AppResult<HostConnectionProfile> {
         Err(AppError::not_found("测试只提供 RDP 快照"))
     }
 
-    /// 返回已保存的完整测试快照，用于核对代理层没有丢失共享目录。
+    /// Returns the saved complete test snapshot, used to verify the proxy layer did not drop shared directories.
     async fn load_rdp_host(&self, host_id: &HostId) -> AppResult<RdpHostSnapshot> {
         if &self.0.host_id != host_id {
             return Err(AppError::not_found("测试主机不存在"));
@@ -74,7 +74,7 @@ impl HostConnectionRepository for RdpSavedHost {
     }
 }
 
-/// 组合仓储对保存主机转发 RDP 快照，外部临时身份不允许借用该目标。
+/// The composite repository forwards RDP snapshots for saved hosts; external ephemeral identities must not borrow that target.
 #[tokio::test]
 async fn rdp_external_runtime_delegates_saved_host_snapshot() {
     let host_id = HostId::new();
@@ -106,7 +106,7 @@ async fn rdp_external_runtime_delegates_saved_host_snapshot() {
     assert!(registry.load_rdp_host(&external_id).await.is_err());
 }
 
-/// 生成有效的外部 SSH 密码提示目标，不携带任何实际凭据材料。
+/// Generates a valid external SSH password-prompt target that carries no actual credential material.
 fn password_target() -> ExternalTemporaryTargetSpec {
     ExternalTemporaryTargetSpec {
         identity: ExternalTargetIdentity {
@@ -123,7 +123,7 @@ fn password_target() -> ExternalTemporaryTargetSpec {
     }
 }
 
-/// 确认多个消费者各自持有引用，只有最后一个 lease drop 后 profile 与密码才不可访问。
+/// Confirms multiple consumers each hold a reference; only after the last lease drops do the profile and password become inaccessible.
 #[tokio::test]
 async fn temporary_password_exists_until_last_consumer_releases_lease() {
     let registry = isolated_registry();
@@ -182,7 +182,7 @@ async fn temporary_password_exists_until_last_consumer_releases_lease() {
     );
 }
 
-/// 用户明确重试时，同一 agent 目标才改用零化密码；不触及保存主机或其它租约。
+/// Only on explicit user retry does the same agent target switch to a zeroized password; saved hosts and other leases are untouched.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -229,7 +229,7 @@ async fn explicit_password_retry_updates_only_the_same_agent_target() {
     );
 }
 
-/// 显式选择的私钥身份不能因密码输入而被静默覆盖。
+/// An explicitly selected private key identity must not be silently overridden by password entry.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -259,7 +259,7 @@ async fn password_retry_cannot_replace_an_explicit_private_key() {
     ));
 }
 
-/// 目标数达到固定上限时拒绝新注册，不自动淘汰会影响用户重连的临时身份。
+/// New registrations are rejected once the target count reaches the fixed cap, rather than auto-evicting ephemeral identities the user may reconnect to.
 #[tokio::test]
 async fn registry_rejects_capacity_overflow_without_eviction() {
     let registry = isolated_registry();
@@ -281,7 +281,7 @@ async fn registry_rejects_capacity_overflow_without_eviction() {
     assert_eq!(registry.active_target_count().await, 0);
 }
 
-/// 取消信号优先于秘密解析，避免已取消的外部连接继续交付认证材料。
+/// Cancellation takes precedence over secret resolution, so a cancelled external connection never delivers authentication material.
 #[tokio::test]
 async fn cancelled_credential_resolution_does_not_return_password() {
     let registry = isolated_registry();
@@ -307,7 +307,7 @@ async fn cancelled_credential_resolution_does_not_return_password() {
     );
 }
 
-/// 进程级清空会立刻零化所有 entry，旧 lease 之后的 retain 失败且 Drop 不再次改动状态。
+/// Process-level clearing zeroizes all entries immediately; retaining an old lease afterwards fails and Drop does not mutate state again.
 #[tokio::test]
 async fn clear_all_invalidates_existing_leases_and_removes_profiles() {
     let registry = isolated_registry();
@@ -329,7 +329,7 @@ async fn clear_all_invalidates_existing_leases_and_removes_profiles() {
     assert_eq!(registry.active_target_count().await, 0);
 }
 
-/// 再次更新已设置的临时外部密码必须刷新 `CredentialRef` 版本，确保连接池能通过 profile 变化淘汰旧连接。
+/// Updating an already-set ephemeral external password must refresh the `CredentialRef` version, so the connection pool can evict old connections via profile changes.
 ///
 /// @author kongweiguang
 #[tokio::test]

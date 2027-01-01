@@ -99,13 +99,13 @@ tracing_subscriber.workspace = true
 name = "session-acceptance"
 path = "../../tests/acceptance/session_runtime.rs"
 
-# 手动主机列表 I/O 基准；使用 dev profile 运行以与既有 debug 基线比较。
+# Manual host list I/O benchmark; run with the dev profile to compare against the existing debug baseline.
 [[bench]]
 name = "host_list_io"
 path = "benches/host_list_io.rs"
 harness = false
 
-# 手动会话管线基准：度量高吞吐输出解析与并发快照读取延迟。
+# Manual session pipeline benchmark: measures high-throughput output parsing and concurrent snapshot read latency.
 [[bench]]
 name = "session_pipeline"
 path = "benches/session_pipeline.rs"
@@ -119,7 +119,7 @@ zbus = { version = "=6.5.0", default-features = false, features = ["tokio", "pro
 
 [target.'cfg(windows)'.dependencies]
 ironrdp-egfx-native.workspace = true
-# 更新检查和下载继承 Windows 系统代理，避免浏览器可访问而更新器直连超时。
+# Update check and download inherit the Windows system proxy, avoiding direct-connection updater timeouts when the browser can reach the network.
 reqwest = { workspace = true, features = ["system-proxy"] }
 windows.workspace = true
 windows-sys = { workspace = true, features = [

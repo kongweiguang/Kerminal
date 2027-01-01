@@ -1,4 +1,4 @@
-//! RDP 剪贴板中的 PNG 与 Windows DIB 转换。
+//! Conversion between PNG files in the RDP clipboard and Windows DIB formats.
 //!
 //! @author kongweiguang
 
@@ -7,10 +7,10 @@ use std::io::Cursor;
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, RgbaImage};
 use kerminal_application::{AppError, AppResult};
 
-/// 限制压缩和解压后的图片，防止剪贴板数据触发无界分配。
+/// Restricts the compression and decompression of images, preventing clipboard data from causing unlimited allocation of resources.
 pub const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
 
-/// 先限制解码器分配和像素尺寸，再解码外部 PNG。
+/// First, limit the decoder’s allocation of resources and the size of pixels. Then, proceed with the decoding of the external PNG files.
 pub fn decode_png(bytes: &[u8]) -> AppResult<RgbaImage> {
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
         return Err(AppError::invalid("RDP 剪贴板图片无效或过大"));
@@ -26,7 +26,7 @@ pub fn decode_png(bytes: &[u8]) -> AppResult<RgbaImage> {
     Ok(image.into_rgba8())
 }
 
-/// 以有界 RGBA 图像编码 PNG，避免向系统发布空或损坏的数据。
+/// Encode bounded RGBA images in PNG format, to avoid sending empty or corrupted data to the system.
 pub fn encode_png(image: RgbaImage) -> AppResult<Vec<u8>> {
     checked_pixels(image.width(), image.height())?;
     let mut output = Cursor::new(Vec::new());
@@ -40,7 +40,7 @@ pub fn encode_png(image: RgbaImage) -> AppResult<Vec<u8>> {
     Ok(bytes)
 }
 
-/// 为 Windows 应用输出底向上 32 位 BGRA DIB，保留 PNG 的透明度。
+/// Output a 32-bit BGRA DIB format for Windows applications. Keep the transparency of PNG files intact.
 pub fn png_to_dib(png: &[u8]) -> AppResult<Vec<u8>> {
     let image = decode_png(png)?;
     let (width, height) = image.dimensions();
@@ -72,7 +72,7 @@ pub fn png_to_dib(png: &[u8]) -> AppResult<Vec<u8>> {
     Ok(dib)
 }
 
-/// 解码常见 24/32 位 BI_RGB 或 BI_BITFIELDS，并严格检查偏移和行跨度。
+/// Decodes common 24/32-bit BI_RGB or BI_BITFIELDS formats, and strictly checks for correct offsets and row boundaries.
 pub fn dib_to_png(dib: &[u8]) -> AppResult<Vec<u8>> {
     if dib.len() < 40 || dib.len() > MAX_IMAGE_BYTES {
         return Err(invalid_dib());
@@ -123,7 +123,7 @@ pub fn dib_to_png(dib: &[u8]) -> AppResult<Vec<u8>> {
             header,
         )
     };
-    // 高色深 DIB 仍可带 biClrUsed 色表，像素从色表之后开始。
+    // High-color-depth DIBs can still include a color table with the `biClrUsed` attribute. The pixels start from the position indicated by this color table.
     let colors = read_u32(dib, 32)? as usize;
     let offset = offset
         .checked_add(colors.checked_mul(4).ok_or_else(invalid_dib)?)
@@ -172,7 +172,7 @@ pub fn dib_to_png(dib: &[u8]) -> AppResult<Vec<u8>> {
     encode_png(image)
 }
 
-/// 统一限制像素内存，并防止算术溢出及空尺寸。
+/// Unified restrictions on pixel memory usage are implemented, as well as measures to prevent arithmetic overflows and empty dimensions.
 fn checked_pixels(width: u32, height: u32) -> AppResult<usize> {
     let size = (width as usize)
         .checked_mul(height as usize)
@@ -185,7 +185,7 @@ fn checked_pixels(width: u32, height: u32) -> AppResult<usize> {
     }
 }
 
-/// 色彩掩码必须连续且互不重叠，避免把损坏的位域误当作图片。
+/// The color masks must be continuous and non-overlapping, to avoid confusing corrupted bitfields with actual parts of the image.
 fn validate_masks(masks: [u32; 4], depth: u16) -> AppResult<()> {
     let mut used = 0u32;
     for (index, mask) in masks.into_iter().enumerate() {
@@ -207,31 +207,31 @@ fn validate_masks(masks: [u32; 4], depth: u16) -> AppResult<()> {
     Ok(())
 }
 
-/// 按位域宽度缩放到 8 位，兼容非标准通道顺序。
+/// The bit field width is scaled to 8 bits, allowing compatibility with non-standard channel sequences.
 fn channel(raw: u32, mask: u32) -> u8 {
     let shift = mask.trailing_zeros();
     let maximum = u64::from(mask >> shift);
     (((u64::from((raw & mask) >> shift) * 255) + maximum / 2) / maximum) as u8
 }
 
-/// 使用切片边界读取字段，拒绝被截断的外部数据。
+/// Read fields using the boundaries of slices. External data that is truncated will be rejected.
 fn read_u16(bytes: &[u8], offset: usize) -> AppResult<u16> {
     let value = bytes.get(offset..offset + 2).ok_or_else(invalid_dib)?;
     Ok(u16::from_le_bytes([value[0], value[1]]))
 }
 
-/// 使用小端解码而不依赖宿主结构体对齐。
+/// Use little-endian decoding without relying on the alignment of the host structure.
 fn read_u32(bytes: &[u8], offset: usize) -> AppResult<u32> {
     let value = bytes.get(offset..offset + 4).ok_or_else(invalid_dib)?;
     Ok(u32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
 
-/// 高度为负数时表示顶部优先，不能按无符号值解释。
+/// When the height is negative, it indicates that the top of the object should be given priority. Such values cannot be interpreted as unsigned numbers.
 fn read_i32(bytes: &[u8], offset: usize) -> AppResult<i32> {
     Ok(read_u32(bytes, offset)? as i32)
 }
 
-/// 统一固定错误文案，避免向诊断信息写入外部载荷。
+/// Use a standardized error message format to avoid writing additional data into the diagnostic information.
 fn invalid_dib() -> AppError {
     AppError::invalid("RDP 剪贴板 DIB 无效或过大")
 }

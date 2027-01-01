@@ -1,4 +1,4 @@
-//! 已验签 Linux 更新包的格式与解压边界。
+//! The Linux update package has been verified for proper formatting and decompression procedures.
 //!
 //! @author kongweiguang
 
@@ -6,7 +6,7 @@ use std::io::{self, Cursor, Read};
 
 use flate2::read::MultiGzDecoder;
 
-/// 发布签名覆盖完整压缩包，因此只在验签后提取单个有界文件，再读到 gzip 结尾以检查校验和和尾部填充。
+/// The signed package includes a complete compression file. Therefore, only the individual bounded files are extracted after verification. These files then are decompressed to check their checksum and any additional padding at the end of the file.
 pub(super) fn prepare(bytes: Vec<u8>, maximum: u64) -> io::Result<Vec<u8>> {
     if bytes.starts_with(b"\x1f\x8b") {
         let decoder = MultiGzDecoder::new(Cursor::new(bytes));
@@ -59,7 +59,7 @@ pub(super) fn prepare(bytes: Vec<u8>, maximum: u64) -> io::Result<Vec<u8>> {
     }
 }
 
-/// 校验本项目 x86_64 Type 2 的 ELF 节表和内嵌 SquashFS 边界，避免把非安装包交给 SDK。
+/// Verify the ELF section tables and embedded SquashFS structures for this project’s x86_64 Type 2 configuration. Ensure that only legitimate installation packages are passed to the SDK.
 fn valid_header(bytes: &[u8]) -> bool {
     if bytes.len() < 64
         || !bytes.starts_with(b"\x7fELF\x02\x01\x01")
@@ -105,7 +105,7 @@ fn valid_header(bytes: &[u8]) -> bool {
     used >= 96 && used <= (bytes.len() - start) as u64
 }
 
-/// 各种结构错误都在目标替换之前返回，不泄露归档路径。
+/// All structural errors are reported before the target is replaced, ensuring that the archive path remains confidential.
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,

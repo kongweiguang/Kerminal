@@ -1,4 +1,4 @@
-//! 复用 host 文件仓储的本地启动快照适配器。
+//! Reuse the local startup snapshot adapter from the host file repository.
 //!
 //! @author kongweiguang
 
@@ -43,7 +43,7 @@ struct LocalHostFileTarget {
 }
 
 impl HostConfigurationRepository {
-    /// 协议只用于选择类型化解码器，未知值仍交给远程解码器拒绝。
+    /// This protocol is only used to select the type of decoder. Unknown values will still be rejected by the remote decoder.
     ///
     /// @author kongweiguang
     pub(super) fn document_is_local(document: &ConfigDocument) -> AppResult<bool> {
@@ -51,7 +51,7 @@ impl HostConfigurationRepository {
         Ok(value.get("protocol").and_then(toml::Value::as_str) == Some("local"))
     }
 
-    /// 复用配置 validator 并在领域边界复核 ID，不能把秘密或无效引用带入目录投影。
+    /// Use a validation tool to verify the configuration, and recheck the IDs at the domain boundary. Do not include any secret or invalid references in the directory projection.
     ///
     /// @author kongweiguang
     pub(super) fn decode_local_host(
@@ -88,7 +88,7 @@ impl HostConfigurationRepository {
         })
     }
 
-    /// 同一目录中任何损坏条目都必须显式失败；命中内存索引时直接返回本地投影。
+    /// Any corrupted entries within the same directory must be explicitly rejected; when a match is found in the memory index, the local projection is returned directly.
     ///
     /// @author kongweiguang
     pub(super) async fn list_local_host_records(
@@ -98,7 +98,7 @@ impl HostConfigurationRepository {
         Ok(std::sync::Arc::clone(&cached.snapshot.local_hosts))
     }
 
-    /// 按主机 ID 分流本地和远程文档，远程条目不能被本地启动路径误用。
+    /// Distribute local and remote documents based on host ID. Ensure that remote entries cannot be misused by local startup paths.
     ///
     /// @author kongweiguang
     pub(super) async fn load_local_host_record(
@@ -127,7 +127,7 @@ impl HostConfigurationRepository {
         }
     }
 
-    /// 原扩展字段保留；写入可能提交后丢失回执或读回失败时必须保留恢复材料。
+    /// The original extended fields will be retained. It is necessary to keep these materials in case the write operation fails and no acknowledgment is received, or in case of read failures.
     ///
     /// @author kongweiguang
     pub(super) async fn save_local_host_record(
@@ -203,7 +203,7 @@ impl HostConfigurationRepository {
         })
     }
 
-    /// 删除只接受原始 revision，存储结果未知时上层保留环境引用等待读回。
+    /// Deletion is only allowed for the original revisions. The storage result is unknown; therefore, the upper-level environment references are retained for future retrieval.
     ///
     /// @author kongweiguang
     pub(super) async fn delete_local_host_record(

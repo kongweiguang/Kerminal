@@ -1,4 +1,4 @@
-//! RDPDR 文件后端的设备隔离、只读门禁和真实文件往返。
+//! The RDPDR file involves device isolation at the backend, read-only access to the gate, and actual file transfers between devices.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use ironrdp_svc::SvcMessage;
 use kerminal_application::connections::management::RdpSharedFolder;
 use kerminal_infrastructure::connections::rdp_embedded::rdpdr::FolderBackend;
 
-/// 每次请求携带设备与 file ID，避免不同共享目录之间互相借用句柄。
+/// Each request should carry the device ID and file ID, to avoid borrowing handles between different shared directories.
 fn header(device_id: u32, file_id: u32, major: MajorFunction) -> DeviceIoRequest {
     DeviceIoRequest {
         device_id,
@@ -31,7 +31,7 @@ fn header(device_id: u32, file_id: u32, major: MajorFunction) -> DeviceIoRequest
     }
 }
 
-/// 生成与 Windows RDPDR 文件客户端一致的同步文件打开请求。
+/// Generates synchronization file opening requests that are compatible with Windows RDPDR client files.
 fn create(
     device_id: u32,
     path: &str,
@@ -51,7 +51,7 @@ fn create(
     })
 }
 
-/// 解码真实 RDPDR completion，避免仅检查 Rust 函数是否返回 Ok。
+/// Decodes the actual RDPDR completion status, avoiding the issue of only checking whether Rust functions return a “Ok” result.
 fn response(messages: &[SvcMessage]) -> (NtStatus, Vec<u8>) {
     assert_eq!(messages.len(), 1);
     let bytes = messages[0]
@@ -63,7 +63,7 @@ fn response(messages: &[SvcMessage]) -> (NtStatus, Vec<u8>) {
     (status, bytes)
 }
 
-/// 创建测试后端并显式模拟通道宣布时的设备恢复步骤。
+/// Create a test backend and explicitly simulate the device recovery steps when the channel is announced.
 fn backend(folders: Vec<RdpSharedFolder>) -> FolderBackend {
     let (mut backend, drives) = FolderBackend::new(&folders).expect("folders");
     assert_eq!(
@@ -82,7 +82,7 @@ fn backend(folders: Vec<RdpSharedFolder>) -> FolderBackend {
     backend
 }
 
-/// 用本机绝对路径构造共享目录，不访问用户真实配置。
+/// Use the absolute path of the local machine to create the shared directory. This approach avoids accessing the user’s actual configuration settings.
 fn folder(name: &str, path: PathBuf, read_only: bool) -> RdpSharedFolder {
     RdpSharedFolder {
         name: name.to_owned(),
@@ -91,7 +91,7 @@ fn folder(name: &str, path: PathBuf, read_only: bool) -> RdpSharedFolder {
     }
 }
 
-/// 两个根分别接受读写和只读请求，列目录、读写、改名与删除使用真实 IRP。
+/// The two roots can handle both read and write requests, as well as read-only requests. Functions such as listing directories, reading/writing data, renaming files, and deleting them all use the actual IRP mechanism.
 #[test]
 fn rdp_rdpdr_backend_multifolder_roundtrip_and_readonly() {
     let temp = tempfile::tempdir().expect("isolated roots");
@@ -371,7 +371,7 @@ fn rdp_rdpdr_backend_multifolder_roundtrip_and_readonly() {
     backend.reset().expect("close all handles");
 }
 
-/// 所有常用目录信息类都返回可解码的相同文件名，包括 Unix 后端的格式转换。
+/// All commonly used directory information returns the same decodable file names, including those resulting from format conversion at the Unix level.
 #[test]
 fn rdp_rdpdr_backend_supports_directory_information_classes() {
     let temp = tempfile::tempdir().expect("isolated root");
@@ -426,7 +426,7 @@ fn rdp_rdpdr_backend_supports_directory_information_classes() {
     backend.reset().expect("close handles");
 }
 
-/// Unix 目录回复的访问、修改和变更时间须与文件实际 stat 一致。
+/// The access, modification, and change times associated with Unix directory operations must be consistent with the actual stat information of the files.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn rdp_rdpdr_backend_unix_directory_timestamps_match_stat() {
@@ -493,7 +493,7 @@ fn rdp_rdpdr_backend_unix_directory_timestamps_match_stat() {
     backend.reset().expect("close handles");
 }
 
-/// 恶意路径在实际 RDPDR create 请求处被拒绝，不能交给原生后端解析。
+/// The malicious path was rejected during the actual RDPDR creation process, and cannot be processed by the native backend.
 #[test]
 fn rdp_rdpdr_backend_rejects_traversal_irps() {
     let temp = tempfile::tempdir().expect("root");
@@ -522,7 +522,7 @@ fn rdp_rdpdr_backend_rejects_traversal_irps() {
     backend.reset().expect("close handles");
 }
 
-/// 即使请求通过设备接口到达，指向共享根外的符号链接也必须返回拒绝。
+/// Even if the request reaches the device interface, symbolic links pointing to locations outside of the shared root must still be rejected.
 #[test]
 fn rdp_rdpdr_backend_rejects_symlink_escape() {
     let temp = tempfile::tempdir().expect("isolated roots");
@@ -556,9 +556,9 @@ fn rdp_rdpdr_backend_rejects_symlink_escape() {
     backend.reset().expect("close handles");
 }
 
-/// Unix 原生后端固定原始根句柄；本地替换同名目录不能让会话转到新目录：
-/// - Linux 通过 `/proc/self/fd/<fd>` 继续读取原目录内容；
-/// - macOS 因 `/dev/fd/<fd>` 不支持子路径遍历，在检测到根 `(dev, ino)` 变化后以 `ACCESS_DENIED` 拒绝访问。
+/// Unix native backends maintain the original root handle; local replacements of directories with the same name cannot redirect the session to a new directory.
+/// - Linux continues to read the contents of the original directory using `/proc/self/fd/<fd>`;
+/// - MacOS does not support traversing subpaths due to `/dev/fd/<fd>`. Therefore, when changes are detected in the root `(dev, ino)`, access is denied using `ACCESS_DENIED`.
 ///
 /// @author kongweiguang
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -610,7 +610,7 @@ fn rdp_rdpdr_backend_pins_unix_root_across_replacement() {
     backend.reset().expect("close handles");
 }
 
-/// 每个配置必须事先是目录，不能静默跳过缺失或普通文件。
+/// Every configuration must be a directory. Missing or ordinary files should not be silently skipped.
 #[test]
 fn rdp_rdpdr_backend_rejects_missing_and_file_roots() {
     let temp = tempfile::tempdir().expect("root");

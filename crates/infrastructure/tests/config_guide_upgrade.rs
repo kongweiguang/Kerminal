@@ -1,4 +1,4 @@
-//! 配置指南按冻结正文摘要升级并保护用户改写内容的独立回归契约。
+//! The configuration guide allows for upgrading the frozen text summary and protecting the independent regression contract that contains user-rewritten content.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 const CONFIG_GUIDE_V2: &str =
     include_str!("../../../tests/fixtures/configuration/config-guide-v2.md");
 
-/// 运行时不再迁移历史指南；旧正文、用户修改内容和未来 revision 都保持原字节。
+/// During runtime, there is no longer any migration of historical data. The old text, changes made by users, and future revisions all remain intact.
 ///
 /// @author kongweiguang
 #[test]

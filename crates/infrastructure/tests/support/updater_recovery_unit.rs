@@ -1,4 +1,4 @@
-//! 更新恢复存储的跨进程状态回归；所有文件只写入独立临时目录。
+//! The cross-process state of the restored storage is updated; all files are only written to separate temporary directories.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use super::{ReceiptState, RecoveryStore};
 const MAX_ARTIFACT_BYTES: u64 = 1024 * 1024;
 const VERIFIED_ARTIFACT: &[u8] = b"verified package bytes";
 
-/// 保留旧版成功收据夹具，验证新版仍能读取已落盘的历史格式。
+/// Retain the old version’s successful receipt files, ensuring that the new version can still read the persisted historical formats.
 fn mark_awaiting_confirmation(
     store: &RecoveryStore,
     id: UpdateRecoveryId,
@@ -27,14 +27,14 @@ fn mark_awaiting_confirmation(
     )
 }
 
-/// 失败时输出有限深度的 source 链与 I/O 分类，定位 Windows OS 错误且不打印路径或包正文。
+/// In case of failure, the source code and I/O details will be displayed in a limited format. This helps in identifying Windows OS errors, without necessitating the display of detailed path information or package contents.
 fn expect_recovery<T>(result: AppResult<T>, operation: &str) -> T {
     result.unwrap_or_else(|error| {
         panic!("{operation}: {}", bounded_error_chain(&error));
     })
 }
 
-/// 保留错误链定位信息但仅对 I/O 原因打印 kind/raw code，避免测试日志泄漏动态数据。
+/// Retains error chain location information, but only prints the kind/raw code related to I/O operations. This helps prevent the leakage of dynamic data from test logs.
 fn bounded_error_chain(error: &(dyn Error + 'static)) -> String {
     const MAX_CHAIN_DEPTH: usize = 8;
     const MAX_DETAIL_CHARS: usize = 160;
@@ -64,7 +64,7 @@ fn bounded_error_chain(error: &(dyn Error + 'static)) -> String {
     entries.join(" -> ")
 }
 
-/// 以临时根创建恢复仓库，避免测试读取真实用户配置或安装路径。
+/// Create a recovery repository using a temporary root directory, to avoid accessing real user configurations or installation paths during testing.
 fn store_at(root: &Path) -> RecoveryStore {
     expect_recovery(
         RecoveryStore::new(root.to_path_buf(), MAX_ARTIFACT_BYTES),
@@ -72,7 +72,7 @@ fn store_at(root: &Path) -> RecoveryStore {
     )
 }
 
-/// 使用与生产恢复收据相同的小写编码计算摘要，固定 fixture 的预期值。
+/// The digest is calculated using the same lowercase encoding as used in generating the production recovery receipts. The value of this encoding is fixed, and corresponds to the expected value of the fixture.
 fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -81,7 +81,7 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 #[test]
-/// 安装前提交以目录重命名原子发布，收据和已验签 artifact 总是成对可见。
+/// Before installation, submit an atomic release with the directory renamed. The receipt and signed artifacts will always be available together.
 fn pending_artifact_and_receipt_are_committed_together() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -114,7 +114,7 @@ fn pending_artifact_and_receipt_are_committed_together() {
 }
 
 #[test]
-/// 生产下载路径从验签内存字节直接提交，避免存在无 durable owner 的中间更新包。
+/// The production download path is directly sent from the signed memory bytes, thereby avoiding the presence of intermediate update packets without a durable owner.
 fn verified_bytes_commit_as_a_readable_recovery_record() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -140,7 +140,7 @@ fn verified_bytes_commit_as_a_readable_recovery_record() {
 }
 
 #[test]
-/// 安装前回读若发现包内容被替换，必须拒绝把它交给 SDK。
+/// If the read-back before installation reveals that the package content has been replaced, it must be rejected and not passed to the SDK.
 fn modified_verified_artifact_is_rejected_before_install() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -157,7 +157,7 @@ fn modified_verified_artifact_is_rejected_before_install() {
 }
 
 #[test]
-/// Windows 版本和 SDK target 命中仍只提示人工确认，artifact 摘要不能冒充 exe 摘要。
+/// For both Windows versions and SDK targets, manual confirmation is still required. The artifact summary cannot be used as a substitute for the actual executable file’s summary.
 fn installing_receipt_never_claims_windows_install_from_archive_digest() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -183,7 +183,7 @@ fn installing_receipt_never_claims_windows_install_from_archive_digest() {
 }
 
 #[test]
-/// 已证明无副作用的失败必须恢复成可持久读取、可再次进入 Installing 的 Pending 阶段。
+/// Failures that have been proven to be without side effects must be restored to a state where they can be read persistently, and can be re-entered into the “Pending” phase during the “Installing” process.
 fn failed_no_effect_restores_pending_receipt_for_safe_retry() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -217,7 +217,7 @@ fn failed_no_effect_restores_pending_receipt_for_safe_retry() {
 }
 
 #[test]
-/// 新进程版本或 target 不匹配时保留 Unknown 材料，不因 SDK 调用曾开始而自动清理。
+/// When the new process version or target does not match, the “Unknown” materials will be retained. These materials will not be automatically cleared, even if the SDK calls have already been initiated.
 fn unknown_install_material_survives_restart_listing() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -240,7 +240,7 @@ fn unknown_install_material_survives_restart_listing() {
 }
 
 #[test]
-/// 目标摘要由 SDK 成功返回后的目标文件实测值提供，吻合时才自动确认并清除收据。
+/// The target summary is based on the actual values obtained from the target file after the SDK successfully returns the data. Only when these values match the expected values will an automatic confirmation occur, and the receipt will be cleared.
 fn matching_returned_target_digest_confirms_and_removes_record() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -271,7 +271,7 @@ fn matching_returned_target_digest_confirms_and_removes_record() {
 }
 
 #[test]
-/// 已返回但目标摘要不匹配时只保留 Unknown，不把包摘要当成目标文件摘要。
+/// When the returned result does not match the target summary, only the “Unknown” status will be retained. The packet summary will not be considered as the target file summary.
 fn mismatched_returned_target_digest_stays_unknown() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -301,7 +301,7 @@ fn mismatched_returned_target_digest_stays_unknown() {
 }
 
 #[test]
-/// 用户显式确认才删除未知记录，确认路径不会启动任何安装逻辑。
+/// Only when the user explicitly confirms it will unknown records be deleted. The confirmation process does not trigger any installation logic.
 fn explicit_acknowledgement_removes_only_the_selected_record() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -325,7 +325,7 @@ fn explicit_acknowledgement_removes_only_the_selected_record() {
 }
 
 #[test]
-/// 收据字段损坏时保留原目录并拒绝猜测状态或自动删除安装包。
+/// When the receipt field is damaged, the original directory should be retained. Attempts to guess the status or automatically delete the installation package should be prevented.
 fn corrupt_receipt_fails_closed_without_removing_artifact() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());
@@ -342,7 +342,7 @@ fn corrupt_receipt_fails_closed_without_removing_artifact() {
 }
 
 #[test]
-/// 超限安装包不会产生可见恢复目录，避免将不完整数据冒充已验签候选。
+/// Anchoring the package beyond the allowed limits will result in no visible recovery directories, thereby preventing incomplete data from being falsely identified as verified candidates.
 fn oversized_artifact_is_not_committed() {
     let root = tempdir().expect("create temporary recovery root");
     let store = store_at(root.path());

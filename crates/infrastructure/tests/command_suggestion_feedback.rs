@@ -1,6 +1,6 @@
-//! 命令建议反馈、评分聚合闭环与保留期清理 SQLite 集成测试。
+//! Command suggestion feedback, score aggregation end-to-end, and retention period cleanup. SQLite integration testing.
 //!
-//! 仅使用随机临时配置根与人工数据，验证精简后的单反馈表设计与覆盖索引评分。
+//! Only use randomly generated temporary configurations and manual data to verify the effectiveness of the simplified single-feedback table design, as well as the coverage of index scoring.
 //!
 //! @author kongweiguang
 
@@ -29,11 +29,11 @@ type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
 const DAY_MS: i64 = 86_400_000;
 
-/// 每个用例独占临时配置根，退出时仅删除本用例创建的目录。
+/// Each use case has its own temporary configuration root. When exiting, only the directories created by this use case will be deleted.
 struct TestRoot(PathBuf);
 
 impl TestRoot {
-    /// 通过随机目录隔离 command.sqlite、WAL 与 storage lock。
+    /// The command.sqlite, WAL, and storage lock are isolated using a random directory structure.
     fn new() -> TestResult<Self> {
         let path = std::env::temp_dir().join(format!(
             "kerminal-suggestion-feedback-v4-{}",
@@ -43,25 +43,25 @@ impl TestRoot {
         Ok(Self(path))
     }
 
-    /// 返回供 adapter 初始化使用的临时配置根路径。
+    /// Returns the temporary configuration root path used for adapter initialization.
     fn path(&self) -> &Path {
         &self.0
     }
 
-    /// 返回当前测试数据库文件路径。
+    /// Returns the path to the current test database file.
     fn database_file(&self) -> PathBuf {
         self.0.join("data").join("command.sqlite")
     }
 }
 
 impl Drop for TestRoot {
-    /// 清理当前随机根目录。
+    /// Cleans the current random root directory.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 构造人工候选反馈请求，默认绑定 SSH 主机 `host-01`。
+/// Generate artificial candidate feedback requests. By default, these requests are associated with the SSH host `host-01`.
 fn request(
     action: CommandSuggestionFeedbackAction,
     provider: SuggestionProviderKind,
@@ -84,13 +84,13 @@ fn request(
     }
 }
 
-/// 读取 UTC Unix 毫秒时间戳以验证保留期边界。
+/// Read the UTC Unix millisecond timestamp to verify the retention period boundaries.
 fn now_unix_millis() -> TestResult<i64> {
     let duration = SystemTime::now().duration_since(UNIX_EPOCH)?;
     Ok(i64::try_from(duration.as_millis())?)
 }
 
-/// 验证全部 8 个规范来源枚举与 `container` 目标原样落表，无旧映射或死审计表依赖。
+/// All 8 specified sources have been verified to exist in the database, and `container` is also listed as a valid target. There are no outdated mappings or dependencies related to any audit tables.
 #[tokio::test]
 async fn canonical_providers_and_container_target_persist_verbatim() -> TestResult {
     let root = TestRoot::new()?;
@@ -136,7 +136,7 @@ async fn canonical_providers_and_container_target_persist_verbatim() -> TestResu
     Ok(())
 }
 
-/// 验证 `candidate_scores` 严格按 target 与 remote_host_id 隔离，并准确聚合净接受/拒绝分。
+/// Verifies `candidate_scores` are strictly isolated by target and remote_host_id, and accurately aggregate net accept/reject scores.
 #[tokio::test]
 async fn candidate_scores_aggregate_net_feedback_with_strict_scope_isolation() -> TestResult {
     let root = TestRoot::new()?;
@@ -156,7 +156,7 @@ async fn candidate_scores_aggregate_net_feedback_with_strict_scope_isolation() -
             .await?;
     }
 
-    // 不同主机与本地作用域互不串味。
+    // Different hosts and the local scope do not interfere with each other.
     let mut other_host = request(
         CommandSuggestionFeedbackAction::Dismissed,
         SuggestionProviderKind::History,
@@ -198,7 +198,7 @@ async fn candidate_scores_aggregate_net_feedback_with_strict_scope_isolation() -
     Ok(())
 }
 
-/// 验证片段反馈仅保留 `@snippet:<id>` 脱敏键，不落盘展开后的命令正文或敏感内容。
+/// The verification fragment only retains the `@snippet:<id>` masking key, and does not persist to disk the expanded command text or sensitive content.
 #[tokio::test]
 async fn snippet_feedback_discards_expanded_command_text() -> TestResult {
     let root = TestRoot::new()?;
@@ -231,7 +231,7 @@ async fn snippet_feedback_discards_expanded_command_text() -> TestResult {
     Ok(())
 }
 
-/// 验证 adapter 边界再次拒绝敏感非片段候选且不持久化任何记录。
+/// The verification adapter once again rejected all sensitive, non-segmented candidates. No records were persisted during this process.
 #[tokio::test]
 async fn sensitive_non_snippet_feedback_is_rejected_without_persistence() -> TestResult {
     let root = TestRoot::new()?;
@@ -262,7 +262,7 @@ async fn sensitive_non_snippet_feedback_is_rejected_without_persistence() -> Tes
     Ok(())
 }
 
-/// 验证并发异步反馈写入在共享连接上串行提交且净分完整。
+/// Verified that concurrent, asynchronous data writes are processed serially over the shared connection, ensuring that all operations are completed successfully.
 #[tokio::test]
 async fn concurrent_feedback_writes_preserve_net_scores() -> TestResult {
     let root = TestRoot::new()?;
@@ -293,7 +293,7 @@ async fn concurrent_feedback_writes_preserve_net_scores() -> TestResult {
     Ok(())
 }
 
-/// 验证保留期清理按 1 天下限删除过期反馈且 `audit_deleted` 恒为 0。
+/// It is ensured that expired feedback is deleted within one day after the retention period expires, and `audit_deleted` remains constant at 0 throughout this process.
 #[tokio::test]
 async fn retention_prunes_expired_feedback_with_clamped_days() -> TestResult {
     let root = TestRoot::new()?;
@@ -328,7 +328,7 @@ async fn retention_prunes_expired_feedback_with_clamped_days() -> TestResult {
     Ok(())
 }
 
-/// 验证未来版本库不会被反馈写入、评分查询或保留期清理伪装为成功。
+/// Verified that future versions of the repository will not be falsely reported as having been successfully written to, scored, or cleared for retention.
 #[tokio::test]
 async fn unavailable_future_schema_rejects_feedback_operations() -> TestResult {
     let root = TestRoot::new()?;

@@ -1,4 +1,4 @@
-//! 数据迁移中的插件布局只读分类、自动隔离与真正内置降级单元测试。
+//! In data migration, the plugin layout is categorized as read-only, automatically isolated, and actually included in the built-in degradation unit tests.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ fn id(value: &str) -> PluginId {
     PluginId::parse(value).expect("测试插件身份")
 }
 
-/// 递归读取目录树仅用于大小写无关的内容快照比较，验证预检和受保护布局零写入。
+/// Recursive reading of the directory tree is only used for case-insensitive content snapshot comparisons, as well as verifying pre-checking and protected layouts with zero writes.
 fn snapshot_tree(root: &Path) -> Vec<(String, Vec<u8>)> {
     fn walk(root: &Path, current: &Path, entries: &mut Vec<(String, Vec<u8>)>) {
         let Ok(read) = fs::read_dir(current) else {
@@ -56,7 +56,7 @@ fn snapshot_tree(root: &Path) -> Vec<(String, Vec<u8>)> {
     entries
 }
 
-/// 统计隔离批次目录，验证第二次迁移保持幂等且不重复创建空批次。
+/// Count the isolated batch directories and verify that the second migration maintains idempotence and avoids creating duplicate empty batches.
 fn recovery_batches(root: &Path) -> Vec<PathBuf> {
     let recovery = root.join(".kerminal-recovery");
     let Ok(entries) = fs::read_dir(recovery) else {
@@ -71,7 +71,7 @@ fn recovery_batches(root: &Path) -> Vec<PathBuf> {
     batches
 }
 
-/// 创建稀疏超限文件，避免测试分配完整的 16 MiB 缓冲区。
+/// Create a sparse file to avoid requiring a full 16 MiB buffer during testing.
 fn write_sparse_file(path: &Path, len: u64) {
     fs::File::create(path)
         .expect("创建稀疏文件")
@@ -79,7 +79,7 @@ fn write_sparse_file(path: &Path, len: u64) {
         .expect("设置稀疏文件长度");
 }
 
-/// 写入最小通用状态文件夹具。
+/// Written to the minimum common state folder.
 fn write_valid_state(path: &Path, enabled: bool) {
     let content = format!(
         "schema = 3\nmarketplace_sources = []\n\n[enabled]\n\"acme.notes\" = {enabled}\n\n[dev_links]\n"
@@ -87,7 +87,7 @@ fn write_valid_state(path: &Path, enabled: bool) {
     fs::write(path, content).expect("写入状态文件");
 }
 
-/// 构造带完整恢复元数据的候选状态文档，供 Applied/NotApplied/Diverged 分支共用。
+/// Document containing the candidate state with complete metadata, available for sharing among the Applied/NotApplied/Diverged branches.
 fn recovery_document(baseline: Option<[u8; 32]>) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({
         "recovery_schema": 1,
@@ -102,8 +102,9 @@ fn recovery_document(baseline: Option<[u8; 32]>) -> Vec<u8> {
     .expect("序列化恢复记录")
 }
 
-/// 空根归类为 `Fresh`，仅合法 v3 `state.toml` 以及运行目录判定为干净 `Current`，
-/// 且 `inspect()` 严格只读不建锁、不改盘。
+/// The empty root directory is classified as `Fresh`. Only valid versions 3 and `state.toml` are
+/// considered “clean” directories, denoted by `Current`. Additionally, `inspect()` indicates that
+/// the directory is strictly read-only, with no locks established or changes made to the disk.
 #[test]
 fn valid_v3_layout_inspects_current_without_disk_writes() {
     let valid_cases = [
@@ -146,9 +147,10 @@ fn valid_v3_layout_inspects_current_without_disk_writes() {
     }
 }
 
-/// 旧版 v2 `state.json` / `state.toml` 不再原地升级：预检标为 `plugin_legacy_state`，
-/// 锁内 `migrate_locked` 将原文件备份至 `.kerminal-recovery/` 并移除，`PluginStore::load`
-/// 对未隔离的 v2 文件直接拒绝并返回 `InvalidState`。
+/// The old versions of v2 `state.json` / `state.toml` no longer support in-place upgrades.
+/// Pre-check results are marked as `plugin_legacy_state`. During the locking process, the original
+/// files are backed up to `.kerminal-recovery/` and then removed. For v2 files that haven’t been
+/// isolated, requests are directly rejected, and `InvalidState` is returned as the error code.
 #[test]
 fn migrate_locked_quarantines_v2_and_store_rejects_unmigrated_v2() {
     for (file_name, legacy_bytes) in [
@@ -196,8 +198,11 @@ fn migrate_locked_quarantines_v2_and_store_rejects_unmigrated_v2() {
     }
 }
 
-/// 旧 schema 1、损坏状态与未知普通材料不再阻断整个应用：预检发 Notice，
-/// 维护锁内先保留副本到 `.kerminal-recovery/` 再移除原项，并保留用户数据与插件目录。
+/// The old schema, damaged files, and unknown common materials no longer prevent the entire
+/// application from functioning properly. A warning message will be sent in advance. During
+/// maintenance, copies of these items will be retained until `.kerminal-recovery/` is reached,
+/// after which the original items will be removed. User data and plugin directories will also be
+/// retained during this process.
 #[test]
 fn legacy_corrupt_and_unknown_material_self_heal_with_preserved_copies() {
     for (name, file_name) in [
@@ -272,7 +277,7 @@ fn legacy_corrupt_and_unknown_material_self_heal_with_preserved_copies() {
             .join(file_name);
         assert_eq!(fs::read(&preserved).expect("恢复副本存在"), bytes, "{name}");
 
-        // 已登记外部插件不得因状态归档或重新发现而被自动启用。
+        // Registered external plugins cannot be automatically enabled due to status changes or re-discovery events.
         let store = PluginStore::new(StorageCoordinator::new(root)).expect("插件存储");
         let loaded = store.load().expect("归档后可加载干净状态");
         assert!(
@@ -290,7 +295,7 @@ fn legacy_corrupt_and_unknown_material_self_heal_with_preserved_copies() {
     }
 }
 
-/// 旧版 v0.4.0..v0.4.8 目录与崩溃临时文件均自动隔离，整棵目录内容完整保留。
+/// In the previous versions of v0.4.0..v0.4.8, directories and crash-related temporary files were automatically separated from each other, ensuring that all contents of those directories remain intact.
 #[test]
 fn legacy_directories_and_crash_temps_are_quarantined_as_notices() {
     let temp = tempfile::tempdir().expect("隔离数据根");
@@ -362,7 +367,7 @@ fn legacy_directories_and_crash_temps_are_quarantined_as_notices() {
     }
 }
 
-/// 系统垃圾文件在只读预检中被忽略，不产生问题、不阻塞、也不被移走。
+/// System junk files are ignored during the read-only pre-check process. As a result, they do not cause any problems, do not block other processes, and are also not removed from the system.
 #[test]
 fn plugin_local_io_error_uses_builtin_fallback_instead_of_aborting_preflight() {
     let root = tempfile::tempdir().unwrap();
@@ -400,7 +405,7 @@ fn os_junk_only_layout_is_fresh_and_untouched() {
     assert_eq!(snapshot_tree(root), before);
 }
 
-/// 未来 schema、不安全根目录与不安全目录项必须保持零写入并触发内置模式。
+/// In the future, schemas, insecure root directories, and insecure directory entries must maintain zero writes, and the built-in mode should be activated.
 #[test]
 fn future_schema_and_unsafe_roots_require_builtin_only_without_mutation() {
     for (name, file_name, bytes) in [
@@ -453,11 +458,12 @@ fn future_schema_and_unsafe_roots_require_builtin_only_without_mutation() {
     assert_eq!(snapshot_tree(root), before);
 }
 
-/// 只有 Applied / NotApplied 的恢复记录可自动保留副本并解除死锁；
-/// Diverged / Indeterminate 必须原样保留且不阻断桌面进入内置模式。
+/// Only the recovery records for “Applied” or “NotApplied” can automatically retain copies and
+/// resolve deadlocks. For records marked as “Diverged” or “Indeterminate”, they must be retained as
+/// is without blocking the desktop from entering the built-in mode.
 #[test]
 fn recovery_records_auto_resolve_only_when_proven() {
-    // Applied：权威状态与候选一致。
+    // Applied: The authoritative status matches the candidate’s status.
     let temp = tempfile::tempdir().expect("隔离数据根");
     let root = temp.path();
     let plugins = root.join(PLUGINS_DIRECTORY);
@@ -490,7 +496,7 @@ fn recovery_records_auto_resolve_only_when_proven() {
     assert_eq!(fs::read(&preserved).expect("恢复副本"), applied_bytes);
     assert!(plugins.join("state.toml").exists());
 
-    // NotApplied：权威文件仍等于记录的基线摘要。
+    // NotApplied: The authoritative file still represents the baseline summary of the record.
     let temp = tempfile::tempdir().expect("隔离数据根");
     let root = temp.path();
     let plugins = root.join(PLUGINS_DIRECTORY);
@@ -526,7 +532,7 @@ fn recovery_records_auto_resolve_only_when_proven() {
         not_applied_bytes
     );
 
-    // Diverged：权威状态既不等于基线也不等于候选。
+    // Diverged: The authoritative state is neither equal to the baseline nor to the candidate state.
     let temp = tempfile::tempdir().expect("隔离数据根");
     let root = temp.path();
     let plugins = root.join(PLUGINS_DIRECTORY);
@@ -554,7 +560,7 @@ fn recovery_records_auto_resolve_only_when_proven() {
     migrate_locked(root).expect("Diverged 不阻断启动");
     assert_eq!(snapshot_tree(root), before);
 
-    // Indeterminate：旧格式缺少基线，且当前状态与候选不同。
+    // Indeterminate: The old format lacks a baseline, and its current state differs from that of the candidates.
     let temp = tempfile::tempdir().expect("隔离数据根");
     let root = temp.path();
     let plugins = root.join(PLUGINS_DIRECTORY);
@@ -588,7 +594,7 @@ fn recovery_records_auto_resolve_only_when_proven() {
     );
 }
 
-/// 非法恢复文件同样保留原文并降级内置，不再触发全局阻断。
+/// For illegally restored files, the original file structure will be retained, and the system will downgrade their status to normal. As a result, they will no longer trigger any global blocking measures.
 #[test]
 fn invalid_recovery_file_is_preserved_and_builtin_only() {
     let temp = tempfile::tempdir().expect("隔离数据根");
@@ -609,7 +615,7 @@ fn invalid_recovery_file_is_preserved_and_builtin_only() {
     assert_eq!(snapshot_tree(root), before);
 }
 
-/// 桌面开发重载信号与回执文件位于白名单内，不应触发未知材料隔离；若被替换为目录则按未知材料归档。
+/// The desktop development reload signals and acknowledgment files are listed in the allowlist, so they should not trigger isolation for unknown materials. If they are replaced with directories, they will be archived as unknown materials.
 #[test]
 fn dev_reload_control_files_are_whitelisted_for_migration_inspection() {
     let temp = tempfile::tempdir().expect("隔离数据根");
@@ -631,8 +637,9 @@ fn dev_reload_control_files_are_whitelisted_for_migration_inspection() {
     assert!(migrate_locked(root).is_ok());
 }
 
-/// 超限状态文件与 `schema > u32::MAX` 都必须被识别为受保护未来/不可分类状态，
-/// 绝不能落入自动隔离分支；`migrate_locked` 保持零写入。
+/// Both the overflow status file and `schema > u32::MAX` must be identified as protected,
+/// non-classifiable items. They must never fall into the automatic isolation category;
+/// `migrate_locked` remains with zero writes.
 #[test]
 fn oversized_state_and_huge_future_schema_stay_protected() {
     for file_name in ["state.toml", "state.json"] {
@@ -697,8 +704,9 @@ fn oversized_state_and_huge_future_schema_stay_protected() {
         assert!(!root.join(".kerminal-recovery").exists(), "{file_name}");
     }
 
-    // 400 位整数会让 serde_json 在解析阶段直接失败；原始顶层扫描仍必须识别未来 schema，
-    // 包括使用 \uXXXX 转义的键名。
+    // An integer value of 400 will cause serde_json to fail during the parsing phase. However, the
+    // original top-level scanning mechanism still needs to be used to identify future schema
+    // elements, including keys enclosed in \uXXXX escape sequences.
     for key_literal in ["schema", "sche\\u006da"] {
         let temp = tempfile::tempdir().expect("隔离数据根");
         let root = temp.path();
@@ -727,7 +735,7 @@ fn oversized_state_and_huge_future_schema_stay_protected() {
     }
 }
 
-/// 截断、非 UTF-8 或 UUID 无效的 `.boot.toml` 必须自动隔离，之后普通启动能够重新创建健康标记。
+/// `.boot.toml` that is not in UTF-8 format or contains an invalid UUID must be isolated from the system. After isolation, normal startup can be performed again, and healthy markers can be re-established.
 #[test]
 fn corrupt_boot_marker_is_quarantined_and_startup_recovers() {
     for (name, bytes) in [
@@ -781,7 +789,7 @@ fn corrupt_boot_marker_is_quarantined_and_startup_recovers() {
     }
 }
 
-/// 超限或未来 schema 的 `.boot.toml` 必须保持原样并进入内置模式，绝不能自动归档。
+/// The `.boot.toml` in the overlimit or future schemas must remain unchanged and should enter the built-in mode; it cannot be automatically archived.
 #[test]
 fn oversized_and_future_boot_marker_stay_protected() {
     let temp = tempfile::tempdir().expect("隔离数据根");
@@ -829,8 +837,9 @@ fn oversized_and_future_boot_marker_stay_protected() {
     }
 }
 
-/// Windows/macOS 大小写不敏感文件系统上，`STATE.TOML` 必须按 state.toml 分类，
-/// 而不是 unknown material；读取与隔离仍使用实际目录项路径。
+/// On Windows/macOS, where case-insensitivity is supported in the file system, `STATE.TOML` must be
+/// categorized according to the value specified in state.toml, rather than being treated as an
+/// “unknown material”. Reading and isolating data still involves using the actual directory path.
 #[cfg(any(windows, target_os = "macos"))]
 #[test]
 fn case_insensitive_control_names_are_recognized() {
@@ -873,7 +882,7 @@ fn case_insensitive_control_names_are_recognized() {
     }
 }
 
-/// 受保护布局下旧版仓库预检仍只读且不会因插件问题直接报错。
+/// In the protected layout, older version repositories are still read-only and will not report errors directly due to plugin issues.
 #[test]
 fn repository_inspect_reports_protected_layout_without_blocking_root() {
     let temp = tempfile::tempdir().expect("隔离数据根");

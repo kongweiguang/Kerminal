@@ -1,4 +1,4 @@
-//! 固定自动重连资格、有限退避和已排队计划失效语义。
+//! Semantic definitions for fixed automatic reconnection qualifications, limited backoff mechanisms, and invalidated queued plans.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use kerminal_domain::{
     },
 };
 
-/// 用产品实际 UI owner 形态构造策略输入，避免测试以任意布尔值代替 owner 类型。
+/// Use the actual UI owner structure to define strategy inputs, ensuring that no arbitrary boolean values are used to replace the “owner” field during testing.
 ///
 /// @author kongweiguang
 fn ui_owner() -> SessionOwner {
@@ -30,7 +30,7 @@ fn ui_owner() -> SessionOwner {
     }
 }
 
-/// 使用结构化 SSH target 构造交互 shell 或显式初始命令场景。
+/// Use structured SSH targets to create interactive shells or scenarios with explicit initial commands.
 ///
 /// @author kongweiguang
 fn ssh_target(command: Option<SshInitialCommand>) -> SessionTarget {
@@ -41,14 +41,14 @@ fn ssh_target(command: Option<SshInitialCommand>) -> SessionTarget {
     })
 }
 
-/// 每次构造同一可重试断线事实，确保资格测试只改变要覆盖的输入维度。
+/// Whenever the same retryable fault scenario is generated, ensure that the qualification test only involves changes to the input parameters that need to be covered.
 ///
 /// @author kongweiguang
 fn retryable_disconnect() -> AppError {
     AppError::retryable_remote_disconnect(std::io::Error::other("remote closed unexpectedly"))
 }
 
-/// 创建尚未关闭、无退出状态的普通 UI SSH 会话上下文。
+/// Create a normal UI SSH session context that is not closed or has an exit status.
 ///
 /// @author kongweiguang
 fn context<'a>(
@@ -68,7 +68,7 @@ fn context<'a>(
     }
 }
 
-/// 对唯一可重试场景核对指数退避、上限和最终尝试预算。
+/// For the only scenario where retries are allowed, it’s necessary to consider the retry threshold, maximum attempts, and overall budget.
 ///
 /// @author kongweiguang
 #[test]
@@ -109,7 +109,7 @@ fn retries_only_ui_owned_interactive_ssh_with_bounded_backoff() {
         AutoReconnectDecision::Suppressed(AutoReconnectSuppression::AttemptsExhausted)
     );
 
-    // 已进入重试循环后的收尾超时与建连失败仍属于同一次断线，不能因此永久停止重试。
+    // The cleanup after entering the retry cycle and the failure to establish a connection are still considered as one instance of disconnection. Therefore, the retry process should not be permanently stopped due to this issue.
     let cleanup_timeout = AppError::timeout("SSH PTY close state lock");
     assert!(matches!(
         policy.decide(true, context(&owner, &target, &cleanup_timeout, 1)),
@@ -144,7 +144,7 @@ fn retries_only_ui_owned_interactive_ssh_with_bounded_backoff() {
     );
 }
 
-/// 后台 owner、非 SSH、执行过初始命令以及明确结束的会话不得被透明重放。
+/// Session that are not managed by the backend, not involving SSH, have executed initial commands, and have been explicitly terminated should not be transparently replayed.
 ///
 /// @author kongweiguang
 #[test]
@@ -217,7 +217,7 @@ fn suppresses_non_ui_targets_initial_commands_manual_close_and_exit_status() {
     );
 }
 
-/// 只有专用 retryable disconnect 能触发重试；认证、超时和泛化 IO 仍失败关闭。
+/// Only dedicated retryable disconnects can trigger retries; authentication, timeout, and general IO failures still result in closure.
 ///
 /// @author kongweiguang
 #[test]
@@ -239,7 +239,7 @@ fn suppresses_authentication_timeout_and_generic_failures() {
     }
 }
 
-/// 配置关闭、显式取消或新 generation 都会使已排队 retry 计划失效。
+/// Configuring cancellation, explicit cancellation, or a new generation will invalidate the queued retry plans.
 ///
 /// @author kongweiguang
 #[test]
@@ -269,7 +269,7 @@ fn invalidates_queued_plan_after_setting_change_cancel_or_generation_change() {
     );
 }
 
-/// 同主机自动重连协调器保证错峰间隔、失败共享冷却、手动成功清零与即时取消。
+/// The host-automatic reconnection coordinator ensures peak-free intervals, failed shared cooling, manual successful clearing, and immediate cancellation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -318,7 +318,7 @@ async fn host_reconnect_coordinator_paces_same_host_and_shares_failure_cooldown(
         "冷却等待期必须响应取消立即退出"
     );
 
-    // 手动重连成功清零冷却后，正在冷却睡眠中的自动重连任务会被立即唤醒，无需等满旧窗口。
+    // After the manual reconnection is successful and the cooling period is over, the automatic reconnection tasks that are currently in the cooling sleep state will be immediately awakened, without the need to wait for the old window to fully close.
     coordinator.record_auto_failure(&host);
     let sleeping_waiter = {
         let coordinator = coordinator.clone();

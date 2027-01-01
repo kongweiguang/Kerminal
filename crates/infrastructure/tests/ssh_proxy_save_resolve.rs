@@ -1,4 +1,4 @@
-//! 代理凭据从 host 管理保存、回读到 SSH resolver 的跨层回归。
+//! The proxy credentials are stored in host management, read-back, and then transferred to the SSH resolver through a multi-layer regression process.
 //!
 //! @author kongweiguang
 
@@ -43,22 +43,22 @@ struct MemoryHostRepository {
 
 #[async_trait]
 impl HostManagementRepository for MemoryHostRepository {
-    /// 本测试只保存新建主机，并以单一 mutex 模拟最小原子 CAS 边界。
+    /// This test only saves newly created hosts, and uses a single mutex to simulate the minimum atomic CAS boundary.
     async fn ensure_host_writable(&self) -> AppResult<()> {
         Ok(())
     }
 
-    /// 返回完整内存快照，使 host 管理用例能够检查待清理旧引用。
+    /// Return a complete memory snapshot, allowing the host management use case to check for old references that need to be cleaned up.
     async fn list_hosts(&self) -> AppResult<Arc<[ManagedHost]>> {
         Ok(self.hosts.lock().await.values().cloned().collect())
     }
 
-    /// 按稳定 HostId 回读刚保存的 typed route，模拟 runtime 与管理共用仓储。
+    /// Read-back the just saved typed route based on the stable HostId, simulating runtime and managing shared storage.
     async fn load_host(&self, host_id: &HostId) -> AppResult<Option<ManagedHost>> {
         Ok(self.hosts.lock().await.get(host_id.as_str()).cloned())
     }
 
-    /// 只接受首次创建，避免该跨层用例把并发更新语义混入代理引用验证。
+    /// Only initial creations are accepted to prevent cross-layer use cases from mixing concurrent updates with proxy reference verification.
     ///
     /// @author kongweiguang
     async fn save_host(
@@ -98,7 +98,7 @@ impl HostManagementRepository for MemoryHostRepository {
         Ok(host)
     }
 
-    /// 此跨层夹具只覆盖凭据解析，不实现与代理验证无关的主机删除。
+    /// This cross-layer mechanism only handles credential resolution. It does not support host deletion processes that involve proxy verification.
     async fn delete_host(
         &self,
         _host_id: &HostId,
@@ -107,12 +107,12 @@ impl HostManagementRepository for MemoryHostRepository {
         Err(AppError::unsupported("测试仓储不支持主机删除"))
     }
 
-    /// 测试不修改分组，因此主机草稿应不需要隐式创建 group 文件。
+    /// The test does not involve any modifications to the groups, so it’s likely that no group files need to be created implicitly on the host.
     async fn load_groups(&self) -> AppResult<HostGroupSnapshot> {
         Ok(HostGroupSnapshot::default())
     }
 
-    /// 阻止测试仓储意外承担与代理凭据无关的分组写入。
+    /// Prevent the test storage system from performing any writes to groups that have nothing to do with the agent credentials.
     async fn save_group(
         &self,
         _draft: HostGroupDraft,
@@ -121,7 +121,7 @@ impl HostManagementRepository for MemoryHostRepository {
         Err(AppError::unsupported("测试仓储不支持分组编辑"))
     }
 
-    /// 此跨层夹具不执行分组迁移事务，避免假装验证文件事务语义。
+    /// This cross-layer fixture does not perform any group migration operations, thereby avoiding any attempts to simulate the semantics of file transactions.
     async fn delete_group_and_reassign(
         &self,
         _group_id: String,
@@ -135,7 +135,7 @@ impl HostManagementRepository for MemoryHostRepository {
 
 #[async_trait]
 impl HostConnectionRepository for MemoryHostRepository {
-    /// 把同一份管理快照投影为 SSH runtime profile，不另造代理配置来源。
+    /// Project the same snapshot as an SSH runtime profile, without creating a separate proxy configuration for the source.
     async fn load(&self, host_id: &HostId) -> AppResult<HostConnectionProfile> {
         let host = self
             .load_host(host_id)
@@ -181,7 +181,7 @@ struct MemoryVault {
 
 #[async_trait]
 impl CredentialVaultRepository for MemoryVault {
-    /// 测试 vault 仅以 opaque 引用索引零化秘密，metadata 不复制秘密内容。
+    /// The testing process uses an opaque reference index to zeroize the secrets. The metadata is not copied along with the secrets.
     async fn save(
         &self,
         reference: CredentialReference,
@@ -201,12 +201,12 @@ impl CredentialVaultRepository for MemoryVault {
         })
     }
 
-    /// 只检查 opaque entry 是否存在，绝不把测试秘密回传给管理 use case。
+    /// It only checks whether the “opaque entry” exists. It never returns the test results back to the management system.
     async fn contains(&self, reference: &CredentialRef) -> AppResult<bool> {
         Ok(self.entries.lock().await.contains_key(reference.as_str()))
     }
 
-    /// 删除未被 host metadata 引用的条目，保持应用保存器的 CAS 清理契约可用。
+    /// Delete entries that are not referenced by the host metadata, ensuring that the CAS cleanup of the application storage is still available.
     async fn remove(&self, reference: &CredentialRef) -> AppResult<bool> {
         Ok(self
             .entries
@@ -219,7 +219,7 @@ impl CredentialVaultRepository for MemoryVault {
 
 #[async_trait]
 impl CredentialResolver for MemoryVault {
-    /// 只为 runtime 调用短暂解密并记录被使用的 opaque ref，以证明保存结果到达解析边界。
+    /// It only performs temporary decryption during runtime, and records the used opaque references, thereby proving that the saved results have reached the parsing boundary.
     async fn resolve(
         &self,
         reference: &CredentialRef,
@@ -247,7 +247,7 @@ struct UnknownKnownHosts;
 
 #[async_trait]
 impl KnownHostsRepository for UnknownKnownHosts {
-    /// 测试在 proxy handshake 后即终止，不应读取或写入任何 known_hosts 状态。
+    /// The test terminates after the proxy handshake process is completed. There is no need to read or write any information related to the known_hosts state.
     async fn inspect(
         &self,
         _endpoint: &HostEndpoint,
@@ -256,13 +256,13 @@ impl KnownHostsRepository for UnknownKnownHosts {
         Ok(HostKeyStatus::Unknown)
     }
 
-    /// 测试不进入 SSH known_hosts 记录阶段，因此任何记录写入都应保留无副作用语义。
+    /// The testing process does not involve any action related to adding entries to the SSH known_hosts database. Therefore, any recorded changes should be performed without any side effects.
     async fn record(&self, _endpoint: &HostEndpoint, _identity: &HostKeyIdentity) -> AppResult<()> {
         Ok(())
     }
 }
 
-/// 从业务用例新建 proxy credential，再经 host 回读与 production SSH route 解析同一个 ref。
+/// Create a proxy credential from the business use case, then read-back it through the host to resolve the same reference as the production SSH route.
 ///
 /// @author kongweiguang
 #[tokio::test]

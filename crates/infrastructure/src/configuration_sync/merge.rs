@@ -1,7 +1,8 @@
-//! 实体级三方合并、跨平台设置字段过滤与主机分组集合合并。
+//! Entity-level third-party mergers, cross-platform settings for field filtering, and combined host groups.
 //!
-//! 本模块保持纯函数、无 I/O，所有合并规则均可通过确定性单元测试穷举验证；
-//! 冲突裁决永远产出语法合法的 TOML/JSON，绝不写入文本冲突标记破坏配置。
+//! This module consists of purely functional operations, with no I/O requirements. All merging
+//! rules can be verified through deterministic unit tests. Conflicts are always resolved to produce
+//! valid TOML/JSON formats; no text-based conflict markers are used to alter the configuration.
 //!
 //! @author kongweiguang
 
@@ -19,7 +20,7 @@ use super::manifest::{
     BaseEntityRecord, ManifestEntity, ManifestTombstone, PendingConflictRecord, SyncManifest,
 };
 
-/// 本地扫描到的单个可同步实体规范化快照。
+/// A standardized snapshot of a single synizable entity detected by local scanning.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct LocalEntitySnapshot {
     pub entity_id: String,
@@ -30,7 +31,7 @@ pub(crate) struct LocalEntitySnapshot {
     pub updated_at: String,
 }
 
-/// 并发修改同一可自动合并实体时，需要下载远端载荷后再做语义融合的条目。
+/// When multiple entities that can be automatically merged need to be modified simultaneously, it is necessary to download the relevant data from the remote server before performing semantic integration.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct AutoMergeCandidate {
     pub entity_id: String,
@@ -38,26 +39,26 @@ pub(crate) struct AutoMergeCandidate {
     pub remote: ManifestEntity,
 }
 
-/// 第一阶段三方差异分析结果（无需先下载未变化的远端 Blob）。
+/// Phase one: Results of the three-party comparison analysis. (No need to download unchanged remote blobs.)
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SyncDiffPlan {
-    /// 仅本地新增或修改，直接上传并更新清单。
+    /// If only local additions or modifications are made, simply upload and update the list accordingly.
     pub upload_local: Vec<String>,
-    /// 仅本地删除，在远端清单移除并写入墓碑。
+    /// It is only deleted locally; the item is removed from the remote inventory and marked as “dead”.
     pub delete_remote: Vec<(String, SyncEntityKind, String)>,
-    /// 仅远端新增或修改，下载后应用到本地。
+    /// Only changes made at the remote end will be applied locally after downloading the modifications.
     pub download_remote: Vec<(String, ManifestEntity)>,
-    /// 仅远端删除，本地安全移除。
+    /// Only deletion from the remote side is performed; the local files are securely removed.
     pub delete_local: Vec<(String, SyncEntityKind)>,
-    /// 支持自动语义合并的并发变更（Settings / HostGroups / Credential）。
+    /// Concurrent changes with automatic semantic merging are supported (available in Settings > HostGroups > Credentials).
     pub auto_merge: Vec<AutoMergeCandidate>,
-    /// 需要用户显式三选一裁决的并发实体冲突（Host / Snippet / Workflow / Profile）。
+    /// Concurrent entity conflicts that require the user to explicitly choose one of three options for resolution: Host, Snippet, Workflow, or Profile.
     pub conflicts: Vec<PendingConflictRecord>,
-    /// 两端内容哈希已经一致，只需对齐基线与清单元数据。
+    /// The hash values at both ends are now consistent. All that remains is to align the baseline with the clear cell data.
     pub converged: Vec<String>,
 }
 
-/// 判断实体分类是否落在当前设备的同步范围开关内。
+/// Determine whether the entity classification falls within the synchronization range of the current device.
 pub(crate) fn entity_in_scope(kind: SyncEntityKind, scope: &SyncScopeSettings) -> bool {
     match kind {
         SyncEntityKind::Host | SyncEntityKind::HostGroups | SyncEntityKind::Credential => {
@@ -69,11 +70,16 @@ pub(crate) fn entity_in_scope(kind: SyncEntityKind, scope: &SyncScopeSettings) -
     }
 }
 
-/// 基于 Base（上次成功同步基线）、Local（本机当前扫描）和 Remote（远端清单）
-/// 在当前设备的 `SyncScopeSettings` 投影内生成确定性三方差异计划。
+/// A deterministic third-party remediation plan is generated based on the current device's
+/// `SyncScopeSettings` projection, using data from Base (last successful synchronization of the
+/// baseline), Local (current scanning results on the local machine), and Remote (remote inventory
+/// data).
 ///
-/// 范围外的实体（例如其他设备开启了 `local_profiles_and_hosts`，或本机关闭了某类开关）
-/// 均完全跳过，既不会误拉取覆盖本机，也不会把未开启扫描的类别误判为删除而清空远端。
+/// Entities that are outside the specified range (e.g., when other devices have
+/// `local_profiles_and_hosts` enabled, or when certain switches on this device are turned off) will
+/// be completely ignored. This ensures that neither local devices are accidentally selected for
+/// removal, nor will any categories that are not enabled be mistakenly considered as deleted and
+/// thus removed from the list.
 ///
 /// @author kongweiguang
 pub(crate) fn plan_sync_diff(
@@ -117,9 +123,9 @@ pub(crate) fn plan_sync_diff(
             .filter(|rec| entity_in_scope(rec.kind, scope));
 
         match (base_rec, local_rec, remote_rec) {
-            // 1. 全新同步或首次对齐（无 Base 记录）
+            // 1. Newly synchronized or aligned for the first time (no Base records available).
             (None, Some(loc), None) => {
-                // 若远端存在较新的删除墓碑，优先尊重远端删除，避免离线老设备复活已删数据。
+                // If there are newer deletion markers on the remote side, we should prioritize respecting those deletions to prevent old devices from being brought back online and potentially restoring deleted data.
                 if let Some(tombstone) = remote_tombstone
                     && is_timestamp_newer(&tombstone.deleted_at, &loc.updated_at)
                 {
@@ -140,7 +146,7 @@ pub(crate) fn plan_sync_diff(
             }
             (None, None, None) => {}
 
-            // 2. 已有 Base，三端都存在
+            // 2. There is already a Base; all three terminals are connected.
             (Some(b), Some(loc), Some(rem)) => {
                 let local_changed = loc.content_hash != b.content_hash;
                 let remote_changed = rem.content_hash != b.content_hash;
@@ -164,7 +170,7 @@ pub(crate) fn plan_sync_diff(
                 }
             }
 
-            // 3. 已有 Base，本地已删除、远端仍存在
+            // 3. The base already exists; it has been deleted locally, but still exists remotely.
             (Some(b), None, Some(rem)) => {
                 if rem.content_hash == b.content_hash {
                     plan.delete_remote
@@ -174,7 +180,7 @@ pub(crate) fn plan_sync_diff(
                 }
             }
 
-            // 4. 已有 Base，远端已删除、本地仍存在
+            // 4. The base already exists. However, the remote copy has been deleted, while the local copy is still present.
             (Some(b), Some(loc), None) => {
                 if loc.content_hash == b.content_hash {
                     plan.delete_local.push((entity_id, loc.kind));
@@ -189,14 +195,14 @@ pub(crate) fn plan_sync_diff(
                 }
             }
 
-            // 5. 已有 Base，两端均已删除
+            // 5. Both ends have been deleted, so there is no Base available.
             (Some(_), None, None) => {}
         }
     }
     plan
 }
 
-/// 区分可自动语义合并的实体（Settings/HostGroups/Credential）与需用户裁决的冲突实体。
+/// It is necessary to distinguish between entities that can be automatically merged based on semantic rules (such as Settings/HostGroups/Credential entries) and those entities that require human intervention to resolve the conflicts.
 fn classify_concurrent_change(
     plan: &mut SyncDiffPlan,
     entity_id: &str,
@@ -209,7 +215,7 @@ fn classify_concurrent_change(
         .or_else(|| remote.map(|item| item.kind))
         .unwrap_or(SyncEntityKind::Host);
 
-    // Settings、HostGroups、Credential 均有确定性自动合并规则，双端并存时直接进入自动合并。
+    // There are definite rules for merging Settings, HostGroups, and Credentials. When these elements exist simultaneously on both sides, the system automatically merges them.
     if matches!(
         kind,
         SyncEntityKind::Settings | SyncEntityKind::HostGroups | SyncEntityKind::Credential
@@ -260,9 +266,9 @@ fn classify_concurrent_change(
     });
 }
 
-/// 从本地 `settings.toml` 提取可跨端同步的确定性 JSON 投影，屏蔽本机专属布局/背景/MCP 字段。
+/// Extract a deterministic JSON projection that can be synchronized across devices from the local `settings.toml`. Ignore local-specific layout/background/MCP fields.
 ///
-/// 保持 `settings.toml` 磁盘 schema 零改动，同时确保 Windows/macOS/Linux 双机不互踩本机状态。
+/// Keep the `settings.toml` disk schema unchanged. Also, ensure that the Windows/MacOS/Linux devices do not conflict with each other.
 ///
 /// @author kongweiguang
 pub(crate) fn extract_syncable_settings(raw_toml: &[u8]) -> AppResult<Value> {
@@ -276,7 +282,7 @@ pub(crate) fn extract_syncable_settings(raw_toml: &[u8]) -> AppResult<Value> {
     Ok(json_val)
 }
 
-/// 过滤掉机器级专属字段，不参与跨设备上传与覆盖。
+/// Filter out those fields that are specific to individual machines. These fields will not be involved in cross-device uploads or overwrites.
 pub(crate) fn strip_local_only_settings_fields(value: &mut Value) {
     let Some(root) = value.as_object_mut() else {
         return;
@@ -307,7 +313,7 @@ pub(crate) fn strip_local_only_settings_fields(value: &mut Value) {
     }
 }
 
-/// 将合并后的跨端设置投影写回本地 `settings.toml`，完整保留本机专属字段与原有注释。
+/// The merged cross-terminal settings are written back to the local storage `settings.toml`. All native-specific fields and original annotations are retained intact.
 ///
 /// @author kongweiguang
 pub(crate) fn apply_syncable_settings_onto_local(
@@ -330,8 +336,9 @@ pub(crate) fn apply_syncable_settings_onto_local(
         return Err(AppError::invalid("远端设置快照根对象无效"));
     };
 
-    // 保留本机专属顶层表（workbenchLayout/mcp）以及 appearance 下的本机背景字段，
-    // 其他跨端键按同步快照增量写入或清除。
+    // Retain the exclusive top-level table on the local machine (workbenchLayout/mcp) as well as
+    // the local background field under appearance. Other cross-terminal fields are updated or
+    // cleared based on incremental snapshots.
     let local_only_top = ["workbenchLayout", "workbench_layout", "mcp"];
     let existing_keys: Vec<String> = doc
         .as_table()
@@ -362,7 +369,7 @@ pub(crate) fn apply_syncable_settings_onto_local(
     Ok(doc.to_string().into_bytes())
 }
 
-/// 仅同步 `appearance` 子表中的跨端字段（色板、语言），保留本机背景图与透明度。
+/// Only the cross-terminal fields related to `appearance` sub-table (such as color palettes and languages) are synchronized. The local background images and transparency settings remain unchanged.
 fn apply_appearance_subtable(doc: &mut DocumentMut, synced_appearance: &Value) -> AppResult<()> {
     let Some(synced_obj) = synced_appearance.as_object() else {
         return Ok(());
@@ -404,7 +411,7 @@ fn apply_appearance_subtable(doc: &mut DocumentMut, synced_appearance: &Value) -
     Ok(())
 }
 
-/// 递归 JSON 字段级三方合并：不同字段并行编辑自动无冲突合并，同字段冲突按时间戳裁决。
+/// Recursive JSON field-level merging: Different fields can be edited simultaneously, and conflicts will be automatically resolved based on the timestamp of the fields. Conflicts within the same field will be resolved accordingly.
 ///
 /// @author kongweiguang
 pub(crate) fn merge_json_three_way(
@@ -452,13 +459,13 @@ pub(crate) fn merge_json_three_way(
                         merged.insert(key, rv.clone());
                     }
                     (Some(bv), Some(lv), None) => {
-                        // 远端删除了该键；若本地也改了它则按冲突倾向决定是否保留。
+                        // The key has been deleted remotely. If there have been changes to it locally as well, then whether to keep it or not will depend on whether there are any conflicts.
                         if lv != bv && !prefer_remote_on_conflict {
                             merged.insert(key, lv.clone());
                         }
                     }
                     (Some(bv), None, Some(rv)) => {
-                        // 本地删除了该键；若远端修改了它则按冲突倾向决定是否恢复。
+                        // The key has been deleted locally. If it is modified remotely, whether to restore it or not will depend on the situation involving conflicts.
                         if rv != bv && prefer_remote_on_conflict {
                             merged.insert(key, rv.clone());
                         }
@@ -478,7 +485,7 @@ pub(crate) fn merge_json_three_way(
     }
 }
 
-/// 按组 `id` 对 `hosts/groups.toml` 执行集合级三方合并，保证多设备并发建组零冲突。
+/// Executing group-level merges for `hosts/groups.toml` using `id` to ensure no conflicts occur when multiple devices attempt to create groups simultaneously.
 ///
 /// @author kongweiguang
 pub(crate) fn merge_host_groups_three_way(
@@ -535,7 +542,7 @@ pub(crate) fn merge_host_groups_three_way(
     root
 }
 
-/// 比较两个 RFC3339 时间戳，判断 `candidate` 是否严格晚于 `other`。
+/// Compare two RFC3339 timestamps, and determine whether `candidate` is strictly later than `other`.
 pub(crate) fn is_timestamp_newer(candidate: &str, other: &str) -> bool {
     match (
         DateTime::parse_from_rfc3339(candidate),
@@ -546,7 +553,7 @@ pub(crate) fn is_timestamp_newer(candidate: &str, other: &str) -> bool {
     }
 }
 
-/// 将 `serde_json::Value` 转为 `toml_edit::Item`，用于无损 patch `settings.toml`。
+/// Convert `serde_json::Value` to `toml_edit::Item`, for use in lossless patch of `settings.toml`.
 fn json_value_to_toml_item(value: &Value) -> AppResult<toml_edit::Item> {
     let toml_val: toml::Value = serde_json::from_value(value.clone())
         .map_err(|_| AppError::invalid("设置字段类型不兼容 TOML"))?;

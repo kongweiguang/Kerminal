@@ -1,21 +1,21 @@
-//! AppImage AppRun 注入环境的宿主恢复。
+//! Host-environment restoration for the AppImage AppRun-injected environment.
 //!
-//! cargo-packager 0.11.8 固定复制的 AppRun 会无条件覆盖 PYTHONHOME，并把 AppDir
-//! 路径前插到 PATH、LD_LIBRARY_PATH、PYTHONPATH 等变量。Kerminal 在 AppImage 内
-//! 运行时确实需要这些值加载打包依赖，但新建的本地 PTY 属于宿主 shell；继续继承
-//! 挂载目录会让宿主 python3 等程序在 AppDir 缺少标准库或卸载后直接失效。
-//! 重新运行外层 AppImage 时也要恢复宿主环境，让新版启动器只注入自己的 AppDir。
+//! The AppRun copied verbatim by cargo-packager 0.11.8 unconditionally overwrites PYTHONHOME and prepends AppDir
+//! paths to PATH, LD_LIBRARY_PATH, PYTHONPATH and similar variables. Kerminal does need these values while running inside the
+//! AppImage to load bundled dependencies, but newly spawned local PTYs belong to the host shell; continuing to inherit
+//! the mount directories would break host python3 and similar programs when the AppDir lacks their standard library or once it is unmounted.
+//! Re-running the outer AppImage must also restore the host environment so the new launcher only injects its own AppDir.
 //!
 //! @author kongweiguang
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
-/// AppRun 以“AppDir 前缀:宿主原值”方式注入的路径列表变量。
+/// Path-list variables AppRun injects in the form "<AppDir prefix>:<host original value>".
 ///
-/// 列表来自 cargo-packager 0.11.8 下载的 AppRun 源码；每一项都把宿主原值保留在
-/// 后段，因此可以按 AppDir 组件恢复，不依赖启动器额外保存备份变量。只恢复路径类
-/// 变量，AppImage 应用自身的进程环境和其它非路径变量保持不动。
+/// The list comes from the AppRun source downloaded by cargo-packager 0.11.8; every entry keeps the host original value in the
+/// trailing part, so restoration can key on the AppDir components without the launcher saving extra backup variables. Only path-like
+/// variables are restored; the AppImage app's own process environment and other non-path variables are left untouched.
 ///
 /// @author kongweiguang
 const APPIMAGE_PATH_LIST_VARIABLES: &[&str] = &[
@@ -30,11 +30,11 @@ const APPIMAGE_PATH_LIST_VARIABLES: &[&str] = &[
     "GST_PLUGIN_SYSTEM_PATH_1_0",
 ];
 
-/// 从真实可执行文件路径识别 AppImage AppDir。
+/// Identifies the AppImage AppDir from the real executable path.
 ///
-/// 同时要求 `<AppDir>/usr/bin/<binary>` 布局和 `<AppDir>/AppRun` 标记：raw FUSE
-/// 挂载与直接执行解包后的 AppRun 都满足这一契约；DEB 安装的 `/usr/bin/kerminal`
-/// 没有 `/AppRun`，开发构建也不在 AppDir 布局内，因此不会误删系统路径。
+/// Requires both the `<AppDir>/usr/bin/<binary>` layout and the `<AppDir>/AppRun` marker:
+/// raw FUSE mounts and directly executed unpacked AppRun binaries both satisfy this contract; a DEB-installed `/usr/bin/kerminal`
+/// has no `/AppRun` and development builds do not live inside an AppDir layout, so system paths are never stripped by mistake.
 ///
 /// @author kongweiguang
 #[cfg(any(target_os = "linux", test))]
@@ -48,19 +48,19 @@ pub(crate) fn appdir_from_executable(executable: &Path) -> Option<std::path::Pat
         return None;
     }
     let appdir = usr_dir.parent()?;
-    // 根目录不可能承载 AppDir 标记；显式排除，避免把系统级布局当成打包目录。
+    // The filesystem root can never carry the AppDir marker; exclude it explicitly so a system-level layout is not mistaken for a packaging directory.
     if appdir.parent().is_none() || !appdir.join("AppRun").is_file() {
         return None;
     }
     Some(appdir.to_path_buf())
 }
 
-/// 从路径列表变量中剔除 AppDir 内组件，返回宿主原值。
+/// Strips AppDir-internal components from a path-list variable and returns the host original value.
 ///
-/// AppRun 先把 AppDir 组件放在前面、宿主原值放在后面，所以按路径组件过滤即可
-/// 还原用户自己的搜索顺序，不需要额外的原值备份。相对路径、其它绝对路径和空
-/// 组件无法归因，保持原位置，避免把本机显式配置误判成启动器注入；过滤后没有
-/// 有效组件时返回 None，表示该变量原本未设置或为空。
+/// AppRun places AppDir components first and the host original value afterwards, so filtering by path component restores
+/// the user's own search order without any backup of the original value. Relative paths, other absolute paths and empty
+/// components cannot be attributed, so they keep their position to avoid misclassifying explicit machine configuration as launcher injection; when no
+/// valid components remain after filtering, returns None, meaning the variable was originally unset or empty.
 ///
 /// @author kongweiguang
 fn restore_path_list(value: &OsStr, appdir: &Path) -> Option<OsString> {
@@ -83,19 +83,19 @@ fn restore_path_list(value: &OsStr, appdir: &Path) -> Option<OsString> {
     {
         return None;
     }
-    // 保留宿主原值时不应把过滤后剩下的路径重新解释成别的路径；拼接失败时保守沿用原值。
+    // When keeping the host original value, the remaining filtered paths must not be reinterpreted as other paths; if joining fails, conservatively keep the original value.
     match std::env::join_paths(retained) {
         Ok(joined) => Some(joined),
         Err(_) => Some(value.to_os_string()),
     }
 }
 
-/// 在写入 profile 与 shell startup 环境之前清理 AppImage 启动器注入值。
+/// Cleans AppImage launcher-injected values before writing the profile and shell startup environments.
 ///
-/// 只修改 CommandBuilder 继承的环境快照，不触碰进程自身环境，因此 AppImage
-/// 运行时的依赖查找和更新自替换逻辑不受影响。显式 profile/startup 覆盖由调用方
-/// 随后写入，优先级保持不变。AppRun 会无条件覆盖 PYTHONHOME，被覆盖前的本机
-/// 显式值没有备份可恢复；这里只移除明确的 AppDir Python 根，避免伪造出错误值。
+/// Only mutates the environment snapshot inherited by CommandBuilder and never touches the process's own environment, so
+/// dependency lookup and update self-replacement at AppImage runtime are unaffected. Explicit profile/startup overrides are written
+/// by the caller afterwards, so priority is unchanged. AppRun overwrites PYTHONHOME unconditionally and no backup exists
+/// for a pre-override machine-explicit value; here we only remove the definite AppDir Python root to avoid fabricating a wrong value.
 ///
 /// @author kongweiguang
 pub(crate) fn restore_host_environment(command: &mut portable_pty::CommandBuilder, appdir: &Path) {
@@ -110,7 +110,7 @@ pub(crate) fn restore_host_environment(command: &mut portable_pty::CommandBuilde
     }
 }
 
-/// 统一 PTY 和重启的恢复规则，调用方提供各自的继承快照，避免修改父进程环境。
+/// Unifies the restoration rules for PTY spawn and restart; callers provide their own inherited snapshots so the parent process environment is never modified.
 fn host_environment_changes(
     appdir: &Path,
     mut get: impl FnMut(&str) -> Option<OsString>,
@@ -130,8 +130,8 @@ fn host_environment_changes(
     changes
 }
 
-/// AppImage 安装替换外层文件，重启必须走该入口。只信任已识别 AppDir 之外的绝对路径，
-/// 并让新版启动器重建挂载相关环境，避免新进程继续依赖旧挂载或临时解包目录。
+/// AppImage installation replaces the outer files in place, so restarts must go through this entry point. Only absolute paths outside the recognized AppDir are trusted,
+/// and the new launcher is allowed to rebuild mount-related environment, preventing the new process from depending on the old mount or a temporary unpack directory.
 #[cfg(target_os = "linux")]
 pub fn restart_command(
     executable: &Path,

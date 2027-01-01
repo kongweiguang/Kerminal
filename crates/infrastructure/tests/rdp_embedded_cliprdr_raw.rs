@@ -1,4 +1,4 @@
-//! 原始 RDP 剪贴板文件描述符的安全边界测试。
+//! Testing the security boundaries of the original RDP clipboard file descriptor.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_infrastructure::connections::rdp_embedded::{
     cliprdr_raw_frames::{RawClipboardGate, RawFrameDecision},
 };
 
-/// 使用真实 IronRDP 编码器构造消息，再改写固定宽度的原始名称字段。
+/// Construct messages using the actual IronRDP encoder, and then reformat the original name field to a fixed width format.
 fn raw_name(name: &str) -> Vec<u8> {
     let list = PackedFileList {
         files: vec![FileDescriptor::new("safe.txt")],
@@ -32,7 +32,7 @@ fn raw_name(name: &str) -> Vec<u8> {
     pdu
 }
 
-/// 检验恶意原始路径及 NUL 后隐藏内容，避免依赖上游清洗后的名称。
+/// Check for malicious original paths and any hidden contents caused by NUL characters. Avoid relying on names that have been cleaned by the upstream system.
 #[test]
 fn rdp_raw_file_list_rejects_traversal_devices_and_embedded_nul() {
     for name in [
@@ -51,7 +51,7 @@ fn rdp_raw_file_list_rejects_traversal_devices_and_embedded_nul() {
     assert!(validate_file_list_pdu(&raw_name("中文\\safe.txt")).is_ok());
 }
 
-/// 声明数量、PDU 长度和数据截断必须一致，防止解析时先分配超量内存。
+/// The number of declarations, the length of PDUs, and data truncation must all be consistent. This helps prevent excessive memory allocation during parsing.
 #[test]
 fn rdp_raw_file_list_rejects_bad_count_and_truncation() {
     let mut pdu = raw_name("safe.txt");
@@ -66,7 +66,7 @@ fn rdp_raw_file_list_rejects_bad_count_and_truncation() {
     assert!(validate_file_list_pdu(&oversized).is_err());
 }
 
-/// 使用真实 MCS 和 SVC 头构造分片，验证拒绝发生在上游解码之前。
+/// Construct fragments using actual MCS and SVC headers. Verify that rejection occurs before upstream decoding.
 fn frame(bytes: &[u8], length: usize, flags: ChannelControlFlags) -> Vec<u8> {
     let header = ChannelPduHeader {
         length: length as u32,
@@ -82,7 +82,7 @@ fn frame(bytes: &[u8], length: usize, flags: ChannelControlFlags) -> Vec<u8> {
     .expect("MCS frame")
 }
 
-/// 恶意文件列表的所有分片都被扣留，最终只交付协议失败而非清洗后的路径。
+/// All fragments of the malicious file list were retained. As a result, only the failed parts of the agreement were delivered, not the cleaned-up version of the file.
 #[test]
 fn rdp_raw_file_list_gate_rejects_before_ironrdp_sanitizes() {
     for name in [
@@ -114,7 +114,7 @@ fn rdp_raw_file_list_gate_rejects_before_ironrdp_sanitizes() {
     }
 }
 
-/// 首片早于文件请求登记时也必须被暂存，避免服务端预发分片绕过原始校验。
+/// The first piece of data must also be stored in a temporary storage mechanism, just like when the file is requested for registration. This ensures that the server does not prematurely distribute the fragments, thereby avoiding any potential issues related to original verification processes.
 #[test]
 fn rdp_raw_file_list_gate_checks_request_registered_mid_fragment() {
     let bytes = raw_name("C:\\evil.txt");
@@ -131,7 +131,7 @@ fn rdp_raw_file_list_gate_checks_request_registered_mid_fragment() {
     assert!(rejected);
 }
 
-/// 没有文件请求时正常文本响应仍按原样交给上游。
+/// When there are no file requests, the normal text response is still transmitted to the upstream party as it was originally.
 #[test]
 fn rdp_raw_clipboard_gate_preserves_non_file_response() {
     let pdu = ironrdp_core::encode_vec(&ClipboardPdu::FormatDataResponse(
@@ -153,7 +153,7 @@ fn rdp_raw_clipboard_gate_preserves_non_file_response() {
     assert_eq!(frames, vec![original]);
 }
 
-/// 安全文件列表完整校验后原样放行，分片顺序与内容不变。
+/// After complete verification of the security file list, it is allowed to proceed as is. The order and content of the files remain unchanged.
 #[test]
 fn rdp_raw_file_list_gate_forwards_safe_fragments_in_order() {
     let bytes = raw_name("目录\\file.txt");
@@ -173,7 +173,7 @@ fn rdp_raw_file_list_gate_forwards_safe_fragments_in_order() {
     assert_eq!(frames, vec![first, last]);
 }
 
-/// 超大声明无需分配同等缓冲；即使代次变化也持续丢弃余下分片并返回失败。
+/// No equal buffer allocation is required for ultra-large statements; even if the generation changes, the remaining fragments will continue to be discarded and the operation will fail.
 #[test]
 fn rdp_raw_file_list_gate_discards_oversized_fragments_without_disconnect() {
     let length = 16 * 1024 * 1024 + 9;
@@ -200,7 +200,7 @@ fn rdp_raw_file_list_gate_discards_oversized_fragments_without_disconnect() {
     assert!(!gate.is_buffering());
 }
 
-/// 超大文件内容只产生同一 stream 的失败响应，不把大分片交给上游重组。
+/// For extremely large files, only failure responses related to the same stream are generated. Large fragments are not sent to the upstream server for reassembly.
 #[test]
 fn rdp_raw_oversized_file_contents_returns_stream_failure() {
     let first = frame(

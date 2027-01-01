@@ -1,4 +1,4 @@
-//! 验证 reader 批次在私有帧两侧只发布一次最终状态，不在隐藏/恢复之间暴露中间重绘。
+//! It has been verified that the reader batch publishes the final state only once on both sides of the private frame. There is no intermediate redrawing between the hidden/restored states.
 //!
 //! @author kongweiguang
 
@@ -32,26 +32,26 @@ use super::{
 
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
 
-/// 只提供交付路径所需的最小 transport 控制；批次内容本身不触发 close。
+/// Only the minimum level of transport control required for delivery path is provided; the batch content itself does not trigger a close operation.
 pub(super) struct NoopControl;
 
 #[async_trait]
 impl SessionTransportControl for NoopControl {
-    /// 测试不依赖原生尺寸，只保证端口有确定结果。
+    /// The testing does not rely on native dimensions; it only ensures that the results for each port are consistent.
     ///
     /// @author kongweiguang
     async fn resize(&self, _: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试可见输出不含关闭请求，因此控制器无需实际关闭资源。
+    /// The test results show that no shutdown requests were issued, so the controller does not need to actually shut down the resources.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _: tokio::time::Instant) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试会话不等待真实进程退出，返回确定的成功状态。
+    /// The test session does not wait for the real process to exit, and returns a confirmed successful status.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -63,14 +63,14 @@ impl SessionTransportControl for NoopControl {
     }
 }
 
-/// 显式 poll 一次并返回结果，便于在 writer 背压处检查已发布 revision。
+/// The explicit poll operation returns results immediately, making it easy to check the published revisions during backpressure situations.
 ///
 /// @author kongweiguang
 async fn poll_once<F: Future>(mut future: Pin<&mut F>) -> Poll<F::Output> {
     std::future::poll_fn(|context| Poll::Ready(future.as_mut().poll(context))).await
 }
 
-/// 构造只保留交付路径所需字段的会话；engine 从 revision 0 开始，便于观察批次发布次数。
+/// Construct sessions that only include the fields required for delivery paths. The engine starts from revision 0, making it easy to track the number of batch releases.
 ///
 /// @author kongweiguang
 pub(super) async fn test_session() -> (
@@ -87,7 +87,7 @@ pub(super) async fn test_session() -> (
         kind: SessionChangeKind::Lifecycle,
     });
     let mut receiver = changes.subscribe();
-    // 提前消费初始值，后续 has_changed 只反映本批次是否发布。
+    // The initial value is set for early consumption. The subsequent "has_changed" indicator only reflects whether this batch of releases actually took place or not.
     let _ = receiver.borrow_and_update();
     let (shell_events, _shell_receiver) = broadcast::channel(8);
     let permit = Arc::new(Semaphore::new(1))
@@ -150,17 +150,21 @@ pub(super) async fn test_session() -> (
     (session, receiver, size)
 }
 
-/// 私有帧把一次读取切成两段可见输出时，UI 只能在两段都处理完后收到一次最终 revision；
-/// 首段产生的 PTY 响应仍按原顺序等待 transport，不在持锁期间写入。
+/// When a private frame is split into two parts for output, the UI can only receive the final
+/// version of the result after both parts have been processed. The PTY response generated for the
+/// first part continues to wait for transmission in its original order; it cannot be written during
+/// the locking period.
 ///
-/// 旧实现会在首段交付后立刻发布中间状态，并在这条写路径上等待 writer，因此
-/// writer 背压处观察到的 revision 是首段值，本测试会失败。
+/// In the old implementation, the intermediate state was immediately released after the first
+/// segment was delivered. This process involved waiting for the writer along this path. As a
+/// result, the revisions observed during backpressure situations actually correspond to the values
+/// from the first segment. Therefore, this test will fail.
 ///
 /// @author kongweiguang
 #[tokio::test]
 async fn private_frame_between_visible_segments_publishes_only_final_state() {
     let (session, mut receiver, _size) = test_session().await;
-    // 首段包含光标位置查询，确保旧实现在发布首段变更后确实停在同一 writer 上。
+    // The first section includes information about the cursor’s position. This ensures that after the changes are applied, the old implementation still remains on the same writer.
     let visible = b"\x1b[6nleftright";
     let frames = [ShellEditingFrame {
         visible_offset: 8,
@@ -206,7 +210,7 @@ async fn private_frame_between_visible_segments_publishes_only_final_state() {
     batch.await.expect("batch delivery");
 }
 
-/// 只改变标题的批次保留既有 Title 语义，避免升级所有标题通知。
+/// Only the titles are changed. This ensures that the existing semantic structure of titles remains intact, thereby avoiding the need to upgrade all notifications related to titles.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -231,7 +235,7 @@ async fn pure_title_batch_keeps_title_kind() {
     assert_eq!(change.kind, SessionChangeKind::Title);
 }
 
-/// 标题与 Shell 事件同批到达时必须发 Output，否则消费者会漏掉 prompt 状态推进。
+/// When the title and Shell events arrive together, it’s necessary to send an output message immediately. Otherwise, consumers will miss the progress updates related to the prompt status.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -256,7 +260,7 @@ async fn title_with_output_events_publishes_output_kind() {
     assert_eq!(change.kind, SessionChangeKind::Output);
 }
 
-/// 仅私有帧的批次超限时没有可见字节，也必须复用批次变更发布 Output 让编辑能力失效可见。
+/// When the number of visible bytes in a batch of private frames exceeds the limit, no visible data is displayed. It’s necessary to reuse the batch for publishing changes, thereby rendering any editing capabilities ineffective.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -281,7 +285,7 @@ async fn private_frame_overflow_publishes_output_kind() {
     assert_eq!(change.kind, SessionChangeKind::Output);
 }
 
-/// 确认窗口内仍完成解析和通知，只跳过已失败 writer 的响应；后续可见字节不得丢失。
+/// It has been confirmed that all resolutions and notifications have been completed. Only those responses from failed writers are being skipped; all subsequent data packets must be preserved.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -319,7 +323,7 @@ async fn suppressed_parser_responses_still_deliver_output() {
     drop(writer);
 }
 
-/// 编辑帧被接受时即使同批只有标题变化也必须发 Output，避免 UI 只刷新标题。
+/// Even if there are only changes to the title during the editing process, an “Output” request must still be sent. This prevents the UI from updating only the title, while other information remains unchanged.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -348,8 +352,10 @@ async fn accepted_editing_frame_with_title_publishes_output_kind() {
     assert_eq!(change.kind, SessionChangeKind::Output);
 }
 
-/// 回写失败的确认窗口只对当前代、Running 的 SSH 会话开放；旧代与主动关闭立即收口，
-/// 避免把旧 reader 的回执或正在关闭的会话误判为可重试断线。
+/// The confirmation window for failed write operations is only available for current and running
+/// SSH sessions. Old sessions and those that have been actively closed are not allowed to be
+/// reattempted, to avoid misinterpreting the receipts from old readers or sessions that are being
+/// closed as retryable disconnects.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -361,21 +367,21 @@ async fn parser_write_failure_guard_requires_current_running_ssh_generation() {
         command: None,
     });
     assert!(ssh_parser_failure_keeps_reader(&session, 1).await);
-    // 旧 generation 的回写失败不得延长确认窗口。
+    // For the failure of the old-generation write-back mechanism, the confirmation window should not be extended.
     assert!(!ssh_parser_failure_keeps_reader(&session, 0).await);
     *session.retiring_transport_generation.lock().await = Some(1);
     assert!(!ssh_parser_failure_keeps_reader(&session, 1).await);
     *session.retiring_transport_generation.lock().await = None;
-    // 主动关闭或已结束的会话不再等待读泵确认。
+    // Session that is actively closed or already ended no longer waits for confirmation from the reader pump.
     session.state.lock().await.info.lifecycle = SessionLifecycle::Closing;
     assert!(!ssh_parser_failure_keeps_reader(&session, 1).await);
     session.state.lock().await.info.lifecycle = SessionLifecycle::Running;
-    // 非 SSH transport 仍走立即失败路径。
+    // Those processes that do not use SSH as the transport method will still fail immediately.
     let (local, _local_receiver, _local_size) = test_session().await;
     assert!(!ssh_parser_failure_keeps_reader(&local, 1).await);
 }
 
-/// 永远阻塞的 writer，模拟半开 SSH 连接背压挂死。
+/// The “writer” that remains blocked indefinitely… It simulates the situation where a semi-open SSH connection causes backpressure, resulting in a crash.
 struct PendingWriter;
 
 impl AsyncWrite for PendingWriter {
@@ -402,7 +408,7 @@ impl AsyncWrite for PendingWriter {
     }
 }
 
-/// VT 查询回写遇到挂起 writer 时必须在 `close_wait` 内超时返回，避免永久卡住 reader 循环。
+/// When the VT query returns a response from a suspended writer, it must time out within `close_wait`, to prevent the reader loop from getting stuck permanently.
 ///
 /// @author kongweiguang
 #[tokio::test]

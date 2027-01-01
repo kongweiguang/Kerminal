@@ -1,4 +1,4 @@
-//! Tokio TCP listener、SSH direct-tcpip 与 SOCKS5 的四类转发数据面。
+//! There are four types of forwarding mechanisms at the data plane: Tokyo TCP listeners, SSH direct-tcpip, and SOCKS5.
 //!
 //! @author kongweiguang
 
@@ -31,13 +31,13 @@ use tokio_util::sync::CancellationToken;
 const SOCKS5_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const SOCKS5_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// 为 Local、Remote、Dynamic、RemoteDynamic 复用同一 SSH lease 与 channel 能力。
+/// It allows for the reuse of the same SSH lease and channel for Local, Remote, Dynamic, and RemoteDynamic configurations.
 pub struct SshPortForwardRuntime {
     connections: Arc<dyn RemoteConnectionService>,
 }
 
 impl SshPortForwardRuntime {
-    /// 端口数据面只依赖连接应用端口，不自行解析凭据或创建第二条 SSH transport。
+    /// The port used for data transmission relies solely on the connected application’s port. It does not perform any parsing of credentials or attempt to establish a second SSH connection.
     pub fn new(connections: Arc<dyn RemoteConnectionService>) -> Self {
         Self { connections }
     }
@@ -45,7 +45,7 @@ impl SshPortForwardRuntime {
 
 #[async_trait]
 impl PortForwardRuntime for SshPortForwardRuntime {
-    /// 按转发方向建立本地 listener 或 SSH 远端 listener，并返回独立资源 handle。
+    /// Create local listeners or SSH remote listeners based on the direction of forwarding, and return them as independent resource handles.
     async fn start(
         &self,
         _id: String,
@@ -164,7 +164,7 @@ struct TokioPortForwardHandle {
 }
 
 impl TokioPortForwardHandle {
-    /// 资源句柄拥有单一后台任务；重复 close 共享同一 join 结果且不会重建监听口。
+    /// The resource handle has a single background task; repeated closes will still share the same join result and will not re-create the listening port.
     fn new(
         actual_bind: ForwardEndpoint,
         cancel: CancellationToken,
@@ -184,17 +184,17 @@ impl TokioPortForwardHandle {
 
 #[async_trait]
 impl PortForwardRuntimeHandle for TokioPortForwardHandle {
-    /// 返回本机或远端确认的实际 bind endpoint，而非直接回传请求配置。
+    /// Returns the actual bind endpoint confirmed by either the local machine or a remote server. It does not directly send back the request configuration.
     fn actual_bind(&self) -> ForwardEndpoint {
         self.actual_bind.clone()
     }
 
-    /// 监听器主循环由 handle 在创建时绑定独立取消 token，失败码由监控任务注入。
+    /// The main loop of the listener is bound to a separate cancel token by handle during creation. The failure code is injected by the monitoring task.
     fn subscribe_failure(&self) -> tokio::sync::watch::Receiver<Option<PublicErrorCode>> {
         self.failure.clone()
     }
 
-    /// 以统一绝对 deadline 取消主循环并等待 listener、活动 channel 和 SSH lease 收尾。
+    /// Cancel the main loop with a unified absolute deadline, and wait for the cleanup of listeners, active channels, and SSH leases to complete.
     async fn close_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.shutdown_deadline.send_replace(Some(deadline));
         self.cancel.cancel();
@@ -218,7 +218,7 @@ impl PortForwardRuntimeHandle for TokioPortForwardHandle {
     }
 }
 
-/// 以单独 watcher channel 将底层任务退出原因映射为脱敏稳定错误码。
+/// Use a separate watcher channel to map the reasons for exiting the underlying tasks to standardized error codes.
 fn monitored_task<F>(
     cancel: CancellationToken,
     failure: tokio::sync::watch::Sender<Option<PublicErrorCode>>,
@@ -236,7 +236,7 @@ where
     })
 }
 
-/// 本机 listener 处理固定目标或 SOCKS5 请求，并在关闭时回收全部已接受连接。
+/// The local listener processes fixed-target or SOCKS5 requests, and all accepted connections are reclaimed when the system shuts down.
 fn spawn_local_forward(
     listener: TcpListener,
     lease: RemoteConnectionLease,
@@ -266,7 +266,7 @@ fn spawn_local_forward(
     (task, failure_rx)
 }
 
-/// SSH 远端 listener 接收新 forwarded-tcpip channel，目的端由配置或 SOCKS5 请求确定。
+/// The SSH remote listener receives new forwarded-tcpip channels. The destination of these channels is determined by configuration settings or SOCKS5 requests.
 fn spawn_remote_forward(
     listener: RemoteForwardHandle,
     lease: RemoteConnectionLease,
@@ -296,7 +296,7 @@ fn spawn_remote_forward(
     (task, failure_rx)
 }
 
-/// 本机 SOCKS 将目标原样交给 SSH 出口，单个目标连接失败不终止其它转发。
+/// This machine’s SOCKS service passes the target connections directly to the SSH exit point. If one connection fails, other connections will continue to be forwarded smoothly.
 ///
 /// @author kongweiguang
 async fn run_local_listener(
@@ -348,10 +348,11 @@ async fn run_local_listener(
     combine_cleanup(combine_cleanup(result, clients_result), lease_result)
 }
 
-/// 接收 SSH server 转发连接并将其桥接到固定本机目标或 SOCKS5 动态目标。
+/// Receives connections forwarded by the SSH server, and bridges these connections to a fixed local target or a SOCKS5 dynamic target.
 ///
-/// SOCKS 的目的连接和域名解析必须留在本机；listener 的 `None` 同时可能是取消或意外关闭，
-/// 需要根据父 token 分流，避免正常 stop 被误标为 Failed。
+/// The target connection and domain name resolution for SOCKS must remain on this machine. The
+/// `None` of the listener may also be canceled or unexpectedly closed. It is necessary to handle it
+/// separately based on the parent token, to avoid mislabeling a normal stop as a failure.
 ///
 /// @author kongweiguang
 async fn run_remote_listener(
@@ -417,7 +418,7 @@ async fn run_remote_listener(
     )
 }
 
-/// 等待所有已接受的 TCP/SSH channel task 自行处理取消并完成关闭。
+/// Wait for all the accepted TCP/SSH channel tasks to be processed and canceled, and then closed automatically.
 async fn join_clients(clients: &mut JoinSet<()>) -> AppResult<()> {
     let mut result = Ok(());
     while let Some(joined) = clients.join_next().await {
@@ -434,7 +435,7 @@ async fn join_clients(clients: &mut JoinSet<()>) -> AppResult<()> {
     result
 }
 
-/// 让当前 forward 收尾使用 handle 写入的绝对 deadline；异常退出也有固定有界预算。
+/// Let the current cleanup process use the absolute deadline set by handle for writing; even in case of exceptions, there is a fixed budget.
 fn current_shutdown_deadline(
     deadline: tokio::sync::watch::Receiver<Option<tokio::time::Instant>>,
 ) -> tokio::time::Instant {
@@ -445,7 +446,7 @@ fn current_shutdown_deadline(
         .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(5))
 }
 
-/// 在统一期限内等待已接受客户端；超时后显式中止并 drain JoinSet，绝不遗弃 task。
+/// Wait for the accepted clients within the specified time limit. If the timeout occurs, the process will be terminated explicitly, and the JoinSet will be drained. No tasks will be abandoned.
 async fn join_clients_until(
     clients: &mut JoinSet<()>,
     deadline: tokio::time::Instant,
@@ -464,7 +465,7 @@ async fn join_clients_until(
     }
 }
 
-/// 关闭两侧错误流和独立 SSH lease 时保留前置失败与清理失败两份证据。
+/// Disable both error streams on both sides. When using independent SSH leases, keep two copies of evidence: one for failed operations, and another for cleanup failures.
 fn combine_cleanup<T>(result: AppResult<T>, cleanup: AppResult<()>) -> AppResult<T> {
     match (result, cleanup) {
         (Ok(value), Ok(())) => Ok(value),
@@ -474,7 +475,7 @@ fn combine_cleanup<T>(result: AppResult<T>, cleanup: AppResult<()>) -> AppResult
     }
 }
 
-/// 本机 TCP client 经 SSH direct-tcpip 连接固定目标，传输不在应用层缓存整条流。
+/// The local TCP client connects to the target via SSH direct-tcpip. The entire data stream is transmitted without caching it at the application layer.
 async fn proxy_fixed_tcp(
     mut socket: TcpStream,
     lease: RemoteConnectionLease,
@@ -485,7 +486,7 @@ async fn proxy_fixed_tcp(
     bridge(&mut socket, &mut tunnel, cancel).await
 }
 
-/// SSH forwarded-tcpip channel 连接固定本机目标；连接阶段也受取消和时限约束，避免关闭时遗留连接任务。
+/// The SSH forwarded-tcpip channel connects to a fixed local target. The connection process is also subject to cancellation and time limits, to avoid leaving any connection tasks unresolved after the connection is terminated.
 ///
 /// @author kongweiguang
 async fn proxy_fixed_channel(
@@ -505,8 +506,10 @@ async fn proxy_fixed_channel(
     bridge(&mut channel, &mut socket, cancel).await
 }
 
-/// 共用无认证 CONNECT 协商，但由调用方选择连接出口，确保域名在对应出口一侧解析。
-/// 连接与握手均受同一转发取消令牌和独立时限约束，失败时向 SOCKS 客户端返回真实结果。
+/// It uses unauthenticated CONNECT negotiation, but the caller chooses the connection endpoint to
+/// ensure that the domain name is resolved on the corresponding endpoint. Both connection and
+/// handshake processes are governed by the same cancellation token and independent time limits. If
+/// there is a failure, the actual result is returned to the SOCKS client.
 ///
 /// @author kongweiguang
 async fn proxy_socks<S, F, Fut, T>(
@@ -593,7 +596,7 @@ where
     bridge(&mut incoming, &mut tunnel, cancel).await
 }
 
-/// 保留 SOCKS 域名直到选定连接出口，使本机和 SSH 两侧各自完成域名解析。
+/// Keep the SOCKS domain name active until the connection is established. This ensures that both the local machine and the SSH side are able to resolve the domain name correctly.
 ///
 /// @author kongweiguang
 fn socks_target_endpoint(target: TargetAddr) -> AppResult<ForwardEndpoint> {
@@ -604,7 +607,7 @@ fn socks_target_endpoint(target: TargetAddr) -> AppResult<ForwardEndpoint> {
     ForwardEndpoint::new(host, port).map_err(|_| AppError::invalid("SOCKS5 目标端点无效"))
 }
 
-/// 通过配置 host/port 打开单独 SSH direct-tcpip channel。
+/// By configuring the host/port, a separate SSH direct-tcpip channel can be established.
 async fn open_tunnel(
     lease: &RemoteConnectionLease,
     destination: &ForwardEndpoint,
@@ -623,7 +626,7 @@ async fn open_tunnel(
         .await
 }
 
-/// 用有界的 Tokio 双向拷贝桥接两个流；取消或一侧 EOF 时关闭当前数据通道。
+/// Use a bounded Tokio to establish a bidirectional connection between two streams; close the current data channel if either side encounters an EOF.
 async fn bridge<A, B>(left: &mut A, right: &mut B, cancel: CancellationToken) -> AppResult<()>
 where
     A: AsyncRead + AsyncWrite + Unpin,
@@ -641,13 +644,13 @@ where
     combine_cleanup(combine_cleanup(copy_result, left_close), right_close)
 }
 
-/// 并发接受本地连接，并在退出时 abort/await 所有转发子任务，防止连接泄漏。
+/// It accepts local connections concurrently, and aborts/await all sub-tasks when the process exits, thereby preventing connection leaks.
 fn endpoint_from_socket(address: SocketAddr) -> AppResult<ForwardEndpoint> {
     ForwardEndpoint::new(address.ip().to_string(), address.port())
         .map_err(|_| AppError::infrastructure("操作系统返回的本机绑定端点无效"))
 }
 
-/// 将 socket IO 错误保留为内部 source，但 IPC/MCP 只收到固定安全文案。
+/// Socket IO errors are kept as internal sources, while IPC/MCP only receives fixed security messages.
 fn io_failure(error: std::io::Error) -> AppError {
     AppError::infrastructure_with_source("端口转发数据通道失败", error)
 }

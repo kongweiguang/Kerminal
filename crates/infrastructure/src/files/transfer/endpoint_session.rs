@@ -1,4 +1,4 @@
-//! 本地与 SFTP 端点的文件访问和提交适配；传输编排保留在父模块以维持单一生命周期所有者。
+//! Adapted for file access and submission via local and SFTP endpoints. Transmission orchestration is kept within the parent module to ensure a single lifecycle owner for all processes.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ use super::paths::absolute_path;
 use super::staging::{STAGING_MARKER_MAX_BYTES, StagingArtifact, StagingDisposition, StagingKind};
 use super::{BoxReader, BoxWriter};
 use crate::storage::{CommitMode, commit_staged_file};
-/// 单端点文件访问通道；Local 不占网络资源，Remote 只持有本次 SFTP subsystem。
+/// Single endpoint file access channel; Local does not consume network resources, while Remote only holds the current SFTP subsystem.
 #[derive(Clone)]
 pub(super) enum EndpointSession {
     Local,
@@ -48,7 +48,7 @@ pub(super) enum EndpointSession {
 }
 
 impl EndpointSession {
-    /// 每个端点尝试独立持有 lease；关闭时先释放 SFTP channel，再结束本次 SSH route。
+    /// Each endpoint attempts to hold the lease independently. When closing, the SFTP channel is first released, followed by the termination of the SSH route.
     pub(super) async fn open(
         files: &SftpFileProvider,
         endpoint: &FileEndpoint,
@@ -76,7 +76,7 @@ impl EndpointSession {
         }
     }
 
-    /// 关闭本机无状态端点或远端 route；route 未确认关闭时向调用方保留重试 owner。
+    /// Close the local stateless endpoint or remote route. If the route is not officially closed, a retry mechanism will be provided to the caller.
     pub(super) async fn close_until(&self, deadline: Instant) -> AppResult<()> {
         if let Self::Remote { session, lease, .. } = self {
             let channel_result = match timeout_at(deadline, session.close()).await {
@@ -91,7 +91,7 @@ impl EndpointSession {
                 .close_until(deadline, "SFTP transfer endpoint completed")
                 .await;
             match lease_result {
-                // SSH route 已经关闭时，底层传输关闭了全部子通道，单独的 SFTP close 回执不再决定资源存活。
+                // When the SSH route is disabled, all sub-channels involved in the underlying transmission are also disabled. In this case, the individual SFTP close receipts no longer determine the resource's availability.
                 Ok(()) => {
                     if let Err(error) = channel_result {
                         tracing::debug!(
@@ -108,8 +108,10 @@ impl EndpointSession {
         }
     }
 
-    /// 独占创建 marker；准备阶段同样响应取消，断流不能卡在没有请求超时的 WRITE ACK 上。
-    /// 取消后的不完整 marker 仍由原 staging owner 核对，不把未知写入当作已清理。
+    /// Exclusive creation of markers; the preparation phase also responds to cancellations.
+    /// Streaming cannot get stuck on WRITE ACK due to request timeouts. The incomplete markers
+    /// after cancellation are still verified by the original staging owner, and unknown writes are
+    /// not considered cleared.
     ///
     /// @author kongweiguang
     pub(super) async fn create_staging_marker(
@@ -147,7 +149,7 @@ impl EndpointSession {
         }
     }
 
-    /// 比对完整的小型 sidecar 内容，缺失或被替换时拒绝续传和清理。
+    /// When there are any missing or replaced parts in the complete small-sidecar content, further transmission and cleanup will be refused.
     pub(super) async fn verify_staging_marker(&self, artifact: &StagingArtifact) -> AppResult<()> {
         let expected = artifact.marker_bytes()?;
         let actual = self.read_staging_marker(&artifact.marker).await?;
@@ -158,7 +160,7 @@ impl EndpointSession {
         }
     }
 
-    /// 限制 marker 读取长度，并由远端读取入口确认关闭句柄以归还客户端配额。
+    /// Limit the read length of the marker, and confirm that the handle is closed by reading from the remote entry to return the client quota.
     ///
     /// @author kongweiguang
     async fn read_staging_marker(&self, marker: &FileEndpoint) -> AppResult<Option<Vec<u8>>> {
@@ -192,8 +194,11 @@ impl EndpointSession {
         }
     }
 
-    /// 只删除 marker 证明归属且本轮明确创建的暂存对象；删除后核验原路径消失才允许释放持久 owner。
-    /// 未知创建或清理结果保留 marker 与 cleanup owner，不凭一次 remove 回执遗忘资源。
+    /// Only the markers that serve to indicate ownership, as well as those temporary objects
+    /// created during this process, should be deleted. Only after verifying that the original paths
+    /// have been removed can the persistent owners be released. Markers and owners related to
+    /// unknown creation or cleanup processes should remain intact. Resources cannot be forgotten
+    /// simply by one removal notification.
     ///
     /// @author kongweiguang
     pub(super) async fn cleanup_owned_artifact(&self, artifact: &StagingArtifact) -> AppResult<()> {
@@ -243,7 +248,7 @@ impl EndpointSession {
         Ok(())
     }
 
-    /// 删除一个普通文件或 symlink 并将明确的缺失当作幂等成功。
+    /// Deleting an ordinary file or symlink and treating the explicit absence as an idempotent success.
     async fn remove_staging_file(&self, endpoint: &FileEndpoint) -> AppResult<()> {
         match (self, endpoint) {
             (Self::Local, FileEndpoint::Local { path }) => match fs::remove_file(path).await {
@@ -270,7 +275,7 @@ impl EndpointSession {
         }
     }
 
-    /// 不跟随符号链接递归删除已验证的目录树，目录读取使用隔离通道以限制中断后的句柄寿命。
+    /// It recursively deletes verified directory trees without following symbolic links. Directory operations use isolated channels to limit the lifetime of handles after interruptions.
     ///
     /// @author kongweiguang
     async fn remove_staging_tree(&self, root: &FileEndpoint) -> AppResult<()> {
@@ -310,7 +315,7 @@ impl EndpointSession {
         Ok(())
     }
 
-    /// 校验清理器持有的 route 确实对应 artifact endpoint，避免跨主机误删同路径文件。
+    /// Verifies that the routes held by the cleaner indeed correspond to the artifact endpoints. This helps prevent accidental deletion of files with the same path across different hosts.
     pub(super) fn owns(&self, endpoint: &FileEndpoint) -> bool {
         match (self, endpoint) {
             (Self::Local, FileEndpoint::Local { .. }) => true,
@@ -325,12 +330,12 @@ impl EndpointSession {
         }
     }
 
-    /// 返回当前端点是否持有需显式关闭的 SSH/SFTP 资源。
+    /// Returns whether the current endpoint holds any SSH/SFTP resources that require explicit termination.
     pub(super) fn has_remote_resources(&self) -> bool {
         matches!(self, Self::Remote { .. })
     }
 
-    /// 返回不跟随符号链接的 metadata，重试验证和递归遍历都以此区分普通目录项。
+    /// Returns metadata that does not follow symbolic links. The re-validation and recursive traversal processes use this distinction to differentiate between ordinary directory items.
     pub(super) async fn metadata(
         &self,
         endpoint: &FileEndpoint,
@@ -355,8 +360,10 @@ impl EndpointSession {
         }
     }
 
-    /// 为源对象或已存在的目标父目录取得规范路径，供读取范围与目录自包含门禁比较。
-    /// 目标最终 basename 不传入此入口，写入及清理仍绑定明确目标叶而不解引用它。
+    /// Obtain the canonical path for the source object or existing target parent directory, so that
+    /// the read range can be compared with the self-contained gate of the directory. The final
+    /// basename of the target is not passed through this entry; writing and cleaning still
+    /// reference the specific target leaf without referencing it directly.
     ///
     /// @author kongweiguang
     pub(super) async fn canonicalize_source(
@@ -391,7 +398,7 @@ impl EndpointSession {
         }
     }
 
-    /// 普通传输复用原端点通道列目录，保留 POSIX 名称并避免逐目录重新握手。
+    /// The directory of ordinary transmission multiplexing endpoints. Preserve the POSIX names and avoid rehandshaking for each directory.
     ///
     /// @author kongweiguang
     pub(super) async fn list_children(
@@ -427,7 +434,7 @@ impl EndpointSession {
         }
     }
 
-    /// 清理读取复用原 lease 但独占子通道，超时丢弃会话只关闭该次目录读取的通道。
+    /// Clean up the original lease that was used for read and reuse, but only occupy the child channels. Discard the session after the timeout, and only close the channel used for this directory read operation.
     ///
     /// @author kongweiguang
     pub(super) async fn list_children_for_cleanup(
@@ -460,7 +467,7 @@ impl EndpointSession {
         }
     }
 
-    /// 统一本机和 SFTP 的读取流；成功结束时调用方必须 shutdown 以归还 SFTP 句柄配额。
+    /// Unify the read streams for local and SFTP connections; when the process is successfully completed, the calling party must call shutdown to return the SFTP handle quota.
     ///
     /// @author kongweiguang
     pub(super) async fn open_reader(&self, endpoint: &FileEndpoint) -> AppResult<BoxReader> {
@@ -478,8 +485,10 @@ impl EndpointSession {
         }
     }
 
-    /// 在已准备好的 partial 上写入；create-new 防止撞上未校验文件，续传只打开已有 owner 路径。
-    /// Unix 新建文件的 0600 由 Tokio OpenOptions 的内建设置方法完成，不需要额外 std trait。
+    /// Write to the prepared partial files. The “create-new” option prevents overwriting unverified
+    /// files; resume operations only affects existing owner paths. In Unix systems, setting file
+    /// permissions to 0600 for new files is handled by Tokio OpenOptions’ built-in functionality,
+    /// without the need for any additional standard traits.
     pub(super) async fn open_writer(
         &self,
         endpoint: &FileEndpoint,
@@ -515,7 +524,7 @@ impl EndpointSession {
         }
     }
 
-    /// 设置文件或目录权限；本机 Windows 只映射只读语义，不把 POSIX mode 谎报为完整 ACL。
+    /// Setting file or directory permissions: The local Windows system only supports read-only mapping. POSIX mode is not represented as a complete ACL in the mapping process.
     pub(super) async fn set_permissions(
         &self,
         endpoint: &FileEndpoint,
@@ -557,8 +566,10 @@ impl EndpointSession {
         }
     }
 
-    /// 在文件数据完成后、最终权限收紧前恢复秒级修改时间；缺失或协议越界由调用方显式处理。
-    /// 本机时间写入移入 blocking pool，远端遵从 SFTP v3 的 32 位秒字段边界。
+    /// After the file data is completed, but before any final permissions are set, the modification
+    /// time can be restored with millisecond accuracy. Any missing or out-of-bounds values must be
+    /// explicitly handled by the caller. The local time is written into the blocking pool, while
+    /// remote systems follow the 32-bit second field boundary specified in SFTP v3 protocol.
     ///
     /// @author kongweiguang
     pub(super) async fn set_modified_time(
@@ -594,7 +605,7 @@ impl EndpointSession {
         }
     }
 
-    /// 同步 partial 文件数据；续传检查点只在 flush/sync 返回后发布，关闭失败归属对应端点。
+    /// Synchronize partial file data. The resend of checkpoints is only performed after the flush/sync operation is completed. If the attempt fails, the corresponding endpoint will be closed.
     ///
     /// @author kongweiguang
     pub(super) async fn sync_file(&self, endpoint: &FileEndpoint) -> AppResult<()> {
@@ -621,10 +632,14 @@ impl EndpointSession {
         }
     }
 
-    /// Windows 以最小属性写权限设置时间并支持目录句柄；不复用模板 HANDLE，避免 SDK 句柄类型混用。
-    /// 文件 IO 放在调用方 blocking pool，Windows FILETIME 与 Unix 秒间的纪元偏移在边界集中换算。
-    /// Win32 路径复用纯词法扩展前缀转换，不 canonicalize，避免转换时主动解引用目标。
-    /// 路径式 open 仍受既有 check-then-use 竞态约束，不宣称具备句柄相对 IO 的原子 no-follow 保证。
+    /// Windows sets the write permissions based on minimal attributes and supports directory
+    /// handles; it does not reuse template HANDS, avoiding mixed use of SDK handle types. File I/O
+    /// is placed in the caller's blocking pool. The epoch offset between Windows FILETIME and Unix
+    /// seconds is converted within the boundary. Win32 path reuse uses pure lexical extension
+    /// prefix conversion without canonicalization, preventing active dereferencing of targets
+    /// during conversion. Path-based operations are still subject to race conditions governed by
+    /// the "check-then-use" mechanism. No atomic no-follow guarantee is provided for handle-related
+    /// I/O operations.
     ///
     /// @author kongweiguang
     fn set_local_modified_time(path: &std::path::Path, seconds: u64) -> io::Result<()> {
@@ -641,8 +656,11 @@ impl EndpointSession {
             let modified = UNIX_EPOCH
                 .checked_add(Duration::from_secs(seconds))
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "修改时间越界"))?;
-            // 复用 `windows_api_path` 以保留长路径 `\\?\` 规范化与内嵌 NUL 拒绝，
-            // 再用标准库 `OpenOptionsExt` + `File::set_modified` 替代手工 CreateFileW/SetFileTime/CloseHandle。
+            // Reusing `windows_api_path` ensures that the long-pathed path `\\?\` is maintained.
+            // This approach also avoids issues related to invalidations and embedded NULs.
+            // Additionally, using the standard library functions `OpenOptionsExt` and
+            // `File::set_modified` instead of manually calling CreateFileW/SetFileTime/CloseHandle
+            // improves performance.
             let path_wide = crate::storage::windows_api_path(path)?;
             let wide_no_nul = path_wide.strip_suffix(&[0u16][..]).unwrap_or(&path_wide);
             let extended_path = PathBuf::from(OsString::from_wide(wide_no_nul));
@@ -662,7 +680,7 @@ impl EndpointSession {
         }
     }
 
-    /// 只有 staging 前缀摘要验证通过后才截掉未确认尾部，避免使用文件长度推断可续传偏移。
+    /// Only after the digest with the “staging” prefix passes the verification, will the unconfirmed parts be removed. This prevents the need to infer the transfer offset based on the file length.
     pub(super) async fn truncate_file(&self, endpoint: &FileEndpoint, size: u64) -> AppResult<()> {
         match (self, endpoint) {
             (Self::Local, FileEndpoint::Local { path }) => {
@@ -687,7 +705,7 @@ impl EndpointSession {
         }
     }
 
-    /// 在目标文件系统上建立私有 staging 目录或文件的父级已存在时返回明确结果。
+    /// A clear result will be returned if a private staging directory needs to be created on the target file system, or if the parent directory already exists.
     pub(super) async fn create_directory(&self, endpoint: &FileEndpoint) -> AppResult<()> {
         match (self, endpoint) {
             (Self::Local, FileEndpoint::Local { path }) => {
@@ -701,7 +719,7 @@ impl EndpointSession {
         }
     }
 
-    /// 区分明确拒绝与 SFTP 回执丢失；提交期间只能对后者报告结果未知。
+    /// It’s important to distinguish between a clear refusal and the situation where the SFTP receipt is lost. During the submission process, only the latter scenario should be reported as unknown.
     pub(super) async fn create_directory_for_commit(
         &self,
         endpoint: &FileEndpoint,
@@ -727,7 +745,7 @@ impl EndpointSession {
         }
     }
 
-    /// 用本机共享原子 helper 或远端 SFTP hardlink/posix-rename 完成最终文件提交。
+    /// Use the local shared atomic helper tool, or remote SFTP hardlinks/posix-renames, to complete the final file submission process.
     pub(super) async fn commit_file(
         &self,
         files: &SftpFileProvider,
@@ -797,7 +815,7 @@ impl EndpointSession {
         }
     }
 
-    /// 提交整棵目录时使用 no-clobber 移动；SFTP 标准 rename 对现存目标由服务器拒绝。
+    /// When submitting the entire directory, use the “no-clobber” option for movement; SFTP’s standard rename operation results in a refusal from the server when attempting to rename existing targets.
     pub(super) async fn commit_directory(
         &self,
         staging: &FileEndpoint,
@@ -838,7 +856,7 @@ impl EndpointSession {
     }
 }
 
-/// 将远端目录投影为端点时保留服务端原始名称，清理与普通传输共用同一校验规则。
+/// When projecting the remote directory as an endpoint, it is necessary to retain the original name used on the server side. Additionally, the same verification rules should be applied for both remote and local transmissions.
 ///
 /// @author kongweiguang
 async fn read_remote_directory(
@@ -868,7 +886,7 @@ async fn read_remote_directory(
     Ok(output)
 }
 
-/// 清理独占会话在成功和失败时都请求关闭；future 被中断时会话释放同样触发通道关闭。
+/// Cleaning up exclusive sessions requires requests to close them both when they succeed and fail. When the future is interrupted, releasing the session also triggers the closure of the channel.
 ///
 /// @author kongweiguang
 async fn read_remote_directory_for_cleanup(
@@ -890,7 +908,7 @@ async fn read_remote_directory_for_cleanup(
     result
 }
 
-/// 保留读取或大小校验的原始错误，同时确认 CLOSE；取消时由外层 endpoint owner 回收连接。
+/// Retain the original errors related to read operations or size verification, and confirm the CLOSE operation. When canceling, the connection will be reclaimed by the outer endpoint owner.
 ///
 /// @author kongweiguang
 async fn read_remote_staging_marker(
@@ -931,8 +949,11 @@ async fn read_remote_staging_marker(
     }
 }
 
-/// 锁定版 SFTP 的 WRITE 使用无等待请求，ACK 等待没有 request_timeout；由队列取消负责中断。
-/// flush 先收齐写入 ACK，并在服务器支持时执行 fsync，再确认 CLOSE，保持原耐久边界。
+/// For the locked version of SFTP, WRITE operations do not require waiting for requests, and ACK
+/// operations do not have a request timeout. The interruption is handled by the queue cancellation
+/// mechanism. First, collect all WRITE operations and generate ACKs, then perform fsync when the
+/// server supports it. Finally, confirm the CLOSE operation to maintain the original durability
+/// boundaries.
 ///
 /// @author kongweiguang
 async fn write_remote_staging_marker(
@@ -973,7 +994,7 @@ pub(super) struct ObjectMetadata {
 }
 
 impl ObjectMetadata {
-    /// 构造不含内容的基础 revision；完整摘要由文件流读取后补齐。
+    /// Creating a base revision without any content; the complete summary is filled in after reading the file stream.
     pub(super) fn revision(&self) -> FileRevision {
         FileRevision {
             size: self.size,
@@ -995,7 +1016,7 @@ pub(super) enum CommitFailure {
     Unknown(AppError),
 }
 
-/// 统计本机不跟随链接的元数据并同时保留 revision 精度与可写回的秒级时间。
+/// Statistically analyze the metadata of local machines that do not follow the link, while maintaining both the precision of revisions and the seconds-level time at which changes can be made.
 ///
 /// @author kongweiguang
 fn local_metadata(metadata: &std::fs::Metadata) -> ObjectMetadata {
@@ -1012,7 +1033,7 @@ fn local_metadata(metadata: &std::fs::Metadata) -> ObjectMetadata {
     }
 }
 
-/// 将 SFTP metadata 转成纯领域属性，不在传输状态或 UI 中泄露协议类型。
+/// Convert SFTP metadata into pure domain attributes. The protocol type is not displayed during transmission or in the user interface.
 ///
 /// @author kongweiguang
 fn remote_metadata(metadata: &FileAttributes) -> ObjectMetadata {

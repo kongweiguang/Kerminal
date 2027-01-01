@@ -1,9 +1,9 @@
-//! 当前精简 4 表 command.sqlite schema（v4）；不保留旧格式迁移路径。
+//! Current minimal 4-table command.sqlite schema (v4); no legacy-format migration path is kept.
 //!
-//! 仅保留闭环核心表：`command_history`、`command_suggestion_feedback`、
+//! Only closed-loop core tables are kept: `command_history`, `command_suggestion_feedback`,
 //! `snippet_preferences`、`snippet_usage_receipts`。
-//! `command_history` 与 `snippet_usage_receipts` 的时间索引采用升序定义，使
-//! `ORDER BY created_at_unix_ms DESC, rowid DESC` 可反向扫描 B-tree 且不触发临时排序。
+//! Time indexes of `command_history` and `snippet_usage_receipts` are declared ascending, so
+//! `ORDER BY created_at_unix_ms DESC, rowid DESC` can reverse-scan the B-tree without a temporary sort.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use super::error::CommandHistoryInitError;
 
 pub(super) const CURRENT_SCHEMA_VERSION: u32 = 4;
 
-/// 新库直接建立当前精简 4 表结构并校验元信息，避免启动路径维护历史 DDL。
+/// New databases create the current minimal 4-table structure directly and validate metadata, keeping historical DDL out of the startup path.
 ///
 /// @author kongweiguang
 pub(super) fn initialize_current(conn: &mut Connection) -> Result<(), CommandHistoryInitError> {
@@ -25,7 +25,7 @@ pub(super) fn initialize_current(conn: &mut Connection) -> Result<(), CommandHis
     Ok(())
 }
 
-/// 版本与实际结构必须同时精确匹配；任何旧版、新版或残缺结构都安全拒绝而不覆盖原文件。
+/// Version and actual structure must both match exactly; any older, newer or incomplete structure is safely rejected without overwriting the original file.
 ///
 /// @author kongweiguang
 pub(super) fn require_current(conn: &Connection) -> Result<(), CommandHistoryInitError> {
@@ -36,8 +36,8 @@ pub(super) fn require_current(conn: &Connection) -> Result<(), CommandHistoryIni
     validate_current_structure(conn)
 }
 
-/// 通过 SQLite 元数据核对读写所需列、主键和索引；排序与裁剪依赖 rowid，拒绝 WITHOUT ROWID。
-/// 允许无关表与额外列，不依赖 DDL 文本格式比较。
+/// Verify required columns, primary keys and indexes through SQLite metadata; ordering and pruning depend on rowid, so WITHOUT ROWID is rejected.
+/// Unrelated tables and extra columns are allowed; no DDL text-format comparison is relied on.
 ///
 /// @author kongweiguang
 pub(super) fn validate_current_structure(conn: &Connection) -> Result<(), CommandHistoryInitError> {
@@ -67,7 +67,7 @@ pub(super) fn validate_current_structure(conn: &Connection) -> Result<(), Comman
     Ok(())
 }
 
-/// 读取文件自身的版本标记；负值视为损坏而非有效版本。
+/// Read the file's own version marker; negative values are treated as corruption, not a valid version.
 ///
 /// @author kongweiguang
 pub(super) fn schema_version(conn: &Connection) -> Result<u32, CommandHistoryInitError> {

@@ -1,4 +1,4 @@
-//! 验证 v3 插件状态 CAS、v2→v3 平滑升级、5 步幂等启动收敛、drop-in 发现与协议冻结。
+//! Verify the status of the v3 plugin, smooth upgrade from v2 to v3, idempotent startup in 5 steps, and discovery of drop-ins along with protocol freezing.
 //! @author kongweiguang
 
 use std::{
@@ -23,7 +23,7 @@ struct FixtureValidator;
 impl BootPackageValidator for FixtureValidator {
     type Manifest = String;
 
-    /// 测试只接受与目录身份完全一致的清单，避免把目录存在误认为版本完整。
+    /// Tests only accept manifests that completely match the directory structure. This prevents confusion between the directory itself and its versions.
     fn validate(
         &self,
         directory: &Path,
@@ -40,12 +40,12 @@ impl BootPackageValidator for FixtureValidator {
     }
 }
 
-/// 每个场景使用自己的配置根，不触碰用户真实插件状态。
+/// Each scenario uses its own configuration root, thereby not affecting the actual state of users’ plugins.
 fn store(root: &Path) -> PluginStore {
     PluginStore::new(StorageCoordinator::new(root)).unwrap()
 }
 
-/// 在指定目录写入最小测试包内容。
+/// Write the minimum test package content to the specified directory.
 fn write_package_at(directory: &Path, id: &PluginId, version: &PluginVersion) {
     fs::create_dir_all(directory).unwrap();
     fs::write(directory.join("manifest"), format!("{id}@{version}")).unwrap();
@@ -62,7 +62,7 @@ fn write_package_at(directory: &Path, id: &PluginId, version: &PluginVersion) {
     .unwrap();
 }
 
-/// 放入 `.pending/<id>` 并在 `state.toml` 登记默认启用标志，模拟安装包已提交等待启动。
+/// Place `.pending/<id>` in there, and register the default enable flag at `state.toml`. The simulated installation package has been submitted and is waiting to be launched.
 fn queue_install(store: &PluginStore, root: &Path, id: &PluginId, version: &PluginVersion) {
     let pending_dir = layout::pending_package_directory(root, id);
     write_package_at(&pending_dir, id, version);
@@ -72,14 +72,14 @@ fn queue_install(store: &PluginStore, root: &Path, id: &PluginId, version: &Plug
     store.compare_and_swap(&current, next).unwrap();
 }
 
-/// 写入 `.pending/<id>.remove` 标记，模拟卸载提交等待下次启动收敛。
+/// Write the `.pending/<id>.remove` marker to simulate unmount and wait for the next startup to complete.
 fn queue_uninstall(root: &Path, id: &PluginId) {
     let marker = layout::pending_remove_marker(root, id);
     fs::create_dir_all(marker.parent().unwrap()).unwrap();
     fs::write(marker, b"").unwrap();
 }
 
-/// 将指定版本包放入 `.pending/<id>` 并立刻执行一次启动收敛，用作后续收敛与卸载测试的前置安装。
+/// Unmount the specified version package and immediately perform a startup convergence. This will serve as a preliminary installation for subsequent convergence and unmount tests.
 ///
 /// @author kongweiguang
 fn install_and_boot(store: &PluginStore, root: &Path, id: &PluginId, version: &str) {
@@ -89,7 +89,7 @@ fn install_and_boot(store: &PluginStore, root: &Path, id: &PluginId, version: &s
 }
 
 #[test]
-/// 并发草稿和损坏的 `state.toml` 都不能被后写者覆盖；调用方必须显式读回。
+/// Both the concurrent draft and the corrupted `state.toml` cannot be overwritten by subsequent writers; the caller must explicitly read them back from memory.
 fn cas_rejects_stale_and_corrupt_state_without_overwrite() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
@@ -112,7 +112,7 @@ fn cas_rejects_stale_and_corrupt_state_without_overwrite() {
 }
 
 #[test]
-/// schema 1 与未知未来 schema >= 4 都必须被拒绝且不覆盖原文件。
+/// Both Schema 1 and the unknown future schema (>= 4) must be rejected, and their implementations should not overwrite the original file.
 fn schema_one_and_future_states_are_rejected_without_overwrite() {
     for (filename, bytes) in [
         ("state.json", br#"{"schema":1}"#.as_slice()),
@@ -137,7 +137,7 @@ fn schema_one_and_future_states_are_rejected_without_overwrite() {
 }
 
 #[test]
-/// 旧版 `schema = 2`（TOML 或 JSON）不再原地升级，加载必须返回 `InvalidState` 且原文件字节保持不变。
+/// The old versions of `schema = 2` (in TOML or JSON format) no longer support in-place upgrades. Any loaded files must return `InvalidState`, and the original file bytes remain unchanged.
 fn schema_two_toml_and_json_are_rejected_without_modification() {
     for is_json in [false, true] {
         let root = tempfile::tempdir().unwrap();
@@ -204,8 +204,9 @@ pending_failures = []
 }
 
 #[test]
-/// 5 步启动收敛按固定顺序处理 `.staging/`、`.trash/`、`.pending/<id>`、`.pending/<id>.remove` 与状态对齐，
-/// 在任意一步中断后重启重跑完全幂等。
+/// The 5-step startup process is processed in a fixed order: `.staging/`, `.trash/`,
+/// `.pending/<id>`, `.pending/<id>.remove`. If any step is interrupted, the process will be
+/// restarted completely, ensuring idempotence.
 fn five_step_startup_convergence_is_idempotent_across_crash_points() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
@@ -216,12 +217,12 @@ fn five_step_startup_convergence_is_idempotent_across_crash_points() {
     install_and_boot(&store, root.path(), &first, "1.0.0");
     install_and_boot(&store, root.path(), &second, "1.0.0");
 
-    // 模拟崩溃前残留：.staging 残留 + .trash 残留 + pending 更新 + pending 移除。
+    // Simulated remnants before a crash:.staging remnants,.trash remnants, pending updates, and pending deletions.
     let stale_stage = layout::staging_root(root.path()).join("op-1");
     fs::create_dir_all(&stale_stage).unwrap();
     fs::write(stale_stage.join("partial"), b"stage").unwrap();
 
-    // 模拟第 3 步“旧版已移入 .trash/ 后崩溃”场景。
+    // Simulate the scenario described in step 3: “Crashes after old versions are moved to.trash/”.
     let trash_slot =
         layout::trash_directory(root.path(), &first, "00000000-0000-4000-8000-000000000001")
             .unwrap();
@@ -246,7 +247,7 @@ fn five_step_startup_convergence_is_idempotent_across_crash_points() {
     assert_ne!(boot.plugins[0].version, old);
     assert!(!boot.store.state.enabled.contains_key(&second));
 
-    // 重跑收敛结果完全一致。
+    // The results of the re-run are completely consistent.
     let second_boot = store.begin_startup(&FixtureValidator, false).unwrap();
     assert_eq!(second_boot.plugins.len(), 1);
     assert_eq!(second_boot.plugins[0].version, new);
@@ -254,7 +255,7 @@ fn five_step_startup_convergence_is_idempotent_across_crash_points() {
 }
 
 #[test]
-/// 只有连续两次冻结后首帧前退出才触发安全模式，旧启动身份不能确认首帧。
+/// The safe mode is only triggered if the program exits before the first frame, after two consecutive freezes. The old startup identity cannot be used to determine whether the first frame was properly displayed.
 fn safe_mode_counts_only_post_freeze_crashes() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
@@ -288,7 +289,7 @@ fn safe_mode_counts_only_post_freeze_crashes() {
 }
 
 #[test]
-/// 过期启动身份的阶段推进必须整笔失败，不干扰当前 `.boot.toml` 状态。
+/// The progress of the expired startup phase must be completely halted, without interfering with the current `.boot.toml` state.
 fn stale_boot_identity_update_leaves_state_untouched() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
@@ -307,7 +308,7 @@ fn stale_boot_identity_update_leaves_state_untouched() {
 }
 
 #[test]
-/// 正式启动共享同一协调器时，长事务只会让阶段写入排队，不会耗尽锁重试上限。
+/// When sharing the same coordinator is officially initiated, long-running transactions will only cause stage-based writes to be delayed in processing, and will not exceed the maximum number of lock retries.
 fn shared_coordinator_queues_boot_phase_instead_of_lock_timeout() {
     use std::{sync::mpsc, time::Duration};
 
@@ -330,7 +331,7 @@ fn shared_coordinator_queues_boot_phase_instead_of_lock_timeout() {
 }
 
 #[test]
-/// 卸载移除插件目录，但保留 `plugins/data/<id>/` 用户数据；用户数据只由 `delete_data` 清理。
+/// Unmounts the plugin directory, but retains the `plugins/data/<id>/` user data. The user data will only be cleaned up by `delete_data`.
 fn uninstall_keeps_plugin_data() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
@@ -348,8 +349,10 @@ fn uninstall_keeps_plugin_data() {
 }
 
 #[test]
-/// 手动放入 `plugins/<id>/` 的扩展首次默认保持未登记（不写入 `state.enabled`）且停用，
-/// 不会静默激活或绕过扩展页指纹确认；经确认写入 `state.enabled = true` 后才在下次启动中启用。
+/// The extension associated with `plugins/<id>/` is initially left unregistered (not written to
+/// `state.enabled`), and its functionality is also disabled. It will not be activated silently, nor
+/// can it bypass the fingerprint verification process for the extension. Only after confirmation
+/// that it has been written to `state.enabled = true` will it be enabled during the next startup.
 fn drop_in_is_discovered_disabled_until_enabled() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
@@ -370,7 +373,7 @@ fn drop_in_is_discovered_disabled_until_enabled() {
 }
 
 #[test]
-/// 有效 `dev_links` 优先覆盖 `plugins/<id>` 且默认启用；无效或缺失的 `dev_links` 在第 5 步被自动清理。
+/// Effective `dev_links` will take precedence over `plugins/<id>` and are enabled by default. Ineffective or missing `dev_links` will be automatically cleared in step 5.
 fn dev_links_override_disk_and_invalid_entries_are_cleaned() {
     let root = tempfile::tempdir().unwrap();
     let store = store(root.path());
@@ -399,7 +402,7 @@ fn dev_links_override_disk_and_invalid_entries_are_cleaned() {
 }
 
 #[test]
-/// 启动后视图、翻译、schema 和包内资源来自内存快照，文件改变不会改变当前会话。
+/// The snapshot, translation, schema, and resources within the package are all derived from the memory snapshot. Any changes to the files will not affect the current session.
 fn protocol_boot_freezes_views_translations_and_resources() {
     use kerminal_infrastructure::plugins::boot::ProtocolBootValidator;
     use kerminal_plugin_protocol::{MANIFEST_FILE_NAME, Platform};
@@ -485,7 +488,7 @@ fn protocol_boot_freezes_views_translations_and_resources() {
 }
 
 #[test]
-/// 插件身份直接用作目录名，保留名（含 `state.toml` / `state.json`）与 Windows 设备名必须在领域入口拒绝。
+/// The plugin identifier is used directly as the directory name. Names containing `state.toml` or `state.json` cannot be used, and names that match those from Windows devices also need to be avoided.
 fn plugin_identity_rejects_reserved_storage_names() {
     for value in [
         "state.toml",
@@ -511,7 +514,7 @@ fn plugin_identity_rejects_reserved_storage_names() {
 }
 
 #[test]
-/// 状态缺失时不创建配置根，离线快照保持只读默认 schema。
+/// When the status is missing, no configuration root is created. Offline snapshots remain in read-only mode by default.
 fn missing_root_is_not_created_by_load() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("missing");
@@ -522,8 +525,9 @@ fn missing_root_is_not_created_by_load() {
 }
 
 #[test]
-/// 第 4 步删除 `plugins/<id>` 后、尚未删除 `.pending/<id>.remove` 即崩溃重启时，
-/// 再次启动收敛必须幂等清理 `enabled`、`dev_links` 与残留 marker，并保留 `plugins/data/<id>/`。
+/// In step 4, after deleting `plugins/<id>`, if `.pending/<id>.remove` is not deleted yet, the
+/// system will crash and restart. In such cases, it is necessary to perform idempotent cleanup of
+/// `enabled`, `dev_links`, and any remaining markers, while retaining `plugins/data/<id>/`.
 ///
 /// @author kongweiguang
 fn step4_removal_crash_before_marker_delete_converges_idempotently() {
@@ -534,7 +538,7 @@ fn step4_removal_crash_before_marker_delete_converges_idempotently() {
     write_package_at(&dev_dir, &id, &PluginVersion::parse("1.0.0").unwrap());
     install_and_boot(&store, root.path(), &id, "1.0.0");
 
-    // 登记 dev_link 与保留用户数据。
+    // Register dev_link and retain user data.
     let current = store.load().unwrap();
     let mut next = current.state.clone();
     next.dev_links.insert(id.clone(), dev_dir.clone());
@@ -544,7 +548,7 @@ fn step4_removal_crash_before_marker_delete_converges_idempotently() {
     fs::create_dir_all(data_file.parent().unwrap()).unwrap();
     fs::write(&data_file, b"user-data").unwrap();
 
-    // 模拟崩溃前状态：plugins/<id> 已被删除，但 .pending/<id>.remove 与 state 条目尚未清理。
+    // Simulated state before a crash: The plugin with ID <id> has been deleted, but the entries.pending/<id>.remove and state haven’t been cleared yet.
     fs::remove_dir_all(layout::package_directory(root.path(), &id)).unwrap();
     queue_uninstall(root.path(), &id);
 
@@ -560,8 +564,9 @@ fn step4_removal_crash_before_marker_delete_converges_idempotently() {
 }
 
 #[test]
-/// `.staging/` 或 `.trash/` 内出现符号链接/重解析点时，启动清理必须安全跳过并置 `cleanup_failed = true`，
-/// 绝不越界删除链接指向的外部目录与文件。
+/// When symbolic links or renamesters appear within `.staging/` or `.trash/`, the cleanup process
+/// must safely skip over `cleanup_failed = true`. It is strictly forbidden to delete the external
+/// directories and files that these links point to by exceeding the boundaries of the system.
 ///
 /// @author kongweiguang
 fn staging_and_trash_reparse_points_are_rejected_without_touching_targets() {
@@ -602,12 +607,12 @@ fn staging_and_trash_reparse_points_are_rejected_without_touching_targets() {
     assert!(boot.cleanup_failed, "包含链接/重解析点时必须报告清理未完成");
     assert_eq!(fs::read(&keep).unwrap(), b"untouched");
 
-    // 清理测试创建的目录连接，避免临时目录回收异常。
+    // Clean up the directory connections created during testing to prevent abnormal reclaim of temporary directories.
     let _ = fs::remove_dir(&staging_link);
     let _ = fs::remove_dir(&trash_link);
 }
 
-/// 供未使用警告抑制：测试夹具保留目录构造器引用。
+/// Warning: Not all warnings have been suppressed. The test fixture still retains references to the directory constructor.
 #[allow(dead_code)]
 fn package_path(root: &Path, id: &PluginId) -> PathBuf {
     layout::package_directory(root, id)

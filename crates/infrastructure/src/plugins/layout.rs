@@ -1,8 +1,9 @@
-//! 外置插件的单目录布局、目录树指纹与 5 步收敛路径原语。
+//! The layout of single directories for external plugins, directory tree fingerprints, and the 5-step convergent path primitive.
 //!
-//! 本模块不维护复杂的多阶段迁移 journal；启动时通过 `.staging/`、`.trash/`、
-//! `.pending/<id>` 与 `.pending/<id>.remove` 的固定顺序移动与清理实现幂等收敛。
-//! 路径安全仍保持严格约束：所有操作都拒绝符号链接、重解析点与硬链接。
+//! This module does not maintain complex multi-stage migration logs. During initialization,
+//! idempotent convergence is achieved through the fixed sequence of operations and cleanup
+//! performed by `.staging/`, `.trash/`, `.pending/<id>`, and `.pending/<id>.remove`. Path safety
+//! remains strictly enforced: all operations reject symbolic links, renames, and hard links.
 //!
 //! @author kongweiguang
 
@@ -21,8 +22,10 @@ use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 pub const PLUGINS_DIRECTORY: &str = "plugins";
 pub const DATA_DIRECTORY: &str = "data";
 pub const LOGS_DIRECTORY: &str = "logs";
-/// 目录客户端把下载缓存放在插件根下；它不是插件材料，但预检必须与读取端
-/// 共用同一个目录名，否则产品自建缓存会被误判成未知外部材料。
+/// The directory client stores the download cache under the plugin root directory. It isn’t
+/// considered part of the plugin materials, but the pre-check must use the same directory name as
+/// that used by the client side. Otherwise, the product-generated cache might be misidentified as
+/// an unknown external resource.
 pub const CATALOG_CACHE_DIRECTORY: &str = "catalog-cache";
 pub const STAGING_DIRECTORY: &str = ".staging";
 pub const TRASH_DIRECTORY: &str = ".trash";
@@ -31,12 +34,12 @@ pub const REMOVE_SUFFIX: &str = ".remove";
 pub const STATE_FILE: &str = "state.toml";
 pub const LEGACY_STATE_JSON_FILE: &str = "state.json";
 pub const BOOT_MARKER_FILE: &str = ".boot.toml";
-/// 摘要算法一旦发布就不能改写语义；升级规则必须换前缀，让旧记录明确不匹配。
+/// Once the summary algorithm is released, its semantics cannot be changed. The upgrade rules require a change in the prefix, ensuring that old records no longer match the new ones.
 pub const FINGERPRINT_ALGORITHM: &str = "v1";
 
 const MAX_FINGERPRINT_BYTES: u64 = 64 * 1024 * 1024;
 
-/// 布局错误区分“确定未完成”和“结果未知”；路径安全拒绝统一收敛到 `Unsafe`。
+/// The layout error distinguishes between "confirmed incomplete" and "result unknown"; path security failures are uniformly resolved to `Unsafe`.
 ///
 /// @author kongweiguang
 #[derive(Debug)]
@@ -53,7 +56,7 @@ pub enum LayoutError {
 }
 
 impl std::fmt::Display for LayoutError {
-    /// 不向界面暴露本机绝对路径，只保留固定类别。
+    /// Do not expose the absolute path to the interface; only fixed categories should be retained.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -68,7 +71,7 @@ impl std::fmt::Display for LayoutError {
 }
 
 impl std::error::Error for LayoutError {
-    /// 保留底层错误供内部诊断，不通过 Display 回显路径。
+    /// Keep the underlying errors for internal diagnosis purposes, without displaying them through the display interface.
     ///
     /// @author kongweiguang
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
@@ -81,7 +84,7 @@ impl std::error::Error for LayoutError {
 }
 
 impl From<io::Error> for LayoutError {
-    /// 普通 IO 失败默认视为未完成；调用方在改名/删除边界另行检查未知结果。
+    /// In general, failed IO operations are considered to be incomplete by default. The caller should recheck the results after renaming/deleting the boundaries involved.
     ///
     /// @author kongweiguang
     fn from(error: io::Error) -> Self {
@@ -89,57 +92,57 @@ impl From<io::Error> for LayoutError {
     }
 }
 
-/// 插件根、包目录和私有数据保持同级；插件身份只占一个路径段。
+/// The plugin root directory, package directories, and private data are all kept at the same level. The plugin’s identity only occupies one segment of the path structure.
 pub fn plugin_root(root: &Path) -> PathBuf {
     root.join(PLUGINS_DIRECTORY)
 }
 
-/// `plugins/<id>` 是唯一的活动版本目录，更新时整目录替换。
+/// `plugins/<id>` is the only active version directory. When updated, the entire directory will be replaced.
 pub fn package_directory(root: &Path, id: &PluginId) -> PathBuf {
     plugin_root(root).join(id.storage_segment())
 }
 
-/// 数据目录独立于包目录，更新和卸载默认都不会替换用户数据。
+/// The data directory is independent of the package directory. Updates and unmounts do not replace the user data by default.
 pub fn data_directory(root: &Path, id: &PluginId) -> PathBuf {
     plugin_root(root)
         .join(DATA_DIRECTORY)
         .join(id.storage_segment())
 }
 
-/// 日志目录为所有插件共享，不由单个插件身份拼接。
+/// The log directory is shared by all plugins, and is not concatenated based on the identities of individual plugins.
 pub fn log_directory(root: &Path) -> PathBuf {
     plugin_root(root).join(LOGS_DIRECTORY)
 }
 
-/// 权威状态文件路径 `plugins/state.toml`。
+/// Authoritative status file path `plugins/state.toml`.
 ///
 /// @author kongweiguang
 pub fn state_path(root: &Path) -> PathBuf {
     plugin_root(root).join(STATE_FILE)
 }
 
-/// 旧版 v2 JSON 状态路径 `plugins/state.json`，仅用于平滑就地升级。
+/// For the old version of v2, the JSON status path is `plugins/state.json`. This path is used only during smooth local upgrades.
 ///
 /// @author kongweiguang
 pub fn legacy_state_json_path(root: &Path) -> PathBuf {
     plugin_root(root).join(LEGACY_STATE_JSON_FILE)
 }
 
-/// 启动阶段崩溃检测标记文件路径 `plugins/.boot.toml`，与 `state.toml` 分离存储。
+/// The file path for the crash detection markers during the startup phase is `plugins/.boot.toml`. These markers are stored separately from `state.toml`.
 ///
 /// @author kongweiguang
 pub fn boot_marker_path(root: &Path) -> PathBuf {
     plugin_root(root).join(BOOT_MARKER_FILE)
 }
 
-/// 暂存根目录 `plugins/.staging`。
+/// Root directory is temporarily stored as `plugins/.staging`.
 ///
 /// @author kongweiguang
 pub fn staging_root(root: &Path) -> PathBuf {
     plugin_root(root).join(STAGING_DIRECTORY)
 }
 
-/// 每次下载/解包独占一个 UUID 暂存目录，启动第 1 步统一清理未完成残留。
+/// Each time a file is downloaded or unpacked, a separate temporary directory with a unique UUID is created. This ensures that any remaining unprocessed files can be easily cleaned up at the end of the process.
 ///
 /// @author kongweiguang
 pub fn staging_directory(root: &Path, operation_id: &str) -> Result<PathBuf, LayoutError> {
@@ -147,14 +150,14 @@ pub fn staging_directory(root: &Path, operation_id: &str) -> Result<PathBuf, Lay
     Ok(staging_root(root).join(operation_id))
 }
 
-/// 回收区根目录 `plugins/.trash`，用于替换旧激活目录的过渡暂存。
+/// The root directory of the reclaim area `plugins/.trash` is used as a temporary storage for replacing the old activated directory.
 ///
 /// @author kongweiguang
 pub fn trash_root(root: &Path) -> PathBuf {
     plugin_root(root).join(TRASH_DIRECTORY)
 }
 
-/// 按插件身份与操作 UUID 派生回收槽位，避免同 ID 多次换代撞名。
+/// Derive reclaim slots based on the plugin identity and operation UUID, to avoid conflicts with multiple instances of the same ID.
 ///
 /// @author kongweiguang
 pub fn trash_directory(
@@ -166,42 +169,42 @@ pub fn trash_directory(
     Ok(trash_root(root).join(format!("{}-{operation_id}", id.storage_segment())))
 }
 
-/// 待生效变更目录 `plugins/.pending`。
+/// The changes that will take effect are listed in the `plugins/.pending` directory.
 ///
 /// @author kongweiguang
 pub fn pending_root(root: &Path) -> PathBuf {
     plugin_root(root).join(PENDING_DIRECTORY)
 }
 
-/// 待安装/更新的包目录 `plugins/.pending/<id>`。
+/// Directory containing packages that need to be installed/or updated `plugins/.pending/<id>`.
 ///
 /// @author kongweiguang
 pub fn pending_package_directory(root: &Path, id: &PluginId) -> PathBuf {
     pending_root(root).join(id.storage_segment())
 }
 
-/// 待卸载标记文件 `plugins/.pending/<id>.remove`。
+/// The file `plugins/.pending/<id>.remove` needs to be unmounted.
 ///
 /// @author kongweiguang
 pub fn pending_remove_marker(root: &Path, id: &PluginId) -> PathBuf {
     pending_root(root).join(format!("{}{REMOVE_SUFFIX}", id.storage_segment()))
 }
 
-/// 启动第 1 步：清理 `.staging/` 残留目录；链接/重解析点保留并回报清理未完成。
+/// Step 1: Clean up the remaining directories related to `.staging/`; keep the links/resolvers active, and report that the cleanup is not complete.
 ///
 /// @author kongweiguang
 pub fn cleanup_staging(root: &Path) -> Result<bool, LayoutError> {
     cleanup_directory_contents(&staging_root(root))
 }
 
-/// 启动第 2 步与第 3 步尾清理：清 `.trash/` 残留目录；安全规则同 `.staging/`。
+/// Execute steps 2 and 3 to clean up: remove the `.trash/` residual directories; security rules remain the same as for `.staging/`.
 ///
 /// @author kongweiguang
 pub fn cleanup_trash(root: &Path) -> Result<bool, LayoutError> {
     cleanup_directory_contents(&trash_root(root))
 }
 
-/// 幂等清理受控暂存/回收目录及其内部全部普通子项；链接与未知类型拒绝跟随。
+/// The idempotent operation reclaims the controlled temporary storage/directory and all its internal ordinary items; links and objects of unknown types are rejected.
 ///
 /// @author kongweiguang
 pub fn cleanup_directory_contents(directory: &Path) -> Result<bool, LayoutError> {
@@ -252,7 +255,7 @@ pub fn cleanup_directory_contents(directory: &Path) -> Result<bool, LayoutError>
     Ok(complete)
 }
 
-/// UUID 同时用作目录名；先按解析器验证再拼路径，拒绝分隔符和点段。
+/// UUID is also used as the directory name. It will be verified by the parser first, and then the path will be constructed. Special characters and dots are not allowed in the path.
 fn validate_uuid_segment(value: &str) -> Result<&str, LayoutError> {
     if uuid::Uuid::parse_str(value).is_err() {
         return Err(LayoutError::Conflict("插件操作标识无效"));
@@ -260,7 +263,7 @@ fn validate_uuid_segment(value: &str) -> Result<&str, LayoutError> {
     Ok(value)
 }
 
-/// Windows junction 也带重解析点属性，不能只看 `is_symlink`。
+/// Windows Junction points also contain DNS resolution information; therefore, we cannot rely solely on `is_symlink` to determine their behavior.
 pub fn safe_metadata(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
@@ -273,7 +276,7 @@ pub fn safe_metadata(metadata: &fs::Metadata) -> bool {
     }
 }
 
-/// 逐级创建目录并复核每级身份；外部输入只允许出现在已通过身份校验的段中。
+/// Create directories level by level, and verify the identities at each level. External inputs are only allowed to appear in those segments that have passed identity verification.
 pub fn ensure_directory(root: &Path, segments: &[&str]) -> Result<PathBuf, LayoutError> {
     let mut path = root.to_path_buf();
     for segment in segments {
@@ -288,7 +291,7 @@ pub fn ensure_directory(root: &Path, segments: &[&str]) -> Result<PathBuf, Layou
     Ok(path)
 }
 
-/// 只接受真实目录；缺失与不安全路径必须由调用方明确区分处理。
+/// Only valid directories are accepted. Missing or insecure paths must be explicitly identified and handled by the caller.
 pub fn verify_directory(path: &Path) -> Result<(), LayoutError> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() || !safe_metadata(&metadata) {
@@ -297,8 +300,10 @@ pub fn verify_directory(path: &Path) -> Result<(), LayoutError> {
     Ok(())
 }
 
-/// 目录树摘要：排序后的 UTF-8 相对路径、大小和文件 SHA-256 参与固定算法哈希。
-/// 链接、重解析点、硬链接与未知类型都会失败，避免摘要把危险内容当成普通包。
+/// Directory tree summary: The paths are sorted in UTF-8 format. The size of files is indicated,
+/// and a SHA-256 hash is used to generate a unique identifier for each file. Links, re-parse
+/// points, hard links, and unknown types will all fail to be recognized. This prevents the summary
+/// from mistakenly marking dangerous content as ordinary files.
 pub fn fingerprint_tree(root: &Path) -> Result<PluginFingerprint, LayoutError> {
     verify_directory(root)?;
     let mut files = BTreeMap::new();
@@ -352,7 +357,7 @@ pub fn fingerprint_tree(root: &Path) -> Result<PluginFingerprint, LayoutError> {
         .map_err(|_| LayoutError::Fingerprint(io::Error::other("插件摘要格式无效")))
 }
 
-/// 摘要读取打开后复核句柄类型与链接数，拒绝在检查与读取之间被替换的文件。
+/// After reading the summary, verify the handle type and number of links. Files that are replaced between checking and reading should be rejected.
 fn fingerprint_file(path: &Path, metadata: &fs::Metadata) -> Result<[u8; 32], LayoutError> {
     ensure_single_link(path, metadata)?;
     let file = open_read_no_follow(path)?;
@@ -382,14 +387,14 @@ fn fingerprint_file(path: &Path, metadata: &fs::Metadata) -> Result<[u8; 32], La
     Ok(hasher.finalize().into())
 }
 
-/// 打开最终路径时禁止跟随链接，避免检查元数据后被替换而读取链接目标。
+/// When the final path is accessed, following the link is prohibited. This prevents the target from being replaced after metadata checks, thereby ensuring that the link is still accessible.
 pub fn open_read_no_follow(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        // FILE_FLAG_OPEN_REPARSE_POINT 令句柄指向重解析点本身，再检查句柄元数据。
+        // FILE_FLAG_OPEN_REPARSE_POINT allows the handle to point to the reparse point itself, and then checks the handle metadata.
         options.custom_flags(0x0020_0000);
     }
     #[cfg(unix)]
@@ -400,7 +405,7 @@ pub fn open_read_no_follow(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Unix 从实际句柄核对链接数；Windows 标准库不暴露 nlink，复用 Win32 文件信息。
+/// In Unix, the number of links is determined based on the actual handles. In the Windows standard library, the nlink function is not exposed, and Win32 file information is reused instead.
 #[cfg(unix)]
 fn ensure_single_link(_path: &Path, metadata: &fs::Metadata) -> Result<(), LayoutError> {
     use std::os::unix::fs::MetadataExt;
@@ -410,9 +415,9 @@ fn ensure_single_link(_path: &Path, metadata: &fs::Metadata) -> Result<(), Layou
     Ok(())
 }
 
-/// Windows 标准库不暴露句柄级硬链接数，统一由此单一审计点调用 Win32 文件信息 API。
+/// The Windows standard library does not expose the number of handle-level hard links. Instead, it relies on this single audit point to call the Win32 file information API.
 ///
-/// 由 `layout`、`boot` 和 `installer::download` 复用，避免在多处散落重复的 `unsafe` 块。
+/// `layout`, `boot`, and `installer::download` are reused to avoid the need for duplicate `unsafe` blocks in multiple places.
 #[cfg(windows)]
 pub(super) fn is_single_link_handle(
     file: &impl std::os::windows::io::AsRawHandle,
@@ -421,15 +426,16 @@ pub(super) fn is_single_link_handle(
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: `file` 为调用方借用的存活句柄且未关闭；`information` 为栈上已零初始化的
-    // 有效可写结构体，按 Win32 API 约定只在本次同步调用期间被写入。
+    // SAFETY: `file` is a handle that has been borrowed by the caller and has not been closed;
+    // `information` is a valid, writable structure on the stack, which is only written during this
+    // synchronization call according to Win32 API conventions.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut information) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(information.nNumberOfLinks == 1)
 }
 
-/// Windows 摘要期间重新打开文件并检查句柄链接数。
+/// Reopen the file during the Windows summary period and check the number of handle links.
 #[cfg(windows)]
 fn ensure_single_link(path: &Path, _metadata: &fs::Metadata) -> Result<(), LayoutError> {
     let file = open_read_no_follow(path)?;
@@ -439,13 +445,13 @@ fn ensure_single_link(path: &Path, _metadata: &fs::Metadata) -> Result<(), Layou
     Ok(())
 }
 
-/// 无法核查硬链接的平台拒绝摘要，而不是把未知风险当成已验证。
+/// It’s impossible to verify the authenticity of hard links. Instead of treating unknown risks as valid entries, they are simply rejected.
 #[cfg(not(any(unix, windows)))]
 fn ensure_single_link(_path: &Path, _metadata: &fs::Metadata) -> Result<(), LayoutError> {
     Err(LayoutError::Unsafe("当前平台无法核查插件硬链接"))
 }
 
-/// 目录移动只用 no-replace 改名；已知或未知结果分开报告，调用方保证目标不冲突。
+/// For directory moves, only “no-replace” method is used for renaming. Known and unknown results are reported separately. The caller ensures that there are no conflicts with the target directory.
 pub fn move_directory(
     source: &Path,
     destination: &Path,
@@ -469,7 +475,7 @@ pub fn move_directory(
     )
 }
 
-/// 目标父目录（`.trash` 等）可能尚不存在；逐级创建并复核，禁止借链接越出数据根。
+/// The target parent directory (`.trash` etc.) may not exist yet. Please create it step by step and ensure that the directory structure remains consistent. It is not allowed to create directories that go beyond the root directory of the data.
 fn ensure_parent_directory(destination: &Path) -> Result<(), LayoutError> {
     let parent = destination
         .parent()
@@ -505,7 +511,7 @@ fn ensure_parent_directory(destination: &Path) -> Result<(), LayoutError> {
     Ok(())
 }
 
-/// 删除结果未知时先回读；目录仍存在且无法删除时返回“未完成”，而不是猜测已删除。
+/// When the deletion result is unknown, read-back should be performed first. If the directory still exists and cannot be deleted, “Not completed” should be returned, rather than assuming it has been deleted.
 pub fn remove_tree_verified(path: &Path) -> Result<(), LayoutError> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.is_dir() && safe_metadata(&metadata) => {}
@@ -531,7 +537,7 @@ pub fn remove_tree_verified(path: &Path) -> Result<(), LayoutError> {
     }
 }
 
-/// 删除前有界清点整棵目录，拒绝链接、重解析点和未知类型。
+/// Before deletion, a boundary check is performed on the entire directory. Links, redirections, and files of unknown types are excluded from the deletion process.
 fn validate_removable_tree(root: &Path) -> Result<(), LayoutError> {
     let mut directories = vec![root.to_path_buf()];
     let mut count = 0usize;
@@ -556,7 +562,7 @@ fn validate_removable_tree(root: &Path) -> Result<(), LayoutError> {
     Ok(())
 }
 
-/// 文件存在性只用 no-follow 元数据判断，不打开插件内容。
+/// The existence of files is determined solely based on the no-follow metadata. No plugin content is actually opened for processing.
 pub fn exists(path: &Path) -> Result<bool, LayoutError> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -565,12 +571,12 @@ pub fn exists(path: &Path) -> Result<bool, LayoutError> {
     }
 }
 
-/// 计算目录摘要并返回类型化结果；路径不安全时不回退为“视为不同”。
+/// Calculate the directory summary and return the typed results; if the path is insecure, fall back to treating it as different.
 pub fn fingerprint(path: &Path) -> Result<PluginFingerprint, LayoutError> {
     fingerprint_tree(path)
 }
 
-/// 活动目录的身份摘要只要不匹配就禁用插件，不能继续加载旧会话内容。
+/// If the identity summary of the Active Directory does not match, the plugin will be disabled, and the old session content cannot be loaded further.
 pub fn matches_fingerprint(path: &Path, expected: &PluginFingerprint) -> Result<bool, LayoutError> {
     if !exists(path)? {
         return Ok(false);

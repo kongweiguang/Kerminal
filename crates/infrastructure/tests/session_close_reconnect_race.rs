@@ -1,4 +1,4 @@
-//! 覆盖 session close 收尾期间对同一 SessionId 重连的排斥规则。
+//! Override the exclusion rule for reconnecting to the same SessionId during the cleanup period.
 //!
 //! @author kongweiguang
 
@@ -44,7 +44,7 @@ struct RaceFactory {
 }
 
 impl RaceFactory {
-    /// 独立计数每次 open，令竞态测试能断言被关闭的 SessionId 没有被重连复用。
+    /// The independent counting for each open operation ensures that race conditions can be tested, and assertions can be made that the closed SessionId is not reused after reconnection.
     ///
     /// @author kongweiguang
     fn new() -> Self {
@@ -55,7 +55,7 @@ impl RaceFactory {
         }
     }
 
-    /// 模拟 SSH PTY 在 close ACK 后以 Cancelled 结束 reader，复现退出码缺失但资源已回收的合法结果。
+    /// Simulate the situation where SSH PTY ends with a "Cancelled" status after the close ACK is issued. This reproduces a legitimate scenario where the exit code is missing, but resources have been reclaimed.
     ///
     /// @author kongweiguang
     fn cancelled_wait_exit_after_close() -> Self {
@@ -69,7 +69,7 @@ impl RaceFactory {
 
 #[async_trait]
 impl SessionTransportFactory for RaceFactory {
-    /// 交付仍保持打开的测试流；可选择模拟 SSH 主动关闭后的 Cancelled 退出结果。
+    /// The delivered test flow remains open. You can choose to simulate a “Cancelled” exit result after the SSH connection is actively terminated.
     ///
     /// @author kongweiguang
     async fn open(
@@ -100,7 +100,7 @@ struct RaceControl {
 }
 
 impl RaceControl {
-    /// 将对端流保留至 close，并可模拟 SSH 主动关闭时缺少远端退出码的结果。
+    /// The remote stream is retained until the end of the session. This allows for simulating the situation where the SSH connection is actively terminated, with no exit code being returned from the remote side.
     ///
     /// @author kongweiguang
     fn new(peer: tokio::io::DuplexStream, cancel_wait_exit_after_close: bool) -> Self {
@@ -113,14 +113,14 @@ impl RaceControl {
 
 #[async_trait]
 impl SessionTransportControl for RaceControl {
-    /// 测试终端不改变伪 PTY 的实际容量，但满足 resize 生命周期契约。
+    /// The test terminal does not change the actual capacity of the pseudo-PTY, but it meets the requirements of the resize lifecycle contract.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 关闭 duplex 对端以释放挂起 reader；重复调用保持幂等。
+    /// Close the duplex peer to release the suspended reader; repeated calls maintain idempotence.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -128,7 +128,7 @@ impl SessionTransportControl for RaceControl {
         Ok(())
     }
 
-    /// 按 fixture 模式返回成功状态或主动 close 后的 Cancelled，覆盖 SSH 的退出码缺失语义。
+    /// Returning a successful status in fixture mode, or setting it to “Cancelled” after active closing. This covers the issue of missing exit codes in SSH protocols.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -143,7 +143,7 @@ impl SessionTransportControl for RaceControl {
     }
 }
 
-/// close_until 已确认释放时，SSH reader 的 Cancelled 退出不应让 session 留在 Closing registry。
+/// When close_until is confirmed to have released the resource, the cancelled exit of the SSH reader should not cause the session to remain in the Closing registry.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -214,7 +214,7 @@ struct BlockingRecorder {
 }
 
 impl BlockingRecorder {
-    /// 只阻塞一次 finish，精确停在 session 已 Closed、registry 尚待清理的窗口。
+    /// It only blocks the process once, and stops precisely when the session is closed or the registry needs to be cleaned up.
     ///
     /// @author kongweiguang
     fn new(release: oneshot::Receiver<()>) -> Self {
@@ -228,7 +228,7 @@ impl BlockingRecorder {
 
 #[async_trait]
 impl SessionOutputRecorder for BlockingRecorder {
-    /// 本测试不录制字节，仅用 finish_session 控制 close 的可观测时序。
+    /// This test does not record byte counts. Instead, it uses `finishSession` to control the observable timing of the `close` operation.
     ///
     /// @author kongweiguang
     fn try_record_output(
@@ -240,7 +240,7 @@ impl SessionOutputRecorder for BlockingRecorder {
         OutputRecordResult::Ignored
     }
 
-    /// 暂停 recorder 收尾，使并发重连观察到已结束但尚未从 registry 移除的 session。
+    /// Pause the recorder and perform a cleanup. Reconnect the sessions that have been observed as completed but not yet removed from the registry.
     ///
     /// @author kongweiguang
     async fn finish_session(
@@ -260,7 +260,7 @@ impl SessionOutputRecorder for BlockingRecorder {
         Ok(kerminal_application::sessions::logging::SessionLogState::inactive())
     }
 
-    /// 测试 recorder 没有后台 writer，shutdown 不需额外资源收尾。
+    /// The test recorder does not have a background writer, so no additional resources are required for cleanup during shutdown.
     ///
     /// @author kongweiguang
     async fn shutdown_until(&self, _deadline: std::time::Instant) -> AppResult<()> {
@@ -268,7 +268,7 @@ impl SessionOutputRecorder for BlockingRecorder {
     }
 }
 
-/// recorder.finish 明确失败后只保留原结束视图的只读能力，并在断言前完成 close 清理。
+/// Recorder.finish ensures that only the original end view is retained after a failure occurs. It also completes the close cleanup process before the assertion is performed.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -375,7 +375,7 @@ async fn closed_session_cannot_reconnect_while_recorder_finishes() {
     )
     .await;
 
-    // 总在断言前释放 barrier；即使回归重现，也让 close task 和测试 transport 完成清理。
+    // It always releases the barrier before making an assertion; even if the regression occurs again, it still ensures that closing the task and testing the transport are completed properly.
     let _ = release_sender.send(());
     let close_result = tokio::time::timeout(Duration::from_secs(5), close_task)
         .await
@@ -384,7 +384,7 @@ async fn closed_session_cannot_reconnect_while_recorder_finishes() {
     let still_registered = manager.list(Default::default()).await;
     let retry_reconnect = manager.reconnect(session_id.clone()).await;
 
-    // 先把所有正向历史读取和负向写入校验收集成 Result；无论观察成功与否，都必须先释放会话资源。
+    // First, collect all positive historical reads and negative write checks into a Result. Regardless of whether the observation is successful or not, it is necessary to release the session resources first.
     let history_observations = async {
         manager
             .scroll_ui(binding.clone(), ScrollRequest { lines: 1 })

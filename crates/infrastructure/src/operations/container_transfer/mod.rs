@@ -1,4 +1,4 @@
-//! 容器文件复制共享唯一传输队列，文件内容走受限 tar 管道。
+//! Container file copies share a single transfer queue, with file contents streamed through a restricted tar pipeline.
 //!
 //! @author kongweiguang
 

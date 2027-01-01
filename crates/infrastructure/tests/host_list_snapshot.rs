@@ -1,4 +1,4 @@
-//! 主机列表批量读取的事务门禁与分类回归。
+//! Transaction gating and classification regression for batched host list reads.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use kerminal_infrastructure::{
 };
 use tempfile::tempdir;
 
-/// 合成 schema v3 SSH 主机；只用于确认批量读取仍按原类型解码。
+/// Synthesizes a schema v3 SSH host; only used to confirm batched reads still decode by original type.
 fn ssh_host_source(id: &str) -> String {
     format!(
         "schema_version = 3\n\
@@ -27,7 +27,7 @@ fn ssh_host_source(id: &str) -> String {
     )
 }
 
-/// 合成 schema v3 本地主机；环境引用必须留给 vault，这里不写入任何环境字段。
+/// Synthesizes a schema v3 local host; environment references must stay in the vault, so no environment fields are written here.
 fn local_host_source(id: &str) -> String {
     format!(
         "schema_version = 3\n\
@@ -43,9 +43,9 @@ fn local_host_source(id: &str) -> String {
     )
 }
 
-/// 空主机目录也必须命中原有事务门禁，不能把未完成分组事务伪装成空列表。
+/// Even an empty host directory must hit the existing transaction gating; an unfinished group transaction must not masquerade as an empty list.
 ///
-/// 批量读取会先进入与单文件读取相同的共享锁和事务检查，这里固定该边界。
+/// Batched reads first enter the same shared lock and transaction check as single-file reads; this pins down that boundary.
 #[tokio::test]
 async fn empty_host_directory_rejects_unfinished_group_transaction() {
     let root = tempdir().expect("创建隔离配置根");
@@ -89,7 +89,7 @@ async fn empty_host_directory_rejects_unfinished_group_transaction() {
     );
 }
 
-/// 同一批读取仍要区分远程与本地；任一损坏文件都必须让两种投影整体失败。
+/// The same batch read must still distinguish remote from local; any corrupted file must fail both projections as a whole.
 ///
 /// @author kongweiguang
 #[tokio::test]

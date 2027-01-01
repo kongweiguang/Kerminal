@@ -1,4 +1,4 @@
-//! 本机路径来源的作用域、实时目录和 shell 追加转义测试。
+//! Scope, live directory, and shell append-escaping tests for the local path source.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_domain::commands::{
 use kerminal_infrastructure::commands::suggestion_sources::LocalCommandSuggestionProvider;
 use tokio_util::sync::CancellationToken;
 
-/// 固定测试配置仅启用本地路径，避免测试依赖开发机器的 PATH。
+/// The fixed test configuration only enables local paths, avoiding dependence on the development machine's PATH.
 fn request(input: &str, cwd: Option<String>, shell: &str) -> CommandSuggestionRequest {
     CommandSuggestionRequest {
         input: input.to_owned(),
@@ -29,7 +29,7 @@ fn request(input: &str, cwd: Option<String>, shell: &str) -> CommandSuggestionRe
     }
 }
 
-/// 空格目录沿用 PowerShell 原始前缀，只对新增部分按该 Shell 转义。
+/// Directories with spaces keep the original PowerShell prefix; only the appended part is escaped for that shell.
 #[tokio::test]
 async fn paths_use_confirmed_cwd_and_escape_only_the_suffix() {
     let directory = tempfile::tempdir().unwrap();
@@ -49,7 +49,7 @@ async fn paths_use_confirmed_cwd_and_escape_only_the_suffix() {
     }));
 }
 
-/// 只在目录实际接受不同大小写时补全，并保留已输入字符和 Unicode 字符边界。
+/// Completion only applies when the directory actually accepts different casing, preserving typed characters and Unicode character boundaries.
 #[cfg(windows)]
 #[tokio::test]
 async fn windows_path_case_matching_preserves_typed_prefix() {
@@ -80,7 +80,7 @@ async fn windows_path_case_matching_preserves_typed_prefix() {
     }
 }
 
-/// POSIX 单引号内的反斜杠属于文件名，父目录和新增目录分隔符都应保持原语义。
+/// Backslashes inside POSIX single quotes are part of the file name; the parent directory and appended separators must keep their original semantics.
 #[cfg(unix)]
 #[tokio::test]
 async fn unix_path_preserves_literal_backslash_in_basename() {
@@ -120,7 +120,7 @@ async fn unix_path_preserves_literal_backslash_in_basename() {
     );
 }
 
-/// 没有实时目录时不回退到应用进程目录，SSH 目标也不能使用本地文件系统。
+/// Without a live directory there is no fallback to the application process directory, and SSH targets must not use the local file system.
 #[tokio::test]
 async fn unknown_cwd_and_remote_target_never_probe_local_relative_paths() {
     let directory = tempfile::tempdir().unwrap();
@@ -149,7 +149,7 @@ async fn unknown_cwd_and_remote_target_never_probe_local_relative_paths() {
     );
 }
 
-/// Fish 双引号中的反引号不应被额外转义，结果可直接作为原 token 的追加。
+/// Backticks inside fish double quotes must not be additionally escaped, so the result can be appended directly to the original token.
 #[tokio::test]
 async fn fish_quoted_path_preserves_literal_backtick() {
     let directory = tempfile::tempdir().unwrap();

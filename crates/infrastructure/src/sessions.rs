@@ -1,4 +1,4 @@
-//! 唯一终端会话 runtime：拥有 reader/writer、VT engine、生命周期和合并更新信号。
+//! Unique terminal session runtime: Includes reader/writer, VT engine, lifecycle, and merge update signals.
 //!
 //! @author kongweiguang
 
@@ -89,7 +89,7 @@ const COMMAND_INTERRUPT_NONE: u8 = 0;
 const COMMAND_INTERRUPT_USER_INPUT: u8 = 1;
 const COMMAND_INTERRUPT_DISCONNECT: u8 = 2;
 const AUTO_RECONNECT_STABILITY_WINDOW: Duration = Duration::from_secs(30);
-/// 单次终端输入写/刷超时上限，防止半开 SSH 连接或阻塞 PTY 无限占住 `writer` 与 `input_gate`。
+/// Timeout ceiling for a single terminal input write/flush, preventing a half-open SSH connection or blocked PTY from occupying `writer` and `input_gate` indefinitely.
 const TERMINAL_INPUT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 static NEXT_RESIZE_DIAGNOSTIC_SESSION_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const MAX_RESIZE_DIAGNOSTIC_READER_CHUNKS: u64 = 16;

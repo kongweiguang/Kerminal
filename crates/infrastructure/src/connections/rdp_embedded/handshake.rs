@@ -1,4 +1,4 @@
-//! IronRDP TCP、TLS 与 CredSSP 握手及通道注册。
+//! IronRDP TCP, TLS, and CredSSP perform handshake and channel registration.
 //!
 //! @author kongweiguang
 
@@ -31,14 +31,14 @@ use super::{
     tls::{RdpTlsConnection, upgrade_rdp_tls},
 };
 
-/// 握手完成后把同一连接的通道、像素尺寸和传输流一起转交会话 actor。
+/// After the handshake is completed, the channel, pixel size, and transmission stream of the same connection are transferred to the session actor.
 pub(super) struct Connected {
     pub framed: TokioFramed<ironrdp_tls::TlsStream<TcpStream>>,
     pub result: ConnectionResult,
     pub metadata: RdpSessionMetadata,
 }
 
-/// 逐阶段完成协议握手并禁用 Nagle；外层统一负责取消和截止时间，避免残留半开套接字。
+/// Complete the protocol handshake step by step and disable Nagle. The outer layer is responsible for canceling and setting deadlines to avoid remaining half-open sockets.
 pub(super) async fn connect(
     target: RdpSessionTarget,
     events: &EventHub,
@@ -64,7 +64,7 @@ pub(super) async fn connect(
     let tcp = TcpStream::connect((hostname.as_str(), target.endpoint.port))
         .await
         .map_err(|error| AppError::infrastructure_with_source("RDP TCP 连接失败", error))?;
-    // 交互输入经 TLS 发送小包，禁用 Nagle 可避免等待后续数据才发出按键或鼠标事件。
+    // Interactive input is transmitted as small packets via TLS. Disabling Nagle’s algorithm allows for immediate triggering of button or mouse events, without having to wait for subsequent data to be sent first.
     tcp.set_nodelay(true).map_err(|error| {
         AppError::infrastructure_with_source("设置 RDP TCP_NODELAY 失败", error)
     })?;
@@ -72,7 +72,7 @@ pub(super) async fn connect(
         .local_addr()
         .map_err(|error| AppError::infrastructure_with_source("读取 RDP 本地地址失败", error))?;
     let config = connector_config(target)?;
-    // 上游激活工厂会克隆整份配置；保留不含密码的配置供后续重激活。
+    // The upstream activation factory will clone the entire configuration file. The configuration without passwords will be retained for subsequent reactivation purposes.
     let mut reactivation_config = config.clone();
     if let Credentials::UsernamePassword { password, .. } = &mut reactivation_config.credentials {
         password.zeroize();

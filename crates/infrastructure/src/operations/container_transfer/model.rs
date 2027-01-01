@@ -1,4 +1,4 @@
-//! 容器流式复制的路径、目标和本地清单校验。
+//! Verifies the path, destination, and local inventory for container-based stream replication.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use kerminal_domain::files::{ContainerRuntime, FileEndpoint, TransferKind};
 
 use kerminal_application::{AppError, AppResult, operations::CommandExecutionTarget};
 
-/// 一个归档对象及其树内普通文件/目录项；相对段保持独立以便作为 argv 安全传递。
+/// An archived object, along with its child files/directories. The relative segments remain independent, allowing for secure transmission as part of the argv.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LocalManifest {
     pub root_name: String,
@@ -19,7 +19,7 @@ pub(super) struct LocalManifest {
     pub total_bytes: u64,
 }
 
-/// 清单项只包含可被 tar 解包器接受的普通目录或文件。
+/// The list items only include ordinary directories or files that can be processed by the tar unpacker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct LocalManifestEntry {
     pub relative: Vec<String>,
@@ -27,7 +27,7 @@ pub(super) struct LocalManifestEntry {
     pub bytes: u64,
 }
 
-/// 记录本次远端容器命令需要的已校验引用，不含凭据或任意程序名。
+/// Record the verified references required for executing remote container commands. The reference string should not include credentials or any program names.
 #[derive(Debug, Clone)]
 pub(super) struct ContainerEndpoint<'a> {
     pub host_id: Option<&'a kerminal_domain::identity::HostId>,
@@ -36,7 +36,7 @@ pub(super) struct ContainerEndpoint<'a> {
     pub path: &'a kerminal_domain::files::RemotePath,
 }
 
-/// 把容器 endpoint 映射为本机或已保存主机的命令目标，并验证 GNU/Linux 容器路径约束。
+/// Map the container endpoint to local machines or existing hosts as command targets. Also, verify that the GNU/Linux container path constraints are properly configured.
 pub(super) fn container_endpoint(endpoint: &FileEndpoint) -> AppResult<ContainerEndpoint<'_>> {
     let FileEndpoint::Container {
         host_id,
@@ -62,7 +62,7 @@ pub(super) fn container_endpoint(endpoint: &FileEndpoint) -> AppResult<Container
     })
 }
 
-/// 运行时枚举只映射固定 CLI 名称，配置和 MCP 字符串不能指定可执行程序。
+/// The runtime enumeration only maps to fixed CLI names. Configurations and MCP strings cannot specify executable programs.
 pub(super) fn runtime_program(runtime: ContainerRuntime) -> &'static str {
     match runtime {
         ContainerRuntime::Docker => "docker",
@@ -70,7 +70,7 @@ pub(super) fn runtime_program(runtime: ContainerRuntime) -> &'static str {
     }
 }
 
-/// 容器 ID 使用允许 Docker/Podman name 或 ID 的 ASCII 子集，拒绝 flag 与路径注入。
+/// The container ID should use an ASCII subset of the Docker/Podman name or ID. Injection of the “reject” flag and paths is prohibited.
 pub(super) fn validate_container_id(value: &str) -> AppResult<()> {
     let mut characters = value.chars();
     if !characters
@@ -86,7 +86,7 @@ pub(super) fn validate_container_id(value: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 按主机 ID 显式选择本地 CLI 或已保存 SSH 主机，不制造临时 HostId。
+/// Select the local CLI or SSH-enabled host by its ID, without creating a temporary HostId.
 pub(super) fn command_target(
     host_id: Option<&kerminal_domain::identity::HostId>,
 ) -> CommandExecutionTarget {
@@ -95,7 +95,7 @@ pub(super) fn command_target(
     })
 }
 
-/// 从普通本机源收集稳定顺序的归档清单，拒绝符号链接和特殊文件而不跟随它们。
+/// Collect the archive list in a stable order from the local machine source. Ignore symbolic links and special files, as they should not be included in the collection process.
 pub(super) fn collect_local_manifest(
     source: &Path,
     kind: TransferKind,
@@ -139,7 +139,7 @@ pub(super) fn collect_local_manifest(
     })
 }
 
-/// 按文件名排序递归记录目录项，确保归档顺序确定且总大小只累计普通文件内容。
+/// Sort the directory entries recursively by file name. This ensures that the archiving order is consistent, and the total size only includes the content of regular files.
 fn collect_directory(
     directory: &Path,
     relative: Vec<String>,
@@ -199,7 +199,7 @@ fn collect_directory(
     Ok(())
 }
 
-/// 归档项只允许一个 UTF-8 目录名，避免宿主路径语法进入容器 POSIX namespace。
+/// The archive item can only have one UTF-8 directory name, to avoid the host path syntax entering the container's POSIX namespace.
 pub(super) fn validate_archive_name(name: &str) -> AppResult<()> {
     if name.is_empty()
         || name == "."
@@ -212,7 +212,7 @@ pub(super) fn validate_archive_name(name: &str) -> AppResult<()> {
     Ok(())
 }
 
-/// 对容器目标附加一个安全目录项，不在本机按 Windows 路径规则拼接远端路径。
+/// Add a security directory entry to the container target. Do not use the Windows path notation to construct the remote path.
 pub(super) fn remote_child(
     path: &kerminal_domain::files::RemotePath,
     name: &str,
@@ -221,7 +221,7 @@ pub(super) fn remote_child(
         .map_err(|_| AppError::invalid("容器传输路径项无效"))
 }
 
-/// 将本机目标父目录固定为 canonical 路径，避免相对路径和父级符号链接在传输期间改变含义。
+/// Fix the local target parent directory as a canonical path. This prevents relative paths and symbolic links to the parent directory from changing during transmission.
 pub(super) fn canonical_local_target(path: &Path) -> AppResult<PathBuf> {
     let name = path
         .file_name()
@@ -242,7 +242,7 @@ pub(super) fn canonical_local_target(path: &Path) -> AppResult<PathBuf> {
     Ok(canonical_parent.join(name))
 }
 
-/// 按同目录序号生成稳定的复制重命名候选，实际结果由调用方先检查存在性后固定。
+/// Generate stable copy and rename candidates based on the same directory number. The actual result will be determined by the caller after checking the existence of the candidates first.
 pub(super) fn renamed_local_candidate(path: &Path, index: u32) -> AppResult<PathBuf> {
     let name = path
         .file_name()
@@ -260,7 +260,7 @@ pub(super) fn renamed_local_candidate(path: &Path, index: u32) -> AppResult<Path
     Ok(parent.join(format!("{stem} ({index}){extension}")))
 }
 
-/// 对容器目标生成同目录 Rename 候选，扩展名规则与本机复制保持一致。
+/// Generate candidates for renaming in the same directory as the container target. The extension rules remain consistent with those used during local replication.
 pub(super) fn renamed_remote_candidate(
     path: &kerminal_domain::files::RemotePath,
     index: u32,
@@ -283,7 +283,7 @@ pub(super) fn renamed_remote_candidate(
     remote_child(&parent, &format!("{stem} ({index}){extension}"))
 }
 
-/// 把传输归档名加入容器 staging 目录，调用方仍通过结构化 argv 传递整个路径。
+/// Add the transferred archive name to the staging directory of the container. The caller will still pass the full path as a structured argv.
 pub(super) fn joined_remote_path(
     base: &kerminal_domain::files::RemotePath,
     archive_name: &str,

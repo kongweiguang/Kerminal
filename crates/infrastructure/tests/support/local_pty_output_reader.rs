@@ -1,4 +1,4 @@
-//! 本地 PTY 输出队列的有界、保序与关闭期 drain 契约测试。
+//! Testing the bounded, ordered local PTY output queue and the drain contract during shutdown period.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use std::sync::{
 use tokio::io::AsyncReadExt;
 use tokio::time::{Duration, sleep, timeout};
 
-/// 生成跨 chunk 边界可识别的 payload，用于验证顺序与尾部字节数。
+/// Generate a payload that can be recognized across different chunk boundaries, which is used to verify the order of elements and the number of bytes at the end of the payload.
 ///
 /// @author kongweiguang
 fn patterned_output(chunks: usize) -> Vec<u8> {
@@ -22,7 +22,7 @@ fn patterned_output(chunks: usize) -> Vec<u8> {
         .collect()
 }
 
-/// 运行期间即使队列满也等待 consumer，验证队列有界且在 consumer 恢复后不丢字节。
+/// During operation, the system will continue to wait for consumers even when the queue is full. This ensures that the queue remains bounded, and no bytes are lost once the consumers resume working properly.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -61,7 +61,7 @@ async fn running_output_backpressure_preserves_order_without_loss() {
     assert_eq!(stats.end_tail_discarded_bytes, 0);
 }
 
-/// 自然退出不会解除满队列背压；慢 consumer 恢复后仍须收到超过队列容量的全部输出。
+/// Natural exit does not remove the backpressure that arises when the queue is full. Slow consumers will still have to handle all the messages that exceed the queue’s capacity after they resume working.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -100,7 +100,7 @@ async fn natural_exit_preserves_large_output_until_consumer_drains() {
     assert_eq!(stats.end_tail_discarded_bytes, 0);
 }
 
-/// 关闭时解除队列背压继续读取；已入队 prefix 仍可读，舍弃尾部按字节计数。
+/// When the queue is closed, the backpressure is relieved, allowing continued reading of elements in the queue. Elements with a specified prefix can still be read; those at the end of the queue are discarded, and counting is performed byte by byte.
 ///
 /// @author kongweiguang
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! 默认本地 shell 选择与 target 环境一致性测试。
+//! Tests for default local shell selection and target environment consistency.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use kerminal_application::preferences::DefaultLocalShellProvider;
 
 use super::*;
 
-/// 确认 Unix 默认目标采用 portable-pty 解析出的绝对账户 shell，并导出同一可执行路径。
+/// Confirms the Unix default target uses the absolute account shell resolved by portable-pty and exports the same executable path.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -26,7 +26,7 @@ fn unix_default_target_exports_the_selected_shell() {
     );
 }
 
-/// 确认无效的相对路径与目录不会被当作可启动的账户 shell。
+/// Confirms invalid relative paths and directories are never treated as launchable account shells.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -39,7 +39,7 @@ fn unix_shell_validation_rejects_relative_path_and_directory() {
     assert!(!usable_unix_shell(directory_path));
 }
 
-/// 确认 Windows 默认 PowerShell target 不伪造 Unix SHELL 环境变量。
+/// Confirms the Windows default PowerShell target does not fabricate a Unix SHELL environment variable.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -52,7 +52,7 @@ fn windows_default_target_does_not_define_unix_shell() {
     assert!(!target.environment.contains_key(OsStr::new("SHELL")));
 }
 
-/// macOS 默认 zsh/fish 应附带 `-l` 继承登录 PATH，bash 及非 macOS 保持空参数不破坏 rcfile。
+/// macOS default zsh/fish should carry `-l` to inherit the login PATH, while bash and non-macOS keep empty arguments to avoid breaking rcfile.
 ///
 /// @author kongweiguang
 #[test]

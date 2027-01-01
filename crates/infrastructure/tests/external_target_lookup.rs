@@ -1,4 +1,4 @@
-//! 已保存主机对外部目标的精确分类契约测试。
+//! Exact classification contract tests of saved hosts against external targets.
 //!
 //! @author kongweiguang
 
@@ -21,7 +21,7 @@ use kerminal_infrastructure::{
 struct IsolatedConfigRoot(PathBuf);
 
 impl IsolatedConfigRoot {
-    /// 每个集成测试使用独立的临时目录，避免读取或改写用户主目录配置。
+    /// Each integration test uses its own temporary directory, avoiding reads or writes of the user's home configuration.
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!(
             "kerminal-external-target-test-{}",
@@ -33,13 +33,13 @@ impl IsolatedConfigRoot {
 }
 
 impl Drop for IsolatedConfigRoot {
-    /// 测试结束后只清理本测试创建的唯一临时目录。
+    /// After the test, only the unique temporary directory created by this test is cleaned up.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 以 current schema-v3 文件写入真实配置仓储，验证 lookup 与主机目录使用同一解析路径。
+/// Writes current schema-v3 files into a real configuration repository, verifying lookup and the host directory share the same parsing path.
 async fn repository_with_host() -> (IsolatedConfigRoot, HostConfigurationRepository, HostId) {
     let root = IsolatedConfigRoot::new();
     let store = ConfigurationStore::initialize(&root.0).expect("初始化隔离配置目录");
@@ -84,7 +84,7 @@ auth_type = "agent"
     (root, HostConfigurationRepository::new(store), host_id)
 }
 
-/// 没有 ssh_options 的最小 schema-v3 主机应等价于显式 no-proxy，而不因空默认协议整表失败。
+/// A minimal schema-v3 host without ssh_options must be equivalent to explicit no-proxy, instead of failing the whole table over an empty default protocol.
 #[tokio::test]
 async fn host_without_ssh_options_defaults_to_no_proxy() {
     let root = IsolatedConfigRoot::new();
@@ -121,7 +121,7 @@ updated_at = "1"
     assert!(hosts[0].route.proxy.is_none());
 }
 
-/// 主机名大小写、DNS 尾点和 IPv6 方括号归一化；用户名、端口和跳板顺序仍精确匹配。
+/// Hostname casing, trailing DNS dots, and IPv6 brackets are normalized; username, port, and jump host order still match exactly.
 #[tokio::test]
 async fn matches_normalized_endpoint_and_complete_ordered_jump_chain() {
     let (_root, repository, expected_id) = repository_with_host().await;

@@ -1,4 +1,4 @@
-//! 远端和本地主机仅移动分组时的真实文件、revision 与加密环境契约。
+//! Real file, revision, and encrypted environment contracts when remote and local hosts only move groups.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ use kerminal_infrastructure::{
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
-/// 用共享真实仓储装配隔离目录，移动前后均由同一应用服务读回。
+/// Assembles the isolated directory with the shared real repository; reads before and after the move go through the same application service.
 ///
 /// @author kongweiguang
 fn fixture() -> (TempDir, HostConfigurationRepository, HostManagementService) {
@@ -39,7 +39,7 @@ fn fixture() -> (TempDir, HostConfigurationRepository, HostManagementService) {
     (root, repository, service)
 }
 
-/// 创建真实分组并返回供后续 CAS 使用的最新整文件 revision。
+/// Creates a real group and returns the latest whole-file revision for subsequent CAS operations.
 ///
 /// @author kongweiguang
 async fn create_group(
@@ -62,7 +62,7 @@ async fn create_group(
         .expect("分组文件 revision")
 }
 
-/// 通过当前生产 writer 创建完整远端主机，测试只在已合法文档上附加扩展和装饰。
+/// Creates a complete remote host through the current production writer; the test only appends extensions and decorations to an already valid document.
 ///
 /// @author kongweiguang
 fn remote_draft(id: HostId, group_id: &str) -> HostDraft {
@@ -92,7 +92,7 @@ fn remote_draft(id: HostId, group_id: &str) -> HostDraft {
     }
 }
 
-/// 断言移动冲突不会修改主机原字节，缺失目标也不得留下悬空引用。
+/// Asserts a move conflict never modifies the host's original bytes, and a missing target must not leave dangling references.
 ///
 /// @author kongweiguang
 fn assert_conflict(result: Result<(), AppError>, path: &std::path::Path, before: &[u8]) {
@@ -105,7 +105,7 @@ fn assert_conflict(result: Result<(), AppError>, path: &std::path::Path, before:
     }
 }
 
-/// 远端移动只改变 group_id、updated_at 和 revision，注释、扩展与连接配置原样保留。
+/// A remote move only changes group_id, updated_at, and revision; comments, extensions, and connection configuration are preserved verbatim.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -176,7 +176,7 @@ async fn remote_move_preserves_complete_document_except_group_and_timestamp() {
     assert_eq!(actual_source, expected_source);
 }
 
-/// 带加密环境的本地主机连续移动不读环境、不换引用，vault 与 host 除两标量外保持不变。
+/// Repeated moves of a local host with an encrypted environment neither read the environment nor rotate references; vault and host stay unchanged apart from the two scalars.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -273,7 +273,7 @@ async fn local_move_preserves_encrypted_environment_across_group_and_ungrouped()
     assert!(!raw.contains("unchanged-project"));
 }
 
-/// 过期 revision、缺失主机和写锁内发现的目标组删除都返回冲突且不产生配置写入。
+/// Stale revisions, missing hosts, and target-group deletion discovered inside the write lock all return conflicts without producing configuration writes.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -328,7 +328,7 @@ async fn stale_missing_and_deleted_destination_never_write_host_documents() {
     );
 }
 
-/// 级联删除分组必须同时删除组内远端与本地主机并清理其独占 vault 凭据，同时完整保留其它主机及其凭据。
+/// Cascading group deletion must remove the group's remote and local hosts and clean up their exclusive vault credentials, while fully preserving other hosts and their credentials.
 ///
 /// @author kongweiguang
 #[tokio::test]

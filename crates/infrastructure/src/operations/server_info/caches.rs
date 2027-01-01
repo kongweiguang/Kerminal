@@ -1,7 +1,8 @@
-//! 资源采样内存缓存与有界监控 SSH 连接复用池。
+//! Resource sampling, memory caching, bounded monitoring, and SSH connection reuse pool.
 //!
-//! 集中管理跨帧 CPU tick 基线、硬件负探针 TTL 缓存与带关闭门禁的监控连接槽位，
-//! 避免重复的容量淘汰逻辑散落在采样器主流程中。
+//! Centralized management of cross-frame CPU tick baselines, hardware negative probe TTL caches,
+//! and monitoring slots with closed gates, to avoid redundant capacity elimination logic being
+//! scattered throughout the sampler's main process.
 //!
 //! @author kongweiguang
 
@@ -20,7 +21,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use super::probes::{DeviceProbePlan, ParsedDeviceProbes};
 
-/// 按最旧时间戳淘汰超出容量上限的缓存项，避免历史目标无限驻留内存。
+/// Evict cache items that have exceeded the maximum capacity limit based on the oldest timestamp. This helps prevent historical data from occupying too much memory.
 ///
 /// @author kongweiguang
 fn evict_oldest<K, V>(
@@ -43,7 +44,7 @@ fn evict_oldest<K, V>(
     }
 }
 
-/// 缓存单主机上次 `/proc/stat` 原始 tick 计数，支持非首帧跨帧差分零 sleep。
+/// Caches the last `/proc/stat` original tick count of a single host. Supports differential processing for non-first-frame scenarios, including zero sleep periods.
 ///
 /// @author kongweiguang
 #[derive(Clone)]
@@ -52,7 +53,7 @@ struct CpuStatBaseline {
     counters: Vec<Vec<u64>>,
 }
 
-/// 按目标维护有界 `/proc/stat` tick 基线表，超过 TTL 自动失效。
+/// Maintain a bounded `/proc/stat`-tick baseline table for each target. If the time limit is exceeded, the table will automatically become invalid.
 ///
 /// @author kongweiguang
 pub(super) struct CpuStatBaselineCache {
@@ -62,7 +63,7 @@ pub(super) struct CpuStatBaselineCache {
 }
 
 impl CpuStatBaselineCache {
-    /// 创建带固定容量和有效期的 CPU 基线缓存，防止历史目标无限驻留内存。
+    /// Create CPU-based cache instances with fixed capacity and expiration times, to prevent historical data from occupying excessive memory resources.
     ///
     /// @author kongweiguang
     pub(super) fn new(ttl: Duration, max_entries: usize) -> Self {
@@ -73,7 +74,7 @@ impl CpuStatBaselineCache {
         }
     }
 
-    /// 读取仍在有效期内的上一帧 CPU tick；若已过期则顺带清理。
+    /// Read the last frame that is still within the valid period. If it has already expired, then clean up that frame accordingly.
     ///
     /// @author kongweiguang
     pub(super) fn get_valid(&self, target: &ServerInfoTarget) -> Option<Vec<Vec<u64>>> {
@@ -88,7 +89,7 @@ impl CpuStatBaselineCache {
         }
     }
 
-    /// 写入最新帧 CPU tick 并淘汰超出容量上限的最旧基线。
+    /// Write the latest frame to memory, and eliminate those oldest baselines that have exceeded the maximum capacity limit.
     ///
     /// @author kongweiguang
     pub(super) fn insert(&self, target: ServerInfoTarget, counters: Vec<Vec<u64>>) {
@@ -105,7 +106,7 @@ impl CpuStatBaselineCache {
         });
     }
 
-    /// 检测到 tick 倒退（如远端主机重启）时立刻清除过期基线。
+    /// When a tick backward event is detected (e.g., when the remote host restarts), any expired baselines will be immediately cleared.
     ///
     /// @author kongweiguang
     pub(super) fn remove(&self, target: &ServerInfoTarget) {
@@ -116,7 +117,7 @@ impl CpuStatBaselineCache {
     }
 }
 
-/// 记录单目标上明确观测到的硬件命令缺失（NotFound / 127）有效期。
+/// It was clearly observed that there are hardware command deficiencies on the target of this record sheet (NotFound / 127). The validity period of these deficiencies is…
 ///
 /// @author kongweiguang
 #[derive(Clone, Default)]
@@ -127,7 +128,7 @@ struct DeviceProbeCacheEntry {
     last_updated: Option<Instant>,
 }
 
-/// 缓存无 GPU/NPU 工具主机的负探针结果，避免 Slow 刷新每 15s 重复失败探测。
+/// The cache does not contain negative probe results from GPU/NPU tool hosts, to avoid repeated failed detections every 15 seconds due to slow refresh.
 ///
 /// @author kongweiguang
 pub(super) struct DeviceProbeCache {
@@ -137,7 +138,7 @@ pub(super) struct DeviceProbeCache {
 }
 
 impl DeviceProbeCache {
-    /// 创建有界负探针缓存，仅对确定的 NotFound 结果生效，不影响权限或超时重试。
+    /// Create a bounded negative probe cache, which is effective only for confirmed NotFound results. It does not affect permissions or timeout retries.
     ///
     /// @author kongweiguang
     pub(super) fn new(negative_ttl: Duration, max_entries: usize) -> Self {
@@ -148,7 +149,7 @@ impl DeviceProbeCache {
         }
     }
 
-    /// 计算当前目标的硬件探测计划，未过期的 NotFound 项直接跳过。
+    /// Calculate the hardware detection plan for the current target. Items that have not expired (i.e., those marked as “NotFound”) will be skipped directly.
     ///
     /// @author kongweiguang
     pub(super) fn plan_for(&self, target: &ServerInfoTarget) -> DeviceProbePlan {
@@ -166,7 +167,7 @@ impl DeviceProbeCache {
         }
     }
 
-    /// 依据本次实际执行过的硬件探针结果刷新或清除负缓存。
+    /// Refresh or clear the negative cache based on the results of the hardware probe that has been executed in this process.
     ///
     /// @author kongweiguang
     pub(super) fn record(&self, target: &ServerInfoTarget, parsed: &ParsedDeviceProbes) {
@@ -193,7 +194,7 @@ impl DeviceProbeCache {
         evict_oldest(&mut entries, self.max_entries, |entry| entry.last_updated);
     }
 
-    /// 显式刷新某目标时清除其硬件负探针缓存，使新安装驱动或挂载设备立即生效。
+    /// When explicitly refreshing a target, the hardware negative probe cache is cleared, ensuring that newly installed drivers or mounted devices take effect immediately.
     ///
     /// @author kongweiguang
     pub(super) fn remove(&self, target: &ServerInfoTarget) {
@@ -204,24 +205,24 @@ impl DeviceProbeCache {
     }
 }
 
-/// 池中缓存的单条空闲 SSH 监控租约及其最后活跃时间。
+/// Each idle SSH monitoring lease stored in the pool, along with the last active time of that lease.
 pub(super) struct CachedMonitorLease {
     pub(super) lease: RemoteConnectionLease,
     pub(super) last_used_at: Instant,
 }
 
-/// 单个主机在监控连接池中的独占可重入槽位句柄。
+/// A single host occupies a reentrancy-friendly slot in the monitoring connection pool.
 ///
 /// @author kongweiguang
 pub(super) type MonitorLeaseSlot = Arc<AsyncMutex<Option<CachedMonitorLease>>>;
 
-/// 按 HostId 组织的独占租约槽位，使同主机首屏并发 Tier 共享单次 SSH 握手。
+/// Exclusive lease slots organized by HostId allow multiple instances on the same host to share a single SSH handshake during initialization.
 struct MonitorLeaseSlotEntry {
     slot: MonitorLeaseSlot,
     last_touched: Instant,
 }
 
-/// 监控专用有界 SSH 连接保活复用池，支持空闲超时淘汰、容量 LRU 驱逐、关闭门禁与统一 deadline 优雅关闭。
+/// A dedicated bounded SSH connection keep-alive reuse pool for monitoring purposes, supporting idle timeout elimination, capacity LRU eviction, disabling the gate, and a unified deadline for graceful shutdown.
 ///
 /// @author kongweiguang
 pub(super) struct MonitorLeasePool {
@@ -232,7 +233,7 @@ pub(super) struct MonitorLeasePool {
 }
 
 impl MonitorLeasePool {
-    /// 创建固定上限与空闲 TTL 的监控租约池。
+    /// Create a monitoring lease pool with a fixed upper limit and available TTLs.
     ///
     /// @author kongweiguang
     pub(super) fn new(max_entries: usize, idle_ttl: Duration) -> Self {
@@ -244,16 +245,16 @@ impl MonitorLeasePool {
         }
     }
 
-    /// 退出门禁开启后禁止再向池中写回或创建新槽位，确保在途采样直接关闭 lease 而不阻塞退出。
+    /// After the gate is opened, it is no longer allowed to write back to the pool or create new slots. Ensure that ongoing sampling directly terminates the lease without causing any blocking during the exit process.
     ///
     /// @author kongweiguang
     pub(super) fn is_shutting_down(&self) -> bool {
         self.shutting_down.load(Ordering::Acquire)
     }
 
-    /// 获取目标主机槽位并顺带驱逐过期或超容量的空闲租约，驱逐出的 lease 由调用方在锁外关闭。
+    /// Acquire the desired host slot, and simultaneously release any expired or oversized idle leases. The released leases will be closed by the caller outside of the lock mechanism.
     ///
-    /// 若已进入关闭态或池中所有槽位恰好都处于忙碌状态，返回 `None` 让调用方使用临时 lease 而不突破池上限。
+    /// If the pool is already in a closed state, or if all slots in the pool are occupied, return `None` so that the caller can use a temporary lease without exceeding the pool’s capacity.
     ///
     /// @author kongweiguang
     pub(super) fn slot_for(
@@ -328,7 +329,7 @@ impl MonitorLeasePool {
         (Some(slot), evicted)
     }
 
-    /// 在持锁期间先置关闭门禁再取出全部缓存槽位，防止并发采样把新租约放回或新建槽位。
+    /// During the period when the lock is held, it is necessary to close the gate first before retrieving all cache slots. This prevents concurrent sampling from putting new leases back in place or creating new slots.
     ///
     /// @author kongweiguang
     pub(super) fn drain_slots(&self) -> Vec<MonitorLeaseSlot> {
@@ -337,7 +338,7 @@ impl MonitorLeasePool {
         slots.drain().map(|(_, entry)| entry.slot).collect()
     }
 
-    /// 在 Drop 路径中同步释放空闲租约引用，让底层 RusshPeerLifetimeOwner 将会话交回清理队列。
+    /// In the Drop path, idle lease references are released synchronously, allowing the underlying RusshPeerLifetimeOwner to return the session to the cleanup queue.
     ///
     /// @author kongweiguang
     pub(super) fn clear_idle_sync(&self) {

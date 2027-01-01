@@ -1,4 +1,4 @@
-//! 本地与 SSH 交互 shell 的 OSC 133 bootstrap；不修改用户持久化配置。
+//! It involves the use of OSC 133 to establish a local shell connection via SSH. No modifications are made to the user’s persistent configuration settings.
 //!
 //! @author kongweiguang
 
@@ -26,10 +26,12 @@ const ZSH_HOOK: &str = include_str!("shell_integration/scripts/zsh_hook.sh");
 const FISH_HOOK: &str = include_str!("shell_integration/scripts/fish.fish");
 const POWERSHELL_HOOK: &str = include_str!("shell_integration/scripts/powershell.ps1");
 
-/// 本地 PTY 使用的完整启动参数与临时脚本所有权。
+/// The complete startup parameters and temporary script files used by the local PTY.
 ///
-/// `args` 包含调用方原参数；启动适配器只需将其与原 program 组合。guard 必须跟随子进程树，
-/// 以免 shell 尚未读取 rc/bootstrap 文件时目录已被删除。
+/// `args` contains the original parameters passed by the caller; all that is needed to start the
+/// adapter is to combine these parameters with the original program. The “guard” must be placed
+/// within the sub-process tree, so as to ensure that the directory isn’t deleted before the shell
+/// has a chance to read the rc/bootstrap file.
 pub struct LocalShellStartupPlan {
     pub args: Vec<OsString>,
     pub env: BTreeMap<OsString, OsString>,
@@ -37,18 +39,18 @@ pub struct LocalShellStartupPlan {
     pub lifetime_guard: Option<Box<dyn Send + Sync + 'static>>,
     pub bootstrap_status: ShellIntegrationBootstrapStatus,
     pub unavailable_reason: Option<ShellIntegrationUnavailableReason>,
-    /// 仅属于此启动实例的私有协议标识，不经环境变量传播到嵌套 Shell。
+    /// It is a private protocol identifier that belongs only to this instance. This identifier is not propagated to the nested Shell through environment variables.
     pub editing_nonce: Option<String>,
 }
 
-/// 表示是否已准备可由子进程读取的 shell hook 文件；不代表提示符标记已到达。
+/// Indicates whether a shell hook file that can be read by child processes is prepared; it does not mean that the prompt indicator has been reached.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShellIntegrationBootstrapStatus {
     Prepared,
     Unsupported,
 }
 
-/// 未启用 shell hook 的静态原因，供会话状态展示，不包含路径或自由格式错误文本。
+/// Static reasons for the absence of a shell hook, used to display session status. Does not include path or free-form error texts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShellIntegrationUnavailableReason {
     UnsupportedShell,
@@ -57,11 +59,13 @@ pub enum ShellIntegrationUnavailableReason {
     TemporaryFilesUnavailable,
 }
 
-/// 只为明确识别且可安全接管启动流程的 Bash、Zsh、Fish 与 PowerShell 交互 shell 安装 OSC 钩子。
+/// Installs OSC hooks only for interactive shells clearly identified and safe to take over startup: Bash, Zsh, Fish and PowerShell.<CR>
 ///
-/// 有显式命令或覆盖 hook 入口的用户启动参数时保留原 argv/env 并返回 Unknown；
-/// PowerShell `-NoProfile` 只禁用用户 profile，不妨碍显式加载本应用的临时 hook。
-/// 这样普通终端继续可用，但 workflow 不会把未观测到的 shell 状态伪装成成功。
+/// When users use explicit commands or override the hook entries, the original argv/env remains
+/// intact, and the result is “Unknown”. The PowerShell `-NoProfile` function only disables
+/// user-defined profiles; it does not prevent the application from loading its temporary hooks. In
+/// this way, ordinary terminals can still be used, but workflows will not report any undetected
+/// shell states as successful.
 ///
 /// @author kongweiguang
 pub fn prepare_local_shell(target: &LocalSessionTarget) -> AppResult<LocalShellStartupPlan> {
@@ -195,7 +199,7 @@ pub fn prepare_local_shell(target: &LocalSessionTarget) -> AppResult<LocalShellS
     })
 }
 
-/// 只在目标 program 的实际 basename 与已实现启动方案完全匹配时返回 shell kind。
+/// Only returns the shell type when the actual basename of the target program matches exactly with the implemented startup scheme.
 fn local_shell_kind(program: &OsStr) -> Option<LocalShellKind> {
     let name = Path::new(program)
         .file_stem()?
@@ -210,9 +214,11 @@ fn local_shell_kind(program: &OsStr) -> Option<LocalShellKind> {
     }
 }
 
-/// 以输入参数而非路径猜测判断该启动模式是否允许安装 rc/bootstrap 钩子。
-/// PowerShell 的精确 `-NoProfile` 只禁用用户 profile；本应用仍可显式加载自己的临时 hook，
-/// 但显式命令、脚本或非交互模式继续原样启动并保持 integration 未知。
+/// It determines whether the startup mode allows the installation of the rc/bootstrap hook, based
+/// on the input parameters rather than guessing the path. PowerShell’s `-NoProfile` function only
+/// disables user profiles; this application can still explicitly load its own temporary hook.
+/// However, in case of explicit commands, scripts, or non-interactive modes, the integration
+/// mechanism remains unchanged.
 ///
 /// @author kongweiguang
 fn accepts_shell_arguments(kind: LocalShellKind, args: &[OsString]) -> bool {
@@ -285,7 +291,7 @@ fn accepts_shell_arguments(kind: LocalShellKind, args: &[OsString]) -> bool {
     true
 }
 
-/// 读取用户当前 Zsh 配置目录；未知或非 UTF-8 路径时不接管启动目录。
+/// Read the user’s current Zsh configuration directory. If the specified path is unknown or not in UTF-8 format, no attempt will be made to load the startup directory.
 fn original_zdotdir(target: &LocalSessionTarget) -> AppResult<String> {
     let target_value = target.environment.get(OsStr::new("ZDOTDIR"));
     let inherited_value = env::var_os("ZDOTDIR");
@@ -305,7 +311,7 @@ fn original_zdotdir(target: &LocalSessionTarget) -> AppResult<String> {
         })
 }
 
-/// 将 Zsh 配置 wrapper 指向用户目录并在文件读取期间保留临时 ZDOTDIR。
+/// Configure the Zsh wrapper to point to the user's directory. Also, retain the temporary ZDOTDIR during file reading operations.
 fn zsh_wrapper_prelude(
     original_zdotdir: &str,
     temporary_directory: &Path,
@@ -322,12 +328,12 @@ fn zsh_wrapper_prelude(
     }
 }
 
-/// 以 shell-safe 字面量表达临时目录中将会被 shell 读取的用户配置路径。
+/// Use shell-safe literals to represent the user configuration paths that will be read by the shell during the temporary directory creation process.
 fn shell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// 为 Fish 的 init command 生成只转义其单引号语法的绝对路径。
+/// Generate an absolute path that properly escapes Fish’s init command, specifically handling cases where the command contains single quotes.
 fn fish_quote(path: &Path) -> AppResult<String> {
     let path = path
         .to_str()
@@ -339,7 +345,7 @@ fn fish_quote(path: &Path) -> AppResult<String> {
     ))
 }
 
-/// 生成 PowerShell 单引号字符串，路径内容不会被解释成表达式。
+/// A PowerShell single-quoted string is generated, where the path components are not interpreted as expressions.
 fn powershell_quote(path: &Path) -> AppResult<String> {
     let path = path
         .to_str()
@@ -348,13 +354,13 @@ fn powershell_quote(path: &Path) -> AppResult<String> {
     Ok(format!("'{}'", path.replace('\'', "''")))
 }
 
-/// 由唯一目录持有多份 shell startup 文件，并在进程树关闭后统一清理。
+/// The unique directory holds multiple shell startup files, which are cleared together after the process tree is terminated.
 struct TemporaryShellFiles {
     directory: PathBuf,
 }
 
 impl TemporaryShellFiles {
-    /// 用 UUID 与 create_dir/create_new 双重防碰撞创建私有临时配置目录。
+    /// Use UUID for double anti-collision protection, along with methods like create_dir and create_new, to create private temporary configuration directories.
     fn create() -> AppResult<Self> {
         let base = env::temp_dir();
         for _ in 0..8 {
@@ -382,7 +388,7 @@ impl TemporaryShellFiles {
         Err(AppError::conflict("无法分配独立 shell hook 临时目录"))
     }
 
-    /// 以独占创建和 fsync 写入脚本，避免跟随外部符号链接或读取半成品。
+    /// Use exclusive creation and fsync operations in scripts to avoid accessing partially completed files or relying on external symbolic links.
     fn write_script(&self, path: &Path, contents: &str) -> AppResult<()> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -402,19 +408,19 @@ impl TemporaryShellFiles {
 }
 
 impl Drop for TemporaryShellFiles {
-    /// 在 PTY 进程树释放其 guard 后清理独立脚本目录。
+    /// After the PTY process tree releases its guards, the independent script directories are cleaned up.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.directory);
     }
 }
 
-/// 把文件系统错误转换成不包含临时路径的公开基础设施错误。
+/// Convert file system errors into public infrastructure errors that do not include temporary paths.
 fn shell_file_error(context: &'static str, source: io::Error) -> AppError {
     AppError::infrastructure_with_source(context, source)
 }
 
 impl LocalShellStartupPlan {
-    /// 未知 shell 或与用户显式启动约束冲突时完全保留原始启动语义。
+    /// When the shell is unknown, or there are conflicts with explicit user-defined startup constraints, the original startup semantics are retained without modification.
     fn passthrough(target: &LocalSessionTarget, reason: ShellIntegrationUnavailableReason) -> Self {
         Self {
             args: target.args.clone(),
@@ -428,7 +434,7 @@ impl LocalShellStartupPlan {
     }
 }
 
-/// 本模块实际可 hook 的 shell，不以通用 POSIX 方言推断实现细节。
+/// The shell that can be hooked in this module does not use the standard POSIX dialect for its implementation details.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LocalShellKind {
     Bash,
@@ -438,12 +444,12 @@ enum LocalShellKind {
 }
 
 impl LocalShellKind {
-    /// 只接受已实现 startup hook 的可执行文件名，不依据默认 shell 环境变量猜测。
+    /// It only accepts the names of executable files for which the startup hook has already been implemented. It does not attempt to infer the shell environment variables based on default values.
     fn from_program(program: &OsStr) -> Option<Self> {
         local_shell_kind(program)
     }
 
-    /// 将具体 shell 实现降为终端命令包装器实际需要的安全语法类别。
+    /// Converts the specific shell implementation into a terminal command wrapper, ensuring that it adheres to the required security syntax rules.
     fn dialect(self) -> RemoteShellDialect {
         match self {
             Self::Bash | Self::Zsh => RemoteShellDialect::Posix,
@@ -452,7 +458,7 @@ impl LocalShellKind {
         }
     }
 
-    /// 拒绝命令模式和禁用配置的 argv，避免把脚本 hook 加到一次性命令或无 rc shell。
+    /// Reject command mode and disable the argv parameter in configurations, to prevent the script from being hooked into one-time commands or shells without a rc mechanism.
     fn accepts_arguments(self, args: &[OsString]) -> bool {
         accepts_shell_arguments(self, args)
     }

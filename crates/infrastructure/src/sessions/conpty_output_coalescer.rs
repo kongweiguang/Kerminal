@@ -1,6 +1,6 @@
-//! 对 Windows ConPTY、已识别的远端 PowerShell 和 Bash 探测合批分段重绘，保留私有帧在批次中的位置。
+//! For Windows ConPTY, recognized remote PowerShell and Bash probes, coalesces segmented repaints while preserving the position of private frames within the batch.
 //!
-//! 普通输出立即交付，只有可见光标被隐藏或 Bash 探测擦除提示符行时才等待恢复。
+//! The normal output is delivered immediately. Only when the visible indicators are hidden, or when the Bash prompt line is erased due to detection, will a recovery be attempted.
 //!
 //! @author kongweiguang
 
@@ -19,24 +19,26 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-/// 隐藏光标后最多等待重绘的绝对时间；一次输入的重绘实测在 10–23ms 内到达。
+/// The maximum time that can pass before the cursor is redrawn after it is hidden. In actual use, the redrawing process takes between 10 and 23 milliseconds.
 pub(super) const CURSOR_HOLD_DEADLINE: Duration = Duration::from_millis(32);
 
-/// Bash 只读探测执行前 readline 会擦除当前提示符行，恢复重绘可能在后续 SSH 分段才到达。
+/// Before the Bash read-only detection is executed, readline will erase the current prompt line. This reset occurs after the next SSH segment is received.
 ///
-/// 32ms 与光标合批一致：覆盖一次本机或局域网往返，超过后放行擦除，避免拖慢普通输出。
+/// 32 ms is consistent with the cursor position: It covers one roundtrip transaction within the local network. Any amount exceeding this value will be rejected to prevent slowing down normal operations.
 pub(super) const BASH_REDRAW_HOLD_DEADLINE: Duration = Duration::from_millis(32);
 
 const ZMODEM_PREFIX_DEADLINE: Duration = Duration::from_millis(250);
 
-/// readline 在调用按键绑定函数前擦除整行；真正闪动来自擦除先于提示符恢复被发布。
+/// Before calling the button binding function, readline erases the entire line. The actual flashing effect occurs when the erased text is displayed again, after the prompt has been restored.
 const BASH_REDRAW_ERASE: &[u8] = b"\r\x1b[K";
 
-/// Bash hook 把 OSC 133 B 放在 PS1 内，标签先打印一行，提示符恢复后该标记才到达。
-/// 结束符既可能是 BEL，也可能是 ST，二者都表示提示符已可交互。
+/// The Bash hook places the OSC 133 B in the PS1 environment. Initially, a line of text is printed
+/// using the label mechanism. Only after the prompt returns to normal does the label become
+/// visible. The end symbol can be either BEL or ST; both indicate that the prompt is now ready for
+/// interaction.
 const PROMPT_BOUNDARY_PREFIX: &[u8] = b"\x1b]133;B";
 
-/// SSH 不保证一次远端重绘由同一条消息交付；只给已识别的 PowerShell 和本地 ConPTY 启用等待。
+/// SSH does not guarantee that all remote repaints are caused by the same message. Waiting mechanisms are only enabled for identified PowerShell commands and local ConPTY instances.
 ///
 /// @author kongweiguang
 pub(super) fn enabled(target: &SessionTarget, transport: &SessionTransport) -> bool {
@@ -45,7 +47,7 @@ pub(super) fn enabled(target: &SessionTarget, transport: &SessionTransport) -> b
             && transport.shell_dialect == RemoteShellDialect::PowerShell)
 }
 
-/// 合批 reader 的单个事件；终止事件会延迟到已缓存字节交付之后。
+/// Single events can be processed in batches by the reader. Event termination will be delayed until after the cached data has been delivered.
 pub(super) enum ReaderEvent {
     Data(FilteredShellEditingOutput),
     End,
@@ -53,18 +55,20 @@ pub(super) enum ReaderEvent {
     Cancelled,
 }
 
-/// 包装 PTY reader，把真实读取、重绘合批和终止信号排队集中在一个 helper 内。
+/// The packaging function for PTY readers involves organizing all real-time read operations, repaint requests, batch processing tasks, and termination signals into a single helper function.
 ///
-/// 调用方复用原始读取缓冲，过滤器把可见字节和私有帧直接追加到同一个交付批次。
-/// EOF、错误或取消发生在持有期间时，先返回已读批次，再报告终止事件，保留消费顺序。
+/// The caller reuses the original read buffer. The filter directly appends visible bytes and
+/// private frames to the same delivery batch. If an EOF, error, or cancel occurs during the holding
+/// period, the system first returns the read batch and then reports the termination event,
+/// maintaining the consumption order.
 pub(super) struct SessionOutputReader {
     reader: Pin<Box<dyn AsyncRead + Send + 'static>>,
     cancellation: CancellationToken,
     filter: ShellEditingFrameFilter,
     tracker: Option<CursorVisibilityTracker>,
-    /// Bash 探测门控只在本代已安装 Bash 且探测在途时开启；None 表示不参与该合批。
+    /// The Bash detection and pacing feature is only activated if Bash is already installed in this instance, and the detection process is still ongoing. “None” means that no such processing occurs for that task.
     bash_probe: Option<BashProbeGate>,
-    /// 擦除序列可能被 transport 拆到两次读取，必须跨批保留匹配进度。
+    /// The erase sequence may be split into two reads by the transport mechanism. It is necessary to maintain a consistent progress across batches.
     erase: EraseScanner,
     terminated: Option<ReaderEvent>,
     zmodem: Option<HandshakeDetector>,
@@ -73,7 +77,7 @@ pub(super) struct SessionOutputReader {
 }
 
 impl SessionOutputReader {
-    /// 初始化本代读取状态，避免重连沿用上一个 transport 的私有帧或光标状态。
+    /// Initialize the current read state to prevent reconnection from using the private frames or cursor state of the previous transport.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -95,28 +99,28 @@ impl SessionOutputReader {
         }
     }
 
-    /// 只有正常的桌面 SSH reader 识别协议，其它 reader 保持直通。
+    /// Only the normal SSH client can recognize this protocol; other clients will continue to use direct communication methods.
     pub(super) fn enable_zmodem(&mut self) {
         self.zmodem = Some(HandshakeDetector::default());
     }
 
-    /// 本批普通输出先交付，再把同一 transport 的原始字节交给协议状态机。
+    /// The regular output of this batch will be delivered first, while the original bytes of the same transport will be passed to the protocol state machine.
     pub(super) fn take_zmodem(&mut self) -> Option<(Handshake, Vec<u8>)> {
         self.zmodem_detected.take()
     }
 
-    /// 协议驱动借用原 reader；不存在第二个读取者，也不经过 Shell OSC 过滤器。
+    /// The protocol drives the borrowing of the original reader; there is no second reader, and it does not go through the Shell OSC filter.
     pub(super) fn zmodem_reader(&mut self) -> &mut Pin<Box<dyn AsyncRead + Send + 'static>> {
         &mut self.reader
     }
 
-    /// 结束帧后的字节仍通过正常过滤器，随后按既有路径处理 EOF 或读错误。
+    /// The bytes after the end of the frame are still processed through the normal filter. Any EOF or read errors are handled according to the existing procedures.
     pub(super) fn resume_zmodem(&mut self, terminal: Vec<u8>, end: Option<ReaderEvent>) {
         self.resumed_bytes = terminal;
         self.terminated = end;
     }
 
-    /// 统一处理新读块和上次协议结束后的尾部，连续握手仍能够被识别。
+    /// It handles both new read blocks and the remaining data from the previous session. Continuous handshakes can still be recognized.
     fn filter_transport(&mut self, raw: &[u8], output: &mut FilteredShellEditingOutput) {
         if let Some(detector) = &mut self.zmodem {
             let detected = detector.push(raw);
@@ -129,7 +133,7 @@ impl SessionOutputReader {
         }
     }
 
-    /// 绑定当前代的 Bash 探测门控；没有安装编辑能力时保持 None，普通输出路径完全不变。
+    /// Bind the Bash detection settings of the current generation. If editing capabilities are not installed, set it to “None”. The default output path remains unchanged.
     ///
     /// @author kongweiguang
     pub(super) fn with_bash_probe(mut self, gate: Option<BashProbeGate>) -> Self {
@@ -137,7 +141,7 @@ impl SessionOutputReader {
         self
     }
 
-    /// EOF 和读取失败时，释放过滤器暂存的普通前缀，私有帧残片仍应丢弃。
+    /// When EOF occurs or reading fails, the temporary storage space used by the filter should be released. Any remaining private frame fragments still need to be discarded.
     ///
     /// @author kongweiguang
     pub(super) fn finish(&mut self) -> Vec<u8> {
@@ -154,7 +158,7 @@ impl SessionOutputReader {
         self.filter.finish()
     }
 
-    /// 关闭本代的重绘合批但保留私有帧过滤，避免确认窗口中的定时读取被丢弃时带走已读字节。
+    /// Disables the repaint functionality for this instance, but retains the private frame filtering mechanism. This helps prevent any read operations from being discarded due to premature termination of the confirmation window.
     ///
     /// @author kongweiguang
     pub(super) fn disable_coalescing(&mut self) {
@@ -163,11 +167,15 @@ impl SessionOutputReader {
         self.zmodem = None;
     }
 
-    /// 先过滤私有帧，再用可见字节判定重绘，避免私有 OSC 正文进入 VTE 缓存。
-    /// 原始字节计入批次预算，即使持续收到私有帧也不能超过时间或容量上限。
+    /// First, filter out the private frames. Then, use the visible bytes to determine which parts
+    /// need to be redrawn, thereby preventing any private OSC data from entering the VTE cache. The
+    /// original bytes are counted towards the batch budget. Even if more private frames are
+    /// received, the total time or capacity limit should not be exceeded.
     ///
-    /// Bash 探测的擦除与恢复可能被 SSH 分段交付；只在探测在途时从擦除处继续读取，
-    /// 等到 OSC 133 B 或绝对截止时间再一次性交付，避免提示符闪空。
+    /// The deletion and restoration operations performed by Bash sensors may be delivered via SSH.
+    /// These operations continue to be executed only during the transmission process, starting from
+    /// the point where the deletion occurred. They are finally completed at OSC 133 B or at some
+    /// absolute deadline, thereby avoiding any appearance of an empty prompt screen.
     ///
     /// @author kongweiguang
     pub(super) async fn read(&mut self, buffer: &mut [u8]) -> ReaderEvent {
@@ -191,7 +199,7 @@ impl SessionOutputReader {
             .as_ref()
             .filter(|detector| detector.has_pending())
             .map(|_| Instant::now() + ZMODEM_PREFIX_DEADLINE);
-        // None 表示本批没有等待提示符恢复；Some 时保留首次擦除时刻，后续分段不能延长。
+        // “None” means that there is no waiting period for the prompt to resume. “Some” indicates that the time of the first deletion is retained, and subsequent segments cannot be extended.
         let mut bash_hold: Option<BashRedrawHold> = None;
         loop {
             let deadline = match (
@@ -208,7 +216,7 @@ impl SessionOutputReader {
                 }
             };
             let terminal_event = tokio::select! {
-                // 截止或取消已就绪时先交付已读字节，避免持续可读的 PTY 延长本批等待。
+                // When the deadline or cancelation is approaching, deliver the read bytes first to avoid prolonging the wait time for PTYs that are still readable.
                 biased;
                 _ = self.cancellation.cancelled() => ReaderEvent::Cancelled,
                 _ = hold => return ReaderEvent::Data(output),
@@ -248,8 +256,10 @@ impl SessionOutputReader {
                             change.newly_hidden || (cursor_deadline.is_some() && !change.after_visible)
                         });
                         match cursor_change {
-                            // 隐藏周期已被 show 闭合时必须清掉旧截止，否则它会在 Bash 继续等待时
-                            // 提前放行同一批次，重新暴露擦除后的空行。
+                            // The hidden period must be cleared once the “show” operation is
+                            // completed. Otherwise, it will continue to cause delays in Bash, and the
+                            // same batch of data will be released prematurely, exposing the empty
+                            // lines that were previously deleted.
                             Some(change) if change.after_visible => cursor_deadline = None,
                             Some(change) if change.newly_hidden => {
                                 cursor_deadline
@@ -261,7 +271,7 @@ impl SessionOutputReader {
                         if let Some(hold) = bash_hold.as_mut() {
                             boundary = hold.boundary.scan(visible);
                         } else if self.bash_probe.as_ref().is_some_and(BashProbeGate::in_flight) {
-                            // 只有探测在途时才值得等待；其它输出与 Shell 保持立即交付。
+                            // Only those detections while the device is in transit deserve waiting; all other outputs are delivered immediately, just like when using the Shell interface.
                             if let Some(end) = self.erase.scan(visible) {
                                 let mut scanner = PromptBoundaryScanner::default();
                                 boundary = scanner.scan(&visible[end..]);
@@ -271,8 +281,10 @@ impl SessionOutputReader {
                                 });
                             }
                         } else {
-                            // 探测不在途时完全跳过状态机；擦除序列只可能出现在探测发送之后，
-                            // 因此这里丢掉分段进度不会漏掉真实响应。
+                            // When the device is not in range, the state machine is completely
+                            // skipped. The erasure sequence can only occur after the probe message is
+                            // sent, so skipping the current segment does not cause any loss of the
+                            // actual response.
                             self.erase.reset();
                         }
                         if boundary {
@@ -299,22 +311,22 @@ impl SessionOutputReader {
     }
 }
 
-/// 一次 Bash 探测擦除后仍未恢复提示符的批次；截止时间与边界扫描只在本次读取内有效。
+/// It refers to those batches where the prompt still cannot be restored after a Bash detection and elimination operation is performed. The expiration times and boundaries related to boundary scanning are only valid for this particular read operation.
 struct BashRedrawHold {
     deadline: Instant,
     boundary: PromptBoundaryScanner,
 }
 
-/// 跨读取识别 `\r ESC [ K`；不匹配时按当前字节重新开始，覆盖被拆开的 ESC 或 CSI 前缀。
+/// Cross-reading detection completed successfully for `\r ESC [ K`. In case of mismatch, the process resumes from the current byte, and any previously broken ESC or CSI prefixes are re-established.
 #[derive(Default)]
 struct EraseScanner {
     matched: usize,
 }
 
 impl EraseScanner {
-    /// 返回完整擦除序列的结束位置（相对本次可见字节）；未完成时只保留进度。
+    /// Returns the end position of the complete erase sequence (relative to the bytes that are currently visible). If the process is not completed, only the progress information will be retained.
     ///
-    /// 空状态下先找 `\r`；普通输出大多不含回车，避免每个 chunk 都跑完整状态机。
+    /// In the empty state, first look for `\r`; most normal outputs don’t include a newline character at the end, so it’s necessary to avoid running the entire state machine for each chunk.
     ///
     /// @author kongweiguang
     fn scan(&mut self, bytes: &[u8]) -> Option<usize> {
@@ -339,7 +351,7 @@ impl EraseScanner {
         None
     }
 
-    /// 探测不在途时丢弃跨批进度；此后到达的擦除序列不会再被拼接到旧前缀上。
+    /// When the device is not in transit, cross-batch progress data will be discarded. Any subsequent erase sequences received will no longer be concatenated with the old prefix.
     ///
     /// @author kongweiguang
     fn reset(&mut self) {
@@ -347,7 +359,7 @@ impl EraseScanner {
     }
 }
 
-/// 识别 PS1 的 OSC 133 B 结束标记；接受 BEL 与 ST，匹配状态可跨读取分段保留。
+/// Recognized the OSC 133 B end marker of PS1; supports BEL and ST formats. The matching state can be retained across different segments.
 #[derive(Default)]
 struct PromptBoundaryScanner {
     phase: BoundaryPhase,
@@ -361,7 +373,7 @@ enum BoundaryPhase {
 }
 
 impl Default for BoundaryPhase {
-    /// 新 Scanner 从空匹配开始；`#[default]` 不能标注带字段的变体。
+    /// The new Scanner starts with an empty match; `#[default]` cannot be used to mark variants that contain fields.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -370,7 +382,7 @@ impl Default for BoundaryPhase {
 }
 
 impl PromptBoundaryScanner {
-    /// 只有完整结束符才算提示符恢复；单独的前缀字节不能提前放行擦除批次。
+    /// Only when the end symbol is completely processed can the prompt signal be restored. Individual prefix bytes cannot be released in advance to allow for erasure operations.
     ///
     /// @author kongweiguang
     fn scan(&mut self, bytes: &[u8]) -> bool {
@@ -395,7 +407,7 @@ impl PromptBoundaryScanner {
     }
 }
 
-/// 失配后若当前字节本身是 ESC，就把它当作新标记的第一个字节，避免漏掉紧邻的重绘。
+/// If the byte that causes the mismatch is an ESC character, it should be treated as the first byte of the new marker. This ensures that any subsequent repaints are not missed.
 fn restart_boundary(byte: u8) -> BoundaryPhase {
     if byte == PROMPT_BOUNDARY_PREFIX[0] {
         BoundaryPhase::Prefix(1)

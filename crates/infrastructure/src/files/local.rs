@@ -1,4 +1,4 @@
-//! 本机文件系统适配器；目录删除不跟随符号链接，编辑通过临时文件原子提交。
+//! Local file system adapter; Directory deletions do not affect symbolic links. Editing operations are performed using temporary files for atomic submission.
 //!
 //! @author kongweiguang
 
@@ -31,11 +31,11 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// 真实本机目录访问端口；路径来自用户选择，不从主机配置中拼接秘密。
+/// The real local directory access port; the path is determined by the user's selection, and not derived from the host configuration.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LocalFileProvider;
 
-/// 暂存目录由最后一个系统拖放 owner 释放；未知提交时永久保留以便恢复。
+/// The temporary directory is released by the last system user who performed the drag-and-drop operation. Unknown submissions will be retained permanently for future use.
 struct LocalDragStaging {
     root: PathBuf,
     directory: Mutex<Option<tempfile::TempDir>>,
@@ -45,7 +45,7 @@ struct LocalDragStaging {
 
 #[async_trait]
 impl DragStaging for LocalDragStaging {
-    /// 校验单层 Windows 名称后才拼接到私有根，避免路径穿越和设备名重定向。
+    /// After verifying the single-layer Windows name, the connection is made to the private root directory. This helps prevent issues related to path traversal and device name redirection.
     ///
     /// @author kongweiguang
     fn path_for(&self, name: &str) -> AppResult<PathBuf> {
@@ -57,14 +57,14 @@ impl DragStaging for LocalDragStaging {
         Ok(self.root.join(name))
     }
 
-    /// 原 owner 返回其私有根，避免从临时目录扫描推断恢复位置。
+    /// The original owner has returned to their private root directory, preventing any attempts to infer the recovery location based on scans from the temporary directory.
     ///
     /// @author kongweiguang
     fn directory(&self) -> PathBuf {
         self.root.clone()
     }
 
-    /// 结果不明时保留原始目录，不能把超时解释为后端已停止写入。
+    /// When the result is unknown, keep the original directory. Do not interpret the timeout as the backend has stopped writing.
     ///
     /// @author kongweiguang
     fn preserve(&self) {
@@ -73,14 +73,14 @@ impl DragStaging for LocalDragStaging {
         }
     }
 
-    /// 只有明确保留的目录可作为恢复位置向用户展示。
+    /// Only those directories that have been explicitly reserved can be displayed to users as potential recovery locations.
     ///
     /// @author kongweiguang
     fn is_preserved(&self) -> bool {
         self.preserve.load(Ordering::Acquire) && !self.removed.load(Ordering::Acquire)
     }
 
-    /// 清理在阻塞池执行并返回真实回执；失败保留恢复记录供人工核对。
+    /// Clean up the blocked resources in the queue and return the actual acknowledgment messages. Any failures will be recorded for manual verification.
     ///
     /// @author kongweiguang
     async fn cleanup(&self) -> AppResult<()> {
@@ -107,7 +107,7 @@ impl DragStaging for LocalDragStaging {
 }
 
 impl Drop for LocalDragStaging {
-    /// 清理由独立线程执行，销毁 COM/GPUI owner 时不会同步遍历大目录。
+    /// It is executed on a separate thread, so when the COM/GPUI owner is destroyed, the process of traversing large directories does not need to be synchronized.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -134,7 +134,7 @@ impl Drop for LocalDragStaging {
     }
 }
 
-/// 即便当前在其他平台构建也按 Windows 目标校验，保证拖出名称不会改变含义。
+/// Even if the project is built on other platforms, it will still be verified against Windows standards. This ensures that changing the name of the project does not affect its functionality.
 ///
 /// @author kongweiguang
 fn valid_drag_name(name: &str) -> bool {
@@ -176,12 +176,12 @@ fn valid_drag_name(name: &str) -> bool {
 
 #[async_trait]
 impl FileAccessProvider for LocalFileProvider {
-    /// 本机适配器只接受 Local，避免把远程路径误交给宿主操作系统。
+    /// The local adapter only accepts Local paths, to avoid misdirecting remote paths to the host operating system.
     fn supports(&self, endpoint: &FileEndpoint) -> bool {
         matches!(endpoint, FileEndpoint::Local { .. })
     }
 
-    /// 临时目录只服务一次拖出；创建和后续删除都离开 GPUI 前台线程。
+    /// The temporary directory is used only once when it is dragged out; both creation and subsequent deletion processes do not affect the GPUI thread.
     ///
     /// @author kongweiguang
     async fn create_drag_staging(&self) -> AppResult<Arc<dyn DragStaging>> {
@@ -199,7 +199,7 @@ impl FileAccessProvider for LocalFileProvider {
         }))
     }
 
-    /// 目录枚举只读且可能较慢，取消时丢弃未完成查询并释放迭代器，不保留后台工作。
+    /// Directory enumeration is read-only and may be slow. When canceling, unfinished queries are discarded and iterators are released, without retaining any background work.
     async fn list_directory(
         &self,
         cancellation: CancellationToken,
@@ -245,7 +245,7 @@ impl FileAccessProvider for LocalFileProvider {
         .await
     }
 
-    /// 预览以流式有界读取；用户取消后停止读文件，避免外部工具拖住大文件查询。
+    /// Preview is performed in a streaming, bounded manner. Once the user cancels the preview, the reading of the file stops immediately, preventing external tools from delaying the query due to large files.
     async fn preview_file(
         &self,
         cancellation: CancellationToken,
@@ -272,7 +272,7 @@ impl FileAccessProvider for LocalFileProvider {
         .await
     }
 
-    /// 文本读取可取消并仍受大小上限约束；截断内容标为只读以免保存时丢掉尾部。
+    /// The reading of the text can be canceled, and it is still subject to size limits. The truncated content is marked as read-only to prevent loss of the tail during saving.
     async fn read_text_file(
         &self,
         cancellation: CancellationToken,
@@ -306,7 +306,7 @@ impl FileAccessProvider for LocalFileProvider {
         .await
     }
 
-    /// 按明确策略验证 revision；staging 可取消，提交开始后必须等待原子提交的确定结果。
+    /// Verify the revision according to the specified strategy. Staging can be canceled, and it is necessary to wait for the confirmation result of the atomic submission after the submission begins.
     async fn write_text_file(
         &self,
         cancellation: CancellationToken,
@@ -446,7 +446,7 @@ impl FileAccessProvider for LocalFileProvider {
         })
     }
 
-    /// 创建单层目录；已存在或父路径不可写由文件系统错误映射为安全结果。
+    /// Created a single-level directory. If the destination path already exists or is not writable, it will be mapped as a security issue due to file system errors.
     async fn create_directory(
         &self,
         cancellation: CancellationToken,
@@ -458,7 +458,7 @@ impl FileAccessProvider for LocalFileProvider {
         fs::create_dir(path).await.map_err(map_io_error)
     }
 
-    /// 本机 no-clobber rename 使用共享存储提交原语，避免各适配器重复维护平台 FFI。
+    /// This machine uses shared storage for renaming operations, thereby avoiding duplicate maintenance efforts by various adapters related to platform FFI.
     async fn rename(
         &self,
         cancellation: CancellationToken,
@@ -472,7 +472,7 @@ impl FileAccessProvider for LocalFileProvider {
         commit_file(source_path, destination_path, CommitMode::MoveNoReplace).await
     }
 
-    /// Unix 权限位可精确设置；其它平台显式报告不支持，不把只读位伪装成 chmod。
+    /// Unix permissions can be set precisely; other platforms do not support explicit reporting of permissions. Therefore, it’s not possible to mask read-only permissions using chmod.
     async fn chmod(
         &self,
         cancellation: CancellationToken,
@@ -500,7 +500,7 @@ impl FileAccessProvider for LocalFileProvider {
         }
     }
 
-    /// 本机目录按文件类型明确删除；符号链接不会被当成子目录跟随。
+    /// Files in this directory are deleted according to their types. Symbolic links are not considered as sub directories and will not be deleted along with the files.
     async fn delete(
         &self,
         cancellation: CancellationToken,
@@ -524,7 +524,7 @@ impl FileAccessProvider for LocalFileProvider {
     }
 }
 
-/// 将同步的 OS 提交原语移出 Tokio worker，并把“未提交”和“结果未知”映射为安全应用错误。
+/// Remove the synchronized OS submission primitives from the Tokio workers. Also, map the “unsent” and “unknown result” states to secure application errors.
 ///
 /// @author kongweiguang
 async fn commit_file(source: &Path, destination: &Path, mode: CommitMode) -> AppResult<()> {
@@ -538,7 +538,7 @@ async fn commit_file(source: &Path, destination: &Path, mode: CommitMode) -> App
         .map_err(map_atomic_error)
 }
 
-/// 解析相对本机路径时保留用户选择的链接和末端路径，不做 canonicalize 跟随重定向。
+/// When resolving relative paths to the local system, the links and endpoints selected by the user are retained. No canonicalization is performed, and no redirection occurs.
 ///
 /// @author kongweiguang
 fn absolute_path(path: &Path) -> io::Result<PathBuf> {
@@ -549,7 +549,7 @@ fn absolute_path(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-/// 原子提交在目录同步失败时可能已完成 rename，保留可区分的未知结果文案供 UI 回读。
+/// When the atomic commit fails during directory synchronization, it may have already completed the rename operation. A distinguishable unknown result can be retained for later reading by the UI.
 ///
 /// @author kongweiguang
 fn map_atomic_error(error: AtomicCommitError) -> AppError {
@@ -563,7 +563,7 @@ fn map_atomic_error(error: AtomicCommitError) -> AppError {
     }
 }
 
-/// 从本机 endpoint 提取 PathBuf；显式拒绝跨协议 endpoint 避免宿主路径解释远端路径。
+/// Extract the PathBuf from the local endpoint; explicitly reject cross-protocol endpoints to avoid the host path interpreting remote paths.
 fn local_endpoint(endpoint: &FileEndpoint) -> AppResult<&Path> {
     match endpoint {
         FileEndpoint::Local { path } if !path.as_os_str().is_empty() => Ok(path),
@@ -572,7 +572,7 @@ fn local_endpoint(endpoint: &FileEndpoint) -> AppResult<&Path> {
     }
 }
 
-/// 对 CompareRevision 写入在提交前重读 revision；通用文件系统没有跨进程 CAS 原语，因此仍保留极短外部写入竞态。
+/// Write to CompareRevision and reread the revision before submission; since the general file system does not have cross-process CAS primitives, this still retains a very short race condition for external writes.
 ///
 /// @author kongweiguang
 async fn verify_expected_revision(
@@ -598,7 +598,7 @@ async fn verify_expected_revision(
     Ok(())
 }
 
-/// 覆盖操作仍拒绝链接和非普通文件，避免用户确认覆盖后重定向到树外目标。
+/// The overwrite operation still refuses to overwrite links and non-normal files, preventing users from being redirected to targets outside the tree after confirming the overwrite operation.
 ///
 /// @author kongweiguang
 async fn verify_regular_edit_target(path: &Path) -> AppResult<()> {
@@ -609,7 +609,7 @@ async fn verify_regular_edit_target(path: &Path) -> AppResult<()> {
     }
 }
 
-/// 读取受限前缀并额外探测一个字节，以区分刚好达到限制和真实截断。
+/// Read the restricted prefix, and additionally check one byte to distinguish between cases where the limit is just reached and those where the data is actually truncated.
 async fn read_prefix(
     path: &Path,
     max_bytes: usize,
@@ -630,7 +630,7 @@ async fn read_prefix(
     .await
 }
 
-/// 为远程编辑 revision 按需读取完整的已打开文件，且只有文件大小仍一致时才计算摘要。
+/// For remote editing of revisions, only the entire open file is read as needed. The summary is calculated only when the file size remains unchanged.
 async fn read_full_for_revision(
     path: &Path,
     expected_size: u64,
@@ -657,7 +657,7 @@ async fn read_full_for_revision(
     .await
 }
 
-/// 文件查询可撤销并释放正在等待的 OS 操作，不把取消用于会改变用户数据的提交。
+/// File queries can be canceled, freeing up resources occupied by pending OS operations. Cancellations are not used to modify user data.
 ///
 /// @author kongweiguang
 async fn cancellable_read<T>(
@@ -671,7 +671,7 @@ async fn cancellable_read<T>(
     }
 }
 
-/// 在移交原子提交 helper 前清理 staging；提交调用开始后必须等待其确定结果。
+/// Clean up the staging environment before transferring control to the atomic submission helper. After the submission process begins, it is necessary to wait for the results to be determined.
 ///
 /// @author kongweiguang
 async fn ensure_before_commit(cancellation: &CancellationToken, temporary: &Path) -> AppResult<()> {
@@ -683,7 +683,7 @@ async fn ensure_before_commit(cancellation: &CancellationToken, temporary: &Path
     }
 }
 
-/// 递归删除前拒绝后续步骤，尽量限制取消时已经删除的目录范围。
+/// Cancel the subsequent steps if the previous step is canceled. Try to limit the range of directories that have been deleted during the cancellation process.
 ///
 /// @author kongweiguang
 fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
@@ -694,7 +694,7 @@ fn ensure_not_cancelled(cancellation: &CancellationToken) -> AppResult<()> {
     }
 }
 
-/// 生成元数据 revision；编辑器读取时附带 SHA-256，列表和预览不做昂贵的全文件散列。
+/// Generate metadata revisions. When read by the editor, SHA-256 hashes are included in the results. For lists and previews, full file hashing is not performed, saving on computational resources.
 fn local_revision(metadata: &std::fs::Metadata, content: Option<&[u8]>) -> FileRevision {
     let modified = metadata.modified().ok().map(format_time);
     FileRevision {
@@ -705,7 +705,7 @@ fn local_revision(metadata: &std::fs::Metadata, content: Option<&[u8]>) -> FileR
     }
 }
 
-/// 转换本机元数据到 UI 的精简类型，Windows 只公开可写性而不猜测 Unix 模式。
+/// Converts the local metadata to a simplified format suitable for use in the UI. Windows only provides access to the writable portions of the data, without attempting to infer any information related to the Unix mode.
 fn local_permissions(metadata: &std::fs::Metadata) -> Option<u32> {
     #[cfg(unix)]
     {
@@ -722,7 +722,7 @@ fn local_permissions(metadata: &std::fs::Metadata) -> Option<u32> {
     }
 }
 
-/// 把系统时间统一序列化为 Unix 纳秒文本，减少不同平台时间精度差异导致的 revision 混淆。
+/// Serialize the system time into Unix nanoseconds, thereby reducing discrepancies in time precision across different platforms, and avoiding confusion related to revisions.
 fn format_time(value: SystemTime) -> String {
     value
         .duration_since(UNIX_EPOCH)
@@ -730,7 +730,7 @@ fn format_time(value: SystemTime) -> String {
         .unwrap_or_else(|_| "0".to_owned())
 }
 
-/// 根据元数据文件类型分类，符号链接单独显示且不会被标成目录。
+/// Based on the type of metadata files, symbolic links are displayed separately and are not marked as directories.
 fn local_entry_kind(metadata: &std::fs::Metadata) -> FileEntryKind {
     let file_type = metadata.file_type();
     if file_type.is_symlink() {
@@ -744,7 +744,7 @@ fn local_entry_kind(metadata: &std::fs::Metadata) -> FileEntryKind {
     }
 }
 
-/// 按平台真实隐藏语义投影本机目录项；Windows 属性与点文件规则并存，不跟随符号链接。
+/// Actually hides directory entries based on the platform’s semantic projection rules. Windows attributes and point file conventions are retained, but symbolic links are not considered during the processing step.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -755,7 +755,7 @@ fn local_entry_is_hidden(name: &str, metadata: &std::fs::Metadata) -> bool {
     is_dot_hidden_name(name) || metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
-/// Unix 本机隐藏项遵循约定的前导点语义，metadata 参数仅用于和 Windows 分支保持调用一致。
+/// Unix native hidden items follow a consistent syntax for handling leading dots. The metadata parameter is used solely to ensure consistency with the Windows version of this functionality.
 ///
 /// @author kongweiguang
 #[cfg(not(windows))]
@@ -763,14 +763,14 @@ fn local_entry_is_hidden(name: &str, _metadata: &std::fs::Metadata) -> bool {
     is_dot_hidden_name(name)
 }
 
-/// 排除目录遍历标记，只把真实名称以点开头的文件或目录视为隐藏项。
+/// Hidden items are only considered to be files or directories whose names start with a dot. Directory traversal attempts are thus prevented.
 ///
 /// @author kongweiguang
 fn is_dot_hidden_name(name: &str) -> bool {
     name.starts_with('.') && name != "." && name != ".."
 }
 
-/// 识别单一或混合行尾，保存由编辑器沿用原文件风格。
+/// Identify the single or mixed line endings, and save the file in the style used by the editor.
 fn line_ending(bytes: &[u8]) -> LineEnding {
     let crlf = bytes.windows(2).filter(|pair| *pair == b"\r\n").count();
     let lf = bytes
@@ -785,7 +785,7 @@ fn line_ending(bytes: &[u8]) -> LineEnding {
     }
 }
 
-/// 临时文件和正式目标同目录，保证后续 rename 不跨文件系统并保持原子性。
+/// Temporary files are placed in the same directory as the official target files. This ensures that any subsequent renaming operations will be performed within the same file system, maintaining atomicity of the operations.
 fn temporary_sibling(path: &Path, purpose: &str) -> PathBuf {
     let file_name = path
         .file_name()
@@ -797,7 +797,7 @@ fn temporary_sibling(path: &Path, purpose: &str) -> PathBuf {
     ))
 }
 
-/// 递归移除真实目录时逐层重新检查链接身份，防止递归遍历跟随目录符号链接。
+/// During recursive removal of real directories, the link structure is checked layer by layer to prevent recursive traversal of symbolic links within directories.
 fn remove_directory_tree<'a>(
     path: &'a Path,
     cancellation: &'a CancellationToken,
@@ -825,13 +825,13 @@ fn remove_directory_tree<'a>(
     })
 }
 
-/// SHA-256 摘要仅用于 revision/checkpoint 验证，不暴露文件内容或凭据信息。
+/// The SHA-256 digest is used solely for verifying revisions/checkpoints, and does not reveal any information about the file content or credentials.
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// 将系统错误映射成稳定分类并保留 source 供内部诊断，公开 Display 不展开原文。
+/// Map system errors to stable categories, and keep the original source information for internal diagnosis purposes. The text will not be displayed in its full form.
 fn map_io_error(error: io::Error) -> AppError {
     match error.kind() {
         io::ErrorKind::NotFound => AppError::not_found("本机文件或目录不存在"),
@@ -841,7 +841,7 @@ fn map_io_error(error: io::Error) -> AppError {
     }
 }
 
-/// 删除失败的临时写入文件并只记录错误类别，避免日志暴露用户路径或覆盖原始失败原因。
+/// Delete the temporarily created files that failed to be deleted. Only record the types of errors, to prevent the log from revealing users’ paths or causing overwriting of the original cause of the failure.
 ///
 /// @author kongweiguang
 async fn cleanup_temporary(path: &Path) {
@@ -852,7 +852,7 @@ async fn cleanup_temporary(path: &Path) {
     }
 }
 
-/// 只允许截断边界上的不完整 UTF-8 尾序列作为文本预览，防止中文被误判为二进制。
+/// Only incomplete UTF-8 sequences at the boundary can be displayed as text previews, to prevent Chinese characters from being misinterpreted as binary data.
 ///
 /// @author kongweiguang
 fn is_binary_preview(bytes: &[u8], truncated: bool) -> bool {

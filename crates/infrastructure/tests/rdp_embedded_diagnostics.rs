@@ -1,4 +1,4 @@
-//! 验证上游真实错误类型、登录通知与断开原因不会泄漏诊断内容。
+//! Verifying the actual error types encountered during upstream transactions, as well as information related to login notifications and disconnection reasons, will prevent the disclosure of diagnostic data.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ use ironrdp_pdu::rdp::{
 use ironrdp_session::GracefulDisconnectReason;
 use kerminal_application::{PublicErrorCode, connections::rdp_session::RdpCloseReason};
 
-/// 经过上游 TSRequest 的真实错误转换，覆盖 InvalidToken 内携带的 Windows 状态码。
+/// After converting the actual error message from the upstream TSRequest, it overwrites the Windows status code conveyed by InvalidToken.
 fn status_error(status: NStatusCode) -> ConnectorError {
     let request = TsRequest {
         error_code: Some(status),
@@ -39,7 +39,7 @@ fn status_error(status: NStatusCode) -> ConnectorError {
     )
 }
 
-/// 错误密码、空密码被拒绝及账户锁定均可通过明确的服务端状态开启一次性密码重试。
+/// If the password is incorrect, empty, or not valid at all, the system allows for retrying the one-time password based on clear server status indications. Account locking mechanisms also enable such retries in case of any issues.
 #[test]
 fn rdp_credssp_classifies_windows_account_statuses_and_wrapped_errors() {
     for status in [
@@ -77,7 +77,7 @@ fn rdp_credssp_classifies_windows_account_statuses_and_wrapped_errors() {
     );
 }
 
-/// 没有凭据证据的通用错误、无效报文、完整性失败和域控超时不能误报为错误密码。
+/// General errors without credential evidence, invalid messages, integrity failures, and domain control timeouts should not be misdiagnosed as incorrect passwords.
 #[test]
 fn rdp_credssp_does_not_misclassify_protocol_or_security_errors() {
     let errors = [
@@ -100,7 +100,7 @@ fn rdp_credssp_does_not_misclassify_protocol_or_security_errors() {
     }
 }
 
-/// 重激活期间的上游 I/O 来源必须保留网络分类和中文提示，不能显示底层错误原文。
+/// During the reactivation process, the source of upstream I/O must still retain its network classification and Chinese-language error messages. The original text of any underlying errors should not be displayed.
 #[test]
 fn rdp_connector_network_failure_remains_distinct_from_authentication() {
     let source = io::Error::new(io::ErrorKind::ConnectionReset, "private network detail");
@@ -112,7 +112,7 @@ fn rdp_connector_network_failure_remains_distinct_from_authentication() {
     assert!(!error.to_string().contains("private network detail"));
 }
 
-/// 仅密码或账户状态触发认证重试；普通会话选项中的相同数值只是 session ID。
+/// Authentication retries are triggered only when the password or account status is involved. The same values in the regular session options refer to the session ID.
 #[test]
 fn rdp_active_logon_errors_distinguish_credentials_from_session_notifications() {
     let bad_password = LogonErrorsInfo {
@@ -148,7 +148,7 @@ fn rdp_active_logon_errors_distinguish_credentials_from_session_notifications() 
     assert!(!logon_error_is_auth_failure(&server_timeout));
 }
 
-/// 上游把 ErrorInfo 转为英文文本；已知注销状态映射成中文，未知原因不回显敏感内容。
+/// The upstream side converts the ErrorInfo into English text. Known cancellation statuses are represented in Chinese; sensitive information is not displayed due to lack of clarity regarding the reasons for cancellations.
 #[test]
 fn rdp_disconnect_messages_are_chinese_and_do_not_echo_server_text() {
     assert_eq!(

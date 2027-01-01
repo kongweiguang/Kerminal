@@ -1,4 +1,4 @@
-//! Agent workspace repository 测试；只操作独立临时配置根。
+//! Agent workspace repository testing conducted; only the independent temporary configuration root is involved in the process.
 //!
 //! @author kongweiguang
 
@@ -28,7 +28,7 @@ use super::FileAgentWorkspaceRepository;
 struct TestRoot(PathBuf);
 
 impl TestRoot {
-    /// 为并行测试创建唯一目录，避免引入仅供夹具使用的额外 package dependency。
+    /// Create a unique directory for parallel testing purposes, to avoid introducing any additional package dependencies that might be used only by the test fixtures.
     fn new() -> Self {
         let nonce = Uuid::new_v4();
         let timestamp = SystemTime::now()
@@ -40,27 +40,27 @@ impl TestRoot {
         Self(path)
     }
 
-    /// 暴露临时目录作为配置根，不返回可由调用方拼接的工作区路径。
+    /// The temporary directory is used as the configuration root, and the workspace paths that can be concatenated by the caller are not returned.
     fn path(&self) -> &std::path::Path {
         &self.0
     }
 }
 
 impl Drop for TestRoot {
-    /// 测试结束后只删除自己以 UUID 创建的根目录。
+    /// After the testing is completed, only the root directory created using the UUID should be deleted.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 为 adapter 测试创建独立临时配置根，不读取或修改用户的 `.kerminal`。
+/// Create a separate, temporary configuration root for testing the adapter. Do not read or modify the user’s `.kerminal` settings.
 fn test_repository() -> (TestRoot, FileAgentWorkspaceRepository) {
     let root = TestRoot::new();
     let repository = FileAgentWorkspaceRepository::new(PathBuf::from(root.path()));
     (root, repository)
 }
 
-/// 为当前持久化回归构造完整 scope，避免把合法暂态缺省写成损坏文件。
+/// Construct a complete scope for the current persistent regression, to avoid converting legitimate temporary defaults into corrupted files.
 ///
 /// @author kongweiguang
 fn valid_session(agent_session_id: AgentSessionId) -> AgentSession {
@@ -84,7 +84,7 @@ fn valid_session(agent_session_id: AgentSessionId) -> AgentSession {
     .expect("test session satisfies the domain invariants")
 }
 
-/// 为 checkpoint 测试构造仅用于验证脱敏的恢复命令，不涉及实际 CLI 调用。
+/// The recovery commands used for checkpoint testing are solely intended for verification purposes, and do not involve any actual CLI calls.
 ///
 /// @author kongweiguang
 fn valid_provider_session() -> AgentProviderSession {
@@ -98,7 +98,7 @@ fn valid_provider_session() -> AgentProviderSession {
     }
 }
 
-/// 在隔离临时根内建立 session/provider 基线，返回两份精确读取 revision 与 typed 值。
+/// Create a session/provider baseline within the isolated temporary root directory. This will result in two versions of the data, both with precise readings and typed values.
 ///
 /// @author kongweiguang
 async fn seed_resume_documents(
@@ -154,7 +154,7 @@ async fn seed_resume_documents(
     )
 }
 
-/// 构造与读取基线绑定的 resume marker，测试不手写磁盘 schema 或跳过仓储 CAS。
+/// Constructs and reads the resume marker associated with the baseline. Tests without using the disk schema or skipping the storage CAS.
 ///
 /// @author kongweiguang
 async fn prepare_resume_checkpoint(
@@ -182,7 +182,7 @@ async fn prepare_resume_checkpoint(
         .expect("resume checkpoint is durable")
 }
 
-/// 通过原 checkpoint 和原 typed 意图提交恢复结果，覆盖真实 application repository 方法。
+/// The recovery results are submitted using the original checkpoint and typed intentions, thereby overwriting the actual application repository.
 ///
 /// @author kongweiguang
 async fn commit_resume_checkpoint(
@@ -206,7 +206,7 @@ async fn commit_resume_checkpoint(
         .expect("resume intended metadata and committed marker are durable")
 }
 
-/// 固定 document kind 往返到受管路径，且不要求测试调用方构造原生路径字符串。
+/// It fixes the document type to the managed path, and does not require the test caller to construct the native path string.
 #[tokio::test]
 async fn fixed_documents_round_trip_under_session_root() {
     let (_root, repository) = test_repository();
@@ -267,7 +267,7 @@ async fn fixed_documents_round_trip_under_session_root() {
     );
 }
 
-/// 同一事务重复声明一个受管路径时应在写盘前拒绝，不产生 journal 或 staging。
+/// When the same transaction attempts to declare the same managed path twice, the operation should be rejected before any writing occurs. This prevents the creation of any journal or staging files.
 #[tokio::test]
 async fn duplicate_document_kind_is_rejected_before_writing() {
     let (_root, repository) = test_repository();
@@ -312,7 +312,7 @@ async fn duplicate_document_kind_is_rejected_before_writing() {
     );
 }
 
-/// 应用传入读取时的磁盘 revision；外部编辑后旧基线必须冲突且保留编辑者正文。
+/// The disk revision at the time of application input; after external editing, the old baseline must be overwritten, and the text edited by the user should remain intact.
 #[tokio::test]
 async fn stale_revision_preserves_external_edit() {
     let (_root, repository) = test_repository();
@@ -365,7 +365,7 @@ async fn stale_revision_preserves_external_edit() {
     );
 }
 
-/// 文件路径被外部替换为目录时，提交在 staging 前失败且不触碰同组 session 文档。
+/// When the file path is replaced by a directory from an external source, the submission will fail before reaching the staging stage, and no changes will be made to the session documents in the same group.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -421,7 +421,7 @@ async fn invalid_target_path_fails_before_multi_document_staging() {
     );
 }
 
-/// 预先取消的创建必须在 filesystem adapter 触碰配置根前失败。
+/// Pre-canceled creations must fail before the filesystem adapter touches the configuration root.
 #[tokio::test]
 async fn cancelled_create_does_not_create_session_directory() {
     let (_root, repository) = test_repository();
@@ -444,7 +444,7 @@ async fn cancelled_create_does_not_create_session_directory() {
     assert!(!session_root.exists());
 }
 
-/// session 工作区里的目录不能伪装受管普通文件，也不能被读接口跟随。
+/// The directories in the workspace cannot be disguised as managed ordinary files, nor can they be read by the interface.
 #[tokio::test]
 async fn document_read_rejects_directory_at_file_path() {
     let (_root, repository) = test_repository();
@@ -472,7 +472,7 @@ async fn document_read_rejects_directory_at_file_path() {
     );
 }
 
-/// 验证 Prepared→Committed→CAS 清除闭环，checkpoint 仅保留身份和摘要而不复制命令或文档正文。
+/// Verify the end-to-end process of Prepared→Committed→CAS clearing. Checkpoints only retain identities and summaries, without copying commands or document content.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -576,7 +576,7 @@ async fn resume_checkpoint_is_redacted_committed_and_cleared_by_exact_revision()
     );
 }
 
-/// 启动失败清理仅在 Prepared 的 Session/Provider 仍匹配原 base 时允许删除 marker。
+/// The cleanup process for failed launches is only allowed when the Prepared session/provider still matches the original base.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -661,7 +661,7 @@ async fn prepared_resume_checkpoint_clear_requires_unchanged_base_documents() {
     );
 }
 
-/// 已完成恢复后仅当 Session/Provider 仍匹配 intended revisions 才能清除 Committed marker。
+/// Only after the restoration is completed, and provided that the Session/Provider still matches the intended revisions, the Committed marker can be cleared.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -729,7 +729,7 @@ async fn committed_resume_checkpoint_clear_preserves_third_provider_revision() {
     assert_eq!(read_provider, external_provider);
 }
 
-/// 外部 session 改动必须阻止旧 Prepared 的三文件提交，并保留 checkpoint 供人工核对。
+/// Any changes to the external session configuration must prevent the submission of the old prepared files. It’s also necessary to keep the checkpoint files available for manual verification.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -797,7 +797,7 @@ async fn resume_checkpoint_commit_conflict_preserves_external_session_and_prepar
     );
 }
 
-/// 预备阶段的 base CAS 冲突必须发生在 marker 安装前，确保调用方不能据旧元数据启动 CLI。
+/// The base CAS conflict during the preparation phase must occur before the marker is installed. This ensures that the caller cannot use the old metadata to initiate the CLI process.
 ///
 /// @author kongweiguang
 #[tokio::test]

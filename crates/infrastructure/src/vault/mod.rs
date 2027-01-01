@@ -1,4 +1,4 @@
-//! Encrypted credential vault 与 key 生命周期 adapter。
+//! Encrypted credentials vault and key lifecycle adapter.
 //!
 //! @author kongweiguang
 
@@ -15,29 +15,29 @@ pub use error::VaultError;
 
 use crate::storage::StorageCoordinator;
 
-/// 限定用户数据或恢复目录的访问者，复用 Vault 的 owner-only 目录权限策略。
+/// Limit the users who can access user data or the recovery directory. Use Vault’s “owner-only” permission policy for directories.
 pub(crate) fn secure_directory(path: &std::path::Path) -> Result<(), VaultError> {
     transaction::set_private_directory_permissions(path)
 }
 
-/// 持有共享 storage coordinator 的 vault adapter，可同时实现凭据和 key repository ports。
+/// A vault adapter holding the shared storage coordinator, implementing both the credential and key repository ports.<CR>
 #[derive(Clone)]
 pub struct VaultStore {
     pub(super) storage: StorageCoordinator,
 }
 
 impl VaultStore {
-    /// 只绑定共享 coordinator；坏 pair 必须以 typed 状态进入显式恢复，不能挡住桌面启动。
+    /// Only the shared coordinator can be bound. Bad pairs must be explicitly restored in a typed state; they cannot prevent the desktop from starting up.
     pub fn open(storage: StorageCoordinator) -> Self {
         Self { storage }
     }
 
-    /// 返回配置根目录供组合根验证组件共享同一用户数据范围。
+    /// Return to the root directory, which is shared by the combination root verification components, allowing them to use the same user data scope.
     pub fn root(&self) -> &std::path::Path {
         self.storage.root()
     }
 
-    /// 为 Git sync 持有同一份存储锁，并先恢复未完成的 key/vault pair journal。
+    /// Hold the same storage lock as during Git sync, and restore the incomplete key/vault pair journal first.
     pub fn lock_for_sync(&self) -> Result<crate::storage::StorageLock<'_>, VaultError> {
         transaction::lock_for_sync(&self.storage)
     }

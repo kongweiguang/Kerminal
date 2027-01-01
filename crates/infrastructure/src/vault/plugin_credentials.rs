@@ -1,4 +1,4 @@
-//! 插件秘密使用隔离引用并复用 Vault 加密和 pair 恢复事务。
+//! The plugin uses isolated references for secrets, and reuses Vault encryption along with pair-based transaction recovery mechanisms.
 //! @author kongweiguang
 
 use std::collections::BTreeSet;
@@ -24,7 +24,7 @@ const KIND: &str = "plugin-secret";
 const PLUGIN_SECRET_PREFIX: &str = "credential:kerminal-plugin:";
 const MAX_SECRET_BYTES: usize = 4 * 1024 * 1024;
 
-/// 槽值只参与摘要，避免分隔符和路径字符造成跨槽或跨插件混淆。
+/// The slot values are only used for summarization purposes. This helps prevent confusion between different slots or plugins due to the presence of delimiter characters or path components.
 fn slot_digest(slot: &str) -> AppResult<String> {
     if slot.is_empty() || slot.len() > 4096 || slot.contains('\0') {
         return Err(AppError::invalid("插件秘密槽无效"));
@@ -32,12 +32,12 @@ fn slot_digest(slot: &str) -> AppResult<String> {
     Ok(crate::encode_lower_hex(&Sha256::digest(slot.as_bytes())))
 }
 
-/// 插件身份已经由领域类型验证，冒号边界使前缀匹配不能覆盖相近身份。
+/// The plugin identity has been verified based on the domain type. The colon-separated boundaries ensure that prefix matching does not overlap with similar identities.
 fn prefix(plugin: &PluginId) -> String {
     format!("{PLUGIN_SECRET_PREFIX}{}:", plugin.as_str())
 }
 
-/// 从 Vault 条目的 `kind` 与 `id` 中提取合法插件身份；忽略宿主凭据或非插件前缀，绝不解密密文。
+/// Extract valid plugin identities from the `kind` and `id` entries in the vault. Ignore host credentials or non-plugin prefixes. Never decrypt encrypted data.
 ///
 /// @author kongweiguang
 fn plugin_id_from_vault_entry(entry: &format::VaultEntry) -> Option<PluginId> {
@@ -49,12 +49,12 @@ fn plugin_id_from_vault_entry(entry: &format::VaultEntry) -> Option<PluginId> {
     PluginId::parse(raw_id).ok()
 }
 
-/// API 槽稳定映射到一个条目，设置槽则使用带随机版本的不可变候选。
+/// The API slot is stably mapped to one specific entry. When setting the slot, we use the immutable candidates with random versions.
 fn api_reference(plugin: &PluginId, slot: &str) -> AppResult<String> {
     Ok(format!("{}api:{}:v1", prefix(plugin), slot_digest(slot)?))
 }
 
-/// 新候选不会覆盖旧引用；设置 CAS 未确认时两者均可恢复。
+/// New candidates will not overwrite existing references. If CAS is not set, both old and new references can be retained.
 fn setting_reference(plugin: &PluginId, path: &str) -> AppResult<String> {
     Ok(format!(
         "{}settings:{}:{}:v1",
@@ -64,7 +64,7 @@ fn setting_reference(plugin: &PluginId, path: &str) -> AppResult<String> {
     ))
 }
 
-/// 引用必须绑定相同插件、字段摘要及合法随机版本，不能借此读取其他槽。
+/// The reference must be associated with the same plugin, field descriptions, and valid random version. It cannot be used to access data from other slots.
 fn owns_setting(plugin: &PluginId, path: &str, reference: &str) -> AppResult<bool> {
     let prefix = format!("{}settings:{}:", prefix(plugin), slot_digest(path)?);
     Ok(reference
@@ -73,7 +73,7 @@ fn owns_setting(plugin: &PluginId, path: &str, reference: &str) -> AppResult<boo
         .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()))
 }
 
-/// 取消只在提交前生效，已提交或结果未知必须由 Vault 回执表达。
+/// The cancel operation only takes effect before submission. Submissions that have been made or results that are unknown must be indicated by the vault receipt.
 fn ensure_active(cancellation: &CancellationToken) -> AppResult<()> {
     if cancellation.is_cancelled() {
         Err(AppError::cancelled("插件秘密操作已取消"))
@@ -82,7 +82,7 @@ fn ensure_active(cancellation: &CancellationToken) -> AppResult<()> {
     }
 }
 
-/// 即使目标槽不存在，也先验证已有 pair，避免把缺失 key 或损坏 Vault 误报为空槽。
+/// Even if the target slot does not exist, we still verify whether there is a valid pair available. This helps prevent false positives, indicating empty slots when in fact there are valid keys or data stored in those slots.
 fn validated_key(
     source: Option<&[u8]>,
     vault_exists: bool,
@@ -102,7 +102,7 @@ fn validated_key(
 }
 
 impl VaultStore {
-    /// 结果未知时只比较同一引用的已恢复明文，不重放加密写入或删除候选。
+    /// When the outcome is unknown, only the restored plaintext values of the same references are compared. Encrypted writes or deletions are not considered as candidates for replay.
     fn save_plugin_entry_readback(
         &self,
         reference: &str,
@@ -122,7 +122,7 @@ impl VaultStore {
         }
     }
 
-    /// 同一存储锁保护 key、密文和候选发布；未知 pair 提交交给现有恢复事务。
+    /// The same storage lock is used to protect the key, ciphertext, and candidate versions. For unknown pairs, they are submitted to the existing recovery transactions for processing.
     fn save_plugin_entry(
         &self,
         reference: &str,
@@ -208,7 +208,7 @@ impl VaultStore {
         .map_err(|error| to_app_error("保存插件秘密失败", error))
     }
 
-    /// 解密前核对密文标签和 AAD，损坏密文不能被误判为缺失槽。
+    /// Before decryption, verify the ciphertext’s tag and AAD. Damaged ciphertext should not be misinterpreted as being missing from the list.
     fn read_plugin_entry(
         &self,
         reference: &str,
@@ -248,7 +248,7 @@ impl VaultStore {
         Ok(Some(Zeroizing::new(text.to_owned())))
     }
 
-    /// 批量删除只处理完全匹配的插件前缀，其他 kind 冲突时保留全部原条目。
+    /// Batch deletion only applies to plugins with exactly matching prefixes. In cases of conflicts between different types of plugins, all original entries will be retained.
     fn delete_plugin_entries(
         &self,
         selector: &str,
@@ -304,10 +304,11 @@ impl VaultStore {
         Ok(true)
     }
 
-    /// 只读扫描 Vault 条目索引中包含插件秘密命名空间的合法插件 ID。
+    /// The read-only scan of the Vault entry index includes the valid plugin IDs for those plugin-specific secret namespaces.
     ///
-    /// 使用 `read_pair_readonly` 不创建 `secrets/` 目录、不修改磁盘也不解密任何密文，
-    /// 供孤儿数据扫描发现卸载后仅残留 Vault 凭据的插件。
+    /// Using `read_pair_readonly` does not create the `secrets/` directory, does not modify the
+    /// disk, nor decrypt any ciphertext. It is designed for orphan data scanning to detect plugins
+    /// that remain only with Vault credentials after unmounting.
     ///
     /// @author kongweiguang
     fn list_plugin_ids_sync(&self) -> AppResult<BTreeSet<PluginId>> {
@@ -334,7 +335,7 @@ impl VaultStore {
 
 #[async_trait]
 impl PluginSecretRepository for VaultStore {
-    /// 候选引用在任务开始前固定，工作线程失败时返回未知结果而不重放。
+    /// The candidate references remain fixed before the task starts. If a worker thread fails, it returns an unknown result instead of replaying the process.
     async fn create_setting(
         &self,
         plugin: &PluginId,
@@ -355,7 +356,7 @@ impl PluginSecretRepository for VaultStore {
         Ok(reference)
     }
 
-    /// 字段引用由宿主校验身份后解密，缺少候选不是空字符串。
+    /// Field references are decrypted after the host verifies the identity. The missing candidates are not empty strings.
     async fn read_setting(
         &self,
         plugin: &PluginId,
@@ -374,7 +375,7 @@ impl PluginSecretRepository for VaultStore {
             .ok_or_else(|| AppError::configuration_corrupt("插件秘密引用缺失"))
     }
 
-    /// 固定槽的哈希由宿主计算，调用者不能注入别的插件引用。
+    /// The hash of the fixed slot is calculated by the host. Callers cannot inject any other plugins or references.
     async fn get(
         &self,
         plugin: &PluginId,
@@ -388,7 +389,7 @@ impl PluginSecretRepository for VaultStore {
             .map_err(|error| AppError::infrastructure_with_source("读取插件秘密任务失败", error))?
     }
 
-    /// 覆盖调用在共享阻塞池完成；未知结果不被转换成普通失败。
+    /// The call is covered by the shared blocking pool; unknown results are not converted into regular failures.
     async fn set(
         &self,
         plugin: &PluginId,
@@ -407,7 +408,7 @@ impl PluginSecretRepository for VaultStore {
         })?
     }
 
-    /// 槽删除与其他 Vault 更新共用 pair 事务，缺失条目返回 false。
+    /// Deleting a slot shares the same transaction mechanism as other Vault updates. Any missing entries will result in a false return value.
     async fn delete(
         &self,
         plugin: &PluginId,
@@ -425,7 +426,7 @@ impl PluginSecretRepository for VaultStore {
         })?
     }
 
-    /// 显式删除时清除同一插件的候选与 API 槽，已卸载插件仍可按身份执行。
+    /// When explicitly deleted, the candidate and API slots for the same plugin are cleared. Unmounted plugins can still be executed as identities.
     async fn delete_all(
         &self,
         plugin: &PluginId,
@@ -443,7 +444,7 @@ impl PluginSecretRepository for VaultStore {
         Ok(())
     }
 
-    /// 只读枚举 Vault 条目索引中包含插件秘密命名空间的合法插件 ID，不解密任何密文。
+    /// The read-only enumeration of the Vault entry index includes the IDs of legitimate plugins, along with the secret namespaces associated with those plugins. No ciphertext is decrypted in this process.
     ///
     /// @author kongweiguang
     async fn list_plugin_ids(&self) -> AppResult<BTreeSet<PluginId>> {

@@ -1,4 +1,4 @@
-//! 文件 watcher 与动态只读恢复态的隔离契约测试。
+//! Testing the isolation contract between the file watcher and the dynamic read-only recovery state.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use uuid::Uuid;
 struct TemporaryConfigRoot(PathBuf);
 
 impl TemporaryConfigRoot {
-    /// 每个 watcher 回归使用独立临时目录，避免读取或改写真实 `~/.kerminal`。
+    /// Each watcher uses a separate temporary directory for regression operations, to avoid reading or modifying the actual `~/.kerminal` data.
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!("kerminal-watch-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).expect("创建隔离配置目录");
@@ -29,23 +29,25 @@ impl TemporaryConfigRoot {
 }
 
 impl Drop for TemporaryConfigRoot {
-    /// 仅删除本测试创建的随机临时根。
+    /// Only the random temporary root created during this test will be deleted.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 单次平台事件等待窗口；超时后由调用方重写文件制造新事件，而不是继续空等。
+/// Single platform event waiting window; after the timeout, the caller will rewrite the file to create a new event instead of continuing to wait in vain.
 const MODE_WAIT_WINDOW: Duration = Duration::from_secs(5);
-/// 恢复态切换的总 deadline；超出后仍未见目标状态才判定 watcher 失败。
+/// The total deadline for switching back to the normal state. If the target state is not reached after this deadline, it will be determined that the watcher has failed.
 const MODE_WAIT_DEADLINE: Duration = Duration::from_secs(30);
 
-/// 在给定窗口内等待指定恢复态，把超时作为 `Elapsed` 交还调用方决定是否重试。
+/// Wait within the given window for the specified recovery state. Consider the timeout as `Elapsed` and return it to the caller for decision on whether to retry.
 ///
-/// 拆出非 panic 版本是因为 macOS FSEvents 在 `watch()` 注册初期可能漏掉紧接着的
-/// 写入事件；固定 sleep 无法区分平台投递延迟和 watcher 缺陷，调用方需要有界重试。
-/// 观察到的每个恢复态都记入 `observed`，超时诊断据此区分“事件根本没到”和
-/// “事件到了但状态未切换”。
+/// The non-panic version is removed because macOS FSEvents may miss the subsequent write events
+/// during the initial registration of `watch()`; fixed sleep cannot distinguish between platform
+/// delivery delays and watcher defects, requiring the caller to implement bounded retries. Every
+/// recovery state observed is recorded in `observed`, and timeout diagnostics are used to
+/// differentiate between "the event never reached" and "the event was received but the state was
+/// not switched".
 async fn try_wait_for_mode(
     subscription: &mut ConfigurationChangeSubscription,
     expected: ConfigurationMode,
@@ -71,11 +73,14 @@ async fn try_wait_for_mode(
     .await
 }
 
-/// 在总 deadline 内等待指定恢复态；单次窗口超时就重写同一内容触发新的平台事件。
+/// Wait within the total deadline for the specified recovery state; if the single window timeout occurs, the same content will be rewritten to trigger a new platform event.
 ///
-/// 重写只改变文件时间戳、不改变内容，因此不改变断言（仍必须观察到目标恢复态），
-/// 也不会把损坏或修复后的配置语义带偏；总 deadline 到了仍失败才 panic，并在
-/// panic 前输出诊断，区分平台事件未投递、事件路径归一失败和状态机未切换。
+/// Rewriting only changes the file timestamp, not the content. Therefore, it does not affect the
+/// assertion (the target recovery state must still be observed). It also does not distort the
+/// semantics of corrupted or repaired configurations. If the total deadline is reached and the
+/// operation still fails, a panic will occur. Before the panic, diagnostic information will be
+/// output to distinguish between events that have not been delivered, failures in event path
+/// normalization, and situations where the state machine has not been switched.
 async fn wait_for_mode_retrying(
     subscription: &mut ConfigurationChangeSubscription,
     expected: ConfigurationMode,
@@ -113,7 +118,7 @@ async fn wait_for_mode_retrying(
 }
 
 #[tokio::test]
-/// 外部编辑损坏文件时切入只读，修复后重新放开写入，应用退出会按 deadline join watcher。
+/// When external editors corrupt files, the system switches to read-only mode. After the issue is resolved, writing capabilities are restored again. The application will then proceed with joining the watcher according to the specified deadline.
 async fn external_invalid_configuration_enters_and_leaves_recovery_mode() {
     let temp = TemporaryConfigRoot::new();
     let configuration = ConfigurationStore::initialize(&temp.0).expect("初始化隔离配置仓储");
@@ -125,8 +130,10 @@ async fn external_invalid_configuration_enters_and_leaves_recovery_mode() {
     let settings_path = temp.0.join("settings.toml");
     let corrupt = "schema_version = [\n";
     fs::write(&settings_path, corrupt).expect("写入损坏设置 fixture");
-    // FSEvents 可能漏掉 watch 注册后紧接着的写入；重写同一损坏内容制造新事件，
-    // 断言仍是必须进入只读恢复态，不把平台启动竞态当成 watcher 缺陷。
+    // FSEvents may miss the write operation that occurs immediately after the watch registration.
+    // Rewriting the same corrupted content creates a new event, but the assertion still must enter
+    // a read-only recovery state. The platform startup race condition is not considered a watcher
+    // defect.
     wait_for_mode_retrying(
         &mut changes,
         ConfigurationMode::ReadOnlyRecovery,
@@ -148,7 +155,7 @@ async fn external_invalid_configuration_enters_and_leaves_recovery_mode() {
 
     let repaired = "schema_version = 1\n";
     fs::write(&settings_path, repaired).expect("修复设置 fixture");
-    // 离开恢复态同样依赖平台事件投递，用同一有界重写策略等待，断言不变。
+    // Leaving the recovery state also depends on platform event delivery. Wait using the same bounded rewrite strategy, and ensure that the assertion remains unchanged.
     wait_for_mode_retrying(
         &mut changes,
         ConfigurationMode::ReadWrite,
@@ -178,7 +185,7 @@ async fn external_invalid_configuration_enters_and_leaves_recovery_mode() {
         .expect("按关闭期限停止并 join watcher");
 }
 
-/// 真实 Linux watcher 忽略自身校验读取，同时保留直接写入与原子替换通知。
+/// The Real Linux Watcher ignores any checks during data reading, while still maintaining the ability to perform direct writes and atomic replacements.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
@@ -222,7 +229,7 @@ async fn snippet_read_access_does_not_loop_but_external_write_still_notifies() {
             .map_err(|_| "无法更新隔离片段 fixture".to_owned())?;
         wait_for_changed_configuration_path(&mut changes, "snippets/watcher-loop.toml").await?;
 
-        // 写入触发的恢复检查也会读取同一片段；其读取访问不能形成第二轮配置变化。
+        // The recovery checks triggered by writes will also read the same segments. However, these reads cannot lead to any further configuration changes.
         assert_configuration_watcher_quiet(&mut changes, Duration::from_millis(500)).await?;
 
         let atomic_temp_path = snippets.join("watcher-loop.atomic-tmp");
@@ -233,7 +240,7 @@ async fn snippet_read_access_does_not_loop_but_external_write_still_notifies() {
             .map_err(|_| "无法原子替换隔离片段 fixture".to_owned())?;
         wait_for_changed_configuration_path(&mut changes, "snippets/watcher-loop.toml").await?;
 
-        // 原子替换后的 watcher 校验同样会读取目标文件，不应自激生成后续通知。
+        // After the atom replacement, the Watcher will still read the target file. No additional notifications should be generated automatically.
         assert_configuration_watcher_quiet(&mut changes, Duration::from_millis(500)).await?;
         Ok(())
     }
@@ -246,7 +253,7 @@ async fn snippet_read_access_does_not_loop_but_external_write_still_notifies() {
     verification.unwrap_or_else(|reason| panic!("{reason}"));
 }
 
-/// 在完整 debounce 窗口后确认没有只读访问通知泄漏到配置订阅。
+/// After completing the debounce process, it has been confirmed that there are no notifications of read-only access leaks to the configuration subscriptions.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
@@ -266,10 +273,11 @@ async fn assert_configuration_watcher_quiet(
     }
 }
 
-/// 等待真实文件变更的精确相对路径，不能用 watcher 自己的全目录重扫冒充写入回执。
+/// Wait for the exact relative path of the actual file change. It’s not allowed to use the watcher’s own full directory scan to pretend to write the acknowledgment.
 ///
-/// 与恢复态等待同样只放宽环境上限：慢 runner 上平台事件投递可能明显晚于 8 秒，
-/// 断言仍要求收到包含目标路径的真实变更事件。
+/// Similar to waiting in the restored state, only the environmental limits are relaxed. On slow
+/// runners, platform event delivery may be significantly delayed by more than 8 seconds. However,
+/// the assertion still requires receiving real change events that include the target path.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "linux")]

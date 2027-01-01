@@ -1,4 +1,4 @@
-//! 将应用输入意图转成 IronRDP 事件，并维护远端按键状态。
+//! Convert the application input intentions into IronRDP events, and maintain the state of remote buttons.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use kerminal_application::{
     },
 };
 
-/// 未协商 Fast-Path 的服务端必须收到等价的 Slow-Path 输入，E1 前缀仍需保留。
+/// For servers that do not use the Fast-Path mechanism, they must receive an equivalent Slow-Path input. The E1 prefix should still be retained.
 pub fn slow_path_input(events: &[FastPathInputEvent]) -> AppResult<InputEventPdu> {
     let mut converted = Vec::with_capacity(events.len());
     for event in events {
@@ -67,7 +67,7 @@ pub fn slow_path_input(events: &[FastPathInputEvent]) -> AppResult<InputEventPdu
     Ok(InputEventPdu(converted))
 }
 
-/// 只折叠连续移动，保留按钮、滚轮、按键和通道命令作为顺序边界，避免拖拽或点击落错位置。
+/// Only continuous folding is allowed. Keep buttons, scroll wheels, keys, and channel commands as sequential boundaries to avoid dragging or clicking on the wrong positions.
 pub fn coalesce_mouse_moves(
     commands: impl IntoIterator<Item = RdpInputCommand>,
 ) -> Vec<RdpInputCommand> {
@@ -86,7 +86,7 @@ pub fn coalesce_mouse_moves(
     result
 }
 
-/// 输入数据库负责消除重复释放；E1 单独维护，因为上游 Scancode 只支持普通与 E0。
+/// The input database is responsible for eliminating duplicate releases. E1 is maintained separately, as the upstream Scancode only supports normal and E0 types of releases.
 #[derive(Default)]
 pub struct RdpInputTranslator {
     database: Database,
@@ -94,7 +94,7 @@ pub struct RdpInputTranslator {
 }
 
 impl RdpInputTranslator {
-    /// 只处理协议输入；显示与剪贴板命令须由会话通道单独处理。
+    /// It only processes protocol inputs; displaying information and clipboard commands must be handled separately through the session channel.
     pub fn translate(&mut self, command: &RdpInputCommand) -> AppResult<Vec<FastPathInputEvent>> {
         let mut events = Vec::new();
         match *command {
@@ -183,7 +183,7 @@ impl RdpInputTranslator {
         Ok(events)
     }
 
-    /// 按事件携带的位置先更新鼠标数据库，使按钮与滚轮不会落在旧坐标。
+    /// Update the mouse database based on the current position of the event, ensuring that the button and scroll wheel do not land at old coordinates.
     fn mouse_move(&mut self, x: u16, y: u16, events: &mut Vec<FastPathInputEvent>) {
         events.extend(
             self.database
@@ -191,7 +191,7 @@ impl RdpInputTranslator {
         );
     }
 
-    /// E1 保留独立前缀和按下状态，不能经上游 E0 布尔值折叠。
+    /// E1 retains its independent prefix and state, and cannot have its boolean values folded together with those of upstream E0 devices.
     fn key(
         &mut self,
         code: u8,
@@ -228,7 +228,7 @@ impl RdpInputTranslator {
         events.extend(self.database.apply([operation]));
     }
 
-    /// 失焦只释放实际按住的左右修饰键，不意外释放普通键或鼠标按钮。
+    /// The blur function only releases the left and right modifier keys that are actually pressed, without accidentally releasing other keys or mouse buttons.
     fn release_modifiers(&mut self, events: &mut Vec<FastPathInputEvent>) {
         for (extended, code) in [
             (false, 0x2a),
@@ -247,7 +247,7 @@ impl RdpInputTranslator {
         }
     }
 
-    /// 临时组合键只释放自己按下的修饰键，保留用户原本按住的左右 Ctrl/Alt。
+    /// The temporary combination key only releases the modifier key that it itself presses, while retaining the left and right Ctrl/Alt keys that the user originally held.
     fn special_combo(&mut self, combo: RdpSpecialKeyCombo, events: &mut Vec<FastPathInputEvent>) {
         let ctrl = self.database.is_key_pressed(Scancode::from_u8(false, 0x1d))
             || self.database.is_key_pressed(Scancode::from_u8(true, 0x1d));

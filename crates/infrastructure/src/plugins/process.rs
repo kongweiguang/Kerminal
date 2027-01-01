@@ -1,4 +1,4 @@
-//! 单个插件进程的启动、握手、日志与进程树回收。
+//! Reclaiming the startup, handshake, logs, and process tree of a single plugin process.
 //! @author kongweiguang
 
 use std::{
@@ -31,7 +31,7 @@ use crate::process_tree::{
 
 const LOG_LIMIT: u64 = 5 * 1024 * 1024;
 
-/// 路径和版本来自冻结的启动快照，不允许插件在请求中指定可执行文件。
+/// The path and version come from the frozen startup snapshot. It is not allowed for plugins to specify the executable file in the request.
 #[derive(Clone, Debug)]
 pub struct PluginProcessSpec {
     pub id: PluginId,
@@ -45,7 +45,7 @@ pub struct PluginProcessSpec {
     pub host_api: String,
 }
 
-/// Oneshot 插件启动配置；沿用不可变进程规格并附加可选单次执行超时上限。
+/// One-shot plugin startup configuration; continues to use immutable process specifications and adds an optional maximum timeout for single executions.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug)]
@@ -54,7 +54,7 @@ pub struct OneshotProcessSpec {
     pub timeout: Option<Duration>,
 }
 
-/// 持有子进程与整个进程树，直到 wait 明确完成才允许释放。
+/// The sub-process must be held onto until the entire process tree is completely completed before it can be released.
 pub(crate) struct PluginProcess {
     pub(crate) child: ManagedTokioChild,
     pub(crate) rpc: RpcConnection,
@@ -62,27 +62,27 @@ pub(crate) struct PluginProcess {
     child_reaped: bool,
 }
 
-/// 握手失败仍带走已启动进程的所有权，超时不能靠丢弃句柄冒充回收。
+/// Even if the handshake fails, the ownership of the already started process is still retained. Timeout cannot be exploited to pretend that the handle has been reclaimed.
 pub(crate) struct StartFailure {
     pub(crate) error: AppError,
     pub(crate) owner: Option<FailedProcess>,
 }
 
-/// 管道未完全取得时仍保留 child，以便后续截止时间内继续清理。
+/// The pipeline has not been fully completed yet. It is still possible to keep the “child” state, so that cleaning can continue during the subsequent downtime period.
 pub(crate) enum FailedProcess {
     Child(ManagedTokioChild),
     Process(PluginProcess),
 }
 
 impl From<AppError> for StartFailure {
-    /// 启动前的错误没有系统进程，不需要伪造清理对象。
+    /// There are no system processes before starting the process, so there is no need to create fake cleanup objects.
     fn from(error: AppError) -> Self {
         Self { error, owner: None }
     }
 }
 
 impl FailedProcess {
-    /// 清理失败时保留本对象，监督器可在明确新截止时间后继续 wait。
+    /// If the cleanup process fails, this object will be retained. The supervisor can continue to wait for the new deadline to arrive.
     pub(crate) async fn force_stop(&mut self, deadline: Instant) -> AppResult<()> {
         match self {
             Self::Child(child) => {
@@ -104,7 +104,7 @@ impl FailedProcess {
 }
 
 impl PluginProcessSpec {
-    /// 所有路径必须由可信组合根解析，防止不同工作目录改变启动目标。
+    /// All paths must be resolved through a trusted root, to prevent changes in the working directory from affecting the startup target.
     pub fn validate(&self) -> AppResult<()> {
         if !self.executable.is_absolute()
             || !self.data_directory.is_absolute()
@@ -120,7 +120,7 @@ impl PluginProcessSpec {
 }
 
 impl PluginProcess {
-    /// 白名单保留运行时依赖的系统路径与必要用户变量；启动即登记所有权，避免握手失败遗留进程。
+    /// The allowlist retains the system paths and necessary user variables that are required during runtime. Once started, ownership is registered to avoid handshake failures and residual processes.
     pub(crate) async fn spawn(
         spec: &PluginProcessSpec,
         generation: u64,
@@ -146,7 +146,7 @@ impl PluginProcess {
                 command.env(key, value);
             }
         }
-        // Winsock 用 SystemRoot 展开系统网络提供程序路径。只补这一项，维持子进程环境隔离。
+        // Winsock uses SystemRoot to determine the path to the system network provider. Only this item needs to be updated, as it is crucial for maintaining isolation between child processes.
         #[cfg(windows)]
         if let Some(root) = std::env::var_os("SystemRoot") {
             command.env("SystemRoot", root);
@@ -188,10 +188,12 @@ impl PluginProcess {
         })
     }
 
-    /// 握手只借用已有进程，取消等待时监督器仍可按关闭截止时间强杀和 wait。
+    /// A handshake only borrows existing processes. Even when canceling, the supervisor can still forcefully terminate processes that have reached their close time or those in the wait state.
     ///
-    /// 若子进程在握手期间因缺少系统 DLL（Windows `0xC0000135`）或架构不兼容（`0xC000007B`）
-    /// 直接退出，优先返回可定位根因的错误文案而非笼统的管道关闭错误。
+    /// If the child process exits during the handshake process due to a lack of necessary system
+    /// DLLs (Windows `0xC0000135`), or because of architecture incompatibility (`0xC000007B`), it’s
+    /// important to provide a more specific description of the issue, rather than simply reporting
+    /// a general “pipe closure error.”
     ///
     /// @author kongweiguang
     pub(crate) async fn handshake(
@@ -241,7 +243,7 @@ impl PluginProcess {
         Ok(())
     }
 
-    /// 握手失败时短暂检查子进程是否已提前退出，把 Windows 加载器退出码映射为清晰提示。
+    /// If the handshake fails, the system will briefly check whether the child process has terminated prematurely. If so, the Windows loader’s exit code will be used to provide a clear indication of the issue.
     ///
     /// @author kongweiguang
     async fn diagnose_early_exit(&mut self, deadline: Instant) -> Option<AppError> {
@@ -265,7 +267,7 @@ impl PluginProcess {
         diagnose_plugin_exit_status(status)
     }
 
-    /// 首先请求正常退出，宽限期最多两秒；之后强杀并在同一截止时间内 wait。
+    /// First, a normal exit request is made, with a grace period of up to two seconds. After that, a forced kill is performed, and the process waits for the same duration.
     pub(crate) async fn stop(&mut self, deadline: Instant) -> AppResult<()> {
         let grace = deadline.min(Instant::now() + Duration::from_secs(2));
         let _ = self
@@ -276,7 +278,7 @@ impl PluginProcess {
         self.force_stop(deadline).await
     }
 
-    /// 强杀与 wait 均使用调用者提供的绝对截止时间，失败时调用方继续持有 owner。
+    /// Both “strong kill” and “wait” use the absolute deadline provided by the caller. In case of failure, the caller continues to hold ownership of the resource.
     pub(crate) async fn force_stop(&mut self, deadline: Instant) -> AppResult<()> {
         self.rpc.close();
         if !self.child_reaped {
@@ -294,7 +296,7 @@ impl PluginProcess {
         self.rpc.close_until(deadline).await
     }
 
-    /// Oneshot 请求结束后先等待短暂自然退出窗口，超时则强杀进程树并彻底 wait，确保不留僵尸进程。
+    /// After a one-shot request is completed, wait for a short period until the process naturally exits. If the timeout occurs, forcibly terminate the process tree and wait indefinitely to ensure no zombie processes remain.
     ///
     /// @author kongweiguang
     pub(crate) async fn finish_oneshot(
@@ -312,7 +314,7 @@ impl PluginProcess {
         self.force_stop(reap_deadline).await
     }
 
-    /// stderr 写入错误不能冒充日志已保存，调用者在超时后仍持有句柄。
+    /// The error messages written to the stderr cannot be treated as logged. The caller still holds the handle even after the timeout occurs.
     async fn finish_log(&mut self, deadline: Instant) -> AppResult<()> {
         let Some(log) = self.log.as_mut() else {
             return Ok(());
@@ -327,7 +329,7 @@ impl PluginProcess {
     }
 }
 
-/// 将可明确归因的操作系统加载器退出码转为脱敏可读提示，避免把缺 DLL 掩盖成笼统管道断开。
+/// The exit code of the operating system loader, which can be clearly attributed to specific actions, will be transformed into a masked and readable message. This helps to avoid confusing missing DLL errors with general pipeline failures.
 ///
 /// @author kongweiguang
 fn diagnose_plugin_exit_status(status: std::process::ExitStatus) -> Option<AppError> {
@@ -343,7 +345,7 @@ fn diagnose_plugin_exit_status(status: std::process::ExitStatus) -> Option<AppEr
     }
 }
 
-/// 按字节滚动三个文件，单次 stderr 写入再大也不能使任何文件超过 5 MiB。
+/// Three files were scrolled by byte. The maximum size of data that can be written to the stderr stream at once is 5 MiB per file.
 async fn write_log<R: AsyncRead + Unpin>(mut stderr: R, path: PathBuf) -> std::io::Result<()> {
     let mut file = OpenOptions::new()
         .create(true)
@@ -380,7 +382,7 @@ async fn write_log<R: AsyncRead + Unpin>(mut stderr: R, path: PathBuf) -> std::i
     file.flush().await
 }
 
-/// 先移除最旧一份再顺序改名，缺失文件表示首次滚动而非失败。
+/// First, remove the oldest version, then rename the files in order. The presence of missing files indicates a successful rollback, not a failure.
 async fn rotate_logs(path: &Path) -> std::io::Result<()> {
     let first = path.with_extension("log.1");
     let second = path.with_extension("log.2");
@@ -389,7 +391,7 @@ async fn rotate_logs(path: &Path) -> std::io::Result<()> {
     rename_if_exists(path, &first).await
 }
 
-/// 只忽略目标确实不存在的情况，其他文件错误交给进程监督器处理。
+/// Only cases where the target actually does not exist will be ignored. Other file errors will be handled by the process supervisor.
 async fn remove_if_exists(path: &Path) -> std::io::Result<()> {
     match fs::remove_file(path).await {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -397,7 +399,7 @@ async fn remove_if_exists(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// 重启后的首次滚动可能没有旧文件，但不能掩盖权限等错误。
+/// The first iteration after restarting may not include any old files, but it still cannot cover up errors related to permissions, etc.
 async fn rename_if_exists(from: &Path, to: &Path) -> std::io::Result<()> {
     match fs::rename(from, to).await {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

@@ -1,4 +1,4 @@
-//! 使用任务私有 WSL lrzsz 对接生产 SessionManager，验证字节流和落盘结果。
+//! Use the task-specific WSL lrzsz to connect with the production SessionManager, and verify the byte stream as well as the results of persist to disk.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ struct LrzszControl {
 
 #[async_trait]
 impl SessionTransportFactory for LrzszFactory {
-    /// 测试显式使用临时 WSL 进程的管道，生产 reader/writer 仍是唯一的会话所有者。
+    /// The test explicitly uses temporary WSL processes for pipelines, but the creation of reader/writers remains the sole responsibility of the session owner.
     async fn open(
         &self,
         _target: &SessionTarget,
@@ -83,18 +83,18 @@ impl SessionTransportFactory for LrzszFactory {
 
 #[async_trait]
 impl SessionTransportControl for LrzszControl {
-    /// 虚拟 SSH fixture 不依赖窗口尺寸，避免把真实传输与 UI 几何耦合。
+    /// The virtual SSH fixture does not depend on the window size, thereby avoiding the need to couple actual data transmission with UI geometry.
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 清理只结束由本测试创建的子进程，避免影响用户其他 WSL 会话。
+    /// Cleanup only terminates the child processes created by this test, ensuring that it does not affect other WSL sessions of users.
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
         self.cancel.cancel();
         Ok(())
     }
 
-    /// 此 fixture 的生命周期由测试显式结束，避免进程等待与关闭竞争同一锁。
+    /// The lifecycle of this fixture is explicitly terminated during testing, thereby preventing any conflicts where processes attempt to acquire the same lock at the same time.
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
         self.exited.notified().await;
         Ok(SessionExitStatus {
@@ -105,7 +105,7 @@ impl SessionTransportControl for LrzszControl {
     }
 }
 
-/// 将 Windows 临时目录转换成 WSL 能访问的驱动器路径，拒绝网络共享和可疑路径。
+/// The temporary Windows directory is converted into a drive path that can be accessed by WSL. Network shares and suspicious paths are prevented from being used.
 fn wsl_path(path: &Path) -> String {
     let absolute = path.canonicalize().expect("resolve fixture directory");
     let path = absolute
@@ -121,7 +121,7 @@ fn wsl_path(path: &Path) -> String {
     )
 }
 
-/// 启动真实 lrzsz 作为 SSH transport peer，通过真实服务获取 session generation。
+/// Launch the actual lrzsz as the SSH transport peer, and use it to obtain the session generation through the actual service.
 async fn session(command: String, cwd: &Path) -> (Arc<SessionManager>, UiSessionBinding) {
     let factory = Arc::new(LrzszFactory {
         command,
@@ -163,7 +163,7 @@ async fn session(command: String, cwd: &Path) -> (Arc<SessionManager>, UiSession
     )
 }
 
-/// 仅接受安全的 WSL 绝对目录以插入 fixture shell 脚本，默认指向本任务解包的工具。
+/// Only secure WSL absolute directories are accepted for storing the fixture shell scripts. By default, these directories point to the tools used for unpacking the packages in this task.
 fn lrzsz_dir() -> String {
     let directory = std::env::var("KERMINAL_TEST_LRZSZ_WSL_DIR")
         .unwrap_or_else(|_| "/tmp/kerminal-zmodem-acceptance/root/usr/bin".to_owned());
@@ -177,7 +177,7 @@ fn lrzsz_dir() -> String {
     directory
 }
 
-/// 等待终端快照出现明确标记，避免以时间推测远端已返回 shell。
+/// Wait for a clear marker to appear in the terminal snapshot, to avoid assuming that the remote side has already returned the shell based on time.
 async fn wait_text(manager: &SessionManager, binding: &UiSessionBinding, expected: &str) {
     let mut last = String::new();
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -201,7 +201,7 @@ async fn wait_text(manager: &SessionManager, binding: &UiSessionBinding, expecte
     .unwrap_or_else(|_| panic!("terminal text timeout for {expected}, last={last:?}"));
 }
 
-/// 只读取应用层可见的状态，检查失败阶段而不靠等待时间猜测完成。
+/// Only reads the state that is visible to the application layer. Checks the failed stages, without attempting to guess the completion time based on waiting times.
 async fn wait_status(
     manager: &SessionManager,
     binding: &UiSessionBinding,
@@ -228,7 +228,7 @@ async fn wait_status(
     .expect("lrzsz status timeout")
 }
 
-/// `sz` 发送包含 OSC 133 的二进制内容，确保真实接收和文件字节完整。
+/// `sz` has sent binary data containing OSC 133. Please ensure that the received data is valid and all bytes in the file are intact.
 #[tokio::test]
 #[ignore = "requires task-private WSL lrzsz binaries at /tmp/kerminal-zmodem-acceptance/root/usr/bin"]
 async fn real_lrzsz_upload_and_download_through_session_manager() {
@@ -299,7 +299,7 @@ async fn real_lrzsz_upload_and_download_through_session_manager() {
     );
 }
 
-/// 选择前取消或远端先退出都应保留 D/A/B；管道不能替代真实 PTY 的输入恢复验证。
+/// Whether to cancel before selection or for the remote party to exit should still retain D/A/B; pipelines cannot replace the actual input recovery verification of PTY.
 #[tokio::test]
 #[ignore = "requires task-private WSL lrzsz binaries"]
 async fn lrzsz_cancellation_and_peer_exit_restore_prompt() {
@@ -336,7 +336,7 @@ async fn lrzsz_cancellation_and_peer_exit_restore_prompt() {
     }
 }
 
-/// 真实 rz -p 对已存在文件发出 ZSKIP，后续文件仍上传且结果不能误报全成功。
+/// The `rz-p` command sends a `ZSKIP` signal to existing files. Subsequent files can still be uploaded, and the results should not indicate any false positives. Everything is proceeding as expected.
 #[tokio::test]
 #[ignore = "requires task-private WSL lrzsz binaries"]
 async fn lrzsz_skip_preserves_existing_file_and_reports_failure() {
@@ -391,7 +391,7 @@ async fn lrzsz_skip_preserves_existing_file_and_reports_failure() {
     );
 }
 
-/// 远端在文件传输过程中退出时必须终止本地写入，并清理未完成的临时文件。
+/// When the remote party exits during the file transfer process, it is necessary to terminate any ongoing local writes and clean up any unfinished temporary files.
 #[tokio::test]
 #[ignore = "requires task-private WSL lrzsz binaries"]
 async fn lrzsz_peer_interrupt_during_download_cleans_partial_file() {

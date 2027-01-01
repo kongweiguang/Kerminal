@@ -1,4 +1,4 @@
-//! 片段导入 journal 的清理、容量和路径恢复边界测试。
+//! Boundary tests for snippet import journal cleanup, capacity, and path recovery.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use super::{
     JOURNAL_SCHEMA_VERSION, MAX_JOURNAL_BYTES, MAX_RECEIPT_BYTES, SnippetImportJournal,
     SnippetImportJournalEntry, preflight_batch_directories, validate_metadata_budget,
 };
-// journal 清理回执只在 Windows 只读属性用例中写入，其它平台不导入免得成为死代码。
+// Journal cleanup receipts are only written in the Windows read-only-attribute case; other platforms skip the import to avoid dead code.
 #[cfg(windows)]
 use super::{
     active_journal_path, commit_receipt, ensure_transaction_layout, persist_active_journal,
@@ -28,7 +28,7 @@ use crate::storage::StorageCoordinator;
 struct TemporaryRoot(PathBuf);
 
 impl TemporaryRoot {
-    /// 每个测试使用新建根目录，避免接触用户配置和其他事务记录。
+    /// Each test uses a freshly created root, never touching user config or other transaction records.
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!("snippet-import-unit-{}", Uuid::new_v4()));
         fs::create_dir_all(&root).expect("创建隔离片段根目录");
@@ -37,13 +37,13 @@ impl TemporaryRoot {
 }
 
 impl Drop for TemporaryRoot {
-    /// 仅清理本测试创建的 UUID 目录；依靠栈逆序释放 marker 句柄后再回收隔离根目录。
+    /// Only removes this test's own UUID directory; stack-unwinding releases marker handles before the isolated root is reclaimed.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 最长合法 ID 下 journal 和完整回执仍在各自明确预算内。
+/// With the longest legal IDs, the journal and full receipt still fit their declared budgets.
 #[test]
 fn max_batch_metadata_fits_declared_caps() {
     let ids = (0..MAX_SNIPPET_TRANSFER_ITEMS)
@@ -74,7 +74,7 @@ fn max_batch_metadata_fits_declared_caps() {
     assert!(receipt_size <= MAX_RECEIPT_BYTES);
 }
 
-/// Windows 删除只读属性可被 Rust 标准库忽略，因此用保留读写共享、拒绝 DELETE 共享的句柄，验证清理失败时写门禁仍关闭，释放后只读恢复而不重放定义。
+/// Windows deletion of the read-only attribute can be ignored by the Rust standard library, so a handle granting read/write sharing but denying DELETE sharing proves the write gate stays closed when cleanup fails, and that after release only the transaction state recovers without replaying definitions.
 #[cfg(windows)]
 #[tokio::test]
 async fn committed_marker_cleanup_failure_blocks_catalog_writes() {
@@ -204,7 +204,7 @@ async fn committed_marker_cleanup_failure_blocks_catalog_writes() {
     );
 }
 
-/// 非普通事务父目录被保留并以未知状态拒绝，不把它当作不存在继续建文件。
+/// A non-directory transaction parent is preserved and rejected with unknown outcome instead of being treated as absent and built over.
 #[test]
 fn non_directory_transaction_parent_is_preserved() {
     let temporary = TemporaryRoot::new();
@@ -221,7 +221,7 @@ fn non_directory_transaction_parent_is_preserved() {
     assert_eq!(fs::read(protected_parent).expect("回读原节点"), original);
 }
 
-/// 导入开始前发现非目录事务父节点时不创建 snippets 或替换用户节点。
+/// When a non-directory transaction parent is found before import starts, no snippets directory is created and user nodes are not replaced.
 #[test]
 fn unsafe_parent_preflight_has_no_directory_side_effects() {
     let temporary = TemporaryRoot::new();
@@ -237,7 +237,7 @@ fn unsafe_parent_preflight_has_no_directory_side_effects() {
     assert_eq!(fs::read(protected_parent).expect("回读原节点"), original);
 }
 
-/// 1001 个定义必须在准备阶段整批拒绝，不创建目录或 staging 文件。
+/// A batch of 1001 definitions must be rejected wholesale during preparation, creating no directories or staging files.
 #[test]
 fn batch_over_item_budget_is_rejected_before_staging() {
     let definitions = (0..MAX_SNIPPET_TRANSFER_ITEMS + 1)

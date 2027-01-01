@@ -1,4 +1,4 @@
-//! Windows 本地 PTY 的可执行发现环境适配。
+//! Environment adaptation for executable discovery in the Windows local PTY.
 //!
 //! @author kongweiguang
 
@@ -6,9 +6,9 @@ use std::ffi::OsString;
 
 use portable_pty::CommandBuilder;
 
-/// 将应用进程实际选择的 PATH/PATHEXT 固定到 builder，避免 portable-pty 的注册表合并改变发现顺序。
+/// Pins the PATH/PATHEXT actually chosen by the application process onto the builder, preventing portable-pty's registry merge from changing the discovery order.
 ///
-/// 缺失值显式移除注册表合并结果；后续 target/startup 环境仍可按既定优先级覆盖此基线。
+/// Missing values explicitly remove registry-merge results; the target/startup environment can still override this baseline with the established precedence.
 ///
 /// @author kongweiguang
 pub(super) fn set_command_search_environment(

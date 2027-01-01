@@ -1,4 +1,4 @@
-//! SQLite 在线一致性备份，读取事务页而非复制 WAL 主文件。
+//! SQLite online consistent backup, reading transactional pages instead of copying the WAL main file.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 
 use super::error::CommandHistoryInitError;
 
-/// 通过临时 staging 文件执行在线备份并原子发布，目标已存在时拒绝覆盖。
+/// Perform an online backup through a temporary staging file with atomic publish; refuses to overwrite an existing target.
 ///
 /// @author kongweiguang
 pub(super) fn create_backup(
@@ -64,7 +64,7 @@ pub(super) fn create_backup(
     }
 }
 
-/// 将 staging 文件置于目标目录，保证 rename 与最终备份位于同一卷。
+/// Place the staging file in the target directory, ensuring the rename and final backup live on the same volume.
 fn staged_path(destination: &Path) -> Result<PathBuf, CommandHistoryInitError> {
     let name = destination
         .file_name()
@@ -73,7 +73,7 @@ fn staged_path(destination: &Path) -> Result<PathBuf, CommandHistoryInitError> {
     Ok(destination.with_file_name(format!(".{name}.pending-{}", Uuid::new_v4().simple())))
 }
 
-/// 删除失败或中止的 staging database 及 WAL sidecar，不遗留命令正文副本。
+/// Delete the failed or aborted staging database and WAL sidecar, leaving no copies of command bodies behind.
 fn remove_staging_files(staged: &Path) -> Result<(), CommandHistoryInitError> {
     let mut first_error = None;
     for path in [

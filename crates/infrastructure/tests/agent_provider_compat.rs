@@ -1,4 +1,4 @@
-//! Agent 当前 session 边界、provider 元数据和 fail-closed 契约测试。
+//! The agent is currently testing the boundaries of the session, the metadata of the provider, and the fail-closed contract.
 //!
 //! @author kongweiguang
 
@@ -29,7 +29,7 @@ struct IsolatedRoot {
 }
 
 impl IsolatedRoot {
-    /// 每个契约用例使用独立临时数据根，不接触用户配置目录。
+    /// Each contract use case uses a separate temporary data root, without accessing the user configuration directory.
     fn new() -> Self {
         let directory = tempfile::tempdir().expect("create isolated data root");
         Self {
@@ -38,7 +38,7 @@ impl IsolatedRoot {
         }
     }
 
-    /// 将冻结旧版 fixture 放到真实 session/provider 路径中供 adapter 读取。
+    /// Move the frozen versions of fixtures to the actual session/provider path, so that they can be read by the adapter.
     fn seed_legacy_session(&self, session: &str, provider: Option<&str>) {
         let session_root = self.root.join("agents").join("sessions").join(SESSION_ID);
         fs::create_dir_all(&session_root).expect("create synthetic session directory");
@@ -49,7 +49,7 @@ impl IsolatedRoot {
         }
     }
 
-    /// 返回固定兼容路径，便于断言失败后原始字节未被覆盖。
+    /// Returns a fixed compatible path, which helps ensure that the original bytes are not overwritten in case of an assertion failure.
     fn session_file(&self, name: &str) -> PathBuf {
         self.root
             .join("agents")
@@ -59,7 +59,7 @@ impl IsolatedRoot {
     }
 }
 
-/// 用当前仓储写入器建立有效 session，避免 provider 写入测试被旧格式 session 阻断。
+/// Use the current storage writer to establish a valid session, afin to avoid interruptions caused by old-style sessions during testing.
 ///
 /// @author kongweiguang
 async fn seed_current_session(root: &IsolatedRoot) {
@@ -82,12 +82,12 @@ async fn seed_current_session(root: &IsolatedRoot) {
         .expect("write current session through repository");
 }
 
-/// 将 synthetic baseline ID 转成应用端口使用的 opaque identity。
+/// Convert the synthetic baseline ID into an opaque identifier that can be used by the application’s port.
 fn session_id() -> AgentSessionId {
     AgentSessionId::parse(SESSION_ID).expect("valid synthetic session id")
 }
 
-/// 创建一个不包含 provider 私密内容的 schema 1 值，用于失败写入尝试。
+/// Create a schema with no private content related to the provider, intended for handling failed write attempts.
 fn replacement_provider() -> AgentProviderSession {
     AgentProviderSession {
         schema_version: 1,
@@ -99,7 +99,7 @@ fn replacement_provider() -> AgentProviderSession {
     }
 }
 
-/// 为当前格式写入构造完整 scope，避免测试把暂态缺省状态持久化。
+/// Write a complete scope for the current format, to avoid persisting the transient default state during testing.
 ///
 /// @author kongweiguang
 fn new_session() -> AgentSession {
@@ -124,7 +124,7 @@ fn new_session() -> AgentSession {
 }
 
 #[tokio::test]
-/// 普通 reader 拒绝旧 session 且不覆盖原文；provider 读取需在迁移后独立验收。
+/// Regular readers refuse to use old sessions, and do not overwrite the original data. The provider’s reading operations need to be verified independently after the migration process is completed.
 ///
 /// @author kongweiguang
 async fn ordinary_reader_rejects_legacy_session_without_rewriting_it() {
@@ -149,7 +149,7 @@ async fn ordinary_reader_rejects_legacy_session_without_rewriting_it() {
 }
 
 #[tokio::test]
-/// 新 session 与 provider 同批写入时共享同一个 journal，provider 与 session 身份必须相符。
+/// When the new session and provider are written in the same batch they share one journal, and the provider and session identities must match.
 ///
 /// @author kongweiguang
 async fn writes_session_and_provider_as_one_valid_pair() {
@@ -250,7 +250,7 @@ async fn writes_session_and_provider_as_one_valid_pair() {
 }
 
 #[tokio::test]
-/// 未来 schema 和损坏 provider 均可见且拒绝普通 CAS 写入，保留原始字节等待显式恢复。
+/// Both the future schema and the corrupted provider are accessible. Normal CAS writes are rejected, and the original bytes are retained for explicit recovery purposes.
 ///
 /// @author kongweiguang
 async fn future_or_malformed_provider_is_never_replaced_by_normal_write() {
@@ -304,7 +304,7 @@ async fn future_or_malformed_provider_is_never_replaced_by_normal_write() {
 }
 
 #[tokio::test]
-/// 已有合法 session 缺少 provider 文件时返回 Missing 与独立 CAS 基线。
+/// When there is a valid session, but the provider file is missing, “Missing” and independent CAS baseline values will be returned.
 ///
 /// @author kongweiguang
 async fn missing_provider_is_not_confused_with_corrupt_provider() {
@@ -322,7 +322,7 @@ async fn missing_provider_is_not_confused_with_corrupt_provider() {
 }
 
 #[tokio::test]
-/// 坏或未来 session 无法借助已知 revision 覆盖，防止通用文档写入抹掉恢复证据。
+/// The bad or future sessions cannot be overwritten using known revisions. This prevents any generic documents from being written, thereby preventing the deletion of recovery evidence.
 ///
 /// @author kongweiguang
 async fn future_session_schema_is_preserved_on_write_attempt() {

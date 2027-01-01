@@ -1,4 +1,4 @@
-//! 经真实引擎和会话交付路径验证宿主事件与终端历史用例。
+//! Verifies host events and terminal history cases through the real engine and session delivery path.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ struct UnusedFactory;
 
 #[async_trait]
 impl SessionTransportFactory for UnusedFactory {
-    /// 测试直接装入受控会话，不允许意外启动本机或远程进程。
+    /// Tests load controlled sessions directly; accidental local or remote process launches are not allowed.
     ///
     /// @author kongweiguang
     async fn open(
@@ -22,7 +22,7 @@ impl SessionTransportFactory for UnusedFactory {
     }
 }
 
-/// 交付完整的可见批次，使测试覆盖真正的解析、事件和快照发布顺序。
+/// Delivers complete visible batches so tests cover the real ordering of parsing, events, and snapshot publication.
 ///
 /// @author kongweiguang
 async fn deliver(session: &ManagedSession, bytes: &[u8]) {
@@ -43,7 +43,7 @@ async fn deliver(session: &ManagedSession, bytes: &[u8]) {
     .expect("deliver output");
 }
 
-/// OSC 52 与 OSC 9 穿过真实解析器，非法剪贴板内容不进入宿主广播。
+/// OSC 52 and OSC 9 pass through the real parser; invalid clipboard content never enters the host broadcast.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -91,7 +91,7 @@ async fn reader_forwards_validated_clipboard_and_desktop_notifications() {
     ));
 }
 
-/// 命令仅由真实 C/D 配对产生；清屏撤销未完成计时并通知视图，历史 API 读取相同 engine。
+/// Commands only arise from real C/D pairs; clearing the screen cancels unfinished timing and notifies the view, and the history API reads the same engine.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -176,7 +176,7 @@ async fn command_completion_clear_and_prompt_navigation_share_session_state() {
     ));
 }
 
-/// 广播固定 256 条且淘汰最旧数据，慢消费者能明确观察丢失而不会阻塞输出。
+/// Broadcasts are capped at 256 entries with oldest-first eviction, so slow consumers observe loss explicitly instead of blocking output.
 ///
 /// @author kongweiguang
 #[tokio::test]

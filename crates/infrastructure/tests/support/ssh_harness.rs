@@ -1,6 +1,6 @@
-//! 可供连接、命令与文件集成测试共用的隔离 russh server 和应用端口适配器。
+//! This resource provides isolated Russh servers and application port adapters that can be used for integration testing purposes, including connections, commands, and file interactions.
 //!
-//! server 私钥是 russh 上游公开测试夹具，仅用于 loopback 测试，不得作为产品凭据复用。
+//! The server private key is used in the russh upstream testing fixtures. It is intended solely for loopback tests and should not be reused as part of product credentials.
 //!
 //! @author kongweiguang
 
@@ -42,31 +42,31 @@ EAAAAgLAmXR6IlN0SdiD6o8qr+vUr0mXLbajs/m0UlegElOmoAAAANcm9iZXJ0QGJic2Rl
 dgECAw==
 -----END OPENSSH PRIVATE KEY-----";
 
-/// 控制测试服务接受认证与 channel request 的行为。
+/// The control testing service accepts authenticated requests and processes channel-related operations.
 #[derive(Clone)]
 pub struct SshServerOptions {
     pub accept_password: bool,
-    /// 接受显式无认证登录（none 方法），默认拒绝以覆盖拒绝回退路径。
+    /// Accept explicit no-authentication login (none method). By default, reject it to override the fallback path.
     pub accept_none: bool,
-    /// 接受空密码，仅用于验证 no-auth 在服务端公布 password 时的一次回退。
+    /// Accepting an empty password is only used as a fallback when the no-auth method is used to publish the password on the server side.
     pub accept_empty_password: bool,
-    /// 让空密码阶段返回 partial_success，验证客户端不再重试。
+    /// Make the empty password verification stage return `partial_success`. This ensures that the client no longer attempts retries during the verification process.
     pub empty_password_partial_success: bool,
-    /// 自定义 none 拒绝时公布给客户端的剩余认证方法；None 使用 russh 默认集合。
+    /// When the custom authentication method is not used, the remaining authentication methods available for the client will be announced. If “None” is selected, Russh’s default set of authentication methods will be used.
     pub none_rejection_methods: Option<Vec<russh::MethodKind>>,
-    /// 让 none 拒绝返回 partial_success，验证客户端立即停止回退。
+    /// Let none reject the return of partial_success, and immediately trigger a fallback when the client verifies this.
     pub none_partial_success: bool,
-    /// none 返回包含 password 的拒绝时立即取消给定 token，验证取消后不发送空密码。
+    /// None. Returns a cancel command when a refusal containing the password is received. After the verification is canceled, no empty password will be sent.
     pub cancel_after_none_password_offer: Option<CancellationToken>,
-    /// 认证响应前延迟，用于覆盖认证锁与请求的取消/超时预算。
+    /// Delay before the authentication response, used to cover the cancellation/cancelation budget of the authentication lock and the request.
     pub auth_delay: Duration,
     pub accept_public_key: bool,
     pub allow_direct_tcpip: bool,
-    /// 接受服务端 remote-forward global request，供客户端端口回执映射测试使用。
+    /// Accepted the server-side remote-forward global request. This request is used for testing the mapping of client ports to corresponding responses.
     pub accept_remote_forward: bool,
-    /// port=0 请求时服务端返回的分配端口；固定端口按 RFC 不返回端口字段。
+    /// When requesting with port=0, the server will return the allocated port number. For fixed ports, the port number is not included in the response according to RFC standards.
     pub remote_forward_assigned_port: u32,
-    /// 延迟第一次 remote-forward 回执，稳定覆盖客户端取消与 pending 路由清理。
+    /// Delay the first remote-forward receipt, ensuring stable coverage for client cancellations and pending route cleanup.
     pub remote_forward_first_request_delay: Duration,
     pub reject_pty: bool,
     pub reject_shell: bool,
@@ -75,29 +75,30 @@ pub struct SshServerOptions {
     pub sftp_setup_stdout: Vec<u8>,
     pub sftp_setup_stderr: Vec<u8>,
     pub exec_burst_chunks: usize,
-    /// PTY 回应延迟，用于在服务端已收到请求后确定性取消客户端 open。
+    /// PTY response delay is used to deterministically cancel the client's open after the server has received the request.
     pub pty_request_delay: Duration,
-    /// shell 请求已接受后立即关闭 channel，不发送 exit-status 或 exit-signal。
+    /// The channel is closed immediately after the shell accepts the request. No exit-status or exit-signal is sent.
     pub close_shell_without_exit_status: bool,
-    /// shell 请求已接受后发送真实 ExitSignal 并关闭 channel。
+    /// After the shell request is accepted, the actual ExitSignal is sent and the channel is closed.
     pub send_shell_exit_signal: bool,
-    /// 模拟只读 nonce shell probe 的应答类型；Unknown 继续使用普通 exec fixture 响应。
+    /// Represents the response type used by the simulated read-only nonce shell probe. If the value is “Unknown”, a standard exec fixture will be used for responding.
     pub shell_probe_kind: RemoteShellKind,
-    /// 模拟高延迟链路或远端 shell 启动耗时，覆盖探针超时门禁。
+    /// Simulate the time taken to start a high-latency link or remote shell, covering the probe timeout gate.
     pub shell_probe_delay: Duration,
-    /// 模拟非交互 shell 启动脚本在 marker 之前输出的 stdout 文本。
+    /// The stdout text output by the simulated non-interactive shell startup script before the marker is displayed.
     pub shell_probe_stdout_prefix: Vec<u8>,
-    /// 模拟非交互 shell 启动脚本在探针期间输出的 stderr 警告文本。
+    /// Simulate the stderr warning messages output by the non-interactive shell startup script during the probe period.
     pub shell_probe_stderr_prefix: Vec<u8>,
-    /// 发送 ExitStatus 与 EOF 后暂不主动发送 Close，验证客户端不因滞后 Close 误判超时。
+    /// After sending ExitStatus and EOF, do not immediately send Close. This ensures that the client does not misjudge the timeout due to delayed Close notifications.
     pub shell_probe_omit_close: bool,
-    /// 覆盖 server-sig-algs 与 host key 广告的算法列表；None 保留 russh 默认安全列表。
-    /// 用例借此模拟只公布 rsa-sha2-*、只保留旧 ssh-rsa 或完全不支持的 peer。
+    /// The algorithm list that covers server-sig-algs and host key advertising; None retains the
+    /// default security list of russh. Use cases simulate scenarios where only rsa-sha2-* is used,
+    /// only old ssh-rsa is retained, or peer is completely not supported.
     pub preferred_key_algorithms: Option<Vec<russh::keys::Algorithm>>,
 }
 
 impl Default for SshServerOptions {
-    /// 默认允许密码和公钥认证以及基本请求，方便测试仅覆盖单一失败分支。
+    /// By default, password and public key authentication, as well as basic requests, are allowed. This makes testing easier, as it only requires covering the branches that have failed.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -135,7 +136,7 @@ impl Default for SshServerOptions {
     }
 }
 
-/// 正在 loopback 监听的 russh server；销毁时取消 accept loop，不连接或修改用户 SSH 配置。
+/// The russh server is currently listening on the loopback interface. When it is terminated, the accept loop will be canceled, and neither connections nor modifications to the user’s SSH configuration will occur.
 pub struct SshServerFixture {
     pub address: SocketAddr,
     pub fingerprint_sha256: String,
@@ -154,8 +155,10 @@ pub struct SshServerFixture {
 }
 
 impl SshServerFixture {
-    /// 绑定动态 loopback 端口并启动真实 SSH handshake，避免单测依赖系统 sshd。
-    /// fixture 直接持有 TCP socket，避免中止外层任务时 russh 的独立 worker 仍然保持连接。
+    /// The dynamic loopback port is bound, and a real SSH handshake is initiated. This prevents
+    /// reliance on the system’s sshd for individual tests. The fixture directly manages the TCP
+    /// socket, ensuring that even when external tasks are interrupted, the independent workers
+    /// still maintain connections.
     ///
     /// @author kongweiguang
     pub async fn spawn(options: SshServerOptions) -> AppResult<Self> {
@@ -176,10 +179,10 @@ impl SshServerFixture {
         let mut config = server::Config::default();
         config.keys.push(private_key);
         config.inactivity_timeout = None;
-        // 认证应答延迟由用例的 auth_delay 精确控制，避免 russh 默认 1 秒拒绝等待掩盖预算断言。
+        // The delay in authentication responses is precisely controlled by the auth_delay of each use case, to avoid the situation where the default 1-second wait time for Russh’s rejection hides the budget assertion.
         config.auth_rejection_time = Duration::ZERO;
         config.auth_rejection_time_initial = Some(Duration::ZERO);
-        // server-sig-algs 直接来自 preferred.key；先于移动 options 设置，便于按用例模拟 OpenSSH 广告。
+        // The server-sig-algs value comes directly from preferred.key. It is set before the mobile options, making it easier to simulate OpenSSH advertisements based on use cases.
         if let Some(algorithms) = options.preferred_key_algorithms.clone() {
             config.preferred.key = Cow::Owned(algorithms);
         }
@@ -258,7 +261,7 @@ impl SshServerFixture {
         })
     }
 
-    /// 硬断所有已接受 SSH TCP task 并等待 task-drop 计数，覆盖没有 SSH Close 包的整连接 EOF。
+    /// All accepted SSH TCP tasks will be terminated abruptly, and the task-drop count will be tracked. This mechanism will cover those connections where there are no SSH Close packets transmitted at all.
     ///
     /// @author kongweiguang
     pub async fn hard_disconnect_accepted_connections(&self) -> AppResult<()> {
@@ -286,7 +289,7 @@ impl SshServerFixture {
         Ok(())
     }
 
-    /// 明确停止测试 listener 并等待 accept loop 收尾，避免并发用例留下后台端口。
+    /// Clearly stop the testing listener and wait for the acceptance loop to complete, to avoid leaving backend ports open due to concurrent use cases.
     pub async fn shutdown(mut self) {
         self.shutdown.cancel();
         if let Some(task) = self.accept_task.take() {
@@ -295,18 +298,18 @@ impl SshServerFixture {
     }
 }
 
-/// 在正常结束或硬取消时都记录 accepted socket task 的真实释放。
+/// Whether it is during normal termination or forced cancellation, the actual release of the accepted socket task is recorded.
 struct FixtureConnectionClosed(Arc<AtomicUsize>);
 
 impl Drop for FixtureConnectionClosed {
-    /// 把 task future 被 abort 的 drop 也计为 socket 已关闭，供测试等待真实回收。
+    /// The drops where the task future is aborted should also be counted as sockets that have been closed, to allow testing for actual reclaiming.
     fn drop(&mut self) {
         self.0.fetch_add(1, Ordering::Relaxed);
     }
 }
 
 impl Drop for SshServerFixture {
-    /// 测试提前失败时仍通知 loopback listener 停止接收新连接。
+    /// Even if the testing fails ahead of time, the loopback listener will still be notified to stop accepting new connections.
     fn drop(&mut self) {
         self.shutdown.cancel();
     }
@@ -326,7 +329,7 @@ struct FixtureServer {
 impl server::Server for FixtureServer {
     type Handler = FixtureHandler;
 
-    /// 每个连接使用独立 handler，但共享只读选项和命令记录器。
+    /// Each connection uses a separate handler, but shares the same read-only options and command logger.
     ///
     /// @author kongweiguang
     fn new_client(&mut self, _peer_addr: Option<SocketAddr>) -> Self::Handler {
@@ -358,8 +361,9 @@ struct FixtureHandler {
 impl server::Handler for FixtureHandler {
     type Error = russh::Error;
 
-    /// 测试用户固定为 kerminal，密码固定为 test-password，不从环境变量读取真实凭据；
-    /// 空密码仅在显式启用时接受，用来验证显式无认证的一次回退。
+    /// The test user is fixed as kerminal, and the password is fixed as test-password. Real
+    /// credentials are not read from environment variables. An empty password is only accepted when
+    /// explicitly enabled, used to verify a one-time fallback scenario with no authentication.
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         if password.is_empty() {
             self.empty_password_attempts.fetch_add(1, Ordering::Relaxed);
@@ -384,7 +388,7 @@ impl server::Handler for FixtureHandler {
         })
     }
 
-    /// 显式无认证请求可配置为直接接受、返回指定剩余方法或部分成功，用于覆盖全部回退分支。
+    /// The explicit authentication-free request can be configured to either accept directly or return a specified remaining method or partial success, thereby covering all fallback branches.
     async fn auth_none(&mut self, user: &str) -> Result<Auth, Self::Error> {
         self.auth_none_attempts.fetch_add(1, Ordering::Relaxed);
         if !self.options.auth_delay.is_zero() {
@@ -423,7 +427,7 @@ impl server::Handler for FixtureHandler {
         })
     }
 
-    /// 测试 fixture 只验证公钥认证协议流，不模拟真实服务器的 authorized_keys 策略。
+    /// The test fixture only verifies the public key authentication process, without simulating the authorized_keys policies of real servers.
     async fn auth_publickey(
         &mut self,
         _user: &str,
@@ -439,7 +443,7 @@ impl server::Handler for FixtureHandler {
         })
     }
 
-    /// 只回写动态分配端口；计数器供重试同步与动态端口递增，固定端口无需保留重复请求历史。
+    /// Only dynamically allocated ports are updated. The counter is used for retry synchronization and dynamic port incrementing. Fixed ports do not require maintaining a history of duplicate requests.
     ///
     /// @author kongweiguang
     async fn tcpip_forward(
@@ -467,7 +471,7 @@ impl server::Handler for FixtureHandler {
         Ok(true)
     }
 
-    /// 记录 SSH client 撤销的准确端口，使固定与动态 listener close 都能被验证。
+    /// It records the exact port used by the SSH client during termination, enabling verification of both static and dynamic listener closures.
     ///
     /// @author kongweiguang
     async fn cancel_tcpip_forward(
@@ -483,7 +487,7 @@ impl server::Handler for FixtureHandler {
         Ok(true)
     }
 
-    /// 接受 session channel，后续 PTY、shell、exec 与 subsystem request 单独确认。
+    /// Accept the session channel. Subsequent requests such as PTY, shell, exec, and subsystem-related requests will be confirmed separately.
     async fn channel_open_session(
         &mut self,
         _channel: russh::Channel<server::Msg>,
@@ -494,7 +498,7 @@ impl server::Handler for FixtureHandler {
         Ok(())
     }
 
-    /// 仅允许 fixture 经 SSH 跳板连接 loopback 目标，避免测试 server 变成任意 TCP 代理。
+    /// Only fixtures are allowed to connect to the loopback target via SSH proxy, thereby preventing the test server from becoming a TCP proxy.
     async fn channel_open_direct_tcpip(
         &mut self,
         channel: russh::Channel<server::Msg>,
@@ -527,7 +531,7 @@ impl server::Handler for FixtureHandler {
         Ok(())
     }
 
-    /// 按用例选择确认或拒绝 PTY，验证客户端没有把 request send 成功当成服务器接受。
+    /// Select to confirm or reject the PTY based on the use cases. Ensure that the client does not consider the successful sending of the request as an acceptance by the server.
     ///
     /// @author kongweiguang
     async fn pty_request(
@@ -553,8 +557,9 @@ impl server::Handler for FixtureHandler {
         Ok(())
     }
 
-    /// 按用例选择确认或拒绝交互 shell request。
-    /// 可选模拟远端异常关闭 PTY，确保客户端能区分真实退出与无退出消息的断线。
+    /// Select to confirm or reject the interaction shell request based on the use case. It is
+    /// optional to simulate a remote abnormal shutdown of PTY, ensuring that the client can
+    /// distinguish between a real exit and a disconnection without any exit message.
     ///
     /// @author kongweiguang
     async fn shell_request(
@@ -577,7 +582,7 @@ impl server::Handler for FixtureHandler {
         Ok(())
     }
 
-    /// 记录 exec payload；已识别的交互启动命令只确认请求并保持 channel，供客户端生命周期测试使用。
+    /// The execution payload is recorded. Only those interactive startup commands that have been identified are acknowledged, and the channel remains open for use in client lifecycle testing purposes.
     ///
     /// @author kongweiguang
     async fn exec_request(
@@ -634,7 +639,7 @@ impl server::Handler for FixtureHandler {
         Ok(())
     }
 
-    /// 记录 PTY 客户端输入，验证 exec 启动 hook 时没有把初始化脚本混入用户键盘字节。
+    /// Recorded the input from the PTY client. Verified that the exec startup hook does not incorporate any initialization scripts into the user’s keyboard input.
     async fn data(
         &mut self,
         _channel: russh::ChannelId,
@@ -648,7 +653,7 @@ impl server::Handler for FixtureHandler {
         Ok(())
     }
 
-    /// 接受或拒绝 SFTP subsystem 建立请求；fixture 不实现后续 SFTP packet 协议。
+    /// Accept or reject the request to establish an SFTP subsystem connection. The fixture does not handle any actual SFTP protocol operations.
     async fn subsystem_request(
         &mut self,
         channel: russh::ChannelId,
@@ -670,7 +675,7 @@ impl server::Handler for FixtureHandler {
     }
 }
 
-/// 只让四种已知交互启动入口保活；fixture 不执行脚本，普通有限 exec 与 nonce 探测仍正常退出。
+/// Only four known mechanisms for triggering interactions are allowed to remain active. Fixtures do not execute any scripts. Regular exec operations and nonce detection still work as expected.
 ///
 /// @author kongweiguang
 fn is_interactive_shell_startup(command: &[u8]) -> bool {
@@ -687,7 +692,7 @@ fn is_interactive_shell_startup(command: &[u8]) -> bool {
     })
 }
 
-/// 仅从测试命令中的随机 nonce marker 回显配置 shell，不执行探测脚本文本。
+/// Only the shell interface is accessed through the random nonce marker in the test commands. No detection scripts are executed.
 fn shell_probe_marker(command: &[u8], kind: RemoteShellKind) -> Option<Vec<u8>> {
     let prefix: &[u8] = match kind {
         RemoteShellKind::Bash => b"KERM_BASH_",
@@ -708,13 +713,13 @@ fn shell_probe_marker(command: &[u8], kind: RemoteShellKind) -> Option<Vec<u8>> 
     Some(suffix[..length].to_vec())
 }
 
-/// 让集成测试替换 profile，而不接触具体的配置文件或用户目录。
+/// Let integration testing replace the use of profile files, without having to touch any specific configuration files or user directories.
 pub struct StaticHostRepository {
     profile: HostConnectionProfile,
 }
 
 impl StaticHostRepository {
-    /// 保存单个测试 profile，保证每项调用都按显式 HostId 绑定。
+    /// Save each test profile separately, ensuring that each invocation is associated with a explicit HostId.
     pub fn new(profile: HostConnectionProfile) -> Self {
         Self { profile }
     }
@@ -722,7 +727,7 @@ impl StaticHostRepository {
 
 #[async_trait]
 impl HostConnectionRepository for StaticHostRepository {
-    /// 只返回预先提供的 profile，错误 ID 不会隐式回退到测试目标。
+    /// Only the pre-provided profile is returned, and the error ID will not be implicitly fallback to the test target.
     async fn load(&self, host_id: &HostId) -> AppResult<HostConnectionProfile> {
         if &self.profile.host_id == host_id {
             Ok(self.profile.clone())
@@ -737,7 +742,7 @@ enum TestSecret {
     PrivateKey(Vec<u8>),
 }
 
-/// 隔离凭据解析器，记录调用次数以验证能力门禁；host key 自动信任后认证阶段才解析凭据。
+/// Isolate the credential parser and record the number of calls to verify its functionality. The authentication phase will only occur after the host key is automatically trusted.
 #[derive(Default)]
 pub struct TestCredentialResolver {
     secrets: StdMutex<HashMap<String, TestSecret>>,
@@ -745,7 +750,7 @@ pub struct TestCredentialResolver {
 }
 
 impl TestCredentialResolver {
-    /// 加入测试密码；秘密仅保存在测试进程内，不输出 Debug 或写入配置文件。
+    /// Enter the test password. This password is kept confidential and used only within the test process. It will not be displayed or written into any configuration files.
     pub fn insert_password(&self, reference: &str, password: &str) {
         self.secrets
             .lock()
@@ -756,7 +761,7 @@ impl TestCredentialResolver {
             );
     }
 
-    /// 加入测试私钥字节，用于验证运行态 key auth path。
+    /// Add the test private key bytes, used to verify the running state of the key authentication path.
     pub fn insert_private_key(&self, reference: &str, key: &[u8]) {
         self.secrets
             .lock()
@@ -767,7 +772,7 @@ impl TestCredentialResolver {
 
 #[async_trait]
 impl CredentialResolver for TestCredentialResolver {
-    /// 取消时不返回秘密，且由 Zeroizing 包装所有测试凭据副本。
+    /// When canceling, the secrets will not be returned. All test credentials will be packaged and destroyed by Zeroizing.
     async fn resolve(
         &self,
         reference: &kerminal_domain::connections::CredentialRef,
@@ -793,14 +798,14 @@ impl CredentialResolver for TestCredentialResolver {
     }
 }
 
-/// 按 endpoint 隔离 known_hosts 状态，覆盖 unknown/known/changed 三种路径。
+/// Isolates the known_hosts status based on endpoints, covering all three paths: unknown, known, and changed.
 #[derive(Default)]
 pub struct TestKnownHostsRepository {
     entries: StdMutex<HashMap<String, (String, String)>>,
 }
 
 impl TestKnownHostsRepository {
-    /// 在测试开始前注入已记录指纹，用于普通连接和变化检测用例。
+    /// Before the test starts, inject the recorded fingerprint to handle normal connections and change detection use cases.
     pub fn trust_fingerprint(&self, endpoint: &HostEndpoint, algorithm: &str, fingerprint: &str) {
         self.entries
             .lock()
@@ -814,7 +819,7 @@ impl TestKnownHostsRepository {
 
 #[async_trait]
 impl KnownHostsRepository for TestKnownHostsRepository {
-    /// unknown/changed 指纹在显式写入前返回各自状态，供连接层验证自动 upsert。
+    /// For fingerprints that are unknown or have been changed, their respective states are returned before being explicitly written to the database. This information is used by the connection layer for automatic upsert operations.
     async fn inspect(
         &self,
         endpoint: &HostEndpoint,
@@ -833,14 +838,14 @@ impl KnownHostsRepository for TestKnownHostsRepository {
         })
     }
 
-    /// 将应用层自动记录的指纹写入当前测试实例。
+    /// Write the automatically recorded fingerprints from the application layer into the current test instance.
     async fn record(&self, endpoint: &HostEndpoint, identity: &HostKeyIdentity) -> AppResult<()> {
         self.trust_fingerprint(endpoint, &identity.algorithm, &identity.fingerprint_sha256);
         Ok(())
     }
 }
 
-/// 创建 SSH service 时显式注入 profile、凭据和可信主机仓储。
+/// When creating an SSH service, profiles, credentials, and trusted host repositories are explicitly injected into the configuration.
 pub fn connection_service(
     profile: HostConnectionProfile,
     credentials: Arc<dyn CredentialResolver>,
@@ -857,12 +862,12 @@ pub fn connection_service(
     )
 }
 
-/// 返回仅用于本进程 loopback 测试的上游 fixture 私钥副本。
+/// This parameter returns a copy of the private key used for the upstream fixtures, which are necessary for the loopback tests within this process.
 pub fn test_client_private_key() -> Vec<u8> {
     TEST_SERVER_KEY.as_bytes().to_vec()
 }
 
-/// 用稳定 endpoint 元组隔离 known_hosts 项，不依赖系统 HOME 或 ssh config。
+/// Using stable endpoint tuples to isolate the known_hosts entries, without relying on the system’s HOME environment or SSH configuration settings.
 fn endpoint_key(endpoint: &HostEndpoint) -> String {
     format!("{}:{}:{}", endpoint.host, endpoint.port, endpoint.username)
 }

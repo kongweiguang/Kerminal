@@ -1,4 +1,4 @@
-//! 用真实 SessionManager 验证旧 transport 退役失败后的所有权、状态与重试顺序。
+//! Used the real SessionManager to verify ownership, status, and retry sequence after the old transport was retired.
 //!
 //! @author kongweiguang
 
@@ -65,7 +65,7 @@ struct RetirementControl {
 }
 
 impl RetirementControl {
-    /// 每个 transport 独立持有调用计数与 reader 对端，使重试不能被新 control 的成功掩盖。
+    /// Each transport maintains its own call count and counter for the reader side. This ensures that retries cannot be obscured by the success of new attempts from the new controller.
     ///
     /// @author kongweiguang
     fn new(behavior: RetirementBehavior, peer: Option<DuplexStream>) -> Self {
@@ -81,7 +81,7 @@ impl RetirementControl {
         }
     }
 
-    /// 仅给 abort barrier 测试的首代 control 安装可控 close 门，稳定制造 Starting 窗口。
+    /// Only the first-generation controls that are tested under the abort barrier mechanism are equipped with controllable closing doors. This ensures the stability of the Starting window during manufacturing processes.
     ///
     /// @author kongweiguang
     fn with_close_barrier(
@@ -105,12 +105,12 @@ impl RetirementControl {
 
 #[async_trait]
 impl SessionTransportControl for RetirementControl {
-    /// 不引入实际 PTY 几何，把断言集中在 manager 的资源发布和退役顺序。
+    /// Without introducing any actual PTY geometry, the assertion is focused on the order in which resources are released and retired by the manager.
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 故意让旧资源失败一次；只有成功 ACK 才关闭 reader 对端，供同一 owner 再次收尾。
+    /// Intentionally causing an old resource to fail once; only after a successful ACK will the reader side be closed, allowing the same owner to perform the cleanup again.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -142,7 +142,7 @@ impl SessionTransportControl for RetirementControl {
         Ok(())
     }
 
-    /// 固定普通未知、悬挂与 typed disconnect 结果，避免测试依赖外部 shell 或网络时序。
+    /// Fixed the results related to “normal unknown cases”, “hanging situations”, and “typed disconnect”. This ensures that tests do not rely on external shells or network operations.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -187,7 +187,7 @@ impl SessionTransportControl for RetirementControl {
 struct FailedReader;
 
 impl AsyncRead for FailedReader {
-    /// 让初始 session 真实经过 reader failure 进入 Failed，避免 EOF 预先替测试关闭 writer。
+    /// Ensure that the initial session actually experiences a failure due to reader issues, thereby entering the “Failed” state. This prevents the writer from being shut down prematurely due to EOF.
     fn poll_read(
         self: Pin<&mut Self>,
         _cx: &mut Context<'_>,
@@ -203,7 +203,7 @@ struct RemoteCloseReader {
 }
 
 impl AsyncRead for RemoteCloseReader {
-    /// 仅在同一 reader 真实观察到 EOF 时公布 channel end，模拟 SSH adapter 的精确 proof 归属。
+    /// The channel end is only announced when observed by the same reader as having reached the EOF. This serves as a precise proof of the functionality of the SSH adapter.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -233,7 +233,7 @@ struct RetirementWriter {
 }
 
 impl AsyncWrite for RetirementWriter {
-    /// 写入本身不制造失败，确保被测错误只来自重连前的 writer 退役阶段。
+    /// The write operation itself does not cause failures. It is ensured that any errors detected are only due to the writer’s decommissioning phase before reconnection.
     ///
     /// @author kongweiguang
     fn poll_write(
@@ -246,12 +246,12 @@ impl AsyncWrite for RetirementWriter {
         Poll::Ready(Ok(bytes.len()))
     }
 
-    /// 测试 writer 不缓存输出，不为 flush 添加与退役无关的调度因素。
+    /// The testing writer does not cache the output, and does not consider any scheduling factors related to flushing or decommissioning processes.
     fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Poll::Ready(Ok(()))
     }
 
-    /// 仅带 reader 的 channel-end proof 时跳过不可达 shutdown；无 proof 仍注入故障并保留 owner。
+    /// When only the “reader” component is included in the channel-end proof, unreachable shutdowns are skipped. Without any proof, failures will still be triggered, and the “owner” of the channel will remain intact.
     ///
     /// @author kongweiguang
     fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -293,7 +293,7 @@ struct RetirementFactory {
 }
 
 impl RetirementFactory {
-    /// 只给第一代 transport 安装故障，后续代保持 reader 打开直到 manager 显式关闭。
+    /// Only the first generation of transports will be affected by this issue. Subsequent generations will continue to have readers enabled until they are explicitly turned off by the manager.
     ///
     /// @author kongweiguang
     fn new(behavior: RetirementBehavior) -> Self {
@@ -333,7 +333,7 @@ impl RetirementFactory {
 
 #[async_trait]
 impl SessionTransportFactory for RetirementFactory {
-    /// 每次实际 open 都计数，使旧资源未 ACK 时误建替代 transport 可以直接被断言发现。
+    /// Each actual open operation is counted, allowing for the detection of alternative transports that were created without proper acknowledgment.
     ///
     /// @author kongweiguang
     async fn open(
@@ -424,7 +424,7 @@ impl SessionTransportFactory for RetirementFactory {
     }
 }
 
-/// 通过公开 SessionService 观察实际 Failed 状态，不直接改写 manager 私有生命周期。
+/// By observing the actual failed states through the public SessionService interface, we avoid directly modifying the private lifecycle of the manager.
 async fn create_failed_session(manager: &SessionManager) -> SessionInfo {
     let created = manager
         .create(CreateSessionRequest {
@@ -461,7 +461,7 @@ async fn create_failed_session(manager: &SessionManager) -> SessionInfo {
     .expect("reader failure reaches the public session lifecycle")
 }
 
-/// 建立 reader 保持存活的会话，验证重启入口接受 Running 并等待原 transport 关闭。
+/// Establish a session for the reader to remain active, verify that the restart entry accepts Running, and wait for the original transport to close.
 ///
 /// @author kongweiguang
 async fn create_running_session(manager: &SessionManager) -> SessionInfo {
@@ -483,7 +483,7 @@ async fn create_running_session(manager: &SessionManager) -> SessionInfo {
         .expect("initial running transport opens")
 }
 
-/// 等待指定 lifecycle 的公开快照，避免测试依赖 reader 任务调度或私有状态写入时点。
+/// Wait for the public snapshot of the specified lifecycle to be available, to avoid testing dependencies on reader task scheduling or private state write operations.
 ///
 /// @author kongweiguang
 async fn wait_for_session_lifecycle(
@@ -509,7 +509,7 @@ async fn wait_for_session_lifecycle(
     .expect("session reaches the requested lifecycle")
 }
 
-/// 对故障前后都查询真实 registry 和 generation；先完成测试资源清理，再断言失败及重试结果。
+/// Query the actual registry and generation before and after the failure. First, complete the cleanup of test resources, then assert the failure and record the retry results.
 async fn assert_retirement_failure_keeps_owner(behavior: RetirementBehavior) {
     let factory = Arc::new(RetirementFactory::new(behavior));
     let manager = SessionManager::new(
@@ -661,25 +661,25 @@ async fn assert_retirement_failure_keeps_owner(behavior: RetirementBehavior) {
     );
 }
 
-/// close 的失败与退出码未知不同，不能覆盖旧 control 或提前创建新 transport。
+/// The failure of “close” is different from the exit code being unknown. It’s not possible to overwrite the existing control or create a new transport in advance.
 #[tokio::test(flavor = "current_thread")]
 async fn reconnect_close_failure_keeps_original_transport_for_retry() {
     assert_retirement_failure_keeps_owner(RetirementBehavior::CloseFailsOnce).await;
 }
 
-/// 非 typed disconnect 的退出错误仍可能代表 worker 未收尾，必须保留原 owner 重试。
+/// Even if the exit error is not due to a typed disconnect, it still may indicate that the worker has not completed its tasks. In such cases, the original owner must be allowed to try again.
 #[tokio::test(flavor = "current_thread")]
 async fn reconnect_non_disconnect_wait_failure_keeps_original_transport_for_retry() {
     assert_retirement_failure_keeps_owner(RetirementBehavior::WaitFailsOnce).await;
 }
 
-/// 同一绝对退役预算到期时返回失败，后续重试再给同一旧 control 新的明确预算。
+/// Attempts to return to the same old control with a new, explicit budget have also failed when the expiration date of the same absolute retirement budget arrives. Further attempts will be made to do so in the future.
 #[tokio::test(flavor = "current_thread")]
 async fn reconnect_exit_wait_timeout_keeps_original_transport_for_retry() {
     assert_retirement_failure_keeps_owner(RetirementBehavior::WaitTimesOutOnce).await;
 }
 
-/// writer 退役失败也必须离开 Starting，确保显式重试无需先删除整条 session。
+/// The writer fails to retire and must therefore exit the session. It’s important to ensure that explicit retries are possible without having to delete the entire session first.
 #[tokio::test(flavor = "current_thread")]
 async fn reconnect_writer_shutdown_failure_returns_failed_and_can_retry() {
     assert_retirement_failure_keeps_owner(RetirementBehavior::WriterShutdownFailsOnce).await;
@@ -844,7 +844,7 @@ async fn close_typed_disconnect_skips_persistent_broken_pipe_and_reaps_owner() {
     assert!(manager.list(Default::default()).await.unwrap().is_empty());
 }
 
-/// 未获 typed disconnect 的普通持久 writer 错误仍拒绝重连并保留同一 owner，修复后可正常清理。
+/// The regular persistent writer error that does not receive a typed disconnect still refuses to reconnect and retains the same owner. This issue can be fixed to allow for proper cleanup.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -886,7 +886,7 @@ async fn reconnect_persistent_generic_writer_error_without_disconnect_proof_keep
     assert!(manager.list(Default::default()).await.unwrap().is_empty());
 }
 
-/// 已 ACK 的关闭允许 typed disconnect 缺少退出码，保留既有 SSH 原位恢复语义。
+/// For the closed connections that have been acknowledged via ACK, a exit code is missing. This approach preserves the original SSH protocol’s semantics regarding recovery from such situations.
 #[tokio::test(flavor = "current_thread")]
 async fn reconnect_typed_disconnect_requires_close_ack_before_replacement() {
     let factory = Arc::new(RetirementFactory::new(RetirementBehavior::TypedDisconnect));
@@ -924,7 +924,7 @@ async fn reconnect_typed_disconnect_requires_close_ack_before_replacement() {
     cleanup.expect("replacement transport closes cleanly");
 }
 
-/// 重启运行中的 SSH session 时保留 session、owner 与 target，且只在旧 control ACK 后推进 generation。
+/// When restarting an existing SSH session, it is necessary to retain the session information, owner, and target. Additionally, the process should only proceed after the previous control acknowledgment has been received.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -984,13 +984,13 @@ async fn restart_running_session_preserves_identity_and_advances_generation() {
         context_before.session_generation.wrapping_add(1)
     );
     assert_eq!(factory.old_control.close_calls.load(Ordering::Acquire), 1);
-    // 初代会话发布时 exit observer 已等待一次，restart close ACK 后还会显式等待一次。
+    // When the first session is released, the exit observer has already waited once. After the restart and close of ACK, it will still wait explicitly once more.
     assert_eq!(factory.old_control.wait_calls.load(Ordering::Acquire), 2);
     assert_eq!(factory.opens.load(Ordering::Acquire), 2);
     cleanup.expect("replacement transport closes cleanly");
 }
 
-/// 旧 transport 未确认关闭时不创建替代资源；失败保留同一会话 owner 并允许显式重试。
+/// When the old transport is not confirmed to be closed, no alternative resources are created. If there is a failure, the same session owner remains retained, and explicit retries are allowed.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -1058,13 +1058,13 @@ async fn restart_close_failure_retains_original_owner_until_retry_ack() {
         context_before.session_generation.wrapping_add(1)
     );
     assert_eq!(factory.old_control.close_calls.load(Ordering::Acquire), 2);
-    // 创建 observer 的等待计数包含在内；失败 close 不会执行 restart 的第二次等待，retry 才会。
+    // The waiting duration required to create the observer is also included in this calculation. If the attempt to close fails, no second waiting period will be performed; instead, a retry will be attempted instead.
     assert_eq!(factory.old_control.wait_calls.load(Ordering::Acquire), 2);
     assert_eq!(factory.opens.load(Ordering::Acquire), 2);
     cleanup.expect("replacement transport closes cleanly");
 }
 
-/// 固定旧 transport 的收尾窗口，核对重连中同一终端的绘制如何等待，以及取消后历史是否重新可读。
+/// Clean up the cleanup of the old transport, check how the rendering on the same terminal behaves during reconnection, and ensure that the history can be read again after cancellation.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -1221,8 +1221,9 @@ async fn aborted_restart_finishes_retirement_without_losing_cleanup_owner() {
     );
 }
 
-/// 自动重连在退避睡眠期间应持续向订阅方暴露 `active=true` 与脱敏失败原因，且可通过
-/// `cancel_auto_reconnect` 立即取消而不触发下一次建连。
+/// The automatic reconnection should continue to expose the reason for `active=true` and masking
+/// failure to the subscriber during the sleep period. It can be canceled immediately via
+/// `cancel_auto_reconnect`, without triggering another connection attempt.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]

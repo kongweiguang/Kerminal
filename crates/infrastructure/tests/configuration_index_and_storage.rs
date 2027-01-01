@@ -1,4 +1,4 @@
-//! 写穿内存配置索引、外部变更选择性失效与存储锁条件唤醒回归测试。
+//! Write regression tests for memory configuration indexes, selective invalidation due to external changes, and storage lock condition awakenings.
 //!
 //! @author kongweiguang
 
@@ -18,7 +18,7 @@ use kerminal_infrastructure::connections::management::HostConfigurationRepositor
 use kerminal_infrastructure::storage::StorageCoordinator;
 use tempfile::tempdir;
 
-/// 验证写穿内存索引在保存/删除/分组/profile/settings 后立即一致，不返回陈旧快照。
+/// Verify that the write-through memory index remains consistent immediately after saving/deleting/grouping/profile/settings operations, and no outdated snapshots are returned.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -27,7 +27,7 @@ async fn configuration_index_stays_consistent_across_write_through_mutations() {
     let store = ConfigurationStore::initialize(root.path()).expect("初始化配置仓储");
     let repo = HostConfigurationRepository::new(store.clone());
 
-    // 预热全部索引槽位。
+    // Preheat all index slots.
     assert!(repo.list_hosts().await.expect("初始远程列表").is_empty());
     assert!(
         repo.list_catalog()
@@ -59,7 +59,7 @@ async fn configuration_index_stays_consistent_across_write_through_mutations() {
             .is_none()
     );
 
-    // 1. 分组保存应立即失效分组缓存并立即可读。
+    // 1. The group-based storage mechanism should be disabled immediately, and the group cache should become available for reading right away.
     let groups = repo
         .save_group(
             HostGroupDraft {
@@ -77,7 +77,7 @@ async fn configuration_index_stays_consistent_across_write_through_mutations() {
         "Group A"
     );
 
-    // 2. 主机保存与删除应写穿失效主机目录索引。
+    // 2. When saving or deleting hosts, it is necessary to update the index of the host directory to ensure its validity.
     let host_id = HostId::parse("idx-host-1").expect("合法主机 ID");
     let saved_host = repo
         .save_host(
@@ -142,7 +142,7 @@ async fn configuration_index_stays_consistent_across_write_through_mutations() {
         .expect("删除主机");
     assert!(repo.list_hosts().await.expect("删除后主机列表").is_empty());
 
-    // 3. Profile 保存与删除应写穿失效 profile 索引。
+    // 3. The save and deletion of profiles should be done by setting the expiration date for the corresponding profile index.
     let saved_profile = store
         .save_profile(
             ProfileDraft {
@@ -181,7 +181,7 @@ async fn configuration_index_stays_consistent_across_write_through_mutations() {
             .is_empty()
     );
 
-    // 4. Settings 保存应写穿更新内存索引并保持 CAS revision 准确。
+    // 4. When saving settings, it is necessary to update the memory index and ensure that the CAS revision is accurate.
     let loaded = store.load_settings().await.expect("读取默认设置");
     let mut next = loaded.settings;
     next.auto_check_updates = false;
@@ -193,7 +193,7 @@ async fn configuration_index_stays_consistent_across_write_through_mutations() {
     assert_eq!(reloaded.revision, saved.revision);
     assert!(!reloaded.settings.auto_check_updates);
 
-    // 5. 陈旧 revision CAS 必须被 VersionedTomlStore 拒绝，且不覆盖最新设置。
+    // 5. The outdated revision CAS must be rejected by VersionedTomlStore, and no changes should be applied to it.
     let stale_err = store
         .save_settings(reloaded.settings.clone(), None)
         .await
@@ -204,7 +204,7 @@ async fn configuration_index_stays_consistent_across_write_through_mutations() {
     );
 }
 
-/// 验证活跃 `ConfigurationChangeWatcher` 下外部编辑可通过选择性失效同步到内存索引。
+/// Verified that external edits under `ConfigurationChangeWatcher` can be selectively disabled and synchronized to the memory index.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -218,7 +218,7 @@ async fn configuration_index_refreshes_on_external_watcher_invalidation() {
 
     assert!(repo.list_hosts().await.expect("预热空列表").is_empty());
 
-    // 绕过仓储直接外部写入主机文件，再经 refresh_external_changes 触发精准失效。
+    // Bypass the storage layer and directly write data to the host file. Then, use refresh_external_changes to trigger precise invalidation of the data.
     let host_source = "schema_version = 3\n\
                        protocol = \"ssh\"\n\
                        id = \"ext-host\"\n\
@@ -231,7 +231,7 @@ async fn configuration_index_refreshes_on_external_watcher_invalidation() {
                        created_at = \"1\"\n\
                        updated_at = \"1\"\n";
     fs::write(hosts_dir.join("ext-host.toml"), host_source).expect("写入外部主机");
-    // 失效前（尚未收到 watcher 通知）保持零扫盘缓存。
+    // Before becoming invalid (before receiving any notifications from the watcher), the zero-level scanning cache remains intact.
     assert!(repo.list_hosts().await.expect("失效前缓存").is_empty());
 
     store
@@ -241,7 +241,7 @@ async fn configuration_index_refreshes_on_external_watcher_invalidation() {
     assert_eq!(refreshed.len(), 1);
     assert_eq!(refreshed[0].id.as_str(), "ext-host");
 
-    // 活跃 watcher 防抖窗口内直接损坏 settings.toml，也必须立即被 EntryStamp 拦截并拒绝返回旧值。
+    // Corrupting settings.toml directly within the active watcher debounce window must still be intercepted immediately by EntryStamp and refuse to return stale values.
     let initial_settings = store.load_settings().await.expect("读取初始设置");
     let saved_settings = store
         .save_settings(initial_settings.settings, initial_settings.revision)
@@ -261,7 +261,7 @@ async fn configuration_index_refreshes_on_external_watcher_invalidation() {
         .expect("关闭 watcher");
 }
 
-/// 验证同一进程内不同 `StorageCoordinator` 实例竞争时，释放锁后能经条件变量快速唤醒而非盲睡 10ms。
+/// Verifies that when different `StorageCoordinator` instances in the same process contend, releasing the lock wakes waiters quickly via the condition variable instead of blindly sleeping 10ms.
 ///
 /// @author kongweiguang
 #[test]
@@ -271,7 +271,7 @@ fn storage_coordinator_wakes_in_process_waiter_via_condvar() {
     let coord_b = StorageCoordinator::new(root.path());
     let (locked_tx, locked_rx) = std::sync::mpsc::channel();
     let releaser = thread::spawn(move || {
-        // StorageLock 为 !Send，直接在持有线程内获取并释放。
+        // For StorageLock, it is denoted as “!Send”. The object can be acquired and released directly within the thread that holds it.
         let guard = coord_a.lock().expect("先取得锁");
         locked_tx.send(()).expect("通知主线程已持锁");
         thread::sleep(Duration::from_millis(25));

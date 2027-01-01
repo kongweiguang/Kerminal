@@ -1,4 +1,4 @@
-//! 覆盖取消后的 transport 所有权与容量释放契约。
+//! Cancel the contract that covers the ownership of the transported goods and the release of capacity after cancellation.
 //!
 //! @author kongweiguang
 
@@ -31,14 +31,14 @@ struct TestControl {
 
 #[async_trait]
 impl SessionTransportControl for TestControl {
-    /// 记录 manager 释放迟到 transport 的次数；测试控制没有独立 child 资源。
+    /// Record the number of times the manager attempts to release delayed transports. It is tested that there are no independent child resources involved in this process.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 让回归测试能证明取消后 manager 仍调用 transport 清理入口。
+    /// Ensure that regression tests can prove that the manager still calls the transport cleanup entry after cancellation.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -51,7 +51,7 @@ impl SessionTransportControl for TestControl {
         Ok(())
     }
 
-    /// 测试 transport 在 close 后立即报告 child/channel 退出。
+    /// The test indicates that the transport reports the exit of child/channels immediately after they are closed.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -72,7 +72,7 @@ struct DelayedFactory {
 
 #[async_trait]
 impl SessionTransportFactory for DelayedFactory {
-    /// 故意忽略取消直到测试释放 gate，验证 manager 不会 drop 正在创建 transport 的 future。
+    /// Intentionally ignore the cancel command until the test release gate is reached, to ensure that the manager does not drop the future that is currently creating the transport.
     ///
     /// @author kongweiguang
     async fn open(
@@ -107,7 +107,7 @@ struct RejectFactory;
 
 #[async_trait]
 impl SessionTransportFactory for RejectFactory {
-    /// 该 factory 只用于证明 per-call factory 覆盖 manager 默认路由。
+    /// This factory is only used to ensure that the per-call factory covers the manager’s default routes.
     ///
     /// @author kongweiguang
     async fn open(
@@ -126,7 +126,7 @@ struct FailOnceOpenCleanupOwner {
 
 #[async_trait]
 impl SessionOpenCleanupOwner for FailOnceOpenCleanupOwner {
-    /// 保留未交付 open 资源的清理失败一次，再允许下一轮释放，以固定容量 permit 重试契约。
+    /// If the cleanup of the undelivered open resources fails once, then allow another round of release, and retry the contract with a fixed capacity permit.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -146,7 +146,7 @@ struct SuccessfulOpenCleanupOwner {
 
 #[async_trait]
 impl SessionOpenCleanupOwner for SuccessfulOpenCleanupOwner {
-    /// 记录未交付资源的一次成功回收，让回归用例只验证清理完成后的 ID 重试语义。
+    /// Record a successful reclaim of undelivered resources, so that the regression use case can only verify the retry semantics after the cleanup is completed.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
@@ -163,7 +163,7 @@ struct FailOnceThenOpenFactory {
 
 #[async_trait]
 impl SessionTransportFactory for FailOnceThenOpenFactory {
-    /// 首次失败并成功回收未交付资源，第二次打开成功，以证明未发布 ID 可在清理完成后重试。
+    /// Failed the first time but was able to reclaim the undelivered resources successfully. The second attempt also succeeded, proving that attempts with unpublished IDs can be retried after the cleanup is completed.
     ///
     /// @author kongweiguang
     async fn open(
@@ -198,7 +198,7 @@ struct FailedOpenFactory {
 
 #[async_trait]
 impl SessionTransportFactory for FailedOpenFactory {
-    /// 返回显式 cleanup owner，验证 Manager 在失败时保留资源与容量 slot。
+    /// Return the explicit cleanup owner, ensuring that the Manager retains control over resources and capacity slots in case of failures.
     ///
     /// @author kongweiguang
     async fn open(
@@ -215,7 +215,7 @@ impl SessionTransportFactory for FailedOpenFactory {
     }
 }
 
-/// published-ID tombstone 覆盖普通自动 ID 与显式 ID，并在关闭后仍阻止旧 binding ABA。
+/// The “published-ID tombstone” mechanism covers both standard automatic IDs and explicit IDs. It also continues to prevent the use of old binding ABA mechanisms even after these settings are disabled.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -300,7 +300,7 @@ async fn published_id_conflicts_while_live_and_after_close_before_provider_open(
         .expect("finish manager shutdown");
 }
 
-/// 未发布创建失败且 provider owner 已成功回收时，原 ID reservation 随失败任务释放。
+/// When the creation fails and the provider owner has already reclaimed the resource, the original ID reservation will be released along with the failed task.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -368,7 +368,7 @@ async fn failed_open_with_completed_cleanup_can_retry_same_id() {
         .expect("finish manager shutdown");
 }
 
-/// 并发指定相同 ID 时，只有先登记 reservation 的 manager task 会触达 provider。
+/// When multiple reservations are specified with the same ID, only the manager task that first registers the reservation will be processed by the provider.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -440,7 +440,7 @@ async fn concurrent_preallocated_id_opens_provider_once() {
         .expect("finish manager shutdown");
 }
 
-/// 在 create 成功结果已入队但 caller 尚未确认时 drop caller，要求 manager 关闭无人认领的 session。
+/// When the creation is successful, the result is added to the queue, but the caller has not yet confirmed it. In this case, the caller should be removed from the queue. It is required that the manager closes any unclaimed sessions.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -527,7 +527,7 @@ async fn queued_create_result_drop_is_closed_by_manager_owner() {
     );
 }
 
-/// 新 create 先重试待清理 owner；成功回收后释放 max_sessions=1 slot 并启动新 PTY。
+/// Reclaim the owner who was previously created and is now waiting to be cleaned up. After successful reclaim, the max_sessions=1 slot will be released, and a new PTY will be started.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -573,7 +573,7 @@ async fn next_create_retries_pending_open_cleanup_before_acquiring_capacity() {
     assert_eq!(cleanup_calls.load(Ordering::Acquire), 1);
 
     let control = Arc::new(TestControl {
-        // 本用例只验证待清理 open owner 的容量恢复；避免复用其它用例的首次 close 故障注入。
+        // This use case only verifies the capacity recovery of the open owner to be cleaned up, to avoid injecting first-time close failures from other use cases.
         close_calls: Arc::new(AtomicUsize::new(1)),
         first_close: Notify::new(),
     });
@@ -606,7 +606,7 @@ async fn next_create_retries_pending_open_cleanup_before_acquiring_capacity() {
         .expect("finish manager shutdown");
 }
 
-/// factory 忽略取消并在稍后返回带 owner 的错误时，Manager 仍保留并在 shutdown 重试 owner。
+/// Ignore the cancel operation and retain the error message with the owner when it is returned later. The Manager will still keep this information and retry to recover the owner after shutdown.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "current_thread")]
@@ -738,7 +738,7 @@ struct LateFailedOpenFactory {
 
 #[async_trait]
 impl SessionTransportFactory for LateFailedOpenFactory {
-    /// 故意忽略取消直至测试释放 channel，证明 manager-owned open task 不会被提前丢弃。
+    /// Intentionally ignore the cancel command until the test releases the channel, ensuring that manager-owned open tasks will not be discarded prematurely.
     ///
     /// @author kongweiguang
     async fn open(

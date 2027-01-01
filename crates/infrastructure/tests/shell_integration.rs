@@ -1,4 +1,4 @@
-//! shell startup plan 与远端 bootstrap 的公开契约测试。
+//! Testing the public contract between the shell startup plan and remote bootstrap.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_infrastructure::shell_integration::{
     ShellIntegrationBootstrapStatus, ShellIntegrationUnavailableReason, prepare_local_shell,
 };
 
-/// 构造最小本地启动目标，让测试直接表达指定程序和原始 argv。
+/// Construct a minimal local execution environment, allowing the test to directly execute the specified program with the original argv.
 fn target(program: &str, args: &[&str]) -> LocalSessionTarget {
     LocalSessionTarget {
         program: OsString::from(program),
@@ -19,7 +19,7 @@ fn target(program: &str, args: &[&str]) -> LocalSessionTarget {
     }
 }
 
-/// Bash 只在可维护交互启动语义时添加 hook，并保留调用者参数。
+/// Bash only adds hooks during maintainable and interactive startup processes, while retaining the parameters passed by the caller.
 #[test]
 fn local_bash_plan_keeps_arguments_and_owns_temporary_files() {
     let plan = prepare_local_shell(&target("bash", &["-i"])).expect("prepare bash startup");
@@ -35,7 +35,7 @@ fn local_bash_plan_keeps_arguments_and_owns_temporary_files() {
     assert!(plan.args.iter().any(|argument| argument == "-i"));
 }
 
-/// 命令模式不得被包成持续会话，原始 argv 继续交给普通 shell 启动。
+/// The command mode should not be encapsulated into a continuous session. The original argv will continue to be passed to the regular shell for execution.
 #[test]
 fn command_mode_is_preserved_without_managed_integration() {
     let request = target("bash", &["-lc", "pwd"]);
@@ -54,7 +54,7 @@ fn command_mode_is_preserved_without_managed_integration() {
     assert_eq!(plan.dialect, RemoteShellDialect::Unknown);
 }
 
-/// `-NoProfile` 只跳过用户配置，仍允许在交互 shell 中追加本应用的临时 bootstrap。
+/// `-NoProfile` only skips the configurations set by the user. However, it still allows adding temporary bootstrap files for this application in the interactive shell.
 ///
 /// @author kongweiguang
 #[test]
@@ -79,7 +79,7 @@ fn local_powershell_noprofile_keeps_managed_bootstrap() {
     );
 }
 
-/// `-NoProfile` 不会把脚本、显式命令或非交互模式变成交互 shell。
+/// `-NoProfile` will not convert scripts, explicit commands, or non-interactive modes into interactive shells.
 ///
 /// @author kongweiguang
 #[test]
@@ -111,11 +111,15 @@ fn local_powershell_noprofile_keeps_explicit_execution_modes_unmanaged() {
     }
 }
 
-/// 在系统自带 PowerShell 中执行真实脚本，验证旧 PSReadLine 及含中文、空格、#、% 的 OSC7 字节。
-/// 子进程禁用 profile 且只修改自身按键绑定；自定义 Enter 必须完整保留，不能假报 integration 已启用。
-/// 清除宿主 PSModulePath 后由该 shell 重建默认模块路径，避免测试误加载 pwsh 的新版 PSReadLine。
-/// 失败 cmdlet 不得复用此前 native 命令的全局 LASTEXITCODE；不可归属的失败码保持 Unknown。
-/// 显式禁止子进程创建控制台，后台验证不能打断正在使用电脑的用户。
+/// Execute the actual script in the system's built-in PowerShell, and verify the old PSReadLine
+/// along with OSC7 bytes containing Chinese characters, spaces, #, and %. The sub-process disables
+/// the profile and only modifies its own key bindings; the custom-defined Enter key must be
+/// retained intact, and it cannot appear as if integration is enabled. After clearing the host's
+/// PSModulePath, the default module path is recreated by this shell to avoid accidentally loading a
+/// new version of PSReadLine through pwsh during testing. Failed cmdlets must not reuse the global
+/// LASTEXITCODE of previous native commands; unassignable failure codes remain as Unknown.
+/// Explicitly prohibit the sub-process from creating a console, as background verification should
+/// not interrupt users who are currently using their computers.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -211,8 +215,10 @@ if (${{function:prompt}}.ToString() -cne $installedPrompt) {{ throw 'Repeated in
     }
 }
 
-/// Bash 编码器必须按 UTF8 字节处理特殊目录，且新提示符只在目录上报后发布一次 A。
-/// 安装握手另由 PTY 验收覆盖，此处隔离其输出，避免将能力帧误认成提示符正文。
+/// The Bash encoder must handle special directories as UTF8 bytes. Additionally, the new prompt
+/// should only be displayed once after the directory information is reported. The installation
+/// process is handled by PTY for verification. Its output is isolated here, to prevent the ability
+/// frames from being mistaken for part of the prompt text.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -223,8 +229,9 @@ fn bash_hook_reports_uri_encoded_directory() {
     let fixture = tempfile::tempdir().expect("create private cwd fixture");
     let directory = fixture.path().join("cwd 中文 #%");
     std::fs::create_dir(&directory).expect("create special-character cwd");
-    // macOS 的 /var 是指向 /private/var 的符号链接，bash 的 $PWD 来自 getcwd()；
-    // 期望值必须按物理路径构造，否则逻辑路径与钩子上报的 URI 不一致。
+    // In macOS, the /var directory refers to a symbolic link to /private/var. The $PWD environment
+    // variable in bash is derived from the getcwd() function. The expected value must be a physical
+    // path; otherwise, the logical path may not match the URI reported by the hook.
     let directory = directory
         .canonicalize()
         .expect("canonicalize special-character cwd");
@@ -252,7 +259,7 @@ fn bash_hook_reports_uri_encoded_directory() {
     assert_eq!(output.stdout, expected.as_bytes());
 }
 
-/// 用户已有 DEBUG trap 时不得覆盖它，但仍须通过 PROMPT_COMMAND 上报 OSC 7 目录并保留原退出码。
+/// If the user already has a DEBUG trap set, it cannot be overwritten. However, it is still necessary to report the OSC7 directory through PROMPT_COMMAND, and the original exit code should be retained.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -317,7 +324,7 @@ fn bash_hook_falls_back_to_osc7_directory_reporting_when_debug_trap_exists() {
     );
 }
 
-/// 跨平台校验 Bash 脚本在检测到已有 DEBUG trap 时仍保留 OSC 7 降级路径且不覆写用户 trap。
+/// Cross-platform validation: When the Bash script detects that there is already a DEBUG trap in place, it still retains the OSC 7 downgrade option and does not overwrite the user-defined traps.
 ///
 /// @author kongweiguang
 #[test]
@@ -328,8 +335,11 @@ fn bash_hook_script_contains_osc7_fallback_when_osc133_is_unavailable() {
     assert!(hook.contains(r"\e]7;file://%s\a"));
 }
 
-/// 用户 Fish prompt 可在打印过程中 cd；保留原输出顺序，并只在完成后报告最终目录。
-/// 新提示符事件发布 A，纯重绘不发布 A，二者均须保留用户正文与末尾 B。
+/// The user “Fish” can use “cd” during the printing process; the original output order remains
+/// intact, and only the final directory is reported after the process is completed. New prompt
+/// events should be marked as “A”, while those that involve mere redrawing should be marked as “B”.
+/// Both types of events require the preservation of the user’s text content and the ending section
+/// marked as “B”.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -340,8 +350,10 @@ fn fish_hook_reports_directory_after_user_prompt_changes_it() {
     let fixture = tempfile::tempdir().expect("create private Fish cwd fixture");
     let directory = fixture.path().join("prompt 中文 #%");
     std::fs::create_dir(&directory).expect("create prompt target directory");
-    // fish 的 cd 默认解析符号链接，macOS 上 /var 会落到 /private/var；
-    // 让 fixture 与期望值都使用物理路径，避免与 PWD 的逻辑路径不一致。
+    // By default, the CD utility for “fish” interprets symbolic links correctly. In macOS, the /var
+    // directory is actually located at /private/var. It’s important to ensure that both the fixture
+    // path and the expected path use physical paths, to avoid any inconsistencies with the logical
+    // paths defined by PWD.
     let directory = directory
         .canonicalize()
         .expect("canonicalize prompt target directory");

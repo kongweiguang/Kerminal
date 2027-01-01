@@ -1,7 +1,7 @@
-//! 独立编译存储模块的故障注入测试，避免启动桌面或运行整套基础设施单测。
+//! Perform fault injection tests on the independently compiled storage modules, to avoid triggering any desktop applications or causing issues with the entire infrastructure system.
 //! @author kongweiguang
 
-// 直接编译共享锁与原子提交实现，使恢复测试覆盖真实的私有删除和目录同步路径。
+// By directly implementing shared locks and atomic commits, we ensure that recovery tests cover both real private deletion operations and directory synchronization processes.
 #[allow(dead_code)]
 #[path = "../src/storage.rs"]
 pub mod storage;
@@ -14,7 +14,7 @@ pub mod layout;
 #[path = "../src/plugins/store.rs"]
 mod plugin_store_under_test;
 
-// 与存储模块一同编译最新启动入口，确认恢复门禁确实传播到启动和阶段推进。
+// Compiled the latest startup entry together with the storage module, to ensure that the restored gate function is indeed transmitted to both startup and phase progression processes.
 use plugin_store_under_test as store;
 
 #[allow(dead_code)]
@@ -26,7 +26,7 @@ struct NoPackages;
 impl boot_under_test::BootPackageValidator for NoPackages {
     type Manifest = ();
 
-    /// 本场景没有插件目录；若意外进入校验应立即失败，避免掩盖启动路径变化。
+    /// There is no plugin directory in this scenario. If the verification process is initiated unexpectedly, it should fail immediately, to prevent any potential masking of changes in the startup path.
     fn validate(
         &self,
         _directory: &std::path::Path,
@@ -39,7 +39,7 @@ impl boot_under_test::BootPackageValidator for NoPackages {
 }
 
 #[test]
-/// 同一份待恢复记录阻止启动事务和已有启动身份推进，避免旁路状态门禁。
+/// The same record that needs to be restored prevents the transaction from starting, and the existing started identity is advanced, avoiding the bypass state of the gate.
 fn recovery_blocks_boot_start_and_phase_updates() {
     use kerminal_domain::plugins::PluginBootPhase;
     use store::{PluginStore, PluginStoreError};

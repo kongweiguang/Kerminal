@@ -1,7 +1,9 @@
-//! 本机、Linux SSH 主机与容器资源采样适配。
+//! Supports sampling of resources from local machines, Linux SSH hosts, and containers.
 //!
-//! 通过单命令合并 POSIX 脚本、跨帧 CPU tick 差分、硬件负探针 TTL 缓存、有界 SSH 监控连接复用池
-//! 与持久本机 sysinfo 采样器消除串行 exec 和重复握手开销，同时保持既有取消、超时与错误语义。
+//! By using a single command to combine POSIX scripts, handle differences between frame-by-frame
+//! CPU ticks, utilize hardware negative probe TTL caching, reuse pools for bounded SSH monitoring
+//! connections, and eliminate serial exec and redundant handshake overhead, while maintaining the
+//! existing semantics of cancel, timeout, and error handling.
 //!
 //! @author kongweiguang
 
@@ -63,7 +65,7 @@ const MAX_DEVICE_PROBE_CACHE_ENTRIES: usize = 32;
 const MAX_MONITOR_LEASE_ENTRIES: usize = 6;
 const MONITOR_LEASE_IDLE_TTL: Duration = Duration::from_secs(60);
 
-/// 资源采样器复用唯一命令执行器和 SSH 连接服务，内建连接复用池、跨帧 CPU 基线、硬件负缓存与持久本机采样器。
+/// The resource sampler utilizes a unique command executor and SSH connection services. It includes a built-in connection reuse mechanism, cross-frame CPU optimization capabilities, as well as hardware-based negative caching and persistent local sampler functions.
 ///
 /// @author kongweiguang
 pub struct SystemServerInfoCollector {
@@ -76,7 +78,7 @@ pub struct SystemServerInfoCollector {
 }
 
 impl Drop for SystemServerInfoCollector {
-    /// 销毁时同步释放空闲 SSH 监控租约引用，由底层连接生命周期 owner 回收底层会话。
+    /// When terminating, the idle SSH monitoring lease references are released simultaneously. The underlying session is reclaimed by the underlying connection lifecycle owner.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -85,7 +87,7 @@ impl Drop for SystemServerInfoCollector {
 }
 
 impl SystemServerInfoCollector {
-    /// 显式注入命令和连接端口，便于桌面 composition 与隔离 SSH fixture 共用同一路径。
+    /// Explicitly define the command and connection ports, allowing the desktop component to share the same path with the isolated SSH fixture.
     ///
     /// @author kongweiguang
     pub fn new(
@@ -102,8 +104,10 @@ impl SystemServerInfoCollector {
         )
     }
 
-    /// 供已接入全局 `PooledRemoteConnectionService` 的组合根关闭本地二层租约缓存，
-    /// 避免持续监控绕过外层连接池的主机配置变更淘汰并长期占用租约。
+    /// This command is used to disable the local Layer-2 lease cache for combined roots that have
+    /// been connected to the global `PooledRemoteConnectionService` system. This prevents
+    /// continuous monitoring of changes in host configurations that may cause the lease to be
+    /// retained for too long.
     ///
     /// @author kongweiguang
     pub fn without_local_lease_pool(
@@ -120,7 +124,7 @@ impl SystemServerInfoCollector {
         )
     }
 
-    /// 内部构造方法，允许单元测试注入更短的 TTL 和容量上限以确定性覆盖边界路径。
+    /// The internal construction method allows unit tests to be configured with shorter TTL values and higher capacity limits, thereby ensuring thorough coverage of all possible boundary cases.
     ///
     /// @author kongweiguang
     fn with_limits(
@@ -144,7 +148,7 @@ impl SystemServerInfoCollector {
         }
     }
 
-    /// 在统一的绝对截止时间内优雅关闭池中缓存的全部监控 SSH 租约，并对持锁等待同样受 `deadline` 约束。
+    /// It is necessary to gracefully terminate all monitoring SSH leases in the pool within a unified deadline. Those who remain locked and waiting for resources are also subject to `deadline` constraints.
     ///
     /// @author kongweiguang
     pub async fn close_cached_leases(&self, deadline: tokio::time::Instant) -> AppResult<()> {
@@ -176,20 +180,20 @@ impl SystemServerInfoCollector {
 
 #[async_trait]
 impl ServerInfoCollector for SystemServerInfoCollector {
-    /// 退出时在统一截止时间内释放监控 SSH 保活池，避免活跃租约拖慢应用退出。
+    /// When exiting, the monitored SSH keep-alive pool will be released within the specified deadline to prevent active leases from slowing down the application’s exit process.
     ///
     /// @author kongweiguang
     async fn shutdown_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.close_cached_leases(deadline).await
     }
 
-    /// 显式刷新/失效指定目标时清理硬件负探针缓存，允许重新发现新装驱动或设备。
+    /// When explicitly refreshing/failing a target, the hardware probe cache is cleared, allowing for the discovery of newly installed drivers or devices.
     ///
     /// @author kongweiguang
     async fn invalidate_target(&self, target: &ServerInfoTarget) {
         self.device_probe_cache.remove(target);
     }
-    /// 本机采样复用持久 sysinfo 状态并放入阻塞线程；SSH 复用保活租约与单命令合并脚本；容器优先合并 exec。
+    /// This machine samples and stores the status of sysinfo, then uses this information to keep blocking threads alive. SSH-based mechanisms for maintaining connectivity are combined with single-command scripts. Containers are prioritized for merging exec operations.
     ///
     /// @author kongweiguang
     async fn collect(
@@ -248,7 +252,7 @@ impl ServerInfoCollector for SystemServerInfoCollector {
 }
 
 impl SystemServerInfoCollector {
-    /// 复用监控专用有界 SSH 租约池执行单命令采样；复用连接失效时淘汰关闭并透明重建重试一次。
+    /// Use a bounded SSH lease pool for monitoring purposes; execute single commands with reused connections. When a reused connection becomes invalid, it will be terminated and recreated transparently, with one additional attempt at recovery.
     ///
     /// @author kongweiguang
     async fn collect_remote(
@@ -265,8 +269,10 @@ impl SystemServerInfoCollector {
         };
 
         let Some(slot) = slot else {
-            // 未启用本地二层池或全部槽位繁忙时，直接借用外层连接池（或临时 lease），
-            // 遇传输断开或过期租约关闭时透明重建重试一次（监控采样完全只读幂等）。
+            // When the local layer-2 pool is not enabled or all slots are busy, directly borrow
+            // from the outer connection pool (or temporary lease). If the transmission fails or the
+            // lease expires, it will be transparently recreated and retried once (monitoring
+            // samples are completely idempotent and read-only).
             let lease = self
                 .remote_connections
                 .connect(host_id.clone(), ConnectionIntent::Exec, cancel.clone())
@@ -402,7 +408,7 @@ impl SystemServerInfoCollector {
         }
     }
 
-    /// 通过单条 POSIX `sh -c` 合并脚本采集指定层级 Linux 主机指标；非首帧零 sleep，首帧脚本内短窗双采。
+    /// By using a single POSIX `sh -c` script, it’s possible to collect metrics related to Linux hosts at specified levels. There is no need for zero sleep during the first frame; instead, short windows are used for data collection during the first frame of the script.
     ///
     /// @author kongweiguang
     async fn collect_linux_snapshot(
@@ -532,7 +538,7 @@ impl SystemServerInfoCollector {
                 let previous = previous_cpu_counters.as_deref().unwrap_or(&[]);
 
                 let cpu = if cpu_counters_regressed(previous, &current_counters) {
-                    // 检测到远端 tick 倒退（例如主机重启）：清空旧基线并立刻执行轻量双采恢复 CPU%。
+                    // Detected a situation where the remote system’s clock was backwarded (e.g., due to a host reboot). It is necessary to clear the old baseline and immediately perform a lightweight recovery process to restore the CPU performance to normal.
                     self.cpu_baselines.remove(&target);
                     if cancel.is_cancelled() {
                         return Err(AppError::cancelled("资源采样已取消"));
@@ -671,10 +677,13 @@ impl SystemServerInfoCollector {
     }
 }
 
-/// 判断复用 SSH lease 上的采样错误是否应触发淘汰重建并透明重试一次。
+/// Determine whether the sampling errors encountered during the reuse of the SSH lease should lead to the elimination and reconstruction of the connection, or whether a retry should be performed transparently.
 ///
-/// 仅在底层连接或通道明确断开（`Infrastructure`）时重建一次；认证失败、超时、远端命令非零退出、
-/// 能力不支持与取消都不应透明重撞，避免在故障或限流窗口把建连次数翻倍。
+/// It is only recreated once when the underlying connection or channel is explicitly disconnected
+/// (`Infrastructure`). Authentication failures, timeouts, non-zero exit status of remote commands,
+/// and situations where the capability does not support cancellation should not lead to transparent
+/// reconnection. This helps prevent doubling the number of connections during faults or traffic
+/// throttling periods.
 ///
 /// @author kongweiguang
 fn should_retry_on_fresh_lease(error: &AppError) -> bool {
@@ -684,7 +693,7 @@ fn should_retry_on_fresh_lease(error: &AppError) -> bool {
     )
 }
 
-/// 以有界短超时关闭被驱逐或出错的监控租约，避免半死连接拖住新的采样周期。
+/// Use a bounded short timeout to terminate abandoned or faulty monitoring leases, preventing half-destroyed connections from delaying the next sampling period.
 ///
 /// @author kongweiguang
 async fn close_lease_best_effort(lease: &RemoteConnectionLease, reason: &str) {
@@ -692,7 +701,7 @@ async fn close_lease_best_effort(lease: &RemoteConnectionLease, reason: &str) {
     let _ = lease.close_until(deadline, reason).await;
 }
 
-/// 批量关闭从租约池驱逐出来的多个空闲连接。
+/// Batchly closes multiple idle connections that have been evicted from the lease pool.
 ///
 /// @author kongweiguang
 async fn close_leases_best_effort(leases: Vec<RemoteConnectionLease>, reason: &str) {
@@ -701,7 +710,7 @@ async fn close_leases_best_effort(leases: Vec<RemoteConnectionLease>, reason: &s
     }
 }
 
-/// 在受控超时与取消窗口内执行单条 SSH exec 并 drain stdout/stderr 到 EOF，防止半开连接永久挂起。
+/// Execute a single SSH exec within the controlled timeout and cancel window, and drain stdout/stderr until EOF to prevent half-open connections from remaining active indefinitely.
 ///
 /// @author kongweiguang
 async fn run_remote(

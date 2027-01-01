@@ -1,6 +1,6 @@
-//! 为新旧配置回读验收生成真实、隔离且可重复定位的合成数据。
+//! Generates real, isolated, and repeatably locatable synthetic data for old/new configuration read-back acceptance.
 //!
-//! 此测试默认忽略；显式设置 `KERMINAL_LEGACY_READBACK_RUN_ID` 后才会在仓库 target 下新建输出。
+//! This test is ignored by default; output is only created under the repository target directory when `KERMINAL_LEGACY_READBACK_RUN_ID` is explicitly set.
 //!
 //! @author kongweiguang
 
@@ -92,7 +92,7 @@ const KNOWN_HOST_PUBLIC_KEY: &str =
 const FIXTURE_SECRET: &str = "synthetic-legacy-readback-secret-2026";
 const FIXTURE_COMMAND: &str = "echo legacy_readback_fixture_marker";
 
-/// 经安全校验后记录一次生成结果；只包含旧回读脚本定位所需的合成业务值。
+/// Records one generation result after safety validation; it only contains the synthetic business values needed by the legacy read-back script for locating.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -284,7 +284,7 @@ async fn generate_real_legacy_readback_fixture() {
         .expect("host 有 schema_version") as u32;
     assert_eq!(host_schema_version, 3);
 
-    // 该合成公钥只模拟用户已确认的信任记录；adapter 仍按正式 OpenSSH 格式落盘。
+    // This synthetic public key only simulates a user-confirmed trust record; the adapter still writes it in the official OpenSSH format.
     let public_key = PublicKey::from_openssh(KNOWN_HOST_PUBLIC_KEY)
         .expect("known_hosts 验收公钥必须是有效 OpenSSH 公钥");
     let known_host_identity = HostKeyIdentity {
@@ -521,7 +521,7 @@ async fn generate_real_legacy_readback_fixture() {
     assert!(agent_root.join("context/workspace-snapshot.json").is_file());
 }
 
-/// 通过 Agent workspace 仓储写入 Custom 归档样本，避免启动 Agent CLI 或创建 PTY。
+/// Writes the Custom archive sample through the Agent workspace repository, avoiding launching the Agent CLI or creating a PTY.
 ///
 /// @author kongweiguang
 async fn write_archived_agent_fixture(
@@ -687,7 +687,7 @@ async fn write_archived_agent_fixture(
     })
 }
 
-/// 仅接受安全单路径 run-id，避免验收参数逃逸到仓库输出目录之外。
+/// Only accepts safe single-segment run-ids, preventing acceptance parameters from escaping outside the repository output directory.
 fn is_safe_run_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 80
@@ -698,7 +698,7 @@ fn is_safe_run_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-/// 将已回读的设置枚举映射到 v0.3.45 规则中的稳定小写名称。
+/// Maps the read-back settings enum to the stable lowercase names in the v0.3.45 rules.
 fn theme_mode_key(theme_mode: ThemeMode) -> &'static str {
     match theme_mode {
         ThemeMode::Dark => "dark",
@@ -707,7 +707,7 @@ fn theme_mode_key(theme_mode: ThemeMode) -> &'static str {
     }
 }
 
-/// 逐层创建普通仓库目录并核对 canonical containment，拒绝已有 run 以免覆盖旧样本。
+/// Creates plain repository directories level by level and checks canonical containment, rejecting an existing run to avoid overwriting old samples.
 fn prepare_output_directories(run_id: &str) -> io::Result<(PathBuf, PathBuf)> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let repository_root = manifest_dir
@@ -734,7 +734,7 @@ fn prepare_output_directories(run_id: &str) -> io::Result<(PathBuf, PathBuf)> {
     Ok((config_root, generated_root))
 }
 
-/// 只创建直接子目录；若目录已存在则拒绝符号链接、文件和仓库外重解析。
+/// Only creates direct child directories; if the directory already exists, symlinks, files, and out-of-repository reparse points are rejected.
 fn create_owned_directory(path: &Path, repository_root: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(_) => ensure_owned_directory(path, repository_root),
@@ -746,7 +746,7 @@ fn create_owned_directory(path: &Path, repository_root: &Path) -> io::Result<()>
     }
 }
 
-/// 确认已存在的目录不是链接，且 canonical 路径仍在目标仓库内。
+/// Confirms an existing directory is not a link and its canonical path stays inside the target repository.
 fn ensure_owned_directory(path: &Path, repository_root: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
@@ -765,7 +765,7 @@ fn ensure_owned_directory(path: &Path, repository_root: &Path) -> io::Result<()>
     Ok(())
 }
 
-/// 拒绝与当前用户 home 或显式运行配置根重叠，防止验收意外改写真实数据。
+/// Rejects overlap with the current user's home or an explicitly running configuration root, preventing acceptance from accidentally rewriting real data.
 fn reject_sensitive_overlap(candidate: &Path) -> io::Result<()> {
     let candidate = absolute_normalized(candidate)?;
     let home = dirs::home_dir()
@@ -789,7 +789,7 @@ fn reject_sensitive_overlap(candidate: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// 将路径化为绝对词法路径，使尚不存在的 KERMINAL_CONFIG_ROOT 也能参与隔离判断。
+/// Normalizes paths into absolute lexical paths so a not-yet-existing KERMINAL_CONFIG_ROOT can still participate in isolation checks.
 fn absolute_normalized(path: &Path) -> io::Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
@@ -809,7 +809,7 @@ fn absolute_normalized(path: &Path) -> io::Result<PathBuf> {
     Ok(normalized)
 }
 
-/// 比较路径时同时防止根路径大小写或斜杠差异绕过 home/config-root 隔离。
+/// Path comparison additionally prevents casing or slash differences in the root path from bypassing home/config-root isolation.
 fn paths_overlap(left: &Path, right: &Path) -> bool {
     fn normalized_text(path: &Path) -> String {
         path.to_string_lossy()
@@ -822,7 +822,7 @@ fn paths_overlap(left: &Path, right: &Path) -> bool {
     is_path_prefix(&left, &right) || is_path_prefix(&right, &left)
 }
 
-/// 仅把完整路径段前缀视为包含，避免 `Kerminal2` 被误判成 `Kerminal` 的子路径。
+/// Only treats full path-segment prefixes as containment, avoiding `Kerminal2` being misjudged as a child of `Kerminal`.
 fn is_path_prefix(prefix: &str, path: &str) -> bool {
     path == prefix
         || path
@@ -830,7 +830,7 @@ fn is_path_prefix(prefix: &str, path: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('\\'))
 }
 
-/// 生成最小有效用户片段，通过真实领域定义和文件仓储完成校验、编码及落盘。
+/// Generates the minimal valid user snippet, completing validation, encoding, and persistence through real domain definitions and the file repository.
 fn snippet_definition() -> SnippetDefinition {
     SnippetDefinition {
         id: SNIPPET_ID.to_owned(),
@@ -849,7 +849,7 @@ fn snippet_definition() -> SnippetDefinition {
     }
 }
 
-/// 生成含一个只读命令步骤的有效工作流，时间值使用确定的合成标记便于旧侧比较。
+/// Generates a valid workflow with one read-only command step, using deterministic synthetic markers for time values to ease legacy-side comparison.
 fn workflow_definition() -> CommandWorkflow {
     CommandWorkflow {
         id: WORKFLOW_ID.to_owned(),
@@ -874,7 +874,7 @@ fn workflow_definition() -> CommandWorkflow {
     }
 }
 
-/// 构造含分组、多 Tab 与递归分屏的 v3 样本，先由正式 codec 验证再交仓储 CAS 保存。
+/// Builds a v3 sample with groups, multiple tabs, and recursive splits, first validated by the official codec and then saved through repository CAS.
 fn workspace_document() -> WorkspaceSessionDocument {
     let mut terminal_tab_groups = serde_json::Map::new();
     terminal_tab_groups.insert(
@@ -933,7 +933,7 @@ fn workspace_document() -> WorkspaceSessionDocument {
     .expect("synthetic workspace v3 document must satisfy the real codec")
 }
 
-/// 复用相同目标与 profile 构造 Pane，使兼容样本关注布局字段而不引入运行态资源。
+/// Reuses the same target and profile to build Panes, so compatibility samples focus on layout fields without introducing runtime resources.
 fn workspace_pane(id: &str, title: &str) -> Value {
     json!({
         "id": id,
@@ -947,7 +947,7 @@ fn workspace_pane(id: &str, title: &str) -> Value {
     })
 }
 
-/// 计算只用于旧侧 secret 解密回读的 SHA-256；明文本身不进入 manifest 或输出。
+/// Computes the SHA-256 used only for legacy-side secret decryption read-back; the plaintext itself never enters the manifest or output.
 fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -955,7 +955,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// 以 create-new 写入纯合成 expected manifest，禁止覆盖同 run-id 下的既有结果。
+/// Writes the pure synthetic expected manifest with create-new, forbidding overwrites of existing results under the same run-id.
 fn write_manifest(path: &Path, manifest: &Value) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(manifest)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;

@@ -1,4 +1,4 @@
-//! 原生窗口状态的当前格式、只读恢复与 CAS 契约测试。
+//! Current-format, read-only recovery, and CAS contract tests for native window state.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_infrastructure::{
 };
 use tempfile::TempDir;
 
-/// 使用跨主屏幕边界的合成几何覆盖负坐标与最大化还原状态。
+/// Uses synthetic geometry spanning primary display boundaries to cover negative coordinates and maximized restore state.
 fn snapshot() -> WindowStateSnapshot {
     WindowStateSnapshot {
         normal_bounds: WindowRect {
@@ -28,14 +28,14 @@ fn snapshot() -> WindowStateSnapshot {
     }
 }
 
-/// adapter 只接当前临时根，旧 Tauri 路径已不属于普通 reader 的输入。
+/// The adapter is bound only to the current temporary root; legacy Tauri paths are no longer input to the normal reader.
 ///
 /// @author kongweiguang
 fn store(root: &TempDir) -> WindowStateStore {
     WindowStateStore::new(StorageCoordinator::new(root.path()))
 }
 
-/// 当前格式写入后按同一 revision 读取，验证文件适配器与 application CAS 接缝闭合。
+/// Writes the current format and reads it back at the same revision, verifying the seam between the file adapter and application CAS is closed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -60,7 +60,7 @@ async fn current_file_round_trips_through_atomic_store() {
     );
 }
 
-/// 侧栏状态与窗口几何共用 revision，重启后应可完整恢复展开身份与滚动位置。
+/// Sidebar state shares a revision with window geometry so expanded identities and scroll offset are fully restored after restart.
 /// @author kongweiguang
 #[tokio::test]
 async fn host_navigation_round_trips_with_window_geometry() {
@@ -87,7 +87,7 @@ async fn host_navigation_round_trips_with_window_geometry() {
     );
 }
 
-/// 侧栏数据过大时拒绝提交，保证已经保存的窗口状态仍能被受限 reader 打开。
+/// Oversized sidebar data is rejected, keeping already-saved window state readable by the bounded reader.
 /// @author kongweiguang
 #[tokio::test]
 async fn oversized_navigation_preserves_the_previous_file() {
@@ -113,7 +113,7 @@ async fn oversized_navigation_preserves_the_previous_file() {
     );
 }
 
-/// 当前文件缺失不能再回读旧状态，即使旧文件内容完整也保持 Missing 且不改原字节。
+/// A missing current file never falls back to legacy state; even with complete legacy content it stays Missing and leaves original bytes untouched.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -134,7 +134,7 @@ async fn missing_current_state_does_not_import_legacy_data() {
     assert!(!store.state_file().exists());
 }
 
-/// 当前损坏文件仍保持原字节，旧数据不能绕过恢复失败而覆盖它。
+/// A corrupt current file keeps its original bytes; legacy data cannot bypass recovery failure to overwrite it.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -170,7 +170,7 @@ async fn corrupt_current_state_is_readonly_and_does_not_fall_back() {
     );
 }
 
-/// 未来版本先按最小 envelope 拒绝，额外字段不能被误判为当前格式损坏或覆盖。
+/// Future versions are rejected by minimal envelope first; extra fields must not be misclassified as current-format corruption or overwritten.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -200,7 +200,7 @@ async fn future_schema_with_extra_fields_is_preserved() {
     );
 }
 
-/// 已有 revision 必须匹配调用方快照，另一实例先提交后拒绝陈旧窗口位置。
+/// An existing revision must match the caller's snapshot, rejecting stale window positions after another instance commits first.
 ///
 /// @author kongweiguang
 #[tokio::test]

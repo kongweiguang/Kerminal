@@ -1,14 +1,14 @@
-//! 端到端加密配置同步的全链路隔离集成测试。
+//! Tested the integration of end-to-end encryption configuration synchronization and full-link isolation mechanisms.
 //!
-//! 覆盖：
-//! - 双设备同步文件夹端到端同步（含跨机 Vault DEK 自动解包与凭据解密验证）
-//! - 双机各自离线新增主机凭据 0 冲突自动合并
-//! - 双机已有不同 Vault key 自动重加密无缝合流
-//! - Settings 字段级三方合并且本机专属字段（布局/背景图/MCP）绝不互踩
-//! - 并发实体冲突的 `KeepLocal` / `UseRemote` / `KeepBoth` 闭环裁决
-//! - 同步口令轮换重加密
-//! - WebDAV 与 S3 SigV4 本地 Mock HTTP 服务器真实协议端到端同步
-//! - 老数据（契约 4 + `.git/`）自动迁移至契约 5 并保留原 `.git/`
+//! Covering:
+//! - End-to-end folder synchronization between two devices (including automatic unpacking of vault credentials and verification of credentials integrity).
+//! - Both machines have newly added host credentials while they are offline. Any conflicts will be automatically resolved.
+//! - The two machines have different Vault keys, allowing for automatic re-encryption and seamless integration.
+//! - Settings includes third-party fields and local exclusive fields (layout/background image/MCP), which must not conflict with each other.
+//! - End-to-end conflicts between concurrent entities: `KeepLocal` / `UseRemote` / `KeepBoth` – End-to-end adjudication
+//! - Synchronization password rotation and re-encryption
+//! - WebDAV and S3 SigV4 provide end-to-end synchronization with local Mock HTTP servers, ensuring compatibility with real-world protocols.
+//! - Old data (contract 4 + `.git/`) will be automatically migrated to contract 5, and the original `.git/` will be retained.
 //!
 //! @author kongweiguang
 
@@ -161,7 +161,7 @@ async fn folder_backend_two_devices_e2ee_sync_merges_vault_and_preserves_local_s
     let dev_a = TestDevice::new("sync-dev-a");
     let dev_b = TestDevice::new("sync-dev-b");
 
-    // 设备 A 写入跨端设置 + 本机专属设置 + SSH 主机 + 本地主机 + 加密凭据
+    // Device A performs write operations across endpoints, on its own machine, via SSH protocol, and locally. All operations involve encrypted credentials.
     dev_a.write_file(
         "settings.toml",
         r#"schema_version = 1
@@ -217,7 +217,7 @@ hostSidebarWidth = 280
         .await
         .expect("生成恢复码");
 
-    // 设备 A 启用同步并上传
+    // Device A is now enabled for synchronization and data upload.
     let report_a = dev_a
         .sync
         .setup_and_enable(
@@ -235,12 +235,12 @@ hostSidebarWidth = 280
     assert!(remote_dir.path().join("key-envelope.json").exists());
     assert!(remote_dir.path().join("manifest.enc").exists());
 
-    // 确认远端密文不包含任何明文密码或主机地址
+    // Confirm that the remote ciphertext does not contain any plaintext passwords or host addresses.
     let raw_manifest = fs::read(remote_dir.path().join("manifest.enc")).expect("读取加密清单");
     assert!(!String::from_utf8_lossy(&raw_manifest).contains("10.0.0.1"));
     assert!(!String::from_utf8_lossy(&raw_manifest).contains("secret-alpha-123"));
 
-    // 设备 B 预先拥有本机专属窗口布局、不同背景图以及自己修改的另一字段（不与 A 的 themeMode 冲突）
+    // Device B already has its own custom window layout, different background images, and other customized settings (which do not conflict with A’s themeMode).
     dev_b.write_file(
         "settings.toml",
         r#"schema_version = 1
@@ -253,7 +253,7 @@ hostSidebarWidth = 210
 "#,
     );
 
-    // 设备 B 探测远端应自动识别已有加密空间
+    // Device B should automatically identify any encrypted spaces when detecting remote devices.
     let probe_b = dev_b
         .sync
         .probe(
@@ -268,7 +268,7 @@ hostSidebarWidth = 210
     assert!(probe_b.reachable);
     assert!(probe_b.remote_initialized);
 
-    // 错误口令必须被拒绝
+    // Invalid passwords must be rejected.
     let wrong_setup = dev_b
         .sync
         .setup_and_enable(
@@ -283,7 +283,7 @@ hostSidebarWidth = 210
         .await;
     assert!(wrong_setup.is_err());
 
-    // 设备 B 使用同一恢复码接入同步
+    // Device B uses the same recovery code to connect to the synchronization system.
     let report_b = dev_b
         .sync
         .setup_and_enable(
@@ -299,10 +299,10 @@ hostSidebarWidth = 210
         .expect("设备 B 启用同步");
     assert_eq!(report_b.outcome, SyncOutcome::Succeeded);
 
-    // 验证：远程主机、片段与加密凭据已同步，且设备 B 可真正解密设备 A 的密码！
+    // Verification completed: The remote host, segments, and encrypted credentials have been synchronized. It seems that device B can indeed decrypt the password stored in device A.
     assert!(dev_b.read_file("hosts/prod-1.toml").is_some());
     assert!(dev_b.read_file("snippets/deploy.toml").is_some());
-    // 默认不同步本地 [local] 主机，防止 Windows shell 路径同步到 macOS/Linux
+    // By default, local hosts are not synchronized. This prevents the Windows shell path from being synchronized to macOS/Linux.
     assert!(dev_b.read_file("hosts/win-local.toml").is_none());
     let cred_service_b = CredentialService::new(Arc::new(dev_b.vault.clone()));
     assert!(
@@ -314,14 +314,14 @@ hostSidebarWidth = 210
     );
     drop(cred_service_b);
 
-    // 验证：设备 B 拿到了跨端 themeMode/colorScheme，同时完好保留了本机壁纸和布局宽度！
+    // Verification: Device B has received the cross-terminal themeMode/colorScheme settings, while still maintaining the local wallpaper and layout width as intended.
     let settings_b = dev_b.read_file("settings.toml").expect("读取设备 B 设置");
     assert!(settings_b.contains("themeMode = \"light\""));
     assert!(settings_b.contains("colorScheme = \"vscode\""));
     assert!(settings_b.contains("/Users/b/mac-wall.png"));
     assert!(settings_b.contains("hostSidebarWidth = 210"));
 
-    // 双设备离线各自新增不同主机与不同凭据 -> 同步必须 0 冲突自动并集！
+    // Both devices go offline, and each adds different hosts and credentials. It’s necessary to automatically merge any conflicts that occur during synchronization.
     dev_a.write_file(
         "hosts/api-a.toml",
         &sample_ssh_host("api-a", "API A", "10.0.0.2"),
@@ -389,7 +389,7 @@ hostSidebarWidth = 210
             .expect("B 包含 A 凭据")
     );
 
-    // 模拟并发修改同一主机 -> 触发显式冲突，使用 KeepBoth 零丢失保留副本并收敛！
+    // Simulating concurrent modifications to the same host leads to explicit conflicts. In such cases, using “KeepBoth” mode ensures zero loss of data while maintaining consistent replicas!
     dev_a.write_file(
         "hosts/prod-1.toml",
         &sample_ssh_host("prod-1", "Prod 1 A", "10.0.0.10"),
@@ -426,7 +426,7 @@ hostSidebarWidth = 210
         .await
         .expect("B 选择保留副本");
     assert_eq!(resolved.outcome, SyncOutcome::Succeeded);
-    // 验证副本文件生成且原文件仍为合法 TOML
+    // Verified that the backup file has been generated, and the original file remains valid TOML format.
     let host_files: Vec<_> = fs::read_dir(dev_b.root.join("hosts"))
         .expect("读取 hosts 目录")
         .flatten()
@@ -434,7 +434,7 @@ hostSidebarWidth = 210
         .collect();
     assert!(host_files.len() >= 4, "应生成独立冲突副本文件");
 
-    // 测试修改同步口令并重新加密远端
+    // Testing the synchronization password modification process and re-encrypting the remote credentials.
     let new_pass = Zeroizing::new("brand-new-passphrase-456".to_owned());
     let rotated = dev_a
         .sync
@@ -468,7 +468,7 @@ async fn two_devices_with_distinct_existing_vault_keys_merge_seamlessly() {
     let dev_a = TestDevice::new("vault-merge-a");
     let dev_b = TestDevice::new("vault-merge-b");
 
-    // 两台设备在启用同步前各自生成了独立的 vault-key 和凭据
+    // Before enabling synchronization, both devices generated separate vault-keys and credentials.
     let ref_a = ssh_cred_ref("host-a");
     dev_a
         .vault
@@ -502,7 +502,7 @@ async fn two_devices_with_distinct_existing_vault_keys_merge_seamlessly() {
         .await
         .expect("A 初始化远端");
 
-    // 设备 B 接入时自动用远端 DEK 重加密自身已有凭据，双边凭据全部保留且可解！
+    // When Device B is connected, it automatically re-encrypts its existing credentials using the remote DEK. Both sets of credentials are retained and remain valid!
     dev_b
         .sync
         .setup_and_enable(
@@ -614,7 +614,7 @@ async fn spawn_mock_http_server() -> (String, tokio::task::JoinHandle<()>) {
 async fn webdav_and_s3_backends_complete_end_to_end_sync_over_http() {
     let (base_url, server_handle) = spawn_mock_http_server().await;
 
-    // 1. WebDAV 双设备端到端
+    // 1. WebDAV: End-to-end support for both devices
     let dav_a = TestDevice::new("dav-a");
     let dav_b = TestDevice::new("dav-b");
     dav_a.write_file(
@@ -659,7 +659,7 @@ async fn webdav_and_s3_backends_complete_end_to_end_sync_over_http() {
         .expect("WebDAV B 拉取");
     assert!(dav_b.read_file("hosts/webdav-node.toml").is_some());
 
-    // 2. S3 SigV4 双设备端到端
+    // 2. S3 SigV4 for dual-device end-to-end communication
     let s3_a = TestDevice::new("s3-a");
     let s3_b = TestDevice::new("s3-b");
     s3_a.write_file(
@@ -708,7 +708,7 @@ async fn webdav_and_s3_backends_complete_end_to_end_sync_over_http() {
     server_handle.abort();
 }
 
-/// 记录请求路径与方法的 Mock 对象存储状态，便于验证写权限探测无多余 `DELETE` 或 `blobs/` 泄漏。
+/// Mock object storage state recording request paths and methods, making it easy to verify write-permission probes emit no extra `DELETE` or `blobs/` leakage.
 #[derive(Clone, Default)]
 struct ProbeMockState {
     objects: Arc<Mutex<HashMap<String, MockObjectEntry>>>,
@@ -792,12 +792,12 @@ where
     (base_url, state, server_handle)
 }
 
-/// 模拟只读令牌或无建目录权限：均须拒绝探测且绝不发出多余 `DELETE` 请求。
+/// Simulated read-only tokens or users without directory creation permissions: Such users must be denied any attempts to perform reconnaissance activities, and no additional `DELETE` requests should be sent.
 #[tokio::test]
 async fn probe_rejects_read_only_credentials_without_redundant_delete() {
     let device = TestDevice::new("read-only-probe");
 
-    // 1. S3 只读令牌：HEAD -> 200，PUT -> 403，不得发送 DELETE。
+    // 1. S3 Read-Only Token: HEAD -> 200, PUT -> 403. DELETE requests are not allowed.
     let (s3_url, s3_state, s3_handle) =
         spawn_probe_mock_server(|_st, method, _path, _headers, _body| async move {
             let status = match method.as_str() {
@@ -839,7 +839,7 @@ async fn probe_rejects_read_only_credentials_without_redundant_delete() {
     );
     s3_handle.abort();
 
-    // 2. WebDAV 目录已存在但只读：PROPFIND -> 200，MKCOL -> 405，PUT -> 403，不得发送 DELETE。
+    // 2. The WebDAV directory exists but is read-only: PROPFIND -> 200, MKCOL -> 405, PUT -> 403; DELETE must not be sent.
     let (dav_ro_url, dav_ro_state, dav_ro_handle) =
         spawn_probe_mock_server(|_st, method, _path, _headers, _body| async move {
             let status = match method.as_str() {
@@ -884,7 +884,7 @@ async fn probe_rejects_read_only_credentials_without_redundant_delete() {
     );
     dav_ro_handle.abort();
 
-    // 3. WebDAV 远端目录尚不存在且无建目录权限：PROPFIND /dav-space -> 404，PROPFIND / -> 200，MKCOL -> 403。
+    // 3. The remote WebDAV directory does not exist and MKCOL is forbidden: PROPFIND /dav-space -> 404, PROPFIND / -> 200, MKCOL -> 403.
     let (dav_nomk_url, dav_nomk_state, dav_nomk_handle) =
         spawn_probe_mock_server(|_st, method, path, _headers, _body| async move {
             let status = match (method.as_str(), path.as_str()) {
@@ -927,12 +927,12 @@ async fn probe_rejects_read_only_credentials_without_redundant_delete() {
     dav_nomk_handle.abort();
 }
 
-/// 可写 WebDAV / S3 探测只创建基础目录（绝不创建 `blobs/`）、使用无前导点临时名并在返回前清空。
+/// The writable WebDAV/S3 endpoints only create basic directories (never `blobs/` directories). They use temporary filenames without a leading dot, and these filenames are cleared before any data is returned.
 #[tokio::test]
 async fn writable_remote_probe_avoids_blobs_dir_dotfiles_and_leftovers() {
     let device = TestDevice::new("writable-remote-probe");
 
-    // 可写 WebDAV：远端基础目录不存在（PROPFIND /dav-space -> 404，/ -> 200）。
+    // writable WebDAV: The remote base directory does not exist. (Try querying PROPFIND /dav-space -> 404; / -> 200.)
     let (dav_url, dav_state, dav_handle) =
         spawn_probe_mock_server(|st, method, path, _headers, body| async move {
             match (method.as_str(), path.as_str()) {
@@ -1001,7 +1001,7 @@ async fn writable_remote_probe_avoids_blobs_dir_dotfiles_and_leftovers() {
     assert_eq!(dav_state.object_count(), 0, "probe 返回后远端对象应已清空");
     dav_handle.abort();
 
-    // 可写 S3：不应调用 MKCOL，探测临时对象无前导点且返回后已清空。
+    // writable S3: MKCOL should not be called. It is detected that the temporary object has no leading point, and after retrieval, it has been cleared.
     let (s3_url, s3_state, s3_handle) =
         spawn_probe_mock_server(|st, method, path, _headers, body| async move {
             match method.as_str() {
@@ -1067,7 +1067,7 @@ async fn writable_remote_probe_avoids_blobs_dir_dotfiles_and_leftovers() {
     s3_handle.abort();
 }
 
-/// 连接测试写入的临时对象必须在返回前删除，且不得残留 `blobs/` 子目录。
+/// The temporary objects created during the connection test must be deleted before they are returned. Additionally, no `blobs/` subdirectories should remain after the tests are completed.
 #[tokio::test]
 async fn probe_leaves_no_temporary_object_behind() {
     let remote = TempDir::new("probe-clean-remote");
@@ -1093,13 +1093,13 @@ async fn probe_leaves_no_temporary_object_behind() {
     assert!(leftovers.is_empty(), "残留项: {leftovers:?}");
 }
 
-/// 本地目录不存在或指向文件时，`probe` 与写权限检查应分别正确放行基础目录或拒绝非法路径。
+/// If the local directory does not exist, or the path points to a file, then `probe` and the write permission check should correctly allow access to the base directory, or reject attempts to access illegal paths.
 #[tokio::test]
 async fn folder_probe_handles_missing_subdir_and_rejects_non_directory_paths() {
     let parent = TempDir::new("probe-folder-cases");
     let device = TestDevice::new("probe-folder-dev");
 
-    // 1. 尚不存在的子目录：仅创建基础目录，不创建 blobs/，不残留探测临时文件。
+    // 1. Existing directories: Only the base directory is created; blobs/ directories are not created, and no temporary files for detection are retained.
     let nested = parent.path().join("sync-root").join("nested");
     let probe_res = device
         .sync
@@ -1125,7 +1125,7 @@ async fn folder_probe_handles_missing_subdir_and_rejects_non_directory_paths() {
         "不得残留临时文件或 blobs/: {nested_entries:?}"
     );
 
-    // 2. 目标路径是普通文件，以及父级是普通文件的不存在子路径，都必须被拒绝。
+    // 2. The target path must be a regular file. Additionally, if the parent directory is also a regular file, then there should be no subpaths within it. All such cases must be rejected.
     let file_path = parent.path().join("not-a-dir");
     fs::write(&file_path, b"hello").expect("写入占位文件");
     for bad_path in [file_path.clone(), file_path.join("child")] {
@@ -1155,7 +1155,7 @@ async fn contract_4_with_legacy_git_migrates_to_contract_5_and_preserves_git_dir
     let root = dir.path();
     let marker_v4 = "data_format = 4\nmigration_contract = 4\n";
     fs::write(root.join(".kerminal-format.toml"), marker_v4).expect("写入契约 4 标记");
-    // 同时构造真实升级目录中已存在的契约 4 已提交迁移 journal，防止 validate_journal 遗漏契约 4 摘要。
+    // Also constructs the committed contract-4 migration journal that exists in a real upgraded directory, preventing validate_journal from missing the contract-4 summary.
     let op_id = "057bba40-17a5-4fb3-a16e-1f0aef6897a1";
     fs::create_dir_all(root.join(".kerminal-migration").join(op_id)).expect("创建契约 4 迁移目录");
     let marker_v4_sha: String = {
@@ -1203,7 +1203,7 @@ async fn contract_4_with_legacy_git_migrates_to_contract_5_and_preserves_git_dir
         "旧契约 4 根必须进入受保护恢复窗口，不得自动改写"
     );
     assert!(repo.migrate().is_err(), "旧契约 4 根不得自动升级");
-    // 原有 .git/ 与业务主机完整保留，不作删除或改写。
+    // The existing.git directory and related files will be retained as is, without any deletion or modification.
     assert!(
         root.join(".git/HEAD").exists(),
         "绝不能删除用户原有的 .git 目录"
@@ -1222,7 +1222,7 @@ async fn switching_backend_resets_baseline_and_folder_overlap_and_scope_are_enfo
     let dev_a = TestDevice::new("switch-dev-a");
     let dev_b = TestDevice::new("switch-dev-b");
 
-    // 1. 拒绝把同步文件夹设在 Kerminal 配置目录内部或自身
+    // 1. refuses to set the synchronization folder within the Kerminal configuration directory or on the same location
     let overlap_err = dev_a
         .sync
         .probe(
@@ -1237,7 +1237,7 @@ async fn switching_backend_resets_baseline_and_folder_overlap_and_scope_are_enfo
         .await;
     assert!(overlap_err.is_err(), "不得允许同步文件夹嵌套在配置目录内部");
 
-    // 2. 设备 A 写入主机与片段并同步到远端 A
+    // 2. Device A writes data to the host and segments, and synchronizes it with the remote Device A.
     dev_a.write_file(
         "hosts/h1.toml",
         &sample_ssh_host("h1", "Node One", "10.0.0.1"),
@@ -1271,7 +1271,7 @@ updated_at = "2026-11-30T00:00:00Z"
         .expect("设备 A 初始化同步到远端 A");
     assert_eq!(r1.outcome, SyncOutcome::Succeeded);
 
-    // 3. 设备 B 仅同步主机（关闭片段同步）接入远端 A -> 拉到主机、不拉片段、也不删除远端片段
+    // 3. Device B only syncs with the host (fragmentation is disabled). Data is transferred to Device B, without any fragments being pulled or remote fragments being deleted.
     let mut b_prefs = SyncPreferences::default();
     b_prefs.scope.snippets_and_workflows = false;
     let r_b = dev_b
@@ -1299,7 +1299,7 @@ updated_at = "2026-11-30T00:00:00Z"
         "关闭片段同步不得拉取片段"
     );
 
-    // 验证设备 A 再次同步时，远端片段 s1 完好未被设备 B 误删
+    // After verifying that device A is ready for synchronization again, it turns out that segment s1 on the remote side is still intact and hasn’t been accidentally deleted by device B.
     let r_a2 = dev_a
         .sync
         .synchronize(CancellationToken::new())
@@ -1311,7 +1311,7 @@ updated_at = "2026-11-30T00:00:00Z"
         "远端片段绝不能被范围关闭的设备误删"
     );
 
-    // 4. 设备 A 切换到全新的空远端 B -> 必须重置基线并完整上传本机资产，绝不清空本地文件
+    // 4. Device A has been switched to a completely new remote location called B. It is necessary to reset the baseline settings and fully upload all local assets. No local files will be deleted during this process.
     let r_switch = dev_a
         .sync
         .setup_and_enable(
@@ -1320,7 +1320,7 @@ updated_at = "2026-11-30T00:00:00Z"
                     directory_path: remote_b.path().display().to_string(),
                 }),
                 credentials: SyncBackendCredentials::Folder,
-                passphrase: None, // 沿用本机已保存口令
+                passphrase: None, // Continue to use the password saved on this device.
                 preferences: SyncPreferences::default(),
             },
             CancellationToken::new(),

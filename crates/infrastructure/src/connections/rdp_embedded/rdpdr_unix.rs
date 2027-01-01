@@ -1,4 +1,4 @@
-//! Unix 原生后端的根目录句柄固定，阻止配置路径在会话中被替换成符号链接。
+//! The root directory handle of the Unix native backend is fixed, preventing configuration paths from being replaced with symbolic links during a session.
 //!
 //! @author kongweiguang
 
@@ -27,10 +27,12 @@ use ironrdp_rdpdr::{
 use ironrdp_svc::SvcMessage;
 use kerminal_application::{AppError, AppResult};
 
-/// 保持根目录描述符存活：
-/// - Linux 使用 `/proc/self/fd/<fd>` 魔术目录别名，内核允许直接拼接子路径且不受原路径重命名影响；
-/// - macOS 的 `/dev/fd/<fd>`（fdescfs）不支持子路径遍历（会报 ENOTDIR），因此向后端传规范路径，
-///   并在每次路径型 IRP 前通过 `verify_pinned_root` 校验 `(dev, ino)` 防止目录被替换。
+/// Keeping the root directory descriptor alive:
+/// - Linux uses `/proc/self/fd/<fd>` as an alias for magic directories. The kernel allows for the direct concatenation of subpaths, and this does not affect the renaming of the original paths.
+/// - MacOS’s `/dev/fd/<fd>` (fdescfs) does not support subpath traversal (will report ENOTDIR).
+///   Therefore, the standard path must be passed to the backend. Additionally, before each
+///   path-related IRP, `verify_pinned_root` is used for validation, while `(dev, ino)` is utilized to
+///   prevent directories from being replaced.
 ///
 /// @author kongweiguang
 pub(super) fn pin_root(root: &Path) -> AppResult<(File, String)> {
@@ -68,7 +70,7 @@ pub(super) fn pin_root(root: &Path) -> AppResult<(File, String)> {
     Ok((guard, alias))
 }
 
-/// 核对 macOS 共享根路径当前仍指向初始固定句柄对应的同一真实目录，拒绝重命名或软链替换。
+/// Verify that the macOS shared root path still points to the same real directory corresponding to the initial fixed handle. Do not allow renaming or soft link replacement.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "macos")]
@@ -85,7 +87,7 @@ pub(super) fn verify_pinned_root(guard: &File, root: &Path) -> bool {
         && expected.ino() == observed.ino()
 }
 
-/// Unix 0.9 只支持 BothDirectory 且传错时间字段；统一修正后转换为请求的信息类。
+/// In Unix 0.9, the “BothDirectory” parameter was only supported when the time field was correctly specified. After corrections were made, this functionality was integrated into the request parameters.
 pub(super) fn query_directory(
     backend: &mut dyn RdpdrBackend,
     mut request: ServerDriveQueryDirectoryRequest,
@@ -130,7 +132,7 @@ pub(super) fn query_directory(
         let FileInformationClass::BothDirectory(mut entry) = buffer else {
             return Err(pdu_other_err!("RDP Unix 目录信息类型无效"));
         };
-        // 上游把 ctime、atime、mtime 依次放进了访问、修改、变更字段；恢复正确顺序。
+        // In the upstream process, the values of ctime, atime, and mtime were correctly placed in the fields for access, modification, and change respectively. The proper order has now been restored.
         entry.last_access_time = entry.last_write_time;
         entry.last_write_time = entry.change_time;
         entry.change_time = entry.creation_time;
@@ -182,7 +184,7 @@ pub(super) fn query_directory(
     )])
 }
 
-/// Linux 通过 procfs 读取已打开描述符的真实路径，避免只相信打开前的字符串。
+/// Linux uses procfs to obtain the actual path of opened descriptors, avoiding relying solely on the string values prior to opening the file.
 #[cfg(target_os = "linux")]
 fn descriptor_path(file: &File) -> AppResult<PathBuf> {
     std::fs::canonicalize(format!("/proc/self/fd/{}", file.as_raw_fd())).map_err(|error| {
@@ -190,12 +192,12 @@ fn descriptor_path(file: &File) -> AppResult<PathBuf> {
     })
 }
 
-/// macOS 使用 F_GETPATH 读取已打开目录路径，不从可被替换的原始路径推断句柄身份。
+/// MacOS uses F_GETPATH to read the paths of open directories, and does not infer the handle identity from the original paths that can be replaced.
 #[cfg(target_os = "macos")]
 fn descriptor_path(file: &File) -> AppResult<PathBuf> {
     use std::{ffi::CStr, os::unix::ffi::OsStrExt};
     let mut buffer = [0u8; libc::PATH_MAX as usize];
-    // SAFETY: 描述符有效，F_GETPATH 要求的 PATH_MAX 缓冲在调用期间可写且存活。
+    // SECURITY: The descriptor is valid. The PATH_MAX buffer required by F_GETPATH must be writable and accessible during the call.
     let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) };
     if result < 0 {
         return Err(AppError::infrastructure_with_source(

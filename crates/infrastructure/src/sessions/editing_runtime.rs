@@ -1,4 +1,4 @@
-//! 绑定 transport 的 Shell 编辑快照和一次性追加，不从屏幕内容推断命令行。
+//! The Shell used to edit snapshots and perform one-time additions when bound to the transport does not infer command lines from the screen content.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ use super::{
 const PROBE: &[u8] = b"\x1b[24;8~";
 const PROBE_TIMEOUT: Duration = Duration::from_millis(1500);
 
-/// 唯一在途请求与 transport nonce 一起持有，迟到响应不能转交给新的探测。
+/// The only request that is still in progress is the one accompanied by the transport nonce. Late responses cannot be passed on to new probes.
 pub(super) struct EditingRuntime {
     generation: u64,
     nonce: Option<String>,
@@ -56,7 +56,7 @@ struct PendingProbe {
 }
 
 impl EditingRuntime {
-    /// 每次连接独立初始化能力，旧 nonce 和请求不能跨重连复用。
+    /// Each connection requires independent initialization. Old nonce values and requests cannot be reused across reconnections.
     ///
     /// @author kongweiguang
     pub(super) fn new(generation: u64, nonce: Option<String>) -> Self {
@@ -77,7 +77,7 @@ impl EditingRuntime {
         }
     }
 
-    /// 状态变化时唤醒等待槽位的请求；watch 避免检查和订阅之间丢失通知。
+    /// Requests to wake up and wait for the available slot when the state changes; “watch” mechanism ensures that notifications are not missed during the process of checking and subscribing to events.
     ///
     /// @author kongweiguang
     fn notify_settled(&self) {
@@ -85,7 +85,7 @@ impl EditingRuntime {
             .send_modify(|revision| *revision = revision.wrapping_add(1));
     }
 
-    /// 永久禁用当前连接的探测并唤醒等待者；超时后无法安全匹配迟到帧。
+    /// Permanently disables the current connection's detection and wakes up the waiters; it is not possible to safely match late frames after a timeout occurs.
     ///
     /// @author kongweiguang
     fn invalidate(&mut self, reason: ShellEditingUnavailableReason) {
@@ -94,7 +94,7 @@ impl EditingRuntime {
         self.notify_settled();
     }
 
-    /// 无请求 ID 的响应只能消费当前认证探测，超时后继续隔离迟到帧。
+    /// Responses without a request ID can only consume the current authentication probe. After the timeout, the delayed frames will continue to be isolated.
     ///
     /// @author kongweiguang
     fn take_authenticated_probe(
@@ -123,11 +123,14 @@ impl EditingRuntime {
     }
 }
 
-/// reader 交付边界使用的轻量门控：只回答当前代是否正在等待 Bash 探测响应。
+/// The lightweight gateway used by the reader for delivery purposes: It only responds to whether the current generation is waiting for a response from the Bash detection mechanism.
 ///
-/// 探测是在 reader 已经挂起于 `read` 之后才发送的，无法在发送时主动通知读取方；
-/// 因此门控只能在字节到达后短暂查询一次。锁内只比较字段、不 await、不跨 I/O，
-/// 避免 reader 为了合批而持有会话状态锁或与交付路径互相等待。
+/// The detection is sent only after the reader has been suspended in `read` state. It is not
+/// possible to actively notify the reader during the sending process. Therefore, the gate control
+/// can only be performed once after the byte arrives. The lock only compares fields, without
+/// waiting or performing cross-I/O operations. This prevents the reader from holding the session
+/// state lock or waiting simultaneously with the delivery path in order to complete the batch
+/// processing.
 ///
 /// @author kongweiguang
 pub(super) struct BashProbeGate {
@@ -136,7 +139,7 @@ pub(super) struct BashProbeGate {
 }
 
 impl BashProbeGate {
-    /// 绑定当前 transport 代次；重连替换 EditingRuntime 内容后旧代门控自动判定失效。
+    /// Bind to the current generation; after reconnecting and replacing the EditingRuntime content, the old gating mechanism will automatically become invalid.
     ///
     /// @author kongweiguang
     pub(super) fn new(editing: Arc<StdMutex<EditingRuntime>>, generation: u64) -> Self {
@@ -146,9 +149,11 @@ impl BashProbeGate {
         }
     }
 
-    /// 只有已确认 Bash 且恰好有唯一探测在途时才需要合并擦除与恢复重绘；
-    /// 超时后尚未被清理的探测不再算在途，避免 reader 为一个不会到的响应继续等待。
-    /// 其它 Shell 或普通输出保持原有立即交付语义。
+    /// Only when the Bash process is confirmed and there is exactly one probe that is still in
+    /// progress, is it necessary to merge and erase the data as well as redraw it. If the probe is
+    /// not cleared after the timeout, it will no longer be considered in progress, preventing the
+    /// reader from waiting for a response that will never arrive. Other Shells or regular outputs
+    /// maintain their original immediate delivery semantics.
     ///
     /// @author kongweiguang
     pub(super) fn in_flight(&self) -> bool {
@@ -176,7 +181,7 @@ impl BashProbeGate {
 #[path = "../../tests/unit/bash_probe_gate_fixture.rs"]
 mod bash_probe_gate_fixture;
 
-/// 输入版本按现有命令生命周期生成，不把无正文探测记成一次用户编辑。
+/// The input version is generated according to the existing command lifecycle. Any detection results that involve no actual text content are not considered as part of user-edited data.
 ///
 /// @author kongweiguang
 fn context_version(shell: &ShellIntegrationState) -> TerminalCommandContextVersion {
@@ -187,7 +192,7 @@ fn context_version(shell: &ShellIntegrationState) -> TerminalCommandContextVersi
     }
 }
 
-/// 编辑能力只面向当前 UI 的真实 prompt；旧投影失效不妨碍从 Shell 重新读取。
+/// The editing capabilities are only applicable to the actual prompts displayed in the current UI. Old projections can still be used, and there is no issue in reading them again from the Shell.
 ///
 /// @author kongweiguang
 fn eligible(
@@ -212,7 +217,7 @@ fn eligible(
         && !state.engine.input_modes().alternate_screen
 }
 
-/// 将协议提供的精确实现映射为 application 契约，不从通用方言猜测 Shell。
+/// Map the precise implementations provided in the contract to the application contract, and do not rely on general dialects to infer Shell.
 ///
 /// @author kongweiguang
 fn application_shell(shell: EditingShell) -> ShellEditingShell {
@@ -224,7 +229,7 @@ fn application_shell(shell: EditingShell) -> ShellEditingShell {
     }
 }
 
-/// 查询单一连接中的握手与 prompt 状态；不发送任何终端输入。
+/// Query the handshake and prompt status of a specific connection. No terminal inputs are sent.
 ///
 /// @author kongweiguang
 pub(super) async fn availability(
@@ -258,10 +263,12 @@ pub(super) async fn availability(
     }
 }
 
-/// 过滤器超限说明本连接上的消息边界已不再可信，不能继续读取或追加。
+/// The filter has reached its limit. It seems that the message boundaries associated with this connection are no longer reliable, and therefore it is not possible to continue reading or adding any more messages.
 ///
-/// 返回是否真的让当前代的编辑态失效，调用方据此把批次通知归为 Output，
-/// 即使同一批次里还包含标题变化也不能只发 Title。
+/// It determines whether the current generation’s editing capabilities are indeed disabled. The
+/// caller can then categorize all notifications in the batch as “Output”. Even if there are changes
+/// to the title within the same batch, it’s still necessary to send notifications related to the
+/// title only.
 ///
 /// @author kongweiguang
 pub(super) fn invalidate(session: &ManagedSession, generation: u64) -> bool {
@@ -277,10 +284,12 @@ pub(super) fn invalidate(session: &ManagedSession, generation: u64) -> bool {
     }
 }
 
-/// 在处理相邻可见输出之间接收帧，以原始 PTY 顺序复核 nonce、prompt 和输入版本。
+/// When processing frames received from adjacent visible outputs, the system ensures that the nonce, prompt, and input versions are reviewed in their original order.
 ///
-/// 调用方持有一个批次的会话状态守护，并在处理完可见输出和帧后统一发布变更；这里只返回
-/// 编辑态是否变化，避免在隐藏/恢复之间单独唤醒 UI 暴露中间重绘。
+/// The caller holds a batch of session state information and publishes any changes made after
+/// processing the visible output and frames. Only whether there are any changes in the editing
+/// state is returned here, to avoid waking up the UI separately between hiding/recovering states
+/// and exposing intermediate redraws.
 ///
 /// @author kongweiguang
 pub(super) async fn accept_frame_locked(
@@ -379,7 +388,7 @@ pub(super) async fn accept_frame_locked(
     }
 }
 
-/// 无请求 ID 的已发探测保持唯一占位，直到响应被丢弃或超时后关闭能力。
+/// Detections without a request ID remain as placeholders until the response is discarded or the timeout occurs.
 struct ProbeGuard {
     editing: Arc<StdMutex<EditingRuntime>>,
     generation: u64,
@@ -391,7 +400,7 @@ struct ProbeGuard {
 }
 
 impl Drop for ProbeGuard {
-    /// 未发出时释放槽位；完整发送后排空迟到帧，部分发送或超时则保守禁用。
+    /// Release the slot when no data is sent; empty late frames after complete transmission. Disable it if partial transmission occurs or a timeout occurs.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -442,7 +451,7 @@ impl Drop for ProbeGuard {
     }
 }
 
-/// 等待上一个探测的唯一响应被消费；新输入可取消等待，不能并发发送无 ID 探测。
+/// Wait for the response from the previous detection to be processed. New inputs can bypass this waiting process, but no ID-based detections can be sent concurrently.
 ///
 /// @author kongweiguang
 async fn wait_for_probe_slot(
@@ -470,7 +479,7 @@ async fn wait_for_probe_slot(
     }
 }
 
-/// 在原 writer FIFO 发送一帧只读按键，并在完整版本仍匹配时返回唯一响应。
+/// In the original version, the writer FIFO sends a frame with read-only commands, and returns a unique response when the entire version still matches expectations.
 ///
 /// @author kongweiguang
 pub(super) async fn request(
@@ -577,12 +586,12 @@ pub(super) async fn request(
     {
         return Err(AppError::conflict("Shell 编辑快照返回时终端状态已变化"));
     }
-    // 仅成功交付的同版本真实缓冲才能恢复上下文；不放宽外部输入或命令提交门禁。
+    // Only the successfully delivered instances of the same version can restore the context; do not relax the restrictions on external inputs or command submissions through the gate.
     shell.ui_input_projection_valid = true;
     Ok(snapshot)
 }
 
-/// 确认探测所读内容完全一致；revision 必然变化，因此不参与原缓冲比较。
+/// It has been confirmed that the content read by the detector is exactly consistent. Since revisions are subject to changes, they are not considered in the original buffer comparison process.
 ///
 /// @author kongweiguang
 fn same_buffer(before: &ShellEditingSnapshot, current: &ShellEditingSnapshot) -> bool {
@@ -596,7 +605,7 @@ fn same_buffer(before: &ShellEditingSnapshot, current: &ShellEditingSnapshot) ->
         && before.shell_prediction_visible == current.shell_prediction_visible
 }
 
-/// future 被丢弃时取消在途写入，并异步清理原 generation 的 pending，不重放正文。
+/// When the future is discarded, the in-transit writes are canceled, and the pending tasks of the original generation are cleaned up asynchronously. The actual content is not replayed.
 struct PendingWriteGuard {
     session: Arc<ManagedSession>,
     generation: u64,
@@ -607,7 +616,7 @@ struct PendingWriteGuard {
 }
 
 impl Drop for PendingWriteGuard {
-    /// 只清理原写入票据；新的 prompt 与新 generation 不被旧任务回写。
+    /// Only the original tickets that have been written are cleared. The new prompts and data from the new generation cannot be overwritten by previous tasks.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -630,7 +639,7 @@ impl Drop for PendingWriteGuard {
     }
 }
 
-/// 先重新读回并逐项比较，再按原 session FIFO 写一次后缀，最后验证 Shell 实际结果。
+/// First, read the data back again and compare each item individually. Then, write the suffix back into the session FIFO as before. Finally, verify the actual results obtained from the Shell.
 ///
 /// @author kongweiguang
 pub(super) async fn append(
@@ -724,7 +733,7 @@ pub(super) async fn append(
     )
     .await;
     drop(writer);
-    // 仅取消导致的零字节 Conflict 可恢复；I/O 错误和成功后的未确认结果不取得该权限。
+    // Only the zero-byte conflicts caused by cancellation can be resolved; I/O errors and unacknowledged results after successful operations do not have this permission.
     if !matches!(&result, Err(AppError::Conflict { .. })) || !write_cancel.is_cancelled() {
         pending.recovery = None;
     }

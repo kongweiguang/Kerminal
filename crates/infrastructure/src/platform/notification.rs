@@ -1,4 +1,4 @@
-//! notify-rust 系统通知适配器。
+//! notify-rust system notification adapter.
 //!
 //! @author kongweiguang
 
@@ -9,13 +9,13 @@ use kerminal_application::{
 };
 use notify_rust::Notification;
 
-/// 将同步系统通知调用移出 GPUI/Tokio UI 执行路径。
+/// Moves synchronous system-notification calls off the GPUI/Tokio UI execution path.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NotifyRustAdapter;
 
 #[async_trait]
 impl NotificationPort for NotifyRustAdapter {
-    /// 严格限制最后一道原生边界的可见文本长度，并在独立阻塞线程调用 OS 通知 API。
+    /// Strictly caps visible text length at the final native boundary and calls the OS notification API on a dedicated blocking thread.
     async fn send(&self, payload: NotificationPayload) -> AppResult<()> {
         if payload.title.trim().is_empty()
             || payload.title.len() > 72

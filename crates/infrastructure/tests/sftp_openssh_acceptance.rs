@@ -1,8 +1,11 @@
-//! 使用任务私有 OpenSSH internal-sftp 验证真实文件与传输链路。
+//! Use the task-specific OpenSSH internal-sftp mechanism to verify the authenticity of the files and the transmission process.
 //!
-//! 环境契约和清理边界见 support/sftp_acceptance/。
-//! 综合场景按 sftp_openssh_file_transfer_editor_and_resume 精确筛选；本机源链接权限另由
-//! sftp_openssh_local_source_symlink_policy 显式验收，避免平台权限缺失遮蔽远端协议场景。
+//! For details on environmental contracts and boundary cleaning, please refer to
+//! support/sftp_acceptance/. Comprehensive scenarios can be filtered precisely using
+//! sftp_openssh_file_transfer_editor_and_resume. The permissions for local source links are
+//! explicitly verified by sftp_openssh_local_source_symlink_policy, thereby avoiding issues where
+//! platform permissions are insufficient, which could potentially obscure remote protocol
+//! scenarios.
 //!
 //! @author kongweiguang
 
@@ -17,7 +20,7 @@ use sftp_acceptance::{
     exercise_local_source_symlink_policy, exercise_sftp, prepare_target_workspace, run_stage,
 };
 
-/// 执行真实 OpenSSH 文件/传输场景，避免场景失败时遮蔽 cleanup 失败证据。
+/// Simulate real OpenSSH file/transfer scenarios to avoid covering up any evidence of failure during cleanup processes in case the simulations fail.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -44,7 +47,7 @@ async fn sftp_openssh_file_transfer_editor_and_resume() -> AcceptanceResult {
     }
 }
 
-/// 单独验证本机源链接策略，避免本机权限缺失阻断主综合用例中的 mtime 与远端链接证据。
+/// Verify the local source link policy separately to avoid blocking the mtime in the main comprehensive use case due to missing local permissions and issues with remote links.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

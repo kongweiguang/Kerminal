@@ -1,4 +1,4 @@
-//! Agent 会话恢复 checkpoint 元数据 DTO 与编解码，不持久化任何启动命令或文档正文。
+//! The metadata DTO of the agent session recovery checkpoint is related to the codec, but no startup commands or document text are persisted.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use super::{
     fs_helpers::{read_optional_file, revision_for_bytes, valid_sha256},
 };
 
-/// checkpoint 文件只保留 attempt 身份与原始字节 revision，不复制 session/provider 启动数据。
+/// The checkpoint file only retains the identity of the “attempt” and the original byte revisions. It does not copy the session/provider initialization data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct AgentResumeCheckpointFile {
@@ -35,7 +35,7 @@ pub(super) struct AgentResumeCheckpointFile {
     pub(super) phase: AgentResumeCheckpointFilePhase,
 }
 
-/// 磁盘阶段只含两种可核对事实；Unknown 留在业务投影，不序列化为误导性的稳定状态。
+/// The disk phase involves only two verifiable facts: “Unknown” remains in the business projection, and does not become a stable state that could lead to misleading conclusions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum AgentResumeCheckpointFilePhase {
@@ -44,7 +44,7 @@ pub(super) enum AgentResumeCheckpointFilePhase {
 }
 
 impl AgentResumeCheckpointFile {
-    /// 仅把已经由 typed encoder 计算的 revision 写入 marker，禁止持久化任何恢复命令或正文。
+    /// Only the revisions that have been calculated by the typed encoder are written to the markers. Any persistent storage of recovery commands or actual text is prohibited.
     ///
     /// @author kongweiguang
     pub(super) fn from_checkpoint(
@@ -81,7 +81,7 @@ impl AgentResumeCheckpointFile {
         })
     }
 
-    /// 把磁盘 schema 与固定路径会话归属校验后转换成无正文公开快照。
+    /// After verifying the ownership of the disk schema and fixed-path sessions, it is converted into a snapshot that can be publicly accessed without any text content.
     ///
     /// @author kongweiguang
     pub(super) fn to_checkpoint(
@@ -113,7 +113,7 @@ impl AgentResumeCheckpointFile {
         })
     }
 
-    /// 比较请求和同一 attempt 的 marker 内容，不能只凭随机 UUID 将不同意图当作幂等重试。
+    /// It is necessary to compare the content of the request with the marker of the same attempt. Different intentions cannot be treated as idempotent retries based solely on a random UUID.
     ///
     /// @author kongweiguang
     pub(super) fn matches_snapshot(&self, snapshot: &AgentResumeCheckpointSnapshot) -> bool {
@@ -140,7 +140,7 @@ impl AgentResumeCheckpointFile {
     }
 }
 
-/// 把 Missing 与 SHA-256 revision 显式映射到可序列化字段，拒绝携带任意或格式错误值。
+/// Explicitly map the "Missing" field to serializable fields. Values that are not valid or have incorrect formats will be rejected.
 ///
 /// @author kongweiguang
 fn checkpoint_revision_hash(
@@ -156,7 +156,7 @@ fn checkpoint_revision_hash(
     }
 }
 
-/// 从 checkpoint 的可选 hash 恢复 CAS 语义；任何非 SHA-256 内容都视为损坏状态。
+/// Restoration of CAS semantics using the optional hash from the checkpoint; any content that does not follow SHA-256 algorithm standards is considered to be corrupted.
 ///
 /// @author kongweiguang
 pub(super) fn checkpoint_revision(value: Option<&str>) -> AppResult<AgentWorkspaceRevision> {
@@ -167,7 +167,7 @@ pub(super) fn checkpoint_revision(value: Option<&str>) -> AppResult<AgentWorkspa
     }
 }
 
-/// 以稳定 JSON 编码极小 metadata marker；私有键只含 ID、阶段与已验证摘要。
+/// Stabilize the JSON encoding of the minimal metadata markers. The private keys contain only the ID, stage information, and verified digest.
 ///
 /// @author kongweiguang
 pub(super) fn encode_resume_checkpoint_file(
@@ -178,7 +178,7 @@ pub(super) fn encode_resume_checkpoint_file(
     })
 }
 
-/// 验证固定 checkpoint schema、会话归属和所有哈希后生成与原字节绑定的 snapshot。
+/// Verify the fixed checkpoint schema, the session ownership, and all hashes, then generate a snapshot that is bound to the original bytes.
 ///
 /// @author kongweiguang
 pub(super) fn decode_resume_checkpoint_snapshot(
@@ -195,7 +195,7 @@ pub(super) fn decode_resume_checkpoint_snapshot(
     })
 }
 
-/// 只从固定 checkpoint 文件读取并解码，不把损坏或未来 schema 当作 absence。
+/// Only the data from the fixed checkpoint files is read and decoded. Damaged or outdated data is not considered valid.
 ///
 /// @author kongweiguang
 pub(super) fn read_resume_checkpoint_snapshot(

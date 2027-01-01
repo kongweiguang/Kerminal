@@ -27,7 +27,7 @@ use super::*;
 struct DropCounter(Arc<AtomicUsize>);
 
 impl Drop for DropCounter {
-    /// 取消必须丢弃挂起的 endpoint/read future，使外层 session owner 能继续回收连接资源。
+    /// Cancellation must drop the pending endpoint/read future so the outer session owner can keep recycling connection resources.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -41,7 +41,7 @@ struct PendingReader {
 }
 
 impl AsyncRead for PendingReader {
-    /// 模拟远端 READ 已发出但服务端保持连接且不返回响应的状态。
+    /// Simulates the state where the remote READ was sent but the server keeps the connection open without responding.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -54,7 +54,7 @@ impl AsyncRead for PendingReader {
     }
 }
 
-/// endpoint 打开或读取无响应时，取消令牌应丢弃对应 future 而非等待网络请求超时。
+/// When endpoint open or read never responds, the cancellation token should drop the corresponding future instead of waiting for a network timeout.
 ///
 /// @author kongweiguang
 #[tokio::test]

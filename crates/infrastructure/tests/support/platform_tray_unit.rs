@@ -1,4 +1,4 @@
-//! 托盘菜单映射与内嵌图标结构测试，不依赖登录桌面会话。  
+//! Testing the tray menu mapping and embedded icon structure, without relying on logged-in desktop sessions.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 
-/// 构造无需桌面线程的持续非空事件流，并用预算保证失败实现也能自行收尾。
+/// Construct a continuous non-empty event stream that does not require a desktop thread, and ensure that even failures can be handled independently through budgetary guarantees.
 fn fake_continuous_events(event_budget: usize) -> impl FnMut() -> Option<()> {
     let mut remaining = event_budget;
     move || {
@@ -30,7 +30,7 @@ fn fake_continuous_events(event_budget: usize) -> impl FnMut() -> Option<()> {
     }
 }
 
-/// 固定的 Show/Hide/Quit 菜单 ID 映射到唯一应用动作，未知事件不会传播。
+/// Fixed IDs for the Show/Hide/Quit menu items are mapped to unique application actions. Unknown events will not be propagated.
 #[test]
 fn known_menu_ids_map_to_desktop_actions() {
     assert_eq!(tray_action_for_menu_id(SHOW_ID), Some(TrayAction::Show));
@@ -39,13 +39,13 @@ fn known_menu_ids_map_to_desktop_actions() {
     assert_eq!(tray_action_for_menu_id("third-party.action"), None);
 }
 
-/// 托盘图标的 RGBA 缓冲区尺寸固定为 32×32，避免资源损坏导致 native builder 崩溃。
+/// The RGBA buffer size for the tray icon is fixed at 32×32, to prevent resource corruption that could cause the native builder to crash.
 #[test]
 fn embedded_icon_has_valid_rgba_dimensions() {
     assert!(kerminal_tray_icon().is_ok());
 }
 
-/// 队列满时事件桥必须背压，释放容量后仍交付原退出动作而不静默丢弃。
+/// When the queue is full, the event bridge must implement backpressure mechanisms. After releasing some capacity, the original action that caused the issue should still be executed, rather than silently discarding the messages.
 #[test]
 fn full_queue_backpressures_tray_action_until_capacity_is_available() {
     let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
@@ -77,7 +77,7 @@ fn full_queue_backpressures_tray_action_until_capacity_is_available() {
     assert_eq!(receiver.try_recv(), Ok(TrayAction::Quit));
 }
 
-/// 连续非空的伪托盘队列在收到 stop 后必须打断当前 drain 并完成桥线程退出。
+/// Continuous non-empty pseudo-tray queues must interrupt the current drain process upon receiving a stop command, and complete the exit of the bridge thread.
 #[test]
 fn continuous_event_source_observes_stop_and_exits() {
     let stop = Arc::new(TrayStopSignal::default());
@@ -108,7 +108,7 @@ fn continuous_event_source_observes_stop_and_exits() {
     worker.join().expect("tray event bridge worker");
 }
 
-/// 托盘事件持续到达时仍须在一个有界批次后处理菜单事件，并响应菜单侧触发的停止。
+/// When tray events continue to arrive, it is still necessary to process menu events within a bounded batch, and respond to the stop triggered by the menu side.
 #[test]
 fn continuous_tray_events_do_not_starve_menu_events() {
     let stop = Arc::new(TrayStopSignal::default());

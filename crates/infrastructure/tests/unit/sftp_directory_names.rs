@@ -1,4 +1,4 @@
-//! 远端原始名称投影与本机路径语义隔离的回归。
+//! Regression for projecting raw remote names isolated from local path semantics.
 //!
 //! @author kongweiguang
 
@@ -8,7 +8,7 @@ use super::{
 use kerminal_application::PublicErrorCode;
 use kerminal_domain::identity::HostId;
 
-/// 一个合法反斜杠名称不能阻断普通兄弟项，返回的 endpoint 保留原始 POSIX 身份。
+/// A legitimate backslash name must not block ordinary siblings, and the returned endpoint keeps the raw POSIX identity.
 ///
 /// @author kongweiguang
 #[test]
@@ -33,7 +33,7 @@ fn mixed_posix_names_preserve_every_entry_and_identity() {
     assert_eq!(listing.directory, endpoint);
 }
 
-/// 控制字符混入正常清单必须明确拒绝整次读取，不能给冲突预检一个缺项的成功结果。
+/// Control characters mixed into a normal listing must reject the whole read outright, so conflict pre-checks never receive a success with missing entries.
 ///
 /// @author kongweiguang
 #[test]
@@ -53,7 +53,7 @@ fn unsupported_control_names_do_not_publish_partial_listing_or_raw_controls() {
     assert!(!error.public_message().chars().any(char::is_control));
 }
 
-/// 编辑暂存名不依赖用户 basename，长名称和反斜杠目录仍在原父目录内生成短 sibling。
+/// Edit staging names do not depend on the user basename; long names and backslash directories still generate a short sibling inside the original parent.
 ///
 /// @author kongweiguang
 #[test]

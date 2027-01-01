@@ -1,4 +1,4 @@
-//! 有界的双向 JSON-RPC 连接；一个实例只服务一个进程代次。
+//! A bounded bidirectional JSON-RPC connection; an instance serves only one generation of processes.
 //! @author kongweiguang
 
 use std::{
@@ -61,7 +61,7 @@ struct Shared {
     next_id: AtomicU64,
 }
 
-/// 克隆句柄共享同一组配额和请求表，避免多个窗口绕过背压。
+/// Cloned handles share the same set of quotas and request tables, preventing multiple windows from bypassing backpressure.
 #[derive(Clone)]
 pub struct RpcConnection {
     inner: Arc<Shared>,
@@ -75,7 +75,7 @@ struct RequestGuard {
 }
 
 impl Drop for RequestGuard {
-    /// 调用 future 被丢弃时也撤销请求表并尽力通知对端，绝不重放副作用。
+    /// When a called future is discarded, the request table is also revoked, and efforts are made to notify the other party accordingly. Any side effects caused by this action will be avoided.
     fn drop(&mut self) {
         if let Ok(mut pending) = self.inner.pending.lock() {
             pending.remove(&self.id);
@@ -92,7 +92,7 @@ impl Drop for RequestGuard {
 }
 
 impl RpcConnection {
-    /// 单独提供流构造入口，使真实管道和内存双工流遵守完全相同的协议实现。
+    /// A separate interface is provided for stream construction, ensuring that both real-time pipelines and memory-based streams adhere to the same protocol specifications.
     pub fn from_streams<R, W>(
         plugin: PluginId,
         generation: u64,
@@ -113,7 +113,7 @@ impl RpcConnection {
         )
     }
 
-    /// reader/writer 由受管子进程拥有，连接本身不创建独立运行时。
+    /// The reader/writer is owned by the process that manages the pipe. The connection itself does not create an independent runtime environment.
     pub(crate) fn new<R, W>(
         plugin: PluginId,
         generation: u64,
@@ -154,7 +154,7 @@ impl RpcConnection {
         Self { inner }
     }
 
-    /// 常规请求不携带观察器，适用于不改变视图缓存的协议方法。
+    /// Regular requests do not include any observers, making them suitable for protocols that do not require modifying the view cache.
     pub async fn request(
         &self,
         method: &str,
@@ -166,7 +166,7 @@ impl RpcConnection {
             .await
     }
 
-    /// 视图回执在读取后续帧之前同步提交，避免后到更新抢先于回执。
+    /// The view receipts are submitted synchronously before reading the next frame, ensuring that later updates do not overwrite the existing receipts.
     pub async fn request_observed(
         &self,
         method: &str,
@@ -179,7 +179,7 @@ impl RpcConnection {
             .await
     }
 
-    /// 调用者的绝对截止时间是硬上限；进度只能延长方法默认等待且最多 300 秒。
+    /// The absolute deadline set by the caller is a hard limit; progress can only be extended for a maximum of 300 seconds, after which the method will wait indefinitely.
     pub(crate) async fn request_inner(
         &self,
         method: &str,
@@ -266,7 +266,7 @@ impl RpcConnection {
         }
     }
 
-    /// 通知也受队列和绝对截止时间约束，不假定写入队列等于插件已处理。
+    /// Notifications are also subject to queue constraints and absolute deadlines. It cannot be assumed that all notifications sent to the queue have been successfully processed by the plugin.
     pub async fn notify(&self, method: &str, params: Value, deadline: Instant) -> AppResult<()> {
         let notification = RpcNotification::new(method, params);
         notification
@@ -292,12 +292,12 @@ impl RpcConnection {
         Ok(())
     }
 
-    /// 读取进程管道或协议故障时，监督器据此回收整个进程树。
+    /// When the reading process pipeline or protocol encounters a failure, the supervisor will reclaim the entire process tree accordingly.
     pub async fn closed(&self) {
         self.inner.closed.cancelled().await;
     }
 
-    /// 主动终止所有等待和管道任务；旧代次的任何迟到回复都不会投递。
+    /// Proactively terminate all pending and pipeline tasks; any late responses from older generations will not be delivered.
     pub fn close(&self) {
         self.inner.closed.cancel();
         self.inner.tasks.close();
@@ -308,7 +308,7 @@ impl RpcConnection {
         }
     }
 
-    /// 关闭后等待全部管道与宿主回调；超时保留跟踪器供调用方继续回收。
+    /// After closing, wait for all pipes to be called back by the host; if there is a timeout, retain the tracker for the caller to continue reclaiming.
     pub async fn close_until(&self, deadline: Instant) -> AppResult<()> {
         self.close();
         timeout_at(TokioInstant::from_std(deadline), self.inner.tasks.wait())
@@ -317,7 +317,7 @@ impl RpcConnection {
     }
 }
 
-/// 默认等待与方法语义有关，取消、心跳和握手仍服从外部硬截止时间。
+/// By default, waiting is related to the semantics of methods. Canceling, heartbeat, and handshake still follow external hard deadlines.
 fn method_timeout(method: &str) -> Duration {
     match method {
         "initialize" => Duration::from_secs(10),
@@ -327,7 +327,7 @@ fn method_timeout(method: &str) -> Duration {
     }
 }
 
-/// 单帧长度包含换行符，避免接收端分配超过协议上限的缓冲区。
+/// The length of a single frame includes line breakers, to prevent the receiver from allocating buffer sizes that exceed the maximum allowed by the protocol.
 fn encode(value: &impl serde::Serialize) -> AppResult<Vec<u8>> {
     let mut bytes = serde_json::to_vec(value).map_err(|_| AppError::invalid("插件协议编码"))?;
     if bytes.len() + 1 > MAX_RPC_BYTES {
@@ -337,7 +337,7 @@ fn encode(value: &impl serde::Serialize) -> AppResult<Vec<u8>> {
     Ok(bytes)
 }
 
-/// 单写入者保持帧完整；响应和取消优先，避免对端请求被普通消息饿死。
+/// Single writer ensures the integrity of frames; responses and cancellations are prioritized to prevent end-to-end requests from being delayed by ordinary messages.
 async fn write_frames<W: AsyncWrite + Unpin>(
     inner: Arc<Shared>,
     mut writer: W,
@@ -373,7 +373,7 @@ async fn write_frames<W: AsyncWrite + Unpin>(
     inner.closed.cancel();
 }
 
-/// 逐帧限长并累计协议错误；坏帧不能使读取器无限增长或误投递回执。
+/// Frame-by-frame limit on the length of messages, along with cumulative counts of protocol errors. Bad frames cannot be allowed to cause the reader to process an unlimited number of messages or to send acknowledgments incorrectly.
 async fn read_frames<R: AsyncRead + Unpin>(inner: Arc<Shared>, reader: R) {
     let mut reader = BufReader::new(reader);
     let mut errors = 0_u8;
@@ -403,7 +403,7 @@ async fn read_frames<R: AsyncRead + Unpin>(inner: Arc<Shared>, reader: R) {
     inner.closed.cancel();
 }
 
-/// 先区分请求与回执，再校验方向和信封；迟到的合法回执只丢弃。
+/// First, distinguish between requests and acknowledgments. Then, verify the direction and the contents of the envelope. Only those legitimate acknowledgments that are received late will be retained.
 fn dispatch_frame(inner: &Arc<Shared>, frame: Value) -> bool {
     if frame.get("method").is_some() {
         if frame.get("id").is_some() {
@@ -426,8 +426,10 @@ fn dispatch_frame(inner: &Arc<Shared>, frame: Value) -> bool {
         if notification.validate().is_err() {
             return false;
         }
-        // `$/executionTimeout` 是已移除脚本宿主遗留的保留通知；任何进程发送它都属于
-        // 未实现语义，继续按协议错误拒绝，避免旧脚本帧被误当作可用能力。
+        // `$/executionTimeout` is a reserved notification left behind by the removed script host.
+        // Any process that sends it falls under unimplemented semantics, and should be rejected as
+        // an error according to the protocol. This prevents old script frames from being mistakenly
+        // treated as available capabilities.
         if notification.method == "$/executionTimeout" {
             return false;
         }
@@ -470,7 +472,7 @@ fn dispatch_frame(inner: &Arc<Shared>, frame: Value) -> bool {
     true
 }
 
-/// 视图更新只执行同步内存提交，使它与相邻回执遵循同一管道顺序。
+/// The view update only involves synchronous memory submission, ensuring that it follows the same pipeline order as the adjacent acknowledgments.
 fn dispatch_ordered_update_request(inner: &Arc<Shared>, request: RpcRequest) {
     let Ok(_permit) = Arc::clone(&inner.incoming_limit).try_acquire_owned() else {
         send_error(inner, &request.id, error_code::OVERLOADED, "overloaded");
@@ -505,7 +507,7 @@ fn dispatch_ordered_update_request(inner: &Arc<Shared>, request: RpcRequest) {
     }
 }
 
-/// 仅使用宿主安装的同步视图路由，失效路由不能切换到其他代次。
+/// Only use the synchronization view routes installed on the host. Invalid routes cannot be switched to other generations.
 fn ordered_view_update(inner: &Shared, params: Value) -> Result<Value, PluginHostError> {
     let router = inner
         .router
@@ -521,7 +523,7 @@ fn ordered_view_update(inner: &Shared, params: Value) -> Result<Value, PluginHos
     }
 }
 
-/// 插件请求数达到上限时立即回复 overloaded，不能阻塞读循环。
+/// When the number of plugin requests reaches the maximum limit, an error message will be displayed. The system becomes overloaded and cannot handle blocking read operations.
 fn dispatch_request(inner: &Arc<Shared>, request: RpcRequest) {
     let Ok(permit) = Arc::clone(&inner.incoming_limit).try_acquire_owned() else {
         send_error(inner, &request.id, error_code::OVERLOADED, "overloaded");
@@ -578,7 +580,7 @@ fn dispatch_request(inner: &Arc<Shared>, request: RpcRequest) {
     });
 }
 
-/// 取消只命中本代次的请求；进度只延长 token 对应的活动请求。
+/// Cancel only the requests that match this generation; the progress will only extend the activity requests corresponding to the tokens.
 fn dispatch_notification(inner: &Arc<Shared>, notification: RpcNotification) {
     let params = notification.params.unwrap_or_else(|| json!({}));
     if notification.method == "$/cancel" {
@@ -612,7 +614,7 @@ fn dispatch_notification(inner: &Arc<Shared>, notification: RpcNotification) {
     }
 }
 
-/// 其他通知由单个有界消费者顺序处理，不能因 task 调度而倒序或无限积压。
+/// Other notifications are processed sequentially by each bounded consumer. There is no risk of them being processed in reverse order or accumulating indefinitely due to task scheduling issues.
 async fn dispatch_notifications(
     inner: Arc<Shared>,
     mut notifications: mpsc::Receiver<(String, Value)>,
@@ -624,12 +626,12 @@ async fn dispatch_notifications(
         };
         let Some((method, params)) = next else { break };
         let token = inner.closed.child_token();
-        // 回调收到取消后仍可能清理资源，必须等它返回才能承认通知任务已回收。
+        // Even after a cancel is received, resources may still be reclaimed. It is necessary to wait for the return of the cancel request before confirming that the task has been reclaimed.
         let _ = route(&inner, &method, params, token).await;
     }
 }
 
-/// 路由器消失时明确返回 stale，绝不切换到其他插件或实例。
+/// When the router disappears, a clear “stale” message is returned. No other plugins or instances will be used instead.
 async fn route(
     inner: &Shared,
     method: &str,
@@ -654,7 +656,7 @@ async fn route(
     }
 }
 
-/// 无法排入错误回执表示连接无法保持协议一致，应交监督器回收。
+/// The inability to send a error reply indicates that the connection cannot maintain protocol consistency. The monitor should then reclaim it.
 fn send_error(inner: &Shared, id: &str, code: i32, message: &str) {
     let result = encode(&json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
         .ok()
@@ -664,7 +666,7 @@ fn send_error(inner: &Shared, id: &str, code: i32, message: &str) {
     }
 }
 
-/// 只映射协议分类，不把插件提供的错误内容写入宿主诊断。
+/// Only the protocol categories are mapped, and the error messages provided by the plugins are not written into the host diagnosis.
 fn map_remote_error(error: PluginHostError) -> AppError {
     match error.code {
         error_code::CANCELLED => AppError::cancelled("插件请求已取消"),
@@ -684,7 +686,7 @@ fn map_remote_error(error: PluginHostError) -> AppError {
     }
 }
 
-/// 连接中断始终属于旧代次，不能推断副作用是否执行。
+/// Connection interruptions always belong to the old generation, and it is not possible to determine whether side effects were executed or not.
 fn stale() -> AppError {
     AppError::conflict("插件进程代次已失效")
 }

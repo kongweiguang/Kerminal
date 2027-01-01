@@ -1,4 +1,4 @@
-//! SSH 远端端口转发路由器：统一维护精确端口、动态 pending 与取消未知时的端口隔离。
+//! SSH remote port-forwarding router: uniformly maintains exact ports, dynamic pending entries, and port quarantine for unknown cancellation outcomes.
 //!
 //! @author kongweiguang
 
@@ -17,13 +17,13 @@ use super::agent_forward;
 const UNKNOWN_DYNAMIC_REMOTE_FORWARD_MESSAGE: &str =
     "此前动态转发建立结果未知，请关闭此连接并重新连接后重试";
 
-/// 区分尚未入队和结果未知，防止把取消、超时或无法辨明的回执误当作远端没有创建 listener。
+/// Distinguishes not-yet-enqueued from unknown outcomes, preventing a cancellation, timeout, or ambiguous reply from being mistaken for the remote never creating the listener.
 pub(super) enum RemoteForwardRequestFailure {
     Definitive(AppError),
     Unknown(AppError),
 }
 
-/// 所有路由变更共用一把锁，避免端口退休与动态 pending 提升之间出现错误接收窗口。
+/// All routing changes share one lock, avoiding a misdelivery window between port retirement and dynamic pending promotion.
 #[derive(Default)]
 pub(super) struct ForwardRouter {
     pub(super) state: StdMutex<ForwardRouterState>,
@@ -31,7 +31,7 @@ pub(super) struct ForwardRouter {
     pub(super) agent: Option<Arc<agent_forward::AgentForward>>,
 }
 
-/// retired 只接受非零 u16 端口，每个 peer 最多 65535 项；未知取消结果不能因容量策略被提前遗忘。
+/// retired accepts only non-zero u16 ports, at most 65535 entries per peer; unknown cancellation outcomes must not be forgotten early due to capacity policy.
 #[derive(Default)]
 pub(super) struct ForwardRouterState {
     senders: HashMap<u16, mpsc::Sender<russh::Channel<Msg>>>,
@@ -41,7 +41,7 @@ pub(super) struct ForwardRouterState {
 }
 
 impl ForwardRouter {
-    /// 拒绝重复与取消结果未知的端口，防止新 listener 抢占旧 listener 的迟到 channel。
+    /// Rejects duplicate ports and ports with unknown cancellation outcomes, preventing a new listener from hijacking late channels meant for an old listener.
     ///
     /// @author kongweiguang
     pub(super) fn register(
@@ -63,7 +63,7 @@ impl ForwardRouter {
         Ok(())
     }
 
-    /// 动态分配端口在服务器答复前不可知，因此只允许一个未完成的动态请求。
+    /// A dynamically allocated port is unknowable until the server replies, so only one outstanding dynamic request is allowed.
     ///
     /// @author kongweiguang
     pub(super) fn register_pending(
@@ -86,7 +86,7 @@ impl ForwardRouter {
         Ok(())
     }
 
-    /// 在同一临界区迁移 pending；冲突也释放本次 pending，但不能覆盖尚未确认取消的旧端口。
+    /// Migrates pending entries in the same critical section; a conflict still releases this pending entry, but must not overwrite an old port whose cancellation is unconfirmed.
     ///
     /// @author kongweiguang
     pub(super) fn promote_pending(
@@ -112,7 +112,7 @@ impl ForwardRouter {
         Ok(())
     }
 
-    /// 在发送 cancel 前原子屏蔽旧端口；ACK 前的迟到 channel 不能落入无关动态 pending。
+    /// Atomically quarantines the old port before sending cancel; late channels arriving before the ACK must not fall into an unrelated dynamic pending entry.
     ///
     /// @author kongweiguang
     pub(super) fn retire(&self, port: u32) -> AppResult<()> {
@@ -126,7 +126,7 @@ impl ForwardRouter {
         Ok(())
     }
 
-    /// 同一 peer 的接收循环已处理成功取消 ACK 后才允许复用；失败与超时保留隔离状态供重试。
+    /// Reuse is allowed only after the same peer's receive loop has processed a successful cancel ACK; failures and timeouts keep the quarantine state for retry.
     ///
     /// @author kongweiguang
     pub(super) fn confirm_cancel(&self, port: u16) {
@@ -137,7 +137,7 @@ impl ForwardRouter {
             .remove(&port);
     }
 
-    /// 请求已明确失败时只释放本次申请；不能清除先前尚未知晓结果的退休端口或动态阻塞。
+    /// When the request has definitively failed, only this application is released; previously retired ports or dynamic blocks with unknown outcomes must not be cleared.
     ///
     /// @author kongweiguang
     pub(super) fn remove_request(&self, requested_port: u16) {
@@ -152,7 +152,7 @@ impl ForwardRouter {
         }
     }
 
-    /// 未知固定结果保留端口隔离，未知动态结果锁住新动态申请；peer owner 继续负责最终断开回收。
+    /// Unknown fixed outcomes keep the port quarantined, unknown dynamic outcomes lock out new dynamic applications; the peer owner remains responsible for final disconnect reclamation.
     ///
     /// @author kongweiguang
     pub(super) fn retain_unknown_request(&self, requested_port: u16) {
@@ -169,7 +169,7 @@ impl ForwardRouter {
         }
     }
 
-    /// lease 关闭时不再接纳 remote-forward channel。
+    /// Once the lease is closed, no further remote-forward channels are accepted.
     ///
     /// @author kongweiguang
     pub(super) fn clear(&self) {
@@ -183,7 +183,7 @@ impl ForwardRouter {
         state.pending_blocked = false;
     }
 
-    /// 优先精确路由，退休端口拒绝回退；其它合法未知端口仍覆盖动态 success→promote 的短暂窗口。
+    /// Prefers exact routing, retired ports refuse fallback; other legitimate unknown ports still cover the brief dynamic success-to-promote window.
     ///
     /// @author kongweiguang
     pub(super) fn sender(&self, port: u32) -> Option<mpsc::Sender<russh::Channel<Msg>>> {
@@ -202,14 +202,14 @@ impl ForwardRouter {
     }
 }
 
-/// russh 0.62.5 将明确拒绝与畸形成功回执都映射为 RequestDenied，只有 SendError 能证明未入队。
+/// russh 0.62.5 maps both explicit refusals and malformed success replies to RequestDenied; only SendError proves the request was never enqueued.
 ///
 /// @author kongweiguang
 pub(super) fn is_definitive_remote_forward_request_failure(error: &russh::Error) -> bool {
     matches!(error, russh::Error::SendError)
 }
 
-/// 路由身份限制为有效 TCP 端口，既拒绝异常协议值，也给 peer 内退休集合提供固定上限。
+/// Routing identity is restricted to valid TCP ports, both rejecting abnormal protocol values and giving the per-peer retired set a fixed upper bound.
 ///
 /// @author kongweiguang
 pub(super) fn checked_remote_forward_route_port(port: u32) -> AppResult<u16> {
@@ -219,7 +219,7 @@ pub(super) fn checked_remote_forward_route_port(port: u32) -> AppResult<u16> {
         .ok_or_else(|| AppError::invalid("SSH remote-forward route port is invalid"))
 }
 
-/// 将 Russh/RFC 的回执转换为 listener 端口；固定请求的空回执表示原请求端口已绑定。
+/// Converts the Russh/RFC reply into a listener port; an empty reply to a fixed request means the originally requested port was bound.
 pub(super) fn effective_remote_forward_port(
     requested_port: u16,
     returned_port: u32,

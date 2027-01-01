@@ -1,14 +1,19 @@
-//! 后台事故诊断入口：复用 GPUI 保存主机、vault 与真实 SSH adapter，不启动桌面或 MCP。
+//! Backend accident diagnosis interface: Reuses GPUI to save host information, vault data, and real SSH adapter settings. Does not require the launch of any desktop or MCP components.
 //!
-//! 必填 KERMINAL_INCIDENT_CONFIG_ROOT、KERMINAL_INCIDENT_HOST_ID、KERMINAL_INCIDENT_COMMAND。
-//! 配置根必须是已准备好的隔离副本；只读 exec 的命令由调用者显式提供。
-//! 上传另选 saved_host_upload_probe，并显式提供 KERMINAL_INCIDENT_UPLOAD_SOURCE 和
-//! KERMINAL_INCIDENT_UPLOAD_REMOTE_DIRECTORY=/tmp/kerminal-incident-<任务唯一后缀>。
-//! 可选 KERMINAL_INCIDENT_PAUSE_AFTER_BYTES，在每个指定字节区间暂停并原位继续，共两次。
-//! 目录验收另选 saved_host_directory_upload_probe，自动生成隔离源目录，远端目录要求相同。
-//! 可选 KERMINAL_INCIDENT_DIRECTORY_TIMEOUT_SECONDS 控制上传期限（默认 900，上限 3600）。
-//! 可选 KERMINAL_INCIDENT_PROXY_URL=socks5h://127.0.0.1:49371，仅覆盖内存中的代理。
-//! 可选 KERMINAL_INCIDENT_TIMEOUT_SECONDS（默认 60，上限 300），输出总量上限 4 MiB。
+//! Required fields: KERMINAL_INCIDENT_CONFIG_ROOT, KERMINAL_INCIDENT_HOST_ID,
+//! KERMINAL_INCIDENT_COMMAND. The configuration root must be a prepared isolated copy; the commands
+//! used for execution must be explicitly provided by the caller. Please also specify
+//! KERMINAL_INCIDENT_UPLOAD_SOURCE, and set
+//! KERMINAL_INCIDENT_UPLOAD_REMOTE_DIRECTORY=/tmp/kerminal-incident-<unique_task_suffix> as
+//! required. The optional KERMINAL_INCIDENT_PAUSE_AFTER_BYTES parameter allows for pausing and
+//! resuming operations at specified byte intervals, twice in total. For directory-related
+//! operations, you can use the saved_host_directory Upload Probe; the isolated source directory
+//! will be automatically generated. The remote directory should follow the same rules. The
+//! KERMINAL_INCIDENT_DIRECTORY_TIMEOUT_SECONDS parameter determines the upload duration (default:
+//! 900 seconds, maximum: 3600 seconds). You can also set
+//! KERMINAL_INCIDENT_PROXY_URL=socks5h://127.0.0.1:49371, which only applies to the proxy server
+//! stored in memory. Finally, the KERMINAL_INCIDENT_TIMEOUT_SECONDS parameter sets the output size
+//! limit, with a maximum of 4 MiB.
 //!
 //! @author kongweiguang
 
@@ -70,8 +75,10 @@ struct IncidentHostRepository {
 
 #[async_trait]
 impl HostConnectionRepository for IncidentHostRepository {
-    /// 单目标快照仅覆盖代理，保留保存主机的 endpoint、认证和跳板，禁止猜测其它目标。
-    /// 每次 load 对应本 harness 的新连接尝试，计数不能解读为认证成功次数。
+    /// The single-target snapshot only covers the proxy, while retaining the host's endpoint,
+    /// authentication, and jump server settings. Guessing other targets is prohibited. Each load
+    /// corresponds to a new connection attempt for this harness, and the count should not be
+    /// interpreted as the number of successful authentications.
     ///
     /// @author kongweiguang
     async fn load(&self, host_id: &HostId) -> AppResult<HostConnectionProfile> {
@@ -84,7 +91,7 @@ impl HostConnectionRepository for IncidentHostRepository {
     }
 }
 
-/// 错误只保留公开安全字段，防止测试框架的 anyhow source 链打印协议或凭据内部状态。
+/// Only the publicly accessible and secure fields are retained, to prevent the test framework from capturing information related to the `anyhow` source chain or internal state of the system.
 ///
 /// @author kongweiguang
 fn safe_error(error: AppError) -> anyhow::Error {
@@ -95,8 +102,10 @@ fn safe_error(error: AppError) -> anyhow::Error {
     )
 }
 
-/// 隔离根必须预先存在，且不得落在当前用户任一真实 Kerminal 数据根内部。
-/// 一次性私钥路径夹具没有 vault；真实凭据引用仍由 VaultStore 按自身格式严格读取。
+/// The isolated root must exist in advance, and must not be located within any real Kerminal data
+/// roots belonging to the current user. The one-time private key path fixture does not utilize a
+/// vault; real credential references are still strictly read by VaultStore according to its own
+/// format.
 ///
 /// @author kongweiguang
 fn isolated_root() -> Result<PathBuf> {
@@ -127,7 +136,7 @@ fn isolated_root() -> Result<PathBuf> {
     Ok(root)
 }
 
-/// 仅接受无认证的 loopback SOCKS5 地址；目标域名由 SOCKS 协议传递，支持 socks5h 语义。
+/// Only unauthenticated loopback SOCKS5 addresses are accepted. The target domain name is transmitted via the SOCKS protocol, and SOCKS5h semantics are supported.
 ///
 /// @author kongweiguang
 fn proxy_override() -> Result<Option<ProxyProfile>> {
@@ -155,7 +164,7 @@ fn proxy_override() -> Result<Option<ProxyProfile>> {
     }))
 }
 
-/// reader 有总量和期限上限；不回显命令、主机配置或凭据，失败后仍显式关闭原 channel。
+/// The number of readers is limited by a total quota and time limit. Commands, host configurations, or credentials are not displayed. If there is a failure, the channel will still be explicitly closed.
 ///
 /// @author kongweiguang
 async fn run_command(
@@ -236,8 +245,10 @@ async fn run_command(
     read
 }
 
-/// 仅显式 ignored 调用才联网；配置初始化、vault 解析和 known_hosts 都绑定隔离副本。
-/// 操作、lease 和 service 分层收尾，失败不把尚未回收的连接报告为成功。
+/// Only those explicitly ignored calls will be connected to the network; configuration
+/// initialization, vault parsing, and known_hosts are all bound to isolated copies. Operations,
+/// leases, and services are managed in a layered manner. If an operation fails, the connections
+/// that have not been reclaimed will not be reported as successful.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -331,7 +342,7 @@ struct UploadEvidence {
 }
 
 impl UploadEvidence {
-    /// 每个阶段立即追加证据，测试失败或清理失败后仍能回读；不记录认证引用或主机文档。
+    /// Evidence is immediately added at each stage. Even after test failures or cleanup failures, the data can still be read-back. Authentication references or host documents are not recorded.
     ///
     /// @author kongweiguang
     fn record(&self, mut event: Value) -> Result<()> {
@@ -348,7 +359,7 @@ impl UploadEvidence {
     }
 }
 
-/// 单文件探针只读取显式指定的常规文件，避免把目录误当作续传样本。
+/// A single-file probe only reads the explicitly specified regular files, avoiding the mistake of treating directories as additional samples.
 ///
 /// @author kongweiguang
 fn upload_inputs() -> Result<(PathBuf, String)> {
@@ -368,7 +379,7 @@ fn upload_inputs() -> Result<(PathBuf, String)> {
     Ok((source, upload_remote_directory()?))
 }
 
-/// 只接受 /tmp 的单个私有目录组件，供两种探针安全复用 shell 命令。
+/// Only accepts a single private directory located in /tmp, which can be safely reused by both types of probes for executing shell commands.
 ///
 /// @author kongweiguang
 fn upload_remote_directory() -> Result<String> {
@@ -388,7 +399,7 @@ fn upload_remote_directory() -> Result<String> {
     Ok(directory)
 }
 
-/// 独立读取源摘要作为端到端核对基准；不改源文件，不把本机哈希字节算成已上传进度。
+/// Read the source summary independently as a basis for end-to-end verification. The source file remains unchanged, and the local hash values are not used to determine the upload progress.
 ///
 /// @author kongweiguang
 async fn source_digest(source: &std::path::Path) -> Result<(u64, String)> {
@@ -410,14 +421,14 @@ async fn source_digest(source: &std::path::Path) -> Result<(u64, String)> {
     ))
 }
 
-/// 小型控制命令保留短读取期限，避免心跳和单文件探针受目录校验预算影响。
+/// Small control commands have a short retention period, to avoid being affected by directory verification budgets in case of heartbeat notifications or single-file probes.
 ///
 /// @author kongweiguang
 async fn capture_upload_command(lease: &RemoteConnectionLease, script: String) -> Result<Vec<u8>> {
     capture_upload_command_with_timeout(lease, script, Duration::from_secs(12)).await
 }
 
-/// 在原 lease 打开 channel，并按调用方提供的读取期限等待真实 exit-status 和 CLOSE。
+/// In the original lease agreement, a channel is opened, and the caller specifies a timeout period for waiting for the actual exit status and a signal indicating that the connection should be closed.
 ///
 /// @author kongweiguang
 async fn capture_upload_command_with_timeout(
@@ -492,7 +503,7 @@ async fn capture_upload_command_with_timeout(
     Ok(output)
 }
 
-/// 心跳只使用独立 lease 的 exec channel，每两秒确认一次往返，不通过反复 SSH 登录制造负载。
+/// The heartbeat mechanism uses the exec channel provided by the independent lease. It sends acknowledgments every two seconds, without requiring repeated SSH login attempts to generate load.
 ///
 /// @author kongweiguang
 async fn upload_heartbeat(
@@ -524,8 +535,11 @@ async fn upload_heartbeat(
     }
 }
 
-/// 只有调用方创建成功的目录且随机 owner 仍匹配才删除精确 payload，rmdir 拒绝遗留的其它项目。
-/// marker 未写成功时仅尝试空目录删除；不递归清理、不删除引擎未知 staging 或其它文件。
+/// The exact payload will only be deleted if the directory was created by the caller, and the
+/// random owner still matches the original value. Other items remaining after deletion will be
+/// rejected by the rmdir command. If the marker is not successfully written, only empty directories
+/// will be attempted to be deleted. No recursive cleanup or deletion of files belonging to unknown
+/// categories or engines will occur.
 ///
 /// @author kongweiguang
 async fn cleanup_upload_directory(
@@ -544,9 +558,13 @@ async fn cleanup_upload_directory(
     Ok(())
 }
 
-/// 显式上传仅写新建私有 /tmp 目录；真实队列和文件服务共享 GPUI 设置、vault 与 SSH adapter。
-/// 120 秒总传输期限到达即取消并 join；清理失败留本地 JSONL、恢复事实及远端 owner 供核对。
-/// 上传后下载回本轮隔离根，两向都用可选的两次暂停核对原位恢复和首个新写入耗时。
+/// The explicit upload only creates a new private directory /tmp; the real queue and file service
+/// share GPUI settings, vaults, and SSH adapters. If the total transfer period of 120 seconds is
+/// exceeded, the upload will be canceled and the process will be resumed. If the cleanup fails, the
+/// local JSONL files will be retained, and the facts as well as the remote owner will be provided
+/// for verification. After the upload, the data is downloaded back to the root of this isolation
+/// process. Both directions allow optional two pauses for verification before resuming, along with
+/// information about the time taken for the first new write operation.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -641,7 +659,7 @@ async fn saved_host_upload_probe() -> Result<()> {
             .context("upload probe SSH connect timed out")?.map_err(safe_error)?;
         lease = Some(opened);
         let probe_lease = lease.as_ref().context("upload probe lease missing")?;
-        // create_directory 是独占单层创建；已有目录永不收养，失败时不获得删除资格。
+        // The create_directory function is used for creating a new single-level directory. Existing directories cannot be merged with the newly created one. If the creation fails, the function does not grant any permission to delete the newly created directory.
         let creation_cancel = CancellationToken::new();
         let created = timeout(Duration::from_secs(20), files.create_directory(
             creation_cancel.clone(), directory_endpoint.clone())).await;
@@ -834,7 +852,7 @@ async fn saved_host_upload_probe() -> Result<()> {
 
 const DIRECTORY_PROBE_FILES: usize = 1057;
 
-/// 夹具名称按字节排序与远端 C locale 的 glob 顺序一致，使摘要同时覆盖名称和内容。
+/// The names of the fixtures are sorted by byte order, which is consistent with the order of items in the C locale environment variables. This ensures that both the summary and the actual content of each fixture are properly displayed.
 ///
 /// @author kongweiguang
 fn directory_probe_fixture() -> Result<(tempfile::TempDir, String)> {
@@ -854,7 +872,7 @@ fn directory_probe_fixture() -> Result<(tempfile::TempDir, String)> {
     ))
 }
 
-/// 仅删除新建私有目录中确定属于本夹具的名称；任何额外条目都会保留 owner 并使清理失败。
+/// Only those names that are clearly associated with this fixture in the newly created private directory will be deleted. Any additional entries will remain intact, causing the cleanup process to fail.
 ///
 /// @author kongweiguang
 async fn cleanup_directory_probe(
@@ -884,8 +902,9 @@ async fn cleanup_directory_probe(
     Ok(())
 }
 
-/// 使用保存主机和真实队列验证超过服务端常见句柄上限的目录上传，失败时保留私有现场。
-/// 成功必须核对全部文件名、数量和内容，并在队列关闭后按 owner 回收夹具。
+/// Reclaim handle that exceeds the common upper limit of server-side handles. If the process fails,
+/// retain the private environment. Upon success, it is necessary to verify all file names,
+/// quantities, and contents. After the queue is closed, reclaim the handle by using the owner.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

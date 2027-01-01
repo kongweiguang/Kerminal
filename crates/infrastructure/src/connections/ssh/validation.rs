@@ -1,4 +1,4 @@
-//! SSH 连接请求与目标配置校验辅助，在打开 socket 或解析凭据前完成门禁检查。
+//! Validation helpers for SSH connection requests and target configuration, gating before any socket is opened or credential is resolved.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_domain::connections::{
 use super::{DEFAULT_CONNECT_TIMEOUT, peer_specs};
 use crate::connections::exec::ExecEncodingError;
 
-/// 在 profile 缺省 timeout 时使用 30 秒；显式的零值不允许形成无限连接等待。
+/// Uses 30 seconds when the profile omits a timeout; an explicit zero must not become an infinite connection wait.
 pub(super) fn connect_timeout(timeout_ms: u64) -> Duration {
     if timeout_ms == 0 {
         DEFAULT_CONNECT_TIMEOUT
@@ -22,7 +22,7 @@ pub(super) fn connect_timeout(timeout_ms: u64) -> Duration {
     }
 }
 
-/// 连接能力必须在读取秘密和打开 socket 前完成门禁。
+/// Connection capability checks must gate before secrets are read and sockets are opened.
 pub(super) fn require_capability(
     capabilities: ConnectionCapabilities,
     intent: ConnectionIntent,
@@ -40,7 +40,7 @@ pub(super) fn require_capability(
     }
 }
 
-/// 验证 host profile 结构，不把未配置的 key、endpoint 或方言自动猜成可连接目标。
+/// Validates the host profile structure, never guessing an unconfigured key, endpoint, or dialect into a connectable target.
 pub(super) fn validate_profile(profile: &HostConnectionProfile) -> AppResult<()> {
     validate_endpoint(&profile.endpoint)?;
     validate_proxy_credential_reference(profile)?;
@@ -53,7 +53,7 @@ pub(super) fn validate_profile(profile: &HostConnectionProfile) -> AppResult<()>
     Ok(())
 }
 
-/// 只允许代理密码引用绑定当前 HostId、proxy-host kind 与密码材料，阻断跨槽复用。
+/// Only allows proxy password references bound to the current HostId, the proxy-host kind, and password material, blocking cross-slot reuse.
 pub(super) fn validate_proxy_credential_reference(
     profile: &HostConnectionProfile,
 ) -> AppResult<()> {
@@ -76,7 +76,7 @@ pub(super) fn validate_proxy_credential_reference(
     Ok(())
 }
 
-/// 接受应用层唯一 scope 的 `proxy-` 加 32 位小写 UUID 形状，拒绝任意扩展 scope。
+/// Accepts only the application-level scope shape of `proxy-` plus a 32-digit lowercase UUID, rejecting arbitrary extended scopes.
 fn is_proxy_transaction_scope(scope: &str) -> bool {
     let Some(suffix) = scope.strip_prefix("proxy-") else {
         return false;
@@ -87,7 +87,7 @@ fn is_proxy_transaction_scope(scope: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// 限制该 adapter 到 SSH wire protocol；Telnet、Serial 和 RDP 由各自协议适配器处理。
+/// Restricts this adapter to the SSH wire protocol; Telnet, Serial, and RDP are handled by their own protocol adapters.
 pub(super) fn require_ssh_protocol(profile: &HostConnectionProfile) -> AppResult<()> {
     if matches!(profile.protocol, RemoteProtocol::Ssh | RemoteProtocol::Sftp) {
         Ok(())
@@ -96,14 +96,14 @@ pub(super) fn require_ssh_protocol(profile: &HostConnectionProfile) -> AppResult
     }
 }
 
-/// 校验连接地址和登录名的控制字符，避免协议字段被意外拆分。
+/// Validates control characters in the connection address and login name, preventing accidental splitting of protocol fields.
 pub(super) fn validate_endpoint(endpoint: &HostEndpoint) -> AppResult<()> {
     endpoint
         .validate()
         .map_err(|_| AppError::invalid("SSH endpoint is invalid"))
 }
 
-/// 校验 direct-tcpip 地址，不把它当 shell 文本或任意本地命令处理。
+/// Validates direct-tcpip addresses, never treating them as shell text or arbitrary local commands.
 pub(super) fn validate_tunnel_endpoint(endpoint: &TunnelEndpoint) -> AppResult<()> {
     if endpoint.host.trim().is_empty()
         || endpoint.port == 0
@@ -114,12 +114,12 @@ pub(super) fn validate_tunnel_endpoint(endpoint: &TunnelEndpoint) -> AppResult<(
     Ok(())
 }
 
-/// 检查 remote-forward 的 bind address 字段，以失败关闭未知协议值。
+/// Checks the bind address field of remote forwards, failing closed on unknown protocol values.
 pub(super) fn validate_tunnel_target(endpoint: &HostEndpoint) -> AppResult<()> {
     validate_endpoint(endpoint)
 }
 
-/// 将 shell 编码失败转成固定安全文案，不把用户参数写入错误上下文。
+/// Converts shell encoding failures into fixed safe messages, never writing user arguments into error context.
 pub(super) fn exec_encoding_error(error: ExecEncodingError) -> AppError {
     match error {
         ExecEncodingError::UnknownShellDialect => {

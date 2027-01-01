@@ -1,4 +1,4 @@
-//! `~/.kerminal` 文件化配置仓储与启动恢复门禁。
+//! File-based config repository for `~/.kerminal` and the startup recovery gate.
 //!
 //! @author kongweiguang
 
@@ -51,7 +51,7 @@ pub(crate) use index::{CachedHostCatalog, WatcherRegistration};
 pub(crate) const CONFIG_GUIDE_MARKER_PREFIX: &str =
     "<!-- kerminal-generated-config-guide revision=";
 
-/// 一个进程共享的配置文件仓储；启动恢复模式一经确定，在进程退出前不可被 UI 绕过。
+/// One process-shared config file repository; once startup recovery mode is determined, it cannot be bypassed by the UI before process exit.
 #[derive(Clone)]
 pub struct ConfigurationStore {
     inner: Arc<ConfigurationStoreInner>,
@@ -67,14 +67,14 @@ struct ConfigurationStoreInner {
     index: Arc<index::ConfigurationIndex>,
 }
 
-/// 用户数据根不可用时返回启动错误；源错误保留给桌面启动诊断，文案不含绝对路径。
+/// Return a startup error when the user data root is unavailable; the source error is kept for desktop startup diagnostics, and messages contain no absolute paths.
 #[derive(Debug)]
 pub struct ConfigurationStoreInitError {
     source: io::Error,
 }
 
 impl ConfigurationStore {
-    /// 本地主机直接读回也经过同一 schema 和密文引用校验，避免绕开启动扫描。
+    /// Local hosts read back directly still go through the same schema and ciphertext-reference validation, avoiding bypassing the startup scan.
     ///
     /// @author kongweiguang
     pub(crate) fn validate_host_source(id: &str, source: &str) -> AppResult<()> {
@@ -82,7 +82,7 @@ impl ConfigurationStore {
             .map_err(|source| AppError::configuration_corrupt("本地主机配置").with_source(source))
     }
 
-    /// 外部编辑可能先于 watcher 被读取，主机投影必须再次使用同一冻结目录校验。
+    /// External edits may be read before the watcher fires; host projections must re-validate against the same frozen directory.
     pub(crate) fn validate_host_document(&self, id: &str, source: &str) -> AppResult<()> {
         validation::validate_document_with_host_types(
             &ConfigDocumentPath::Host(id.to_owned()),
@@ -92,7 +92,7 @@ impl ConfigurationStore {
         .map_err(|source| AppError::configuration_corrupt("主机配置").with_source(source))
     }
 
-    /// 创建用户数据根并恢复 profile、host/group journal；损坏文件保留原文并阻断写入。
+    /// Create the user data root and recover profile, host/group journals; corrupt files are preserved verbatim and block writes.
     pub fn initialize(root: impl AsRef<Path>) -> Result<Self, ConfigurationStoreInitError> {
         let host_types = host_configuration_catalog(Vec::new()).map_err(|source| {
             ConfigurationStoreInitError {
@@ -102,12 +102,12 @@ impl ConfigurationStore {
         Self::initialize_with_host_types(root, host_types)
     }
 
-    /// 在恢复 journal 和扫描文件之前冻结全部 codec，避免首次读取与后续校验使用不同规则。
+    /// Freeze all codecs before recovering journals and scanning files, so first reads and later validation never use different rules.
     ///
-    /// 同一阶段尽力补齐托管 `.gitignore`：离线 validator 在 hosts 范围要求密钥忽略规则已存在，
-    /// 规则缺失时启动继续并通过 validator 诊断与 Git 提交门禁暴露保护缺口；
-    /// 不安全路径或写入失败保留原路径，不阻断恢复或普通启动。
-    /// 写入发生在恢复扫描之前，因此恢复态根也可能得到保护性规则，但不改变其只读恢复判定。
+    /// At the same stage, best-effort fill in the managed `.gitignore`: the offline validator requires key ignore rules to exist in the hosts scope;
+    /// when rules are missing, startup continues and the protection gap surfaces through validator diagnostics and the Git commit gate;
+    /// unsafe paths or write failures preserve the original path without blocking recovery or normal startup.
+    /// Writes happen before the recovery scan, so recovery-state roots may also get protective rules, without changing their read-only recovery verdict.
     ///
     /// @author kongweiguang
     pub fn initialize_with_host_types(
@@ -119,10 +119,10 @@ impl ConfigurationStore {
         Self::initialize_with_host_types_and_storage(root, host_types, storage)
     }
 
-    /// 正式启动由组合根提前创建唯一存储协调器再传入，让插件启动事务、配置仓储与
-    /// vault/SQLite 共用同一把进程内根锁；否则同进程多个协调器只能靠带约 1 秒
-    /// 上限的跨进程锁重试衔接，首帧等后台写入可能被误判为锁不可用。
-    /// 协调器根必须与配置根一致，避免锁住另一个目录却写入当前根。
+    /// Production startup has the composition root create the single store coordinator in advance and pass it in, so plugin startup transactions, config repository and
+    /// vault/SQLite share the same in-process root lock; otherwise multiple coordinators in the same process could only coordinate via cross-process lock retries
+    /// with a ~1s cap, and first-frame waits on background writes might be misjudged as lock-unavailable.
+    /// The coordinator root must match the config root, avoiding locking one directory while writing to the current root.
     ///
     /// @author kongweiguang
     pub fn initialize_with_host_types_and_storage(
@@ -179,9 +179,9 @@ impl ConfigurationStore {
         })
     }
 
-    /// 供离线 CLI 校验指定根；不初始化仓储、不创建根目录或锁文件，也不执行迁移和恢复。
+    /// For offline CLI validation of a given root; does not initialize the repository, create root directories or lock files, and performs no migration or recovery.
     ///
-    /// 无写入锁是为了让校验命令能检查尚未启动过的目录且保持文件系统只读；调用方须接受与外部编辑并发时的逐文件读取语义。
+    /// No write lock is taken so the validation command can inspect directories never started before while keeping the file system read-only; callers must accept per-file read semantics when concurrent with external edits.
     ///
     /// @author kongweiguang
     pub fn validate_root(
@@ -192,7 +192,7 @@ impl ConfigurationStore {
         Self::validate_root_with_host_types(root, scope, &host_types)
     }
 
-    /// 离线校验复用组合根冻结的目录，读取扩展字段时与正常启动保持同样判定。
+    /// Offline validation reuses the frozen directory from the composition root, keeping the same judgment as normal startup when reading extension fields.
     pub fn validate_root_with_host_types(
         root: impl AsRef<Path>,
         scope: ConfigurationValidationScope,
@@ -206,27 +206,27 @@ impl ConfigurationStore {
         validate_configuration_root_read_only(root, scope, host_types)
     }
 
-    /// 暴露不可变目录给仓储投影，避免为同一个配置根重新注册 codec。
+    /// Expose the immutable directory to repository projections, avoiding codec re-registration for the same config root.
     pub fn host_types(&self) -> &Arc<HostConfigurationCatalog> {
         &self.inner.host_types
     }
 
-    /// 暴露同一个已解析根目录，供 vault、SQLite 与其它文件 adapter 共用路径布局。
+    /// Expose the same resolved root directory, so vault, SQLite and other file adapters share the path layout.
     pub fn root(&self) -> &Path {
         &self.inner.root
     }
 
-    /// 登记一个活跃的 `ConfigurationChangeWatcher`，使其生命周期内信任事件驱动失效。
+    /// Register an active `ConfigurationChangeWatcher`, making it trust event-driven invalidation for its lifetime.
     pub(crate) fn register_watcher(&self) -> WatcherRegistration {
         self.inner.index.register_watcher()
     }
 
-    /// 返回当前是否已有活跃 `ConfigurationChangeWatcher`。
+    /// Return whether an active `ConfigurationChangeWatcher` currently exists.
     pub(crate) fn has_active_watcher(&self) -> bool {
         self.inner.index.has_active_watcher()
     }
 
-    /// 在热读路径快速确认未完成事务目录不存在；目录存在时回落到精确 journal 校验。
+    /// Quickly confirm on hot read paths that no unfinished transaction directory exists; when a directory exists, fall back to exact journal validation.
     pub(crate) fn ensure_transactions_absent_fast(&self) -> AppResult<()> {
         if self.has_active_watcher() && self.recovery_state().mode == ConfigurationMode::ReadWrite {
             return Ok(());
@@ -242,18 +242,18 @@ impl ConfigurationStore {
         }
     }
 
-    /// 读取写穿内存索引中的主机目录缓存。
+    /// Read the host directory cache of the write-through in-memory index.
     pub(crate) fn cached_hosts(&self) -> Option<Arc<CachedHostCatalog>> {
         self.inner.index.get_hosts()
     }
 
-    /// 写入已完整校验的主机目录快照。
+    /// Write the fully validated host directory snapshot.
     pub(crate) fn set_cached_hosts(&self, catalog: Arc<CachedHostCatalog>) {
         self.inner.index.set_hosts(catalog);
     }
 
-    /// 读取写穿内存索引中的主机分组快照；始终核对单文件 `hosts/groups.toml` 元数据戳，
-    /// 避免活跃 watcher 120ms 防抖窗口内的外部改写或损坏返回陈旧快照。
+    /// Read the host-group snapshot of the write-through in-memory index; always verify the single-file `hosts/groups.toml` metadata stamp,
+    /// avoiding stale snapshots from external rewrites or corruption within the active watcher's 120ms debounce window.
     pub(crate) fn cached_groups(
         &self,
     ) -> Option<Arc<kerminal_application::connections::management::HostGroupSnapshot>> {
@@ -263,7 +263,7 @@ impl ConfigurationStore {
         fresh.then(|| Arc::clone(&entry.value))
     }
 
-    /// 写穿更新主机分组快照。
+    /// Write-through update of the host-group snapshot.
     pub(crate) fn set_cached_groups(
         &self,
         groups: Arc<kerminal_application::connections::management::HostGroupSnapshot>,
@@ -273,17 +273,17 @@ impl ConfigurationStore {
         self.inner.index.set_groups(groups, stamp, has_watcher);
     }
 
-    /// 精确失效主机目录缓存。
+    /// Precisely invalidate the host directory cache.
     pub(crate) fn invalidate_hosts_index(&self) {
         self.inner.index.invalidate_hosts();
     }
 
-    /// 精确失效分组缓存。
+    /// Precisely invalidate the group cache.
     pub(crate) fn invalidate_groups_index(&self) {
         self.inner.index.invalidate_groups();
     }
 
-    /// 返回安全可展示的启动恢复状态，不泄露原始 TOML、字段值或根目录绝对路径。
+    /// Return a safely displayable startup recovery state, leaking neither raw TOML, field values nor absolute root paths.
     pub fn recovery_state(&self) -> ConfigurationRecoveryState {
         match self.inner.recovery.read() {
             Ok(state) => state.clone(),
@@ -291,7 +291,7 @@ impl ConfigurationStore {
         }
     }
 
-    /// 外部 watcher 在共享存储锁内重扫配置；只发布相对路径和安全恢复摘要，不发送文件内容。
+    /// The external watcher rescans config under the shared storage lock; only relative paths and safe recovery summaries are published, never file contents.
     pub fn refresh_external_changes(
         &self,
         changed_paths: Vec<String>,
@@ -339,7 +339,7 @@ impl ConfigurationStore {
         if !recovery.issues.is_empty() {
             recovery.mode = ConfigurationMode::ReadOnlyRecovery;
         }
-        // 在释放锁前按变更路径失效内存索引，确保后续查询绝不读取已过期的快照。
+        // Invalidate the memory index by changed paths before releasing the lock, ensuring later queries never read expired snapshots.
         if recovery.mode == ConfigurationMode::ReadOnlyRecovery {
             self.inner.index.invalidate_all();
         } else {
@@ -367,7 +367,7 @@ impl ConfigurationStore {
         Ok(snapshot)
     }
 
-    /// 在获取存储锁之后重新检查当前恢复态，防止 watcher 刚发现损坏时仍写入配置。
+    /// Re-check the current recovery state after acquiring the storage lock, preventing config writes when the watcher just discovered corruption.
     fn ensure_writable(&self) -> AppResult<()> {
         if self.recovery_state().mode == ConfigurationMode::ReadOnlyRecovery {
             return Err(AppError::configuration_corrupt("文件化配置")
@@ -376,22 +376,22 @@ impl ConfigurationStore {
         Ok(())
     }
 
-    /// 普通配置路径统一检查 profile 与 host/group journal，避免任一事务半完成时读写穿透。
+    /// Ordinary config paths uniformly check profile and host/group journals, avoiding read/write pass-through while any transaction is half-complete.
     fn ensure_configuration_transactions_absent(&self) -> AppResult<()> {
         ensure_configuration_transactions_absent_at_root(&self.inner.root)
     }
 
-    /// 返回启动时指南更新结果，桌面可以展示提示而不把辅助文档写入恢复门禁。
+    /// Return the startup-time guide update result, so the desktop can show a hint without writing auxiliary documents into the recovery gate.
     pub fn configuration_guide_status(&self) -> ConfigurationGuideStatus {
         self.inner.guide_status
     }
 
-    /// 返回相同进程互斥和锁文件的 clone，供 vault、SQLite 与文件仓储共享写入边界。
+    /// Return a clone of the same process mutex and lock file, letting vault, SQLite and file repositories share the write boundary.
     pub fn storage_coordinator(&self) -> StorageCoordinator {
         self.inner.storage.clone()
     }
 
-    /// 将文件读取放到 Tokio 阻塞池，避免同步磁盘 I/O 占用异步网络工作线程。
+    /// Move file reads into the Tokio blocking pool, so synchronous disk I/O never occupies async network worker threads.
     async fn read_blocking(&self, path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         let store = self.clone();
         task::spawn_blocking(move || store.read_document(path))
@@ -401,7 +401,7 @@ impl ConfigurationStore {
             })?
     }
 
-    /// 在共享存储锁内读取原始字节并计算 revision，保留未知 TOML 字段供编辑器原样保存。
+    /// Read raw bytes and compute the revision under the shared storage lock, preserving unknown TOML fields for editors to save verbatim.
     fn read_document(&self, path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         let _lock =
             self.inner.storage.lock().map_err(|source| {
@@ -411,7 +411,7 @@ impl ConfigurationStore {
         self.read_document_unlocked(path)
     }
 
-    /// 凭据清理持有同一存储锁时复用读取与事务门禁，避免再次加锁造成死锁。
+    /// Reuse reads and the transaction gate when credential cleanup already holds the same storage lock, avoiding deadlocks from re-locking.
     ///
     /// @author kongweiguang
     pub(crate) fn read_host_document_locked(
@@ -423,12 +423,12 @@ impl ConfigurationStore {
         self.read_document_unlocked(ConfigDocumentPath::Host(host_id.to_owned()))
     }
 
-    /// 调用方已在本锁域开始时完成事务门禁时，读取主机原始文档不再逐文件重查 journal。
+    /// When the caller already completed the transaction gate at the start of this lock domain, reading host raw documents no longer re-checks journals file by file.
     ///
-    /// 协作写入必须持有同一存储锁，锁内的快照不会看到中途新建的事务；不遵守锁的
-    /// 外部写入同样可能在最后一次检查之后出现，逐文件重查并不能提供额外保证。
-    /// 因此批量列表只在快照开始时检查一次，既保留未完成事务的整体拒绝语义，也避免
-    /// 每份文件重复做两次 journal 元数据探测。
+    /// Cooperative writers must hold the same storage lock, and snapshots inside the lock never see midway-created transactions; external writers ignoring the lock
+    /// may equally appear after the last check, so per-file re-checking provides no extra guarantee.
+    /// Therefore batch listing checks only once at snapshot start, both preserving the overall rejection semantics of unfinished transactions and avoiding
+    /// double journal-metadata probing per file.
     ///
     /// @author kongweiguang
     pub(crate) fn read_host_document_in_snapshot_locked(
@@ -439,7 +439,7 @@ impl ConfigurationStore {
         self.read_document_unlocked(ConfigDocumentPath::Host(host_id.to_owned()))
     }
 
-    /// 空主机目录也必须检查配置事务，不能把未完成事务误认为不存在引用。
+    /// Even an empty host directory must check config transactions; unfinished transactions must never be mistaken for nonexistent references.
     ///
     /// @author kongweiguang
     pub(crate) fn ensure_host_documents_readable_locked(
@@ -450,7 +450,7 @@ impl ConfigurationStore {
         Ok(())
     }
 
-    /// 在共享锁内执行只读配置 validator；坏文档作为报告返回，不触发写入或恢复覆盖。
+    /// Run the read-only config validator inside the shared lock; bad documents are returned as a report, never triggering writes or recovery overwrite.
     fn validate_configuration_document(
         &self,
         scope: ConfigurationValidationScope,
@@ -462,7 +462,7 @@ impl ConfigurationStore {
         validate_configuration_root_read_only(&self.inner.root, scope, &self.inner.host_types)
     }
 
-    /// 调用方已持有共享存储锁时读取单份原始文档，避免递归取得同一把锁。
+    /// Read a single raw document when the caller already holds the shared storage lock, avoiding recursive acquisition of the same lock.
     fn read_document_unlocked(
         &self,
         path: ConfigDocumentPath,
@@ -481,7 +481,7 @@ impl ConfigurationStore {
         }))
     }
 
-    /// 在调用方持有共享锁时枚举 profile 文件，提供同一事务中的一致视图。
+    /// Enumerate profile files while the caller holds the shared lock, providing a consistent view within the same transaction.
     fn list_profiles_document_unlocked(&self) -> AppResult<Vec<TerminalProfile>> {
         self.ensure_configuration_transactions_absent()?;
         let directory = self.inner.root.join("profiles");
@@ -508,7 +508,7 @@ impl ConfigurationStore {
             let file_type = entry.file_type().map_err(|source| {
                 AppError::infrastructure_with_source("检查终端 profile 文件失败", source)
             })?;
-            // 与现行目录枚举一致：常规列表忽略符号链接条目；按 ID 的直接读取仍可跟随链接。
+            // Consistent with current directory enumeration: regular listings ignore symlink entries; direct reads by ID may still follow links.
             if !file_type.is_file() {
                 continue;
             }
@@ -551,7 +551,7 @@ impl ConfigurationStore {
         Ok(profiles)
     }
 
-    /// 为配置页读取每份 profile 的原始字节 revision，列表仍按磁盘稳定排序。
+    /// Read each profile's raw-byte revision for the config page; the list is still ordered stably on disk.
     fn list_versioned_profiles_document(&self) -> AppResult<Vec<VersionedProfile>> {
         let _lock =
             self.inner.storage.lock().map_err(|source| {
@@ -561,7 +561,7 @@ impl ConfigurationStore {
         self.list_versioned_profiles_document_unlocked()
     }
 
-    /// 从已持锁的目录快照构造 profile revision 列表。
+    /// Build the profile revision list from an already-locked directory snapshot.
     fn list_versioned_profiles_document_unlocked(&self) -> AppResult<Vec<VersionedProfile>> {
         let profiles = self.list_profiles_document_unlocked()?;
         profiles
@@ -578,7 +578,7 @@ impl ConfigurationStore {
             .collect()
     }
 
-    /// 读取单份 profile，统一执行 schema、ID/文件名一致性和只读恢复状态检查。
+    /// Read a single profile, uniformly performing schema, ID/file-name consistency and read-only recovery-state checks.
     fn get_profile_document(&self, id: String) -> AppResult<Option<VersionedProfile>> {
         let _lock =
             self.inner.storage.lock().map_err(|source| {
@@ -588,7 +588,7 @@ impl ConfigurationStore {
         self.get_profile_document_unlocked(id)
     }
 
-    /// 在调用方持有共享锁时解析单份 profile 文档。
+    /// Parse a single profile document while the caller holds the shared lock.
     fn get_profile_document_unlocked(&self, id: String) -> AppResult<Option<VersionedProfile>> {
         let Some(document) =
             self.read_document_unlocked(ConfigDocumentPath::Profile(id.clone()))?
@@ -612,7 +612,7 @@ impl ConfigurationStore {
         }))
     }
 
-    /// 模板不再携带侧栏分组；其余未知键和注释继续由 toml_edit 留在原文中。
+    /// Templates no longer carry sidebar groups; other unknown keys and comments remain in the original text via toml_edit.
     ///
     /// @author kongweiguang
     fn save_profile_document(
@@ -703,7 +703,7 @@ impl ConfigurationStore {
         Ok(VersionedProfile { profile, revision })
     }
 
-    /// 在共享锁和 CAS 下删除单个普通文件；最终 symlink 不会被跟随或误删。
+    /// Delete a single regular file under the shared lock with CAS; final symlinks are never followed or wrongly deleted.
     fn delete_profile_document(&self, id: String, expected: ConfigRevision) -> AppResult<bool> {
         self.ensure_writable()?;
         let relative = relative_path(&ConfigDocumentPath::Profile(id))?;
@@ -735,8 +735,8 @@ impl ConfigurationStore {
         Ok(true)
     }
 
-    /// 校验快照与打开时 revision，通过统一 `VersionedTomlStore<SettingsSnapshot, _>`
-    /// 在原 TOML 上保留式 patch 并以原子 CAS 提交，同时写穿更新内存索引。
+    /// Validate the snapshot against the open-time revision, going through the unified `VersionedTomlStore<SettingsSnapshot, _>`
+    /// preserving-patch on the original TOML with atomic CAS commit, while write-through updating the in-memory index.
     fn save_settings_document(
         &self,
         settings: SettingsSnapshot,
@@ -773,7 +773,7 @@ impl ConfigurationStore {
         Ok(versioned)
     }
 
-    /// 主机分组归属与 CAS 在同一存储锁内复核，避免并发删除分组后写出悬空引用。
+    /// Host group membership and CAS are re-verified within the same storage lock, avoiding dangling references written after concurrent group deletion.
     ///
     /// @author kongweiguang
     fn write_document(
@@ -869,12 +869,12 @@ impl ConfigurationStore {
 }
 
 impl ConfigurationChangeRepository for ConfigurationStore {
-    /// 为外部配置监听的每位消费方创建独立接收器，不在订阅时读取磁盘。
+    /// Create an independent receiver per consumer of external config watching, without reading disk at subscription time.
     fn subscribe_changes(&self) -> broadcast::Receiver<ConfigurationChangeEvent> {
         self.inner.changes.subscribe()
     }
 
-    /// 读取由 watcher 更新的安全恢复态，lag 后可直接修正页面写入门禁。
+    /// Read the safe recovery state updated by the watcher; after lag, the page write gate can be corrected directly.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationStore::recovery_state(self)
     }
@@ -882,10 +882,10 @@ impl ConfigurationChangeRepository for ConfigurationStore {
 
 #[async_trait::async_trait]
 impl SettingsRepository for ConfigurationStore {
-    /// 把文件读取、revision 计算和 TOML 解码放在同一阻塞池任务中完成；命中内存索引时直接返回。
+    /// Complete file reading, revision computation and TOML decoding in one blocking-pool task; return directly when the in-memory index hits.
     ///
-    /// 单文件 `settings.toml` 始终核对一次轻量 `EntryStamp`（len + mtime），防止活跃 watcher
-    /// 防抖窗口内的外部覆盖或损坏被陈旧缓存掩盖。
+    /// Single-file `settings.toml` always verifies once against a lightweight `EntryStamp` (len + mtime), preventing external overwrite or corruption
+    /// within the active watcher's debounce window from being masked by a stale cache.
     async fn load_settings(&self) -> AppResult<VersionedSettings> {
         if self.ensure_transactions_absent_fast().is_ok()
             && let Some(entry) = self.inner.index.get_settings()
@@ -934,7 +934,7 @@ impl SettingsRepository for ConfigurationStore {
         .map_err(|source| AppError::infrastructure_with_source("读取设置任务意外终止", source))?
     }
 
-    /// 由同一个配置仓储读取旧文档、局部 patch 并通过原子 CAS 提交。
+    /// The same config repository reads the old document, applies a partial patch and commits through atomic CAS.
     async fn save_settings(
         &self,
         settings: SettingsSnapshot,
@@ -951,22 +951,22 @@ impl SettingsRepository for ConfigurationStore {
 
 #[async_trait::async_trait]
 impl ConfigurationRepository for ConfigurationStore {
-    /// 启动时固定恢复态，保证 UI 与 MCP 使用同一写入门禁。
+    /// Fix the recovery state at startup, ensuring UI and MCP use the same write gate.
     fn recovery_state(&self) -> ConfigurationRecoveryState {
         ConfigurationStore::recovery_state(self)
     }
 
-    /// 把生成文档的更新状态传给 UI，确保自定义指南被保留时用户能看到原因。
+    /// Pass the generated document's update state to the UI, so users see the reason when a custom guide is preserved.
     fn configuration_guide_status(&self) -> ConfigurationGuideStatus {
         ConfigurationStore::configuration_guide_status(self)
     }
 
-    /// 读取配置文档原文和内容 revision，编辑器可以保留未知字段。
+    /// Read config document raw text and content revision, letting editors preserve unknown fields.
     async fn read(&self, path: ConfigDocumentPath) -> AppResult<Option<ConfigDocument>> {
         self.read_blocking(path).await
     }
 
-    /// 通过阻塞池执行解析、锁与原子文件替换，避免磁盘操作阻塞 Tokio runtime。
+    /// Perform parsing, locking and atomic file replacement through the blocking pool, so disk operations never block the Tokio runtime.
     async fn write(
         &self,
         path: ConfigDocumentPath,
@@ -984,7 +984,7 @@ impl ConfigurationRepository for ConfigurationStore {
 
 #[async_trait::async_trait]
 impl ProfileRepository for ConfigurationStore {
-    /// 优先从写穿内存索引返回已校验的 profile 列表；未命中时在阻塞池扫描并回填。
+    /// Prefer returning validated profile lists from the write-through in-memory index; on miss, scan in the blocking pool and backfill.
     async fn list_profiles(&self) -> AppResult<Vec<TerminalProfile>> {
         if self.ensure_transactions_absent_fast().is_ok()
             && let Some(entry) = self.inner.index.get_profiles()
@@ -1016,7 +1016,7 @@ impl ProfileRepository for ConfigurationStore {
         })?
     }
 
-    /// 返回配置页所需的 profile/revision 对；命中内存索引时免除重复扫盘。
+    /// Return the profile/revision pairs the config page needs; in-memory index hits avoid repeated disk scans.
     async fn list_versioned_profiles(&self) -> AppResult<Vec<VersionedProfile>> {
         if self.ensure_transactions_absent_fast().is_ok()
             && let Some(entry) = self.inner.index.get_profiles()
@@ -1044,7 +1044,7 @@ impl ProfileRepository for ConfigurationStore {
         })?
     }
 
-    /// 通过应用 ID 映射读取 profile，绝不让调用方传入任意相对路径。
+    /// Read profiles through the application ID mapping, never letting callers pass arbitrary relative paths.
     async fn get_profile(&self, id: &str) -> AppResult<Option<VersionedProfile>> {
         let store = self.clone();
         let id = id.to_owned();
@@ -1055,7 +1055,7 @@ impl ProfileRepository for ConfigurationStore {
             })?
     }
 
-    /// 通过 toml_edit 保留 profile 未知字段和注释，并由原子仓储执行 CAS。
+    /// Preserve profile unknown fields and comments via toml_edit, with atomic CAS performed by the repository.
     async fn save_profile(
         &self,
         draft: ProfileDraft,
@@ -1069,7 +1069,7 @@ impl ProfileRepository for ConfigurationStore {
             })?
     }
 
-    /// 删除只针对 revision 未变化的普通 profile 文件，防止跨编辑器丢失修改。
+    /// Deletion only targets regular profile files whose revision is unchanged, preventing cross-editor modification loss.
     async fn delete_profile(&self, id: &str, expected_revision: ConfigRevision) -> AppResult<bool> {
         let store = self.clone();
         let id = id.to_owned();
@@ -1080,7 +1080,7 @@ impl ProfileRepository for ConfigurationStore {
             })?
     }
 
-    /// 在单一阻塞事务中切换默认标记，跨文件提交失败时用本地 journal 恢复到一致状态。
+    /// Switch default markers within a single blocking transaction; on cross-file commit failure, restore consistency via a local journal.
     async fn set_default_profile(
         &self,
         id: &str,
@@ -1096,7 +1096,7 @@ impl ProfileRepository for ConfigurationStore {
     }
 }
 
-/// 两种入口共享同一事务门禁和 schema/关联校验；此 helper 自身只读取指定根。
+/// Both entries share the same transaction gate and schema/association validation; this helper itself only reads the given root.
 ///
 /// @author kongweiguang
 fn validate_configuration_root_read_only(
@@ -1108,7 +1108,7 @@ fn validate_configuration_root_read_only(
     validation::validate_configuration_root(root, scope, host_types)
 }
 
-/// 以固定路径检查两类未完成配置事务，不创建目录、锁或恢复材料。
+/// Check both kinds of unfinished config transactions at fixed paths, creating no directories, locks or recovery materials.
 ///
 /// @author kongweiguang
 fn ensure_configuration_transactions_absent_at_root(root: &Path) -> AppResult<()> {
@@ -1118,7 +1118,7 @@ fn ensure_configuration_transactions_absent_at_root(root: &Path) -> AppResult<()
 
 #[async_trait::async_trait]
 impl ConfigurationValidationRepository for ConfigurationStore {
-    /// 将配置扫描和 TOML 解析交给 Tokio 阻塞池，validator 本身始终只读。
+    /// Hand config scanning and TOML parsing to the Tokio blocking pool; the validator itself is always read-only.
     async fn validate_configuration(
         &self,
         scope: ConfigurationValidationScope,
@@ -1133,20 +1133,20 @@ impl ConfigurationValidationRepository for ConfigurationStore {
 }
 
 impl std::fmt::Display for ConfigurationStoreInitError {
-    /// 只输出稳定启动错误，不把配置根路径暴露给 IPC 或 UI 文案。
+    /// Only emit stable startup errors, never exposing config root paths to IPC or UI text.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("无法初始化用户配置目录")
     }
 }
 
 impl Error for ConfigurationStoreInitError {
-    /// 保留底层目录创建原因供桌面内部诊断。
+    /// Keep the underlying directory creation cause for internal desktop diagnostics.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         Some(&self.source)
     }
 }
 
-/// 新启动只读取当前生成指南或播种缺失文件；历史正文交由独立迁移 planner 处理。
+/// Fresh startup only reads the current generated guide or seeds missing files; historical bodies are handled by a separate migration planner.
 ///
 /// @author kongweiguang
 fn ensure_config_guide(root: &Path, storage: &StorageCoordinator) -> ConfigurationGuideStatus {
@@ -1179,7 +1179,7 @@ fn ensure_config_guide(root: &Path, storage: &StorageCoordinator) -> Configurati
     }
 }
 
-/// 运行时仅认当前正文和经过摘要校验的未来修订，不包含历史版本升级规则。
+/// Runtime only recognizes the current body and digest-validated future revisions, containing no historical version upgrade rules.
 ///
 /// @author kongweiguang
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1189,7 +1189,7 @@ enum ConfigGuideClassification {
     Modified,
 }
 
-/// 只将当前修订识别为受管理指南；旧摘要白名单留在一次性迁移模块。
+/// Only the current revision is recognized as the managed guide; old digest whitelists stay in the one-shot migration module.
 ///
 /// @author kongweiguang
 fn classify_runtime_config_guide(contents: &[u8]) -> ConfigGuideClassification {
@@ -1206,7 +1206,7 @@ fn classify_runtime_config_guide(contents: &[u8]) -> ConfigGuideClassification {
     }
 }
 
-/// 解析生成标记并校验正文摘要，避免将手工复制的标记误当作生成文件所有权证明。
+/// Parse the generated marker and validate the body digest, so hand-copied markers are never mistaken as proof of generated-file ownership.
 ///
 /// @author kongweiguang
 pub(crate) fn config_guide_marker(contents: &[u8]) -> Option<(u32, String)> {
@@ -1221,7 +1221,7 @@ pub(crate) fn config_guide_marker(contents: &[u8]) -> Option<(u32, String)> {
     (digest == expected_digest).then_some((revision, digest))
 }
 
-/// 生成同源文档的机器标记；摘要规范化换行符，兼容 Windows 与 Unix 用户目录。
+/// Machine-generated marker for co-generated documents; digests normalize line endings, compatible with Windows and Unix user directories.
 ///
 /// @author kongweiguang
 pub(crate) fn managed_config_guide() -> Vec<u8> {
@@ -1232,7 +1232,7 @@ pub(crate) fn managed_config_guide() -> Vec<u8> {
     .into_bytes()
 }
 
-/// 按 UTF-8 文本的 LF 规范形计算摘要，避免编辑器换行转换被误判成用户修改。
+/// Compute digests over the LF-normalized form of UTF-8 text, so editor line-ending conversion is never misjudged as user modification.
 ///
 /// @author kongweiguang
 pub(crate) fn config_guide_digest(source: &str) -> String {
@@ -1240,7 +1240,7 @@ pub(crate) fn config_guide_digest(source: &str) -> String {
     toml_store::sha256_hex(normalized.as_bytes())
 }
 
-/// 通过同目录 staging + CreateNew 播种指南，竞争创建时不覆盖先到的用户文件。
+/// Seed the guide via same-directory staging + CreateNew, so racing creation never overwrites an earlier user file.
 fn create_config_guide(root: &Path, destination: &Path) -> ConfigurationGuideStatus {
     let content = managed_config_guide();
     let _ = root;
@@ -1262,7 +1262,7 @@ fn create_config_guide(root: &Path, destination: &Path) -> ConfigurationGuideSta
     }
 }
 
-/// 将受限文档 ID 转成固定配置相对路径，并拒绝任何逃逸组件。
+/// Convert confined document IDs into fixed config-relative paths, rejecting any escaping components.
 fn relative_path(path: &ConfigDocumentPath) -> AppResult<PathBuf> {
     let relative = path
         .relative_path()
@@ -1276,7 +1276,7 @@ fn relative_path(path: &ConfigDocumentPath) -> AppResult<PathBuf> {
     Ok(relative)
 }
 
-/// 将领域枚举路径安全地连接到唯一数据根，防止未来路径类型扩展引入目录逃逸。
+/// Safely join domain enum paths to the single data root, preventing future path-type extensions from introducing directory escape.
 fn safe_join(root: &Path, relative: &Path) -> AppResult<PathBuf> {
     if relative
         .components()
@@ -1287,7 +1287,7 @@ fn safe_join(root: &Path, relative: &Path) -> AppResult<PathBuf> {
     Ok(root.join(relative))
 }
 
-/// 读取配置文件时遵循旧工作区的链接语义；破损链接仍作为不可读错误暴露。
+/// Follow legacy workspace link semantics when reading config files; broken links still surface as unreadable errors.
 fn read_configuration_file(path: &Path) -> io::Result<Option<String>> {
     let Some(bytes) = toml_store::read_regular_file_bytes(path, None, true)? else {
         return Ok(None);
@@ -1297,12 +1297,12 @@ fn read_configuration_file(path: &Path) -> io::Result<Option<String>> {
         .map_err(|source| io::Error::new(io::ErrorKind::InvalidData, source))
 }
 
-/// 以内容字节计算 revision，避免 TOML 重新序列化丢失注释或未知字段后误判冲突。
+/// Compute revisions over content bytes, avoiding false conflicts after TOML re-serialization loses comments or unknown fields.
 fn revision_for(source: &str) -> ConfigRevision {
     toml_store::revision_for_bytes(source.as_bytes())
 }
 
-/// 把扫描失败压缩成不带绝对路径的相对恢复项。
+/// Compress scan failures into relative recovery items without absolute paths.
 fn unreadable_issue(relative_path: String) -> ConfigurationIssue {
     ConfigurationIssue {
         relative_path,
@@ -1312,7 +1312,7 @@ fn unreadable_issue(relative_path: String) -> ConfigurationIssue {
     }
 }
 
-/// 把用户文件名中的控制字符转义，避免恢复状态直接产生多行或终端控制序列。
+/// Escape control characters in user file names, so recovery state never directly produces multiline or terminal control sequences.
 fn safe_file_name(name: &OsStr) -> String {
     name.to_string_lossy()
         .chars()
@@ -1326,7 +1326,7 @@ fn safe_file_name(name: &OsStr) -> String {
         .collect()
 }
 
-/// 将合法扫描相对路径统一成正斜杠显示格式，并转义控制字符。
+/// Normalize valid scan-relative paths into forward-slash display form, escaping control characters.
 fn safe_relative_path(path: &Path) -> String {
     path.components()
         .filter_map(|component| match component {
@@ -1337,7 +1337,7 @@ fn safe_relative_path(path: &Path) -> String {
         .join("/")
 }
 
-/// 返回不依赖系统时钟格式的毫秒时间戳，保持 profile 字段兼容现有字符串时间。
+/// Return a millisecond timestamp independent of system clock formatting, keeping profile fields compatible with existing string times.
 fn unix_millis_string() -> String {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1346,8 +1346,8 @@ fn unix_millis_string() -> String {
         .to_string()
 }
 
-/// 同目录 staging 后二次验证 revision，再以 no-clobber 或替换原语提交完整文件。
-/// 未知提交保留仍存在的暂存字节供核对；只清理确定未提交的失败，不把未知写入自动重放。
+/// After same-directory staging, verify the revision a second time, then commit the complete file with no-clobber or replace primitives.
+/// Unknown commits preserve surviving staging bytes for verification; only confirmed-uncommitted failures are cleaned up, unknown writes are never replayed automatically.
 ///
 /// @author kongweiguang
 fn atomic_replace(
@@ -1373,16 +1373,16 @@ fn atomic_replace(
     )
 }
 
-/// 仅识别最终文件名上的链接，父目录链接仍按当前工作区的路径用法正常读取和写入。
+/// Only links at the final file name are recognized; parent-directory links are still read and written normally per current workspace path usage.
 fn final_path_is_symlink(path: &Path) -> io::Result<bool> {
     toml_store::final_path_is_symlink(path)
 }
 
-/// `settings.toml` 对应的 `VersionedTomlStore` 编解码器，复用统一 schema 校验与保留式 patch。
+/// The `VersionedTomlStore` codec for `settings.toml`, reusing unified schema validation and preserving patch.
 struct SettingsTomlCodec;
 
 impl toml_store::TomlDocumentCodec<SettingsSnapshot> for SettingsTomlCodec {
-    /// 先执行统一文档 validator，再解码为应用层设置快照。
+    /// Run the unified document validator first, then decode into the application-layer settings snapshot.
     fn decode(&self, _relative: &Path, source: &str) -> AppResult<SettingsSnapshot> {
         validation::validate_document(&ConfigDocumentPath::Settings, source)
             .map_err(|source| AppError::configuration_corrupt("设置").with_source(source))?;
@@ -1390,7 +1390,7 @@ impl toml_store::TomlDocumentCodec<SettingsSnapshot> for SettingsTomlCodec {
             .map_err(|source| AppError::configuration_corrupt("设置").with_source(source))
     }
 
-    /// 复用保留未知字段与注释的 patch 逻辑生成写回文本。
+    /// Reuse the patch logic preserving unknown fields and comments to generate write-back text.
     fn encode(
         &self,
         _relative: &Path,
@@ -1405,7 +1405,7 @@ impl toml_store::TomlDocumentCodec<SettingsSnapshot> for SettingsTomlCodec {
 struct ConfigurationWriteBlocked;
 
 impl std::fmt::Display for ConfigurationWriteBlocked {
-    /// 只表示启动门禁拒绝写入，不带损坏文件路径或内容。
+    /// Only represents write rejection by the startup gate, carrying no corrupt file paths or content.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("configuration writes are disabled during recovery")
     }
@@ -1413,7 +1413,7 @@ impl std::fmt::Display for ConfigurationWriteBlocked {
 
 impl Error for ConfigurationWriteBlocked {}
 
-/// Profile 文件的磁盘结构保持 schema 1 原字段并允许未知字段被读取后原文保留。
+/// The on-disk structure of profile files keeps schema 1 original fields and allows unknown fields to be preserved verbatim after reading.
 #[derive(Deserialize)]
 struct ProfileTomlDocument {
     id: String,
@@ -1432,7 +1432,7 @@ struct ProfileTomlDocument {
     updated_at: String,
 }
 
-/// Profile 表单写回使用的已知 schema 字段；Serialize 结果仅用于合并原 TOML 的对应键。
+/// Known schema fields used by profile form write-back; Serialize results are only used to merge corresponding keys of the original TOML.
 #[derive(Serialize)]
 struct ProfileTomlWrite {
     schema_version: i64,
@@ -1452,7 +1452,7 @@ struct ProfileTomlWrite {
 }
 
 impl ProfileTomlWrite {
-    /// 将已提交的表单内容转成纯领域 profile，schema 版本仍只属于文件层。
+    /// Convert committed form content into a pure domain profile; the schema version still belongs only to the file layer.
     fn into_profile(self) -> TerminalProfile {
         TerminalProfile {
             id: self.id,
@@ -1471,7 +1471,7 @@ impl ProfileTomlWrite {
 }
 
 impl ProfileTomlDocument {
-    /// 转换成默认终端目标读取所需的纯 profile 值，不重新序列化原 TOML。
+    /// Convert into the plain profile value needed for default terminal target reads, without re-serializing the original TOML.
     fn into_profile(self) -> TerminalProfile {
         TerminalProfile {
             id: self.id,
@@ -1489,12 +1489,12 @@ impl ProfileTomlDocument {
     }
 }
 
-/// 保留文件 ID 不一致的机器可诊断原因，同时不给公开错误附带原始内容。
+/// Keep machine-diagnosable reasons for file ID mismatch, without attaching raw content to public errors.
 #[derive(Debug)]
 struct ProfilePathMismatch;
 
 impl std::fmt::Display for ProfilePathMismatch {
-    /// 返回固定摘要，避免在错误文本中拼接由文件内容提供的 ID。
+    /// Return a fixed summary, avoiding concatenating content-provided IDs into error text.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("profile id does not match its file name")
     }

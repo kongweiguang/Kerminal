@@ -1,4 +1,4 @@
-//! 会话 actor 的文件剪贴板调度：代次、队列、格式通告和完成事件。
+//! Session-based clipboard scheduling for actors: generation, queue, format notifications, and completion events.
 //!
 //! @author kongweiguang
 
@@ -45,7 +45,7 @@ struct PendingLocal {
     entries: Option<Arc<[LocalFileEntry]>>,
 }
 
-/// 文件 I/O 的 owner 与会话同寿命，所有回执必须通过当前剪贴板代次门禁。
+/// The owner of file I/O has the same lifespan as a session. All receipts must be processed through the current clipboard generation gate.
 pub(super) struct ClipboardFileManager {
     worker: Option<FileWorker>,
     session_id: Uuid,
@@ -69,7 +69,7 @@ pub(super) struct ClipboardFileManager {
 }
 
 impl ClipboardFileManager {
-    /// 缓存根和会话 ID 由工厂提供，避免从远端内容推断删除范围。
+    /// The cache root and session ID are provided by the factory, preventing the deletion range from being inferred from remote content.
     pub(super) fn new(session_id: Uuid, root: PathBuf, close: CancellationToken) -> Self {
         Self {
             worker: None,
@@ -94,7 +94,7 @@ impl ClipboardFileManager {
         }
     }
 
-    /// 新文件复制先校验本端文件剪贴板能力与禁用状态，再令旧代次失效并把递归扫描交给阻塞线程。
+    /// When copying a new file, first verify the clipboard capability and disabled status of the local file, then invalidate the old generation and assign the recursive scanning task to the blocking thread.
     ///
     /// @author kongweiguang
     pub(super) fn begin_local(
@@ -129,7 +129,7 @@ impl ClipboardFileManager {
         Ok(())
     }
 
-    /// 远端列表可能早于通道就绪到达，暂存格式并在 Ready 后再发送请求。
+    /// The remote list may arrive earlier than the channel is ready. It will be stored in a temporary format and the request will be sent after it becomes ready.
     pub(super) fn request_remote_list(
         &mut self,
         stage: &mut ActiveStage,
@@ -147,7 +147,7 @@ impl ClipboardFileManager {
         self.request_remote_ready(stage)
     }
 
-    /// 远端文件列表经原始 PDU 验证后才进入独占批次；后续块保持同一代次。
+    /// The remote file list is only entered into the exclusive batch after being verified by the original PDU. Subsequent blocks remain in the same generation.
     pub(super) fn start_remote(
         &mut self,
         stage: &mut ActiveStage,
@@ -171,12 +171,12 @@ impl ClipboardFileManager {
         Ok(())
     }
 
-    /// 仅公开当前在途 stream，供上游重组前拒绝超大文件内容 PDU。
+    /// Only the currently in-transit stream is made available, afin to prevent the rejection of large files during upstream recombination process.
     pub(super) fn active_stream(&self) -> Option<u32> {
         self.remote_stream
     }
 
-    /// 文件流块最多 64 KiB，不能将恶意超长响应转入阻塞队列。
+    /// The maximum size of a file stream block is 64 KiB. Therefore, maliciously crafted responses cannot be placed in the blocking queue.
     pub(super) fn remote_response(
         &mut self,
         generation: u64,
@@ -208,7 +208,7 @@ impl ClipboardFileManager {
         Ok(())
     }
 
-    /// 读取请求只使用已通告的当前文件表；过期或排队失败时返回协议失败。
+    /// The read request only uses the currently available file tables. If the tables become outdated or the request fails to process due to some reason, a protocol error will be returned.
     pub(super) fn local_request(
         &mut self,
         generation: u64,
@@ -243,7 +243,7 @@ impl ClipboardFileManager {
         Ok(None)
     }
 
-    /// 迟到的旧代次取消信号不能中断已经开始的新文件扫描或下载。
+    /// The cancel signal from a delayed previous generation cannot interrupt the ongoing scanning or downloading of new files.
     pub(super) fn cancel_remote_generation(&mut self, generation: u64) -> AppResult<()> {
         if self.download_active == Some(generation) {
             self.cancel_download()
@@ -252,7 +252,7 @@ impl ClipboardFileManager {
         }
     }
 
-    /// 新剪贴板内容、取消或关闭先失效 token，再串行清理未完成批次。
+    /// Cancel or close the previously invalid token, then proceed with the serial cleanup of unfinished batches.
     pub(super) fn cancel_download(&mut self) -> AppResult<()> {
         self.current_cancel.cancel();
         self.current_cancel = self.close.child_token();
@@ -271,7 +271,7 @@ impl ClipboardFileManager {
         Ok(())
     }
 
-    /// 定时接收线程结果、处理拖放截止时间和 IronRDP 的文件请求超时。
+    /// The timeout occurred when the thread was processing the scheduled results, handling the deadline for drag-and-drop operations, and handling file requests from IronRDP.
     pub(super) fn poll(
         &mut self,
         stage: &mut ActiveStage,
@@ -425,26 +425,26 @@ impl ClipboardFileManager {
         Ok(frames)
     }
 
-    /// 收到匹配 ACK 或失败后退役拖放状态，避免关闭时重复报告。
+    /// Upon receiving a matching ACK or failing to complete the drag-and-drop operation, the system will automatically retire the process. This prevents duplicate reports during shutdown processes.
     pub(super) fn finish_drop(&mut self) {
         self.pending_drop = false;
     }
 
-    /// 连接结束时失效未完成拖放；返回值用于发布一次中性状态。
+    /// The drag-and-drop operation failed at the end of the connection process. The return value is used to indicate the neutral state of the situation.
     pub(super) fn cancel_drop(&mut self) -> bool {
         let pending = self.pending_drop;
         self.pending_drop = false;
         pending
     }
 
-    /// 重激活先取消文件任务及旧 ACK 目标；已发布的本机缓存保持可粘贴。
+    /// Reactivate by canceling the file tasks and old ACK targets. The locally published cache remains available for pasting.
     pub(super) fn reactivate(&mut self, stage: &mut ActiveStage) -> AppResult<bool> {
         let pending = self.cancel_drop() | backend(stage)?.reset_file_transfers();
         self.synchronize(stage)?;
         Ok(pending)
     }
 
-    /// 连接退出时等待文件线程回收，超时由上层统一的关闭 deadline 控制。
+    /// Wait for the file thread to be reclaimed when the connection is terminated. The timeout is controlled by a unified closing deadline set at the upper level.
     pub(super) async fn shutdown(self) -> AppResult<()> {
         self.current_cancel.cancel();
         if let Some(worker) = self.worker {
@@ -454,7 +454,7 @@ impl ClipboardFileManager {
         }
     }
 
-    /// 首次真实文件操作才占用阻塞线程，纯文本和图片会话不保留空闲线程。
+    /// Only the first real file operation will occupy a blocking thread. Plain text and image sessions do not retain idle threads.
     fn ensure_worker(&mut self) -> AppResult<&FileWorker> {
         if self.worker.is_none() {
             self.worker = Some(FileWorker::start(
@@ -468,7 +468,7 @@ impl ClipboardFileManager {
             .ok_or_else(|| AppError::infrastructure("RDP 文件剪贴板工作线程不可用"))
     }
 
-    /// 服务端或本地剪贴板变化都会取消旧任务，防止过期结果覆盖新内容。
+    /// Changes in the server-side or local clipboard will cancel the old tasks, preventing expired results from overwriting new content.
     fn synchronize(&mut self, stage: &mut ActiveStage) -> AppResult<()> {
         let generation = backend(stage)?.current_generation();
         if generation != self.generation {
@@ -477,7 +477,7 @@ impl ClipboardFileManager {
         Ok(())
     }
 
-    /// 保留单调 stream ID，避免旧文件响应撞上下一次下载。
+    /// Keep the same stream ID to prevent conflicts between old files and the next download.
     fn allocate_stream(&mut self) -> AppResult<u32> {
         let stream = self.next_stream;
         self.next_stream = self
@@ -487,7 +487,7 @@ impl ClipboardFileManager {
         Ok(stream)
     }
 
-    /// 推进代次前先取消旧 I/O 和延迟拖放，旧缓存完成结果不能再次发布。
+    /// Before advancing to the next generation, cancel any old I/O operations and delayed drag-and-drop actions. The results of the old cache cannot be published again.
     fn reset_generation(&mut self, generation: u64) -> AppResult<()> {
         self.cancel_download()?;
         self.pending_local = None;

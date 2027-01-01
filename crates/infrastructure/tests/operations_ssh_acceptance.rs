@@ -1,15 +1,15 @@
-//! 运维能力的隔离 OpenSSH 端到端验收：服务器快照、四类隧道和 tmux 生命周期。
+//! Isolation of operation and maintenance capabilities: End-to-end acceptance for OpenSSH: server snapshots, four types of tunnels, and tmux lifecycle.
 //!
-//! 仅连接任务私有的 `127.0.0.1:22661` fixture；环境变量为
-//! `KERM_ACCEPT_SSH_TARGET`、`KERM_ACCEPT_SSH_USERNAME`、
-//! `KERM_ACCEPT_SSH_PRIVATE_KEY_FILE`、`KERM_ACCEPT_SSH_KNOWN_HOSTS_FILE`。
-//! 普通验收：`cargo +1.98.0 test --locked -p kerminal-infrastructure --test
-//! operations_ssh_acceptance operations_server_info_forwarding_and_tmux_lifecycle -- --ignored --nocapture`。
-//! 断连验收单独运行：`cargo +1.98.0 test --locked -p kerminal-infrastructure --test
-//! operations_ssh_acceptance operations_forwarding_reports_fixture_disconnect_and_releases_listener -- --ignored --nocapture`。
-//! 看到 `OPERATIONS_SSH_FAULT_READY` 后，外部控制者只停止私有 fixture 的 `target`，回读状态，
-//! 再向 marker 目录写 `stopped:<RUN_ID>` 到 `signal.txt`。用例退出后外部重新启动并回读 fixture；
-//! 本测试自身不启停 sshd。
+//! Only the private `127.0.0.1:22661` fixture is connected; environment variables are
+//! `KERM_ACCEPT_SSH_TARGET`, `KERM_ACCEPT_SSH_USERNAME`, `KERM_ACCEPT_SSH_PRIVATE_KEY_FILE`, and
+//! `KERM_ACCEPT_SSH_KNOWN_HOSTS_FILE`. Normal acceptance:
+//! `cargo +1.98.0 test --locked -p kerminal-infrastructure --test operations_ssh_acceptance operations_server_info_forwarding_and_tmux_lifecycle -- --ignored --nocapture`.
+//! Disconnection acceptance runs separately:
+//! `cargo +1.98.0 test --locked -p kerminal-infrastructure --test operations_ssh_acceptance operations_forwarding_reports_fixture_disconnect_and_releases_listener -- --ignored --nocapture`.
+//! After encountering `OPERATIONS_SSH_FAULT_READY`, the external controller only stops the private
+//! fixture's `target`, reads the state, and then writes `stopped:<RUN_ID>` to `signal.txt` in the
+//! marker directory. After the use case ends, the external system restarts and reads the fixture
+//! again; this test does not start or stop sshd itself.
 //!
 //! @author kongweiguang
 
@@ -74,7 +74,7 @@ const SSH_FIXTURE_KEY_REFERENCE: &str = "acceptance:operations-ssh-key";
 const MAX_REMOTE_OUTPUT_BYTES: usize = 16 * 1024;
 const OPERATIONS_COMMAND_TIMEOUT: Duration = Duration::from_secs(12);
 
-/// 仅保存任务私有 SSH fixture 的连接端点和临时文件位置。
+/// Only the connection points and temporary file locations related to the task’s private SSH fixtures are saved.
 struct OpenSshFixtureConfig {
     target: SocketAddr,
     username: String,
@@ -83,7 +83,7 @@ struct OpenSshFixtureConfig {
 }
 
 impl OpenSshFixtureConfig {
-    /// 只接受任务指定 loopback sshd 与其临时凭据，防止忽略测试误连用户主机。
+    /// Only accepts tasks that specify the use of loopback SSHD and its temporary credentials. This prevents accidental connection to legitimate hosts during testing.
     fn from_environment() -> Result<Self, Box<dyn Error>> {
         let target: SocketAddr = std::env::var("KERM_ACCEPT_SSH_TARGET")?.parse()?;
         let username = std::env::var("KERM_ACCEPT_SSH_USERNAME")?;
@@ -107,7 +107,7 @@ impl OpenSshFixtureConfig {
         })
     }
 
-    /// 构造只含 loopback 地址和用户的连接端点，不读取系统 SSH 配置。
+    /// The configuration only includes loopback addresses and the user’s connection endpoints. It does not read any system SSH configurations.
     fn endpoint(&self) -> HostEndpoint {
         HostEndpoint {
             host: self.target.ip().to_string(),
@@ -117,7 +117,7 @@ impl OpenSshFixtureConfig {
     }
 }
 
-/// 读取 fixture 路径；错误不回显环境变量值或凭据正文。
+/// Reading the fixture path; error messages do not include the values of environment variables or credentials.
 fn required_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     std::env::var_os(name).map(PathBuf::from).ok_or_else(|| {
         io_error(&format!(
@@ -127,12 +127,12 @@ fn required_path(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     })
 }
 
-/// 将固定安全文案转换为测试错误，便于 ignored acceptance 在缺前置条件时明确失败。
+/// Convert fixed security messages into test errors, so that they can be ignored during acceptance checks. This ensures that failures are clearly indicated when there are no preconditions met.
 fn io_error(message: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, message.to_owned())
 }
 
-/// 用临时 known_hosts、凭据 resolver、配置根和唯一 SessionManager 装配真实运维用例。
+/// Use temporary known_hosts, credentials resolver, configuration root, and unique SessionManager to create real operation scenarios.
 struct OperationsFixture {
     operations: OperationsService,
     commands: Arc<StructuredOperationsCommandExecutor>,
@@ -144,7 +144,7 @@ struct OperationsFixture {
 }
 
 impl OperationsFixture {
-    /// 复制可信主机记录到测试私有根目录，并让真实 tmux 用例经过可观测的同一执行端口。
+    /// Copy the trusted host records to the test private root directory, and ensure that the actual tmux use cases are executed through the same observable port.
     fn new(config: &OpenSshFixtureConfig) -> Result<Self, Box<dyn Error>> {
         let private_key = Zeroizing::new(std::fs::read(&config.private_key_file)?);
         if private_key.is_empty() {
@@ -235,7 +235,7 @@ impl OperationsFixture {
     }
 }
 
-/// 仅记录精确 host 与任务唯一 `-L` socket 上的 tmux stdout 元数据。
+/// Only records the metadata related to tmux’s stdout on the specific host and task-specific `-L` socket.
 struct TmuxCommandObserver {
     host_id: HostId,
     socket_name: Mutex<Option<String>>,
@@ -243,7 +243,7 @@ struct TmuxCommandObserver {
 }
 
 impl TmuxCommandObserver {
-    /// 先绑定 fixture 的 HostId，socket 在生成唯一测试 target 后才设置。
+    /// First, bind the fixture’s HostId. The socket will be set after a unique test target is generated.
     ///
     /// @author kongweiguang
     fn new(host_id: HostId) -> Self {
@@ -254,7 +254,7 @@ impl TmuxCommandObserver {
         }
     }
 
-    /// 记录本次用例唯一 socket；不打印名称，避免日志扩大测试资源标识。
+    /// Record the unique socket for this use case; do not print the name to avoid expanding the log and reducing test resources.
     fn bind_socket(&self, target: &TmuxTarget) -> Result<(), Box<dyn Error>> {
         if target.host_id.as_ref() != Some(&self.host_id) {
             return Err(
@@ -276,7 +276,7 @@ impl TmuxCommandObserver {
         Ok(())
     }
 
-    /// 只匹配当前 HostId 上带精确 `-L <socket>` 的 argv，不依赖全局选项的相对顺序。
+    /// It only matches the argv elements with the exact `-L <socket>` value, regardless of the relative order of the elements. It does not rely on the global options’ order.
     ///
     /// @author kongweiguang
     fn matches(&self, target: &CommandExecutionTarget, invocation: &CommandInvocation) -> bool {
@@ -299,7 +299,7 @@ impl TmuxCommandObserver {
             .any(|arguments| arguments[0] == "-L" && arguments[1] == *socket)
     }
 
-    /// 仅保存任务唯一 socket 对应的固定 tmux 格式参数；该值不含主机返回数据。
+    /// Only the parameters in the fixed TMUX format related to the specific socket used by the task are saved. This value does not include any data returned by the host.
     ///
     /// @author kongweiguang
     fn capture_format_argument(&self, invocation: &CommandInvocation) -> Option<String> {
@@ -323,7 +323,7 @@ impl TmuxCommandObserver {
         format
     }
 
-    /// 返回最近一次真实 TmuxService 调用的固定 `-F` 参数副本。
+    /// Returns a copy of the `-F` parameter from the last actual TmuxService call.
     ///
     /// @author kongweiguang
     fn captured_format_argument(&self) -> Option<String> {
@@ -333,7 +333,7 @@ impl TmuxCommandObserver {
             .clone()
     }
 
-    /// 清理命令只能使用观测器实际绑定的完整目标，不以 socket 名称前缀代替授权。
+    /// The cleanup command can only be used for targets that are actually bound to the observer. Socket names cannot be used as a substitute for valid targets.
     fn authorizes_cleanup_target(&self, target: &TmuxTarget) -> bool {
         if target.host_id.as_ref() != Some(&self.host_id)
             || target.socket_path.is_some()
@@ -349,7 +349,7 @@ impl TmuxCommandObserver {
         socket.as_ref() == target.socket_name.as_ref()
     }
 
-    /// 输出状态、字节结构和有限十六进制前缀；不打印 stderr 或解码任意 session/path 字段。
+    /// Output status, byte structure, and finite hexadecimal prefix; does not print stderr or decode any session/path fields.
     fn record(&self, result: &kerminal_application::AppResult<CommandExecutionResult>) {
         const HEX_PREFIX_BYTES: usize = 96;
         match result {
@@ -381,7 +381,7 @@ impl TmuxCommandObserver {
     }
 }
 
-/// 包装真实执行器而不改写 argv、返回值或取消语义，仅为唯一 tmux socket 记录脱敏字节证据。
+/// It wraps the actual executor without modifying argv, returning values, or canceling semantics. It simply records the masking bytes as evidence for the unique tmux socket.
 struct TmuxObservingExecutor {
     inner: Arc<StructuredOperationsCommandExecutor>,
     observer: Arc<TmuxCommandObserver>,
@@ -389,7 +389,7 @@ struct TmuxObservingExecutor {
 
 #[async_trait::async_trait]
 impl OperationsCommandExecutor for TmuxObservingExecutor {
-    /// 委托真实 executor；命令错误只记录静态结果标签，不泄露远端诊断正文。
+    /// Delegate the task to a legitimate executor. Any incorrect commands will only generate static result logs, without revealing any details of the actual diagnostic process.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -410,7 +410,7 @@ impl OperationsCommandExecutor for TmuxObservingExecutor {
         result
     }
 
-    /// 对 stdin 调用保持透明；tmux 服务不经此入口输出列表数据。
+    /// Calls to stdin are handled transparently. The tmux service does not output any data through this interface.
     async fn execute_with_input(
         &self,
         target: CommandExecutionTarget,
@@ -430,7 +430,7 @@ impl OperationsCommandExecutor for TmuxObservingExecutor {
         result
     }
 
-    /// 透传流式调用；tmux 查询是有界缓冲命令，因此不会在这里复制或消费 stream。
+    /// Pass through-style calls; tmux queries are bounded-buffer commands, so no stream is copied or consumed here.
     async fn execute_stream(
         &self,
         target: CommandExecutionTarget,
@@ -443,7 +443,7 @@ impl OperationsCommandExecutor for TmuxObservingExecutor {
             .await
     }
 
-    /// staging 清理能力仍由原真实 executor 签发并持有。
+    /// The staging cleanup capabilities are still issued and held by the original actual executor.
     fn reserve_container_stage_cleanup(
         &self,
         request: ContainerStageCleanupRequest,
@@ -451,25 +451,25 @@ impl OperationsCommandExecutor for TmuxObservingExecutor {
         self.inner.reserve_container_stage_cleanup(request)
     }
 
-    /// shutdown 的 intake/cancel 语义完全交回被包装的真实 executor。
+    /// The semantics related to shutdown, such as “intake” and “cancel”, are completely handed over to the actual executor that was used for the operation.
     fn begin_shutdown(&self, deadline: Instant) {
         self.inner.begin_shutdown(deadline);
     }
 
-    /// shutdown 等待仍使用真实 executor 的在途任务和 staging owner。
+    /// During shutdown, we still need to wait for tasks that are currently in progress and those involving the staging owner, all of which use the actual executor.
     async fn shutdown_until(&self, deadline: Instant) -> kerminal_application::AppResult<()> {
         self.inner.shutdown_until(deadline).await
     }
 }
 
-/// 精确保存本次 tmux session 的候选身份，供解析失败时按孤立 socket 直接回收。
+/// Reclaim the candidate identity used to maintain the tmux session, in case it fails to be parsed and needs to be reclaimed through the isolated socket.
 struct TmuxCleanupTarget {
     target: TmuxTarget,
     expected_names: Vec<String>,
     session_id: Option<String>,
 }
 
-/// 运行被忽略的真实 OpenSSH 验收；资源清理统一在主体结果之后执行。
+/// The execution of the actual OpenSSH validation process was ignored. Resource cleanup is performed after the main verification steps are completed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the task-private OpenSSH fixture; see this file's environment contract"]
 async fn operations_server_info_forwarding_and_tmux_lifecycle() -> Result<(), Box<dyn Error>> {
@@ -493,9 +493,9 @@ async fn operations_server_info_forwarding_and_tmux_lifecycle() -> Result<(), Bo
     )
 }
 
-/// 等待 H/P 只停止任务私有 target sshd，确认活动转发异步失败、关闭数据通道并释放监听。
+/// Wait for the H/P to stop the task-specific target sshd. Confirm that active forwarding failed asynchronously, close the data channel, and release the listener.
 ///
-/// 该用例不控制共享 fixture；观察到 ready marker 后由外部控制脚本执行 stop，再写 signal 文件。
+/// This use case does not control the shared fixture; after observing the ready marker, it is controlled by an external script to execute the stop command, followed by writing the signal file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires the task-private OpenSSH fixture and an external stop/signal step"]
 async fn operations_forwarding_reports_fixture_disconnect_and_releases_listener()
@@ -538,7 +538,7 @@ async fn operations_forwarding_reports_fixture_disconnect_and_releases_listener(
     )
 }
 
-/// 建立并验证真实数据面后发布外部故障注入 marker，最终读取 Failed 状态和资源回收结果。
+/// After establishing and verifying the real data surface, publish the external fault injection marker. Finally, retrieve the Failed status and resource reclaim results.
 async fn verify_external_ssh_disconnect(
     fixture: &OperationsFixture,
     target: &SocketAddr,
@@ -602,7 +602,7 @@ async fn verify_external_ssh_disconnect(
     Ok(())
 }
 
-/// 有界等待 P/H 在停掉目标 sshd 后写入精确 run ID，拒绝错误或过期的故障信号。
+/// For bounded waiting scenarios, P/H writes the exact run ID after stopping the target sshd. This prevents the system from processing incorrect or expired fault signals.
 async fn wait_for_external_fault_signal(
     directory: &std::path::Path,
     run_id: &str,
@@ -627,7 +627,7 @@ async fn wait_for_external_fault_signal(
     }
 }
 
-/// 用静态阶段标签定位真实 fixture 的首个失败用例；标签不记录命令参数、路径或连接信息。
+/// Use the static phase tag to locate the first failed use case of the actual fixture; the tag does not record command parameters, path information, or connection details.
 ///
 /// @author kongweiguang
 async fn exercise_operations(
@@ -691,7 +691,7 @@ async fn exercise_operations(
     Ok(())
 }
 
-/// 记录静态阶段的开始和结果，避免脱敏后的通用错误被误认为发生在某个调用点。
+/// Record the start and outcome of the static phase, afin to avoid general errors that occur after masking being mistaken for errors occurring at certain invocation points.
 ///
 /// @author kongweiguang
 async fn run_acceptance_stage<T, StageFuture>(
@@ -714,10 +714,10 @@ where
     }
 }
 
-/// 阶段名与清理结果必须成对进入汇总，不能只保留最后一次关闭的回执。
+/// The stage name and cleanup results must be entered in pairs for summarization. It’s not possible to keep only the feedback from the last closure operation.
 type AcceptanceCleanup = (&'static str, Result<(), Box<dyn Error>>);
 
-/// 保留主体错误并逐项输出 cleanup 回执，避免 `?` 提前返回掩盖后续资源关闭失败。
+/// The error related to the retained entity has been identified, and cleanup notifications have been generated for each item. This prevents `?` from being returned prematurely, which could lead to failed resource closure operations.
 ///
 /// @author kongweiguang
 fn finish_acceptance(
@@ -748,7 +748,7 @@ fn finish_acceptance(
     }))
 }
 
-/// 把应用层清理错误装入 acceptance 的统一汇总，而不改变运行时错误分类。
+/// Error messages from the application layer are incorporated into a unified summary at the acceptance level, without changing the classification of runtime errors.
 fn box_error(error: impl Error + 'static) -> Box<dyn Error> {
     Box::new(error)
 }
@@ -760,7 +760,7 @@ struct AcceptanceFailure {
 }
 
 impl std::fmt::Display for AcceptanceFailure {
-    /// 输出主体失败和每个 cleanup 失败，帮助确认错误路径仍执行了全部收尾步骤。
+    /// The main task failed, and each cleanup step also failed. It helps to confirm that the error path still executes all the necessary cleanup steps.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(primary) = &self.primary {
             write!(formatter, "exercise failed: {primary}")?;
@@ -778,13 +778,13 @@ impl std::fmt::Display for AcceptanceFailure {
 }
 
 impl Error for AcceptanceFailure {
-    /// 主体错误仍可由测试 runner 的 error chain 检查；次级 cleanup 错误保存在 Display 中。
+    /// Main errors can still be detected through the error chain generated by the testing runner; secondary cleanup errors are recorded in the Display section.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.primary.as_deref()
     }
 }
 
-/// 对照同一 SSH 目标的独立 uname 输出验证身份字段，避免 architecture/release 顺序回归。
+/// Verify the identity fields by comparing the output of the uname command for the same SSH target. This helps to avoid any regression in the order of architecture/release.
 ///
 /// @author kongweiguang
 async fn verify_server_info(
@@ -830,7 +830,7 @@ async fn verify_server_info(
     Ok(())
 }
 
-/// 检查任务 sshd 可用 Python 3 作为安全的结构化远端探针和远端转发客户端。
+/// The check task sshd can use Python 3 as a secure, structured remote probe and remote forwarding client.
 async fn ensure_remote_python(
     commands: &StructuredOperationsCommandExecutor,
     host_id: &HostId,
@@ -851,7 +851,7 @@ async fn ensure_remote_python(
     Ok(())
 }
 
-/// 通过真实 TCP payload 验证 local forward，并在停止后证明本机监听端口已释放。
+/// Verified the local forwarding mechanism using actual TCP payloads. After stopping the process, ensured that the listening port is no longer occupied.
 async fn verify_local_forward(
     fixture: &OperationsFixture,
     target: &SocketAddr,
@@ -885,7 +885,7 @@ async fn verify_local_forward(
     Ok(())
 }
 
-/// 使用成熟 SOCKS5 客户端经 local dynamic forward 到达任务 sshd，再验证关闭监听。
+/// Use a mature SOCKS5 client to establish an SSH connection to the sshd process through local dynamic forwarding. Then, verify that the listening service is indeed disabled.
 async fn verify_local_dynamic_forward(
     fixture: &OperationsFixture,
     target: &SocketAddr,
@@ -926,7 +926,7 @@ async fn verify_local_dynamic_forward(
     Ok(())
 }
 
-/// 使用远端回环客户端验证 remote forward 的 TCP payload 和服务端监听器撤销。
+/// Use the remote loopback client to verify the TCP payload of the remote forward operation, and to cancel the server listener configuration.
 async fn verify_remote_forward(
     fixture: &OperationsFixture,
     target: &SocketAddr,
@@ -972,7 +972,7 @@ async fn verify_remote_forward(
     Ok(())
 }
 
-/// 远端 SOCKS 必须到达 SSH 侧不能直接访问的客户端 fixture，证明出口方向及真实数据泵。
+/// The remote SOCKS server must be located on the side where the SSH connection is established, and it cannot be directly accessed from outside. This ensures that the data is transmitted in the correct direction and through the proper servers.
 ///
 /// @author kongweiguang
 async fn verify_remote_dynamic_forward(fixture: &OperationsFixture) -> Result<(), Box<dyn Error>> {
@@ -1085,8 +1085,9 @@ async fn verify_remote_dynamic_forward(fixture: &OperationsFixture) -> Result<()
     }
 }
 
-/// 为每个实际 tmux 用例调用记录静态子阶段，并保留创建回执供解析失败后的精确清理。
-/// 诊断只在已捕获 format 且原创建失败时运行，诊断失败不能替换原始错误。
+/// For each actual tmux use case, record the static sub-steps and retain the creation receipts for
+/// precise cleanup in case of parsing failures. The diagnostics only run when the captured format
+/// fails to be created properly. If the diagnostics fail, the original error cannot be replaced.
 ///
 /// @author kongweiguang
 async fn verify_tmux_lifecycle(
@@ -1328,7 +1329,7 @@ async fn verify_tmux_lifecycle(
     Ok(())
 }
 
-/// 通过同一 SSH executor 对照 argv 接收、默认非 UTF-8 输出与显式 `-u` 输出。
+/// Through the same SSH executor, it receives arguments, generates outputs in non-UTF-8 format by default, and also produces explicit `-u` outputs.
 ///
 /// @author kongweiguang
 async fn verify_tmux_format_transport(
@@ -1396,7 +1397,7 @@ async fn verify_tmux_format_transport(
     Ok(())
 }
 
-/// 在同一隔离 socket 上查询 session，仅切换 tmux 客户端的 UTF-8 输出标志。
+/// Querying sessions on the same isolated socket. Only the UTF-8 output setting of the tmux client is changed.
 ///
 /// @author kongweiguang
 async fn run_tmux_format_list(
@@ -1449,7 +1450,7 @@ async fn run_tmux_format_list(
         .map_err(box_error)
 }
 
-/// 将只含固定 tmux 格式模板或合成验收数据的字节转为小写十六进制。
+/// Convert all bytes that contain only templates in the fixed tmux format or data related to synthesis verification into lowercase hexadecimal notation.
 ///
 /// @author kongweiguang
 fn bytes_hex(bytes: &[u8]) -> String {
@@ -1460,7 +1461,7 @@ fn bytes_hex(bytes: &[u8]) -> String {
     output
 }
 
-/// 取消真实 SSH attach 尝试后回读 tmux client 状态，确保取消没有留下未发布的 attach。
+/// After canceling the actual SSH attach attempt, read-back the tmux client status to ensure that no unissued attach remains after cancellation.
 async fn verify_cancelled_tmux_attach(
     fixture: &OperationsFixture,
     target: &TmuxTarget,
@@ -1517,7 +1518,7 @@ async fn verify_cancelled_tmux_attach(
     }
 }
 
-/// 不调用易失败的 session parser，按已知 ID 与合成名称回收并验证唯一测试 socket。
+/// Do not call the session parser that is prone to failure. Reclaim and verify the unique test socket based on the known ID and composite name.
 async fn cleanup_tmux(
     fixture: &OperationsFixture,
     cleanup_target: Option<TmuxCleanupTarget>,
@@ -1587,7 +1588,7 @@ async fn cleanup_tmux(
     Ok(())
 }
 
-/// 直接执行结构化 argv，要求目标与本 fixture 捕获的 host/socket 完全一致。
+/// Directly executing the structured argv requires that the target match exactly with the host/socket captured by this fixture.
 async fn tmux_cli(
     fixture: &OperationsFixture,
     target: &TmuxTarget,
@@ -1630,7 +1631,7 @@ async fn tmux_cli(
         .await
 }
 
-/// 仅接受 tmux 明确报告的 session 存在或不存在；静默的非零结果保持为清理失败。
+/// Only those sessions reported explicitly by tmux will be considered valid. Any non-zero results that are not reported explicitly will be treated as failures in the cleanup process.
 async fn tmux_session_exists(
     fixture: &OperationsFixture,
     target: &TmuxTarget,
@@ -1670,7 +1671,7 @@ async fn tmux_session_exists(
     }
 }
 
-/// 只把 tmux 在 C locale 下精确指向本次 socket 的“server 不存在”诊断当作无 session。
+/// Just treat the diagnosis indicating that the “server does not exist” for this specific socket as being a problem related to no session. This applies only to cases where tmux is used in a C locale environment.
 fn is_known_no_tmux_server(stderr: &[u8], socket_name: &str) -> bool {
     let line = stderr.strip_suffix(b"\n").unwrap_or(stderr);
     let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -1685,7 +1686,7 @@ fn is_known_no_tmux_server(stderr: &[u8], socket_name: &str) -> bool {
         && !socket_path.contains(&b'\r')
 }
 
-/// 只接受和本次 `-t` 参数完全相同的 tmux 缺失 session 诊断。
+/// Only sessions that have exactly the same `-t` parameters as this instance are accepted for diagnosis.
 fn is_known_missing_tmux_session(stderr: &[u8], identity: &str) -> bool {
     let line = stderr.strip_suffix(b"\n").unwrap_or(stderr);
     let line = line.strip_suffix(b"\r").unwrap_or(line);
@@ -1694,7 +1695,7 @@ fn is_known_missing_tmux_session(stderr: &[u8], identity: &str) -> bool {
     line == expected.as_slice()
 }
 
-/// 通过业务命令端口选取远端短暂空闲的 loopback 端口，不创建或修改目标服务。
+/// Select a temporarily idle loopback port on the remote side through the business command port. No target services are created or modified during this process.
 async fn remote_ephemeral_port(
     commands: &StructuredOperationsCommandExecutor,
     host_id: &HostId,
@@ -1713,7 +1714,7 @@ async fn remote_ephemeral_port(
     Ok(String::from_utf8(result.stdout)?.trim().parse()?)
 }
 
-/// 停止 remote forward 后，由远端探针确认 listener 已撤销而不是只更改 UI 状态。
+/// After the remote forward is stopped, it is necessary for the remote probe to confirm that the listener has been revoked, rather than just changing the UI state.
 async fn verify_remote_port_released(
     commands: &StructuredOperationsCommandExecutor,
     host_id: &HostId,
@@ -1734,7 +1735,7 @@ async fn verify_remote_port_released(
     ensure_remote_success(&result, "remote listener release")
 }
 
-/// 检查目标 SSH 服务的只读 banner，确认转发传输了真实网络数据。
+/// Checked the read-only banner of the target SSH service to ensure that actual network data is being transmitted.
 async fn verify_ssh_banner<R>(reader: &mut R) -> Result<(), Box<dyn Error>>
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -1743,7 +1744,7 @@ where
     ensure_ssh_banner(&banner)
 }
 
-/// 在关闭转发后读取已接受通道，确认 stop 回收数据面而非只释放监听端口。
+/// After disabling forwarding, read the accepted channels. Ensure that data planes are stopped for reclaiming resources, rather than just releasing listening ports.
 async fn verify_stream_closed<R>(reader: &mut R) -> Result<(), Box<dyn Error>>
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -1767,7 +1768,7 @@ where
     }
 }
 
-/// 分行读取 SSH identification，兼容 banner 前有服务说明行的 SSH 实现。
+/// The branch bank reads the SSH identification, which is compatible with the SSH implementation mentioned in the service description line before the banner.
 async fn read_ssh_banner<R>(reader: &mut R) -> Result<Vec<u8>, Box<dyn Error>>
 where
     R: tokio::io::AsyncRead + Unpin,
@@ -1787,7 +1788,7 @@ where
     Err(io_error("SSH identification exceeded the acceptance bound").into())
 }
 
-/// 断言 payload 中确实含 SSH-2 identification，不将 SOCKS 握手成功当成 tunnel 成功。
+/// The assertion indicates that the payload indeed contains an SSH-2 identification. Therefore, a successful SOCKS handshake is not considered as a successful tunnel establishment.
 fn ensure_ssh_banner(bytes: &[u8]) -> Result<(), Box<dyn Error>> {
     if bytes.windows(7).any(|window| window == b"SSH-2.0") {
         Ok(())
@@ -1796,7 +1797,7 @@ fn ensure_ssh_banner(bytes: &[u8]) -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// 用明确 HostId 执行远端测试探针；测试参数始终作为独立 argv 项传递。
+/// Execute the remote test probe using a specific HostId; the test parameters are always passed as separate argv items.
 async fn run_remote(
     commands: &StructuredOperationsCommandExecutor,
     host_id: &HostId,
@@ -1816,7 +1817,7 @@ async fn run_remote(
         .await?)
 }
 
-/// 检查远端探针退出码，错误文案不包含原始命令输出或连接配置。
+/// Check the exit code of the remote probe. The error message does not include the original command output or connection configuration.
 fn ensure_remote_success(
     result: &kerminal_application::operations::CommandExecutionResult,
     purpose: &str,
@@ -1828,7 +1829,7 @@ fn ensure_remote_success(
     }
 }
 
-/// 请求本机 IPv4 ephemeral port 并立即释放，供仅允许非零端口的领域配置使用。
+/// Requesting the local IPv4 ephemeral port and releasing it immediately for use in contexts where only non-zero ports are allowed.
 async fn available_local_endpoint() -> Result<ForwardEndpoint, Box<dyn Error>> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let port = listener.local_addr()?.port();
@@ -1838,7 +1839,7 @@ async fn available_local_endpoint() -> Result<ForwardEndpoint, Box<dyn Error>> {
     Ok(endpoint)
 }
 
-/// 将领域 endpoint 校验为本机 socket 地址，避免测试客户端再次猜测 bind host。
+/// Use the local socket address as the domain endpoint, thereby avoiding the need for the testing client to guess the bind host again.
 fn socket_address(endpoint: &ForwardEndpoint) -> Result<SocketAddr, Box<dyn Error>> {
     Ok(SocketAddr::new(
         endpoint.host.parse::<IpAddr>()?,
@@ -1846,14 +1847,14 @@ fn socket_address(endpoint: &ForwardEndpoint) -> Result<SocketAddr, Box<dyn Erro
     ))
 }
 
-/// 在停止后重新绑定同一监听地址，验证本机 socket 和已接受数据通道都已回收。
+/// After stopping, rebind the same listening address. Verify that both the local socket and the received data channels have been reclaimed.
 async fn verify_local_port_released(address: SocketAddr) -> Result<(), Box<dyn Error>> {
     let listener = TcpListener::bind(address).await?;
     drop(listener);
     Ok(())
 }
 
-/// 端口转发故障 watcher 先发布 Failed 再异步关闭 listener，因此给实际回收留出有界窗口。
+/// The port forwarding failure watcher first reports "Failed" and then asynchronously closes the listener. This creates a bounded window for the actual reclaim process.
 async fn wait_local_port_released(
     address: SocketAddr,
     deadline: Instant,
@@ -1874,13 +1875,13 @@ async fn wait_local_port_released(
     }
 }
 
-/// 构造仅指向任务 sshd loopback 的转发目标，避免端到端测试访问其它网络地址。
+/// The forwarding target is strictly set to the task “sshd loopback”, thereby avoiding the need for end-to-end testing involving other network addresses.
 fn loopback_target(port: u16) -> ForwardEndpoint {
     ForwardEndpoint::new(Ipv4Addr::LOCALHOST.to_string(), port)
         .expect("the configured SSH fixture has a nonzero port")
 }
 
-/// 每项转发使用新 ID 与 socket 地址，所有目标仍绑定同一显式 SSH host。
+/// Each transfer uses a new ID and socket address. All targets remain bound to the same explicit SSH host.
 fn forward_config(
     host_id: &HostId,
     name: &str,
@@ -1902,12 +1903,12 @@ fn forward_config(
     }
 }
 
-/// 给每个测试资源生成不共享的名称，避免清理时命中其他任务或用户服务。
+/// Generate unique names for each test resource, to prevent any conflicts with other tasks or services during cleanup processes.
 fn unique_name(prefix: &str) -> String {
     format!("kerminal-gpui-{prefix}-{}", uuid::Uuid::new_v4().simple())
 }
 
-/// 使用唯一 `-L` socket 绑定 SSH 主机，隔离 tmux server 与用户默认 socket。
+/// Use a unique `-L` socket to bind the SSH host, thereby isolating the tmux server from the user’s default socket.
 fn tmux_target(host_id: &HostId, socket_name: &str) -> TmuxTarget {
     TmuxTarget {
         host_id: Some(host_id.clone()),

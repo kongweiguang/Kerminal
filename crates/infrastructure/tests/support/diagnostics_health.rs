@@ -7,7 +7,7 @@ use super::gpu::parse_windows_gpu_json;
 #[cfg(target_os = "linux")]
 use super::gpu::{parse_nvidia_smi_gpus, unavailable_for_io};
 
-/// GPU sysfs 的错误分类延续原有诊断契约，不能将权限或无效数据折叠成普通采集失败。
+/// The error classification of GPU sysfs continues the original diagnostic process. Permissions or invalid data cannot be folded into general collection failures.
 ///
 /// @author kongweiguang
 #[cfg(target_os = "linux")]
@@ -39,7 +39,7 @@ fn sysfs_io_error_classification_preserves_diagnostic_reason() {
     }
 }
 
-/// 验证 NVIDIA CLI 的 MiB、百分比和温度字段按实际单位映射。
+/// Verified that the MiB, percentage, and temperature fields in NVIDIA CLI are mapped to their actual units.
 #[cfg(target_os = "linux")]
 #[test]
 fn parses_nvidia_smi_metrics_and_unknown_values() {
@@ -59,7 +59,7 @@ fn parses_nvidia_smi_metrics_and_unknown_values() {
     assert_eq!(gpus[1].utilization_percent, None);
 }
 
-/// 验证 Windows 旧有 WMI 与性能计数器字段均能从数字或 JSON null 安全读取。
+/// It has been verified that both the old Windows WMI interfaces and performance counter fields can be safely accessed, whether using numerical values or JSON null values.
 #[test]
 fn parses_windows_gpu_metrics_and_optional_values() {
     let gpus = parse_windows_gpu_json(
@@ -75,7 +75,7 @@ fn parses_windows_gpu_metrics_and_optional_values() {
     assert_eq!(gpus[1].utilization_percent, None);
 }
 
-/// 验证 macOS Apple Silicon 与独立显卡的 `system_profiler` JSON 都能正确解析厂商与显存。
+/// Verified that `system_profiler` JSON format can be correctly parsed for both macOS with Apple Silicon and systems using separate graphics cards. This includes verifying that information about manufacturers and memory capabilities is properly captured.
 ///
 /// @author kongweiguang
 #[test]

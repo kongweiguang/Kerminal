@@ -1,4 +1,4 @@
-//! 配置同步备份前置条件、恢复日志严格校验与隔离目录排除的回归单元测试。
+//! Regression testing for configuring prerequisites for synchronous backup, strictly verifying recovery logs, and isolating excluded directories.
 //!
 //! @author kongweiguang
 
@@ -89,7 +89,7 @@ fn backup_failure_aborts_apply_without_mutating_live_files() {
     write_bytes(root, "settings.toml", settings_original);
     write_bytes(root, "hosts/backup-host.toml", host_original);
 
-    // 用普通文件占住 sync/backups，使本次备份目录创建必然失败。
+    // Using ordinary files to occupy the sync/backups directory will inevitably cause the backup process to fail.
     write_bytes(root, "sync/backups", b"blocker");
 
     let mut plan = LocalApplyPlan::default();
@@ -174,7 +174,7 @@ fn recovery_rejects_unsafe_operation_id_and_unmanaged_paths() {
     let replacement_hash = sha256_hex(replacement);
     let original_hash = sha256_hex(original);
 
-    // 非法 operation_id 必须在派生/清理任何目录前被拒绝。
+    // The illegal operation_id must be rejected before any directories are derived or cleaned up.
     write_journal_value(
         root,
         &json!({
@@ -198,7 +198,7 @@ fn recovery_rejects_unsafe_operation_id_and_unmanaged_paths() {
         Some(b"keep-sentinel".as_slice())
     );
 
-    // 各种非受管/受保护路径必须被拒绝且原文件不受影响。
+    // All unauthorized or unprotected paths must be blocked, while the original files should remain unaffected.
     let forbidden_targets = [
         ".kerminal-recovery/quarantine.toml",
         ".kerminal-migration/legacy.toml",
@@ -231,7 +231,7 @@ fn recovery_rejects_unsafe_operation_id_and_unmanaged_paths() {
         assert_eq!(read_bytes(root, target), before, "路径 {target} 不得被修改");
     }
 
-    // 删除条目同样不能指向隔离恢复目录或穿越路径。
+    // Deleting an entry also cannot point to any isolated recovery directories or traversal paths.
     let outside_before = read_bytes(root, "outside.toml");
     write_journal_value(
         root,
@@ -299,7 +299,7 @@ fn recovery_rejects_staged_digest_mismatch_and_missing_expected_hash() {
         Some(original.as_slice())
     );
 
-    // 旧日志缺少期望摘要时必须拒绝，而不是用暂存文件盲目覆盖。
+    // If the old log lacks the expected summary, it must be rejected instead of being blindly overwritten with a temporary file.
     write_bytes(root, &staged, intended);
     write_journal_value(
         root,
@@ -319,7 +319,7 @@ fn recovery_rejects_staged_digest_mismatch_and_missing_expected_hash() {
         Some(original.as_slice())
     );
 
-    // 暂存路径逃逸到其他目录同样拒绝。
+    // Temporary storage paths that lead to other directories are also rejected.
     let other_staged = "settings.toml.99999999-9999-9999-9999-999999999999.tmp";
     write_bytes(root, other_staged, intended);
     write_journal_value(
@@ -350,7 +350,7 @@ fn recovery_delete_cas_rejects_diverged_target_and_removes_matching_original() {
     let edited = b"id = \"h-del\"\nname = \"User Edited\"\nprotocol = \"ssh\"\n";
     write_bytes(root, "hosts/h-del.toml", edited);
 
-    // 原文件摘要不匹配：必须报错并保留用户编辑后的文件。
+    // Original file summary does not match the updated one: An error should be reported, and the user’s edited version of the file should be retained.
     write_journal_value(
         root,
         &json!({
@@ -369,7 +369,7 @@ fn recovery_delete_cas_rejects_diverged_target_and_removes_matching_original() {
         Some(edited.as_slice())
     );
 
-    // 旧版纯字符串删除缺少 before 摘要且目标仍在：拒绝删除。
+    // For old versions of pure strings, those with a missing “before” summary and whose targets are still active should not be deleted.
     write_journal_value(
         root,
         &json!({
@@ -385,7 +385,7 @@ fn recovery_delete_cas_rejects_diverged_target_and_removes_matching_original() {
         Some(edited.as_slice())
     );
 
-    // 摘要匹配时删除成功并清理日志。
+    // During the summary matching process, any successfully deleted items will be removed, and the related logs will also be cleared.
     let edited_hash = sha256_hex(edited);
     write_journal_value(
         root,
@@ -439,7 +439,7 @@ fn delete_replay_revalidates_after_writes_and_preserves_mid_replay_edit() {
     let journal_path = root.join(SYNC_APPLY_JOURNAL_REL);
     let published_journal = fs::read(&journal_path).expect("读取已发布日志");
 
-    // 在写入完成、删除循环开始前注入外部编辑，模拟预检和删除之间的真实窗口。
+    // Insert external editing operations during the writing process, and before the deletion cycle begins. This simulates the actual window between pre-checking and actual deletion.
     let edit_root = root.to_path_buf();
     let error = recover_pending_sync_apply_locked_with_delete_barrier(root, move || {
         write_bytes(&edit_root, "hosts/delete-me.toml", mid_replay_edit);
@@ -462,7 +462,7 @@ fn delete_replay_revalidates_after_writes_and_preserves_mid_replay_edit() {
         "删除复核冲突必须原样保留日志"
     );
 
-    // 恢复删除前原状态后，同一份日志可幂等重试并完成删除。
+    // After restoring the log to its original state, the same log can be retried idempotently and deleted accordingly.
     write_bytes(root, "hosts/delete-me.toml", delete_original);
     assert_eq!(
         recover_pending_sync_apply_locked(root).expect("恢复 CAS 前置后应可重试"),
@@ -483,7 +483,7 @@ fn recovery_write_and_delete_replay_idempotently_after_interruption() {
     let new = b"themeMode = \"light\"\n";
     write_bytes(root, "settings.toml", old);
 
-    // 1. 正常前滚：暂存摘要匹配时替换目标并清理暂存与日志。
+    // 1. Normal forward roll: Temporarily stores the summary information. During matching, the target value is replaced, and both the temporary storage and log files are cleared.
     let staged = staged_relative("settings.toml", "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee");
     write_bytes(root, &staged, new);
     let new_hash = sha256_hex(new);
@@ -512,7 +512,7 @@ fn recovery_write_and_delete_replay_idempotently_after_interruption() {
     assert!(!root.join(&staged).exists());
     assert!(!root.join(SYNC_APPLY_JOURNAL_REL).exists());
 
-    // 2. 写入已生效但暂存已消失：恢复应幂等成功，不要求暂存再次存在。
+    // 2. Written and effective, but the temporary storage has disappeared: The operation should have been idempotent successfully. There is no need for temporary storage to exist again.
     write_journal_value(
         root,
         &json!({
@@ -533,7 +533,7 @@ fn recovery_write_and_delete_replay_idempotently_after_interruption() {
     );
     assert!(!root.join(SYNC_APPLY_JOURNAL_REL).exists());
 
-    // 3. 写入已完成且删除目标已不存在：整份日志应幂等完成。
+    // 3. Writing has been completed, and the target no longer exists: The entire log should be idempotent.
     write_bytes(root, ".kerminal-recovery/quarantine.toml", b"quarantine");
     write_journal_value(
         root,
@@ -626,7 +626,7 @@ fn write_replay_cas_preserves_user_edit_and_journal_after_crash() {
     let journal_path = root.join(SYNC_APPLY_JOURNAL_REL);
     let published_journal = fs::read(&journal_path).expect("读取已发布日志");
 
-    // 崩溃后用户把 A 改成 C；重放必须拒绝，而不是用 B 覆盖 C。
+    // After the crash, the user changed “A” to “C”. Replay operations must be rejected, and “B” should not be used to overwrite “C”.
     write_bytes(root, "settings.toml", user_edit);
     let error = recover_pending_sync_apply_locked(root).expect_err("分歧写入必须冲突");
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
@@ -684,7 +684,7 @@ fn write_replay_expected_absent_rejects_user_created_file() {
         published_journal
     );
 
-    // 用户文件移走后，同一份明确记录“原不存在”的日志可以安全重试。
+    // After the user files are removed, the log that clearly states “did not exist originally” can be retried without any issues.
     fs::remove_file(root.join("settings.toml")).expect("移走用户文件以构造重试前置");
     assert_eq!(
         recover_pending_sync_apply_locked(root).expect("原不存在状态重试应成功"),
@@ -707,7 +707,7 @@ fn write_replay_rejects_unrecorded_before_and_expected_present_but_absent() {
     write_bytes(root, &staged, replacement);
     let journal_path = root.join(SYNC_APPLY_JOURNAL_REL);
 
-    // 旧日志缺少 before 字段且目标不存在：不能误判为 ExpectedAbsent 而直接创建 B。
+    // The old log lacks the “before” field, and the target does not exist at all. In such cases, it should not be misclassified as “ExpectedAbsent”, and a new entry created for B instead.
     write_journal_value(
         root,
         &json!({
@@ -730,7 +730,7 @@ fn write_replay_rejects_unrecorded_before_and_expected_present_but_absent() {
         legacy_journal
     );
 
-    // before 明确记录 A 但 live 已消失，也属于第三状态，必须保留日志并冲突。
+    // Before: Clearly record A, but if it has disappeared during the live process, it falls under the third state. In such cases, logs must be retained, and any conflicts should be addressed accordingly.
     write_journal_value(
         root,
         &json!({

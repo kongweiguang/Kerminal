@@ -1,10 +1,10 @@
-//! 受管脚本的编码不得改变 shell 语义或把控制键直接写入终端。
+//! Managed-script encoding must not change shell semantics or write control keys directly into the terminal.
 //!
 //! @author kongweiguang
 
 use super::{RemoteShellDialect, encode_managed_shell_command};
 
-/// 普通代理脚本应保持可读且避免将 shell 的引号和替换提前执行。
+/// Ordinary agent scripts should stay readable and must not pre-execute shell quoting and substitution.
 ///
 /// @author kongweiguang
 #[test]
@@ -19,7 +19,7 @@ fn posix_single_line_keeps_text_readable_and_quoted() {
     assert!(!encoded.bytes().any(|byte| byte.is_ascii_control()));
 }
 
-/// 测试脚本同时包含 shell 引号、命令替换和反斜线，多行样本另覆盖实际 tab。
+/// Test scripts include shell quotes, command substitution, and backslashes; multi-line samples additionally cover real tabs.
 ///
 /// @author kongweiguang
 fn posix_probe_commands() -> [&'static str; 3] {
@@ -30,7 +30,7 @@ fn posix_probe_commands() -> [&'static str; 3] {
     ]
 }
 
-/// 在同一 shell 内检查变量和原退出码，区分原始字符与首层错误展开。
+/// Variables and the original exit code are checked inside the same shell, distinguishing raw characters from erroneous first-layer expansion.
 ///
 /// @author kongweiguang
 fn posix_probe(command: &str) -> String {
@@ -42,7 +42,7 @@ fn posix_probe(command: &str) -> String {
     )
 }
 
-/// 真实 POSIX shell 验证单行和多行的 Unicode、引号、反斜线、替换与退出码，避免只测试编码形状。
+/// A real POSIX shell verifies single- and multi-line Unicode, quotes, backslashes, substitution, and exit codes, avoiding testing only the encoding shape.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -74,7 +74,7 @@ fn posix_shell_preserves_scope_text_and_exit_status() {
     }
 }
 
-/// Windows 验收显式选择 WSL，在后台执行生产编码器生成的脚本，不依赖用户的交互终端。
+/// Windows acceptance explicitly selects WSL and runs scripts produced by the production encoder in the background, without depending on the user's interactive terminal.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -109,7 +109,7 @@ fn posix_encoding_runs_in_wsl_shells() {
     }
 }
 
-/// 使用隔离的真实 Bash PTY 执行超过 4096 字节的生产编码，确认长输入不丢失且不会输出八进制洪泛。
+/// Uses an isolated real Bash PTY to execute production-encoded input over 4096 bytes, confirming long input is neither lost nor flooded with octal output.
 ///
 /// @author kongweiguang
 #[cfg(windows)]

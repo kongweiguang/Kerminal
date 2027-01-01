@@ -1,4 +1,4 @@
-//! 三种远端来源共享的候选边界、评分和文本转义规则。
+//! Candidate boundaries, scoring and text-escaping rules shared by the three remote sources.
 //!
 //! @author kongweiguang
 
@@ -15,7 +15,7 @@ use kerminal_domain::{
 
 use super::RemoteCommandSuggestionProvider;
 
-/// 遵从调用方显式 provider 选择；未提供筛选表示当前请求允许所有远端能力。
+/// Honor the caller's explicit provider selection; no filter means the current request allows all remote capabilities.
 pub(super) fn requested(
     request: &CommandSuggestionRequest,
     provider: SuggestionProviderKind,
@@ -26,7 +26,7 @@ pub(super) fn requested(
         .is_none_or(|providers| providers.contains(&provider))
 }
 
-/// 统一绑定请求、来源与替换起点；候选展示数据不能改变其 session generation。
+/// Uniformly bind request, source and replacement start; candidate display data must never change its session generation.
 #[derive(Clone, Copy)]
 pub(super) struct CandidateContext<'a> {
     pub(super) request: &'a CommandSuggestionRequest,
@@ -34,7 +34,7 @@ pub(super) struct CandidateContext<'a> {
     pub(super) token_start: usize,
 }
 
-/// 构造候选时将请求绑定和展示负载分开，确保 range 始终源自用户当前 token。
+/// When constructing candidates, separate request binding from display payload, ensuring the range always derives from the user's current token.
 pub(super) fn candidate(
     context: CandidateContext<'_>,
     display_text: String,
@@ -88,7 +88,7 @@ pub(super) fn candidate(
     }
 }
 
-/// 收敛 Git cache 键到主机与工作目录，避免相同路径的其它 SSH 主机复用 refs。
+/// Constrain Git cache keys to host and working directory, so other SSH hosts with the same path never reuse refs.
 pub(super) fn command_cache_key_for_git(
     host_id: &HostId,
     request: &CommandSuggestionRequest,
@@ -96,7 +96,7 @@ pub(super) fn command_cache_key_for_git(
     RemoteCommandSuggestionProvider::cwd_cache_key(host_id, request)
 }
 
-/// 让精确短前缀靠前，并使目录略高于普通路径文件。
+/// Rank exact short prefixes first, and directories slightly above plain path files.
 pub(super) fn prefix_score(prefix: &str, candidate: &str, directory: bool) -> f64 {
     let suffix = candidate
         .chars()
@@ -106,7 +106,7 @@ pub(super) fn prefix_score(prefix: &str, candidate: &str, directory: bool) -> f6
     length_score + if directory { 0.025 } else { 0.0 }
 }
 
-/// 让 SFTP 路径统一经过领域规范化器，而不是依据客户端操作系统分隔符解析。
+/// Route SFTP paths through the domain normalizer instead of parsing by client OS separators.
 pub(super) fn parse_remote_path(value: &str) -> Option<RemotePath> {
     RemotePath::parse(value).ok()
 }

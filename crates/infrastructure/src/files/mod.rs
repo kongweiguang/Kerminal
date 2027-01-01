@@ -1,4 +1,4 @@
-//! 本机与 SFTP 文件系统适配器、传输执行器和路径书签存储。
+//! Local and SFTP filesystem adapters, the transfer executor, and path bookmark storage.
 //!
 //! @author kongweiguang
 

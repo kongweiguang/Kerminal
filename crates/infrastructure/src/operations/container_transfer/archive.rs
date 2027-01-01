@@ -1,4 +1,4 @@
-//! 容器文件复制使用的流式 tar 打包与受限解包工具。
+//! The container files are copied using streaming-based tar compression methods, along with limited decompression tools.
 //!
 //! @author kongweiguang
 
@@ -11,7 +11,7 @@ use std::{
 use kerminal_domain::files::TransferKind;
 use tar::{Archive, Builder, EntryType, Header};
 
-/// 将本地文件或目录逐项写入 tar writer，不把整个目录或文件读入内存。
+/// Write each local file or directory into the tar archive one by one. Do not load the entire directory or file into memory at once.
 pub(crate) fn build_local_archive(
     source: &Path,
     kind: TransferKind,
@@ -36,7 +36,7 @@ pub(crate) fn build_local_archive(
     builder.finish()
 }
 
-/// 只在调用方已独占创建的空目录内解包，保证错误清理不会删到并发创建者的路径。
+/// Only unpacks the package within the empty directory that has been created exclusively by the caller. This ensures that any cleanup operations will not affect the paths used by other concurrent creators.
 pub(crate) fn extract_local_archive_into_existing(
     reader: impl Read,
     staging_root: &Path,
@@ -171,7 +171,7 @@ pub(crate) fn extract_local_archive_into_existing(
     Ok(object_root)
 }
 
-/// 递归遍历时拒绝符号链接和设备节点，并按稳定名称顺序写出每个 entry。
+/// During recursive traversal, symbolic links and device nodes are ignored. Instead, each entry is listed in a stable order.
 fn append_source_entry<W: Write>(
     builder: &mut Builder<W>,
     source: &Path,
@@ -224,14 +224,14 @@ fn append_source_entry<W: Write>(
     )
 }
 
-/// 在后台 tar 读写期间按源文件内容字节更新进度，不把归档头部算作用户文件数据。
+/// During the tar file reading and writing process, the progress is updated based on the content of each byte in the source file. The header of the archive is not considered part of the user’s file data.
 struct CountingReader<'a, R, F> {
     inner: R,
     on_bytes: &'a mut F,
 }
 
 impl<'a, R, F> CountingReader<'a, R, F> {
-    /// 以借用方式包装单个归档文件，避免读取整文件后再统计导致额外内存占用。
+    /// Pack individual archive files in a way that avoids reading the entire file before processing, thereby preventing additional memory usage.
     fn new(inner: R, on_bytes: &'a mut F) -> Self {
         Self { inner, on_bytes }
     }
@@ -242,7 +242,7 @@ where
     R: Read,
     F: FnMut(u64),
 {
-    /// 只在底层成功读取后报告真实字节数，使取消和短读不会提前推进界面进度。
+    /// Only reports the actual number of bytes after successful reading at the bottom level, ensuring that cancellations and short reads do not advance the interface progress prematurely.
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let count = self.inner.read(buffer)?;
         if count > 0 {
@@ -252,7 +252,7 @@ where
     }
 }
 
-/// 固定 GNU header 的类型、长度、受限权限和校验和，避免复制宿主所有权元数据。
+/// Fix the type, length, restricted permissions, and checksum of the GNU header, to avoid copying the host's ownership metadata.
 fn tar_header(entry_type: EntryType, size: u64, mode: u32) -> Header {
     let mut header = Header::new_gnu();
     header.set_entry_type(entry_type);
@@ -265,7 +265,7 @@ fn tar_header(entry_type: EntryType, size: u64, mode: u32) -> Header {
     header
 }
 
-/// 归档名只允许作为单一 UTF-8 目录项，避免从源文件名构造 tar 绝对路径。
+/// The archive name must consist of a single UTF-8 encoded directory entry. This prevents the creation of absolute tar paths based on the source file names.
 fn validate_archive_name(name: &str) -> io::Result<()> {
     if name.is_empty()
         || name == "."
@@ -278,7 +278,7 @@ fn validate_archive_name(name: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// tar entry 仅允许相对普通路径组件，不接受平台前缀、根目录或父级穿越。
+/// The tar entry only supports relative path components. Platform prefixes, root directories, and parent directory references are not allowed.
 fn safe_components(path: &Path) -> io::Result<Vec<String>> {
     let mut components = Vec::new();
     for component in path.components() {
@@ -299,7 +299,7 @@ fn safe_components(path: &Path) -> io::Result<Vec<String>> {
     Ok(components)
 }
 
-/// 按宿主平台保留常规读写位，丢弃 setuid、所有者和组信息。
+/// Retain conventional read and write bits according to the host platform, and discard setuid, owner, and group information.
 fn mode_for(metadata: &fs::Metadata) -> u32 {
     #[cfg(unix)]
     {
@@ -316,7 +316,7 @@ fn mode_for(metadata: &fs::Metadata) -> u32 {
     }
 }
 
-/// 只在 staging 根内补建目录，并逐级确认没有符号链接或非目录覆盖路径。
+/// Only the directories within the staging directory need to be recreated. It’s important to ensure that there are no symbolic links or other paths that might overwrite these directories.
 fn create_safe_directories(root: &Path, target: &Path) -> io::Result<()> {
     let relative = target
         .strip_prefix(root)
@@ -341,7 +341,7 @@ fn create_safe_directories(root: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// 确认待写目标的父目录位于当前 staging 根，避免 tar 中已有路径类型改变提取边界。
+/// Confirm that the parent directory of the target to be written is located in the current staging root folder. This ensures that any changes to the path types during tar processing are not disrupted.
 fn ensure_safe_parent(root: &Path, target: &Path) -> io::Result<()> {
     let parent = target
         .parent()
@@ -349,7 +349,7 @@ fn ensure_safe_parent(root: &Path, target: &Path) -> io::Result<()> {
     create_safe_directories(root, parent)
 }
 
-/// 只应用归档中的常规权限位，Windows 无法精确保留时沿用其原生 ACL。
+/// Only the regular permission bits from the archive are applied. When Windows cannot preserve the original permissions, the native ACLs will be used instead.
 fn set_safe_permissions(path: &Path, mode: u32) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -363,7 +363,7 @@ fn set_safe_permissions(path: &Path, mode: u32) -> io::Result<()> {
     }
 }
 
-/// 验证将本地相对路径写入 POSIX tar namespace 时没有出现根目录或父级段。
+/// Verified that writing local relative paths to the POSIX tar namespace does not result in issues with the root directory or parent directory segments.
 fn validate_archive_path(path: &str) -> io::Result<()> {
     if path.is_empty()
         || path.starts_with('/')
@@ -378,7 +378,7 @@ fn validate_archive_path(path: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// 使用固定错误类标识不安全归档，不将具体路径回显给上层用户。
+/// Using fixed error codes to indicate insecure archives is not safe. The specific path should not be displayed to upper-level users.
 fn invalid_data(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }

@@ -1,4 +1,4 @@
-//! 片段与工作流共享的安全文件操作和 revision 规则。
+//! Safe file operations and revision rules shared by snippets and workflows.
 //!
 //! @author kongweiguang
 
@@ -17,7 +17,7 @@ use crate::storage::{
     AtomicCommitError, CommitMode, StorageCoordinator, StorageLock, commit_staged_file,
 };
 
-/// 片段与工作流共享配置根、互斥锁和只读恢复门禁。
+/// Snippets and workflows share the config root, mutex and read-only recovery gate.
 #[derive(Clone)]
 pub struct FileCommandCatalogRepository {
     pub(super) storage: StorageCoordinator,
@@ -25,19 +25,19 @@ pub struct FileCommandCatalogRepository {
 }
 
 impl FileCommandCatalogRepository {
-    /// 复用应用级存储协调器，恢复态在进程启动时固定而不由单个仓储猜测。
+    /// Reuse the application-level store coordinator; recovery state is fixed at process startup instead of guessed per repository.
     pub fn new(storage: StorageCoordinator, writable: bool) -> Self {
         Self { storage, writable }
     }
 
-    /// 在同步磁盘访问前取得同一 `.storage.lock`，防止本应用其它配置仓储并发替换。
+    /// Take the same `.storage.lock` before synchronous disk access, preventing concurrent replacement by other config repositories of this app.
     pub(super) fn lock(&self) -> AppResult<StorageLock<'_>> {
         self.storage
             .lock()
             .map_err(|source| AppError::infrastructure_with_source("无法取得配置存储锁", source))
     }
 
-    /// 只读恢复态阻断片段和工作流写入，保留原始文件供用户恢复。
+    /// Read-only recovery state blocks snippet and workflow writes, preserving original files for user recovery.
     pub(super) fn ensure_writable(&self) -> AppResult<()> {
         if self.writable {
             Ok(())
@@ -46,7 +46,7 @@ impl FileCommandCatalogRepository {
         }
     }
 
-    /// 仅允许固定目录下的 ASCII 文件 ID，避免分隔符、路径段和 Unicode 碰撞。
+    /// Only allow ASCII file IDs under the fixed directory, avoiding separators, path segments and Unicode collisions.
     pub(super) fn document_path(&self, directory: &str, id: &str) -> AppResult<PathBuf> {
         if id.is_empty()
             || id.len() > 160
@@ -65,7 +65,7 @@ impl FileCommandCatalogRepository {
             .join(format!("{id}.toml")))
     }
 
-    /// 列出指定目录中的普通 TOML 文件，不跟随目录或文档符号链接。
+    /// List regular TOML files in the given directory, without following directory or document symlinks.
     pub(super) fn list_paths(&self, directory: &str) -> AppResult<Vec<PathBuf>> {
         let directory_path = self.storage.root().join(directory);
         match fs::symlink_metadata(&directory_path) {
@@ -98,7 +98,7 @@ impl FileCommandCatalogRepository {
         Ok(paths)
     }
 
-    /// 读取普通 UTF-8 文档并绑定原始字节 revision，解析失败不会触碰原文件。
+    /// Read regular UTF-8 documents and bind the raw-byte revision; parse failures never touch the original file.
     pub(super) fn read_document(&self, path: &Path) -> AppResult<Option<(String, ConfigRevision)>> {
         let metadata = match fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
@@ -115,7 +115,7 @@ impl FileCommandCatalogRepository {
         Ok(Some((text, revision)))
     }
 
-    /// 按原始内容 revision 原子创建或替换文档；未知提交结果必须回读目标确认。
+    /// Atomically create or replace a document per raw-content revision; unknown commit results must be confirmed by re-reading the target.
     pub(super) fn write_document(
         &self,
         path: &Path,
@@ -185,7 +185,7 @@ impl FileCommandCatalogRepository {
         }
     }
 
-    /// 按内容 revision 删除用户文档；Unix 目录同步失败时回读并保留结果未知，Windows 不尝试不支持的目录 fsync。
+    /// Delete a user document per content revision; on Unix directory-sync failure re-read and keep the result unknown, on Windows no unsupported directory fsync is attempted.
     pub(super) fn delete_document(
         &self,
         path: &Path,
@@ -227,12 +227,12 @@ impl FileCommandCatalogRepository {
     }
 }
 
-/// 把内部 I/O 失败分类为稳定的基础设施错误，并保留 OS cause 供诊断。
+/// Classify internal I/O failures into stable infrastructure errors, keeping the OS cause for diagnostics.
 pub(super) fn io_failure(context: &'static str, source: io::Error) -> AppError {
     AppError::infrastructure_with_source(context, source)
 }
 
-/// 对原始 UTF-8 字节计算配置仓储兼容的 SHA-256 revision。
+/// Compute the config-repository-compatible SHA-256 revision over raw UTF-8 bytes.
 fn revision(bytes: &[u8]) -> ConfigRevision {
     let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(digest.len() * 2);
@@ -243,7 +243,7 @@ fn revision(bytes: &[u8]) -> ConfigRevision {
     ConfigRevision::from_sha256(hex)
 }
 
-/// 判断目录项扩展名时保持原始 TOML 文件名，不对 ID 做 trim 或大小写归一化。
+/// When checking directory entry extensions, keep the original TOML file name; no trim or case normalization on IDs.
 pub(super) fn document_id(path: &Path) -> AppResult<String> {
     let id = path
         .file_stem()

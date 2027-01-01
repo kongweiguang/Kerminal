@@ -1,4 +1,4 @@
-//! 原始 session 输出的脱敏日志 adapter。
+//! The adapter responsible for masking the log data output during the original session.
 //!
 //! @author kongweiguang
 
@@ -43,7 +43,7 @@ const COMPLETED_STATE_LIMIT: usize = 128;
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const LOG_RELATIVE_PATH: &str = "logs/sessions";
 
-/// 单次 PTY read 只复制到有界队列；磁盘写入始终由专属阻塞线程完成。
+/// Each single PTY read only copies data into a bounded queue; disk writes are always performed by dedicated blocking threads.
 enum WriterMessage {
     Output {
         sequence: u64,
@@ -52,14 +52,14 @@ enum WriterMessage {
     },
 }
 
-/// 同步 reader 与后台 writer 共享的轻量状态；正文不进入诊断字段。
+/// The lightweight state is shared between the synchronous reader and the background writer. The main content does not appear in the diagnostic fields.
 struct RecordingControl {
     state: SessionLogState,
     next_sequence: Option<u64>,
     sender: Option<SyncSender<WriterMessage>>,
 }
 
-/// 每条录制占用一个 bounded queue 和 writer thread，避免磁盘延迟阻塞 PTY reader。
+/// Each recording occupies one bounded queue and writer thread, so disk latency cannot block the PTY reader.
 struct Recording {
     recording_id: u64,
     clock: Option<Instant>,
@@ -68,11 +68,11 @@ struct Recording {
     finished: (Mutex<bool>, Condvar),
 }
 
-/// writer 线程退出守卫；即使发生 panic 也能唤醒等待关闭的调用方，替代轮询 sleep。
+/// The writer thread uses a exit guard mechanism. This means that even in the event of a panic, it can still wake up the caller who is waiting to be closed. This eliminates the need for periodic polling and sleep operations.
 struct WriterFinishGuard(Arc<Recording>);
 
 impl Drop for WriterFinishGuard {
-    /// 退出时原子置位完成标记并广播，确保 `finish_recording` 不因异常退出而超时挂起。
+    /// When exiting, the atomic reset completion marker is set and broadcasted to ensure that `finish_recording` does not time out or hang due to abnormal exits.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -88,20 +88,20 @@ impl Drop for WriterFinishGuard {
     }
 }
 
-/// 保存一次录制的不可变完成快照，并用内部 generation 阻止旧完成覆盖新录制。
+/// Save a non-modifiable snapshot of the recorded content, and use an internal mechanism to prevent the old snapshot from overwriting the newly recorded content.
 struct CompletedState {
     recording_id: u64,
     state: SessionLogState,
 }
 
-/// 按完成顺序有界保留终态；超过容量时淘汰最早完成的 session。
+/// The final state is retained in a order based on completion time. Sessions that exceed the capacity will be eliminated, with those that completed earliest being retained first.
 #[derive(Default)]
 struct CompletedStates {
     states: HashMap<SessionId, CompletedState>,
     order: VecDeque<(SessionId, u64)>,
 }
 
-/// 同一用户数据根下的 session 日志集合与并发边界。
+/// The collection of session logs under the same user data root, along with the concurrency limit.
 struct SessionLogInner {
     log_root: PathBuf,
     queue_capacity: usize,
@@ -112,7 +112,7 @@ struct SessionLogInner {
 }
 
 impl CompletedStates {
-    /// 只接受不旧于现有 generation 的完成快照，并按 FIFO 完成顺序限制缓存大小。
+    /// Only snapshots that are not older than the existing generation are accepted. The cache size is limited according to the FIFO completion order.
     fn remember(&mut self, session_id: SessionId, recording_id: u64, state: SessionLogState) {
         if self
             .states
@@ -142,20 +142,20 @@ impl CompletedStates {
         }
     }
 
-    /// 按 session 返回最近一次完成快照，不把内部 generation 暴露给应用或 MCP。
+    /// Return the last snapshot completed by the session, without exposing the internal generation to applications or MCP.
     fn get(&self, session_id: &SessionId) -> Option<SessionLogState> {
         self.states
             .get(session_id)
             .map(|completed| completed.state.clone())
     }
 
-    /// 成功发布新录制后移除同 session 的旧终态与 FIFO 索引。
+    /// After successfully publishing the newly recorded content, any old states or FIFO indices related to that session will be removed.
     fn remove(&mut self, session_id: &SessionId) {
         self.states.remove(session_id);
         self.order.retain(|(existing, _)| existing != session_id);
     }
 
-    /// 文件删除后清理指向同一路径的已完成终态缓存，避免 UI 回读到已删路径。
+    /// After the file is deleted, the completed state cache pointing to the same path is cleared to prevent the UI from reading back the deleted path.
     ///
     /// @author kongweiguang
     fn remove_by_path(&mut self, target_path: &Path) {
@@ -177,19 +177,19 @@ impl CompletedStates {
     }
 }
 
-/// 可同时装配为 MCP 日志用例 repository 与 SessionManager 原始输出 recorder。
+/// Can be assembled both as the MCP log use-case repository and as the SessionManager raw output recorder.
 #[derive(Clone)]
 pub struct SessionLogStore {
     inner: Arc<SessionLogInner>,
 }
 
 impl SessionLogStore {
-    /// 使用统一配置根创建 logs/sessions，并将队列容量限制在有界范围内。
+    /// Use the unified configuration root to create logs/sessions, and limit the queue capacity within a manageable range.
     pub fn open(storage: StorageCoordinator) -> AppResult<Self> {
         Self::with_queue_capacity(storage, DEFAULT_QUEUE_CAPACITY)
     }
 
-    /// 允许测试与桌面装配调整队列上限，但拒绝零容量和无界队列。
+    /// It allows testing and adjusting the maximum queue size for desktop installations. However, queues with zero capacity or unlimited size are not allowed.
     pub fn with_queue_capacity(
         storage: StorageCoordinator,
         queue_capacity: usize,
@@ -214,7 +214,7 @@ impl SessionLogStore {
         })
     }
 
-    /// 先创建并持久化对应格式的头部，再发布 recorder，保证回执始终指向可读的文件。
+    /// First, create and persist the header in the appropriate format. Then, deploy the recorder to ensure that the receipt always points to a readable file.
     fn start_sync(
         &self,
         cancellation: CancellationToken,
@@ -330,7 +330,7 @@ impl SessionLogStore {
         Ok(initial_state)
     }
 
-    /// 在有界队列内保持输出顺序，并在入队时取单调时间以排除 writer 调度延迟。
+    /// Maintain the output order within the bounded queue. When elements are added to the queue, a monotonic time sequence is used to eliminate scheduling delays caused by writers.
     fn record_output(
         &self,
         session_id: &SessionId,
@@ -438,8 +438,10 @@ impl SessionLogStore {
         }
     }
 
-    /// 完成并 join 后才从活动表移除；传播 finish 错误可保留原记录供后续重试收尾。
-    /// 发布终态仍放在成功完成之后，避免失败被误记为已收尾。
+    /// Only removed from the activity table after completion and joining; errors related to
+    /// propagation of “finish” can be retained as records for subsequent retries. The final state
+    /// is still marked as successful after completion, to avoid misrecording failures as completed
+    /// tasks.
     ///
     /// @author kongweiguang
     fn remove_and_finish(
@@ -456,7 +458,7 @@ impl SessionLogStore {
         Ok(Some(state))
     }
 
-    /// 只有仍占据当前 session 槽位的同一 generation 才能发布终态并退出活动表。
+    /// Only those from the same generation who still occupy the current session slots can declare the end state and exit the active list.
     fn publish_completed_state(
         &self,
         session_id: &SessionId,
@@ -484,7 +486,7 @@ impl SessionLogStore {
         Ok(())
     }
 
-    /// 为成功构造的录制分配进程内 generation，溢出时 fail closed 而不复用旧 ID。
+    /// Assigns a unique generation number to each successfully constructed recording. If there are too many recordings, those with older generation numbers will be failed and not reused.
     fn reserve_recording_id(&self) -> AppResult<u64> {
         self.inner
             .next_recording_id
@@ -494,7 +496,7 @@ impl SessionLogStore {
             .map_err(|_| AppError::infrastructure("终端日志录制标识已耗尽"))
     }
 
-    /// 读取 recorder handle；锁只保护 map 查找，不覆盖慢速 writer 生命周期。
+    /// Reading the recorder handle; the lock only protects the map lookup process, and does not affect the behavior of the slow-speed writer during its lifecycle.
     fn recording(&self, session_id: &SessionId) -> AppResult<Option<Arc<Recording>>> {
         self.inner
             .recordings
@@ -503,7 +505,7 @@ impl SessionLogStore {
             .map_err(|_| AppError::infrastructure("终端日志状态锁不可用"))
     }
 
-    /// 查询最近成功或失败的终态；没有历史记录时由调用方返回 legacy inactive。
+    /// Query the most recent successful or failed states. If there are no historical records, the caller will be returned with “legacy_inactive”.
     fn completed_state(&self, session_id: &SessionId) -> AppResult<Option<SessionLogState>> {
         self.inner
             .completed_states
@@ -512,7 +514,7 @@ impl SessionLogStore {
             .map_err(|_| AppError::infrastructure("终端日志状态锁不可用"))
     }
 
-    /// 关闭指定录制并回传最后状态；MCP stop 会把截断转成明确 IO 错误。
+    /// Closed the specified recording process, and reported the final status. The MCP stop function will convert the truncated recordings into clear IO errors.
     fn stop_sync(
         &self,
         cancellation: CancellationToken,
@@ -540,7 +542,7 @@ impl SessionLogStore {
         Ok(state)
     }
 
-    /// 先关闭所有队列入口再逐个 join，单个 writer 超时不能令其它 writer 被跳过。
+    /// First, close all queue entrances, and then join one by one. The timeout of a single writer does not cause other writers to be skipped.
     fn shutdown_sync(&self, deadline: Instant) -> AppResult<()> {
         let _operation = self
             .inner
@@ -576,7 +578,7 @@ impl SessionLogStore {
 
 #[async_trait]
 impl SessionLogRepository for SessionLogStore {
-    /// 创建一份只从 start 之后收取的新输出日志；取消发生在发布状态前才中止创建。
+    /// Create a new output log that is only collected after the start time. Cancel the creation that occurs before it is released.
     async fn start(
         &self,
         cancellation: CancellationToken,
@@ -593,7 +595,7 @@ impl SessionLogRepository for SessionLogStore {
             })?
     }
 
-    /// 排空队列后停止日志；启动关闭阶段后会完成 flush，不因后续取消伪报未提交。
+    /// After the queue is emptied, the logging will stop. After the startup and shutdown phase is completed, the flushing will be done, and subsequent cancels will not cause false reports or uncommitted states.
     async fn stop(
         &self,
         cancellation: CancellationToken,
@@ -612,7 +614,7 @@ impl SessionLogRepository for SessionLogStore {
         .map_err(|source| AppError::infrastructure_with_source("停止终端日志任务失败", source))?
     }
 
-    /// 返回活动状态或最近一次成功/失败终态；从未录制时保持 legacy inactive 形状。
+    /// Return to the active state or the last successful/failed state; maintain the “inactive” state when no recordings have been made.
     async fn state(
         &self,
         cancellation: CancellationToken,
@@ -625,14 +627,14 @@ impl SessionLogRepository for SessionLogStore {
             return recording_state(&recording);
         }
         let completed = self.completed_state(&session_id)?;
-        // 完成缓存读取期间可能有新 start 发布；二次读取使活动状态优先于旧回执。
+        // During the caching process, it is possible that new updates may be released. Therefore, subsequent reads will prioritize these new updates over older ones.
         if let Some(recording) = self.recording(&session_id)? {
             return recording_state(&recording);
         }
         Ok(completed.unwrap_or_else(SessionLogState::inactive))
     }
 
-    /// 扫描固定 `logs/sessions` 目录并合并当前活动录制状态，供右侧录制管理列表展示。
+    /// Scanned the `logs/sessions` directory and merged the current active recording status for display in the recording management list on the right side.
     ///
     /// @author kongweiguang
     async fn list_records(
@@ -650,7 +652,7 @@ impl SessionLogRepository for SessionLogStore {
             })?
     }
 
-    /// 在操作锁内安全删除单个非活动录制或导出文件，并同步清理过期终态缓存。
+    /// It allows safe deletion of inactive recorded or exported files within the lockout mechanism, while also synchronously clearing any expired cache entries.
     ///
     /// @author kongweiguang
     async fn delete_record(
@@ -669,7 +671,7 @@ impl SessionLogRepository for SessionLogStore {
             })?
     }
 
-    /// 将当前终端输出脱敏后一次性落盘为 `export-*.log`，与实时录制共享目录与权限约束。
+    /// Persisting the current terminal output to disk is denoted as `export-*.log`. This process involves sharing the directory and managing permissions in real-time.
     ///
     /// @author kongweiguang
     async fn export_snapshot(
@@ -690,7 +692,7 @@ impl SessionLogRepository for SessionLogStore {
 }
 
 impl SessionLogStore {
-    /// 只读取 `log_root` 下第一层非符号链接常规 `.log`/`.cast` 文件，按活动置顶与时间倒序返回。
+    /// Reads only first-level, non-symlink regular `.log`/`.cast` files under `log_root`, returning active-first then time-descending order.
     ///
     /// @author kongweiguang
     fn list_records_sync(
@@ -786,7 +788,7 @@ impl SessionLogStore {
         Ok(records)
     }
 
-    /// 拒绝路径穿越与活动录制文件，确保删除只落在 `log_root` 内的常规文件。
+    /// Reject files that are involved in path traversal or active recording. Only regular files within `log_root` should be deleted.
     ///
     /// @author kongweiguang
     fn delete_record_sync(
@@ -843,7 +845,7 @@ impl SessionLogStore {
         Ok(())
     }
 
-    /// 以脱敏纯文本落盘当前终端内容，复用私有文件权限与文件名碰撞重试策略。
+    /// Persist to disk the current terminal content in a masked format, and reuse the private file permission and filename collision retry strategy.
     ///
     /// @author kongweiguang
     fn export_snapshot_sync(
@@ -949,8 +951,9 @@ impl SessionLogStore {
     }
 }
 
-/// 仅读取文件头前 512 字节提取脱敏标题（`.log` 的 `title:`/`shell:` 或 `.cast` 的 JSON `title`），
-/// 避免枚举大量历史录制时把大文件正文读进内存。
+/// It only reads the first 512 bytes of the file header to extract the sanitized title
+/// (`title:`/`shell:` for `.log`, or `title` in JSON format for `.cast`). This avoids having to
+/// read the entire large file into memory during enumeration.
 ///
 /// @author kongweiguang
 fn read_record_title(path: &Path, format: SessionLogFormat) -> Option<String> {
@@ -992,7 +995,7 @@ fn read_record_title(path: &Path, format: SessionLogFormat) -> Option<String> {
     }
 }
 
-/// 仅接受单段 `.log`/`.cast` 文件名，拒绝路径分隔符、相对段落与空名称。
+/// Only single-segment `.log`/`.cast` file names are accepted. Path separators, relative references, and empty filenames are not allowed.
 ///
 /// @author kongweiguang
 fn validate_record_file_name(file_name: &str) -> AppResult<SessionLogFormat> {
@@ -1015,7 +1018,7 @@ fn validate_record_file_name(file_name: &str) -> AppResult<SessionLogFormat> {
 
 #[async_trait]
 impl SessionOutputRecorder for SessionLogStore {
-    /// reader hook 只执行短时状态锁与 bounded try_send，绝不等待磁盘或队列空间。
+    /// The reader hook only performs short-term state locking and bounded try_send operations. It never waits for disk or queue space to become available.
     fn try_record_output(
         &self,
         session_id: &SessionId,
@@ -1025,7 +1028,7 @@ impl SessionOutputRecorder for SessionLogStore {
         self.record_output(session_id, sequence, bytes)
     }
 
-    /// session 关闭等待该日志排空；IO 截断由返回状态显式暴露，避免阻断 PTY 关闭。
+    /// The session is waiting for the log to be cleared before closing. The interruption of IO operations is explicitly indicated by the return status, thereby avoiding any potential disruption in the operation of PTY.
     async fn finish_session(
         &self,
         session_id: &SessionId,
@@ -1040,7 +1043,7 @@ impl SessionOutputRecorder for SessionLogStore {
         .map_err(|source| AppError::infrastructure_with_source("关闭终端日志任务失败", source))?
     }
 
-    /// 应用关闭时按给定绝对 deadline flush 并 join 当前所有 writer。
+    /// When the application is closed, all writers should be flushed and joined together by the specified deadline.
     async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
         let store = self.clone();
         task::spawn_blocking(move || store.shutdown_sync(deadline))
@@ -1051,7 +1054,7 @@ impl SessionOutputRecorder for SessionLogStore {
     }
 }
 
-/// 根据旧状态 snapshot 克隆轻量 DTO，不暴露 writer 内部锁或输出正文。
+/// Clones the lightweight DTO based on the snapshot of the previous state. This approach prevents exposure of the writer’s internal locks or the output text.
 fn recording_state(recording: &Recording) -> AppResult<SessionLogState> {
     recording
         .control
@@ -1060,7 +1063,7 @@ fn recording_state(recording: &Recording) -> AppResult<SessionLogState> {
         .map_err(|_| AppError::infrastructure("终端日志状态锁不可用"))
 }
 
-/// 关闭队列 sender 后借助完成 Condvar 按截止时间排空并 join writer；超时保留 JoinHandle 供重试。
+/// After closing the queue sender, drain and join the writer by the deadline via the completion Condvar; on timeout the JoinHandle is retained for retry.
 ///
 /// @author kongweiguang
 fn finish_recording(recording: &Recording, deadline: Instant) -> AppResult<SessionLogState> {
@@ -1098,7 +1101,7 @@ fn finish_recording(recording: &Recording, deadline: Instant) -> AppResult<Sessi
     recording_state(recording)
 }
 
-/// 关闭新输出入口并返回 reader 的下一序号；重复调用可安全重试收尾。
+/// Close the new output port and return to the next serial number of the reader. Repeated calls can safely retry the cleanup process.
 fn close_recording_sender(recording: &Recording) -> AppResult<u64> {
     let (sender, next_sequence) = {
         let mut control = recording
@@ -1112,7 +1115,7 @@ fn close_recording_sender(recording: &Recording) -> AppResult<u64> {
     Ok(next_sequence)
 }
 
-/// 将队列溢出、序号断档或 writer 退出转成可查询的失败状态并关闭发送端。
+/// Convert situations such as queue overflow, serial number gaps, or writer exits into detectable failure conditions. Additionally, disable the sending endpoint.
 fn fail_recording(
     control: &mut RecordingControl,
     first_missing_sequence: u64,
@@ -1128,7 +1131,7 @@ fn fail_recording(
     control.sender.take();
 }
 
-/// 每个未落盘输出片段保留原始序号、剩余字节和入队时间，供失败定位与录制回放共用。
+/// Each output segment that does not persist to disk will retain its original sequence number, remaining bytes, and time of insertion. This information is useful for failure tracing and replaying the recording.
 #[derive(Clone, Copy)]
 struct PendingOutputFragment {
     sequence: u64,
@@ -1136,7 +1139,7 @@ struct PendingOutputFragment {
     elapsed: Duration,
 }
 
-/// writer 在安全边界执行整段脱敏；未改写的录制内容按原始片段时间输出。
+/// The writer performs masking operations on entire segments within the security boundary. The unmasked recorded content is still outputed at its original timing.
 ///
 /// @author kongweiguang
 fn run_writer(
@@ -1244,7 +1247,7 @@ fn run_writer(
     }
 }
 
-/// 先对完整安全片段统一脱敏；原文未变时保留 UTF-8 安全边界和每个 PTY 片段的时间。
+/// First, all secure segments are anonymized uniformly. When the original text remains unchanged, the UTF-8 security boundary and the time information for each PTY segment are retained.
 ///
 /// @author kongweiguang
 fn write_redacted_prefix(
@@ -1301,7 +1304,7 @@ fn write_redacted_prefix(
     Ok(())
 }
 
-/// 每次成功写入后更新字节计数，避免多帧录制中后续失败掩盖已落盘的前缀。
+/// Update the byte count after each successful write, to prevent subsequent failures during multiple recordings from covering up the data that has already been persisted to disk.
 ///
 /// @author kongweiguang
 fn write_recorded_bytes(file: &File, recording: &Recording, bytes: &[u8]) -> io::Result<()> {
@@ -1316,7 +1319,7 @@ fn write_recorded_bytes(file: &File, recording: &Recording, bytes: &[u8]) -> io:
     Ok(())
 }
 
-/// 以原始片段的到达时间生成 v2 输出帧，编码缓存退出后清零。
+/// Generate V2 output frames based on the arrival times of the original fragments. Clear the cache after the encoding process is completed.
 ///
 /// @author kongweiguang
 fn write_asciicast_frame(
@@ -1332,7 +1335,7 @@ fn write_asciicast_frame(
     write_recorded_bytes(file, recording, &frame)
 }
 
-/// 只在成功写入后消费相应源字节，确保失败记录仍指向最早未确认的 PTY 序号。
+/// Only consume the corresponding source bytes after successful writing, ensuring that failed records still point to the earliest unconfirmed PTY number.
 ///
 /// @author kongweiguang
 fn consume_source_prefix(
@@ -1353,7 +1356,7 @@ fn consume_source_prefix(
     }
 }
 
-/// 将 writer 线程中的失败保存为稳定状态；source 错误不进入公开状态或日志。
+/// The failures encountered during the execution of the writer thread are saved as stable states. Source-related errors do not become visible or logged.
 fn mark_writer_failure(
     recording: &Recording,
     first_missing_sequence: u64,
@@ -1364,7 +1367,7 @@ fn mark_writer_failure(
     }
 }
 
-/// 复用私有目录和原有命名碰撞处理，头部必须在文件发布前按所选格式完整落盘。
+/// Reuse the private directory and handle any existing naming conflicts. The data must be fully persisted to disk in the selected format before the file is released.
 fn create_log_file(
     log_root: &Path,
     request: &SessionLogStartRequest,
@@ -1445,7 +1448,7 @@ fn create_log_file(
     ))
 }
 
-/// 拒绝 logs 路径中的符号链接，并逐层创建本模块持有的目录。
+/// Reject symbolic links in the log path, and create directories layer by layer, as specified by this module.
 fn ensure_directory_tree(root: &Path, destination: &Path) -> io::Result<()> {
     let relative = destination.strip_prefix(root).map_err(|_| {
         io::Error::new(
@@ -1472,10 +1475,12 @@ fn ensure_directory_tree(root: &Path, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// 以调用方给定的总字节和输出帧上限读取 v2，绝不把半截 JSON 当作完整帧。
+/// Read the v2 data based on the total number of bytes provided by the caller and the maximum number of output frames. Never treat half of the JSON data as a complete frame.
 ///
-/// 头部本身无法放入字节预算时返回参数错误，因为此时无法构造合法的回放结果。
-/// 读取器按文件原样返回输出；只有本 store 的写入路径保证使用共享凭据脱敏规则。
+/// When the head portion cannot be included within the byte budget, a parameter error is returned.
+/// This occurs because it’s not possible to generate a valid playback result at this point. The
+/// reader simply outputs the file as it is; only the writing paths managed by this store ensure
+/// that shared credentials are masked properly.
 pub fn read_asciicast(
     path: &Path,
     max_bytes: usize,
@@ -1549,7 +1554,7 @@ pub fn read_asciicast(
     })
 }
 
-/// 只查询已打开文件的长度，判断字节预算是否真的截断了内容而不额外读取正文。
+/// Only the length of already opened files is checked to determine whether the byte budget actually prevents further reading of the content. No additional data is read.
 fn recording_has_more_bytes(
     reader: &BufReader<io::Take<File>>,
     consumed: usize,
@@ -1562,7 +1567,7 @@ fn recording_has_more_bytes(
         .map_err(|source| AppError::infrastructure_with_source("读取终端录制文件状态失败", source))
 }
 
-/// Unix 日志目录只允许当前用户访问；Windows 继续沿用应用数据根的当前用户 ACL。
+/// The Unix log directory is accessible only to the current user. In Windows, the ACL for the application data root remains unchanged, and can still be accessed by the current user.
 fn set_private_directory_permissions(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -1576,7 +1581,7 @@ fn set_private_directory_permissions(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// 保证独立创建的日志文件以 owner-only 权限保存，避免继承宽松 umask。
+/// Ensures that independently created log files are saved with owner-only permissions, preventing any potential inheritance of permissive umask values.
 fn set_private_file_permissions(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -1590,7 +1595,7 @@ fn set_private_file_permissions(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// 将 shell/cwd 的控制字符折叠为空格，避免元数据伪造额外头部行。
+/// The control character used in shell/cwd command is replaced with a space, to prevent the creation of unnecessary header lines in the metadata.
 fn safe_header_value(value: &str) -> String {
     let normalized = value
         .chars()
@@ -1610,7 +1615,7 @@ fn safe_header_value(value: &str) -> String {
     }
 }
 
-/// 沿用旧版文件名仅含 12 位 ASCII 字母数字的 session 后缀规则。
+/// Adheres to the tradition of using session file names that consist of only 12 ASCII characters or digits.
 fn safe_session_suffix(session_id: &str) -> String {
     session_id
         .chars()
@@ -1619,8 +1624,11 @@ fn safe_session_suffix(session_id: &str) -> String {
         .collect()
 }
 
-/// 普通回车进度可作为安全边界；包含凭据前缀时仍等完整换行，避免跨回车泄露。
-/// 关键词须与 application 的赋值、Bearer 脱敏规则同步；sk- 规则自身不能跨回车。
+/// The normal “Enter” key input can be used as a security boundary. When a credential prefix is
+/// included, the input should still be terminated with a full line break, to prevent any potential
+/// leakage through cross-keyboard inputs. The keywords must be synchronized with the application’s
+/// value assignments and Bearer token masking rules. The sk-rules themselves cannot be used for
+/// cross-keyboard inputs.
 ///
 /// @author kongweiguang
 fn redactable_prefix_end(input: &[u8]) -> Option<usize> {
@@ -1631,7 +1639,7 @@ fn redactable_prefix_end(input: &[u8]) -> Option<usize> {
     {
         return None;
     }
-    // 与共享脱敏使用相同的 Unicode 大小写折叠，否则例如 paſſword 会在回车处漏过前缀检测。
+    // Use the same Unicode casing handling rules as for shared masking. Otherwise, things like “password” might fail the prefix detection.
     static SENSITIVE_MARKER: OnceLock<regex::bytes::Regex> = OnceLock::new();
     let sensitive_start = SENSITIVE_MARKER
         .get_or_init(|| {
@@ -1641,7 +1649,7 @@ fn redactable_prefix_end(input: &[u8]) -> Option<usize> {
         .find(input)
         .map(|matched| matched.start())
         .unwrap_or(usize::MAX);
-    // 只选预算内的边界；同一批完整行可共同脱敏，保留旧正则对跨行空白的覆盖。
+    // Only those boundaries within the specified budget are selected for processing. Multiple complete rows of the same type can be masked together, ensuring that the old regular expressions are still applicable to empty spaces across different rows.
     let mut safe_boundary = None;
     let mut last_newline = None;
     for (index, byte) in input.iter().take(MAX_REDACTION_BUFFER_BYTES).enumerate() {
@@ -1659,7 +1667,7 @@ fn redactable_prefix_end(input: &[u8]) -> Option<usize> {
     safe_boundary.or(last_newline)
 }
 
-/// 返回与旧 MCP 文件名一致的秒级 UTC Unix 时间戳文本。
+/// Returns a UTC Unix timestamp in seconds that matches the format of the old MCP file names.
 fn unix_timestamp() -> String {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

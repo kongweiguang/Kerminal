@@ -1,4 +1,4 @@
-//! 终端输入写入门禁、wheel 优先发送与回执恢复。
+//! Terminal input is written to the gate, and wheel priority is used for sending messages along with the receipt recovery.
 //!
 //! @author kongweiguang
 
@@ -83,10 +83,12 @@ pub(super) async fn write_session_input_with_receipt(
     })
 }
 
-/// UI 写入在同一 session gate 内完成身份检查、输入代次登记和一次有序 writer 调用。
+/// UI writes the identity check, generation registration, and ordered writer calls within the same session gate.
 ///
-/// 普通输入按需验证建议上下文；命令块提交与命令面板提交跳过可选投影门禁，但仍共享 owner/generation CAS。
-/// 命令面板正文和 Enter 先按当前 terminal mode 编码，再作为单次 writer 输入提交。
+/// For normal inputs, the suggestion context is validated as needed. Submissions through the
+/// command panel or command palette bypass the optional validation step, but still share the same
+/// owner/generation information. The text entered in the command panel or by pressing Enter is
+/// encoded according to the current terminal mode, and then submitted as a single operation.
 ///
 /// @author kongweiguang
 pub(super) async fn write_ui_input_inner(
@@ -98,11 +100,15 @@ pub(super) async fn write_ui_input_inner(
         .map(|receipt| receipt.context)
 }
 
-/// 共享 owner/input gate 的实际写路径，并把命令候选与匹配的输入代次作为一次性 receipt 返回。
-/// 焦点报告只在绑定校验后写入同一有界 writer，不占用命令行 pending 状态、不改变投影；
-/// 焦点与滚轮是可丢弃的瞬态输入，受管命令占用 gate 时不能中断原命令。
-/// 滚轮有界等待 writer 后才读取编码模式，避免排队期间模式变化后写出旧协议。
-/// 隔离 IME 诊断只比较编码模式、长度与真实 writer 回执，不记录提交正文或资源身份。
+/// The actual write path shares the same owner/input gate, returning the command candidate and
+/// matched input as a one-time acknowledgment. Focus reports are only written to the same bounded
+/// writer after verification, without occupying any command-line resources or affecting the
+/// projection process. Focus and the scroll wheel represent temporary inputs that can be discarded;
+/// they cannot interrupt the ongoing command execution when it is using a certain gate. The scroll
+/// wheel waits for the bounded writer before reading the encoding mode, preventing changes in the
+/// mode during queuing periods from causing the output to revert to the old protocol. Isolated IME
+/// diagnostics only compare the encoding mode, length, and actual acknowledgment messages, without
+/// recording the actual submitted content or resource information.
 ///
 /// @author kongweiguang
 pub(super) async fn write_ui_input_inner_with_receipt(
@@ -260,7 +266,7 @@ pub(super) async fn write_ui_input_inner_with_receipt(
         let bytes_written = AtomicUsize::new(0);
         drop(shell);
         drop(state);
-        // 焦点报告为固定的短协议帧；共用输入 gate 与 writer 锁可保持命令顺序，且不注册为用户行编辑。
+        // The focus report consists of fixed short protocol frames. The shared input gate and writer lock ensure that commands are executed in the correct order, and they are not registered as part of the user’s edit operations.
         write_input_bytes(&session, &bytes, &cancellation, &bytes_written).await?;
         return Ok(UiTerminalCommandSubmissionReceipt {
             context: terminal_command_context_for(&session).await.1,
@@ -388,7 +394,7 @@ pub(super) async fn write_ui_input_inner_with_receipt(
     })
 }
 
-/// 可见 UI 输入在统一 writer gate 中表达普通事件或命令面板的一次性提交。
+/// It can be seen that UI input involves the submission of ordinary events or commands through a unified writer gateway.
 ///
 /// @author kongweiguang
 pub(super) struct UiInputWriteRequest {
@@ -398,11 +404,11 @@ pub(super) struct UiInputWriteRequest {
     pub(super) payload: UiInputPayload,
     pub(super) command_submission: Option<CommandBlockText>,
     pub(super) require_valid_context: bool,
-    /// 仅片段显式发送使用普通 Paste 的多行语义，不扩大通用命令提交能力。
+    /// Only partial updates are sent using the standard multi-line syntax of the “Paste” function. This does not enhance the ability to submit general commands.
     pub(super) allow_unbracketed_multiline: bool,
 }
 
-/// 保持普通键盘事件与命令行粘贴 Enter 的编码边界明确，防止 UI 传入已编码字节绕过终端模式。
+/// Ensure that the encoding boundaries for regular keyboard events and command-line paste operations are clearly defined. This helps prevent the UI from transmitting encoded bytes that bypass the terminal mode.
 ///
 /// @author kongweiguang
 pub(super) enum UiInputPayload {
@@ -410,8 +416,10 @@ pub(super) enum UiInputPayload {
     CommandLine(String),
 }
 
-/// 尊重 Root 在已知行 edit ticket 后选择的 projection；writer 不从可用 context 推断正文可信度。
-/// Agent、命令面板、鼠标和焦点事件仍由 adapter 强制失效，IME 预编辑内容不进入此接口。
+/// The projection chosen by Root after the line editing process is respected. The writer does not
+/// rely on the available context to determine the credibility of the text. Actions, command panels,
+/// mouse movements, and focus changes are still handled by the adapter. The IME’s pre-edited
+/// content does not affect this interface.
 ///
 /// @author kongweiguang
 pub(super) fn ui_input_projection_for_write(request: &UiInputWriteRequest) -> UiInputProjection {
@@ -433,7 +441,7 @@ pub(super) fn ui_input_projection_for_write(request: &UiInputWriteRequest) -> Ui
     }
 }
 
-/// 逐块写入并在 flush 前发布准确字节游标，使 reader 只关联完整 Enter 而不等待任意输入。
+/// Write data block by block, and release the exact number of bytes before flushing. This ensures that the reader only processes complete entries, without having to wait for any incomplete inputs.
 ///
 /// @author kongweiguang
 pub(super) async fn write_input_bytes(
@@ -453,8 +461,11 @@ pub(super) async fn write_input_bytes(
     write_input_bytes_locked(&mut writer, bytes, cancellation, bytes_written).await
 }
 
-/// 滚轮仅在首次 poll 可立即写入时发出，未写入时可安全丢弃；不等待期间让屏幕代次失效。
-/// 立即 poll 发生在终端状态锁内，Pending 时同步探测 flush 以释放未提交写入的等待，不跨 Pending 等待。
+/// The roller emits an alarm only during the first poll when writing can be performed immediately.
+/// If no write occurs, it can be safely discarded. During the waiting period, the screen generation
+/// is invalidated. The immediate poll occurs within the terminal state lock; when in the Pending
+/// state, it synchronously probes to release any uncommitted writes, without waiting across the
+/// Pending state.
 ///
 /// @author kongweiguang
 pub(super) async fn poll_wheel_first_write(
@@ -473,10 +484,11 @@ pub(super) async fn poll_wheel_first_write(
     .await
 }
 
-/// 复用已有写入计数作为偏移，确保滚轮首写后继续发送完整帧并保留取消与超时语义。
+/// Reuse the existing write count as an offset, ensuring that after the first write, the complete frame is sent continuously while maintaining the semantics of cancel and timeout.
 ///
-/// 对单次 write 与 flush 均施加有界超时，避免半开 SSH 连接或阻塞的 PTY 无限占住 `writer`
-/// 和 `input_gate`，进而拖垮后续输入、重连或关闭。
+/// Apply a bounded timeout for each individual write and flush operation, preventing a half-open
+/// SSH connection or a blocked PTY from occupying `writer` indefinitely and `input_gate`. This will
+/// prevent subsequent input operations, reconnections, or closures from being delayed.
 ///
 /// @author kongweiguang
 pub(super) async fn write_input_bytes_locked(
@@ -542,7 +554,7 @@ pub(super) async fn write_input_bytes_locked(
     }
 }
 
-/// 在没有任何字节进入 transport 时允许安全重试；部分写入后必须报告未知结果。
+/// Allow for safe retries when no bytes are sent to the transport. If some data is written, an error must be reported.
 ///
 /// @author kongweiguang
 pub(super) fn input_write_cancelled(bytes_written: usize) -> AppError {
@@ -553,7 +565,7 @@ pub(super) fn input_write_cancelled(bytes_written: usize) -> AppError {
     }
 }
 
-/// 普通输入保留原有保守失败语义；只有建议追加可显式传入零字节恢复凭据。
+/// For regular inputs, the original semantic of “conservative failure” remains unchanged. It is recommended to explicitly pass zero bytes as a way to restore credentials.
 ///
 /// @author kongweiguang
 pub(super) async fn finish_terminal_input_write(
@@ -564,8 +576,10 @@ pub(super) async fn finish_terminal_input_write(
     finish_terminal_input_write_with_recovery(session, generation, failed, None).await;
 }
 
-/// 清除原写入票据并关联 ACK；仅同一上下文中已取消、确实零字节的建议追加能重新请求快照。
-/// 不回退输入代数，也不把旧投影变为可信；部分写入、外部输入和跨 prompt 仍保守失效。
+/// Cancel the original write-off ticket and associate it with ACK; only those that have been
+/// canceled within the same context and are indeed zero bytes can be re-requested for snapshot. The
+/// input age will not be fallbacked, nor will the old projections be made trustworthy. Partial
+/// writes, external inputs, and cross-prompts remain conservative and ineffective.
 ///
 /// @author kongweiguang
 pub(super) async fn finish_terminal_input_write_with_recovery(

@@ -1,4 +1,4 @@
-//! `snippets/*.toml` 的 v1 文件格式与领域模型映射。
+//! v1 file format and domain model mapping for `snippets/*.toml`.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use super::{
 
 const SCHEMA_VERSION: u32 = 1;
 
-/// 旧 `.kerminal/snippets` 文件保留 snake_case 字段名和未识别扩展项。
+/// Legacy `.kerminal/snippets` files keep snake_case field names and unrecognized extension entries.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct SnippetTomlDocument {
     schema_version: u32,
@@ -55,12 +55,12 @@ pub(super) struct SnippetTomlDocument {
     context_bindings: Vec<SnippetContextBindingTomlEntry>,
     #[serde(default)]
     derived_from: Option<String>,
-    /// 旧文件编辑采用 patch-on-source；这里为相同语义保存未被当前版本拥有的字段。
+    /// Legacy file editing uses patch-on-source; fields not owned by the current version are preserved here for the same semantics.
     #[serde(flatten)]
     extra_fields: BTreeMap<String, toml::Value>,
 }
 
-/// 变量有独立的 TOML 边界 DTO，避免领域 camelCase serde 改写旧 snake_case 配置。
+/// Variables have a dedicated TOML boundary DTO, so domain camelCase serde never rewrites legacy snake_case config.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 struct SnippetVariableTomlEntry {
@@ -84,7 +84,7 @@ struct SnippetVariableTomlEntry {
     extra_fields: BTreeMap<String, toml::Value>,
 }
 
-/// 上下文绑定 DTO 保持旧文件的 snake_case，同时保留版本间增加的绑定属性。
+/// Context-binding DTOs keep legacy snake_case while preserving binding properties added across versions.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 struct SnippetContextBindingTomlEntry {
@@ -96,7 +96,7 @@ struct SnippetContextBindingTomlEntry {
 }
 
 impl SnippetVariableTomlEntry {
-    /// 用户未改名的变量沿用磁盘扩展属性；变量内容本身始终由领域 DTO 校验。
+    /// Variables the user did not rename keep their on-disk extension attributes; variable content itself is always validated by domain DTOs.
     fn from_domain(variable: SnippetVariable, previous: Option<&Self>) -> Self {
         Self {
             name: variable.name,
@@ -113,7 +113,7 @@ impl SnippetVariableTomlEntry {
         }
     }
 
-    /// 只把已知字段映射进领域层；扩展字段继续留在文件仓储边界。
+    /// Only map known fields into the domain layer; extension fields stay at the file-repository boundary.
     fn into_domain(self) -> SnippetVariable {
         SnippetVariable {
             name: self.name,
@@ -131,7 +131,7 @@ impl SnippetVariableTomlEntry {
 }
 
 impl SnippetContextBindingTomlEntry {
-    /// 绑定以 kind+target 作为稳定对应键，避免正文修改时丢失未知扩展字段。
+    /// Bindings use kind+target as a stable correspondence key, so body edits never lose unknown extension fields.
     fn from_domain(binding: SnippetContextBinding, previous: Option<&Self>) -> Self {
         Self {
             kind: binding.kind,
@@ -140,7 +140,7 @@ impl SnippetContextBindingTomlEntry {
         }
     }
 
-    /// 文件扩展属性保持在 adapter 中，不扩散进 UI 或领域 API。
+    /// File extension attributes stay inside the adapter, never spreading into UI or domain APIs.
     fn into_domain(self) -> SnippetContextBinding {
         SnippetContextBinding {
             kind: self.kind,
@@ -150,7 +150,7 @@ impl SnippetContextBindingTomlEntry {
 }
 
 impl FileCommandCatalogRepository {
-    /// 合并冻结的内置目录和用户文件；仅访问用户目录时才取得磁盘锁，保证内置片段可独立浏览。
+    /// Merge the frozen builtin catalog with user files; the disk lock is only taken when accessing the user directory, so builtin snippets stay browsable independently.
     fn list_snippets(
         &self,
         request: SnippetCatalogListRequest,
@@ -192,7 +192,7 @@ impl FileCommandCatalogRepository {
         Ok(items)
     }
 
-    /// 按来源直接读取一条目录投影，避免详情和执行准备受列表分页或 transfer 上限影响。
+    /// Read one catalog projection directly by source, so details and execution preparation are unaffected by list paging or transfer limits.
     fn get_catalog_item_sync(
         &self,
         origin: SnippetCatalogOrigin,
@@ -213,7 +213,7 @@ impl FileCommandCatalogRepository {
         }
     }
 
-    /// 读取定义、保留元数据和原字节 revision，文件名与文档 ID 不一致时拒绝绑定。
+    /// Read the definition, preserved metadata and raw-byte revision; refuse binding when the file name and document ID disagree.
     fn get_snippet(
         &self,
         id: &str,
@@ -230,7 +230,7 @@ impl FileCommandCatalogRepository {
             .map(|value| value.map(|(definition, _, revision)| (definition, revision)))
     }
 
-    /// 通过 v1 DTO 解析后再跑领域校验，坏文件被保留并作为明确错误返回。
+    /// Parse through the v1 DTO first, then run domain validation; bad files are preserved and returned as explicit errors.
     pub(super) fn read_snippet(
         &self,
         path: &std::path::Path,
@@ -259,7 +259,7 @@ impl FileCommandCatalogRepository {
         Ok(Some((definition, document, revision)))
     }
 
-    /// 新建用户片段仅允许占用空文件名，旧调用无法覆写外部编辑产生的内容。
+    /// Creating a user snippet only allows occupying an empty file name; legacy calls cannot overwrite externally edited content.
     fn create_snippet(&self, definition: SnippetDefinition) -> AppResult<SnippetDefinition> {
         definition
             .validate()
@@ -278,7 +278,7 @@ impl FileCommandCatalogRepository {
         Ok(definition)
     }
 
-    /// 按外部读取的原文 revision 原子创建或更新，并复用原有用户排序与创建时间。
+    /// Atomically create or update per the externally read raw revision, reusing existing user ordering and creation time.
     fn save_snippet_versioned(
         &self,
         definition: SnippetDefinition,
@@ -326,7 +326,7 @@ impl FileCommandCatalogRepository {
         })
     }
 
-    /// 删除用户片段文件；内置片段不存在于此目录，因此无法被该仓储删除。
+    /// Delete user snippet files; builtin snippets do not exist in this directory and therefore cannot be deleted by this repository.
     fn remove_snippet(&self, id: &str) -> AppResult<bool> {
         self.ensure_writable()?;
         let _lock = self.lock()?;
@@ -336,7 +336,7 @@ impl FileCommandCatalogRepository {
         self.delete_document(&path, revision.as_ref())
     }
 
-    /// 只有 revision 与当前文件内容相同时删除，文件变化时绝不以新内容覆盖旧用户意图。
+    /// Delete only when the revision matches current file content; changed files are never overwritten with new content against the old user intent.
     fn remove_snippet_versioned(
         &self,
         id: &str,
@@ -360,7 +360,7 @@ impl FileCommandCatalogRepository {
 
 #[async_trait]
 impl SnippetRepository for FileCommandCatalogRepository {
-    /// 通过阻塞池读取文件目录，GPUI 和 Tokio 网络任务不承担磁盘遍历。
+    /// Read the file directory through the blocking pool; neither GPUI nor Tokio network tasks perform disk traversal.
     async fn list(&self, request: SnippetCatalogListRequest) -> AppResult<Vec<SnippetCatalogItem>> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.list_snippets(request))
@@ -370,7 +370,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
             })?
     }
 
-    /// 通过阻塞池直接解析 origin/id，防止超过目录上限或同 ID 另一来源影响目标选择。
+    /// Parse origin/id directly through the blocking pool, preventing over-limit directories or same-ID alternative sources from affecting target selection.
     async fn get_catalog_item(
         &self,
         origin: SnippetCatalogOrigin,
@@ -384,7 +384,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
             })?
     }
 
-    /// 将用户偏好身份绑定到真实目录项；内置来源从固定资源查验，用户来源走受锁文件读取。
+    /// Bind user preference identity to real directory entries; builtin sources are verified from fixed resources, user sources via locked file reads.
     async fn catalog_identity_exists(
         &self,
         origin: SnippetCatalogOrigin,
@@ -405,7 +405,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
         })?
     }
 
-    /// 在同一 repository implementation 中提交 import journal，避免第二份 trait adapter。
+    /// Commit the import journal within the same repository implementation, avoiding a second trait adapter.
     async fn commit_import_batch(
         &self,
         request: kerminal_application::commands::SnippetImportBatchRequest,
@@ -418,7 +418,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
             })?
     }
 
-    /// 查询导入状态只回读 receipt/journal，不会隐式再次运行文件创建步骤。
+    /// Querying import status only re-reads receipt/journal, never implicitly re-running file creation steps.
     async fn import_batch_status(
         &self,
         batch_id: String,
@@ -431,7 +431,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
             })?
     }
 
-    /// 只读取用户定义；内置片段由独立只读目录提供，不伪造为可编辑文件。
+    /// Only read user definitions; builtin snippets are served by a separate read-only catalog, never faked as editable files.
     async fn get_user(&self, snippet_id: String) -> AppResult<Option<SnippetDefinition>> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || {
@@ -445,7 +445,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
         })?
     }
 
-    /// 新建只接受空 ID；更新需携带读取 revision 的版本化端口，避免覆盖外部修改。
+    /// Creation only accepts an empty ID; updates go through the versioned port carrying the read revision, avoiding overwriting external edits.
     async fn save_user(&self, definition: SnippetDefinition) -> AppResult<SnippetDefinition> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.create_snippet(definition))
@@ -455,7 +455,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
             })?
     }
 
-    /// 在同一阻塞任务内确认目标仍为用户文件并执行受锁保护的删除。
+    /// Within the same blocking task, confirm the target is still a user file and perform the lock-protected deletion.
     async fn delete_user(&self, snippet_id: String) -> AppResult<bool> {
         let repository = self.clone();
         tokio::task::spawn_blocking(move || repository.remove_snippet(&snippet_id))
@@ -465,7 +465,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
             })?
     }
 
-    /// 返回可供编辑器保存的原始字节 revision。
+    /// Return the raw-byte revision suitable for editor saves.
     async fn get_user_versioned(
         &self,
         snippet_id: String,
@@ -485,7 +485,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
         })?
     }
 
-    /// 用共享文件锁和 CAS revision 原子保存定义，避免覆盖外部 TOML 编辑。
+    /// Atomically save the definition with the shared file lock and CAS revision, avoiding overwriting external TOML edits.
     async fn save_user_versioned(
         &self,
         definition: SnippetDefinition,
@@ -501,7 +501,7 @@ impl SnippetRepository for FileCommandCatalogRepository {
         })?
     }
 
-    /// 对版本化删除请求再次检查文件 revision，防止关闭前被其它编辑器改写。
+    /// Re-check the file revision for versioned delete requests, preventing rewrites by other editors before closing.
     async fn delete_user_versioned(
         &self,
         snippet_id: String,
@@ -519,12 +519,12 @@ impl SnippetRepository for FileCommandCatalogRepository {
 }
 
 impl SnippetTomlDocument {
-    /// 仅向片段事务适配器暴露排序值，避免恢复/导入代码依赖完整文件 DTO。
+    /// Only expose ordering values to the snippet transaction adapter, so recovery/import code never depends on the full file DTO.
     pub(super) fn sort_order(&self) -> i64 {
         self.sort_order
     }
 
-    /// 保留既有排序和创建时间；新建时以毫秒时间戳形成稳定的文件元数据。
+    /// Preserve existing ordering and creation time; new files use millisecond timestamps as stable file metadata.
     fn new(definition: SnippetDefinition, previous: Option<&Self>) -> Self {
         let now = now_unix_millis();
         let variables = definition
@@ -576,13 +576,13 @@ impl SnippetTomlDocument {
     }
 }
 
-/// 新建导入文件仅序列化当前 schema 拥有的字段，不继承 JSON 输入中的未知属性。
+/// Newly imported files only serialize fields owned by the current schema, never inheriting unknown attributes from JSON input.
 pub(super) fn serialize_new_snippet(definition: SnippetDefinition) -> AppResult<String> {
     let document = SnippetTomlDocument::new(definition, None);
     serialize_snippet_document(None, &document)
 }
 
-/// 补丁保留用户扩展和排版；写入前用正式 DTO 回读并核对文件元数据与领域语义，避免静默丢字段。
+/// The patch preserves user extensions and formatting; before writing, re-read with the production DTO and verify file metadata and domain semantics to avoid silent field loss.
 ///
 /// @author kongweiguang
 fn serialize_snippet_document(
@@ -660,7 +660,7 @@ fn serialize_snippet_document(
     Ok(source)
 }
 
-/// serde 投影将 Vec<struct> 表示为内联表数组；转成 AoT 后再按稳定身份保留旧注释和扩展键。
+/// The serde projection represents Vec<struct> as inline table arrays; after converting to AoT, preserve legacy comments and extension keys by stable identity.
 ///
 /// @author kongweiguang
 fn patch_snippet_array_of_tables(
@@ -723,7 +723,7 @@ fn patch_snippet_array_of_tables(
     Ok(())
 }
 
-/// 片段变量按名称、上下文绑定按 kind 与 target_id 对齐旧注释和扩展字段。
+/// Align legacy comments and extension fields for snippet variables by name, and for context bindings by kind and target_id.
 ///
 /// @author kongweiguang
 fn snippet_table_identity(table: &toml_edit::Table, binding: bool) -> (String, Option<String>) {
@@ -750,7 +750,7 @@ fn snippet_table_identity(table: &toml_edit::Table, binding: bool) -> (String, O
     }
 }
 
-/// 替换根级已知字段时沿用旧值的 Decor，避免普通保存抹掉相邻说明与格式。
+/// When replacing root-level known fields, reuse the old value's Decor, so ordinary saves do not erase adjacent notes and formatting.
 fn replace_item_preserving_decor(
     document: &mut toml_edit::DocumentMut,
     key: &str,
@@ -769,7 +769,7 @@ fn replace_item_preserving_decor(
     document[key] = replacement;
 }
 
-/// 替换数组表中的已知字段而保留旧 Decor；删除字段只在新版 schema 明确归该字段所有时进行。
+/// Replace known fields in array tables while preserving old Decor; fields are only deleted when the new schema explicitly owns them.
 fn replace_table_item_preserving_decor(
     table: &mut toml_edit::Table,
     key: &str,
@@ -788,7 +788,7 @@ fn replace_table_item_preserving_decor(
     table[key] = replacement;
 }
 
-/// 将合法 v1 文件转成与旧配置兼容的领域定义，缺失的扩展字段采用历史默认值。
+/// Convert valid v1 files into domain definitions compatible with legacy config; missing extension fields take historical defaults.
 fn to_definition(document: &SnippetTomlDocument) -> SnippetDefinition {
     SnippetDefinition {
         id: document.id.clone(),
@@ -819,7 +819,7 @@ fn to_definition(document: &SnippetTomlDocument) -> SnippetDefinition {
     }
 }
 
-/// 构造界面目录投影，不给用户文件伪造内置来源、收藏或使用统计。
+/// Build the UI catalog projection, never faking builtin source, favorites or usage statistics for user files.
 fn to_catalog_item(
     definition: SnippetDefinition,
     document: SnippetTomlDocument,
@@ -862,7 +862,7 @@ fn to_catalog_item(
     }
 }
 
-/// 目录按来源隔离，并保留旧 Any fallback 与忽略空白搜索词的语义。
+/// Catalogs are isolated by source, keeping the legacy Any fallback and ignoring blank search terms.
 fn snippet_matches(
     item: &SnippetCatalogItem,
     request: &SnippetCatalogListRequest,
@@ -891,7 +891,7 @@ fn snippet_matches(
     })
 }
 
-/// 与 v0.3.45 目录顺序兼容：core 优先、用户片段其次，其它内置 pack 按名称排序。
+/// Compatible with v0.3.45 catalog ordering: core first, user snippets next, other builtin packs sorted by name.
 fn pack_rank(pack: &str) -> u8 {
     match pack {
         "core" => 0,
@@ -900,7 +900,7 @@ fn pack_rank(pack: &str) -> u8 {
     }
 }
 
-/// 使用系统时钟保存用户可见元数据；时钟异常时退回安全的零时刻字符串。
+/// Use the system clock for user-visible metadata; on clock anomalies fall back to a safe zero-time string.
 fn now_unix_millis() -> String {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

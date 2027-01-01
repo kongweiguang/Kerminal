@@ -19,7 +19,7 @@ mod transfer_overwrite_permissions;
 #[path = "transfer_hash_cancellation.rs"]
 mod transfer_hash_cancellation;
 
-/// 包装清理 owner 不得丢失原错误和可信恢复状态，未知提交仍必须保持不可重试。
+/// The packaging cleanup owner must retain the original errors and valid recovery status. Unknown submissions still need to be kept non-retryable.
 ///
 /// @author kongweiguang
 #[test]
@@ -99,7 +99,7 @@ fn pending_cleanup_preserves_failure_context_and_commit_unknown_policy() {
     assert!(failure.cleanup_state().cleanup_owner().is_some());
 }
 
-/// 取消后的未确认清理仍需原 owner；只有存在可信检查点时才保留续传资格。
+/// The unconfirmed cleanup after cancellation still requires the original owner to handle it. Only when there are valid checkpoints will the right to continue uploading be retained.
 ///
 /// @author kongweiguang
 #[test]
@@ -154,7 +154,7 @@ fn cancelled_pending_cleanup_remains_retryable_and_retains_checkpoint() {
     }
 }
 
-/// 远端流错误保留内部诊断链且不暴露远端原文，本机错误仍沿用原有分类。
+/// Remote stream errors are kept for internal diagnosis purposes, without exposing the original remote content. Local errors continue to be categorized according to the usual system standards.
 ///
 /// @author kongweiguang
 #[test]
@@ -183,7 +183,7 @@ fn stream_errors_identify_the_actual_endpoint_without_exposing_remote_details() 
     Ok(())
 }
 
-/// 远端目录 containment 按 host 身份及 POSIX 组件边界比较，避免前缀相似路径或另一主机误判。
+/// For remote directories, containment is performed based on host identity and POSIX component boundaries. This helps prevent incorrect identifications due to similar prefixes or differences between hosts.
 ///
 /// @author kongweiguang
 #[test]
@@ -205,8 +205,9 @@ fn canonical_remote_directory_containment_respects_host_and_component_boundaries
     Ok(())
 }
 
-/// 真实目录 symlink alias 指向源根时，必须在目标 sibling 或 staging 产生前阻止复制进其子树。
-/// Unix 用例使用真实链接；Windows 不将缺失的链接权限伪装成策略通过。
+/// When a symlink alias points to the source root, the copy must be prevented from being added to
+/// the target sibling or staging area before it is completed. Unix use cases use real links;
+/// Windows does not disguise missing link permissions as policies.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -279,7 +280,7 @@ async fn canonical_source_directory_alias_rejects_descendant_without_writing() -
     Ok(())
 }
 
-/// 目录 merge 的进度根不是文件提交目标；恢复事实必须保持暂存与精确目标的同父身份。
+/// The progress of the merge operation is not related to the file’s destination location. The restoration process must maintain the same parent relationship between the temporary storage and the exact target location.
 ///
 /// @author kongweiguang
 #[test]
@@ -315,8 +316,11 @@ fn staging_recovery_record_binds_actual_file_instead_of_progress_root() -> AppRe
     Ok(())
 }
 
-/// 继任任务沿用原 owner 的暂存身份；只读核对门禁不得把新队列 ID 误当成新的暂存归属。
-/// 同时覆盖 owner、token、目标父目录和完整摘要的拒绝分支，不能以放宽 ID 代替证据校验。
+/// The successor task continues to use the temporary identity of the original owner. It is
+/// important to note that when checking the gate, one must not mistake the new queue ID for the new
+/// temporary ownership. At the same time, the rejected branches involving the owner, token, target
+/// parent directory, and complete summary should be considered. It is not possible to replace
+/// evidence verification with a relaxed ID.
 ///
 /// @author kongweiguang
 #[test]
@@ -428,7 +432,7 @@ fn recovery_evidence_accepts_original_stage_owner_for_a_retry_successor() -> App
     Ok(())
 }
 
-/// 原路径已核验消失即释放物理 owner；冻结的持久事实仍可单独补回执，不能依赖已结束的 worker 通道。
+/// The original path has been verified and disappeared, thus releasing the physical owner. The frozen persistent facts can still be individually acknowledged, but cannot rely on the already completed worker channel.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -475,7 +479,7 @@ async fn cleaned_staging_keeps_durable_facts_separate_from_physical_owner() -> A
     Ok(())
 }
 
-/// 模拟 create-new 已可能产生副作用但调用方没有收到所有权回执的路径。
+/// The `create-new` operation may have side effects. The caller has not received any acknowledgments regarding the outcome of this operation.
 #[tokio::test]
 async fn unknown_stage_creation_keeps_data_marker_and_cleanup_owner() -> AppResult<()> {
     let root = tempfile::tempdir().map_err(map_io_error)?;
@@ -527,7 +531,7 @@ async fn unknown_stage_creation_keeps_data_marker_and_cleanup_owner() -> AppResu
     Ok(())
 }
 
-/// 一个 artifact 清理失败时仍处理同一任务中其它独立暂存项，避免全局提前返回扩大残留。
+/// When an artifact cleanup fails, it still attempts to process all other independent temporary files related to that task. This helps prevent the situation where the entire system returns prematurely, thereby causing residual issues.
 #[tokio::test]
 async fn cleanup_continues_after_an_independent_owner_conflict() -> AppResult<()> {
     let root = tempfile::tempdir().map_err(map_io_error)?;
@@ -610,7 +614,7 @@ async fn cleanup_continues_after_an_independent_owner_conflict() -> AppResult<()
     Ok(())
 }
 
-/// Windows 目录映射必须保留远端遍历位，同时普通文件默认不授予全局写权限。
+/// Windows directory mappings must retain the ability to traverse remote directories. Additionally, regular files are not granted global write permissions by default.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -628,7 +632,7 @@ fn windows_directory_transfer_mode_remains_traversable() -> AppResult<()> {
     Ok(())
 }
 
-/// 只把本次 tracker 精确登记的 sidecar 识别为内部 marker，避免按名字模式误滤用户文件。
+/// Only the sidecars accurately identified by the tracker are considered as internal markers. This prevents the system from incorrectly filtering out user files based on their names.
 ///
 /// @author kongweiguang
 #[test]
@@ -666,7 +670,7 @@ fn directory_merge_marker_filter_requires_registered_endpoint() -> AppResult<()>
     Ok(())
 }
 
-/// 固定源类型与 follow 开关的预检矩阵，不依赖操作系统创建真实链接的权限。
+/// Fixed-source types and the “follow” switch work together to create a pre-check matrix. This mechanism does not depend on the operating system’s ability to establish real connections between sources.
 ///
 /// @author kongweiguang
 #[test]
@@ -740,7 +744,7 @@ fn source_symlink_preflight_matrix_is_platform_independent() {
     }
 }
 
-/// 确认队列预检只在源端策略 opt-in 后接受链接身份，并继续验证解析目标仍在源目录内。
+/// It is confirmed that the pre-checking mechanism for queues only accepts links from sources that have followed the opt-in policy. Additionally, it continues to verify that the target directory indeed exists within the source directory.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -832,7 +836,7 @@ async fn local_source_symlink_follow_is_opt_in_and_scoped() -> AppResult<()> {
     Ok(())
 }
 
-/// 即使本机→远端上传显式启用源链接跟随，也不能读取所选源目录之外的目标。
+/// Even if the option to enable source link tracking during local-to-remote uploads is activated, it is still not possible to access targets located outside of the selected source directory.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -866,7 +870,7 @@ async fn local_source_symlink_escape_is_rejected() -> AppResult<()> {
     Ok(())
 }
 
-/// 悬空源链接和互相引用的链接均在读取前失败，不进入复制或产生任何目标暂存。
+/// Both the suspended source links and those with mutual references fail during reading process. As a result, they cannot be copied, or any target caches are not created for them.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -903,7 +907,7 @@ async fn dangling_and_cyclic_local_source_symlinks_are_rejected() -> AppResult<(
     Ok(())
 }
 
-/// 目录内回链 canonicalize 后回到已访问根目录时拒绝递归，深度上限同时独立封顶。
+/// When returning to the root directory after canonicalizing the inner directory structure, recursion is prohibited. Additionally, there is an upper limit on the depth of the directory tree.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -946,7 +950,7 @@ async fn local_directory_symlink_loop_and_excessive_depth_are_rejected() -> AppR
     Ok(())
 }
 
-/// 路由策略只计算一次：上传 follow 取目标主机，下载/跨远端 follow 取源主机，mtime 取目标策略。
+/// The routing policy is calculated only once. For uploading, the target host is used; for downloading/translating data to a remote host, the source host is used. The mtime value is taken from the target policy.
 ///
 /// @author kongweiguang
 #[test]
@@ -1022,7 +1026,7 @@ fn sftp_host_options_follow_route_and_mtime_target_rules() -> AppResult<()> {
     Ok(())
 }
 
-/// 本机暂存文件的 mtime 写回只保留 SFTP 可表达的秒精度，并在读回后核对真实元数据。
+/// The mtime of files stored locally is written back only to the precision of seconds that can be represented by SFTP. After reading back the files, the actual metadata will be verified.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1042,7 +1046,7 @@ async fn local_staging_mtime_can_be_preserved_at_protocol_precision() -> AppResu
     Ok(())
 }
 
-/// 未知提交只在最终目标是稳定普通文件且完整 SHA-256 匹配时报告核对一致。
+/// Unknown submissions are only reported as consistent when the ultimate goal is to ensure that the files are stable and match exactly in terms of SHA-256 checksum values.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1094,7 +1098,7 @@ async fn recovery_inspection_is_read_only_and_bound_to_exact_destination_bytes()
     Ok(())
 }
 
-/// 恢复检查使用 lstat，不能把链接目的地内容当作原提交产生的文件证据。
+/// The recovery check uses lstat. The content of the linked destination cannot be considered as evidence of the files created during the original submission process.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -1123,7 +1127,7 @@ async fn recovery_inspection_does_not_follow_destination_symlinks() -> AppResult
     Ok(())
 }
 
-/// 长 Unicode basename 只留在正式目标和 marker 摘要里，所有 sidecar 名称仍受固定长度约束。
+/// The long Unicode basename is only included in the official targets and marker descriptions. All sidecar names remain subject to the fixed length constraints.
 ///
 /// @author kongweiguang
 #[test]
@@ -1162,7 +1166,7 @@ fn long_unicode_local_path_has_a_bounded_marker() -> AppResult<()> {
     Ok(())
 }
 
-/// 并发生成同一目标的 partial 必须始终使用独立随机路径，避免任务互相覆盖或误认归属。
+/// The generation of partial results that lead to the same final goal must always involve independent, random paths. This helps prevent tasks from overlapping or being misidentified as belonging to the same entity.
 ///
 /// @author kongweiguang
 #[test]
@@ -1196,7 +1200,7 @@ fn concurrent_stage_names_remain_unique_for_the_same_owner_and_target() {
     assert_eq!(unique.len(), names.len());
 }
 
-/// marker 路径发生冲突时独占创建必须失败关闭，并保留未知 owner 写入的原始内容。
+/// When conflicts occur along the marker path, the process of exclusive creation must be terminated. The original content written by the unknown owner should be retained.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1240,7 +1244,7 @@ async fn marker_name_conflict_preserves_the_existing_marker() -> AppResult<()> {
     Ok(())
 }
 
-/// endpoint 摘要保留路径差异，即使 marker 本身不暴露原始本机路径。
+/// The endpoint summary retains the path difference, even when the marker itself does not expose the original local path.
 #[test]
 fn marker_fingerprint_changes_when_native_path_changes() -> AppResult<()> {
     let owner = TransferId::new();
@@ -1266,7 +1270,7 @@ fn marker_fingerprint_changes_when_native_path_changes() -> AppResult<()> {
     Ok(())
 }
 
-/// 子项清理进行中取消时保留尚未确认的记录，后续仍能回收未发布的整棵暂存树。
+/// When the reclamation process is canceled, any unconfirmed records will be retained. However, the entire temporary storage tree that has not been released can still be reclaimed later.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1363,7 +1367,7 @@ async fn cancelled_child_marker_retirement_retains_cleanup_ownership() -> AppRes
     Ok(())
 }
 
-/// 子文件 owner 校验失败必须阻止 root rename，不能把未清理的 marker 发布到正式树。
+/// Failed to verify the ownership of sub-files. It is necessary to prevent the root from renaming files. Unresolved issues must not be published into the main tree.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1446,7 +1450,7 @@ async fn child_marker_conflict_blocks_directory_root_publication() -> AppResult<
     Ok(())
 }
 
-/// 模拟 root rename 已发生但回执丢失；清理只退役 child journal，不删除正式目标或 root recovery marker。
+/// Simulation indicates that the root rename operation occurred, but the confirmation message was lost. As a result, only the child journals will be removed, while the official targets or root recovery markers will not be deleted.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1503,7 +1507,7 @@ async fn unknown_directory_root_commit_preserves_recovery_marker_and_target() ->
         "child sidecars are retired before publish"
     );
 
-    // 本机 rename 成功后不再向 tracker 报 ACK，代表提交回执未知而非确认成功。
+    // After the renaming is successful, this device will no longer send an ACK signal to the tracker. This indicates that the submission has been acknowledged, but not necessarily completed successfully.
     fs::rename(&staging_path, &destination_path).map_err(map_io_error)?;
     tracker.preserve_all();
     tracker

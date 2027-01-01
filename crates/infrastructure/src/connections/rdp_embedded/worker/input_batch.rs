@@ -1,4 +1,4 @@
-//! 有界合批 RDP 键鼠输入，并按原顺序处理显示和剪贴板命令。
+//! It supports bounded combined RDP input via keyboard and mouse, and displays and clipboard commands in the original order.
 //!
 //! @author kongweiguang
 
@@ -27,7 +27,7 @@ use crate::connections::rdp_embedded::{
 
 const INPUT_BATCH_LIMIT: usize = 64;
 
-/// 有界读取队列并只合并连续鼠标移动；通道边界及每次写入之间检查取消，防止长批次延迟关闭。
+/// Cancel the bounded read queue and only merge continuous mouse movements; check for cancellation between channel boundaries and each write operation to prevent long batch delays from closing.
 pub(super) async fn process(
     connection: &mut ActiveConnection,
     actors: (&mut RdpInputTranslator, &mut ClipboardFileManager),
@@ -103,7 +103,7 @@ pub(super) async fn process(
                     return Ok(());
                 }
                 batch.clear();
-                // 等待阻塞任务回收，关闭超时不会伪装成图片转换已停止。
+                // Waiting for the blocking task to be reclaimed. Closing the timeout will not mask the fact that the image conversion has stopped.
                 let prepared = tokio::task::spawn_blocking(move || {
                     crate::connections::rdp_embedded::cliprdr_image::ClipboardImage::from_png(png)
                 })
@@ -177,12 +177,12 @@ pub(super) async fn process(
     send_input(connection, &batch, events, cancellations).await
 }
 
-/// 只在完整帧写入之间响应取消，避免中断 TLS 写入后继续发送关闭帧。
+/// Responses to cancels are only made between complete frame writes, to avoid interrupting the TLS write process while continuing to send closing frames.
 fn cancelled((close, open_cancel): (&CancellationToken, &CancellationToken)) -> bool {
     close.is_cancelled() || open_cancel.is_cancelled()
 }
 
-/// 同段输入按序合并；按协议事件上限切分，并保留网络写入失败的分类。
+/// The inputs in the same segment are merged in order. They are divided according to the upper limit specified in the protocol, and those that fail to be written to the network are retained as separate categories.
 pub(super) async fn send_input(
     connection: &mut ActiveConnection,
     input: &[FastPathInputEvent],

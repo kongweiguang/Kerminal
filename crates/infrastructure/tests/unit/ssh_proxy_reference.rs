@@ -1,4 +1,4 @@
-//! SSH adapter 在路由边界验证代理凭据绑定关系的私有单元测试。
+//! Private unit tests for the SSH adapter validating proxy credential bindings at the route boundary.
 //!
 //! @author kongweiguang
 
@@ -13,7 +13,7 @@ use kerminal_domain::{
     identity::HostId,
 };
 
-/// 按测试参数创建一条代理 password ref，不将该 ref 解析成或暴露为秘密。
+/// Creates a proxy password ref from test parameters without resolving or exposing it as a secret.
 fn credential_ref(
     kind: &str,
     host_id: &HostId,
@@ -31,7 +31,7 @@ fn credential_ref(
     .clone()
 }
 
-/// 创建显式身份和代理引用的 profile，验证逻辑不需要打开网络或解析用户配置。
+/// Creates a profile with explicit identity and proxy references so validation logic needs no network or user config parsing.
 fn profile_with_proxy(
     host_id: HostId,
     username: &str,
@@ -67,7 +67,7 @@ fn profile_with_proxy(
     }
 }
 
-/// 新业务引用仅在 kind、实际 HostId、proxy scope、Password 和用户名全部匹配时通过。
+/// A new business reference passes only when kind, actual HostId, proxy scope, Password, and username all match.
 #[test]
 fn validates_proxy_reference_at_the_host_route_boundary() {
     let host_id = HostId::new();
@@ -82,7 +82,7 @@ fn validates_proxy_reference_at_the_host_route_boundary() {
     assert!(validate_profile(&profile).is_ok());
 }
 
-/// 不同槽、不同主机、target scope、非密码材料和缺少代理用户名都 fail closed。
+/// Wrong slot, wrong host, target scope, non-password material, and a missing proxy username all fail closed.
 #[test]
 fn rejects_cross_slot_or_unusable_proxy_references() {
     let host_id = HostId::new();

@@ -1,11 +1,11 @@
-//! 会话自动重连监督、退避调度与显式重连/重启恢复。
+//! Session auto-reconnection monitoring, backoff scheduling, and explicit reconnection/restart recovery.
 //!
 //! @author kongweiguang
 
 use super::*;
 
 impl SessionManager {
-    /// 先复制 live owner 再取消 supervisor；同步 registry 锁不跨越任何异步等待。
+    /// First, copy the live owner, then cancel the supervisor. The synchronization of the registry lock does not involve any asynchronous waits.
     ///
     /// @author kongweiguang
     pub(super) async fn update_auto_reconnect_setting(&self, enabled: bool) -> AppResult<()> {
@@ -33,10 +33,10 @@ impl SessionManager {
         Ok(())
     }
 
-    /// 只把实际 wait_exit 的 typed disconnect 交给每条 session 唯一持有的 retry supervisor。
+    /// Only a typed disconnect from the actual wait_exit is handed to the retry supervisor uniquely owned per session.
     ///
-    /// 在确认符合自动重连策略后立即把 `active` 置为 `true` 并广播生命周期变化，避免断线后
-    /// 进入退避等待的瞬间在 UI 闪烁一次 `未连接`。
+    /// Sets `active` to `true` and broadcasts the lifecycle change immediately after confirming auto-reconnect eligibility, avoiding a
+    /// brief disconnected flash in the UI when entering backoff.
     ///
     /// @author kongweiguang
     pub(super) async fn schedule_auto_reconnect(
@@ -105,8 +105,9 @@ impl SessionManager {
         notify_lifecycle_change(&session);
     }
 
-    /// 在固定退避预算内重连同一 UI 交互式 SSH session，并保留跨快速断线的尝试计数。
-    /// 通知可能来自已处理的失败，稳定窗口只在新的待处理失败或取消时提前结束。
+    /// Reconnect an interactive SSH session within the fixed backoff budget, while retaining the
+    /// attempt count for cross-fast disconnections. Notifications may come from processed failures,
+    /// and the stabilization window will only end in case of new pending failures or cancels.
     ///
     /// @author kongweiguang
     pub(super) async fn run_auto_reconnect_supervisor(
@@ -203,7 +204,7 @@ impl SessionManager {
                     SessionTarget::Ssh(target) => Some(target.host_id.clone()),
                     _ => None,
                 };
-                // 同一主机的多会话自动重连串行通过主机协调门禁并共享失败冷却，避免齐发建连风暴。
+                // Multiple sessions on the same host will automatically reconnect in sequence. The gate is coordinated by the host to share failed cooldowns, preventing simultaneous connection storms.
                 let host_permit = if let Some(host_id) = host_id.as_ref() {
                     let Some(permit) = self
                         .host_reconnect_coordinator
@@ -250,14 +251,17 @@ impl SessionManager {
                             if error.public_code()
                                 != kerminal_application::PublicErrorCode::Cancelled =>
                         {
-                            // 除主动取消外，认证失败/主机密钥变化/网络超时等均推进共享主机冷却，
-                            // 防止同主机其余多 Tab 在 0ms 内连续重放失败认证触发 fail2ban 封禁。
+                            // Except for active cancellation, authentication failures, changes in host
+                            // keys, network timeouts, etc. will all trigger the shared host cooling
+                            // mechanism. This prevents other processes on the same host from
+                            // continuously failing to authenticate within 0ms, thereby triggering
+                            // fail2ban bans.
                             self.host_reconnect_coordinator.record_auto_failure(host_id);
                         }
                         Err(_) => {}
                     }
                 }
-                // 立即释放主机门禁，绝不持锁跨过 30 秒稳定期观察窗口。
+                // Immediately release the host’s gate protection. Do not hold the lock during the 30-second stabilization period.
                 drop(host_permit);
 
                 match recovery_result {
@@ -304,9 +308,13 @@ impl SessionManager {
                             break;
                         }
                     }
-                    // 断线后的重连仍可能赶上 sshd 重启、坞站切换等建连失败（connection refused、
-                    // 握手超时）或旧 transport 收尾超时；它们都只说明本次恢复未完成，仍属可重试状态，
-                    // 不能把一次网络闪断永久降级成只读终端。认证、host key、冲突和取消仍立即停止。
+                    // Even after reconnection due to a disconnection, it is still possible that the
+                    // connection fails again due to reasons such as sshd restarting, docking
+                    // station switching, or old transport cleanup timeout. These situations only
+                    // indicate that the recovery process is not complete and can still be retried.
+                    // A permanent downgrade from a network-disconnected state to a read-only
+                    // terminal is not allowed. Authentication, host keys, conflicts, and
+                    // cancellations will continue to operate as usual.
                     Err(error)
                         if error.is_retryable_remote_disconnect()
                             || matches!(
@@ -372,7 +380,7 @@ impl SessionManager {
         }
     }
 
-    /// 取消并 join 当前重连 supervisor；超时保留 task owner 供下一次 close 重试。
+    /// Cancel and rejoin the current reconnect supervisor; keep the task owner after a timeout to retry when closing next time.
     ///
     /// @author kongweiguang
     pub(super) async fn cancel_auto_reconnect_until(
@@ -430,13 +438,17 @@ impl SessionManager {
         }
     }
 
-    /// 把自动重连、显式重连和主动重启共用一条资源发布路径，状态入口仍由 mode 严格区分。
+    /// Reconnect, explicit reconnection, and proactive restarts share the same resource release path. The status entry is still strictly distinguished by the `mode` parameter.
     ///
-    /// 旧 transport 的退出码可以因远端断线而未知，但资源退役必须收到 ACK；失败时回到
-    /// Failed 并继续持有原 control，避免覆盖仍需清理的资源或留下无法重试的 Starting。
-    /// 打开替代 transport 只借用原取消对，不改变锁、deadline 或旧 reader 排空顺序。
-    /// Starting 发布前先把旧 generation 放入退役门禁；关闭失败时门禁随旧 owner 保留，成功发布新
-    /// generation 后才清除，从而隔离关闭/reader join 竞态里的旧读写失败回执。
+    /// The exit code of the old transport may be unknown due to a remote disconnection, but the
+    /// cancellation must receive an ACK. If it fails, it returns to the Failed state and continues
+    /// to hold the original control, avoiding overwriting resources that still need to be cleaned
+    /// up or leaving Starting states that cannot be retried. Opening an alternative transport
+    /// simply borrows the cancellation from the old one, without changing the lock, deadline, or
+    /// the order in which the old reader empties. Before Starting, the old generation is placed in
+    /// the retirement gate. If the close operation fails, the gate is retained with the old owner;
+    /// otherwise, the new generation is cleared later, thereby isolating the old read/write failure
+    /// receipts during the closing/reader joining race condition.
     ///
     /// @author kongweiguang
     pub(super) async fn recover_session_cancellable_mode(
@@ -500,7 +512,7 @@ impl SessionManager {
         };
 
         let was_disconnected = mode.accepts_unknown_exit_status(previous.lifecycle);
-        // 先退役 transport 让旧 reader 自然排空；整个阶段失败前都不替换 control 或取消 reader。
+        // Retire the transport first so the old reader drains naturally; control is never replaced nor the reader cancelled until the whole phase fails.
         let retirement = async {
             shutdown_session_writer(&session, deadline).await?;
             let old_control = tokio::time::timeout_at(deadline, session.control.read())
@@ -766,7 +778,7 @@ impl SessionManager {
             let shell_generation = session.shell_session_generation();
             new_control.bind_session(&session_id, shell_generation);
             {
-                // 发布 Running 前先清除自动重连活跃标志与旧失败原因，避免订阅方读到陈旧重连态。
+                // Before publishing the Running status, clear the flag indicating automatic reconnection and the old reasons for failures. This prevents the subscriber from receiving outdated information about reconnections.
                 let mut runtime = session.auto_reconnect.lock().await;
                 runtime.active = false;
                 runtime.last_error = None;

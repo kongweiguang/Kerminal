@@ -50,7 +50,7 @@ struct IncompleteThenCompleteExecutor {
 
 #[async_trait]
 impl OperationsCommandExecutor for IncompleteThenCompleteExecutor {
-    /// 回放目标类型探针和最终提交脚本，只统计真实到达目标提交屏障的命令。
+    /// Playback the target type probe and the final submission script, only counting commands that actually reach the target submission barrier.
     async fn execute(
         &self,
         _target: CommandExecutionTarget,
@@ -101,7 +101,7 @@ impl OperationsCommandExecutor for IncompleteThenCompleteExecutor {
         })
     }
 
-    /// 将入参视作调用方父令牌，并为流与 worker 派生子令牌以匹配真实 executor 的所有权边界。
+    /// The input parameters are treated as the parent tokens issued by the caller. Child tokens are assigned to both the stream and the worker, afin to match the ownership boundaries of the actual executor.
     async fn execute_stream(
         &self,
         _target: CommandExecutionTarget,
@@ -203,7 +203,7 @@ impl OperationsCommandExecutor for IncompleteThenCompleteExecutor {
         ))
     }
 
-    /// 为每次上传绑定自己的 staging cleanup owner，不开放任意路径清理。
+    /// For each upload, assign your own user as the staging cleanup owner. Any paths cannot be used for cleanup purposes.
     fn reserve_container_stage_cleanup(
         &self,
         _request: ContainerStageCleanupRequest,
@@ -213,10 +213,10 @@ impl OperationsCommandExecutor for IncompleteThenCompleteExecutor {
         }))
     }
 
-    /// 本 fake 不创建常规 worker；队列关闭入口保持确定的空操作。
+    /// This fake instance does not create any regular workers. The queue’s entry is left unchanged, indicating no operations are performed.
     fn begin_shutdown(&self, _deadline: Instant) {}
 
-    /// 本 fake 的流 worker 在 input EOF 后即完成，不保留其它后台资源。
+    /// This fake stream worker will complete its task once the user presses the EOF key. No additional background resources are retained after this point.
     async fn shutdown_until(&self, _deadline: Instant) -> AppResult<()> {
         Ok(())
     }
@@ -228,12 +228,12 @@ struct FakeStageCleanup {
 
 #[async_trait]
 impl ContainerStageCleanupCapability for FakeStageCleanup {
-    /// 首次失败模拟远端 staging 清理未收到确认，确保队列保留重试 owner。
+    /// Failed to perform the remote staging cleanup for the first time. No confirmation was received. Ensure that the queue retains the retry owner.
     async fn create_stage_until(&self, _deadline: Instant) -> AppResult<StageCreationResult> {
         Ok(StageCreationResult::Created)
     }
 
-    /// 清理 owner 的第二次调用成功，证明 pending cleanup 可通过显式路径释放。
+    /// The second attempt to clean up the object succeeded. This indicates that objects that are waiting to be cleaned up can be released using explicit paths.
     async fn cleanup_until(&self, _deadline: Instant) -> AppResult<()> {
         let attempt = self
             .receipts
@@ -247,7 +247,7 @@ impl ContainerStageCleanupCapability for FakeStageCleanup {
     }
 }
 
-/// 轮询权威队列快照并在任一终态立即返回，避免失败重试被掩盖成等待超时。
+/// Poll the authoritative queue snapshot and return immediately in any final state, to avoid failing retries being masked as timeout waits.
 async fn wait_for_status(
     transfers: &TransferService,
     id: &kerminal_domain::identity::TransferId,
@@ -295,7 +295,7 @@ async fn wait_for_status(
     }
 }
 
-/// 输入 ACK 缺失时不跨目标 commit；资源清理确认后，显式 retry 才能完成提交。
+/// If the ACK information is missing, no cross-target commits will occur. Only after the resource cleanup is confirmed can the submission be completed through an explicit retry attempt.
 #[tokio::test]
 async fn incomplete_archive_input_requires_cleanup_before_explicit_retry() {
     let source_root = tempfile::tempdir().expect("create isolated source directory");
@@ -405,7 +405,7 @@ async fn incomplete_archive_input_requires_cleanup_before_explicit_retry() {
         .expect("close transfer workers");
 }
 
-/// 完整输入后命令结束回执失败仍须进入可重试清理，不能在同一 stream 锁内再次等待自己。
+/// After completing the input, the command ends. However, if there is still a failure in generating the acknowledgment message, it is necessary to attempt a retry for cleaning up the issue. It’s not possible to wait again within the same stream lock.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -462,7 +462,7 @@ async fn stream_finish_failure_releases_stream_before_cleanup() {
         .expect("failure path releases the transfer worker");
 }
 
-/// 下载完成解包后命令回执若失败，清理必须释放 stream 锁并移除本机 staging，不得提交目标。
+/// If the command receipt fails after the download and unpacking is completed, it is necessary to release the stream lock and remove the local staging environment. No commits should be made to the target directory.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -520,7 +520,7 @@ async fn download_finish_failure_releases_stream_before_cleanup() {
         .expect("failure path releases the transfer worker");
 }
 
-/// 与真实 JSON 恢复仓储联用时，规范化操作路径不得改变覆盖、改名或重试的原请求目标身份。
+/// When used in conjunction with the real JSON recovery mechanism, it is important to ensure that the path of the normalization operation remains unchanged. Do not alter the target identity of the request, nor try to rename or retry the original request.
 ///
 /// @author kongweiguang
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! 更新候选、异步检查与下载以及 SDK 安装生命周期。
+//! Updating candidates, asynchronous checks and downloads, as well as the lifecycle of SDK installations.
 //!
 //! @author kongweiguang
 
@@ -78,7 +78,7 @@ struct StartupTargetSnapshot {
     digest: Option<String>,
 }
 
-/// adapter 将同步 SDK 的状态保存在单一运行态目录，不把更新包暴露给 UI。
+/// The adapter keeps the status of the synchronization SDK in a single runtime directory, without exposing any updates to the UI.
 pub struct CargoPackagerUpdater {
     settings: Option<UpdaterSettings>,
     additional_trust_roots: Vec<Certificate>,
@@ -94,7 +94,7 @@ pub struct CargoPackagerUpdater {
     download_gate: AsyncMutex<()>,
 }
 
-/// async 下载 future 被丢弃时同步复位状态，避免候选永久卡在 Downloading。
+/// When the async download future is discarded, the synchronization state is reset to prevent candidates from being stuck in the “Downloading” state indefinitely.
 struct DownloadResetGuard {
     candidates: Arc<Mutex<HashMap<UpdateCandidateId, CandidateRecord>>>,
     candidate_id: UpdateCandidateId,
@@ -102,12 +102,12 @@ struct DownloadResetGuard {
 }
 
 impl CargoPackagerUpdater {
-    /// 即使缺少 feed 或当前安装形态不能更新，也创建同一适配器以读取和确认恢复记录。
+    /// Even if there is a lack of updates available, or the current installation format doesn’t allow for updates, we still create the same adapter to read and verify the recovery records.
     pub fn new(settings: Option<UpdaterSettings>, recovery_root: PathBuf) -> AppResult<Self> {
         Self::from_settings(settings, recovery_root, Vec::new())
     }
 
-    /// 共享恢复状态初始化；私有信任根只供隔离 TLS 测试装配，不改变 URL 或安装目标策略。
+    /// Initializing shared recovery status; the private trust root is only used for isolated TLS testing purposes, and does not affect the URL or any installed policies.
     fn from_settings(
         settings: Option<UpdaterSettings>,
         recovery_root: PathBuf,
@@ -153,7 +153,7 @@ impl CargoPackagerUpdater {
         })
     }
 
-    /// 恢复扫描在阻塞池执行摘要计算和目录同步，应用 task 收到取消时仍等待其落盘边界。
+    /// The rescan process continues to execute summary calculations and directory synchronization in the blocking pool. When the application task receives a cancel command, it still waits for the persistence to disk boundary.
     async fn load_recoveries(&self) -> AppResult<Vec<UpdateRecoveryRecord>> {
         let recovery = self.recovery.clone();
         let current_version = self.current_version.clone();
@@ -183,7 +183,7 @@ impl CargoPackagerUpdater {
         })?
     }
 
-    /// 删除显式放弃的 Pending 包；文件系统清理放入 blocking pool，避免堵住异步 worker。
+    /// Deleting the explicitly abandoned pending packages; the file system is cleared and placed in the blocking pool to prevent blocking of asynchronous workers.
     async fn remove_recovery(&self, recovery_id: UpdateRecoveryId) -> AppResult<()> {
         let recovery = self.recovery.clone();
         tokio::task::spawn_blocking(move || recovery.remove(recovery_id))
@@ -193,7 +193,7 @@ impl CargoPackagerUpdater {
             })?
     }
 
-    /// 更新源缺失或平台不支持时短路网络入口，同时保留 recovery store 的读写能力。
+    /// When the update source is missing or the platform does not support it, the network interface should be disabled. However, the ability to read and write from the recovery store remains intact.
     fn require_configured_settings(&self) -> AppResult<&UpdaterSettings> {
         match self.availability {
             UpdateAvailability::Configured => self
@@ -207,12 +207,12 @@ impl CargoPackagerUpdater {
 
 #[async_trait]
 impl UpdatePort for CargoPackagerUpdater {
-    /// 静态能力查询让缺少 feed 的构建仍能在 UI 中展示恢复记录入口。
+    /// Static capability queries allow builds that lack the necessary feeds to still display a link to the recovery interface in the UI.
     fn availability(&self) -> UpdateAvailability {
         self.availability
     }
 
-    /// 通过异步有界 metadata adapter 检查 SDK manifest，确保网络读取可取消且总时限明确。
+    /// Check the SDK manifest using the asynchronous bounded metadata adapter to ensure that network reads are cancellable and the total time limit is clearly defined.
     async fn check(&self, cancel: CancellationToken) -> AppResult<Option<UpdateCandidate>> {
         if cancel.is_cancelled() {
             return Err(AppError::cancelled("检查更新已取消"));
@@ -255,7 +255,7 @@ impl UpdatePort for CargoPackagerUpdater {
         Ok(Some(candidate))
     }
 
-    /// 只用本次会话的候选和安装句柄做门禁，历史缓存不会阻塞最新候选下载。
+    /// The gate is set up using only the candidates and installation handle from this session. The historical cache will not block the download of the latest candidates.
     async fn download(
         &self,
         candidate_id: UpdateCandidateId,
@@ -368,7 +368,7 @@ impl UpdatePort for CargoPackagerUpdater {
         })
     }
 
-    /// 安装不可中途取消；收据状态只随 SDK 结果推进，未知结果保留材料待人工核实。
+    /// The installation cannot be canceled midway; the receipt status is only updated based on the SDK results. For unknown results, the materials will be retained for manual verification.
     ///
     /// @author kongweiguang
     async fn install(&self, update_id: DownloadedUpdateId) -> UpdateInstallResult {
@@ -472,7 +472,7 @@ impl UpdatePort for CargoPackagerUpdater {
         }
     }
 
-    /// 只释放明确尚未提交的包；清理失败只恢复仍处于 Discarding 的记录。
+    /// Only those packages that have not been yet submitted will be released. If the cleanup fails, only those records that are still in the “Discarding” state will be restored.
     ///
     /// @author kongweiguang
     async fn discard(&self, update_id: DownloadedUpdateId) -> AppResult<()> {
@@ -519,12 +519,12 @@ impl UpdatePort for CargoPackagerUpdater {
         }
     }
 
-    /// 启动查询只读；回读摘要在启动后缓存，安装已经开始的旧进程不会哈希替换目标。
+    /// Start the read-back process. After starting the process, the cached data will be retained. Existing processes that have already started will not be replaced by the new data.
     async fn recoveries(&self) -> AppResult<Vec<UpdateRecoveryRecord>> {
         self.load_recoveries().await
     }
 
-    /// 人工确认只删除指定恢复目录；清理失败时按原阶段恢复且不覆盖并发状态。
+    /// Manually confirming the deletion of only the specified recovery directories. If the cleanup fails, the system will revert to the original state without overwriting any data that was still in use.
     ///
     /// @author kongweiguang
     async fn acknowledge_recovery(&self, recovery_id: UpdateRecoveryId) -> AppResult<()> {
@@ -576,7 +576,7 @@ impl UpdatePort for CargoPackagerUpdater {
     }
 }
 
-/// 安装成功后缓存清理不能阻止重启，失败时仍须保留安全重试的持久化边界。
+/// Even after successful installation, clearing the cache still cannot prevent a reboot. In case of failure, it’s necessary to maintain a persistent mechanism for safe retries.
 fn finalize_install_outcome(
     recovery: &super::recovery::RecoveryStore,
     id: UpdateRecoveryId,
@@ -600,7 +600,7 @@ fn finalize_install_outcome(
 }
 
 impl Drop for DownloadResetGuard {
-    /// 只在下载租约仍由本 guard 持有时回退状态；同步锁不跨异步边界。
+    /// The fallback mode is only used when the lease is still held by this guard; the synchronization lock does not cross asynchronous boundaries.
     ///
     /// @author kongweiguang
     fn drop(&mut self) {
@@ -616,7 +616,7 @@ impl Drop for DownloadResetGuard {
     }
 }
 
-/// 只在 SDK 完成后迁移缓存阶段；未知结果保留安装包用于人工恢复，成功则释放它。
+/// The migration of the cache is only performed after the SDK is completed. Any unknown results will result in the installation package being retained for manual recovery purposes. If the migration succeeds, the package will be released.
 fn finish_install_record(
     downloaded: &Mutex<HashMap<DownloadedUpdateId, DownloadedRecord>>,
     update_id: DownloadedUpdateId,
@@ -642,7 +642,7 @@ fn finish_install_record(
     }
 }
 
-/// Join 异常本身不足以证明是否触发了平台副作用，因此只锁定句柄并禁止盲目重装。
+/// The exception itself does not necessarily indicate whether platform-side side effects have been triggered. Therefore, only the handle is locked, and blind reinstallation is prohibited.
 ///
 /// @author kongweiguang
 fn mark_install_unknown(
@@ -656,7 +656,7 @@ fn mark_install_unknown(
     }
 }
 
-/// 保留 SDK 原生错误类型；panic 转成同一错误边界后再用文件快照判定实际替换结果。
+/// Retain the native error types of the SDK; convert panics into the same error boundary before using the file snapshot to determine the actual replacement results.
 fn perform_install(plan: InstallPlan, bytes: Vec<u8>) -> InstallOutcome {
     #[cfg(target_os = "linux")]
     {
@@ -700,16 +700,20 @@ fn perform_install(plan: InstallPlan, bytes: Vec<u8>) -> InstallOutcome {
             };
         }
         return match plan.update.install(bytes) {
-            // 修订后的 SDK 会启动 PowerShell launcher；launcher 按父进程 PID 和 UTC 创建
-            // FILETIME 等待当前进程退出，再启动 NSIS。暂存或 launcher 启动失败均转换为 Err。
+            // The revised SDK will launch the PowerShell launcher. This launcher will create a
+            // FILETIME based on the parent process’s PID and UTC time zone settings, waiting for
+            // the current process to exit before initiating NSIS. Any failures in saving changes or
+            // during the launcher’s initialization will be reported as errors.
             Err(error) => InstallOutcome {
                 result: UpdateInstallResult::NotStarted(AppError::infrastructure_with_source(
                     "NSIS 安装器未启动",
                     error,
                 )),
             },
-            // Ok(()) 表示等待 launcher 已成功启动，SDK 不再代替调用方退出进程。
-            // 桌面 host 随后在 GPUI 主线程通过 app.quit() 优雅退出，NSIS 会在旧进程退出后启动。
+            // Ok(()) indicates that the launcher has been successfully started. The SDK will no
+            // longer be used to terminate the process on behalf of the caller. After that, the
+            // desktop host will gracefully exit through app.quit() in the GPUI main thread. The
+            // NSIS will then be activated after the old process exits.
             Ok(()) => InstallOutcome {
                 result: UpdateInstallResult::Installed(UpdateInstallDisposition::RestartRequired),
             },
@@ -722,7 +726,7 @@ fn perform_install(plan: InstallPlan, bytes: Vec<u8>) -> InstallOutcome {
             Ok(()) => InstallOutcome {
                 result: UpdateInstallResult::Installed(UpdateInstallDisposition::RestartRequired),
             },
-            // SDK 会先解包并替换 .app；任何错误都不能证明备份回滚已经完整。
+            // The SDK will first unpack the package and replace the.app file; no errors can prove that the backup rollback was complete.
             Err(error) => InstallOutcome {
                 result: UpdateInstallResult::OutcomeUnknown(AppError::outcome_unknown_with_source(
                     "macOS 应用替换结果需要人工核实",
@@ -745,7 +749,7 @@ struct AppImageSnapshot {
     mode: u32,
 }
 
-/// 对目标文件计算 SHA-256 和执行权限，供 SDK 原位替换后的事实核对使用。
+/// Calculate the SHA-256 hash of the target file, as well as determine its execution permissions. These values are used for verification purposes after the file is replaced in the SDK.
 #[cfg(target_os = "linux")]
 fn appimage_snapshot(path: &Path) -> io::Result<AppImageSnapshot> {
     let path_metadata = std::fs::symlink_metadata(path)?;
@@ -789,7 +793,7 @@ fn appimage_snapshot(path: &Path) -> io::Result<AppImageSnapshot> {
     })
 }
 
-/// 用 SDK 返回值与实际 AppImage 前后快照区分无副作用、文件已替换和未知状态。
+/// Using the SDK return value to distinguish between the snapshot before and after the actual AppImage, without any side effects. Also, it helps to identify if the files have been replaced or if there are unknown states.
 #[cfg(target_os = "linux")]
 fn reconcile_appimage_install<E>(
     sdk_result: Result<(), E>,
@@ -837,7 +841,7 @@ where
     }
 }
 
-/// 只在启动期定位可更新运行形态的真实目标文件，macOS 按 bundle 组件精确匹配。
+/// The true target files for updating the operating mode are only identified during the initialization phase. In macOS, the matching is done based on the exact components of the bundle.
 fn current_runtime_target_path() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
     {
@@ -868,7 +872,7 @@ fn current_runtime_target_path() -> Option<PathBuf> {
     }
 }
 
-/// 等待共享操作槽时也监听取消，不能让已取消请求排在长下载之后继续占队。
+/// Also, monitor for cancellations while waiting for shared operation slots. It is not allowed for canceled requests to remain in the queue after long downloads.
 async fn lock_or_cancel<'a>(
     gate: &'a AsyncMutex<()>,
     cancellation: &CancellationToken,

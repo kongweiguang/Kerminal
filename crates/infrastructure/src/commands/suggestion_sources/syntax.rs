@@ -1,10 +1,10 @@
-//! 显式输入前缀的有限 shell 词法分析；不读取屏幕缓冲区或执行文本。
+//! Bounded shell lexical analysis of explicit input prefixes; never reads the screen buffer or executes text.
 //!
 //! @author kongweiguang
 
 use kerminal_application::connections::RemoteShellKind;
 
-/// 已知 shell 使用有限语法扫描；未知 shell 只接受可跨解析器裸插入的安全 token。
+/// Known shells use bounded syntax scanning; unknown shells only accept tokens safe to insert bare across parsers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ShellFamily {
     Posix,
@@ -13,7 +13,7 @@ pub(super) enum ShellFamily {
     Unknown,
 }
 
-/// 当前 token 保存 Unicode 标量起点和去引号文本，替换范围不使用 UTF-8 字节索引。
+/// The current token keeps Unicode scalar start and dequoted text; replacement ranges never use UTF-8 byte indices.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct CurrentToken {
     pub(super) start: usize,
@@ -21,14 +21,14 @@ pub(super) struct CurrentToken {
     pub(super) quote: Option<char>,
 }
 
-/// 已完成词保留其标准化文本，用于识别当前输入中的命令位置和 Git 子命令。
+/// Completed words keep their normalized text, used to recognize command position and Git subcommands in current input.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ShellWord {
     pub(super) start: usize,
     pub(super) value: String,
 }
 
-/// 当前命令片段由有限扫描器得出；遇到复杂语法时调用方应跳过候选而不是猜测。
+/// The current command fragment comes from the bounded scanner; on complex syntax the caller should skip candidates rather than guess.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct ParsedPrefix {
     pub(super) preceding_words: Vec<ShellWord>,
@@ -36,7 +36,7 @@ pub(super) struct ParsedPrefix {
     pub(super) shell: ShellFamily,
 }
 
-/// 仅把已认证连接返回的 shell kind 映射到有限解析器，Other 与 Unknown 保持保守语义。
+/// Only map shell kinds returned by authenticated connections to bounded parsers; Other and Unknown keep conservative semantics.
 pub(super) fn remote_shell_family(kind: RemoteShellKind) -> ShellFamily {
     match kind {
         RemoteShellKind::Bash | RemoteShellKind::Zsh => ShellFamily::Posix,
@@ -46,7 +46,7 @@ pub(super) fn remote_shell_family(kind: RemoteShellKind) -> ShellFamily {
     }
 }
 
-/// 编辑快照的精确名称用于纯本地词法编码；未知名称保持跨 Shell 的保守规则。
+/// Exact names from the edit snapshot serve purely local lexical encoding; unknown names keep conservative cross-shell rules.
 pub(super) fn named_shell_family(shell: Option<&str>) -> ShellFamily {
     let name = shell
         .unwrap_or_default()
@@ -62,7 +62,7 @@ pub(super) fn named_shell_family(shell: Option<&str>) -> ShellFamily {
     }
 }
 
-/// 从光标前显式输入解析当前词；无法表达的 shell 语法会使本次 provider 安全跳过。
+/// Parse the current word from explicit input before the cursor; inexpressible shell syntax makes this provider skip safely.
 pub(super) fn parse_prefix(input: &str, cursor: usize, shell: ShellFamily) -> Option<ParsedPrefix> {
     if input.chars().any(char::is_control) {
         return None;
@@ -149,7 +149,7 @@ pub(super) fn parse_prefix(input: &str, cursor: usize, shell: ShellFamily) -> Op
                 quote = Some(character);
             }
             '\'' | '"' => {
-                // 混合引号可表达拼接和变量展开；不做部分解析以免替换范围错误。
+                // Mixed quoting can express concatenation and variable expansion; no partial parsing, to avoid wrong replacement ranges.
                 unsupported = true;
                 quote = Some(character);
             }
@@ -168,7 +168,7 @@ pub(super) fn parse_prefix(input: &str, cursor: usize, shell: ShellFamily) -> Op
                 escaped = true;
             }
             '$' | '*' | '?' | '[' | ']' | '{' | '}' => {
-                // 不展开变量、glob 或 brace expansion；literal completion 仍可由普通文本触发。
+                // No variable, glob or brace expansion; literal completion can still be triggered by plain text.
                 unsupported = true;
                 current_started = true;
                 value.push(character);
@@ -206,7 +206,7 @@ pub(super) fn parse_prefix(input: &str, cursor: usize, shell: ShellFamily) -> Op
     if !current_started {
         start = cursor;
     }
-    // 只保留当前 command segment，offset 仍相对原输入开头计数。
+    // Only the current command segment is kept, with offset still counted from the original input start.
     words.retain(|word| word.start >= command_start);
     Some(ParsedPrefix {
         preceding_words: words,
@@ -219,7 +219,7 @@ pub(super) fn parse_prefix(input: &str, cursor: usize, shell: ShellFamily) -> Op
     })
 }
 
-/// 未知 shell 只解析普通字母、数字、点、横线、下划线和斜线，不套用猜测性的引号规则。
+/// Unknown shells only parse plain letters, digits, dots, dashes, underscores and slashes, never applying speculative quoting rules.
 fn parse_portable_prefix(input: &str, cursor: usize) -> Option<ParsedPrefix> {
     let chars = input.chars().take(cursor).collect::<Vec<_>>();
     let cursor = chars.len();
@@ -256,12 +256,12 @@ fn parse_portable_prefix(input: &str, cursor: usize) -> Option<ParsedPrefix> {
     })
 }
 
-/// 仅在第一位置补全命令名，避免把任意参数误识别成可执行命令搜索。
+/// Only complete command names in first position, avoiding misrecognizing arbitrary arguments as executable searches.
 pub(super) fn is_command_position(prefix: &ParsedPrefix) -> bool {
     prefix.preceding_words.is_empty()
 }
 
-/// 返回不带路径的命令名，供有限路径场景和 Git 识别使用。
+/// Return the command name without path, for bounded path scenarios and Git recognition.
 pub(super) fn command_name(prefix: &ParsedPrefix) -> Option<&str> {
     prefix
         .preceding_words
@@ -269,7 +269,7 @@ pub(super) fn command_name(prefix: &ParsedPrefix) -> Option<&str> {
         .map(|word| word.value.rsplit(['/', '\\']).next().unwrap_or(&word.value))
 }
 
-/// 只允许旧版有明确语义的路径型命令在裸参数位置触发路径候选。
+/// Only allow legacy path-type commands with clear semantics to trigger path candidates in bare argument positions.
 pub(super) fn accepts_bare_path(command: &str) -> bool {
     matches!(
         command,
@@ -298,7 +298,7 @@ pub(super) fn accepts_bare_path(command: &str) -> bool {
     )
 }
 
-/// 保留用户已输入的原始 token，只按当前引号状态编码新增字符，无法证明安全时不生成候选。
+/// Preserve the raw token the user already typed, encoding only added characters per current quote state; when safety is unprovable, no candidate is generated.
 pub(super) fn append_literal(
     input: &str,
     cursor: usize,
@@ -361,14 +361,14 @@ pub(super) fn append_literal(
     Some(result)
 }
 
-/// 只将跨当前 shell 普通参数上下文稳定的字符视为可裸追加。
+/// Only characters stable across the current shell's plain-argument context are treated as bare-appendable.
 fn is_unquoted_literal(character: char, shell: ShellFamily) -> bool {
     character.is_alphanumeric()
         || matches!(character, '.' | '_' | '-' | '/')
         || (shell == ShellFamily::PowerShell && matches!(character, '\\' | ':'))
 }
 
-/// 未知 shell 上允许裸插入的字符必须跨 POSIX、PowerShell 等常见解析器保持普通文本语义。
+/// Characters allowed for bare insertion on unknown shells must keep plain-text semantics across POSIX, PowerShell and other common parsers.
 fn portable_character(character: char) -> bool {
     character.is_alphanumeric() || matches!(character, '.' | '_' | '-' | '/')
 }

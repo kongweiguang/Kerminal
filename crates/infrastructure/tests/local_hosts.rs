@@ -1,4 +1,4 @@
-//! 本地主机在共享配置、分组和 vault 中的完整契约回归。
+//! Full contract regression of local hosts across shared configuration, groups, and the vault.
 //!
 //! @author kongweiguang
 
@@ -32,7 +32,7 @@ use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
-/// 每个测试使用单独数据根并复用同一 coordinator，避免触碰用户配置或绕开写锁。
+/// Each test uses its own data root and reuses the same coordinator, avoiding user configuration or bypassing the write lock.
 ///
 /// @author kongweiguang
 fn fixture() -> (TempDir, HostManagementService, HostManagementService) {
@@ -48,7 +48,7 @@ fn fixture() -> (TempDir, HostManagementService, HostManagementService) {
     (root, service, without_resolver)
 }
 
-/// 构造稳定 ID 和可见启动字段，防止测试依赖系统 Shell 或运行时目录。
+/// Builds stable IDs and visible startup fields, preventing tests from depending on the system shell or runtime directories.
 ///
 /// @author kongweiguang
 fn draft(id: &str, group_id: Option<&str>) -> LocalHostDraft {
@@ -64,7 +64,7 @@ fn draft(id: &str, group_id: Option<&str>) -> LocalHostDraft {
     }
 }
 
-/// 提取已确认保存结果；未知结果必须显式失败，不能被测试伪装成成功。
+/// Extracts confirmed save results; unknown outcomes must fail explicitly and must not be masqueraded as success by the test.
 ///
 /// @author kongweiguang
 fn saved(outcome: RecoverableLocalHostSaveOutcome) -> ManagedLocalHost {
@@ -77,7 +77,7 @@ fn saved(outcome: RecoverableLocalHostSaveOutcome) -> ManagedLocalHost {
     }
 }
 
-/// 环境仅以独立 vault 引用落盘；重启式重新读取、启动解析和并发冲突均保留原值。
+/// The environment is persisted only as an independent vault reference; restart-style re-reads, startup resolution, and concurrent conflicts all preserve the original value.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -155,7 +155,7 @@ async fn local_host_environment_is_encrypted_and_saved_with_revision() {
     );
 }
 
-/// 本地主机作为 host 参与分组事务；模板不随分组删除迁移或出现在侧栏。
+/// Local hosts participate in group transactions as hosts; templates neither migrate with group deletion nor appear in the sidebar.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -200,7 +200,7 @@ async fn group_delete_reassigns_local_hosts_under_the_same_revision_gate() {
     assert_ne!(updated.revision, host.revision);
 }
 
-/// 模拟进程在 Vault 写入后退出，重启只删除未被当前主机引用的候选密文。
+/// Simulates a process exiting after the Vault write; restart only deletes candidate ciphertexts not referenced by current hosts.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -325,7 +325,7 @@ async fn interrupted_environment_save_recovers_from_persisted_journal() {
     }
 }
 
-/// 让 Vault 在提交前保持可控等待，检验恢复不会抢先清理在途候选。
+/// Keeps the Vault in a controlled wait before commit, verifying recovery never preemptively cleans up in-flight candidates.
 ///
 /// @author kongweiguang
 struct PausedVault {
@@ -336,7 +336,7 @@ struct PausedVault {
 
 #[async_trait]
 impl CredentialVaultRepository for PausedVault {
-    /// 暂停真实密封操作，直到测试释放该次调用。
+    /// Pauses the real seal operation until the test releases that call.
     ///
     /// @author kongweiguang
     async fn save(
@@ -349,14 +349,14 @@ impl CredentialVaultRepository for PausedVault {
         self.inner.save(reference, secret).await
     }
 
-    /// 状态查询沿用实际 Vault，避免测试替身改变存储语义。
+    /// State queries use the actual Vault, avoiding test doubles that would change storage semantics.
     ///
     /// @author kongweiguang
     async fn contains(&self, reference: &CredentialRef) -> kerminal_application::AppResult<bool> {
         self.inner.contains(reference).await
     }
 
-    /// 清理也走真实 Vault，以便发现被提前删除的候选。
+    /// Cleanup also goes through the real Vault, so prematurely deleted candidates can be detected.
     ///
     /// @author kongweiguang
     async fn remove(&self, reference: &CredentialRef) -> kerminal_application::AppResult<bool> {
@@ -364,7 +364,7 @@ impl CredentialVaultRepository for PausedVault {
     }
 }
 
-/// 同一个 service 的首次恢复与在途保存互斥，恢复不能删除尚未完成的环境密文。
+/// First recovery and in-flight saves of the same service are mutually exclusive; recovery must not delete unfinished environment ciphertexts.
 ///
 /// @author kongweiguang
 #[tokio::test]

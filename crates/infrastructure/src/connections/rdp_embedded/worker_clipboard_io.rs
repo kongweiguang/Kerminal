@@ -1,4 +1,4 @@
-//! 文件剪贴板 SVC 编码与非致命状态上报。
+//! File clipboard: SVC encoding and reporting of non-fatal states.
 //!
 //! @author kongweiguang
 
@@ -11,14 +11,14 @@ use kerminal_application::{
 
 use super::{cliprdr::TextClipboardBackend, events::EventHub, worker_clipboard::clipboard};
 
-/// 验证通道后端身份，避免文件状态被投递到其他 SVC。
+/// Verify the identity of the channel backend to prevent the file status from being delivered to other SVCs.
 pub(super) fn backend(stage: &mut ActiveStage) -> AppResult<&mut TextClipboardBackend> {
     clipboard(stage)?
         .downcast_backend_mut::<TextClipboardBackend>()
         .ok_or_else(|| AppError::infrastructure("RDP 剪贴板后端不可用"))
 }
 
-/// 文件响应统一通过 IronRDP 和 ActiveStage 编码，保留原 stream ID。
+/// File responses are uniformly encoded using IronRDP and ActiveStage, while the original stream ID is retained.
 pub(super) fn submit_file_response(
     stage: &mut ActiveStage,
     response: FileContentsResponse<'static>,
@@ -31,7 +31,7 @@ pub(super) fn submit_file_response(
         .map_err(|error| AppError::infrastructure_with_source("编码 RDP 文件响应失败", error))
 }
 
-/// 只在前一块已写入后请求下一块，协议层负责关联和超时回调。
+/// It only processes the next request after the previous one has been processed. The protocol layer is responsible for associating and handling timeout callbacks.
 pub(super) fn request_file(
     stage: &mut ActiveStage,
     request: FileContentsRequest,
@@ -44,7 +44,7 @@ pub(super) fn request_file(
         .map_err(|error| AppError::infrastructure_with_source("编码远端 RDP 文件请求失败", error))
 }
 
-/// 文件失败只发布简短状态，不能把一次复制失败冒充会话断开。
+/// If a file fails to be published, only a brief status message is displayed. It is not possible to misrepresent a failed replication as a session disconnect.
 pub(super) fn report(
     events: &EventHub,
     phase: RdpSessionPhase,

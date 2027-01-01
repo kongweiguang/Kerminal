@@ -1,4 +1,4 @@
-//! 冻结内置目录资源及用户/内置片段合并契约。
+//! Freeze the resources of the built-in directory and the contract for user/built-in segments.
 //!
 //! @author kongweiguang
 
@@ -16,7 +16,7 @@ use kerminal_infrastructure::{
 struct TemporaryConfigRoot(PathBuf);
 
 impl TemporaryConfigRoot {
-    /// 每个集成测试使用隔离的 `.kerminal` 根，避免读取或改写真实用户配置。
+    /// Each integration test uses a isolated `.kerminal` root, to avoid reading or modifying actual user configurations.
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!(
             "kerminal-builtin-snippets-{}",
@@ -26,20 +26,20 @@ impl TemporaryConfigRoot {
         Self(root)
     }
 
-    /// 建立真实文件片段 adapter，验证嵌入式目录和用户 TOML 的统一查询行为。
+    /// Created an adapter for real file segments, and verified the consistent query behavior of embedded directories and user-defined TOML structures.
     fn repository(&self) -> FileCommandCatalogRepository {
         FileCommandCatalogRepository::new(StorageCoordinator::new(self.0.clone()), true)
     }
 }
 
 impl Drop for TemporaryConfigRoot {
-    /// 测试结束后仅清理本测试创建的临时根目录。
+    /// After the test is completed, only the temporary root directory created during this test should be cleaned up.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 冻结资源必须完整投影旧 v2 的稳定 ID 与只读来源元数据。
+/// Frozen resources must completely reflect the stable IDs from the old v2 version, along with the read-only metadata.
 #[tokio::test]
 async fn frozen_v2_resources_project_complete_catalog_metadata() {
     let repository = TemporaryConfigRoot::new().repository();
@@ -71,7 +71,7 @@ async fn frozen_v2_resources_project_complete_catalog_metadata() {
     }));
 }
 
-/// 统一目录按来源和 scope 过滤，Any 片段继续匹配 Local/SSH 请求。
+/// The unified directory is filtered based on source and scope. Any segments continue to match Local/SSH requests.
 #[tokio::test]
 async fn list_merges_builtin_and_user_catalog_with_legacy_filters() {
     let temporary = TemporaryConfigRoot::new();
@@ -142,7 +142,7 @@ async fn list_merges_builtin_and_user_catalog_with_legacy_filters() {
     assert!(any_scope.iter().all(|item| item.scope == SnippetScope::Any));
 }
 
-/// 精确查询按复合身份选择目录；用户文件与内置资源可以同 ID 而不互相回退。
+/// For precise queries, select directories based on composite identities. User files and built-in resources can have the same ID without causing any backtracking between them.
 #[tokio::test]
 async fn exact_lookup_keeps_origin_identity_when_ids_collide() {
     let temporary = TemporaryConfigRoot::new();
@@ -193,7 +193,7 @@ async fn exact_lookup_keeps_origin_identity_when_ids_collide() {
     );
 }
 
-/// 用简单有效定义验证用户目录，不在测试中引入命令正文以外的状态依赖。
+/// Use simple and effective definitions to verify the user directory. Avoid introducing any state dependencies that go beyond what is necessary for testing purposes.
 fn user_definition() -> SnippetDefinition {
     SnippetDefinition {
         id: "snippet.user.catalog-test".to_owned(),

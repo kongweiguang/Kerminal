@@ -1,4 +1,4 @@
-//! Russh SSH service：连接策略集中在此处，各业务能力只创建独立 SSH channel。
+//! Russh SSH Service: Connection policies are managed centrally here. Each business function only creates its own independent SSH channels.
 //!
 //! @author kongweiguang
 
@@ -95,14 +95,14 @@ const MAX_SUBSYSTEM_SETUP_BYTES: usize = 1024 * 1024;
 const MAX_PRIVATE_KEY_BYTES: usize = 1024 * 1024;
 const SHELL_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// 将持久配置、凭据库和 known_hosts 注入 SSH adapter，避免基础设施自行决定存储位置。
+/// Persistent configurations, secrets databases, and known_hosts are injected into the SSH adapter, ensuring that storage locations are not determined randomly by the infrastructure.
 pub struct RusshRemoteConnectionDependencies {
     pub hosts: Arc<dyn HostConnectionRepository>,
     pub credentials: Arc<dyn CredentialResolver>,
     pub known_hosts: Arc<dyn KnownHostsRepository>,
 }
 
-/// 通过真实 russh SSH 会话实现应用层共享连接端口。
+/// Real SSH session is used to achieve shared connection ports at the application layer.
 pub struct RusshRemoteConnectionService {
     dependencies: Arc<RusshRemoteConnectionDependencies>,
     pending_cleanup: Arc<PendingRusshCleanup>,
@@ -111,7 +111,7 @@ pub struct RusshRemoteConnectionService {
 }
 
 impl RusshRemoteConnectionService {
-    /// 只接收应用端口；不持有 UI、MCP 或文件系统的全局状态。
+    /// It only receives messages related to application ports; it does not maintain any global state information related to the UI, MCP, or file system.
     pub fn new(dependencies: RusshRemoteConnectionDependencies) -> Self {
         Self {
             dependencies: Arc::new(dependencies),
@@ -121,13 +121,13 @@ impl RusshRemoteConnectionService {
         }
     }
 
-    /// 返回活跃路由、待回收资源及有界准入配额的快照，供桌面退出协调使用。
+    /// Return snapshots of active routes, resources pending reclaim, and bounded admission quotas for use by desktop exit coordination.
     pub fn cleanup_status(&self) -> RusshConnectionCleanupStatus {
         self.pending_cleanup
             .status(self.accepting_connections.load(Ordering::Acquire))
     }
 
-    /// 停止新 SSH 请求；调用方须先关闭消费者 lease/channel，再用同一 deadline 重试 drain。
+    /// Stop all new SSH requests. The caller must first close the consumer’s lease/channel, and then attempt to perform the drain operation again, using the same deadline.
     pub async fn shutdown_until(&self, deadline: tokio::time::Instant) -> AppResult<()> {
         self.accepting_connections.store(false, Ordering::Release);
         let _gate = tokio::time::timeout_at(deadline, self.intake_gate.write())
@@ -149,7 +149,7 @@ impl RusshRemoteConnectionService {
 
 #[async_trait]
 impl RemoteConnectionService for RusshRemoteConnectionService {
-    /// 使用路由配额覆盖建立中、活动和待回收连接，避免遗漏独立 SFTP/exec。
+    /// Use routing quotas to cover ongoing, active, and pending reclaimed connections, avoiding the omission of independent SFTP/exec connections.
     fn activity(&self) -> AppResult<kerminal_application::connections::RemoteConnectionActivity> {
         let status = self.cleanup_status();
         Ok(
@@ -159,7 +159,7 @@ impl RemoteConnectionService for RusshRemoteConnectionService {
             },
         )
     }
-    /// 先读 profile 并校验协议能力，再解密凭据和联网；SFTP-only 主机不会触发 SSH shell 请求。
+    /// First, read the profile and verify the server’s capabilities. Then, decrypt the credentials and establish network connectivity. Hosts that only support SFTP will not trigger any SSH shell requests.
     async fn connect(
         &self,
         host_id: HostId,
@@ -172,8 +172,10 @@ impl RemoteConnectionService for RusshRemoteConnectionService {
         require_capability(capabilities, intent)?;
         require_ssh_protocol(&profile)?;
         validate_profile(&profile)?;
-        // 每次建连前只做零等待快速收割（已断开 session 与已结束握手），避免单台黑洞主机拖慢健康主机；
-        // 仅在 256 路由配额真的耗尽时才做一次有界并发回收并重试准入。
+        // Before establishing a connection each time, only perform quick reclaims with zero waiting
+        // time (disconnect sessions and end handshakes), to avoid slowing down healthy hosts due to
+        // a single blackhole host. Only perform bounded concurrency reclaiming and retrying the
+        // admission process when the 256 routing quota is truly exhausted.
         if self.pending_cleanup.has_pending() {
             self.pending_cleanup.reap_finished_now().await;
         }
@@ -283,7 +285,7 @@ impl RemoteConnectionService for RusshRemoteConnectionService {
     }
 }
 
-/// 保持一条到 target 的完整 jump chain；Russh 的 handler 会把服务端端口转发 channel 路由到本连接。
+/// Ensure that there is a complete jump chain from the source to the target. Russh’s handler will redirect the server port traffic through this connection.
 pub(super) struct RusshPeer {
     pub(super) host_id: HostId,
     pub(super) capabilities: ConnectionCapabilities,
@@ -304,36 +306,36 @@ pub(super) struct RusshPeerSession {
     pub(super) handle: Mutex<Handle<RusshHandler>>,
     pub(super) endpoint: HostEndpoint,
     pub(super) disconnected: AtomicBool,
-    /// disconnect 已入队后跨 close 重试保留，避免再次发送或误判稍后到达的完成 sentinel。
+    /// After being enqueued, the “disconnect” action can be retried after closing the connection. This prevents unnecessary transmissions or misjudgments regarding the arrival of completed tasks.
     pub(super) disconnect_requested: AtomicBool,
     pub(super) transport_cancel: CancellationToken,
-    /// 握手成功后安装目标 peer 的 Agent owner，确保清理和 session 使用相同 deadline。
+    /// After the handshake is successful, install the Agent owner for the target peer. Make sure that the cleanup process and the session duration use the same deadline.
     agent: StdMutex<Option<Arc<agent_forward::AgentForward>>>,
 }
 
 #[async_trait]
 impl RemoteConnectionHandle for RusshPeer {
-    /// 该连接只绑定创建时解析出的主机 ID，不允许调用方在 lease 内切换目标。
+    /// This connection is bound to the host ID determined during creation. The caller is not allowed to change the target during the leasing process.
     fn host_id(&self) -> &HostId {
         &self.host_id
     }
 
-    /// 能力来自已验证的目标协议，连接完成后不再根据调用方请求放宽。
+    /// The capabilities are based on verified target protocols. Once the connection is established, there will be no further relaxation of requirements based on the requests from the caller.
     fn capabilities(&self) -> ConnectionCapabilities {
         self.capabilities
     }
 
-    /// 使用 host profile 中可信的 shell dialect 编码结构化命令。
+    /// Use the trusted shell dialect provided in the host profile to encode structured commands.
     fn shell_dialect(&self) -> RemoteShellDialect {
         self.shell_dialect
     }
 
-    /// 只返回本连接认证后精确 nonce 应答的 shell 类型，不将 Posix 方言猜成 Bash。
+    /// It only returns the shell type of the response that has been authenticated by this connection. The Posix environment is not used to infer the shell environment, but rather the actual shell used in the request.
     fn shell_kind(&self) -> RemoteShellKind {
         self.shell_kind
     }
 
-    /// 结合关闭标记与底层 russh Handle 状态判断连接是否仍存活，供连接池借出前快速淘汰死连接。
+    /// By combining the connection closure markers with the status of the underlying Russh Handle, it’s possible to determine whether a connection is still active. This allows for the quick elimination of dead connections before they are released to the connection pool.
     ///
     /// @author kongweiguang
     fn is_alive(&self) -> bool {
@@ -350,7 +352,7 @@ impl RemoteConnectionHandle for RusshPeer {
         })
     }
 
-    /// 建立独立 PTY；只有显式启用时先确认 Agent 转发，terminal pump 仍持有 peer Arc。
+    /// Create an independent PTY. Only when explicitly enabled, should we ensure that the agent performs forwarding operations. The terminal pump still holds a reference to the peer Arc.
     async fn open_terminal(
         &self,
         request: TerminalOpenRequest,
@@ -422,7 +424,7 @@ impl RemoteConnectionHandle for RusshPeer {
         }
     }
 
-    /// 建立独立 exec channel，并通过有界事件队列分发 stdout、stderr 和真实退出状态。
+    /// An independent exec channel is created, and stdout, stderr, and the actual exit status are sent through the bounded event queue.
     async fn exec_stream(
         &self,
         request: kerminal_application::connections::ExecRequest,
@@ -433,7 +435,7 @@ impl RemoteConnectionHandle for RusshPeer {
         self.open_exec_stream(command, cancel).await
     }
 
-    /// 原始脚本仅用于明确选择 shell 语义的请求，环境变量仍由可信 profile 方言安全编码。
+    /// The original script is used only for those requests where it’s necessary to specify the shell semantics clearly. Environmental variables, however, are still handled using secure coding practices specific to trusted profile dialects.
     async fn exec_shell(
         &self,
         request: ShellScriptRequest,
@@ -444,7 +446,7 @@ impl RemoteConnectionHandle for RusshPeer {
         self.open_exec_stream(command, cancel).await
     }
 
-    /// 打开独立 SFTP subsystem channel；传输 stream 拥有该 channel，不关闭 lease 的其它 channel。
+    /// The independent SFTP subsystem channel has been opened. The transfer stream utilizes this channel, and other channels that have not been closed will continue to operate under this channel.
     async fn open_sftp(
         &self,
         _request: OpenSftpRequest,
@@ -469,7 +471,7 @@ impl RemoteConnectionHandle for RusshPeer {
         Ok(SftpChannelHandle::new(Box::new(stream)))
     }
 
-    /// 打开一个独立 direct-tcpip channel 连接 SSH server 可达的目标 TCP endpoint。
+    /// Open a separate direct-tcpip channel to connect to the TCP endpoint of the target server that is accessible via SSH.
     async fn open_tunnel(
         &self,
         request: TunnelRequest,
@@ -509,7 +511,7 @@ impl RemoteConnectionHandle for RusshPeer {
         Ok(TunnelChannelHandle::new(Box::new(stream)))
     }
 
-    /// 只有明确受理才发布 listener；请求结果未知时隔离旧端口或动态入口，不能让重试接收旧 channel。
+    /// Only when the request is clearly accepted will the listener be released. When the request result is unknown, it’s necessary to isolate the old port or use a dynamic entry point. Retry attempts should not be allowed to receive the old channel anymore.
     ///
     /// @author kongweiguang
     async fn request_remote_forward(
@@ -627,7 +629,7 @@ impl RemoteConnectionHandle for RusshPeer {
         )))
     }
 
-    /// 只在 lease owner 显式关闭时断开所有 jump hop 与 target 连接。
+    /// All connections to the target are terminated only when the lease owner explicitly closes them.
     async fn close_until(&self, deadline: tokio::time::Instant, reason: &str) -> AppResult<()> {
         if self.closed.load(Ordering::Acquire) {
             return Ok(());
@@ -687,7 +689,7 @@ impl RemoteConnectionHandle for RusshPeer {
 }
 
 impl RusshPeer {
-    /// 关闭期限耗尽时同步取消所有底层 transport token，但保留 Handle 供后续 close_until join。
+    /// When the cancellation period expires, all underlying transport tokens will be canceled. However, the Handle will be retained for use in the subsequent close_until_join operation.
     fn cancel_session_transports(&self) {
         for session in &self.sessions {
             session.transport_cancel.cancel();
@@ -702,7 +704,7 @@ impl RusshPeer {
         }
     }
 
-    /// 克隆句柄时共享 sessions 与转发路由，使 channel 不依赖调用栈中的借用寿命。
+    /// When cloning a handle, sharing sessions and forwarding routes ensures that the channel does not depend on the lifetime of the borrowed resources in the call stack.
     fn clone_for_channel(&self) -> Self {
         Self {
             host_id: self.host_id.clone(),
@@ -721,7 +723,7 @@ impl RusshPeer {
         }
     }
 
-    /// 打开并确认一次独立 exec channel，再把双方向事件桥接到有界应用流。
+    /// Open and confirm an independent exec channel, then bridge both directions to the bounded application stream.
     async fn open_exec_stream(
         &self,
         command: String,
@@ -740,7 +742,7 @@ impl RusshPeer {
         let (channel, initial_events) =
             await_session_request_reply(channel, &cancel, self.operation_timeout).await?;
         let (reader, writer) = channel.split();
-        // 子模块只接收准入成功的 channel 半部；child token 让调用方取消能关闭本 channel。
+        // The child module only receives the half of the channel that has successfully been admitted. The child token allows the caller to cancel and close this channel.
         let pump_cancel = cancel.child_token();
         Ok(command_stream::from_channel(
             reader,
@@ -751,7 +753,7 @@ impl RusshPeer {
         ))
     }
 
-    /// 为每项功能创建独立 session channel，串行化的只是短暂 channel-open 请求。
+    /// Create a separate session channel for each function. What is serialized are only the brief channel-open requests.
     async fn open_session_channel(
         &self,
         cancel: &CancellationToken,
@@ -782,7 +784,7 @@ impl RusshPeer {
         }
     }
 
-    /// 拒绝在 lease 已显式关闭后创建新 channel，避免对失效 session 做隐式重连。
+    /// Reject creating new channels after the lease has been explicitly closed, to avoid implicit reconnection to expired sessions.
     fn ensure_open(&self) -> AppResult<()> {
         if self.closing.load(Ordering::Acquire) || self.closed.load(Ordering::Acquire) {
             Err(AppError::conflict("SSH connection lease is closed"))
@@ -791,7 +793,7 @@ impl RusshPeer {
         }
     }
 
-    /// 结果未知时继续由当前 peer 持有回收责任，只撤销可信的固定请求端口，不使用异常回执猜测端口。
+    /// When the result is unknown, the current peer will continue to be responsible for reclaiming the resources. Only the trusted fixed request ports will be revoked, and no attempts will be made to guess ports based on abnormal receipts.
     ///
     /// @author kongweiguang
     async fn isolate_unknown_remote_forward_setup(&self, address: &str, requested_port: u16) {
@@ -805,7 +807,7 @@ impl RusshPeer {
         }
     }
 
-    /// 撤销尝试有界，只有真实成功 ACK 返回 true；调用方始终保留原始失败，不把清理当启动成功。
+    /// The attempt to cancel the operation is bounded. Only when the request is successfully processed will a true value be returned as an acknowledgment. The caller retains the original failure status, and does not consider any cleanup actions as successful.
     ///
     /// @author kongweiguang
     async fn cancel_remote_forward_best_effort(&self, address: String, port: u32) -> bool {
@@ -822,7 +824,7 @@ impl RusshPeer {
     }
 }
 
-/// Russh handler 按连接策略判断主机密钥，并管理服务端发起的转发通道。
+/// The Russh handler determines the host key based on the connection strategy and manages the forwarding channels initiated by the management server.
 pub(super) struct RusshHandler {
     endpoint: HostEndpoint,
     known_hosts: Arc<dyn KnownHostsRepository>,
@@ -833,7 +835,7 @@ pub(super) struct RusshHandler {
 impl client::Handler for RusshHandler {
     type Error = russh::Error;
 
-    /// 自动模式保持原有尽力记录；严格模式对未知、变化和存储错误均拒绝握手。
+    /// In automatic mode, the system continues to try its best to keep records. In strict mode, negotiations are rejected for any unknown situations, changes, or errors in storage processes.
     ///
     /// @author kongweiguang
     async fn check_server_key(
@@ -900,8 +902,10 @@ impl client::Handler for RusshHandler {
         match self.known_hosts.inspect(&self.endpoint, &identity).await {
             Ok(status) => {
                 if status != HostKeyStatus::Known {
-                    // 自动信任后写入只是后台记录；失败不能改变握手结果，也不能留下
-                    // decision_error 把后续 KEX/认证错误误分类成主机密钥错误。
+                    // The write operation after automatic trust is merely a background process. If
+                    // it fails, the handshake outcome cannot be changed, and no error message like
+                    // “decision_error” should be generated to misclassify subsequent KEX/auth
+                    // errors as host key errors.
                     if let Err(error) = self.known_hosts.record(&self.endpoint, &identity).await {
                         tracing::warn!(
                             error = %error,
@@ -912,7 +916,7 @@ impl client::Handler for RusshHandler {
                 Ok(true)
             }
             Err(error) => {
-                // 读取失败同样只是记录能力降级；普通连接必须照常完成握手。
+                // Failure to read the data is simply a sign of reduced recording capabilities. Normal connections should still complete the handshake as expected.
                 tracing::warn!(
                     error = %error,
                     "SSH known_hosts 读取主机密钥状态失败；连接继续"
@@ -922,7 +926,7 @@ impl client::Handler for RusshHandler {
         }
     }
 
-    /// 入站 Agent channel 还须通过本 peer 的显式配置和 PTY 准入，绝不转发到其它跳板。
+    /// The inbound Agent channel must also be explicitly configured by this peer and approved through PTY admission. It shall never be forwarded to other jumpers.
     ///
     /// @author kongweiguang
     async fn server_channel_open_agent_forward(
@@ -934,13 +938,13 @@ impl client::Handler for RusshHandler {
         if let Some(agent) = &self.forward_router.agent {
             agent.accept(channel, reply);
         } else {
-            // russh 的 reply 在 Drop 时发送 AdministrativelyProhibited；避免在会话回调里等待自身队列。
+            // Russh's reply is sent during the Drop process. It is AdministrativelyProhibited; avoid waiting in the session callback for your own queue.
             drop(reply);
         }
         Ok(())
     }
 
-    /// 接收精确路由或动态回执窗口的 channel；退休端口、非法端口与满队列均显式拒绝。
+    /// Channels that receive precise routing information or dynamic acknowledgment messages. Ports that are no longer in use, illegal ports, and those with full queues will be explicitly rejected.
     ///
     /// @author kongweiguang
     async fn server_channel_open_forwarded_tcpip(
@@ -975,7 +979,7 @@ impl client::Handler for RusshHandler {
 }
 
 impl Drop for RusshHandler {
-    /// 远端异常断线也取消 Agent I/O；显式关闭另由 session owner 等待任务回收。
+    /// Canceling the Agent I/O process in case of a remote abnormal disconnection; explicitly closing the session, with the task waiting for reclaim by the session owner.
     fn drop(&mut self) {
         if let Some(agent) = &self.forward_router.agent {
             agent.cancel();
@@ -983,14 +987,14 @@ impl Drop for RusshHandler {
     }
 }
 
-/// 每个 route hop 记录 endpoint 和认证材料。
+/// Each route hop record contains information about the endpoint and authentication details.
 #[derive(Clone)]
 struct PeerSpec {
     endpoint: HostEndpoint,
     authentication: Option<SshAuthentication>,
 }
 
-/// 同一 peer handshake 共享的转发路由器与清理所有者；保留 Arc 身份以确保关闭仍落到原 owner。
+/// The forwarding routers shared through the same peer handshake are managed by the cleanup owners. The Arc identity is retained to ensure that even after termination, the resources still remain under the control of their original owners.
 ///
 /// @author kongweiguang
 struct PeerConnectionContext {
@@ -999,7 +1003,7 @@ struct PeerConnectionContext {
     reservation: Arc<RusshCleanupReservation>,
 }
 
-/// 按 proxy → jump hosts → target 顺序建立完整认证链；跳板单独应用密钥策略且不能代理本机 Agent。
+/// Follow the sequence of “proxy” → “jump hosts” → “target” to establish a complete authentication chain. The jump server uses a separate key policy, and it cannot act as a proxy for the local Agent.
 ///
 /// @author kongweiguang
 async fn connect_route(
@@ -1111,7 +1115,7 @@ async fn connect_route(
                 .get(index + 1)
                 .cloned()
                 .ok_or_else(|| AppError::infrastructure("SSH route hop is missing"))?;
-            // 跳板 direct-tcpip 的锁等待与 channel 打开共享同一次有界预算，避免排队时无限挂起。
+            // The “jump server” mechanism for direct-tcpip ensures that lock waits and channel opening processes occur within the same bounded budget. This prevents unnecessary delays due to waiting in queues.
             let jump_deadline =
                 tokio::time::Instant::now() + connect_timeout(profile.connect_timeout_ms);
             let handle = tokio::select! {
@@ -1169,8 +1173,9 @@ async fn connect_route(
     Ok(sessions.into_sessions())
 }
 
-/// 完成一个 SSH peer 的加密 handshake；密钥策略由 handler 执行，认证在路由层追加。
-/// 将同一 handshake 的清理资源打包，避免丢失任何回收 owner。
+/// Completed the encrypted handshake for an SSH peer; the key policy is executed by the handler,
+/// and authentication is added at the routing layer. The resources related to the same handshake
+/// are packaged together to avoid any loss of reclaim ownership.
 ///
 /// @author kongweiguang
 async fn connect_peer(
@@ -1199,7 +1204,7 @@ async fn connect_peer(
     };
     let config = russh::client::Config {
         nodelay: true,
-        // `Some(0)` 在 russh 内会退化为 0ms 立即超时断线循环，入口防御性按关闭保活处理。
+        // `Some(0)` will degenerate to 0ms in russh, resulting in an immediate timeout and disconnection loop. The entry-level defensive measures are disabled to handle this situation.
         keepalive_interval: profile
             .keepalive_interval_ms
             .filter(|ms| *ms > 0)
@@ -1265,7 +1270,7 @@ async fn connect_peer(
     Ok(session)
 }
 
-/// 统一创建 handle owner；目标 Agent owner 在握手交接成功后安装，取消握手不会产生转发任务。
+/// Unify the creation of the handle owner. The target agent owner will be installed after the handshake process is successful. Canceling the handshake will not result in any forwarding tasks.
 fn make_peer_session(
     handle: Handle<RusshHandler>,
     endpoint: &HostEndpoint,
@@ -1281,11 +1286,16 @@ fn make_peer_session(
     })
 }
 
-/// 为单次认证步骤统一附加取消与绝对截止时间，防止锁等待或服务器无响应绕过预算。
-/// 为直连与代理 SSH TCP socket 统一开启 TCP_NODELAY 与 OS 级 TCP Keepalive。
+/// For each authentication step, a cancel button and an absolute deadline should be added to
+/// prevent lock delays or server unresponsiveness from bypassing the budget. For direct connections
+/// and proxy SSH TCP sockets, TCP_NODELAY and OS-level TCP Keepalive settings should be enabled
+/// uniformly.
 ///
-/// 即使主机显式关闭 SSH 应用层心跳或经过严苛 NAT/VPN 网关，OS 层保活仍可稳定连接映射
-/// 并在半开故障时更快回收；若少数平台或受限 socket 不支持 keepalive，仅记录调试日志不阻断建连。
+/// Even if the host explicitly disables the SSH application-layer heartbeat or passes through
+/// strict NAT/VPN gateways, the OS-level keepalive mechanism can still maintain stable connections
+/// to the mapped resources. In case of half-open failures, resources can be reclaimed more quickly.
+/// If a few platforms or limited sockets do not support keepalive, only debugging logs will be
+/// recorded, and connection establishment will not be interrupted.
 ///
 /// @author kongweiguang
 pub(super) fn configure_ssh_tcp_socket(stream: &tokio::net::TcpStream) -> io::Result<()> {
@@ -1299,7 +1309,7 @@ pub(super) fn configure_ssh_tcp_socket(stream: &tokio::net::TcpStream) -> io::Re
     Ok(())
 }
 
-/// 使用 Tokio TCP stream 连接最外层 endpoint，超时与用户取消均可中止网络拨号。
+/// Use the Tokio TCP stream to connect to the outermost endpoint. Both timeout and user cancellation can terminate the network dialing process.
 async fn connect_tcp(
     endpoint: &HostEndpoint,
     timeout_ms: u64,
@@ -1320,7 +1330,7 @@ async fn connect_tcp(
     Ok(Box::new(stream))
 }
 
-/// 解析 route 中每个 SSH peer 的身份和认证引用，跳板序号沿用 profile 中的稳定顺序。
+/// Parsed the identity and authentication information for each SSH peer listed in the route. The sequence number of the gateways is determined based on the stable order specified in the profile.
 fn peer_specs(profile: &HostConnectionProfile) -> AppResult<Vec<PeerSpec>> {
     if profile.route.jump_hosts.len() > MAX_JUMP_HOSTS {
         return Err(AppError::invalid("SSH route exceeds the jump-host limit"));
@@ -1340,11 +1350,11 @@ fn peer_specs(profile: &HostConnectionProfile) -> AppResult<Vec<PeerSpec>> {
     });
     for peer in &peers {
         validate_endpoint(&peer.endpoint)?;
-        // 联网前完成整条路由的认证结构校验；Vault 引用解析仍留到主机密钥可信之后。
+        // Before connecting to the network, verify the authentication structure of the entire route. The reference resolution for Vaults should be postponed until the host key is confirmed to be trustworthy.
         match peer.authentication.as_ref() {
             None => return Err(AppError::invalid("SSH peer has no authentication method")),
             Some(SshAuthentication::PrivateKey { path, secret, .. }) => {
-                // 无效路径即使带有 Vault 私钥也属于损坏引用，不能把联网拒绝推迟到读文件阶段。
+                // Even if the path contains the Vault private key, it still constitutes a corrupted reference. As a result, the issue of network connectivity issues cannot be delayed until the file reading stage.
                 if path
                     .as_deref()
                     .is_some_and(|path| !is_valid_private_key_path(path))
@@ -1373,7 +1383,7 @@ mod disconnect_tests;
 #[path = "../../tests/unit/ssh_agent_error.rs"]
 mod agent_error_tests;
 
-// 单元测试需要 RSA 夹具；夹具只有常量，避免把集成测试的 app 适配层编进 lib。
+// Unit testing requires RSA fixtures. The fixtures consist of constants only, so as to avoid incorporating the adaptation layers used in integrated testing into the library.
 #[cfg(test)]
 #[path = "../../tests/support/ssh_test_keys.rs"]
 #[allow(dead_code, reason = "单元测试只需 RSA，其余密钥由集成测试使用")]
@@ -1391,7 +1401,7 @@ mod proxy_reference_tests;
 #[path = "../../tests/unit/ssh_remote_forward.rs"]
 mod remote_forward_tests;
 
-/// 每个 forwarded-tcpip channel 由转发用例逐条接收，并独立管理其流生命周期。
+/// Each forwarded-tcpip channel is received one by one through use cases, and its flow lifecycle is managed independently.
 struct RusshRemoteForwardListener {
     session: Arc<RusshPeerSession>,
     router: Arc<ForwardRouter>,
@@ -1405,7 +1415,7 @@ struct RusshRemoteForwardListener {
 
 #[async_trait]
 impl RemoteForwardListener for RusshRemoteForwardListener {
-    /// 等待下一条已授权端口的 channel 或显式取消，不轮询网络 socket。
+    /// Wait for the next authorized port’s channel or explicitly cancel it. No network sockets will be polled.
     async fn accept(
         &mut self,
         cancel: CancellationToken,
@@ -1422,7 +1432,7 @@ impl RemoteForwardListener for RusshRemoteForwardListener {
         }))
     }
 
-    /// cancel 入队前隔离该端口，仅成功 ACK 释放隔离；失败保留本 listener owner 供显式重试。
+    /// Cancel isolates the port before dequeuing it. Only after a successful ACK will the isolation be released; if it fails, the listener owner will be retained for explicit retrying.
     ///
     /// @author kongweiguang
     async fn close(&mut self) -> AppResult<()> {
@@ -1450,13 +1460,13 @@ impl RemoteForwardListener for RusshRemoteForwardListener {
         }
     }
 
-    /// 返回 server 选择的实际端口，动态请求的零端口已经被替换为分配值。
+    /// Return the actual port selected by the server. The zero-port value used in the dynamic request has been replaced with the allocated value.
     fn bind_endpoint(&self) -> (&str, u16) {
         (&self.bind_host, self.bind_port)
     }
 }
 
-/// 错误只保留固定上下文和 source；不把底层协议文本拼入用户可见详情。
+/// Only the fixed context and source are retained as errors. The underlying protocol text is not included in the details visible to users.
 pub(super) fn russh_error(
     context: &'static str,
     error: impl std::error::Error + Send + Sync + 'static,

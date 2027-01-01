@@ -1,4 +1,4 @@
-//! 将受管目录线程的延迟回复发送回 RDPDR 静态通道。
+//! Send the delayed response from the managed directory thread back to the RDPDR static channel.
 //!
 //! @author kongweiguang
 
@@ -12,7 +12,7 @@ use kerminal_application::{
 
 use super::super::{events::EventHub, rdpdr_worker::BlockingFolderBackend};
 
-/// 将实际确认的目录名投影到元数据，并按原协议顺序编码阻塞线程的回复。
+/// The actual directory names are projected into the metadata, and the threads are numbered according to the original ordering scheme before returning any responses.
 pub(super) fn drain(
     stage: &mut ActiveStage,
     metadata: &mut RdpSessionMetadata,

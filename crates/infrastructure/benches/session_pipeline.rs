@@ -1,12 +1,12 @@
-//! 终端会话运行时吞吐与并发快照延迟基准。
+//! Terminal session runtime throughput and concurrent snapshot latency benchmark.
 //!
-//! 测量两项关键指标：
-//! 1. 突发 PTY 输出（模拟 8 MiB / 50 MiB 编译日志与 ANSI 洪水）经 `SessionManager`
-//!    reader → VT engine → 帧发布槽 的端到端解析吞吐（MiB/s）；
-//! 2. 在突发输出持续灌入的同时，并发调用 `render_snapshot_ui` 读取快照的延迟分位
-//!    （min / p50 / p95 / max），验证无锁 `ArcSwap` 槽位彻底消除 reader/UI 异步锁争用。
+//! Measures two key metrics:
+//! 1. End-to-end parsing throughput (MiB/s) of bursty PTY output (simulating 8 MiB / 50 MiB build logs and ANSI floods) through the `SessionManager`
+//!    reader → VT engine → frame publish slot pipeline;
+//! 2. Latency quantiles (min / p50 / p95 / max) of concurrent `render_snapshot_ui` snapshot reads while bursty output keeps streaming in,
+//!    verifying the lock-free `ArcSwap` slot fully eliminates reader/UI async lock contention.
 //!
-//! 使用 `harness = false` 直接运行，支持 `--release` 与 `--profile dev`：
+//! Run directly with `harness = false`; supports `--release` and `--profile dev`:
 //! `cargo bench -p kerminal-infrastructure --bench session_pipeline`
 //!
 //! @author kongweiguang
@@ -43,7 +43,7 @@ const BURST_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 const CHUNK_BYTES: usize = 32 * 1024;
 const CONCURRENT_SNAPSHOT_SAMPLES: usize = 200;
 
-/// 生成包含换行与 ANSI 颜色转义的真实日志行块，避免纯重复字节失真 VT 状态机开销。
+/// Generate realistic log line chunks containing newlines and ANSI color escapes, so pure repeated bytes do not distort VT state machine cost.
 ///
 /// @author kongweiguang
 fn build_ansi_log_chunk() -> Arc<[u8]> {
@@ -55,7 +55,7 @@ fn build_ansi_log_chunk() -> Arc<[u8]> {
     Arc::from(buf)
 }
 
-/// 内存突发输出 reader；按固定块零等待吐出字节，直到总量耗尽后返回 EOF。
+/// In-memory bursty output reader; emits bytes in fixed chunks with zero delay until the total volume is exhausted, then returns EOF.
 struct BurstAsyncRead {
     chunk: Arc<[u8]>,
     remaining: usize,
@@ -65,7 +65,7 @@ struct BurstAsyncRead {
 }
 
 impl AsyncRead for BurstAsyncRead {
-    /// 以同步 Ready 模式尽可能快地交付突发输出，直接暴露 session reader 与 snapshot 争用。
+    /// Deliver bursty output as fast as possible in synchronous Ready mode, directly exposing contention between the session reader and snapshots.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -87,7 +87,7 @@ impl AsyncRead for BurstAsyncRead {
     }
 }
 
-/// 丢弃所有输入的内存 sink；基准不关心远端回显，只关注读端解析与快照争用。
+/// In-memory sink that discards all input; the benchmark does not care about remote echo, only read-side parsing and snapshot contention.
 struct SinkAsyncWrite;
 
 impl AsyncWrite for SinkAsyncWrite {
@@ -108,7 +108,7 @@ impl AsyncWrite for SinkAsyncWrite {
     }
 }
 
-/// 最小内存 transport 控制器；退出通知在读端 EOF 后立即返回成功。
+/// Minimal in-memory transport controller; the exit notification returns success immediately after read-side EOF.
 struct BenchTransportControl {
     done: Arc<AtomicBool>,
 }
@@ -136,7 +136,7 @@ impl SessionTransportControl for BenchTransportControl {
     }
 }
 
-/// 提供内存突发输出 transport 的基准工厂。
+/// Benchmark factory providing the in-memory bursty output transport.
 struct BurstTransportFactory {
     chunk: Arc<[u8]>,
     total_bytes: usize,
@@ -166,7 +166,7 @@ impl SessionTransportFactory for BurstTransportFactory {
     }
 }
 
-/// 输出排序后样本的 min / p50 / p95 / max 微秒统计。
+/// Print min / p50 / p95 / max microsecond statistics of sorted samples.
 ///
 /// @author kongweiguang
 fn summarize_latencies(mut samples: Vec<Duration>) -> (f64, f64, f64, f64) {
@@ -184,7 +184,7 @@ fn summarize_latencies(mut samples: Vec<Duration>) -> (f64, f64, f64, f64) {
     )
 }
 
-/// 测量单次突发输出吞吐以及输出期间并发 `render_snapshot_ui` 延迟分布。
+/// Measure single-burst output throughput and the latency distribution of concurrent `render_snapshot_ui` calls during output.
 ///
 /// @author kongweiguang
 async fn run_burst_and_concurrent_snapshots(

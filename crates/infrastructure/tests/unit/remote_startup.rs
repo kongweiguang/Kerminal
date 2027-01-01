@@ -1,4 +1,4 @@
-//! SSH shell exec 启动命令的无网络纯逻辑回归。
+//! Network-free pure-logic regression for SSH shell exec startup commands.
 //!
 //! @author kongweiguang
 
@@ -10,7 +10,7 @@ use super::{
     remote_interactive_startup, zsh_startup_scripts,
 };
 
-/// Unknown/Other 继续使用原生 shell request，并且不会凭 cwd 猜测可用语法。
+/// Unknown/Other keep using the native shell request and never guess usable syntax from cwd.
 ///
 /// @author kongweiguang
 #[test]
@@ -28,7 +28,7 @@ fn unknown_shell_falls_back_only_without_cwd() {
     }
 }
 
-/// Bash startup 不把命令写进 PTY，保留真实 login profile 并在 hook 前设置目标 cwd。
+/// Bash startup never writes commands into the PTY, preserves the real login profile, and sets the target cwd before the hook.
 ///
 /// @author kongweiguang
 #[test]
@@ -63,7 +63,7 @@ fn bash_exec_startup_keeps_login_profiles_and_quotes_cwd() {
     assert!(!command.contains("printf '%b'"));
 }
 
-/// Zsh hook/cwd 位于用户 login profile 之后，避免 .zlogin 覆盖指定目标目录。
+/// The Zsh hook/cwd comes after the user login profile, preventing .zlogin from overriding the specified target directory.
 ///
 /// @author kongweiguang
 #[test]
@@ -106,7 +106,7 @@ fn zsh_exec_startup_chains_user_zlogin_before_hook_and_cwd() {
     assert!(cwd < hook);
 }
 
-/// Fish 的官方 init-command 时点在用户配置之后，命令直接走 exec 而不是 PTY 输入。
+/// Fish's official init-command point is after user configuration; commands go through exec directly rather than PTY input.
 ///
 /// @author kongweiguang
 #[test]
@@ -126,7 +126,7 @@ fn fish_exec_startup_runs_init_after_configuration() {
     assert!(command.contains("or exit 125"));
 }
 
-/// PowerShell 以 login 参数启动 child 并保留用户 profile，不传 --NoProfile 或 PTY bootstrap。
+/// PowerShell starts the child with login arguments and preserves the user profile, without --NoProfile or PTY bootstrap.
 ///
 /// @author kongweiguang
 #[test]
@@ -161,7 +161,7 @@ fn powershell_exec_startup_preserves_login_profiles_and_cleanup() {
     assert!(!command.contains("-NoProfile"));
 }
 
-/// 已探测 shell 与已有可信 dialect 冲突时拒绝生成语法不匹配的启动脚本。
+/// When a probed shell conflicts with an existing trusted dialect, generation of syntactically mismatched startup scripts is refused.
 ///
 /// @author kongweiguang
 #[test]
@@ -172,7 +172,7 @@ fn mismatched_known_shell_and_dialect_is_unsupported() {
     );
 }
 
-/// NUL 不可能作为远端文件名数据安全传入 shell，必须在生成 exec 字符串前拒绝。
+/// NUL can never be safely passed into a shell as remote filename data and must be rejected before the exec string is generated.
 ///
 /// @author kongweiguang
 #[test]

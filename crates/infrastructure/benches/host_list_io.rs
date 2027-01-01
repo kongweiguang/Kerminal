@@ -1,13 +1,13 @@
-//! 主机列表读取的可重复文件 I/O 基准。
+//! Repeatable file I/O benchmark for host list reads.
 //!
-//! 侧栏主机导航按串行链读取主机目录：远程、扩展、本地三类列表共享同一配置根，
-//! 并可能在之后继续读取分组和 profile。这里在隔离临时根中按固定规模合成主机文件，
-//! 排除初始化、目录创建和文件写入耗时，只测量仓储与用例层的列表读取。
+//! Sidebar host navigation reads the host directory in a serial chain: remote, extension and local lists share the same config root,
+//! and may keep reading groups and profiles afterwards. Here host files of a fixed size are synthesized in an isolated temporary root,
+//! excluding initialization, directory creation and file write time, so only repository and use-case layer list reads are measured.
 //!
-//! 使用 `harness = false` 直接运行，并以 dev profile 构建，才能和既有 debug
-//! 测试二进制保持同一优化级别；release/bench profile 的数字不能直接与基线比较。
+//! Run directly with `harness = false` and build with the dev profile, so results stay at the same optimization level as existing debug
+//! test binaries; release/bench profile numbers cannot be compared directly with the baseline.
 //!
-//! 运行方式（仅手动）：
+//! How to run (manual only):
 //! `cargo bench -p kerminal-infrastructure --bench host_list_io --profile dev`
 //!
 //! @author kongweiguang
@@ -29,10 +29,10 @@ use kerminal_infrastructure::{
 };
 use tempfile::tempdir;
 
-/// 基准迭代次数；保留预热后样本，避免把首次文件缓存与运行时启动算进结果。
+/// Benchmark iteration count; samples are kept after warmup so first-time file caching and runtime startup are excluded.
 const ITERATIONS: usize = 5;
 
-/// 合成可被正式 validator 接受的 schema v3 SSH 主机，避免基准只测无效文件解析。
+/// Synthesize schema v3 SSH hosts accepted by the production validator, so the benchmark does not only measure invalid-file parsing.
 fn host_source(id: &str, index: usize) -> String {
     format!(
         "schema_version = 3\n\
@@ -49,7 +49,7 @@ fn host_source(id: &str, index: usize) -> String {
     )
 }
 
-/// 直接写入合法主机文档，模拟已有数据目录；预热时只读一次以计入文件系统缓存。
+/// Write valid host documents directly to simulate an existing data directory; warmup reads once so the file system cache is accounted for.
 fn seed_hosts(root: &Path, count: usize) {
     let directory = root.join("hosts");
     fs::create_dir_all(&directory).expect("创建基准主机目录");
@@ -63,12 +63,12 @@ fn seed_hosts(root: &Path, count: usize) {
     }
 }
 
-/// 记录单次操作的墙钟耗时；返回全部样本供报告最小值和中位数。
+/// Record wall-clock time per operation; returns all samples for reporting minimum and median.
 fn timed(samples: &mut Vec<Duration>, started: Instant) {
     samples.push(started.elapsed());
 }
 
-/// 单独计时当前远程主机列表，便于与旧版本同一公开入口的样本比较。
+/// Time the current remote host list alone, so samples can be compared with the same public entry point of older versions.
 async fn measure_remote(
     repository: &HostConfigurationRepository,
     expected: usize,
@@ -84,7 +84,7 @@ async fn measure_remote(
     samples
 }
 
-/// 逐次读取本地主机列表；合成数据全是 SSH，因此正确结果应为空但不允许报错。
+/// Read the local host list on each pass; synthesized data is all SSH, so the correct result is empty but must not error.
 async fn measure_local(
     repository: &HostConfigurationRepository,
     iterations: usize,
@@ -102,7 +102,7 @@ async fn measure_local(
     samples
 }
 
-/// 按侧栏原调用顺序执行当前的三个批量列表入口，以隔离合并扫描本身的收益。
+/// Run the three current bulk list entries in the sidebar's original call order, isolating the gain of merged scanning itself.
 async fn measure_serial_chain(
     service: &HostManagementService,
     expected: usize,
@@ -122,7 +122,7 @@ async fn measure_serial_chain(
     samples
 }
 
-/// 一次目录快照取得侧栏三类主机，衡量新入口相对原串行链的收益。
+/// Fetch all three sidebar host kinds in one directory snapshot, measuring the gain of the new entry over the original serial chain.
 async fn measure_catalog(
     service: &HostManagementService,
     expected: usize,
@@ -140,7 +140,7 @@ async fn measure_catalog(
     samples
 }
 
-/// 以微秒输出原始样本与中位数，报告可直接对照修改前后，不做跨机器归一化。
+/// Print raw samples and medians in microseconds, so reports compare directly before and after changes without cross-machine normalization.
 fn report(scale: usize, label: &str, samples: &[Duration]) {
     let mut micros: Vec<u128> = samples.iter().map(Duration::as_micros).collect();
     micros.sort_unstable();
@@ -152,7 +152,7 @@ fn report(scale: usize, label: &str, samples: &[Duration]) {
     );
 }
 
-/// 单独计时分组读取，验证内存索引同样覆盖 `load_groups`。
+/// Time group reads separately, verifying the in-memory index also covers `load_groups`.
 async fn measure_groups(
     repository: &HostConfigurationRepository,
     iterations: usize,
@@ -167,7 +167,7 @@ async fn measure_groups(
     samples
 }
 
-/// 单独计时 profile 列表读取，验证内存索引覆盖 `list_profiles`。
+/// Time profile list reads separately, verifying the in-memory index covers `list_profiles`.
 async fn measure_profiles(store: &ConfigurationStore, iterations: usize) -> Vec<Duration> {
     let mut samples = Vec::with_capacity(iterations);
     for _ in 0..iterations {
@@ -179,7 +179,7 @@ async fn measure_profiles(store: &ConfigurationStore, iterations: usize) -> Vec<
     samples
 }
 
-/// 单独计时设置读取，验证内存索引覆盖 `load_settings`。
+/// Time settings reads separately, verifying the in-memory index covers `load_settings`.
 async fn measure_settings(store: &ConfigurationStore, iterations: usize) -> Vec<Duration> {
     let mut samples = Vec::with_capacity(iterations);
     for _ in 0..iterations {
@@ -191,10 +191,10 @@ async fn measure_settings(store: &ConfigurationStore, iterations: usize) -> Vec<
     samples
 }
 
-/// 覆盖 10/100/500/5,000 台主机的冷扫盘与热内存索引（含 watcher 活跃模式）对照基准。
+/// Comparison benchmark of cold directory scans vs hot in-memory index (including watcher-active mode) for 10/100/500/5,000 hosts.
 ///
-/// 保留断言是为了避免基准在错误结果上给出漂亮数字；任何列表分类或条数异常都会
-/// 直接终止运行，不会静默产出不可比较的样本。
+/// Assertions are kept so the benchmark never reports pretty numbers on wrong results; any list classification or count anomaly
+/// terminates the run instead of silently producing incomparable samples.
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() {
     for scale in [10usize, 100, 500, 5_000] {
@@ -205,7 +205,7 @@ async fn main() {
         let repository = HostConfigurationRepository::new(store.clone());
         let service = HostManagementService::new(Arc::new(repository.clone()));
 
-        // 冷启动首次目录扫盘 + 单轮解码耗时，作为索引热路径的对照基准。
+        // Cold-start first directory scan plus single-round decode time, as the comparison baseline for the index hot path.
         let cold_started = Instant::now();
         let cold_catalog = service.list_catalog().await.expect("冷启动读取主机目录");
         assert_eq!(
@@ -215,7 +215,7 @@ async fn main() {
         );
         report(scale, "cold_catalog", &[cold_started.elapsed()]);
 
-        // 预热其余槽位。
+        // Warm up the remaining slots.
         let _ = repository.load_groups().await.expect("预热分组");
         let _ = store.list_profiles().await.expect("预热 profile");
         let _ = store.load_settings().await.expect("预热设置");

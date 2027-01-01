@@ -1,4 +1,4 @@
-//! Agent workspace journal 恢复测试；临时目录隔离且不接触用户配置根。
+//! Agent workspace journal has been restored and tested. Temporary directories are isolated from the user configuration root directory.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use super::*;
 struct TestRoot(PathBuf);
 
 impl TestRoot {
-    /// 使用唯一临时路径承载故障恢复样本，避免测试共享或删除用户数据。
+    /// Use a unique temporary path to store fault recovery samples, avoiding the need to share test results or delete user data.
     fn new() -> Self {
         let timestamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -36,13 +36,13 @@ impl TestRoot {
 }
 
 impl Drop for TestRoot {
-    /// 仅删除本测试通过随机名创建的临时根目录。
+    /// Only the temporary root directory created during this test, which was assigned a random name, will be deleted.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 新 session 显式保存权限兼容字段；旧 session 缺字段时从 CLI argv 恢复相同模式。
+/// The new sessions now have explicit fields for storing permissions. In the case of old sessions where such fields are missing, the same format can be restored from the CLI argv parameter.
 ///
 /// @author kongweiguang
 #[test]
@@ -82,7 +82,7 @@ fn permission_mode_round_trips_and_legacy_files_infer_from_launch_args() {
     );
 }
 
-/// 建立 store 与 session 目录并返回 canonical 根，journal 路径仍由实现固定生成。
+/// Create store and session directories, and return to the canonical root. The journal path will still be generated dynamically by the implementation.
 async fn prepare_store() -> (
     TestRoot,
     AgentSessionStore,
@@ -101,7 +101,7 @@ async fn prepare_store() -> (
     (root, store, id, canonical_root, session_root)
 }
 
-/// 向已创建的隔离目录写入合法 session，为列表分类测试提供真实领域校验输入。
+/// Write legitimate session data to the created isolated directory, providing realistic domain-specific input for testing purposes.
 ///
 /// @author kongweiguang
 fn write_valid_session(
@@ -134,7 +134,7 @@ fn write_valid_session(
     (session, revision)
 }
 
-/// 生成固定 kind 对应的同目录兄弟 staging，并将正文和目录项同步后再建 journal。
+/// Create a sub-directory called "staging" for files of fixed types. After synchronizing the text and directory entries, then create the journal file again.
 fn staged_entry(
     session_root: &std::path::Path,
     kind: AgentWorkspaceDocumentKind,
@@ -161,7 +161,7 @@ fn staged_entry(
     (entry, target, stage)
 }
 
-/// 保存两个首建目标及 context 暂存，使注入故障覆盖真实目录结构和 CAS 基线。
+/// Save both initial build targets and the context state. This ensures that any failures encountered during testing cover the entire directory structure as well as the CAS baseline.
 ///
 /// @author kongweiguang
 fn stage_first_creation(session_root: &Path, id: &AgentSessionId) -> WorkspaceTransactionJournal {
@@ -186,7 +186,7 @@ fn stage_first_creation(session_root: &Path, id: &AgentSessionId) -> WorkspaceTr
     journal
 }
 
-/// 模拟 1175 留下 Prepared 暂存的两种发布前状态，验证回收与应用层回滚均幂等。
+/// Simulate the situation where 1175 leaves two pre-release states: Prepared and Reclaimed. Verify that both reclaiming and application-level rollback are idempotent.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -226,7 +226,7 @@ async fn first_creation_unknown_journal_replacement_releases_uncommitted_reserva
     }
 }
 
-/// 原子替换实际完成时，即使返回未知也必须留下 Prepared 供正常回读前滚。
+/// When the atomic replacement is actually completed, even if an unknown result is returned, it is necessary to keep the Prepared state until a normal read-back or roll-back can be performed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -260,7 +260,7 @@ async fn first_creation_unknown_after_publication_retains_prepared_journal() {
     );
 }
 
-/// 进程在 Prepared 暂存生成前终止时，活 Preparing 应足以恢复列表可用性。
+/// When the process terminates before it has been prepared, the “Preparing” phase should be sufficient to restore the availability of the list.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -278,7 +278,7 @@ async fn list_recovers_first_creation_interrupted_during_preparing() {
     assert_eq!(fs::read_dir(root.join("temp")).unwrap().count(), 0);
 }
 
-/// 重现旧列表清理 Preparing 后留下孤立暂存的现场，并确认真实损坏和外部数据仍可见。
+/// After the old list is cleared, any remaining isolated instances of the problem site need to be identified. It’s also necessary to ensure that any truly damaged components and external data are still visible.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -327,7 +327,7 @@ async fn list_reclaims_only_proven_unpublished_creation() {
     }
 }
 
-/// 合法会话混入无元数据、无 journal 的空目录时，空目录不能拖垮整个列表。
+/// When a legitimate session is mixed with an empty directory without metadata or a journal, the empty directory cannot overwhelm the entire list.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -353,7 +353,7 @@ async fn list_skips_empty_directory_and_preserves_valid_sessions() {
     );
 }
 
-/// 坏 session.toml 只隔离当前会话，合法会话仍完整返回且坏文件不被改写。
+/// A corrupted session.toml only isolates the current session. Valid sessions are still returned intact, and the corrupted file is not overwritten.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -381,7 +381,7 @@ async fn list_skips_corrupt_metadata_and_preserves_valid_sessions() {
     );
 }
 
-/// session.toml 存在不能掩盖事务阶段错误；列表和单会话读写删都必须保留保护边界。
+/// The session.toml file exists, but it cannot cover up errors during the transaction phase. Both list operations and read/write/delete operations for a single session must be protected with proper boundaries.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -489,7 +489,7 @@ async fn protected_transaction_errors_are_not_classified_as_metadata_corruption(
     }
 }
 
-/// 进程在一次提交后退出时，下一次读取按 journal 前滚其余文件并清除恢复材料。
+/// When a process exits after a submission, the next read operation will involve rolling back the remaining files based on the journal file, and clearing any recovery materials associated with that process.
 #[tokio::test]
 async fn prepared_journal_rolls_forward_partial_commit() {
     let (_root, _store, id, canonical_root, session_root) = prepare_store().await;
@@ -533,7 +533,7 @@ async fn prepared_journal_rolls_forward_partial_commit() {
     assert!(!session_root.join(JOURNAL_FILE).exists());
 }
 
-/// 每个 Prepared entry 遇到第三种目标 hash 都必须停下，并保留未完成事务与外部正文。
+/// Every “Prepared Entry” that encounters the third target hash must be stopped, and any unfinished transactions along with their associated external data should be retained.
 #[tokio::test]
 async fn third_hash_conflict_preserves_recovery_material() {
     for conflict_index in 0..2 {
@@ -562,7 +562,7 @@ async fn third_hash_conflict_preserves_recovery_material() {
         let journal_path = session_root.join(JOURNAL_FILE);
         let journal_bytes = fs::read(&journal_path).expect("journal bytes are readable");
 
-        // 第二项冲突时，第一项代表已提交且 staging 已被 rename 移走的前缀。
+        // During the second conflict, the first item refers to the prefixes that have been submitted, but whose names have been renamed and removed from the staging area.
         if conflict_index == 1 {
             commit_staged_file(&first_stage, &first_target, CommitMode::ReplaceExisting)
                 .expect("first document simulates the committed prefix");
@@ -621,7 +621,7 @@ async fn third_hash_conflict_preserves_recovery_material() {
     }
 }
 
-/// 崩溃发生在 Prepared 前时仅清理由 journal 登记的 staging，目标文档保持原样。
+/// The crash occurs before the Prepared phase, resulting in only the staging files registered in the journal being cleared. The target documents remain unchanged.
 #[tokio::test]
 async fn preparing_journal_removes_only_its_partial_staging() {
     let (_root, _store, id, canonical_root, session_root) = prepare_store().await;
@@ -652,7 +652,7 @@ async fn preparing_journal_removes_only_its_partial_staging() {
     assert!(!session_root.join(JOURNAL_FILE).exists());
 }
 
-/// Windows 用真实写句柄恢复已提交目标，随后确认普通读写都能继续推进事务。
+/// Windows uses real handles to restore committed targets, and then confirms that normal read and write operations can continue to progress the transaction.
 #[cfg(windows)]
 #[tokio::test]
 async fn committed_target_with_leftover_journal_recovers_for_next_read_and_write() {
@@ -702,7 +702,7 @@ async fn committed_target_with_leftover_journal_recovers_for_next_read_and_write
     assert!(!session_root.join(JOURNAL_FILE).exists());
 }
 
-/// 写权限暂不可得时继续报告未知并保留 journal，释放占用后同一事务可重试恢复。
+/// When writing permissions are not available, continue to report the issue as unknown and retain the journal record. Once the resource is released, the same transaction can be retried to restore the situation.
 #[cfg(windows)]
 #[tokio::test]
 async fn committed_target_flush_failure_retains_journal_for_retry() {
@@ -762,7 +762,7 @@ async fn committed_target_flush_failure_retains_journal_for_retry() {
     assert_eq!(fs::read(&target).expect("committed target remains"), after);
 }
 
-/// Windows 目标文档为只读时保留提交证据与原权限，解除限制后可恢复同一事务。
+/// When the Windows target document is in read-only mode, it still retains all historical evidence and original permissions. After the restrictions are lifted, the same transaction can be resumed.
 #[cfg(windows)]
 #[tokio::test]
 async fn committed_readonly_target_retains_journal_and_permissions_for_retry() {
@@ -819,7 +819,7 @@ async fn committed_readonly_target_retains_journal_and_permissions_for_retry() {
     assert_eq!(fs::read(&target).expect("committed target remains"), after);
 }
 
-/// 恢复真实的 Prepared checkpoint journal 时核验 after hashes，并让最后的 Committed marker 一起前滚。
+/// When restoring the actual Prepared Checkpoint Journal, it is necessary to verify the data using hashes. Additionally, the final Committed marker should be rolled forward accordingly.
 ///
 /// @author kongweiguang
 #[test]
@@ -915,7 +915,7 @@ fn resume_checkpoint_journal_recovers_intended_files_and_committed_marker() {
     assert!(!session_root.join(JOURNAL_FILE).exists());
 }
 
-/// 缺少新增 attemptId 字段的旧 journal 必须继续反序列化为普通 workspace transaction。
+/// Old journals that lack the newly added attemptId field must still be deserialized into ordinary workspace transactions.
 ///
 /// @author kongweiguang
 #[test]
@@ -932,7 +932,7 @@ fn legacy_journal_without_resume_attempt_id_remains_compatible() {
     assert_eq!(journal.resume_attempt_id, None);
 }
 
-/// 带 attempt 的新 journal 必须严格使用 Session、Provider、Committed checkpoint 的顺序。
+/// For new journals that include the “attempt” field, it is essential to follow the order of Session, Provider, and Committed Checkpoint strictly.
 ///
 /// @author kongweiguang
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! SFTP 文件浏览、编辑并发和目录 merge 的真实协议场景。
+//! Real-protocol scenarios for SFTP file browsing, concurrent editing, and directory merge.
 //!
 //! @author kongweiguang
 
@@ -23,7 +23,7 @@ use super::{
     write_remote_text,
 };
 use kerminal_domain::files::{ConflictPolicy, TransferKind, TransferStatus};
-/// 通过实际 SFTP transfer 校验零字节、Unicode 名称、二进制读取及原子覆盖。
+/// Verifies zero-byte files, Unicode names, binary reads, and atomic overwrite through real SFTP transfers.
 ///
 /// @author kongweiguang
 pub(super) async fn exercise_empty_binary_and_atomic_overwrite(
@@ -185,7 +185,7 @@ pub(super) async fn exercise_empty_binary_and_atomic_overwrite(
     Ok(())
 }
 
-/// 真实服务器上的反斜杠名称须能写入、浏览及递归复制，普通兄弟项不能被它阻断。
+/// Backslash names on a real server must be writable, browsable, and recursively copyable without blocking ordinary siblings.
 ///
 /// @author kongweiguang
 async fn exercise_posix_backslash_names(fixture: &SftpAcceptanceFixture) -> AcceptanceResult {
@@ -238,7 +238,7 @@ async fn exercise_posix_backslash_names(fixture: &SftpAcceptanceFixture) -> Acce
     Ok(())
 }
 
-/// 每个主机策略在准入时冻结；无论断言或网络步骤如何失败，返回前都显式还原内存配置。
+/// Each host policy is frozen on admission; regardless of assertion or network failures, in-memory config is explicitly restored before returning.
 ///
 /// @author kongweiguang
 pub(super) async fn exercise_mtime_and_remote_source_symlink_policy(
@@ -257,7 +257,7 @@ pub(super) async fn exercise_mtime_and_remote_source_symlink_policy(
     }
 }
 
-/// 将依赖本机链接权限的断言隔离到独立测试入口；仅测试 crate 可见，失败仍还原两台 fixture 的策略。
+/// Isolates assertions that depend on local link privileges into a separate test entry, visible only to the test crate; failures still restore both fixtures' policies.
 ///
 /// @author kongweiguang
 pub(crate) async fn exercise_local_source_symlink_policy(
@@ -276,7 +276,7 @@ pub(crate) async fn exercise_local_source_symlink_policy(
     }
 }
 
-/// 两台 fixture 主机都恢复默认值；即使第一份写入失败，仍尝试释放第二份临时策略。
+/// Both fixture hosts are restored to defaults; even if the first write fails, the second temporary policy is still released.
 ///
 /// @author kongweiguang
 async fn restore_default_sftp_options(fixture: &SftpAcceptanceFixture) -> AcceptanceResult {
@@ -298,7 +298,7 @@ async fn restore_default_sftp_options(fixture: &SftpAcceptanceFixture) -> Accept
     }
 }
 
-/// 通过真实队列验证秒级 mtime 策略、远端源链接策略与目录根链接 containment；夹具阶段便于定位协议失败。
+/// Validates second-granularity mtime policy, remote source-link policy, and directory root-link containment through the real queue; fixture stages help localize protocol failures.
 ///
 /// @author kongweiguang
 async fn exercise_mtime_and_remote_source_symlink_policy_inner(
@@ -568,7 +568,7 @@ async fn exercise_mtime_and_remote_source_symlink_policy_inner(
     Ok(())
 }
 
-/// 用真实远端目录根链接覆盖 canonical source 与目标子树相交场景，并核对拒绝前后没有 staging 或目标写入。
+/// Uses a real remote directory root link to cover canonical source/target subtree intersection, verifying no staging or target writes before or after rejection.
 ///
 /// @author kongweiguang
 async fn exercise_remote_directory_root_link_cannot_copy_into_source(
@@ -685,7 +685,7 @@ async fn exercise_remote_directory_root_link_cannot_copy_into_source(
     )
 }
 
-/// 只测本机作为源端时的符号链接策略；真实权限错误会失败并由外层 fixture 清理，不改成跳过。
+/// Tests symlink policy only when the local host is the source; real permission errors fail and are cleaned up by the outer fixture rather than skipped.
 ///
 /// @author kongweiguang
 async fn exercise_local_source_symlink_policy_inner(
@@ -786,7 +786,7 @@ async fn exercise_local_source_symlink_policy_inner(
     .await
 }
 
-/// 从真实远端目录 stat 结果读取单个 fixture 文件，缺少条目时不伪造时间证据。
+/// Reads a single fixture file from real remote directory stat results, never fabricating timestamp evidence when an entry is missing.
 ///
 /// @author kongweiguang
 async fn remote_file_entry(
@@ -806,7 +806,7 @@ async fn remote_file_entry(
     }
 }
 
-/// 解析 SFTP FileEntry 中由服务端 stat 返回的纳秒表示；缺失时间不能算作策略通过。
+/// Parses the nanosecond representation returned by server stat in SFTP FileEntry; missing timestamps must not count as a policy pass.
 ///
 /// @author kongweiguang
 fn remote_mtime_seconds(entry: &FileEntry) -> AcceptanceResult<u64> {
@@ -818,7 +818,7 @@ fn remote_mtime_seconds(entry: &FileEntry) -> AcceptanceResult<u64> {
     Ok(nanoseconds / 1_000_000_000)
 }
 
-/// 失败传输必须零提交且不新增目标目录项，防止错误回执掩盖远端 staging/最终写入。
+/// Failed transfers must commit nothing and add no target directory entries, preventing erroneous receipts from hiding remote staging or final writes.
 ///
 /// @author kongweiguang
 async fn require_rejected_source_without_remote_write(
@@ -888,7 +888,7 @@ async fn require_rejected_source_without_remote_write(
     )
 }
 
-/// 远端源链接拒绝时核对提交回执、精确本机目标和整个夹具目录，避免遗漏本机 staging 残留。
+/// On remote source-link rejection, checks the commit receipt, exact local target, and entire fixture directory, avoiding missed local staging leftovers.
 ///
 /// @author kongweiguang
 async fn require_rejected_remote_source_without_local_write(
@@ -943,7 +943,7 @@ async fn require_rejected_remote_source_without_local_write(
     )
 }
 
-/// 按平台创建真实本机文件链接；权限不足直接使验收失败，不跳过策略覆盖。
+/// Creates real local file links per platform; insufficient privileges fail acceptance instead of skipping policy coverage.
 ///
 /// @author kongweiguang
 fn create_file_symlink(target: &Path, link: &Path) -> io::Result<()> {
@@ -965,7 +965,7 @@ fn create_file_symlink(target: &Path, link: &Path) -> io::Result<()> {
     }
 }
 
-/// 覆盖已有目录中的同名文件，同时确认 merge 保留权限、目标端独有项且不泄漏内部 marker。
+/// Overwrites same-named files in an existing directory, confirming merge preserves permissions and target-only entries and leaks no internal markers.
 ///
 /// @author kongweiguang
 pub(super) async fn exercise_directory_merge(fixture: &SftpAcceptanceFixture) -> AcceptanceResult {
@@ -1127,7 +1127,7 @@ pub(super) async fn exercise_directory_merge(fixture: &SftpAcceptanceFixture) ->
     Ok(())
 }
 
-/// 打开真实远端文档后制造 revision 变化，确认编辑保存拒绝覆盖并保留外部内容。
+/// Opens a real remote document, introduces a revision change, and confirms saving refuses to overwrite while preserving external content.
 pub(super) async fn exercise_editor_revision_conflict(
     fixture: &SftpAcceptanceFixture,
 ) -> AcceptanceResult {

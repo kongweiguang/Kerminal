@@ -1,4 +1,4 @@
-//! SFTP 传输错误分类、清理状态包装、端点元数据映射与通用异步取消辅助。
+//! SFTP transmission error classification, cleanup status packaging, endpoint metadata mapping, and general asynchronous cancellation support.
 //!
 //! @author kongweiguang
 
@@ -22,7 +22,7 @@ use super::{
 };
 use crate::storage::AtomicCommitError;
 
-/// 与阻塞 I/O 竞速并优先观察取消；返回 None 表示底层操作 future 已被立即丢弃。
+/// Compare with blocking I/O performance and prioritize observing cancellations; returning None indicates that the underlying operation’s future has been immediately discarded.
 ///
 /// @author kongweiguang
 pub(super) async fn await_unless_cancelled<T>(
@@ -36,7 +36,7 @@ pub(super) async fn await_unless_cancelled<T>(
     }
 }
 
-/// 仅当关闭失败的 endpoint 仍持有远端 route 时，才生成真实可重试的 cleanup owner。
+/// A truly retryable cleanup operation is only initiated when the failed endpoint still holds the remote route.
 pub(super) fn pending_cleanup_for_sessions(
     sessions: &[&EndpointSession],
 ) -> Option<TransferCleanupState> {
@@ -53,7 +53,7 @@ pub(super) fn pending_cleanup_for_sessions(
     })
 }
 
-/// 仅保留可信断点或提交未知关联的 partial，普通失败仍由 owner 安全清理。
+/// Only valid breakpoints will be retained. Any incomplete or unknown data entries will be ignored. Normal failures will still be handled by the owner for safe cleanup.
 pub(super) fn preserve_staging_for_outcome(
     staging: &StagingCleanupTracker,
     outcome: &Result<TransferExecutionResult, TransferExecutionError>,
@@ -81,7 +81,7 @@ pub(super) fn preserve_staging_for_outcome(
     }
 }
 
-/// 保留原失败的脱敏原因和恢复策略；取消未完成清理时保留 owner 与原可信断点。
+/// Retain the original reasons for failure and recovery strategies; cancel the retention of the owner and original trusted breakpoints when cleanup is not completed.
 ///
 /// @author kongweiguang
 pub(super) fn with_pending_cleanup(
@@ -117,7 +117,7 @@ pub(super) fn with_pending_cleanup(
     TransferExecutionError::Failed(failure)
 }
 
-/// 对文件冲突采用稳定可移植分类，网络故障有可信断点时可重试，提交未知永不可重试。
+/// File conflicts are handled using a stable and portable classification system. When network failures occur and reliable breakpoints can be established, the operation can be retried. However, when unknown issues arise, no retries are allowed.
 pub(super) fn transfer_error(
     error: AppError,
     checkpoint: Option<TransferCheckpoint>,
@@ -156,7 +156,7 @@ pub(super) fn transfer_error(
     )
 }
 
-/// 把本机原子 helper 的提交回执分类保留下来，sync-after-rename 失败必须成为 CommitUnknown。
+/// Keep the categories of commit receipts for the local atomic helper objects. If the sync-after-rename operation fails, the result should be marked as “CommitUnknown”.
 pub(super) fn map_atomic_commit(error: AtomicCommitError) -> CommitFailure {
     match error {
         AtomicCommitError::NotCommitted(error) => CommitFailure::Known(map_io_error(error)),
@@ -166,7 +166,7 @@ pub(super) fn map_atomic_commit(error: AtomicCommitError) -> CommitFailure {
     }
 }
 
-/// 远端目录 rename 返回明确 SFTP status 才能判定未提交；transport 断开意味着结果未知。
+/// The remote directory rename operation can only be considered successful if the SFTP status is confirmed to be “uncommitted”. If the connection is interrupted, the outcome remains unknown.
 pub(super) fn map_directory_rename_error(error: SftpError) -> CommitFailure {
     match error {
         SftpError::Status(status) => CommitFailure::Known(crate::files::sftp::map_sftp_error(
@@ -179,7 +179,7 @@ pub(super) fn map_directory_rename_error(error: SftpError) -> CommitFailure {
     }
 }
 
-/// commitUnknown 禁止 retry 并丢弃 checkpoint；调用方保留 staging 供人工回读目标时核查。
+/// CommitUnknown disables retry and discards the checkpoint; the caller retains the staging for manual read-back of the target.
 pub(super) fn unknown_commit(
     error: AppError,
     actual_destination: Option<FileEndpoint>,
@@ -199,7 +199,7 @@ pub(super) fn unknown_commit(
     TransferExecutionError::Failed(failure)
 }
 
-/// 取消只保留上次已发布且前缀已确认的 checkpoint，队列释放 worker 后才允许恢复。
+/// Cancel will only retain the checkpoint that was previously published and whose prefix has been confirmed. The queue will release the worker before allowing restoration.
 pub(super) fn cancelled(
     checkpoint: Option<TransferCheckpoint>,
     actual_destination: Option<FileEndpoint>,
@@ -210,7 +210,7 @@ pub(super) fn cancelled(
     }
 }
 
-/// 按来源目标类型返回领域文件条目类型。
+/// Returns domain file entry types based on the source and target type.
 pub(super) fn local_kind(metadata: &std::fs::Metadata) -> FileEntryKind {
     let kind = metadata.file_type();
     if kind.is_symlink() {
@@ -224,7 +224,7 @@ pub(super) fn local_kind(metadata: &std::fs::Metadata) -> FileEntryKind {
     }
 }
 
-/// 将 SFTP entry 类型映射到统一传输安全判断。
+/// Map the SFTP entry type to a unified security mechanism for transmission.
 pub(super) fn remote_kind(kind: FileType) -> FileEntryKind {
     match kind {
         FileType::File => FileEntryKind::File,
@@ -234,7 +234,7 @@ pub(super) fn remote_kind(kind: FileType) -> FileEntryKind {
     }
 }
 
-/// Unix 保留源 mode；Windows 映射为保守可移植权限，目录始终保有 traversal 位。
+/// Unix preserves the original mode of the directory; Windows, on the other hand, uses conservative portable permissions, ensuring that directories always retain their traversal capabilities.
 ///
 /// @author kongweiguang
 pub(super) fn local_permissions(metadata: &std::fs::Metadata) -> Option<u32> {
@@ -256,7 +256,7 @@ pub(super) fn local_permissions(metadata: &std::fs::Metadata) -> Option<u32> {
     }
 }
 
-/// 将操作系统 I/O 错误转换成脱敏的应用错误，路径仍保留在内部 source 链。
+/// The operating system I/O errors are converted into masked application errors. The paths remain intact within the internal source chain.
 pub(super) fn map_io_error(error: io::Error) -> AppError {
     match error.kind() {
         io::ErrorKind::NotFound => AppError::not_found("本机文件或目录不存在"),
@@ -266,7 +266,7 @@ pub(super) fn map_io_error(error: io::Error) -> AppError {
     }
 }
 
-/// 流的错误归属由实际端点决定，避免上传和下载将远端故障误报为本机故障。
+/// The determination of which endpoint is responsible for any errors is based on the actual endpoint involved. This helps prevent false reports of failures occurring at remote endpoints being misattributed to local devices.
 ///
 /// @author kongweiguang
 pub(super) fn map_endpoint_io_error(endpoint: &FileEndpoint, error: io::Error) -> AppError {
@@ -279,14 +279,14 @@ pub(super) fn map_endpoint_io_error(endpoint: &FileEndpoint, error: io::Error) -
     }
 }
 
-/// SFTP 流接口可能已丢失协议状态码；保留错误链并只公开不含远端内容的固定文案。
+/// The SFTP stream interface may have lost the protocol status code. Please retain any error messages and only display fixed-text messages that do not contain any remote-related information.
 ///
 /// @author kongweiguang
 pub(super) fn map_remote_stream_error(error: io::Error) -> AppError {
     AppError::infrastructure_with_source("远端 SFTP 数据流失败", error)
 }
 
-/// SHA-256 仅保存十六进制摘要到可信 checkpoint，不暴露文件内容。
+/// SHA-256 only stores the hexadecimal digest in a trusted checkpoint, without revealing the actual content of the file.
 pub(super) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()

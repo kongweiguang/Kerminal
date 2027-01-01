@@ -1,4 +1,4 @@
-//! 只读 OpenSSH 配置预览与经主机管理事务提交的导入。
+//! The OpenSSH configurations can be previewed before being imported, or they can be submitted through host management processes.
 //!
 //! @author kongweiguang
 
@@ -37,7 +37,7 @@ const MAX_HOST_PATTERNS: usize = 4_096;
 const MAX_TOTAL_BYTES: usize = 16 * 1024 * 1024;
 const MAX_JUMPS: usize = 8;
 
-/// 保留现有应用层 DTO 的兼容性，同时在基础设施明确携带主机密钥策略与心跳间隔。
+/// Maintains the compatibility of existing application-layer DTOs. At the same time, the infrastructure clearly indicates the host key policy and heartbeat interval requirements.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshConfigImportCandidate {
     pub entry: SshConfigImportEntry,
@@ -45,14 +45,14 @@ pub struct SshConfigImportCandidate {
     pub keepalive_interval_ms: Option<u64>,
 }
 
-/// 带策略的冲突仍保留原候选，调用方不能因冲突处理而丢失严格策略。
+/// Conflicts involving policies still retain their original candidates. The caller cannot lose access to strict policies due to conflict resolution efforts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SshConfigImportPolicyConflict {
     pub candidate: SshConfigImportCandidate,
     pub reason: String,
 }
 
-/// 新接口将策略随候选一起返回；旧接口无法表达 Strict 时必须显式跳过。
+/// The new API will return the policies along with the candidates. In contrast, the old API cannot handle cases where “Strict” mode must be explicitly skipped.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct SshConfigImportPolicyPreview {
     pub candidates: Vec<SshConfigImportCandidate>,
@@ -60,12 +60,12 @@ pub struct SshConfigImportPolicyPreview {
     pub skipped: Vec<SshConfigImportSkipped>,
 }
 
-/// 无状态适配器不持有用户目录或私钥；每次预览都读取调用方指定的配置快照。
+/// The stateless adapter does not hold any user directories or private keys. Each preview operation reads the configuration snapshot specified by the caller.
 pub struct FileSshConfigImportService;
 
 #[async_trait]
 impl SshConfigImportService for FileSshConfigImportService {
-    /// 文件 I/O 移到 blocking worker，避免调用方执行器被磁盘读取阻塞。
+    /// File I/O operations are now handled by the blocking worker, preventing the calling executor from being blocked by disk read operations.
     async fn preview(
         &self,
         path: Option<&Path>,
@@ -74,7 +74,7 @@ impl SshConfigImportService for FileSshConfigImportService {
         preview_ssh_config_import(path, existing_hosts).await
     }
 
-    /// 所有持久化仍通过应用层主机管理用例与 revision 门禁。
+    /// All persistence is still managed through the application layer host management use case and revision gate.
     async fn import(
         &self,
         entries: Vec<SshConfigImportEntry>,
@@ -85,7 +85,7 @@ impl SshConfigImportService for FileSshConfigImportService {
     }
 }
 
-/// None 使用 ~/.ssh/config；相对 Include 始终以 ~/.ssh 为根，与 OpenSSH 用户配置一致。
+/// None. Uses the ~/.ssh/config file. Compared to the Include method, this approach always treats the ~/.ssh directory as the root directory, which is consistent with the OpenSSH user configuration settings.
 pub async fn preview_ssh_config_import(
     path: Option<&Path>,
     existing_hosts: &[ManagedHost],
@@ -97,7 +97,7 @@ pub async fn preview_ssh_config_import(
     Ok(legacy_preview(preview))
 }
 
-/// 显式限定 Include 根目录并返回策略；入口配置本身可由调用方单独指定。
+/// It explicitly specifies that the include root directory should be returned as part of the policy. The entry configuration can be independently specified by the caller.
 pub async fn preview_ssh_config_import_with_root(
     path: Option<&Path>,
     include_root: &Path,
@@ -113,7 +113,7 @@ pub async fn preview_ssh_config_import_with_root(
         .map_err(|error| AppError::infrastructure_with_source("SSH 配置解析任务失败", error))?
 }
 
-/// 兼容 DTO 没有策略字段，因此严格候选必须跳过，不能作为 AutoTrust 返回。
+/// Since the DTO does not have a policy field, such candidates must be skipped. They cannot be returned through AutoTrust.
 fn legacy_preview(preview: SshConfigImportPolicyPreview) -> SshConfigImportPreview {
     let mut result = SshConfigImportPreview {
         skipped: preview.skipped,
@@ -145,7 +145,7 @@ fn legacy_preview(preview: SshConfigImportPolicyPreview) -> SshConfigImportPrevi
     result
 }
 
-/// 指定隔离根目录的兼容预览供旧调用方使用，严格策略仍会显式跳过。
+/// Specify a compatible preview for the root directory that is isolated, for use by older callers. However, strict policies will still be applied and the isolated directory will be skipped.
 pub async fn preview_ssh_config_import_in_root(
     path: Option<&Path>,
     include_root: &Path,
@@ -156,9 +156,9 @@ pub async fn preview_ssh_config_import_in_root(
     ))
 }
 
-/// 导入前逐项回读目录并分配稳定 ID；结果未知立即停止，避免盲目重复写入。
+/// Read-back the directory item by item before importing, and assign stable IDs to them. If the result is unknown, stop immediately to avoid blind re-writing.
 ///
-/// 完整保留预览阶段解析出的 `keepalive_interval_ms`（含 `ServerAliveInterval 0` 对应的 `None`）。
+/// The `keepalive_interval_ms` identified during the preview phase is retained intact, including the corresponding `None` for `ServerAliveInterval 0`.
 ///
 /// @author kongweiguang
 pub async fn import_ssh_config_entries(
@@ -180,7 +180,7 @@ pub async fn import_ssh_config_entries(
     import_ssh_config_entries_with_policy(entries, hosts, group_id).await
 }
 
-/// 带策略的入口一次提交全部主机字段，严格策略与候选绑定并通过原主机服务写入。
+/// The policy-based entry mechanism allows all host fields to be submitted at once. Strict policies are applied to candidate entries, and they are written back to the original host services after validation.
 pub async fn import_ssh_config_entries_with_policy(
     entries: Vec<SshConfigImportCandidate>,
     hosts: &HostManagementService,
@@ -264,7 +264,7 @@ pub async fn import_ssh_config_entries_with_policy(
     Ok(report)
 }
 
-/// 导入入口也校验调用方提交的条目，避免跳过预览或编辑后保存不可连接的路由。
+/// The import process also verifies the entries submitted by the caller, ensuring that no routes that cannot be connected after editing or previewing are saved.
 fn validate_import_entry(entry: &SshConfigImportEntry) -> AppResult<()> {
     if entry.name.trim().is_empty()
         || entry.name.chars().count() > 128
@@ -300,7 +300,7 @@ fn validate_import_entry(entry: &SshConfigImportEntry) -> AppResult<()> {
     Ok(())
 }
 
-/// 将路径引用映射到现有认证模型，缺省使用系统 Agent，不创建或复制凭据。
+/// Map the path reference to an existing authentication model. The system agent is used by default; no credentials need to be created or copied.
 fn authentication_for_path(
     path: Option<PathBuf>,
 ) -> (Option<SshAuthentication>, HostAuthenticationMode) {
@@ -320,7 +320,7 @@ fn authentication_for_path(
     }
 }
 
-/// 一次性构造完整草稿，避免保存后再补跳板或转发选项造成半成品。
+/// Create a complete draft in one go, avoiding the need to save the document and then manually add additional options or forwarding mechanisms later. This prevents the creation of semi-finished products.
 ///
 /// @author kongweiguang
 fn entry_to_draft(
@@ -373,12 +373,12 @@ fn entry_to_draft(
     }
 }
 
-/// 地址比较不把用户名当作不同网络端点，避免重复导入同一 host:port。
+/// It’s important to avoid using the username as a identifier for different network endpoints, so that the same host:port cannot be imported more than once.
 fn same_endpoint(left: &HostEndpoint, right: &HostEndpoint) -> bool {
     left.port == right.port && left.host.eq_ignore_ascii_case(&right.host)
 }
 
-/// 已有名称或网络端点任一冲突均不自动覆盖。
+/// Any conflicts with existing names or network endpoints will not be automatically resolved.
 fn conflict_reason(entry: &SshConfigImportEntry, existing: &[ManagedHost]) -> Option<String> {
     let normalized_name = entry.name.to_lowercase();
     if existing
@@ -415,7 +415,7 @@ struct Loader {
 }
 
 impl Loader {
-    /// 首次 Include 固定规范化根；后续递归不能因根目录符号链接被切换而扩大范围。
+    /// The first time the “Include” operation is performed, a fixed root directory is established. Subsequent recursive operations cannot expand the scope of the directory, as this is determined by whether the root directory is a symbolic link or not.
     fn include_root(&mut self, base: &Path) -> AppResult<PathBuf> {
         if let Some(root) = &self.include_root {
             return Ok(root.clone());
@@ -428,7 +428,7 @@ impl Loader {
     }
 }
 
-/// 构造有序语句树再逐别名求值，保留 Include 的位置和 Host 条件。
+/// Construct an ordered statement tree, then evaluate each alias one by one. Keep track of the positions of elements with the “Include” attribute and the conditions related to hosts.
 fn preview_blocking(
     path: &Path,
     include_root: &Path,
@@ -483,7 +483,7 @@ fn preview_blocking(
     Ok(preview)
 }
 
-/// Include 打开的句柄也要校验，防止规范化后路径被并发替换为根外符号链接。
+/// It is also necessary to verify the opened handles to prevent the path from being replaced with symbolic links to the root directory after normalization.
 fn open_ssh_config_file(path: &Path, include_root: Option<&Path>) -> AppResult<File> {
     let file = File::open(path)
         .map_err(|error| AppError::infrastructure_with_source("SSH 配置文件无法读取", error))?;
@@ -498,7 +498,7 @@ fn open_ssh_config_file(path: &Path, include_root: Option<&Path>) -> AppResult<F
     Ok(file)
 }
 
-/// Linux 从已打开描述符读取内核解析结果，不再次跟随可被置换的路径。
+/// Linux reads the kernel parsing results from the already opened descriptors, thereby avoiding the need to follow any potentially replaceable paths again.
 #[cfg(target_os = "linux")]
 fn opened_config_path(file: &File) -> AppResult<PathBuf> {
     use std::os::fd::AsRawFd;
@@ -507,7 +507,7 @@ fn opened_config_path(file: &File) -> AppResult<PathBuf> {
     })
 }
 
-/// macOS 直接查询已打开句柄，不能对返回路径再次规范化并引入路径置换窗口。
+/// In macOS, the opened handle is directly queried, and it is not possible to normalize the returned path again or introduce a path replacement window.
 #[cfg(target_os = "macos")]
 fn opened_config_path(file: &File) -> AppResult<PathBuf> {
     use std::{
@@ -515,7 +515,7 @@ fn opened_config_path(file: &File) -> AppResult<PathBuf> {
         os::{fd::AsRawFd, unix::ffi::OsStrExt},
     };
     let mut buffer = [0u8; libc::PATH_MAX as usize];
-    // SAFETY: 文件描述符有效，F_GETPATH 写入固定 PATH_MAX 缓冲并在调用期间存活。
+    // SECURITY: File descriptors are valid. The FGETPATH function writes data into buffers of size PATH_MAX, and these buffers remain active during the call.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, buffer.as_mut_ptr()) } < 0 {
         return Err(AppError::infrastructure_with_source(
             "SSH Include 句柄路径无法读取",
@@ -528,7 +528,7 @@ fn opened_config_path(file: &File) -> AppResult<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
 }
 
-/// Windows 从已打开文件句柄查询最终路径，确保重解析点置换不能绕过边界。
+/// Windows retrieves the final path from the opened file handle, ensuring that the reparameterization process does not bypass boundaries.
 #[cfg(windows)]
 fn opened_config_path(file: &File) -> AppResult<PathBuf> {
     use std::{
@@ -536,7 +536,7 @@ fn opened_config_path(file: &File) -> AppResult<PathBuf> {
         ptr,
     };
     use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
-    // SAFETY: 文件句柄在调用期间存活；长度为零时系统只返回需要的字符数。
+    // SAFETY: The file handle remains active during the call; when the length is zero, the system only returns the required number of characters.
     let needed = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), ptr::null_mut(), 0, 0) };
     if needed == 0 {
         return Err(AppError::infrastructure_with_source(
@@ -548,7 +548,7 @@ fn opened_config_path(file: &File) -> AppResult<PathBuf> {
         .checked_add(1)
         .ok_or_else(|| AppError::invalid("SSH Include 句柄路径过长"))?;
     let mut buffer = vec![0u16; capacity as usize];
-    // SAFETY: 句柄有效，缓冲区可写且容量与传入字符数一致。
+    // SAFETY: The handle is valid, the buffer is writable, and its capacity matches the number of characters passed in.
     let written = unsafe {
         GetFinalPathNameByHandleW(file.as_raw_handle(), buffer.as_mut_ptr(), capacity, 0)
     };
@@ -562,7 +562,7 @@ fn opened_config_path(file: &File) -> AppResult<PathBuf> {
     Ok(PathBuf::from(std::ffi::OsString::from_wide(&buffer)))
 }
 
-/// 不支持句柄路径查询的平台保持拒绝，避免把路径字符串误当作安全边界。
+/// Platforms that do not support handle path queries should remain rejected, to avoid mistaking the path string as a security boundary.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn opened_config_path(_: &File) -> AppResult<PathBuf> {
     Err(AppError::unsupported(
@@ -570,7 +570,7 @@ fn opened_config_path(_: &File) -> AppResult<PathBuf> {
     ))
 }
 
-/// 打开文件后限制实际读取字节；规范化当前递归栈以检测符号链接及相对路径循环。
+/// After opening the file, the actual number of bytes read is limited; the current recursion stack is normalized to detect symbolic links and circular paths in relative paths.
 fn load_file(
     path: &Path,
     base: &Path,
@@ -667,7 +667,7 @@ fn load_file(
     Ok(result)
 }
 
-/// 只拆分配置参数；保留普通 Windows 路径中的反斜杠，不执行 shell 或环境变量展开。
+/// Only the configuration parameters are split; the backslashes in the normal Windows paths remain intact, and neither shell operations nor environment variable expansion is performed.
 fn tokenize(line: &str) -> Result<Vec<String>, ()> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -722,7 +722,7 @@ fn tokenize(line: &str) -> Result<Vec<String>, ()> {
     Ok(words)
 }
 
-/// 逐层规范化 Include 路径后才读取目录，避免通配符、父级和符号链接逃出允许根。
+/// Process each level in a standardized manner. Only read the directories after including the path, to avoid wildcard characters, parent directories, and symbolic links from escaping the allowed root structure.
 fn expand_include(value: &str, base: &Path, root: &Path) -> AppResult<Vec<PathBuf>> {
     if value.contains(['[', ']']) {
         return Err(AppError::unsupported(
@@ -793,7 +793,7 @@ fn expand_include(value: &str, base: &Path, root: &Path) -> AppResult<Vec<PathBu
     Ok(paths)
 }
 
-/// 先约简父级组件，再做词法边界检查；不访问用户提供的越界路径。
+/// First, simplify the parent components. Then perform lexical boundary checks. Do not access any paths that go beyond the allowed boundaries provided by the user.
 fn normalize_include_path(path: &Path) -> AppResult<PathBuf> {
     let mut normalized = PathBuf::new();
     for component in path.components() {
@@ -813,7 +813,7 @@ fn normalize_include_path(path: &Path) -> AppResult<PathBuf> {
     Ok(normalized)
 }
 
-/// 每个已存在的分量都按真实路径校验；不存在的普通 Include 按 OpenSSH 语义忽略。
+/// All existing components are verified based on their actual paths. Ordinary includes that do not exist are ignored according to OpenSSH semantics.
 fn canonical_include(path: &Path, root: &Path) -> AppResult<Option<PathBuf>> {
     let canonical = match fs::canonicalize(path) {
         Ok(path) => path,
@@ -833,7 +833,7 @@ fn canonical_include(path: &Path, root: &Path) -> AppResult<Option<PathBuf>> {
     Ok(Some(canonical))
 }
 
-/// 路径只展开当前用户的 ~/，不读取 IdentityFile 的内容。
+/// The path only expands to the ~/ directory of the current user; it does not read the contents of the IdentityFile file.
 fn expand_home(value: &str) -> Result<PathBuf, ()> {
     if value == "~" {
         return dirs::home_dir().ok_or(());
@@ -850,12 +850,12 @@ fn expand_home(value: &str) -> Result<PathBuf, ()> {
     Ok(PathBuf::from(value))
 }
 
-/// 主机模式不区分 ASCII 大小写；Include 路径另按平台的大小写语义匹配。
+/// In host mode, ASCII letters are treated as case-insensitive. The include path is matched according to the case sensitivity of the specific platform.
 fn wildcard_match(pattern: &str, value: &str) -> bool {
     wildcard_match_case(pattern, value, true)
 }
 
-/// 使用有界回溯匹配 * 和 ?，不把不同平台的路径比较规则混为一谈。
+/// Use bounded backtracking to handle the distinction between * and?. Do not confuse the path comparison rules for different platforms with each other.
 fn wildcard_match_case(pattern: &str, value: &str, ignore_case: bool) -> bool {
     let pattern = pattern.as_bytes();
     let value = value.as_bytes();
@@ -889,7 +889,7 @@ fn wildcard_match_case(pattern: &str, value: &str, ignore_case: bool) -> bool {
     p == pattern.len()
 }
 
-/// 多模式至少命中一个正模式，任一否定命中即排除。
+/// In the multi-mode mode, at least one positive match is required. Any negative matches will be excluded from consideration.
 fn host_matches(patterns: &[String], alias: &str) -> bool {
     let mut matched = false;
     for pattern in patterns {
@@ -912,7 +912,7 @@ struct Evaluated {
     discovered: bool,
 }
 
-/// 每个字段采用 OpenSSH 的首值优先；Include 仅在当前 Host 条件有效时执行。
+/// Each field uses the default value specified in OpenSSH; the “Include” option is only applied when the conditions for the current host are met.
 fn evaluate(statements: &[Statement], alias: &str, active: &mut bool, values: &mut Evaluated) {
     for statement in statements {
         match statement {
@@ -927,7 +927,7 @@ fn evaluate(statements: &[Statement], alias: &str, active: &mut bool, values: &m
                 }
             }
             Statement::Include(included) if *active => {
-                // OpenSSH 在 Include 返回后恢复外层 Host 的匹配状态。
+                // After the Include response is received, OpenSSH restores the matching status of the outer Host element.
                 let mut included_active = *active;
                 evaluate(included, alias, &mut included_active, values);
             }
@@ -943,7 +943,7 @@ fn evaluate(statements: &[Statement], alias: &str, active: &mut bool, values: &m
                         values.unsupported = Some("IdentityFile 参数无效".into());
                     }
                 } else if matches!(key.as_str(), "proxyjump" | "proxycommand") {
-                    // OpenSSH 将两种代理视为同一互斥设置，最先出现者决定路由。
+                    // OpenSSH treats both types of proxies as equivalent, with the first one encountered determining the routing method to use.
                     if !values.values.contains_key("proxyjump")
                         && !values.values.contains_key("proxycommand")
                     {
@@ -979,7 +979,7 @@ fn evaluate(statements: &[Statement], alias: &str, active: &mut bool, values: &m
     }
 }
 
-/// 单个目标的可投影属性；跳板会复用同一套配置求值而不是猜测别名地址。
+/// A single target has predictable projection properties. The jump server will use the same configuration for evaluation, rather than relying on guessed alias addresses.
 struct Resolved {
     endpoint: HostEndpoint,
     identity: Option<PathBuf>,
@@ -989,10 +989,11 @@ struct Resolved {
     keepalive_interval_ms: Option<u64>,
 }
 
-/// 未支持的 token、多私钥和 ProxyCommand 会明确跳过，避免预览与实际 SSH 语义不一致。
+/// Unsupported tokens, multiple private keys, and ProxyCommand options will be explicitly skipped, to ensure that the preview matches the actual SSH behavior.
 ///
-/// 跳板不承载独立的 keepalive 字段，因此 `for_jump` 为 true 时不因跳板自身的
-/// `ServerAliveInterval` 超出目标主机 600 秒上限而误跳过目标主机。
+/// The jump server does not carry a separate keepalive field. Therefore, when `for_jump` is true,
+/// the jump server will not be mistakenly skipped simply because its own `ServerAliveInterval`
+/// exceeds the 600-second limit for the target host.
 ///
 /// @author kongweiguang
 fn resolve(
@@ -1106,7 +1107,7 @@ fn resolve(
 #[path = "../../tests/unit/ssh_config_import_relative.rs"]
 mod relative_include_tests;
 
-/// ProxyJump 支持显式用户、端口、IPv6 方括号及有序多跳，并沿用各别名的认证配置。
+/// ProxyJump supports explicit user identification, port specification, IPv6 address notation, and multi-hop configurations. It also adheres to the authentication settings defined for each alias.
 fn resolve_entry(
     alias: &str,
     statements: &[Statement],
@@ -1165,7 +1166,7 @@ fn resolve_entry(
     })
 }
 
-/// 只接受可无损映射到 endpoint 的跳板语法，拒绝带密码或歧义的 URI。
+/// Only those gateway protocols that can be losslessly mapped to the endpoint are accepted. URIs containing passwords or ambiguous structures will be rejected.
 fn parse_jump(value: &str) -> Result<(Option<&str>, &str, Option<u16>), String> {
     if value.is_empty() || value.contains("//") {
         return Err("ProxyJump 格式无效".into());

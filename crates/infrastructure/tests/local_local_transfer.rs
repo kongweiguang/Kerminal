@@ -1,4 +1,4 @@
-//! 使用隔离临时目录验证本机到本机复制复用统一传输队列。
+//! Verifies that local-to-local copies reuse the unified transfer queue using isolated temporary directories.
 //!
 //! @author kongweiguang
 
@@ -41,7 +41,7 @@ struct UnexpectedRemoteAccess {
 
 #[async_trait]
 impl RemoteConnectionService for UnexpectedRemoteAccess {
-    /// 测试本机队列路径不应触发 SSH 连接；若误触发则计数并返回明确失败。
+    /// The local queue path must not trigger an SSH connection; the test counts any accidental trigger and returns an explicit failure.
     async fn connect(
         &self,
         _host_id: HostId,
@@ -53,7 +53,7 @@ impl RemoteConnectionService for UnexpectedRemoteAccess {
     }
 }
 
-/// 为单个测试构造真实本机后端与统一传输队列，不建立占位 SSH 会话。
+/// Builds a real local backend and unified transfer queue for a single test without creating a placeholder SSH session.
 ///
 /// @author kongweiguang
 fn local_transfer_service() -> (TransferService, Arc<AtomicUsize>, Arc<SftpTransferBackend>) {
@@ -71,7 +71,7 @@ fn local_transfer_service() -> (TransferService, Arc<AtomicUsize>, Arc<SftpTrans
     (service, calls, backend)
 }
 
-/// 将两个实际临时路径封装为不带秘密或协议状态的领域传输请求。
+/// Wraps two real temporary paths into a domain transfer request carrying no secrets or protocol state.
 ///
 /// @author kongweiguang
 fn request(
@@ -89,7 +89,7 @@ fn request(
     }
 }
 
-/// 等待队列给出权威终态，避免把 enqueue 回执误当成文件已经复制完成。
+/// Waits for the authoritative terminal state from the queue instead of mistaking the enqueue receipt for completed file copying.
 ///
 /// @author kongweiguang
 async fn await_terminal(
@@ -119,7 +119,7 @@ async fn await_terminal(
     .expect("transfer reaches a terminal state within the test budget")
 }
 
-/// 经 TransferService 受理请求并等待 worker 完成后返回实际任务投影。
+/// Submits the request through TransferService and waits for the worker to finish before returning the actual task projection.
 ///
 /// @author kongweiguang
 async fn run_transfer(
@@ -133,7 +133,7 @@ async fn run_transfer(
     await_terminal(service, &queued.id).await
 }
 
-/// 递归记录物理目录项并累计普通文件字节，避免默认隐藏的 sidecar 被 UI 过滤后漏测。
+/// Recursively records physical directory entries and sums regular file bytes, so default-hidden sidecars are not missed after UI filtering.
 ///
 /// @author kongweiguang
 async fn directory_snapshot(root: &Path) -> io::Result<(Vec<String>, u64)> {
@@ -163,7 +163,7 @@ async fn directory_snapshot(root: &Path) -> io::Result<(Vec<String>, u64)> {
     Ok((entries, total_bytes))
 }
 
-/// 在隔离测试根内创建目录链接别名；Windows junction 命令必须无窗口，避免文件用例干扰桌面。
+/// Creates a directory link alias inside the isolated test root; the Windows junction command must run windowless so file tests never disturb the desktop.
 ///
 /// @author kongweiguang
 fn create_directory_alias(alias: &Path, target: &Path) -> std::io::Result<()> {
@@ -195,7 +195,7 @@ fn create_directory_alias(alias: &Path, target: &Path) -> std::io::Result<()> {
     }
 }
 
-/// 只移除测试创建的链接本身，不递归访问其指向的源目录。
+/// Removes only the link created by the test without recursively visiting the source directory it points to.
 ///
 /// @author kongweiguang
 async fn remove_directory_alias(alias: &Path) -> std::io::Result<()> {
@@ -209,8 +209,8 @@ async fn remove_directory_alias(alias: &Path) -> std::io::Result<()> {
     }
 }
 
-/// 确认本机文件与空文件复制、目录复制、冲突选择及取消都走统一队列且不触碰 SSH。
-/// 首次复制直接推进字节，取消仍保留可信前缀；稀疏大文件为取消观察保留足够执行窗口。
+/// Confirms local file and empty-file copies, directory copies, conflict choices, and cancellation all go through the unified queue without touching SSH.
+/// The initial copy advances bytes directly, and cancellation still retains a trustable prefix; a sparse large file leaves enough execution window to observe cancellation.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -464,7 +464,7 @@ async fn local_local_file_directory_conflict_and_cancel_use_one_queue() {
         .expect("all local workers release before queue shutdown");
 }
 
-/// 确认本机目录的 junction/symlink 别名会在 staging 创建前拒绝，同时不误拒绝文本前缀相似的兄弟目录。
+/// Confirms junction/symlink aliases of local directories are rejected before staging is created, without accidentally rejecting sibling directories with similar textual prefixes.
 ///
 /// @author kongweiguang
 #[cfg(any(unix, windows))]
@@ -489,7 +489,7 @@ async fn local_directory_copy_rejects_canonical_alias_before_staging() {
 
     let (service, ssh_calls, _) = local_transfer_service();
 
-    // 同前缀兄弟目录不能因字符串前缀关系被当成源目录子树。
+    // Sibling directories sharing a prefix must not be treated as a subtree of the source due to string-prefix relations.
     let sibling = temp.path().join("source-copy");
     let sibling_copy = run_transfer(
         &service,
@@ -543,7 +543,7 @@ async fn local_directory_copy_rejects_canonical_alias_before_staging() {
             .is_err()
     );
 
-    // 精确自拷贝错误来自 staging 前的 guard；源下只有 fixture 文件，不能出现 staging 目录或 marker。
+    // The exact self-copy error comes from the pre-staging guard; the source contains only fixture files, with no staging directory or marker.
     let mut source_entries = tokio::fs::read_dir(&source)
         .await
         .expect("source directory remains readable");
@@ -568,7 +568,7 @@ async fn local_directory_copy_rejects_canonical_alias_before_staging() {
         .expect("local transfer workers are released");
 }
 
-/// 验证只读源目录在 marker 退役前不会让 staging 失去可写权限，发布与 merge 后再准确恢复源 mode。
+/// Verifies a read-only source directory does not make staging unwritable before the marker retires, and that the source mode is restored accurately after publish and merge.
 ///
 /// @author kongweiguang
 #[cfg(unix)]
@@ -681,7 +681,7 @@ async fn local_directory_transfer_preserves_read_only_source_modes() {
         .ok()
         .map(|metadata| metadata.permissions().mode() & 0o7777);
 
-    // 测试退出前先恢复权限，保证临时根可由普通 TempDir 清理逻辑递归移除。
+    // Restore permissions before the test exits so the temporary root can be recursively removed by normal TempDir cleanup.
     for directory in [
         source.clone(),
         source_existing.clone(),
@@ -778,8 +778,8 @@ async fn local_directory_transfer_preserves_read_only_source_modes() {
     assert_eq!(ssh_calls.load(Ordering::Acquire), 0);
 }
 
-/// 用真实目录任务覆盖 Windows 旧 MAX_PATH 边界，并按实际 payload 长度核对已提交字节。
-/// 新目标树通过一次根目录原子重命名发布，因此提交回执计数应为一个，而非树内文件数。
+/// Uses a real directory task to cover the legacy Windows MAX_PATH boundary and checks committed bytes against the actual payload length.
+/// The new target tree is published through a single atomic root-directory rename, so the commit receipt count should be one rather than the number of files in the tree.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -792,7 +792,7 @@ async fn local_directory_transfer_commits_nested_files_over_legacy_max_path() {
     let temp = tempfile::tempdir().expect("temporary test root is available");
     let mut fixture_root = temp.path().to_path_buf();
     let component = "深层路径组件-0123456789abcdef";
-    // 用与生产相同长度的 owner/随机 UUID，并包含目录任务根 staging；只投影路径长度，不创建或碰触这些路径。
+    // Use production-length owner/random UUIDs and include the directory task root staging; only project path lengths without creating or touching these paths.
     let projected_staged_file = |parent: &Path| {
         parent
             .join(".kerminal-transfer-00000000-0000-0000-0000-000000000000-00000000000000000000000000000000.partial")

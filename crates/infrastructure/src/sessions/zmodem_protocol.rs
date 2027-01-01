@@ -1,4 +1,4 @@
-//! ZMODEM 握手、无界面协议状态机及本地文件边界。
+//! ZMODEM handshake mechanism, interface-less protocol state machine, and local file boundaries.
 //!
 //! @author kongweiguang
 
@@ -14,20 +14,20 @@ use zmodem2::{Action, Event, FileInfo, Position, Receiver, Sender};
 use crate::storage::{AtomicCommitError, CommitMode, commit_staged_file};
 use kerminal_application::sessions::ZmodemDirection;
 
-/// 与 lrzsz 的 canit 相同，调用方须完整发送并等待对端退出。
+/// Similar to the `canit` function of lrzsz, the caller must send the request completely and wait for the other party to complete their actions before proceeding.
 pub(crate) const CANCEL_SEQUENCE: [u8; 20] = [
     0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x08, 0x08, 0x08, 0x08, 0x08, 0x08,
     0x08, 0x08, 0x08, 0x08,
 ];
 
-/// 首帧与其后的同 read 数据分离，确保可在切换所有权后按顺序处理。
+/// The first frame is separated from the subsequent data, ensuring that it can be processed in order after the ownership is changed.
 #[derive(Debug)]
 pub(crate) struct Handshake {
     pub direction: ZmodemDirection,
     pub frame: Vec<u8>,
 }
 
-/// 单次检测保留普通文本和握手后的字节顺序。
+/// For each detection, both the regular text and the byte order after handshake are retained.
 #[derive(Debug, Default)]
 pub(crate) struct Detection {
     pub visible: Vec<u8>,
@@ -35,14 +35,14 @@ pub(crate) struct Detection {
     pub remaining: Vec<u8>,
 }
 
-/// 只暂存可能构成 ZHEX 握手的前缀，避免普通终端输出无限滞留。
+/// Only the prefixes that may be used in the ZHEX handshake process are stored temporarily, to prevent any unnecessary retention of output from regular terminals.
 #[derive(Default)]
 pub(crate) struct HandshakeDetector {
     pending: Vec<u8>,
 }
 
 impl HandshakeDetector {
-    /// 逐字节识别 CRC 正确的初始帧，跨 read 分块时保持不丢字节。
+    /// Recognize the correct initial frame based on the CRC value for each byte. Ensure that no bytes are lost during multi-block reads.
     pub(crate) fn push(&mut self, bytes: &[u8]) -> Detection {
         let mut result = Detection::default();
         for (index, &byte) in bytes.iter().enumerate() {
@@ -68,18 +68,18 @@ impl HandshakeDetector {
         result
     }
 
-    /// 会话关闭或前缀等待超时时归还缓存，避免普通输出永久消失。
+    /// When the session is closed or the prefix waiting time exceeds the limit, the cache will be returned to avoid the permanent disappearance of normal output.
     pub(crate) fn flush(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.pending)
     }
 
-    /// 有未决前缀时由 reader 启动有限计时，避免普通星号长时间不可见。
+    /// When the `unresolved` prefix is present, the `reader` will initiate a limited timeout period to prevent ordinary asterisks from remaining visible for too long.
     pub(crate) fn has_pending(&self) -> bool {
         !self.pending.is_empty()
     }
 }
 
-/// 仅允许标准 ZHEX 初始帧前缀，缩短普通输出的延迟和误判窗口。
+/// Only standard ZHEX initial frame prefixes are allowed. This reduces the delay in normal outputs and minimizes misjudgments.
 fn is_possible_initial_header(bytes: &[u8]) -> bool {
     const PREFIX: &[u8] = b"**\x18B0";
     if bytes.len() <= PREFIX.len() {
@@ -91,7 +91,7 @@ fn is_possible_initial_header(bytes: &[u8]) -> bool {
     bytes[6..].iter().all(u8::is_ascii_hexdigit)
 }
 
-/// 验证完整帧及 CRC，避免仅凭终端中常见文本启动文件传输。
+/// Verify the integrity of the entire frame and the CRC checksum, to avoid initiating file transfer based solely on text strings that may be present in the terminal.
 fn is_initial_header(bytes: &[u8]) -> Option<ZmodemDirection> {
     if bytes.len() != 18 || !is_possible_initial_header(bytes) {
         return None;
@@ -123,14 +123,14 @@ fn is_initial_header(bytes: &[u8]) -> Option<ZmodemDirection> {
     }
 }
 
-/// 仅观察已由发送端状态机消费的远端控制帧，跨读块识别合法 ZSKIP。
+/// Only those remote control frames that have been consumed by the sender’s state machine are considered. Cross-block reading allows for the identification of legitimate ZSKIPs.
 #[derive(Default)]
 struct HeaderScanner {
     candidate: Vec<u8>,
 }
 
 impl HeaderScanner {
-    /// 接收端方向只包含控制帧；CRC 确认后才纠正上游把 skip 当完成的事件。
+    /// The receiver side only processes control frames. Only after receiving a CRC confirmation will the system correct the event where the upstream party skipped some messages.
     fn push(&mut self, bytes: &[u8]) -> bool {
         let mut skipped = false;
         for byte in bytes {
@@ -162,7 +162,7 @@ enum HeaderParse {
     Valid(u8),
 }
 
-/// 识别 ZHEX、ZBIN 和 ZBIN32，包括 ZDLE 转义；畸形和校验失败均不得产生 skip。
+/// Identify ZHEX, ZBIN, and ZBIN32, including ZDLE escape sequences. No skipping is allowed in cases of malformed data or verification failures.
 fn parse_header(bytes: &[u8]) -> HeaderParse {
     const HEX_START: &[u8] = b"**\x18B";
     const BIN_START: &[u8] = b"*\x18A";
@@ -247,7 +247,7 @@ fn parse_header(bytes: &[u8]) -> HeaderParse {
     }
 }
 
-/// ZMODEM 的 16 位帧校验使用 CRC-16/XMODEM，初值为零。
+/// ZMODEM's 16-bit frame verification mechanism utilizes CRC-16/XMODEM algorithm. The initial value of this checksum is zero.
 fn crc16(bytes: &[u8]) -> u16 {
     let mut crc = 0_u16;
     for byte in bytes {
@@ -263,7 +263,7 @@ fn crc16(bytes: &[u8]) -> u16 {
     crc
 }
 
-/// ZBIN32 使用 CRC-32/ISO-HDLC，只有完整校验正确的帧才产生控制事件。
+/// ZBIN32 uses CRC-32/ISO-HDLC algorithm. Only those frames with correct checksums are considered valid and generate control events.
 fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = u32::MAX;
     for byte in bytes {
@@ -279,7 +279,7 @@ fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-/// 复制库内借用的短缓冲，允许调用方异步执行操作而不持有状态机借用。
+/// Copy the short buffer borrowed from the library, allowing the caller to execute operations asynchronously without holding a copy of the state machine.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum ProtocolAction {
     WriteWire(Vec<u8>),
@@ -293,7 +293,7 @@ pub(crate) enum ProtocolAction {
     Idle,
 }
 
-/// 协议错误保留来源；路径校验及本地提交错误不伪装成远端成功。
+/// Protocol errors are retained as source issues; errors in path validation and local submission are not disguised as successful operations from the remote side.
 #[derive(Debug, Error)]
 pub(crate) enum TransferError {
     #[error("ZMODEM 协议错误: {0}")]
@@ -317,7 +317,7 @@ enum ProtocolInner {
     Download(Receiver),
 }
 
-/// 每个 SSH 会话只有一个协议实例，由 reader 所属任务串行推进。
+/// Each SSH session has only one protocol instance, and the tasks belonging to the reader are processed in serial.
 pub(crate) struct ZmodemProtocol {
     inner: ProtocolInner,
     pending_wire: Option<Vec<u8>>,
@@ -327,7 +327,7 @@ pub(crate) struct ZmodemProtocol {
 }
 
 impl ZmodemProtocol {
-    /// 下载使用手动接收，先完成本地路径检查再回应远端。
+    /// Download and receive the files manually. First, check the local path before responding from the remote side.
     pub(crate) fn new(direction: ZmodemDirection) -> Result<Self, TransferError> {
         let inner = match direction {
             ZmodemDirection::Upload => ProtocolInner::Upload(Sender::new()?),
@@ -346,7 +346,7 @@ impl ZmodemProtocol {
         })
     }
 
-    /// 返回实际消费长度，剩余输入必须在后续 poll 后重试或交回终端。
+    /// Return the actual consumed length. Any remaining inputs must be retried or returned to the terminal during subsequent polls.
     pub(crate) fn feed_wire(&mut self, bytes: &[u8]) -> Result<usize, TransferError> {
         let consumed = match &mut self.inner {
             ProtocolInner::Upload(sender) => sender.submit_wire(bytes)?,
@@ -360,7 +360,7 @@ impl ZmodemProtocol {
         Ok(consumed)
     }
 
-    /// 先处理输出动作，再交由调用方读取更多输入，尊重协议背压。
+    /// First, handle the output actions. Then, allow the caller to obtain more input data. This ensures compliance with the protocol’s requirements regarding backpressure.
     pub(crate) fn poll(&mut self) -> ProtocolAction {
         if let Some(pending) = &self.pending_wire {
             return ProtocolAction::WriteWire(pending[self.wire_offset..].to_vec());
@@ -402,7 +402,7 @@ impl ZmodemProtocol {
         }
     }
 
-    /// 只确认真正写入传输层的字节，部分写入由下一次 poll 补齐。
+    /// Only those bytes that are actually written to the transport layer are considered valid. Any missing bytes will be filled in during the next poll operation.
     pub(crate) fn wire_written(&mut self, count: usize) {
         let accepted = self
             .pending_wire
@@ -423,7 +423,7 @@ impl ZmodemProtocol {
         }
     }
 
-    /// 上传时只使用经本地文件检查过的名称和长度。
+    /// Only names and lengths that have been verified through local file checks are used during the upload process.
     pub(crate) fn start_file(&mut self, name: &[u8], size: u32) -> Result<(), TransferError> {
         match &mut self.inner {
             ProtocolInner::Upload(sender) => {
@@ -433,7 +433,7 @@ impl ZmodemProtocol {
         }
     }
 
-    /// 通知发送端当前批次结束，由协议完成关闭握手。
+    /// Notified that the current batch has been completed. The protocol will now be used to terminate the process.
     pub(crate) fn finish(&mut self) -> Result<(), TransferError> {
         match &mut self.inner {
             ProtocolInner::Upload(sender) => Ok(sender.finish()?),
@@ -441,7 +441,7 @@ impl ZmodemProtocol {
         }
     }
 
-    /// 把指定偏移的文件块交回状态机，避免重复缓存整文件。
+    /// Feeds the file chunk at the requested offset back to the state machine without buffering the whole file.
     pub(crate) fn submit_file(&mut self, data: &[u8]) -> Result<(), TransferError> {
         match &mut self.inner {
             ProtocolInner::Upload(sender) => Ok(sender.submit_file(data)?),
@@ -449,7 +449,7 @@ impl ZmodemProtocol {
         }
     }
 
-    /// 本地暂存成功后才确认数据，防止磁盘失败被协议当成完成。
+    /// Only after the local storage is successful can the data be confirmed. This prevents any disk failures from being considered as a successful completion of the process.
     pub(crate) fn file_written(&mut self, count: usize) -> Result<(), TransferError> {
         match &mut self.inner {
             ProtocolInner::Download(receiver) => Ok(receiver.file_written(count)?),
@@ -457,7 +457,7 @@ impl ZmodemProtocol {
         }
     }
 
-    /// 从零开始接收，首版不恢复不可信的部分文件。
+    /// Files are received from scratch. The first version of the files that are not restored cannot be considered reliable.
     pub(crate) fn accept_file(&mut self) -> Result<(), TransferError> {
         match &mut self.inner {
             ProtocolInner::Download(receiver) => Ok(receiver.accept_file_at(0)?),
@@ -465,7 +465,7 @@ impl ZmodemProtocol {
         }
     }
 
-    /// 将超时交给协议状态机处理，调用方负责最终的有界等待。
+    /// Hand the timeout over to the protocol state machine, and the caller is responsible for the final bounded waiting.
     pub(crate) fn timeout(&mut self) -> Result<(), TransferError> {
         match &mut self.inner {
             ProtocolInner::Upload(sender) => Ok(sender.timeout()?),
@@ -474,7 +474,7 @@ impl ZmodemProtocol {
     }
 }
 
-/// 上游没有 ESCCTL 配置；仅修改 CRC 正确的 ZRINIT 帧并重算校验，要求对端转义控制字符。
+/// There is no ESCCTL configuration in the upstream side. All that needs to be done is to modify the correct ZRINIT frames and recalculate the checksums. It is required that the peer side supports the conversion of control characters.
 fn enable_escaped_control_characters(wire: &mut [u8]) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     if wire.len() < 18 {
@@ -515,7 +515,7 @@ fn enable_escaped_control_characters(wire: &mut [u8]) {
     }
 }
 
-/// 上传始终绑定已打开的普通文件，避免每块重新解析用户路径。
+/// Files that are uploaded are always associated with already opened ordinary files, thereby avoiding the need to re-parse user paths for each file.
 pub(crate) struct UploadFile {
     file: File,
     pub name: Vec<u8>,
@@ -523,7 +523,7 @@ pub(crate) struct UploadFile {
 }
 
 impl UploadFile {
-    /// 拒绝目录和超限文件，避免协议偏移被截断。
+    /// Reject directories and files that exceed the allowed limit, to prevent protocol offsets from being truncated.
     pub(crate) fn open(path: &Path) -> Result<Self, TransferError> {
         let file = File::open(path)?;
         let metadata = file.metadata()?;
@@ -543,7 +543,7 @@ impl UploadFile {
         })
     }
 
-    /// 响应协议指定偏移并限制读取量，避免大文件整体进入内存。
+    /// The response protocol specifies an offset for data reading, and limits the amount of data that can be loaded into memory. This helps prevent large files from occupying all of the memory resources.
     pub(crate) fn read(&mut self, offset: u32, max_len: usize) -> Result<Vec<u8>, TransferError> {
         self.file.seek(SeekFrom::Start(u64::from(offset)))?;
         let mut bytes = vec![0; max_len.min(1024 * 1024)];
@@ -553,7 +553,7 @@ impl UploadFile {
     }
 }
 
-/// 下载暂存在目标目录，drop 自动清理未完成的文件。
+/// The downloaded files are stored in the specified directory. Drop will automatically clean up any incomplete files.
 pub(crate) struct DownloadFile {
     temp: NamedTempFile,
     directory: PathBuf,
@@ -561,7 +561,7 @@ pub(crate) struct DownloadFile {
 }
 
 impl DownloadFile {
-    /// 只允许单层 UTF-8 文件名，目标目录由用户明确选择。
+    /// Only single-layer UTF-8 file names are allowed. The target directory must be specified by the user.
     pub(crate) fn create(directory: &Path, name: &[u8]) -> Result<Self, TransferError> {
         let name = std::str::from_utf8(name).map_err(|_| TransferError::InvalidName)?;
         validate_name(name)?;
@@ -576,13 +576,13 @@ impl DownloadFile {
         })
     }
 
-    /// 写入临时文件后由调用方确认协议数据，不直接覆盖目标文件。
+    /// After the data is written to the temporary file, it must be confirmed by the caller before being used as protocol data. The temporary file will not directly overwrite the target file.
     pub(crate) fn write(&mut self, bytes: &[u8]) -> Result<(), TransferError> {
         self.temp.write_all(bytes)?;
         Ok(())
     }
 
-    /// 原子无覆盖提交；并发同名创建时尝试下一个名称。
+    /// Atoms are submitted without any coverage restrictions; if multiple entities with the same name are created simultaneously, the system will try the next available name.
     pub(crate) fn commit(
         mut self,
         cancellation: &CancellationToken,
@@ -620,7 +620,7 @@ impl DownloadFile {
     }
 }
 
-/// 跨平台拒绝路径、设备名和 Windows 规范化会改变含义的名称。
+/// Cross-platform rejection paths, device names, and names that are standardized according to Windows conventions can change their meaning.
 fn validate_name(name: &str) -> Result<(), TransferError> {
     if name.is_empty()
         || name == "."
@@ -675,7 +675,7 @@ fn validate_name(name: &str) -> Result<(), TransferError> {
     Ok(())
 }
 
-/// 在扩展名前追加序号，便于用户识别自动保留的副本。
+/// A serial number is added before the extension name, making it easier for users to identify the automatically created copies.
 fn numbered_name(name: &str, index: usize) -> String {
     match name.rsplit_once('.') {
         Some((stem, extension)) if !stem.is_empty() => format!("{stem} ({index}).{extension}"),

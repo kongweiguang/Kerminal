@@ -1,4 +1,4 @@
-//! 当前转发定义仓储的隔离持久化、CAS 与损坏数据保护回归。
+//! The current forwarding mechanism defines the isolation, persistence, CAS, and data protection for damaged data.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use kerminal_infrastructure::{
 struct IsolatedRoot(PathBuf);
 
 impl IsolatedRoot {
-    /// 仅分配测试自有随机根，不读取或迁移真实用户配置。
+    /// Only the test-specific random configurations are assigned; real user configurations are not read or migrated.
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(
             "kerminal-forward-definitions-{}",
@@ -29,25 +29,25 @@ impl IsolatedRoot {
         Self(path)
     }
 
-    /// 测试全部围绕单一当前文件路径，避免夹具不小心覆盖旧运行态样本。
+    /// All tests are conducted around a single current file path, to prevent the test suite from accidentally overwriting existing samples from previous runs.
     fn path(&self) -> PathBuf {
         self.0.join("data/port-forwards/definitions.json")
     }
 
-    /// 每次打开新仓储模拟应用重启，不复用内存定义清单。
+    /// Every time the new warehouse simulation application is opened and restarted, the memory definitions are not saved.
     fn store(&self) -> PortForwardDefinitionStore {
         PortForwardDefinitionStore::new(StorageCoordinator::new(self.0.clone()))
     }
 }
 
 impl Drop for IsolatedRoot {
-    /// 只回收当前 fixture 明确创建的随机目录，不触碰用户根。
+    /// Only the randomly created directories explicitly created by the current fixture are reclaimed, without affecting the user’s root directory.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 定义中没有运行态字段，重开仓储仍返回同一 ID 与配置。
+/// The definition does not include a field for the running state. Therefore, when reopening the warehouse, it still returns the same ID and configuration as before.
 #[tokio::test]
 async fn definitions_roundtrip_without_runtime_state() {
     let root = IsolatedRoot::new();
@@ -63,7 +63,7 @@ async fn definitions_roundtrip_without_runtime_state() {
     assert!(record.contains_key("id") && record.contains_key("config"));
 }
 
-/// 新建、编辑和删除使用不同前置条件，迟到表单不能覆盖或删除别人的新配置。
+/// There are different prerequisites for creating, editing, and deleting forms. Forms that are created after others have been submitted cannot overwrite or delete the new configurations of other forms.
 #[tokio::test]
 async fn create_update_and_delete_require_exact_expected_definition() {
     let root = IsolatedRoot::new();
@@ -97,7 +97,7 @@ async fn create_update_and_delete_require_exact_expected_definition() {
     assert!(store.list().await.unwrap().is_empty());
 }
 
-/// 损坏、未来 schema、嵌套秘密和重复 ID 都必须阻断读取与写入并逐字保留原文。
+/// Any damaged data, outdated schemas, nested secrets, and duplicate IDs must be blocked from being read or written to. All such data should be preserved in its original form.
 #[tokio::test]
 async fn invalid_documents_never_become_empty_or_get_overwritten() {
     let root = IsolatedRoot::new();
@@ -125,7 +125,7 @@ async fn invalid_documents_never_become_empty_or_get_overwritten() {
     }
 }
 
-/// 端点与身份全部使用隔离常量，无凭据或外部 listener。
+/// Both endpoints and identities use isolated constants. There are no credentials or external listeners involved.
 fn definition() -> PortForwardDefinition {
     PortForwardDefinition {
         id: "saved-forward".to_owned(),

@@ -1,4 +1,4 @@
-//! 不依赖结构体对齐的 CF_HDROP 路径表编解码。
+//! CF_HDROP path table encoding/decoding mechanism that does not rely on structure alignment.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ use kerminal_application::{AppError, AppResult};
 const HEADER_BYTES: usize = 20;
 const MAX_DROP_BYTES: usize = 2 * 1024 * 1024;
 
-/// 将绝对路径编码为 Unicode DROPFILES，文件系统存在性由调用方在阻塞线程检查。
+/// The absolute path is encoded as Unicode DROPFILEs. The existence of the file system is determined by the caller during the blocking thread check.
 pub fn encode_dropfiles(paths: &[PathBuf]) -> AppResult<Vec<u8>> {
     if paths.is_empty() {
         return Err(invalid());
@@ -45,7 +45,7 @@ pub fn encode_dropfiles(paths: &[PathBuf]) -> AppResult<Vec<u8>> {
     Ok(bytes)
 }
 
-/// 根据 pFiles 和 fWide 检查完整双 NUL 路径表，避免越界或静默截断。
+/// Check the complete double NUL path table based on pFiles and fWide, to avoid out-of-bounds access or silent truncation.
 pub fn decode_dropfiles(bytes: &[u8]) -> AppResult<Vec<PathBuf>> {
     if bytes.len() < HEADER_BYTES || bytes.len() > MAX_DROP_BYTES {
         return Err(invalid());
@@ -108,27 +108,27 @@ pub fn decode_dropfiles(bytes: &[u8]) -> AppResult<Vec<PathBuf>> {
     Ok(paths)
 }
 
-/// Windows 路径保留原始 UTF-16，避免替换合法但未配对的系统路径单元。
+/// Windows paths are kept in their original UTF-16 format to avoid replacing legitimate but unpaired system path components.
 #[cfg(windows)]
 fn path_units(path: &std::path::Path) -> AppResult<Vec<u16>> {
     use std::os::windows::ffi::OsStrExt;
     Ok(path.as_os_str().encode_wide().collect())
 }
 
-/// 非 Windows 测试使用有效 Unicode 路径，生产系统适配器仍报告不支持。
+/// For non-Windows environments, valid Unicode paths are used in testing scenarios. However, production system adapters still report that these paths are not supported.
 #[cfg(not(windows))]
 fn path_units(path: &std::path::Path) -> AppResult<Vec<u16>> {
     Ok(path.to_str().ok_or_else(invalid)?.encode_utf16().collect())
 }
 
-/// 原样恢复 Windows 的宽字符路径，避免有损转换。
+/// Restores the Windows wide-character paths intact, avoiding any potential damage caused by conversion processes.
 #[cfg(windows)]
 fn path_from_units(units: &[u16]) -> AppResult<PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     Ok(PathBuf::from(OsString::from_wide(units)))
 }
 
-/// 在非 Windows 测试环境拒绝无效 Unicode。
+/// Unicode is not supported in non-Windows testing environments.
 #[cfg(not(windows))]
 fn path_from_units(units: &[u16]) -> AppResult<PathBuf> {
     Ok(PathBuf::from(
@@ -136,12 +136,12 @@ fn path_from_units(units: &[u16]) -> AppResult<PathBuf> {
     ))
 }
 
-/// CF_HDROP ANSI 使用 Windows 当前 ANSI 代码页，而不是假定 UTF-8。
+/// CF_HDROP ANSI uses the current ANSI code page of Windows, rather than assuming UTF-8.
 #[cfg(windows)]
 fn ansi_path(bytes: &[u8]) -> AppResult<PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     #[link(name = "kernel32")]
-    // SAFETY: 函数签名与 Windows SDK kernel32!MultiByteToWideChar 的 system ABI 严格一致。
+    // SECURITY: The function signature is strictly consistent with the system ABI used by Windows SDK kernel32!MultiByteToWideChar.
     unsafe extern "system" {
         fn MultiByteToWideChar(
             code_page: u32,
@@ -153,13 +153,13 @@ fn ansi_path(bytes: &[u8]) -> AppResult<PathBuf> {
         ) -> i32;
     }
     let len = i32::try_from(bytes.len()).map_err(|_| invalid())?;
-    // SAFETY: bytes.as_ptr() 在 len 字节内有效；输出指针为空且长度为 0 仅计算所需 UTF-16 单元数。
+    // SECURITY: bytes.as_ptr() is effective for up to len bytes; if the output pointer is empty or has a length of 0, only the number of UTF-16 units required will be calculated.
     let needed = unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), len, std::ptr::null_mut(), 0) };
     if needed <= 0 {
         return Err(invalid());
     }
     let mut units = vec![0; needed as usize];
-    // SAFETY: units 具有 needed 个可写 UTF-16 单元，与传入 output_len 严格匹配。
+    // SECURITY: The units contain the necessary number of writable UTF-16 characters, and their count must match exactly with the provided output_len value.
     if unsafe { MultiByteToWideChar(0, 0, bytes.as_ptr(), len, units.as_mut_ptr(), needed) }
         != needed
     {
@@ -168,7 +168,7 @@ fn ansi_path(bytes: &[u8]) -> AppResult<PathBuf> {
     Ok(PathBuf::from(OsString::from_wide(&units)))
 }
 
-/// 无系统 ANSI 代码页时只接受 UTF-8，供纯格式测试使用。
+/// When there is no system-defined ANSI code page available, only UTF-8 is supported for formatting tests.
 #[cfg(not(windows))]
 fn ansi_path(bytes: &[u8]) -> AppResult<PathBuf> {
     Ok(PathBuf::from(
@@ -176,7 +176,7 @@ fn ansi_path(bytes: &[u8]) -> AppResult<PathBuf> {
     ))
 }
 
-/// 固定错误文案不包含用户路径。
+/// Fixed error messages do not include the user’s path.
 fn invalid() -> AppError {
     AppError::invalid("系统剪贴板文件列表无效或过大")
 }

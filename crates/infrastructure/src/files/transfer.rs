@@ -1,4 +1,4 @@
-//! 本机与 SFTP 之间的有界传输后端，队列、幂等重试和生命周期仍由 application 管理。
+//! The bounded transmission backend between the local machine and SFTP, as well as queues, idempotent retries, and lifecycle management, are still managed by the application.
 //!
 //! @author kongweiguang
 
@@ -85,8 +85,11 @@ struct EffectiveSftpOptions {
     follow_source_symlinks: bool,
 }
 
-/// 从冻结的端点策略一次性选出本轮行为：mtime 由目标主机决定，follow 只由源主机语义决定。
-/// 本机→远端时远端 host 配置仍控制“本轮从本机源跟随”；容器不进入此 SFTP 后端。
+/// Selecting actions based on the frozen endpoint policies at this round: The mtime is determined
+/// by the target host, while the follow behavior is determined solely by the source host’s
+/// semantics. When moving from the local host to the remote host, the remote host’s configuration
+/// still controls whether to follow the local source for this round. Containers do not participate
+/// in this SFTP backend process.
 ///
 /// @author kongweiguang
 fn effective_sftp_options(
@@ -113,8 +116,11 @@ fn effective_sftp_options(
     }
 }
 
-/// 将入队快照映射到 SFTP client 的写流水线、单包大小和请求超时，不影响已运行任务。
-/// 锁定库的三个字段均显式取值，避免默认配置掩盖快照策略；请求超时仍优先采用本次覆盖值。
+/// Map the snapshot into the write pipeline of the SFTP client, determine the single packet size,
+/// and set the request timeout. This does not affect any already running tasks. The three fields
+/// related to locking the library are set explicitly to avoid the default configuration overriding
+/// the snapshot strategy. In case of a request timeout, the current override values will still be
+/// used as a priority.
 ///
 /// @author kongweiguang
 fn sftp_client_config(
@@ -139,10 +145,10 @@ impl<T> AsyncWriteSeek for T where T: AsyncWrite + AsyncSeek + Send + Unpin {}
 type BoxReader = Box<dyn AsyncReadSeek>;
 type BoxWriter = Box<dyn AsyncWriteSeek>;
 
-/// 内部传输错误仅在失败路径盒装，避免 checkpoint 与清理 owner 放大异步状态机；后端 trait 边界会原样解箱。
+/// Internal transmission errors are only reported at the failed path level. This helps to avoid issues related to asynchronous state machines during checkpointing and cleanup processes. The backend traits’ boundaries will be restored to their original state after processing these errors.
 type CompactTransferResult<T> = Result<T, Box<TransferExecutionError>>;
 
-/// 单次流式复制的具名上下文，避免位置参数在续传、目录复制与最终提交间错位。
+/// It uses named contexts for single-stream replication, ensuring that location parameters are not misplaced during subsequent transmissions, directory copying, and final submission processes.
 pub(super) struct StreamTransferPlan<'a> {
     context: &'a TransferExecutionContext,
     source_session: &'a EndpointSession,
@@ -153,7 +159,7 @@ pub(super) struct StreamTransferPlan<'a> {
     staging_token: String,
     staging_tracker: &'a StagingCleanupTracker,
     public_destination: &'a FileEndpoint,
-    /// 树内子项由已登记根覆盖；独立文件必须绑定真正的同目录提交目标，不能借用 UI 进度目录。
+    /// Sub-items within the tree are covered by the registered root; independent files must be submitted to the same directory as the actual directory, and cannot borrow the UI progress directory.
     recovery_destination: Option<&'a FileEndpoint>,
     offset: u64,
     hasher: Sha256,
@@ -164,7 +170,7 @@ pub(super) struct StreamTransferPlan<'a> {
     allow_checkpoint: bool,
 }
 
-/// 目录子文件复制共享同一树级进度与 staging owner，参数必须作为一个操作快照一起传递。
+/// The directory subfile replication shares the same tree-level progress with the staging owner. The parameters must be passed together as a single operation snapshot.
 ///
 /// @author kongweiguang
 struct CopyFileIntoTreePlan<'a> {
@@ -179,8 +185,9 @@ struct CopyFileIntoTreePlan<'a> {
     preserve_mtime: bool,
 }
 
-/// 目录合并的源权限、进度、目标和清理跟踪组成单次目录合并的参数快照。
-/// 目录项仍逐项提交，计划结构不改变部分提交语义。
+/// The parameters for a single directory merge include the source permissions, progress, goals, and
+/// cleanup tracking involved in the directory merging process. Directory items are still submitted
+/// individually, and the planning structure does not change with partial submission semantics.
 ///
 /// @author kongweiguang
 struct MergeStagedDirectoryPlan<'a> {
@@ -195,7 +202,7 @@ struct MergeStagedDirectoryPlan<'a> {
     preserve_mtime: bool,
 }
 
-/// 共享远程连接端口的本机/SFTP 传输组合实现；容器端点由 operations backend 独立接入同一队列。
+/// It involves using a combination of local SSH connections and SFTP transfers for remote access. Container endpoints are independently connected to the same queue through the operations backend.
 #[derive(Clone)]
 pub struct SftpTransferBackend {
     files: SftpFileProvider,
@@ -203,7 +210,7 @@ pub struct SftpTransferBackend {
 }
 
 impl SftpTransferBackend {
-    /// 复用连接服务和进程内断点状态，使同一后端的克隆能够继续已同步的复制流。
+    /// Reuse connection services and breakpoints within processes, enabling clones of the same backend to continue working with already synchronized replication streams.
     ///
     /// @author kongweiguang
     pub fn new(connections: Arc<dyn RemoteConnectionService>) -> Self {
@@ -213,10 +220,15 @@ impl SftpTransferBackend {
         }
     }
 
-    /// 执行前端点校验、稳定目标选择和可靠传输/提交边界；源链接预检遵循入队冻结的源端策略。
-    /// 每轮结束只关闭本轮 SFTP channel；链接仍须经后续规范化、范围与目标类型校验。
-    /// 端点读取的临时失败不证明断点失效，仍由后续完整校验决定能否复用。
-    /// 盒装内部错误以缩小 future 的失败分支体积，不改变失败类别或携带的恢复与清理状态。
+    /// Perform front-end validation, ensure stable target selection, and maintain reliable
+    /// transmission/submission boundaries. Source links are pre-verified according to the policy of
+    /// freezing them during the enrollment process. Only after each round is completed should the
+    /// SFTP channel be closed; links still need to undergo subsequent validation processes related
+    /// to standardization, scope, and target type verification. Temporary failures in endpoint
+    /// reading do not indicate that the breakpoint becomes invalid. Whether a link can be reused is
+    /// determined by subsequent full validation procedures. Internal errors within the box
+    /// structure are intended to reduce the size of potential failure branches in the future,
+    /// without changing the nature of the failure or any associated recovery or cleanup states.
     ///
     /// @author kongweiguang
     async fn execute_with_sessions(
@@ -382,11 +394,17 @@ impl SftpTransferBackend {
         }
     }
 
-    /// 初次传输只读取源属性，完整摘要随复制生成，避免远端文件在首字节写入前被完整下载一次。
-    /// 续传复用进程内已同步哈希状态，并校验源属性、暂存 owner、marker 与长度。
-    /// 缓存失效时允许从头重试，不读取前缀重建哈希状态。
-    /// 单文件暂存先可靠登记再写入；仅失败时盒装完整状态，保留 checkpoint 而缩小 future 结果体积。
-    /// 规范路径与提交前属性读取的临时故障保留可信断点；源内容或属性冲突必须撤销续传资格。
+    /// During the initial transfer, only the source attributes are read. The complete summary is
+    /// generated during the replication process, thereby avoiding the need for the remote file to
+    /// be downloaded again before its first byte is received. Subsequent transfers utilize the
+    /// already synchronized hash state, along with verified source attributes, temporary storage of
+    /// the owner information, marker, and length. If the cache becomes invalid, a retry can be
+    /// performed from scratch, without re-reading the prefix to reconstruct the hash state. For
+    /// single-file transfers, temporary storage is first registered before being written to the
+    /// final file. Only in case of failure is the entire state saved, thereby reducing the size of
+    /// the future result. For standardized paths and temporary failures during property retrieval
+    /// before submission, reliable checkpoints are maintained. If there are conflicts between the
+    /// source content and attributes, the ability to continue the transfer must be revoked.
     ///
     /// @author kongweiguang
     async fn transfer_file(
@@ -722,13 +740,21 @@ impl SftpTransferBackend {
         }
     }
 
-    /// 独立暂存先取得持久化 owner 回执；树内子项沿用已登记根，不按展示用目录推断提交目标。
-    /// 错误只在内部结果中盒装，取消携带的 checkpoint 与 staging 身份原样交还外层清理状态机。
-    /// 新任务边复制边计算摘要；续传复用已同步状态，完整摘要只在读到 EOF 后补齐。
-    /// 取消后在有界时间内尝试同步已确认前缀，失败时保留上一个可靠检查点。
-    /// 最终长度或摘要冲突会撤销续传资格，避免把已变化的源内容保存成看似可信的新断点。
-    /// 源和暂存句柄的打开、定位与读取均响应取消；恢复流尚未写入时的临时错误仍携带原可信 checkpoint。
-    /// 成功读取和写入后确认关闭各自句柄，异常及取消路径仍由 endpoint owner 负责回收。
+    /// After cancellation, persistent ownership checkbacks are obtained for temporary storage
+    /// purposes. Sub-items within the tree continue to use the registered root, without relying on
+    /// the directory used for display to determine the submission target. Errors are only handled
+    /// within the internal result box; the canceled checkpoints and staging status are returned to
+    /// the outer cleanup state machine as is. New tasks calculate summaries while performing
+    /// replication; subsequent uploads reuse the synchronized state, with the complete summary only
+    /// being completed after reaching EOF. After cancellation, attempts to synchronize confirmed
+    /// prefixes are made within a bounded time limit. If successful, the previous reliable
+    /// checkpoint is retained. Any conflicts in final length or summary will disqualify further
+    /// uploads, preventing the preservation of changed source content as seemingly credible new
+    /// checkpoints. The opening, positioning, and reading of both source and temporary handles
+    /// respond to the cancel operation. Temporary errors that occur before the stream is written
+    /// still carry the original reliable checkpoint. After successful reading and writing, the
+    /// respective handles are closed. Exceptions and cancel operations are still managed by the
+    /// endpoint owner for reclaiming resources.
     ///
     /// @author kongweiguang
     pub(super) async fn stream_file(
@@ -1160,7 +1186,7 @@ impl SftpTransferBackend {
 
 #[async_trait::async_trait]
 impl TransferBackend for SftpTransferBackend {
-    /// 复用同一条受限流式后端处理本机与 SSH/SFTP 组合；容器仍由独立后端接入队列。
+    /// Reuse the same limited streaming backend to handle local connections along with SSH/SFTP communications. Containers are still connected to the queue through a separate backend.
     ///
     /// @author kongweiguang
     fn supports(&self, request: &TransferRequest) -> bool {
@@ -1173,7 +1199,7 @@ impl TransferBackend for SftpTransferBackend {
         local_or_remote(&request.source) && local_or_remote(&request.destination)
     }
 
-    /// 仅含远端 endpoint 的请求申请 SFTP 策略配额，本机复制只占普通队列并发许可。
+    /// Requests that involve only remote endpoints will require an SFTP policy quota. Local replication will only occupy resources within the normal queue concurrency limit.
     ///
     /// @author kongweiguang
     fn uses_sftp_policy(&self, request: &TransferRequest) -> bool {
@@ -1182,9 +1208,13 @@ impl TransferBackend for SftpTransferBackend {
                 || matches!(request.destination, FileEndpoint::Remote { .. }))
     }
 
-    /// 只核对未知提交的原实际文件目标；没有完整源摘要时保留未知，绝不续传、重放或清理。
-    /// 目录合并可能已经逐项提交，当前单文件摘要不足以证明整棵树，因此显式返回 Insufficient。
-    /// 重试继任任务可沿用原暂存 owner；可信身份来自原检查点与命名绑定，而不是当前队列 ID。
+    /// Only those unknown files that were submitted are checked. If there is no complete source
+    /// summary, the unknown files will be retained, and no further transmission, replay, or cleanup
+    /// will be performed. The directory merge may have been carried out individually; the current
+    /// file summary is insufficient to fully represent the entire tree structure. Therefore, an
+    /// “Insufficient” result is returned. Retrying the task can use the same temporary owner used
+    /// in the original submission. The trusted identity comes from the original checkpoints and
+    /// naming conventions, not from the current queue ID.
     ///
     /// @author kongweiguang
     async fn inspect_recovery(
@@ -1235,10 +1265,13 @@ impl TransferBackend for SftpTransferBackend {
         }
     }
 
-    /// 每个队列尝试独立建立端点连接，返回前释放本次 SFTP channel 与其专属 SSH lease。
-    /// 纯本机复制使用默认 client 参数，绝不为占位配置打开 SSH route。
-    /// 内部传输 helper 的盒装错误在此解箱，保证 application trait 与清理/未知提交分类契约不变。
-    /// 暂存物理清理与 journal 释放回执分离；结束时仅为可续传结果保留哈希状态。
+    /// Each queue attempts to establish endpoint connections independently, releasing the SFTP
+    /// channel and its exclusive SSH lease before returning. For local replication, the default
+    /// client parameters are used, and no SSH routes are opened for placeholder configurations. The
+    /// internal transmission helper's boxed errors are resolved here, ensuring that the application
+    /// traits and the cleanup/unknown submission classification contract remain unchanged. The
+    /// temporary storage of physical cleanup and the release of journal receipts are separated;
+    /// only the hash state is retained for the resumable results at the end.
     ///
     /// @author kongweiguang
     async fn execute(
@@ -1301,7 +1334,7 @@ impl TransferBackend for SftpTransferBackend {
                         "打开目标端点失败后仍未确认源连接关闭"
                     );
                     let cleanup = pending_cleanup_for_sessions(&[&source_session])
-                        // 本机端点没有 route/子通道 owner；其关闭路径本身是无状态成功。
+                        // The local endpoint does not have a route/sub-channel owner. Therefore, closing the path itself is stateless and successful.
                         .unwrap_or(TransferCleanupState::Released);
                     return Err(with_pending_cleanup(failure, cleanup));
                 }

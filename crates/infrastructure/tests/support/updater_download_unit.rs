@@ -1,4 +1,4 @@
-//! 更新下载适配器的私有传输与校验测试。
+//! Updated the tests for private transmission and verification procedures related to download adapters.
 //!
 //! @author kongweiguang
 
@@ -25,11 +25,15 @@ const FIXTURE_SIGNATURE: &str = concat!(
     "y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg=="
 );
 
-/// 在调用 handler 前读走客户端请求头，避免服务器带着未读数据关闭连接。
+/// Read the client’s request headers before invoking the handler, to prevent the server from closing the connection due to unread data.
 ///
-/// macOS 在 close 时若接收缓冲区仍有未读数据会发送 RST；RST 可能让客户端丢弃已经
-/// 到达但尚未读取的响应，表现为偶发的传输层错误（“更新包下载失败”）。先把请求读干净，
-/// 关闭时就是正常 FIN。读取失败或超时直接返回，让测试以传输错误暴露问题而不是挂起。
+/// When macOS closes a connection, if there is still unread data in the receive buffer, an RST will
+/// be sent. An RST may cause the client to discard responses that have been received but not yet
+/// read, resulting in occasional transport layer errors ("Update packet download failed"). It's
+/// important to read all the requested data before closing the connection, which should result in a
+/// normal FIN signal. If the reading fails or times out, the request should be returned
+/// immediately, allowing the test to expose the problem through transmission errors rather than
+/// causing it to hang.
 async fn drain_request<S>(stream: &mut S)
 where
     S: AsyncRead + Unpin,
@@ -55,9 +59,9 @@ where
     .await;
 }
 
-/// 创建仅供当前测试使用的 HTTPS 服务，保持与产品相同的 TLS 验证路径。
+/// Create an HTTPS service that is only used for testing purposes. Keep the same TLS verification settings as the official product.
 ///
-/// 连接接收或 TLS 握手失败时打印诊断并结束测试任务，只有握手成功才调用 handler。
+/// If the connection or TLS handshake fails, a diagnostic message will be printed and the test task will be terminated. The handler will only be called if the handshake succeeds.
 async fn local_server<F, Fut>(handler: F) -> (Url, JoinHandle<()>)
 where
     F: FnOnce(TlsStream<TcpStream>) -> Fut + Send + 'static,
@@ -80,10 +84,12 @@ where
     (tls::https_url(address, "/update"), task)
 }
 
-/// 展开 AppError 的底层 source 链，便于 CI 区分超时、TLS 证书和连接重置。
+/// Expand the underlying source chain of AppError, so that CI can distinguish between timeouts, TLS certificates, and connection resets.
 ///
-/// AppError 的 Display/Debug 只输出脱敏文案，断言失败时仅看到“更新包下载失败”无法
-/// 判断根因；这里只在测试断言中逐层读取 source，不改变生产错误展示。
+/// The Display/Debug of AppError only outputs masked messages. When an assertion fails, only
+/// “Update package download failed” is displayed, making it impossible to determine the root cause.
+/// In testing assertions, the source data is read layer by layer, without changing the way
+/// production errors are displayed.
 fn error_chain(error: &(dyn StdError + 'static)) -> String {
     let mut chain = vec![error.to_string()];
     let mut current = error.source();
@@ -94,7 +100,7 @@ fn error_chain(error: &(dyn StdError + 'static)) -> String {
     chain.join(" <- ")
 }
 
-/// 按 cargo-packager-updater 的双层 Base64 契约准备公开测试密钥，不包含私钥材料。
+/// Prepare the public test key according to the double-layer Base64 format of the cargo-packager-updater, without including private key materials.
 fn signature_material() -> (String, String) {
     use base64::{Engine, engine::general_purpose::STANDARD};
 
@@ -105,7 +111,7 @@ fn signature_material() -> (String, String) {
     )
 }
 
-/// 写入完整固定 HTTPS/HTTP 响应；显式结束头部区，避免客户端把响应当成未完成头等待。
+/// A complete and valid HTTPS/HTTP response is written; the header section is explicitly terminated to prevent the client from continuing to process the response as if it were an incomplete request.
 async fn write_response<S>(mut stream: S, status: &str, headers: &str, body: &[u8])
 where
     S: AsyncWrite + Unpin,
@@ -116,12 +122,16 @@ where
     let _ = stream.flush().await;
 }
 
-/// 将固定测试参数映射到生产私有输入结构，保持同一传输与验签路径及原测试约束。
+/// Map the fixed test parameters to the production private input structure. Keep the same transmission and signature verification processes, as well as the original test constraints.
 ///
-/// 超时只作为测试环境余量：macOS 慢 runner 上 TLS 握手加首包可能超过 10 秒，
-/// 过紧的上限会让客户端在读到 302 之前先报传输层错误，掩盖被验证的降级拒绝语义。
-/// 放宽到 30 秒给慢 runner 留足余量；其余用例断言的是协议或校验错误，都在首包
-/// 之后立即返回，放宽上限不影响其结论。
+/// The timeout is only used as a margin in the test environment: on slow runners running on macOS,
+/// the TLS handshake and the first packet may take more than 10 seconds. If the upper limit is set
+/// too low, the client will report a transport layer error before receiving a 302 response, thereby
+/// masking the semantic meaning of the degraded rejection. By setting the timeout to 30 seconds,
+/// sufficient time is allowed for slow runners to complete their tasks. For the remaining use
+/// cases, where assertions are related to protocol or verification errors, these errors are
+/// reported immediately after the first packet is sent. Lifting the upper limit does not affect the
+/// conclusions drawn from these use cases.
 ///
 /// @author kongweiguang
 fn start_download(
@@ -135,7 +145,7 @@ fn start_download(
     start_download_with_timeout(url, cancellation, max_bytes, Duration::from_secs(30))
 }
 
-/// 指定短时限复现传输超时，其他下载测试继续为 TLS 握手保留足够余量。
+/// Specify a short timeout for the retransmission transmission. Other download tests should continue to reserve enough time for the TLS handshake.
 fn start_download_with_timeout(
     url: Url,
     cancellation: CancellationToken,
@@ -171,7 +181,7 @@ fn start_download_with_timeout(
     (task, receiver)
 }
 
-/// 等待单个隔离下载任务，统一解开测试用 JoinHandle。
+/// Wait for the single isolated download task to complete, then unlink the JoinHandle used for testing.
 async fn download(
     url: Url,
     cancellation: CancellationToken,
@@ -181,7 +191,7 @@ async fn download(
     task.await.expect("join local download task")
 }
 
-/// 只有 SDK 同款 Minisign 测试签名覆盖的完整字节才能通过下载适配器。
+/// Only those test signatures that fully cover the expected range of bytes can be downloaded through the download adapter. The same applies to all versions of the Minisign SDK.
 #[tokio::test]
 async fn verifies_complete_download_with_sdk_compatible_signature() {
     let (url, server) = local_server(|stream| async move {
@@ -202,7 +212,7 @@ async fn verifies_complete_download_with_sdk_compatible_signature() {
     assert_eq!(bytes, b"test");
 }
 
-/// 任意字节变化都必须在候选进入可安装状态前被签名校验阻断。
+/// Any changes to the bytes must be detected and blocked through signature verification, before the candidate file can be installed.
 #[tokio::test]
 async fn rejects_tampered_update_bytes() {
     let (url, server) = local_server(|stream| async move {
@@ -223,7 +233,7 @@ async fn rejects_tampered_update_bytes() {
     assert_eq!(error.public_message(), "更新包签名校验失败");
 }
 
-/// 真实 HTTPS client 收到降级跳转时保持原始 302，不连接明文目标。
+/// The real HTTPS client will retain the original 302 response when encountering a downgrade redirect, avoiding connecting to the plaintext target.
 #[tokio::test]
 async fn https_download_client_does_not_follow_loopback_http_redirect() {
     let (url, server) = local_server(|stream| async move {
@@ -249,7 +259,7 @@ async fn https_download_client_does_not_follow_loopback_http_redirect() {
     );
 }
 
-/// Content-Length 超出策略时在读取响应体前拒绝，避免预留或缓存超限更新。
+/// When the Content-Length field exceeds the allowed limit, requests will be rejected before reading the response body. This prevents unnecessary reservations or cache updates due to exceeding the limit.
 #[tokio::test]
 async fn rejects_oversized_declared_body_before_reading_it() {
     let (url, server) = local_server(|stream| async move {
@@ -270,7 +280,7 @@ async fn rejects_oversized_declared_body_before_reading_it() {
     assert_eq!(error.public_message(), "更新包超过允许的大小限制");
 }
 
-/// 未声明总长度时仍按每个 body chunk 累加实施硬上限。
+/// Even when the total length is not specified, a hard limit will still be applied, and the limit will be calculated by adding up the lengths of individual chunks.
 #[tokio::test]
 async fn rejects_chunked_body_when_cumulative_bytes_exceed_limit() {
     let (url, server) = local_server(|mut stream| async move {
@@ -288,7 +298,7 @@ async fn rejects_chunked_body_when_cumulative_bytes_exceed_limit() {
     assert_eq!(error.public_message(), "更新包超过允许的大小限制");
 }
 
-/// 网络等待必须响应 cancellation token，而不是等服务器读完或 SDK 全局超时。
+/// The network should respond to the cancellation token instead of waiting for the server to finish reading or facing a global SDK timeout.
 #[tokio::test]
 async fn cancels_while_waiting_for_next_body_chunk() {
     let (url, server) = local_server(|mut stream| async move {
@@ -302,8 +312,10 @@ async fn cancels_while_waiting_for_next_body_chunk() {
     .await;
     let cancellation = CancellationToken::new();
     let (download_task, mut progress) = start_download(url, cancellation.clone(), 16);
-    // 这里只是等本地 TLS 握手和首块到达，属于环境准备，不参与取消语义断言；
-    // 高负载 CI runner 上 300ms 不足以完成连接，放宽到 5s 避免偶发误报。
+    // Here, we only wait for the local TLS handshake and the arrival of the first block. This is
+    // part of the environment preparation, and it does not participate in canceling semantic
+    // assertions. On high-load CI runners, 300ms is not enough to establish a connection.
+    // Therefore, the time limit should be extended to 5 seconds to avoid false positives.
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if progress.borrow_and_update().received_bytes > 0 {
@@ -332,7 +344,7 @@ async fn cancels_while_waiting_for_next_body_chunk() {
     );
 }
 
-/// 正文停滞应映射成可重试的超时类别，且未完成验签的正文不能进入暂存。
+/// Stalled content should be mapped to a timeout category that allows for retrying. Content that has not completed the verification process cannot be stored in the cache.
 #[tokio::test]
 async fn reports_timeout_while_waiting_for_update_body() {
     let (url, server) = local_server(|mut stream| async move {
@@ -355,7 +367,7 @@ async fn reports_timeout_while_waiting_for_update_body() {
     );
 }
 
-/// 初始 HTTPS 与 HTTPS 重定向可用；降级、URL 凭据及带认证头跨源跳转会被阻断。
+/// Initial HTTPS and HTTPS redirection functions are available. However, downgrading to older protocols, handling URL credentials, and cross-source redirects with authentication headers will be blocked.
 #[test]
 fn rejects_unsafe_redirect_targets_and_authenticated_cross_origin_redirects() {
     let source = Url::parse("https://updates.example.com/file").expect("parse source URL");
@@ -393,7 +405,7 @@ fn rejects_unsafe_redirect_targets_and_authenticated_cross_origin_redirects() {
     ));
 }
 
-/// 已取消任务在解析签名、建立客户端和打开网络连接前立即结束。
+/// The canceled task will be terminated immediately before parsing the signature, establishing a client connection, or opening a network connection.
 #[tokio::test]
 async fn honors_cancellation_before_network_setup() {
     let url = Url::parse("https://updates.example.com/file").expect("parse update URL");

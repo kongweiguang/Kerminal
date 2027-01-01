@@ -1,5 +1,5 @@
 # @author kongweiguang
-# 兼容 Kerminal v0.3.45 (17c5d4be) 冻结的内置片段目录。
+# Built-in snippet directory frozen for compatibility with Kerminal v0.3.45 (17c5d4be).
 
 schema_version=1
 id="snippet.builtin.database.database_ports"

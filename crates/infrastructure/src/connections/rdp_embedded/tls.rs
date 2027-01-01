@@ -1,4 +1,4 @@
-//! IronRDP TLS 升级与公开证书元数据提取。
+//! IronRDP TLS upgrade and extraction of certificate metadata.
 //!
 //! @author kongweiguang
 
@@ -14,7 +14,7 @@ use tokio_rustls::{
 };
 use x509_cert::der::Decode;
 
-/// 将 TLS 流与 CredSSP 所需的服务端公钥绑定到同一次握手。
+/// Bind the TLS stream to the server public key required by CredSSP during the same handshake process.
 pub struct RdpTlsConnection {
     pub stream: TlsStream<TcpStream>,
     pub server_public_key: Vec<u8>,
@@ -22,7 +22,7 @@ pub struct RdpTlsConnection {
     pub cert_subject: String,
 }
 
-/// 格式固定为大写冒号分隔，方便用户与服务端证书指纹直接核对。
+/// The format is strictly defined as uppercase colons separated values, making it easy for users to directly compare the certificates’ fingerprints with those provided by the server.
 pub fn certificate_sha256(der: &[u8]) -> String {
     Sha256::digest(der)
         .iter()
@@ -31,7 +31,7 @@ pub fn certificate_sha256(der: &[u8]) -> String {
         .join(":")
 }
 
-/// 上游默认读取 SSLKEYLOGFILE；在任何握手前禁用密钥记录，避免泄露认证流量。
+/// By default, the upstream process reads from SSLKEYLOGFILE. Disabling key recording before any handshake can prevent the leakage of authentication data.
 pub fn rdp_tls_client_config(server_name: &str) -> AppResult<tokio_rustls::rustls::ClientConfig> {
     let mut config = ironrdp_tls::rustls_client_config(
         CertificateValidation::DangerouslyAcceptInvalidCertificate,
@@ -43,8 +43,9 @@ pub fn rdp_tls_client_config(server_name: &str) -> AppResult<tokio_rustls::rustl
     Ok(config)
 }
 
-/// 按产品已确认策略接受 RDP 自签名证书；该策略不验证服务器身份。
-/// 调用方必须在握手完成后展示指纹，并在外层施加取消和绝对超时。
+/// Confirmed by the policy to accept RDP self-signed certificates; this policy does not verify
+/// server identity. The caller must display the fingerprint after the handshake is completed, and
+/// apply cancel and absolute timeout mechanisms externally.
 pub async fn upgrade_rdp_tls(stream: TcpStream, server_name: &str) -> AppResult<RdpTlsConnection> {
     let config = rdp_tls_client_config(server_name)?;
     let name = ServerName::try_from(server_name.to_owned())

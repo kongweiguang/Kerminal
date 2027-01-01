@@ -1,4 +1,4 @@
-//! 主机删除与分组迁移事务；固定 journal 只覆盖已验证的 hosts 文档。
+//! Host deletion and group-migration transactions; the fixed journal only covers verified hosts documents.
 //!
 //! @author kongweiguang
 
@@ -28,14 +28,14 @@ const HOST_GROUP_JOURNAL: &str = ".storage-transactions/host-group.json";
 const MAX_HOST_GROUP_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
 const GROUP_SCHEMA_VERSION: u32 = 1;
 
-/// 分组事务的已确认结果；完整 groups 文档与 revision 均来自同一原子事务。
+/// Confirmed result of a group transaction; the complete groups document and revision come from the same atomic transaction.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct HostGroupTransactionResult {
     pub(crate) groups: ConfigDocument,
     pub(crate) reassigned_hosts: usize,
 }
 
-/// 分组级联删除事务中被移除的主机原始文档，供仓储在事务确认后提取凭据引用。
+/// Raw documents of hosts removed by a group cascade-delete transaction, letting the repository extract credential references after transaction confirmation.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -45,7 +45,7 @@ pub(crate) struct DeletedHostDocument {
     pub(crate) source: String,
 }
 
-/// 分组级联删除事务的已确认结果；组内主机文件已删除且 groups 文档已同步移除该分组。
+/// Confirmed result of a group cascade-delete transaction; hosts in the group are deleted and the groups document has removed the group.
 ///
 /// @author kongweiguang
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -62,7 +62,7 @@ struct HostDocumentSnapshot {
 }
 
 impl ConfigurationStore {
-    /// 以共享锁和原始字节 CAS 删除单个 host；删除后目录同步未知时不触发凭据清理。
+    /// Delete a single host with the shared lock and raw-byte CAS; when directory sync after deletion is unknown, credential cleanup is not triggered.
     pub(crate) fn delete_host_document(
         &self,
         host_id: &kerminal_domain::identity::HostId,
@@ -124,7 +124,7 @@ impl ConfigurationStore {
         }
     }
 
-    /// 锁内复核本地和远程 host 的完整 revision 后迁移分组，模板不参与主机归属。
+    /// Inside the lock, verify full revisions of local and remote hosts before migrating groups; templates do not participate in host membership.
     ///
     /// @author kongweiguang
     pub(crate) fn delete_host_group_and_reassign(
@@ -238,7 +238,7 @@ impl ConfigurationStore {
             }
         }
 
-        // 数据已确认全部到达目标 revision；journal 清理失败时回执仍成功，但本进程进入只读恢复态。
+        // Data is confirmed to have reached the target revision; if journal cleanup fails the receipt still succeeds, but this process enters read-only recovery.
         if remove_host_group_journal(&self.inner.root).is_err() {
             mark_recovery_required(self, HOST_GROUP_JOURNAL);
         }
@@ -254,8 +254,8 @@ impl ConfigurationStore {
         })
     }
 
-    /// 锁内复核全部主机 revision 后在一个可重放 journal 事务中删除组内全部主机并移除该分组；
-    /// 崩溃恢复会幂等补完剩余主机删除和 groups 更新，不留下悬空 group_id。
+    /// Inside the lock, verify all host revisions, then delete every host in the group and remove the group in one replayable journal transaction;
+    /// crash recovery idempotently completes remaining host deletions and the groups update, leaving no dangling group_id.
     ///
     /// @author kongweiguang
     pub(crate) fn delete_host_group_and_hosts(
@@ -352,7 +352,7 @@ impl ConfigurationStore {
             }
         }
 
-        // 数据已确认全部到达目标状态；journal 清理失败时回执仍成功，但本进程进入只读恢复态。
+        // Data is confirmed to have reached the target state; if journal cleanup fails the receipt still succeeds, but this process enters read-only recovery.
         if remove_host_group_journal(&self.inner.root).is_err() {
             mark_recovery_required(self, HOST_GROUP_JOURNAL);
         }
@@ -369,7 +369,7 @@ impl ConfigurationStore {
     }
 }
 
-/// 启动时在共享存储锁内完成 host/group journal 重放，失败保持原 journal 供可见恢复。
+/// Replay host/group journals at startup under the shared storage lock; on failure, preserve the original journal for visible recovery.
 pub(super) fn recover_host_group_transaction(
     root: &Path,
     storage: &StorageCoordinator,
@@ -385,7 +385,7 @@ pub(super) fn recover_host_group_transaction(
     remove_host_group_journal(root)
 }
 
-/// 普通配置读写在未完成分组 journal 存在时 fail closed，避免观察到部分迁移状态。
+/// Ordinary config reads/writes fail closed while an unfinished group journal exists, avoiding observation of partially migrated state.
 pub(super) fn ensure_host_group_transaction_absent(root: &Path) -> AppResult<()> {
     let transaction_directory = root.join(".storage-transactions");
     match fs::symlink_metadata(&transaction_directory) {
@@ -413,7 +413,7 @@ pub(super) fn ensure_host_group_transaction_absent(root: &Path) -> AppResult<()>
     }
 }
 
-/// 只要 journal 清理尚未被证明完成，就把原因和相对路径保留在进程恢复状态。
+/// As long as journal cleanup is not proven complete, keep the reason and relative path in the process recovery state.
 fn mark_recovery_required(store: &ConfigurationStore, relative_path: &str) {
     let mut recovery = match store.inner.recovery.write() {
         Ok(recovery) => recovery,
@@ -434,7 +434,7 @@ fn mark_recovery_required(store: &ConfigurationStore, relative_path: &str) {
     recovery.mode = kerminal_domain::preferences::ConfigurationMode::ReadOnlyRecovery;
 }
 
-/// 读取固定 groups 路径并拒绝链接，事务不得通过用户可控链接更新其它文件。
+/// Read the fixed groups path and reject links, so the transaction can never update other files through user-controlled links.
 fn read_groups_document(root: &Path) -> AppResult<Option<ConfigDocument>> {
     if !hosts_directory_exists(root)? {
         return Ok(None);
@@ -463,7 +463,7 @@ fn read_groups_document(root: &Path) -> AppResult<Option<ConfigDocument>> {
     }))
 }
 
-/// 解码 groups schema 并验证 ID 唯一、安全，未知字段仍保留在原始文档。
+/// Decode the groups schema and verify ID uniqueness and safety; unknown fields remain in the raw document.
 fn parse_group_ids(source: &str) -> AppResult<BTreeSet<String>> {
     super::validation::validate_document(&ConfigDocumentPath::HostGroups, source)
         .map_err(|source| AppError::configuration_corrupt("主机分组").with_source(source))?;
@@ -491,7 +491,7 @@ fn parse_group_ids(source: &str) -> AppResult<BTreeSet<String>> {
     Ok(ids)
 }
 
-/// 在目录快照中拒绝 symlink、非法 TOML 文件名、坏 host 和悬空 group 引用。
+/// Reject symlinks, invalid TOML file names, bad hosts and dangling group references in a directory snapshot.
 fn read_host_documents(
     root: &Path,
     group_ids: &BTreeSet<String>,
@@ -580,7 +580,7 @@ fn read_host_documents(
     Ok(hosts)
 }
 
-/// 只有实际主机 ID 集合和每个原始 revision 完全相同时才允许分组迁移。
+/// Only allow group migration when the actual host ID set and every raw revision match exactly.
 fn validate_complete_host_revision_set(
     actual: &BTreeMap<String, HostDocumentSnapshot>,
     expected_hosts: &[HostDocumentRevision],
@@ -604,7 +604,7 @@ fn validate_complete_host_revision_set(
     Ok(())
 }
 
-/// 保留 host 文件中的未知字段和注释，只变更 group_id 与更新时间。
+/// Preserve unknown fields and comments in host files, changing only group_id and the update timestamp.
 fn rewrite_host_group(source: &str, destination_group_id: Option<&str>) -> AppResult<String> {
     let mut document = source
         .parse::<DocumentMut>()
@@ -620,7 +620,7 @@ fn rewrite_host_group(source: &str, destination_group_id: Option<&str>) -> AppRe
     Ok(document.to_string())
 }
 
-/// 只从 groups 数组移除目标项，避免重序列化或丢弃用户扩展字段。
+/// Remove only the target item from the groups array, avoiding re-serialization or dropping user extension fields.
 fn remove_group_from_source(source: &str, group_id: &str) -> AppResult<String> {
     let mut document = source
         .parse::<DocumentMut>()
@@ -654,7 +654,7 @@ fn remove_group_from_source(source: &str, group_id: &str) -> AppResult<String> {
     Ok(document.to_string())
 }
 
-/// 只允许主机事务在数据根下的真实 hosts 目录工作，不跟随目录符号链接。
+/// Only allow host transactions to work on the real hosts directory under the data root, never following directory symlinks.
 fn hosts_directory_exists(root: &Path) -> AppResult<bool> {
     let directory = root.join("hosts");
     match fs::symlink_metadata(&directory) {
@@ -670,7 +670,7 @@ fn hosts_directory_exists(root: &Path) -> AppResult<bool> {
     }
 }
 
-/// 将固定目录相对路径规范为 journal 使用的正斜杠格式。
+/// Normalize fixed directory-relative paths into forward-slash form for journal use.
 fn portable_relative(path: &Path) -> String {
     path.components()
         .map(|component| component.as_os_str().to_string_lossy())
@@ -678,7 +678,7 @@ fn portable_relative(path: &Path) -> String {
         .join("/")
 }
 
-/// 原子建立 journal；任何已有文件或未知目录项都不能被覆盖。
+/// Create the journal atomically; no existing file or unknown directory entry may be overwritten.
 fn write_host_group_journal(root: &Path, journal: &HostGroupJournal) -> AppResult<()> {
     let bytes = serde_json::to_vec(journal)
         .map_err(|source| AppError::infrastructure_with_source("编码主机分组事务失败", source))?;
@@ -723,7 +723,7 @@ fn write_host_group_journal(root: &Path, journal: &HostGroupJournal) -> AppResul
     )
 }
 
-/// 校验 journal 版本、操作、白名单路径与 after 文档，再允许幂等重放。
+/// Validate journal version, operation, whitelisted paths and after documents before allowing idempotent replay.
 fn read_host_group_journal(
     root: &Path,
     host_types: &HostConfigurationCatalog,
@@ -779,8 +779,8 @@ fn read_host_group_journal(
     Ok(Some(journal))
 }
 
-/// 校验 journal 的每个路径只落在 hosts 白名单，groups 必须最后提交。
-/// 级联删除模式禁止携带迁移目标，且主机条目必须无 after_source；迁移模式必须提供目标文档。
+/// Verify each journal path falls only in the hosts whitelist, and groups must be committed last.
+/// Cascade-delete mode forbids a migration target and host entries must have no after_source; migration mode must provide target documents.
 ///
 /// @author kongweiguang
 fn validate_host_group_journal(
@@ -877,7 +877,7 @@ fn validate_host_group_journal(
     Ok(())
 }
 
-/// Journal 只能命中主机文件或唯一 groups 文档，禁止任意相对路径。
+/// Journal entries may only target host files or the single groups document, never arbitrary relative paths.
 fn journal_entry_path(relative: &str) -> AppResult<(PathBuf, ConfigDocumentPath)> {
     if relative == "hosts/groups.toml" {
         return Ok((
@@ -898,7 +898,7 @@ fn journal_entry_path(relative: &str) -> AppResult<(PathBuf, ConfigDocumentPath)
     Ok((path, document_path))
 }
 
-/// 对每个条目比较 before/after revision，提交尚未完成的文件并保留可重放 journal。
+/// Compare before/after revisions per entry, commit unfinished files and keep the replayable journal.
 fn apply_host_group_journal_locked(
     root: &Path,
     host_types: &HostConfigurationCatalog,
@@ -924,7 +924,7 @@ fn apply_host_group_journal_locked(
         })?;
         let Some(after_source) = entry.after_source.as_deref() else {
             let Some(current) = current else {
-                // 幂等重放：此前已经确认删除的主机文件不再重复报错。
+                // Idempotent replay: host files already confirmed deleted no longer raise an error.
                 continue;
             };
             let current_revision = revision_for(&current);
@@ -1009,7 +1009,7 @@ fn apply_host_group_journal_locked(
     Ok(())
 }
 
-/// 恢复前确认 journal 的操作仍对应原 group 引用，避免损坏 journal 改写无关主机。
+/// Before recovery, confirm the journal operation still corresponds to the original group reference, preventing a corrupt journal from rewriting unrelated hosts.
 fn validate_journal_before_source(
     operation: &HostGroupOperation,
     path: &ConfigDocumentPath,
@@ -1042,7 +1042,7 @@ fn validate_journal_before_source(
     Ok(())
 }
 
-/// 删除事务 journal；Unix unlink 后目录同步失败明确保留 OutcomeUnknown。
+/// Delete the transaction journal; on Unix, directory-sync failure after unlink explicitly retains OutcomeUnknown.
 fn remove_host_group_journal(root: &Path) -> AppResult<()> {
     let path = root.join(HOST_GROUP_JOURNAL);
     match remove_file_with_parent_sync(&path) {
@@ -1060,7 +1060,7 @@ fn remove_host_group_journal(root: &Path) -> AppResult<()> {
     }
 }
 
-/// 固定 groups schema 字段投影；serde 忽略未知扩展，实际写入仍保留源 TOML。
+/// Fixed groups schema field projection; serde ignores unknown extensions, while actual writes still preserve source TOML.
 #[derive(Debug, Deserialize)]
 struct GroupsFile {
     schema_version: u32,
@@ -1068,7 +1068,7 @@ struct GroupsFile {
     groups: Vec<GroupFile>,
 }
 
-/// 与 host 配置仓储的 groups 投影使用相同必填字段；未知键仍由源 TOML 保留。
+/// Share required fields with the host config repository's groups projection; unknown keys remain in source TOML.
 #[derive(Debug, Deserialize)]
 struct GroupFile {
     id: String,
@@ -1078,7 +1078,7 @@ struct GroupFile {
     updated_at: String,
 }
 
-/// 单次分组迁移的操作摘要用于验证恢复目标，而不保存主机配置的旧秘密材料。
+/// Operation summary of a single group migration, used to verify recovery targets without storing old secret material from host configs.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct HostGroupJournal {
@@ -1105,12 +1105,12 @@ struct HostGroupJournalEntry {
     after_source: Option<String>,
 }
 
-/// 拒绝未知事务原因并保留一个稳定内部分类供安全恢复状态使用。
+/// Reject unknown transaction reasons and retain one stable internal classification for safe recovery state.
 fn invalid_journal() -> AppError {
     AppError::configuration_corrupt("主机分组事务文件无效").with_source(HostGroupJournalInvalid)
 }
 
-/// 分组 ID 与现有文件化配置使用相同的安全文件名字符集。
+/// Group IDs use the same safe file-name character set as existing file-based config.
 fn is_safe_group_id(value: &str) -> bool {
     !value.is_empty()
         && value != "."
@@ -1120,7 +1120,7 @@ fn is_safe_group_id(value: &str) -> bool {
         })
 }
 
-/// Journal revision 只接受固定小写 SHA-256 十六进制格式。
+/// Journal revisions only accept the fixed lowercase SHA-256 hex format.
 fn is_sha256_hex(value: &str) -> bool {
     value.len() == 64
         && value
@@ -1135,7 +1135,7 @@ struct HostGroupRecoveryFailure {
 }
 
 impl std::fmt::Display for HostGroupRecoveryFailure {
-    /// 组合摘要保留失败阶段，但不显示源错误中可能包含的文件内容。
+    /// Combined summary keeps the failure stage but hides file content that might appear in source errors.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
@@ -1147,7 +1147,7 @@ impl std::fmt::Display for HostGroupRecoveryFailure {
 }
 
 impl Error for HostGroupRecoveryFailure {
-    /// 保留恢复错误作为 source，初次错误类别已安全写入摘要。
+    /// Keep the recovery error as source; the initial error category has been safely written into the summary.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         Some(&self.recovery)
     }
@@ -1157,7 +1157,7 @@ impl Error for HostGroupRecoveryFailure {
 struct HostGroupDocumentInvalid;
 
 impl std::fmt::Display for HostGroupDocumentInvalid {
-    /// 只标识结构无效，不输出配置源或用户输入。
+    /// Only signals structurally invalid input, without outputting config source or user input.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("主机分组文档结构无效")
     }
@@ -1169,7 +1169,7 @@ impl Error for HostGroupDocumentInvalid {}
 struct HostGroupTransactionPending;
 
 impl std::fmt::Display for HostGroupTransactionPending {
-    /// 表明既有事务 marker 需要恢复，错误不包含其内容。
+    /// Signals an existing transaction marker needs recovery, without including its content in the error.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("主机分组事务等待恢复")
     }
@@ -1181,7 +1181,7 @@ impl Error for HostGroupTransactionPending {}
 struct HostGroupJournalInvalid;
 
 impl std::fmt::Display for HostGroupJournalInvalid {
-    /// 表明 journal 路径或版本不受支持，不回显潜在敏感数据。
+    /// Signals an unsupported journal path or version, without echoing potentially sensitive data.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("主机分组事务 journal 无效")
     }

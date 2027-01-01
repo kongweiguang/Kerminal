@@ -1,10 +1,12 @@
-//! 纯当前格式用户数据根守卫与安全恢复适配器。
+//! It represents the root guard for user data in the current format, as well as the security recovery adapter.
 //!
-//! 0.3.x 与早期格式转换逻辑已彻底移除；本模块只负责：
-//! 1. 空根（或仅含无害系统垃圾文件）初始化当前 `.kerminal-format.toml` 与 `kerminal-config.md`；
-//! 2. 合法当前根放行启动，并按需隔离可自愈的插件残留；
-//! 3. 旧格式、未来格式、损坏/超大标记或非空未知目录进入受保护的 `RecoveryRequired` 窗口，
-//!    绝不覆盖用户数据，并提供整根备份重建与独立隔离工作区两个安全恢复动作。
+//! Versions 0.3.x and earlier use a simplified format conversion mechanism. This module is only responsible for handling these versions.
+//! 1. The empty root directory (or those containing only harmless system-related files) initializes the current `.kerminal-format.toml` and `kerminal-config.md` values.
+//! 2. The legal root mode is enabled, and necessary plugins that can self-repair are isolated accordingly.
+//! 3. For old formats, future formats, damaged/oversized files, or unknown directories that are not
+//!    empty, the protected `RecoveryRequired` window will be used. User data will never be
+//!    overwritten. Two safe recovery options are provided: full backup reconstruction and independent
+//!    isolation of the workspace.
 //!
 //! @author kongweiguang
 
@@ -35,7 +37,7 @@ use crate::storage::{RootLease, StorageCoordinator, StorageLock};
 
 const OS_JUNK_FILES: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
-/// 桌面与无头入口共用的纯当前格式数据根守卫；构造本身不触碰磁盘。
+/// It’s a pure current format data root guard that is shared between the desktop and the headless entry point. The construction itself doesn’t involve any contact with the disk.
 #[derive(Clone)]
 pub struct FileDataMigrationRepository {
     root: PathBuf,
@@ -44,7 +46,7 @@ pub struct FileDataMigrationRepository {
 }
 
 impl FileDataMigrationRepository {
-    /// 绑定已解析的用户数据根；延迟建锁与建目录，确保 `inspect` 保持纯只读。
+    /// The user data root has been bound to the resolved value. Locking and directory creation are delayed to ensure that `inspect` remains purely read-only.
     ///
     /// @author kongweiguang
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -56,7 +58,7 @@ impl FileDataMigrationRepository {
         }
     }
 
-    /// 注入启动时冻结的 codec 目录，保证内置类型校验与配置仓储一致。
+    /// The codec directories used during startup are frozen in place, ensuring that the built-in types match the configurations stored in the configuration repository.
     ///
     /// @author kongweiguang
     pub fn with_host_types(mut self, host_types: Arc<HostConfigurationCatalog>) -> Self {
@@ -64,7 +66,7 @@ impl FileDataMigrationRepository {
         self
     }
 
-    /// 整根备份已持有独占根外租约时初始化新根；内部锁跳过共享租约以避免自锁。
+    /// When the entire backup instance holds exclusive rights to use the root resource, a new root instance is created. Internal locks are used to bypass shared leases, preventing self-locking situations.
     ///
     /// @author kongweiguang
     pub(crate) fn migrate_under_exclusive_lease(
@@ -74,7 +76,7 @@ impl FileDataMigrationRepository {
         self.migrate_inner(Some(exclusive_lease))
     }
 
-    /// 在任何扫描或写入前校验内置 codec 身份，与 `ConfigurationStore` 共用门禁。
+    /// Verify the identity of the built-in codec before any scanning or writing operations. Share the gate with `ConfigurationStore`.
     fn ensure_host_types(&self) -> AppResult<()> {
         if let Some(host_types) = self.host_types.as_deref() {
             crate::configuration::ensure_builtin_types(host_types)?;
@@ -82,7 +84,7 @@ impl FileDataMigrationRepository {
         Ok(())
     }
 
-    /// 根据调用方是否已持有独占根外租约选择加锁方式。
+    /// The locking method to be used depends on whether the caller already possesses an exclusive root external lease.
     fn lock_storage<'a>(
         &'a self,
         exclusive_lease: Option<&RootLease>,
@@ -94,9 +96,9 @@ impl FileDataMigrationRepository {
         .map_err(|_| AppError::infrastructure("用户数据存储锁不可用"))
     }
 
-    /// 纯只读根/标记/插件分类；绝不创建目录、锁文件或恢复材料。
-    /// - `ignore_storage_lock` 仅在已持有本进程 `.storage.lock` 时传 `true`，避免把自己刚创建的锁文件误判为未知目录；
-    /// - `allow_pending_backup_receipt` 仅在 `backup_and_initialize` 已持有独占租约且刚写入本次备份回执时传 `true`。
+    /// It belongs to the read-only root/marking/plugin category. No directories are created, files are not locked, and no materials are restored.
+    /// - `ignore_storage_lock` should only be set to `true` when the process already holds `.storage.lock`. This prevents mistakenly identifying the lock file created by oneself as an unknown directory.
+    /// - `allow_pending_backup_receipt` is only sent when `backup_and_initialize` already holds an exclusive lease on the resource, and this backup receipt has just been written. In such cases, `true` will be sent instead.
     fn inspect_inner(
         &self,
         ignore_storage_lock: bool,
@@ -213,7 +215,7 @@ impl FileDataMigrationRepository {
         }
     }
 
-    /// 执行空根初始化或当前根安全维护；受保护根一律返回冲突，零写入。
+    /// Perform empty root initialization or current root security maintenance; all protected roots will result in conflicts, with zero writes being performed.
     fn migrate_inner(&self, exclusive_lease: Option<&RootLease>) -> AppResult<DataMigrationReport> {
         self.ensure_host_types()?;
         let allow_pending_backup_receipt = exclusive_lease.is_some();
@@ -230,8 +232,10 @@ impl FileDataMigrationRepository {
         }
 
         let _storage_guard = self.lock_storage(exclusive_lease)?;
-        // 锁内重新检查物理边界与格式标记，防止锁前预检与写入之间出现外部并发修改；
-        // 忽略本操作刚刚创建的 `.storage.lock`（以及整根备份刚耐久写入的回执目录）。
+        // The lock internally rechecks the physical boundaries and format markers, to prevent any
+        // external concurrent modifications between pre-checking and actual writing operations. The
+        // `.storage.lock` created during this process (as well as the response files generated
+        // during the backup process) are ignored.
         let under_lock = self.inspect_inner(true, allow_pending_backup_receipt)?;
         if under_lock.requires_recovery() {
             return Err(AppError::conflict(
@@ -290,30 +294,32 @@ impl FileDataMigrationRepository {
 }
 
 impl DataMigrationRepository for FileDataMigrationRepository {
-    /// 只读预检根目录格式与插件布局，不产生任何文件副作用。
+    /// Read-only pre-check of the root directory format and plugin layout, without generating any file-side effects.
     fn inspect(&self) -> AppResult<DataMigrationInspection> {
         self.inspect_inner(false, false)
     }
 
-    /// 初始化空根或执行当前根维护，对任何非当前/受保护根严格 fail closed。
+    /// Initialize the empty root or perform current root maintenance. Any operation that involves non-current/non-protected roots will result in a failure.
     fn migrate(&self) -> AppResult<DataMigrationReport> {
         self.migrate_inner(None)
     }
 
-    /// 用户显式确认后将原根整根备份到兄弟目录并初始化新根。
+    /// After the user provides explicit confirmation, the original root directory will be backed up to a sibling directory, and a new root structure will be established.
     fn backup_and_initialize(&self) -> AppResult<BackupAndInitializeReport> {
         recovery::backup_and_initialize(self)
     }
 
-    /// 用户显式确认后创建并初始化独立隔离工作区，不触碰原根。
+    /// After explicit confirmation by the user, a separate isolated workspace is created and initialized, without touching the original root.
     fn create_isolated_workspace(&self) -> AppResult<IsolatedWorkspaceReport> {
         recovery::create_isolated_workspace(self)
     }
 }
 
-/// 判断目录是否为空，或仅包含 OS 自动生成的垃圾文件（持锁重检时忽略 `.storage.lock`；
-/// 整根备份初始化新根时允许刚写入的 `.kerminal-recovery/pending-root-backup.json`）；
-/// 任何其他文件、符号链接或子目录都保守视为未知非空目录以保护用户数据。
+/// Determine whether the directory is empty, or contains only those files generated automatically
+/// by the operating system (`.storage.lock` will be ignored during lock-based rechecks;
+/// `.kerminal-recovery/pending-root-backup.json` will be allowed for newly created files during
+/// initialization of the entire backup). Any other files, symbolic links, or subdirectories are
+/// considered to be unknown and potentially empty directories, so as to protect user data.
 fn directory_is_empty_or_junk(
     root: &Path,
     ignore_storage_lock: bool,
@@ -338,7 +344,7 @@ fn directory_is_empty_or_junk(
     Ok(true)
 }
 
-/// 构造全新空根的只读预检结果。
+/// Constructing a new, empty root for the read-only pre-check results.
 fn fresh_inspection() -> DataMigrationInspection {
     DataMigrationInspection {
         readiness: DataMigrationReadiness::Fresh,
@@ -354,7 +360,7 @@ fn fresh_inspection() -> DataMigrationInspection {
     }
 }
 
-/// 构造受保护根（旧格式、未来格式、损坏标记或非空未知目录）的统一恢复窗口预检结果。
+/// Construct a unified recovery window preview for protected roots (old format, future format, damaged files, or empty/unknown directories).
 fn root_protected_inspection(
     blocker: DataMigrationBlocker,
     code: &'static str,
@@ -395,7 +401,7 @@ fn root_protected_inspection(
     }
 }
 
-/// 统一当前格式幂等回执。
+/// Unify the current format and make the receipts idempotent.
 fn already_current_report(recovery_summary: Option<StartupRecoverySummary>) -> DataMigrationReport {
     DataMigrationReport {
         outcome: DataMigrationOutcome::AlreadyCurrent,

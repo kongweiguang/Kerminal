@@ -1,4 +1,4 @@
-//! SFTP 写流水线 ACK、窗口及可信断点规则回归测试。
+//! Regression tests for SFTP write-pipeline ACK, window, and trusted-checkpoint rules.
 //!
 //! @author kongweiguang
 
@@ -7,7 +7,7 @@ mod pipeline;
 
 use pipeline::{SftpWriteAckPipeline, WritePipelineError};
 
-/// 只有 flush 已收齐 ACK 且 sync 完成后才增加确认偏移。
+/// The confirmed offset only advances once flush has collected all ACKs and sync has completed.
 #[test]
 fn checkpoint_advances_only_after_all_acks_and_sync() {
     let mut pipeline = SftpWriteAckPipeline::new(100, 2, 4).expect("valid policy");
@@ -30,7 +30,7 @@ fn checkpoint_advances_only_after_all_acks_and_sync() {
     assert_eq!(pipeline.in_flight_bytes(), 0);
 }
 
-/// 窗口预算同时包括未 ACK 字节和 ACK 后尚未持久化的字节。
+/// The window budget includes both unacknowledged bytes and acknowledged-but-not-yet-persisted bytes.
 #[test]
 fn request_window_is_bounded_until_sync() {
     let mut pipeline = SftpWriteAckPipeline::new(0, 2, 4).expect("valid policy");
@@ -52,7 +52,7 @@ fn request_window_is_bounded_until_sync() {
     );
 }
 
-/// 乱序或重复 ACK 会被拒绝，不能让更后面的数据越过缺失写请求进入检查点。
+/// Out-of-order or duplicate ACKs are rejected; later data must not skip past missing write requests into the checkpoint.
 #[test]
 fn acknowledgements_must_match_fifo_write_order() {
     let mut pipeline = SftpWriteAckPipeline::new(0, 2, 4).expect("valid policy");
@@ -69,7 +69,7 @@ fn acknowledgements_must_match_fifo_write_order() {
     );
 }
 
-/// 失败后重建流水线只能从最近一次确认偏移继续，遗留 partial 长度不参与推断。
+/// After failure, a rebuilt pipeline may only continue from the last confirmed offset; leftover partial lengths take no part in inference.
 #[test]
 fn failed_pipeline_keeps_last_confirmed_checkpoint() {
     let mut pipeline = SftpWriteAckPipeline::new(512, 2, 4).expect("valid policy");
@@ -85,7 +85,7 @@ fn failed_pipeline_keeps_last_confirmed_checkpoint() {
     assert_eq!(retry.confirmed_offset(), 516);
 }
 
-/// 网络策略无效、空写和超 packet 请求均在发送前拒绝。
+/// Invalid network policies, empty writes, and over-packet requests are all rejected before sending.
 #[test]
 fn invalid_window_and_write_sizes_are_rejected() {
     assert_eq!(

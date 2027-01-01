@@ -1,4 +1,4 @@
-//! 本机文件服务上传源类型检查回归测试。
+//! Upload source type check regression tests for the local file service.
 //!
 //! @author kongweiguang
 
@@ -20,7 +20,7 @@ use uuid::Uuid;
 struct TestDirectory(PathBuf);
 
 impl TestDirectory {
-    /// 每个测试使用独立随机目录，并在 Drop 时只清理自身临时数据。
+    /// Each test uses its own random directory and only cleans up its own temporary data on Drop.
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!("kerminal-file-service-{}", Uuid::new_v4()));
         fs::create_dir_all(&path).expect("create isolated test directory");
@@ -29,13 +29,13 @@ impl TestDirectory {
 }
 
 impl Drop for TestDirectory {
-    /// 保证测试提前失败时也只回收本测试创建的临时目录。
+    /// Ensures that even when a test fails early, only the temporary directory created by this test is reclaimed.
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-/// 组合真实本机 metadata provider，借用最小路径接口并将书签限制在测试根目录内。
+/// Composes the real local metadata provider, borrowing the minimal path interface and confining bookmarks to the test root directory.
 ///
 /// @author kongweiguang
 fn file_service(root: &Path) -> AppResult<FileService> {
@@ -45,7 +45,7 @@ fn file_service(root: &Path) -> AppResult<FileService> {
     )
 }
 
-/// 目录枚举通过真实 metadata 报告点文件隐藏状态，不让 Files UI 从名称自行猜测。
+/// Directory enumeration reports dotfile hidden status through real metadata, instead of letting the Files UI guess from names.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -78,7 +78,7 @@ async fn local_directory_listing_marks_dotfiles_hidden() -> AppResult<()> {
     Ok(())
 }
 
-/// Windows 隐藏属性需独立于点文件名保留，测试只修改本测试创建的临时文件。
+/// The Windows hidden attribute must be preserved independently of dotfile naming; the test only modifies temporary files it created.
 ///
 /// @author kongweiguang
 #[cfg(windows)]
@@ -120,7 +120,7 @@ async fn local_directory_listing_reads_windows_hidden_attribute() -> AppResult<(
     Ok(())
 }
 
-/// 通过应用端口返回真实条目类型，确保文件和目录的上传决策不由 UI 读磁盘。
+/// Returns real entry types through the application port, ensuring file/directory upload decisions are not made by the UI reading the disk.
 #[tokio::test]
 async fn inspect_local_transfer_source_returns_file_and_directory_kinds() -> AppResult<()> {
     let root = TestDirectory::new();
@@ -142,7 +142,7 @@ async fn inspect_local_transfer_source_returns_file_and_directory_kinds() -> App
     Ok(())
 }
 
-/// 不存在的源通过应用错误返回，不能被上传界面静默略过。
+/// A nonexistent source returns through the application error channel and must not be silently skipped by the upload UI.
 #[tokio::test]
 async fn inspect_local_transfer_source_reports_missing_path() -> AppResult<()> {
     let root = TestDirectory::new();
@@ -161,7 +161,7 @@ async fn inspect_local_transfer_source_reports_missing_path() -> AppResult<()> {
     Ok(())
 }
 
-/// 符号链接保持自己的条目类型，调用方据此拒绝跟随链接上传。
+/// Symlinks keep their own entry type, letting callers refuse to follow links for upload.
 #[cfg(unix)]
 #[tokio::test]
 async fn inspect_local_transfer_source_preserves_symlink_identity() -> AppResult<()> {

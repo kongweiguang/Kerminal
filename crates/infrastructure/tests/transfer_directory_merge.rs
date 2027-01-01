@@ -1,4 +1,4 @@
-//! 目录传输逐项 merge 语义回归测试。
+//! Regression tests for per-item merge semantics in directory transfers.
 //!
 //! @author kongweiguang
 
@@ -9,7 +9,7 @@ mod merge;
 
 use merge::{DirectoryMergeAction, DirectoryMergeError, decide_directory_merge};
 
-/// 新目录和新文件分别进入创建流程。
+/// New directories and new files each enter the creation flow.
 #[test]
 fn absent_destination_creates_source_entry() {
     assert_eq!(
@@ -22,7 +22,7 @@ fn absent_destination_creates_source_entry() {
     );
 }
 
-/// 同名目录递归合并，同名文件独立原子替换。
+/// Same-named directories merge recursively; same-named files are replaced atomically and independently.
 #[test]
 fn matching_destinations_merge_by_item_type() {
     assert_eq!(
@@ -35,7 +35,7 @@ fn matching_destinations_merge_by_item_type() {
     );
 }
 
-/// 目录合并动作没有 delete/replace-tree 变体，故目标独有项保留。
+/// Directory merge has no delete/replace-tree variant, so target-only entries are preserved.
 #[test]
 fn merge_contract_never_plans_deleting_destination_only_entries() {
     let actions = [
@@ -48,7 +48,7 @@ fn merge_contract_never_plans_deleting_destination_only_entries() {
     assert!(actions.into_iter().all(|action| action.is_ok()));
 }
 
-/// 文件与目录类型冲突显式失败，不以覆盖语义替换对方的对象类型。
+/// File/directory type conflicts fail explicitly; overwrite semantics never replace the other side's object type.
 #[test]
 fn mismatched_destination_type_is_rejected() {
     assert_eq!(
@@ -61,7 +61,7 @@ fn mismatched_destination_type_is_rejected() {
     );
 }
 
-/// 符号链接和特殊文件不被跟随或解包，防止逃出用户选择的目录树。
+/// Symlinks and special files are neither followed nor unpacked, preventing escapes from the user-selected directory tree.
 #[test]
 fn unsupported_source_kinds_are_rejected() {
     assert_eq!(

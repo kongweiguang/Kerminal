@@ -1,4 +1,4 @@
-//! 验证 UI 建议上下文只依据 owner、真实 OSC 133、终端模式和输入来源。
+//! The verification UI recommends that the context be determined based only on the owner, actual OSC 133 address, terminal mode, and source of input.
 //!
 //! @author kongweiguang
 
@@ -45,7 +45,7 @@ struct ContextFactory {
 
 #[async_trait]
 impl SessionTransportFactory for ContextFactory {
-    /// 使用 duplex transport 控制实际 PTY 输出，测试仍经过生产 engine 与 SessionManager reader。
+    /// The actual PTY output is controlled using duplex transport. The testing still involves the production engine and SessionManager reader.
     ///
     /// @author kongweiguang
     async fn open(
@@ -67,21 +67,21 @@ struct ContextControl;
 
 #[async_trait]
 impl SessionTransportControl for ContextControl {
-    /// 测试网格调整只改变 emulator，不持有外部 PTY 资源。
+    /// Grid adjustment only modifies the emulator itself; it does not involve any external PTY resources.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 测试 transport 关闭可重复调用，配合 runtime 的真实 reader 取消路径。
+    /// Test that the transport can be called repeatedly when disabled, and coordinate with the real reader in runtime to cancel the path.
     ///
     /// @author kongweiguang
     async fn close_until(&self, _deadline: Instant) -> AppResult<()> {
         Ok(())
     }
 
-    /// 返回确定的测试退出状态，不把成功写入误当成 shell 命令完成。
+    /// Return to the specified test exit status. Successfully completed operations should not be mistaken for shell command executions.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -99,7 +99,7 @@ struct FailedOutputReader {
 }
 
 impl AsyncRead for FailedOutputReader {
-    /// 先完整交付测试历史，再以真实 reader 错误进入 Failed，验证失败会话仍可浏览网格。
+    /// First, deliver the test history completely. Then, when a real reader error occurs and it is marked as “Failed”, verify that the failed sessions can still browse the grid.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -126,7 +126,7 @@ struct FailedOutputFactory {
 
 #[async_trait]
 impl SessionTransportFactory for FailedOutputFactory {
-    /// 用可控 reader 错误构造同一有界 SessionManager 数据路径，不伪造 lifecycle DTO。
+    /// Use a controllable reader to create errors in the data path of the bounded SessionManager. Do not forge the lifecycle DTO.
     ///
     /// @author kongweiguang
     async fn open(
@@ -161,7 +161,7 @@ struct GatedCloseControl {
 
 #[async_trait]
 impl SessionTransportFactory for GatedCloseFactory {
-    /// 在真正关闭 transport 前设置可控栅栏，使测试能验证 Closing 状态下无滚动副作用。
+    /// Before actually shutting down the transport system, it’s necessary to set up a controllable “fence” mechanism. This ensures that tests can verify that there are no adverse effects due to scrolling during the closing process.
     ///
     /// @author kongweiguang
     async fn open(
@@ -186,14 +186,14 @@ impl SessionTransportFactory for GatedCloseFactory {
 
 #[async_trait]
 impl SessionTransportControl for GatedCloseControl {
-    /// 测试 resize 不接触原生 PTY，但仍实现真实 transport control 契约。
+    /// The test shows that the resize function does not directly interact with the native PTY, but still achieves real transport control functionality.
     ///
     /// @author kongweiguang
     async fn resize(&self, _size: TerminalSize) -> AppResult<()> {
         Ok(())
     }
 
-    /// 把 close 暂停在 transport 边界，供状态门禁测试在 Closing 阶段执行只读滚动。
+    /// Pause the “close” action at the transport boundary, so that the state-based gate testing can be performed during the Closing phase, with read-only scrolling.
     ///
     /// @author kongweiguang
     async fn close_until(&self, deadline: Instant) -> AppResult<()> {
@@ -207,7 +207,7 @@ impl SessionTransportControl for GatedCloseControl {
         Ok(())
     }
 
-    /// 返回确定测试状态，关闭栅栏放行后由 SessionManager 完成 reader 回收。
+    /// Return to the confirmed test state. After closing the barrier and allowing passage, the SessionManager will handle the reclaim of the reader.
     ///
     /// @author kongweiguang
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
@@ -225,7 +225,7 @@ struct TriggeredEofReader {
 }
 
 impl AsyncRead for TriggeredEofReader {
-    /// 将 EOF 延后到 session 发布 Running 后，避免测试依赖 spawn 调度顺序。
+    /// Delaying the execution of EOF until after the session has been successfully launched, helps avoid issues related to the order in which tasks are scheduled.
     ///
     /// @author kongweiguang
     fn poll_read(
@@ -252,7 +252,7 @@ struct TriggeredEofFactory {
 }
 
 impl TriggeredEofFactory {
-    /// 让下一代 reader 在 create/reconnect 已发布后自然 EOF，保留 writer peer 检查滚动不写入。
+    /// Let the next generation of readers automatically encounter an EOF after the published data is created or reconnected to the system. This ensures that the writer peers can continue to process the data without interruption.
     ///
     /// @author kongweiguang
     async fn finish_current_reader(&self) {
@@ -264,7 +264,7 @@ impl TriggeredEofFactory {
 
 #[async_trait]
 impl SessionTransportFactory for TriggeredEofFactory {
-    /// 提供独立 reader EOF 与仍可观察的 writer，精确验证 Exited 视图滚动不会发送字节。
+    /// Provides an independent reader for handling EOF signals, along with a writer that remains accessible. This ensures that scrolling in the Exited view does not result in any bytes being sent.
     ///
     /// @author kongweiguang
     async fn open(
@@ -289,7 +289,7 @@ impl SessionTransportFactory for TriggeredEofFactory {
     }
 }
 
-/// 创建带显式 UI owner 的 session，并将原始输出端留给测试控制 OSC/DEC 事件。
+/// Create a session with an explicit UI owner, and reserve the original output ports for testing purposes, to facilitate control over OSC/DEC events.
 ///
 /// @author kongweiguang
 async fn create_ui_session(
@@ -324,7 +324,7 @@ async fn create_ui_session(
     (manager, factory, info.session_id)
 }
 
-/// 创建一个可见 Agent pane 所属的 PTY，验证它与 UI 共用 owner/generation 输入门禁。
+/// Create a PTY that contains the visible Agent pane, and verify that it shares the same owner/generation input gate with the UI.
 ///
 /// @author kongweiguang
 async fn create_agent_session(
@@ -358,7 +358,7 @@ async fn create_agent_session(
     (manager, factory, info.session_id)
 }
 
-/// 等待 reader 完成 OSC 133 消费后再断言，避免测试依赖调度时序。
+/// Wait for the reader to complete the consumption of OSC 133 before making an assertion, to avoid testing that depends on scheduling timing.
 ///
 /// @author kongweiguang
 async fn wait_for_prompt(
@@ -381,7 +381,7 @@ async fn wait_for_prompt(
     .expect("shell prompt markers processed")
 }
 
-/// 等待 prompt epoch 前进且新一轮 A/B 均已消费，避免复用上一轮仍 ready 的状态。
+/// Wait for the prompt epoch to progress, and ensure that all new A/B tests have been completed. Avoid reusing states that are still “ready” from the previous round.
 ///
 /// @author kongweiguang
 async fn wait_for_prompt_after(
@@ -405,7 +405,7 @@ async fn wait_for_prompt_after(
     .expect("next shell prompt markers processed")
 }
 
-/// 等待写入意图登记而不依赖 writer 背压触发的调度顺序。
+/// Wait for the write intentions to be registered, without relying on the scheduling order triggered by writer backpressure.
 ///
 /// @author kongweiguang
 async fn wait_for_input_generation(
@@ -429,7 +429,7 @@ async fn wait_for_input_generation(
     .expect("input intent registered")
 }
 
-/// 等待测试输出来到可见网格，避免滚动断言依赖 reader task 的调度时序。
+/// Wait for the test output to appear on the visible grid, to avoid rolling assertions that depend on the scheduling sequence of the reader task.
 ///
 /// @author kongweiguang
 async fn wait_for_render_marker(
@@ -457,7 +457,7 @@ async fn wait_for_render_marker(
     .expect("terminal output reaches visible grid")
 }
 
-/// 等待 PTY reader 把标记写入 bounded history，避免当前视口停留在旧位置时误判输出未到达。
+/// Wait for the PTY reader to write the marker into the bounded history. This prevents the current viewport from staying in an outdated state, thereby avoiding misjudgments regarding whether the output has actually been delivered.
 ///
 /// @author kongweiguang
 async fn wait_for_history_marker(
@@ -488,8 +488,9 @@ async fn wait_for_history_marker(
     .expect("terminal output reaches bounded history");
 }
 
-/// 等待真实 reader EOF 推进 lifecycle；不会把 close 请求本身当作自然退出。
-/// 用 let-chain 保持身份与状态双重匹配，轮询条件不改变。
+/// Wait for the real “reader” to reach the EOF point in order to trigger the lifecycle events. The
+/// close request itself will not be considered as a natural exit from the process. Use let-chain to
+/// maintain both identity and state consistency, while keeping the polling conditions unchanged.
 ///
 /// @author kongweiguang
 async fn wait_for_lifecycle(
@@ -516,7 +517,7 @@ async fn wait_for_lifecycle(
     .expect("terminal session reaches expected lifecycle")
 }
 
-/// 构造新的 UI 搜索意图，并将目标命中索引与正反向查询参数分开。
+/// A new UI search interface is created, and the target index is separated from the forward and reverse query parameters.
 ///
 /// @author kongweiguang
 fn ui_search_request(query: &str, selected_match: Option<usize>) -> UiTerminalSearchRequest {
@@ -527,7 +528,7 @@ fn ui_search_request(query: &str, selected_match: Option<usize>) -> UiTerminalSe
     )
 }
 
-/// 构造带显式视口意图和一次性提交门的 UI 搜索请求，避免测试默认混淆预览和导航。
+/// Construct a UI that clearly indicates the intention of each action, and handle search requests in a way that avoids confusing tests with default settings for previewing and navigating.
 ///
 /// @author kongweiguang
 fn ui_search_request_with_viewport(
@@ -549,7 +550,7 @@ fn ui_search_request_with_viewport(
     }
 }
 
-/// 从当前绘制快照读取某个 engine line 的文本，验证搜索坐标指向的确是新命中。
+/// Read the text of a specific engine line from the current snapshot, and verify that the search coordinates indeed point to the newly hit location.
 ///
 /// @author kongweiguang
 fn rendered_row_text(snapshot: &RenderSnapshot, line: i64) -> Option<String> {
@@ -565,7 +566,7 @@ fn rendered_row_text(snapshot: &RenderSnapshot, line: i64) -> Option<String> {
         })
 }
 
-/// 将 search 返回的 engine line 映射到包含 scrollback 的纯文本快照，避免把历史结果误当作同屏行。
+/// Map the engine lines returned by the search to the plain-text snapshots that contain scrollbacks, so as to avoid mistaking historical results for rows on the same screen.
 ///
 /// @author kongweiguang
 fn historical_row_text(snapshot: &PlainTextSnapshot, line: i64) -> Option<&str> {
@@ -576,7 +577,7 @@ fn historical_row_text(snapshot: &PlainTextSnapshot, line: i64) -> Option<&str> 
     snapshot.text.split('\n').nth(row_index)
 }
 
-/// 普通命令提交必须复核可见 owner generation，并在 shell marker 未就绪时仍写入一次粘贴加 Enter。
+/// For all regular command submissions, it is necessary to review the visible “owner generation” information. Additionally, when the shell markers are not ready, it’s still important to perform the paste-and-enter operation once.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -643,7 +644,7 @@ async fn ui_command_line_submission_uses_exact_binding_without_shell_readiness()
     manager.close_all().await.expect("close test session");
 }
 
-/// 片段专用事务保留 generation CAS，却允许 Unknown shell 与普通 paste 模式的多行正文直接写入。
+/// Fragment-specific transactions are supported through the generation of CAS identifiers. However, it is allowed to write multiple lines of text directly into the system, regardless of the underlying shell or paste mode used.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -714,8 +715,10 @@ async fn ui_snippet_submission_writes_multiline_with_unknown_shell_without_promp
     manager.close_all().await.expect("close test session");
 }
 
-/// 未见 A/B 时不显示建议；UI 输入保留 typed provenance，raw Agent/MCP 输入使其失效。
-/// 分阶段核对 writer 的精确字节，避免把上一轮未消费输入误认作本次 composition 的 ACK。
+/// When no A/B testing is performed, no recommendations are displayed. The UI input retains the
+/// source of the data; however, raw Agent/MCP inputs disqualify this feature. It’s necessary to
+/// carefully verify the exact number of bytes used by each writer, to avoid misidentifying inputs
+/// from the previous round as part of this composition’s acknowledgments.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -926,7 +929,7 @@ async fn ui_context_tracks_prompt_owner_generations_and_raw_input() {
         .expect("close test session resources");
 }
 
-/// Agent pane 可按精确 owner 与 generation 写入，但不会得到 UI shell suggestion 能力。
+/// The Agent pane allows for writing actions based on precise ownership information and generation number. However, it does not provide the functionality of UI shell suggestions.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1031,8 +1034,10 @@ async fn agent_view_input_requires_exact_owner_and_generation() {
     manager.close_all().await.expect("close Agent test session");
 }
 
-/// 受管 UI 命令必须在写入前原子复验 generation，防止检查后重连把旧脚本送入新 transport。
-/// 注入已使 prompt_ready 变为 false；迟到的 Readline 重绘 B 也不能重新开放该提示符。
+/// The managed UI commands must be atomically verified before being written, to prevent
+/// reconnection after verification from sending old scripts to the new transport. Injecting such
+/// changes will make prompt_ready false; even if the delayed Readline repaint B is performed, the
+/// prompt cannot be reopened.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1150,7 +1155,7 @@ async fn managed_command_rejects_stale_ui_binding_before_injection() {
         .expect("close test session resources");
 }
 
-/// Alternate-screen 或未知 shell dialect 都不能被误当成可提供命令建议的 shell prompt。
+/// Neither Alternate-screen nor any other unknown shell dialects should be mistaken for a shell prompt that can provide command suggestions.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1205,7 +1210,7 @@ async fn ui_context_rejects_alternate_screen_and_unknown_dialect() {
         .expect("close test session resources");
 }
 
-/// OSC prompt 变化会取消仍在背压队列中的旧 suggestion，且 reader 不需等 writer 空间。
+/// Changes to the OSC prompt will cancel any old suggestions that are still in the backpressure queue, and the reader does not need to wait for the writer’s space to be available.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1227,7 +1232,7 @@ async fn prompt_change_cancels_pending_ui_write_without_blocking_reader() {
         TerminalCommandAvailability::Available
     );
 
-    // 填满反向 duplex 缓冲，使接下来的 UI 写意图确实停在有界 writer 队列。
+    // Fill the reverse duplex buffer to ensure that any subsequent UI write operations are processed by the bounded writer queue.
     let buffered_output = vec![b'x'; 4096];
     manager
         .write(session_id.clone(), buffered_output.clone())
@@ -1306,8 +1311,10 @@ async fn prompt_change_cancels_pending_ui_write_without_blocking_reader() {
         .expect("close test session resources");
 }
 
-/// Readline 重绘重复输出 B 不代表新提示符，不能取消同一行仍在背压中的追加写入。
-/// 使用实际 reader/writer 门禁，确保忽略重绘不会放宽另一个用例覆盖的 A/B 跨 prompt 取消。
+/// Reading the repeated output of B does not mean a new prompt. It is not possible to cancel
+/// additional writes that are still under backpressure on the same line. Use actual reader/writer
+/// gate mechanisms to ensure that ignoring redraws does not relax the A/B cross-prompt cancellation
+/// requirements of another use case.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1369,10 +1376,11 @@ async fn repeated_prompt_end_preserves_pending_ui_write_and_context() {
     manager.close_all().await.expect("close test session");
 }
 
-/// raw write receipt 保留准入前的真实空 prompt，而不读取或重建终端屏幕文本。
+/// The raw write receipt retains the original empty prompt before admission, without reading or reconstructing the terminal screen text.
 ///
-/// receipt 捕获与 input generation 递增必须在同一短临界区；后续 prompt 到达不应改写已接受
-/// 输入的来源事实，因此命令历史可以安全地区分可确认与未知写入结果。
+/// The capture of receipts and the generation of inputs must occur within the same short critical
+/// region. Subsequent prompts should not overwrite the already accepted input data. Thus, the
+/// command history can safely distinguish between confirmed and unknown write operations.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1435,7 +1443,7 @@ async fn raw_write_receipt_keeps_pre_input_prompt_state() {
         .expect("close test session resources");
 }
 
-/// 原始输入跨过有界 duplex 后被 prompt 取消时，必须报告可能已送达而不是安全失败。
+/// When the original input crosses the bounded duplex and is canceled by prompt, it must be reported as possibly having been delivered, rather than a security failure.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1492,7 +1500,7 @@ async fn partially_written_raw_input_reports_unknown_outcome() {
         .expect("close test session resources");
 }
 
-/// 验证有效可见绑定能滚动，而错误 owner 或旧 generation 不改变网格 revision/offset。
+/// It has been verified that the bound entity can be scrolled during validation. However, for incorrect owners or older generations, the grid revision/offset remains unchanged.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1632,7 +1640,7 @@ async fn ui_scroll_requires_exact_visible_binding_and_generation() {
         .expect("close test session resources");
 }
 
-/// 验证绝对跳转以当前 history 大小为边界；已在目标位置时不唤醒读者，旧 generation 仍不能改写 viewport。
+/// The verification process ensures that the redirection occurs within the current history size limit. Readers are not awakened at the destination page, and the viewport settings from the previous generation cannot be changed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1688,7 +1696,7 @@ async fn ui_scroll_to_offset_clamps_and_rejects_stale_binding() {
         .await
         .expect("observe viewport updates after the first jump");
     let cancellation = CancellationToken::new();
-    // 输入会重复请求回到实时底部；先验证真跳转仍通知，再验证重复请求不伪造输出。
+    // Entering the request will still cause repeated requests to be sent back to the bottom of the list. It’s necessary to verify that the redirection is genuine before notifying users of repeated requests, and also ensure that repeated requests aren’t used to forge the output.
     manager
         .scroll_ui_to_offset(binding.clone(), 0)
         .await
@@ -1733,7 +1741,7 @@ async fn ui_scroll_to_offset_clamps_and_rejects_stale_binding() {
         .expect("close test session resources");
 }
 
-/// 已取消的 SessionManager 搜索在等待 session 状态锁前返回取消，不启动历史扫描。
+/// The canceled SessionManager will be returned with a cancel status before waiting for the session state lock, and no historical scanning will be initiated.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1767,7 +1775,7 @@ async fn terminal_search_rejects_pre_cancelled_request() {
         .expect("close test session resources");
 }
 
-/// 验证 Exited 保留历史可供当前 view 滚动，重连后旧 generation 失效。
+/// Verify that the process has been exited. The history can be viewed for current purposes, but after reconnection, the old generations will become invalid.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1881,7 +1889,7 @@ async fn ui_scroll_rejects_old_binding_after_reconnect_and_exited_session() {
         .expect("close reconnected test session resources");
 }
 
-/// Failed reader 仍保留已收到的历史行，视口滚动只读引擎，不依赖子进程继续运行。
+/// The failed reader still retains all the historical data it has received. The viewport scrolls using a read-only engine, and does not rely on child processes to continue running.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1951,7 +1959,7 @@ async fn ui_scroll_keeps_failed_session_history_available() {
         .expect("close failed session resources");
 }
 
-/// 已重连但随后 Exited 的 session 可接受视口滚动，且滚动不会写入新 transport。
+/// The session that has been reconnected but then exited can accept viewport scrolling, and the scrolling will not be written to the new transport.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2048,7 +2056,7 @@ async fn ui_scroll_on_reconnected_exited_session_does_not_write_transport() {
         .expect("close reconnected exited session");
 }
 
-/// Closing 状态下拒绝新滚动请求，避免正在释放的 session 被视图继续操作。
+/// In the closing state, new scrolling requests are rejected to prevent any ongoing sessions from being further manipulated by the view.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2137,7 +2145,7 @@ async fn ui_scroll_rejects_session_while_close_is_in_progress() {
         .expect("session closes cleanly");
 }
 
-/// 输出推进、历史裁剪和网格重排后重新导航必须使用新结果坐标。
+/// After the output advancement, historical clip adjustments, and grid rearrangement, re-navigation requires using the new result coordinates.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2276,7 +2284,7 @@ async fn ui_search_recomputes_after_output_trim_and_resize() {
         .expect("close search test session");
 }
 
-/// 旧 UI binding 和取消请求必须在搜索定位前拒绝，不能改变可见 viewport。
+/// The old UI binding and cancel requests must be rejected before search positioning, and the visible viewport cannot be changed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2366,7 +2374,7 @@ async fn ui_search_rejects_stale_binding_and_cancellation() {
         .expect("close rejected-search test session");
 }
 
-/// 输入预览在持续输出时以同一 engine 锁完成搜索，保留底部位置且不默认选中或定位命中。
+/// The preview process continues to run, and the search is completed using the same engine. The results are kept at the bottom of the screen, and no selections or hits are automatically selected by default.
 ///
 /// @author kongweiguang
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2458,7 +2466,7 @@ async fn ui_search_preview_preserves_viewport_during_continuous_output() {
         .expect("close preview search session");
 }
 
-/// 显式 Reveal 在同一引擎坐标系内把命中放到搜索浮层的顶部安全行以下。
+/// In the explicit Reveal method, hits are placed below the top safe row of the search layer within the same engine’s coordinate system.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2535,7 +2543,7 @@ async fn ui_search_reveal_respects_overlay_safe_top_rows() {
         .expect("close safe-margin search session");
 }
 
-/// 没有 scrollback 时 Reveal 不伪造滚动成功，并明确回报布局需要切换浮层位置。
+/// When there is no scrollback, Reveal does not simulate the successful scrolling and explicitly indicates that the layout requires the floating layer to be repositioned.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2588,7 +2596,7 @@ async fn ui_search_reveal_reports_unavailable_safe_margin_without_history() {
         .expect("close no-history search session");
 }
 
-/// UI 方向只改变首次 Reveal 的选中索引；结果序始终 chronological 以稳定后续导航索引。
+/// The UI direction only changes for the index that was selected during the first “Reveal” operation. The resulting order remains chronological, ensuring stability in subsequent navigation indices.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -2658,7 +2666,7 @@ async fn ui_search_direction_keeps_match_indices_stable() {
         .expect("close direction search session");
 }
 
-/// Exited UI 会话仍可搜索保留历史并将命中定位到 viewport。
+/// The session of the exited UI can still search and retain historical data, and the matching results can be located in the viewport.
 ///
 /// @author kongweiguang
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! 通过隔离的 HTTP 目录和真实服务覆盖安装到重启的状态流转。
+//! The installation is carried out through an isolated HTTP directory, and the real services are covered by this installation. This ensures that the state transition occurs after a restart.
 //! @author kongweiguang
 
 use super::*;
@@ -24,13 +24,15 @@ use tokio::{
 #[path = "plugin_install_recovery.rs"]
 mod recovery;
 
-/// 用协议最小清单构建真实压缩包，确保安装器执行解包和内容校验。
+/// Use the minimal list of protocols to create a truly compressed package. This ensures that the installer can properly unpack the package and verify the contents.
 fn package(version: &str) -> Vec<u8> {
     package_with_id("acme.notes", version)
 }
 
-/// 身份可指定的安装包用于覆盖保留身份拒绝；publisher 必须与身份一致，
-/// 否则协议校验会先以清单错误拒绝，测不到安装器自己的身份门禁。
+/// The installation package with a specified identity is used to override the retained identity
+/// rejection. The publisher must match the identity; otherwise, the protocol verification will
+/// first reject it as an inventory error, and it will be impossible to determine the identity of
+/// the installer through the gate mechanism.
 fn package_with_id(id: &str, version: &str) -> Vec<u8> {
     let publisher = id.split_once('.').map(|(value, _)| value).unwrap_or(id);
     let manifest = serde_json::json!({"schema":1,"id":id,"name":{"en":"Notes"},"description":{"en":"Notes"},"version":version,"api":"^1.0","publisher":publisher,"runtime":{"kind":"none"}}).to_string();
@@ -45,7 +47,7 @@ fn package_with_id(id: &str, version: &str) -> Vec<u8> {
     tar.into_inner().unwrap().finish().unwrap()
 }
 
-/// 同一生命周期覆盖安装、重启状态切换与卸载；回退入口已移除，只验证显式拒绝。
+/// The same lifecycle covers installation, restart state switching, and unmount operations; the fallback entry has been removed, and only explicit rejections are verified.
 async fn catalog_lifecycle() {
     let root = tempfile::tempdir().unwrap();
     let config = crate::configuration::ConfigurationStore::initialize(root.path()).unwrap();
@@ -102,7 +104,7 @@ async fn catalog_lifecycle() {
         String::new(),
     ));
     catalog.refresh(CancellationToken::new()).await.unwrap();
-    // 安装选择必须冻结用户看到的目录身份；测试从同一缓存读取，避免手写摘要。
+    // The installation process must ensure that the directories visible to users are properly selected. It’s important to test the system by reading from the same cache, to avoid any issues related to manually generating summaries.
     let identity = catalog
         .cached_verified()
         .await
@@ -166,13 +168,13 @@ async fn catalog_lifecycle() {
     server.abort();
 }
 
-/// 状态只在下次启动切换，卸载不会清除用户数据目录。
+/// The status will only be changed when the system starts again. Unmounting will not delete the user data directory.
 #[tokio::test]
 async fn catalog_install_update_uninstall_survives_restart() {
     catalog_lifecycle().await;
 }
 
-/// drop-in 最小清单与真实启动扫描共用协议字段，便于覆盖目录名、名称与权限展示。
+/// The “drop-in” minimal list uses the same protocol fields as actual scanning processes, which facilitates the display of directory names, names, and permissions.
 fn drop_in_manifest(version: &str) -> String {
     serde_json::json!({
         "schema": 1,
@@ -188,7 +190,7 @@ fn drop_in_manifest(version: &str) -> String {
     .to_string()
 }
 
-/// 每次测试使用独立数据根；插件目录在初始化前写入，模拟用户直接拷贝文件夹。
+/// Each test uses a separate data root. The plugin directory is written to before initialization, simulating the situation where users directly copy folders onto the system.
 struct DropInFixture {
     root: tempfile::TempDir,
     store: PluginStore,
@@ -197,7 +199,7 @@ struct DropInFixture {
     id: PluginId,
 }
 
-/// 复用真实 drop-in 包和状态仓储，分别覆盖内置名与包内 SVG 的受验读取。
+/// By reusing the actual drop-in packets and state storage mechanisms, we can ensure that both the built-in names and the SVG elements within the packets are properly managed during the verification process.
 #[tokio::test]
 async fn installed_icon_reads_builtin_and_package_svg() -> Result<(), Box<dyn std::error::Error>> {
     for icon_name in ["terminal", "assets/icon.svg"] {
@@ -264,7 +266,7 @@ fn drop_in_fixture(version: &str) -> DropInFixture {
     }
 }
 
-/// 测试直接改写权威状态时必须走同一 CAS，保持 revision 与恢复门禁一致。
+/// When rewriting the authoritative state during testing, it is necessary to use the same CAS. The revision should be consistent with that used for restoring the gate.
 fn update_drop_in_state(store: &PluginStore, update: impl FnOnce(&mut PluginStoreState)) {
     let snapshot = store.load().unwrap();
     let mut next = snapshot.state.clone();
@@ -272,7 +274,7 @@ fn update_drop_in_state(store: &PluginStore, update: impl FnOnce(&mut PluginStor
     store.compare_and_swap(&snapshot, next).unwrap();
 }
 
-/// 不预置插件目录的安装器，用于覆盖安装器自身的记录状态分支。
+/// It is an installer that does not pre-set any plugin directories. It uses the existing branch of the installer’s configuration to override its own settings.
 fn bare_installer() -> (tempfile::TempDir, PluginStore, PackageInstaller) {
     let root = tempfile::tempdir().unwrap();
     let config = crate::configuration::ConfigurationStore::initialize(root.path()).unwrap();
@@ -297,7 +299,7 @@ fn bare_installer() -> (tempfile::TempDir, PluginStore, PackageInstaller) {
     (root, store, installer)
 }
 
-/// 目录缺失且仅有残留开关记录时允许重装，入队 `.pending/<id>`。
+/// If the directory is missing and there are only residual switch records left, reinstallation is allowed. Enqueue `.pending/<id>`.
 #[tokio::test]
 async fn missing_record_same_version_reinstall_creates_pending() {
     let (root, store, installer) = bare_installer();
@@ -325,7 +327,7 @@ async fn missing_record_same_version_reinstall_creates_pending() {
     ));
 }
 
-/// 目录仍在且版本相同的有效包安装必须拒绝，避免重复排队无意义安装。
+/// Valid package installations with the same version as the original installation should be rejected. This prevents unnecessary duplicate installations from occurring.
 #[tokio::test]
 async fn installed_same_version_is_still_rejected() {
     let fixture = drop_in_fixture("1.0.0");
@@ -350,7 +352,7 @@ async fn installed_same_version_is_still_rejected() {
     assert!(!layout::pending_package_directory(fixture.root.path(), &fixture.id).exists());
 }
 
-/// 检查只报告尚未在 `state.enabled` 登记的观察结果；确认必须绑定界面看到的目录指纹。
+/// The check only reports those observations that have not been registered in `state.enabled` yet. It is necessary to bind the directory fingerprint seen during the interface interaction.
 #[tokio::test]
 async fn drop_in_inspection_and_confirmation_bind_fingerprint() {
     let fixture = drop_in_fixture("1.0.0");
@@ -370,7 +372,7 @@ async fn drop_in_inspection_and_confirmation_bind_fingerprint() {
     let fingerprint = item.fingerprint.clone().expect("可读目录应有指纹");
     assert!(fingerprint.starts_with("v1:"));
 
-    // 与展示值不一致的指纹说明确认已过期，不能只凭 id 启用。
+    // If the fingerprint value does not match the displayed value, it indicates that the token has expired. Therefore, it cannot be used simply based on its ID.
     let stale = format!("v1:{}", "0".repeat(64));
     let error = fixture
         .installer
@@ -397,7 +399,7 @@ async fn drop_in_inspection_and_confirmation_bind_fingerprint() {
     let state = fixture.store.load().unwrap().state;
     assert_eq!(state.enabled.get(&fixture.id), Some(&true));
 
-    // 已确认后重复确认必须固定冲突。
+    // After confirmation, repeated confirmations must still be consistent and without any conflicts.
     let error = fixture
         .installer
         .confirm_drop_in(fixture.id.clone(), fingerprint.clone())
@@ -405,7 +407,7 @@ async fn drop_in_inspection_and_confirmation_bind_fingerprint() {
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
 
-    // 未知 id 不能伪造确认。
+    // The unknown ID cannot be forged or confirmed to be valid.
     let unknown = PluginId::parse("acme.unknown").unwrap();
     let error = fixture
         .installer
@@ -415,7 +417,7 @@ async fn drop_in_inspection_and_confirmation_bind_fingerprint() {
     assert_eq!(error.public_code(), PublicErrorCode::NotFound);
 }
 
-/// 确认后发现目录内容被替换时必须拒绝，不能启用未经检查的内容。
+/// Upon verification, if it is found that the directory contents have been replaced, such changes must be rejected. Unchecked content should not be allowed to take effect.
 #[tokio::test]
 async fn drop_in_confirmation_rejects_changed_directory() {
     let fixture = drop_in_fixture("1.0.0");
@@ -441,7 +443,7 @@ async fn drop_in_confirmation_rejects_changed_directory() {
     assert!(!state.enabled.contains_key(&fixture.id));
 }
 
-/// 确认后重启可加载；已确认并登记在 `state.enabled` 的插件停用后不会再被误判为未确认 drop-in。
+/// After confirmation, the system can be restarted to enable loading of the plugin. The plugin registered under `state.enabled` has been disabled, and will no longer be misidentified as not properly configured.
 #[tokio::test]
 async fn confirmed_drop_in_enables_after_restart_and_can_toggle() {
     let fixture = drop_in_fixture("1.0.0");
@@ -501,7 +503,7 @@ async fn confirmed_drop_in_enables_after_restart_and_can_toggle() {
     );
 }
 
-/// 缺失记录移除需要目录确实消失且没有 pending；私有数据不随记录删除。
+/// The missing records need to be removed from the directory, and the directory must indeed be deleted without any pending items. Private data does not get deleted along with the records.
 #[tokio::test]
 async fn missing_record_removal_requires_missing_directory_without_pending() {
     let fixture = drop_in_fixture("1.0.0");
@@ -518,7 +520,7 @@ async fn missing_record_removal_requires_missing_directory_without_pending() {
     std::fs::create_dir_all(data.parent().unwrap()).unwrap();
     std::fs::write(&data, b"keep").unwrap();
 
-    // 目录仍存在时，不能借 RemoveMissingRecord 移除记录。
+    // When the directory still exists, it cannot be removed using the “RemoveMissingRecord” command.
     let error = fixture
         .installer
         .change(ExtensionChange::RemoveMissingRecord(id.clone()))
@@ -526,7 +528,7 @@ async fn missing_record_removal_requires_missing_directory_without_pending() {
         .unwrap_err();
     assert_eq!(error.public_code(), PublicErrorCode::Conflict);
 
-    // 目录已缺失但仍有排队卸载标记时同样拒绝。
+    // When the directory is missing but there are still markers indicating queued unmounts, it will also be rejected.
     std::fs::remove_dir_all(&directory).unwrap();
     let remove_marker = layout::pending_remove_marker(fixture.root.path(), &id);
     std::fs::create_dir_all(remove_marker.parent().unwrap()).unwrap();
@@ -547,7 +549,7 @@ async fn missing_record_removal_requires_missing_directory_without_pending() {
             .contains_key(&id)
     );
 
-    // 清理排队标记且目录确认缺失时，CAS 删除记录，`data/<id>` 保持原样。
+    // When the queue markers are cleared and the directory is confirmed to be missing, CAS deletes the records. `data/<id>` remains unchanged.
     std::fs::remove_file(&remove_marker).unwrap();
     let receipt = fixture
         .installer
@@ -560,7 +562,7 @@ async fn missing_record_removal_requires_missing_directory_without_pending() {
     assert_eq!(std::fs::read(&data).unwrap(), b"keep");
 }
 
-/// 权限确认绑定真实包摘要，确认后替换同一路径也不能安装另一份内容。
+/// The permission has been confirmed to be bound to the actual package summary. After confirmation, attempting to install another version of the same content at the same path will fail.
 #[tokio::test]
 async fn local_inspection_rejects_replaced_package() {
     let root = tempfile::tempdir().unwrap();
@@ -607,7 +609,7 @@ async fn local_inspection_rejects_replaced_package() {
     assert!(store.load().unwrap().state.enabled.is_empty());
 }
 
-/// 市场与本地安装统一使用的前置夹具：隔离数据根、安装器与进度通道。
+/// The pre-fittings used in both the market and local installations are unified: they isolate the data root, the installer, and the progress channel.
 struct FlowFixture {
     root: tempfile::TempDir,
     store: PluginStore,
@@ -642,15 +644,17 @@ fn flow_fixture() -> FlowFixture {
     }
 }
 
-/// 构造与既有用例同形态的另一份合法包，身份与版本都不同保证内容摘要必然不同。
+/// Create another valid package with the same format as existing use cases. Ensure that both the identity and version of the new package are different, so that the content summaries will definitely be different.
 fn package_other_version(version: &str) -> Vec<u8> {
     package_with_id("acme.other", version)
 }
 
-/// 串行化“登记/撤销注入点”这两步瞬时操作；它只保护登记表的同一根写入，
-/// 不承担跨 fixture 隔离，也绝不跨安装等待持有。跨 fixture 隔离由动作登记的
-/// 配置根与暂存路径的分量前缀比较保证。锁中毒时取回内部数据：注入动作 panic
-/// 不应让守卫 Drop 的清理二次 panic，把整个测试进程一起拖垮。
+/// The serialize process involves two instantaneous operations: "register/revoke injection points."
+/// It only protects the same write operation on the register table, without any isolation across
+/// fixtures or waiting across installations. Isolation across fixtures is ensured by comparing the
+/// configuration root of the action registration with the component prefix of the temporary storage
+/// path. In case of lock poisoning, retrieving internal data should prevent the guard Drop from
+/// causing another panic, which could disrupt the entire testing process.
 fn lock_test_hooks<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
@@ -659,20 +663,21 @@ fn lock_test_hooks<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, 
 
 static UNPACK_HOOK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// 注入守卫：作用域结束（含断言失败）时只清除本 fixture 配置根的动作，
-/// 不影响其他并行用例登记的动作。
+/// Injection guard: When the scope ends (including assertion failures), only the actions configured
+/// for this fixture are cleared. This does not affect the actions registered by other parallel use
+/// cases.
 struct UnpackHookGuard {
     root: std::path::PathBuf,
 }
 impl Drop for UnpackHookGuard {
     fn drop(&mut self) {
-        // 只在瞬时撤销时取锁；此时没有跨 await 的持锁，不会与安装等待互相阻塞。
+        // The lock is only taken during the moment of cancellation. At that time, there are no locks held across await operations, so they won’t cause any blocking issues when used together with other locks.
         let _registration = lock_test_hooks(&UNPACK_HOOK_LOCK);
         test_hooks::before_unpack::clear(&self.root);
     }
 }
 
-/// 移动后注入守卫：覆盖整个安装等待，退出时只撤销本根动作。
+/// After moving, the guard is injected into the system. This covers the entire installation process. Only the root action is canceled upon exit.
 struct AfterMoveHookGuard {
     root: std::path::PathBuf,
 }
@@ -683,9 +688,12 @@ impl Drop for AfterMoveHookGuard {
     }
 }
 
-/// 确定性地模拟“确认/下载完成后、解压前”的暂存包替换：把替换动作登记到
-/// 本次 fixture 的配置根，暂存归档必须落在该根下才会被覆写。守卫必须覆盖
-/// 整个安装等待，退出时只撤销本根动作。
+/// It simulates the replacement of the temporary package during the period after
+/// confirmation/download completion, before decompression. The replacement action is registered in
+/// the configuration root of this fixture. The temporary archive must be located under this root
+/// directory for it to be overwritten. The mechanism ensures that the replacement occurs throughout
+/// the installation process. Only the actions related to this root directory are canceled upon
+/// exit.
 fn swap_stage_archive_before_unpack(
     fixture: &FlowFixture,
     replacement: Vec<u8>,
@@ -696,7 +704,7 @@ fn swap_stage_archive_before_unpack(
         test_hooks::before_unpack::set(
             &root,
             Box::new(move |archive_path: &std::path::Path| {
-                // 暂存归档属于安装器私有文件，此刻没有其他读取者，原位覆写是安全的。
+                // Saving the archive is a process related to the installer’s private files. There are no other parties who can access these files at this moment, so overwriting them in place is safe.
                 std::fs::write(archive_path, &replacement).unwrap();
             }),
         );
@@ -704,8 +712,9 @@ fn swap_stage_archive_before_unpack(
     UnpackHookGuard { root }
 }
 
-/// 正向路径用的注入动作：与替换注入相同的触发时机，但内容保持不变，用于
-/// 证明拒绝来自摘要绑定而非注入本身。
+/// Injection actions for positive paths: These actions occur at the same time as replacement
+/// injections. However, their content remains unchanged. They are used to demonstrate that the
+/// rejection is due to the abstract binding, rather than the injection itself.
 fn touch_stage_archive_before_unpack(fixture: &FlowFixture) -> UnpackHookGuard {
     let root = fixture.store.root().to_path_buf();
     {
@@ -715,9 +724,11 @@ fn touch_stage_archive_before_unpack(fixture: &FlowFixture) -> UnpackHookGuard {
     UnpackHookGuard { root }
 }
 
-/// 把 `move_directory` 的成功结果改写成“改名已发生、目录同步失败”的
-/// CommitUnknown 形态：验证安装器把它折叠成已移动并继续受理状态，而不是
-/// 伪称未移动。守卫覆盖整个安装等待，退出时只撤销本根动作。
+/// Convert the success message for `move_directory` to the CommitUnknown format: “Renaming
+/// completed, but directory synchronization failed”. Ensure that the installer marks the folder as
+/// “moved” and continues to process it, rather than treating it as “not moved”. The protection
+/// mechanism covers the entire installation process; only the root-level actions need to be undone
+/// when exiting.
 fn force_unknown_after_staging_move(fixture: &FlowFixture) -> AfterMoveHookGuard {
     let root = fixture.store.root().to_path_buf();
     {
@@ -725,7 +736,7 @@ fn force_unknown_after_staging_move(fixture: &FlowFixture) -> AfterMoveHookGuard
         test_hooks::after_move::set(
             &root,
             Box::new(|result: &mut Result<(), LayoutError>| {
-                // 注入只对成功路径生效：真实 CommitUnknown 只发生在改名成功后。
+                // The injection only affects the successful paths: The actual CommitUnknown operation only occurs after the renaming is completed.
                 if result.is_ok() {
                     *result = Err(LayoutError::OutcomeUnknown {
                         operation_id: "test".into(),
@@ -738,8 +749,9 @@ fn force_unknown_after_staging_move(fixture: &FlowFixture) -> AfterMoveHookGuard
     AfterMoveHookGuard { root }
 }
 
-/// 构造生产同形态的暂存归档路径：安装器只在 `<root>/plugins/.staging/_incoming/<op>/pkg.kplugin`
-/// 下调用注入点，回归必须用这个形态而不是随意子路径。
+/// Construct a temporary storage path for files of the same type: The installer only calls the
+/// injection point under `<root>/plugins/.staging/_incoming/<op>/pkg.kplugin`; therefore,
+/// regression must use this specific path instead of any arbitrary sub-path.
 fn staged_archive_path(root: &std::path::Path) -> std::path::PathBuf {
     root.join("plugins")
         .join(".staging")
@@ -748,14 +760,16 @@ fn staged_archive_path(root: &std::path::Path) -> std::path::PathBuf {
         .join("pkg.kplugin")
 }
 
-/// 注入动作按配置根隔离的回归：登记 A 根后只有 A 根下的暂存归档命中；
-/// 其他 tempdir、以及字符串前缀相近的兄弟目录都不命中，清除后也不再命中。
-/// 这样并行运行的未注入安装用例不会被别的用例覆写暂存包。
+/// The injection actions are isolated according to the configuration for regression purposes: only
+/// the temporary archives under root A are hit after registration; other tempdirs and sibling
+/// directories with similar string prefixes are not hit. After clearing these, they will no longer
+/// be hit either. This ensures that parallel-running use cases without injection do not overwrite
+/// the temporary archives created by other use cases.
 #[test]
 fn unpack_hook_is_scoped_to_registered_data_root() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
-    // 与 A 根同前缀但多一个字符的兄弟路径，验证按路径分量而非字符串前缀比较。
+    // Sibling paths that share the same prefix as path A but differ by one character. It is important to verify the path itself, rather than just the string prefix.
     let sibling_name = format!(
         "{}x",
         first
@@ -784,7 +798,7 @@ fn unpack_hook_is_scoped_to_registered_data_root() {
         1,
         "登记根下的暂存归档必须命中"
     );
-    // 生产调用形态：另一安装器以自己的根调用 run(B, B 归档)，A 的动作不得触发。
+    // Production invocation mode: Another installer uses its own root directory to invoke the `run(B, B archive)` function. Actions taken by A must not trigger any unnecessary processes.
     test_hooks::before_unpack::run(second.path(), &staged_archive_path(second.path()));
     assert_eq!(
         hits.load(std::sync::atomic::Ordering::SeqCst),
@@ -813,10 +827,12 @@ fn unpack_hook_is_scoped_to_registered_data_root() {
     );
 }
 
-/// 线程内注册的 RAII 守卫：无论正常返回还是 panic 展开，都只清理自己登记的根。
+/// RAII guards registered within threads: Whether returning normally or experiencing a panic, these guards only clean up the root object for which they were registered.
 ///
-/// 用它替代线程末尾的手工 `clear`，保证某线程中途失败时不会把动作留给后续用例；
-/// 主线程另有兜底清理，但不会把它当成“线程已完成清理”的证据。
+/// It can be used to replace the manual `clear` at the end of the thread, ensuring that if a thread
+/// fails midway, the action will not be left to subsequent use cases. The main thread has its own
+/// fallback mechanism for cleanup, but it will not be considered as evidence that the thread has
+/// completed the cleanup.
 struct ThreadRootGuard {
     root: std::path::PathBuf,
 }
@@ -827,25 +843,27 @@ impl Drop for ThreadRootGuard {
     }
 }
 
-/// 两个真实临时根各自注册动作时，并发调用只命中各自的动作，清理一个不影响另一个。
+/// When both real temporary roots attempt to register their respective actions, the concurrent calls only hit each individual action respectively. Clearing one of them does not affect the other.
 ///
-/// 用每线程独占接收端的 `mpsc::recv_timeout` 分三段同步（两根都登记完 →
-/// 两根都查询完 → A 已清理），替代睡眠；对端 panic 断开或超时都只会让等待方
-/// 在有限时间内失败，不会永久挂住测试进程。每个线程用 RAII 守卫清理自己的根，
-/// 主线程先收集 join 结果并兜底清理，再断言。
+/// Synchronize the exclusive reception endpoint `mpsc::recv_timeout` for each thread in three steps
+/// (register both ends → query both ends → clean up A). This replaces the sleep mechanism. If the
+/// other end experiences a panic or a timeout, it will only cause the waiting side to fail within a
+/// limited time, and the test process will not be permanently suspended. Each thread uses RAII to
+/// clean up its own roots. The main thread first collects the join results and performs the
+/// fallback cleanup, followed by the assertion.
 #[test]
 fn unpack_hook_isolates_concurrent_registrations_per_root() {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    /// 两个线程之间推进的阶段信号；每线程独占自己的接收端，避免共享 Receiver。
+    /// It represents the phase of progress between two threads. Each thread has its own receiver, preventing the need for shared receivers.
     #[derive(Clone, Copy, Debug)]
     enum Stage {
         Registered,
         Queried,
     }
 
-    // 有界等待只用于防止线程互相挂死；正常路径由对端信号立即推进，不依赖时长。
+    // Limited waiting is used only to prevent threads from dying due to mutual interference. The normal process is advanced immediately by the peer’s signals, without any reliance on time duration.
     const SIGNAL_TIMEOUT: Duration = Duration::from_secs(10);
 
     let first = tempfile::tempdir().unwrap();
@@ -855,19 +873,21 @@ fn unpack_hook_isolates_concurrent_registrations_per_root() {
     let first_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let second_hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
-    // 两个方向各一条通道：A 只读 to_a、只写 to_b，B 反之；cleared 只从 A 流向 B。
+    // There is one channel in each of the two directions: for A, there are read-only operations like to_a and write-only operations like to_b; for B, it's the opposite. The cleared operation only flows from A to B.
     let (to_a_tx, to_a_rx) = mpsc::channel::<Stage>();
     let (to_b_tx, to_b_rx) = mpsc::channel::<Stage>();
     let (cleared_tx, cleared_rx) = mpsc::channel::<()>();
 
-    // 线程 A：登记 A → 通知 B → 等 B 登记 → 查询 A/A 与 A/B → 通知 B →
-    // 等 B 查询完 → 清理 A（RAII 兜底）→ 通知 B 已清理。
+    // Thread A: Register A → Notify B → Wait for B to register → Check A/A and A/B → Notify B →
+    // Wait for B to complete the check → Clean up A (fallback) → Notify B that it has been cleaned
+    // up.
     let thread_a = {
         let root = first_root.clone();
         let other = second_root.clone();
         let hits = first_hits.clone();
-        // 发送端直接移入线程、主线程不留副本：A 若提前 panic，B 的接收端立即
-        // 断开而不是等满超时。
+        // The sender directly moves into the thread or main thread without leaving any copies
+        // behind. If A panes in advance, the receiver of B will be disconnected immediately,
+        // instead of waiting for the timeout to occur.
         std::thread::spawn(move || {
             {
                 let _registration = lock_test_hooks(&UNPACK_HOOK_LOCK);
@@ -885,14 +905,14 @@ fn unpack_hook_isolates_concurrent_registrations_per_root() {
                 "应等到 B 完成登记"
             );
             test_hooks::before_unpack::run(&root, &staged_archive_path(&root));
-            // 以本根查询对方归档：不得命中本根动作。
+            // Using the root node for querying other archives: This action cannot successfully execute.
             test_hooks::before_unpack::run(&root, &staged_archive_path(&other));
             to_b_tx.send(Stage::Queried).expect("通知 B 查询完成");
             assert!(
                 matches!(to_a_rx.recv_timeout(SIGNAL_TIMEOUT), Ok(Stage::Queried)),
                 "应等到 B 查询完成"
             );
-            // 只清理本根；另一根的动作必须保持有效（守卫同样只清本根）。
+            // Only the root node needs to be cleaned; the actions of the other nodes must remain effective. (Similarly, guards also only clean the root node.)
             {
                 let _registration = lock_test_hooks(&UNPACK_HOOK_LOCK);
                 test_hooks::before_unpack::clear(&root);
@@ -902,9 +922,11 @@ fn unpack_hook_isolates_concurrent_registrations_per_root() {
         })
     };
 
-    // 线程 B：登记 B → 通知 A → 等 A 登记 → 查询 B/B 与 B/A → 通知 A →
-    // 等 A 查询完 → 等 A 已清理 → 在 A 已清理前提下再查 B/B 与 A/A → 退出，
-    // 守卫负责清理 B。
+    // Thread B: Register with B → Notify A → Wait for A to register → Check whether B/B and B/A are
+    // registered → Notify A again → Wait for A to complete the checking process → Wait for A to
+    // clean up the resources → Only then, after A has cleaned up, check again whether B/B and A/A
+    // are registered → Then exit. The guardian is responsible for cleaning up resources related to
+    // B.
     let thread_b = {
         let root = second_root.clone();
         let other = first_root.clone();
@@ -926,24 +948,24 @@ fn unpack_hook_isolates_concurrent_registrations_per_root() {
                 "应等到 A 完成登记"
             );
             test_hooks::before_unpack::run(&root, &staged_archive_path(&root));
-            // 以本根查询对方归档：不得命中本根动作。
+            // Using the root node for querying other archives: This action cannot successfully execute.
             test_hooks::before_unpack::run(&root, &staged_archive_path(&other));
             to_a_tx.send(Stage::Queried).expect("通知 A 查询完成");
             assert!(
                 matches!(to_b_rx.recv_timeout(SIGNAL_TIMEOUT), Ok(Stage::Queried)),
                 "应等到 A 查询完成"
             );
-            // 等 A 完成清理；对端断开或超时都在有限时间内失败，不会永久等待。
+            // Wait for A to complete the cleanup. If the connection is disconnected or the timeout occurs, it will fail within a limited time, and there will be no permanent waiting.
             cleared_rx
                 .recv_timeout(SIGNAL_TIMEOUT)
                 .expect("应等到 A 完成清理");
-            // A 已清理：B 的动作仍须命中，且以 A 根查询 A 归档不得命中。
+            // A has been cleared: B’s actions still need to be successful. Additionally, any queries directed at A’s archives should not result in any successes.
             test_hooks::before_unpack::run(&root, &staged_archive_path(&root));
             test_hooks::before_unpack::run(&other, &staged_archive_path(&other));
         })
     };
 
-    // 先收集 join 结果并清理，再断言：失败时不会跳过清理，也不会误称已清理。
+    // First, collect the join results and clean them up. Then make the assertion: in case of failure, the cleaning process will not be skipped, and it will not be mistakenly considered as completed after cleaning.
     let result_a = thread_a.join();
     let result_b = thread_b.join();
     test_hooks::before_unpack::clear(&first_root);
@@ -951,7 +973,7 @@ fn unpack_hook_isolates_concurrent_registrations_per_root() {
     result_a.expect("第一个根的动作线程不应 panic");
     result_b.expect("第二个根的动作线程不应 panic");
 
-    // A 只在并发查询阶段命中一次；B 在并发查询与“A 已清理”阶段各命中一次。
+    // A is hit only once during the concurrent query phase; B is hit once during both the concurrent query phase and after A has been cleared.
     assert_eq!(
         first_hits.load(std::sync::atomic::Ordering::SeqCst),
         1,
@@ -963,7 +985,7 @@ fn unpack_hook_isolates_concurrent_registrations_per_root() {
         "清理第一个根不得影响第二个根的动作"
     );
 
-    // 两个线程都已清理，两个根都不再命中。
+    // Both threads have been cleaned up, and neither root node is still accessible anymore.
     test_hooks::before_unpack::run(&first_root, &staged_archive_path(&first_root));
     test_hooks::before_unpack::run(&second_root, &staged_archive_path(&second_root));
     assert_eq!(
@@ -978,8 +1000,9 @@ fn unpack_hook_isolates_concurrent_registrations_per_root() {
     );
 }
 
-/// 断言本次失败安装没有产生任何状态或暂存残留：不入队、不发布、
-/// _incoming 无遗留、按 ID 分组的槽不存在。
+/// The assertion indicates that the failed installation did not generate any status or residual
+/// data: no queuing, no release, no remaining data after _incoming, and the slots grouped by ID do
+/// not exist.
 fn assert_no_state_or_staging_left(fixture: &FlowFixture) {
     let state = fixture.store.load().unwrap().state;
     assert!(state.enabled.is_empty());
@@ -1003,9 +1026,12 @@ fn assert_no_state_or_staging_left(fixture: &FlowFixture) {
     }
 }
 
-/// 市场安装：下载完成、解压前被替换的暂存包必须被解压端摘要比对拒绝——
-/// 期望值来自目录的选定资产，与实际解压流在同一次打开内核对，替换包
-/// 不入队、不发布、不留暂存残留。
+/// Market installation: After the download is completed, any temporary packages that have been
+/// replaced during the decompression process must be rejected by the comparison function. The
+/// expected content comes from the selected assets in the directory, and it is processed
+/// simultaneously with the actual decompressed data. The replaced packages are not added to the
+/// queue, nor are they released, and no temporary files are left behind after the decompression
+/// process.
 #[tokio::test]
 async fn catalog_install_rejects_package_swapped_before_unpack() {
     let root = tempfile::tempdir().unwrap();
@@ -1078,7 +1104,7 @@ async fn catalog_install_rejects_package_swapped_before_unpack() {
         store,
         installer,
     };
-    // 替换包是合法归档但不在目录内：解压端摘要比对必须失败。
+    // The replaced package is a valid archive, but it does not exist in the directory. Therefore, the comparison of the extracted file’s contents must fail.
     let _hook = swap_stage_archive_before_unpack(&fixture, package_other_version("9.9.9"));
     let (progress, _) = watch::channel(InstallProgress::Preparing);
     let error = fixture
@@ -1101,8 +1127,10 @@ async fn catalog_install_rejects_package_swapped_before_unpack() {
     assert_no_state_or_staging_left(&fixture);
 }
 
-/// 确认后目录刷新到新序列时，安装器必须在下载前拒绝冻结的旧身份；
-/// 失败不发起资产请求，也不留下暂存或 incoming 材料。
+/// After confirmation, the directory will be updated to the new sequence. The installer must ensure
+/// that any frozen old identities are rejected before the download process begins. If the operation
+/// fails, no asset requests will be initiated, and neither temporary storage nor incoming materials
+/// will be retained.
 #[tokio::test]
 async fn catalog_install_rejects_refreshed_identity_before_download() {
     let root = tempfile::tempdir().unwrap();
@@ -1178,7 +1206,7 @@ async fn catalog_install_rejects_refreshed_identity_before_download() {
         .expect("目录缓存存在")
         .snapshot
         .identity;
-    // 同一来源刷新到序列 2；安装选择仍冻结序列 1 的身份。
+    // The same data was refreshed to sequence 2. The installation options still freeze at the identities from sequence 1.
     {
         let mut routes = routes.lock().unwrap();
         routes.insert("/catalog.json".to_string(), raw2.into_bytes());
@@ -1229,8 +1257,10 @@ async fn catalog_install_rejects_refreshed_identity_before_download() {
     assert_no_state_or_staging_left(&fixture);
 }
 
-/// 本地确认安装：预检确认的摘要绑定实际解压流，确认后替换暂存包不得进入
-/// 状态受理；失败类别、store/pending 与清理语义与市场路径一致。
+/// Local installation confirmation: The summary of the pre-checking process is linked to the actual
+/// extracted files. After confirmation, the temporary storage package should be replaced without
+/// allowing it to enter the processing state. Failure categories, store/pending status, and related
+/// cleanup operations follow the same semantics as those in the market framework.
 #[tokio::test]
 async fn local_install_rejects_package_swapped_after_inspection() {
     let fixture = flow_fixture();
@@ -1259,9 +1289,11 @@ async fn local_install_rejects_package_swapped_after_inspection() {
     assert_no_state_or_staging_left(&fixture);
 }
 
-/// 本地预检：暂存归档摘要观测后、解压前的替换包必须让预检失败；预检成功
-/// 返回的 size/摘要与展示内容（清单身份、版本）永远来自同一份实际解压流，
-/// 不存在“展示 A 包清单、摘要对应 B 包”的分离状态。
+/// Local pre-check: The replacement package, which is stored for archiving purposes after the
+/// summary observation but before decompression, must cause the pre-check to fail. The size and
+/// summary returned by the pre-check will always match those displayed in the list (including
+/// details about the package’s identity and version). There is no situation where “Package A is
+/// listed with a summary corresponding to Package B” occurs.
 #[tokio::test]
 async fn inspect_file_binds_displayed_digest_to_actual_unpack_stream() {
     let fixture = flow_fixture();
@@ -1275,12 +1307,15 @@ async fn inspect_file_binds_displayed_digest_to_actual_unpack_stream() {
         .unwrap_err();
     drop(_hook);
     assert_eq!(error.public_code(), PublicErrorCode::Invalid);
-    // 预检只读不写状态，也不留暂存材料。
+    // The pre-checking mode is read-only and does not support writing. No temporary storage of data is also required.
     assert_no_state_or_staging_left(&fixture);
 }
 
-/// 正向路径：注入点按真实时机触发但不改变内容，解压照常通过、安装完整入队，
-/// 证明拒绝来自摘要绑定而非注入机制本身；提交成功后清理无警告。
+/// Forwarding path: The injection point is triggered at the actual time, but does not change the
+/// content. Decompression proceeds as usual, and the complete package is successfully added to the
+/// queue. It can be proven that rejects are only issued due to issues with the digest binding, not
+/// directly related to the injection mechanism itself. After successful submission, no warnings are
+/// issued during cleanup.
 #[tokio::test]
 async fn local_install_succeeds_with_verified_expectation_binding() {
     let fixture = flow_fixture();
@@ -1316,8 +1351,10 @@ async fn local_install_succeeds_with_verified_expectation_binding() {
     }
 }
 
-/// 摘要观测前源文件被整包替换：预检观测到的就是替换后的内容，展示的
-/// size/摘要/身份必须如实描述实际包，预检信息因此不会是过期快照。
+/// Summary: Before the observation, the source file is replaced as a whole package. The content
+/// detected during the pre-check corresponds to the replaced content. The displayed size, summary,
+/// and identity must accurately reflect the actual package. Therefore, the pre-check information
+/// will not be outdated snapshot data.
 #[tokio::test]
 async fn inspect_file_reports_current_content_of_source_package() {
     let fixture = flow_fixture();
@@ -1342,8 +1379,10 @@ async fn inspect_file_reports_current_content_of_source_package() {
     );
 }
 
-/// 预检确认后源文件被追加：安装按已确认观测值核对实际解压流，增长使
-/// 压缩输入越过预检大小上限而被立即拒绝，追加内容不可能混入安装。
+/// After the pre-check confirms everything is correct, the source file is added to the installation
+/// process. The installation process will verify the actual extracted files against the confirmed
+/// values. Any files that exceed the predefined size limit will be rejected immediately, ensuring
+/// that additional files cannot be mixed in with the installed files.
 #[tokio::test]
 async fn install_file_rejects_source_grown_after_inspection() {
     let fixture = flow_fixture();
@@ -1364,12 +1403,12 @@ async fn install_file_rejects_source_grown_after_inspection() {
         .install_file(path, inspection, progress, CancellationToken::new())
         .await
         .unwrap_err();
-    // 实际流超过期望大小+1 的输入上限时解压端即时失败，属于数据错误类别。
+    // When the actual amount of data exceeds the expected limit by 1, the decompression process fails immediately. This constitutes a data error.
     assert_eq!(error.public_code(), PublicErrorCode::Invalid);
     assert_no_state_or_staging_left(&fixture);
 }
 
-/// 第三方预检先被官方命名空间规则拒绝；身份门禁仍是提交阶段的第二道防线。
+/// The third-party pre-check is rejected by the official namespace rules first; identity verification remains the second line of defense during the submission process.
 #[tokio::test]
 async fn inspect_file_rejects_builtin_namespace_package() {
     let (root, _store, installer) = bare_installer();
@@ -1386,8 +1425,10 @@ async fn inspect_file_rejects_builtin_namespace_package() {
     );
 }
 
-/// 即使绕过预检伪造检查结果，提交阶段仍须在暂存移动前拒绝，
-/// 并清理本次独占的暂存目录，不留下可被下次启动误认的残留。
+/// Even if the results of the pre-check are manipulated to fake positive outcomes, the submission
+/// phase still needs to be rejected before any temporary storage is performed. Additionally, the
+/// exclusive temporary directory used during this process must be cleared thoroughly, so that no
+/// remnants remain that could be mistaken for valid entries in future runs.
 #[tokio::test]
 async fn install_file_rejects_forged_builtin_namespace_before_commit() {
     let (root, store, installer) = bare_installer();
@@ -1418,7 +1459,7 @@ async fn install_file_rejects_forged_builtin_namespace_before_commit() {
     }
 }
 
-/// 确认入口只服务外部 drop-in；保留身份必须在读取状态和目录前拒绝。
+/// It has been confirmed that this entry point serves only external requests. Identities must be rejected before they can be read from the directory.
 #[tokio::test]
 async fn confirm_drop_in_rejects_reserved_identity() {
     let (_root, store, installer) = bare_installer();
@@ -1434,7 +1475,7 @@ async fn confirm_drop_in_rejects_reserved_identity() {
     assert_eq!(store.load().unwrap().state, before);
 }
 
-/// 保留身份不可作为外部插件启停或卸载；未知插件保持 NotFound。
+/// The identity should not be used to start, stop, or unmount as an external plugin; unknown plugins remain as "NotFound".
 #[tokio::test]
 async fn reserved_identity_changes_are_rejected_and_unknown_is_not_found() {
     let (_root, store, installer) = bare_installer();
@@ -1460,8 +1501,10 @@ async fn reserved_identity_changes_are_rejected_and_unknown_is_not_found() {
     assert_eq!(error.public_code(), PublicErrorCode::NotFound);
 }
 
-/// 提交阶段在解包和完整校验之后仍有独立身份门禁：即使官方目录包能通过
-/// 命名空间规则，内置保留身份也不允许被安装成外部插件，且不会产生 `.pending/` 槽。
+/// During the submission phase, even after unpacking and complete verification, the independent
+/// identity gate still exists. Even if the official directory package passes the namespace rules,
+/// the built-in identity cannot be installed as an external plugin, and no `.pending/` slot will be
+/// generated.
 #[test]
 fn prepare_rejects_reserved_identity_before_staging_move() {
     let (root, store, installer) = bare_installer();
@@ -1512,7 +1555,7 @@ fn prepare_rejects_reserved_identity_before_staging_move() {
     stage.cleanup().unwrap();
 }
 
-/// 自定义目录即使沿用市场来源，也不能借官方命名空间通过清单校验并安装。
+/// Even if the custom directory uses the same source as the official ones, it still cannot be verified through the inventory system and installed using the official namespace.
 #[test]
 fn custom_source_cannot_install_official_namespace_package() {
     let (root, store, installer) = bare_installer();
@@ -1561,8 +1604,10 @@ fn custom_source_cannot_install_official_namespace_package() {
     stage.cleanup().unwrap();
 }
 
-/// 移动后目录同步报 OutcomeUnknown（真实 CommitUnknown 形态：改名已发生）：
-/// 安装器必须按“已移动”继续受理状态，安装成功入队并保留 `.pending/<id>`。
+/// Error message: "OutcomeUnknown" during directory synchronization. The actual error should be
+/// "CommitUnknown": The installer must continue processing the installation as if the directory has
+/// been moved. Once the installation is successful, the result will be stored in the
+/// `.pending/<id>` queue.
 #[tokio::test]
 async fn install_succeeds_when_directory_sync_outcome_is_unknown() {
     let fixture = flow_fixture();
@@ -1593,7 +1638,7 @@ async fn install_succeeds_when_directory_sync_outcome_is_unknown() {
     assert!(layout::pending_package_directory(fixture.root.path(), &id).is_dir());
 }
 
-/// 改名成功后取消（同步在移动返回后触发）：安装失败，取消路径回收 `.pending/<id>` 与暂存目录。
+/// After the name change is successful, cancel it (triggering simultaneously when returning from mobile): Installation failed. Reclaim the path `.pending/<id>` and the temporary directory.
 #[tokio::test]
 async fn cancel_after_move_reclaims_pending_and_staging() {
     let fixture = flow_fixture();
@@ -1635,13 +1680,17 @@ async fn cancel_after_move_reclaims_pending_and_staging() {
     }
 }
 
-/// 注入动作 panic 不得毒化登记表锁：panic 之后，其他线程的登记、命中、
-/// 清理（含 RAII 守卫 Drop）都必须照常工作，测试进程不被一次动作失败拖垮。
+/// The injection operation should not cause any registry locks or panics. After a panic occurs,
+/// other threads’ registration, hit counts, and cleanup processes (including the use of RAII-based
+/// guards for resource management) must continue to function normally. The testing process should
+/// not be disrupted by a single failed operation.
 #[test]
 fn hook_action_panic_does_not_poison_registry_lock() {
     let poisoned = tempfile::tempdir().unwrap();
-    // 1) 在锁外执行的动作 panic：run 的调用方按自己的语义处理，这里证明
-    //    panic 传播但不破坏登记表（unwind 后锁未中毒）。
+    // 1) Actions performed outside the lock trigger a panic condition. The caller of the “run”
+    // function handles this situation according to their own semantics. It can be proven that the
+    // panic condition is propagated, but it does not cause any damage to the lock registry (after
+    // unwinding, the lock remains intact).
     test_hooks::before_unpack::set(
         poisoned.path(),
         Box::new(|_: &std::path::Path| panic!("注入动作本身失败")),
@@ -1652,7 +1701,7 @@ fn hook_action_panic_does_not_poison_registry_lock() {
     assert!(panicked.is_err(), "动作 panic 应如实传播给调用方");
     test_hooks::before_unpack::clear(poisoned.path());
 
-    // 2) panic 之后并行线程的登记/命中/清理全部正常，守卫 Drop 不因中毒失败。
+    // 2) After the panic event, all parallel threads are properly registered, hit, and cleaned up. The “guard Drop” mechanism also operates without any failures due to poisoning issues.
     let healthy = tempfile::tempdir().unwrap();
     let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counter = hits.clone();
@@ -1683,13 +1732,15 @@ fn hook_action_panic_does_not_poison_registry_lock() {
         1,
         "panic 后其他根的动作必须照常命中一次"
     );
-    // 守卫与显式清理后不再命中。
+    // After being guarded and explicitly cleaned up, they no longer trigger any events.
     test_hooks::before_unpack::run(healthy.path(), &staged_archive_path(healthy.path()));
     assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-/// 扫描 `plugins/data/<id>` 时仅把合法、非保留且未在 `installed` 中的目录计入 `orphan_data`，
-/// 同时校验 `dev-reload.json` 控制文件不会被 `overview` 或 `inspect_drop_ins` 误判为插件。
+/// When scanning `plugins/data/<id>`, only those valid, non-reserved directories that are not
+/// listed in `installed` will be included in `orphan_data`. Additionally, it will be ensured that
+/// the `dev-reload.json` control file is not misidentified as a plugin by `overview` or
+/// `inspect_drop_ins`.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1700,7 +1751,7 @@ async fn overview_collects_orphan_data_and_ignores_dev_reload_control_files() {
         .begin_startup(&fixture.validator, false)
         .unwrap();
 
-    // 已安装插件的数据目录不算孤儿；未安装插件的数据目录进入 orphan_data；非法名、文件、保留身份跳过
+    // Data directories where plugins have been installed are not considered “orphaned” data directories. Data directories where plugins have not been installed, however, are marked as “orphan_data”. Files with invalid names, or those that still retain their original status, are skipped during the processing step.
     let data_root = fixture.root.path().join("plugins/data");
     std::fs::create_dir_all(data_root.join("acme.notes")).unwrap();
     std::fs::write(data_root.join("acme.notes/state.json"), b"{}").unwrap();
@@ -1710,7 +1761,7 @@ async fn overview_collects_orphan_data_and_ignores_dev_reload_control_files() {
     std::fs::create_dir_all(data_root.join("not-a-plugin-id")).unwrap();
     std::fs::write(data_root.join("acme.file"), b"not-a-dir").unwrap();
 
-    // dev-reload 控制文件不得被识别为损坏的插件或 drop-in
+    // The dev-reload command ensures that the files are not identified as corrupted or invalid.
     std::fs::write(fixture.root.path().join("plugins/dev-reload.json"), b"{}").unwrap();
     std::fs::write(
         fixture.root.path().join("plugins/dev-reload-result.json"),
@@ -1741,7 +1792,7 @@ async fn overview_collects_orphan_data_and_ignores_dev_reload_control_files() {
         "未确认 drop-in 应保留可见，且 dev-reload 控制文件不得混入"
     );
 
-    // 孤儿数据可被显式删除并在下次 overview 中消失
+    // Orphan data can be explicitly deleted and will no longer appear in the next overview.
     fixture.installer.delete_data(orphan_id).await.unwrap();
     let after = fixture.installer.overview().await.unwrap();
     assert!(after.orphan_data.is_empty());
@@ -1804,7 +1855,7 @@ impl PluginProcessPort for StubProcessStates {
     }
 }
 
-/// 仍在 `enabled = true` 或仍有活跃 Sidecar/Oneshot 进程运行中时禁止删除数据，防止 Windows `cwd` 锁或脏写回。
+/// Data deletion is prohibited while there are still active Sidecar/OneShot processes running in `enabled = true` mode. This prevents Windows `cwd` locks or dirty writes from occurring.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1836,7 +1887,7 @@ async fn delete_data_blocks_enabled_or_active_sidecar_and_oneshot_plugins() {
         std::fs::write(dir.join("keep.txt"), b"important").unwrap();
     }
 
-    // 1. `state.enabled` 中仍启用时直接拒绝
+    // 1. If `state.enabled` is still enabled, the request will be rejected directly.
     update_drop_in_state(&store, |state| {
         state.enabled.insert(sidecar_id.clone(), true);
         state.enabled.insert(oneshot_id.clone(), false);
@@ -1849,7 +1900,7 @@ async fn delete_data_blocks_enabled_or_active_sidecar_and_oneshot_plugins() {
             .exists()
     );
 
-    // 2. 即使已停用等待重启，只要 Sidecar 或 Oneshot 进程仍活跃就必须拒绝
+    // 2. Even if the waiting for restart feature is disabled, requests will still be rejected as long as the Sidecar or OneShot process is still active.
     update_drop_in_state(&store, |state| {
         state.enabled.insert(sidecar_id.clone(), false);
     });
@@ -1858,7 +1909,7 @@ async fn delete_data_blocks_enabled_or_active_sidecar_and_oneshot_plugins() {
     let oneshot_err = installer.delete_data(oneshot_id.clone()).await.unwrap_err();
     assert_eq!(oneshot_err.public_code(), PublicErrorCode::Conflict);
 
-    // 3. 进程完全退出（Idle）后才允许清理数据
+    // 3. Only after the process has completely terminated (idle) can the data be cleaned up.
     {
         let mut states = process.states.lock().unwrap();
         states.insert(sidecar_id.clone(), PluginRuntimeState::Idle);
@@ -1870,7 +1921,7 @@ async fn delete_data_blocks_enabled_or_active_sidecar_and_oneshot_plugins() {
     assert!(!root.path().join("plugins/data/acme.oneshot").exists());
 }
 
-/// 存在活跃 `dev_links` 的插件不允许排队 `.pending/<id>` 安装或更新，必须提示先解除开发链接。
+/// Plugins that have the `dev_links` module active cannot be queued for installation or update operations. It is necessary to prompt users to remove the development link before proceeding with the installation/update process.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1898,8 +1949,10 @@ async fn install_rejects_plugin_with_active_dev_link() {
     assert!(!layout::pending_package_directory(root.path(), &id).exists());
 }
 
-/// `overview().orphan_data` 取 `plugins/data/`、`settings.toml` 与 Vault 三源并集并减去已安装与保留 ID，
-/// 确保纯设置或纯 Vault 凭据型卸载残留都能被发现并在显式 `delete_data` 后清空。
+/// `overview().orphan_data` takes the union of `plugins/data/` and `settings.toml` with Vault, and
+/// subtracts the installed and retained IDs. This ensures that any residual components from pure
+/// configuration or pure Vault credential-based uninstallations are detected and cleared after
+/// being explicitly specified in `delete_data`.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -1948,7 +2001,7 @@ async fn overview_discovers_and_cleans_settings_only_and_vault_only_orphan_data(
     let settings_only = PluginId::parse("acme.settings-only").unwrap();
     let vault_only = PluginId::parse("acme.vault-only").unwrap();
 
-    // 1. 在 settings.toml 写入已安装插件、纯设置孤儿插件与保留身份节（无任何 plugins/data 目录）
+    // 1. Add the information about installed plugins, pure configuration-related plugins, and identity sections that remain unmodified (without any plugins/data directories) to the settings.toml file.
     let raw_settings = r#"schema_version = 1
 
 [plugins."acme.notes"]
@@ -1965,7 +2018,7 @@ reserved = true
         .await
         .unwrap();
 
-    // 2. 在 Vault 写入已安装插件与纯凭据孤儿插件条目（无 plugins/data 目录也无 settings.toml 节）
+    // 2. Write entries for installed plugins and pure credential-related plugins in the Vault (without the plugins/data directory or the settings.toml section).
     settings
         .secret_set(
             &installed_id,
@@ -1988,14 +2041,14 @@ reserved = true
     assert!(!root.path().join("plugins/data/acme.settings-only").exists());
     assert!(!root.path().join("plugins/data/acme.vault-only").exists());
 
-    // 3. overview 必须同时发现纯设置与纯 Vault 孤儿，且排除已安装的 acme.notes 与保留的 kerminal.core
+    // 3. It’s necessary to identify both pure configurations and “Vault-orphans” simultaneously, while eliminating any installed versions of acme.notes, as well as those retained versions of kerminal.core.
     let overview = installer.overview().await.unwrap();
     assert_eq!(
         overview.orphan_data,
         BTreeSet::from([settings_only.clone(), vault_only.clone()])
     );
 
-    // 4. 显式 delete_data 清除纯设置与纯 Vault 孤儿后，overview.orphan_data 归空且已安装插件数据完好
+    // 4. After the explicit deletion of `delete_data`, all purely procedural data and those related to the “Vault orphans” are cleared. As a result, the `overview.orphan_data` field becomes empty, but the plugin data remains intact.
     installer.delete_data(settings_only.clone()).await.unwrap();
     installer.delete_data(vault_only.clone()).await.unwrap();
     let after = installer.overview().await.unwrap();
@@ -2012,8 +2065,9 @@ reserved = true
 }
 
 #[tokio::test]
-/// 首次启动收敛绝不能将未确认 drop-in 偷偷登记到 `state.enabled`，普通 Enable 须被拒绝，
-/// 且 Oneshot 原生进程形态的 drop-in 必须暴露 `full-access` 标记。
+/// In the first startup phase, it is strictly prohibited to secretly register unverified drop-ins
+/// in `state.enabled`. Normal Enable operations must be rejected, and drop-ins in OneShot native
+/// process format must explicitly indicate their presence via `full-access` markers.
 ///
 /// @author kongweiguang
 async fn boot_preserves_unconfirmed_drop_in_and_marks_oneshot_full_access() {

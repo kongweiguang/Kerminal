@@ -1,4 +1,4 @@
-//! 验证 ConPTY reader 合批：普通输出立即交付、隐藏/重绘原子交付，以及超时/上限/异常收尾。
+//! Verify ConPTY reader integration: immediate delivery for normal outputs, hidden/repainting for atomic deliveries, as well as handling timeout/outlimits/exceptions during cleanup.
 //!
 //! @author kongweiguang
 
@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 const HIDE: &[u8] = b"\x1b[m\x1b[?25l";
 const CAPTURED_REDRAW: &[u8] = b"\x1b[93m\x1b[1;20Hab \x08\x1b[?25h";
 
-/// 有界等待 reader 事件；超时直接失败，避免合批状态错误导致测试挂起。
+/// There is a bounded wait for the reader event; if the timeout occurs, the operation will fail directly, preventing test suspension due to errors in the commit state.
 ///
 /// @author kongweiguang
 async fn next_event(reader: &mut SessionOutputReader, buffer: &mut [u8]) -> ReaderEvent {
@@ -33,14 +33,14 @@ async fn next_event(reader: &mut SessionOutputReader, buffer: &mut [u8]) -> Read
         .expect("reader event timed out")
 }
 
-/// 显式 poll 一次但不丢弃 future，用于断言合批仍在等待且不依赖 sleep 时序。
+/// Perform an explicit poll once without discarding the future, to assert that the batch is still pending and does not depend on sleep timing.
 ///
 /// @author kongweiguang
 async fn poll_once<F: Future>(mut future: Pin<&mut F>) -> Poll<F::Output> {
     std::future::poll_fn(|context| Poll::Ready(future.as_mut().poll(context))).await
 }
 
-/// 在独立任务里执行一次读取，便于在不取消 future 的前提下检查它是否仍在等待。
+/// Perform a read operation within the independent task, which helps to check whether it is still waiting without canceling the future.
 ///
 /// @author kongweiguang
 async fn read_owned(
@@ -51,7 +51,7 @@ async fn read_owned(
     (event, buffer, reader)
 }
 
-/// 普通输出没有隐藏切换，必须原样立即交付。
+/// The standard output mode does not support hidden switching options; the data must be delivered immediately, in its original form.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -66,7 +66,7 @@ async fn ordinary_output_is_delivered_immediately() {
     }
 }
 
-/// 实际抓取的两段 ConPTY 输出必须在第二段到达前保持未发布，show 后一次性按原始顺序交付。
+/// The two segments of ConPTY output that are actually captured must remain unpublished until the second segment is processed. After the display, they should be delivered in their original order.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -98,7 +98,7 @@ async fn captured_hide_and_redraw_are_published_atomically() {
     }
 }
 
-/// 非法私有正文中的 show 不得提前结束真实重绘，否则过滤后的画面仍会闪动。
+/// In illegal private text content, the “show” function must not be terminated prematurely; otherwise, the filtered image will still continue to flash.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -128,7 +128,7 @@ async fn private_frame_bytes_cannot_close_a_redraw() {
     }
 }
 
-/// 同一片段已经包含 show 时立即交付，不额外等待。
+/// The same segment will be delivered immediately upon request for the “show” function, without any additional waiting time.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -145,8 +145,9 @@ async fn chunk_containing_show_does_not_wait() {
     }
 }
 
-/// 应用有意保持隐藏时绝对截止时间放行一次；超时后普通隐藏重绘立即通过，
-/// 而同一片段里的 show→hide 必须重新开始等待。
+/// When the application intentionally keeps it hidden, a one-time release of the absolute deadline
+/// is allowed. After the timeout, the normal hide-repaint process will be immediately executed.
+/// However, for the same segment, the show→hide transition must wait again from scratch.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -166,14 +167,14 @@ async fn intentional_hiding_times_out_then_resumes_immediately() {
         started.elapsed()
     );
 
-    // 光标仍未恢复可见，但这里没有新的隐藏周期：重绘必须立即通过。
+    // The cursor is still not visible. However, there are no new hidden periods currently. The repaint must be performed immediately.
     writer.write_all(b"still-hidden").await.expect("write");
     match next_event(&mut reader, &mut buffer).await {
         ReaderEvent::Data(output) => assert_eq!(output.visible.as_slice(), b"still-hidden"),
         _ => panic!("hidden output after timeout must pass through"),
     }
 
-    // 超时释放后光标仍隐藏；同一片段里的 show→hide 是新的隐藏周期，必须重新等待。
+    // After the timeout period ends, the cursor remains hidden. The "show→hide" cycle within the same segment is a new hiding cycle, and a new wait is required.
     let show_hide = b"\x1b[?25h\x1b[?25l";
     writer
         .write_all(show_hide)
@@ -202,7 +203,7 @@ async fn intentional_hiding_times_out_then_resumes_immediately() {
     }
 }
 
-/// 调度恢复时若截止和 PTY 输出都已就绪，先放行本批，再读取后续输出。
+/// When scheduling recovery is initiated, if both the deadline and PTY output are ready, this batch of tasks will be executed first. Subsequent outputs will then be processed accordingly.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -232,7 +233,7 @@ async fn ready_output_does_not_overtake_the_deadline() {
     }
 }
 
-/// EOF 发生在持有期间时先交付已读字节，再报告结束。
+/// EOF occurs when, during the holding period, the system first delivers the read bytes, and then reports the end of the process.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -252,7 +253,7 @@ async fn eof_flushes_held_bytes_before_end() {
     ));
 }
 
-/// 取消发生在持有期间时先交付已读字节，下一次调用才报告取消。
+/// Cancel occurs during the holding period, where the read bytes are delivered first. The cancel is only reported in the next call.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -281,7 +282,7 @@ async fn cancellation_flushes_held_bytes_before_exit() {
     ));
 }
 
-/// 底层读取错误发生在持有期间时同样先交付已读字节，再报告原错误。
+/// When reading from the bottom layer, errors are also reported after the already read bytes have been processed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -299,7 +300,7 @@ async fn read_error_flushes_held_bytes_before_failure() {
     }
 }
 
-/// 缓冲写满时立即交付已读部分，异常隐藏不会累积超过单次读取上限。
+/// When the buffer becomes full, the read portion is immediately delivered. Abnormalities are hidden and do not accumulate beyond the maximum amount that can be read in a single operation.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -318,7 +319,7 @@ async fn bounded_buffer_releases_at_read_cap() {
     }
 }
 
-/// 非 ConPTY transport 不启用合批，隐藏序列也按原始读取立即交付。
+/// For non-ConPTY transports, batch processing is not enabled. Sequences are also delivered immediately, without any delay.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -333,15 +334,17 @@ async fn generic_transport_never_holds() {
     }
 }
 
-/// 真实 WSL Bash 5.1 抓取的探测响应：readline 先擦除提示符行，随后私有快照帧与 PS1 恢复。
-/// 帧正文按 `1;S;nonce;bash;unit;cursor;version;cwd;input;prediction` 组成，便于核对
-/// 即使交给真实解析器也能通过认证字段格式。
+/// The actual detection response captured by WSL Bash 5.1 shows that readline first erases the
+/// prompt line, and then the private snapshot frame and PS1 are restored. The frame text is
+/// structured in `1;S;nonce;bash;unit;cursor;version;cwd;input;prediction` format, which makes it
+/// easy to verify. Even if it is submitted to an actual parser, it can still pass the
+/// authentication field format check.
 const BASH_ERASE: &[u8] = b"\r\x1b[K";
 const BASH_PROMPT_VISIBLE: &[u8] = b"testuser@host:$ \x1b]133;B\x07a";
 const BASH_SNAPSHOT: &[u8] =
     b"\x1b]6977;Kerminal;1;S;0123456789abcdef0123456789abcdef;bash;byte;1;5.1.0;/root;a;0\x07";
 
-/// 抓取样本的私有帧正文必须能被真实解析器接受，避免回归夹具退化成无法认证的文本。
+/// The private frame content of the captured samples must be accepted by the real parser, to prevent the regression fixture from degenerating into unrecognizable text.
 ///
 /// @author kongweiguang
 #[test]
@@ -355,7 +358,7 @@ fn captured_bash_snapshot_payload_parses() {
     ));
 }
 
-/// 探测在途时擦除提示符行不能先于恢复重绘发布，否则 SSH 分段交付会闪出空行。
+/// When detecting that the prompt line is being erased during transmission, it is necessary to wait until the prompt is restored before redrawing it. Otherwise, empty lines may appear during SSH segment-based delivery.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -387,7 +390,7 @@ async fn bash_probe_erase_is_published_with_the_prompt_redraw() {
     }
 }
 
-/// transport 把擦除序列拆成 `\r ESC [` 与 `K` 时，第二批仍要从 `K` 开始等待提示符恢复。
+/// When the “transport” function breaks down the erase sequence into `\r ESC [` and `K`, the second batch of processes still needs to wait for the prompt to be displayed again, starting from `K`.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -421,7 +424,7 @@ async fn bash_erase_split_across_reads_is_still_held() {
     }
 }
 
-/// OSC 133 B 本身也可能被拆开，且 ST 结束符等价于 BEL；两者都必须等到完整结束符。
+/// The OSC 133 B itself can also be disassembled. Additionally, the ST end marker is equivalent to BEL. Both of these elements must wait for a complete end marker before being considered processed.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -466,7 +469,7 @@ async fn bash_prompt_boundary_split_and_st_terminator_are_held() {
     }
 }
 
-/// 提示符恢复迟迟不到时必须按绝对截止时间放行擦除，不能挂住普通输出。
+/// If the prompt message doesn’t appear after a long time, it’s necessary to trigger the deletion process by reaching the absolute deadline. Do not rely on any default output mechanisms for this purpose.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -495,7 +498,7 @@ async fn bash_probe_hold_releases_at_deadline() {
     );
 }
 
-/// EOF 落在等待提示符恢复期间时，先交付擦除字节再报告结束，不丢失已读输出。
+/// When EOF occurs during the period when waiting for the prompt to resume operation, the erase bytes are first processed, followed by an indication of completion. No read-only data is lost as a result.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -516,8 +519,9 @@ async fn bash_probe_hold_flushes_before_eof() {
     ));
 }
 
-/// 私有快照正文里出现的 OSC 133 B 片段在过滤后不属于可见字节，不能提前结束等待；
-/// 只有 PS1 真正恢复后交付的标记才算提示符边界。
+/// The OSC 133 B segment that appears in the private snapshot text is not visible after filtering,
+/// and cannot be terminated prematurely. Only the marker delivered after PS1 is actually recovered
+/// can be considered as the prompt boundary.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -556,7 +560,7 @@ async fn prompt_marker_inside_private_frame_does_not_close_the_batch() {
     }
 }
 
-/// 已超时但尚未被清理的探测不能再把擦除字节扣在 reader 里，否则会拖慢普通输出。
+/// The probes that have timed out but have not yet been cleared cannot continue to retain erased bytes in the reader, otherwise it will slow down the normal output process.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -572,7 +576,7 @@ async fn expired_probe_does_not_hold_the_erase() {
     }
 }
 
-/// 没有在途探测时，同样的擦除序列按普通输出立即交付，不受 Bash 合批影响。
+/// When there are no ongoing probes in progress, the same erase sequences will be delivered immediately through standard output, and are not affected by any Bash batch operations.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -588,7 +592,7 @@ async fn bash_erase_without_probe_passes_through() {
     }
 }
 
-/// 探测在途时普通输出仍然立即交付，只有已经出现的擦除序列才进入等待。
+/// When the device is in transit, normal output still gets delivered immediately. Only those erase sequences that have already been processed will enter the waiting state.
 ///
 /// @author kongweiguang
 #[tokio::test]
@@ -609,7 +613,7 @@ async fn ordinary_output_with_pending_probe_is_immediate() {
     }
 }
 
-/// 按脚本返回固定 chunk 或错误的测试 reader，用于确定性地覆盖错误、容量和取消路径。
+/// Cancel the test reader by returning a fixed chunk or an error, to ensure that errors, capacity issues, and cancellation paths are thoroughly covered.
 struct ScriptedReader {
     chunks: VecDeque<io::Result<Vec<u8>>>,
     pending: bool,
@@ -617,7 +621,7 @@ struct ScriptedReader {
 }
 
 impl ScriptedReader {
-    /// 构造一个按顺序返回结果的 reader；队列耗尽即 EOF。
+    /// Create a reader that returns results in order; the queue will be exhausted, indicating an EOF.
     ///
     /// @author kongweiguang
     fn new(chunks: Vec<io::Result<Vec<u8>>>) -> Self {
@@ -628,7 +632,7 @@ impl ScriptedReader {
         }
     }
 
-    /// 队列耗尽后保持 Pending 并通知测试，模拟隐藏周期中真实 reader 的无数据等待。
+    /// After the queue runs out, it remains in the Pending state and notifications are sent to the tester, simulating the situation where the real readers have no data to process during the hidden period.
     ///
     /// @author kongweiguang
     fn with_pending_after(chunks: Vec<io::Result<Vec<u8>>>, signal: oneshot::Sender<()>) -> Self {
@@ -641,7 +645,7 @@ impl ScriptedReader {
 }
 
 impl AsyncRead for ScriptedReader {
-    /// 每次轮询消费一个脚本结果；缓冲区不足时把剩余字节留在队首。
+    /// Each time the system polls for results from the script; if the buffer becomes insufficient, the remaining bytes will be kept at the beginning of the queue.
     ///
     /// @author kongweiguang
     fn poll_read(

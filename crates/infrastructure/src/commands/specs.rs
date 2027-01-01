@@ -1,4 +1,4 @@
-//! 基于冻结的 command-specs/v1 资源提供本地静态补全。
+//! Provides local static completion based on the frozen command-specs/v1 resources.
 //!
 //! @author kongweiguang
 
@@ -219,13 +219,13 @@ const MAX_SPEC_CANDIDATES: usize = 100;
 const MAX_PREFIX_CHARS: usize = 4_000;
 const MAX_PREFIX_BYTES: usize = 32_000;
 
-/// 提供无网络、无 shell 执行副作用的内置命令建议。
+/// Provide builtin command suggestions with no network access and no shell execution side effects.
 pub struct StaticSpecSuggestionProvider {
     specs: Vec<CommandSpec>,
 }
 
 impl StaticSpecSuggestionProvider {
-    /// 初始化时一次解析随程序发布的资源；运行时查询只遍历内存，不触碰用户文件。
+    /// Parse resources shipped with the program once at initialization; runtime queries only scan memory, never touching user files.
     pub fn new() -> AppResult<Self> {
         let mut specs = Vec::with_capacity(SPEC_SOURCES.len());
         for (_, source) in SPEC_SOURCES {
@@ -241,7 +241,7 @@ impl StaticSpecSuggestionProvider {
         Ok(Self { specs })
     }
 
-    /// 返回随程序一同编译的 spec 数量，供接入验收确认资源没有漏装。
+    /// Return the number of specs compiled into the program, so integration acceptance can confirm no resources are missing.
     pub fn command_count(&self) -> usize {
         self.specs.len()
     }
@@ -249,12 +249,12 @@ impl StaticSpecSuggestionProvider {
 
 #[async_trait]
 impl CommandSuggestionProvider for StaticSpecSuggestionProvider {
-    /// 该 adapter 只负责冻结的 spec 资源，不与 history、snippet 或远端来源竞争归属。
+    /// This adapter only owns frozen spec resources, never competing with history, snippet or remote sources for attribution.
     fn supported_providers(&self) -> Vec<SuggestionProviderKind> {
         vec![SuggestionProviderKind::Spec]
     }
 
-    /// 根据当前 cursor 前缀匹配命令、子命令、选项与唯一枚举参数，并尊重模式安全标记。
+    /// Match commands, subcommands, options and unique enum arguments by the current cursor prefix, respecting mode safety markers.
     async fn suggest(
         &self,
         request: CommandSuggestionRequest,
@@ -305,7 +305,7 @@ impl CommandSuggestionProvider for StaticSpecSuggestionProvider {
 }
 
 impl StaticSpecSuggestionProvider {
-    /// 根命令只在首个简单 token 上补全，别名只用于识别上下文而不假设已安装。
+    /// Root commands only complete on the first simple token; aliases are only used to recognize context, never assumed installed.
     fn root_commands(
         &self,
         request: &CommandSuggestionRequest,
@@ -332,7 +332,7 @@ impl StaticSpecSuggestionProvider {
             .collect()
     }
 
-    /// 已识别命令后只补其直接子命令、适用选项或唯一 enum 参数。
+    /// After the command is recognized, only complete its direct subcommands, applicable options or unique enum arguments.
     fn command_items(
         &self,
         request: &CommandSuggestionRequest,
@@ -428,7 +428,7 @@ impl StaticSpecSuggestionProvider {
         candidates
     }
 
-    /// 只建议唯一且明确标为 enum 的位置参数，避免猜測普通 path、host 或自由文本。
+    /// Only suggest positional arguments that are unique and explicitly marked as enum, avoiding guesses about plain paths, hosts or free text.
     fn enum_argument_candidates(
         &self,
         request: &CommandSuggestionRequest,
@@ -484,7 +484,7 @@ impl StaticSpecSuggestionProvider {
             .collect()
     }
 
-    /// 只对 spec 明确列出的有限选项参数值做补全，不猜自由路径或远程资源。
+    /// Only complete option values for finite lists explicitly declared by the spec, never guessing free paths or remote resources.
     fn option_argument_candidates(
         &self,
         request: &CommandSuggestionRequest,
@@ -551,7 +551,7 @@ impl StaticSpecSuggestionProvider {
             .collect()
     }
 
-    /// 统一应用展示安全标记并保留 spec 来源和当前请求的 replacement range。
+    /// Uniformly apply display safety markers while preserving the spec source and the current request's replacement range.
     #[allow(clippy::too_many_arguments)]
     fn candidate(
         &self,
@@ -608,7 +608,7 @@ impl StaticSpecSuggestionProvider {
         })
     }
 
-    /// 以规范名或冻结资源声明的别名定位命令，并按本机平台和已知 shell 收窄。
+    /// Locate commands by canonical name or aliases declared in frozen resources, narrowed by local platform and known shell.
     fn find_command(
         &self,
         command: &str,
@@ -626,7 +626,7 @@ impl StaticSpecSuggestionProvider {
     }
 }
 
-/// 将可能含有未完成 shell 语法的行排除，避免静态补全改写引号或控制运算符。
+/// Exclude lines possibly containing unfinished shell syntax, so static completion never rewrites quotes or control operators.
 fn safe_prefix(request: &CommandSuggestionRequest) -> Option<&str> {
     if request.cursor != request.input.chars().count() {
         return None;
@@ -647,7 +647,7 @@ fn safe_prefix(request: &CommandSuggestionRequest) -> Option<&str> {
     Some(prefix)
 }
 
-/// 根据已声明的选项参数跳过 option value，只在当前枚举位置正好待输入时给出候选。
+/// Skip option values per declared option arguments, only offering candidates when the current enum position is exactly pending input.
 fn positional_argument_index(
     spec: &CommandSpec,
     completed: &[String],
@@ -693,7 +693,7 @@ fn positional_argument_index(
     positional_index
 }
 
-/// 把无引号的前缀拆成已完成 token 与当前 token，范围使用 Unicode 标量索引。
+/// Split the unquoted prefix into completed tokens and the current token; ranges use Unicode scalar indices.
 fn parse_prefix(prefix: &str) -> PrefixContext {
     let mut completed = Vec::new();
     let mut current = String::new();
@@ -726,7 +726,7 @@ fn parse_prefix(prefix: &str) -> PrefixContext {
     }
 }
 
-/// 当前命令前缀切片；解析不了的 shell 控制语法会在此之前被拒绝。
+/// Slice of the current command prefix; unparseable shell control syntax is rejected before this point.
 struct PrefixContext {
     completed: Vec<String>,
     current: String,
@@ -734,14 +734,14 @@ struct PrefixContext {
 }
 
 impl PrefixContext {
-    /// 构造当前 token 上下文，并拒绝空查询以免展示整套静态命令目录。
+    /// Build the current token context, rejecting empty queries so the whole static command catalog is never displayed.
     fn parse(prefix: &str) -> Option<Self> {
         let context = parse_prefix(prefix);
         (!context.current.is_empty() || !context.completed.is_empty()).then_some(context)
     }
 }
 
-/// 解析请求中的 shell basename；未知方言不产生可能不兼容的补全。
+/// Parse the shell basename in the request; unknown dialects produce no potentially incompatible completions.
 fn parse_shell(value: &str) -> Option<Shell> {
     let basename = value
         .trim()
@@ -759,14 +759,14 @@ fn parse_shell(value: &str) -> Option<Shell> {
     }
 }
 
-/// 本地 session 使用当前进程平台，远端系统平台未知时只筛 shell 而不猜操作系统。
+/// Local sessions use the current process platform; when the remote system platform is unknown, only filter by shell without guessing the OS.
 fn supports_context(spec: &CommandSpec, target: CommandHistoryTarget, shell: Shell) -> bool {
     spec.shells.contains(&shell)
         && (target != CommandHistoryTarget::Local
             || spec.platforms.iter().any(|platform| platform.is_current()))
 }
 
-/// 推进已知子命令路径；遇到未知参数后不再声称后续 token 是路径段。
+/// Advance the known subcommand path; after an unknown argument, stop claiming later tokens are path segments.
 fn active_subcommand_path(spec: &CommandSpec, completed: &[String]) -> Vec<String> {
     let mut path = Vec::new();
     for token in completed {
@@ -788,7 +788,7 @@ fn active_subcommand_path(spec: &CommandSpec, completed: &[String]) -> Vec<Strin
     path
 }
 
-/// 将每层已确认子命令的安全标记继承到后续选项和参数，危险操作始终只能主动展开菜单。
+/// Inherit the safety markers of each confirmed subcommand level into subsequent options and arguments; dangerous operations always require active menu expansion.
 fn safety_for_path(spec: &CommandSpec, path: &[String]) -> Option<SafetySpec> {
     let mut safety = spec.safety.clone();
     let mut parent_path = Vec::<String>::new();
@@ -802,19 +802,19 @@ fn safety_for_path(spec: &CommandSpec, path: &[String]) -> Option<SafetySpec> {
     Some(safety)
 }
 
-/// 检查命令选项的相互排斥和先决条件，避免显示明显无效的组合。
+/// Check mutual exclusion and prerequisites of command options, avoiding obviously invalid combinations.
 fn option_is_available(option: &schema::OptionSpec, completed: &[String]) -> bool {
     relationships_allow(&option.relationships, completed)
 }
 
-/// 按已输入的简单 token 执行静态 requires/conflicts 关系，不运行 shell 解释器。
+/// Apply static requires/conflicts relations over simple tokens already typed, without running a shell interpreter.
 fn relationships_allow(relationships: &schema::RelationshipSpec, completed: &[String]) -> bool {
     let seen = |name: &str| completed.iter().any(|token| token == name);
     !relationships.conflicts_with.iter().any(|name| seen(name))
         && relationships.requires.iter().all(|name| seen(name))
 }
 
-/// 防止在已识别参数后继续把未知普通 token 当成子命令路径。
+/// Prevent treating unknown plain tokens as subcommand path segments after arguments have been recognized.
 fn is_subcommand_path_token(spec: &CommandSpec, token: &str) -> bool {
     token.starts_with('-')
         || spec.subcommands.iter().any(|item| {
@@ -826,7 +826,7 @@ fn is_subcommand_path_token(spec: &CommandSpec, token: &str) -> bool {
         })
 }
 
-/// 对安全等级取最严格值，并使父级禁用 inline 的约束沿子项继承。
+/// Take the strictest safety level, and inherit parent inline-disabled constraints along children.
 fn combine_safety(parent: &SafetySpec, item: &SafetySpec) -> SafetySpec {
     SafetySpec {
         sensitivity: parent.sensitivity.max(item.sensitivity),
@@ -835,7 +835,7 @@ fn combine_safety(parent: &SafetySpec, item: &SafetySpec) -> SafetySpec {
     }
 }
 
-/// 把 spec 安全枚举映射到 UI 能识别的候选等级。
+/// Map spec safety enums into candidate levels the UI recognizes.
 fn command_sensitivity(sensitivity: Sensitivity) -> CommandSuggestionSensitivity {
     match sensitivity {
         Sensitivity::Normal => CommandSuggestionSensitivity::Normal,
@@ -844,7 +844,7 @@ fn command_sensitivity(sensitivity: Sensitivity) -> CommandSuggestionSensitivity
     }
 }
 
-/// 敏感候选始终隐藏，危险项仅在用户主动请求菜单时可见。
+/// Sensitive candidates are always hidden; dangerous items are only visible when the user actively requests the menu.
 fn allowed_presentations(safety: &SafetySpec) -> Vec<SuggestionPresentation> {
     match safety.sensitivity {
         Sensitivity::Sensitive => Vec::new(),
@@ -856,7 +856,7 @@ fn allowed_presentations(safety: &SafetySpec) -> Vec<SuggestionPresentation> {
     }
 }
 
-/// 以大小写不敏感的前缀比较匹配跨平台命令名和 enum 值。
+/// Match cross-platform command names and enum values with case-insensitive prefix comparison.
 fn starts_with_folded(value: &str, prefix: &str) -> bool {
     value
         .chars()

@@ -1,4 +1,4 @@
-//! SFTP 传输暂存所有权记账、marker 编码、权限恢复与带截止时间的清理执行器。
+//! SFTP supports temporary storage of ownership records, marker encoding, permission restoration, and execution of cleanup operations with specified deadlines.
 //!
 //! @author kongweiguang
 
@@ -32,7 +32,7 @@ use super::{
 pub(super) const STAGING_MARKER_MAX_BYTES: u64 = 1024;
 const STAGING_MARKER_SCHEMA_VERSION: u8 = 2;
 
-/// 暂存对象和协议资源共用一个清理 owner，避免错误路径只关闭 SSH 却遗失 partial。
+/// The temporary storage objects and protocol resources share the same cleanup owner. This ensures that incorrect paths are properly handled, preventing issues where SSH is closed but some data remains unprocessed.
 pub(super) struct SftpTransferCleanup {
     pub(super) sessions: Vec<EndpointSession>,
     pub(super) staging: StagingCleanupTracker,
@@ -40,7 +40,7 @@ pub(super) struct SftpTransferCleanup {
 
 #[async_trait::async_trait]
 impl TransferResourceCleanup for SftpTransferCleanup {
-    /// 清理所有独立暂存项；失败项保留原 endpoint lease，其他无待清理对象的 session 仍按同一期限关闭。
+    /// All independent temporary storage objects have been cleared. Those that failed to be cleaned will still use the original endpoint lease. Other sessions that don’t need to be cleaned will continue to remain active for the same duration.
     async fn cleanup_until(&self, deadline: Instant) -> AppResult<()> {
         let mut first_error = self
             .staging
@@ -70,14 +70,14 @@ impl TransferResourceCleanup for SftpTransferCleanup {
     }
 }
 
-/// 每个暂存项都有独立 sidecar marker；不能仅凭随机文件名推断删除权限。
+/// Each temporary storage item has its own unique sidecar marker; therefore, it’s impossible to determine deletion rights based solely on the random file name.
 #[derive(Clone)]
 pub(super) struct StagingCleanupTracker {
     pub(super) entries: Arc<Mutex<Vec<StagingArtifact>>>,
 }
 
 impl Default for StagingCleanupTracker {
-    /// 每次执行尝试独立记录暂存对象，避免不同任务的失败清理互相影响。
+    /// Each attempt to execute a task will generate a separate temporary object, thereby preventing interference between the cleanup processes of different tasks.
     ///
     /// @author kongweiguang
     fn default() -> Self {
@@ -112,7 +112,7 @@ pub(super) struct StagingArtifact {
     pub(super) recovery_ownership: Option<TransferStagingOwnership>,
 }
 
-/// 目录合并使用后序目录帧，在子项完成后才应用新目录权限；已有目录不带权限写入。
+/// When the directory is merged, the post-order directory frames are applied after the sub-items have been completed. The new directory permissions are applied only after the sub-items are finalized. Existing directories do not have any write permissions.
 pub(super) struct DirectoryMergeFrame {
     pub(super) source: FileEndpoint,
     pub(super) destination: FileEndpoint,
@@ -137,7 +137,7 @@ enum StagingEndpoint<'a> {
 }
 
 impl StagingArtifact {
-    /// 通过随机 token 派生同目录 marker，payload 同时绑定任务 owner 和完整端点。
+    /// The directory marker is derived using a random token. The payload is associated with both the task owner and the full endpoint address.
     ///
     /// @author kongweiguang
     pub(super) fn new(
@@ -162,7 +162,7 @@ impl StagingArtifact {
         })
     }
 
-    /// 暂存随机路径先取得持久化回执才允许创建；回执未知时不制造新的 marker 或数据对象。
+    /// The random path must be temporarily stored before a persistent confirmation message can be obtained, allowing for creation of objects. If the confirmation message is unknown, no new markers or data objects will be created.
     ///
     /// @author kongweiguang
     pub(super) async fn register_recovery(
@@ -176,7 +176,7 @@ impl StagingArtifact {
         Ok(())
     }
 
-    /// 恢复事实绑定真实文件目标而非展示进度的目录根，确保 merge 子项仍满足同目录提交约束。
+    /// Restored the actual file targets that are bound to the facts, rather than just showing the directory roots where progress is displayed. This ensures that the merged items still adhere to the same directory submission constraints.
     ///
     /// @author kongweiguang
     pub(super) fn recovery_record(
@@ -191,7 +191,7 @@ impl StagingArtifact {
         }
     }
 
-    /// 将完整原生 endpoint 身份先摘要，再写固定长度 marker，避免长路径制造不可读的 sidecar。
+    /// First, summarize the entire native endpoint identity, then add a fixed-length marker. This helps prevent long paths from becoming unreadable.
     pub(super) fn marker_bytes(&self) -> AppResult<Vec<u8>> {
         let endpoint = marker_endpoint(&self.endpoint)?;
         let endpoint_bytes = serde_json::to_vec(&endpoint).map_err(|error| {
@@ -207,7 +207,7 @@ impl StagingArtifact {
     }
 }
 
-/// 以无损端点身份编码 marker，不能使用 lossy Unicode 让不同本机路径共用清理权。
+/// When encoding markers as lossless endpoints, it’s not possible to use lossy Unicode formats, as this would allow different local paths to share the same cleanup rights.
 fn marker_endpoint(endpoint: &FileEndpoint) -> AppResult<StagingEndpoint<'_>> {
     match endpoint {
         FileEndpoint::Local { path } => Ok(StagingEndpoint::Local {
@@ -221,7 +221,7 @@ fn marker_endpoint(endpoint: &FileEndpoint) -> AppResult<StagingEndpoint<'_>> {
     }
 }
 
-/// 将本机路径编码为平台原生字符串单元，确保 marker 校验覆盖完整路径身份。
+/// Encode the local path as platform-native string units, ensuring that the marker verification covers the entire path identity.
 fn local_path_identity(path: &Path) -> Vec<u8> {
     #[cfg(unix)]
     {
@@ -243,7 +243,7 @@ fn local_path_identity(path: &Path) -> Vec<u8> {
 }
 
 impl StagingCleanupTracker {
-    /// 清理前冻结已登记事实；清理后内存项可能退役，不能再从剩余对象倒推完整释放集合。
+    /// After the cleanup, any registered entities will be “frozen” and cannot be released fully from the remaining objects. Therefore, it’s important to handle this situation carefully before proceeding with the cleanup.
     ///
     /// @author kongweiguang
     pub(super) fn recovery_ownerships(&self) -> Vec<TransferStagingOwnership> {
@@ -255,8 +255,10 @@ impl StagingCleanupTracker {
             .collect()
     }
 
-    /// 仅当前 execute 的控制 receiver 存活时释放已核验消失的暂存事实；后续 cleanup owner 不持通道。
-    /// journal 回执失败保留仓储证据，但不把已物理释放的资源伪装为仍持有 SSH lease。
+    /// The verified and disappeared temporary facts are only released when the control receiver
+    /// currently executing exists; subsequently, the cleanup owner no longer holds the channel.
+    /// Evidence of failed journal receipts is retained in the storage, but the physically released
+    /// resources are not pretended to still hold an SSH lease.
     ///
     /// @author kongweiguang
     pub(super) async fn release_cleaned_recovery_ownerships(
@@ -278,7 +280,7 @@ impl StagingCleanupTracker {
         }
     }
 
-    /// 登记对象后再创建 marker，使 marker 写入不完整时也不会遗失待核查路径。
+    /// After registering the objects, create markers. This ensures that even if the marker data is incomplete, the paths still can be verified.
     pub(super) fn register(&self, artifact: StagingArtifact) {
         self.entries
             .lock()
@@ -286,7 +288,7 @@ impl StagingCleanupTracker {
             .push(artifact);
     }
 
-    /// 判断本轮是否已经登记该路径，确保一次尝试不会重复生成或覆盖 marker。
+    /// Determine whether the path has already been registered in this round. This ensures that the same path is not generated or overwritten again during the same attempt.
     pub(super) fn contains(&self, endpoint: &FileEndpoint) -> bool {
         self.entries
             .lock()
@@ -295,7 +297,7 @@ impl StagingCleanupTracker {
             .any(|artifact| artifact.endpoint == *endpoint)
     }
 
-    /// 仅识别本轮登记的精确 sidecar endpoint，避免目录 merge 把内部 marker 当用户文件复制。
+    /// Only the accurately identified sidecar endpoints registered in this round are considered. This prevents directory merging from causing internal markers to be copied along with user files.
     ///
     /// @author kongweiguang
     pub(super) fn is_marker_endpoint(&self, endpoint: &FileEndpoint) -> bool {
@@ -306,7 +308,7 @@ impl StagingCleanupTracker {
             .any(|artifact| artifact.marker == *endpoint)
     }
 
-    /// 标记原子 rename 已收到明确回执；清理只能移除 sidecar，不能触碰正式目标。
+    /// The marked atom’s rename has been acknowledged. Cleaning up involves only the sidecar component; the actual target should not be touched.
     pub(super) fn mark_committed(&self, endpoint: &FileEndpoint) {
         if let Some(artifact) = self
             .entries
@@ -319,8 +321,11 @@ impl StagingCleanupTracker {
         }
     }
 
-    /// 目录合并写入目标目录的文件在提交回执后立即退役 sidecar，避免随后收紧目录权限后无法删除。
-    /// 清理失败不改写已提交的数据结果，保留原 owner 供关闭清理重试。
+    /// The files merged from the source directory to the target directory will be removed from the
+    /// sidecar system immediately after submitting the confirmation report. This prevents any
+    /// potential issues caused by restricted directory permissions in the future. If the cleanup
+    /// attempt fails, the already committed data will not be altered. The original owner of the
+    /// files will still be retained, allowing for further attempts at cleanup if necessary.
     ///
     /// @author kongweiguang
     pub(super) async fn retire_committed_file_marker(
@@ -349,8 +354,10 @@ impl StagingCleanupTracker {
         Ok(())
     }
 
-    /// 在原子发布目录树前退役已提交子文件 marker；root marker 持续证明整棵 staging 的所有权。
-    /// 取消可中断挂起的端点操作，未确认清理的记录继续由原 owner 持有。
+    /// Cancel the marker for submitted subfiles before the atomic release directory tree is
+    /// published. The root marker continues to claim ownership of the entire staging area.
+    /// Canceling this will interrupt the suspended endpoint operations, while unconfirmed records
+    /// will remain in the possession of the original owner.
     ///
     /// @author kongweiguang
     pub(super) async fn retire_committed_file_markers_before_tree_publish(
@@ -394,7 +401,7 @@ impl StagingCleanupTracker {
             (root_artifact, children)
         };
 
-        // 先验证唯一覆盖整树的 owner，随后才可移除会随目录 rename 的子文件 marker。
+        // First, verify that the `owner` field uniquely identifies the entire tree. Only after this step can we remove those subfiles that are affected by directory renaming.
         await_unless_cancelled(cancellation, session.verify_staging_marker(&root_artifact))
             .await
             .ok_or_else(|| AppError::cancelled("目录暂存清理已取消"))??;
@@ -409,7 +416,7 @@ impl StagingCleanupTracker {
         }
 
         for artifact in children {
-            // cleanup_owned_artifact 会校验 token/endpoint 摘要，并确认已提交的 temporary 不存在。
+            // The cleanup_owned_artifact function will verify the token/endpoint summary, and ensure that the submitted temporary entries no longer exist.
             await_unless_cancelled(cancellation, session.cleanup_owned_artifact(&artifact))
                 .await
                 .ok_or_else(|| AppError::cancelled("目录暂存清理已取消"))??;
@@ -418,7 +425,7 @@ impl StagingCleanupTracker {
         Ok(())
     }
 
-    /// 只有文件 create-new 或目录 create-dir 的成功回执能确认本次尝试拥有数据路径。
+    /// Only when the “create-new” command is successful, or the “create-dir” command is executed successfully, can it be confirmed that the data path has been created successfully.
     pub(super) fn mark_stage_created(&self, endpoint: &FileEndpoint) {
         if let Some(artifact) = self
             .entries
@@ -431,7 +438,7 @@ impl StagingCleanupTracker {
         }
     }
 
-    /// 可信续传依赖原暂存对象与 marker，清理 owner 只释放连接而不删除它们。
+    /// The trusted relay depends on the original storage object and the marker. Clearing the “owner” only releases the connection, without deleting those objects.
     pub(super) fn preserve_checkpoint(&self, checkpoint: &TransferCheckpoint) {
         if let Some(artifact) = self
             .entries
@@ -444,7 +451,7 @@ impl StagingCleanupTracker {
         }
     }
 
-    /// commitUnknown 时各 staging 的提交边界不确定，因此不删除任何关联文件。
+    /// When the value is “commitUnknown”, the submission boundaries of each staging stage become uncertain. Therefore, no files related to those stages will be deleted.
     pub(super) fn preserve_all(&self) {
         for artifact in self
             .entries
@@ -458,8 +465,11 @@ impl StagingCleanupTracker {
         }
     }
 
-    /// 清理所有可确认属于本任务的对象；消失核验成功后才退役物理 owner，持久事实单独处理。
-    /// marker 缺失但对象仍在时拒绝删除，物理回执未知时保留同一资源供重试。
+    /// All objects that can be identified as belonging to this task have been cleaned up. Only
+    /// after the verification process is completed will the physical owners be removed. Persistent
+    /// records will be handled separately. Deletion is rejected if the markers are missing, but the
+    /// objects still exist. If the physical receipts are unknown, the resource will be retained for
+    /// retry purposes.
     ///
     /// @author kongweiguang
     pub(super) async fn cleanup_until(
@@ -474,7 +484,7 @@ impl StagingCleanupTracker {
             .clone();
         let mut first_error = None;
 
-        // 目录权限可能因发布失败而已变成只读；先验证根 owner，再从根到叶恢复清理所需的写权限。
+        // The directory permissions may become read-only due to the failure of the publication process. It’s necessary to verify the root owner first, and then restore the necessary write permissions from the root level down to the individual files.
         for artifact in entries.iter().filter(|artifact| {
             matches!(artifact.kind, StagingKind::Tree)
                 && artifact.stage_owned
@@ -541,7 +551,7 @@ impl StagingCleanupTracker {
         }
     }
 
-    /// 返回仍需要原始远端 route 才能清理的 session，禁止按可能已变更的 HostId 重连。
+    /// Return the session that still requires the original remote route to be cleared. Reconnecting based on the possibly changed HostId is prohibited.
     pub(super) fn pending_session_indices(&self, sessions: &[EndpointSession]) -> Vec<usize> {
         let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let mut indices = Vec::new();
@@ -560,7 +570,7 @@ impl StagingCleanupTracker {
         indices
     }
 
-    /// 仅移除相同 marker 对应的 journal 项，重试期间其它对象仍由 owner 保持。
+    /// Only the journal entries corresponding to the same markers are removed. Other objects remain under the control of their owners during the retry process.
     fn remove_entry(&self, marker: &FileEndpoint) {
         self.entries
             .lock()
@@ -569,7 +579,7 @@ impl StagingCleanupTracker {
     }
 }
 
-/// 验证树根 marker 后按父先子后重置已拥有 staging 目录权限，供 cleanup owner 安全重试。
+/// After verifying the root marker, the permissions for the staging directory will be reset, in a manner that respects the order of parent to child. This ensures that the cleanup owner can retry the process safely.
 ///
 /// @author kongweiguang
 pub(super) async fn make_owned_staging_tree_writable(
@@ -602,7 +612,7 @@ pub(super) async fn make_owned_staging_tree_writable(
     Ok(())
 }
 
-/// 发布前按后序（先子后父）恢复目录 mtime 与权限；根目录权限暂存到 publish 后应用。
+/// Before publishing, restore the directory’s mtime and permissions according to the order of parent-child relationships. The permissions for the root directory are temporarily stored in the “publish” state before being applied ultimately.
 ///
 /// @author kongweiguang
 pub(super) async fn apply_staging_directory_modes(
@@ -638,7 +648,7 @@ pub(super) async fn apply_staging_directory_modes(
     Ok(deferred_root_mode)
 }
 
-/// 发布前失败时从根到叶恢复 staging 的写权限，确保清理 owner 仍能递归回收暂存树。
+/// When the release fails, restore the write permissions from the root to the leaf level in the staging area. This ensures that the cleanup owner can still recursively reclaim the temporary storage tree.
 ///
 /// @author kongweiguang
 pub(super) async fn restore_staging_directory_modes(

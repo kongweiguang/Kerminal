@@ -1,4 +1,4 @@
-//! 远程容器 PTY 与独占 SSH lease 的同期限关闭回归。
+//! The remote container PTY and the exclusive SSH lease are shut down during the same period of time.
 //! @author kongweiguang
 
 use async_trait::async_trait;
@@ -39,7 +39,7 @@ struct Gate {
 }
 
 impl Gate {
-    /// 用可控回执模拟仍在清理的资源，确保超时后必须重试原 owner。
+    /// Use a controllable receipt to simulate resources that are still being cleaned up. Ensure that the original owner must retry after a timeout occurs.
     async fn close(&self, deadline: Instant) -> AppResult<()> {
         self.deadlines
             .lock()
@@ -59,7 +59,7 @@ impl Gate {
         }
     }
 
-    /// 唤醒所有等待中的同一资源，不创建替代 owner。
+    /// Wakes up all processes that are waiting for the same resource. No alternative owner is created.
     fn release(&self) {
         self.released.store(true, Ordering::Release);
         self.notify.notify_waiters();
@@ -69,15 +69,15 @@ impl Gate {
 struct ChannelControl(Arc<Gate>);
 #[async_trait]
 impl SessionTransportControl for ChannelControl {
-    /// 关闭验证不改变终端尺寸。
+    /// Disabling validation does not affect the terminal’s dimensions.
     async fn resize(&self, _: TerminalSize) -> AppResult<()> {
         Ok(())
     }
-    /// 模拟 PTY 真正结束的回执，不提前报告完成。
+    /// Simulates the receipt message that indicates the completion of PTY process. No notification is sent in advance regarding the completion of the process.
     async fn close_until(&self, deadline: Instant) -> AppResult<()> {
         self.0.close(deadline).await
     }
-    /// 本测试只验证关闭，不伪造容器进程退出状态。
+    /// This test only verifies the situation where the container process exits normally, without attempting to manipulate its exit status.
     async fn wait_exit(&self) -> AppResult<SessionExitStatus> {
         Err(AppError::unsupported("fixture exit"))
     }
@@ -90,19 +90,19 @@ struct FakeHandle {
 }
 #[async_trait]
 impl RemoteConnectionHandle for FakeHandle {
-    /// 返回固定 host 身份，避免测试中的目标回退。
+    /// Return to the fixed host identity to avoid targeting fallback during testing.
     fn host_id(&self) -> &HostId {
         &self.host_id
     }
-    /// 真实容器工厂必须先通过 SSH 终端能力门禁。
+    /// The real container factory must first pass the gate requirements through the SSH terminal capability.
     fn capabilities(&self) -> ConnectionCapabilities {
         ConnectionCapabilities::for_protocol(RemoteProtocol::Ssh)
     }
-    /// 容器命令使用明确的 POSIX 方言。
+    /// Container commands use a clear and standardized POSIX syntax.
     fn shell_dialect(&self) -> RemoteShellDialect {
         RemoteShellDialect::Posix
     }
-    /// 返回有独立关闭回执的 PTY，用于检验连接租约是否被保存。
+    /// Returns a PPTY with an independent confirmation message, used to verify whether the connection lease has been saved.
     async fn open_terminal(
         &self,
         request: TerminalOpenRequest,
@@ -115,7 +115,7 @@ impl RemoteConnectionHandle for FakeHandle {
             ChannelControl(self.channel.clone()),
         ))
     }
-    /// 测试不会使用独立命令流。
+    /// The testing process does not utilize separate command streams.
     async fn exec_stream(
         &self,
         _: ExecRequest,
@@ -123,7 +123,7 @@ impl RemoteConnectionHandle for FakeHandle {
     ) -> AppResult<CommandStreamHandle> {
         Err(AppError::unsupported("fixture exec"))
     }
-    /// 测试不会使用原始脚本。
+    /// The testing process will not use the original script.
     async fn exec_shell(
         &self,
         _: ShellScriptRequest,
@@ -131,7 +131,7 @@ impl RemoteConnectionHandle for FakeHandle {
     ) -> AppResult<CommandStreamHandle> {
         Err(AppError::unsupported("fixture shell"))
     }
-    /// 测试不会使用 SFTP。
+    /// Testing will not involve the use of SFTP.
     async fn open_sftp(
         &self,
         _: OpenSftpRequest,
@@ -139,7 +139,7 @@ impl RemoteConnectionHandle for FakeHandle {
     ) -> AppResult<SftpChannelHandle> {
         Err(AppError::unsupported("fixture sftp"))
     }
-    /// 测试不会使用 tunnel。
+    /// The test will not use the tunnel.
     async fn open_tunnel(
         &self,
         _: TunnelRequest,
@@ -147,7 +147,7 @@ impl RemoteConnectionHandle for FakeHandle {
     ) -> AppResult<TunnelChannelHandle> {
         Err(AppError::unsupported("fixture tunnel"))
     }
-    /// 测试不会使用远端监听器。
+    /// The test will not use any remote listeners.
     async fn request_remote_forward(
         &self,
         _: RemoteForwardRequest,
@@ -155,7 +155,7 @@ impl RemoteConnectionHandle for FakeHandle {
     ) -> AppResult<RemoteForwardHandle> {
         Err(AppError::unsupported("fixture forward"))
     }
-    /// 独占 lease 在收到自己的真实关闭回执前保持未完成。
+    /// The exclusive lease remains unfulfilled until the company receives a confirmation message indicating that the service has been officially terminated.
     async fn close_until(&self, deadline: Instant, _: &str) -> AppResult<()> {
         self.lease.close(deadline).await
     }
@@ -164,7 +164,7 @@ impl RemoteConnectionHandle for FakeHandle {
 struct FakeConnections(Arc<FakeHandle>);
 #[async_trait]
 impl RemoteConnectionService for FakeConnections {
-    /// 每次测试只允许显式目标，并返回被测试工厂拥有的 lease。
+    /// Each test allows only one explicit target to be specified, and only the leases owned by the tested factory are returned.
     async fn connect(
         &self,
         host_id: HostId,
@@ -178,7 +178,7 @@ impl RemoteConnectionService for FakeConnections {
     }
 }
 
-/// PTY 和 lease 必须并行接到同一 deadline，超时后原控制器可再次等待。
+/// PTY and lease must be set to the same deadline simultaneously. After the timeout, the original controller can wait again.
 #[tokio::test]
 async fn remote_container_close_waits_for_both_owners_and_retries() {
     let channel = Arc::new(Gate::default());

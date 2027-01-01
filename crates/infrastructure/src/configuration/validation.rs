@@ -1,4 +1,4 @@
-//! 配置启动恢复扫描与只读 schema 诊断；仓储锁和原子提交仍由 facade 管理。
+//! Configuring startup recovery scanning and read-only schema diagnosis is necessary. Storage locks and atomic commits are still managed by the facade.
 //!
 //! @author kongweiguang
 
@@ -36,7 +36,7 @@ use super::{read_configuration_file, safe_relative_path, unreadable_issue};
 const SETTINGS_SCHEMA_VERSION: i64 = 1;
 const HOST_SCHEMA_VERSION: i64 = 3;
 
-/// 按启动时冻结的目录检查主机类型，确保 watcher 与首次扫描具有相同的解码规则。
+/// Check the host type based on the directories frozen during startup. Ensure that the decoder rules used by the watcher are the same as those used in the initial scan.
 pub(super) fn inspect_startup_configuration_with_host_types(
     root: &Path,
     host_types: &HostConfigurationCatalog,
@@ -44,7 +44,7 @@ pub(super) fn inspect_startup_configuration_with_host_types(
     inspect_startup_configuration_inner(root, Some(host_types))
 }
 
-/// 所有目录共用一次安全扫描；未提供目录时只用于不依赖插件实现的旧迁移入口。
+/// All directories are scanned once for security purposes. If a directory is not provided, the scan will still be performed, but only using old migration methods that do not rely on plugins.
 fn inspect_startup_configuration_inner(
     root: &Path,
     host_types: Option<&HostConfigurationCatalog>,
@@ -103,7 +103,7 @@ fn inspect_startup_configuration_inner(
     ConfigurationRecoveryState { mode, issues }
 }
 
-/// 目录扫描只枚举已知 `.toml` 文档；目录和条目 symlink 遵循旧读取语义，但坏链接会报告。
+/// Directory scanning only lists those `.toml` documents that are known to exist. Directories and entries with symbolic links still follow the old semantics for reading data, but any invalid links will be reported as such.
 fn inspect_startup_directory(
     root: &Path,
     relative_directory: &str,
@@ -182,7 +182,7 @@ fn inspect_startup_directory(
     }
 }
 
-/// 按目录选择磁盘 schema；groups.toml 由固定路径单独检查，不会误当作 host ID。
+/// Select the disk schema based on the directory structure. The groups.toml file is checked using a fixed path, so it won’t be mistakenly interpreted as a host ID.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConfigDirectoryKind {
     Profiles,
@@ -192,7 +192,7 @@ enum ConfigDirectoryKind {
 }
 
 impl ConfigDirectoryKind {
-    /// 把已枚举且经过路径约束的文件 stem 映射成业务文档类型。
+    /// Map the files that have been enumerated and have path constraints to business document types.
     fn document_path(self, id: &str) -> ConfigDocumentPath {
         match self {
             Self::Profiles => ConfigDocumentPath::Profile(id.to_owned()),
@@ -203,14 +203,14 @@ impl ConfigDirectoryKind {
     }
 }
 
-/// 只读 validator 的安全文件坐标；absolute path 永不进入诊断结果。
+/// The coordinates of the security file for the read-only validator; the absolute path never leads to any diagnostic results.
 struct ValidationFile {
     path: ConfigDocumentPath,
     relative: PathBuf,
     label: String,
 }
 
-/// 按业务 scope 复用当前 schema validator 扫描配置树，并补上跨文件关联检查。
+/// Based on the business scope, the current schema validator is reused for scanning the configuration tree. Additionally, functionality for cross-file correlation checking is also incorporated into this process.
 ///
 /// @author kongweiguang
 pub(super) fn validate_configuration_root(
@@ -475,7 +475,7 @@ pub(super) fn validate_configuration_root(
     Ok(report)
 }
 
-/// 读取单个安全枚举配置文件并用当前 schema validator 验证，失败只追加脱敏诊断。
+/// Read a single security enumeration configuration file and verify it using the current schema validator. If there are any failures, only masking-related diagnostics will be displayed.
 ///
 /// @author kongweiguang
 fn read_validation_document(
@@ -536,7 +536,7 @@ fn read_validation_document(
     }
 }
 
-/// 只枚举固定配置目录下的 `.toml` 文件，目录损坏成为诊断而不是空列表。
+/// Only `.toml` files located in the specified directory are enumerated. If the directory is damaged, it will be treated as a diagnostic issue, rather than an empty list.
 ///
 /// @author kongweiguang
 fn validation_directory_files(
@@ -669,7 +669,7 @@ fn validation_directory_files(
     files
 }
 
-/// 复用旧配置工具的步骤唯一性与递增顺序规则，但诊断不回显用户写入的步骤 ID。
+/// The steps for reusing the old configuration tool involve maintaining uniqueness and an ascending order of execution. However, the diagnostic output does not include details about the specific steps that the user has performed.
 ///
 /// @author kongweiguang
 fn validate_workflow_sequence(
@@ -720,7 +720,7 @@ fn validate_workflow_sequence(
     }
 }
 
-/// 读取并检查启动关键文档；任何 TOML 内容都不写入日志或公开恢复状态。
+/// Read and verify the key startup documents; any TOML data is not written to logs or made publicly available for recovery purposes.
 fn inspect_startup_file(
     root: &Path,
     relative: &Path,
@@ -748,7 +748,7 @@ fn inspect_startup_file(
     }
 }
 
-/// 按文档类型执行 TOML、schema、profile 必填字段与主机凭据安全检查。
+/// Perform security checks for required fields in TOML, schema, and profile files, as well as checks related to host credentials, based on the type of document.
 ///
 /// @author kongweiguang
 pub(super) fn validate_document(
@@ -758,7 +758,7 @@ pub(super) fn validate_document(
     validate_document_inner(path, source, None)
 }
 
-/// 带目录的入口供读取、写入与迁移使用，扩展 codec 失败进入现有恢复流程。
+/// The directory-based interface can be used for reading, writing, and migration purposes. If the extension codec fails, the existing recovery process will be invoked.
 pub(super) fn validate_document_with_host_types(
     path: &ConfigDocumentPath,
     source: &str,
@@ -767,7 +767,7 @@ pub(super) fn validate_document_with_host_types(
     validate_document_inner(path, source, Some(host_types))
 }
 
-/// TOML 基础契约始终由宿主校验，只有已注册提供方才能解释自己的业务字段。
+/// The TOML basic contract is always verified by the host. Only those providers who have registered can interpret their own business fields.
 fn validate_document_inner(
     path: &ConfigDocumentPath,
     source: &str,
@@ -880,7 +880,7 @@ fn validate_document_inner(
     Ok(())
 }
 
-/// 内置 codec 继续检查原始 schema v3 字段，不改写已存在的六类主机。
+/// The built-in codec continues to check the fields in the original schema v3. The six types of hosts already exist, and no changes are made to them.
 pub(super) fn validate_builtin_host_configuration(
     protocol: &str,
     value: &toml::Value,
@@ -898,7 +898,7 @@ pub(super) fn validate_builtin_host_configuration(
     }
 }
 
-/// 未安装的提供方只校验公共包络；已安装实现还须成功解码其专有字段。
+/// For providers that have not been installed, only the common envelope is verified. For those that have been installed, it is also necessary to successfully decode their proprietary fields.
 fn validate_extension_host_configuration(
     table: &toml::map::Map<String, toml::Value>,
     type_id: &str,
@@ -948,7 +948,7 @@ fn validate_extension_host_configuration(
     Ok(())
 }
 
-/// 启动时按应用同一 typed 投影验证已知字段，插件节只验证命名空间以保留缺失插件的数据。
+/// During startup, verify the known fields using the same type of projection as used in the application. The plugin module only verifies the namespace, to ensure that data from missing plugins is still preserved.
 fn validate_settings_fields(source: &str) -> Result<(), ValidationFailure> {
     super::plugin_settings::validate_namespaces(source)
         .map_err(|_| invalid_configuration_shape("插件设置命名空间无效"))?;
@@ -971,7 +971,7 @@ fn validate_settings_fields(source: &str) -> Result<(), ValidationFailure> {
         })
 }
 
-/// 校验现行 schema 1 profile 的强制字段类型，同时允许未知字段原样保留。
+/// Verifies the mandatory field types in the current schema/profile. Unknown fields can be left unchanged.
 fn validate_profile_fields(
     table: &toml::map::Map<String, toml::Value>,
 ) -> Result<(), ValidationFailure> {
@@ -1001,7 +1001,7 @@ fn validate_profile_fields(
     Ok(())
 }
 
-/// 本地主机不携带远程 endpoint、凭据或环境明文；环境引用必须属于同一个主机。
+/// The local host does not carry any information about remote endpoints, credentials, or the environment itself. All references to environments must point to the same host.
 ///
 /// @author kongweiguang
 fn validate_local_host_fields(
@@ -1124,7 +1124,7 @@ fn validate_local_host_fields(
     Ok(())
 }
 
-/// 校验 hosts/groups.toml 的稳定列表结构；缺少 groups 与旧文档默认空列表一致。
+/// Verified the structured format of the hosts/groups.toml file. The groups field contains an empty list, which is consistent with the default behavior in older documents.
 fn validate_host_groups(
     table: &toml::map::Map<String, toml::Value>,
 ) -> Result<(), ValidationFailure> {
@@ -1153,7 +1153,7 @@ fn validate_host_groups(
     Ok(())
 }
 
-/// 校验 schema v3 主机的协议字段与可选备注；其它非保留键继续由原文仓储保留。
+/// Verified that the protocol fields and optional remarks of the schema v3 host are correct. All other non-reserved keys will remain retained by the original repository.
 ///
 /// @author kongweiguang
 fn validate_host_fields(
@@ -1242,10 +1242,12 @@ fn validate_host_fields(
     Ok(())
 }
 
-/// 解析层和启动校验共用同一认证白名单，并拒绝协议或认证模式不接受的凭据字段。
+/// The parsing layer and startup verification share the same allowlist, and credentials that do not support certain protocols or authentication modes will be rejected.
 ///
-/// 这里只约束已知引用字段，未知扩展字段继续由原文仓储保留；`none` 仅属于 SSH/SFTP，
-/// 且必须保持完全无凭据引用，避免把显式无认证误解为缺凭据或隐藏旧凭据。
+/// Only the known reference fields are constrained here. The remaining unknown extended fields
+/// remain stored in the original repository. `none` is only applicable to SSH/SFTP communications.
+/// It is essential to ensure that no credentials are required for access, to avoid misunderstanding
+/// explicit authentication as a requirement for credentials or the need to hide old credentials.
 /// @author kongweiguang
 fn validate_host_auth_fields(
     table: &toml::map::Map<String, toml::Value>,
@@ -1278,7 +1280,7 @@ fn validate_host_auth_fields(
     }
 }
 
-/// 当前选项在文件入口统一校验，避免 UI 能保存但外部编辑绕过约束，仍保留未知扩展字段。
+/// The current options are validated uniformly at the file entry level, ensuring that while the UI can be saved, external editors cannot circumvent these restrictions. Unknown extension fields are still allowed.
 ///
 /// @author kongweiguang
 fn validate_host_connection_options(
@@ -1475,7 +1477,7 @@ fn validate_host_connection_options(
     Ok(())
 }
 
-/// 先验证 TOML 形状，再复用应用层共享目录规则，保证手工配置和编辑器一致。
+/// First, verify the structure of TOML. Then, reuse the rules for shared directories at the application layer, ensuring that manual configurations are consistent with those defined in the editor.
 /// @author kongweiguang
 fn validate_rdp_shared_folders(
     rdp: &toml::map::Map<String, toml::Value>,
@@ -1514,7 +1516,7 @@ fn validate_rdp_shared_folders(
         .map_err(|_| invalid_configuration_shape("RDP 共享目录名称或路径无效"))
 }
 
-/// 以当前格式的字段名、类型和枚举值校验串口目标，不提供旧短别名或默认补齐。
+/// The serial port target is verified using the current format for field names, types, and enumeration values. No old short aliases are provided, and default values are not used in the verification process.
 fn validate_serial_fields(
     host: &toml::map::Map<String, toml::Value>,
 ) -> Result<(), ValidationFailure> {
@@ -1553,7 +1555,7 @@ fn validate_serial_fields(
     Ok(())
 }
 
-/// 校验 schema v1 片段基础字段和可选扩展字段，同时拒绝 secret 的默认值与建议列表。
+/// Verified that the basic fields and optional extended fields in the v1 schema are correctly defined. Additionally, the default values and recommended options for the “secret” field have been validated.
 fn validate_snippet_fields(
     table: &toml::map::Map<String, toml::Value>,
 ) -> Result<(), ValidationFailure> {
@@ -1588,7 +1590,7 @@ fn validate_snippet_fields(
     validate_snippet_variables(table)
 }
 
-/// 校验每个片段变量的原有 TOML 字段形状，并确保 secret 没有默认值或 suggestions。
+/// Verify the original TOML field structure of each segment variable, and ensure that the “secret” field has no default values or suggestions.
 fn validate_snippet_variables(
     table: &toml::map::Map<String, toml::Value>,
 ) -> Result<(), ValidationFailure> {
@@ -1667,7 +1669,7 @@ fn validate_snippet_variables(
     Ok(())
 }
 
-/// 校验 schema v1 工作流与步骤结构；未知字段仍留在原始 TOML 文本中。
+/// Verified that the schema v1 workflow and step structure are correct; any unknown fields remain in the original TOML text.
 fn validate_workflow_fields(
     table: &toml::map::Map<String, toml::Value>,
 ) -> Result<(), ValidationFailure> {
@@ -1727,7 +1729,7 @@ fn validate_workflow_fields(
     Ok(())
 }
 
-/// 统一检查配置中的 any/local/ssh 作用域枚举，拒绝未知值而不回显字段内容。
+/// Unified check of the enumeration scope in configuration settings, including any/local/ssh. Unknown values will be rejected without displaying their contents.
 fn validate_scope(
     table: &toml::map::Map<String, toml::Value>,
     field: &str,
@@ -1744,7 +1746,7 @@ fn validate_scope(
     }
 }
 
-/// 检查必填键及其 TOML 原生类型，避免宽松转换掩盖手工编辑错误。
+/// Check the required keys and their native TOML types, to avoid loose conversions masking errors caused by manual editing.
 fn validate_required_fields(
     table: &toml::map::Map<String, toml::Value>,
     fields: &[(&str, ValueKind)],
@@ -1760,7 +1762,7 @@ fn validate_required_fields(
     }
 }
 
-/// 检查已知可选键；其它未知键不会被拒绝或从原始文档中删除。
+/// Check the known optional keys; other unknown keys will not be rejected or removed from the original document.
 fn validate_optional_fields(
     table: &toml::map::Map<String, toml::Value>,
     fields: &[(&str, ValueKind)],
@@ -1776,7 +1778,7 @@ fn validate_optional_fields(
     }
 }
 
-/// 结构错误使用静态安全说明，避免把手写 TOML 中可能含密钥的值放进异常。
+/// Use static security annotations to avoid errors. Avoid including values that contain secrets in TOML files.
 fn invalid_configuration_shape(message: &'static str) -> ValidationFailure {
     ValidationFailure::plain(
         ConfigurationIssueKind::MalformedToml,
@@ -1786,7 +1788,7 @@ fn invalid_configuration_shape(message: &'static str) -> ValidationFailure {
     )
 }
 
-/// 对按 ID 命名的配置文件保持旧仓储的文件名与文档标识一致约束。
+/// Keep the old file names for configuration files named by ID, ensuring that these file names correspond to the appropriate document identifiers.
 pub(super) fn document_id(path: &ConfigDocumentPath) -> Option<&str> {
     match path {
         ConfigDocumentPath::Profile(id)
@@ -1797,7 +1799,7 @@ pub(super) fn document_id(path: &ConfigDocumentPath) -> Option<&str> {
     }
 }
 
-/// 搜索所有 TOML 子表的禁止内联凭据键；引用键 `secret_ref` 与 `key_passphrase_ref` 保留合法。
+/// It is prohibited to inline credentials keys for all TOML subtables. References to keys `secret_ref` and `key_passphrase_ref` are still allowed.
 fn contains_inline_secret(value: &toml::Value) -> bool {
     match value {
         toml::Value::Table(table) => table.iter().any(|(key, value)| {
@@ -1821,7 +1823,7 @@ fn contains_inline_secret(value: &toml::Value) -> bool {
     }
 }
 
-/// 把解析器的 UTF-8 字节偏移转换成一基行列，界面可定位错误而不展示解析原文。
+/// Convert the UTF-8 byte offsets of the parser into a tabular format. This allows the interface to accurately locate errors without displaying the original text.
 fn line_column(source: &str, byte_offset: usize) -> (usize, usize) {
     let mut end = byte_offset.min(source.len());
     while !source.is_char_boundary(end) {
@@ -1837,7 +1839,7 @@ fn line_column(source: &str, byte_offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// 内容验证失败保持字段安全，不在错误链的公开显示中回显 TOML 值。
+/// Content verification failed. To ensure field security, the TOML value will not be displayed in the error message.
 #[derive(Debug)]
 pub(super) struct ValidationFailure {
     kind: ConfigurationIssueKind,
@@ -1848,7 +1850,7 @@ pub(super) struct ValidationFailure {
 }
 
 impl ValidationFailure {
-    /// 将 parser 原因留在 source 链，但只暴露静态业务说明。
+    /// The reasons for parsing are kept within the source chain, while only the static business details are exposed.
     fn with_source<E>(
         kind: ConfigurationIssueKind,
         line: Option<usize>,
@@ -1867,7 +1869,7 @@ impl ValidationFailure {
         }
     }
 
-    /// 记录无 parser cause 的 schema 或领域约束错误。
+    /// Schema or domain-related errors caused by missing parsers have been recorded.
     fn plain(
         kind: ConfigurationIssueKind,
         line: Option<usize>,
@@ -1885,14 +1887,14 @@ impl ValidationFailure {
 }
 
 impl std::fmt::Display for ValidationFailure {
-    /// 诊断 source 可能引用配置 token，因此其显示只保留静态说明。
+    /// It has been diagnosed that the source may reference configuration tokens. Therefore, only static information is displayed.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.message)
     }
 }
 
 impl Error for ValidationFailure {
-    /// 让内部日志保留解析器原始错误对象，但 Display/Debug 不向 UI 展开内容。
+    /// Allow the internal logs to retain the original error objects provided by the parser. However, the information should not be displayed or logged in the UI.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.source
             .as_deref()
@@ -1911,7 +1913,7 @@ enum ValueKind {
 }
 
 impl ValueKind {
-    /// 只比较 TOML 原生类型，不做字符串到布尔或数值的宽松转换。
+    /// Only native TOML types are compared; no loose conversions from strings to boolean or numerical values are performed.
     fn matches(self, value: &toml::Value) -> bool {
         match self {
             Self::String => value.is_str(),

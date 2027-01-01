@@ -1,10 +1,10 @@
-//! SQLite command history 初始化与备份错误。
+//! Initialization and backup errors for the SQLite command history.
 //!
 //! @author kongweiguang
 
 use std::{error::Error, fmt, io};
 
-/// 初始化错误公开 schema 版本但不包含命令正文、路径或 SQL 参数。
+/// Initialization errors expose the schema version but never command bodies, paths or SQL parameters.
 #[derive(Debug)]
 pub enum CommandHistoryInitError {
     Io(io::Error),
@@ -17,7 +17,7 @@ pub enum CommandHistoryInitError {
 }
 
 impl fmt::Display for CommandHistoryInitError {
-    /// 给启动恢复界面稳定摘要，底层数据库原因保留给 source 链。
+    /// Provide a stable summary for the startup recovery UI; the underlying database cause is kept in the source chain.
     ///
     /// @author kongweiguang
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -47,7 +47,7 @@ impl fmt::Display for CommandHistoryInitError {
 }
 
 impl Error for CommandHistoryInitError {
-    /// 保留 SQLite/IO 来源以供本机诊断；公开摘要不含数据库行内容。
+    /// Keep the SQLite/IO source for local diagnostics; the public summary contains no database row content.
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
             Self::Io(error) => Some(error),
@@ -58,14 +58,14 @@ impl Error for CommandHistoryInitError {
 }
 
 impl From<io::Error> for CommandHistoryInitError {
-    /// 将文件系统故障统一到不暴露实际 command data 的初始化错误。
+    /// Unify file system failures into an initialization error that never exposes actual command data.
     fn from(error: io::Error) -> Self {
         Self::Io(error)
     }
 }
 
 impl From<rusqlite::Error> for CommandHistoryInitError {
-    /// 归一化 rusqlite 初始化错误，调用方可通过 source 追踪故障类型。
+    /// Normalize rusqlite initialization errors, so callers can trace the failure type through the source chain.
     fn from(error: rusqlite::Error) -> Self {
         Self::Sqlite(error)
     }

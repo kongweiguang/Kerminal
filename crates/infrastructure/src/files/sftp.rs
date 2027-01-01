@@ -1,4 +1,4 @@
-//! SSH/SFTP 文件系统适配器；连接与认证委托给共享 RemoteConnectionService。
+//! SSH/SFTP file system adapter; connection and authentication are handled by the SharedRemoteConnectionService.
 //!
 //! @author kongweiguang
 
@@ -39,10 +39,10 @@ use uuid::Uuid;
 
 const POSIX_RENAME_EXTENSION: &str = "posix-rename@openssh.com";
 
-/// 远端写锁按主机和路径区分，弱引用使无活跃写入的锁可回收。
+/// Remote write locks are distinguished by host and path. Weak references allow locks that have no active writes to be reclaimed.
 type SftpWriteLocks = HashMap<(String, String), Weak<Mutex<()>>>;
 
-/// SSH 文件访问实现共享连接服务，单个 SFTP 子系统结束时不会关闭主机的 SSH lease。
+/// The SSH file access mechanism enables shared connections. When a single SFTP subsystem terminates, the SSH lease for the host still remains active.
 #[derive(Clone)]
 pub struct SftpFileProvider {
     connections: Arc<dyn RemoteConnectionService>,
@@ -51,7 +51,7 @@ pub struct SftpFileProvider {
 }
 
 impl SftpFileProvider {
-    /// 注入唯一 SSH 连接端口，避免文件模块绕过 host capability、vault 或 known_hosts 规则。
+    /// Enter a unique SSH connection port. This prevents the file module from bypassing host capability, vault, or known_hosts rules.
     pub fn new(connections: Arc<dyn RemoteConnectionService>) -> Self {
         Self {
             connections,
@@ -60,8 +60,10 @@ impl SftpFileProvider {
         }
     }
 
-    /// 文件浏览和 MCP 共用主机级开关；仅限制新 SFTP 操作，不关闭在途任务或 SSH 终端。
-    /// 临时外部目标没有保存配置，仍由连接服务的原有 capability 边界校验。
+    /// File browsing and MCP share the same host-level switches. Only new SFTP operations are
+    /// restricted, while ongoing tasks or SSH terminals remain unaffected. Temporary external
+    /// targets do not have their configurations saved, and continue to be subject to the original
+    /// capability-based validation mechanisms used by the connected services.
     ///
     /// @author kongweiguang
     pub fn with_host_management(mut self, host_management: HostManagementService) -> Self {
@@ -69,7 +71,7 @@ impl SftpFileProvider {
         self
     }
 
-    /// 在共享 SSH lease 上打开拥有式 SFTP channel，批量与交互通道按用途隔离。
+    /// Open a proprietary SFTP channel on the shared SSH lease, and isolate batch and interactive channels based on their purposes.
     pub(super) async fn open_session(
         &self,
         host_id: &kerminal_domain::identity::HostId,
@@ -80,8 +82,10 @@ impl SftpFileProvider {
             .await
     }
 
-    /// 在连接之前检查已保存主机的 SFTP 开关，配置读取失败不能降级绕过限制。
-    /// 初始化握手响应协作取消；初始化 future 退出后必须确认 lease 已关闭，不能把未知清理状态伪装成取消成功。
+    /// Before connecting, check the SFTP switch of the saved host. If the configuration reading
+    /// fails, the restriction cannot be bypassed. The initialization handshake response should be
+    /// canceled; after the future exits, it is necessary to confirm that the lease has been closed.
+    /// Unknown cleanup status cannot be disguised as a successful cancellation.
     ///
     /// @author kongweiguang
     pub(super) async fn open_session_with_config(
@@ -116,7 +120,7 @@ impl SftpFileProvider {
         initialize_sftp_session_on_lease(lease, lane, cancellation, config).await
     }
 
-    /// 同一进程内对同一远端路径串行保存，避免两个编辑器互相覆盖；弱引用表不会常驻历史路径。
+    /// Serially storing the same remote path within the same process prevents overlap between the two editors. The weak reference table does not remain permanently in the history list.
     async fn write_lock(
         &self,
         host_id: &kerminal_domain::identity::HostId,
@@ -138,7 +142,7 @@ impl SftpFileProvider {
         lock.lock_owned().await
     }
 
-    /// 仅在服务端声明 OpenSSH 原子替换扩展后才允许覆盖，避免退化为删除后 rename。
+    /// Only those modifications related to the OpenSSH atomic replacement extension on the server side are allowed. This prevents situations where the original file is deleted and then renamed later.
     async fn replace_remote_file(
         &self,
         lease: &RemoteConnectionLease,
@@ -199,7 +203,7 @@ impl SftpFileProvider {
         }
     }
 
-    /// 用 SFTP hardlink 做 no-clobber 新建，用 OpenSSH 扩展原子替换；INIT 可取消，提交请求发出后等待真实回执。
+    /// Use SFTP hardlinks to create a new file without clobbering, and use OpenSSH to replace the atomic files. The INIT process can be canceled; after submitting the request, wait for the actual confirmation message.
     ///
     /// @author kongweiguang
     pub(super) async fn commit_staged_file(
@@ -274,8 +278,10 @@ impl SftpFileProvider {
     }
 }
 
-/// 在已认证 lease 上建立 SFTP channel 与协议 session；握手取消后先释放 reader，再有界关闭 lease。
-/// 测试通过真实 SFTP client 和挂起 duplex stream 验证 reader 是否随原连接关闭而退出。
+/// Establish an SFTP channel and protocol session on the authenticated lease. After the handshake
+/// is canceled, release the reader first, and then terminate the lease. Verify that the reader
+/// exits when the original connection is terminated by testing with a real SFTP client and
+/// suspending the duplex stream.
 ///
 /// @author kongweiguang
 async fn initialize_sftp_session_on_lease(
@@ -332,8 +338,10 @@ enum SftpClientInitializationError {
     Protocol(SftpError),
 }
 
-/// 取消 SFTP client INIT 时丢弃握手 future；其内部 RawSftpSession Drop 会通知 reader 关闭 channel。
-/// 借用中的 lease 可能还服务其它操作，因此该 helper 只拥有本次 channel，不关闭整个连接。
+/// When the SFTP client INIT is canceled, the handshake future is discarded. The internal
+/// RawSftpSession Drop will notify the reader to close the channel. The lease in use may still be
+/// used for other operations, so this helper only holds the current channel and does not close the
+/// entire connection.
 ///
 /// @author kongweiguang
 async fn initialize_sftp_client(
@@ -359,8 +367,10 @@ enum RawSftpInitializationError {
     },
 }
 
-/// raw INIT 只发生在提交前；取消时显式关闭本次 channel，提交扩展一旦发送则不使用此 helper。
-/// 初始化失败也核对 channel close 回执，避免把失效资源留在共享 lease 上而不报告。
+/// The raw INIT only occurs before submission. When canceling, the channel is explicitly closed.
+/// Once the submission extension is sent, this helper is no longer used. If the initialization
+/// fails, the channel close receipt must also be checked to avoid leaving invalid resources on the
+/// shared lease without reporting them.
 ///
 /// @author kongweiguang
 async fn initialize_raw_sftp_session(
@@ -391,7 +401,7 @@ async fn initialize_raw_sftp_session(
     }
 }
 
-/// 保留预提交 INIT 失败类别；通道关闭未确认时报告资源问题，且不把它伪装成已提交结果未知。
+/// Keep the PRESUBMITTED INIT failure category; report resource issues when the channel is closed without confirmation, and do not disguise it as a submitted result with unknown status.
 ///
 /// @author kongweiguang
 fn map_raw_sftp_initialization_error(error: RawSftpInitializationError) -> RemoteCommitError {
@@ -417,14 +427,14 @@ fn map_raw_sftp_initialization_error(error: RawSftpInitializationError) -> Remot
     }
 }
 
-/// 远端暂存文件的提交策略；覆盖只能使用明确声明支持的原子替换扩展。
+/// The submission strategy for storing files remotely; overwriting is only allowed using the atomic replacement extension, which is explicitly supported by the system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RemoteCommitMode {
     CreateNew,
     ReplaceExisting,
 }
 
-/// 提交前连接失败、能力不足、明确拒绝和已发送请求无回执分别处理。
+/// For cases where the connection fails before submission, insufficient capabilities, explicit rejection, or no acknowledgment for sent requests, these should be handled separately.
 pub(super) enum RemoteCommitError {
     Application(AppError),
     Unsupported,
@@ -434,12 +444,12 @@ pub(super) enum RemoteCommitError {
 
 #[async_trait]
 impl FileAccessProvider for SftpFileProvider {
-    /// 只接受保存主机的远端 endpoint，容器文件系统由 operations adapter 单独处理。
+    /// It only accepts remote endpoints that serve as storage targets for hosts. Container file systems are processed independently by the operations adapter.
     fn supports(&self, endpoint: &FileEndpoint) -> bool {
         matches!(endpoint, FileEndpoint::Remote { .. })
     }
 
-    /// 列出远端目录并把取消传到正在运行的 SFTP 请求，取消后关闭当前子系统通道。
+    /// List the remote directory and send the cancel request to the running SFTP request. After canceling, close the current subsystem channel.
     async fn list_directory(
         &self,
         cancellation: CancellationToken,
@@ -463,7 +473,7 @@ impl FileAccessProvider for SftpFileProvider {
         finish_session(session, lease, result).await
     }
 
-    /// 通过有界 reader 读取预览；取消立即关闭 SFTP 子通道并返回取消结果。
+    /// Read the preview through a bounded reader; cancel and immediately close the SFTP sub-channel, then return with the cancel result.
     async fn preview_file(
         &self,
         cancellation: CancellationToken,
@@ -505,7 +515,7 @@ impl FileAccessProvider for SftpFileProvider {
         finish_session(session, lease, result).await
     }
 
-    /// 文本编辑读取拒绝链接与非 UTF-8 内容；取消读取关闭子通道并保留原 session 状态。
+    /// Rejected to read the text editor, the link and non-UTF-8 content; canceled the reading and closed the sub-channel while retaining the original session state.
     async fn read_text_file(
         &self,
         cancellation: CancellationToken,
@@ -553,7 +563,7 @@ impl FileAccessProvider for SftpFileProvider {
         finish_session(session, lease, result).await
     }
 
-    /// 临时文件写入与 revision 复验可取消；原子提交请求一旦发出就等待回执或未知结果。
+    /// The writing of temporary files and the recheck for revision can be canceled. Once an atomic commit request is issued, it waits for a receipt or an unknown result.
     async fn write_text_file(
         &self,
         cancellation: CancellationToken,
@@ -738,7 +748,7 @@ impl FileAccessProvider for SftpFileProvider {
         finish_session(session, lease, result).await
     }
 
-    /// 创建单层目录；请求发出后等待响应，连接中断时保留提交结果未知分类。
+    /// Created a single-level directory. After the request is sent, wait for the response. If the connection is interrupted, the submission results will be retained. The classification of this submission is unknown.
     async fn create_directory(
         &self,
         cancellation: CancellationToken,
@@ -759,7 +769,7 @@ impl FileAccessProvider for SftpFileProvider {
         finish_session(session, lease, result).await
     }
 
-    /// 仅允许同一 SFTP 主机内重命名；响应丢失时不猜测源和目标的最终状态。
+    /// Rename is only allowed within the same SFTP host. If the response is lost, the final state of both the source and target will not be determined.
     async fn rename(
         &self,
         cancellation: CancellationToken,
@@ -785,7 +795,7 @@ impl FileAccessProvider for SftpFileProvider {
         finish_session(session, lease, result).await
     }
 
-    /// 通过 SETSTAT 设置 Unix mode；响应丢失时保留结果未知以免重复误判。
+    /// Set the Unix mode using SETSTAT. When responses are lost, it’s necessary to retain the results to avoid duplicate errors.
     async fn chmod(
         &self,
         cancellation: CancellationToken,
@@ -813,7 +823,7 @@ impl FileAccessProvider for SftpFileProvider {
         finish_session(session, lease, result).await
     }
 
-    /// 删除目录只调用 rmdir；请求发出后等待结果，不把远端目录删除扩展为递归。
+    /// To delete a directory, only rmdir is called. After the request is sent, we simply wait for the result without attempting to recursively delete the remote directory.
     async fn delete(
         &self,
         cancellation: CancellationToken,
@@ -837,7 +847,7 @@ impl FileAccessProvider for SftpFileProvider {
     }
 }
 
-/// 从远端 endpoint 提取连接 ID 与 POSIX 路径，阻止容器或本机路径进入 SFTP。
+/// Extract the connection ID and POSIX path from the remote endpoint, and prevent containers or local paths from accessing SFTP.
 fn remote_endpoint(
     endpoint: &FileEndpoint,
 ) -> AppResult<(&kerminal_domain::identity::HostId, &RemotePath)> {
@@ -847,7 +857,7 @@ fn remote_endpoint(
     }
 }
 
-/// SFTP 只将斜杠当分隔符；不支持的控制字符明确报错，不输出控制原文或静默漏掉目录项。
+/// SFTP uses slashes as the delimiter. It will explicitly report any control characters that are not supported. Control characters may not be output at all, or directory items may be omitted without any warning.
 ///
 /// @author kongweiguang
 pub(super) fn directory_child_path(path: &RemotePath, name: &str) -> AppResult<RemotePath> {
@@ -859,7 +869,7 @@ pub(super) fn directory_child_path(path: &RemotePath, name: &str) -> AppResult<R
     })
 }
 
-/// 完整投影服务端清单后才发布，名称身份与属性一并保留，冲突预检不会收到静默缺项的成功结果。
+/// The release of the complete list of projection servers will only occur after all details have been processed. Names, identities, and other attributes will be retained. If there are any conflicts, a silent failure will be reported instead of a successful outcome.
 ///
 /// @author kongweiguang
 fn project_sftp_directory(
@@ -902,7 +912,7 @@ fn project_sftp_directory(
     })
 }
 
-/// 映射 SFTP 文件类型并保留 symlink 标记，避免递归文件操作无意跟随链接。
+/// Map SFTP file types while retaining the symlink markers. This prevents recursive file operations from inadvertently creating additional links.
 fn sftp_entry_kind(file_type: FileType) -> FileEntryKind {
     match file_type {
         FileType::Dir => FileEntryKind::Directory,
@@ -912,7 +922,7 @@ fn sftp_entry_kind(file_type: FileType) -> FileEntryKind {
     }
 }
 
-/// 由服务器实际返回的 SFTP 属性生成稳定 ls 风格行，不冒充服务器未提供的 longname。
+/// The stable ls-style output is generated based on the SFTP attributes actually returned by the server. This approach prevents the use of longnames that aren’t provided by the server.
 ///
 /// @author kongweiguang
 fn sftp_attribute_line(name: &str, kind: FileEntryKind, attributes: &FileAttributes) -> String {
@@ -941,7 +951,7 @@ fn sftp_attribute_line(name: &str, kind: FileEntryKind, attributes: &FileAttribu
     format!("{mode} ? {owner} {group} {size} {modified} {name}")
 }
 
-/// 将实际 SFTP mode 以十位 POSIX 列表格式呈现，未知 mode 不在此处伪造。
+/// Present the actual SFTP modes in a ten-digit POSIX format. Unknown modes should not be fabricated here.
 ///
 /// @author kongweiguang
 fn sftp_permission_string(kind: FileEntryKind, mode: u32) -> String {
@@ -972,7 +982,7 @@ fn sftp_permission_string(kind: FileEntryKind, mode: u32) -> String {
     output
 }
 
-/// 返回 POSIX 列表权限前缀使用的文件类型符号。
+/// Returns the file type symbol used for the POSIX list permission prefix.
 ///
 /// @author kongweiguang
 fn file_type_mark(kind: FileEntryKind) -> char {
@@ -984,7 +994,7 @@ fn file_type_mark(kind: FileEntryKind) -> char {
     }
 }
 
-/// 将 SFTP 属性转换为稳定 revision；打开编辑时才额外计算内容摘要。
+/// Convert the SFTP attributes to a stable revision status. Only when the editor is open will a content summary be generated additionally.
 fn sftp_revision(attributes: &FileAttributes, content: Option<&[u8]>) -> FileRevision {
     FileRevision {
         size: attributes.size.unwrap_or_default(),
@@ -996,7 +1006,7 @@ fn sftp_revision(attributes: &FileAttributes, content: Option<&[u8]>) -> FileRev
     }
 }
 
-/// 读取 revision 所需的文件内容最多 expected_size+1 字节，避免远端文件增长时越过硬上限。
+/// The maximum amount of data required to read the revision is expected_size+1 bytes. This ensures that the remote file does not grow beyond the specified upper limit.
 async fn read_file_bounded(
     session: &SftpSession,
     path: &str,
@@ -1024,19 +1034,21 @@ async fn read_file_bounded(
     .await
 }
 
-/// 暂存使用固定长度随机名称，保留同目录原子提交且不让合法长 basename 撑破组件上限。
-/// 根路径或无父目录语义时显式拒绝写入。
+/// Random names of fixed length are used for temporary storage purposes. This ensures that atomic
+/// commits within the same directory are preserved, while preventing legitimate requests with long
+/// basenames from exceeding the component’s maximum limit. Write operations to directories without
+/// a parent directory are explicitly denied.
 ///
 /// @author kongweiguang
 fn temporary_remote_sibling(path: &RemotePath) -> AppResult<RemotePath> {
-    // 暂存身份只需随机唯一；不追加用户 basename，避免合法长名称超过服务端组件长度。
+    // The temporary storage identity should be a unique random value. There is no need to add the user’s basename, to prevent legitimate long names from exceeding the maximum length allowed by the server components.
     let suffix = format!(".kerminal-edit-{}.partial", Uuid::new_v4());
     path.parent()
         .and_then(|parent| parent.join_name(&suffix).ok())
         .ok_or_else(|| AppError::invalid("远端文件路径无法创建同目录暂存文件"))
 }
 
-/// 编码 OpenSSH posix-rename 扩展要求的两个 SSH string，避免依赖不支持该扩展的高层封装。
+/// Encode the two SSH strings required by the OpenSSH posix-rename extension. This prevents reliance on higher-level frameworks that do not support this extension.
 ///
 /// @author kongweiguang
 fn encode_posix_rename(source: &str, destination: &str) -> AppResult<Vec<u8>> {
@@ -1050,7 +1062,7 @@ fn encode_posix_rename(source: &str, destination: &str) -> AppResult<Vec<u8>> {
     Ok(payload)
 }
 
-/// 根据 SFTP 扩展是否已发出请求映射提交错误，丢失回执始终成为不可重试的未知结果。
+/// Whether the request for mapping submission has been sent via SFTP. If there is a failure, the receipt will be lost, and this situation cannot be retried.
 ///
 /// @author kongweiguang
 fn map_remote_commit_error(error: RemoteCommitError) -> AppError {
@@ -1064,15 +1076,18 @@ fn map_remote_commit_error(error: RemoteCommitError) -> AppError {
     }
 }
 
-/// 尝试清理未提交的远端 partial，清理失败只记录安全错误类别而不覆盖原始失败。
+/// Attempted to clean up the uncommitted remote partial files. If the cleanup fails, only the type of security error will be recorded, without overwriting the original failed files.
 async fn cleanup_remote_temporary(session: &SftpSession, path: &str) {
     if let Err(error) = session.remove_file(path).await {
         tracing::warn!(error_kind = ?sftp_error_kind(&error), "SFTP 临时文件清理失败");
     }
 }
 
-/// 初始化阶段没有文件写入结果；关闭失败或超时必须作为资源故障返回，不能只记录后伪报取消。
-/// 同一绝对 deadline 同时限制 lease owner 的清理和本地等待，避免取消路径无限悬挂。
+/// During the initialization phase, there is no file write result. If the close operation fails or
+/// exceeds the timeout limit, it should be reported as a resource failure. It is not possible to
+/// only record the cancel operation after the event has occurred. The same absolute deadline should
+/// also limit the cleanup of the lease owner and local waiting time, to prevent the cancel path
+/// from hanging indefinitely.
 ///
 /// @author kongweiguang
 async fn close_sftp_initialization_lease(
@@ -1093,7 +1108,7 @@ async fn close_sftp_initialization_lease(
     }
 }
 
-/// 区分服务端拒绝、超时与配额限制，避免把句柄耗尽只呈现为连接失败；原始协议消息仅保留在 source。
+/// It is necessary to distinguish between server rejection, timeout, and quota limits, so as not to present connection failure as simply a handle exhaustion. The original protocol messages are only kept in the source.
 ///
 /// @author kongweiguang
 pub(super) fn map_sftp_error(error: SftpError) -> AppError {
@@ -1112,12 +1127,12 @@ pub(super) fn map_sftp_error(error: SftpError) -> AppError {
     }
 }
 
-/// 把 channel IO 错误保留在基础设施错误链中，公开文案不泄露路径和主机输入。
+/// Keep channel IO errors within the infrastructure error chain. Do not disclose the path or host information in the public documentation.
 fn map_io_error(error: std::io::Error) -> AppError {
     AppError::infrastructure_with_source("SFTP 文件数据流失败", error)
 }
 
-/// 关闭当前 SFTP subsystem channel；操作错误优先返回，关闭错误只在成功路径上显式暴露。
+/// Closed the current SFTP subsystem channel. Any operation errors will be returned first. The closure of the channel is only explicitly reported during successful operations.
 async fn finish_session<T>(
     session: SftpSession,
     lease: RemoteConnectionLease,
@@ -1141,7 +1156,7 @@ async fn finish_session<T>(
     result
 }
 
-/// 对无副作用的 SFTP 查询响应取消，并让调用方随后关闭本次专属 channel。
+/// Cancel the SFTP query response without any side effects, and allow the caller to close this exclusive channel later.
 ///
 /// @author kongweiguang
 async fn cancellable_read<T>(
@@ -1155,7 +1170,7 @@ async fn cancellable_read<T>(
     }
 }
 
-/// SFTP mutation 的明确状态码代表服务端拒绝，传输层错误则可能发生在执行后回执丢失。
+/// The clear status code for SFTP mutations indicates a server-side refusal. Transport layer errors may occur if the response message is lost after the transfer is completed.
 ///
 /// @author kongweiguang
 fn map_sftp_mutation_error(error: SftpError, unknown_context: &'static str) -> AppError {
@@ -1165,7 +1180,7 @@ fn map_sftp_mutation_error(error: SftpError, unknown_context: &'static str) -> A
     }
 }
 
-/// 预览截断点只产生 UTF-8 不完整尾序列时仍按文本处理，但不会把该预览送入编辑器。
+/// The preview truncation point only applies when there are incomplete UTF-8 sequences at the end of the text. In such cases, the text is still treated as normal, but the preview is not sent to the editor for further processing.
 ///
 /// @author kongweiguang
 fn is_binary_preview(bytes: &[u8], truncated: bool) -> bool {
@@ -1178,7 +1193,7 @@ fn is_binary_preview(bytes: &[u8], truncated: bool) -> bool {
     }
 }
 
-/// 从 SFTP 错误中提取固定类别用于清理诊断，避免记录远端原始 message。
+/// Fixed categories are extracted from SFTP errors for use in diagnostic purposes, thereby avoiding the need to record the original remote messages.
 pub(super) fn sftp_error_kind(error: &SftpError) -> &'static str {
     match error {
         SftpError::Status(status) => match status.status_code {
@@ -1194,7 +1209,7 @@ pub(super) fn sftp_error_kind(error: &SftpError) -> &'static str {
     }
 }
 
-/// 转换 SFTP 秒级 mtime，供编辑器保留同一属性粒度的 revision。
+/// Converts SFTP mtimes to a second-level format, allowing editors to maintain the same attribute granularity for revisions.
 fn line_ending(bytes: &[u8]) -> LineEnding {
     let crlf = bytes.windows(2).filter(|pair| *pair == b"\r\n").count();
     let lf = bytes
@@ -1209,7 +1224,7 @@ fn line_ending(bytes: &[u8]) -> LineEnding {
     }
 }
 
-/// SHA-256 仅用于本地 revision/checkpoint 比对，不暴露远端文件内容。
+/// SHA-256 is used only for local version/checkpoint comparisons, and does not reveal the content of remote files.
 fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()

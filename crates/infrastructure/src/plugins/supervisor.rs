@@ -1,4 +1,4 @@
-//! 每个插件一个受管 actor，负责代次、心跳和有限崩溃恢复。
+//! Each plugin has a managed actor responsible for generation, heartbeat, and limited crash recovery.
 //! @author kongweiguang
 
 use std::{
@@ -31,12 +31,12 @@ use super::{
     rpc::{RouterSlot, RpcConnection},
 };
 
-/// 单个 Oneshot 插件最多允许同时运行的受控子进程数量。
+/// The number of controlled sub-procedures that a single Oneshot plugin allows to run simultaneously.
 pub const ONESHOT_PER_PLUGIN_CONCURRENCY: usize = 4;
-/// 全局所有 Oneshot 插件共享的最大并发子进程总配额。
+/// The maximum total number of concurrent sub-pro processes that all OneShot plugins can use simultaneously.
 pub const ONESHOT_GLOBAL_CONCURRENCY: usize = 16;
 
-/// 全部窗口共享同一个监督器，插件只能从冻结的启动配置中查找。
+/// All windows share the same supervisor. Plugins can only search among the frozen startup configurations.
 pub struct ProcessSupervisor {
     slots: BTreeMap<PluginId, Arc<Slot>>,
     oneshot_slots: BTreeMap<PluginId, Arc<OneshotSlot>>,
@@ -64,7 +64,7 @@ struct OneshotSlot {
     semaphore: Arc<Semaphore>,
 }
 
-/// 单次 Oneshot 插件执行参数封装，避免内部调度入口参数膨胀。
+/// Encapsulates parameters related to the execution of One-Shot plugins, preventing excessive expansion of internal scheduling parameters.
 ///
 /// @author kongweiguang
 struct OneshotRunRequest<'a> {
@@ -112,7 +112,7 @@ enum HandshakeOutcome {
 }
 
 impl ProcessSupervisor {
-    /// 创建目录和 actor 均延迟到激活时，声明式插件不会无故启动进程。
+    /// Both the creation of directories and the activation of actors are delayed until the time of activation. As a result, declarative plugins will not initiate processes without reason.
     pub fn new(
         specs: Vec<PluginProcessSpec>,
         executor: ApplicationTaskExecutor,
@@ -120,7 +120,7 @@ impl ProcessSupervisor {
         Self::new_with_oneshot(specs, Vec::new(), executor)
     }
 
-    /// 同时冻结 Sidecar 与 Oneshot 启动规格，确保两种运行形态共享同一宿主路由和关闭截止时间。
+    /// At the same time, freeze both Sidecar and OneShot startup specifications to ensure that both operating modes share the same host routing and end-time.
     ///
     /// @author kongweiguang
     pub fn new_with_oneshot(
@@ -159,7 +159,7 @@ impl ProcessSupervisor {
         supervisor.with_oneshot_specs(oneshot_specs)
     }
 
-    /// 补充登记 Oneshot 插件规格，保持既有 `new()` 签名兼容同时拒绝与 Sidecar 重复注册。
+    /// Please update the specifications of the OneShot plugin. It is necessary to maintain compatibility with the existing `new()` signature, while avoiding duplicate registrations with Sidecar.
     ///
     /// @author kongweiguang
     pub fn with_oneshot_specs(mut self, specs: Vec<OneshotProcessSpec>) -> AppResult<Self> {
@@ -181,7 +181,7 @@ impl ProcessSupervisor {
         Ok(self)
     }
 
-    /// 显式重试才清空失败状态；普通调用不会自动反复启动失败插件。
+    /// Only by explicitly retrying can the failed status be cleared; normal calls will not automatically trigger the failed plugins repeatedly.
     pub async fn retry(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
         if self.oneshot_slots.contains_key(plugin) {
             if self.stopping.load(Ordering::Acquire) {
@@ -192,7 +192,7 @@ impl ProcessSupervisor {
         self.activate_inner(plugin, deadline, true).await
     }
 
-    /// 严格匹配插件身份，未配置进程的静态插件不隐式启动其他目标。
+    /// The plugin identity is matched precisely. Static plugins that are not configured for use in processes will not be implicitly launched for other targets.
     fn slot(&self, plugin: &PluginId) -> AppResult<Arc<Slot>> {
         self.slots
             .get(plugin)
@@ -200,15 +200,18 @@ impl ProcessSupervisor {
             .ok_or_else(|| AppError::not_found("插件进程"))
     }
 
-    /// 区分 Sidecar 常驻槽位与 Oneshot 按次执行槽位。
+    /// It is necessary to distinguish between the slots that are always available in Sidecar, and those that operate on a per-event basis.
     ///
     /// @author kongweiguang
     fn oneshot_slot(&self, plugin: &PluginId) -> Option<Arc<OneshotSlot>> {
         self.oneshot_slots.get(plugin).cloned()
     }
 
-    /// 执行单次 Oneshot 插件调用：受每插件并发 4、全局并发 16 信号量与截止/取消保护，
-    /// 在往返期间支持双向 JSON-RPC Host API，结束后按截止时间彻底回收子进程树并回传清理错误。
+    /// Cancel a single Oneshot plugin call: Subject to a maximum concurrency limit of 4 for each
+    /// plugin and 16 for the global level, this operation is protected by timeout/cancel
+    /// mechanisms. During the process, bidirectional JSON-RPC Host APIs are supported. After
+    /// completion, the child process tree is completely reclaimed according to the specified time,
+    /// and a cleanup error is returned.
     ///
     /// @author kongweiguang
     async fn run_oneshot(&self, request: OneshotRunRequest<'_>) -> AppResult<Value> {
@@ -327,7 +330,7 @@ impl ProcessSupervisor {
                 Instant::now()
             };
             let default_reap = if shutdown_cancel.is_cancelled() || outcome.is_err() {
-                // 停服、调用方取消或已超时/失败时，固定 2 秒强杀回收预算，绝不被长 effective_deadline 拖长。
+                // When the service is suspended, the caller cancels it, or it fails due to a timeout/cancellation, the reclamation budget will be forcibly reclaimed within 2 seconds. It will never be delayed due to a long effective_deadline.
                 Instant::now() + Duration::from_secs(2)
             } else {
                 effective_deadline.max(Instant::now() + Duration::from_secs(2))
@@ -354,7 +357,7 @@ impl ProcessSupervisor {
         }
     }
 
-    /// 首次激活在共享执行器上登记常驻 actor，禁止在关闭后重新创建。
+    /// The first activation will register a permanent actor on the shared executor. It is not possible to recreate the actor after it has been disabled.
     fn sender(&self, slot: &Arc<Slot>) -> AppResult<mpsc::Sender<Control>> {
         if self.stopping.load(Ordering::Acquire) {
             return Err(AppError::cancelled("插件服务正在关闭"));
@@ -394,7 +397,7 @@ impl ProcessSupervisor {
         Ok(created)
     }
 
-    /// 队列提交与结果等待都使用同一个截止时间，不因排队延长握手预算。
+    /// Both queue submission and result waiting follow the same deadline. The handshake deadline is not extended due to queuing delays.
     async fn activate_inner(
         &self,
         plugin: &PluginId,
@@ -421,7 +424,7 @@ impl ProcessSupervisor {
             .map_err(|_| stale())?
     }
 
-    /// 调用时固定代次与连接；重启后旧调用不能转投新的进程。
+    /// The generation of calls must be fixed during the process; after restarting, old calls cannot be transferred to new processes.
     fn connection(&self, plugin: &PluginId, generation: u64) -> AppResult<RpcConnection> {
         let slot = self.slot(plugin)?;
         let connection = slot.connection.lock().map_err(|_| stale())?;
@@ -433,7 +436,7 @@ impl ProcessSupervisor {
     }
 }
 
-/// 启动期间继续处理关闭与并发激活，取消握手不会丢失已经启动的进程 owner。
+/// During the startup process, handling closures and concurrent activations continues. Canceling the handshake will not cause any already started processes to be lost.
 async fn start_attempt(
     slot: &Slot,
     generation: u64,
@@ -501,7 +504,7 @@ async fn start_attempt(
     }
 }
 
-/// 并发激活共享一个启动结果，但不得超越各自绝对截止时间。
+/// They can be activated concurrently, sharing the same launch outcome. However, neither of them should exceed their respective deadline.
 fn answer_waiters(waiters: Vec<ActivationWaiter>, result: AppResult<u64>) {
     for (deadline, reply) in waiters {
         let value = if Instant::now() >= deadline {
@@ -515,7 +518,7 @@ fn answer_waiters(waiters: Vec<ActivationWaiter>, result: AppResult<u64>) {
 
 #[async_trait]
 impl PluginProcessPort for ProcessSupervisor {
-    /// 路由只允许安装一次，避免运行中悄然改变权限策略。
+    /// Routing can only be installed once. Avoid accidentally changing the permission policies while the system is running.
     fn register_host_router(&self, router: Weak<dyn PluginHostRouter>) -> AppResult<()> {
         let mut current = self
             .router
@@ -528,7 +531,7 @@ impl PluginProcessPort for ProcessSupervisor {
         Ok(())
     }
 
-    /// 同步快照只报告真实进程状态，不从启用设置推断就绪；Oneshot 在运行期间始终视为零代次就绪。
+    /// Snapshot only reports the actual process state and does not infer readiness based on enabled settings. Oneshot is always considered to be zero-generation ready during operation.
     fn state(&self, plugin: &PluginId) -> AppResult<PluginRuntimeState> {
         if self.oneshot_slots.contains_key(plugin) {
             return Ok(if self.stopping.load(Ordering::Acquire) {
@@ -546,7 +549,7 @@ impl PluginProcessPort for ProcessSupervisor {
         Ok(state)
     }
 
-    /// 相同插件的并发激活会在同一 actor 中合并成同一个进程；Oneshot 不预启常驻进程。
+    /// The concurrent activation of the same plugins will result in these activities being combined into a single process within the same actor. Oneshot does not create persistent processes in advance.
     async fn activate(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
         if self.oneshot_slots.contains_key(plugin) {
             if self.stopping.load(Ordering::Acquire) {
@@ -557,7 +560,7 @@ impl PluginProcessPort for ProcessSupervisor {
         self.activate_inner(plugin, deadline, false).await
     }
 
-    /// 显式重试清除失败状态，普通激活保持失败，防止意外无限重启。
+    /// Explicitly retries to clear the failed state. The normal activation process remains unsuccessful, preventing unexpected infinite restarts.
     async fn retry(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
         if self.oneshot_slots.contains_key(plugin) {
             if self.stopping.load(Ordering::Acquire) {
@@ -568,7 +571,7 @@ impl PluginProcessPort for ProcessSupervisor {
         self.activate_inner(plugin, deadline, true).await
     }
 
-    /// 开发重载先由原 actor 回收旧进程，再沿用该 actor 分配递增代次；Oneshot 无需重启常驻进程。
+    /// For developing heavy-duty applications, the old processes are first reclaimed by the original actor, and then the actor continues to allocate increasing generations. One-shot applications do not require restarting the resident processes.
     async fn restart(&self, plugin: &PluginId, deadline: Instant) -> AppResult<u64> {
         if self.oneshot_slots.contains_key(plugin) {
             if self.stopping.load(Ordering::Acquire) {
@@ -593,7 +596,7 @@ impl PluginProcessPort for ProcessSupervisor {
         self.activate_inner(plugin, deadline, true).await
     }
 
-    /// 由连接执行请求配额、取消、超时和旧代次隔离；Oneshot 走按次受控进程通道。
+    /// Generation-based request quotas, cancels, timeouts, and isolation from old generations are managed; Oneshot uses a process-channel based on individual requests.
     async fn call(
         &self,
         plugin: &PluginId,
@@ -624,7 +627,7 @@ impl PluginProcessPort for ProcessSupervisor {
             .await
     }
 
-    /// 回执观察器由 RPC 读取器按传入帧顺序执行，不能在调用方恢复后补提交。
+    /// The reply observer is executed by the RPC reader in the order of the incoming frames. It cannot be resubmitted after being called by the caller.
     async fn call_observed(
         &self,
         plugin: &PluginId,
@@ -656,7 +659,7 @@ impl PluginProcessPort for ProcessSupervisor {
             .await
     }
 
-    /// 旧进程的通知不能在重启后落到新的连接；Oneshot 无常驻连接接收异步通知。
+    /// Notifications related to old processes cannot be delivered to new connections after a system restart. One-shot connections, which operate on an asynchronous basis, do not receive such notifications.
     async fn notify(
         &self,
         plugin: &PluginId,
@@ -676,14 +679,17 @@ impl PluginProcessPort for ProcessSupervisor {
             .await
     }
 
-    /// 状态事件带原始插件身份与进程代次，订阅落后时可重新读取 state。
+    /// The status event includes the original plugin identity and generation. It can be reread when subscriptions become delayed.
     fn subscribe(&self) -> broadcast::Receiver<PluginProcessMessage> {
         self.events.subscribe()
     }
 
-    /// 所有 Sidecar 与在途 Oneshot 进程并发收到同一个绝对截止时间并等待回收；
-    /// 同时在当前 `deadline` 内逐一重试回收历史未完结的 `pending_oneshot_cleanups`：
-    /// 全部回收成功即清空队列并返回 `Ok(())`，仍有未回收项则留回队列并如实返回错误供重试。
+    /// All Sidecar processes and ongoing Oneshot processes receive the same absolute deadline and
+    /// wait to be reclaimed. At the same time, within the current `deadline`, attempts are made to
+    /// reclaim the `pending_oneshot_cleanups` that have not been fully reclaimed. If all
+    /// reclamations are successful, the queue will be cleared and `Ok(())` will be returned. If
+    /// there are still items unreclaimed, they will remain in the queue, and errors will be
+    /// reported for further attempts.
     ///
     /// @author kongweiguang
     async fn shutdown_until(&self, deadline: Instant) -> AppResult<()> {
@@ -734,8 +740,11 @@ impl PluginProcessPort for ProcessSupervisor {
         {
             failure.get_or_insert_with(|| AppError::timeout("回收 Oneshot 插件进程"));
         }
-        // 逐一重试回收运行期或上轮停服中未能按期 reap 的 Oneshot 进程所有权：
-        // 全部回收干净则自愈返回 Ok(())；本轮仍超时或失败的进程放回队列并如实上报错误以支持重试。
+        // Retry reclaiming the ownership of OneShot processes that failed to be reclaimed during
+        // the running period or in previous service interruptions. If all processes are
+        // successfully reclaimed, it will return an OK response. If any process still times out or
+        // fails this time, the process will be placed back into the queue, and errors will be
+        // reported to support further retries.
         let pending_cleanups = {
             let mut guard = self
                 .pending_oneshot_cleanups
@@ -761,7 +770,7 @@ impl PluginProcessPort for ProcessSupervisor {
     }
 }
 
-/// 等锁同样受请求取消、服务关闭与绝对截止时间保护，防止超额 Oneshot 请求无界堆积。
+/// The wait lock is also protected against request cancellations, service closures, and absolute deadlines, preventing an excessive accumulation of one-shot requests.
 ///
 /// @author kongweiguang
 async fn acquire_oneshot_permit(
@@ -790,10 +799,11 @@ async fn acquire_oneshot_permit(
     }
 }
 
-/// 将本次预算内未能完成回收的 Oneshot 进程所有权保留到待回收队列，供停服或重试阶段按新截止时间继续回收。
+/// The ownership of those OneShot processes that failed to be reclaimed within this budget period will be retained in the pending reclamation queue, so that they can continue to be reclaimed during the suspension or retry phase according to the new deadline.
 ///
-/// 与 Sidecar 的 `cleanup: Option<FailedProcess>` 原型保持一致：绝不静默丢弃仍存活的子进程或日志/RPC 句柄，
-/// 也不以一次性全局错误永久毒化后续正常停服。
+/// Consistent with the `cleanup: Option<FailedProcess>` prototype of Sidecar: never silently
+/// discard still-living child processes or log/RPC handles, nor permanently poison subsequent
+/// normal service stops with a one-time global error.
 ///
 /// @author kongweiguang
 fn push_pending_oneshot_cleanup(slot: &Arc<Mutex<Vec<FailedProcess>>>, owner: FailedProcess) {
@@ -803,7 +813,7 @@ fn push_pending_oneshot_cleanup(slot: &Arc<Mutex<Vec<FailedProcess>>>, owner: Fa
     guard.push(owner);
 }
 
-/// 若全局关闭已触发且设置了共享截止时间，回收阶段不得超过该全局关闭截止时间。
+/// If the global shutdown has been triggered and a sharing deadline has been set, the reclaim phase must not exceed this global shutdown deadline.
 ///
 /// @author kongweiguang
 fn shutdown_reap_deadline(
@@ -817,7 +827,7 @@ fn shutdown_reap_deadline(
         .map_or(fallback, |shutdown| fallback.min(shutdown))
 }
 
-/// 单 actor 独占进程所有权，崩溃、重启和关闭不会并发操作同一 child。
+/// The single actor owns the process entirely. Crashing, restarting, or shutting down the process does not cause any children to be terminated concurrently.
 async fn actor(
     slot: Arc<Slot>,
     mut receiver: mpsc::Receiver<Control>,
@@ -1045,7 +1055,7 @@ async fn actor(
     }
 }
 
-/// 只计算最近 60 秒的崩溃，依次使用 1、4、16 秒退避。
+/// Only crashes that occurred within the last 60 seconds are considered. A backoff of 1, 4, and 16 seconds is applied respectively during such crashes.
 fn schedule_restart(crashes: &mut VecDeque<Instant>) -> Option<Instant> {
     let now = Instant::now();
     while crashes
@@ -1060,7 +1070,7 @@ fn schedule_restart(crashes: &mut VecDeque<Instant>) -> Option<Instant> {
         .map(|seconds| now + Duration::from_secs(*seconds))
 }
 
-/// 先更新快照再广播，使订阅者补读时不会看到更旧的状态。
+/// Update the snapshot first, then broadcast it. This ensures that subscribers will not see an older version of the data when they try to read it later.
 fn publish(
     slot: &Slot,
     events: &broadcast::Sender<PluginProcessMessage>,
@@ -1086,7 +1096,7 @@ fn publish(
     });
 }
 
-/// 只有握手成功的连接才能对外提供，代次与句柄在同一个锁下提交。
+/// Only connections that have successfully established a handshake can be provided to the outside world. Generation and handle are submitted under the same lock.
 fn set_connection(slot: &Slot, generation: u64, rpc: RpcConnection) -> AppResult<()> {
     *slot
         .connection
@@ -1095,14 +1105,14 @@ fn set_connection(slot: &Slot, generation: u64, rpc: RpcConnection) -> AppResult
     Ok(())
 }
 
-/// 先移除旧连接再发布崩溃，防止回调命中新代次。
+/// First, remove the old connections before releasing them during a crash, to prevent callbacks from affecting the new generation.
 fn clear_connection(slot: &Slot) {
     if let Ok(mut current) = slot.connection.lock() {
         *current = None;
     }
 }
 
-/// 清理完成后撤销控制通道，使重复关闭能够幂等返回。
+/// After the cleanup is completed, the control channel is revoked, allowing repeated closures to be idempotently processed.
 fn finish_actor(slot: &Slot, events: &broadcast::Sender<PluginProcessMessage>, generation: u64) {
     clear_connection(slot);
     publish(slot, events, PluginRuntimeState::Idle, generation);
@@ -1111,7 +1121,7 @@ fn finish_actor(slot: &Slot, events: &broadcast::Sender<PluginProcessMessage>, g
     }
 }
 
-/// 不把崩溃解释成任何请求的成功或自动重试。
+/// Do not treat failures as any form of success or automatic retries.
 fn stale() -> AppError {
     AppError::conflict("插件进程代次已失效")
 }

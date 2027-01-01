@@ -1,4 +1,4 @@
-//! 运维命令双向流 worker；stdout/stderr 有界背压，资源回收由 executor 生命周期持有。
+//! Ops command bidirectional stream worker; stdout/stderr is bounded backpressure, and resource reclaiming is managed by the executor lifecycle.
 //!
 //! @author kongweiguang
 
@@ -33,7 +33,7 @@ const OUTPUT_CHUNK_BYTES: usize = 32 * 1024;
 const STDERR_CAPTURE_MAX_BYTES: usize = 64 * 1024;
 const CLEANUP_FALLBACK: Duration = Duration::from_secs(5);
 
-/// 将流的两个方向及生命周期信号作为同一组所有权传递，避免拆散取消与完成回执。
+/// Transfer the signals related to both directions and the lifecycle of the stream as a single set of ownership, thereby avoiding the need to separate cancel operations from completion acknowledgments.
 struct StreamWorkerChannels {
     input: mpsc::Receiver<CommandStreamInputMessage>,
     output: mpsc::Sender<CommandStreamEvent>,
@@ -42,7 +42,7 @@ struct StreamWorkerChannels {
     completion_state: watch::Sender<CommandStreamState>,
 }
 
-/// 启动 worker 所需的完整输入；channel 与 cancellation/deadline 必须来自同一次 stream 创建。
+/// The complete inputs required to start the worker. The channel and cancellation/deadline values must come from the same stream creation event.
 pub(super) struct StreamWorkerRequest {
     pub(super) remote_connections: Arc<dyn RemoteConnectionService>,
     pub(super) target: CommandExecutionTarget,
@@ -55,7 +55,7 @@ pub(super) struct StreamWorkerRequest {
     pub(super) completion_state: watch::Sender<CommandStreamState>,
 }
 
-/// 调用方一次性移交同一 stream 的参数；spawn owner 持有 permit 直到完成回执发送后释放。
+/// The caller transfers all the parameters related to the same stream at once. The “spawn owner” holds the permission until the receipt notification is sent, after which they release it.
 ///
 /// @author kongweiguang
 pub(super) async fn run_stream_worker(request: StreamWorkerRequest) -> CommandStreamCompletion {
@@ -102,9 +102,11 @@ pub(super) async fn run_stream_worker(request: StreamWorkerRequest) -> CommandSt
     }
 }
 
-/// 后台管道命令必须禁止创建 Windows 控制台；创建标志经 wrapper 合并以保留 Job 生命周期。
-/// 在 spawn 时取得整棵进程树 owner，并让 pipe 与事件背压共用命令 deadline。
-/// 直接 child 先退出且 pipe 仍开时先回收后代，再继续 drain 以保留已写尾部。
+/// Background pipeline commands must not allow the creation of a Windows console. The creation
+/// flags are merged through the wrapper to maintain the Job lifecycle. When spawning, the entire
+/// process tree’s owner is obtained, and both the pipe and event backpressure share the command
+/// deadline. Any direct child processes that exit first will be reclaimed first, followed by
+/// continued draining to retain any written data.
 ///
 /// @author kongweiguang
 async fn run_local(
@@ -147,7 +149,7 @@ async fn run_local(
         }
     };
     let Some(mut stdin) = child.stdin().take() else {
-        // 启动阶段已经无法建立完整管道，清理可能重试，不能让 finish 等 sender 存活。
+        // During the initialization phase, it is not possible to establish a complete connection. Attempts to retry may be futile; therefore, processes like “finish” cannot be allowed to continue running.
         drop(output);
         let cleanup =
             retry_child_cleanup(&mut child, &mut cleanup_deadline, &completion_state).await;
@@ -157,7 +159,7 @@ async fn run_local(
         );
     };
     let Some(mut stdout) = child.stdout().take() else {
-        // 缺少输出管道时没有可发送事件，先断开输出再等待有界清理结果。
+        // When there are no output channels available, no events can be sent. In such cases, the output should be disconnected first, and then a bounded cleanup process can be initiated to handle any remaining tasks.
         drop(output);
         let cleanup =
             retry_child_cleanup(&mut child, &mut cleanup_deadline, &completion_state).await;
@@ -167,7 +169,7 @@ async fn run_local(
         );
     };
     let Some(mut stderr) = child.stderr().take() else {
-        // 缺少错误输出管道时同样停止事件生产，避免清理失败被 finish 隐藏。
+        // When there is a lack of a mechanism for reporting errors, event generation will also be stopped. This helps prevent failures in cleanup from being hidden by the “finish” action.
         drop(output);
         let cleanup =
             retry_child_cleanup(&mut child, &mut cleanup_deadline, &completion_state).await;
@@ -259,7 +261,7 @@ async fn run_local(
         cancellation.cancel();
     }
     cancellation.cancel();
-    // 进入可能多轮等待的资源清理后不再写事件；queued events 仍留在 receiver 中供 finish drain。
+    // After entering the resource cleanup process, which may involve multiple rounds of waiting, no more events will be written to the system. The queued events remain in the receiver until they are fully processed.
     drop(output);
     let terminate_tree =
         execution_error.is_some() || status.is_none() || !stdout_done || !stderr_done;
@@ -310,7 +312,7 @@ async fn run_local(
     completion(execution, Ok(()))
 }
 
-/// 使用独立 task 写 stdin，并允许取消打断阻塞写入或 stdin 半关闭以进入有界回收。
+/// Use a separate task to write to stdin, and allow cancellation to interrupt blocking writes or semi-close stdin to proceed to bounded reclaim.
 ///
 /// @author kongweiguang
 async fn pump_local_input(
@@ -359,7 +361,7 @@ async fn pump_local_input(
     }
 }
 
-/// 远程命令沿用 profile 安全编码和独立 lease；流通道成组移交以统一取消与清理 deadline。
+/// Remote commands follow the same security coding and independent leasing principles as profiles. Stream channels are transferred in groups to ensure unified cancellation and cleanup of deadlines.
 ///
 /// @author kongweiguang
 async fn run_remote(
@@ -392,7 +394,7 @@ async fn run_remote(
     let mut stream = match lease.exec_stream(request, cancellation.clone()).await {
         Ok(stream) => stream,
         Err(error) => {
-            // exec channel 未创建成功，后续只重试 lease 关闭，不再有输出事件。
+            // The exec channel was not successfully created. Only the attempt to close the lease will be repeated in the future. No additional events will be reported.
             drop(output);
             let mut attempt = 0_u64;
             loop {
@@ -480,12 +482,12 @@ async fn run_remote(
         cancellation.cancel();
     }
     cancellation.cancel();
-    // channel 已停止产出；关闭 sender 使 finish 能在清理等待期间观察到 EOF 与状态变化。
+    // The channel has stopped producing data. Closing the sender will allow “finish” to detect EOF and other status changes during the cleanup period.
     drop(output);
     let mut cleanup_attempt = 0_u64;
     loop {
         let deadline = resolve_cleanup_deadline(&mut cleanup_deadline);
-        // SSH channel 与独立 lease 并行关闭；失败时两侧真实 owner 留在 worker 重试。
+        // The SSH channel is closed simultaneously with the independent lease. If there is a failure, both parties involved will remain on the worker node until the process can be resumed.
         let (stream_close, lease_close) = tokio::join!(
             stream.close_until(deadline),
             lease.close_until(deadline, "stream command complete"),
@@ -532,7 +534,7 @@ async fn run_remote(
     completion(execution, Ok(()))
 }
 
-/// 将 stdin 消息映射到独立 SSH writer；取消可中断写入和半关闭，reader 仍负责 drain 到 EOF。
+/// Map the stdin message to a separate SSH writer; canceling will interrupt the writing process and cause the reader to remain in a semi-closed state. The reader is still responsible for draining the data until EOF.
 ///
 /// @author kongweiguang
 async fn pump_remote_input(
@@ -575,7 +577,7 @@ async fn pump_remote_input(
     }
 }
 
-/// 只在 stderr 回执中留最近尾部；全部字节仍完整发送给 UI 或传输 consumer。
+/// Only the last few bytes are stored in the stderr response message; all remaining bytes are still sent to the UI or the transmission consumer.
 fn append_stderr_tail(captured: &mut Vec<u8>, bytes: &[u8], limit: usize, truncated: &mut bool) {
     if bytes.len() >= limit {
         captured.clear();
@@ -594,7 +596,7 @@ fn append_stderr_tail(captured: &mut Vec<u8>, bytes: &[u8], limit: usize, trunca
     captured.extend_from_slice(bytes);
 }
 
-/// 同时监听取消和命令绝对 deadline，队列背压不能遮住命令超时。
+/// While monitoring the cancel events and command absolute deadlines, queue backpressure should not prevent command timeouts from occurring.
 ///
 /// @author kongweiguang
 async fn send_output(
@@ -610,14 +612,17 @@ async fn send_output(
     }
 }
 
-/// 在绝对 deadline 内通过重建 `wait()` future 确认直接子进程退出，不依赖 SIGCHLD 唤醒。
+/// It is ensured that the direct child process exits within the absolute deadline by reconstructing the `wait()` future. No reliance is placed on SIGCHLD signals for revival of the process.
 ///
-/// `process-wrap` 的 `try_wait` 在 `wait_imp` 返回 ECHILD 且没有缓存状态时会给出
-/// `Ok(None)`，不能作为“已退出”判据；而 tokio 的 `Child::wait` 内部先 `inner.wait()`
-/// （成功时写入 process-wrap 的 `exit_status` 缓存）再走平台 `wait_imp`，最终仍以
-/// `try_wait` 轮询结束。每 10ms 重建一次 future 会强制 tokio Reaper 重新 `try_wait`，
-/// 因此即使 macOS 的 SIGCHLD 唤醒丢失，已退出的子进程也能在下一轮被确认。deadline
-/// 语义与错误分类保持不变：超时仍返回 `Timeout`，等待失败仍保留底层 source。
+/// When `try_wait` of `process-wrap` returns ECHILD and there is no cache status, `Ok(None)` will
+/// be returned. This cannot be used as a criterion for "exited". In contrast, tokio's `Child::wait`
+/// first `inner.wait()` internally (writing to the `exit_status` cache in process-wrap when
+/// successful), then proceeds through the platform's `wait_imp`. Ultimately, it still ends with
+/// `try_wait` polling. Rebuilding the future every 10ms forces tokio Reaper to `try_wait` again.
+/// Therefore, even if the SIGCHLD signal on macOS is missed, the exited child processes can still
+/// be confirmed in the next round. The semantics and error classification of deadline remain
+/// unchanged: timeout still returns `Timeout`, and waiting for failure still retains the underlying
+/// source.
 /// @author kongweiguang
 async fn wait_child_until(
     child: &mut ManagedTokioChild,
@@ -645,10 +650,11 @@ async fn wait_child_until(
     }
 }
 
-/// 把进程树终止失败映射为带系统错误码的固定提示，便于 CI 直接定位 errno。
+/// Failed to terminate the process tree. Instead, a fixed message with a system error code is displayed, making it easier for the CI tool to determine the correct errno value.
 ///
-/// 只拼接 `ErrorKind` 与 `raw_os_error`：两者是稳定的系统枚举/整数，不含路径、命令或
-/// 凭据；底层错误仍作为 source 保留，不吞掉其它错误。
+/// Only `ErrorKind` and `raw_os_error` are concatenated together. Both are stable system
+/// identifiers/integers, containing no path, commands, or credentials information. Any underlying
+/// errors are still recorded as sources, and other errors are not ignored.
 ///
 /// @author kongweiguang
 fn process_tree_termination_error(source: io::Error) -> AppError {
@@ -659,7 +665,7 @@ fn process_tree_termination_error(source: io::Error) -> AppError {
     AppError::infrastructure_with_detail("本机命令进程树终止失败", detail, source)
 }
 
-/// 初始化管道失败时持有 managed child 与进程树，只有明确 wait/reap 后才释放 worker permit。
+/// Failed to initialize the pipeline. The managed child process and process tree are retained until explicitly waited for or reaped. Only after such actions will the worker’s permission be released.
 async fn retry_child_cleanup(
     child: &mut ManagedTokioChild,
     cleanup_deadline: &mut watch::Receiver<Option<Instant>>,
@@ -686,7 +692,7 @@ async fn retry_child_cleanup(
     }
 }
 
-/// 清理过程始终借用同一 child、两条 pipe 与 stdin worker，不转移资源 owner。
+/// The cleanup process always borrows the same child process, two pipes, and stdin worker, without transferring the resource ownership.
 struct LocalCleanupResources<'a, Stdout, Stderr> {
     child: &'a mut ManagedTokioChild,
     stdout: &'a mut Stdout,
@@ -697,7 +703,7 @@ struct LocalCleanupResources<'a, Stdout, Stderr> {
     writer: &'a mut Option<tokio::task::JoinHandle<AppResult<()>>>,
 }
 
-/// 按单次绝对 deadline 清理同一组 child/pipe/writer owner，失败后由原 worker 安全重试。
+/// Attempt to clean up all the child/pipe/writer owners within a single absolute deadline. If this fails, the original worker will be used to retry the operation safely.
 ///
 /// @author kongweiguang
 async fn cleanup_local_resources<Stdout, Stderr>(
@@ -758,7 +764,7 @@ where
     Ok(diagnostics)
 }
 
-/// 每次清理失败都发布 attempt 回执，调用方可据此保留资源 owner 并提交下一条 deadline。
+/// Every time the cleanup attempt fails, an attempt notification is sent out. The caller can then use this notification to notify the resource owner and schedule the next attempt at a later date.
 fn publish_cleanup_pending(
     sender: &watch::Sender<CommandStreamState>,
     attempt: &mut u64,
@@ -771,14 +777,14 @@ fn publish_cleanup_pending(
     });
 }
 
-/// 资源清理失败后保持 worker/permit 存活，直到调用方或应用 shutdown 提交新绝对 deadline。
+/// If the resource cleanup fails, the worker/permit will continue to exist until either the caller or the application shuts down, allowing a new absolute deadline to be set.
 async fn wait_for_cleanup_retry(deadline: &mut watch::Receiver<Option<Instant>>) {
     if deadline.changed().await.is_err() {
         tokio::time::sleep(CLEANUP_FALLBACK).await;
     }
 }
 
-/// 提前取消后继续 drain 已关闭进程遗留的管道，防止子进程退出等待被 pipe 占用。
+/// After cancellation, continue to drain the pipes left by the closed processes, to prevent child processes from exiting while they are still occupied by the pipes.
 async fn drain_pipe<R>(reader: &mut R) -> AppResult<()>
 where
     R: AsyncRead + Unpin,
@@ -798,7 +804,7 @@ where
     }
 }
 
-/// 回收 stdin worker；取消是清理路径预期结果，其它写入或 Join 失败保留为诊断。
+/// Reclaim the stdin worker; Canceling is to clean up the expected results of the path. Any other write operations or Join failures will be retained for diagnosis purposes.
 ///
 /// @author kongweiguang
 async fn join_local_writer(writer: &mut tokio::task::JoinHandle<AppResult<()>>) -> AppResult<()> {
@@ -813,7 +819,7 @@ async fn join_local_writer(writer: &mut tokio::task::JoinHandle<AppResult<()>>) 
     }
 }
 
-/// SSH 输入 pump 错误不阻断独立 channel/lease 关闭；日志只记录静态错误类别，不输出动态来源。
+/// SSH errors related to pump operations do not cause the independent channels/leases to be interrupted. Logs only record static error categories, without providing information on the source of the errors.
 async fn join_remote_writer(writer: &mut tokio::task::JoinHandle<AppResult<()>>) {
     match writer.await {
         Ok(Ok(())) => {}
@@ -837,14 +843,14 @@ async fn join_remote_writer(writer: &mut tokio::task::JoinHandle<AppResult<()>>)
     }
 }
 
-/// 若调用方尚未提供 deadline，普通命令错误路径使用固定回收预算；shutdown deadline 原样传递。
+/// If the caller has not provided a deadline, the fixed reclaim budget will be used for the error path of ordinary commands; the shutdown deadline is passed as it is.
 fn resolve_cleanup_deadline(deadline: &mut watch::Receiver<Option<Instant>>) -> Instant {
     deadline
         .borrow_and_update()
         .unwrap_or_else(|| Instant::now() + CLEANUP_FALLBACK)
 }
 
-/// 执行完成与清理结果分开回传，允许 close_until 忽略命令退出码但不能忽略回收失败。
+/// The completion of execution and cleaning results are transmitted separately. It is allowed for `close_until` to ignore the exit code, but it cannot ignore failures related to reclaiming resources.
 fn completion(
     execution: AppResult<CommandStreamExit>,
     cleanup: AppResult<()>,
@@ -852,7 +858,7 @@ fn completion(
     CommandStreamCompletion { execution, cleanup }
 }
 
-/// 同时保留 stream close、lease close 与 writer join 中发生的错误。
+/// Also, errors that occur during operations like stream close, lease close, and writer join are retained.
 fn combine_cleanup<T>(result: AppResult<T>, cleanup: AppResult<()>) -> AppResult<T> {
     match (result, cleanup) {
         (Ok(value), Ok(())) => Ok(value),
@@ -861,7 +867,7 @@ fn combine_cleanup<T>(result: AppResult<T>, cleanup: AppResult<()>) -> AppResult
     }
 }
 
-/// 包装本机 CLI 启动错误时保留 Infrastructure code 与原始 source，只细化可安全确认的固定提示。
+/// When there are errors during the startup of the packaging machine’s CLI, the infrastructure code and original source files are retained. Only those fixed prompts that can be safely confirmed as correct will be displayed.
 ///
 /// @author kongweiguang
 fn local_spawn_failure(program: &str, has_working_directory: bool, source: io::Error) -> AppError {
@@ -869,9 +875,9 @@ fn local_spawn_failure(program: &str, has_working_directory: bool, source: io::E
     AppError::infrastructure_with_source(context, source)
 }
 
-/// 仅将无自定义工作目录歧义的 Docker/Podman 本机 CLI 错误映射为可恢复提示。
+/// Only those errors related to Docker/Podman native CLI commands that have no ambiguity regarding the custom working directory are marked as recoverable errors.
 ///
-/// cwd、自定义可执行文件及其它错误继续使用原提示，且不输出命令参数或本机路径。
+/// For CWD, custom executable files, and other errors, continue using the original prompts. Do not display command parameters or local paths.
 ///
 /// @author kongweiguang
 fn local_spawn_failure_context(

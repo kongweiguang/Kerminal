@@ -1,4 +1,4 @@
-//! RDP 启动状态的有界内存目录；状态跟随现有 launcher owner task 发布。
+//! It refers to a bounded memory directory for RDP startup processes. The status of this directory is determined based on the current launcher owner’s tasks.
 //!
 //! @author kongweiguang
 
@@ -19,7 +19,7 @@ use kerminal_application::{
 };
 use tokio::sync::watch;
 
-/// 有界状态目录；活动 launch 不会被淘汰，容量不足时拒绝新的 RDP 启动。
+/// It’s a bounded state directory. Active launches will not be terminated, and new RDP requests will be rejected if the capacity exceeds the limit.
 pub struct RdpLaunchStatusHub {
     capacity: usize,
     terminal_retention: usize,
@@ -36,7 +36,7 @@ struct StatusEntry {
     sender: watch::Sender<RdpLaunchStatusMessage>,
 }
 
-/// 只交给原有客户端 owner task 的状态发布句柄，subscriber 取消不会影响该句柄。
+/// Only the handle of the original client’s owner task is released. The subscriber’s cancellation will not affect this handle.
 #[derive(Clone)]
 pub struct RdpLaunchStatusReporter {
     launch_id: RdpLaunchId,
@@ -45,7 +45,7 @@ pub struct RdpLaunchStatusReporter {
 }
 
 impl RdpLaunchStatusHub {
-    /// 限制活动与终态记录总量，防止长时间运行积累启动快照和 watcher。
+    /// Limit the total amount of active activities and state records to prevent the accumulation of startup snapshots and watchers over a long period of time.
     pub fn new(capacity: usize, terminal_retention: usize) -> AppResult<Self> {
         if capacity == 0 || terminal_retention == 0 || terminal_retention > capacity {
             return Err(AppError::invalid("RDP 启动状态保留上限无效"));
@@ -60,7 +60,7 @@ impl RdpLaunchStatusHub {
         })
     }
 
-    /// 在 spawn 前登记 Requested，确保容量不足时不会遗留未受管的客户端进程。
+    /// Register the request before spawning, to ensure that there are no unmanaged client processes remaining in case of insufficient capacity.
     pub fn register(
         self: &Arc<Self>,
         lifecycle: RdpClientLifecycle,
@@ -96,14 +96,14 @@ impl RdpLaunchStatusHub {
         ))
     }
 
-    /// 将终态数限制在保留上限内，按终态产生顺序淘汰最旧记录。
+    /// The final state numbers are limited to the upper bound specified. The oldest records are eliminated in the order of their occurrence.
     fn trim_terminal_records(&self, registry: &mut Registry) {
         while registry.terminal_order.len() > self.terminal_retention {
             let _ = evict_oldest_terminal(registry);
         }
     }
 
-    /// Poisoned registry 不恢复可能不一致的 lifecycle 状态，改为向调用方报告受控错误。
+    /// The poisoned registry cannot restore the potentially inconsistent lifecycle states. Instead, it will report a controlled error to the caller instead.
     fn lock_registry(&self) -> AppResult<std::sync::MutexGuard<'_, Registry>> {
         self.registry
             .lock()
@@ -112,7 +112,7 @@ impl RdpLaunchStatusHub {
 }
 
 impl RdpLaunchStatusReporter {
-    /// 只允许 Requested 单向转入与真实平台生命周期匹配的一个终态。
+    /// Only one-way transitions requested to a final state that matches the actual platform lifecycle are allowed.
     pub fn publish(&self, status: RdpLaunchStatus) -> AppResult<RdpLaunchStatusMessage> {
         if !status.is_terminal() || !status_matches_lifecycle(status, self.lifecycle) {
             return Err(AppError::conflict("RDP 启动状态转换无效"));
@@ -148,7 +148,7 @@ impl RdpLaunchStatusReporter {
 }
 
 impl RdpLaunchStatusService for RdpLaunchStatusHub {
-    /// 仅按确切 launch ID 查询，目录保留窗口外统一返回脱敏 NotFound。
+    /// If querying only based on the exact launch ID, the directory will always return “Not Found” after being filtered to hide sensitive information.
     fn query(&self, launch_id: RdpLaunchId) -> AppResult<RdpLaunchStatusMessage> {
         let registry = self.lock_registry()?;
         registry
@@ -158,7 +158,7 @@ impl RdpLaunchStatusService for RdpLaunchStatusHub {
             .ok_or_else(|| AppError::not_found("RDP 启动状态已过期"))
     }
 
-    /// 为单个消费者克隆 watch receiver；不会把订阅的取消传播给 launcher owner。
+    /// Clones the watch receiver for a single consumer; the cancellation of the subscription will not be propagated to the launcher owner.
     fn subscribe(&self, launch_id: RdpLaunchId) -> AppResult<RdpLaunchStatusSubscription> {
         let registry = self.lock_registry()?;
         let receiver = registry
@@ -170,7 +170,7 @@ impl RdpLaunchStatusService for RdpLaunchStatusHub {
     }
 }
 
-/// 只有当前启动请求且其客户端类型相符时才可产生终态，禁止把委派打开伪报为关闭。
+/// The final state can only be generated when the request is currently active and the client type matches the requirements. It is forbidden to falsely indicate that the delegate is turned off.
 fn status_matches_lifecycle(status: RdpLaunchStatus, lifecycle: RdpClientLifecycle) -> bool {
     match status {
         RdpLaunchStatus::DelegatedToSystem => lifecycle == RdpClientLifecycle::DelegatedToSystem,
@@ -180,7 +180,7 @@ fn status_matches_lifecycle(status: RdpLaunchStatus, lifecycle: RdpClientLifecyc
     }
 }
 
-/// 删除终态队列中最旧且仍存在的记录，忽略此前因容量收缩而失效的队列 ID。
+/// Delete the oldest records from the final state queue. Queue IDs that became invalid due to capacity constraints will be ignored.
 fn evict_oldest_terminal(registry: &mut Registry) -> bool {
     while let Some(launch_id) = registry.terminal_order.pop_front() {
         let is_terminal = registry

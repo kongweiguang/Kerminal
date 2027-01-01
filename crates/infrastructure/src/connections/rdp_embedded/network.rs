@@ -1,4 +1,4 @@
-//! CredSSP 所需的有界 KDC 网络请求适配器。
+//! The bounded KDC network request adapter required by CredSSP.
 //!
 //! @author kongweiguang
 
@@ -15,14 +15,14 @@ use url::Url;
 
 const MAX_KDC_RESPONSE: usize = 8 * 1024 * 1024;
 
-/// 使用当前共享 Tokio runtime；响应上限避免认证服务端控制无限分配。
+/// Use the currently available Tokio Runtime. Limiting the number of responses prevents the authentication server from having unlimited control over resource allocation.
 #[derive(Default)]
 pub(super) struct RdpNetworkClient {
     http: Option<reqwest::Client>,
 }
 
 impl NetworkClient for RdpNetworkClient {
-    /// 按 SSPI 请求协议分流，整个握手的超时与取消由会话 actor 统一管理。
+    /// According to the SSPI request protocol, the timeout and cancel operations for the entire handshake are managed by the session actor.
     async fn send(&mut self, request: &NetworkRequest) -> ConnectorResult<Vec<u8>> {
         match request.protocol {
             NetworkProtocol::Tcp => tcp_request(&request.url, &request.data).await,
@@ -35,7 +35,7 @@ impl NetworkClient for RdpNetworkClient {
 }
 
 impl RdpNetworkClient {
-    /// KDC 代理的 HTTP 响应按块读取，不能信任服务端 Content-Length。
+    /// The HTTP responses from the KDC proxy are read in blocks. Therefore, the Content-Length header of the server should not be trusted.
     async fn http_request(&mut self, url: &Url, data: &[u8]) -> ConnectorResult<Vec<u8>> {
         crate::ensure_rustls_ring_provider();
         let client = self.http.get_or_insert_with(reqwest::Client::new);
@@ -62,7 +62,7 @@ impl RdpNetworkClient {
     }
 }
 
-/// TCP KDC 响应有四字节大端长度，验证长度后才分配正文。
+/// The TCP KDC response has a length of four bytes, with the actual data being allocated after verifying the correct length.
 async fn tcp_request(url: &Url, data: &[u8]) -> ConnectorResult<Vec<u8>> {
     let host = url
         .host_str()
@@ -91,7 +91,7 @@ async fn tcp_request(url: &Url, data: &[u8]) -> ConnectorResult<Vec<u8>> {
     Ok(output)
 }
 
-/// UDP 连接固定解析后的目标地址，避免接收不相关来源的数据报。
+/// The UDP connection specifies the target address after parsing, thereby preventing the reception of data packets from unrelated sources.
 async fn udp_request(url: &Url, data: &[u8]) -> ConnectorResult<Vec<u8>> {
     let host = url
         .host_str()

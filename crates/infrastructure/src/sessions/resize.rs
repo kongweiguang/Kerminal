@@ -1,4 +1,4 @@
-//! 终端尺寸调整、transport 补偿与 opt-in resize 诊断。
+//! Terminal size adjustment, transport compensation, and opt-in size resizing functionality.
 //!
 //! @author kongweiguang
 
@@ -239,7 +239,7 @@ pub(super) async fn resize_session_locked(
     }
 }
 
-/// 一次 opt-in resize 的关联键和两端尺寸；session 序号不暴露随机 SessionId。
+/// The association key for one-time opt-in resizing operations includes both the current size and the desired new size. The session number is not exposed; instead, a random SessionId is used instead.
 #[derive(Clone, Copy)]
 pub(super) struct ResizeDiagnosticContext {
     pub(super) session_sequence: u64,
@@ -251,7 +251,7 @@ pub(super) struct ResizeDiagnosticContext {
     pub(super) new_size: TerminalSize,
 }
 
-/// resize 边界仅保存 cursor 坐标、尺寸、revision 与 reader 水位，不携带可见文本。
+/// The resize operation only updates the cursor coordinates, dimensions, revision number, and reader’s position. The visible text remains unchanged.
 #[derive(Clone, Copy)]
 pub(super) struct ResizeDiagnosticCursor {
     pub(super) row: u16,
@@ -261,7 +261,7 @@ pub(super) struct ResizeDiagnosticCursor {
     pub(super) reader_sequence: u64,
 }
 
-/// reader 诊断只保存同一会话的数字序号和 chunk 长度，不保存输出字节。
+/// The reader diagnosis only saves the digital sequence number of the same session and the chunk length, without saving the output bytes.
 #[derive(Clone, Copy)]
 pub(super) struct ResizeReaderDiagnosticContext {
     pub(super) session_sequence: u64,
@@ -271,7 +271,7 @@ pub(super) struct ResizeReaderDiagnosticContext {
     pub(super) chunk_bytes: u64,
 }
 
-/// 用 TerminalEngine 的纯 getter 采样可见光标，不改变用户 scrollback viewport 或缓存。
+/// Samples the visible cursor via TerminalEngine's pure getter without changing the user scrollback viewport or cache.
 ///
 /// @author kongweiguang
 pub(super) fn sample_resize_diagnostic_cursor(
@@ -288,10 +288,13 @@ pub(super) fn sample_resize_diagnostic_cursor(
     }
 }
 
-/// 记录 engine resize 前后数值，不写入行内容、命令、标题或原始 VT 字节。
-/// phase 固定为 0/1=engine 前后、2/3/4=主 resize 请求/ACK/错误、5/6/7=补偿请求/ACK/错误；
-/// transport_kind 为 0=Local、1=SSH；local PTY adapter 使用 8/9/10 表示 native 调用/ACK/错误，
-/// SSH reader 的 20/21 表示有限样本的 process_output 前/后。
+/// The system records the values of the engine before and after resizing. It does not record the
+/// actual lines of data, commands, headers, or the original VT bytes. The phase indicator is
+/// represented as follows: 0/1 for engine before/after; 2/3/4 for primary resize requests, ACK
+/// responses, or errors; 5/6/7 for compensation requests, ACK responses, or errors. The
+/// transportKind indicator is set to 0 for Local, and 1 for SSH. The local PTY adapter uses numbers
+/// 8/9/10 to indicate native call/ACK/error responses, while the SSH reader uses numbers 20/21 to
+/// indicate the differences before and after processing processOutput data.
 ///
 /// @author kongweiguang
 pub(super) fn log_resize_engine_diagnostic(
@@ -324,7 +327,7 @@ pub(super) fn log_resize_engine_diagnostic(
     );
 }
 
-/// 记录 session transport 的请求、ACK、错误与补偿目标；错误正文留在调用链，不写入日志。
+/// Records requests, acknowledgments, errors, and compensation targets related to session transport. Detailed error messages are kept in the call chain, without being logged in the logs.
 ///
 /// @author kongweiguang
 pub(super) fn log_resize_transport_diagnostic(
@@ -359,7 +362,7 @@ pub(super) fn log_resize_transport_diagnostic(
     );
 }
 
-/// 记录有限 reader 样本的网格尺寸与 revision；阶段 20/21 分别为处理前后。
+/// The grid size and revision levels of the limited number of reader samples are recorded. Stages 20/21 correspond to the state before and after processing.
 ///
 /// @author kongweiguang
 pub(super) fn log_resize_reader_diagnostic(
@@ -383,14 +386,14 @@ pub(super) fn log_resize_reader_diagnostic(
     );
 }
 
-/// 每次 SSH resize 重置固定预算，限制诊断输出为最多 16 个 read chunk。
+/// Each time the SSH command is used to adjust the size, the fixed budget is reset, and the number of diagnostic outputs is limited to 16 read chunks.
 ///
 /// @author kongweiguang
 pub(super) fn reset_resize_reader_diagnostic_budget(remaining: &AtomicU64) {
     remaining.store(MAX_RESIZE_DIAGNOSTIC_READER_CHUNKS, Ordering::Release);
 }
 
-/// 以 CAS 只领取有限 reader 样本；耗尽后热路径不积累队列或分配诊断事件。
+/// With CAS, only a limited number of samples can be collected. Once these samples are used up, no more queues will be generated, and no more diagnostic events will be assigned.
 ///
 /// @author kongweiguang
 pub(super) fn claim_resize_reader_diagnostic_chunk(remaining: &AtomicU64) -> bool {
@@ -401,7 +404,7 @@ pub(super) fn claim_resize_reader_diagnostic_chunk(remaining: &AtomicU64) -> boo
         .is_ok()
 }
 
-/// CPR 记录只保留坐标和进程内 session/transport/resize 序号，便于关联而不暴露会话 ID。
+/// CPR records keep only coordinates and in-process session/transport/resize sequence numbers, enabling correlation without exposing session IDs.
 ///
 /// @author kongweiguang
 pub(super) fn log_resize_cpr_diagnostic(
@@ -421,7 +424,7 @@ pub(super) fn log_resize_cpr_diagnostic(
     );
 }
 
-/// 仅识别 engine 生成的完整一基 CSI row;column R 回复；其它 VT 响应一律不采样。
+/// Only the complete CSI row generated by the engine is recognized. Other VT responses are not sampled at all.
 ///
 /// @author kongweiguang
 pub(super) fn parse_cursor_position_report(bytes: &[u8]) -> Option<(u16, u16)> {
@@ -435,7 +438,7 @@ pub(super) fn parse_cursor_position_report(bytes: &[u8]) -> Option<(u16, u16)> {
     Some((row, column))
 }
 
-/// 将 CPR 的十进制坐标约束到非零 u16，拒绝额外字符、溢出和非规范响应类型。
+/// Constrain the decimal coordinates of CPR to non-zero u16 values. Additional characters, overflow situations, and non-standard response types are not allowed.
 ///
 /// @author kongweiguang
 pub(super) fn parse_cpr_coordinate(digits: &[u8]) -> Option<u16> {
@@ -452,7 +455,7 @@ pub(super) fn parse_cpr_coordinate(digits: &[u8]) -> Option<u16> {
         .filter(|coordinate| *coordinate > 0)
 }
 
-/// 每次 resize 最多关联一条后续 CPR，避免把之后无关的终端光标查询持续归因给旧尺寸变更。
+/// Each time the size is changed, only one subsequent CPR can be associated with it. This ensures that any queries related to terminals that are no longer relevant are not attributed to the previous size changes.
 ///
 /// @author kongweiguang
 pub(super) fn claim_resize_cpr_diagnostic_generation(pending: &AtomicU64, generation: u64) -> bool {
@@ -462,8 +465,11 @@ pub(super) fn claim_resize_cpr_diagnostic_generation(pending: &AtomicU64, genera
             .is_ok()
 }
 
-/// 仅在短 state 锁内把 VT 网格恢复到最后 transport 确认尺寸，并发布新 revision；transport 补偿由调用方决定是否安全。
-/// 分离两步是为了自然退出后只恢复历史网格，不对已结束 control 发请求或把正常退出升级成基础设施故障。
+/// Only during the short state lock period should the VT grid be restored to its last known state,
+/// and a new revision should be published. Whether transport compensation is valid or not is
+/// determined by the caller. These two steps are designed to ensure that only the historical state
+/// is restored after a natural exit occurs, thereby avoiding sending requests to already completed
+/// controls, or escalating a normal exit as a infrastructure failure.
 ///
 /// @author kongweiguang
 pub(super) async fn restore_resize_engine(
@@ -476,7 +482,7 @@ pub(super) async fn restore_resize_engine(
     Ok(())
 }
 
-/// 只有 Exited/Closed 才证明 resize 已没有可安全调用的活 transport；Failed 保留真实故障分类。
+/// Only Exited/Closed prove resize has no live transport left to call safely; Failed keeps the real failure classification.
 ///
 /// @author kongweiguang
 pub(super) fn resize_lifecycle_is_ended(lifecycle: SessionLifecycle) -> bool {
