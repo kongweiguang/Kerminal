@@ -8,9 +8,11 @@ use std::{
     process::Stdio,
 };
 
+#[cfg(not(target_os = "linux"))]
+use kerminal_core::AppError;
 use kerminal_core::model::connections::HostEndpoint;
 use kerminal_core::{
-    AppError, AppResult,
+    AppResult,
     connections::{RdpClientLifecycle, RdpLaunchTarget},
 };
 use kerminal_storage::process_tree::spawn::ProcessSpawnOptions;

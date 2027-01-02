@@ -10,6 +10,8 @@ use std::{
 };
 
 use async_trait::async_trait;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use kerminal_core::connections::probe::RdpClientKind;
 use kerminal_core::model::{
     connections::{HostConnectionProfile, HostEndpoint, RemoteProtocol},
     files::RemotePath,
@@ -20,7 +22,7 @@ use kerminal_core::{
     connections::management::RdpClientMode,
     connections::probe::{
         ConnectionProbeBackend, ConnectionProbeOutcome, ConnectionProbeTarget, ProbeCredential,
-        ProbeCredentialMaterial, ProbeVerificationLevel, RdpClientKind, RdpConnectivityProbe,
+        ProbeCredentialMaterial, ProbeVerificationLevel, RdpConnectivityProbe,
         RdpLocalAvailability, RdpTcpFailure, RdpTcpReachability, SftpProbeStatus,
     },
     connections::{
